@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 E1：make e2e-m2）
+> 最后核对：2026-10-21（M6 L：E2E_MODEL_GATEWAY 模型网关真实模型验收）
 > 关联代码：deploy/compose/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -129,6 +129,22 @@ M5 检查（B4、R9）：与 `E2E_M3=1` 一起设置 `E2E_M5=1` 时，在成员 
 3. 吊销授权后，Gateway 拒绝管理员，带授权标签的 T3 会话在 2 分钟内失效，成员自己的会话不受影响。
 
 `E2E_RUNTIME_FEATURES=trusted_issuer` 登记 Runtime 时声明受信签发方（镜像中的 t3 须包含该能力），此时检查要求两次连接得到的都是平台签发的连接断言，否则要求是 og-init 的配对凭据。准备阶段以带原因的强制方式把本次 Runtime 设为默认（验证门禁，M5 V3）。用例实现和本地静态检查不代表真实 Runtime、真实模型、桌面端或 E1 的完整验收已经完成。
+
+模型网关验收（M6 L）：`E2E_MODEL_GATEWAY=1` 需要真实 `E2E_RUNTIME_IMAGE` 与 `E2E_MODEL_PROVIDERS`，Compose 的 `OPENGENT_MODEL_GATEWAY__ENABLED=true` 同时打开控制面与 Gateway 的 `model_gateway.enabled`。用例 `member-model-gateway.spec.ts` 只单独运行，不需要 `E2E_M3`，步骤如下：
+
+1. 租户策略 `instance_model_gateway` 关闭时，新实例用 OpenAI 类型的供应商（没有时用第一个供应商）完成一个回合，请求经 `/p/`。
+2. 租户管理员用同一供应商配置建立自有连接。上游地址就是供应商的 `base_url`，以 `/v1` 结尾也可以。随后依次建立 API Key 账户、模型目录条目，以及只允许本项目的路由组，并发布路由组。
+3. 打开租户策略，再新建一个实例，以路由组的模型名完成一个回合，请求经 `/m/`。
+4. 结束时删除这两个实例、路由组与连接，并关闭策略。
+
+之后脚本在 PostgreSQL 中检查 `llm_usage_events`：
+
+- `/p/` 实例至少有一条记录：成功，`protocol_path` 为协议名，`usage_status=unknown`，没有路由组与 Token。
+- `/m/` 实例至少有一条记录：成功，`protocol_path=model_gateway`，`usage_status=complete`，Token 大于 0，路由组、发布版本、连接、账户都与本次发布的一致。
+- `/m/` 实例没有 `/p/` 记录。
+- 两条路径的租户、项目、成员与 `target_scope=tenant` 都正确。
+
+最后在 `llm_usage_*` 表的导出、全库数据导出和 server / gateway 日志中查找提示词与回答里的随机标记，要求出现 0 次。输出只有计数与布尔值。
 
 休眠 / 唤醒耗时（G5）：`E2E_BENCH=20` 在验证之后测量每种触发方式（经 Gateway 访问唤醒、`:wake`）各 20 次，并输出 P50 / P95 与阶段拆分（排队、启动到就绪、Runtime 首个响应）。用真实 Runtime 镜像测量时加上 `E2E_RUNTIME_IMAGE=opengent/runtime:<版本>`（`make runtime-image` 构建）与 `E2E_BENCH_PATH=/`，此时跳过依赖替身的验证。测试主机验收（M1b E2）：同时设置 `E2E_RUNTIME_IMAGE` 与 `E2E_ACCEPT=1`，在真实镜像的实例中检查 git、npm、PyPI、Go 模块代理、Debian 源与模型供应商可达，白名单外域名、直连 IP 与元数据地址不可达；`E2E_STATE_FILE`（与 `E2E_KEEP=1` 一起）保留状态文件，之后可对同一环境运行 `E2E_BASE_URL=… OPENGENT_E2E_STATE=… pnpm -C admin-web e2e:live`。其他选项：`E2E_HTTP_PORT`（8080 被占用时）、`E2E_REGISTRY_PORT`（5000 被占用时，例如 macOS 的 AirPlay 接收器）、`E2E_OGCTL`（主机上没有 Go 时使用预先编译的 ogctl），见脚本头部。
 
