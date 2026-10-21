@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-21（M6 A2：经审核的 ACP Agent 下发、og-init install-acp、Qwen Code 适配器与包装脚本；M6 L：实例经模型网关使用路由组、按 Provider 实例展开与模型变量保护）
+> 最后核对：2026-10-22（M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/internal/service/acp_delivery.go、server/internal/service/model_provider.go、server/internal/service/model_gateway_instance.go、server/internal/service/secret.go、server/internal/domain/secret.go、runtime/bin/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -92,6 +92,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 - 每个客户端协议一条网关条目，模型列表是可用路由组的模型名（`slug` 为路由组的 `model_slug`，`name` 为路由组名称，按模型名排序）：Claude Code 用 `anthropic`，Codex 用 `responses`，Qwen Code 等 OpenAI 兼容的 ACP Agent 用 `chat`。条目不带 ID 与 Key；写一条 `useModelGatewayRoutes` 审计（路由组 ID 与协议）。
 - 优先级：有网关条目的协议使用网关，没有可用路由组的协议仍使用模型供应商（代换 / 直接注入）。供应商的全部协议都由网关提供时不再下发（`anthropic` 只服务 Claude Code；`openai` 同时服务 Codex 与 Qwen Code），直接注入的 Key 也不解密。三个条件任一不满足时只用模型供应商。
 - Runtime Agent 的 `Expand` 按 T3 Provider 实例展开（`resolveModelSources`）：每个实例取所用协议的来源，网关条目优先于同协议的供应商；同类型的供应商或同协议的网关条目重复时拒绝配置。
+- Runtime Agent 写入 T3 设置时，若默认模型或标题生成、源码写入、评审指南等辅助模型选择不在该 Provider 实例下发的模型列表中，就改为列表中的第一个模型；仍在列表内的成员选择保持不变，空列表不改动。该规则同时适用于 `/p/` 代换与 `/m/` 模型网关。
 - 模型变量保护：平台托管实例的模型时（凭据代换，或模型网关），`ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、`OPENAI_API_KEY` 中对应类型（`domain.ModelEnvType`）的 `env` 密钥不能绑定到实例（`domain.ValidBindingEnvName`，`INVALID_ARGUMENT`、`details.reason=managed_model_env`）。绑定时按项目可用的供应商（按能代换、能隔离估计下发方式；直接注入方式但租户不允许或实例在资源池上时也算托管）与路由组判断；直接注入或项目没有该类型的平台模型时允许（成员自带 Key）。迁移前已有的冲突绑定照常下发为密钥文件，启动时 `Expand` 不把它注入托管的变量。
 
 供应商存在 `secret_id` 时，下发的 Key 与接口返回的末 4 位均以引用的密钥为准；供应商表中的兼容副本只供没有密钥引用的旧记录读取。创建或切换密钥引用与轮换密钥共用行锁，避免并发操作写入过期副本。

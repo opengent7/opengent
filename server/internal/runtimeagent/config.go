@@ -89,7 +89,7 @@ func protectModelEnv(protected map[string]bool, p adapter.ModelProvider, env map
 // expandACPAgents 为每个已安装的 ACP Agent 在 providerInstances 中写一项（M6 A2，D-074）：凭据来自所需协议的来源
 // （模型供应商或模型网关条目，已经过代换处理）。没有对应来源或没有适配器时跳过并给出警告，不影响其他 Agent。停用的条目不在
 // req 中，因为 providerInstances 每次整体替换，下次启动时自然移除。
-func expandACPAgents(req ConfigRequest, sources modelSources, instances map[string]any, protected map[string]bool, out *Expanded) {
+func expandACPAgents(req ConfigRequest, sources modelSources, instances map[string]any, modelLists map[string][]string, protected map[string]bool, out *Expanded) {
 	for _, a := range req.ACPAgents {
 		p, ok := sources[acpProtocol(a.ModelProviderType)]
 		if !ok {
@@ -112,6 +112,7 @@ func expandACPAgents(req ConfigRequest, sources modelSources, instances map[stri
 		protectModelEnv(protected, p, o.Env, nil)
 		out.Files = append(out.Files, o.Files...)
 		instances[o.InstanceID] = o.Instance
+		modelLists[o.InstanceID] = adapter.ModelSlugs(p.Models)
 		out.ACPAgents = append(out.ACPAgents, a.Key)
 	}
 }
@@ -119,7 +120,8 @@ func expandACPAgents(req ConfigRequest, sources modelSources, instances map[stri
 // Expand 把下发的配置展开为 T3 进程的环境变量、要写入家目录的文件与同步计划：按 T3 Provider 实例（Claude Code、Codex 与
 // 已安装的 ACP Agent）取所用协议的模型来源（resolveModelSources），经对应 Agent 的适配器生成环境变量（Codex 的 config.toml
 // 改由同步计划合并托管键，保留成员的设置），并把来源提供的模型写入 T3 设置（providerInstances.<id>.config.customModels），
-// 使模型选择器列出这些模型（需求文档 §6.5、R7）。模型网关条目的模型是已发布路由组的模型名（M6 L）。
+// 使模型选择器列出这些模型（需求文档 §6.5、R7）。写入时同时携带按 provider instance 归属的模型列表，供 og-init
+// 在合并 settings 后仅把不再可用的默认 / 辅助模型选择改为列表首项；列表内的成员选择保持不变。模型网关条目的模型是已发布路由组的模型名（M6 L）。
 //
 // 已安装的 ACP Agent（M6 A2）以 acpRegistry 驱动、source=local 写入 providerInstances，见 expandACPAgents。
 //
@@ -139,6 +141,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		return Expanded{}, err
 	}
 	instances := map[string]any{}
+	modelLists := map[string][]string{}
 	protected := map[string]bool{}
 	builtin := func(p adapter.ModelProvider, o adapter.Output, names []string) {
 		maps.Copy(out.Env, o.Env)
@@ -148,6 +151,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			"driver": o.T3Driver,
 			"config": map[string]any{"customModels": o.CustomModels},
 		}
+		modelLists[o.T3Driver] = adapter.ModelSlugs(p.Models)
 	}
 	if p, ok := sources[adapter.GatewayAnthropic]; ok {
 		builtin(p, claudecode.Configure(p), claudecode.EnvNames)
@@ -156,12 +160,16 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		builtin(p, codex.Configure(p), codex.EnvNames)
 		out.Plan.CodexProvider = codex.Provider(p)
 	}
-	expandACPAgents(req, sources, instances, protected, &out)
+	expandACPAgents(req, sources, instances, modelLists, protected, &out)
 	settings, err := json.MarshalIndent(map[string]any{"providerInstances": instances}, "", "  ")
 	if err != nil {
 		return Expanded{}, err
 	}
-	out.Files = append(out.Files, oginit.File{Path: T3SettingsPath, Content: string(settings) + "\n", Mode: 0o600, MergeJSON: true})
+	file := oginit.File{Path: T3SettingsPath, Content: string(settings) + "\n", Mode: 0o600, MergeJSON: true}
+	if len(modelLists) > 0 {
+		file.ModelLists = modelLists
+	}
+	out.Files = append(out.Files, file)
 	for _, s := range req.Secrets {
 		switch {
 		case s.EnvName == "":

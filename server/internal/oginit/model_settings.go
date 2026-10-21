@@ -1,0 +1,70 @@
+package oginit
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+// T3 settings fields whose values select a model. The provider instance is
+// carried by instanceId (provider is accepted for older settings files).
+var modelSelectionFields = [...]string{
+	"defaultModelSelection",
+	"textGenerationModelSelection",
+	"sourceControlWriterModelSelection",
+	"reviewGuideModelSelection",
+}
+
+// normalizeModelSelections changes only selections whose provider instance has
+// a non-empty platform model list and whose selected model is absent from it.
+// This runs after the settings patch is merged, so existing user settings are
+// preserved when they already point at an available model.
+func normalizeModelSelections(content []byte, modelLists map[string][]string) ([]byte, error) {
+	var settings map[string]any
+	if err := json.Unmarshal(content, &settings); err != nil {
+		return nil, fmt.Errorf("settings is not a JSON object: %w", err)
+	}
+	if settings == nil {
+		return nil, fmt.Errorf("settings is not a JSON object")
+	}
+
+	normalizeModelSelectionFields(settings, modelLists)
+	if overrides, ok := settings["projectSettingsOverrides"].(map[string]any); ok {
+		for _, project := range overrides {
+			if projectSettings, ok := project.(map[string]any); ok {
+				normalizeModelSelectionFields(projectSettings, modelLists)
+			}
+		}
+	}
+	return json.MarshalIndent(settings, "", "  ")
+}
+
+func normalizeModelSelectionFields(settings map[string]any, modelLists map[string][]string) {
+	for _, field := range modelSelectionFields {
+		selection, ok := settings[field].(map[string]any)
+		if !ok {
+			continue
+		}
+		instanceID, _ := selection["instanceId"].(string)
+		if instanceID == "" {
+			instanceID, _ = selection["provider"].(string)
+		}
+		models := modelLists[instanceID]
+		if len(models) == 0 || containsModel(models, selection["model"]) {
+			continue
+		}
+		selection["model"] = models[0]
+	}
+}
+
+func containsModel(models []string, value any) bool {
+	model, ok := value.(string)
+	if !ok {
+		return false
+	}
+	for _, candidate := range models {
+		if candidate == model {
+			return true
+		}
+	}
+	return false
+}

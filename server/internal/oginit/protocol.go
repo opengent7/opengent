@@ -158,6 +158,11 @@ type File struct {
 	Mode      uint32 `json:"mode,omitempty"`
 	Delete    bool   `json:"delete,omitempty"`
 	MergeJSON bool   `json:"merge_json,omitempty"`
+	// ModelLists lets a platform settings patch repair selections that point at
+	// a model no longer present in the corresponding provider instance. It is
+	// applied only when MergeJSON is set and is intentionally separate from the
+	// settings document so it never becomes a T3 setting.
+	ModelLists map[string][]string `json:"model_lists,omitempty"`
 }
 
 // Response 是 init.sock 上的响应（一行 JSON）。
@@ -244,6 +249,9 @@ func ValidateFiles(files []File) error {
 		}
 		if f.Delete && f.MergeJSON {
 			return fmt.Errorf("file %q cannot be deleted and merged", f.Path)
+		}
+		if len(f.ModelLists) > 0 && (!f.MergeJSON || f.Delete) {
+			return fmt.Errorf("file %q model lists require a merged JSON file", f.Path)
 		}
 		if f.Delete && f.Content != "" {
 			return fmt.Errorf("file %q delete request cannot include content", f.Path)
