@@ -1,7 +1,7 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
+> 最后核对：2026-10-22（外部 connector 连接的尝试与事件没有账户：`account_id` 分别为空字符串与空）。此前 2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
 > 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/migrations/20261021150000_llm_usage_model_gateway_path.sql、server/internal/store/migrations/20261021200000_llm_usage_tokens.sql、server/internal/store/migrations/20261021220000_llm_attempts.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go、server/internal/gateway/modelgateway.go
 
 需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
@@ -62,7 +62,7 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | `tenant_id`、`project_id`、`user_id`、`instance_id` | 实例所在租户与项目；`user_id` 是实例所有者（D-066）；`caller_kind = instance` |
 | `target_scope` | 实例所在机器属于平台资源池时为 `platform`，否则 `tenant`（同 `usage_records`） |
 | `provider_id` | 代换路径为模型供应商（`mdp_`），请求被拒绝且路径中的供应商不存在时为空；模型网关路径（`/m/`）为最终尝试的连接（`mgw_`），没有发出上游请求（`403` / `404` / `400` / 无候选）时为空 |
-| `route_group_id`、`revision_id`、`account_id` | 只有模型网关路径：解析到的路由组与当时的发布版本；最终尝试的账户（`mga_`，失败切换后是最后一个） |
+| `route_group_id`、`revision_id`、`account_id` | 只有模型网关路径：解析到的路由组与当时的发布版本；最终尝试的账户（`mga_`，失败切换后是最后一个）；最终尝试是外部 connector 连接（如 CLIProxyAPI）时为空——凭据在连接上，外部后端的账户池由后端调度 |
 | `requested_model`、`served_model`、`backend_request_id` | 只有模型网关路径：请求体中的 `model`（路由组的模型 slug，`404` 也记）；上游回答中报告的模型；上游响应的 `id`（D-076 白名单） |
 | `usage_status`、`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens` | 模型网关路径由 `modelgateway/meter` 从上游原始响应（含流式事件）中提取最后一次尝试的用量：上游报告了用量且回复完整结束为 `complete`；报告了部分用量但流中途结束或流内出现错误事件为 `partial`；没有报告用量为 `unknown`，此时 Token 列为空（不能当作 0）。`cache_write_tokens` 是缓存写入合计（Anthropic 的 5 分钟与 1 小时写入之和）。代换路径一律 `unknown` |
 | `status` / `error_class` | `succeeded`；`failed`（`upstream_http` 上游返回 ≥ 400——模型网关路径包括凭据被拒与限流、`upstream_unreachable` 没有拿到上游响应或没有可用候选、`upstream_stream` 响应中途中断或流内错误、`bad_request` 路径越界或请求体不合法、`internal` 解析凭据出错）；`denied`（`403`；模型网关路径的模型不可用 `404`）；`aborted`（`client_aborted`，客户端在响应结束前断开） |
@@ -74,7 +74,7 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 
 代换路径不读正文，因此 Token、费用、模型、路由与账户列为空，`usage_status = unknown`（不能当作 0）。模型网关路径填写路由、账户、模型与 Token（上表），费用列留给阶段 3；一个请求只有一条终态事件；每次上游尝试另记在 `llm_attempts`（下文），尝试级用量事件（`event_kind` 为尝试用量）尚未实现，失败尝试的 Token 不计入。事件不含请求 / 响应正文、请求头的值与上游错误详情（D-057、D-076）。
 
-**尝试记录 `llm_attempts`（保留 30 天，M6 L 阶段 1）。** 模型网关（`/m/`）每次调用上游之前，先在租户作用域写入一条尝试记录（`lat_`），写不进去就不调用上游，请求以 `503 UNAVAILABLE` 结束（终态事件 `failed` / `internal`，"调用前持久"，plan §5.4）。同一请求的每次失败切换是同一 `request_id` 下的一条新记录（`attempt_no` 从 1 递增；`(tenant_id, request_id, attempt_id)` 与 `(tenant_id, request_id, attempt_no)` 唯一）。账户凭据被拒等没有真正发出上游请求的候选不记。
+**尝试记录 `llm_attempts`（保留 30 天，M6 L 阶段 1）。** 模型网关（`/m/`）每次调用上游之前，先在租户作用域写入一条尝试记录（`lat_`），写不进去就不调用上游，请求以 `503 UNAVAILABLE` 结束（终态事件 `failed` / `internal`，"调用前持久"，plan §5.4）。同一请求的每次失败切换是同一 `request_id` 下的一条新记录（`attempt_no` 从 1 递增；`(tenant_id, request_id, attempt_id)` 与 `(tenant_id, request_id, attempt_no)` 唯一）。账户凭据被拒等没有真正发出上游请求的候选不记。外部 connector 连接的尝试 `account_id` 为空字符串。
 
 | 状态 | 含义与转换 |
 | --- | --- |

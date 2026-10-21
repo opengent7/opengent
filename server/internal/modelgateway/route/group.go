@@ -23,6 +23,9 @@ type Member struct {
 	Weight       int32
 	// Accounts 是连接当前启用的账户 ID，按连接中的顺序。
 	Accounts []string
+	// ConnectionCredential 表示凭据在连接上（外部 connector 的推理凭据）：成员展开为一个不带账户的候选（AccountID 为
+	// 空），外部后端的账户池在后端内部调度；Accounts 被忽略。
+	ConnectionCredential bool
 	// Limits 是每个账户的调度限制。
 	Limits Limits
 	// AccountLimits 是个别账户的调度限制（账户 ID → 限制），覆盖 Limits；不在其中的账户用 Limits。
@@ -30,7 +33,7 @@ type Member struct {
 }
 
 // Candidates 按 priority 把成员展开为候选（每个账户一个）；usable 为 nil 或返回 true 的成员才展开（Host 用它排除客户端协议
-// 无法转换到的上游协议、未注册插件的连接）。没有账户的成员不产生候选。
+// 无法转换到的上游协议、未注册插件的连接）。没有账户的成员不产生候选（凭据在连接上的成员除外）。
 func Candidates(members []Member, usable func(Member) bool) []Candidate {
 	idx := make([]int, len(members))
 	for i := range idx {
@@ -43,7 +46,11 @@ func Candidates(members []Member, usable func(Member) bool) []Candidate {
 		if usable != nil && !usable(m) {
 			continue
 		}
-		for rank, acct := range m.Accounts {
+		accounts := m.Accounts
+		if m.ConnectionCredential {
+			accounts = []string{""}
+		}
+		for rank, acct := range accounts {
 			lim := m.Limits
 			if l, ok := m.AccountLimits[acct]; ok {
 				lim = l

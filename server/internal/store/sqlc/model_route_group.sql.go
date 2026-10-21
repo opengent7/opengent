@@ -196,6 +196,32 @@ func (q *Queries) GetModelGatewayAccountCredential(ctx context.Context, arg GetM
 	return i, err
 }
 
+const getModelGatewayConnectionCredential = `-- name: GetModelGatewayConnectionCredential :one
+SELECT s.id AS secret_id, s.value_enc
+FROM model_gateway_providers p
+JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.inference_secret_id
+WHERE p.tenant_id = $1 AND p.id = $2
+  AND p.provider_kind = 'external_connector' AND p.status = 'active' AND s.purpose = 'backend_inference'
+`
+
+type GetModelGatewayConnectionCredentialParams struct {
+	TenantID   string
+	ProviderID string
+}
+
+type GetModelGatewayConnectionCredentialRow struct {
+	SecretID string
+	ValueEnc []byte
+}
+
+// 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
+func (q *Queries) GetModelGatewayConnectionCredential(ctx context.Context, arg GetModelGatewayConnectionCredentialParams) (GetModelGatewayConnectionCredentialRow, error) {
+	row := q.db.QueryRow(ctx, getModelGatewayConnectionCredential, arg.TenantID, arg.ProviderID)
+	var i GetModelGatewayConnectionCredentialRow
+	err := row.Scan(&i.SecretID, &i.ValueEnc)
+	return i, err
+}
+
 const getModelRouteGroup = `-- name: GetModelRouteGroup :one
 SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at FROM model_route_groups WHERE tenant_id = $1 AND id = $2
 `
@@ -510,7 +536,7 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 }
 
 const listModelRouteProviders = `-- name: ListModelRouteProviders :many
-SELECT id, plugin_key, upstream_provider, upstream_base_url, status, allowed_project_ids
+SELECT id, plugin_key, provider_kind, upstream_provider, upstream_base_url, inference_base_url, status, allowed_project_ids
 FROM model_gateway_providers
 WHERE tenant_id = $1 AND id = ANY($2::text[])
 `
@@ -523,13 +549,15 @@ type ListModelRouteProvidersParams struct {
 type ListModelRouteProvidersRow struct {
 	ID                string
 	PluginKey         string
+	ProviderKind      string
 	UpstreamProvider  string
 	UpstreamBaseUrl   string
+	InferenceBaseUrl  string
 	Status            string
 	AllowedProjectIds []string
 }
 
-// 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。
+// 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
 func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRouteProvidersParams) ([]ListModelRouteProvidersRow, error) {
 	rows, err := q.db.Query(ctx, listModelRouteProviders, arg.TenantID, arg.ProviderIds)
 	if err != nil {
@@ -542,8 +570,10 @@ func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRout
 		if err := rows.Scan(
 			&i.ID,
 			&i.PluginKey,
+			&i.ProviderKind,
 			&i.UpstreamProvider,
 			&i.UpstreamBaseUrl,
+			&i.InferenceBaseUrl,
 			&i.Status,
 			&i.AllowedProjectIds,
 		); err != nil {

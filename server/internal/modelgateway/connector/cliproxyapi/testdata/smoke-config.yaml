@@ -1,0 +1,44 @@
+# CLIProxyAPI v8.0.36 冒烟配置（只有假 Key，上游是测试进程里的假服务，见 smoke_integration_test.go）。
+# 按 plan §2.4 的部署前提：commercial-mode、关闭请求与文件日志、关闭用量统计；内层不额外重试（外层切换由 OpenGent 负责）。
+config-version: 8
+server:
+  host: ""
+  port: 8317
+  commercial-mode: true
+management:
+  allow-remote: false
+  secret-key: ""
+  disable-control-panel: true
+access:
+  api-keys:
+    - "sk-cpa-SMOKE-FAKE-INFERENCE"
+routing:
+  strategy: "round-robin"
+  retry:
+    request-retry: 0
+    max-retry-credentials: 1
+    max-retry-interval: 0
+observability:
+  logs:
+    debug: false
+    logging-to-file: false
+    request-log: false
+  usage:
+    usage-statistics-enabled: false
+api-keys:
+  claude:
+    - name: smoke-claude
+      base-url: "http://host.docker.internal:18431"
+      keys:
+        - api-key: "sk-upstream-SMOKE-FAKE"
+      models:
+        - name: "upstream-claude"
+          alias: "smoke-claude"
+  openai-compatibility:
+    - name: "smoke-openai"
+      base-url: "http://host.docker.internal:18431/v1"
+      keys:
+        - api-key: "sk-upstream-SMOKE-FAKE"
+      models:
+        - name: "upstream-gpt"
+          alias: "smoke-gpt"

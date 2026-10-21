@@ -22,6 +22,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -395,8 +397,12 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 		proxy.ModelGateway = &gateway.ModelGateway{
 			Limits: wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
 			Routes: creds,
+			// 自有内核与外部 connector（阶段 2：CLIProxyAPI）；外部后端由服务运维方独立部署，connector 只调用其推理 API。
 			Plugins: map[string]modelgateway.Plugin{
 				native.PluginKey: native.New(native.Options{Clock: clk, Logger: logger.With("component", "model-gateway")}),
+				cliproxyapi.PluginKey: cliproxyapi.New(connector.Options{
+					Clock: clk, Logger: logger.With("component", "model-gateway", "plugin", cliproxyapi.PluginKey),
+				}),
 			},
 			Registry:      route.NewRegistry(route.Options{Clock: clk, StickyTTL: mg.AffinityTTL}),
 			MaxAttempts:   mg.MaxAttempts,

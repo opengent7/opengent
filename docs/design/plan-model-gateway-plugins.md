@@ -1,8 +1,8 @@
 # OpenGent 自有模型网关与外部插件设计及实施计划
 
 > 状态：进行中
-> 最后核对：2026-10-21（阶段 1 调用前持久 attempt 与崩溃未知状态：迁移 `20261021220000_llm_attempts.sql`，§9 阶段 1 第 5 步与出口门；同日阶段 1 遗留：路由组开放 `weighted` 策略、账户级限额入库，迁移 `20261021210000_model_gateway_weighted_limits.sql`，§5.1、§5.2、§6.3.2、§9 阶段 1 第 5 步；同日1e 实例使用模型网关：§9 阶段 1 第 2 步的 `Expand` 与模型变量保护、阶段 4 第 2 步的路由组模型目录已完成；同日阶段 1 route 与 `/m/` 接线：§6.3.2 的 route 行已迁入，§9 阶段 1 第 5 步的实施说明；同日阶段 1 数据模型与管理接口：迁移 `20261021180000_model_gateway.sql`、§5 / §8 / §9 的实施说明；同日阶段 1 native / translate PR：§6.3.2 的 native 与 translate 行已迁入；此前同日 D-078：跨协议转换纳入阶段 1；CLIProxyAPI 锁定 v8.0.36、Sub2API 锁定 0.2.16；fork `opengent7/magpie` 已建立）。此前 2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
-> 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/domain/model_gateway.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/modelgateway/route/、server/internal/gateway/modelgateway.go、server/internal/service/model_route.go、server/internal/service/model_gateway_instance.go、server/internal/domain/secret.go、server/internal/service/secret.go
+> 最后核对：2026-10-22（阶段 2 第 1 步：外部 connector 框架与 CLIProxyAPI connector、第一组外部 fixture、真实 v8.0.36 镜像冒烟，§2.4、§6.2、§6.4、§9 阶段 2 第 1 / 4 步）。此前 2026-10-21（阶段 1 调用前持久 attempt 与崩溃未知状态：迁移 `20261021220000_llm_attempts.sql`，§9 阶段 1 第 5 步与出口门；同日阶段 1 遗留：路由组开放 `weighted` 策略、账户级限额入库，迁移 `20261021210000_model_gateway_weighted_limits.sql`，§5.1、§5.2、§6.3.2、§9 阶段 1 第 5 步；同日1e 实例使用模型网关：§9 阶段 1 第 2 步的 `Expand` 与模型变量保护、阶段 4 第 2 步的路由组模型目录已完成；同日阶段 1 route 与 `/m/` 接线：§6.3.2 的 route 行已迁入，§9 阶段 1 第 5 步的实施说明；同日阶段 1 数据模型与管理接口：迁移 `20261021180000_model_gateway.sql`、§5 / §8 / §9 的实施说明；同日阶段 1 native / translate PR：§6.3.2 的 native 与 translate 行已迁入；此前同日 D-078：跨协议转换纳入阶段 1；CLIProxyAPI 锁定 v8.0.36、Sub2API 锁定 0.2.16；fork `opengent7/magpie` 已建立）。此前 2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
+> 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/domain/model_gateway.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/modelgateway/route/、server/internal/gateway/modelgateway.go、server/internal/service/model_route.go、server/internal/service/model_gateway_instance.go、server/internal/domain/secret.go、server/internal/service/secret.go、server/internal/modelgateway/connector/
 
 ## 1. 目标与结论
 
@@ -53,7 +53,7 @@
 
 ### 2.1 调研版本
 
-以下是设计依据的固定源码快照，兼容性不能外推到所有版本。尚未启动服务、执行真实订阅授权或推理，运行时验收均为 `NOT RUN`（阶段 0 PR 3 只对 Magpie 派生代码跑了离线 fake 上游试迁，见 §6.3.4）。
+以下是设计依据的固定源码快照，兼容性不能外推到所有版本。尚未启动服务、执行真实订阅授权或推理，运行时验收均为 `NOT RUN`（阶段 0 PR 3 只对 Magpie 派生代码跑了离线 fake 上游试迁，见 §6.3.4）。2026-10-22：CLIProxyAPI v8.0.36 官方镜像已以假上游完成 connector 冒烟（无真实 Key 与真实订阅，见 §6.4）；真实订阅授权与真实推理仍为 `NOT RUN`。
 
 | 源码来源 / plugin_key | 固定提交 | 接入定位 |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ Magpie 固定提交之后与本方案相关的上游变化（fork 时逐个评�
 | 后端 | 已发现行为 | OpenGent 部署条件 |
 | --- | --- | --- |
 | Magpie 上游 | Gateway 的 capture/archive 路径支持捕获请求/响应正文与归档 | 自有 fork 移除或替换这些链路，只保留元数据观测；验证错误、SSE 中止和 tracing 不写正文。参考 [capture](https://github.com/yetone/magpie/blob/48e59c5b8908aac83ac9d3b52e40a6fabe272331/internal/gateway/capture.go#L13-L74)、[archive](https://github.com/yetone/magpie/blob/48e59c5b8908aac83ac9d3b52e40a6fabe272331/internal/gateway/archive.go#L1-L18) |
-| CLIProxyAPI | `request-log=false` 仍可能在错误路径捕获正文；`commercial-mode=true` 才跳过请求日志中间件 | 锁定该版本的 commercial mode，关闭请求/文件日志，并验证 4xx/5xx 与流式中止无正文落盘。参考 [中间件](https://github.com/router-for-me/CLIProxyAPI/blob/bf9341629ef2300ac9d846a2e80fe2756f63a671/internal/api/middleware/request_logging.go#L30-L75)、[注册条件](https://github.com/router-for-me/CLIProxyAPI/blob/bf9341629ef2300ac9d846a2e80fe2756f63a671/internal/api/server.go#L179-L192) |
+| CLIProxyAPI | `request-log=false` 仍可能在错误路径捕获正文；`commercial-mode=true` 才跳过请求日志中间件 | 锁定该版本的 commercial mode，关闭请求/文件日志，并验证 4xx/5xx 与流式中止无正文落盘。2026-10-22 冒烟（v8.0.36 镜像，`commercial-mode: true`、`request-log: false`、`logging-to-file: false`、`debug: false`）：请求日志与日志文件都没有产生，但上游返回 4xx/5xx 时 `sdk/cliproxy/auth/conductor_execution.go` 以 warn 级别把上游错误正文写到标准输出（`upstream execution failed: … err=<上游错误正文>`），没有配置项可以关闭（只有 `debug` 开关）。在处理方式确认前（`用户待确认下.md`）标为 `BLOCKED`：只做开发与隔离验证，不承载成员流量。参考 [中间件](https://github.com/router-for-me/CLIProxyAPI/blob/bf9341629ef2300ac9d846a2e80fe2756f63a671/internal/api/middleware/request_logging.go#L30-L75)、[注册条件](https://github.com/router-for-me/CLIProxyAPI/blob/bf9341629ef2300ac9d846a2e80fe2756f63a671/internal/api/server.go#L179-L192) |
 | New API | DEBUG 路径可输出请求/响应；关闭 DEBUG 后部分上游错误仍写正文片段 | 关闭 DEBUG，并使用修复错误正文日志的受控版本；仅做日志保留期或访问控制不满足“不落正文”。参考 [请求日志](https://github.com/QuantumNous/new-api/blob/633b4c5b190dc1af99a2814391354d86948e7943/relay/compatible_handler.go#L122-L149)、[错误路径](https://github.com/QuantumNous/new-api/blob/633b4c5b190dc1af99a2814391354d86948e7943/service/error.go#L87-L136) |
 | Sub2API | Prompt Audit/调试可保存正文，非法 JSON 和部分上游错误路径也写正文片段 | 禁用 Prompt Audit、body debug 和错误正文日志；修复配置开关未覆盖的路径，再验收。参考 [Prompt Audit](https://github.com/Wei-Shaw/sub2api/blob/ab80abc6d1f929a6864c8804fd077b509d21fda2/backend/internal/securityaudit/prompt_snapshot.go#L32-L81)、[非法 JSON 日志](https://github.com/Wei-Shaw/sub2api/blob/ab80abc6d1f929a6864c8804fd077b509d21fda2/backend/internal/handler/request_body_parse_log.go#L10-L47)、[上游错误](https://github.com/Wei-Shaw/sub2api/blob/ab80abc6d1f929a6864c8804fd077b509d21fda2/backend/internal/service/gateway_upstream_response.go#L370-L400) |
 
@@ -355,6 +355,7 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 
 
 - Host 统一执行鉴权、配置解析、请求状态记录、路由预算和事件落账；`native` 通过编译期受控接口调用派生核心，三个 connector 在受控 worker 中通过版本化 RPC（Unix socket 或 mTLS）接入，再以受保护的 HTTP(S) 访问外部服务。无需给自有内核再套一层外部 Magpie HTTP 服务。
+  > 2026-10-22 实施（阶段 2 第 1 步）：connector 先作为 Gateway 进程内的插件实现（`server/internal/modelgateway/connector`），不另起 worker 进程与 RPC。理由：connector 是 OpenGent 自己维护的少量 HTTP 客户端代码，不加载第三方代码，外部后端本身已经是独立进程；凭据仍只在本次调用的内存中，管理凭据不进入推理调用。worker 隔离是否仍需要见 `用户待确认下.md`。
 - 自有推理执行只获本次授权的供应商凭据，外部推理 worker 只获对应后端推理 Secret；OAuth 刷新/管理操作另行授权。跨进程经受认证通道交付，禁止将凭据放入 argv、普通 stdin 或日志。
 - Gateway 与 connector 使用只读镜像、非 root、最小出站白名单和临时目录；可信 Host 经接口访问平台数据，派生执行核心与 connector 不直接访问数据库。三个外部平台的数据库由各自维护。崩溃不自动重放结果未知的模型请求。
 - 自有插件随 Gateway 制品灰度和回滚；外部 connector 按插件版本灰度。旧契约保留到所有租户切换后；摘要或签名不匹配时 fail closed。
@@ -436,6 +437,14 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 - CLIProxyAPI connector 分开使用 `access.api-keys` 和 Management Key；全局配置/认证文件操作只适用于有对应管理权限的专用后端。
 - New API connector 映射后端 Token/group/channel，长期管理只使用经授权的 PAT，与推理 relay Token 分开；原生 quota 和倍率按来源保留，管理范围见 §6.5。
 - Sub2API connector 映射 API Key/group/account，管理 JWT 或受支持管理 Key 与推理 Key 分开；订阅配额及后台成本字段不覆盖 OpenGent 成员身份。
+
+> 2026-10-22 CLIProxyAPI connector 实施（阶段 2 第 1 步，`modelgateway/connector/cliproxyapi`，依据 v8.0.36 = `20c9095cac08` 的源码，MIT）：
+> - 使用的接口面只有推理 API：`POST /v1/chat/completions`、`/v1/responses`、`/v1/messages`（SSE 与非流式），`GET /v1/models`（`ValidateConnection` / `Health` 的探测）。推理 Key（连接的 `backend_inference` 密钥）只以 `Authorization: Bearer` 发出（CLIProxyAPI 的 `AuthMiddleware` 先取 Authorization），另带不透明的 `X-OpenGent-Request-Id` / `X-OpenGent-Attempt-Id`。`/v8/management`（Management Key）不调用，管理凭据（`backend_management`）不交给 connector；`models`、`accounts.read`、`oauth`、`usage.read` 在 manifest 中为 `unsupported`。
+> - 路由：外部连接的凭据在连接上，成员展开为一个不带账户的候选（尝试与账本的 `account_id` 为空），外部账户池在 CLIProxyAPI 内部调度；地址为连接的推理地址。connector 按成员协议调用 CLIProxyAPI；客户端协议与成员协议不同时同样经 `translate` 转换（与自有内核一致，只发布目录条目验证过的协议，见 `用户待确认下.md`），connector 本身不读、不改正文。
+> - 错误：只按状态码与错误对象的 `type` / `code`。推理 Key 无效（401 `{"error":"Invalid API key"}`）与后端账户需要重新授权（401 `upstream_authentication_required`）为 `auth`，429 为 `rate_limited`（带 `Retry-After`），没有可用账户（`auth_not_found`，5xx）为 `upstream_http`，未知模型（404 `model_not_found`）为 `bad_request`；首字节之前的前三类可切换，流内错误事件或连接中断为 `upstream_stream`（不再切换）。
+> - 内外层预算：外层由 OpenGent 的 `model_gateway.max_attempts` 与请求期限控制；CLIProxyAPI 的内层重试应配置为 `routing.retry.request-retry: 0`、`max-retry-credentials: 1`（冒烟配置 `connector/cliproxyapi/testdata/smoke-config.yaml`），否则一次外层尝试内可能换多个后端账户。
+> - fixture：`connector/cliproxyapi/cliproxyapitest` 按源码模拟推理鉴权、三种协议的流式 / 非流式回复、错误体、流内错误与中断；真实冒烟 `smoke_integration_test.go`（`OPENGENT_CLIPROXYAPI_SMOKE_URL`，默认跳过）2026-10-22 对 `eceasy/cli-proxy-api:v8.0.36@sha256:bc25ea62…` 通过：三种协议 × 流式 / 非流式、错误 Key 401、上游 429 映射为可切换；上游为测试进程内的假服务，没有真实 Key 与真实模型调用。正文日志问题见 §2.4。
+> - 待做：连接测试接口（例如 `POST /model-gateway/providers/{id}:test` 调用 `ValidateConnection`）——控制面进程没有到外部后端的出站路径，需要经 Gateway 执行或在 Gateway 增加管理端点，不在本步；真实订阅账户与真实模型调用验收；管理通道（只读账户、用量）。
 
 管理写操作采用显式映射和幂等调和，校验远端版本/配置漂移；未受 OpenGent 托管的账户不自动修改。OAuth 回调 state 短期、一次性，绑定 tenant/管理员/连接/操作；原始认证文件和令牌不返回前端。外部路径的协议转换留在外部后端，自有路径在派生核心处理，Host 不叠加一次通用转换。
 
@@ -603,10 +612,10 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
 
 ### 阶段 2：三个外部插件与混合路由组
 
-1. 建立外部 connector worker 生命周期、RPC 和资源限额；先用 **CLIProxyAPI** 打通专用后端、推理 Key、三种协议及管理通道分离，建立第一组外部 fixture。
+1. （2026-10-22 已完成进程内形态：`modelgateway/connector` 框架与 `connector/cliproxyapi`，三种协议、推理 Key 与管理通道分离、第一组外部 fixture、混合路由组切换与真实镜像冒烟，见 §6.4 的实施说明；worker 进程隔离、RPC 与资源限额待确认，见 §6.2）建立外部 connector worker 生命周期、RPC 和资源限额；先用 **CLIProxyAPI** 打通专用后端、推理 Key、三种协议及管理通道分离，建立第一组外部 fixture。
 2. 接入 **New API**，验证 Token/group/channel 映射、模型授权、quota/倍率归一及日志对账。
 3. 接入 **Sub2API**，验证 API Key/group/account 映射、订阅窗口、后端费用与成员归集。
-4. 三个 connector 遵循统一的测试、目录、错误分类、取消/超时和 request/attempt 元数据契约；不能支持的外部管理能力标记 unsupported。开发可并行，按以上顺序联调。
+4. （2026-10-22 契约部分已完成：`connector.Backend` 描述后端，数据通道、错误分类、取消 / 期限与 `X-OpenGent-Request-Id` / `X-OpenGent-Attempt-Id` 由框架统一实现；`Manifest.CapabilityStatus` 对未声明的能力返回 `unsupported`；New API / Sub2API 只需新增 Backend 与各自的 fixture）三个 connector 遵循统一的测试、目录、错误分类、取消/超时和 request/attempt 元数据契约；不能支持的外部管理能力标记 unsupported。开发可并行，按以上顺序联调。
 5. 验证自有 Provider 与外部连接共同组成路由组，同一租户多个供应商/连接均可选；覆盖发布新 revision 时在途请求/continuation 仍使用旧快照、并发发布 409、旧版本保留与当前权限撤销。自有第二层扩展经改造、审核和隔离后开放；`smart/usage/pace` 不阻塞本期。
 
 **出口门**：自有 Provider 与三个外部插件分别有真实调用证据，对外声明的协议/管理能力逐格验收；一个通过不能代表其余。混合路由组可安全切换，流式/有状态请求不会误重放，停用任一外部插件不影响不依赖它的自有路由。

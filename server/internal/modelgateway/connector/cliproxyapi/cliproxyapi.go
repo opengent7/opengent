@@ -1,0 +1,54 @@
+// Package cliproxyapi 是 CLIProxyAPI（router-for-me/CLIProxyAPI，MIT）的外部 connector（plugin_key=cliproxyapi，
+// plan §2.1、§2.3、§6.4，阶段 2 第 1 步）。CLIProxyAPI 由服务运维方独立部署（建议租户专用实例，plan §2.3），OpenGent
+// 不链接其代码，只调用它的推理 API；依据的是固定版本 v8.0.36（20c9095cac08）的源码：
+//
+//   - 推理：POST /v1/chat/completions、/v1/responses、/v1/messages（internal/api/server_routes.go 的 v1 组），
+//     流式为 SSE；GET /v1/models 列出模型。v1 组经 AuthMiddleware 校验 access.api-keys 中的推理 Key，
+//     Authorization: Bearer 优先于 X-Api-Key（internal/access/config_access/provider.go），connector 只发 Bearer。
+//   - 错误：推理 Key 无效为 401 `{"error":"Invalid API key"}`；后端内部账户需要重新授权为 401
+//     `authentication_error / upstream_authentication_required`；403 `permission_error`；限流 429（带 Retry-After）；
+//     未知模型 404 `model_not_found`；没有可用账户 5xx（sdk/api/handlers/handlers.go 的
+//     BuildErrorResponseBodyWithError）。分别归为 auth、auth、rate_limited、bad_request、upstream_http；只按状态码与
+//     type / code 分类，message 中的模型名与上游摘要不读取、不回显。
+//   - 管理面 /v8/management（另有兼容的 /v0/management）使用单独的 Management Key（management.secret-key），与推理
+//     Key 分开。本 connector 未实现任何管理操作：accounts.read、oauth、usage.read、models 都是 unsupported
+//     （账户、OAuth 与用量在 CLIProxyAPI 自己的管理面完成），也从不接收管理凭据。
+//
+// 部署前提（plan §2.4）：server.commercial-mode=true、observability.logs.request-log=false、logging-to-file=false，
+// 并把 routing.retry.request-retry 设为 0、max-retry-credentials 设为 1（外层失败切换由 OpenGent 负责）。
+package cliproxyapi
+
+import (
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+)
+
+// PluginKey 是 CLIProxyAPI connector 的稳定 key（与 domain.GatewayPluginCLIProxyAPI 一致）。
+const PluginKey = "cliproxyapi"
+
+// Version 是 connector 的版本。
+const Version = "1.0.0"
+
+// BackendVersion 是已验证的 CLIProxyAPI 版本（plan §2.1：tag v8.0.36 = 20c9095cac08，镜像
+// eceasy/cli-proxy-api:v8.0.36@sha256:bc25ea627f675e4e3714f48d3b1dd22643e45464dcc1c3c7c5688f51bc6b49fb）。
+const BackendVersion = "v8.0.36"
+
+// Backend 是 CLIProxyAPI 的后端描述。
+func Backend() connector.Backend {
+	return connector.Backend{
+		PluginKey: PluginKey, Version: Version, BackendVersions: []string{BackendVersion},
+		Protocols:  []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic},
+		AuthHeader: native.HeaderAuthorization,
+		OptionalCapabilities: []string{
+			modelgateway.CapabilityModels, modelgateway.CapabilityAccountsRead, modelgateway.CapabilityOAuth,
+			modelgateway.CapabilityUsageRead,
+		},
+	}
+}
+
+// New 创建 CLIProxyAPI connector。
+func New(opt connector.Options) *connector.Connector {
+	return connector.New(Backend(), opt)
+}
