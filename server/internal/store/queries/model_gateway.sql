@@ -1,0 +1,157 @@
+-- 模型网关：自有供应商配置 / 外部连接、账户与模型目录（M6 L 阶段 1，plan-model-gateway-plugins.md §5.1）。
+
+-- name: ListModelGatewayProviders :many
+SELECT * FROM model_gateway_providers
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.narg('after_created_at')::timestamptz IS NULL
+       OR (created_at, id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
+ORDER BY created_at, id LIMIT sqlc.arg('page_limit');
+
+-- name: GetModelGatewayProvider :one
+SELECT * FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetModelGatewayProviderForUpdate :one
+SELECT * FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: CreateModelGatewayProvider :one
+INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider,
+                                     upstream_base_url, backend_version, inference_base_url, inference_secret_id,
+                                     management_base_url, management_secret_id, external_scope_ref, status,
+                                     allowed_project_ids, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+RETURNING *;
+
+-- name: UpdateModelGatewayProvider :one
+-- 整体写入合并后的可变字段（service 先合并再校验字段组合）。plugin_key、provider_kind、upstream_provider 不可修改。
+UPDATE model_gateway_providers
+SET name = sqlc.arg('name'),
+    upstream_base_url = sqlc.arg('upstream_base_url'),
+    backend_version = sqlc.arg('backend_version'),
+    inference_base_url = sqlc.arg('inference_base_url'),
+    inference_secret_id = sqlc.narg('inference_secret_id'),
+    management_base_url = sqlc.arg('management_base_url'),
+    management_secret_id = sqlc.narg('management_secret_id'),
+    external_scope_ref = sqlc.arg('external_scope_ref'),
+    status = sqlc.arg('status'),
+    allowed_project_ids = sqlc.arg('allowed_project_ids')::text[],
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: DeleteModelGatewayProvider :execrows
+DELETE FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2;
+
+-- name: ModelGatewayProviderInUse :one
+-- 连接是否被路由组草稿成员或当前发布版本引用（删除连接、修改外部连接身份前检查，§5.2）。
+SELECT EXISTS (
+    SELECT 1 FROM model_route_members m WHERE m.tenant_id = sqlc.arg('tenant_id') AND m.provider_id = sqlc.arg('provider_id')
+    UNION ALL
+    SELECT 1 FROM model_route_groups g
+    JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
+    WHERE g.tenant_id = sqlc.arg('tenant_id')
+      AND r.members_snapshot @> jsonb_build_array(jsonb_build_object('provider_id', sqlc.arg('provider_id')::text))
+);
+
+-- name: CreateModelGatewaySecret :one
+-- 模型网关用途的租户级 api_key 密钥（只经模型网关接口维护，密钥接口看不到）。
+INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description,
+                     value_enc, last4, allowed_project_ids, created_by, purpose)
+VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), 'tenant', '', '', sqlc.arg('name'), 'api_key', '', '', sqlc.arg('description'),
+        sqlc.arg('value_enc'), sqlc.arg('last4'), '{}', sqlc.narg('created_by'), sqlc.arg('purpose'))
+RETURNING *;
+
+-- name: RotateModelGatewaySecret :one
+UPDATE secrets SET value_enc = sqlc.arg('value_enc'), last4 = sqlc.arg('last4'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND purpose = sqlc.arg('purpose')
+RETURNING *;
+
+-- name: GetModelGatewaySecretLast4 :one
+SELECT last4 FROM secrets WHERE tenant_id = $1 AND id = $2 AND purpose <> 'general';
+
+-- name: DeleteModelGatewaySecret :execrows
+DELETE FROM secrets WHERE tenant_id = $1 AND id = $2 AND purpose <> 'general';
+
+-- name: ListModelGatewayAccounts :many
+SELECT sqlc.embed(a), coalesce(s.last4, '')::text AS credential_last4
+FROM model_gateway_accounts a LEFT JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
+WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.provider_id = sqlc.arg('provider_id')
+  AND (sqlc.narg('after_created_at')::timestamptz IS NULL
+       OR (a.created_at, a.id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
+ORDER BY a.created_at, a.id LIMIT sqlc.arg('page_limit');
+
+-- name: ListModelGatewayAccountSecretIDs :many
+SELECT secret_id::text FROM model_gateway_accounts
+WHERE tenant_id = $1 AND provider_id = $2 AND secret_id IS NOT NULL ORDER BY secret_id;
+
+-- name: GetModelGatewayAccount :one
+SELECT sqlc.embed(a), coalesce(s.last4, '')::text AS credential_last4
+FROM model_gateway_accounts a LEFT JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
+WHERE a.tenant_id = $1 AND a.provider_id = $2 AND a.id = $3;
+
+-- name: CreateModelGatewayAccount :one
+INSERT INTO model_gateway_accounts (id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind,
+                                    status, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING *;
+
+-- name: UpdateModelGatewayAccount :one
+UPDATE model_gateway_accounts
+SET account_label = coalesce(sqlc.narg('account_label'), account_label),
+    status = coalesce(sqlc.narg('status'), status),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = sqlc.arg('provider_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: DeleteModelGatewayAccount :execrows
+DELETE FROM model_gateway_accounts WHERE tenant_id = $1 AND provider_id = $2 AND id = $3;
+
+-- name: ListModelCatalogEntries :many
+SELECT * FROM model_catalog_entries
+WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = sqlc.arg('provider_id')
+  AND (sqlc.narg('after_created_at')::timestamptz IS NULL
+       OR (created_at, id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
+ORDER BY created_at, id LIMIT sqlc.arg('page_limit');
+
+-- name: GetModelCatalogEntry :one
+SELECT * FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2 AND id = $3;
+
+-- name: FindModelCatalogEntry :one
+-- 按 (连接, 后端模型, 后端路由) 查找目录条目（保存路由组成员与发布时校验）。
+SELECT * FROM model_catalog_entries
+WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4;
+
+-- name: CreateModelCatalogEntry :one
+INSERT INTO model_catalog_entries (id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name,
+                                   protocols, context_tokens, source, enabled, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+RETURNING *;
+
+-- name: UpdateModelCatalogEntry :one
+-- 后端模型与后端路由是条目的身份，不可修改（需要指向别的后端时新建条目）。
+UPDATE model_catalog_entries
+SET model_slug = sqlc.arg('model_slug'),
+    display_name = sqlc.arg('display_name'),
+    protocols = sqlc.arg('protocols')::text[],
+    context_tokens = sqlc.narg('context_tokens'),
+    enabled = sqlc.arg('enabled'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = sqlc.arg('provider_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: DeleteModelCatalogEntry :execrows
+DELETE FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2 AND id = $3;
+
+-- name: ModelCatalogEntryInUse :one
+-- 目录条目是否被路由组草稿成员或当前发布版本引用（删除条目前检查）。
+SELECT EXISTS (
+    SELECT 1 FROM model_route_members m
+    WHERE m.tenant_id = sqlc.arg('tenant_id') AND m.provider_id = sqlc.arg('provider_id')
+      AND m.backend_model = sqlc.arg('backend_model') AND m.backend_route_ref = sqlc.arg('backend_route_ref')
+    UNION ALL
+    SELECT 1 FROM model_route_groups g
+    JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
+    WHERE g.tenant_id = sqlc.arg('tenant_id')
+      AND r.members_snapshot @> jsonb_build_array(jsonb_build_object(
+          'provider_id', sqlc.arg('provider_id')::text, 'backend_model', sqlc.arg('backend_model')::text,
+          'backend_route_ref', sqlc.arg('backend_route_ref')::text))
+);

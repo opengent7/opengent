@@ -452,6 +452,83 @@ export const operations = {
       operationId: "updateTenantMember",
     },
   },
+  modelGateway: {
+    createAccount: {
+      method: "post",
+      path: "/model-gateway/providers/{provider}/accounts",
+      operationId: "createModelGatewayAccount",
+    },
+    createModelCatalogEntry: {
+      method: "post",
+      path: "/model-gateway/providers/{provider}/models",
+      operationId: "createModelCatalogEntry",
+    },
+    createProvider: {
+      method: "post",
+      path: "/model-gateway/providers",
+      operationId: "createModelGatewayProvider",
+    },
+    deleteAccount: {
+      method: "delete",
+      path: "/model-gateway/providers/{provider}/accounts/{account}",
+      operationId: "deleteModelGatewayAccount",
+    },
+    deleteModelCatalogEntry: {
+      method: "delete",
+      path: "/model-gateway/providers/{provider}/models/{model}",
+      operationId: "deleteModelCatalogEntry",
+    },
+    deleteProvider: {
+      method: "delete",
+      path: "/model-gateway/providers/{provider}",
+      operationId: "deleteModelGatewayProvider",
+    },
+    getAccount: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/accounts/{account}",
+      operationId: "getModelGatewayAccount",
+    },
+    getModelCatalogEntry: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/models/{model}",
+      operationId: "getModelCatalogEntry",
+    },
+    getProvider: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}",
+      operationId: "getModelGatewayProvider",
+    },
+    listAccounts: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/accounts",
+      operationId: "listModelGatewayAccounts",
+    },
+    listModelCatalogEntries: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/models",
+      operationId: "listModelCatalogEntries",
+    },
+    listProviders: {
+      method: "get",
+      path: "/model-gateway/providers",
+      operationId: "listModelGatewayProviders",
+    },
+    updateAccount: {
+      method: "patch",
+      path: "/model-gateway/providers/{provider}/accounts/{account}",
+      operationId: "updateModelGatewayAccount",
+    },
+    updateModelCatalogEntry: {
+      method: "patch",
+      path: "/model-gateway/providers/{provider}/models/{model}",
+      operationId: "updateModelCatalogEntry",
+    },
+    updateProvider: {
+      method: "patch",
+      path: "/model-gateway/providers/{provider}",
+      operationId: "updateModelGatewayProvider",
+    },
+  },
   modelProviders: {
     create: { method: "post", path: "/model-providers", operationId: "createModelProvider" },
     delete: {
@@ -465,6 +542,40 @@ export const operations = {
       method: "patch",
       path: "/model-providers/{provider}",
       operationId: "updateModelProvider",
+    },
+  },
+  modelRouteGroups: {
+    create: { method: "post", path: "/model-route-groups", operationId: "createModelRouteGroup" },
+    delete: {
+      method: "delete",
+      path: "/model-route-groups/{route_group}",
+      operationId: "deleteModelRouteGroup",
+    },
+    get: {
+      method: "get",
+      path: "/model-route-groups/{route_group}",
+      operationId: "getModelRouteGroup",
+    },
+    getRevision: {
+      method: "get",
+      path: "/model-route-groups/{route_group}/revisions/{revision}",
+      operationId: "getModelRouteGroupRevision",
+    },
+    list: { method: "get", path: "/model-route-groups", operationId: "listModelRouteGroups" },
+    listRevisions: {
+      method: "get",
+      path: "/model-route-groups/{route_group}/revisions",
+      operationId: "listModelRouteGroupRevisions",
+    },
+    publish: {
+      method: "post",
+      path: "/model-route-groups/{route_group}:publish",
+      operationId: "publishModelRouteGroup",
+    },
+    update: {
+      method: "patch",
+      path: "/model-route-groups/{route_group}",
+      operationId: "updateModelRouteGroup",
     },
   },
   plans: {

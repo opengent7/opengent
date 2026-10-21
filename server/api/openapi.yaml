@@ -46,6 +46,10 @@ tags:
     description: 实例快照
   - name: model-providers
     description: 模型供应商
+  - name: model-gateway
+    description: 模型网关的自有供应商配置、外部连接、账户与模型目录
+  - name: model-route-groups
+    description: 模型网关路由组与发布版本
   - name: instance-classes
     description: 实例规格
   - name: quotas
@@ -6812,6 +6816,995 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /model-gateway/providers:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listModelGatewayProviders
+      tags: [model-gateway]
+      summary: 模型网关供应商配置与外部连接列表
+      description: |
+        租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
+        Sub2API）；同一类型可以有多条。凭据只返回末 4 位。本阶段只是数据与管理接口，不接入请求路由（plan-model-gateway-plugins.md §5.1、§8）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`（page_token）。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 供应商配置与外部连接
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProviderList"
+              example:
+                items:
+                  - id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    plugin_key: opengent
+                    provider_kind: native
+                    plugin_version: ""
+                    name: Anthropic 企业账号
+                    upstream_provider: anthropic
+                    upstream_base_url: ""
+                    backend_version: ""
+                    inference_base_url: ""
+                    inference_key_last4: ""
+                    management_base_url: ""
+                    management_key_last4: ""
+                    external_scope_ref: ""
+                    status: active
+                    allowed_project_ids: []
+                    created_at: "2026-10-21T08:00:00Z"
+                    updated_at: "2026-10-21T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createModelGatewayProvider
+      tags: [model-gateway]
+      summary: 新建模型网关供应商配置或外部连接
+      description: |
+        租户管理员。`plugin_key` 决定种类且创建后不能修改：`opengent` 为自有供应商配置（`native`），需要 `upstream_provider`，
+        可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
+        （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
+        `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
+        地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
+        `UNAVAILABLE`（未配置密钥主密钥）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateModelGatewayProviderRequest"
+            example:
+              plugin_key: cliproxyapi
+              name: CLIProxy 研发
+              inference_base_url: https://cpa.example.com
+              inference_api_key: cpa-inference-key
+              allowed_project_ids: []
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProvider"
+              example:
+                id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i8
+                plugin_key: cliproxyapi
+                provider_kind: external_connector
+                plugin_version: ""
+                name: CLIProxy 研发
+                upstream_provider: ""
+                upstream_base_url: ""
+                backend_version: ""
+                inference_base_url: https://cpa.example.com
+                inference_key_last4: e-key
+                management_base_url: ""
+                management_key_last4: ""
+                external_scope_ref: ""
+                status: active
+                allowed_project_ids: []
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/providers/{provider}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+    get:
+      operationId: getModelGatewayProvider
+      tags: [model-gateway]
+      summary: 模型网关供应商配置或外部连接详情
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+      responses:
+        "200":
+          description: 供应商配置或外部连接
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProvider"
+              example:
+                id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                plugin_key: opengent
+                provider_kind: native
+                plugin_version: ""
+                name: Anthropic 企业账号
+                upstream_provider: anthropic
+                upstream_base_url: ""
+                backend_version: ""
+                inference_base_url: ""
+                inference_key_last4: ""
+                management_base_url: ""
+                management_key_last4: ""
+                external_scope_ref: ""
+                status: active
+                allowed_project_ids: []
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateModelGatewayProvider
+      tags: [model-gateway]
+      summary: 修改模型网关供应商配置或外部连接
+      description: |
+        租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+        （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+        被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
+        指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateModelGatewayProviderRequest"
+            example:
+              inference_api_key: cpa-rotated-key
+              status: disabled
+      responses:
+        "200":
+          description: 供应商配置或外部连接
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProvider"
+              example:
+                id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i8
+                plugin_key: cliproxyapi
+                provider_kind: external_connector
+                plugin_version: ""
+                name: CLIProxy 研发
+                upstream_provider: ""
+                upstream_base_url: ""
+                backend_version: ""
+                inference_base_url: https://cpa.example.com
+                inference_key_last4: -key
+                management_base_url: ""
+                management_key_last4: ""
+                external_scope_ref: ""
+                status: disabled
+                allowed_project_ids: []
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteModelGatewayProvider
+      tags: [model-gateway]
+      summary: 删除模型网关供应商配置或外部连接
+      description: 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/providers/{provider}/accounts:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+    get:
+      operationId: listModelGatewayAccounts
+      tags: [model-gateway]
+      summary: 供应商配置的账户列表
+      description: 租户管理员。凭据只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 账户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayAccountList"
+              example:
+                items:
+                  - id: mga_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    account_label: 研发主 Key
+                    auth_kind: api_key
+                    status: active
+                    credential_last4: x9Qz
+                    external_account_ref: ""
+                    created_at: "2026-10-21T08:00:00Z"
+                    updated_at: "2026-10-21T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createModelGatewayAccount
+      tags: [model-gateway]
+      summary: 新建账户
+      description: |
+        租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
+        同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateModelGatewayAccountRequest"
+            example:
+              account_label: 研发主 Key
+              auth_kind: api_key
+              api_key: sk-ant-example
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayAccount"
+              example:
+                id: mga_01j9z3k6x8q2w5e7r9t1y3u5i7
+                provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                account_label: 研发主 Key
+                auth_kind: api_key
+                status: active
+                credential_last4: mple
+                external_account_ref: ""
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/providers/{provider}/accounts/{account}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+      - name: account
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mga_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getModelGatewayAccount
+      tags: [model-gateway]
+      summary: 账户详情
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 账户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayAccount"
+              example:
+                id: mga_01j9z3k6x8q2w5e7r9t1y3u5i7
+                provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                account_label: 研发主 Key
+                auth_kind: api_key
+                status: active
+                credential_last4: x9Qz
+                external_account_ref: ""
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateModelGatewayAccount
+      tags: [model-gateway]
+      summary: 修改账户
+      description: 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateModelGatewayAccountRequest"
+            example:
+              api_key: sk-ant-rotated
+      responses:
+        "200":
+          description: 账户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayAccount"
+              example:
+                id: mga_01j9z3k6x8q2w5e7r9t1y3u5i7
+                provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                account_label: 研发主 Key
+                auth_kind: api_key
+                status: active
+                credential_last4: ated
+                external_account_ref: ""
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteModelGatewayAccount
+      tags: [model-gateway]
+      summary: 删除账户
+      description: 租户管理员。同时删除其凭据。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/providers/{provider}/models:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+    get:
+      operationId: listModelCatalogEntries
+      tags: [model-gateway]
+      summary: 供应商配置的模型目录
+      description: 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 模型目录条目
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelCatalogEntryList"
+              example:
+                items:
+                  - id: mce_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    backend_model: claude-sonnet-5
+                    backend_route_ref: ""
+                    model_slug: claude-sonnet
+                    display_name: Claude Sonnet
+                    protocols: [anthropic]
+                    context_tokens: 200000
+                    source: manual
+                    enabled: true
+                    created_at: "2026-10-21T08:00:00Z"
+                    updated_at: "2026-10-21T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createModelCatalogEntry
+      tags: [model-gateway]
+      summary: 发布后端模型到模型目录
+      description: |
+        租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
+        `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateModelCatalogEntryRequest"
+            example:
+              backend_model: claude-sonnet-5
+              model_slug: claude-sonnet
+              display_name: Claude Sonnet
+              protocols: [anthropic]
+              context_tokens: 200000
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelCatalogEntry"
+              example:
+                id: mce_01j9z3k6x8q2w5e7r9t1y3u5i7
+                provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                backend_model: claude-sonnet-5
+                backend_route_ref: ""
+                model_slug: claude-sonnet
+                display_name: Claude Sonnet
+                protocols: [anthropic]
+                context_tokens: 200000
+                source: manual
+                enabled: true
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/providers/{provider}/models/{model}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+      - name: model
+        in: path
+        required: true
+        description: 模型目录条目 ID
+        schema:
+          type: string
+          example: mce_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getModelCatalogEntry
+      tags: [model-gateway]
+      summary: 模型目录条目详情
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 模型目录条目
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelCatalogEntry"
+              example:
+                id: mce_01j9z3k6x8q2w5e7r9t1y3u5i7
+                provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                backend_model: claude-sonnet-5
+                backend_route_ref: ""
+                model_slug: claude-sonnet
+                display_name: Claude Sonnet
+                protocols: [anthropic]
+                source: manual
+                enabled: true
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateModelCatalogEntry
+      tags: [model-gateway]
+      summary: 修改模型目录条目
+      description: 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateModelCatalogEntryRequest"
+            example:
+              enabled: false
+      responses:
+        "200":
+          description: 模型目录条目
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelCatalogEntry"
+              example:
+                id: mce_01j9z3k6x8q2w5e7r9t1y3u5i7
+                provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                backend_model: claude-sonnet-5
+                backend_route_ref: ""
+                model_slug: claude-sonnet
+                display_name: Claude Sonnet
+                protocols: [anthropic]
+                source: manual
+                enabled: false
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteModelCatalogEntry
+      tags: [model-gateway]
+      summary: 删除模型目录条目
+      description: 租户管理员。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /model-route-groups:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listModelRouteGroups
+      tags: [model-route-groups]
+      summary: 路由组列表
+      description: |
+        租户管理员（`model_route_group.manage`；项目管理员只读已发布路由组待确认，§5.5）。返回草稿成员与发布指针。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 路由组
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelRouteGroupList"
+              example:
+                items:
+                  - id: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: Claude 主路由
+                    model_slug: claude-sonnet
+                    description: ""
+                    strategy: order
+                    status: published
+                    draft_version: 3
+                    members:
+                      - provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                        backend_model: claude-sonnet-5
+                        backend_route_ref: ""
+                        protocol: anthropic
+                        priority: 0
+                        weight: 1
+                    allowed_project_ids: []
+                    published_revision_id: mrr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    published_at: "2026-10-21T09:00:00Z"
+                    created_at: "2026-10-21T08:00:00Z"
+                    updated_at: "2026-10-21T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createModelRouteGroup
+      tags: [model-route-groups]
+      summary: 新建路由组草稿
+      description: |
+        租户管理员。`name` 与 `model_slug` 在租户内唯一。`members` 的顺序即优先级（`order` 策略按顺序尝试，最多 20 个）；成员引用的
+        连接必须属于本租户，`(backend_model, backend_route_ref)` 必须在该连接的模型目录中且支持所选协议。草稿不参与请求路由，发布后生效。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称或模型名已存在）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateModelRouteGroupRequest"
+            example:
+              name: Claude 主路由
+              model_slug: claude-sonnet
+              members:
+                - provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  backend_model: claude-sonnet-5
+                  protocol: anthropic
+                - provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i8
+                  backend_model: claude-sonnet-5
+                  protocol: anthropic
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelRouteGroup"
+              example:
+                id: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: Claude 主路由
+                model_slug: claude-sonnet
+                description: ""
+                strategy: order
+                status: draft
+                draft_version: 1
+                members:
+                  - provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    backend_model: claude-sonnet-5
+                    backend_route_ref: ""
+                    protocol: anthropic
+                    priority: 0
+                    weight: 1
+                allowed_project_ids: []
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /model-route-groups/{route_group}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelRouteGroupPath"
+    get:
+      operationId: getModelRouteGroup
+      tags: [model-route-groups]
+      summary: 路由组详情
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+      responses:
+        "200":
+          description: 路由组
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelRouteGroup"
+              example:
+                id: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: Claude 主路由
+                model_slug: claude-sonnet
+                description: ""
+                strategy: order
+                status: draft
+                draft_version: 1
+                members: []
+                allowed_project_ids: []
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateModelRouteGroup
+      tags: [model-route-groups]
+      summary: 修改路由组草稿或状态
+      description: |
+        租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
+        `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
+        （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateModelRouteGroupRequest"
+            example:
+              expected_version: 1
+              members:
+                - provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i8
+                  backend_model: claude-sonnet-5
+                  protocol: anthropic
+      responses:
+        "200":
+          description: 路由组
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelRouteGroup"
+              example:
+                id: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: Claude 主路由
+                model_slug: claude-sonnet
+                description: ""
+                strategy: order
+                status: draft
+                draft_version: 2
+                members:
+                  - provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i8
+                    backend_model: claude-sonnet-5
+                    backend_route_ref: ""
+                    protocol: anthropic
+                    priority: 0
+                    weight: 1
+                allowed_project_ids: []
+                created_at: "2026-10-21T08:00:00Z"
+                updated_at: "2026-10-21T08:30:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteModelRouteGroup
+      tags: [model-route-groups]
+      summary: 删除路由组
+      description: 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /model-route-groups/{route_group}:publish:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelRouteGroupPath"
+    post:
+      operationId: publishModelRouteGroup
+      tags: [model-route-groups]
+      summary: 发布路由组
+      description: |
+        租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
+        项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
+        生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublishModelRouteGroupRequest"
+            example:
+              expected_version: 2
+      responses:
+        "200":
+          description: 发布后的路由组与新版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishModelRouteGroupResponse"
+              example:
+                route_group:
+                  id: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  name: Claude 主路由
+                  model_slug: claude-sonnet
+                  description: ""
+                  strategy: order
+                  status: published
+                  draft_version: 3
+                  members:
+                    - provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i8
+                      backend_model: claude-sonnet-5
+                      backend_route_ref: ""
+                      protocol: anthropic
+                      priority: 0
+                      weight: 1
+                  allowed_project_ids: []
+                  published_revision_id: mrr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  published_at: "2026-10-21T09:00:00Z"
+                  created_at: "2026-10-21T08:00:00Z"
+                  updated_at: "2026-10-21T09:00:00Z"
+                revision:
+                  id: mrr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  route_group_id: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  revision_no: 1
+                  strategy: order
+                  members:
+                    - provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i8
+                      plugin_key: opengent
+                      backend_model: claude-sonnet-5
+                      backend_route_ref: ""
+                      protocol: anthropic
+                      priority: 0
+                      weight: 1
+                  published_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  published_at: "2026-10-21T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /model-route-groups/{route_group}/revisions:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelRouteGroupPath"
+    get:
+      operationId: listModelRouteGroupRevisions
+      tags: [model-route-groups]
+      summary: 路由组的发布版本
+      description: 租户管理员。按版本号从新到旧；版本内容不可修改。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 发布版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelRouteRevisionList"
+              example:
+                items:
+                  - id: mrr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    route_group_id: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    revision_no: 1
+                    strategy: order
+                    members:
+                      - provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i8
+                        plugin_key: opengent
+                        backend_model: claude-sonnet-5
+                        backend_route_ref: ""
+                        protocol: anthropic
+                        priority: 0
+                        weight: 1
+                    published_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    published_at: "2026-10-21T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /model-route-groups/{route_group}/revisions/{revision}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelRouteGroupPath"
+      - name: revision
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mrr_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getModelRouteGroupRevision
+      tags: [model-route-groups]
+      summary: 路由组发布版本详情
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 发布版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelRouteRevision"
+              example:
+                id: mrr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                route_group_id: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                revision_no: 1
+                strategy: order
+                members: []
+                published_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                published_at: "2026-10-21T09:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /secrets:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -10150,6 +11143,21 @@ components:
       description: 上一页响应中的 `next_page_token`
       schema:
         type: string
+    ModelGatewayProviderPath:
+      name: provider
+      in: path
+      required: true
+      description: 供应商配置或外部连接 ID
+      schema:
+        type: string
+        example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+    ModelRouteGroupPath:
+      name: route_group
+      in: path
+      required: true
+      schema:
+        type: string
+        example: mrg_01j9z3k6x8q2w5e7r9t1y3u5i7
     InstancePath:
       name: instance
       in: path
@@ -13952,6 +14960,540 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ModelProvider"
+    ModelGatewayProvider:
+      type: object
+      description: 模型网关的自有供应商配置或外部模型网关连接（plan-model-gateway-plugins.md §5.1）。凭据只返回末 4 位。
+      required: [id, plugin_key, provider_kind, plugin_version, name, upstream_provider, upstream_base_url, backend_version,
+        inference_base_url, inference_key_last4, management_base_url, management_key_last4, external_scope_ref, status,
+        allowed_project_ids, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        plugin_key:
+          type: string
+          enum: [opengent, cliproxyapi, new-api, sub2api]
+          description: "`opengent` 为自有内核（一方插件），其余为外部 connector"
+        provider_kind:
+          type: string
+          enum: [native, external_connector]
+        plugin_version:
+          type: string
+          description: 插件版本；插件目录接入前为空
+        name:
+          type: string
+        upstream_provider:
+          type: string
+          enum: ["", anthropic, openai, gemini, openai_compatible]
+          description: 自有类型的上游供应商；外部连接为空
+        upstream_base_url:
+          type: string
+          description: 自有类型的上游地址；为空表示官方地址
+        backend_version:
+          type: string
+          description: 外部后端版本
+        inference_base_url:
+          type: string
+          description: 外部连接的推理地址
+        inference_key_last4:
+          type: string
+          description: 外部连接推理凭据的末 4 位；自有类型为空
+        management_base_url:
+          type: string
+          description: 外部连接的管理地址；为空表示没有管理连接
+        management_key_last4:
+          type: string
+        external_scope_ref:
+          type: string
+          description: 外部平台的隔离范围引用（例如专用分组）
+        status:
+          type: string
+          enum: [active, disabled]
+        allowed_project_ids:
+          type: array
+          description: 可用的项目；空表示全部项目
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ModelGatewayProviderList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayProvider"
+        next_page_token:
+          type: string
+    CreateModelGatewayProviderRequest:
+      type: object
+      required: [plugin_key, name]
+      properties:
+        plugin_key:
+          type: string
+          enum: [opengent, cliproxyapi, new-api, sub2api]
+        name:
+          type: string
+          maxLength: 100
+        upstream_provider:
+          type: string
+          enum: [anthropic, openai, gemini, openai_compatible]
+          description: 自有类型必填
+        upstream_base_url:
+          type: string
+          maxLength: 512
+        backend_version:
+          type: string
+          maxLength: 64
+        inference_base_url:
+          type: string
+          maxLength: 512
+          description: 外部连接必填
+        inference_api_key:
+          type: string
+          maxLength: 4096
+          description: 外部连接必填；只写不读
+        management_base_url:
+          type: string
+          maxLength: 512
+        management_api_key:
+          type: string
+          maxLength: 4096
+          description: 与 `management_base_url` 同时提供；只写不读，与推理凭据分开保存
+        external_scope_ref:
+          type: string
+          maxLength: 256
+        status:
+          type: string
+          enum: [active, disabled]
+        allowed_project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+    UpdateModelGatewayProviderRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        upstream_base_url:
+          type: string
+          maxLength: 512
+        backend_version:
+          type: string
+          maxLength: 64
+        inference_base_url:
+          type: string
+          maxLength: 512
+        inference_api_key:
+          type: string
+          maxLength: 4096
+        management_base_url:
+          type: string
+          maxLength: 512
+          description: 设为空串（且不提供 `management_api_key`）即移除管理连接
+        management_api_key:
+          type: string
+          maxLength: 4096
+        external_scope_ref:
+          type: string
+          maxLength: 256
+        status:
+          type: string
+          enum: [active, disabled]
+        allowed_project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+    ModelGatewayAccount:
+      type: object
+      required: [id, provider_id, account_label, auth_kind, status, credential_last4, external_account_ref, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        provider_id:
+          type: string
+        account_label:
+          type: string
+        auth_kind:
+          type: string
+          enum: [api_key, oauth_subscription, device_code, service_token]
+        status:
+          type: string
+          enum: [active, disabled, pending_authorization, error]
+        credential_last4:
+          type: string
+          description: OpenGent 保存的凭据的末 4 位；外部账户投影为空
+        external_account_ref:
+          type: string
+          description: 外部平台的账户引用（外部连接的账户投影）
+        observed_at:
+          type: string
+          format: date-time
+          description: 最近一次从后端观测到账户状态的时间
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ModelGatewayAccountList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayAccount"
+        next_page_token:
+          type: string
+    CreateModelGatewayAccountRequest:
+      type: object
+      required: [account_label, auth_kind, api_key]
+      properties:
+        account_label:
+          type: string
+          maxLength: 100
+        auth_kind:
+          type: string
+          enum: [api_key]
+          description: 本阶段只支持 `api_key`
+        api_key:
+          type: string
+          maxLength: 4096
+          description: 上游 API Key；只写不读
+        status:
+          type: string
+          enum: [active, disabled]
+    UpdateModelGatewayAccountRequest:
+      type: object
+      properties:
+        account_label:
+          type: string
+          maxLength: 100
+        api_key:
+          type: string
+          maxLength: 4096
+          description: 轮换上游 API Key
+        status:
+          type: string
+          enum: [active, disabled]
+    ModelCatalogEntry:
+      type: object
+      required: [id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, source, enabled, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        provider_id:
+          type: string
+        backend_model:
+          type: string
+          description: 后端（上游或外部平台）的模型名
+        backend_route_ref:
+          type: string
+          description: 外部平台的分组 / 通道引用；自有类型为空
+        model_slug:
+          type: string
+          description: 对外模型名
+        display_name:
+          type: string
+        protocols:
+          type: array
+          items:
+            type: string
+            enum: [anthropic, chat, responses]
+        context_tokens:
+          type: integer
+          format: int64
+          description: 上下文长度；省略表示未知
+        source:
+          type: string
+          enum: [manual, discovered]
+        enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ModelCatalogEntryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelCatalogEntry"
+        next_page_token:
+          type: string
+    CreateModelCatalogEntryRequest:
+      type: object
+      required: [backend_model, model_slug, protocols]
+      properties:
+        backend_model:
+          type: string
+          maxLength: 256
+        backend_route_ref:
+          type: string
+          maxLength: 256
+        model_slug:
+          type: string
+          maxLength: 128
+        display_name:
+          type: string
+          maxLength: 128
+        protocols:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            type: string
+            enum: [anthropic, chat, responses]
+        context_tokens:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000
+        enabled:
+          type: boolean
+    UpdateModelCatalogEntryRequest:
+      type: object
+      properties:
+        model_slug:
+          type: string
+          maxLength: 128
+        display_name:
+          type: string
+          maxLength: 128
+        protocols:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            type: string
+            enum: [anthropic, chat, responses]
+        context_tokens:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000
+        enabled:
+          type: boolean
+    ModelRouteMember:
+      type: object
+      required: [provider_id, backend_model, backend_route_ref, protocol, priority, weight]
+      properties:
+        provider_id:
+          type: string
+        plugin_key:
+          type: string
+          description: 发布版本中记录的插件；草稿成员省略
+        backend_model:
+          type: string
+        backend_route_ref:
+          type: string
+        protocol:
+          type: string
+          enum: [anthropic, chat, responses]
+        priority:
+          type: integer
+          format: int32
+          description: 从 0 开始，越小越先尝试（成员列表中的顺序）
+        weight:
+          type: integer
+          format: int32
+    ModelRouteMemberInput:
+      type: object
+      required: [provider_id, backend_model, protocol]
+      properties:
+        provider_id:
+          type: string
+        backend_model:
+          type: string
+          maxLength: 256
+        backend_route_ref:
+          type: string
+          maxLength: 256
+        protocol:
+          type: string
+          enum: [anthropic, chat, responses]
+        weight:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 1000
+          description: 缺省为 1；`order` 策略下只作为提示
+    ModelRouteGroup:
+      type: object
+      required: [id, name, model_slug, description, strategy, status, draft_version, members, allowed_project_ids, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        model_slug:
+          type: string
+          description: 对外模型名，在租户内唯一
+        description:
+          type: string
+        strategy:
+          type: string
+          enum: [order]
+        status:
+          type: string
+          enum: [draft, published, disabled]
+        draft_version:
+          type: integer
+          format: int64
+          description: 草稿版本，每次修改与发布时递增；修改与发布时作为 `expected_version`
+        members:
+          type: array
+          description: 草稿成员（按优先级排序）；请求路由只读取发布版本
+          items:
+            $ref: "#/components/schemas/ModelRouteMember"
+        allowed_project_ids:
+          type: array
+          description: 可用的项目；空表示全部项目
+          items:
+            type: string
+        published_revision_id:
+          type: string
+          description: 当前发布版本；从未发布时省略
+        published_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ModelRouteGroupList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelRouteGroup"
+        next_page_token:
+          type: string
+    CreateModelRouteGroupRequest:
+      type: object
+      required: [name, model_slug]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        model_slug:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1000
+        strategy:
+          type: string
+          enum: [order]
+        members:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/ModelRouteMemberInput"
+        allowed_project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+    UpdateModelRouteGroupRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        model_slug:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1000
+        strategy:
+          type: string
+          enum: [order]
+        status:
+          type: string
+          enum: [draft, published, disabled]
+        members:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/ModelRouteMemberInput"
+        allowed_project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+        expected_version:
+          type: integer
+          format: int64
+          description: 提供时要求等于当前 `draft_version`
+    PublishModelRouteGroupRequest:
+      type: object
+      required: [expected_version]
+      properties:
+        expected_version:
+          type: integer
+          format: int64
+          description: 发布所基于的 `draft_version`
+    PublishModelRouteGroupResponse:
+      type: object
+      required: [route_group, revision]
+      properties:
+        route_group:
+          $ref: "#/components/schemas/ModelRouteGroup"
+        revision:
+          $ref: "#/components/schemas/ModelRouteRevision"
+    ModelRouteRevision:
+      type: object
+      description: 路由组的不可变发布版本（完整的策略与成员快照，不含凭据）
+      required: [id, route_group_id, revision_no, strategy, members, published_by, published_at]
+      properties:
+        id:
+          type: string
+        route_group_id:
+          type: string
+        revision_no:
+          type: integer
+          format: int32
+        strategy:
+          type: string
+          enum: [order]
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelRouteMember"
+        published_by:
+          type: string
+          description: 发布者；用户已删除时为空
+        published_at:
+          type: string
+          format: date-time
+    ModelRouteRevisionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelRouteRevision"
+        next_page_token:
+          type: string
     CreateModelProviderRequest:
       type: object
       required: [type, name, models]

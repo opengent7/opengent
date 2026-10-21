@@ -83,6 +83,10 @@ func (s *SecretService) access(ctx context.Context, q *sqlc.Queries, tenantID st
 // visible 判定调用者能否看到密钥的元数据：成员级只有本人；租户管理员看到租户级与项目级；其他人看到自己所在项目
 // 可用的租户级密钥（api_key 除外）与这些项目的项目级密钥。
 func (a secretAccess) visible(s sqlc.Secret) bool {
+	if !domain.SecretSelectable(s.Purpose) {
+		// 模型网关用途的密钥只经模型网关接口维护（plan-model-gateway-plugins.md §5.1）。
+		return false
+	}
 	switch s.Scope {
 	case domain.SecretScopeUser:
 		return s.OwnerID == a.p.UserID

@@ -1,8 +1,8 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-20（M6 R：平台资源池；M6 A1：租户 Agent 设置）
-> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/service/platform_pool.go、server/internal/service/catalog_tenant.go、server/internal/http/scope.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
+> 最后核对：2026-10-21（M6 L 阶段 1：模型网关管理接口与密钥用途）。此前 2026-10-20（M6 R：平台资源池；M6 A1：租户 Agent 设置）
+> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/service/platform_pool.go、server/internal/service/catalog_tenant.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/http/scope.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
 
@@ -28,7 +28,7 @@
 | 动作 | 租户管理员 | 成员 / 审计员 |
 | --- | --- | --- |
 | 读取租户、成员目录 | ✓ | ✓ |
-| 修改租户、管理成员与邀请、管理 SSO、管理机器与节点、管理模型供应商、维护租户级密钥、维护租户公用 Skill / MCP 与 Agent 插件（含确认发布、拉黑）、查看与修改租户的 Agent 启用与固定版本（`/tenant-agents`，表 `tenant_agents` 带 RLS） | ✓ | 403 |
+| 修改租户、管理成员与邀请、管理 SSO、管理机器与节点、管理模型供应商、维护租户级密钥、维护租户公用 Skill / MCP 与 Agent 插件（含确认发布、拉黑）、查看与修改租户的 Agent 启用与固定版本（`/tenant-agents`，表 `tenant_agents` 带 RLS）、维护模型网关的供应商配置 / 外部连接 / 账户 / 模型目录（`/model-gateway/providers…`，`model_gateway.manage`）与路由组（`/model-route-groups…`，`model_route_group.manage`；项目管理员只读已发布路由组待确认，暂为 403） | ✓ | 403 |
 | 维护自己的成员级密钥（只有本人可见，租户管理员也是 404） | ✓ | ✓ |
 | 看到全部项目 / 全部机器 / 全部实例 | ✓ | 只看到所属项目与可用的机器、自己的实例（项目管理员还能看到所管理项目的实例） |
 | 新建项目 | ✓ | 403 |
@@ -132,7 +132,7 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 ## 凭据与日志
 
 - 日志、错误响应、审计参数、队列参数中不得出现：密码、Access / Refresh Token、配对凭据、邀请令牌、Gateway 票据、`og_gw`、模型供应商 Key、密钥的值、生产模式下的初始密码。Gateway 访问日志不记录查询串。
-- 密钥类配置（三作用域密钥、模型供应商引用的 `api_key` 密钥、SSO Client Secret）用主密钥信封加密，只写不读，接口只返回末 4 位。实例密钥只由所有者绑定，项目级与成员级密钥只注入有权的实例（D-032）。
+- 密钥类配置（三作用域密钥、模型供应商引用的 `api_key` 密钥、模型网关的账户与外部连接凭据、SSO Client Secret）用主密钥信封加密，只写不读，接口只返回末 4 位。模型网关凭据是 `secrets.purpose` 为 `upstream_credential` / `backend_inference` / `backend_management` 的租户级 `api_key` 密钥，只经模型网关接口维护：`/secrets` 看不到（单条读取、修改、删除均 404），模型供应商的 `secret_id`、实例绑定、Skill / MCP / 插件都不能引用；推理与管理凭据分开保存。实例密钥只由所有者绑定，项目级与成员级密钥只注入有权的实例（D-032）。
 - 实例内：Key 只进入 T3 进程环境变量，不写入家目录文件、进程参数与容器日志；平台自身凭据（Runtime Agent 证书）只有 og-runtime 用户可读。
 
 ## 生产模式启动检查
@@ -146,6 +146,7 @@ M1a 的负向验收。每一项都有自动化测试，任何一项失败都视�
 | 场景 | 期望 | 验证 |
 | --- | --- | --- |
 | 跨租户读写项目、成员、实例、机器、模型供应商（含用 ID 猜测） | 404 | `server/test/authz_integration_test.go` 等各接口的跨租户用例；`make e2e-m1a` |
+| 跨租户读写模型网关的连接、账户、模型目录、路由组与发布版本；引用其他租户的连接作为路由组成员 | 404 / `INVALID_ARGUMENT`；六张表 FORCE RLS | `model_gateway_integration_test.go`、`store` 集成测试 `TestModelGatewayMigration` |
 | 同租户非项目成员访问项目资源；项目成员执行管理操作 | 404 / 403 | `authz` 单元测试矩阵；`project_member_integration_test.go` |
 | 租户管理员 / 超级管理员对他人实例 `:connect`、经 Gateway 进入他人实例 | 403 / 404 | `gateway_auth_integration_test.go`、`instance_proxy_integration_test.go`；`make e2e-m1a` |
 | 转发到实例的请求不含 `X-OpenGent-Authorization`、`og_ticket`、`og_gw` | Runtime 看不到平台凭据 | `instance_proxy_integration_test.go`；`make e2e-m1a`（T3 替身回报） |
@@ -153,7 +154,7 @@ M1a 的负向验收。每一项都有自动化测试，任何一项失败都视�
 | 只有 Cookie 的状态变更请求来自其他来源 | 403 | `gateway_auth_integration_test.go`；`make e2e-m1a` |
 | 会话吊销后 `og_gw` 失效 | 401 | `gateway_auth_integration_test.go` |
 | 所有写操作有审计；`audit_logs` 不能被应用角色修改或删除 | — | 集成测试的审计日志检查；`store` 集成测试 |
-| 日志、错误、审计参数中不出现凭据 | — | `auth_integration_test.go`、`model_provider_integration_test.go`、`secret_integration_test.go`、`runtime_container_integration_test.go` |
+| 日志、错误、审计参数中不出现凭据 | — | `auth_integration_test.go`、`model_provider_integration_test.go`、`model_gateway_integration_test.go`、`secret_integration_test.go`、`runtime_container_integration_test.go` |
 | 生产模式缺少签名密钥或初始密码交付方式 | 拒绝启动 | `internal/config` 与 `internal/app` 测试 |
 
 M1b 新增的负向验收（`docs/archive/plan-m1b-governance.md` 第一节）：

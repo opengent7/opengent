@@ -232,7 +232,7 @@ func providerKeyName(providerType string) string { return "model-provider-" + pr
 // apiKeySecret 加载并校验 secretID 是租户级 api_key 密钥。
 func apiKeySecret(ctx context.Context, q *sqlc.Queries, tenantID, secretID string) (sqlc.Secret, error) {
 	sec, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: tenantID, ID: secretID})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && sec.Type != domain.SecretTypeAPIKey) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (sec.Type != domain.SecretTypeAPIKey || !domain.SecretSelectable(sec.Purpose))) {
 		return sqlc.Secret{}, invalidArgument("secret_id", errors.New("must be a tenant api_key secret"))
 	}
 	return sec, err

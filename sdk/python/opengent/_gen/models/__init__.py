@@ -72,11 +72,36 @@ from .create_mcp_connection_request_access import CreateMcpConnectionRequestAcce
 from .create_mcp_server_request import CreateMcpServerRequest
 from .create_mcp_server_request_kind import CreateMcpServerRequestKind
 from .create_mcp_server_request_scope import CreateMcpServerRequestScope
+from .create_model_catalog_entry_request import CreateModelCatalogEntryRequest
+from .create_model_catalog_entry_request_protocols_item import (
+    CreateModelCatalogEntryRequestProtocolsItem,
+)
+from .create_model_gateway_account_request import CreateModelGatewayAccountRequest
+from .create_model_gateway_account_request_auth_kind import (
+    CreateModelGatewayAccountRequestAuthKind,
+)
+from .create_model_gateway_account_request_status import (
+    CreateModelGatewayAccountRequestStatus,
+)
+from .create_model_gateway_provider_request import CreateModelGatewayProviderRequest
+from .create_model_gateway_provider_request_plugin_key import (
+    CreateModelGatewayProviderRequestPluginKey,
+)
+from .create_model_gateway_provider_request_status import (
+    CreateModelGatewayProviderRequestStatus,
+)
+from .create_model_gateway_provider_request_upstream_provider import (
+    CreateModelGatewayProviderRequestUpstreamProvider,
+)
 from .create_model_provider_request import CreateModelProviderRequest
 from .create_model_provider_request_credential_mode import (
     CreateModelProviderRequestCredentialMode,
 )
 from .create_model_provider_request_type import CreateModelProviderRequestType
+from .create_model_route_group_request import CreateModelRouteGroupRequest
+from .create_model_route_group_request_strategy import (
+    CreateModelRouteGroupRequestStrategy,
+)
 from .create_pool_grant_request import CreatePoolGrantRequest
 from .create_project_request import CreateProjectRequest
 from .create_runtime_request import CreateRuntimeRequest
@@ -239,10 +264,37 @@ from .mcp_stdio_install import McpStdioInstall
 from .mcp_stdio_install_type import McpStdioInstallType
 from .me import Me
 from .member_quota import MemberQuota
+from .model_catalog_entry import ModelCatalogEntry
+from .model_catalog_entry_list import ModelCatalogEntryList
+from .model_catalog_entry_protocols_item import ModelCatalogEntryProtocolsItem
+from .model_catalog_entry_source import ModelCatalogEntrySource
+from .model_gateway_account import ModelGatewayAccount
+from .model_gateway_account_auth_kind import ModelGatewayAccountAuthKind
+from .model_gateway_account_list import ModelGatewayAccountList
+from .model_gateway_account_status import ModelGatewayAccountStatus
+from .model_gateway_provider import ModelGatewayProvider
+from .model_gateway_provider_list import ModelGatewayProviderList
+from .model_gateway_provider_plugin_key import ModelGatewayProviderPluginKey
+from .model_gateway_provider_provider_kind import ModelGatewayProviderProviderKind
+from .model_gateway_provider_status import ModelGatewayProviderStatus
+from .model_gateway_provider_upstream_provider import (
+    ModelGatewayProviderUpstreamProvider,
+)
 from .model_provider import ModelProvider
 from .model_provider_credential_mode import ModelProviderCredentialMode
 from .model_provider_list import ModelProviderList
 from .model_provider_type import ModelProviderType
+from .model_route_group import ModelRouteGroup
+from .model_route_group_list import ModelRouteGroupList
+from .model_route_group_status import ModelRouteGroupStatus
+from .model_route_group_strategy import ModelRouteGroupStrategy
+from .model_route_member import ModelRouteMember
+from .model_route_member_input import ModelRouteMemberInput
+from .model_route_member_input_protocol import ModelRouteMemberInputProtocol
+from .model_route_member_protocol import ModelRouteMemberProtocol
+from .model_route_revision import ModelRouteRevision
+from .model_route_revision_list import ModelRouteRevisionList
+from .model_route_revision_strategy import ModelRouteRevisionStrategy
 from .native_authorization import NativeAuthorization
 from .native_authorization_request import NativeAuthorizationRequest
 from .native_authorization_request_code_challenge_method import (
@@ -295,6 +347,8 @@ from .public_branding import PublicBranding
 from .public_branding_default_locale import PublicBrandingDefaultLocale
 from .publish_agent_version_request import PublishAgentVersionRequest
 from .publish_agent_version_request_channel import PublishAgentVersionRequestChannel
+from .publish_model_route_group_request import PublishModelRouteGroupRequest
+from .publish_model_route_group_response import PublishModelRouteGroupResponse
 from .quota_limits import QuotaLimits
 from .quota_usage import QuotaUsage
 from .quotas import Quotas
@@ -443,9 +497,26 @@ from .update_me_request_locale import UpdateMeRequestLocale
 from .update_member_request import UpdateMemberRequest
 from .update_member_request_role import UpdateMemberRequestRole
 from .update_member_request_status import UpdateMemberRequestStatus
+from .update_model_catalog_entry_request import UpdateModelCatalogEntryRequest
+from .update_model_catalog_entry_request_protocols_item import (
+    UpdateModelCatalogEntryRequestProtocolsItem,
+)
+from .update_model_gateway_account_request import UpdateModelGatewayAccountRequest
+from .update_model_gateway_account_request_status import (
+    UpdateModelGatewayAccountRequestStatus,
+)
+from .update_model_gateway_provider_request import UpdateModelGatewayProviderRequest
+from .update_model_gateway_provider_request_status import (
+    UpdateModelGatewayProviderRequestStatus,
+)
 from .update_model_provider_request import UpdateModelProviderRequest
 from .update_model_provider_request_credential_mode import (
     UpdateModelProviderRequestCredentialMode,
+)
+from .update_model_route_group_request import UpdateModelRouteGroupRequest
+from .update_model_route_group_request_status import UpdateModelRouteGroupRequestStatus
+from .update_model_route_group_request_strategy import (
+    UpdateModelRouteGroupRequestStrategy,
 )
 from .update_project_member_request import UpdateProjectMemberRequest
 from .update_project_member_request_role import UpdateProjectMemberRequestRole
@@ -552,9 +623,20 @@ __all__ = (
     "CreateMcpServerRequest",
     "CreateMcpServerRequestKind",
     "CreateMcpServerRequestScope",
+    "CreateModelCatalogEntryRequest",
+    "CreateModelCatalogEntryRequestProtocolsItem",
+    "CreateModelGatewayAccountRequest",
+    "CreateModelGatewayAccountRequestAuthKind",
+    "CreateModelGatewayAccountRequestStatus",
+    "CreateModelGatewayProviderRequest",
+    "CreateModelGatewayProviderRequestPluginKey",
+    "CreateModelGatewayProviderRequestStatus",
+    "CreateModelGatewayProviderRequestUpstreamProvider",
     "CreateModelProviderRequest",
     "CreateModelProviderRequestCredentialMode",
     "CreateModelProviderRequestType",
+    "CreateModelRouteGroupRequest",
+    "CreateModelRouteGroupRequestStrategy",
     "CreatePoolGrantRequest",
     "CreateProjectRequest",
     "CreateRuntimeRequest",
@@ -706,10 +788,35 @@ __all__ = (
     "McpStdioInstallType",
     "Me",
     "MemberQuota",
+    "ModelCatalogEntry",
+    "ModelCatalogEntryList",
+    "ModelCatalogEntryProtocolsItem",
+    "ModelCatalogEntrySource",
+    "ModelGatewayAccount",
+    "ModelGatewayAccountAuthKind",
+    "ModelGatewayAccountList",
+    "ModelGatewayAccountStatus",
+    "ModelGatewayProvider",
+    "ModelGatewayProviderList",
+    "ModelGatewayProviderPluginKey",
+    "ModelGatewayProviderProviderKind",
+    "ModelGatewayProviderStatus",
+    "ModelGatewayProviderUpstreamProvider",
     "ModelProvider",
     "ModelProviderCredentialMode",
     "ModelProviderList",
     "ModelProviderType",
+    "ModelRouteGroup",
+    "ModelRouteGroupList",
+    "ModelRouteGroupStatus",
+    "ModelRouteGroupStrategy",
+    "ModelRouteMember",
+    "ModelRouteMemberInput",
+    "ModelRouteMemberInputProtocol",
+    "ModelRouteMemberProtocol",
+    "ModelRouteRevision",
+    "ModelRouteRevisionList",
+    "ModelRouteRevisionStrategy",
     "NativeAuthorization",
     "NativeAuthorizationRequest",
     "NativeAuthorizationRequestCodeChallengeMethod",
@@ -760,6 +867,8 @@ __all__ = (
     "PublicBrandingDefaultLocale",
     "PublishAgentVersionRequest",
     "PublishAgentVersionRequestChannel",
+    "PublishModelRouteGroupRequest",
+    "PublishModelRouteGroupResponse",
     "QuotaLimits",
     "Quotas",
     "QuotaUsage",
@@ -902,8 +1011,17 @@ __all__ = (
     "UpdateMemberRequestStatus",
     "UpdateMeRequest",
     "UpdateMeRequestLocale",
+    "UpdateModelCatalogEntryRequest",
+    "UpdateModelCatalogEntryRequestProtocolsItem",
+    "UpdateModelGatewayAccountRequest",
+    "UpdateModelGatewayAccountRequestStatus",
+    "UpdateModelGatewayProviderRequest",
+    "UpdateModelGatewayProviderRequestStatus",
     "UpdateModelProviderRequest",
     "UpdateModelProviderRequestCredentialMode",
+    "UpdateModelRouteGroupRequest",
+    "UpdateModelRouteGroupRequestStatus",
+    "UpdateModelRouteGroupRequestStrategy",
     "UpdateProjectMemberRequest",
     "UpdateProjectMemberRequestRole",
     "UpdateSecretRequest",

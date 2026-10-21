@@ -436,6 +436,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Instances:     instances,
 
 		ModelProviders:    providers,
+		ModelGateway:      service.NewModelGatewayService(db, rec, box),
+		ModelRouteGroups:  service.NewModelRouteGroupService(db, rec, clk),
 		Secrets:           service.NewSecretService(db, rec, box),
 		Snapshots:         snapshots,
 		Capabilities:      caps,
