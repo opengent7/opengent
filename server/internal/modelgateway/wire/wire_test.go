@@ -118,3 +118,12 @@ func TestWriteError(t *testing.T) {
 		}
 	}
 }
+
+// TestEndsWithEvent: only Anthropic and Responses streams always end with a terminal event of their own.
+func TestEndsWithEvent(t *testing.T) {
+	for p, want := range map[Protocol]bool{Anthropic: true, Responses: true, Chat: false, "gemini": false} {
+		if p.EndsWithEvent() != want {
+			t.Errorf("%s: %v", p, !want)
+		}
+	}
+}

@@ -29,3 +29,12 @@ func ParseProtocol(s string) (Protocol, bool) {
 	}
 	return "", false
 }
+
+// EndsWithEvent reports whether a stream of this protocol always ends with its own terminal event: Anthropic's
+// message_stop, a Responses response.completed / response.incomplete / response.failed (or an error event). A
+// stream that reaches EOF without one was cut short. Chat streams have only `data: [DONE]`, which relays (New
+// API among them) add on their own even to a cut stream, and which some upstreams leave out of a whole one:
+// its absence is not read as a cut (a known limit).
+func (p Protocol) EndsWithEvent() bool {
+	return p == Anthropic || p == Responses
+}

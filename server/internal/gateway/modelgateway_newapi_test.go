@@ -200,3 +200,45 @@ func TestModelGatewayNewAPIStreamFailureDoesNotSwitch(t *testing.T) {
 	}
 	assertNoLeak(t, e, ev)
 }
+
+// TestModelGatewayNewAPIStreamWithoutTerminal：New API 的流在回答中途正常结束、没有终止事件时（真实冒烟的形态），按上游协议
+// 判断：Anthropic 缺 message_stop 为流中断——账本 failed / upstream_stream、已读到的 Token 记为 partial，不切换到自有成员；
+// 跨协议（chat 客户端、Anthropic 上游）同样。Chat 上游缺 [DONE] 保持现状（已知限制）：succeeded、usage partial。
+func TestModelGatewayNewAPIStreamWithoutTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		napProtocol wire.Protocol
+		path, body  string
+		status, cls string
+		inputTokens int64
+	}{
+		{"anthropic passthrough", wire.Anthropic, "/m/anthropic/v1/messages", mgPrompt, "failed", "upstream_stream", 31},
+		{
+			"chat client, anthropic upstream", wire.Anthropic, "/m/chat/v1/chat/completions",
+			`{"model":"claude-slug","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`, "failed", "upstream_stream", 31,
+		},
+		{
+			"chat passthrough without [DONE]", wire.Chat, "/m/chat/v1/chat/completions",
+			`{"model":"claude-slug","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`, "succeeded", "none", 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, fake, seen, _, sink := newNewAPIEnv(t, tc.napProtocol, true, false)
+			fake.Fail(napModel, newapitest.Failure{EndWithoutTerminal: true})
+			if status, _ := mgPost(t, e, tc.path, tc.body); status != http.StatusOK {
+				t.Fatalf("status %d", status)
+			}
+			ev := nextEvent(t, sink)
+			if ev.ProviderID != "mgw_nap" || ev.Status != tc.status || ev.ErrorClass != tc.cls ||
+				ev.UsageStatus != "partial" || tc.inputTokens != 0 && ev.InputTokens != tc.inputTokens {
+				t.Fatalf("event %+v", ev)
+			}
+			select {
+			case s := <-seen:
+				t.Fatalf("replayed on the native member after the first byte: %+v", s)
+			default:
+			}
+			assertNoLeak(t, e, ev)
+		})
+	}
+}
