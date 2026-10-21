@@ -177,8 +177,26 @@
       "deprecate": "Deprecated",
       "block": "Runtime {version} blocked"
     },
-    "trustedIssuer": "Accepts platform connect assertions (trusted issuer)",
-    "trustedIssuerHelp": "Turn on when the image's t3 includes the trusted issuer (R9): member connections get credentials signed by the platform instead of og-init in the instance."
+    "features": {
+      "label": "Features",
+      "help": "Select what the image actually includes. Features cannot be changed after registration.",
+      "none": "—",
+      "mcpNeedsTrustedIssuer": "MCP connect assertions also require the trusted issuer feature; the server may reject the registration otherwise.",
+      "items": {
+        "trusted_issuer": {
+          "label": "Trusted issuer",
+          "help": "T3 accepts connect assertions signed by the platform, so member connections no longer need pairing credentials from og-init in the instance."
+        },
+        "mcp_assertion": {
+          "label": "MCP connect assertion",
+          "help": "The instance can be used as an MCP endpoint. Requires the trusted issuer feature."
+        },
+        "acp_qwen_code": {
+          "label": "Qwen Code (ACP)",
+          "help": "The image includes the Qwen Code wrapper script and adapter."
+        }
+      }
+    }
   },
   "audit": {
     "title": "Cross-tenant audit",
