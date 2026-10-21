@@ -43,10 +43,11 @@ var (
 	_ gateway.AttemptRecorder = (*LLMUsageService)(nil)
 )
 
-// StartAttempt 实现 gateway.AttemptRecorder：在尝试所属租户的作用域内写入一条 dispatching 记录（调用上游之前）。
+// StartAttempt 实现 gateway.AttemptRecorder：在尝试所属租户的作用域内写入一条 dispatching 记录（调用上游之前）。外部连接的
+// 尝试没有 OpenGent 账户，account_id 写为空字符串。
 func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttempt) error {
 	if a.TenantID == "" || a.ProjectID == "" || a.UserID == "" || a.InstanceID == "" || a.RequestID == "" || a.AttemptID == "" ||
-		a.RouteGroupID == "" || a.RevisionID == "" || a.ProviderID == "" || a.AccountID == "" || a.RequestedModel == "" ||
+		a.RouteGroupID == "" || a.RevisionID == "" || a.ProviderID == "" || a.RequestedModel == "" ||
 		a.AttemptNo < 1 || a.AttemptNo > math.MaxInt32 || a.StartedAt.IsZero() ||
 		(a.TargetScope != domain.LLMTargetTenant && a.TargetScope != domain.LLMTargetPlatform) {
 		return domain.ErrInvalidLLMRequest

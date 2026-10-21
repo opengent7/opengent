@@ -36,6 +36,7 @@ type AttemptRecorder interface {
 }
 
 // ModelAttempt 是一次上游尝试开始时的元数据：归属、路由组与版本、连接与账户、请求的模型 slug。不含正文、请求头与凭据。
+// 外部连接的尝试 AccountID 为空（凭据在连接上，外部账户池由后端调度）。
 type ModelAttempt struct {
 	AttemptID string
 	RequestID string
@@ -77,7 +78,8 @@ type ModelGateway struct {
 	Limits wire.Limits
 	// Routes 解析路由组与账户凭据（service 层实现）；为 nil 时开关打开也只鉴权，之后一律 404。
 	Routes ModelRouteResolver
-	// Plugins 按 plugin_key 注册的插件（阶段 1 只有自有内核 native.PluginKey）；没有插件的连接不参与路由。
+	// Plugins 按 plugin_key 注册的插件（自有内核 native.PluginKey 与外部 connector，如 cliproxyapi.PluginKey）；没有
+	// 注册插件的连接不参与路由。
 	Plugins map[string]modelgateway.Plugin
 	// Registry 持有按租户隔离的路由状态（冷却、轮转、并发、每分钟请求数、会话粘连）。为 nil 时每个请求使用新的状态。
 	Registry *route.Registry
@@ -302,6 +304,7 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		res, err := g.Plugins[c.PluginKey].Call(ctx, modelgateway.CallRequest{
 			Upstream: modelgateway.Upstream{BaseURL: rt.BaseURLs[c.ProviderID], Protocol: c.Protocol, Model: c.BackendModel, Credential: cred},
 			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: body, Meta: meta,
+			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID,
 		}, cw)
 		last = res
 		if g.Attempts != nil {

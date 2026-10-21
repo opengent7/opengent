@@ -103,10 +103,15 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 			if !ok || !catalogServes(entries, m) {
 				continue
 			}
-			out.Members = append(out.Members, route.Member{
+			member := route.Member{
 				ProviderID: m.ProviderID, PluginKey: p.PluginKey, Protocol: wire.Protocol(m.Protocol), BackendModel: m.BackendModel,
 				Priority: m.Priority, Weight: m.Weight, Accounts: byProvider[m.ProviderID],
-			})
+			}
+			if p.ProviderKind == domain.GatewayKindExternal {
+				// an external connection's inference credential is on the connection; its accounts are the backend's
+				member.Accounts, member.ConnectionCredential = nil, true
+			}
+			out.Members = append(out.Members, member)
 		}
 		return nil
 	})
@@ -128,15 +133,18 @@ func catalogServes(entries []sqlc.ListModelRouteCatalogEntriesRow, m domain.Rout
 	return false
 }
 
-// gatewayBaseURL is a native connection's upstream base: its own address, else its vendor's official one.
-// External connections have none here (their connectors are not registered in phase 1).
+// gatewayBaseURL is a connection's base for inference: a native connection's own upstream address, else its
+// vendor's official one; an external connection's inference address (never its management address).
 func gatewayBaseURL(p sqlc.ListModelRouteProvidersRow) (*url.URL, bool) {
-	if p.PluginKey != domain.GatewayPluginOpenGent {
-		return nil, false
-	}
-	raw := p.UpstreamBaseUrl
-	if raw == "" {
-		raw = gatewayOfficialBaseURLs[p.UpstreamProvider]
+	var raw string
+	switch {
+	case p.ProviderKind == domain.GatewayKindExternal:
+		raw = p.InferenceBaseUrl
+	case p.PluginKey == domain.GatewayPluginOpenGent:
+		raw = p.UpstreamBaseUrl
+		if raw == "" {
+			raw = gatewayOfficialBaseURLs[p.UpstreamProvider]
+		}
 	}
 	u, err := url.Parse(raw)
 	if raw == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -146,10 +154,18 @@ func gatewayBaseURL(p sqlc.ListModelRouteProvidersRow) (*url.URL, bool) {
 }
 
 // ModelCredential 实现 gateway.ModelRouteResolver：在租户作用域内读取账户的上游凭据密文（账户与连接启用、密钥用途为
-// upstream_credential），以 Secret Box 按密钥的用途绑定解密。明文只返回给本次尝试，不缓存、不记录。
+// upstream_credential），以 Secret Box 按密钥的用途绑定解密。accountID 为空时是外部连接自身的推理凭据（连接启用、
+// 密钥用途为 backend_inference；管理凭据从不用于推理）。明文只返回给本次尝试，不缓存、不记录。
 func (s *CredentialService) ModelCredential(ctx context.Context, tenantID, providerID, accountID string) (modelgateway.Credential, error) {
 	var row sqlc.GetModelGatewayAccountCredentialRow
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		if accountID == "" {
+			c, err := q.GetModelGatewayConnectionCredential(ctx, sqlc.GetModelGatewayConnectionCredentialParams{
+				TenantID: tenantID, ProviderID: providerID,
+			})
+			row = sqlc.GetModelGatewayAccountCredentialRow(c)
+			return err
+		}
 		var err error
 		row, err = q.GetModelGatewayAccountCredential(ctx, sqlc.GetModelGatewayAccountCredentialParams{
 			TenantID: tenantID, ProviderID: providerID, AccountID: accountID,
@@ -160,11 +176,11 @@ func (s *CredentialService) ModelCredential(ctx context.Context, tenantID, provi
 		return modelgateway.Credential{}, gateway.ErrCredentialDenied
 	}
 	if err != nil {
-		return modelgateway.Credential{}, fmt.Errorf("load credential of account %s: %w", accountID, err)
+		return modelgateway.Credential{}, fmt.Errorf("load credential of %s/%s: %w", providerID, accountID, err)
 	}
 	key, err := s.box.Open(row.ValueEnc, secretPurpose(tenantID, row.SecretID))
 	if err != nil {
-		return modelgateway.Credential{}, fmt.Errorf("decrypt credential of account %s: %w", accountID, err)
+		return modelgateway.Credential{}, fmt.Errorf("decrypt credential of %s/%s: %w", providerID, accountID, err)
 	}
 	cred := modelgateway.Credential{Value: string(key)}
 	clear(key)

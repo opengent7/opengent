@@ -85,8 +85,8 @@ JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published
 WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slug') AND g.status = 'published';
 
 -- name: ListModelRouteProviders :many
--- 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。
-SELECT id, plugin_key, upstream_provider, upstream_base_url, status, allowed_project_ids
+-- 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
+SELECT id, plugin_key, provider_kind, upstream_provider, upstream_base_url, inference_base_url, status, allowed_project_ids
 FROM model_gateway_providers
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('provider_ids')::text[]);
 
@@ -112,3 +112,11 @@ JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provide
 JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
 WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.provider_id = sqlc.arg('provider_id') AND a.id = sqlc.arg('account_id')
   AND a.status = 'active' AND p.status = 'active' AND s.purpose = 'upstream_credential';
+
+-- name: GetModelGatewayConnectionCredential :one
+-- 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
+SELECT s.id AS secret_id, s.value_enc
+FROM model_gateway_providers p
+JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.inference_secret_id
+WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')
+  AND p.provider_kind = 'external_connector' AND p.status = 'active' AND s.purpose = 'backend_inference';

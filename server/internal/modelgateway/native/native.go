@@ -3,6 +3,9 @@
 // model 与认证头），不同时经 modelgateway/translate 在内存中做协议转换（D-078）；流式与非流式都支持，用量由
 // modelgateway/meter 从上游原始字节提取（D-076 白名单）。
 //
+// 外部 connector（modelgateway/connector）复用同一数据通道：经 Options.UserAgent 与 Options.RequestHeaders 设置自己的
+// User-Agent 与关联头，认证头由 connector 固定（Credential.Header）。
+//
 // 正文红线：请求与响应正文只在内存中读取与改写，不进入 CallResult、日志与错误；上游的错误正文只在内存中按错误类型
 // 分类，不回显给客户端（由 Host 用 WriteError 写 OpenGent 的固定文案）。
 //
@@ -52,21 +55,31 @@ type Options struct {
 	Logger *slog.Logger
 	// ProbeTimeout 是 ValidateConnection / Health 的上限；0 时为 10 秒。
 	ProbeTimeout time.Duration
+	// UserAgent 是发往上游的 User-Agent；为空时为 opengent-model-gateway/<Version>。
+	UserAgent string
+	// RequestHeaders 返回本次调用要追加到上游请求上的头（外部 connector 用它发请求 / 尝试的关联 ID）；nil 时不追加。
+	// 只能是不透明的元数据：不得包含正文派生的内容与凭据（认证头由 setAuth 写入，这里写的同名头会被覆盖）。
+	RequestHeaders func(req modelgateway.CallRequest) http.Header
 }
 
 // Plugin 是自有内核。它不保存任何请求之间的状态（路由、账户与粘连状态由 Host 按租户持有）。
 type Plugin struct {
-	client *http.Client
-	clock  clock.Clock
-	logger *slog.Logger
-	probe  time.Duration
+	client  *http.Client
+	clock   clock.Clock
+	logger  *slog.Logger
+	probe   time.Duration
+	agent   string
+	headers func(modelgateway.CallRequest) http.Header
 }
 
 var _ modelgateway.Plugin = (*Plugin)(nil)
 
 // New 创建自有内核插件。
 func New(opt Options) *Plugin {
-	p := &Plugin{client: opt.Client, clock: opt.Clock, logger: opt.Logger, probe: opt.ProbeTimeout}
+	p := &Plugin{client: opt.Client, clock: opt.Clock, logger: opt.Logger, probe: opt.ProbeTimeout, agent: opt.UserAgent, headers: opt.RequestHeaders}
+	if p.agent == "" {
+		p.agent = "opengent-model-gateway/" + Version
+	}
 	if p.client == nil {
 		p.client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
@@ -130,7 +143,7 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // whatever ends the call ends the upstream's request with it
-	res, err := p.send(ctx, method, up, req.Path, req.Query, req.Header, body, req.Meta.Stream)
+	res, err := p.send(ctx, method, up, req.Path, req.Query, req.Header, p.extra(req), body, req.Meta.Stream)
 	if err != nil {
 		return modelgateway.CallResult{}, err
 	}
@@ -198,7 +211,7 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// the client's own anthropic-* headers are for its protocol, not the upstream's
-	res, err := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, body, true)
+	res, err := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, p.extra(req), body, true)
 	clear(body)
 	if err != nil {
 		return modelgateway.CallResult{}, err
@@ -252,11 +265,20 @@ func (p *Plugin) streamError(ctx context.Context, err error) error {
 	return modelgateway.NewError(modelgateway.ErrorUpstreamStream, http.StatusOK, nil)
 }
 
+// extra is the headers Options.RequestHeaders adds to this call's upstream request (none by default).
+func (p *Plugin) extra(req modelgateway.CallRequest) http.Header {
+	if p.headers == nil {
+		return nil
+	}
+	return p.headers(req)
+}
+
 // send makes the upstream request: rest joined under the upstream's base, the one credential header, the
-// client's anthropic-version / anthropic-beta to an Anthropic upstream; no other client header goes on (its
-// placeholder credential, cookies and client fingerprints stay behind). Errors carry no address or body.
+// client's anthropic-version / anthropic-beta to an Anthropic upstream, the plugin's own extra headers; no
+// other client header goes on (its placeholder credential, cookies and client fingerprints stay behind).
+// Errors carry no address or body.
 func (p *Plugin) send(ctx context.Context, method string, up modelgateway.Upstream, rest, query string,
-	in http.Header, body []byte, stream bool,
+	in, extra http.Header, body []byte, stream bool,
 ) (*http.Response, error) {
 	if _, ok := wire.ParseProtocol(string(up.Protocol)); !ok || up.BaseURL == nil {
 		return nil, modelgateway.ErrUnsupported
@@ -281,7 +303,10 @@ func (p *Plugin) send(ctx context.Context, method string, up modelgateway.Upstre
 	} else {
 		r.Header.Set("Accept", "application/json")
 	}
-	r.Header.Set("User-Agent", "opengent-model-gateway/"+Version)
+	for k, v := range extra {
+		r.Header[http.CanonicalHeaderKey(k)] = append([]string(nil), v...)
+	}
+	r.Header.Set("User-Agent", p.agent)
 	if up.Protocol == wire.Anthropic {
 		v := ""
 		if in != nil {
@@ -399,7 +424,7 @@ func (p *Plugin) Health(ctx context.Context, up modelgateway.Upstream) (modelgat
 func (p *Plugin) probeModels(ctx context.Context, up modelgateway.Upstream) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.probe)
 	defer cancel()
-	res, err := p.send(ctx, http.MethodGet, up, "v1/models", "", nil, nil, false)
+	res, err := p.send(ctx, http.MethodGet, up, "v1/models", "", nil, nil, nil, false)
 	if err != nil {
 		return 0, err
 	}

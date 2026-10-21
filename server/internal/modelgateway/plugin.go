@@ -37,6 +37,23 @@ const (
 	ConnectionExternalService ConnectionMode = "external_service"
 )
 
+// 插件能力名（manifest 的 capabilities，plan §6.1）。数据通道的 inference / health 是契约的最小要求；其余是可选的
+// 管理或计量能力，没有在 Capabilities 中声明的一律视为 unsupported（不以空列表或 0 伪装成功）。
+const (
+	CapabilityInference    = "inference"
+	CapabilityHealth       = "health"
+	CapabilityModels       = "models"
+	CapabilityAccountsRead = "accounts.read"
+	CapabilityOAuth        = "oauth"
+	CapabilityUsageRead    = "usage.read"
+)
+
+// 能力状态（Manifest.CapabilityStatus）。
+const (
+	CapabilitySupported   = "supported"
+	CapabilityUnsupported = "unsupported"
+)
+
 // Manifest 是插件的注册信息（plan §6.1）。有效能力 = 声明 ∩ 已验证版本能力 ∩ 租户配置权限，由 Host 计算。
 type Manifest struct {
 	PluginKey               string          `json:"plugin_key"`
@@ -50,6 +67,19 @@ type Manifest struct {
 	CredentialPurposes      []string        `json:"credential_purposes"`
 	SupportedProtocols      []wire.Protocol `json:"supported_protocols"`
 	BackendCompatibilityRef string          `json:"backend_compatibility_ref,omitempty"`
+	// BackendVersions 是外部 connector 已验证的后端版本（tag）；native 为空。
+	BackendVersions []string `json:"backend_versions,omitempty"`
+}
+
+// CapabilityStatus 返回能力的状态：只有 Capabilities 中声明的是 supported；OptionalCapabilities 是尚未逐格验收的
+// 候选能力，与未声明的能力一样是 unsupported。
+func (m Manifest) CapabilityStatus(capability string) string {
+	for _, c := range m.Capabilities {
+		if c == capability {
+			return CapabilitySupported
+		}
+	}
+	return CapabilityUnsupported
 }
 
 // Credential 是本次调用授权的上游凭据。Value 是明文，只在本次调用中使用；String / GoString / LogValue 都不输出它，
@@ -97,6 +127,10 @@ type CallRequest struct {
 	Header http.Header
 	Body   []byte
 	Meta   meter.RequestMeta
+	// RequestID / AttemptID 是 Host 的请求与本次尝试的标识（llm_usage_events / llm_attempts），只是不透明 ID。外部
+	// connector 把它们作为关联头发给外部后端，供崩溃后的对账（plan §4.1 第 5 步）；自有内核不发给供应商。
+	RequestID string
+	AttemptID string
 }
 
 // CallResult 是一次调用的终态元数据（不含正文）。
