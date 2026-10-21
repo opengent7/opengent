@@ -13,8 +13,8 @@ import (
 
 const createModelCatalogEntry = `-- name: CreateModelCatalogEntry :one
 INSERT INTO model_catalog_entries (id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name,
-                                   protocols, context_tokens, source, enabled, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                                   protocols, context_tokens, source, enabled, created_by, price_snapshot)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at
 `
 
@@ -31,6 +31,7 @@ type CreateModelCatalogEntryParams struct {
 	Source          string
 	Enabled         bool
 	CreatedBy       pgtype.Text
+	PriceSnapshot   []byte
 }
 
 func (q *Queries) CreateModelCatalogEntry(ctx context.Context, arg CreateModelCatalogEntryParams) (ModelCatalogEntry, error) {
@@ -47,6 +48,7 @@ func (q *Queries) CreateModelCatalogEntry(ctx context.Context, arg CreateModelCa
 		arg.Source,
 		arg.Enabled,
 		arg.CreatedBy,
+		arg.PriceSnapshot,
 	)
 	var i ModelCatalogEntry
 	err := row.Scan(
@@ -852,8 +854,9 @@ SET model_slug = $1,
     protocols = $3::text[],
     context_tokens = $4,
     enabled = $5,
+    price_snapshot = $6,
     updated_at = now()
-WHERE tenant_id = $6 AND provider_id = $7 AND id = $8
+WHERE tenant_id = $7 AND provider_id = $8 AND id = $9
 RETURNING id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at
 `
 
@@ -863,6 +866,7 @@ type UpdateModelCatalogEntryParams struct {
 	Protocols     []string
 	ContextTokens pgtype.Int4
 	Enabled       bool
+	PriceSnapshot []byte
 	TenantID      string
 	ProviderID    string
 	ID            string
@@ -876,6 +880,7 @@ func (q *Queries) UpdateModelCatalogEntry(ctx context.Context, arg UpdateModelCa
 		arg.Protocols,
 		arg.ContextTokens,
 		arg.Enabled,
+		arg.PriceSnapshot,
 		arg.TenantID,
 		arg.ProviderID,
 		arg.ID,

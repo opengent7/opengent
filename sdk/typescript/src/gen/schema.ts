@@ -323,6 +323,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/me/llm-usage": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 我的 LLM 用量
+     * @description 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+     *     任何租户成员都可以查看；可按自己所属的项目筛选。
+     *     错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+     */
+    get: operations["getMyLlmUsage"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/me/api-tokens": {
     parameters: {
       query?: never;
@@ -3745,6 +3767,7 @@ export interface paths {
      * 发布后端模型到模型目录
      * @description 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
      *     `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+     *     `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
      */
     post: operations["createModelCatalogEntry"];
@@ -3785,7 +3808,7 @@ export interface paths {
     head?: never;
     /**
      * 修改模型目录条目
-     * @description 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     * @description 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     patch: operations["updateModelCatalogEntry"];
     trace?: never;
@@ -4694,6 +4717,76 @@ export interface paths {
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
      */
     get: operations["exportUsageReport"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/usage/llm": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * LLM 用量总览
+     * @description 当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
+     *     Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
+     *     最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
+     *     `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+     *     内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+     */
+    get: operations["getLlmUsageOverview"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/usage/llm/report": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * LLM 用量报表
+     * @description 按成员、项目、供应商（模型网关连接或单连接模型供应商）、模型（请求的模型名）、路由组或日期汇总一段日期内的 LLM 请求，
+     *     按请求数降序（日期升序）。没有供应商 / 模型 / 路由组的请求（例如未路由的拒绝、代换路径没有路由组）的 `key` 为空字符串。
+     *     不含账户维度，不返回外部账户标识。范围与费用可见性同 `getLlmUsageOverview`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+     */
+    get: operations["getLlmUsageReport"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/usage/llm/report/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 导出 LLM 用量报表（CSV）
+     * @description 与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+     *     出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+     */
+    get: operations["exportLlmUsageReport"];
     put?: never;
     post?: never;
     delete?: never;
@@ -7345,6 +7438,107 @@ export interface components {
        */
       snapshot_storage_gib_hours: number;
     };
+    /**
+     * @description 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
+     *     互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
+     */
+    ModelPrice: {
+      /**
+       * @description ISO 4217 币种代码，默认 USD
+       * @example USD
+       */
+      currency: string;
+      /** @example 3 */
+      input_per_mtok: string;
+      /** @example 15 */
+      output_per_mtok: string;
+      /** @example 0.3 */
+      cache_read_per_mtok?: string;
+      /** @example 3.75 */
+      cache_write_per_mtok?: string;
+    };
+    /** @description 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。 */
+    LlmUsageMetrics: {
+      /**
+       * Format: int64
+       * @description 业务请求数（按请求终态计，失败切换不重复计数）
+       */
+      request_count: number;
+      /** Format: int64 */
+      failed_count: number;
+      /** Format: int64 */
+      denied_count: number;
+      /** Format: int64 */
+      aborted_count: number;
+      /** Format: int64 */
+      usage_reported_count: number;
+      /** Format: int64 */
+      input_tokens: number;
+      /** Format: int64 */
+      output_tokens: number;
+      /** Format: int64 */
+      cache_read_tokens: number;
+      /** Format: int64 */
+      cache_write_tokens: number;
+      /** Format: double */
+      avg_latency_ms: number;
+    };
+    LlmCostTotal: {
+      currency: string;
+      /** @description 估算金额（十进制字符串，最多 12 位小数） */
+      amount: string;
+      /**
+       * Format: int64
+       * @description 有估算费用的请求数
+       */
+      request_count: number;
+    };
+    /** @description 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。 */
+    LlmUsageCost: {
+      estimated: components["schemas"]["LlmCostTotal"][];
+      /**
+       * Format: int64
+       * @description 没有估算费用的请求（没有价格、没有报告用量、缺少缓存价格或代换路径），费用未知
+       */
+      unpriced_request_count: number;
+    };
+    LlmUsageReportRow: {
+      key: string;
+      label: string;
+      metrics: components["schemas"]["LlmUsageMetrics"];
+      cost?: components["schemas"]["LlmUsageCost"];
+    };
+    LlmUsageReport: {
+      /** @enum {string} */
+      group_by: "member" | "project" | "provider" | "model" | "route_group" | "day";
+      /** Format: date */
+      from: string;
+      /** Format: date */
+      to: string;
+      tz: string;
+      /** @description 是否返回了估算费用 */
+      cost_visible: boolean;
+      items: components["schemas"]["LlmUsageReportRow"][];
+      totals: components["schemas"]["LlmUsageMetrics"];
+      total_cost?: components["schemas"]["LlmUsageCost"];
+    };
+    LlmUsageDay: {
+      /** Format: date */
+      date: string;
+      metrics: components["schemas"]["LlmUsageMetrics"];
+      cost?: components["schemas"]["LlmUsageCost"];
+    };
+    LlmUsageOverview: {
+      /** Format: date */
+      from: string;
+      /** Format: date */
+      to: string;
+      tz: string;
+      cost_visible: boolean;
+      totals: components["schemas"]["LlmUsageMetrics"];
+      total_cost?: components["schemas"]["LlmUsageCost"];
+      daily: components["schemas"]["LlmUsageDay"][];
+    };
     UsageReportRow: {
       /** @description 分组的 ID（实例规格时为规格的 key）；没有执行目标的记录为空字符串 */
       key: string;
@@ -7641,6 +7835,7 @@ export interface components {
        * @description 上下文长度；省略表示未知
        */
       context_tokens?: number;
+      price?: components["schemas"]["ModelPrice"];
       /** @enum {string} */
       source: "manual" | "discovered";
       enabled: boolean;
@@ -7662,6 +7857,7 @@ export interface components {
       /** Format: int64 */
       context_tokens?: number;
       enabled?: boolean;
+      price?: components["schemas"]["ModelPrice"];
     };
     UpdateModelCatalogEntryRequest: {
       model_slug?: string;
@@ -7670,6 +7866,9 @@ export interface components {
       /** Format: int64 */
       context_tokens?: number;
       enabled?: boolean;
+      price?: components["schemas"]["ModelPrice"];
+      /** @description 为 true 时删除价格（之后的请求不计价）；不能与 `price` 同时提供 */
+      clear_price?: boolean;
     };
     ModelRouteMember: {
       provider_id: string;
@@ -8354,6 +8553,14 @@ export interface components {
     AuditResourceID: string;
     AuditResult: "success" | "failure";
     ServiceAccountPath: string;
+    LlmUsageGroupBy: "member" | "project" | "provider" | "model" | "route_group" | "day";
+    /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
+    LlmUsageFrom: string;
+    /** @description 结束日期（含），默认今天；范围最长 366 天 */
+    LlmUsageTo: string;
+    /** @description IANA 时区名，默认 UTC */
+    LlmUsageTz: string;
+    LlmUsageProject: string;
     /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
     TenantHeader: string;
     /** @description 租户 ID 或 slug */
@@ -9046,6 +9253,61 @@ export interface operations {
       401: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  getMyLlmUsage: {
+    parameters: {
+      query?: {
+        /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
+        from?: components["parameters"]["LlmUsageFrom"];
+        /** @description 结束日期（含），默认今天；范围最长 366 天 */
+        to?: components["parameters"]["LlmUsageTo"];
+        /** @description IANA 时区名，默认 UTC */
+        tz?: components["parameters"]["LlmUsageTz"];
+        project_id?: components["parameters"]["LlmUsageProject"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 本人的用量 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "from": "2026-10-16",
+           *       "to": "2026-10-22",
+           *       "tz": "Asia/Shanghai",
+           *       "cost_visible": false,
+           *       "totals": {
+           *         "request_count": 12,
+           *         "failed_count": 1,
+           *         "denied_count": 0,
+           *         "aborted_count": 0,
+           *         "usage_reported_count": 11,
+           *         "input_tokens": 21000,
+           *         "output_tokens": 4800,
+           *         "cache_read_tokens": 90000,
+           *         "cache_write_tokens": 1200,
+           *         "avg_latency_ms": 2050
+           *       },
+           *       "daily": []
+           *     }
+           */
+          "application/json": components["schemas"]["LlmUsageOverview"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   listMyAPITokens: {
@@ -19429,6 +19691,188 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          "text/csv": string;
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getLlmUsageOverview: {
+    parameters: {
+      query?: {
+        /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
+        from?: components["parameters"]["LlmUsageFrom"];
+        /** @description 结束日期（含），默认今天；范围最长 366 天 */
+        to?: components["parameters"]["LlmUsageTo"];
+        /** @description IANA 时区名，默认 UTC */
+        tz?: components["parameters"]["LlmUsageTz"];
+        project_id?: components["parameters"]["LlmUsageProject"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 总览 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "from": "2026-10-01",
+           *       "to": "2026-10-22",
+           *       "tz": "Asia/Shanghai",
+           *       "cost_visible": true,
+           *       "totals": {
+           *         "request_count": 120,
+           *         "failed_count": 3,
+           *         "denied_count": 1,
+           *         "aborted_count": 0,
+           *         "usage_reported_count": 116,
+           *         "input_tokens": 210000,
+           *         "output_tokens": 48000,
+           *         "cache_read_tokens": 900000,
+           *         "cache_write_tokens": 12000,
+           *         "avg_latency_ms": 2140.5
+           *       },
+           *       "total_cost": {
+           *         "estimated": [
+           *           {
+           *             "currency": "USD",
+           *             "amount": "1.6155",
+           *             "request_count": 116
+           *           }
+           *         ],
+           *         "unpriced_request_count": 4
+           *       },
+           *       "daily": []
+           *     }
+           */
+          "application/json": components["schemas"]["LlmUsageOverview"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getLlmUsageReport: {
+    parameters: {
+      query: {
+        group_by: components["parameters"]["LlmUsageGroupBy"];
+        /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
+        from?: components["parameters"]["LlmUsageFrom"];
+        /** @description 结束日期（含），默认今天；范围最长 366 天 */
+        to?: components["parameters"]["LlmUsageTo"];
+        /** @description IANA 时区名，默认 UTC */
+        tz?: components["parameters"]["LlmUsageTz"];
+        project_id?: components["parameters"]["LlmUsageProject"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 报表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "group_by": "member",
+           *       "from": "2026-10-01",
+           *       "to": "2026-10-22",
+           *       "tz": "UTC",
+           *       "cost_visible": false,
+           *       "items": [
+           *         {
+           *           "key": "usr_01JABCDEF",
+           *           "label": "Alice <alice@example.com>",
+           *           "metrics": {
+           *             "request_count": 80,
+           *             "failed_count": 2,
+           *             "denied_count": 0,
+           *             "aborted_count": 0,
+           *             "usage_reported_count": 78,
+           *             "input_tokens": 150000,
+           *             "output_tokens": 30000,
+           *             "cache_read_tokens": 600000,
+           *             "cache_write_tokens": 8000,
+           *             "avg_latency_ms": 1980
+           *           }
+           *         }
+           *       ],
+           *       "totals": {
+           *         "request_count": 80,
+           *         "failed_count": 2,
+           *         "denied_count": 0,
+           *         "aborted_count": 0,
+           *         "usage_reported_count": 78,
+           *         "input_tokens": 150000,
+           *         "output_tokens": 30000,
+           *         "cache_read_tokens": 600000,
+           *         "cache_write_tokens": 8000,
+           *         "avg_latency_ms": 1980
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["LlmUsageReport"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  exportLlmUsageReport: {
+    parameters: {
+      query: {
+        group_by: components["parameters"]["LlmUsageGroupBy"];
+        /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
+        from?: components["parameters"]["LlmUsageFrom"];
+        /** @description 结束日期（含），默认今天；范围最长 366 天 */
+        to?: components["parameters"]["LlmUsageTo"];
+        /** @description IANA 时区名，默认 UTC */
+        tz?: components["parameters"]["LlmUsageTz"];
+        project_id?: components["parameters"]["LlmUsageProject"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description CSV */
+      200: {
+        headers: {
+          "Content-Disposition"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example project,label,request_count,failed_count,denied_count,aborted_count,usage_reported_count,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,avg_latency_ms,estimated_cost_USD,unpriced_request_count
+           *     prj_01JABCDEF,web,80,2,0,0,78,150000,30000,600000,8000,1980.0,0.93,2
+           */
           "text/csv": string;
         };
       };

@@ -1,23 +1,30 @@
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    Union,
-    cast,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.update_model_catalog_entry_request_protocols_item import (
-    UpdateModelCatalogEntryRequestProtocolsItem,
+  UpdateModelCatalogEntryRequestProtocolsItem,
 )
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.model_price import ModelPrice
+
+
+
+
 
 T = TypeVar("T", bound="UpdateModelCatalogEntryRequest")
 
@@ -32,6 +39,9 @@ class UpdateModelCatalogEntryRequest:
             protocols (Union[Unset, list[UpdateModelCatalogEntryRequestProtocolsItem]]):
             context_tokens (Union[Unset, int]):
             enabled (Union[Unset, bool]):
+            price (Union[Unset, ModelPrice]): 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
+                互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
+            clear_price (Union[Unset, bool]): 为 true 时删除价格（之后的请求不计价）；不能与 `price` 同时提供
      """
 
     model_slug: Union[Unset, str] = UNSET
@@ -39,6 +49,8 @@ class UpdateModelCatalogEntryRequest:
     protocols: Union[Unset, list[UpdateModelCatalogEntryRequestProtocolsItem]] = UNSET
     context_tokens: Union[Unset, int] = UNSET
     enabled: Union[Unset, bool] = UNSET
+    price: Union[Unset, 'ModelPrice'] = UNSET
+    clear_price: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -46,6 +58,7 @@ class UpdateModelCatalogEntryRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_price import ModelPrice
         model_slug = self.model_slug
 
         display_name = self.display_name
@@ -63,6 +76,12 @@ class UpdateModelCatalogEntryRequest:
 
         enabled = self.enabled
 
+        price: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.price, Unset):
+            price = self.price.to_dict()
+
+        clear_price = self.clear_price
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -78,6 +97,10 @@ class UpdateModelCatalogEntryRequest:
             field_dict["context_tokens"] = context_tokens
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
+        if price is not UNSET:
+            field_dict["price"] = price
+        if clear_price is not UNSET:
+            field_dict["clear_price"] = clear_price
 
         return field_dict
 
@@ -85,6 +108,7 @@ class UpdateModelCatalogEntryRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_price import ModelPrice
         d = dict(src_dict)
         model_slug = d.pop("model_slug", UNSET)
 
@@ -104,12 +128,26 @@ class UpdateModelCatalogEntryRequest:
 
         enabled = d.pop("enabled", UNSET)
 
+        _price = d.pop("price", UNSET)
+        price: Union[Unset, ModelPrice]
+        if isinstance(_price,  Unset):
+            price = UNSET
+        else:
+            price = ModelPrice.from_dict(_price)
+
+
+
+
+        clear_price = d.pop("clear_price", UNSET)
+
         update_model_catalog_entry_request = cls(
             model_slug=model_slug,
             display_name=display_name,
             protocols=protocols,
             context_tokens=context_tokens,
             enabled=enabled,
+            price=price,
+            clear_price=clear_price,
         )
 
 

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -199,7 +200,7 @@ func (a *API) CreateModelCatalogEntry(ctx context.Context, req gen.CreateModelCa
 	protocols := strs(b.Protocols)
 	e, err := a.ModelGateway.CreateCatalogEntry(ctx, req.Provider, service.CatalogEntryInput{
 		BackendModel: b.BackendModel, BackendRouteRef: deref(b.BackendRouteRef), ModelSlug: &b.ModelSlug, DisplayName: b.DisplayName,
-		Protocols: &protocols, ContextTokens: b.ContextTokens, Enabled: b.Enabled,
+		Protocols: &protocols, ContextTokens: b.ContextTokens, Enabled: b.Enabled, Price: modelPriceIn(b.Price),
 	})
 	if err != nil {
 		return nil, err
@@ -222,7 +223,10 @@ func (a *API) UpdateModelCatalogEntry(ctx context.Context, req gen.UpdateModelCa
 		return nil, errInvalidBody
 	}
 	b := req.Body
-	in := service.CatalogEntryInput{ModelSlug: b.ModelSlug, DisplayName: b.DisplayName, ContextTokens: b.ContextTokens, Enabled: b.Enabled}
+	in := service.CatalogEntryInput{
+		ModelSlug: b.ModelSlug, DisplayName: b.DisplayName, ContextTokens: b.ContextTokens, Enabled: b.Enabled,
+		Price: modelPriceIn(b.Price), ClearPrice: deref(b.ClearPrice),
+	}
 	if b.Protocols != nil {
 		p := strs(*b.Protocols)
 		in.Protocols = &p
@@ -285,5 +289,32 @@ func catalogEntryDTO(e sqlc.ModelCatalogEntry) gen.ModelCatalogEntry {
 		n := int64(e.ContextTokens.Int32)
 		out.ContextTokens = &n
 	}
+	if len(e.PriceSnapshot) > 0 {
+		var p domain.ModelPrice
+		if err := json.Unmarshal(e.PriceSnapshot, &p); err == nil {
+			out.Price = &gen.ModelPrice{
+				Currency: p.Currency, InputPerMtok: p.InputPerMTok, OutputPerMtok: p.OutputPerMTok,
+				CacheReadPerMtok: optStr(p.CacheReadPerMTok), CacheWritePerMtok: optStr(p.CacheWritePerMTok),
+			}
+		}
+	}
 	return out
+}
+
+func modelPriceIn(p *gen.ModelPrice) *domain.ModelPrice {
+	if p == nil {
+		return nil
+	}
+	return &domain.ModelPrice{
+		Currency: p.Currency, InputPerMTok: p.InputPerMtok, OutputPerMTok: p.OutputPerMtok,
+		CacheReadPerMTok: deref(p.CacheReadPerMtok), CacheWritePerMTok: deref(p.CacheWritePerMtok),
+	}
+}
+
+// optStr is nil for an empty string.
+func optStr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

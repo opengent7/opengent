@@ -155,6 +155,9 @@ type Querier interface {
 	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
 	DeleteModelRouteGroup(ctx context.Context, arg DeleteModelRouteGroupParams) (int64, error)
 	DeleteModelRouteMembers(ctx context.Context, arg DeleteModelRouteMembersParams) error
+	// 汇总按小时整体重算：先删除该小时的全部汇总行，再写入新的合计（同一事务）。维度变化（例如升级后增加的路由组与费用口径）
+	// 不会留下旧行，重跑不放大。
+	DeleteModelUsageHour(ctx context.Context, arg DeleteModelUsageHourParams) (int64, error)
 	DeleteOIDCVerificationsForSubject(ctx context.Context, arg DeleteOIDCVerificationsForSubjectParams) error
 	DeletePoolGrant(ctx context.Context, id string) (TargetPoolGrant, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
@@ -336,7 +339,10 @@ type Querier interface {
 	// 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
 	// M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
 	// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
+	// 费用（M6 L 阶段 3）：模型网关路径按最终尝试所用目录条目的价格快照估算（cost_status = estimated / unpriced），代换路径为空。
 	InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) error
+	// Token 是报告了用量的请求之和（usage_reported_count 条）；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
+	InsertModelUsageHourly(ctx context.Context, arg InsertModelUsageHourlyParams) error
 	// 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
 	// pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
 	InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error)
@@ -356,6 +362,13 @@ type Querier interface {
 	// 启动、唤醒、重试已放置实例前读取。FOR SHARE 与排空事务的 UPDATE 串行化，
 	// 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。实例可能放在平台资源池的节点上（M6 R）。
 	IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) (bool, error)
+	// 供应商分组的显示名：模型网关连接或单连接模型供应商（代换路径）的名称，只限本租户。不含外部账户标识。
+	LLMUsageProviderLabels(ctx context.Context, arg LLMUsageProviderLabelsParams) ([]LLMUsageProviderLabelsRow, error)
+	// LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，并按币种与是否估算分列（费用不跨币种相加）。
+	// project_ids 非空时只统计这些项目（项目管理员）；user_id 非空时只统计该成员（成员本人）。分组为 day 时按 tz 划分日期。
+	// 没有供应商 / 模型 / 路由组的行（例如未路由的拒绝、代换路径没有路由组）的键为空字符串。
+	LLMUsageReport(ctx context.Context, arg LLMUsageReportParams) ([]LLMUsageReportRow, error)
+	LLMUsageRouteGroupLabels(ctx context.Context, arg LLMUsageRouteGroupLabelsParams) ([]LLMUsageRouteGroupLabelsRow, error)
 	LatestAvailableSnapshot(ctx context.Context, arg LatestAvailableSnapshotParams) (Snapshot, error)
 	// 同一实例最近一份可用的 v2 快照（增量快照以它的索引为基准）。
 	LatestAvailableSnapshotV2(ctx context.Context, arg LatestAvailableSnapshotV2Params) (Snapshot, error)
@@ -462,7 +475,7 @@ type Querier interface {
 	ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error)
 	// 路由成员连接下启用的、有上游凭据的账户及其调度限制（为空时用配置的默认值），按连接中的创建顺序。
 	ListModelRouteAccounts(ctx context.Context, arg ListModelRouteAccountsParams) ([]ListModelRouteAccountsRow, error)
-	// 路由成员引用的启用的目录条目（停用的条目不再参与路由）。
+	// 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 是请求时的价格，写入用量事件估算费用。
 	ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error)
 	// 模型网关路由组：草稿、有序成员与不可变发布版本（M6 L 阶段 1，plan-model-gateway-plugins.md §5.2）。
 	ListModelRouteGroups(ctx context.Context, arg ListModelRouteGroupsParams) ([]ModelRouteGroup, error)
@@ -625,7 +638,8 @@ type Querier interface {
 	ModelCatalogEntryInUse(ctx context.Context, arg ModelCatalogEntryInUseParams) (bool, error)
 	// 连接是否被路由组草稿成员或当前发布版本引用（删除连接、修改外部连接身份前检查，§5.2）。
 	ModelGatewayProviderInUse(ctx context.Context, arg ModelGatewayProviderInUseParams) (bool, error)
-	// 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。
+	// 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
+	// cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；不同币种不相加。
 	ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeriodParams) ([]ModelUsageForPeriodRow, error)
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
 	NextCapabilitySyncRevision(ctx context.Context) (int64, error)
@@ -808,8 +822,6 @@ type Querier interface {
 	UpsertCapabilityAssignment(ctx context.Context, arg UpsertCapabilityAssignmentParams) error
 	UpsertInstanceCapability(ctx context.Context, arg UpsertInstanceCapabilityParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
-	// 汇总幂等：同一小时重算时覆盖为新的合计，不累加。Token 是报告了用量的请求之和（usage_reported_count 条）。
-	UpsertModelUsageHourly(ctx context.Context, arg UpsertModelUsageHourlyParams) error
 	// 记录目标上模板的构建状态（M2 U7）。
 	UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error

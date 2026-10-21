@@ -114,6 +114,14 @@ type ModelRoute struct {
 	BaseURLs map[string]*url.URL
 	// AccountLimits 是设置了调度限制的账户（账户 ID → 限制，字段为 nil 时用 ModelGateway.AccountLimits 的默认值）。
 	AccountLimits map[string]domain.AccountLimits
+	// Prices 与 Members 一一对应：成员所用目录条目在本次请求时的价格快照（没有价格时为 nil），写入用量事件估算费用（阶段 3）。
+	Prices []*ModelPriceSnapshot
+}
+
+// ModelPriceSnapshot 是请求时目录条目的价格（随用量事件保存，看板不追溯修改历史价格）。
+type ModelPriceSnapshot struct {
+	CatalogEntryID string
+	Price          domain.ModelPrice
 }
 
 // memberLimits 把成员的账户限制解析为调度限制：默认值来自配置，账户设置的字段覆盖默认值。
@@ -316,6 +324,9 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	switch {
 	case called > 0:
 		rec.gateway.ProviderID, rec.gateway.AccountID = lastCalled.ProviderID, lastCalled.AccountID
+		if lastCalled.Member < len(rt.Prices) {
+			rec.gateway.Price = rt.Prices[lastCalled.Member]
+		}
 	case out.Tried > 0 && !notPersisted:
 		// every candidate's credential was refused before any call
 		rec.gateway.ProviderID, rec.gateway.AccountID = out.Last.ProviderID, out.Last.AccountID

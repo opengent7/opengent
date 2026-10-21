@@ -110,8 +110,9 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, ModelCatalogEntry]]:
     """ 修改模型目录条目
 
-     租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0
-    表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price`
+    整体替换价格，`clear_price`
+    删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -156,8 +157,9 @@ def sync(
 ) -> Optional[Union[ErrorBody, ModelCatalogEntry]]:
     """ 修改模型目录条目
 
-     租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0
-    表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price`
+    整体替换价格，`clear_price`
+    删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -197,8 +199,9 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, ModelCatalogEntry]]:
     """ 修改模型目录条目
 
-     租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0
-    表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price`
+    整体替换价格，`clear_price`
+    删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -243,8 +246,9 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, ModelCatalogEntry]]:
     """ 修改模型目录条目
 
-     租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0
-    表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price`
+    整体替换价格，`clear_price`
+    删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.

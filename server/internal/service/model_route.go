@@ -100,7 +100,8 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		}
 		for _, m := range members {
 			p, ok := usable[m.ProviderID]
-			if !ok || !catalogServes(entries, m) {
+			entry, served := catalogServes(entries, m)
+			if !ok || !served {
 				continue
 			}
 			member := route.Member{
@@ -112,6 +113,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 				member.Accounts, member.ConnectionCredential = nil, true
 			}
 			out.Members = append(out.Members, member)
+			out.Prices = append(out.Prices, entryPrice(entry))
 		}
 		return nil
 	})
@@ -121,16 +123,39 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 	return out, err
 }
 
-// catalogServes says whether an enabled catalog entry of the member's connection publishes its backend
+// catalogServes finds the enabled catalog entry of the member's connection that publishes its backend
 // model on its protocol.
-func catalogServes(entries []sqlc.ListModelRouteCatalogEntriesRow, m domain.RouteMember) bool {
+func catalogServes(entries []sqlc.ListModelRouteCatalogEntriesRow, m domain.RouteMember) (sqlc.ListModelRouteCatalogEntriesRow, bool) {
 	for _, e := range entries {
 		if e.ProviderID == m.ProviderID && e.BackendModel == m.BackendModel && e.BackendRouteRef == m.BackendRouteRef &&
 			slices.Contains(e.Protocols, m.Protocol) {
-			return true
+			return e, true
 		}
 	}
-	return false
+	return sqlc.ListModelRouteCatalogEntriesRow{}, false
+}
+
+// entryPrice is the catalog entry's price as of this request, nil when it has none (or a stored price no
+// longer passes validation: the request is then unpriced rather than mispriced).
+func entryPrice(e sqlc.ListModelRouteCatalogEntriesRow) *gateway.ModelPriceSnapshot {
+	price, ok := decodePrice(e.PriceSnapshot)
+	if !ok {
+		return nil
+	}
+	return &gateway.ModelPriceSnapshot{CatalogEntryID: e.ID, Price: price}
+}
+
+// decodePrice reads a catalog entry's price_snapshot column.
+func decodePrice(raw []byte) (domain.ModelPrice, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return domain.ModelPrice{}, false
+	}
+	var p domain.ModelPrice
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return p, false
+	}
+	p, err := p.Normalize()
+	return p, err == nil
 }
 
 // gatewayBaseURL is a connection's base for inference: a native connection's own upstream address, else its

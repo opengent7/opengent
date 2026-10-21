@@ -78,6 +78,7 @@ from ._gen.models.egress_rule_request_list import EgressRuleRequestList
 from ._gen.models.error_body import ErrorBody
 from ._gen.models.gateway_ticket import GatewayTicket
 from ._gen.models.get_health_response_200 import GetHealthResponse200
+from ._gen.models.get_llm_usage_report_group_by import GetLlmUsageReportGroupBy
 from ._gen.models.get_signup_options_response_200 import GetSignupOptionsResponse200
 from ._gen.models.get_target_k8s_rbac_response_200 import GetTargetK8SRbacResponse200
 from ._gen.models.get_usage_report_group_by import GetUsageReportGroupBy
@@ -128,6 +129,8 @@ from ._gen.models.list_target_nodes_response_200 import ListTargetNodesResponse2
 from ._gen.models.list_targets_response_200 import ListTargetsResponse200
 from ._gen.models.list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from ._gen.models.list_tenant_domains_response_200 import ListTenantDomainsResponse200
+from ._gen.models.llm_usage_overview import LlmUsageOverview
+from ._gen.models.llm_usage_report import LlmUsageReport
 from ._gen.models.login_request import LoginRequest
 from ._gen.models.mcp_connection import McpConnection
 from ._gen.models.mcp_server import McpServer
@@ -644,6 +647,18 @@ from ._gen.api.lifecycle_policies.list_lifecycle_policies import (
 from ._gen.api.lifecycle_policies.set_lifecycle_policy import (
     sync_detailed as _set_lifecycle_policy_sync,
     asyncio_detailed as _set_lifecycle_policy_async,
+)
+from ._gen.api.llm_usage.get_llm_usage_overview import (
+    sync_detailed as _get_llm_usage_overview_sync,
+    asyncio_detailed as _get_llm_usage_overview_async,
+)
+from ._gen.api.llm_usage.get_llm_usage_report import (
+    sync_detailed as _get_llm_usage_report_sync,
+    asyncio_detailed as _get_llm_usage_report_async,
+)
+from ._gen.api.llm_usage.get_my_llm_usage import (
+    sync_detailed as _get_my_llm_usage_sync,
+    asyncio_detailed as _get_my_llm_usage_async,
 )
 from ._gen.api.mcp_servers.allow_mcp_server_egress import (
     sync_detailed as _allow_mcp_server_egress_sync,
@@ -1259,6 +1274,7 @@ class _Resources:
         self.instances = InstancesResource(self)  # type: ignore[arg-type]
         self.invitations = InvitationsResource(self)  # type: ignore[arg-type]
         self.lifecycle_policies = LifecyclePoliciesResource(self)  # type: ignore[arg-type]
+        self.llm_usage = LlmUsageResource(self)  # type: ignore[arg-type]
         self.mcp_servers = McpServersResource(self)  # type: ignore[arg-type]
         self.me = MeResource(self)  # type: ignore[arg-type]
         self.members = MembersResource(self)  # type: ignore[arg-type]
@@ -2413,6 +2429,75 @@ class LifecyclePoliciesResource:
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
+class LlmUsageResource:
+    """llmUsage 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def get_my(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+    ) -> LlmUsageOverview:
+        """getMyLlmUsage（GET /me/llm-usage）。"""
+        return _ok(
+            _get_my_llm_usage_sync(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def get_overview(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+    ) -> LlmUsageOverview:
+        """getLlmUsageOverview（GET /usage/llm）。"""
+        return _ok(
+            _get_llm_usage_overview_sync(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def get_report(
+        self,
+        *,
+        group_by: GetLlmUsageReportGroupBy,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+    ) -> LlmUsageReport:
+        """getLlmUsageReport（GET /usage/llm/report）。"""
+        return _ok(
+            _get_llm_usage_report_sync(
+                client=self._c._raw,
+                group_by=group_by,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
@@ -3914,6 +3999,7 @@ class _AsyncResources:
         self.instances = AsyncInstancesResource(self)  # type: ignore[arg-type]
         self.invitations = AsyncInvitationsResource(self)  # type: ignore[arg-type]
         self.lifecycle_policies = AsyncLifecyclePoliciesResource(self)  # type: ignore[arg-type]
+        self.llm_usage = AsyncLlmUsageResource(self)  # type: ignore[arg-type]
         self.mcp_servers = AsyncMcpServersResource(self)  # type: ignore[arg-type]
         self.me = AsyncMeResource(self)  # type: ignore[arg-type]
         self.members = AsyncMembersResource(self)  # type: ignore[arg-type]
@@ -5114,6 +5200,75 @@ class AsyncLifecyclePoliciesResource:
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
+class AsyncLlmUsageResource:
+    """llmUsage 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def get_my(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+    ) -> LlmUsageOverview:
+        """getMyLlmUsage（GET /me/llm-usage）。"""
+        return _ok(
+            await _get_my_llm_usage_async(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def get_overview(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+    ) -> LlmUsageOverview:
+        """getLlmUsageOverview（GET /usage/llm）。"""
+        return _ok(
+            await _get_llm_usage_overview_async(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def get_report(
+        self,
+        *,
+        group_by: GetLlmUsageReportGroupBy,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+    ) -> LlmUsageReport:
+        """getLlmUsageReport（GET /usage/llm/report）。"""
+        return _ok(
+            await _get_llm_usage_report_async(
+                client=self._c._raw,
+                group_by=group_by,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
@@ -6714,6 +6869,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "changeMyPassword": ("PUT", "/me/password"),
     "listMySessions": ("GET", "/me/sessions"),
     "revokeMySession": ("DELETE", "/me/sessions/{session}"),
+    "getMyLlmUsage": ("GET", "/me/llm-usage"),
     "listMyAPITokens": ("GET", "/me/api-tokens"),
     "createMyAPIToken": ("POST", "/me/api-tokens"),
     "revokeMyAPIToken": ("DELETE", "/me/api-tokens/{token}"),
@@ -6940,6 +7096,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "setMemberQuota": ("PUT", "/tenants/{tenant}/members/{user}/quota"),
     "getUsageReport": ("GET", "/usage/report"),
     "exportUsageReport": ("GET", "/usage/report/export"),
+    "getLlmUsageOverview": ("GET", "/usage/llm"),
+    "getLlmUsageReport": ("GET", "/usage/llm/report"),
+    "exportLlmUsageReport": ("GET", "/usage/llm/report/export"),
     "getDailyUsage": ("GET", "/usage/daily"),
     "listAuditLogs": ("GET", "/audit-logs"),
     "listPlatformAuditLogs": ("GET", "/platform/audit-logs"),

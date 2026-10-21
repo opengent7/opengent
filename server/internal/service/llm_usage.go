@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -31,6 +33,7 @@ const LLMAttemptUnknownAfter = time.Hour
 type LLMUsageService struct {
 	store  Store
 	logger *slog.Logger
+	audit  *audit.Recorder
 }
 
 // NewLLMUsageService 创建 LLMUsageService。
@@ -156,8 +159,12 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 	}
 	// unknown 时 Token 为空（不是 0）
 	tokens := func(n int64) pgtype.Int8 { return pgtype.Int8{Int64: n, Valid: usage != domain.LLMUsageUnknown} }
+	cost, err := llmCost(e, usage)
+	if err != nil {
+		return err
+	}
 	// 最后一条尝试的终态与请求终态事件同一事务提交（plan §5.4）。
-	err := s.store.WithScope(ctx, store.Scope{TenantID: e.TenantID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, store.Scope{TenantID: e.TenantID}, func(q *sqlc.Queries) error {
 		if e.FinalAttempt != nil {
 			if err := finishAttempt(ctx, q, *e.FinalAttempt); err != nil {
 				return err
@@ -173,13 +180,56 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 			CacheWriteTokens: tokens(e.CacheWriteTokens), UsageStatus: usage, Status: e.Status,
 			ErrorClass: e.ErrorClass, Method: e.Method, ProtocolPath: e.ProtocolPath, StatusCode: e.StatusCode,
 			LatencyMs: e.LatencyMS, BytesIn: e.BytesIn, BytesOut: e.BytesOut, ClientAborted: e.ClientAborted,
-			OccurredAt: ts(e.OccurredAt.UTC()),
+			PriceSnapshot: cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
+			CostStatus: optText(cost.Status), CostSource: optText(cost.Source), OccurredAt: ts(e.OccurredAt.UTC()),
 		})
 	})
 	if err != nil {
 		return fmt.Errorf("record model request %s: %w", e.RequestID, err)
 	}
 	return nil
+}
+
+// eventCost 是一条终态事件的费用列。
+type eventCost struct {
+	domain.LLMCost
+	snapshot []byte
+	amount   pgtype.Numeric
+}
+
+// llmCost 估算终态事件的费用（M6 L 阶段 3）：模型网关路径（有路由组）的请求按最后一条尝试所用目录条目的价格快照估算
+// （domain.EstimateLLMCost），没有价格或没有报告用量时为 unpriced（金额为空）；代换路径不计费，费用列都为空。价格快照
+// 随事件保存（含目录条目 ID），看板不追溯修改历史价格。
+func llmCost(e gateway.ModelRequestEvent, usage string) (eventCost, error) {
+	if e.RouteGroupID == "" {
+		return eventCost{}, nil
+	}
+	var price *domain.ModelPrice
+	out := eventCost{}
+	if e.Price != nil {
+		price = &e.Price.Price
+		raw, err := json.Marshal(struct {
+			CatalogEntryID string `json:"catalog_entry_id"`
+			domain.ModelPrice
+		}{e.Price.CatalogEntryID, e.Price.Price})
+		if err != nil {
+			return out, err
+		}
+		out.snapshot = raw
+	}
+	cost, err := domain.EstimateLLMCost(price, usage, domain.LLMTokens{
+		Input: e.InputTokens, Output: e.OutputTokens, CacheRead: e.CacheReadTokens, CacheWrite: e.CacheWriteTokens,
+	})
+	if err != nil {
+		return out, err
+	}
+	out.LLMCost = cost
+	if cost.Amount != "" {
+		if err := out.amount.Scan(cost.Amount); err != nil {
+			return out, fmt.Errorf("cost amount: %w", err)
+		}
+	}
+	return out, nil
 }
 
 // RollupUsage 汇总各租户 now 之前的完整小时：从租户最近已汇总小时的前一小时开始重算（首次汇总从保留期起点开始），
@@ -244,15 +294,20 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 		if err != nil {
 			return err
 		}
+		// 整小时替换：删除该小时的全部汇总行后写入新的合计（同一事务），重跑与维度变化都不会放大或留下旧行。
+		if _, err := q.DeleteModelUsageHour(ctx, sqlc.DeleteModelUsageHourParams{TenantID: tenantID, PeriodStart: ts(start)}); err != nil {
+			return err
+		}
 		for _, r := range rows {
-			if err := q.UpsertModelUsageHourly(ctx, sqlc.UpsertModelUsageHourlyParams{
+			if err := q.InsertModelUsageHourly(ctx, sqlc.InsertModelUsageHourlyParams{
 				ID: ids.New(ids.LLMUsageHourly), TenantID: tenantID, UserID: r.UserID, ProjectID: r.ProjectID,
-				InstanceID: r.InstanceID, ProviderID: r.ProviderID, Model: r.Model, TargetScope: r.TargetScope,
-				PeriodStart: ts(start), RequestCount: r.RequestCount, FailedCount: r.FailedCount,
+				InstanceID: r.InstanceID, ProviderID: r.ProviderID, Model: r.Model, RouteGroupID: r.RouteGroupID,
+				CostCurrency: r.CostCurrency, CostBasis: r.CostBasis, CostSource: r.CostSource, CostStatus: r.CostStatus,
+				TargetScope: r.TargetScope, PeriodStart: ts(start), RequestCount: r.RequestCount, FailedCount: r.FailedCount,
 				DeniedCount: r.DeniedCount, AbortedCount: r.AbortedCount, LatencyMs: r.LatencyMs,
 				BytesIn: r.BytesIn, BytesOut: r.BytesOut, UsageReportedCount: r.UsageReportedCount,
 				InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CacheReadTokens: r.CacheReadTokens,
-				CacheWriteTokens: r.CacheWriteTokens,
+				CacheWriteTokens: r.CacheWriteTokens, CostAmount: r.CostAmount,
 			}); err != nil {
 				return err
 			}

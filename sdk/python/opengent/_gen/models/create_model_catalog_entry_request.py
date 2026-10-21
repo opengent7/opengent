@@ -1,23 +1,30 @@
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    Union,
-    cast,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.create_model_catalog_entry_request_protocols_item import (
-    CreateModelCatalogEntryRequestProtocolsItem,
+  CreateModelCatalogEntryRequestProtocolsItem,
 )
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.model_price import ModelPrice
+
+
+
+
 
 T = TypeVar("T", bound="CreateModelCatalogEntryRequest")
 
@@ -34,6 +41,8 @@ class CreateModelCatalogEntryRequest:
             display_name (Union[Unset, str]):
             context_tokens (Union[Unset, int]):
             enabled (Union[Unset, bool]):
+            price (Union[Unset, ModelPrice]): 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
+                互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
      """
 
     backend_model: str
@@ -43,6 +52,7 @@ class CreateModelCatalogEntryRequest:
     display_name: Union[Unset, str] = UNSET
     context_tokens: Union[Unset, int] = UNSET
     enabled: Union[Unset, bool] = UNSET
+    price: Union[Unset, 'ModelPrice'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -50,6 +60,7 @@ class CreateModelCatalogEntryRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_price import ModelPrice
         backend_model = self.backend_model
 
         model_slug = self.model_slug
@@ -69,6 +80,10 @@ class CreateModelCatalogEntryRequest:
 
         enabled = self.enabled
 
+        price: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.price, Unset):
+            price = self.price.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -85,6 +100,8 @@ class CreateModelCatalogEntryRequest:
             field_dict["context_tokens"] = context_tokens
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
+        if price is not UNSET:
+            field_dict["price"] = price
 
         return field_dict
 
@@ -92,6 +109,7 @@ class CreateModelCatalogEntryRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_price import ModelPrice
         d = dict(src_dict)
         backend_model = d.pop("backend_model")
 
@@ -115,6 +133,16 @@ class CreateModelCatalogEntryRequest:
 
         enabled = d.pop("enabled", UNSET)
 
+        _price = d.pop("price", UNSET)
+        price: Union[Unset, ModelPrice]
+        if isinstance(_price,  Unset):
+            price = UNSET
+        else:
+            price = ModelPrice.from_dict(_price)
+
+
+
+
         create_model_catalog_entry_request = cls(
             backend_model=backend_model,
             model_slug=model_slug,
@@ -123,6 +151,7 @@ class CreateModelCatalogEntryRequest:
             display_name=display_name,
             context_tokens=context_tokens,
             enabled=enabled,
+            price=price,
         )
 
 

@@ -1449,6 +1449,36 @@ func (e LifecyclePolicyLevel) Valid() bool {
 	}
 }
 
+// Defines values for LlmUsageReportGroupBy.
+const (
+	LlmUsageReportGroupByDay        LlmUsageReportGroupBy = "day"
+	LlmUsageReportGroupByMember     LlmUsageReportGroupBy = "member"
+	LlmUsageReportGroupByModel      LlmUsageReportGroupBy = "model"
+	LlmUsageReportGroupByProject    LlmUsageReportGroupBy = "project"
+	LlmUsageReportGroupByProvider   LlmUsageReportGroupBy = "provider"
+	LlmUsageReportGroupByRouteGroup LlmUsageReportGroupBy = "route_group"
+)
+
+// Valid indicates whether the value is a known member of the LlmUsageReportGroupBy enum.
+func (e LlmUsageReportGroupBy) Valid() bool {
+	switch e {
+	case LlmUsageReportGroupByDay:
+		return true
+	case LlmUsageReportGroupByMember:
+		return true
+	case LlmUsageReportGroupByModel:
+		return true
+	case LlmUsageReportGroupByProject:
+		return true
+	case LlmUsageReportGroupByProvider:
+		return true
+	case LlmUsageReportGroupByRouteGroup:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LoginRequestRefreshTokenDelivery.
 const (
 	LoginRequestRefreshTokenDeliveryBody   LoginRequestRefreshTokenDelivery = "body"
@@ -3774,6 +3804,36 @@ func (e AuditResult) Valid() bool {
 	}
 }
 
+// Defines values for LlmUsageGroupBy.
+const (
+	LlmUsageGroupByDay        LlmUsageGroupBy = "day"
+	LlmUsageGroupByMember     LlmUsageGroupBy = "member"
+	LlmUsageGroupByModel      LlmUsageGroupBy = "model"
+	LlmUsageGroupByProject    LlmUsageGroupBy = "project"
+	LlmUsageGroupByProvider   LlmUsageGroupBy = "provider"
+	LlmUsageGroupByRouteGroup LlmUsageGroupBy = "route_group"
+)
+
+// Valid indicates whether the value is a known member of the LlmUsageGroupBy enum.
+func (e LlmUsageGroupBy) Valid() bool {
+	switch e {
+	case LlmUsageGroupByDay:
+		return true
+	case LlmUsageGroupByMember:
+		return true
+	case LlmUsageGroupByModel:
+		return true
+	case LlmUsageGroupByProject:
+		return true
+	case LlmUsageGroupByProvider:
+		return true
+	case LlmUsageGroupByRouteGroup:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListAuditLogsParamsResult.
 const (
 	ListAuditLogsParamsResultFailure ListAuditLogsParamsResult = "failure"
@@ -4092,6 +4152,66 @@ func (e ListSignupRequestsParamsStatus) Valid() bool {
 	case ListSignupRequestsParamsStatusPendingEmail:
 		return true
 	case ListSignupRequestsParamsStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetLlmUsageReportParamsGroupBy.
+const (
+	GetLlmUsageReportParamsGroupByDay        GetLlmUsageReportParamsGroupBy = "day"
+	GetLlmUsageReportParamsGroupByMember     GetLlmUsageReportParamsGroupBy = "member"
+	GetLlmUsageReportParamsGroupByModel      GetLlmUsageReportParamsGroupBy = "model"
+	GetLlmUsageReportParamsGroupByProject    GetLlmUsageReportParamsGroupBy = "project"
+	GetLlmUsageReportParamsGroupByProvider   GetLlmUsageReportParamsGroupBy = "provider"
+	GetLlmUsageReportParamsGroupByRouteGroup GetLlmUsageReportParamsGroupBy = "route_group"
+)
+
+// Valid indicates whether the value is a known member of the GetLlmUsageReportParamsGroupBy enum.
+func (e GetLlmUsageReportParamsGroupBy) Valid() bool {
+	switch e {
+	case GetLlmUsageReportParamsGroupByDay:
+		return true
+	case GetLlmUsageReportParamsGroupByMember:
+		return true
+	case GetLlmUsageReportParamsGroupByModel:
+		return true
+	case GetLlmUsageReportParamsGroupByProject:
+		return true
+	case GetLlmUsageReportParamsGroupByProvider:
+		return true
+	case GetLlmUsageReportParamsGroupByRouteGroup:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExportLlmUsageReportParamsGroupBy.
+const (
+	ExportLlmUsageReportParamsGroupByDay        ExportLlmUsageReportParamsGroupBy = "day"
+	ExportLlmUsageReportParamsGroupByMember     ExportLlmUsageReportParamsGroupBy = "member"
+	ExportLlmUsageReportParamsGroupByModel      ExportLlmUsageReportParamsGroupBy = "model"
+	ExportLlmUsageReportParamsGroupByProject    ExportLlmUsageReportParamsGroupBy = "project"
+	ExportLlmUsageReportParamsGroupByProvider   ExportLlmUsageReportParamsGroupBy = "provider"
+	ExportLlmUsageReportParamsGroupByRouteGroup ExportLlmUsageReportParamsGroupBy = "route_group"
+)
+
+// Valid indicates whether the value is a known member of the ExportLlmUsageReportParamsGroupBy enum.
+func (e ExportLlmUsageReportParamsGroupBy) Valid() bool {
+	switch e {
+	case ExportLlmUsageReportParamsGroupByDay:
+		return true
+	case ExportLlmUsageReportParamsGroupByMember:
+		return true
+	case ExportLlmUsageReportParamsGroupByModel:
+		return true
+	case ExportLlmUsageReportParamsGroupByProject:
+		return true
+	case ExportLlmUsageReportParamsGroupByProvider:
+		return true
+	case ExportLlmUsageReportParamsGroupByRouteGroup:
 		return true
 	default:
 		return false
@@ -4729,13 +4849,17 @@ type CreateMcpServerRequestScope string
 
 // CreateModelCatalogEntryRequest defines model for CreateModelCatalogEntryRequest.
 type CreateModelCatalogEntryRequest struct {
-	BackendModel    string                                    `json:"backend_model"`
-	BackendRouteRef *string                                   `json:"backend_route_ref,omitempty"`
-	ContextTokens   *int64                                    `json:"context_tokens,omitempty"`
-	DisplayName     *string                                   `json:"display_name,omitempty"`
-	Enabled         *bool                                     `json:"enabled,omitempty"`
-	ModelSlug       string                                    `json:"model_slug"`
-	Protocols       []CreateModelCatalogEntryRequestProtocols `json:"protocols"`
+	BackendModel    string  `json:"backend_model"`
+	BackendRouteRef *string `json:"backend_route_ref,omitempty"`
+	ContextTokens   *int64  `json:"context_tokens,omitempty"`
+	DisplayName     *string `json:"display_name,omitempty"`
+	Enabled         *bool   `json:"enabled,omitempty"`
+	ModelSlug       string  `json:"model_slug"`
+
+	// Price 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
+	// 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
+	Price     *ModelPrice                               `json:"price,omitempty"`
+	Protocols []CreateModelCatalogEntryRequestProtocols `json:"protocols"`
 }
 
 // CreateModelCatalogEntryRequestProtocols defines model for CreateModelCatalogEntryRequest.Protocols.
@@ -5652,6 +5776,96 @@ type LifecycleValues struct {
 	SnapshotRetain             int64   `json:"snapshot_retain"`
 }
 
+// LlmCostTotal defines model for LlmCostTotal.
+type LlmCostTotal struct {
+	// Amount 估算金额（十进制字符串，最多 12 位小数）
+	Amount   string `json:"amount"`
+	Currency string `json:"currency"`
+
+	// RequestCount 有估算费用的请求数
+	RequestCount int64 `json:"request_count"`
+}
+
+// LlmUsageCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+type LlmUsageCost struct {
+	Estimated []LlmCostTotal `json:"estimated"`
+
+	// UnpricedRequestCount 没有估算费用的请求（没有价格、没有报告用量、缺少缓存价格或代换路径），费用未知
+	UnpricedRequestCount int64 `json:"unpriced_request_count"`
+}
+
+// LlmUsageDay defines model for LlmUsageDay.
+type LlmUsageDay struct {
+	// Cost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+	Cost *LlmUsageCost      `json:"cost,omitempty"`
+	Date openapi_types.Date `json:"date"`
+
+	// Metrics 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+	Metrics LlmUsageMetrics `json:"metrics"`
+}
+
+// LlmUsageMetrics 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+type LlmUsageMetrics struct {
+	AbortedCount     int64   `json:"aborted_count"`
+	AvgLatencyMs     float64 `json:"avg_latency_ms"`
+	CacheReadTokens  int64   `json:"cache_read_tokens"`
+	CacheWriteTokens int64   `json:"cache_write_tokens"`
+	DeniedCount      int64   `json:"denied_count"`
+	FailedCount      int64   `json:"failed_count"`
+	InputTokens      int64   `json:"input_tokens"`
+	OutputTokens     int64   `json:"output_tokens"`
+
+	// RequestCount 业务请求数（按请求终态计，失败切换不重复计数）
+	RequestCount       int64 `json:"request_count"`
+	UsageReportedCount int64 `json:"usage_reported_count"`
+}
+
+// LlmUsageOverview defines model for LlmUsageOverview.
+type LlmUsageOverview struct {
+	CostVisible bool               `json:"cost_visible"`
+	Daily       []LlmUsageDay      `json:"daily"`
+	From        openapi_types.Date `json:"from"`
+	To          openapi_types.Date `json:"to"`
+
+	// TotalCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+	TotalCost *LlmUsageCost `json:"total_cost,omitempty"`
+
+	// Totals 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+	Totals LlmUsageMetrics `json:"totals"`
+	Tz     string          `json:"tz"`
+}
+
+// LlmUsageReport defines model for LlmUsageReport.
+type LlmUsageReport struct {
+	// CostVisible 是否返回了估算费用
+	CostVisible bool                  `json:"cost_visible"`
+	From        openapi_types.Date    `json:"from"`
+	GroupBy     LlmUsageReportGroupBy `json:"group_by"`
+	Items       []LlmUsageReportRow   `json:"items"`
+	To          openapi_types.Date    `json:"to"`
+
+	// TotalCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+	TotalCost *LlmUsageCost `json:"total_cost,omitempty"`
+
+	// Totals 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+	Totals LlmUsageMetrics `json:"totals"`
+	Tz     string          `json:"tz"`
+}
+
+// LlmUsageReportGroupBy defines model for LlmUsageReport.GroupBy.
+type LlmUsageReportGroupBy string
+
+// LlmUsageReportRow defines model for LlmUsageReportRow.
+type LlmUsageReportRow struct {
+	// Cost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+	Cost  *LlmUsageCost `json:"cost,omitempty"`
+	Key   string        `json:"key"`
+	Label string        `json:"label"`
+
+	// Metrics 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+	Metrics LlmUsageMetrics `json:"metrics"`
+}
+
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
 	// Device 客户端自报的设备名，用于登录设备列表
@@ -5786,7 +6000,11 @@ type ModelCatalogEntry struct {
 	Id            string    `json:"id"`
 
 	// ModelSlug 对外模型名
-	ModelSlug  string                       `json:"model_slug"`
+	ModelSlug string `json:"model_slug"`
+
+	// Price 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
+	// 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
+	Price      *ModelPrice                  `json:"price,omitempty"`
 	Protocols  []ModelCatalogEntryProtocols `json:"protocols"`
 	ProviderId string                       `json:"provider_id"`
 	Source     ModelCatalogEntrySource      `json:"source"`
@@ -5907,6 +6125,18 @@ type ModelGatewayProviderUpstreamProvider string
 type ModelGatewayProviderList struct {
 	Items         []ModelGatewayProvider `json:"items"`
 	NextPageToken *string                `json:"next_page_token,omitempty"`
+}
+
+// ModelPrice 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
+// 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
+type ModelPrice struct {
+	CacheReadPerMtok  *string `json:"cache_read_per_mtok,omitempty"`
+	CacheWritePerMtok *string `json:"cache_write_per_mtok,omitempty"`
+
+	// Currency ISO 4217 币种代码，默认 USD
+	Currency      string `json:"currency"`
+	InputPerMtok  string `json:"input_per_mtok"`
+	OutputPerMtok string `json:"output_per_mtok"`
 }
 
 // ModelProvider defines model for ModelProvider.
@@ -7558,11 +7788,17 @@ type UpdateMemberRequestStatus string
 
 // UpdateModelCatalogEntryRequest defines model for UpdateModelCatalogEntryRequest.
 type UpdateModelCatalogEntryRequest struct {
-	ContextTokens *int64                                     `json:"context_tokens,omitempty"`
-	DisplayName   *string                                    `json:"display_name,omitempty"`
-	Enabled       *bool                                      `json:"enabled,omitempty"`
-	ModelSlug     *string                                    `json:"model_slug,omitempty"`
-	Protocols     *[]UpdateModelCatalogEntryRequestProtocols `json:"protocols,omitempty"`
+	// ClearPrice 为 true 时删除价格（之后的请求不计价）；不能与 `price` 同时提供
+	ClearPrice    *bool   `json:"clear_price,omitempty"`
+	ContextTokens *int64  `json:"context_tokens,omitempty"`
+	DisplayName   *string `json:"display_name,omitempty"`
+	Enabled       *bool   `json:"enabled,omitempty"`
+	ModelSlug     *string `json:"model_slug,omitempty"`
+
+	// Price 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
+	// 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
+	Price     *ModelPrice                                `json:"price,omitempty"`
+	Protocols *[]UpdateModelCatalogEntryRequestProtocols `json:"protocols,omitempty"`
 }
 
 // UpdateModelCatalogEntryRequestProtocols defines model for UpdateModelCatalogEntryRequest.Protocols.
@@ -7810,6 +8046,21 @@ type IdempotencyKey = string
 
 // InstancePath defines model for InstancePath.
 type InstancePath = string
+
+// LlmUsageFrom defines model for LlmUsageFrom.
+type LlmUsageFrom = openapi_types.Date
+
+// LlmUsageGroupBy `provider` 为模型网关连接或单连接模型供应商；`model` 为请求的模型名；`day` 按 `tz` 划分日期
+type LlmUsageGroupBy string
+
+// LlmUsageProject defines model for LlmUsageProject.
+type LlmUsageProject = string
+
+// LlmUsageTo defines model for LlmUsageTo.
+type LlmUsageTo = openapi_types.Date
+
+// LlmUsageTz defines model for LlmUsageTz.
+type LlmUsageTz = string
 
 // ModelGatewayProviderPath defines model for ModelGatewayProviderPath.
 type ModelGatewayProviderPath = string
@@ -8721,6 +8972,22 @@ type UpdateMeParams struct {
 type RevokeMyAPITokenParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// GetMyLlmUsageParams defines parameters for GetMyLlmUsage.
+type GetMyLlmUsageParams struct {
+	// From 起始日期（含，按 `tz` 划分），默认结束日期前 29 天
+	From *LlmUsageFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（含），默认今天；范围最长 366 天
+	To *LlmUsageTo `form:"to,omitempty" json:"to,omitempty"`
+
+	// Tz IANA 时区名，默认 UTC
+	Tz        *LlmUsageTz      `form:"tz,omitempty" json:"tz,omitempty"`
+	ProjectId *LlmUsageProject `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListMyNotificationsParams defines parameters for ListMyNotifications.
@@ -9868,6 +10135,64 @@ type GetDailyUsageParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
+
+// GetLlmUsageOverviewParams defines parameters for GetLlmUsageOverview.
+type GetLlmUsageOverviewParams struct {
+	// From 起始日期（含，按 `tz` 划分），默认结束日期前 29 天
+	From *LlmUsageFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（含），默认今天；范围最长 366 天
+	To *LlmUsageTo `form:"to,omitempty" json:"to,omitempty"`
+
+	// Tz IANA 时区名，默认 UTC
+	Tz        *LlmUsageTz      `form:"tz,omitempty" json:"tz,omitempty"`
+	ProjectId *LlmUsageProject `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetLlmUsageReportParams defines parameters for GetLlmUsageReport.
+type GetLlmUsageReportParams struct {
+	GroupBy GetLlmUsageReportParamsGroupBy `form:"group_by" json:"group_by"`
+
+	// From 起始日期（含，按 `tz` 划分），默认结束日期前 29 天
+	From *LlmUsageFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（含），默认今天；范围最长 366 天
+	To *LlmUsageTo `form:"to,omitempty" json:"to,omitempty"`
+
+	// Tz IANA 时区名，默认 UTC
+	Tz        *LlmUsageTz      `form:"tz,omitempty" json:"tz,omitempty"`
+	ProjectId *LlmUsageProject `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetLlmUsageReportParamsGroupBy defines parameters for GetLlmUsageReport.
+type GetLlmUsageReportParamsGroupBy string
+
+// ExportLlmUsageReportParams defines parameters for ExportLlmUsageReport.
+type ExportLlmUsageReportParams struct {
+	GroupBy ExportLlmUsageReportParamsGroupBy `form:"group_by" json:"group_by"`
+
+	// From 起始日期（含，按 `tz` 划分），默认结束日期前 29 天
+	From *LlmUsageFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（含），默认今天；范围最长 366 天
+	To *LlmUsageTo `form:"to,omitempty" json:"to,omitempty"`
+
+	// Tz IANA 时区名，默认 UTC
+	Tz        *LlmUsageTz      `form:"tz,omitempty" json:"tz,omitempty"`
+	ProjectId *LlmUsageProject `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ExportLlmUsageReportParamsGroupBy defines parameters for ExportLlmUsageReport.
+type ExportLlmUsageReportParamsGroupBy string
 
 // GetUsageReportParams defines parameters for GetUsageReport.
 type GetUsageReportParams struct {
@@ -11993,6 +12318,15 @@ type ClientInterface interface {
 	// Corresponds with DELETE /me/api-tokens/{token} (the `RevokeMyAPIToken` operationId).
 	RevokeMyAPIToken(ctx context.Context, token string, params *RevokeMyAPITokenParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetMyLlmUsage 我的 LLM 用量
+	//
+	// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+	// 任何租户成员都可以查看；可按自己所属的项目筛选。
+	// 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /me/llm-usage (the `GetMyLlmUsage` operationId).
+	GetMyLlmUsage(ctx context.Context, params *GetMyLlmUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListMyNotifications 站内通知
 	//
 	// 当前用户的通知，按时间倒序；同时返回未读总数。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。.
@@ -12195,6 +12529,7 @@ type ClientInterface interface {
 	//
 	// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
 	// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+	// `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 	//
 	// Takes any type of body and a specified content type.
@@ -12206,6 +12541,7 @@ type ClientInterface interface {
 	//
 	// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
 	// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+	// `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 	//
 	// Takes a body of the `application/json` content type.
@@ -12229,7 +12565,7 @@ type ClientInterface interface {
 
 	// UpdateModelCatalogEntryWithBody 修改模型目录条目
 	//
-	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12238,7 +12574,7 @@ type ClientInterface interface {
 
 	// UpdateModelCatalogEntry 修改模型目录条目
 	//
-	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -13957,6 +14293,37 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /usage/daily (the `GetDailyUsage` operationId).
 	GetDailyUsage(ctx context.Context, params *GetDailyUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetLlmUsageOverview LLM 用量总览
+	//
+	// 当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
+	// Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
+	// 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
+	// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+	// 内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
+	GetLlmUsageOverview(ctx context.Context, params *GetLlmUsageOverviewParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetLlmUsageReport LLM 用量报表
+	//
+	// 按成员、项目、供应商（模型网关连接或单连接模型供应商）、模型（请求的模型名）、路由组或日期汇总一段日期内的 LLM 请求，
+	// 按请求数降序（日期升序）。没有供应商 / 模型 / 路由组的请求（例如未路由的拒绝、代换路径没有路由组）的 `key` 为空字符串。
+	// 不含账户维度，不返回外部账户标识。范围与费用可见性同 `getLlmUsageOverview`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /usage/llm/report (the `GetLlmUsageReport` operationId).
+	GetLlmUsageReport(ctx context.Context, params *GetLlmUsageReportParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ExportLlmUsageReport 导出 LLM 用量报表（CSV）
+	//
+	// 与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+	// 出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /usage/llm/report/export (the `ExportLlmUsageReport` operationId).
+	ExportLlmUsageReport(ctx context.Context, params *ExportLlmUsageReportParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetUsageReport 用量报表
 	//
@@ -17317,6 +17684,25 @@ func (c *Client) RevokeMyAPIToken(ctx context.Context, token string, params *Rev
 	return c.Client.Do(req)
 }
 
+// GetMyLlmUsage 我的 LLM 用量
+//
+// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+// 任何租户成员都可以查看；可按自己所属的项目筛选。
+// 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /me/llm-usage (the `GetMyLlmUsage` operationId).
+func (c *Client) GetMyLlmUsage(ctx context.Context, params *GetMyLlmUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMyLlmUsageRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListMyNotifications 站内通知
 //
 // 当前用户的通知，按时间倒序；同时返回未读总数。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。.
@@ -17739,6 +18125,7 @@ func (c *Client) ListModelCatalogEntries(ctx context.Context, provider ModelGate
 //
 // 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
 // `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+// `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 //
 // Takes any type of body and a specified content type.
@@ -17760,6 +18147,7 @@ func (c *Client) CreateModelCatalogEntryWithBody(ctx context.Context, provider M
 //
 // 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
 // `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+// `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 //
 // Takes a body of the `application/json` content type.
@@ -17813,7 +18201,7 @@ func (c *Client) GetModelCatalogEntry(ctx context.Context, provider ModelGateway
 
 // UpdateModelCatalogEntryWithBody 修改模型目录条目
 //
-// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 //
 // Takes any type of body and a specified content type.
 //
@@ -17832,7 +18220,7 @@ func (c *Client) UpdateModelCatalogEntryWithBody(ctx context.Context, provider M
 
 // UpdateModelCatalogEntry 修改模型目录条目
 //
-// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21412,6 +21800,67 @@ func (c *Client) SuspendTenant(ctx context.Context, tenant TenantPath, params *S
 // Corresponds with GET /usage/daily (the `GetDailyUsage` operationId).
 func (c *Client) GetDailyUsage(ctx context.Context, params *GetDailyUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetDailyUsageRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetLlmUsageOverview LLM 用量总览
+//
+// 当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
+// Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
+// 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
+// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+// 内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
+func (c *Client) GetLlmUsageOverview(ctx context.Context, params *GetLlmUsageOverviewParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetLlmUsageOverviewRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetLlmUsageReport LLM 用量报表
+//
+// 按成员、项目、供应商（模型网关连接或单连接模型供应商）、模型（请求的模型名）、路由组或日期汇总一段日期内的 LLM 请求，
+// 按请求数降序（日期升序）。没有供应商 / 模型 / 路由组的请求（例如未路由的拒绝、代换路径没有路由组）的 `key` 为空字符串。
+// 不含账户维度，不返回外部账户标识。范围与费用可见性同 `getLlmUsageOverview`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /usage/llm/report (the `GetLlmUsageReport` operationId).
+func (c *Client) GetLlmUsageReport(ctx context.Context, params *GetLlmUsageReportParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetLlmUsageReportRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ExportLlmUsageReport 导出 LLM 用量报表（CSV）
+//
+// 与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+// 出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /usage/llm/report/export (the `ExportLlmUsageReport` operationId).
+func (c *Client) ExportLlmUsageReport(ctx context.Context, params *ExportLlmUsageReportParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExportLlmUsageReportRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -28539,6 +28988,109 @@ func NewRevokeMyAPITokenRequest(server string, token string, params *RevokeMyAPI
 
 			req.Header.Set("Idempotency-Key", headerParam0)
 		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetMyLlmUsageRequest constructs an http.Request for the GetMyLlmUsage method
+func NewGetMyLlmUsageRequest(server string, params *GetMyLlmUsageParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/me/llm-usage")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Tz != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tz", *params.Tz, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
 
 	}
 
@@ -37814,6 +38366,331 @@ func NewGetDailyUsageRequest(server string, params *GetDailyUsageParams) (*http.
 	return req, nil
 }
 
+// NewGetLlmUsageOverviewRequest constructs an http.Request for the GetLlmUsageOverview method
+func NewGetLlmUsageOverviewRequest(server string, params *GetLlmUsageOverviewParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/usage/llm")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Tz != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tz", *params.Tz, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetLlmUsageReportRequest constructs an http.Request for the GetLlmUsageReport method
+func NewGetLlmUsageReportRequest(server string, params *GetLlmUsageReportParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/usage/llm/report")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "group_by", params.GroupBy, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Tz != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tz", *params.Tz, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewExportLlmUsageReportRequest constructs an http.Request for the ExportLlmUsageReport method
+func NewExportLlmUsageReportRequest(server string, params *ExportLlmUsageReportParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/usage/llm/report/export")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "group_by", params.GroupBy, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Tz != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tz", *params.Tz, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetUsageReportRequest constructs an http.Request for the GetUsageReport method
 func NewGetUsageReportRequest(server string, params *GetUsageReportParams) (*http.Request, error) {
 	var err error
@@ -39893,6 +40770,17 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /me/api-tokens/{token} (the `RevokeMyAPIToken` operationId).
 	RevokeMyAPITokenWithResponse(ctx context.Context, token string, params *RevokeMyAPITokenParams, reqEditors ...RequestEditorFn) (*RevokeMyAPITokenResp, error)
 
+	// GetMyLlmUsageWithResponse 我的 LLM 用量
+	//
+	// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+	// 任何租户成员都可以查看；可按自己所属的项目筛选。
+	// 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /me/llm-usage (the `GetMyLlmUsage` operationId).
+	GetMyLlmUsageWithResponse(ctx context.Context, params *GetMyLlmUsageParams, reqEditors ...RequestEditorFn) (*GetMyLlmUsageResp, error)
+
 	// ListMyNotificationsWithResponse 站内通知
 	//
 	// 当前用户的通知，按时间倒序；同时返回未读总数。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。.
@@ -40119,6 +41007,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
 	// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+	// `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -40130,6 +41019,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
 	// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+	// `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -40157,7 +41047,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelCatalogEntryWithBodyWithResponse 修改模型目录条目
 	//
-	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -40166,7 +41056,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelCatalogEntryWithResponse 修改模型目录条目
 	//
-	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -42049,6 +42939,43 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /usage/daily (the `GetDailyUsage` operationId).
 	GetDailyUsageWithResponse(ctx context.Context, params *GetDailyUsageParams, reqEditors ...RequestEditorFn) (*GetDailyUsageResp, error)
+
+	// GetLlmUsageOverviewWithResponse LLM 用量总览
+	//
+	// 当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
+	// Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
+	// 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
+	// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+	// 内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
+	GetLlmUsageOverviewWithResponse(ctx context.Context, params *GetLlmUsageOverviewParams, reqEditors ...RequestEditorFn) (*GetLlmUsageOverviewResp, error)
+
+	// GetLlmUsageReportWithResponse LLM 用量报表
+	//
+	// 按成员、项目、供应商（模型网关连接或单连接模型供应商）、模型（请求的模型名）、路由组或日期汇总一段日期内的 LLM 请求，
+	// 按请求数降序（日期升序）。没有供应商 / 模型 / 路由组的请求（例如未路由的拒绝、代换路径没有路由组）的 `key` 为空字符串。
+	// 不含账户维度，不返回外部账户标识。范围与费用可见性同 `getLlmUsageOverview`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /usage/llm/report (the `GetLlmUsageReport` operationId).
+	GetLlmUsageReportWithResponse(ctx context.Context, params *GetLlmUsageReportParams, reqEditors ...RequestEditorFn) (*GetLlmUsageReportResp, error)
+
+	// ExportLlmUsageReportWithResponse 导出 LLM 用量报表（CSV）
+	//
+	// 与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+	// 出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /usage/llm/report/export (the `ExportLlmUsageReport` operationId).
+	ExportLlmUsageReportWithResponse(ctx context.Context, params *ExportLlmUsageReportParams, reqEditors ...RequestEditorFn) (*ExportLlmUsageReportResp, error)
 
 	// GetUsageReportWithResponse 用量报表
 	//
@@ -49883,6 +50810,68 @@ func (r RevokeMyAPITokenResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RevokeMyAPITokenResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetMyLlmUsageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *LlmUsageOverview
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetMyLlmUsageResp) GetJSON200() *LlmUsageOverview {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetMyLlmUsageResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetMyLlmUsageResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetMyLlmUsageResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetMyLlmUsageResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMyLlmUsageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMyLlmUsageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetMyLlmUsageResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -60594,6 +61583,213 @@ func (r GetDailyUsageResp) ContentType() string {
 	return ""
 }
 
+type GetLlmUsageOverviewResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *LlmUsageOverview
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetLlmUsageOverviewResp) GetJSON200() *LlmUsageOverview {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetLlmUsageOverviewResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetLlmUsageOverviewResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetLlmUsageOverviewResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetLlmUsageOverviewResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetLlmUsageOverviewResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetLlmUsageOverviewResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetLlmUsageOverviewResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetLlmUsageOverviewResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetLlmUsageReportResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *LlmUsageReport
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetLlmUsageReportResp) GetJSON200() *LlmUsageReport {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetLlmUsageReportResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetLlmUsageReportResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetLlmUsageReportResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetLlmUsageReportResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetLlmUsageReportResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetLlmUsageReportResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetLlmUsageReportResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetLlmUsageReportResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ExportLlmUsageReportResp200Headers the declared response headers of an HTTP 200 response for ExportLlmUsageReport
+type ExportLlmUsageReportResp200Headers struct {
+	ContentDisposition *string
+}
+
+type ExportLlmUsageReportResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *ExportLlmUsageReportResp200Headers
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ExportLlmUsageReportResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ExportLlmUsageReportResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ExportLlmUsageReportResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ExportLlmUsageReportResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ExportLlmUsageReportResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ExportLlmUsageReportResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ExportLlmUsageReportResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ExportLlmUsageReportResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetUsageReportResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -63541,6 +64737,23 @@ func (c *ClientWithResponses) RevokeMyAPITokenWithResponse(ctx context.Context, 
 	return ParseRevokeMyAPITokenResp(rsp)
 }
 
+// GetMyLlmUsageWithResponse 我的 LLM 用量
+//
+// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+// 任何租户成员都可以查看；可按自己所属的项目筛选。
+// 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /me/llm-usage (the `GetMyLlmUsage` operationId).
+func (c *ClientWithResponses) GetMyLlmUsageWithResponse(ctx context.Context, params *GetMyLlmUsageParams, reqEditors ...RequestEditorFn) (*GetMyLlmUsageResp, error) {
+	rsp, err := c.GetMyLlmUsage(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMyLlmUsageResp(rsp)
+}
+
 // ListMyNotificationsWithResponse 站内通知
 //
 // 当前用户的通知，按时间倒序；同时返回未读总数。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。.
@@ -63899,6 +65112,7 @@ func (c *ClientWithResponses) ListModelCatalogEntriesWithResponse(ctx context.Co
 //
 // 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
 // `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+// `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -63916,6 +65130,7 @@ func (c *ClientWithResponses) CreateModelCatalogEntryWithBodyWithResponse(ctx co
 //
 // 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
 // `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+// `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -63961,7 +65176,7 @@ func (c *ClientWithResponses) GetModelCatalogEntryWithResponse(ctx context.Conte
 
 // UpdateModelCatalogEntryWithBodyWithResponse 修改模型目录条目
 //
-// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -63976,7 +65191,7 @@ func (c *ClientWithResponses) UpdateModelCatalogEntryWithBodyWithResponse(ctx co
 
 // UpdateModelCatalogEntryWithResponse 修改模型目录条目
 //
-// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -66980,6 +68195,61 @@ func (c *ClientWithResponses) GetDailyUsageWithResponse(ctx context.Context, par
 		return nil, err
 	}
 	return ParseGetDailyUsageResp(rsp)
+}
+
+// GetLlmUsageOverviewWithResponse LLM 用量总览
+//
+// 当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
+// Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
+// 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
+// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+// 内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
+func (c *ClientWithResponses) GetLlmUsageOverviewWithResponse(ctx context.Context, params *GetLlmUsageOverviewParams, reqEditors ...RequestEditorFn) (*GetLlmUsageOverviewResp, error) {
+	rsp, err := c.GetLlmUsageOverview(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetLlmUsageOverviewResp(rsp)
+}
+
+// GetLlmUsageReportWithResponse LLM 用量报表
+//
+// 按成员、项目、供应商（模型网关连接或单连接模型供应商）、模型（请求的模型名）、路由组或日期汇总一段日期内的 LLM 请求，
+// 按请求数降序（日期升序）。没有供应商 / 模型 / 路由组的请求（例如未路由的拒绝、代换路径没有路由组）的 `key` 为空字符串。
+// 不含账户维度，不返回外部账户标识。范围与费用可见性同 `getLlmUsageOverview`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /usage/llm/report (the `GetLlmUsageReport` operationId).
+func (c *ClientWithResponses) GetLlmUsageReportWithResponse(ctx context.Context, params *GetLlmUsageReportParams, reqEditors ...RequestEditorFn) (*GetLlmUsageReportResp, error) {
+	rsp, err := c.GetLlmUsageReport(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetLlmUsageReportResp(rsp)
+}
+
+// ExportLlmUsageReportWithResponse 导出 LLM 用量报表（CSV）
+//
+// 与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+// 出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /usage/llm/report/export (the `ExportLlmUsageReport` operationId).
+func (c *ClientWithResponses) ExportLlmUsageReportWithResponse(ctx context.Context, params *ExportLlmUsageReportParams, reqEditors ...RequestEditorFn) (*ExportLlmUsageReportResp, error) {
+	rsp, err := c.ExportLlmUsageReport(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseExportLlmUsageReportResp(rsp)
 }
 
 // GetUsageReportWithResponse 用量报表
@@ -73162,6 +74432,53 @@ func ParseRevokeMyAPITokenResp(rsp *http.Response) (*RevokeMyAPITokenResp, error
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetMyLlmUsageResp parses an HTTP response from a GetMyLlmUsageWithResponse call
+func ParseGetMyLlmUsageResp(rsp *http.Response) (*GetMyLlmUsageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMyLlmUsageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest LlmUsageOverview
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error
@@ -81589,6 +82906,174 @@ func ParseGetDailyUsageResp(rsp *http.Response) (*GetDailyUsageResp, error) {
 		}
 		response.JSON404 = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseGetLlmUsageOverviewResp parses an HTTP response from a GetLlmUsageOverviewWithResponse call
+func ParseGetLlmUsageOverviewResp(rsp *http.Response) (*GetLlmUsageOverviewResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetLlmUsageOverviewResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest LlmUsageOverview
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetLlmUsageReportResp parses an HTTP response from a GetLlmUsageReportWithResponse call
+func ParseGetLlmUsageReportResp(rsp *http.Response) (*GetLlmUsageReportResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetLlmUsageReportResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest LlmUsageReport
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseExportLlmUsageReportResp parses an HTTP response from a ExportLlmUsageReportWithResponse call
+func ParseExportLlmUsageReportResp(rsp *http.Response) (*ExportLlmUsageReportResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ExportLlmUsageReportResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers ExportLlmUsageReportResp200Headers
+		if values := rsp.Header.Values("Content-Disposition"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Content-Disposition", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ContentDisposition = &value
+		}
+		response.Headers200 = &headers
 	}
 
 	return response, nil

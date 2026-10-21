@@ -566,6 +566,12 @@ type LlmUsageHourly struct {
 	OutputTokens       int64
 	CacheReadTokens    int64
 	CacheWriteTokens   int64
+	RouteGroupID       pgtype.Text
+	CostCurrency       pgtype.Text
+	CostBasis          pgtype.Text
+	CostSource         pgtype.Text
+	CostStatus         pgtype.Text
+	CostAmount         pgtype.Numeric
 }
 
 type McpServer struct {

@@ -83,6 +83,8 @@ type ModelRequestEvent struct {
 	OutputTokens     int64
 	CacheReadTokens  int64
 	CacheWriteTokens int64
+	// Price 是最后一条尝试所用目录条目的价格快照（模型网关路径；没有价格或代换路径为 nil）：service 层据此估算费用。
+	Price *ModelPriceSnapshot
 	// FinalAttempt 是模型网关最后一条尝试的结果（llm_attempts，不是 nil 时事件的 attempt_id 指向它）：与终态事件在同一事务
 	// 中提交（plan §5.4）。代换路径与没有调用过上游的请求为 nil。
 	FinalAttempt *ModelAttemptResult
@@ -303,7 +305,7 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 	if g.ProviderID != "" {
 		e.ProviderID = g.ProviderID
 	}
-	e.FinalAttempt = g.FinalAttempt
+	e.Price, e.FinalAttempt = g.Price, g.FinalAttempt
 	if err := p.Usage.RecordModelRequest(ctx, e); err != nil {
 		p.Logger.WarnContext(ctx, "record model request", "instance_id", m.instanceID, "request_id", e.RequestID, "error", err)
 		return false

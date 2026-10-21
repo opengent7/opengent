@@ -82,36 +82,17 @@ func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time
 	if !usageGroups[in.GroupBy] {
 		return nil, invalidArgument("group_by", errors.New("group_by must be project, member, instance, target, instance_class or target_scope"))
 	}
-	if in.TZ == "" {
-		in.TZ = "UTC"
-	}
-	loc, err := time.LoadLocation(in.TZ)
+	win, err := newReportWindow(in.From, in.To, in.TZ, now)
 	if err != nil {
-		return nil, invalidArgument("tz", errors.New("unknown time zone"))
+		return nil, err
 	}
-	local := now.In(loc)
-	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
-	to, from := in.To, in.From
-	if to.IsZero() {
-		to = today
-	}
-	if from.IsZero() {
-		from = to.AddDate(0, 0, -(defaultReportDays - 1))
-	}
-	if from.After(to) {
-		return nil, invalidArgument("from", errors.New("from must not be after to"))
-	}
-	if days := int(to.Sub(from).Hours()/24) + 1; days > MaxUsageReportDays {
-		return nil, invalidArgument("from", fmt.Errorf("the range must not exceed %d days", MaxUsageReportDays))
-	}
-	since := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)
-	until := time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1)
+	from, to, since, until := win.From, win.To, win.Since, win.Until
 
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := &UsageReport{GroupBy: in.GroupBy, From: from, To: to, TZ: loc.String()}
+	out := &UsageReport{GroupBy: in.GroupBy, From: from, To: to, TZ: win.Loc.String()}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		var projects []string // nil：租户管理员，不限项目
 		if authz.CanTenant(p, authz.UsageRead) != nil {
@@ -172,6 +153,44 @@ func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time
 		return a.Key < b.Key
 	})
 	return out, nil
+}
+
+// reportWindow 是报表的日期范围：From、To 是按 Loc 划分的日期（含两端，时间部分为 UTC 零点），[Since, Until) 是对应的时刻。
+type reportWindow struct {
+	From, To     time.Time
+	Since, Until time.Time
+	Loc          *time.Location
+}
+
+// newReportWindow 校验报表的日期范围与时区：tz 为空时为 UTC；to 为空时为 tz 下的今天，from 为空时为 to 之前 29 天；
+// 范围最长 MaxUsageReportDays 天。资源用量与 LLM 用量报表共用。
+func newReportWindow(from, to time.Time, tz string, now time.Time) (reportWindow, error) {
+	if tz == "" {
+		tz = "UTC"
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return reportWindow{}, invalidArgument("tz", errors.New("unknown time zone"))
+	}
+	local := now.In(loc)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
+	if to.IsZero() {
+		to = today
+	}
+	if from.IsZero() {
+		from = to.AddDate(0, 0, -(defaultReportDays - 1))
+	}
+	if from.After(to) {
+		return reportWindow{}, invalidArgument("from", errors.New("from must not be after to"))
+	}
+	if days := int(to.Sub(from).Hours()/24) + 1; days > MaxUsageReportDays {
+		return reportWindow{}, invalidArgument("from", fmt.Errorf("the range must not exceed %d days", MaxUsageReportDays))
+	}
+	return reportWindow{
+		From: from, To: to, Loc: loc,
+		Since: time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc).UTC(),
+		Until: time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1).UTC(),
+	}, nil
 }
 
 // ExportCSV 返回报表的 CSV（第一行是表头）并写审计。

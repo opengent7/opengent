@@ -59,10 +59,12 @@ func TestCanTenantMatrix(t *testing.T) {
 		InstanceClassManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		ModelProviderManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		AgentManage:           {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
-		// 模型网关（plan-model-gateway-plugins.md §5.5）：§11 确认前只开放租户管理员；审计员不能管理凭据，也暂不读 LLM 用量。
+		// 模型网关（plan-model-gateway-plugins.md §5.5、§11 第 5、7 项）：审计员不能管理凭据，只读全租户 LLM 用量聚合；
+		// 估算费用只对租户管理员与超级管理员可见。
 		ModelGatewayManage: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		RouteGroupManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
-		ModelUsageRead:     {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		ModelUsageRead:     {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": allow, "outsider": notFound},
+		ModelUsageCostRead: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		TenantChangeStatus: {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
 		TenantSetPlan:      {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
 	}
@@ -99,6 +101,7 @@ func TestCanProjectMatrix(t *testing.T) {
 		ProjectCreateInstance:     {allow, allow, allow, allow, allow, notFound, notFound, allow, notFound, notFound},
 		ProjectManageSecrets:      {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
 		ProjectManageCapabilities: {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
+		ProjectReadModelUsage:     {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
 	}
 	for action, row := range want {
 		for i, k := range cases {
