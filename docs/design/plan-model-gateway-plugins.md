@@ -1,7 +1,7 @@
 # OpenGent 自有模型网关与外部插件设计及实施计划
 
 > 状态：进行中
-> 最后核对：2026-10-21（§11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
+> 最后核对：2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
 > 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts
 
 ## 1. 目标与结论
@@ -53,7 +53,7 @@
 
 ### 2.1 调研版本
 
-以下是设计依据的固定源码快照，兼容性不能外推到所有版本。尚未启动服务、执行真实订阅授权或推理，运行时验收均为 `NOT RUN`。
+以下是设计依据的固定源码快照，兼容性不能外推到所有版本。尚未启动服务、执行真实订阅授权或推理，运行时验收均为 `NOT RUN`（阶段 0 PR 3 只对 Magpie 派生代码跑了离线 fake 上游试迁，见 §6.3.4）。
 
 | 源码来源 / plugin_key | 固定提交 | 接入定位 |
 | --- | --- | --- |
@@ -61,6 +61,26 @@
 | CLIProxyAPI / `cliproxyapi` | [`bf9341629ef2`](https://github.com/router-for-me/CLIProxyAPI/commit/bf9341629ef2300ac9d846a2e80fe2756f63a671)，2026-10-13 核对 | CLI 订阅/API 凭据池和兼容协议转发 |
 | New API / `new-api` | [`633b4c5b190d`](https://github.com/QuantumNous/new-api/commit/633b4c5b190dc1af99a2814391354d86948e7943)，2026-10-13 核对 | 多渠道模型网关、Token/group、配额与内部计费 |
 | Sub2API / `sub2api` | [`ab80abc6d1f9`](https://github.com/Wei-Shaw/sub2api/commit/ab80abc6d1f929a6864c8804fd077b509d21fda2)，2026-10-13 核对 | 多账户/订阅调度、API Key/group、用量与费用 |
+
+2026-10-21 核对（阶段 0 PR 3）：四个固定提交都仍可从 GitHub 获取（`git fetch --depth 1 origin <sha>`）。
+
+| 来源 | 固定提交对应版本 | 上游当前 HEAD（2026-10-21） | 官方镜像（多架构 index digest，amd64 + arm64） |
+| --- | --- | --- | --- |
+| Magpie | 无 tag；2026-10-12 提交，MIT | `5fadf6acebd8`（领先固定提交 1243 个提交，2700 个文件变化） | 不使用上游镜像：自有插件随 OpenGent Gateway 镜像构建 |
+| CLIProxyAPI | tag `v8.0.27`，MIT | `20c9095cac08`（最新 tag `v8.0.36`） | `docker.io/eceasy/cli-proxy-api:v8.0.27@sha256:b7cf456bf6ef7f6489f18144e7cc166dbb8b2e5f46d6ee8881a321aaea563730`（镜像无 OCI revision 标签，以 tag 对应提交为准） |
+| New API | tag `v1.0.0-rc.44`，AGPL-3.0 | `206e0fa5c600`（最新 tag `v1.0.0-rc.45`） | `docker.io/calciumion/new-api:v1.0.0-rc.44@sha256:67bf271602177ff31bbb4b34f20d5f33003d3108514bd23412cff66498c05a84`（`org.opencontainers.image.revision` 与固定提交一致） |
+| Sub2API | **无对应发布**：`v0.2.15` 之后第 36 个提交，LGPL-3.0 | `8f2cbb53d9d1`（最新 tag `v0.2.17`） | 固定提交没有官方镜像。最近的发布：`docker.io/weishaw/sub2api:0.2.15@sha256:da0fd94daebf890419e21e956821fd6c2008fc666f9617f2eb917f4492245da3`（revision `f2669c8cf625`）、`0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c`（revision `01842576b3d5`，在固定提交之后 43 个提交）。阶段 2 联调前把锁定点改为一个发布 tag（推荐 `0.2.16`），并按 §2.4 重新核对正文日志路径 |
+
+镜像 digest 用 `docker buildx imagetools inspect` 经本地代理读取。外部平台是独立部署的服务，OpenGent 不链接其代码，AGPL / LGPL 只影响运维方的再分发义务（§11 风险第 1 项）。
+
+Magpie 固定提交之后与本方案相关的上游变化（fork 时逐个评估是否合入，不整体跟随 `main`）：
+
+- `f8214ec9`（2026-10-12）：第三方 Anthropic 兼容端点拒绝同时携带 `x-api-key` 与 `Authorization` 时，改为只发其中一个。这与首批 Anthropic API Key 供应商直接相关，**建议合入**（只取请求头选择逻辑，不取其按 401 正文学习的部分，见 §6.3.2）。
+- `fa44fde4`：代理用户名与密码不出现在日志、错误与状态中。OpenGent 不迁入 `netproxy`，出站走平台出站策略；该修复只作为脱敏测试用例参考。
+- `22512cde`：未知失败后不再让账户 Key 进入休息。属于路由 / 健康状态逻辑，迁入 `route` 时一并合入。
+- `9916a946`、`d9ca84a2`、`7a949063`、`d182294b`、`c20bb76c`：OTel 导出插件、内置 TLS、IP 白名单、局域网 / `Origin: null` 放行规则。都属于剥离的本机入口与观测路径，不合入。
+- 固定提交之后 `sniff.go` 增加了 `service_tier` 与 Chat 流尾部的读取，`upstream.go` 增加了更多上游字段。`service_tier` 不在 D-076 白名单内，不合入。
+- 没有发现针对拟迁入文件的已披露安全公告（GitHub 无 security advisory；提交说明中检索 security / leak / redact / credential 等关键词）。
 
 ### 2.2 推理和管理能力
 
@@ -347,7 +367,61 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 
 源码迁移同时携带相关上游测试，并把文件系统、时钟、凭据和配置等依赖改为消费方小接口；先打通选定 API Key Provider，再验证首批企业订阅。未改造的上游功能不默认公开。所有自有 Provider 管理写操作走 OpenGent 的 authz、事务、审计和幂等规则。
 
-该改造不是整包拷贝：上游 [`gateway.New`/启动逻辑](https://github.com/yetone/magpie/blob/48e59c5b8908aac83ac9d3b52e40a6fabe272331/internal/gateway/gateway.go#L329-L517) 与本机配置、账户后台任务耦合；[`provider`](https://github.com/yetone/magpie/blob/48e59c5b8908aac83ac9d3b52e40a6fabe272331/internal/provider/provider.go#L1-L13) 使用本地文件，[LAN 鉴权](https://github.com/yetone/magpie/blob/48e59c5b8908aac83ac9d3b52e40a6fabe272331/internal/gateway/lan.go#L24-L26) 也不能沿用。阶段 0 先验证依赖拆分；所需接口围绕配置、凭据、路由目录和用量汇聚定义，不引入新的通用框架。
+该改造不是整包拷贝：上游 [`gateway.New`/启动逻辑](https://github.com/yetone/magpie/blob/48e59c5b8908aac83ac9d3b52e40a6fabe272331/internal/gateway/gateway.go#L329-L517) 与本机配置、账户后台任务耦合；[`provider`](https://github.com/yetone/magpie/blob/48e59c5b8908aac83ac9d3b52e40a6fabe272331/internal/provider/provider.go#L1-L13) 使用本地文件，[LAN 鉴权](https://github.com/yetone/magpie/blob/48e59c5b8908aac83ac9d3b52e40a6fabe272331/internal/gateway/lan.go#L24-L26) 也不能沿用。所需接口围绕配置、凭据、路由目录和用量汇聚定义，不引入新的通用框架。
+
+#### 6.3.1 依赖拆分结论（阶段 0 PR 3，固定提交 `48e59c5b8908`）
+
+- **只能按文件迁入，不能按包迁入。** `go list -deps` 显示 `internal/provider` 传递依赖 `appdir`、`settings`、`update`、`zed`、`wslrun`、`fonts`、`plugin`（JS 插件宿主）等 22 个内部包；`internal/gateway` 再加上 `sessions`、`usage`、`access`、`mcpauth`、`middleware`、`omarchy` 等，共 35 个。`gateway`（131 个文件、约 5.3 万行，其中 `gateway.go` 5688 行）以一个持有全部本机状态的 `Server` 为中心，请求处理都是它的方法。
+- **路由状态是包级全局变量。** `routing.go` 的 `routed`、`weighted.go` 的 `wrr`、`sink.go` 的 `sunk`、`affinity.go` 的 `sticks`（还会落盘）、`fallback.go` 的 `restingUntil`，以及 `Server.markUnfit` 学到的"该供应商拒绝某字段"，都按供应商 / Key ID 全局共享。迁入时全部改为按租户隔离、由 Host 注入的状态对象（§11 风险第 10 项）。
+- **请求与响应正文改写很多。** `passthrough` / `forwardOnce` 针对各家供应商改写请求体（thinking、metadata、Claude Code 计费行、工具 schema、推理内容等）、按 4xx 错误正文学习后重发，并改写响应流（`chatTidy`、`textCallTidy`、`intTidy` 等）。跨协议转换（`ir.go` + 各协议编解码）需要解析整段消息。这些都超出 D-076 的白名单（§11 风险第 9 项）。首批只迁入**同协议直通**，请求只读 `model`、`stream`，只做路由所需的 `model` 改写。
+- **usage 提取可以干净迁入。** `sniff.go`（usageSniffer）、各协议的 usage 结构（`aUsage` / `cUsage` / `rUsage`）与 `upstreamStop` 只依赖标准库与 `provider.Protocol` 常量。需要删掉三处超出白名单的读取：OpenRouter 的 `provider` 字段（`upstreamOf`）、错误事件的 `error.message` / `error.type`（`provider.APIError` / `ErrorType`），以及 Responses 的 `status` / `incomplete_details`。
+- **第三方依赖：首个代码 PR 不需要新增 Go module。** 拟迁入的文件只用标准库，另有 `github.com/tidwall/gjson`（MIT，`anthropic.go` 等的请求体辅助函数，首批不迁入）与 `github.com/klauspost/compress`（BSD-3-Clause，`request_bounds.go` 的 zstd 请求体，Codex 使用）。两者已在 `server/go.mod` 的依赖图中且版本不低于 Magpie 所需：gjson `v1.19.0` 经 River 间接引入，compress `v1.20.0` 已是直接依赖。Magpie 独有的 module（`Calcium-Ion/moejs` JS 引擎、`tidwall/jsonc`、`wailsapp/wails/v3`、`charmbracelet/*`、`godbus/dbus`、`go-ole` 等）只被剥离的包使用。因此不追加 D-078；以后迁入 gjson 的直接使用时，在该 PR 描述中说明即可，不新增 module。
+- **Go 版本**：Magpie 要求 `go 1.26.8`，`server/go.mod` 为 `go 1.26.9`（toolchain `go1.27.2`），满足。
+- **许可证**：Magpie 为 MIT（`Copyright (c) 2026 yetone`）。迁入的每个文件头保留来源说明（上游路径 + 固定提交 SHA），`server/internal/modelgateway/` 下放一份 `LICENSE.magpie` 与 `UPSTREAM.md`（上游 SHA、fork SHA、逐文件的本地修改摘要）。
+
+#### 6.3.2 上游文件 → `server/internal/modelgateway/<包>` 对照表
+
+| 上游文件（`yetone/magpie@48e59c5b8908`） | 目标包 | 迁入方式与改造 | 批次 |
+| --- | --- | --- | --- |
+| —（新写） | `modelgateway`（根包） | `og-model-gateway-plugin-v1` 契约：`Plugin`、`Call` / `Health` / `ValidateConnection`、错误分类、`Upstream`（Host 解析出的 base URL、协议、上游模型名、本次授权的凭据）、`UsageSink`；不含 Magpie 代码 | 阶段 1 首个 PR |
+| `internal/provider/provider.go` 的 `Protocol` 常量 | `modelgateway/wire` | 只取 `chat` / `responses` / `anthropic` 三个常量（`gemini` 暂不开放）；`Provider` 结构体不迁入，由契约中的 `Upstream` 代替 | 首个 PR |
+| `internal/gateway/sse.go` | `modelgateway/wire` | 迁入 `readSSE` / `readSSEAlive` / `sseWriter`；其中的 `time.Now` 改为注入的 `pkg/clock` | 首个 PR |
+| `internal/gateway/request_bounds.go` | `modelgateway/wire` | 请求体大小与读取超时上限；上限值来自 `config`；zstd 解压保留 | 首个 PR |
+| `gateway.go` 中的 `writeError`（按协议格式写错误） | `modelgateway/wire` | 只写 OpenGent 自己的错误文案与 `code`，不拼接上游错误正文 | 首个 PR |
+| `internal/gateway/sniff.go` | `modelgateway/meter` | D-076 元数据提取**只放在这个包**。删掉 `upstreamOf`、`upstreamTier`、`provider.APIError` / `ErrorType` 的调用，错误事件只记"失败"标志；携带上游 `sniff_test.go`（POC 中 6 个用例改包名后全部通过） | 首个 PR |
+| `anthropic.go` 的 `aUsage` / `aCacheCreation`，`chat.go` 的 `cUsage`，`responses.go` 的 `rUsage`，`ir.go` 的 `Usage` 与 `add` | `modelgateway/meter` | `Usage` 只保留白名单字段（Token 各项、`Served` 模型、响应 `id`、`Stop`）；删掉 `Upstream`、`ErrType`、`RequestID`（请求 ID 由 Host 从响应头取） | 首个 PR |
+| `internal/gateway/upstream.go` 的 `upstreamStop` | `modelgateway/meter` | 只读 `stop_reason` / `delta.stop_reason` / `choices[].finish_reason` | 首个 PR |
+| —（新写） | `modelgateway/meter` | `ReadRequestMeta`：请求体只解码 `model`、`stream` | 首个 PR |
+| `gateway.go` 的 `passthrough` / `forwardOnce` / `forward`（同协议部分） | `modelgateway/native` | 重写为约 150 行的同协议直通：设认证头、`anthropic-version` / `anthropic-beta` 透传、按路由改写 `model`、流式复制并交给 `meter`；去掉所有正文兼容改写与按错误正文重发；上游 4xx / 5xx 正文只转发给客户端 | 阶段 1 第二个 PR |
+| `provider.go` 的 `Base` / 认证头选择；上游 `f8214ec9` 的 `AuthHeader` 选项 | `modelgateway/native` | Anthropic：`x-api-key`；OpenAI 兼容：`Authorization: Bearer`；第三方 Anthropic 兼容端点由管理员在供应商配置里选择认证头，不按 401 正文自动学习 | 第二个 PR |
+| `internal/provider/keys.go`、`account_order.go`、`concurrency.go` | `modelgateway/route` | 一个供应商的多 Key / 多账户与顺序、并发上限；数据来自 OpenGent 的供应商 / 账户表，不读 `providers.json` | 阶段 1 第三个 PR |
+| `internal/gateway/routing.go`、`weighted.go`、`sink.go`、`rpm.go`、`concurrency.go` | `modelgateway/route` | `order`（首批）与 `weighted` / 轮转；包级 `routed` / `wrr` / `sunk` 改为按租户的 `State`，用注入的 `pkg/clock` | 第三个 PR |
+| `internal/gateway/fallback.go`（首字节之前的切换部分） | `modelgateway/route` | 有界失败切换，只在尚未向客户端写出任何字节时切换；失败分类只看 HTTP 状态码与响应头（`retry-after`），不用 `quotaWords` 之类的正则读错误正文 | 第三个 PR |
+| `internal/provider/group.go`、`groupmatch.go`、`grouprule.go` 中的成员匹配 | `modelgateway/route` | 路由组 slug → 成员（模型 / 连接 / 后端路由）解析；配置来自 OpenGent 已发布的 revision，不维护第二套 `group/*` 配置 | 第三个 PR |
+| `internal/gateway/affinity.go` | `modelgateway/route`（延后） | 只允许按会话请求头（`x-claude-code-session-id` 等）粘滞；上游 `conversationID` 对消息内容求哈希，超出 D-076，不迁入；不落盘 | 阶段 1 后半 |
+| `provider/claude_auth.go`、`account.go` 中的 OAuth / 设备码与刷新、`codex_*` 刷新 | `modelgateway/account` | 企业订阅：状态与令牌改存 Secret 服务，账户级租约防并发刷新；按 §11 待确认第 4 项逐个供应商开放 | 阶段 1 后半 |
+| `ir.go`、`anthropic.go` / `chat.go` / `responses.go` 的编解码、`continuation.go` | `modelgateway/translate`（待定） | 跨协议转换需要解析整段消息，需要先追加决策扩展 D-076（§11 风险第 9 项）；在此之前只开放同协议的模型 | 待决策 |
+
+#### 6.3.3 剥离清单
+
+不迁入、也不在派生代码中保留可达路径：
+
+- **正文与观测**：`gateway/capture.go`、`archive.go`、`reqlog.go`、`trace.go`、`otel.go`、`history.go`、`conversations.go`、`prompt.go`、`prompt_text.go`；整个 `internal/usage`（`ledger.go` 的 JSONL 账本、日志文件、SQLite 会话索引、`request_snapshot.go`）、`usageapi`、`budget`（从 `usage.jsonl` 汇总）、`tune`。
+- **内容分析与改写**：`internal/redact` 与 `gateway/redact.go`（PII 识别与遮蔽）、`gateway/classify.go` 与 `rules.go`（意图路由，需要读用户消息）、`automode.go`、`billing_line.go`、`chattidy.go`、`textcalls.go`、`search*.go`、`vision*.go`、`image_*.go`、`draw*.go`、`toolsearch.go`、`title_link.go` 等工具 / 内容增强。
+- **本机入口与鉴权**：`gateway/lan.go`、`cors.go`、`listen*.go`、`desktop.go`、`internal/access`（本机签发的调用方 Key）、`mcpauth`、`imagemcp`、`gateway/mcp.go`、`key_limit.go`、`usage_api.go`。
+- **本机配置与文件**：`appdir`、`settings`、`edit`、`filelock`、`filememo`、`lastgood`、`steady`、`profile`、`backup`、`davsync`（WebDAV 同步）、`provider/hold.go`、`migrate*.go`、`import*.go`、`login_import.go` 等读写 `~/.config/magpie` 或其他应用配置的文件。
+- **桌面、GUI 与 CLI**：根目录 `*_cli.go` / `main.go`、`internal/gui`、`tui`、`autostart`、`awake`、`desktopdir`、`fonts`、`shortcut`、`omarchy`、`zed`、`wslrun`、`update`（自更新）、`proc`（启动本机 Agent 进程）、`agent`、`agentenv`、`agentplug`、`claudecode`、`claudebridge`、`codexcat`、`qoder`、`sessions`、`library`。
+- **动态代码与外联**：`internal/plugin`、`jsmod`、`middleware`（`moejs` JS 插件宿主、社区插件下载）、`source`（下载镜像源选择）、`catalog` 的 models.dev 在线拉取（价格以 OpenGent 目录为准，阶段 3 再评估是否只取静态解析逻辑）、`upstream`（读取厂商状态页）、`netproxy`（出站走平台出站策略）、`stats`（**每日向 Magpie 统计端上报**，必须剥离）、`iconproxy`。
+- **个人订阅与客户端仿冒**：`gateway.go` 中按 `fromClaudeCode` / `fromCodex` 透传客户端专有请求头、`SawClient` 记录客户端特征，以及 `claude_subscription.go`、`cursor.go`、`kiro.go`、`qoder.go`、`devin.go`、`zed.go` 等借用个人桌面客户端登录态的通道。企业订阅只按 §11 待确认第 4 项逐个经条款确认后开放。
+
+#### 6.3.4 最小试迁结果（POC，不入库）
+
+在 `/tmp/magpie-poc/trial`（仓库之外的独立 module，`go 1.26`）中：
+
+- 迁入 `sniff.go`（改包名，删掉上述三处超出白名单的读取）、`continuation.go` 的 `geminiEnds`、三种 usage 结构与 `upstreamStop`，新写约 100 行的 `Call`：参数为 Host 注入的 `Upstream{BaseURL, Protocol, Model, Credential}`，设置 `x-api-key` 与 `anthropic-version` 后流式转发，同时用 sniffer 提取 usage。
+- 用 `httptest` 假上游发出真实形状的 Anthropic Messages SSE（`message_start` 带 `cache_creation` 拆分，文本与 `tool_use` 增量，`ping`，`message_delta` 带 `stop_reason` 与输出 Token，`message_stop`）；正文、system、工具名、工具参数、metadata、错误消息里都放了 `SECRET_` 标记；凭据是假值 `sk-ant-FAKE-…`。
+- `go test -race -count=1 ./...` 通过，共 11 个用例（5 个新写，6 个上游 `sniff_test.go`）：usage 为 `{input 1203, output 87, cache_read 4096, cache_write 512, cache_write_1h 256, served claude-sonnet-4-5-20250929, response_id msg_01FAKE, stop tool_use}`；`Usage` 结构体的字段经反射比对只在白名单内；结果序列化后不含任何 `SECRET_` 标记或凭据；流内 `error` 事件只记失败标志；上游 400 的正文原样转给客户端但不进入结果；客户端 200ms 超时取消后及时返回并保留已看到的部分 usage；`HOME` / `XDG_CONFIG_HOME` 指向空临时目录，调用后仍为空。
+- `go list -deps` 只有标准库；唯一的包级变量是编译用的 `var _ = bytes.Equal`。结论：usage 提取与同协议直通不需要本机文件与全局状态，§6.3.2 首批的边界可行。
 
 ### 6.4 三个外部 connector 的适配规则
 
@@ -489,11 +563,19 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
   3. 在临时目录做一次最小试迁：以一个 API Key 供应商（Anthropic Messages）跑通"注入配置 + 凭据 → 流式调用 → usage 提取"，确认不需要本机文件与全局状态。
   4. 核对 CLIProxyAPI / New API / Sub2API 的固定提交是否仍可获取，并记录对应官方镜像的 digest。
   5. 由产品负责人在 GitHub 组织建立 fork 仓库（例如 `opengent7/magpie`，需要组织管理员权限），以固定提交为起点。
+- 2026-10-21 结果：第 1–4 步已完成，结论写在 §2.1（上游 HEAD、镜像 digest）、§6.3.1–6.3.4（依赖拆分、对照表、剥离清单、试迁）与 §11 风险第 9–12 项；不需要新增 Go module，未追加决策。第 5 步**未执行**：需要组织管理员建立 `opengent7/magpie`，在此之前阶段 1 首个代码 PR 只含新写代码与 `meter` / `wire` 中少量迁入文件，来源以上游固定提交 SHA 标注，fork 建立后补记 fork SHA。
 - 修改文件：只改本方案（§2.1 增加镜像 digest 与上游 HEAD；§6.3 改为具体的"上游文件 → `server/internal/modelgateway/<包>`"对照表与剥离清单；§11 更新风险）；如需新增依赖，在 `decisions.md` 追加一条。
 - 测试：无入库代码；POC 的命令与结果写在 PR 描述中。
 - 验收：对照表与依赖清单经评审；明确阶段 1 首个代码 PR 的范围（见下）。
 
-阶段 1 的第一个代码 PR 预定为"`server/internal/modelgateway` 契约包 + 网关路径骨架"：`og-model-gateway-plugin-v1` 的 Go 接口（native 与 connector 共用的 `Call` / `Health` / `ValidateConnection` 与错误分类）、Runtime Agent 回环端点与代换监听器的 `/m/{protocol}/…` 前缀、无真实凭据的 fixture；在 PR 3 的对照表评审之后开始。
+阶段 1 的第一个代码 PR（PR 3 评审后确认范围，分支建议 `feat/m6-l-modelgateway-skeleton`）是"`server/internal/modelgateway` 契约包 + 元数据提取 + 网关路径骨架"，不接真实供应商：
+
+- `modelgateway`：`og-model-gateway-plugin-v1` 的 Go 接口（native 与 connector 共用的 `Call` / `Health` / `ValidateConnection`、错误分类、`Upstream`、`UsageSink`）。
+- `modelgateway/wire`：协议常量、`sse.go`、`request_bounds.go`、按协议写 OpenGent 错误。
+- `modelgateway/meter`：§6.3.2 中标为"首个 PR"的 usage 提取（含上游 `sniff_test.go`），以及测试断言白名单之外的字段不会进入事件、日志与错误（D-076 的影响条款）。
+- 代换监听器上的 `/m/{protocol}/…` 前缀与配置开关（默认关闭，关闭时 `/m/` 返回 404，D-077），Runtime Agent 回环端点的同名前缀；开关打开时暂时只返回 `501` 的统一错误。
+- `LICENSE.magpie`、`UPSTREAM.md`、无真实凭据的 SSE fixture（`testdata/`）。
+- 不包含：真实上游调用（`native`，第二个 PR）、路由 / 账户（第三个 PR）、迁移与 OpenAPI（阶段 1 第 2 步）。不新增 Go module。
 
 **出口门**：PR 1 的决策获批；PR 2 上线后成员维度请求账本可用；PR 3 的源码归属、依赖、剥离清单与首批供应商明确；fixture 无真实凭据。
 
@@ -574,6 +656,10 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
 6. **实例现有直连 Key**：迁移期间同一实例不能同时把真实 Key 和网关配置写入同一 Agent 配置；按 T3 Provider 实例选择 `gateway`、`substitute` 或 `direct`，切换时清理旧环境并审计。`direct` 已受租户策略、用户隔离与资源池三重限制（§3.1）。
 7. **当前 T3 版本**：设置锁、禁止个人登录、模型选择限制与 Codex `existing` 强制已实现（§7）；Codex managed 凭据清理未实现；各 Agent adapter 分别验证，不新增替代 T3 SPI 的通用驱动。
 8. **外部管理范围**：不少外部管理接口是全局权限；只有推理 Key 时仍可接入调用，但不能声称已具备账户创建、OAuth、分组写入或费用对账能力。自有 Provider 的管理责任由 OpenGent 承担，不以外部服务能力不足作为替代交付。
+9. **正文改写与跨协议转换超出 D-076**（PR 3 发现）：Magpie 的兼容性主要靠改写请求 / 响应正文（thinking、metadata、工具 schema、推理内容、Claude Code 计费行，以及按上游 4xx 错误正文学习后重发），跨协议转换要解析整段消息，会话粘滞对消息内容求哈希。这些都不在 D-076 的白名单内。首批只开放同协议直通，兼容性问题先以"该模型只在验证过的协议上发布"处理；如需开放跨协议路由组或兼容改写，先追加决策扩展 D-076，并逐项列出读取与改写的字段。
+10. **全局状态与跨租户泄漏**：上游路由、健康与"学到的拒绝字段"都是按供应商 / Key ID 的进程级状态。迁入时必须改为按租户隔离的状态对象并补跨租户测试，否则一个租户的上游故障或改写结果会影响另一个租户。
+11. **上游漂移**：固定提交之后 9 天内上游已有 1243 个提交（2700 个文件变化），拟迁入的 `routing.go`、`fallback.go`、`group.go` 各有数百行变化。只按 §6.3.2 的文件清单逐个挑选修复，每次同步记录在 `UPSTREAM.md`；不承诺跟随上游功能。
+12. **外部版本锁定与 fork 前置**：Sub2API 的固定提交没有官方镜像，阶段 2 前改锁发布 tag 并重新核对 §2.4；New API（AGPL-3.0）与 Sub2API（LGPL-3.0）由运维方独立部署，OpenGent 不分发其镜像。`opengent7/magpie` fork 需组织管理员建立，未建立前迁入代码只能标注上游 SHA。
 
 ### 需要产品/架构评审确认
 
