@@ -1,7 +1,7 @@
 # OpenGent 自有模型网关与外部插件设计及实施计划
 
 > 状态：进行中
-> 最后核对：2026-10-21（D-078：跨协议转换纳入阶段 1；CLIProxyAPI 锁定 v8.0.36、Sub2API 锁定 0.2.16；fork `opengent7/magpie` 已建立）。此前 2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
+> 最后核对：2026-10-21（阶段 1 native / translate PR：§6.3.2 的 native 与 translate 行已迁入；此前同日 D-078：跨协议转换纳入阶段 1；CLIProxyAPI 锁定 v8.0.36、Sub2API 锁定 0.2.16；fork `opengent7/magpie` 已建立）。此前 2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
 > 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts
 
 ## 1. 目标与结论
@@ -392,15 +392,15 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 | `anthropic.go` 的 `aUsage` / `aCacheCreation`，`chat.go` 的 `cUsage`，`responses.go` 的 `rUsage`，`ir.go` 的 `Usage` 与 `add` | `modelgateway/meter` | `Usage` 只保留白名单字段（Token 各项、`Served` 模型、响应 `id`、`Stop`）；删掉 `Upstream`、`ErrType`、`RequestID`（请求 ID 由 Host 从响应头取） | 首个 PR |
 | `internal/gateway/upstream.go` 的 `upstreamStop` | `modelgateway/meter` | 只读 `stop_reason` / `delta.stop_reason` / `choices[].finish_reason` | 首个 PR |
 | —（新写） | `modelgateway/meter` | `ReadRequestMeta`：请求体只解码 `model`、`stream` | 首个 PR |
-| `gateway.go` 的 `passthrough` / `forwardOnce` / `forward`（同协议部分） | `modelgateway/native` | 重写为约 150 行的同协议直通：设认证头、`anthropic-version` / `anthropic-beta` 透传、按路由改写 `model`、流式复制并交给 `meter`；去掉所有正文兼容改写与按错误正文重发；上游 4xx / 5xx 正文只转发给客户端 | 阶段 1 第二个 PR |
-| `provider.go` 的 `Base` / 认证头选择；上游 `f8214ec9` 的 `AuthHeader` 选项 | `modelgateway/native` | Anthropic：`x-api-key`；OpenAI 兼容：`Authorization: Bearer`；第三方 Anthropic 兼容端点由管理员在供应商配置里选择认证头，不按 401 正文自动学习 | 第二个 PR |
+| `gateway.go` 的 `passthrough` / `forwardOnce` / `forward`（同协议部分） | `modelgateway/native` | 重写为同协议直通：设认证头、`anthropic-version` / `anthropic-beta` 透传、按路由改写 `model`（Chat 流式补 `stream_options.include_usage`）、流式复制并交给 `meter`；客户端协议不同时调用 `translate`；去掉其余正文兼容改写与按错误正文重发；上游 4xx / 5xx 正文只在内存中按 `error.type` / `code` 分类（D-078），不回显，客户端收到 OpenGent 的固定文案（`native.WriteError`） | **已迁入**（阶段 1 native / translate PR） |
+| `provider.go` 的 `Base` / 认证头选择；上游 `f8214ec9` 的 `AuthHeader` 选项 | `modelgateway/native` | Anthropic：`x-api-key`；OpenAI 兼容：`Authorization: Bearer`；第三方端点由管理员在供应商配置里选择认证头（`x-api-key` / `authorization` / `api-key`），只发一个，不按 401 正文自动学习；Anthropic 官方地址始终 `x-api-key` | **已迁入**（阶段 1 native / translate PR） |
 | `internal/provider/keys.go`、`account_order.go`、`concurrency.go` | `modelgateway/route` | 一个供应商的多 Key / 多账户与顺序、并发上限；数据来自 OpenGent 的供应商 / 账户表，不读 `providers.json` | 阶段 1 第三个 PR |
 | `internal/gateway/routing.go`、`weighted.go`、`sink.go`、`rpm.go`、`concurrency.go` | `modelgateway/route` | `order`（首批）与 `weighted` / 轮转；包级 `routed` / `wrr` / `sunk` 改为按租户的 `State`，用注入的 `pkg/clock` | 第三个 PR |
 | `internal/gateway/fallback.go`（首字节之前的切换部分） | `modelgateway/route` | 有界失败切换，只在尚未向客户端写出任何字节时切换；失败分类只看 HTTP 状态码与响应头（`retry-after`），不用 `quotaWords` 之类的正则读错误正文 | 第三个 PR |
 | `internal/provider/group.go`、`groupmatch.go`、`grouprule.go` 中的成员匹配 | `modelgateway/route` | 路由组 slug → 成员（模型 / 连接 / 后端路由）解析；配置来自 OpenGent 已发布的 revision，不维护第二套 `group/*` 配置 | 第三个 PR |
 | `internal/gateway/affinity.go` | `modelgateway/route`（延后） | 只允许按会话请求头（`x-claude-code-session-id` 等）粘滞；上游 `conversationID` 对消息内容求哈希，超出 D-076，不迁入；不落盘 | 阶段 1 后半 |
 | `provider/claude_auth.go`、`account.go` 中的 OAuth / 设备码与刷新、`codex_*` 刷新 | `modelgateway/account` | 企业订阅：状态与令牌改存 Secret 服务，账户级租约防并发刷新；按 §11 待确认第 4 项逐个供应商开放 | 阶段 1 后半 |
-| `ir.go`、`anthropic.go` / `chat.go` / `responses.go` 的编解码、`continuation.go` | `modelgateway/translate` | 跨协议转换（D-078）：请求与流式响应在协议间编解码，只在内存中；夹具断言正文不进入事件、日志与错误 | 阶段 1 |
+| `ir.go`、`anthropic.go` / `chat.go` / `responses.go` 的编解码、`continuation.go` | `modelgateway/translate` | 跨协议转换（D-078）：三种协议两两之间的请求与流式 / 非流式响应编解码，只在内存中；上游一律流式，非流式客户端由收集结果渲染；流内错误只记标志、写固定文案；`continuation.go` 只取"流在最后一个事件之前结束"的判断，不迁续写（prefill）与空回复重试；夹具断言正文不进入结果、日志与错误 | **已迁入**（阶段 1 native / translate PR） |
 
 #### 6.3.3 剥离清单
 
