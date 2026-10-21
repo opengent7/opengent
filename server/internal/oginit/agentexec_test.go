@@ -31,7 +31,7 @@ func TestWriteFilesFromStdinMergesSettingsAndDeletesFiles(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(settingsPath, []byte(`{"theme":"dark","providerInstances":{"old":{}}}`), 0o600); err != nil {
+	if err := os.WriteFile(settingsPath, []byte(`{"theme":"dark","textGenerationModelSelection":{"instanceId":"codex","model":"gpt-6-luna"},"providerInstances":{"old":{}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	stale := filepath.Join(home, ".codex", "config.toml")
@@ -50,7 +50,7 @@ func TestWriteFilesFromStdinMergesSettingsAndDeletesFiles(t *testing.T) {
 	}
 	defer func() { _ = input.Close() }()
 	files := []File{
-		{Path: ".t3/userdata/settings.json", Content: `{"providerInstances":{}}`, Mode: 0o600, MergeJSON: true},
+		{Path: ".t3/userdata/settings.json", Content: `{"providerInstances":{}}`, Mode: 0o600, MergeJSON: true, ModelLists: map[string][]string{"codex": {"route-a"}}},
 		{Path: ".codex/config.toml", Delete: true},
 	}
 	if err := json.NewEncoder(input).Encode(files); err != nil {
@@ -74,6 +74,10 @@ func TestWriteFilesFromStdinMergesSettingsAndDeletesFiles(t *testing.T) {
 	}
 	if got["theme"] != "dark" {
 		t.Fatalf("merge dropped unrelated setting: %v", got)
+	}
+	selection, ok := got["textGenerationModelSelection"].(map[string]any)
+	if !ok || selection["model"] != "route-a" {
+		t.Fatalf("invalid model selection was not repaired: %v", got["textGenerationModelSelection"])
 	}
 	providers, ok := got["providerInstances"].(map[string]any)
 	if !ok || len(providers) != 0 {

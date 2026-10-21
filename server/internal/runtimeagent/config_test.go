@@ -52,6 +52,16 @@ func TestExpandModelProviders(t *testing.T) {
 			t.Fatal("T3 settings must be merged on the agent")
 		}
 	}
+	for _, f := range ex.Files {
+		if f.Path == T3SettingsPath {
+			if got := f.ModelLists["codex"]; !slices.Equal(got, []string{"gpt-6-luna", "gpt-6-astra"}) {
+				t.Fatalf("codex model list = %v", got)
+			}
+			if got := f.ModelLists["claudeAgent"]; !slices.Equal(got, []string{"glm-5.3-flash"}) {
+				t.Fatalf("claude model list = %v", got)
+			}
+		}
+	}
 	// Codex 的 config.toml 不再整份写入，改由同步计划合并托管键（保留成员的设置）。
 	if _, ok := byPath[".codex/config.toml"]; ok {
 		t.Fatal("codex config.toml must be merged by the sync plan, not overwritten")
@@ -77,6 +87,51 @@ func TestExpandModelProviders(t *testing.T) {
 	}
 	if cx := settings.ProviderInstances["codex"]; cx.Driver != "codex" || len(cx.Config.CustomModels) != 2 {
 		t.Fatalf("codex settings: %+v", cx)
+	}
+}
+
+func TestExpandCarriesModelListsForSubstitutionAndGateway(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		provider adapter.ModelProvider
+		instance string
+	}{
+		{
+			name: "credential substitution",
+			provider: adapter.ModelProvider{
+				ID: "mdp_o", Substitute: true, Type: "openai",
+				Models: []adapter.Model{{Slug: "substitute-first"}, {Slug: "substitute-second"}},
+			},
+			instance: "codex",
+		},
+		{
+			name: "model gateway",
+			provider: adapter.ModelProvider{
+				Gateway: adapter.GatewayResponses, Type: "openai",
+				Models: []adapter.Model{{Slug: "gateway-first"}, {Slug: "gateway-second"}},
+			},
+			instance: "codex",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ex, err := Expand(ConfigRequest{ModelProviders: []adapter.ModelProvider{tc.provider}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var found bool
+			for _, f := range ex.Files {
+				if f.Path != T3SettingsPath {
+					continue
+				}
+				found = true
+				if got := f.ModelLists[tc.instance]; !slices.Equal(got, []string{tc.provider.Models[0].Slug, tc.provider.Models[1].Slug}) {
+					t.Fatalf("model list = %v", got)
+				}
+			}
+			if !found {
+				t.Fatal("settings file missing")
+			}
+		})
 	}
 }
 

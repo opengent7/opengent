@@ -321,6 +321,12 @@ func WriteFilesFromStdin(home, t3Home string) error {
 				return fmt.Errorf("merge %q: %w", f.Path, err)
 			}
 			content = merged
+			if len(f.ModelLists) > 0 {
+				content, err = normalizeModelSelections(content, f.ModelLists)
+				if err != nil {
+					return fmt.Errorf("normalize model selections in %q: %w", f.Path, err)
+				}
+			}
 		}
 		mode := os.FileMode(f.Mode)
 		if mode == 0 {
