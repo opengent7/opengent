@@ -40,6 +40,10 @@ class TenantSecurityPolicy:
             allow_mcp_endpoint (Union[Unset, bool]): 是否允许实例所有者把实例作为 MCP 端点供外部 Agent 使用（M6 M，D-073），默认
                 false；省略时保持当前值。变更通知租户全体
                 成员。开启后新启动的实例才注册 `/mcp`（运行中的实例重启后生效）。
+            instance_model_gateway (Union[Unset, bool]): 是否让实例内的 Agent 经模型网关使用本租户已发布的路由组（M6 L），默认 false；省略时保持当前值。部署也要开启模型网关
+                （`model_gateway.enabled`）才生效。开启后实例启动时按 Agent 的协议（Claude Code 为 Anthropic Messages，Codex 为
+                OpenAI Responses，Qwen Code 为 OpenAI Chat）判断：实例所在项目有可用的已发布路由组时，该 Agent 改走模型网关（模型
+                列表为这些路由组的模型名，实例内只有占位凭据），否则仍使用模型供应商。运行中的实例重启后生效。
      """
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
@@ -47,6 +51,7 @@ class TenantSecurityPolicy:
     allow_direct_model_keys: Union[Unset, bool] = UNSET
     break_glass_approval: Union[Unset, TenantSecurityPolicyBreakGlassApproval] = UNSET
     allow_mcp_endpoint: Union[Unset, bool] = UNSET
+    instance_model_gateway: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -67,6 +72,8 @@ class TenantSecurityPolicy:
 
         allow_mcp_endpoint = self.allow_mcp_endpoint
 
+        instance_model_gateway = self.instance_model_gateway
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -80,6 +87,8 @@ class TenantSecurityPolicy:
             field_dict["break_glass_approval"] = break_glass_approval
         if allow_mcp_endpoint is not UNSET:
             field_dict["allow_mcp_endpoint"] = allow_mcp_endpoint
+        if instance_model_gateway is not UNSET:
+            field_dict["instance_model_gateway"] = instance_model_gateway
 
         return field_dict
 
@@ -109,12 +118,15 @@ class TenantSecurityPolicy:
 
         allow_mcp_endpoint = d.pop("allow_mcp_endpoint", UNSET)
 
+        instance_model_gateway = d.pop("instance_model_gateway", UNSET)
+
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
             allow_direct_model_keys=allow_direct_model_keys,
             break_glass_approval=break_glass_approval,
             allow_mcp_endpoint=allow_mcp_endpoint,
+            instance_model_gateway=instance_model_gateway,
         )
 
 

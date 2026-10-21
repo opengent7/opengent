@@ -74,18 +74,42 @@ func (a *Agent) credentialProxyState() string {
 // modelBaseURL 是本地模型端点的地址。
 func (a *Agent) modelBaseURL() string { return "http://" + a.mdl.Addr().String() }
 
-// substituteProviders 把代换方式的供应商改为指向本地端点、Key 为占位值；代换未就绪时返回错误（控制面稍后重试）。
+// gatewayPath 是模型网关条目在本地端点上的基础路径：Claude Code 自己在地址后接 /v1/messages；Codex（wire_api=responses）与
+// OpenAI SDK（Qwen Code）在地址后接 /responses、/chat/completions，所以 OpenAI 协议的地址带 /v1。
+func gatewayPath(protocol string) (string, bool) {
+	switch protocol {
+	case adapter.GatewayAnthropic:
+		return "/m/anthropic", true
+	case adapter.GatewayResponses:
+		return "/m/responses/v1", true
+	case adapter.GatewayChat:
+		return "/m/chat/v1", true
+	}
+	return "", false
+}
+
+// substituteProviders 把代换方式的供应商（`/p/{供应商}`）与模型网关条目（`/m/{protocol}`，M6 L）改为指向本地端点、Key 为
+// 占位值；代换未就绪时返回错误（控制面稍后重试）。
 func (a *Agent) substituteProviders(providers []adapter.ModelProvider) ([]adapter.ModelProvider, bool, error) {
 	out := make([]adapter.ModelProvider, len(providers))
 	used := false
 	for i, p := range providers {
-		if p.Substitute {
+		if p.Managed() {
 			if a.credentialProxyState() != CredentialProxyReady {
 				return nil, false, errors.New("model credential substitution is not ready")
 			}
 			ph, err := a.identity.Load().Placeholder()
 			if err != nil {
 				return nil, false, fmt.Errorf("placeholder credential: %w", err)
+			}
+			if p.Gateway != "" {
+				path, ok := gatewayPath(p.Gateway)
+				if !ok || p.Substitute || p.Type != adapter.GatewayType(p.Gateway) {
+					return nil, false, fmt.Errorf("invalid model gateway entry %q", p.Gateway)
+				}
+				p.BaseURL, p.APIKey, used = a.modelBaseURL()+path, ph, true
+				out[i] = p
+				continue
 			}
 			if p.ID == "" || strings.ContainsAny(p.ID, "/?#") {
 				return nil, false, fmt.Errorf("invalid model provider id %q", p.ID)

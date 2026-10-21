@@ -200,7 +200,7 @@ func TestManagedOnlyCapabilityPolicyAndQueueAreAtomic(t *testing.T) {
 	}))
 	policy := domain.DefaultSecurityPolicy()
 	policy.AllowMemberCapabilities = false
-	if _, err := s.SetSecurityPolicy(ctx, policy, nil); !errors.Is(err, queueErr) {
+	if _, err := s.SetSecurityPolicy(ctx, policy, nil, nil); !errors.Is(err, queueErr) {
 		t.Fatalf("set policy error = %v, want queue failure", err)
 	}
 	check := func(wantAllow bool, wantJobs int) {
@@ -228,7 +228,7 @@ func TestManagedOnlyCapabilityPolicyAndQueueAreAtomic(t *testing.T) {
 	}
 	check(true, 0)
 	s.SetCapabilitySyncer(built.Lifecycle.Queue)
-	if _, err := s.SetSecurityPolicy(ctx, policy, nil); err != nil {
+	if _, err := s.SetSecurityPolicy(ctx, policy, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	check(false, 1)

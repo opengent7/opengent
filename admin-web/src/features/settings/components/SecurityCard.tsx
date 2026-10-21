@@ -36,7 +36,7 @@ const LEVELS = ["standard", "gvisor", "kata"] as const;
 
 /**
  * 安全策略（需求文档 §6.8.5）：最低沙箱等级、是否允许成员自行添加 Skill / MCP、是否允许直接注入模型 Key（D-057）、
- * 受控访问审批方式、是否允许把实例作为 MCP 端点（M6 M，D-073）。
+ * 受控访问审批方式、是否允许把实例作为 MCP 端点（M6 M，D-073）、实例是否经模型网关使用已发布路由组（M6 L）。
  */
 export function SecurityCard({ tenant }: SecurityCardProps) {
   const { t } = useTranslation(["settings", "common"]);
@@ -45,6 +45,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     allow_direct_model_keys: tenant.security_policy.allow_direct_model_keys ?? true,
     break_glass_approval: tenant.security_policy.break_glass_approval ?? "notify",
     allow_mcp_endpoint: tenant.security_policy.allow_mcp_endpoint ?? false,
+    instance_model_gateway: tenant.security_policy.instance_model_gateway ?? false,
   });
   const [error, setError] = useState<unknown>(null);
   const dirty =
@@ -52,7 +53,8 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     p.allow_member_capabilities !== tenant.security_policy.allow_member_capabilities ||
     p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true) ||
     p.break_glass_approval !== (tenant.security_policy.break_glass_approval ?? "notify") ||
-    p.allow_mcp_endpoint !== (tenant.security_policy.allow_mcp_endpoint ?? false);
+    p.allow_mcp_endpoint !== (tenant.security_policy.allow_mcp_endpoint ?? false) ||
+    p.instance_model_gateway !== (tenant.security_policy.instance_model_gateway ?? false);
   const save = useApiMutation({
     mutationFn: () => api.tenants.setSecurityPolicy({ path: { tenant: tenant.slug }, body: p }),
     invalidate: [tenantKeys.detail(tenant.slug)],
@@ -164,6 +166,19 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
                 {t("settings:security.mcpEndpoint")}
               </FieldLabel>
               <FieldDescription>{t("settings:security.mcpEndpointHelp")}</FieldDescription>
+            </FieldContent>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="instance-model-gateway"
+              checked={p.instance_model_gateway ?? false}
+              onCheckedChange={(c) => setP({ ...p, instance_model_gateway: c })}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="instance-model-gateway">
+                {t("settings:security.instanceModelGateway")}
+              </FieldLabel>
+              <FieldDescription>{t("settings:security.instanceModelGatewayHelp")}</FieldDescription>
             </FieldContent>
           </Field>
         </FieldGroup>

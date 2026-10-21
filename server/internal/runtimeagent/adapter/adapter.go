@@ -10,12 +10,38 @@ type ModelProvider struct {
 	ID string `json:"id,omitempty"`
 	// Substitute 为 true 时平台不下发 Key（D-057）：Runtime Agent 把 BaseURL 改为本地模型端点、APIKey 改为占位值后再交给适配器。
 	Substitute bool `json:"substitute,omitempty"`
+	// Gateway 不为空时是模型网关条目（M6 L）：取值为客户端协议 anthropic / responses / chat（GatewayAnthropic 等），平台
+	// 不下发 ID 与 Key；Runtime Agent 把 BaseURL 改为本地模型端点的 `/m/{protocol}`、APIKey 改为占位值。Models 是实例所在
+	// 项目可用的已发布路由组的模型名。网关条目只给使用该协议的 Agent，优先于同协议的模型供应商（ID 为空）。
+	Gateway string `json:"gateway,omitempty"`
 	// Type 是接口类型：anthropic（Anthropic 兼容）或 openai（OpenAI 兼容）。
 	Type    string  `json:"type"`
 	BaseURL string  `json:"base_url"`
 	APIKey  string  `json:"api_key"`
 	Models  []Model `json:"models"`
 }
+
+// 模型网关条目的客户端协议（与 Gateway 的 `/m/{protocol}` 一致）。
+const (
+	GatewayAnthropic = "anthropic"
+	GatewayResponses = "responses"
+	GatewayChat      = "chat"
+)
+
+// GatewayType 返回网关协议对应的接口类型（anthropic 或 openai）；未知协议返回空。
+func GatewayType(protocol string) string {
+	switch protocol {
+	case GatewayAnthropic:
+		return "anthropic"
+	case GatewayResponses, GatewayChat:
+		return "openai"
+	}
+	return ""
+}
+
+// Managed 表示条目由平台托管（凭据代换或模型网关，实例内只有占位凭据）：成员与项目的 env 密钥不能覆盖它写入的模型变量。
+// 直接注入的条目不托管，保留成员自带 Key 的语义。
+func (p ModelProvider) Managed() bool { return p.Substitute || p.Gateway != "" }
 
 // Model 是供应商提供的模型；第一个为默认模型。
 type Model struct {

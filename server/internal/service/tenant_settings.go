@@ -43,8 +43,8 @@ func (s *TenantService) SetBranding(ctx context.Context, b domain.Branding) (*Te
 
 // SetSecurityPolicy 替换当前租户的安全策略（租户管理员）。提高最低沙箱等级时，本租户不能存在低于该等级的实例规格。
 // BreakGlassApproval 为空时保持当前值；它变化时通知租户全体成员（站内信与邮件，需求文档 §7.3）。allowMCP 为 nil 时保持
-// 当前值（旧客户端不知道这一项）；它变化时同样通知全体成员（M6 M，D-073）。
-func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, allowMCP *bool) (*TenantView, error) {
+// 当前值（旧客户端不知道这一项）；它变化时同样通知全体成员（M6 M，D-073）。instanceGateway 为 nil 时同样保持当前值（M6 L）。
+func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, allowMCP, instanceGateway *bool) (*TenantView, error) {
 	if p.BreakGlassApproval != "" {
 		if err := p.Validate(); err != nil {
 			field := "min_sandbox_level"
@@ -64,6 +64,10 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		p.AllowMCPEndpoint = *allowMCP
 	}
 	params["allow_mcp_endpoint"] = p.AllowMCPEndpoint
+	if instanceGateway != nil {
+		p.InstanceModelGateway = *instanceGateway
+	}
+	params["instance_model_gateway"] = p.InstanceModelGateway
 	var mails []pendingNotice
 	v, err := s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error {
 		raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
@@ -81,6 +85,10 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		if allowMCP == nil {
 			p.AllowMCPEndpoint = cur.AllowMCPEndpoint
 			params["allow_mcp_endpoint"] = p.AllowMCPEndpoint
+		}
+		if instanceGateway == nil {
+			p.InstanceModelGateway = cur.InstanceModelGateway
+			params["instance_model_gateway"] = p.InstanceModelGateway
 		}
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
 			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",

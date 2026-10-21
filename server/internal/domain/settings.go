@@ -103,6 +103,15 @@ type SecurityPolicy struct {
 	BreakGlassApproval string `json:"break_glass_approval"`
 	// AllowMCPEndpoint 允许实例所有者把实例作为 MCP 端点供外部 Agent 使用（M6 M，D-073）；默认关闭。
 	AllowMCPEndpoint bool `json:"allow_mcp_endpoint"`
+	// InstanceModelGateway 让实例内的 Agent 经模型网关使用租户已发布的路由组（M6 L）；默认关闭。部署也要开启模型网关
+	// （model_gateway.enabled），见 InstanceGatewayEnabled。
+	InstanceModelGateway bool `json:"instance_model_gateway"`
+}
+
+// InstanceGatewayEnabled 判定实例启动配置是否下发模型网关条目：租户策略开启、部署开启模型网关插件，并且实例的 Runtime Agent
+// 已能经回环端点转发模型请求（凭据代换就绪且支持网关条目）。任一条件不满足时实例只使用模型供应商。
+func InstanceGatewayEnabled(p SecurityPolicy, deploymentEnabled, runtimeReady bool) bool {
+	return p.InstanceModelGateway && deploymentEnabled && runtimeReady
 }
 
 // DefaultSecurityPolicy 是未设置时的策略：最低沙箱等级 standard，允许成员自行添加 Skill / MCP（§9.8 默认允许）。

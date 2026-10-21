@@ -589,12 +589,21 @@ func (s *SecretService) SetBindings(ctx context.Context, instanceID string, secr
 // bindInstanceSecrets 校验并整体替换实例的密钥绑定（新建实例时也使用）。不可用或不存在的密钥一律 INVALID_ARGUMENT，
 // 不区分"不存在"与"无权使用"；同一环境变量名或文件名不能重复。
 // allowPersonal 为假时不能绑定成员个人密钥：服务账号代成员创建实例时不能动用成员的个人密钥（M5 A2）。
+// 平台托管实例的模型时（凭据代换或模型网关），模型地址、认证与默认模型变量的 env 密钥不能绑定（domain.ValidBindingEnvName，
+// INVALID_ARGUMENT，details.field=secret_ids、details.reason=managed_model_env）。
 func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, secretIDs []string, allowPersonal bool) error {
 	ids := slices.Clone(secretIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 	if len(ids) > 50 {
 		return invalidArgument("secret_ids", errors.New("at most 50 secrets"))
+	}
+	var managed []string
+	if len(ids) > 0 {
+		var err error
+		if managed, err = managedModelTypes(ctx, q, inst); err != nil {
+			return err
+		}
 	}
 	envs, files := map[string]bool{}, map[string]bool{}
 	for _, id := range ids {
@@ -611,6 +620,12 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 		}
 		if !ok || (!allowPersonal && r.Scope == "user") {
 			return invalidArgument("secret_ids", fmt.Errorf("secret %s is not available to this instance", id))
+		}
+		if r.Type == domain.SecretTypeEnv {
+			if err := domain.ValidBindingEnvName(r.EnvName, managed); err != nil {
+				return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("secret %s sets %s, which the platform manages for this instance's agents", id, r.EnvName)).
+					WithDetails(map[string]any{"field": "secret_ids", "reason": "managed_model_env", "env_name": r.EnvName})
+			}
 		}
 		if (r.EnvName != "" && envs[r.EnvName]) || files[r.FileName] {
 			return invalidArgument("secret_ids", fmt.Errorf("secret %s uses an environment variable or file name that is already bound", id))

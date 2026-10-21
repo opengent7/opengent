@@ -30,7 +30,40 @@ var (
 	// 平台与 T3 自身使用的环境变量，密钥不能覆盖（否则可以改变 Runtime 的行为或绕过平台设置）。
 	reservedEnvNames    = []string{"PATH", "HOME", "USER", "SHELL", "PWD", "LANG", "TERM", "LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS"}
 	reservedEnvPrefixes = []string{"OPENGENT_", "T3CODE_", "OG_"}
+	// modelEnvNames 是平台模型配置（凭据代换、模型网关）写入的 Agent 地址、认证与默认模型变量（plan-model-gateway-plugins
+	// §3.2）。Qwen Code 的变量带 OPENGENT_ 前缀，已经保留。
+	modelEnvNames = []string{
+		"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
+		"OPENAI_BASE_URL", "OPENAI_API_KEY",
+	}
 )
+
+// ModelEnvNames 返回平台模型配置管理的环境变量名。
+func ModelEnvNames() []string { return slices.Clone(modelEnvNames) }
+
+// ModelEnvType 返回平台模型变量所属的供应商类型（anthropic 或 openai，与模型供应商的 type 一致）；不是模型变量时返回空。
+func ModelEnvType(name string) string {
+	if !slices.Contains(modelEnvNames, name) {
+		return ""
+	}
+	if strings.HasPrefix(name, "ANTHROPIC_") {
+		return "anthropic"
+	}
+	return "openai"
+}
+
+// ErrManagedModelEnv 表示 env 密钥的变量名由平台的模型配置管理，不能绑定到实例。
+var ErrManagedModelEnv = errors.New("the environment variable is managed by the platform model configuration")
+
+// ValidBindingEnvName 校验绑定到实例的 env 密钥（M6 L）：managedTypes 是实例所在项目由平台托管（凭据代换或模型网关，实例内
+// 只有占位凭据）的供应商类型。成员与项目的密钥不能覆盖这些类型的模型地址、认证与默认模型变量，否则可以绕过网关的路由与计量、
+// 或让 Agent 把自带的 Key 发给平台端点。直接注入（保留成员自带 Key 的语义）或项目没有该类型的平台模型时允许。
+func ValidBindingEnvName(name string, managedTypes []string) error {
+	if t := ModelEnvType(name); t != "" && slices.Contains(managedTypes, t) {
+		return ErrManagedModelEnv
+	}
+	return nil
+}
 
 // ErrInvalidSecret 包装密钥字段的校验错误。
 var ErrInvalidSecret = errors.New("invalid secret")

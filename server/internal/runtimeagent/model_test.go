@@ -165,6 +165,29 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 	if err != nil || used || direct[0].APIKey != "sk-direct" || direct[0].BaseURL != "" {
 		t.Fatalf("direct provider changed: %+v %v", direct, err)
 	}
+	// 模型网关条目（M6 L）：本地端点的 /m/{protocol}（OpenAI 协议带 /v1），Key 为占位值。
+	gw, used, err := a.substituteProviders([]adapter.ModelProvider{
+		{Gateway: adapter.GatewayAnthropic, Type: "anthropic"},
+		{Gateway: adapter.GatewayResponses, Type: "openai"},
+		{Gateway: adapter.GatewayChat, Type: "openai"},
+	})
+	if err != nil || !used || gw[0].BaseURL != local+"/m/anthropic" || gw[1].BaseURL != local+"/m/responses/v1" ||
+		gw[2].BaseURL != local+"/m/chat/v1" || gw[0].APIKey != ph || gw[2].APIKey != ph {
+		t.Fatalf("gateway entries: %+v %v", gw, err)
+	}
+	for _, bad := range []adapter.ModelProvider{
+		{Gateway: "gemini", Type: "openai"},
+		{Gateway: adapter.GatewayChat, Type: "anthropic"},
+		{Gateway: adapter.GatewayAnthropic, Type: "anthropic", Substitute: true, ID: "mdp_x"},
+	} {
+		if _, _, err := a.substituteProviders([]adapter.ModelProvider{bad}); err == nil {
+			t.Fatalf("invalid gateway entry accepted: %+v", bad)
+		}
+	}
+	var st StatusResponse
+	if getJSON(t, platform, "https://"+ctl+"/v1/status", &st); !st.ModelGateway {
+		t.Fatalf("status must advertise model gateway entries: %+v", st)
+	}
 }
 
 func TestAgentProxyEnvKeepsAdminProxies(t *testing.T) {

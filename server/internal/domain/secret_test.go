@@ -78,3 +78,32 @@ func TestSecretUsable(t *testing.T) {
 		t.Fatal("ProjectAllowed")
 	}
 }
+
+// TestValidBindingEnvName 覆盖模型变量保护（M6 L）：只拒绝由平台托管的类型的模型变量。
+func TestValidBindingEnvName(t *testing.T) {
+	cases := []struct {
+		name    string
+		env     string
+		managed []string
+		ok      bool
+	}{
+		{"unmanaged project", "ANTHROPIC_API_KEY", nil, true},
+		{"anthropic managed", "ANTHROPIC_BASE_URL", []string{"anthropic"}, false},
+		{"anthropic token managed", "ANTHROPIC_AUTH_TOKEN", []string{"anthropic"}, false},
+		{"anthropic model managed", "ANTHROPIC_MODEL", []string{"anthropic", "openai"}, false},
+		{"openai not managed", "OPENAI_API_KEY", []string{"anthropic"}, true},
+		{"openai managed", "OPENAI_BASE_URL", []string{"openai"}, false},
+		{"openai key managed", "OPENAI_API_KEY", []string{"openai"}, false},
+		{"other variable", "GH_TOKEN", []string{"anthropic", "openai"}, true},
+		{"similar name", "OPENAI_ORG_ID", []string{"openai"}, true},
+	}
+	for _, tc := range cases {
+		err := ValidBindingEnvName(tc.env, tc.managed)
+		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrManagedModelEnv)) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	if ModelEnvType("ANTHROPIC_MODEL") != "anthropic" || ModelEnvType("OPENAI_API_KEY") != "openai" || ModelEnvType("PATH") != "" {
+		t.Fatal("model env types")
+	}
+}

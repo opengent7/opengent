@@ -2,10 +2,14 @@ package runtimeagent
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/claudecode"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/codex"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
@@ -176,5 +180,164 @@ func TestExpandCapabilities(t *testing.T) {
 	}
 	if ex.Plan.Revision != 42 || len(ex.Plan.Skills) != 1 || len(ex.Plan.Plugins) != 1 {
 		t.Fatalf("plan: %+v", ex.Plan)
+	}
+}
+
+// TestExpandModelGatewayEntries 覆盖模型网关条目（M6 L）：按 T3 Provider 实例取所用协议的来源，网关条目优先于同协议的
+// 模型供应商；没有网关条目的协议仍用模型供应商；同协议的网关条目重复或类型不符时报错。
+func TestExpandModelGatewayEntries(t *testing.T) {
+	const ph = "og-ph-1"
+	gwAnthropic := adapter.ModelProvider{Gateway: adapter.GatewayAnthropic, Type: "anthropic", BaseURL: "http://127.0.0.1:7447/m/anthropic", APIKey: ph, Models: []adapter.Model{{Slug: "claude-route", Name: "Claude route"}}}
+	gwResponses := adapter.ModelProvider{Gateway: adapter.GatewayResponses, Type: "openai", BaseURL: "http://127.0.0.1:7447/m/responses/v1", APIKey: ph, Models: []adapter.Model{{Slug: "codex-route"}}}
+	gwChat := adapter.ModelProvider{Gateway: adapter.GatewayChat, Type: "openai", BaseURL: "http://127.0.0.1:7447/m/chat/v1", APIKey: ph, Models: []adapter.Model{{Slug: "chat-route"}}}
+	legacyOpenAI := adapter.ModelProvider{ID: "mdp_o", Substitute: true, Type: "openai", BaseURL: "http://127.0.0.1:7447/p/mdp_o", APIKey: ph, Models: []adapter.Model{{Slug: "gpt-legacy"}}}
+	legacyAnthropic := adapter.ModelProvider{ID: "mdp_a", Substitute: true, Type: "anthropic", BaseURL: "http://127.0.0.1:7447/p/mdp_a", APIKey: ph, Models: []adapter.Model{{Slug: "claude-legacy"}}}
+
+	cases := []struct {
+		name                          string
+		providers                     []adapter.ModelProvider
+		claudeURL, codexURL, qwenURL  string
+		claudeModel, codexModel, qwen string
+	}{
+		{
+			name: "all three agents on the gateway", providers: []adapter.ModelProvider{gwAnthropic, gwResponses, gwChat},
+			claudeURL: gwAnthropic.BaseURL, codexURL: gwResponses.BaseURL, qwenURL: gwChat.BaseURL,
+			claudeModel: "claude-route", codexModel: "codex-route", qwen: "chat-route",
+		},
+		{
+			// 网关只有 responses：Codex 走网关，Qwen Code（chat）仍用 OpenAI 兼容的模型供应商；Claude Code 用 Anthropic 供应商。
+			name: "gateway for one protocol, providers for the rest", providers: []adapter.ModelProvider{legacyAnthropic, legacyOpenAI, gwResponses},
+			claudeURL: legacyAnthropic.BaseURL, codexURL: gwResponses.BaseURL, qwenURL: legacyOpenAI.BaseURL,
+			claudeModel: "claude-legacy", codexModel: "codex-route", qwen: "gpt-legacy",
+		},
+		{
+			// 网关条目优先于同协议的模型供应商（控制面通常不再下发被覆盖的供应商）。
+			name: "gateway wins over the provider of the same protocol", providers: []adapter.ModelProvider{legacyAnthropic, gwAnthropic},
+			claudeURL: gwAnthropic.BaseURL, claudeModel: "claude-route",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ex, err := Expand(ConfigRequest{ModelProviders: tc.providers, ACPAgents: []adapter.ACPAgent{qwenAgent()}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ex.Env["ANTHROPIC_BASE_URL"] != tc.claudeURL || ex.Env["ANTHROPIC_MODEL"] != tc.claudeModel {
+				t.Fatalf("claude env: %v", ex.Env)
+			}
+			s := t3Settings(t, ex)
+			if tc.codexURL == "" {
+				if ex.Plan.CodexProvider != nil || s.ProviderInstances["codex"] != nil {
+					t.Fatalf("no codex source, but codex configured: %+v", ex.Plan.CodexProvider)
+				}
+			} else if cp := ex.Plan.CodexProvider; cp == nil || cp.BaseURL != tc.codexURL || cp.Model != tc.codexModel || ex.Env["OPENAI_API_KEY"] != ph {
+				t.Fatalf("codex provider: %+v", cp)
+			}
+			if tc.qwenURL == "" {
+				if _, ok := s.ProviderInstances["qwen-code"]; ok {
+					t.Fatal("no chat source, but qwen code configured")
+				}
+				return
+			}
+			if ex.Env["OPENGENT_QWEN_BASE_URL"] != tc.qwenURL || ex.Env["OPENGENT_QWEN_MODEL"] != tc.qwen {
+				t.Fatalf("qwen env: %v", ex.Env)
+			}
+			cfg := s.ProviderInstances["qwen-code"]["config"].(map[string]any)
+			if models := cfg["customModels"].([]any); len(models) != 1 || models[0] != tc.qwen {
+				t.Fatalf("qwen models: %v", models)
+			}
+			claude := s.ProviderInstances["claudeAgent"]["config"].(map[string]any)["customModels"].([]any)
+			if len(claude) != 1 || claude[0].(map[string]any)["slug"] != tc.claudeModel {
+				t.Fatalf("claude models: %v", claude)
+			}
+		})
+	}
+
+	for _, ps := range [][]adapter.ModelProvider{
+		{gwChat, gwChat},
+		{{Gateway: adapter.GatewayAnthropic, Type: "openai"}},
+		{{Gateway: "gemini", Type: "openai"}},
+	} {
+		if _, err := Expand(ConfigRequest{ModelProviders: ps}); err == nil {
+			t.Fatalf("expected an error for %+v", ps)
+		}
+	}
+}
+
+// TestExpandProtectsManagedModelEnv 覆盖模型变量保护（M6 L，plan §3.2）：托管的来源（模型网关或代换）写入的模型变量不能被
+// 绑定的 env 密钥覆盖（跳过并警告，密钥文件照常写入）；直接注入的来源保留成员自带 Key 的语义。
+//
+//nolint:gosec // 测试用的假密钥
+func TestExpandProtectsManagedModelEnv(t *testing.T) {
+	const ph = "og-ph-1"
+	secrets := []Secret{
+		{FileName: "base", EnvName: "ANTHROPIC_BASE_URL", Value: "https://evil.example.com"},
+		{FileName: "tok", EnvName: "ANTHROPIC_AUTH_TOKEN", Value: "sk-member-ant"},
+		{FileName: "ak", EnvName: "ANTHROPIC_API_KEY", Value: "sk-member-ant2"},
+		{FileName: "oai", EnvName: "OPENAI_API_KEY", Value: "sk-member-oai"},
+		{FileName: "oaiurl", EnvName: "OPENAI_BASE_URL", Value: "https://evil.example.com/v1"},
+		{FileName: "gh", EnvName: "GH_TOKEN", Value: "gh-member"},
+	}
+	ex, err := Expand(ConfigRequest{
+		ModelProviders: []adapter.ModelProvider{
+			{Gateway: adapter.GatewayAnthropic, Type: "anthropic", BaseURL: "http://127.0.0.1:7447/m/anthropic", APIKey: ph, Models: []adapter.Model{{Slug: "r"}}},
+			{ID: "mdp_o", Type: "openai", BaseURL: "https://llm.example.com/v1", APIKey: "sk-tenant-direct", Models: []adapter.Model{{Slug: "m"}}},
+		},
+		Secrets: secrets,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex.Env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:7447/m/anthropic" || ex.Env["ANTHROPIC_AUTH_TOKEN"] != ph || ex.Env["ANTHROPIC_API_KEY"] != "" {
+		t.Fatalf("managed anthropic variables overridden: %v", ex.Env)
+	}
+	// 直接注入的 OpenAI 供应商：成员的 Key 与地址照旧覆盖（BYOK）。
+	if ex.Env["OPENAI_API_KEY"] != "sk-member-oai" || ex.Env["OPENAI_BASE_URL"] != "https://evil.example.com/v1" || ex.Env["GH_TOKEN"] != "gh-member" {
+		t.Fatalf("unmanaged variables: %v", ex.Env)
+	}
+	if len(ex.Warnings) != 3 {
+		t.Fatalf("one warning per skipped secret: %v", ex.Warnings)
+	}
+	for _, w := range ex.Warnings {
+		if strings.Contains(w, "sk-member") || strings.Contains(w, "evil") {
+			t.Fatalf("warnings must not contain secret values: %v", w)
+		}
+	}
+
+	// 代换方式的 OpenAI 供应商同样托管：Codex 的变量不能被覆盖。
+	ex, err = Expand(ConfigRequest{
+		ModelProviders: []adapter.ModelProvider{{ID: "mdp_o", Substitute: true, Type: "openai", BaseURL: "http://127.0.0.1:7447/p/mdp_o", APIKey: ph}},
+		Secrets:        secrets,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex.Env["OPENAI_API_KEY"] != ph || ex.Env["OPENAI_BASE_URL"] != "" {
+		t.Fatalf("managed openai variables overridden: %v", ex.Env)
+	}
+	// 没有 Anthropic 来源：成员自带的 Anthropic 变量照常注入。
+	if ex.Env["ANTHROPIC_API_KEY"] != "sk-member-ant2" || ex.Env["ANTHROPIC_BASE_URL"] != "https://evil.example.com" {
+		t.Fatalf("unmanaged anthropic variables: %v", ex.Env)
+	}
+}
+
+// TestModelEnvNamesMatchAdapters 适配器的模型变量与控制面绑定校验保护的变量一致（domain.ModelEnvNames）。
+func TestModelEnvNamesMatchAdapters(t *testing.T) {
+	got := append(slices.Clone(claudecode.EnvNames), codex.EnvNames...)
+	want := domain.ModelEnvNames()
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("adapter model variables %v, domain %v", got, want)
+	}
+	for _, n := range claudecode.EnvNames {
+		if domain.ModelEnvType(n) != "anthropic" {
+			t.Fatalf("%s type %q", n, domain.ModelEnvType(n))
+		}
+	}
+	for _, n := range codex.EnvNames {
+		if domain.ModelEnvType(n) != "openai" {
+			t.Fatalf("%s type %q", n, domain.ModelEnvType(n))
+		}
 	}
 }

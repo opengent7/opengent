@@ -311,7 +311,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			logger.WarnContext(ctx, "secrets.master_key is not set; instance snapshots and rebuilds are disabled")
 		}
 	}
-	providers := service.NewModelProviderService(db, rec, box)
+	providers := service.NewModelProviderService(db, rec, box).WithModelGateway(cfg.ModelGateway.Enabled)
 	// G4 之前供应商自己保存的 API Key 迁移为租户级密钥（幂等；之后的版本删除旧列）。
 	if n, err := providers.MigrateLegacyKeys(ctx); err != nil {
 		return nil, err

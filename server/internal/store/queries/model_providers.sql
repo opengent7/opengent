@@ -72,3 +72,12 @@ WHERE p.tenant_id = $1 AND p.id = $2;
 -- name: ListDirectModelProviderIDs :many
 -- 直接注入方式的供应商（租户关闭"允许直接注入"前检查）。
 SELECT id FROM model_providers WHERE tenant_id = $1 AND credential_mode = 'direct' ORDER BY id;
+
+-- name: ListInstanceModelRoutes :many
+-- 实例启动配置中的模型网关条目（M6 L）：租户已发布路由组的当前发布版本（只读不可变快照），按模型名排序。项目范围与成员的
+-- 可用性由调用方按 ListModelRouteProviders 等查询的当前状态过滤，与 Gateway 解析路由时一致。
+SELECT g.id AS route_group_id, g.name, g.model_slug, g.allowed_project_ids, r.members_snapshot
+FROM model_route_groups g
+JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
+WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.status = 'published'
+ORDER BY g.model_slug;

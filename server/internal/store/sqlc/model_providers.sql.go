@@ -214,6 +214,50 @@ func (q *Queries) ListDirectModelProviderIDs(ctx context.Context, tenantID strin
 	return items, nil
 }
 
+const listInstanceModelRoutes = `-- name: ListInstanceModelRoutes :many
+SELECT g.id AS route_group_id, g.name, g.model_slug, g.allowed_project_ids, r.members_snapshot
+FROM model_route_groups g
+JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
+WHERE g.tenant_id = $1 AND g.status = 'published'
+ORDER BY g.model_slug
+`
+
+type ListInstanceModelRoutesRow struct {
+	RouteGroupID      string
+	Name              string
+	ModelSlug         string
+	AllowedProjectIds []string
+	MembersSnapshot   []byte
+}
+
+// 实例启动配置中的模型网关条目（M6 L）：租户已发布路由组的当前发布版本（只读不可变快照），按模型名排序。项目范围与成员的
+// 可用性由调用方按 ListModelRouteProviders 等查询的当前状态过滤，与 Gateway 解析路由时一致。
+func (q *Queries) ListInstanceModelRoutes(ctx context.Context, tenantID string) ([]ListInstanceModelRoutesRow, error) {
+	rows, err := q.db.Query(ctx, listInstanceModelRoutes, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInstanceModelRoutesRow{}
+	for rows.Next() {
+		var i ListInstanceModelRoutesRow
+		if err := rows.Scan(
+			&i.RouteGroupID,
+			&i.Name,
+			&i.ModelSlug,
+			&i.AllowedProjectIds,
+			&i.MembersSnapshot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLegacyModelProviderKeys = `-- name: ListLegacyModelProviderKeys :many
 SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids, credential_mode FROM model_providers WHERE secret_id IS NULL AND api_key_enc IS NOT NULL
 `
