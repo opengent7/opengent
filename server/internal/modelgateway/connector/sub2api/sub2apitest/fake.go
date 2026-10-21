@@ -1,0 +1,422 @@
+// Package sub2apitest 是 Sub2API 0.2.16 推理 API 的 httptest 假后端，供 connector 单元测试、Gateway 测试与集成测试共用。
+// 它按固定版本（01842576b3d5）的源码模拟 connector 用到的接口面，不含真实凭据：
+//
+//   - 推理：POST /v1/messages、/v1/chat/completions、/v1/responses（流式 SSE 与非流式 JSON），GET /v1/models
+//     （`{"object":"list","data":[…]}`）；未登记的模型 404（group 模型白名单 / 没有账户支持该模型）。
+//   - 推理鉴权（server/middleware/api_key_auth.go）：依次取 Authorization: Bearer、x-api-key、x-goog-api-key；
+//     ?key= / ?api_key= 400 `api_key_in_query_deprecated`；都没有 401 `API_KEY_REQUIRED`，不认识 401
+//     `INVALID_API_KEY`。鉴权中间件的错误体是顶层 `{"code","message"}`。
+//   - /api/v1/admin/* 只接受 Admin API Key（x-api-key）或 admin JWT（Authorization: Bearer），推理 Key 401
+//     `INVALID_ADMIN_KEY` / `UNAUTHORIZED`。
+//   - 错误与流内失败用 Fail 按模型注入：Failure 的构造函数给出 Sub2API 各类错误的状态码、type / code 与错误体格式
+//     （/v1/messages 为 Anthropic 格式，/v1/chat/completions 为 `{"error":{"type","message"}}`，/v1/responses 为
+//     `{"error":{"code","message"}}`）；流式的失败包括等待并发槽位时先回 200 + ping 再以流内错误结束、首字节后中断与停住。
+//
+// 答复正文带 SECRET_ 标记，用来断言正文只到达客户端，不进入日志、事件与错误。
+package sub2apitest
+
+import (
+	"embed"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+//go:embed testdata/*.sse
+var fixtures embed.FS
+
+// Failure 是注入到某个模型上的失败。
+type Failure struct {
+	// Status 是首字节之前的错误回复的状态码；为 0 时不回错误。
+	Status int
+	// Code 不为空时错误体是鉴权 / 计费中间件的顶层 `{"code","message"}`；否则按路径的协议格式以 Type 作为错误类型。
+	Code       string
+	Type       string
+	RetryAfter string
+	// PingThenError 表示流式请求先回 200 与 ping（等待并发槽位），之后以流内错误事件（Type）结束。
+	PingThenError bool
+	// CutAfterFirstEvent 表示写出第一个 SSE 事件后上游失败：Sub2API 写一个流内错误事件后结束。
+	CutAfterFirstEvent bool
+	// DropAfterFirstEvent 表示写出第一个 SSE 事件后连接直接断开（分块传输没有结束块）。
+	DropAfterFirstEvent bool
+	// StallAfterFirstEvent 表示写出第一个 SSE 事件后停住，直到客户端断开（取消测试）。
+	StallAfterFirstEvent bool
+	// StallBeforeHeaders 表示不回任何字节，直到客户端断开（期限测试）。
+	StallBeforeHeaders bool
+}
+
+// KeyDisabled 是推理 Key 被停用时的 401（api_key_auth.go）。
+func KeyDisabled() Failure {
+	return Failure{Status: http.StatusUnauthorized, Code: "API_KEY_DISABLED"}
+}
+
+// InsufficientBalance 是用户余额不足时的 403（api_key_auth.go）。
+func InsufficientBalance() Failure {
+	return Failure{Status: http.StatusForbidden, Code: "INSUFFICIENT_BALANCE"}
+}
+
+// KeyQuotaExhausted 是推理 Key 额度用完时的 429（abortWithAPIKeyQuotaError）。
+func KeyQuotaExhausted() Failure {
+	return Failure{Status: http.StatusTooManyRequests, Code: "API_KEY_QUOTA_EXHAUSTED"}
+}
+
+// WindowRateLimited 是订阅窗口 / RPM 超限时的 429（billingErrorDetails，带 Retry-After）。
+func WindowRateLimited(retryAfter string) Failure {
+	return Failure{Status: http.StatusTooManyRequests, Type: "rate_limit_exceeded", RetryAfter: retryAfter}
+}
+
+// NoAvailableAccounts 是 group 里没有可调度账户时的 503（gateway_handler.go）。
+func NoAvailableAccounts() Failure {
+	return Failure{Status: http.StatusServiceUnavailable, Type: "api_error"}
+}
+
+// UpstreamRateLimited 是 Sub2API 的上游账户全部被限流时的 429（mapUpstreamError）。
+func UpstreamRateLimited(retryAfter string) Failure {
+	return Failure{Status: http.StatusTooManyRequests, Type: "rate_limit_error", RetryAfter: retryAfter}
+}
+
+// UpstreamFailed 是 Sub2API 的上游 401 / 403 / 5xx 切换耗尽后的 502（mapUpstreamError）。
+func UpstreamFailed() Failure {
+	return Failure{Status: http.StatusBadGateway, Type: "upstream_error"}
+}
+
+// SlotWaitThenNoAccounts 是流式请求等待并发槽位（已回 200 与 ping）后没有可用账户。
+func SlotWaitThenNoAccounts() Failure {
+	return Failure{PingThenError: true, Type: "api_error"}
+}
+
+// Request 是假后端收到的一个请求（只有测试需要断言的元数据）。
+type Request struct {
+	Method, Path, Query string
+	// Authorization、XAPIKey 是收到的认证头原值。
+	Authorization, XAPIKey string
+	RequestID, AttemptID   string
+	UserAgent              string
+	Model                  string
+	Stream                 bool
+	// Body 是收到的正文（只用于断言 connector 没有改写正文之外的内容）。
+	Body []byte
+}
+
+// Options 配置假后端。
+type Options struct {
+	// InferenceKeys 是有效的推理 API Key。
+	InferenceKeys []string
+	// AdminKey 是 Admin API Key（为空时管理接口一律 401）。
+	AdminKey string
+	// Models 是推理 Key 所属 group 可用的模型；为空时接受任何模型。
+	Models []string
+	// Addr 是监听地址；为空时监听回环的随机端口（冒烟测试用它让容器里的真实 Sub2API 把它当作上游）。
+	Addr string
+}
+
+// Server 是假 Sub2API。
+type Server struct {
+	*httptest.Server
+	opt      Options
+	mu       sync.Mutex
+	fail     map[string]Failure
+	requests []Request
+}
+
+// New 启动假后端；测试结束时关闭。
+func New(t testing.TB, opt Options) *Server {
+	t.Helper()
+	s := &Server{opt: opt, fail: map[string]Failure{}}
+	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
+	if opt.Addr != "" {
+		lis, err := net.Listen("tcp", opt.Addr)
+		if err != nil {
+			t.Fatalf("listen %s: %v", opt.Addr, err)
+		}
+		_ = s.Listener.Close()
+		s.Listener = lis
+	}
+	s.Start()
+	t.Cleanup(s.Close)
+	return s
+}
+
+// Fail 让请求 model 的推理调用按 f 失败；model 为 "*" 时对所有模型生效。
+func (s *Server) Fail(model string, f Failure) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fail[model] = f
+}
+
+// Recover 清除所有注入的失败。
+func (s *Server) Recover() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.fail)
+}
+
+// Requests 返回收到的请求（按到达顺序）。
+func (s *Server) Requests() []Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Request(nil), s.requests...)
+}
+
+// Reset 清空已记录的请求。
+func (s *Server) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.requests = nil
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	var meta struct {
+		Model  string `json:"model"`
+		Stream bool   `json:"stream"`
+	}
+	_ = json.Unmarshal(raw, &meta)
+	s.mu.Lock()
+	s.requests = append(s.requests, Request{
+		Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Authorization: r.Header.Get("Authorization"),
+		XAPIKey: r.Header.Get("X-Api-Key"), RequestID: r.Header.Get("X-OpenGent-Request-Id"),
+		AttemptID: r.Header.Get("X-OpenGent-Attempt-Id"), UserAgent: r.Header.Get("User-Agent"),
+		Model: meta.Model, Stream: meta.Stream, Body: raw,
+	})
+	s.mu.Unlock()
+
+	path := r.URL.Path
+	switch {
+	case path == "/health":
+		writeJSON(w, http.StatusOK, `{"status":"ok"}`)
+		return
+	case strings.HasPrefix(path, "/api/v1/admin"):
+		s.admin(w, r)
+		return
+	case !strings.HasPrefix(path, "/v1/"):
+		http.NotFound(w, r)
+		return
+	}
+	if code, body := s.authenticate(r); code != 0 {
+		writeJSON(w, code, body)
+		return
+	}
+	switch {
+	case r.Method == http.MethodGet && path == "/v1/models":
+		s.models(w)
+	case r.Method == http.MethodPost && (path == "/v1/chat/completions" || path == "/v1/responses" || path == "/v1/messages"):
+		s.infer(w, r, path, meta.Model, meta.Stream)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// authenticate follows middleware.APIKeyAuth: query keys are rejected, then the first of Authorization
+// (Bearer), x-api-key, x-goog-api-key must be a known key.
+func (s *Server) authenticate(r *http.Request) (int, string) {
+	q := r.URL.Query()
+	if q.Get("key") != "" || q.Get("api_key") != "" {
+		return http.StatusBadRequest, codeBody("api_key_in_query_deprecated")
+	}
+	key := ""
+	if parts := strings.SplitN(r.Header.Get("Authorization"), " ", 2); len(parts) == 2 && strings.EqualFold(parts[0], "bearer") {
+		key = strings.TrimSpace(parts[1])
+	}
+	if key == "" {
+		key = r.Header.Get("X-Api-Key")
+	}
+	if key == "" {
+		key = r.Header.Get("X-Goog-Api-Key")
+	}
+	if key == "" {
+		return http.StatusUnauthorized, codeBody("API_KEY_REQUIRED")
+	}
+	if !slices.Contains(s.opt.InferenceKeys, key) {
+		return http.StatusUnauthorized, codeBody("INVALID_API_KEY")
+	}
+	return 0, ""
+}
+
+func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
+	if key := r.Header.Get("X-Api-Key"); key != "" {
+		if s.opt.AdminKey == "" || key != s.opt.AdminKey {
+			writeJSON(w, http.StatusUnauthorized, codeBody("INVALID_ADMIN_KEY"))
+			return
+		}
+		writeJSON(w, http.StatusOK, `{"code":0,"message":"success","data":{"items":[]}}`)
+		return
+	}
+	writeJSON(w, http.StatusUnauthorized, codeBody("UNAUTHORIZED"))
+}
+
+func (s *Server) models(w http.ResponseWriter) {
+	type model struct {
+		ID          string `json:"id"`
+		Type        string `json:"type"`
+		DisplayName string `json:"display_name"`
+	}
+	out := struct {
+		Object string  `json:"object"`
+		Data   []model `json:"data"`
+	}{Object: "list", Data: []model{}}
+	for _, m := range s.opt.Models {
+		out.Data = append(out.Data, model{ID: m, Type: "model", DisplayName: m})
+	}
+	b, _ := json.Marshal(out)
+	writeJSON(w, http.StatusOK, string(b))
+}
+
+func (s *Server) failure(model string) (Failure, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f, ok := s.fail[model]; ok {
+		return f, true
+	}
+	f, ok := s.fail["*"]
+	return f, ok
+}
+
+func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model string, stream bool) {
+	name := map[string]string{"/v1/chat/completions": "chat", "/v1/responses": "responses", "/v1/messages": "messages"}[path]
+	if len(s.opt.Models) > 0 && !slices.Contains(s.opt.Models, model) {
+		writeJSON(w, http.StatusNotFound, errorBody(name, "model_not_found"))
+		return
+	}
+	f, failing := s.failure(model)
+	if failing && f.StallBeforeHeaders {
+		<-r.Context().Done()
+		return
+	}
+	if failing && f.Status != 0 {
+		if f.RetryAfter != "" {
+			w.Header().Set("Retry-After", f.RetryAfter)
+		}
+		body := errorBody(name, f.Type)
+		if f.Code != "" {
+			body = codeBody(f.Code)
+		}
+		writeJSON(w, f.Status, body)
+		return
+	}
+	if !stream {
+		writeJSON(w, http.StatusOK, strings.ReplaceAll(whole[name], "{{MODEL}}", model))
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	flush := func() {
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	if failing && f.PingThenError {
+		// handler/gateway_helper.go: the slot wait commits 200 and pings; the failure can only be an in-stream frame
+		_, _ = io.WriteString(w, ping[name])
+		flush()
+		_, _ = io.WriteString(w, streamError(name, f.Type))
+		return
+	}
+	raw, _ := fixtures.ReadFile("testdata/" + name + ".sse")
+	events := strings.SplitAfter(strings.ReplaceAll(string(raw), "{{MODEL}}", model), "\n\n")
+	for i, ev := range events {
+		if ev == "" {
+			continue
+		}
+		_, _ = io.WriteString(w, ev)
+		flush()
+		if i > 0 || !failing {
+			continue
+		}
+		switch {
+		case f.StallAfterFirstEvent:
+			<-r.Context().Done()
+			return
+		case f.CutAfterFirstEvent:
+			_, _ = io.WriteString(w, streamError(name, "api_error"))
+			return
+		case f.DropAfterFirstEvent:
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+				}
+			}
+			return
+		}
+	}
+}
+
+// codeBody is the auth / billing middleware's error body (middleware.AbortWithError).
+func codeBody(code string) string {
+	b, _ := json.Marshal(map[string]string{"code": code, "message": "SECRET_UPSTREAM_ERROR " + code})
+	return string(b)
+}
+
+// errorBody is the handler's error body in the protocol of the path: Anthropic for /v1/messages
+// (GatewayHandler.errorResponse), {"error":{"type","message"}} for Chat Completions, {"error":{"code","message"}}
+// for Responses. The message names the account pool and the model, as Sub2API's do.
+func errorBody(name, errType string) string {
+	msg := "SECRET_UPSTREAM_ERROR No available accounts in SECRET_GROUP for SECRET_MODEL"
+	var v any
+	switch name {
+	case "messages":
+		if errType == "model_not_found" {
+			errType = "not_found_error"
+		}
+		v = map[string]any{"type": "error", "error": map[string]string{"type": errType, "message": msg}}
+	case "responses":
+		v = map[string]any{"error": map[string]string{"code": errType, "message": msg}}
+	default:
+		e := map[string]string{"type": errType, "message": msg}
+		if errType == "model_not_found" {
+			e["type"], e["code"] = "invalid_request_error", "model_not_found"
+		}
+		v = map[string]any{"error": e}
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// ping is the heartbeat Sub2API writes while a streaming request waits for an account slot.
+var ping = map[string]string{
+	"messages":  "data: {\"type\": \"ping\"}\n\n",
+	"chat":      ": ping\n\n",
+	"responses": ": ping\n\n",
+}
+
+// streamError is the terminal frame Sub2API writes once a stream has started (handleStreamingAwareError;
+// writeResponsesFailedSSE for Responses).
+func streamError(name, errType string) string {
+	msg := "SECRET_UPSTREAM_ERROR stream failed for SECRET_ACCOUNT"
+	var b []byte
+	if name == "responses" {
+		b, _ = json.Marshal(map[string]any{"type": "response.failed", "response": map[string]any{
+			"id": "resp_S2AFAILED", "object": "response", "status": "failed", "output": []any{},
+			"error": map[string]string{"code": "server_error", "message": msg},
+		}})
+		return "event: response.failed\ndata: " + string(b) + "\n\n"
+	}
+	b, _ = json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": errType, "message": msg}})
+	return "data: " + string(b) + "\n\n"
+}
+
+// whole is the non-streaming reply of each protocol.
+var whole = map[string]string{
+	"chat": `{"id":"chatcmpl-S2AFAKE","object":"chat.completion","created":1761000000,"model":"{{MODEL}}","choices":[{"index":0,` +
+		`"message":{"role":"assistant","content":"SECRET_ANSWER_TEXT"},"finish_reason":"stop"}],` +
+		`"usage":{"prompt_tokens":17,"completion_tokens":3,"total_tokens":20}}`,
+	"responses": `{"id":"resp_S2AFAKE","object":"response","model":"{{MODEL}}","status":"completed","output":[{"id":"msg_S2AFAKE",` +
+		`"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"SECRET_ANSWER_TEXT"}]}],` +
+		`"usage":{"input_tokens":18,"output_tokens":4,"total_tokens":22}}`,
+	"messages": `{"id":"msg_S2AFAKE","type":"message","role":"assistant","model":"{{MODEL}}","content":[{"type":"text",` +
+		`"text":"SECRET_ANSWER_TEXT"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":19,"output_tokens":5}}`,
+}
+
+func writeJSON(w http.ResponseWriter, status int, body string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, body)
+}

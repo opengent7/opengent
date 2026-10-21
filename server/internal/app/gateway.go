@@ -24,6 +24,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -402,6 +403,9 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 				native.PluginKey: native.New(native.Options{Clock: clk, Logger: logger.With("component", "model-gateway")}),
 				cliproxyapi.PluginKey: cliproxyapi.New(connector.Options{
 					Clock: clk, Logger: logger.With("component", "model-gateway", "plugin", cliproxyapi.PluginKey),
+				}),
+				sub2api.PluginKey: sub2api.New(connector.Options{
+					Clock: clk, Logger: logger.With("component", "model-gateway", "plugin", sub2api.PluginKey),
 				}),
 			},
 			Registry:      route.NewRegistry(route.Options{Clock: clk, StickyTTL: mg.AffinityTTL}),
