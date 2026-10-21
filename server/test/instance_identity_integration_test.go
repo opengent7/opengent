@@ -238,19 +238,21 @@ func TestCredentialSubstitution(t *testing.T) {
 	gcfg := &config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
+		// 模型网关插件开启（M6 L 阶段 1 骨架）：`/m/` 与 `/p/` 共用监听与实例证书鉴权。
+		ModelGateway: config.ModelGateway{Enabled: true},
 	}
 	stop, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(stop)
-	call := func(id *runtimeagent.Identity, provider string) int {
+	callPath := func(id *runtimeagent.Identity, path string) int {
 		t.Helper()
 		client, err := id.CredentialClient("localhost", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		req, _ := http.NewRequest(http.MethodPost, "https://"+addr+"/p/"+provider+"/chat/completions", strings.NewReader(`{}`))
+		req, _ := http.NewRequest(http.MethodPost, "https://"+addr+path, strings.NewReader(`{"model":"m","messages":"secret prompt"}`))
 		req.Header.Set("Authorization", "Bearer og-ph-placeholder")
 		resp, err := client.Do(req)
 		if err != nil {
@@ -259,6 +261,10 @@ func TestCredentialSubstitution(t *testing.T) {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 		return resp.StatusCode
+	}
+	call := func(id *runtimeagent.Identity, provider string) int {
+		t.Helper()
+		return callPath(id, "/p/"+provider+"/chat/completions")
 	}
 	eventually(t, "credential proxy listening", func() bool {
 		conn, err := net.Dial("tcp", addr)
@@ -325,6 +331,20 @@ func TestCredentialSubstitution(t *testing.T) {
 		t.Fatalf("ledger columns that could carry content: %v %v", leaky, err)
 	}
 
+	// 模型网关路径（M6 L 阶段 1 骨架，D-077）：同一实例证书鉴权，通过后暂时 501，未开放的协议 404（不记账）；账本路径类别
+	// 为 model_gateway，没有供应商。
+	if s := callPath(identity, "/m/anthropic/v1/messages"); s != http.StatusNotImplemented {
+		t.Fatalf("model gateway: %d", s)
+	}
+	if s := callPath(identity, "/m/gemini/v1/models"); s != http.StatusNotFound {
+		t.Fatalf("model gateway with an unknown protocol: %d", s)
+	}
+	wantLedger = append(wantLedger, "failed|internal|501|-|"+memberID+"|"+w.p1+"|tenant|model_gateway|POST|unknown")
+	eventually(t, "model gateway event", func() bool { return len(ledger(inst)) == len(wantLedger) })
+	if got := ledger(inst); strings.Join(got, "\n") != strings.Join(wantLedger, "\n") {
+		t.Fatalf("ledger with the model gateway:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantLedger, "\n"))
+	}
+
 	// 续期：新证书可用，旧证书立即失效。
 	oldClient, _ := identity.CredentialClient("localhost", "")
 	before, _ := identity.Certificate()
@@ -341,6 +361,9 @@ func TestCredentialSubstitution(t *testing.T) {
 	if s := call(identity, providerID); s != http.StatusForbidden {
 		t.Fatalf("a replaced certificate must be rejected: %d", s)
 	}
+	if s := callPath(identity, "/m/anthropic/v1/messages"); s != http.StatusForbidden {
+		t.Fatalf("the model gateway must reject a replaced certificate: %d", s)
+	}
 
 	// 实例停止后立即拒绝。
 	_, fresh := newInstance(w.p1)
@@ -356,6 +379,9 @@ func TestCredentialSubstitution(t *testing.T) {
 	}
 	if s := call(fresh, providerID); s != http.StatusForbidden {
 		t.Fatalf("stopped instance: %d", s)
+	}
+	if s := callPath(fresh, "/m/chat/chat/completions"); s != http.StatusForbidden {
+		t.Fatalf("model gateway for a stopped instance: %d", s)
 	}
 }
 

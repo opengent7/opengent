@@ -1,8 +1,8 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-10-21（模型请求账本）
-> 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go
+> 最后核对：2026-10-21（模型请求账本；模型网关路径类别 model_gateway）
+> 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/migrations/20261021150000_llm_usage_model_gateway_path.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go
 
 需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
 
@@ -55,16 +55,16 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 
 模型请求账本（M6 L 阶段 0，方案见 [plan-model-gateway-plugins.md](../design/plan-model-gateway-plugins.md) §5.4）与上面的资源用量分开存放、分开汇总，不进入 `usage_records`、每日概览与报表（读取接口与看板在阶段 3）。
 
-**原始事件 `llm_usage_events`（保留 30 天，只追加）。** Gateway 模型凭据代换端点（`/p/`，见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)）每个请求结束后写一条终态事件（`event_kind = request_terminal`，`(tenant_id, request_id)` 唯一，重复写入忽略）：
+**原始事件 `llm_usage_events`（保留 30 天，只追加）。** Gateway 模型凭据代换端点（`/p/`，以及开启模型网关插件时的 `/m/`，见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)）每个请求结束后写一条终态事件（`event_kind = request_terminal`，`(tenant_id, request_id)` 唯一，重复写入忽略）：
 
 | 字段 | 口径 |
 | --- | --- |
 | `tenant_id`、`project_id`、`user_id`、`instance_id` | 实例所在租户与项目；`user_id` 是实例所有者（D-066）；`caller_kind = instance` |
 | `target_scope` | 实例所在机器属于平台资源池时为 `platform`，否则 `tenant`（同 `usage_records`） |
-| `provider_id` | 模型供应商；请求被拒绝且路径中的供应商不存在时为空 |
-| `status` / `error_class` | `succeeded`；`failed`（`upstream_http` 上游返回 ≥ 400、`upstream_unreachable` 没有拿到上游响应、`upstream_stream` 响应中途中断、`bad_request` 路径越界、`internal` 解析凭据出错）；`denied`（`403`）；`aborted`（`client_aborted`，客户端在响应结束前断开） |
+| `provider_id` | 模型供应商；请求被拒绝且路径中的供应商不存在时为空；模型网关路径（`/m/`）目前为空 |
+| `status` / `error_class` | `succeeded`；`failed`（`upstream_http` 上游返回 ≥ 400、`upstream_unreachable` 没有拿到上游响应、`upstream_stream` 响应中途中断、`bad_request` 路径越界、`internal` 解析凭据出错，以及模型网关骨架的 `501`）；`denied`（`403`）；`aborted`（`client_aborted`，客户端在响应结束前断开） |
 | `status_code` | 写给实例的状态码 |
-| `method`、`protocol_path` | HTTP 方法（其他方法记 `other`）；路径类别 `messages` / `chat_completions` / `responses` / `models` / `embeddings` / `other`，不记完整路径 |
+| `method`、`protocol_path` | HTTP 方法（其他方法记 `other`）；路径类别 `messages` / `chat_completions` / `responses` / `models` / `embeddings` / `other`，模型网关路径（`/m/{protocol}/…`）为 `model_gateway`，不记完整路径 |
 | `latency_ms`、`bytes_in`、`bytes_out` | 从收到请求到响应结束的毫秒数；请求与响应正文的字节数（只计数，不读取内容） |
 | `occurred_at` | 请求结束时间 |
 

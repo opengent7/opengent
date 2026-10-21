@@ -40,30 +40,9 @@ var _ gateway.CredentialResolver = (*CredentialService)(nil)
 // ResolveCredential 实现 gateway.CredentialResolver。实例身份确定后，返回值即使在拒绝或出错时也带上请求归属（租户、
 // 项目、实例所有者、target_scope），供 Gateway 写模型请求账本；只有找到供应商时才带 ProviderID；Key 只在成功时填写。
 func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, certSerial, providerID string) (gateway.Upstream, error) {
-	var inst sqlc.GetInstanceCredentialIdentityRow
-	var onPool bool
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		if inst, err = q.GetInstanceCredentialIdentity(ctx, instanceID); err != nil || !inst.TargetID.Valid {
-			return err
-		}
-		// 资源池实例（M6 R）的用量按 platform 记，与 usage_records.target_scope 一致。
-		onPool, err = q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
-		return err
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return gateway.Upstream{}, gateway.ErrCredentialDenied
-	}
+	meta, inst, err := s.resolveCaller(ctx, instanceID, certSerial)
 	if err != nil {
-		return gateway.Upstream{}, fmt.Errorf("load instance %s: %w", instanceID, err)
-	}
-	meta := gateway.Upstream{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: inst.OwnerID, TargetScope: domain.LLMTargetTenant}
-	if onPool {
-		meta.TargetScope = domain.LLMTargetPlatform
-	}
-	if inst.TunnelCertSerial == "" || inst.TunnelCertSerial != certSerial ||
-		!slices.Contains(domain.RunningStates(), inst.State) {
-		return meta, gateway.ErrCredentialDenied
+		return meta, err
 	}
 	var p sqlc.GetModelProviderWithKeyRow
 	err = s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
@@ -100,4 +79,41 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 	// 与直接注入时 Agent 的行为一致（claudecode 适配器）：Anthropic 官方地址用 x-api-key，兼容接口与 OpenAI 用 Bearer。
 	meta.BaseURL, meta.Bearer, meta.Key = base, p.Type != domain.ModelProviderAnthropic || p.BaseUrl != "", string(key)
 	return meta, nil
+}
+
+// ResolveCaller 实现 gateway.CredentialResolver：只做 ResolveCredential 的第一段（实例当前证书、实例占用计算资源），
+// 供模型网关路径（`/m/`）鉴权与写账本；不查供应商、不解密 Key。
+func (s *CredentialService) ResolveCaller(ctx context.Context, instanceID, certSerial string) (gateway.Upstream, error) {
+	meta, _, err := s.resolveCaller(ctx, instanceID, certSerial)
+	return meta, err
+}
+
+// resolveCaller 校验实例证书与实例状态并返回请求归属。实例不存在时归属为空。
+func (s *CredentialService) resolveCaller(ctx context.Context, instanceID, certSerial string) (gateway.Upstream, sqlc.GetInstanceCredentialIdentityRow, error) {
+	var inst sqlc.GetInstanceCredentialIdentityRow
+	var onPool bool
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		if inst, err = q.GetInstanceCredentialIdentity(ctx, instanceID); err != nil || !inst.TargetID.Valid {
+			return err
+		}
+		// 资源池实例（M6 R）的用量按 platform 记，与 usage_records.target_scope 一致。
+		onPool, err = q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return gateway.Upstream{}, inst, gateway.ErrCredentialDenied
+	}
+	if err != nil {
+		return gateway.Upstream{}, inst, fmt.Errorf("load instance %s: %w", instanceID, err)
+	}
+	meta := gateway.Upstream{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: inst.OwnerID, TargetScope: domain.LLMTargetTenant}
+	if onPool {
+		meta.TargetScope = domain.LLMTargetPlatform
+	}
+	if inst.TunnelCertSerial == "" || inst.TunnelCertSerial != certSerial ||
+		!slices.Contains(domain.RunningStates(), inst.State) {
+		return meta, inst, gateway.ErrCredentialDenied
+	}
+	return meta, inst, nil
 }

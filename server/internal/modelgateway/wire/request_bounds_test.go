@@ -1,0 +1,229 @@
+// 来源：yetone/magpie internal/gateway/request_bounds_test.go@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// OpenGent 改动：上游经 Server 的各协议处理函数调用，这里直接调用 ReadRequestBody（handler 包一层 WriteError）；
+// 只保留与本包有关的用例（大小、时限、解压上限、未知长度、读取失败、拒绝后不排空），去掉 9 × 30 MiB 与 160 条并发流两个
+// 只针对上游内存预算的用例。
+
+package wire
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+)
+
+func boundedHandler(limits Limits) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, status, err := ReadRequestBody(w, r, limits)
+		if err != nil {
+			WriteError(w, Chat, status, errs.CodeInvalidArgument, err.Error())
+			return
+		}
+		_, _ = w.Write(body)
+	}
+}
+
+func TestRequestBodyTooLarge(t *testing.T) {
+	for _, proto := range Protocols() {
+		t.Run(string(proto), func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}"))
+			r.ContentLength = 129 << 20
+			w := httptest.NewRecorder()
+			_, status, err := ReadRequestBody(w, r, Limits{})
+			if err == nil {
+				t.Fatal("oversized body accepted")
+			}
+			WriteError(w, proto, status, errs.CodePayloadTooLarge, err.Error())
+			if w.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("status = %d, want 413", w.Code)
+			}
+		})
+	}
+}
+
+func TestRequestBodySocketTimeout(t *testing.T) {
+	gw := httptest.NewServer(boundedHandler(Limits{ReadTimeout: 40 * time.Millisecond}))
+	defer gw.Close()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 20\r\n\r\n{")
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusRequestTimeout {
+		t.Fatalf("slow body: status %d", res.StatusCode)
+	}
+}
+
+func TestRequestBodyDeadlineCleared(t *testing.T) {
+	var connections atomic.Int64
+	gw := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deadlines := []time.Time{}
+		_, _, err := ReadRequestBody(deadlineRecorder{w, &deadlines}, r, Limits{ReadTimeout: 30 * time.Millisecond})
+		if len(deadlines) < 3 || !deadlines[len(deadlines)-1].IsZero() {
+			t.Errorf("body deadline was not cleared: %v", deadlines)
+		}
+		if err != nil {
+			return
+		}
+		_, _ = io.WriteString(w, "first\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(100 * time.Millisecond)
+		// The read deadline must be cleared before the first response byte;
+		// otherwise the server closes keepalive input during a long stream.
+		_, _ = io.WriteString(w, "last\n")
+	}))
+	gw.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	gw.Start()
+	defer gw.Close()
+	for range 2 {
+		res, err := gw.Client().Post(gw.URL, "application/json", strings.NewReader("abc"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err != nil || string(b) != "first\nlast\n" {
+			t.Fatalf("long response = %q, %v", b, err)
+		}
+	}
+	if n := connections.Load(); n != 1 {
+		t.Fatalf("streaming deadline broke keepalive: %d connections", n)
+	}
+}
+
+func TestExpandedBodyBound(t *testing.T) {
+	for _, enc := range []string{"gzip", "zstd"} {
+		t.Run(enc, func(t *testing.T) {
+			var compressed bytes.Buffer
+			if enc == "gzip" {
+				zw := gzip.NewWriter(&compressed)
+				_, _ = zw.Write(bytes.Repeat([]byte("x"), 2048))
+				_ = zw.Close()
+			} else {
+				zw, err := zstd.NewWriter(&compressed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _ = zw.Write(bytes.Repeat([]byte("x"), 2048))
+				_ = zw.Close()
+			}
+			r := httptest.NewRequest(http.MethodPost, "/responses", &compressed)
+			r.Header.Set("Content-Encoding", enc)
+			w := httptest.NewRecorder()
+			boundedHandler(Limits{Body: 1024})(w, r)
+			if w.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("inflated %s: status %d", enc, w.Code)
+			}
+		})
+	}
+}
+
+func TestDecodedBodyWithinBound(t *testing.T) {
+	var compressed bytes.Buffer
+	zw, err := zstd.NewWriter(&compressed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = zw.Write([]byte(`{"model":"m"}`))
+	_ = zw.Close()
+	r := httptest.NewRequest(http.MethodPost, "/", &compressed)
+	r.Header.Set("Content-Encoding", "zstd")
+	body, _, err := ReadRequestBody(httptest.NewRecorder(), r, Limits{Body: 1024})
+	if err != nil || string(body) != `{"model":"m"}` || r.Header.Get("Content-Encoding") != "" {
+		t.Fatalf("zstd body %q, %v, encoding %q", body, err, r.Header.Get("Content-Encoding"))
+	}
+}
+
+func TestUnsupportedEncodingNotEchoed(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("x"))
+	r.Header.Set("Content-Encoding", "SECRET_ENCODING")
+	w := httptest.NewRecorder()
+	boundedHandler(Limits{})(w, r)
+	if w.Code != http.StatusUnsupportedMediaType || strings.Contains(w.Body.String(), "SECRET_ENCODING") {
+		t.Fatalf("status %d body %s", w.Code, w.Body.String())
+	}
+}
+
+func TestRequestBodyUnknownLength(t *testing.T) {
+	for _, size := range []int{16, 17} {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", size)))
+		r.ContentLength = -1
+		w := httptest.NewRecorder()
+		body, status, err := ReadRequestBody(w, r, Limits{Body: 16})
+		if size == 16 && (err != nil || len(body) != size) {
+			t.Fatalf("exact limit: %d, %v", len(body), err)
+		}
+		if size == 17 && (err == nil || status != http.StatusRequestEntityTooLarge) {
+			t.Fatalf("unknown length overflow: %d, %v", status, err)
+		}
+	}
+}
+
+func TestRequestBodyReadError(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.Body = io.NopCloser(io.MultiReader(strings.NewReader("abc"), failedBodyReader{}))
+	w := httptest.NewRecorder()
+	if _, status, err := ReadRequestBody(w, r, Limits{}); err == nil || status != http.StatusBadRequest {
+		t.Fatalf("read failure: status %d", status)
+	}
+}
+
+type failedBodyReader struct{}
+
+func (failedBodyReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+// The read deadline ends with the body, before any generation/stream starts.
+type deadlineRecorder struct {
+	http.ResponseWriter
+	deadlines *[]time.Time
+}
+
+func (w deadlineRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w deadlineRecorder) SetReadDeadline(at time.Time) error {
+	*w.deadlines = append(*w.deadlines, at)
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(at)
+}
+
+func TestRejectedBodySocketDoesNotDrain(t *testing.T) {
+	gw := httptest.NewServer(boundedHandler(Limits{Body: 4}))
+	defer gw.Close()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 20\r\n\r\n{")
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("rejected slow input: status %d", res.StatusCode)
+	}
+}

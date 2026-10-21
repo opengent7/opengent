@@ -212,3 +212,27 @@ func TestGatewayCacheValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestGatewayModelGatewaySwitch(t *testing.T) {
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	cfg, err := LoadGateway("")
+	if err != nil || cfg.ModelGateway.Enabled || cfg.ModelGateway.MaxRequestBytes != 128<<20 || cfg.ModelGateway.RequestReadTimeout != time.Minute {
+		t.Fatalf("defaults: %+v, %v", cfg.ModelGateway, err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__ENABLED", "true")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "tunnel.credential_listen_addr") {
+		t.Fatalf("enabled without the credential listener: %v", err)
+	}
+	t.Setenv("OPENGENT_TUNNEL__CREDENTIAL_LISTEN_ADDR", ":8446")
+	t.Setenv("OPENGENT_MODEL_GATEWAY__MAX_REQUEST_BYTES", "1048576")
+	cfg, err = LoadGateway("")
+	if err != nil || !cfg.ModelGateway.Enabled || cfg.ModelGateway.MaxRequestBytes != 1<<20 {
+		t.Fatalf("enabled: %+v, %v", cfg.ModelGateway, err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__REQUEST_READ_TIMEOUT", "0s")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "model_gateway.max_request_bytes") {
+		t.Fatalf("zero read timeout: %v", err)
+	}
+}

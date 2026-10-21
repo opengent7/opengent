@@ -1,0 +1,266 @@
+// 来源：yetone/magpie internal/gateway/sniff.go@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// OpenGent 改动（D-076）：导出为 Sniffer；删掉 upstreamOf（OpenRouter 的 provider 字段）与 provider.APIError /
+// ErrorType（上游错误事件的 error.message / error.type），错误事件只记失败标志；error 字段只判断是否存在
+// （json.RawMessage，不解码其内容）；去掉 gemini 分支（首批不开放）；非流式正文超过上限后释放已累积的部分。
+
+package meter
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+)
+
+// 上限与上游相同：非流式正文只在 8 MiB 内解析，单个 SSE 行 / 事件只在 1 MiB 内解析；超出的部分不累积。
+const (
+	maxJSONBody = 8 << 20
+	maxSSEEvent = 1 << 20
+)
+
+// Sniffer picks the usage block out of a provider reply that is being
+// copied to the client untouched. Streams are read line by line as they
+// pass; a plain JSON body is kept and parsed at the end. 只读 D-076 白名单
+// 字段；不保存流过的内容（只保留当前未完成的一行 / 一个事件）。
+type Sniffer struct {
+	proto wire.Protocol
+	sse   bool
+	buf   []byte
+	data  []byte // SSE data lines of the event in progress
+	over  bool   // the JSON body outgrew the cap; give up on it
+	u     Usage
+	// served: the model the reply says answered it, the last it named
+	served string
+	// ended: the stream's last event went by (message_stop, [DONE],
+	// response.completed …) or an error that ends it
+	ended bool
+	// failed: an explicit error event went by; a terminal event can end
+	// the stream successfully or with a failure despite its HTTP 200.
+	failed bool
+}
+
+// NewSniffer creates a Sniffer for a reply of the given protocol and Content-Type.
+func NewSniffer(proto wire.Protocol, contentType string) *Sniffer {
+	return &Sniffer{proto: proto, sse: strings.HasPrefix(contentType, "text/event-stream")}
+}
+
+// Write feeds the next chunk of the reply as it is copied to the client
+// (io.Writer, for io.TeeReader / io.MultiWriter). It never fails.
+func (s *Sniffer) Write(b []byte) (int, error) {
+	n := len(b)
+	if !s.sse {
+		if s.over || len(s.buf)+len(b) > maxJSONBody {
+			s.over, s.buf = true, nil
+			return n, nil
+		}
+		s.buf = append(s.buf, b...)
+		return n, nil
+	}
+	s.buf = append(s.buf, b...)
+	for {
+		i := bytes.IndexByte(s.buf, '\n')
+		if i < 0 {
+			break
+		}
+		s.line(bytes.TrimSuffix(s.buf[:i], []byte{'\r'}))
+		s.buf = s.buf[i+1:]
+	}
+	if len(s.buf) > maxSSEEvent { // a runaway line is not one we can use
+		s.buf = nil
+		s.data = nil
+	}
+	return n, nil
+}
+
+func (s *Sniffer) line(line []byte) {
+	if len(line) == 0 {
+		s.flushEvent()
+		return
+	}
+	if rest, ok := bytes.CutPrefix(line, []byte("event:")); ok && lastEvent(string(bytes.TrimSpace(rest))) {
+		s.ended = true // the name says so even when the data is too big to read
+		switch string(bytes.TrimSpace(rest)) {
+		case "error", "response.failed":
+			s.failed = true
+		}
+	}
+	if rest, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+		rest = bytes.TrimPrefix(rest, []byte{' '})
+		if len(s.data)+len(rest)+1 > maxSSEEvent {
+			s.data = nil // never let an unbounded event accumulate
+			return
+		}
+		if len(s.data) > 0 {
+			s.data = append(s.data, '\n')
+		}
+		s.data = append(s.data, rest...)
+		// Relays also send one JSON event per data line without blank separators.
+		// Parse a complete value now, but keep incomplete multiline JSON.
+		if json.Valid(bytes.TrimSpace(s.data)) {
+			s.flushEvent()
+		}
+	}
+}
+
+func (s *Sniffer) flushEvent() {
+	if len(s.data) > 0 {
+		s.parse(bytes.TrimSpace(s.data))
+		s.data = nil
+	}
+}
+
+// present reports whether a JSON value is there and not null.
+func present(v json.RawMessage) bool {
+	return len(v) > 0 && !bytes.Equal(v, []byte("null"))
+}
+
+func (s *Sniffer) parse(b []byte) {
+	if s.sse && string(b) == "[DONE]" {
+		s.ended = true
+		return
+	}
+	var t struct {
+		Type  string          `json:"type"`
+		Error json.RawMessage `json:"error"`
+	}
+	if s.sse && json.Unmarshal(b, &t) == nil {
+		switch {
+		case lastEvent(t.Type):
+			s.ended = true
+		case t.Type == "":
+			s.ended = s.ended || present(t.Error) // a Chat stream's error
+		}
+		if t.Type == "error" || t.Type == "response.failed" || t.Type == "" && present(t.Error) {
+			// OpenGent: the upstream error text/type is not in the D-076 allow-list
+			s.failed = true
+		}
+	}
+	if st := upstreamStop(b); st != "" {
+		s.u.Stop = st
+	}
+	switch s.proto {
+	case wire.Chat:
+		var v struct {
+			ID    string          `json:"id"`
+			Error json.RawMessage `json:"error"`
+			Model string          `json:"model"`
+			Usage *cUsage         `json:"usage"`
+		}
+		if json.Unmarshal(b, &v) == nil {
+			s.saw(v.Model)
+			if !present(v.Error) {
+				s.u.add(Usage{ResponseID: v.ID})
+			}
+			if v.Usage != nil {
+				s.u.add(v.Usage.usage())
+			}
+		}
+	case wire.Responses:
+		var v struct {
+			ID       string  `json:"id"`
+			Type     string  `json:"type"`
+			Model    string  `json:"model"`
+			Usage    *rUsage `json:"usage"`
+			Response struct {
+				ID    string  `json:"id"`
+				Model string  `json:"model"`
+				Usage *rUsage `json:"usage"`
+			} `json:"response"`
+		}
+		if json.Unmarshal(b, &v) == nil {
+			if !s.sse {
+				s.u.add(Usage{ResponseID: v.ID})
+			} else if strings.HasPrefix(v.Type, "response.") {
+				s.u.add(Usage{ResponseID: v.Response.ID})
+			}
+			s.saw(v.Response.Model)
+			s.saw(v.Model)
+			if v.Response.Usage != nil {
+				s.u.add(v.Response.Usage.usage())
+			} else if v.Usage != nil {
+				s.u.add(v.Usage.usage())
+			}
+		}
+	default:
+		var v struct {
+			ID      string  `json:"id"`
+			Type    string  `json:"type"`
+			Model   string  `json:"model"`
+			Usage   *aUsage `json:"usage"`
+			Message struct {
+				ID    string  `json:"id"`
+				Model string  `json:"model"`
+				Usage *aUsage `json:"usage"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(b, &v) == nil {
+			if !s.sse {
+				s.u.add(Usage{ResponseID: v.ID})
+			} else if v.Type == "message_start" {
+				s.u.add(Usage{ResponseID: v.Message.ID})
+			}
+			s.saw(v.Message.Model)
+			s.saw(v.Model)
+			if v.Message.Usage != nil {
+				s.u.add(v.Message.Usage.usage())
+			}
+			if v.Usage != nil {
+				s.u.add(v.Usage.usage())
+			}
+		}
+	}
+}
+
+// saw keeps a model the reply named.
+func (s *Sniffer) saw(model string) {
+	if model != "" {
+		s.served = model
+	}
+}
+
+// lastEvent reports whether an event of this type ends a stream.
+func lastEvent(t string) bool {
+	switch t {
+	case "message_stop", "error", "response.completed", "response.incomplete", "response.failed":
+		return true
+	}
+	return false
+}
+
+// Whole reports whether the stream got to its last event; call it once
+// the body has ended.
+func (s *Sniffer) Whole() bool {
+	s.drain()
+	return s.ended
+}
+
+// Failed reports whether an explicit error event went by (only the flag:
+// the error's text and type are not read).
+func (s *Sniffer) Failed() bool {
+	s.drain()
+	return s.failed
+}
+
+func (s *Sniffer) drain() {
+	if s.sse {
+		if len(s.buf) > 0 {
+			s.line(bytes.TrimSuffix(s.buf, []byte{'\r'}))
+			s.buf = nil
+		}
+		s.flushEvent()
+	}
+}
+
+// Usage is what the reply reported, the model it named in Served; call it
+// once the body has ended.
+func (s *Sniffer) Usage() Usage {
+	s.drain()
+	if !s.sse && !s.over && len(s.buf) > 0 {
+		s.parse(bytes.TrimSpace(s.buf))
+		s.buf = nil
+	}
+	u := s.u
+	u.Served = s.served
+	return u
+}

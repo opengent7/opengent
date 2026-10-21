@@ -47,6 +47,18 @@ func (f *fakeResolver) ResolveCredential(_ context.Context, instanceID, serial, 
 	return f.upstream, nil
 }
 
+// ResolveCaller 与 service 实现一致：只有归属，没有供应商、地址与 Key。
+func (f *fakeResolver) ResolveCaller(_ context.Context, instanceID, serial string) (Upstream, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, instanceID+"|"+serial+"|")
+	meta := Upstream{TenantID: f.upstream.TenantID, ProjectID: f.upstream.ProjectID, UserID: f.upstream.UserID, TargetScope: f.upstream.TargetScope}
+	if f.deny {
+		return meta, ErrCredentialDenied
+	}
+	return meta, nil
+}
+
 type fakeRenewer struct {
 	old, new string
 	err      error

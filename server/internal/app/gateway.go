@@ -21,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
@@ -380,6 +381,13 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 		// 模型请求账本（M6 L 阶段 0）：每个请求结束后写一条元数据事件。
 		Usage: service.NewLLMUsageService(db, logger.With("component", "llm-usage")),
 		Clock: clk,
+	}
+	if cfg.ModelGateway.Enabled {
+		// 模型网关插件（M6 L，D-077）：打开 `/m/{protocol}/…`；关闭时这条路径 404。
+		proxy.ModelGateway = &gateway.ModelGateway{Limits: wire.Limits{
+			Body: cfg.ModelGateway.MaxRequestBytes, ReadTimeout: cfg.ModelGateway.RequestReadTimeout,
+		}}
+		logger.Info("model gateway enabled on the credential proxy")
 	}
 	lis, err := net.Listen("tcp", cfg.Tunnel.CredentialListenAddr)
 	if err != nil {

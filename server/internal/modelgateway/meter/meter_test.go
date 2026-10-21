@@ -1,0 +1,209 @@
+package meter
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+)
+
+// secretMarker 标记夹具与用例中白名单之外的内容（正文、工具名与参数、错误文案、上游供应商名等）。
+const secretMarker = "SECRET_"
+
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "testdata", name)) //nolint:gosec // 测试夹具，文件名来自用例常量
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte("sk-")) {
+		t.Fatalf("fixture %s looks like it carries a credential", name)
+	}
+	return b
+}
+
+// feed 按 chunk 字节切分写入，模拟流式到达。
+func feed(s *Sniffer, b []byte, chunk int) {
+	for i := 0; i < len(b); i += chunk {
+		write(s, b[i:min(i+chunk, len(b))])
+	}
+}
+
+// assertNoLeak 断言结果、它的 JSON 与经 slog 写出的日志都不含白名单之外的内容。
+func assertNoLeak(t *testing.T, values ...any) {
+	t.Helper()
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	for _, v := range values {
+		j, _ := json.Marshal(v)
+		logger.Info("model usage", "value", v)
+		for _, dump := range []string{fmt.Sprintf("%#v", v), fmt.Sprintf("%+v", v), string(j)} {
+			if strings.Contains(dump, secretMarker) {
+				t.Fatalf("result leaks content: %s", dump)
+			}
+		}
+	}
+	if strings.Contains(logs.String(), secretMarker) {
+		t.Fatalf("logs leak content: %s", logs.String())
+	}
+}
+
+func TestSniffAnthropicFixture(t *testing.T) {
+	body := fixture(t, "anthropic_messages.sse")
+	for _, chunk := range []int{1, 7, 64, len(body)} {
+		s := NewSniffer(wire.Anthropic, "text/event-stream")
+		feed(s, body, chunk)
+		got := s.Usage()
+		want := Usage{
+			Input: 1203, Output: 87, CacheRead: 4096, CacheWrite: 512, CacheWrite1h: 256,
+			Served: "claude-sonnet-4-5-20250929", ResponseID: "msg_01FAKEFIXTURE", Stop: "tool_use",
+		}
+		if got != want {
+			t.Fatalf("chunk %d: got %+v want %+v", chunk, got, want)
+		}
+		if !s.Whole() || s.Failed() {
+			t.Fatalf("chunk %d: whole %v failed %v", chunk, s.Whole(), s.Failed())
+		}
+		assertNoLeak(t, got)
+	}
+}
+
+func TestSniffChatFixture(t *testing.T) {
+	body := fixture(t, "openai_chat_completions.sse")
+	for _, chunk := range []int{1, 13, len(body)} {
+		s := NewSniffer(wire.Chat, "text/event-stream")
+		feed(s, body, chunk)
+		got := s.Usage()
+		want := Usage{
+			Input: 1024, Output: 64, CacheRead: 1024, Reasoning: 32,
+			Served: "gpt-5-2025-08-07", ResponseID: "chatcmpl-FAKEFIXTURE", Stop: "tool_calls",
+		}
+		if got != want {
+			t.Fatalf("chunk %d: got %+v want %+v", chunk, got, want)
+		}
+		if !s.Whole() || s.Failed() {
+			t.Fatalf("chunk %d: whole %v failed %v", chunk, s.Whole(), s.Failed())
+		}
+		assertNoLeak(t, got)
+	}
+}
+
+// TestUsageFieldsAreAllowListed 固定 Usage 的字段集合：新增字段意味着白名单变化，需要先追加决策（D-076）。
+func TestUsageFieldsAreAllowListed(t *testing.T) {
+	allowed := []string{"Input", "Output", "CacheRead", "CacheWrite", "CacheWrite1h", "Reasoning", "Served", "ResponseID", "Stop"}
+	for _, typ := range []reflect.Type{reflect.TypeFor[Usage](), reflect.TypeFor[RequestMeta]()} {
+		for f := range typ.Fields() {
+			if !slices.Contains(append(allowed, "Model", "Stream"), f.Name) {
+				t.Errorf("%s.%s is not in the D-076 allow-list", typ.Name(), f.Name)
+			}
+		}
+	}
+	for f := range reflect.TypeFor[Sniffer]().Fields() {
+		// 除未完成的行 / 事件缓冲外，Sniffer 只保存白名单值与标志。
+		if !slices.Contains([]string{"proto", "sse", "buf", "data", "over", "u", "served", "ended", "failed"}, f.Name) {
+			t.Errorf("Sniffer.%s is new: check it keeps only allow-listed values", f.Name)
+		}
+	}
+}
+
+// TestSniffErrorEventsOnlyFlagFailure：流内错误事件只记失败标志，错误文案、类型与上游供应商名都不进入结果。
+func TestSniffErrorEventsOnlyFlagFailure(t *testing.T) {
+	cases := []struct {
+		proto  wire.Protocol
+		stream string
+	}{
+		{wire.Anthropic, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"m\",\"usage\":{\"input_tokens\":5}}}\n\n" +
+			"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"SECRET_overloaded\",\"message\":\"SECRET_ERROR_TEXT\"}}\n\n"},
+		{wire.Chat, "data: {\"id\":\"c1\",\"model\":\"m\",\"provider\":\"SECRET_PROVIDER\",\"choices\":[]}\n\n" +
+			"data: {\"error\":{\"message\":\"SECRET_ERROR_TEXT\",\"type\":\"SECRET_TYPE\",\"metadata\":{\"provider_name\":\"SECRET_PROVIDER\"}}}\n\n"},
+		{wire.Responses, "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_1\",\"status\":\"SECRET_STATUS\"," +
+			"\"incomplete_details\":{\"reason\":\"SECRET_REASON\"},\"error\":{\"code\":\"SECRET_CODE\",\"message\":\"SECRET_ERROR_TEXT\"}}}\n\n"},
+	}
+	for _, tc := range cases {
+		s := NewSniffer(tc.proto, "text/event-stream")
+		write(s, []byte(tc.stream))
+		u := s.Usage()
+		if !s.Failed() || !s.Whole() {
+			t.Fatalf("%s: failed %v whole %v", tc.proto, s.Failed(), s.Whole())
+		}
+		if u.Stop != "" {
+			t.Fatalf("%s: stop %q (status / incomplete_details are not allow-listed)", tc.proto, u.Stop)
+		}
+		assertNoLeak(t, u, s.Failed())
+	}
+}
+
+// TestSniffJSONBodyIgnoresContent：非流式回复中正文、工具调用与 OpenRouter 的 provider 字段不进入结果。
+func TestSniffJSONBodyIgnoresContent(t *testing.T) {
+	cases := []struct {
+		proto wire.Protocol
+		body  string
+		want  Usage
+	}{
+		{
+			wire.Anthropic, `{"id":"msg_2","model":"claude-x","content":[{"type":"text","text":"SECRET_ANSWER"},{"type":"tool_use","name":"SECRET_TOOL","input":{"q":"SECRET_ARG"}}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":4}}`,
+			Usage{Input: 3, Output: 4, Served: "claude-x", ResponseID: "msg_2", Stop: "end_turn"},
+		},
+		{
+			wire.Chat, `{"id":"c2","model":"gpt-x","provider":"SECRET_PROVIDER","choices":[{"message":{"content":"SECRET_ANSWER"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2}}`,
+			Usage{Input: 10, Output: 2, Served: "gpt-x", ResponseID: "c2", Stop: "stop"},
+		},
+		{
+			wire.Responses, `{"id":"resp_2","model":"gpt-y","status":"SECRET_STATUS","output":[{"type":"message","content":[{"type":"output_text","text":"SECRET_ANSWER"}]}],"usage":{"input_tokens":8,"output_tokens":1}}`,
+			Usage{Input: 8, Output: 1, Served: "gpt-y", ResponseID: "resp_2"},
+		},
+	}
+	for _, tc := range cases {
+		s := NewSniffer(tc.proto, "application/json")
+		feed(s, []byte(tc.body), 5)
+		if got := s.Usage(); got != tc.want {
+			t.Fatalf("%s: got %+v want %+v", tc.proto, got, tc.want)
+		}
+		assertNoLeak(t, s.Usage())
+	}
+}
+
+func TestSniffOversizedJSONIsDropped(t *testing.T) {
+	s := NewSniffer(wire.Chat, "application/json")
+	write(s, []byte(`{"usage":{"prompt_tokens":1},"x":"`))
+	write(s, bytes.Repeat([]byte("a"), maxJSONBody))
+	write(s, []byte(`"}`))
+	if got := s.Usage(); got != (Usage{}) || s.buf != nil {
+		t.Fatalf("oversized body still parsed: %+v", got)
+	}
+}
+
+func TestReadRequestMeta(t *testing.T) {
+	body := `{"model":"claude-sonnet-4-5","stream":true,"system":"SECRET_SYSTEM","metadata":{"user_id":"SECRET_USER"},` +
+		`"messages":[{"role":"user","content":"SECRET_PROMPT"}],"tools":[{"name":"SECRET_TOOL","input_schema":{}}]}`
+	m, err := ReadRequestMeta([]byte(body))
+	if err != nil || m != (RequestMeta{Model: "claude-sonnet-4-5", Stream: true}) {
+		t.Fatalf("meta %+v, %v", m, err)
+	}
+	assertNoLeak(t, m)
+	if m, err := ReadRequestMeta([]byte(`{"messages":[]}`)); err != nil || m != (RequestMeta{}) {
+		t.Fatalf("meta without model %+v, %v", m, err)
+	}
+	for _, bad := range []string{
+		`{"model":"m","messages":[{"content":"SECRET_PROMPT"`,
+		`{"model":["SECRET_PROMPT"]}`,
+		`{"model":"m","stream":"SECRET_PROMPT"}`,
+		`["SECRET_PROMPT"]`,
+		`SECRET_PROMPT`,
+	} {
+		_, err := ReadRequestMeta([]byte(bad))
+		if !errors.Is(err, ErrInvalidRequest) || strings.Contains(err.Error(), secretMarker) {
+			t.Fatalf("error for %q: %v", bad, err)
+		}
+		assertNoLeak(t, err.Error())
+	}
+}
