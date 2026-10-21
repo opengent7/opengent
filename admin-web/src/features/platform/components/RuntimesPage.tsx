@@ -1,15 +1,17 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MoreHorizontalIcon, PackageIcon, PlusIcon } from "lucide-react";
+import { MoreHorizontalIcon, PackageIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -33,14 +35,21 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
+  FieldLegend,
+  FieldSet,
 } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import { Switch } from "~/components/ui/switch";
 import { Spinner } from "~/components/ui/spinner";
 import { platformKeys, runtimesQuery } from "~/features/platform/api";
 import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { RuntimeVerificationsDialog } from "~/features/platform/components/RuntimeVerificationsDialog";
+import {
+  missingTrustedIssuer,
+  RUNTIME_FEATURES,
+  runtimeFeatureKey,
+  type RuntimeFeature,
+} from "~/features/platform/runtimeFeatures";
 import { isVerificationGateError } from "~/features/platform/verification";
 import { StatusBadge } from "~/components/StatusBadge";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -151,6 +160,12 @@ export function RuntimesPage() {
       header: "T3",
       meta: { label: "T3" },
       cell: ({ row }) => <span className="font-mono">{row.original.t3_version}</span>,
+    },
+    {
+      id: "features",
+      header: t("platform:runtimes.features.label"),
+      meta: { label: t("platform:runtimes.features.label") },
+      cell: ({ row }) => <RuntimeFeatureBadges features={row.original.features} />,
     },
     {
       id: "client",
@@ -322,7 +337,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
     runtime_agent_version: "",
     min_client_version: "",
   });
-  const [trustedIssuer, setTrustedIssuer] = useState(false);
+  const [features, setFeatures] = useState<RuntimeFeature[]>([]);
   const imageOk = IMAGE.test(v.image);
   const valid =
     /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(v.version) && imageOk && v.t3_version.trim() !== "";
@@ -335,7 +350,8 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
           t3_version: v.t3_version.trim(),
           runtime_agent_version: v.runtime_agent_version || undefined,
           min_client_version: v.min_client_version || undefined,
-          features: trustedIssuer ? ["trusted_issuer"] : [],
+          // 按枚举顺序提交，与勾选顺序无关。
+          features: RUNTIME_FEATURES.filter((f) => features.includes(f)),
         },
       }),
     invalidate: [platformKeys.runtimes()],
@@ -384,19 +400,45 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
             {field("runtime_agent_version", t("platform:runtimes.agentVersion"))}
             {field("min_client_version", t("platform:runtimes.minClient"))}
           </div>
-          <Field orientation="horizontal">
-            <Switch
-              id="rt-trusted-issuer"
-              checked={trustedIssuer}
-              onCheckedChange={setTrustedIssuer}
-            />
-            <FieldContent>
-              <FieldLabel htmlFor="rt-trusted-issuer">
-                {t("platform:runtimes.trustedIssuer")}
-              </FieldLabel>
-              <FieldDescription>{t("platform:runtimes.trustedIssuerHelp")}</FieldDescription>
-            </FieldContent>
-          </Field>
+          <FieldSet>
+            <FieldLegend variant="label">{t("platform:runtimes.features.label")}</FieldLegend>
+            <FieldDescription>{t("platform:runtimes.features.help")}</FieldDescription>
+            {RUNTIME_FEATURES.map((feature) => {
+              const key = runtimeFeatureKey(feature);
+              return (
+                <Field key={feature} orientation="horizontal">
+                  <Checkbox
+                    id={`rt-feature-${key}`}
+                    checked={features.includes(feature)}
+                    onCheckedChange={(checked) =>
+                      setFeatures(
+                        checked ? [...features, feature] : features.filter((f) => f !== feature),
+                      )
+                    }
+                  />
+                  <FieldContent>
+                    <FieldLabel htmlFor={`rt-feature-${key}`}>
+                      {t(`platform:runtimes.features.items.${key}.label`)}
+                      <span aria-hidden className="font-mono font-normal text-muted-foreground">
+                        {feature}
+                      </span>
+                    </FieldLabel>
+                    <FieldDescription>
+                      {t(`platform:runtimes.features.items.${key}.help`)}
+                    </FieldDescription>
+                  </FieldContent>
+                </Field>
+              );
+            })}
+            {missingTrustedIssuer(features) ? (
+              <Alert>
+                <TriangleAlertIcon />
+                <AlertDescription>
+                  {t("platform:runtimes.features.mcpNeedsTrustedIssuer")}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+          </FieldSet>
         </FieldGroup>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
@@ -409,5 +451,23 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+type RuntimeFeatureBadgesProps = { features: RuntimeFeature[] };
+
+/** 只读展示已声明的能力；features 登记后没有修改接口。 */
+function RuntimeFeatureBadges({ features }: RuntimeFeatureBadgesProps) {
+  const { t } = useTranslation("platform");
+  if (features.length === 0)
+    return <span className="text-muted-foreground">{t("runtimes.features.none")}</span>;
+  return (
+    <span className="flex flex-wrap gap-1">
+      {features.map((feature) => (
+        <Badge key={feature} variant="outline" title={feature}>
+          {t(`runtimes.features.items.${runtimeFeatureKey(feature)}.label`)}
+        </Badge>
+      ))}
+    </span>
   );
 }

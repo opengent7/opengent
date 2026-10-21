@@ -177,8 +177,26 @@
       "deprecate": "已弃用",
       "block": "Runtime {version} 已拉黑"
     },
-    "trustedIssuer": "接受平台连接断言（受信签发方）",
-    "trustedIssuerHelp": "镜像中的 t3 包含受信签发方（R9）时开启：成员连接时由平台直接签发凭据，不再经实例内的 og-init。"
+    "features": {
+      "label": "能力",
+      "help": "按镜像实际包含的能力勾选；登记后不能修改。",
+      "none": "—",
+      "mcpNeedsTrustedIssuer": "MCP 连接断言需要同时声明“受信签发方”，否则服务端可能拒绝登记。",
+      "items": {
+        "trusted_issuer": {
+          "label": "受信签发方",
+          "help": "T3 接受平台签发的连接断言，成员连接时不再经实例内的 og-init 签发配对凭据。"
+        },
+        "mcp_assertion": {
+          "label": "MCP 连接断言",
+          "help": "实例可作为 MCP 端点使用，需同时声明受信签发方。"
+        },
+        "acp_qwen_code": {
+          "label": "Qwen Code（ACP）",
+          "help": "镜像包含 Qwen Code 的包装脚本与适配器。"
+        }
+      }
+    }
   },
   "audit": {
     "title": "跨租户审计",
