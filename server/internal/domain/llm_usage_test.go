@@ -113,3 +113,36 @@ func TestValidateLLMUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateLLMAttemptResult(t *testing.T) {
+	type in struct {
+		status, class      string
+		code               int32
+		latency, firstByte int64
+	}
+	cases := []struct {
+		name  string
+		in    in
+		valid bool
+	}{
+		{"succeeded", in{LLMStatusSucceeded, LLMErrorNone, 200, 10, 5}, true},
+		{"failed upstream", in{LLMStatusFailed, LLMErrorUpstreamHTTP, 429, 10, 0}, true},
+		{"unreachable without status", in{LLMStatusFailed, LLMErrorUpstreamUnreachable, 0, 10, 0}, true},
+		{"aborted", in{LLMStatusAborted, LLMErrorClientAborted, 0, 10, 0}, true},
+		{"dispatching is not a result", in{LLMAttemptDispatching, LLMErrorNone, 0, 0, 0}, false},
+		{"unknown is not a result", in{LLMAttemptUnknown, LLMErrorInternal, 0, 0, 0}, false},
+		{"denied never dispatches", in{LLMStatusDenied, LLMErrorDenied, 403, 0, 0}, false},
+		{"denied class", in{LLMStatusFailed, LLMErrorDenied, 403, 0, 0}, false},
+		{"succeeded with error", in{LLMStatusSucceeded, LLMErrorUpstreamHTTP, 200, 0, 0}, false},
+		{"failed without error", in{LLMStatusFailed, LLMErrorNone, 500, 0, 0}, false},
+		{"bad status code", in{LLMStatusFailed, LLMErrorUpstreamHTTP, 42, 0, 0}, false},
+		{"negative latency", in{LLMStatusSucceeded, LLMErrorNone, 200, -1, 0}, false},
+		{"negative first byte", in{LLMStatusSucceeded, LLMErrorNone, 200, 1, -1}, false},
+	}
+	for _, tc := range cases {
+		err := ValidateLLMAttemptResult(tc.in.status, tc.in.class, tc.in.code, tc.in.latency, tc.in.firstByte)
+		if (err == nil) != tc.valid || (err != nil && !errors.Is(err, ErrInvalidLLMRequest)) {
+			t.Errorf("%s: err = %v, valid = %v", tc.name, err, tc.valid)
+		}
+	}
+}

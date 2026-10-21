@@ -11,27 +11,69 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const finishLLMAttempt = `-- name: FinishLLMAttempt :execrows
+UPDATE llm_attempts SET status = $2, error_class = $3,
+    status_code = $4, wrote = $5, first_byte_ms = $6,
+    latency_ms = $7, finished_at = $8, updated_at = now()
+WHERE tenant_id = $1 AND request_id = $9 AND attempt_id = $10
+    AND status IN ('dispatching', 'unknown')
+`
+
+type FinishLLMAttemptParams struct {
+	TenantID    string
+	Status      string
+	ErrorClass  pgtype.Text
+	StatusCode  pgtype.Int4
+	Wrote       bool
+	FirstByteMs pgtype.Int8
+	LatencyMs   pgtype.Int8
+	FinishedAt  pgtype.Timestamptz
+	RequestID   string
+	AttemptID   string
+}
+
+// 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
+func (q *Queries) FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishLLMAttempt,
+		arg.TenantID,
+		arg.Status,
+		arg.ErrorClass,
+		arg.StatusCode,
+		arg.Wrote,
+		arg.FirstByteMs,
+		arg.LatencyMs,
+		arg.FinishedAt,
+		arg.RequestID,
+		arg.AttemptID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertModelRequest = `-- name: InsertModelRequest :exec
 INSERT INTO llm_usage_events (
-    event_id, event_kind, request_id, tenant_id, project_id, user_id, instance_id, caller_kind, target_scope,
+    event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, target_scope,
     provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
     usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
     bytes_in, bytes_out, client_aborted, occurred_at
 ) VALUES (
-    $1, 'request_terminal', $1, $2, $3,
-    $4, $5, 'instance', $6, $7,
-    $8, $9, $10, $11,
-    $12, $13, $14, $15,
-    $16, $17,
-    $18, $19, $20, $21, $22,
-    $23, $24, $25, $26,
-    $27, $28
+    $1, 'request_terminal', $1, $2, $3, $4,
+    $5, $6, 'instance', $7, $8,
+    $9, $10, $11, $12,
+    $13, $14, $15, $16,
+    $17, $18,
+    $19, $20, $21, $22, $23,
+    $24, $25, $26, $27,
+    $28, $29
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING
 `
 
 type InsertModelRequestParams struct {
 	RequestID        string
+	AttemptID        pgtype.Text
 	TenantID         string
 	ProjectID        string
 	UserID           string
@@ -63,10 +105,11 @@ type InsertModelRequestParams struct {
 
 // 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
 // M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
-// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。
+// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
 func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) error {
 	_, err := q.db.Exec(ctx, insertModelRequest,
 		arg.RequestID,
+		arg.AttemptID,
 		arg.TenantID,
 		arg.ProjectID,
 		arg.UserID,
@@ -168,6 +211,25 @@ func (q *Queries) ListModelUsageTenants(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const markLLMAttemptsUnknown = `-- name: MarkLLMAttemptsUnknown :execrows
+UPDATE llm_attempts SET status = 'unknown', updated_at = now()
+WHERE tenant_id = $1 AND status = 'dispatching' AND started_at < $2
+`
+
+type MarkLLMAttemptsUnknownParams struct {
+	TenantID string
+	Before   pgtype.Timestamptz
+}
+
+// 崩溃恢复：开始早于 before 仍为 dispatching 的尝试无法确认结果，标为 unknown（待对账，不重放）。
+func (q *Queries) MarkLLMAttemptsUnknown(ctx context.Context, arg MarkLLMAttemptsUnknownParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markLLMAttemptsUnknown, arg.TenantID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const modelUsageForPeriod = `-- name: ModelUsageForPeriod :many
 SELECT user_id, project_id, instance_id, provider_id, requested_model AS model,
        (array_agg(target_scope ORDER BY occurred_at DESC, event_id DESC))[1]::text AS target_scope,
@@ -252,6 +314,23 @@ func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeri
 	return items, nil
 }
 
+const pruneLLMAttempts = `-- name: PruneLLMAttempts :execrows
+DELETE FROM llm_attempts WHERE tenant_id = $1 AND started_at < $2
+`
+
+type PruneLLMAttemptsParams struct {
+	TenantID string
+	Before   pgtype.Timestamptz
+}
+
+func (q *Queries) PruneLLMAttempts(ctx context.Context, arg PruneLLMAttemptsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneLLMAttempts, arg.TenantID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const pruneModelUsageEvents = `-- name: PruneModelUsageEvents :execrows
 DELETE FROM llm_usage_events WHERE tenant_id = $1 AND occurred_at < $2
 `
@@ -284,6 +363,56 @@ func (q *Queries) PruneModelUsageHourly(ctx context.Context, arg PruneModelUsage
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const startLLMAttempt = `-- name: StartLLMAttempt :exec
+INSERT INTO llm_attempts (
+    attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, target_scope,
+    route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, 'instance', $8, $9,
+    $10, $11, $12, $13, 'dispatching',
+    $14
+)
+`
+
+type StartLLMAttemptParams struct {
+	AttemptID      string
+	TenantID       string
+	RequestID      string
+	AttemptNo      int32
+	ProjectID      string
+	UserID         string
+	InstanceID     string
+	TargetScope    string
+	RouteGroupID   string
+	RevisionID     string
+	ProviderID     string
+	AccountID      string
+	RequestedModel string
+	StartedAt      pgtype.Timestamptz
+}
+
+// 调用上游之前写入的尝试记录（M6 L 阶段 1）：状态 dispatching，只有归属、路由与账户等元数据。
+func (q *Queries) StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams) error {
+	_, err := q.db.Exec(ctx, startLLMAttempt,
+		arg.AttemptID,
+		arg.TenantID,
+		arg.RequestID,
+		arg.AttemptNo,
+		arg.ProjectID,
+		arg.UserID,
+		arg.InstanceID,
+		arg.TargetScope,
+		arg.RouteGroupID,
+		arg.RevisionID,
+		arg.ProviderID,
+		arg.AccountID,
+		arg.RequestedModel,
+		arg.StartedAt,
+	)
+	return err
 }
 
 const upsertModelUsageHourly = `-- name: UpsertModelUsageHourly :exec

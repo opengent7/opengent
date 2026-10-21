@@ -149,3 +149,23 @@ func ValidateLLMRequest(status, errorClass, method, protocolPath, targetScope st
 	}
 	return nil
 }
+
+// 模型网关尝试记录（llm_attempts，M6 L 阶段 1）的状态：调用上游之前写入 dispatching，结束后改为 succeeded / failed /
+// aborted；进程崩溃或终态没有写入、超过阈值仍为 dispatching 的由周期任务标为 unknown（待对账，不重放、不当作未消费）。
+const (
+	LLMAttemptDispatching = "dispatching"
+	LLMAttemptUnknown     = "unknown"
+)
+
+// ValidateLLMAttemptResult 校验尝试的终态：只能是 succeeded / failed / aborted（denied 只出现在请求终态上：被拒绝的请求
+// 不调用上游，没有尝试），成功与错误类别 none 互为充要，状态码为 0（没有上游响应）或 100–599，耗时不能为负。
+func ValidateLLMAttemptResult(status, errorClass string, statusCode int32, latencyMS, firstByteMS int64) error {
+	switch {
+	case status != LLMStatusSucceeded && status != LLMStatusFailed && status != LLMStatusAborted,
+		!slices.Contains(llmErrorClasses, errorClass), errorClass == LLMErrorDenied,
+		(status == LLMStatusSucceeded) != (errorClass == LLMErrorNone),
+		statusCode != 0 && (statusCode < 100 || statusCode > 599), latencyMS < 0, firstByteMS < 0:
+		return ErrInvalidLLMRequest
+	}
+	return nil
+}

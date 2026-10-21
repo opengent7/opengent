@@ -375,6 +375,7 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 		return nil, nil, err
 	}
 	creds := service.NewCredentialService(db, box)
+	llmUsage := service.NewLLMUsageService(db, logger.With("component", "llm-usage"))
 	proxy := &gateway.CredentialProxy{
 		Resolver: creds,
 		Renewer:  service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger),
@@ -383,7 +384,7 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 		Transport: http.DefaultTransport.(*http.Transport).Clone(),
 		Logger:    logger,
 		// 模型请求账本（M6 L 阶段 0）：每个请求结束后写一条元数据事件。
-		Usage: service.NewLLMUsageService(db, logger.With("component", "llm-usage")),
+		Usage: llmUsage,
 		Clock: clk,
 	}
 	if cfg.ModelGateway.Enabled {
@@ -400,6 +401,9 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 			Registry:      route.NewRegistry(route.Options{Clock: clk, StickyTTL: mg.AffinityTTL}),
 			MaxAttempts:   mg.MaxAttempts,
 			AccountLimits: route.Limits{MaxConcurrency: mg.AccountMaxConcurrency, MaxRPM: mg.AccountMaxRPM},
+			// 调用前持久的尝试记录（llm_attempts）：写不进去就不调用上游（503）；控制面的用量汇总周期任务把崩溃留下的
+			// dispatching 标为 unknown。
+			Attempts: llmUsage,
 		}
 		logger.Info("model gateway enabled on the credential proxy")
 	}
