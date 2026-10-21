@@ -1,6 +1,7 @@
+import type { components } from "@opengent/sdk";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
@@ -40,6 +41,8 @@ import {
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
+type ModelPrice = components["schemas"]["ModelPrice"];
+
 type CatalogDialogProps = {
   tenant: string;
   provider: GatewayProvider;
@@ -54,6 +57,17 @@ function defaultProtocols(p: GatewayProvider): Protocol[] {
   return ["chat"];
 }
 
+/** 每百万 Token 的价格：十进制字符串，最多 7 位整数、10 位小数，且不超过 1,000,000（与接口 ModelPrice 一致）。 */
+export const PRICE_RE = /^[0-9]{1,7}(\.[0-9]{1,10})?$/;
+const validPrice = (v: string) => PRICE_RE.test(v) && Number(v) <= 1_000_000;
+const PRICE_FIELDS = ["input", "output", "cache_read", "cache_write"] as const;
+const PRICE_LABEL = {
+  input: "priceInput",
+  output: "priceOutput",
+  cache_read: "priceCacheRead",
+  cache_write: "priceCacheWrite",
+} as const;
+
 /**
  * 发布后端模型到模型目录。`backend_model` 与 `backend_route_ref`（外部平台的分组 / 通道）是条目的身份，创建后不能修改。
  */
@@ -61,24 +75,60 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
   const { t } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);
   const external = provider.provider_kind === "external_connector";
-  const schema = z.object({
-    backend_model: z
-      .string()
-      .trim()
-      .regex(BACKEND_MODEL_RE, t("modelGateway:validation.backendModel")),
-    backend_route_ref: z.string().trim().max(256),
-    model_slug: z.string().trim().regex(MODEL_SLUG_RE, t("modelGateway:validation.modelSlug")),
-    display_name: z.string().trim().max(128),
-    protocols: z.array(z.enum(PROTOCOLS)).min(1, t("modelGateway:validation.protocols")),
-    context_tokens: z
-      .string()
-      .trim()
-      .refine(
-        (v) => v === "" || (/^\d+$/.test(v) && Number(v) <= 100_000_000),
-        t("modelGateway:validation.contextTokens"),
-      ),
-    enabled: z.boolean(),
-  });
+  const schema = z
+    .object({
+      backend_model: z
+        .string()
+        .trim()
+        .regex(BACKEND_MODEL_RE, t("modelGateway:validation.backendModel")),
+      backend_route_ref: z.string().trim().max(256),
+      model_slug: z.string().trim().regex(MODEL_SLUG_RE, t("modelGateway:validation.modelSlug")),
+      display_name: z.string().trim().max(128),
+      protocols: z.array(z.enum(PROTOCOLS)).min(1, t("modelGateway:validation.protocols")),
+      context_tokens: z
+        .string()
+        .trim()
+        .refine(
+          (v) => v === "" || (/^\d+$/.test(v) && Number(v) <= 100_000_000),
+          t("modelGateway:validation.contextTokens"),
+        ),
+      enabled: z.boolean(),
+      // 价格（M6 L 阶段 3）：开启时输入与输出必填，缓存读 / 写可留空。
+      price_enabled: z.boolean(),
+      currency: z.string().trim(),
+      input: z.string().trim(),
+      output: z.string().trim(),
+      cache_read: z.string().trim(),
+      cache_write: z.string().trim(),
+    })
+    .superRefine((v, ctx) => {
+      if (!v.price_enabled) return;
+      if (!/^[A-Za-z]{3}$/.test(v.currency)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["currency"],
+          message: t("modelGateway:validation.currency"),
+        });
+      }
+      for (const key of PRICE_FIELDS) {
+        const value = v[key];
+        if (value === "") {
+          if (key === "input" || key === "output") {
+            ctx.addIssue({
+              code: "custom",
+              path: [key],
+              message: t("modelGateway:validation.priceRequired"),
+            });
+          }
+        } else if (!validPrice(value)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: t("modelGateway:validation.price"),
+          });
+        }
+      }
+    });
   type Values = z.infer<typeof schema>;
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -90,11 +140,27 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
       protocols: initial?.protocols ?? defaultProtocols(provider),
       context_tokens: initial?.context_tokens ? String(initial.context_tokens) : "",
       enabled: initial?.enabled ?? true,
+      price_enabled: initial?.price !== undefined,
+      currency: initial?.price?.currency ?? "USD",
+      input: initial?.price?.input_per_mtok ?? "",
+      output: initial?.price?.output_per_mtok ?? "",
+      cache_read: initial?.price?.cache_read_per_mtok ?? "",
+      cache_write: initial?.price?.cache_write_per_mtok ?? "",
     },
   });
+  const priceEnabled = useWatch({ control: form.control, name: "price_enabled" });
   const { errors } = form.formState;
   const save = useApiMutation({
     mutationFn: (v: Values) => {
+      const price: ModelPrice | undefined = v.price_enabled
+        ? {
+            currency: v.currency.toUpperCase(),
+            input_per_mtok: v.input,
+            output_per_mtok: v.output,
+            ...(v.cache_read ? { cache_read_per_mtok: v.cache_read } : {}),
+            ...(v.cache_write ? { cache_write_per_mtok: v.cache_write } : {}),
+          }
+        : undefined;
       const common = {
         model_slug: v.model_slug,
         display_name: v.display_name,
@@ -104,8 +170,12 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
       if (initial) {
         return api.modelGateway.updateModelCatalogEntry({
           path: { provider: provider.id, model: initial.id },
-          // 0 表示未知（清空上下文长度）。
-          body: { ...common, context_tokens: v.context_tokens ? Number(v.context_tokens) : 0 },
+          // 0 表示未知（清空上下文长度）；price 整体替换，关闭价格时用 clear_price 删除。
+          body: {
+            ...common,
+            context_tokens: v.context_tokens ? Number(v.context_tokens) : 0,
+            ...(price ? { price } : initial.price ? { clear_price: true } : {}),
+          },
         });
       }
       return api.modelGateway.createModelCatalogEntry({
@@ -115,6 +185,7 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
           backend_model: v.backend_model,
           backend_route_ref: v.backend_route_ref || undefined,
           context_tokens: v.context_tokens ? Number(v.context_tokens) : undefined,
+          price,
         },
       });
     },
@@ -242,6 +313,61 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
                 <FieldDescription>{t("modelGateway:models.contextHelp")}</FieldDescription>
                 <FieldError errors={[errors.context_tokens]} />
               </Field>
+              <FieldSet>
+                <FieldLegend variant="label">{t("modelGateway:models.priceLegend")}</FieldLegend>
+                <FieldDescription>{t("modelGateway:models.priceHelp")}</FieldDescription>
+                <Field orientation="horizontal">
+                  <Controller
+                    control={form.control}
+                    name="price_enabled"
+                    render={({ field }) => (
+                      <Switch
+                        id="mgm-price-enabled"
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    )}
+                  />
+                  <FieldLabel htmlFor="mgm-price-enabled">
+                    {t("modelGateway:models.setPrice")}
+                  </FieldLabel>
+                </Field>
+                {priceEnabled ? (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field data-invalid={Boolean(errors.currency)} className="sm:col-span-2">
+                      <FieldLabel htmlFor="mgm-currency">
+                        {t("modelGateway:models.currency")}
+                      </FieldLabel>
+                      <Input
+                        id="mgm-currency"
+                        className="w-28 font-mono uppercase"
+                        maxLength={3}
+                        aria-invalid={Boolean(errors.currency)}
+                        {...form.register("currency")}
+                      />
+                      <FieldError errors={[errors.currency]} />
+                    </Field>
+                    {PRICE_FIELDS.map((key) => (
+                      <Field key={key} data-invalid={Boolean(errors[key])}>
+                        <FieldLabel htmlFor={`mgm-price-${key}`}>
+                          {t(`modelGateway:models.${PRICE_LABEL[key]}`)}
+                        </FieldLabel>
+                        <Input
+                          id={`mgm-price-${key}`}
+                          inputMode="decimal"
+                          className="tabular-nums"
+                          aria-invalid={Boolean(errors[key])}
+                          {...form.register(key)}
+                        />
+                        <FieldError errors={[errors[key]]} />
+                      </Field>
+                    ))}
+                    <FieldDescription className="sm:col-span-2">
+                      {t("modelGateway:models.cachePriceHelp")}
+                    </FieldDescription>
+                  </div>
+                ) : null}
+              </FieldSet>
               <Field orientation="horizontal">
                 <Controller
                   control={form.control}

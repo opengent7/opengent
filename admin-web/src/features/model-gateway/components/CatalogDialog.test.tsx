@@ -1,0 +1,126 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { CatalogEntry, GatewayProvider } from "~/features/model-gateway/api";
+import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
+
+afterEach(() => vi.restoreAllMocks());
+
+const PROVIDER: GatewayProvider = {
+  id: "mgw_native",
+  plugin_key: "opengent",
+  provider_kind: "native",
+  plugin_version: "",
+  name: "Anthropic 自有",
+  upstream_provider: "anthropic",
+  upstream_base_url: "",
+  backend_version: "",
+  inference_base_url: "",
+  inference_key_last4: "",
+  management_base_url: "",
+  management_key_last4: "",
+  external_scope_ref: "",
+  status: "active",
+  allowed_project_ids: [],
+  created_at: "2026-10-21T08:00:00Z",
+  updated_at: "2026-10-21T08:00:00Z",
+};
+
+const ENTRY: CatalogEntry = {
+  id: "mce_1",
+  provider_id: PROVIDER.id,
+  backend_model: "claude-sonnet-4-5",
+  backend_route_ref: "",
+  model_slug: "sonnet",
+  display_name: "",
+  protocols: ["anthropic"],
+  source: "manual",
+  enabled: true,
+  price: { currency: "EUR", input_per_mtok: "3", output_per_mtok: "15" },
+  created_at: "2026-10-21T08:00:00Z",
+  updated_at: "2026-10-21T08:00:00Z",
+};
+
+function setup(initial: CatalogEntry | null = null) {
+  const create = vi
+    .spyOn(api.modelGateway, "createModelCatalogEntry")
+    .mockResolvedValue(ENTRY as never);
+  const update = vi
+    .spyOn(api.modelGateway, "updateModelCatalogEntry")
+    .mockResolvedValue(ENTRY as never);
+  const onClose = vi.fn();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <CatalogDialog tenant="acme" provider={PROVIDER} initial={initial} onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  return { create, update, onClose };
+}
+
+it("requires input and output prices when a price is set and defaults to USD", async () => {
+  const user = userEvent.setup();
+  const { create } = setup();
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.type(dialog.getByLabelText("后端模型"), "claude-sonnet-4-5");
+  await user.type(dialog.getByLabelText("对外模型名"), "sonnet");
+  await user.click(dialog.getByRole("switch", { name: "设置价格" }));
+  expect(dialog.getByLabelText("币种")).toHaveValue("USD");
+  await user.type(dialog.getByLabelText("缓存读"), "0.12345678901");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  expect(await dialog.findAllByText("设置价格时必须填写。")).toHaveLength(2);
+  expect(dialog.getByText("请输入不超过 1000000 的非负数，最多 10 位小数。")).toBeVisible();
+  expect(create).not.toHaveBeenCalled();
+
+  await user.type(dialog.getByLabelText("输入"), "3");
+  await user.type(dialog.getByLabelText("输出"), "15");
+  await user.clear(dialog.getByLabelText("缓存读"));
+  await user.type(dialog.getByLabelText("缓存读"), "0.3");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(create.mock.calls[0]![0].body.price).toEqual({
+    currency: "USD",
+    input_per_mtok: "3",
+    output_per_mtok: "15",
+    cache_read_per_mtok: "0.3",
+  });
+});
+
+it("rejects prices above 1,000,000 and invalid currencies", async () => {
+  const user = userEvent.setup();
+  const { update } = setup(ENTRY);
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.clear(dialog.getByLabelText("币种"));
+  await user.type(dialog.getByLabelText("币种"), "E1");
+  await user.clear(dialog.getByLabelText("输出"));
+  await user.type(dialog.getByLabelText("输出"), "1000001");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  expect(await dialog.findByText("请输入 3 位字母的 ISO 4217 币种代码，例如 USD。")).toBeVisible();
+  expect(dialog.getByText("请输入不超过 1000000 的非负数，最多 10 位小数。")).toBeVisible();
+  expect(update).not.toHaveBeenCalled();
+});
+
+it("clears an existing price when the price switch is turned off", async () => {
+  const user = userEvent.setup();
+  const { update } = setup(ENTRY);
+  const dialog = within(await screen.findByRole("dialog"));
+
+  expect(dialog.getByLabelText("币种")).toHaveValue("EUR");
+  await user.click(dialog.getByRole("switch", { name: "设置价格" }));
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  const body = update.mock.calls[0]![0].body;
+  expect(body.clear_price).toBe(true);
+  expect(body.price).toBeUndefined();
+});

@@ -151,7 +151,16 @@
       "source": "来源",
       "status": "状态",
       "enabled": "启用"
-    }
+    },
+    "priceLegend": "价格（每百万 Token）",
+    "priceHelp": "用于估算模型用量的内部费用，不是供应商账单、不用于结算。修改只影响之后的请求；不设置价格时该模型的请求不计价。",
+    "setPrice": "设置价格",
+    "currency": "币种",
+    "priceInput": "输入",
+    "priceOutput": "输出",
+    "priceCacheRead": "缓存读",
+    "priceCacheWrite": "缓存写",
+    "cachePriceHelp": "缓存价格可留空；留空时有对应缓存 Token 的请求不计价，不按输入价格估算。"
   },
   "routeGroups": {
     "create": "新建路由组",
@@ -259,7 +268,10 @@
     "memberDuplicate": "相同的连接、模型与协议已经在成员中。",
     "weight": "权重为 1–100 的整数。",
     "maxConcurrency": "请输入 0–1000 的整数，或留空使用平台默认值。",
-    "maxRpm": "请输入 0–10000 的整数，或留空使用平台默认值。"
+    "maxRpm": "请输入 0–10000 的整数，或留空使用平台默认值。",
+    "currency": "请输入 3 位字母的 ISO 4217 币种代码，例如 USD。",
+    "priceRequired": "设置价格时必须填写。",
+    "price": "请输入不超过 1000000 的非负数，最多 10 位小数。"
   },
   "errors": {
     "providerSave": {

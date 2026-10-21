@@ -1,0 +1,49 @@
+{
+  "title": "Model usage",
+  "description": "View model gateway requests, tokens, and internal estimated cost by currency.",
+  "filters": {
+    "from": "From date",
+    "to": "To date",
+    "project": "Project filter",
+    "groupBy": "Group by"
+  },
+  "groups": {
+    "member": "Member",
+    "project": "Project",
+    "provider": "Connection",
+    "model": "Model",
+    "route_group": "Route group",
+    "day": "Day"
+  },
+  "metrics": {
+    "requests": "Requests",
+    "failed": "Failed",
+    "tokens": "Total tokens",
+    "inputTokens": "Input tokens",
+    "outputTokens": "Output tokens"
+  },
+  "cost": {
+    "estimatedFor": "Estimated cost ({currency})",
+    "unpriced": "Unpriced requests",
+    "note": "Costs are internal estimates from model catalog prices, not for settlement. Currencies are shown separately and never added together; unpriced requests have unknown cost.",
+    "badge": "Internal estimate"
+  },
+  "totals": "Model usage totals",
+  "allProjects": "All projects",
+  "managedProjects": "Managed projects",
+  "timezone": "Reporting time zone: {tz} · Dates are inclusive, up to 366 days.",
+  "invalidRange": "Choose valid dates with the end on or after the start, spanning at most 366 days.",
+  "unassigned": "Unassigned",
+  "export": "Export CSV",
+  "exporting": "Exporting…",
+  "exportFailed": "Export failed",
+  "trend": {
+    "requests": "Daily requests",
+    "tokens": "Daily tokens",
+    "description": "Grouped by calendar day in the reporting time zone; tokens only come from requests that reported usage."
+  },
+  "empty": {
+    "title": "No model usage records",
+    "description": "No model usage matches this date range and project filter. Try changing the filters."
+  }
+}
