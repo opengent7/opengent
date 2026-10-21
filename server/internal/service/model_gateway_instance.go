@@ -1,0 +1,171 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// instanceGatewayProtocols 是实例内 Agent 使用的客户端协议（M6 L）：Claude Code 用 Anthropic Messages，Codex 用 OpenAI
+// Responses（config.toml 的 wire_api），Qwen Code 等 OpenAI 兼容的 ACP Agent 用 OpenAI Chat。
+var instanceGatewayProtocols = []string{adapter.GatewayAnthropic, adapter.GatewayResponses, adapter.GatewayChat}
+
+// instanceGatewayRoutes 是实例可用的已发布路由组，按客户端协议分组。
+type instanceGatewayRoutes struct {
+	// Models 是协议 → 可用路由组的模型（slug 为路由组的模型名，按模型名排序）。
+	Models map[string][]adapter.Model
+	// RouteGroupIDs 是至少一个协议可用的路由组（写入审计）。
+	RouteGroupIDs []string
+}
+
+// covers 判定模型供应商的全部协议是否都由模型网关条目提供（此时供应商不再下发，直接注入的 Key 也不进入实例）：anthropic
+// 供应商只给 Claude Code；openai 供应商同时给 Codex（responses）与 OpenAI 兼容的 ACP Agent（chat）。
+func (r instanceGatewayRoutes) covers(providerType string) bool {
+	switch providerType {
+	case "anthropic":
+		return len(r.Models[adapter.GatewayAnthropic]) > 0
+	case "openai":
+		return len(r.Models[adapter.GatewayResponses]) > 0 && len(r.Models[adapter.GatewayChat]) > 0
+	}
+	return false
+}
+
+// entries 返回下发给 Runtime Agent 的模型网关条目：每个有可用路由组的协议一条，不带 ID 与 Key（实例证书 + 占位凭据，D-077）。
+func (r instanceGatewayRoutes) entries() []adapter.ModelProvider {
+	var out []adapter.ModelProvider
+	for _, proto := range instanceGatewayProtocols {
+		if models := r.Models[proto]; len(models) > 0 {
+			out = append(out, adapter.ModelProvider{Gateway: proto, Type: adapter.GatewayType(proto), Models: models})
+		}
+	}
+	return out
+}
+
+// listInstanceGatewayRoutes 在实例租户的作用域内找出实例所在项目可用的已发布路由组（M6 L），可用性与 Gateway 解析路由
+// （CredentialService.ResolveModelRoute）一致：路由组允许该项目；当前发布版本中至少一个成员的连接启用、允许该项目、
+// 有可用的上游地址与启用的账户，目录条目启用并支持成员协议；成员协议与客户端协议相同或可以转换（D-078）。
+// 只读元数据，不读取任何凭据。
+func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (instanceGatewayRoutes, error) {
+	out := instanceGatewayRoutes{Models: map[string][]adapter.Model{}}
+	groups, err := q.ListInstanceModelRoutes(ctx, inst.TenantID)
+	if err != nil {
+		return out, err
+	}
+	type group struct {
+		row     sqlc.ListInstanceModelRoutesRow
+		members []domain.RouteMember
+	}
+	var allowed []group
+	var providerIDs []string
+	for _, g := range groups {
+		if !domain.ProjectAllowed(g.AllowedProjectIds, inst.ProjectID) {
+			continue
+		}
+		var members []domain.RouteMember
+		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
+			return out, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
+		}
+		for _, m := range members {
+			if !slices.Contains(providerIDs, m.ProviderID) {
+				providerIDs = append(providerIDs, m.ProviderID)
+			}
+		}
+		allowed = append(allowed, group{row: g, members: members})
+	}
+	if len(providerIDs) == 0 {
+		return out, nil
+	}
+	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: inst.TenantID, ProviderIds: providerIDs})
+	if err != nil {
+		return out, err
+	}
+	entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: inst.TenantID, ProviderIds: providerIDs})
+	if err != nil {
+		return out, err
+	}
+	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: inst.TenantID, ProviderIds: providerIDs})
+	if err != nil {
+		return out, err
+	}
+	withAccount := map[string]bool{}
+	for _, a := range accounts {
+		withAccount[a.ProviderID] = true
+	}
+	usable := map[string]bool{}
+	for _, p := range providers {
+		_, hasBase := gatewayBaseURL(p)
+		usable[p.ID] = p.Status == domain.GatewayStatusActive && domain.ProjectAllowed(p.AllowedProjectIds, inst.ProjectID) &&
+			hasBase && withAccount[p.ID]
+	}
+	for _, g := range allowed {
+		served := false
+		for _, proto := range instanceGatewayProtocols {
+			client := wire.Protocol(proto)
+			if !slices.ContainsFunc(g.members, func(m domain.RouteMember) bool {
+				up := wire.Protocol(m.Protocol)
+				return usable[m.ProviderID] && catalogServes(entries, m) && (up == client || translate.Supported(client, up))
+			}) {
+				continue
+			}
+			out.Models[proto] = append(out.Models[proto], adapter.Model{Slug: g.row.ModelSlug, Name: g.row.Name})
+			served = true
+		}
+		if served {
+			out.RouteGroupIDs = append(out.RouteGroupIDs, g.row.RouteGroupID)
+		}
+	}
+	return out, nil
+}
+
+// managedModelTypes 返回实例所在项目由平台托管的供应商类型（anthropic / openai，M6 L）：有按项目可用的模型供应商且其下发方式
+// 为凭据代换（代换方式，或直接注入方式但租户策略不允许、实例在平台资源池上），或租户策略开启实例经模型网关且有该类型 Agent
+// 可用的已发布路由组。绑定 env 密钥时据此保护模型变量（domain.ValidBindingEnvName）；目标的用户隔离能力与 Runtime 版本在
+// 绑定时未知，按能隔离、能代换估计，启动时 runtimeagent.Expand 再按实际下发的条目保护一次。
+func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]string, error) {
+	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := domain.ParseSecurityPolicy(rawPolicy)
+	if err != nil {
+		return nil, err
+	}
+	onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	add := func(t string) {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	directAllowed := policy.AllowDirectModelKeys && !onPool
+	for _, r := range rows {
+		if domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) && domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) &&
+			domain.ModelProviderDelivery(r.CredentialMode, true, directAllowed) == domain.DeliverSubstitute {
+			add(r.Type)
+		}
+	}
+	if policy.InstanceModelGateway {
+		routes, err := listInstanceGatewayRoutes(ctx, q, inst)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range routes.entries() {
+			add(e.Type)
+		}
+	}
+	return out, nil
+}

@@ -4082,7 +4082,9 @@ export interface paths {
     /**
      * 设置实例绑定的密钥
      * @description 实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-     *     所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+     *     所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+     *     `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+     *     `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     put: operations["setInstanceSecretBindings"];
@@ -5824,6 +5826,13 @@ export interface components {
        *     成员。开启后新启动的实例才注册 `/mcp`（运行中的实例重启后生效）。
        */
       allow_mcp_endpoint?: boolean;
+      /**
+       * @description 是否让实例内的 Agent 经模型网关使用本租户已发布的路由组（M6 L），默认 false；省略时保持当前值。部署也要开启模型网关
+       *     （`model_gateway.enabled`）才生效。开启后实例启动时按 Agent 的协议（Claude Code 为 Anthropic Messages，Codex 为
+       *     OpenAI Responses，Qwen Code 为 OpenAI Chat）判断：实例所在项目有可用的已发布路由组时，该 Agent 改走模型网关（模型
+       *     列表为这些路由组的模型名，实例内只有占位凭据），否则仍使用模型供应商。运行中的实例重启后生效。
+       */
+      instance_model_gateway?: boolean;
     };
     BrandAssetUpload: {
       /** @enum {string} */

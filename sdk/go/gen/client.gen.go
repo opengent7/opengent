@@ -7403,7 +7403,13 @@ type TenantSecurityPolicy struct {
 	// BreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
 	// 30 分钟内批准，超时自动拒绝。
 	BreakGlassApproval *TenantSecurityPolicyBreakGlassApproval `json:"break_glass_approval,omitempty"`
-	MinSandboxLevel    TenantSecurityPolicyMinSandboxLevel     `json:"min_sandbox_level"`
+
+	// InstanceModelGateway 是否让实例内的 Agent 经模型网关使用本租户已发布的路由组（M6 L），默认 false；省略时保持当前值。部署也要开启模型网关
+	// （`model_gateway.enabled`）才生效。开启后实例启动时按 Agent 的协议（Claude Code 为 Anthropic Messages，Codex 为
+	// OpenAI Responses，Qwen Code 为 OpenAI Chat）判断：实例所在项目有可用的已发布路由组时，该 Agent 改走模型网关（模型
+	// 列表为这些路由组的模型名，实例内只有占位凭据），否则仍使用模型供应商。运行中的实例重启后生效。
+	InstanceModelGateway *bool                               `json:"instance_model_gateway,omitempty"`
+	MinSandboxLevel      TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
 }
 
 // TenantSecurityPolicyBreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
@@ -11323,7 +11329,9 @@ type ClientInterface interface {
 	// SetInstanceSecretBindingsWithBody 设置实例绑定的密钥
 	//
 	// 实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-	// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+	// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+	// `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+	// `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type.
@@ -11334,7 +11342,9 @@ type ClientInterface interface {
 	// SetInstanceSecretBindings 设置实例绑定的密钥
 	//
 	// 实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-	// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+	// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+	// `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+	// `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type.
@@ -16053,7 +16063,9 @@ func (c *Client) ListInstanceSecretBindings(ctx context.Context, instance string
 // SetInstanceSecretBindingsWithBody 设置实例绑定的密钥
 //
 // 实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+// `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+// `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type.
@@ -16074,7 +16086,9 @@ func (c *Client) SetInstanceSecretBindingsWithBody(ctx context.Context, instance
 // SetInstanceSecretBindings 设置实例绑定的密钥
 //
 // 实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+// `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+// `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type.
@@ -39165,7 +39179,9 @@ type ClientWithResponsesInterface interface {
 	// SetInstanceSecretBindingsWithBodyWithResponse 设置实例绑定的密钥
 	//
 	// 实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-	// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+	// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+	// `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+	// `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -39176,7 +39192,9 @@ type ClientWithResponsesInterface interface {
 	// SetInstanceSecretBindingsWithResponse 设置实例绑定的密钥
 	//
 	// 实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-	// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+	// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+	// `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+	// `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -62455,7 +62473,9 @@ func (c *ClientWithResponses) ListInstanceSecretBindingsWithResponse(ctx context
 // SetInstanceSecretBindingsWithBodyWithResponse 设置实例绑定的密钥
 //
 // 实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+// `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+// `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -62472,7 +62492,9 @@ func (c *ClientWithResponses) SetInstanceSecretBindingsWithBodyWithResponse(ctx 
 // SetInstanceSecretBindingsWithResponse 设置实例绑定的密钥
 //
 // 实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+// 所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+// `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+// `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).

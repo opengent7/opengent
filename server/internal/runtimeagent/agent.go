@@ -490,6 +490,9 @@ type StatusResponse struct {
 	Identity bool `json:"identity"`
 	// CredentialProxy 是模型凭据代换的就绪状态（ready / pending；平台未配置代换时为空，D-057）。
 	CredentialProxy string `json:"credential_proxy,omitempty"`
+	// ModelGateway 表示本 Runtime Agent 能把模型网关条目（adapter.ModelProvider.Gateway）指向回环端点的 `/m/{protocol}`
+	// （M6 L）；与代换端点同时配置。旧版不报告，控制面不下发网关条目。
+	ModelGateway bool `json:"model_gateway,omitempty"`
 	// SnapshotFormats 是支持的快照格式（M2 S6；旧版 Runtime 不报告，只支持格式 1）。
 	SnapshotFormats []int `json:"snapshot_formats,omitempty"`
 	// RestoreProtocol is advertised only when the connected og-init supports safe staged restores.
@@ -501,6 +504,7 @@ type StatusResponse struct {
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	out := StatusResponse{
 		Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState(),
+		ModelGateway:    a.cfg.CredentialEndpoint != "" && a.mdl != nil,
 		SnapshotFormats: []int{snapshot.FormatV1, snapshot.FormatV2},
 	}
 	if acp := a.acp.Load(); acp != nil {

@@ -96,3 +96,26 @@ func TestPreferences(t *testing.T) {
 		t.Errorf("ParsePreferences: %+v, %v", got, err)
 	}
 }
+
+// TestInstanceGatewayEnabled 实例经模型网关取模型需要租户策略、部署开关与 Runtime 能力同时满足（M6 L）；策略默认关闭。
+func TestInstanceGatewayEnabled(t *testing.T) {
+	if DefaultSecurityPolicy().InstanceModelGateway {
+		t.Fatal("instance_model_gateway must default to off")
+	}
+	p, err := ParseSecurityPolicy([]byte(`{"instance_model_gateway":true}`))
+	if err != nil || !p.InstanceModelGateway {
+		t.Fatalf("parse: %+v %v", p, err)
+	}
+	for _, tc := range []struct {
+		policy, deployment, runtime, want bool
+	}{
+		{true, true, true, true},
+		{false, true, true, false},
+		{true, false, true, false},
+		{true, true, false, false},
+	} {
+		if got := InstanceGatewayEnabled(SecurityPolicy{InstanceModelGateway: tc.policy}, tc.deployment, tc.runtime); got != tc.want {
+			t.Errorf("%+v: %v", tc, got)
+		}
+	}
+}

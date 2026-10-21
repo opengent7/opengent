@@ -28,11 +28,19 @@ type ModelProviderService struct {
 	store Store
 	audit *audit.Recorder
 	box   *secret.Box
+	// gatewayEnabled 是部署的模型网关开关（config.ServerModelGateway，M6 L）：关闭时实例配置不下发模型网关条目。
+	gatewayEnabled bool
 }
 
 // NewModelProviderService 创建 ModelProviderService。
 func NewModelProviderService(s Store, rec *audit.Recorder, box *secret.Box) *ModelProviderService {
 	return &ModelProviderService{store: s, audit: rec, box: box}
+}
+
+// WithModelGateway 设置部署是否开启了模型网关插件（与 Gateway 的 model_gateway.enabled 一致，M6 L）。
+func (s *ModelProviderService) WithModelGateway(enabled bool) *ModelProviderService {
+	s.gatewayEnabled = enabled
+	return s
 }
 
 // ModelProvider 是供应商（不含密钥）。
@@ -542,6 +550,11 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 //
 // 每个供应商按 modelProviderDelivery 决定代换（不带 Key 下发，也不解密；实例经 Gateway 的代换端点使用）、直接注入或
 // 不下发（D-057）。
+//
+// 模型网关（M6 L）：domain.InstanceGatewayEnabled 成立时（租户策略 instance_model_gateway、部署开关与 Runtime 能力），每个
+// 客户端协议（Claude Code anthropic、Codex responses、Qwen Code chat）有项目可用的已发布路由组的，下发一条模型网关条目
+// （只有协议与路由组的模型名，不带 Key），并优先于同协议的模型供应商；供应商的全部协议都由网关条目提供时不再下发（直接注入
+// 的 Key 也不解密）。没有可用路由组的协议仍使用模型供应商。
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
@@ -563,10 +576,17 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		}
 		// 平台资源池的机器由多个租户共享：真实 Key 不进入实例，租户策略中的"直接注入"不生效（M6 R）。
 		directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation && !onPool
+		var routes instanceGatewayRoutes
+		if domain.InstanceGatewayEnabled(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway) {
+			if routes, err = listInstanceGatewayRoutes(ctx, q, inst); err != nil {
+				return err
+			}
+			cfg.ModelProviders = append(cfg.ModelProviders, routes.entries()...)
+		}
 		used := make([]string, 0, len(rows))
 		for _, r := range rows {
 			if !domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) ||
-				!domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) {
+				!domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) || routes.covers(r.Type) {
 				continue
 			}
 			var models []adapter.Model
@@ -603,6 +623,19 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			if err := s.audit.Record(ctx, q, audit.Entry{
 				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelProviderKeys",
 				ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"model_provider_ids": used},
+			}); err != nil {
+				return err
+			}
+		}
+		if len(routes.RouteGroupIDs) > 0 {
+			protocols := make([]string, 0, len(instanceGatewayProtocols))
+			for _, e := range routes.entries() {
+				protocols = append(protocols, e.Gateway)
+			}
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelGatewayRoutes",
+				ResourceType: "instance", ResourceID: inst.ID,
+				Params: map[string]any{"route_group_ids": routes.RouteGroupIDs, "protocols": protocols},
 			}); err != nil {
 				return err
 			}

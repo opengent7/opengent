@@ -116,7 +116,9 @@ def sync_detailed(
     """ 设置实例绑定的密钥
 
      实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-    所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+    所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+    `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+    `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
@@ -160,7 +162,9 @@ def sync(
     """ 设置实例绑定的密钥
 
      实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-    所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+    所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+    `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+    `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
@@ -199,7 +203,9 @@ async def asyncio_detailed(
     """ 设置实例绑定的密钥
 
      实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-    所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+    所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+    `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+    `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
@@ -243,7 +249,9 @@ async def asyncio(
     """ 设置实例绑定的密钥
 
      实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
-    所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+    所有者本人的成员级密钥；同一环境变量名或文件名不能重复。平台托管本项目的模型时（凭据代换或模型网关），不能绑定
+    `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、
+    `OPENAI_API_KEY` 中对应类型的变量（`INVALID_ARGUMENT`，`details.reason=managed_model_env`）。重启实例后生效。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:

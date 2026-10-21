@@ -27,16 +27,71 @@ type Expanded struct {
 	ACPAgents []string
 }
 
-// expandACPAgents 为每个已安装的 ACP Agent 在 providerInstances 中写一项（M6 A2，D-074）：凭据来自同类型的模型供应商
-// （已经过代换处理）。没有对应供应商或没有适配器时跳过并给出警告，不影响其他 Agent。停用的条目不在 req 中，
-// 因为 providerInstances 每次整体替换，下次启动时自然移除。
-func expandACPAgents(req ConfigRequest, instances map[string]any, out *Expanded) {
-	byType := map[string]adapter.ModelProvider{}
-	for _, p := range req.ModelProviders {
-		byType[p.Type] = p
+// modelSources 是按客户端协议（adapter.Gateway*）选出的模型来源。T3 的每个 Provider 实例按它的 Agent 所用的协议取一个来源：
+// Claude Code 用 anthropic，Codex 用 responses（config.toml 的 wire_api），Qwen Code 等 OpenAI 兼容的 ACP Agent 用 chat。
+type modelSources map[string]adapter.ModelProvider
+
+// resolveModelSources 把下发的条目按协议展开（M6 L）：模型供应商按类型覆盖协议（anthropic → anthropic；openai →
+// responses 与 chat，同一个 OpenAI 兼容地址两种接口都有），模型网关条目只覆盖自己的协议并优先于同协议的模型供应商。
+// 同类型的模型供应商或同协议的网关条目重复时返回错误（控制面只下发一条，重复说明配置有误）。
+func resolveModelSources(providers []adapter.ModelProvider) (modelSources, error) {
+	legacy, gateway := modelSources{}, modelSources{}
+	types := map[string]bool{}
+	for _, p := range providers {
+		if p.Gateway != "" {
+			if t := adapter.GatewayType(p.Gateway); t == "" || t != p.Type {
+				return nil, fmt.Errorf("unsupported model gateway entry %q of type %q", p.Gateway, p.Type)
+			}
+			if _, dup := gateway[p.Gateway]; dup {
+				return nil, fmt.Errorf("duplicate model gateway entry %q", p.Gateway)
+			}
+			gateway[p.Gateway] = p
+			continue
+		}
+		if types[p.Type] {
+			return nil, fmt.Errorf("duplicate model provider type %q", p.Type)
+		}
+		types[p.Type] = true
+		switch p.Type {
+		case "anthropic":
+			legacy[adapter.GatewayAnthropic] = p
+		case "openai":
+			legacy[adapter.GatewayResponses], legacy[adapter.GatewayChat] = p, p
+		default:
+			return nil, fmt.Errorf("unsupported model provider type %q", p.Type)
+		}
 	}
+	maps.Copy(legacy, gateway)
+	return legacy, nil
+}
+
+// acpProtocol 是 ACP Agent 所需的供应商类型对应的协议：OpenAI 兼容的 ACP Agent 使用 Chat Completions。
+func acpProtocol(providerType string) string {
+	if providerType == "anthropic" {
+		return adapter.GatewayAnthropic
+	}
+	return adapter.GatewayChat
+}
+
+// protectModelEnv 记录托管的来源写入的模型变量（env 加上 Agent 的全部模型变量名）：之后绑定的 env 密钥不能覆盖它们。
+func protectModelEnv(protected map[string]bool, p adapter.ModelProvider, env map[string]string, names []string) {
+	if !p.Managed() {
+		return
+	}
+	for k := range env {
+		protected[k] = true
+	}
+	for _, k := range names {
+		protected[k] = true
+	}
+}
+
+// expandACPAgents 为每个已安装的 ACP Agent 在 providerInstances 中写一项（M6 A2，D-074）：凭据来自所需协议的来源
+// （模型供应商或模型网关条目，已经过代换处理）。没有对应来源或没有适配器时跳过并给出警告，不影响其他 Agent。停用的条目不在
+// req 中，因为 providerInstances 每次整体替换，下次启动时自然移除。
+func expandACPAgents(req ConfigRequest, sources modelSources, instances map[string]any, protected map[string]bool, out *Expanded) {
 	for _, a := range req.ACPAgents {
-		p, ok := byType[a.ModelProviderType]
+		p, ok := sources[acpProtocol(a.ModelProviderType)]
 		if !ok {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("acp agent %s skipped: no %s model provider", a.Key, a.ModelProviderType))
 			continue
@@ -54,59 +109,65 @@ func expandACPAgents(req ConfigRequest, instances map[string]any, out *Expanded)
 			continue
 		}
 		maps.Copy(out.Env, o.Env)
+		protectModelEnv(protected, p, o.Env, nil)
 		out.Files = append(out.Files, o.Files...)
 		instances[o.InstanceID] = o.Instance
 		out.ACPAgents = append(out.ACPAgents, a.Key)
 	}
 }
 
-// Expand 把下发的配置展开为 T3 进程的环境变量、要写入家目录的文件与同步计划：每个模型供应商经对应 Agent 的适配器
-// 生成环境变量（Codex 的 config.toml 改由同步计划合并托管键，保留成员的设置），并把供应商提供的模型写入 T3 设置
-// （providerInstances.<driver>.config.customModels），使模型选择器列出这些模型（需求文档 §6.5、R7）。
+// Expand 把下发的配置展开为 T3 进程的环境变量、要写入家目录的文件与同步计划：按 T3 Provider 实例（Claude Code、Codex 与
+// 已安装的 ACP Agent）取所用协议的模型来源（resolveModelSources），经对应 Agent 的适配器生成环境变量（Codex 的 config.toml
+// 改由同步计划合并托管键，保留成员的设置），并把来源提供的模型写入 T3 设置（providerInstances.<id>.config.customModels），
+// 使模型选择器列出这些模型（需求文档 §6.5、R7）。模型网关条目的模型是已发布路由组的模型名（M6 L）。
 //
 // 已安装的 ACP Agent（M6 A2）以 acpRegistry 驱动、source=local 写入 providerInstances，见 expandACPAgents。
 //
 // 平台只管理 providerInstances 顶层字段，每次启动合并更新该字段；成员在 T3 中对 Provider 的修改不保留
 // （平台模式下这些设置项在客户端只读，见需求文档 C7）。
+//
+// 绑定的 env 密钥最后注入：托管来源（代换或模型网关）写入的模型变量不能被覆盖（跳过并警告，密钥文件照常写入），直接注入的
+// 来源保留成员自带 Key 的语义（plan-model-gateway-plugins §3.2）。
 func Expand(req ConfigRequest) (Expanded, error) {
 	out := Expanded{Env: maps.Clone(req.Env)}
 	if out.Env == nil {
 		out.Env = map[string]string{}
 	}
 	out.Files = append([]oginit.File(nil), req.Files...)
+	sources, err := resolveModelSources(req.ModelProviders)
+	if err != nil {
+		return Expanded{}, err
+	}
 	instances := map[string]any{}
-	seen := map[string]bool{}
-	for _, p := range req.ModelProviders {
-		if seen[p.Type] {
-			return Expanded{}, fmt.Errorf("duplicate model provider type %q", p.Type)
-		}
-		seen[p.Type] = true
-		var o adapter.Output
-		switch p.Type {
-		case "anthropic":
-			o = claudecode.Configure(p)
-		case "openai":
-			o = codex.Configure(p)
-			out.Plan.CodexProvider = codex.Provider(p)
-		default:
-			return Expanded{}, fmt.Errorf("unsupported model provider type %q", p.Type)
-		}
+	protected := map[string]bool{}
+	builtin := func(p adapter.ModelProvider, o adapter.Output, names []string) {
 		maps.Copy(out.Env, o.Env)
+		protectModelEnv(protected, p, o.Env, names)
 		out.Files = append(out.Files, o.Files...)
 		instances[o.T3Driver] = map[string]any{
 			"driver": o.T3Driver,
 			"config": map[string]any{"customModels": o.CustomModels},
 		}
 	}
-	expandACPAgents(req, instances, &out)
+	if p, ok := sources[adapter.GatewayAnthropic]; ok {
+		builtin(p, claudecode.Configure(p), claudecode.EnvNames)
+	}
+	if p, ok := sources[adapter.GatewayResponses]; ok {
+		builtin(p, codex.Configure(p), codex.EnvNames)
+		out.Plan.CodexProvider = codex.Provider(p)
+	}
+	expandACPAgents(req, sources, instances, protected, &out)
 	settings, err := json.MarshalIndent(map[string]any{"providerInstances": instances}, "", "  ")
 	if err != nil {
 		return Expanded{}, err
 	}
 	out.Files = append(out.Files, oginit.File{Path: T3SettingsPath, Content: string(settings) + "\n", Mode: 0o600, MergeJSON: true})
-	// 绑定的密钥在模型供应商之后注入：成员或项目可以用自己的 env 密钥覆盖同名变量（例如自带的 API Key）。
 	for _, s := range req.Secrets {
-		if s.EnvName != "" {
+		switch {
+		case s.EnvName == "":
+		case protected[s.EnvName]:
+			out.Warnings = append(out.Warnings, fmt.Sprintf("secret %s not injected as %s: the variable is managed by the platform model configuration", s.FileName, s.EnvName))
+		default:
 			out.Env[s.EnvName] = s.Value
 		}
 	}

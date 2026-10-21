@@ -55,6 +55,14 @@ type Server struct {
 	IDP IDP `koanf:"idp"`
 	// Agents 是 Agent 制品的来源（M6 A2）。
 	Agents Agents `koanf:"agents"`
+	// ModelGateway 告诉控制面部署是否开启了 Gateway 的模型网关插件（M6 L）：与 Gateway 读取同一个环境变量
+	// OPENGENT_MODEL_GATEWAY__ENABLED。关闭时实例启动配置不下发模型网关条目，租户策略 instance_model_gateway 不生效。
+	ModelGateway ServerModelGateway `koanf:"model_gateway"`
+}
+
+// ServerModelGateway 是控制面关心的模型网关部署开关（请求上限等只在 Gateway 的 ModelGateway 中）。
+type ServerModelGateway struct {
+	Enabled bool `koanf:"enabled"`
 }
 
 // Agents 是经审核的 ACP Agent 的制品来源（D-074）。
@@ -298,6 +306,7 @@ var serverDefaults = map[string]any{
 	"auth.service_account_rate_limit": 600,
 	"signup.mode":                     "disabled",
 	"agents.npm_registry":             "https://registry.npmjs.org/",
+	"model_gateway.enabled":           false,
 	"signup.rate_limit":               10,
 	"auth.native_redirect_uris":       []string{"opengent://auth/callback"},
 	"http.public_url":                 "http://localhost:8080",

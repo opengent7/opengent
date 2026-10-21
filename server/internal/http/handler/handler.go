@@ -75,7 +75,7 @@ type TenantService interface {
 	SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*service.TenantView, error)
 	ListPlans(ctx context.Context) ([]sqlc.Plan, error)
 	SetBranding(ctx context.Context, b domain.Branding) (*service.TenantView, error)
-	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, allowMCP *bool) (*service.TenantView, error)
+	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, allowMCP, instanceGateway *bool) (*service.TenantView, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
 	SelfServicePlans(ctx context.Context) ([]sqlc.Plan, error)
 	ChangePlan(ctx context.Context, planID string) (*service.TenantView, error)

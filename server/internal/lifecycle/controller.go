@@ -88,6 +88,9 @@ type ConfigOptions struct {
 	Substitute bool
 	// UserIsolation 是实例所在目标的用户隔离能力（Capabilities.UserIsolation）；为 false 时不能直接注入 Key。
 	UserIsolation bool
+	// ModelGateway 表示 Runtime Agent 能把模型网关条目（`/m/{protocol}`）指向回环端点（M6 L）；只在 Substitute 时为 true。
+	// 旧版 Runtime 不报告，此时不下发网关条目。
+	ModelGateway bool
 }
 
 // CapabilitySource 返回实例启用的 Skill、MCP 与插件（S2，由 service 层实现）。
@@ -1193,7 +1196,7 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	isolation := c.providerFor(ctx, inst).Capabilities().UserIsolation
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
-		return ConfigOptions{Substitute: true, UserIsolation: isolation}, true, nil
+		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway}, true, nil
 	case runtimeagent.CredentialProxyPending:
 		return ConfigOptions{}, false, nil
 	}
