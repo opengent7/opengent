@@ -665,6 +665,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       runtime_agent_version: "0.3.0",
       min_client_version: "0.3.0",
       agent_constraints: {},
+      features: [],
       status: "published",
       is_default: true,
       blocked_reason: "",
@@ -678,6 +679,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       runtime_agent_version: "0.4.0",
       min_client_version: "0.3.0",
       agent_constraints: {},
+      features: [],
       status: "testing",
       is_default: false,
       blocked_reason: "",
@@ -2407,6 +2409,7 @@ function platformRoute(
     const r = {
       id: `rtv_${state.runtimes.length + 1}`,
       agent_constraints: {},
+      features: [],
       ...b,
       status: "testing",
       is_default: false,

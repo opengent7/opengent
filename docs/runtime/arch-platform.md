@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-22（M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
+> 最后核对：2026-10-22（模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/internal/service/acp_delivery.go、server/internal/service/model_provider.go、server/internal/service/model_gateway_instance.go、server/internal/service/secret.go、server/internal/domain/secret.go、runtime/bin/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -87,10 +87,8 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 ### 模型供应商与模型网关
 
-实例经模型网关使用租户已发布的路由组（M6 L）需要三个条件同时满足（`domain.InstanceGatewayEnabled`）：租户安全策略 `instance_model_gateway`（默认关闭）、部署开启模型网关（控制面与 Gateway 读取同一个 `OPENGENT_MODEL_GATEWAY__ENABLED`）、Runtime Agent 能代换且报告 `model_gateway`。满足时，控制面（`service/model_gateway_instance.go`）在实例租户的作用域内读取已发布路由组的当前发布版本，按与 Gateway 解析路由相同的规则过滤：路由组允许实例所在项目；至少一个成员的连接启用、允许该项目、有上游地址与启用的账户，目录条目启用并支持成员协议；成员协议与 Agent 的客户端协议相同或可以转换（D-078）。
+实例经模型网关使用租户已发布的路由组（M6 L）的启用条件（租户策略 `instance_model_gateway`、部署开关、Runtime Agent 报告 `model_gateway`）、路由组过滤、每个客户端协议一条网关条目（Claude Code `anthropic`、Codex `responses`、Qwen Code 等 `chat`；写 `useModelGatewayRoutes` 审计）以及“有网关条目的协议优先、其余协议回退到模型供应商”的规则见 [arch-model-gateway.md](arch-model-gateway.md#实例接入)。供应商的全部协议都由网关提供时不再下发（`anthropic` 只服务 Claude Code；`openai` 同时服务 Codex 与 Qwen Code），直接注入的 Key 也不解密。下面是实例侧的处理：
 
-- 每个客户端协议一条网关条目，模型列表是可用路由组的模型名（`slug` 为路由组的 `model_slug`，`name` 为路由组名称，按模型名排序）：Claude Code 用 `anthropic`，Codex 用 `responses`，Qwen Code 等 OpenAI 兼容的 ACP Agent 用 `chat`。条目不带 ID 与 Key；写一条 `useModelGatewayRoutes` 审计（路由组 ID 与协议）。
-- 优先级：有网关条目的协议使用网关，没有可用路由组的协议仍使用模型供应商（代换 / 直接注入）。供应商的全部协议都由网关提供时不再下发（`anthropic` 只服务 Claude Code；`openai` 同时服务 Codex 与 Qwen Code），直接注入的 Key 也不解密。三个条件任一不满足时只用模型供应商。
 - Runtime Agent 的 `Expand` 按 T3 Provider 实例展开（`resolveModelSources`）：每个实例取所用协议的来源，网关条目优先于同协议的供应商；同类型的供应商或同协议的网关条目重复时拒绝配置。
 - Runtime Agent 写入 T3 设置时，若默认模型或标题生成、源码写入、评审指南等辅助模型选择不在该 Provider 实例下发的模型列表中，就改为列表中的第一个模型；仍在列表内的成员选择保持不变，空列表不改动。该规则同时适用于 `/p/` 代换与 `/m/` 模型网关。
 - 模型变量保护：平台托管实例的模型时（凭据代换，或模型网关），`ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、`OPENAI_API_KEY` 中对应类型（`domain.ModelEnvType`）的 `env` 密钥不能绑定到实例（`domain.ValidBindingEnvName`，`INVALID_ARGUMENT`、`details.reason=managed_model_env`）。绑定时按项目可用的供应商（按能代换、能隔离估计下发方式；直接注入方式但租户不允许或实例在资源池上时也算托管）与路由组判断；直接注入或项目没有该类型的平台模型时允许（成员自带 Key）。迁移前已有的冲突绑定照常下发为密钥文件，启动时 `Expand` 不把它注入托管的变量。
@@ -176,7 +174,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | --- | --- | --- |
 | 管理界面 | Admin Web（`/admin/`）覆盖 PRD §10.2 的 P0 页面，含 K8s / K3s 接入向导（模式 A 与模式 B）与集群明细、沙箱平台接入与凭据校验、实例快照列表与从快照重建；对象存储与镜像仓库设置未提供 | 随 M2 能力补充 |
 | 成员客户端 | M3 改造版用户 Web（Gateway 提供）与桌面端，经 OpenGent 线路访问实例（请求头 + 票据）；只有 Cookie 时只允许读取（D-038） | 其余 M3 客户端能力见 `design/plan-m3-client.md` |
-| 模型 Key | 租户级模型供应商（每种类型一条，可限定项目）引用租户级密钥；开启 `instance_model_gateway` 后有可用路由组的 Agent 改走模型网关；平台托管时成员不能用 `env` 密钥覆盖模型变量，直接注入时可以 | 虚拟 Key 给实例外的调用方（P1） |
+| 模型 Key | 租户级模型供应商（每种类型一条，可限定项目）引用租户级密钥；开启 `instance_model_gateway` 后有可用路由组的 Agent 改走模型网关（`arch-model-gateway.md`）；平台托管时成员不能用 `env` 密钥覆盖模型变量，直接注入时可以 | 虚拟 Key 给实例外的调用方（P1） |
 | Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M2，依赖对象存储） |
 | 实例出站 | Docker：每实例内部网络 + 节点出站代理 + 宿主机 nftables（`arch-egress.md`）；开放模式只用于本地开发。K8s：集群内的代理 DaemonSet + 实例 NetworkPolicy 只放行代理（`arch-egress.md`"K8s / K3s 集群上的接入"）。沙箱平台：经实例主动隧道交给 Gateway（D-061） | — |
 | 生命周期 | 创建、启动、停止、休眠、唤醒（显式与访问唤醒）、重启、保持唤醒、钉住、删除（宽限与撤销）、重试、快照与重建（`spec-snapshots.md`）；空闲自动休眠（`spec-lifecycle-policy.md`） | 升级；空闲条件 5（标签页可见）与 7（CPU 阈值）细化（M2）；长期未用回收（M4） |
