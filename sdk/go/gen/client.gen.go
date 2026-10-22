@@ -2364,6 +2364,7 @@ func (e RoleMappingRole) Valid() bool {
 // Defines values for RuntimeFeature.
 const (
 	AcpQwenCode   RuntimeFeature = "acp:qwen-code"
+	IdeCodeServer RuntimeFeature = "ide:code-server"
 	McpAssertion  RuntimeFeature = "mcp_assertion"
 	TrustedIssuer RuntimeFeature = "trusted_issuer"
 )
@@ -2372,6 +2373,8 @@ const (
 func (e RuntimeFeature) Valid() bool {
 	switch e {
 	case AcpQwenCode:
+		return true
+	case IdeCodeServer:
 		return true
 	case McpAssertion:
 		return true
@@ -5664,6 +5667,18 @@ type InstanceClassList struct {
 	Items []InstanceClass `json:"items"`
 }
 
+// InstanceIde defines model for InstanceIde.
+type InstanceIde struct {
+	// ExpiresAt 票据的过期时间。
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Port code-server 在实例内回环上的端口。
+	Port int `json:"port"`
+
+	// Url 带一次性票据的端口预览地址（60 秒内打开），打开后跳转到 IDE 首页。
+	Url string `json:"url"`
+}
+
 // InstanceList defines model for InstanceList.
 type InstanceList struct {
 	Items         []Instance `json:"items"`
@@ -6925,7 +6940,8 @@ type RoleMappingRole string
 // RuntimeFeature Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
 // `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
 // `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。`acp:<key>`：镜像带有该 ACP Agent 的包装脚本与适配器
-// （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。
+// （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
+// code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。
 type RuntimeFeature string
 
 // RuntimeRollout defines model for RuntimeRollout.
@@ -8890,6 +8906,12 @@ type KeepInstanceAwakeParams struct {
 
 // CreateMcpConnectionParams defines parameters for CreateMcpConnection.
 type CreateMcpConnectionParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// OpenInstanceIdeParams defines parameters for OpenInstanceIde.
+type OpenInstanceIdeParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -12033,6 +12055,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
 	CreateMcpConnection(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, body CreateMcpConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// OpenInstanceIde 在浏览器中打开 IDE
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// IDE 联动（M6 C17）。只有实例所有者以登录会话调用，服务账号与个人 API Token 不能调用（`PERMISSION_DENIED`）；受控访问与只读分享的
+	// 持有人不能打开。实例须在运行中，且 Runtime 声明了 `ide:code-server`，否则返回 `INVALID_STATE`（Runtime 不支持时
+	// `details.reason=runtime_unsupported`）。平台经 Runtime Agent 让实例内的 og-init 以 agent 身份在回环端口按需启动 code-server
+	// （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
+	// （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
+	// 平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_UNAVAILABLE`、`UNAVAILABLE`。
+	//
+	// Corresponds with POST /instances/{instance}:open-ide (the `OpenInstanceIde` operationId).
+	OpenInstanceIde(ctx context.Context, instance InstancePath, params *OpenInstanceIdeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PinInstance 钉住实例
 	//
@@ -16974,6 +17010,30 @@ func (c *Client) CreateMcpConnectionWithBody(ctx context.Context, instance Insta
 // Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
 func (c *Client) CreateMcpConnection(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, body CreateMcpConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateMcpConnectionRequest(c.Server, instance, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OpenInstanceIde 在浏览器中打开 IDE
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// IDE 联动（M6 C17）。只有实例所有者以登录会话调用，服务账号与个人 API Token 不能调用（`PERMISSION_DENIED`）；受控访问与只读分享的
+// 持有人不能打开。实例须在运行中，且 Runtime 声明了 `ide:code-server`，否则返回 `INVALID_STATE`（Runtime 不支持时
+// `details.reason=runtime_unsupported`）。平台经 Runtime Agent 让实例内的 og-init 以 agent 身份在回环端口按需启动 code-server
+// （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
+// （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
+// 平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_UNAVAILABLE`、`UNAVAILABLE`。
+//
+// Corresponds with POST /instances/{instance}:open-ide (the `OpenInstanceIde` operationId).
+func (c *Client) OpenInstanceIde(ctx context.Context, instance InstancePath, params *OpenInstanceIdeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenInstanceIdeRequest(c.Server, instance, params)
 	if err != nil {
 		return nil, err
 	}
@@ -27334,6 +27394,53 @@ func NewCreateMcpConnectionRequestWithBody(server string, instance InstancePath,
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewOpenInstanceIdeRequest constructs an http.Request for the OpenInstanceIde method
+func NewOpenInstanceIdeRequest(server string, instance InstancePath, params *OpenInstanceIdeParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s:open-ide", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	if params != nil {
 
@@ -40619,6 +40726,22 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
 	CreateMcpConnectionWithResponse(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, body CreateMcpConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateMcpConnectionResp, error)
 
+	// OpenInstanceIdeWithResponse 在浏览器中打开 IDE
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// IDE 联动（M6 C17）。只有实例所有者以登录会话调用，服务账号与个人 API Token 不能调用（`PERMISSION_DENIED`）；受控访问与只读分享的
+	// 持有人不能打开。实例须在运行中，且 Runtime 声明了 `ide:code-server`，否则返回 `INVALID_STATE`（Runtime 不支持时
+	// `details.reason=runtime_unsupported`）。平台经 Runtime Agent 让实例内的 og-init 以 agent 身份在回环端口按需启动 code-server
+	// （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
+	// （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
+	// 平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_UNAVAILABLE`、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}:open-ide (the `OpenInstanceIde` operationId).
+	OpenInstanceIdeWithResponse(ctx context.Context, instance InstancePath, params *OpenInstanceIdeParams, reqEditors ...RequestEditorFn) (*OpenInstanceIdeResp, error)
+
 	// PinInstanceWithResponse 钉住实例
 	//
 	// 钉住的实例豁免长期未用回收（需求文档 §5.3.4）。项目管理员、租户管理员可操作（成员自行钉住随生命周期策略提供）；
@@ -48985,6 +49108,82 @@ func (r CreateMcpConnectionResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateMcpConnectionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type OpenInstanceIdeResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InstanceIde
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r OpenInstanceIdeResp) GetJSON200() *InstanceIde {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r OpenInstanceIdeResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r OpenInstanceIdeResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r OpenInstanceIdeResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r OpenInstanceIdeResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r OpenInstanceIdeResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r OpenInstanceIdeResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r OpenInstanceIdeResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r OpenInstanceIdeResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r OpenInstanceIdeResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -64488,6 +64687,28 @@ func (c *ClientWithResponses) CreateMcpConnectionWithResponse(ctx context.Contex
 	return ParseCreateMcpConnectionResp(rsp)
 }
 
+// OpenInstanceIdeWithResponse 在浏览器中打开 IDE
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// IDE 联动（M6 C17）。只有实例所有者以登录会话调用，服务账号与个人 API Token 不能调用（`PERMISSION_DENIED`）；受控访问与只读分享的
+// 持有人不能打开。实例须在运行中，且 Runtime 声明了 `ide:code-server`，否则返回 `INVALID_STATE`（Runtime 不支持时
+// `details.reason=runtime_unsupported`）。平台经 Runtime Agent 让实例内的 og-init 以 agent 身份在回环端口按需启动 code-server
+// （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
+// （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
+// 平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_UNAVAILABLE`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}:open-ide (the `OpenInstanceIde` operationId).
+func (c *ClientWithResponses) OpenInstanceIdeWithResponse(ctx context.Context, instance InstancePath, params *OpenInstanceIdeParams, reqEditors ...RequestEditorFn) (*OpenInstanceIdeResp, error) {
+	rsp, err := c.OpenInstanceIde(ctx, instance, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOpenInstanceIdeResp(rsp)
+}
+
 // PinInstanceWithResponse 钉住实例
 //
 // 钉住的实例豁免长期未用回收（需求文档 §5.3.4）。项目管理员、租户管理员可操作（成员自行钉住随生命周期策略提供）；
@@ -73230,6 +73451,67 @@ func ParseCreateMcpConnectionResp(rsp *http.Response) (*CreateMcpConnectionResp,
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseOpenInstanceIdeResp parses an HTTP response from a OpenInstanceIdeWithResponse call
+func ParseOpenInstanceIdeResp(rsp *http.Response) (*OpenInstanceIdeResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &OpenInstanceIdeResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InstanceIde
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

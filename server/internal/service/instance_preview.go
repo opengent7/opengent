@@ -32,6 +32,16 @@ func (s *InstanceService) OpenPreview(ctx context.Context, instanceID string, po
 	if port < runtimeagent.MinPreviewPort || port > runtimeagent.MaxPreviewPort {
 		return nil, invalidArgument("port", errors.New("port must be between 1024 and 65535"))
 	}
+	out, err := s.issuePreview(ctx, instanceID, port, "openInstancePreview", nil)
+	if err != nil {
+		return nil, fmt.Errorf("preview %s:%d: %w", instanceID, port, err)
+	}
+	return out, nil
+}
+
+// issuePreview 在一个事务中确认调用者是所有者、实例可连接，签发绑定当前登录会话的一次性票据并写审计，返回预览地址。
+// 端口预览与 IDE（M6 C17）共用：两者在 Gateway 上是同一种预览，票据、Cookie 与所有者校验完全相同。
+func (s *InstanceService) issuePreview(ctx context.Context, instanceID string, port int, action string, params map[string]any) (*InstancePreview, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -61,13 +71,16 @@ func (s *InstanceService) OpenPreview(ctx context.Context, instanceID string, po
 		}); err != nil {
 			return err
 		}
+		auditParams := map[string]any{"port": port, "ticket_id": ticketID}
+		for k, v := range params {
+			auditParams[k] = v
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "openInstancePreview", ResourceType: "instance", ResourceID: inst.ID,
-			Params: map[string]any{"port": port, "ticket_id": ticketID},
+			Action: action, ResourceType: "instance", ResourceID: inst.ID, Params: auditParams,
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("preview %s:%d: %w", instanceID, port, err)
+		return nil, err
 	}
 	host := strconv.Itoa(port) + "-" + instanceID + "." + s.conn.PreviewDomain
 	if s.conn.EnvPort != 0 {

@@ -1115,6 +1115,18 @@ func (r *InstancesResource) List(ctx context.Context, params *gen.ListInstancesP
 	return resp.JSON200, nil
 }
 
+// OpenIde 调用 openInstanceIde（POST /instances/{instance}:open-ide）。
+func (r *InstancesResource) OpenIde(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceIde, error) {
+	resp, err := r.c.raw.OpenInstanceIdeWithResponse(ctx, instance, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // OpenPreview 调用 openInstancePreview（POST /instances/{instance}/previews）。
 func (r *InstancesResource) OpenPreview(ctx context.Context, instance gen.InstancePath, body gen.OpenInstancePreviewJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*struct {
 	ExpiresAt time.Time `json:"expires_at"`
@@ -3611,6 +3623,7 @@ var operationTable = map[string]struct {
 	"markNotificationRead":                   {"POST", "/me/notifications/{notification}:read", true},
 	"oidcAuthorize":                          {"GET", "/auth/oidc/{tenant_slug}/authorize", false},
 	"oidcCallback":                           {"GET", "/auth/oidc/{tenant_slug}/callback", false},
+	"openInstanceIde":                        {"POST", "/instances/{instance}:open-ide", false},
 	"openInstancePreview":                    {"POST", "/instances/{instance}/previews", false},
 	"pauseRuntimeRollout":                    {"POST", "/runtime-rollouts/{rollout}:pause", true},
 	"pinInstance":                            {"POST", "/instances/{instance}:pin", true},

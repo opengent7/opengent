@@ -1,8 +1,8 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-22（代换监听上的控制面模型发现端点；同日控制面连接测试端点；`/m/` 的路由、切换与 connector 细节移到 arch-model-gateway.md；同日 M6 L 阶段 4：`/p/` 与 `/m/` 每次请求校验实例所有者的账号、租户成员、项目成员与项目状态，撤销与生效时机；Codex `setupMode=existing`；同日模型网关流的终止事件判定：Anthropic / Responses 缺终止事件为流中断，Chat 维持 `[DONE]` 的已知限制；同日M6 L 阶段 2：New API connector（`new-api`）；同日M6 L 阶段 2 第 3 步：`sub2api` 连接参与 `/m/` 路由、Sub2API 的错误分类与槽位等待后的流内失败）。此前同日（M6 L 阶段 2 第 1 步：`/m/` 的外部 connector 与 CLIProxyAPI 连接参与路由、外部连接的推理凭据与关联头）。此前 2026-10-21（M6 L 阶段 1：模型网关调用前持久的尝试记录与崩溃后的 unknown 状态；模型网关路径 `/m/` 的路由、账户凭据、首字节前切换与会话粘连；实例经模型网关使用路由组与模型变量保护；`weighted` 策略与账户级限额）
-> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/gateway/credential.go、server/internal/modelgateway/、server/internal/config/config.go、server/internal/gateway/preview.go、server/internal/service/instance_preview.go、server/internal/runtimeagent/preview.go、server/internal/service/credential.go、server/internal/service/model_route.go、server/internal/gateway/modelgateway.go、server/internal/service/llm_usage.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/service/model_gateway_instance.go、server/internal/gateway/mcp.go、server/internal/service/mcp_endpoint.go、server/internal/modelgateway/connector/
+> 最后核对：2026-10-22（IDE 联动：`:open-ide` 启动 code-server 并复用端口预览；同日代换监听上的控制面模型发现端点；同日控制面连接测试端点；`/m/` 的路由、切换与 connector 细节移到 arch-model-gateway.md；同日 M6 L 阶段 4：`/p/` 与 `/m/` 每次请求校验实例所有者的账号、租户成员、项目成员与项目状态，撤销与生效时机；Codex `setupMode=existing`；同日模型网关流的终止事件判定：Anthropic / Responses 缺终止事件为流中断，Chat 维持 `[DONE]` 的已知限制；同日M6 L 阶段 2：New API connector（`new-api`）；同日M6 L 阶段 2 第 3 步：`sub2api` 连接参与 `/m/` 路由、Sub2API 的错误分类与槽位等待后的流内失败）。此前同日（M6 L 阶段 2 第 1 步：`/m/` 的外部 connector 与 CLIProxyAPI 连接参与路由、外部连接的推理凭据与关联头）。此前 2026-10-21（M6 L 阶段 1：模型网关调用前持久的尝试记录与崩溃后的 unknown 状态；模型网关路径 `/m/` 的路由、账户凭据、首字节前切换与会话粘连；实例经模型网关使用路由组与模型变量保护；`weighted` 策略与账户级限额）
+> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/gateway/credential.go、server/internal/modelgateway/、server/internal/config/config.go、server/internal/gateway/preview.go、server/internal/service/instance_preview.go、server/internal/runtimeagent/preview.go、server/internal/service/instance_ide.go、server/internal/oginit/ide.go、server/internal/runtimeagent/ide.go、server/internal/service/credential.go、server/internal/service/model_route.go、server/internal/gateway/modelgateway.go、server/internal/service/llm_usage.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/service/model_gateway_instance.go、server/internal/gateway/mcp.go、server/internal/service/mcp_endpoint.go、server/internal/modelgateway/connector/
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
 
@@ -109,6 +109,24 @@ Gateway 按 `Host` 分流：
   - 请求的 `Host` 改为 `localhost:{n}`，避免开发服务器的主机名检查；原始主机放在 `X-Forwarded-Host` 中。
   - 平台请求头与 `og_pv` 不会转发。
 - **部署：** 需要泛域名 DNS 与证书 `*.{preview_domain}`。`preview_domain` 不能与 `env_domain` 互相包含（配置校验），控制面与 Gateway 都要配置。
+
+## IDE（M6 C17）
+
+在浏览器中打开 IDE 用的是端口预览，Gateway 没有为它增加任何路由或鉴权分支。
+
+- **镜像：** Runtime 镜像带有固定版本的 code-server（官方发布包，构建时按架构校验 sha256，见 `runtime/Dockerfile`），不在构建时联网安装扩展。登记 Runtime 版本时声明 `ide:code-server`。
+- **入口：** 所有者以登录会话调用 `POST /instances/{id}:open-ide`。服务账号与个人 API Token 返回 `403`；非所有者（包括受控访问与只读分享的持有人）返回 `403`，看不到该实例或其他租户返回 `404`。
+  - Runtime 未声明 `ide:code-server` 时返回 `INVALID_STATE`（`details.reason=runtime_unsupported`）。实例状态按 `:connect` 列判断（停止为 `INSTANCE_STOPPED`）。
+  - 通过后，控制面调用 Runtime Agent 的 `POST /v1/ide`（控制端口 mTLS，只接受平台组件证书；T3 还没有配置时 `409`）。Runtime Agent 经 init.sock 发 `start_ide`，og-init 以 agent 身份启动 code-server：
+    - 只监听 `127.0.0.1:13337`（`OPENGENT_IDE_PORT`），打开的文件夹与工作目录是 `/workspace`；
+    - 用户数据、扩展与配置在 `~/.opengent/code-server`（持久卷）；
+    - 关闭遥测、更新检查与内置的端口代理（`--disable-proxy`），环境只有基础变量与代理变量，平台下发给 T3 的模型密钥等变量不进入；
+    - 等待端口就绪最多 30 秒。端口已被其他进程占用、镜像中没有 code-server 或启动超时时报错，控制面返回 `INSTANCE_UNAVAILABLE`，不签发票据。
+  - 已在运行时只刷新空闲计时（幂等）。og-init 每分钟读取 `/proc/net/tcp{,6}`，端口上没有已建立的连接超过 30 分钟就停止 code-server，下一次 `:open-ide` 重新启动。
+  - IDE 有连接时实例不会自动休眠：Runtime Agent 在活跃度中报告经预览转发到 code-server 端口的连接数（`ide_connections`，见 [spec-lifecycle-policy.md](spec-lifecycle-policy.md#空闲判定与自动休眠)）。
+  - 控制面随后签发与 `POST /instances/{id}/previews` 完全相同的一次性票据（绑定实例与当前登录会话，60 秒），返回 `https://13337-{实例 ID}.{preview_domain}/_og/preview-session?og_ticket=…` 与端口。审计 `openInstanceIde`（端口、票据 ID、是否新启动，不含票据）。
+- **`--auth none` 的前提：** code-server 只监听沙箱内回环，外部访问一律经 Runtime Agent 转发端口的预览 ALPN，而 Gateway 只对实例所有者放行预览（`og_pv` Cookie 或平台令牌）。code-server 的来源检查使用 Gateway 写入的 `X-Forwarded-Host`，WebSocket 不需要额外配置。
+- **部署：** 依赖端口预览（`http.preview_domain` 与 `*.{preview_domain}` 证书）。未配置时 `:open-ide` 返回 `UNAVAILABLE`。
 
 ## 模型凭据代换端点（D-057）
 

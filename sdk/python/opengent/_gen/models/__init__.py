@@ -194,6 +194,7 @@ from .instance_class_input_sandbox_level import InstanceClassInputSandboxLevel
 from .instance_class_list import InstanceClassList
 from .instance_class_sandbox_level import InstanceClassSandboxLevel
 from .instance_desired_state import InstanceDesiredState
+from .instance_ide import InstanceIde
 from .instance_list import InstanceList
 from .instance_operation import InstanceOperation
 from .instance_resources import InstanceResources
@@ -739,6 +740,7 @@ __all__ = (
     "InstanceClassList",
     "InstanceClassSandboxLevel",
     "InstanceDesiredState",
+    "InstanceIde",
     "InstanceList",
     "InstanceOperation",
     "InstanceResources",

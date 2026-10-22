@@ -2,7 +2,7 @@
 #
 # 构建（在仓库根目录）：make runtime-image
 # og-init 与 runtime-agent 由 make 在宿主机交叉编译到 runtime/.build/ 后复制进镜像（构建上下文只有 runtime/，
-# 镜像构建只需访问 Debian 与 npm 源）。
+# 镜像构建只需访问 Debian、npm 源与 GitHub 发布页（code-server，校验 sha256）。
 # 发布后以固定 digest 登记为 Runtime 版本（POST /api/v1/runtimes，镜像引用必须带 @sha256:…）。
 #
 # 进程：tini → og-init（root，只保留 CAP_SETUID / CAP_SETGID）→ runtime-agent（og-runtime，10002）与 T3 Runtime（agent，10001）。
@@ -50,6 +50,23 @@ RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-a
       npm install -g "t3@${T3_VERSION}" && npm cache clean --force \
       && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
     fi; rm -rf /tmp/t3-archive; t3 --version
+# code-server（M6 C17，IDE 联动）：官方发布包，固定版本并校验 sha256（两种架构）；不在构建时联网安装扩展。登记 Runtime 版本时
+# 声明 features 含 ide:code-server，所有者才能经 :open-ide 打开。og-init 按需以 agent 身份启动它（只监听 127.0.0.1:13337，
+# --auth none 只因为外部访问一律经 Gateway 端口预览的所有者校验），关闭遥测、更新检查与内置端口代理，空闲 30 分钟后退出。
+# 升级时版本与两个 sha256 一起改（发布页的 .tar.gz 摘要：gh api repos/coder/code-server/releases/tags/v<版本> --jq '.assets[].digest'）。
+ARG CODE_SERVER_VERSION=4.141.0
+ARG CODE_SERVER_SHA256_AMD64=65bcd20b524d03eb1b5adb7f360244599ef0e5b74089a46a982d32c074b97a29
+ARG CODE_SERVER_SHA256_ARM64=e5cc78da1d631c6cf6162f9b18eeaa8ee9d3239e1a88bb99d0602cdc5fa1852d
+RUN set -eu; case "$(uname -m)" in \
+      x86_64) arch=amd64; sum="$CODE_SERVER_SHA256_AMD64" ;; \
+      aarch64) arch=arm64; sum="$CODE_SERVER_SHA256_ARM64" ;; \
+      *) echo "unsupported architecture $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    pkg="code-server-${CODE_SERVER_VERSION}-linux-${arch}"; \
+    curl -fsSL --retry 3 -o /tmp/code-server.tar.gz "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/${pkg}.tar.gz"; \
+    echo "${sum}  /tmp/code-server.tar.gz" | sha256sum -c -; \
+    mkdir -p /opt/code-server && tar -xzf /tmp/code-server.tar.gz -C /opt/code-server --strip-components=1 --no-same-owner; \
+    rm -f /tmp/code-server.tar.gz; /opt/code-server/bin/code-server --version >/dev/null; rm -rf /root/.config /root/.local
 # Agent 包装脚本（R8）：拒绝订阅登录子命令；og-init 让 agent 的 PATH 以 /opt/opengent/bin 开头。
 # qwen（M6 A2，D-074）执行 og-init install-acp 安装到持久卷 ~/.opengent/acp/qwen-code 的固定版本；镜像不预装 Qwen Code。
 # 登记 Runtime 版本时声明 features 含 acp:qwen-code，控制面才下发租户启用的 Qwen Code。

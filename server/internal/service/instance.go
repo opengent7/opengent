@@ -52,8 +52,10 @@ type ConnectOptions struct {
 	EnvDomain string
 	EnvScheme string
 	EnvPort   int
-	// PreviewDomain 是端口预览域名后缀（M6 P）；为空表示不提供端口预览。
+	// PreviewDomain 是端口预览域名后缀（M6 P）；为空表示不提供端口预览（也就不能打开 IDE）。
 	PreviewDomain string
+	// IDE 启动实例内的 code-server（M6 C17）；为 nil 时 :open-ide 不可用。
+	IDE IDEStarter
 }
 
 // NewInstanceService 创建 InstanceService。

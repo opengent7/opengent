@@ -3,7 +3,8 @@
 //   - 转发端口（默认 :7443，mTLS）：把入站连接转到沙箱内 T3 Runtime 的 127.0.0.1:3773。gVisor 下宿主侧访问不到
 //     沙箱内回环，入站因此一律经 Runtime Agent；T3 本身只监听回环。
 //   - 控制端口（默认 :7444，mTLS + HTTP）：平台经隧道下发配置（PUT /v1/config）、代签配对凭据（POST /v1/pairing）、
-//     吊销会话（POST /v1/sessions:revoke）、查询就绪状态（GET /v1/status）。签发与写入家目录都委托 og-init。
+//     吊销会话（POST /v1/sessions:revoke）、查询就绪状态（GET /v1/status）、按需启动 code-server（POST /v1/ide，M6 C17）。
+//     签发、启动与写入家目录都委托 og-init。
 //
 // 两个端口都只接受平台 CA 签发的客户端证书；配置、签发与吊销只允许平台组件（opengent://platform/*），
 // 节点证书只能查询状态。Runtime Agent 不执行任何 agent 用户可控的文件。
@@ -91,6 +92,11 @@ type Agent struct {
 
 	// acp 是最近一次下发的 ACP Agent 状态（M6 A2），GET /v1/status 报告。
 	acp atomic.Pointer[[]ACPAgentStatus]
+
+	// idePort 是最近一次启动的 code-server 端口（M6 C17）；previewConns 是正在转发的预览连接数（按目标端口，previewMu 保护）。
+	idePort      atomic.Int32
+	previewMu    sync.Mutex
+	previewConns map[int]int
 }
 
 // SetIdentity 记录兑换到的实例证书（访问模型凭据代换端点时使用，D-057）。
@@ -162,6 +168,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("GET /v1/status", a.status)
 	mux.HandleFunc("GET /v1/activity", a.platformOnly(a.getActivity))
 	mux.HandleFunc("POST /v1/drain", a.platformOnly(a.drainRuntime))
+	mux.HandleFunc("POST /v1/ide", a.platformOnly(a.startIDE))
 	mux.HandleFunc("POST /v1/snapshot", a.platformOnly(a.startSnapshot))
 	mux.HandleFunc("GET /v1/snapshot", a.platformOnly(a.jobStatus("snapshot")))
 	mux.HandleFunc("POST /v1/restore", a.platformOnly(a.startRestore))
@@ -223,6 +230,7 @@ func (a *Agent) pipe(ctx context.Context, c net.Conn) {
 				a.cfg.Logger.Warn("preview refused", "error", err)
 				return
 			}
+			defer a.trackPreview(addrPort(target))()
 		}
 	}
 	var d net.Dialer
@@ -477,7 +485,35 @@ func (a *Agent) revokeSessions(w http.ResponseWriter, r *http.Request) {
 
 // getActivity 返回活跃度（只对平台组件开放：编排状态的细节不对实例内进程公开）。
 func (a *Agent) getActivity(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.activity.read(r.Context()))
+	act := a.activity.read(r.Context())
+	if port := int(a.idePort.Load()); port != 0 {
+		act.IDEConnections = a.previewConnections(port)
+	}
+	writeJSON(w, http.StatusOK, act)
+}
+
+// trackPreview 记录一条转发中的预览连接，返回结束时调用的函数。
+func (a *Agent) trackPreview(port int) func() {
+	a.previewMu.Lock()
+	if a.previewConns == nil {
+		a.previewConns = map[int]int{}
+	}
+	a.previewConns[port]++
+	a.previewMu.Unlock()
+	return func() {
+		a.previewMu.Lock()
+		defer a.previewMu.Unlock()
+		if a.previewConns[port]--; a.previewConns[port] <= 0 {
+			delete(a.previewConns, port)
+		}
+	}
+}
+
+// previewConnections 返回转发到该端口的预览连接数。
+func (a *Agent) previewConnections(port int) int {
+	a.previewMu.Lock()
+	defer a.previewMu.Unlock()
+	return a.previewConns[port]
 }
 
 // StatusResponse 是 GET /v1/status 的响应：ready 表示 T3 Runtime 已在回环端口接受连接。

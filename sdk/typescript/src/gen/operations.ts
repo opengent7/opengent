@@ -295,6 +295,11 @@ export const operations = {
       operationId: "keepInstanceAwake",
     },
     list: { method: "get", path: "/instances", operationId: "listInstances" },
+    openIde: {
+      method: "post",
+      path: "/instances/{instance}:open-ide",
+      operationId: "openInstanceIde",
+    },
     openPreview: {
       method: "post",
       path: "/instances/{instance}/previews",

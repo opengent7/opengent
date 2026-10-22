@@ -55,6 +55,7 @@ var credentialResponseOperations = map[string]bool{
 	"ConnectBreakGlassGrant":    true, // returns a one-time read-only pairing credential or assertion
 	"CreateMcpConnection":       true, // returns a one-time MCP connection assertion
 	"OpenInstancePreview":       true, // returns a preview URL carrying a one-time gateway ticket
+	"OpenInstanceIde":           true, // returns an IDE preview URL carrying a one-time gateway ticket
 }
 
 func idempotencyWrites(store IdempotencyStore, logger *slog.Logger, ops map[string]operation,

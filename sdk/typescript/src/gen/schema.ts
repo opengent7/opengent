@@ -3459,6 +3459,38 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/instances/{instance}:open-ide": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 在浏览器中打开 IDE
+     * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+     *     IDE 联动（M6 C17）。只有实例所有者以登录会话调用，服务账号与个人 API Token 不能调用（`PERMISSION_DENIED`）；受控访问与只读分享的
+     *     持有人不能打开。实例须在运行中，且 Runtime 声明了 `ide:code-server`，否则返回 `INVALID_STATE`（Runtime 不支持时
+     *     `details.reason=runtime_unsupported`）。平台经 Runtime Agent 让实例内的 og-init 以 agent 身份在回环端口按需启动 code-server
+     *     （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
+     *     （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
+     *     平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+     *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_UNAVAILABLE`、`UNAVAILABLE`。
+     */
+    post: operations["openInstanceIde"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/instances/{instance}/gateway-tickets": {
     parameters: {
       query?: never;
@@ -5945,6 +5977,17 @@ export interface components {
       /** @description 会话显示名（在客户端的会话列表中显示），默认 `OpenGent MCP` */
       label?: string;
     };
+    InstanceIde: {
+      /** @description 带一次性票据的端口预览地址（60 秒内打开），打开后跳转到 IDE 首页。 */
+      url: string;
+      /** @description code-server 在实例内回环上的端口。 */
+      port: number;
+      /**
+       * Format: date-time
+       * @description 票据的过期时间。
+       */
+      expires_at: string;
+    };
     McpConnection: {
       /** Format: uri */
       mcp_url: string;
@@ -6603,10 +6646,11 @@ export interface components {
      * @description Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
      *     `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
      *     `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。`acp:<key>`：镜像带有该 ACP Agent 的包装脚本与适配器
-     *     （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。
+     *     （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
+     *     code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。
      * @enum {string}
      */
-    RuntimeFeature: "trusted_issuer" | "mcp_assertion" | "acp:qwen-code";
+    RuntimeFeature: "trusted_issuer" | "mcp_assertion" | "acp:qwen-code" | "ide:code-server";
     Notification: {
       id: string;
       /** @description 通知类型，例如 member.joined */
@@ -15783,6 +15827,43 @@ export interface operations {
         };
       };
       400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  openInstanceIde: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description IDE 的预览地址 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "url": "https://13337-ins_01j9z3k6x8q2w5e7r9t1y3u5i7.preview.example.com/_og/preview-session?og_ticket=ogt_9mT2yQ&return_to=%2F",
+           *       "port": 13337,
+           *       "expires_at": "2026-10-22T08:01:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["InstanceIde"];
+        };
+      };
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];

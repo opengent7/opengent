@@ -118,6 +118,14 @@ const RuntimeFeatureTrustedIssuer = "trusted_issuer"
 // RuntimeFeatureMCPAssertion 表示 Runtime 镜像中的 T3 能把平台签发的 MCP 连接断言兑换为 mcp-client 会话（M6 M，D-073）。
 const RuntimeFeatureMCPAssertion = "mcp_assertion"
 
+// RuntimeFeatureIDECodeServer 表示 Runtime 镜像带有固定版本的 code-server，所有者可以在浏览器中打开 IDE（M6 C17）。
+const RuntimeFeatureIDECodeServer = "ide:code-server"
+
+// RuntimeSupportsIDE 判断 Runtime 版本是否声明了 code-server（未声明时 :open-ide 返回 INVALID_STATE / runtime_unsupported）。
+func RuntimeSupportsIDE(features []string) bool {
+	return slices.Contains(features, RuntimeFeatureIDECodeServer)
+}
+
 // ErrUnknownRuntimeFeature 表示未知的 Runtime 能力。
 var ErrUnknownRuntimeFeature = errors.New("unknown runtime feature")
 
@@ -125,7 +133,8 @@ var ErrUnknownRuntimeFeature = errors.New("unknown runtime feature")
 func NormalizeRuntimeFeatures(in []string) ([]string, error) {
 	out := make([]string, 0, len(in))
 	for _, f := range in {
-		if f != RuntimeFeatureTrustedIssuer && f != RuntimeFeatureMCPAssertion && !slices.Contains(ACPRuntimeFeatures, f) {
+		if f != RuntimeFeatureTrustedIssuer && f != RuntimeFeatureMCPAssertion && f != RuntimeFeatureIDECodeServer &&
+			!slices.Contains(ACPRuntimeFeatures, f) {
 			return nil, fmt.Errorf("%w %q", ErrUnknownRuntimeFeature, f)
 		}
 		if !slices.Contains(out, f) {

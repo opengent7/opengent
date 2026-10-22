@@ -115,6 +115,7 @@ type fakeInit struct {
 	running    bool
 	tokens     int
 	staleStart bool
+	ideStarts  int
 }
 
 func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
@@ -136,6 +137,9 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		return &oginit.Response{OK: true, Checks: []oginit.Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}}}, nil
 	case oginit.OpStatus:
 		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: f.running}}, nil
+	case oginit.OpStartIDE:
+		f.ideStarts++
+		return &oginit.Response{OK: true, IDE: &oginit.IDEStatus{Running: true, Port: oginit.IDEPort, Started: f.ideStarts == 1}}, nil
 	case oginit.OpIssueReaderSession:
 		f.tokens++
 		return &oginit.Response{OK: true, Token: fmt.Sprintf("reader-%d", f.tokens)}, nil
