@@ -95,6 +95,13 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 		return cfg
 	}
 	gateways := func(cfg runtimeagent.ConfigRequest) (gw []string, legacy []string) {
+		t.Helper()
+		defer func() {
+			// T3 的模型网关能力开关（t3code#42）只在有网关条目时注入。
+			if v, ok := cfg.Env[service.EnvModelGateway]; ok != (len(gw) > 0) || (ok && v != "1") {
+				t.Fatalf("%s = %q (set %v) with gateway entries %v", service.EnvModelGateway, v, ok, gw)
+			}
+		}()
 		for _, p := range cfg.ModelProviders {
 			switch {
 			case p.Gateway != "":

@@ -25,6 +25,24 @@ func TestNormalizeModelSelections(t *testing.T) {
 			want:      `{"textGenerationModelSelection":{"instanceId":"codex","model":"route-a","options":[{"id":"reasoningEffort","value":"low"}]}}`,
 		},
 		{
+			name:      "absent text generation selection gets the first codex model",
+			settings:  `{"theme":"dark"}`,
+			modelList: map[string][]string{"codex": {"route-a"}},
+			want:      `{"theme":"dark","textGenerationModelSelection":{"instanceId":"codex","model":"route-a","options":[{"id":"reasoningEffort","value":"low"}]}}`,
+		},
+		{
+			name:      "absent text generation selection stays absent when the T3 default is delivered",
+			settings:  `{}`,
+			modelList: map[string][]string{"codex": {"route-a", "gpt-6-luna"}},
+			want:      `{}`,
+		},
+		{
+			name:      "absent text generation selection stays absent without codex models",
+			settings:  `{}`,
+			modelList: map[string][]string{"claudeAgent": {"claude-first"}},
+			want:      `{}`,
+		},
+		{
 			name:      "empty list leaves selection unchanged",
 			settings:  `{"textGenerationModelSelection":{"instanceId":"codex","model":"gpt-6-luna"}}`,
 			modelList: map[string][]string{"codex": {}},
