@@ -554,7 +554,7 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 // 模型网关（M6 L）：domain.InstanceGatewayEnabled 成立时（租户策略 instance_model_gateway、部署开关与 Runtime 能力），每个
 // 客户端协议（Claude Code anthropic、Codex responses、Qwen Code chat）有项目可用的已发布路由组的，下发一条模型网关条目
 // （只有协议与路由组的模型名，不带 Key），并优先于同协议的模型供应商；供应商的全部协议都由网关条目提供时不再下发（直接注入
-// 的 Key 也不解密）。没有可用路由组的协议仍使用模型供应商。
+// 的 Key 也不解密）。没有可用路由组的协议仍使用模型供应商。有网关条目时 Env 带 EnvModelGateway=1（T3 报告模型网关能力）。
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
@@ -583,6 +583,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			}
 			cfg.ModelProviders = append(cfg.ModelProviders, routes.entries()...)
 		}
+		routes.applyEnv(cfg.Env)
 		used := make([]string, 0, len(rows))
 		for _, r := range rows {
 			if !domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) ||

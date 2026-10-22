@@ -17,6 +17,10 @@ import (
 // Responses（config.toml 的 wire_api），Qwen Code 等 OpenAI 兼容的 ACP Agent 用 OpenAI Chat。
 var instanceGatewayProtocols = []string{adapter.GatewayAnthropic, adapter.GatewayResponses, adapter.GatewayChat}
 
+// EnvModelGateway 是实例的启动配置带模型网关条目时注入 T3 的开关（M6 L）：T3 平台模式据此在环境描述符中报告模型网关能力
+// （t3code#42）；没有网关条目时不注入。
+const EnvModelGateway = "T3CODE_OPENGENT_MODEL_GATEWAY"
+
 // instanceGatewayRoutes 是实例可用的已发布路由组，按客户端协议分组。
 type instanceGatewayRoutes struct {
 	// Models 是协议 → 可用路由组的模型（slug 为路由组的模型名，按模型名排序）。
@@ -46,6 +50,15 @@ func (r instanceGatewayRoutes) entries() []adapter.ModelProvider {
 		}
 	}
 	return out
+}
+
+// applyEnv 按是否有模型网关条目设置或删除 EnvModelGateway。
+func (r instanceGatewayRoutes) applyEnv(env map[string]string) {
+	if len(r.entries()) > 0 {
+		env[EnvModelGateway] = "1"
+		return
+	}
+	delete(env, EnvModelGateway)
 }
 
 // listInstanceGatewayRoutes 在实例租户的作用域内找出实例所在项目可用的已发布路由组（M6 L），可用性与 Gateway 解析路由

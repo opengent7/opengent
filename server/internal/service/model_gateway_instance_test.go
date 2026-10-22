@@ -39,6 +39,11 @@ func TestInstanceGatewayRoutesEntries(t *testing.T) {
 					t.Fatalf("entry %d: %+v", i, e)
 				}
 			}
+			env := map[string]string{EnvModelGateway: "stale", "OTHER": "1"}
+			r.applyEnv(env)
+			if want := len(tc.protocols) > 0; (env[EnvModelGateway] == "1") != want || (!want && len(env) != 1) || env["OTHER"] != "1" {
+				t.Fatalf("env %v, gateway entries %v", env, tc.protocols)
+			}
 			if r.covers("anthropic") != tc.anthropic || r.covers("openai") != tc.openai || r.covers("gemini") {
 				t.Fatalf("covers: anthropic %v openai %v", r.covers("anthropic"), r.covers("openai"))
 			}

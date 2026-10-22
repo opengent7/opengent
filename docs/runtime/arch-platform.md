@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-22（模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
+> 最后核对：2026-10-22（M6 L：有网关条目时注入 `T3CODE_OPENGENT_MODEL_GATEWAY=1`、缺省标题生成选择按下发模型归一化；同日模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/internal/service/acp_delivery.go、server/internal/service/model_provider.go、server/internal/service/model_gateway_instance.go、server/internal/service/secret.go、server/internal/domain/secret.go、runtime/bin/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -90,7 +90,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 实例经模型网关使用租户已发布的路由组（M6 L）的启用条件（租户策略 `instance_model_gateway`、部署开关、Runtime Agent 报告 `model_gateway`）、路由组过滤、每个客户端协议一条网关条目（Claude Code `anthropic`、Codex `responses`、Qwen Code 等 `chat`；写 `useModelGatewayRoutes` 审计）以及“有网关条目的协议优先、其余协议回退到模型供应商”的规则见 [arch-model-gateway.md](arch-model-gateway.md#实例接入)。供应商的全部协议都由网关提供时不再下发（`anthropic` 只服务 Claude Code；`openai` 同时服务 Codex 与 Qwen Code），直接注入的 Key 也不解密。下面是实例侧的处理：
 
 - Runtime Agent 的 `Expand` 按 T3 Provider 实例展开（`resolveModelSources`）：每个实例取所用协议的来源，网关条目优先于同协议的供应商；同类型的供应商或同协议的网关条目重复时拒绝配置。
-- Runtime Agent 写入 T3 设置时，若默认模型或标题生成、源码写入、评审指南等辅助模型选择不在该 Provider 实例下发的模型列表中，就改为列表中的第一个模型；仍在列表内的成员选择保持不变，空列表不改动。该规则同时适用于 `/p/` 代换与 `/m/` 模型网关。
+- Runtime Agent 写入 T3 设置时，若默认模型或标题生成、源码写入、评审指南等辅助模型选择不在该 Provider 实例下发的模型列表中，就改为列表中的第一个模型；仍在列表内的成员选择保持不变，空列表不改动。设置中没有标题生成选择时，T3 按内置默认（`codex` 的 `gpt-6-luna`）解码；该默认不在下发的 Codex 模型列表中时，og-init 显式写入列表中的第一个模型（保留默认的 `reasoningEffort=low`），新实例的标题生成不会向 `/m/` 请求未下发的模型。该规则同时适用于 `/p/` 代换与 `/m/` 模型网关。
 - 模型变量保护：平台托管实例的模型时（凭据代换，或模型网关），`ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、`OPENAI_API_KEY` 中对应类型（`domain.ModelEnvType`）的 `env` 密钥不能绑定到实例（`domain.ValidBindingEnvName`，`INVALID_ARGUMENT`、`details.reason=managed_model_env`）。绑定时按项目可用的供应商（按能代换、能隔离估计下发方式；直接注入方式但租户不允许或实例在资源池上时也算托管）与路由组判断；直接注入或项目没有该类型的平台模型时允许（成员自带 Key）。迁移前已有的冲突绑定照常下发为密钥文件，启动时 `Expand` 不把它注入托管的变量。
 
 - Codex 平台绑定（M6 L 阶段 4，plan-model-gateway-plugins §7.1）：平台写入的 `providerInstances.codex.config` 固定 `setupMode=existing`（代换、模型网关与直接注入都一样），T3 的 `CodexDriver` 走非 managed 分支，使用 `config.toml` 中的托管供应商（`model_provider` 与 `model_providers.<平台键>`，base_url 指向回环模型端点）与占位凭据；T3 平台策略也会把残留的 `managed` 改写为 `existing`。`providerInstances` 每次启动整体替换，旧 managed 实例的设置不会保留。T3 managed 分支使用的 `ACCESS_TOKEN`（Token Sharing 供应商的 `env_key`）与 `T3CODE_CODEX_LAUNCH_ARGS` 在平台配置 Codex 时不进入 T3 进程环境：下发的同名变量被移除、同名 `env` 密钥不注入（Runtime Agent 日志给出不含值的警告）。
