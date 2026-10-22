@@ -243,5 +243,13 @@ go.work.sum
 *.pem
 *.key
 /server/ogctl
+# `go build ./cmd/<name>` 在 server/ 下生成的二进制（不入库）
+/server/egress
+/server/gateway
+/server/node
+/server/og-init
+/server/operator
+/server/runtime-agent
+/server/server
 /admin-web/test-results/
 /admin-web/playwright-report/
