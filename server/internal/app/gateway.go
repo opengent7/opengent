@@ -418,6 +418,8 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 			// 调用前持久的尝试记录（llm_attempts）：写不进去就不调用上游（503）；控制面的用量汇总周期任务把崩溃留下的
 			// dispatching 标为 unknown。
 			Attempts: llmUsage,
+			// 控制面的连接测试（`/internal/model-gateway/test`，只接受控制面证书）：与 `/m/` 相同的连接与凭据查询。
+			Connections: creds, TestTimeout: gateway.DefaultConnectionTestTimeout,
 		}
 		logger.Info("model gateway enabled on the credential proxy")
 	}

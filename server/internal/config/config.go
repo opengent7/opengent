@@ -181,6 +181,10 @@ type Tunnel struct {
 	// 不提供。CredentialPublicAddr 是实例访问它的 host:port，由控制面注入实例并隐式放行出站；为空时实例不使用代换。
 	CredentialListenAddr string `koanf:"credential_listen_addr"`
 	CredentialPublicAddr string `koanf:"credential_public_addr"`
+	// CredentialAddr 是控制面访问 Gateway 代换监听的 host:port（例如 Compose 中的 gateway:8446）：模型网关的连接测试
+	// （`:test`）经其内部端点 `/internal/model-gateway/test` 执行，以控制面的平台组件证书认证。只在控制面使用；为空或部署
+	// 未开启 model_gateway.enabled 时连接测试返回 UNAVAILABLE。
+	CredentialAddr string `koanf:"credential_addr"`
 	// K8sOperatorImage / K8sEgressImage 覆盖模式 B 集群内组件的镜像（默认为与平台同版本的公开镜像，D-052）。
 	K8sOperatorImage string `koanf:"k8s_operator_image"`
 	K8sEgressImage   string `koanf:"k8s_egress_image"`

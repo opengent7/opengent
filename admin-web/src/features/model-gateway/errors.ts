@@ -5,6 +5,7 @@ import { i18n } from "~/i18n";
 export type GatewayErrorContext =
   | "providerSave"
   | "providerDelete"
+  | "providerTest"
   | "accountSave"
   | "modelSave"
   | "modelDelete"

@@ -7090,6 +7090,43 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /model-gateway/providers/{provider}:test:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+    post:
+      operationId: testModelGatewayProvider
+      tags: [model-gateway]
+      summary: 测试模型网关连接
+      description: |
+        租户管理员。控制面没有到外部后端的出站路径，测试经 Gateway 的内部端点执行：Gateway 在租户作用域内读取连接与凭据（与 `/m/` 相同的
+        查询与用途校验，凭据只在 Gateway 内存中），调用连接插件的 `ValidateConnection` 与 `Health`（10 秒超时）。自有供应商使用第一个启用
+        的账户，外部连接使用推理凭据（管理凭据从不使用）。响应只有结果分类与耗时，不回显上游正文、地址或凭据；测试失败也是 `200`
+        （`ok: false` 与 `error_class`）。写审计 `testModelGatewayProvider`。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayConnectionTestResult"
+              example:
+                ok: false
+                error_class: auth
+                latency_ms: 95
+                checked_at: "2026-10-22T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /model-gateway/providers/{provider}/accounts:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -15432,6 +15469,29 @@ components:
           type: string
           format: date-time
         updated_at:
+          type: string
+          format: date-time
+    ModelGatewayConnectionTestResult:
+      type: object
+      description: 连接测试结果（只有分类与耗时，不含上游正文、地址与凭据）。
+      required: [ok, latency_ms, checked_at]
+      properties:
+        ok:
+          type: boolean
+        error_class:
+          type: string
+          description: |
+            失败分类，`ok` 为 `true` 时省略：`auth` 凭据被拒绝（401 / 403）、`rate_limited` 限流或额度用尽、`upstream_http` 上游其他失败状态、
+            `upstream_unreachable` 无法连接、`timeout` 超时、`bad_request` 上游拒绝探测请求、`unsupported` 插件不支持该连接、`unhealthy` 健康检查
+            未通过、`disabled` 连接已停用、`no_credential` 没有可用凭据（自有供应商没有启用的账户）、`no_address` 没有可用的上游地址、
+            `plugin_unavailable` Gateway 没有注册该插件、`internal` Gateway 内部错误。
+          enum: [auth, rate_limited, upstream_http, upstream_unreachable, timeout, bad_request, unsupported, unhealthy, disabled,
+            no_credential, no_address, plugin_unavailable, internal]
+        latency_ms:
+          type: integer
+          format: int64
+          description: 测试耗时（毫秒）
+        checked_at:
           type: string
           format: date-time
     ModelGatewayProviderList:

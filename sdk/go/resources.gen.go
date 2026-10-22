@@ -1841,6 +1841,18 @@ func (r *ModelGatewayResource) ListProviders(ctx context.Context, params *gen.Li
 	return resp.JSON200, nil
 }
 
+// TestProvider 调用 testModelGatewayProvider（POST /model-gateway/providers/{provider}:test）。
+func (r *ModelGatewayResource) TestProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayConnectionTestResult, error) {
+	resp, err := r.c.raw.TestModelGatewayProviderWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // UpdateAccount 调用 updateModelGatewayAccount（PATCH /model-gateway/providers/{provider}/accounts/{account}）。
 func (r *ModelGatewayResource) UpdateAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, account string, body gen.UpdateModelGatewayAccountJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
 	resp, err := r.c.raw.UpdateModelGatewayAccountWithResponse(ctx, provider, account, nil, body, reqEditors...)
@@ -3632,6 +3644,7 @@ var operationTable = map[string]struct {
 	"stopInstance":                  {"POST", "/instances/{instance}:stop", true},
 	"streamEvents":                  {"GET", "/events/stream", false},
 	"suspendTenant":                 {"POST", "/tenants/{tenant}:suspend", true},
+	"testModelGatewayProvider":      {"POST", "/model-gateway/providers/{provider}:test", true},
 	"testTenantSSO":                 {"POST", "/tenants/{tenant}/sso:test", true},
 	"transferInstance":              {"POST", "/instances/{instance}:transfer", true},
 	"unarchiveProject":              {"POST", "/projects/{project}:unarchive", true},

@@ -19,6 +19,7 @@ import {
   modelGatewayKeys,
 } from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
@@ -127,9 +128,10 @@ function ProvidersTable({ tenant }: ProvidersPageProps) {
     {
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
-      meta: { className: "w-32 text-right" },
+      meta: { className: "w-64 text-right" },
       cell: ({ row }) => (
         <div className="flex justify-end gap-1">
+          <ConnectionTestButton provider={row.original} variant="ghost" />
           <Button variant="ghost" size="sm" onClick={() => setEditing(row.original)}>
             {t("common:actions.edit")}
           </Button>

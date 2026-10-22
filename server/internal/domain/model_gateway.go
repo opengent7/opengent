@@ -81,6 +81,26 @@ const (
 	SecretPurposeBackendManagement  = "backend_management"
 )
 
+// 连接测试（`:test`，经 Gateway 内部端点执行）的失败分类：只有类别，不含上游正文、地址与凭据。前几项与插件错误分类
+// （modelgateway.ErrorClass）同名。
+//
+//nolint:gosec // G101: 分类名称，不是凭据
+const (
+	GatewayTestAuth                = "auth"
+	GatewayTestRateLimited         = "rate_limited"
+	GatewayTestUpstreamHTTP        = "upstream_http"
+	GatewayTestUpstreamUnreachable = "upstream_unreachable"
+	GatewayTestTimeout             = "timeout"
+	GatewayTestBadRequest          = "bad_request"
+	GatewayTestUnsupported         = "unsupported"
+	GatewayTestUnhealthy           = "unhealthy"
+	GatewayTestDisabled            = "disabled"
+	GatewayTestNoCredential        = "no_credential"
+	GatewayTestNoAddress           = "no_address"
+	GatewayTestPluginUnavailable   = "plugin_unavailable"
+	GatewayTestInternal            = "internal"
+)
+
 // ErrInvalidModelGateway 包装模型网关字段的校验错误。
 var ErrInvalidModelGateway = errors.New("invalid model gateway configuration")
 

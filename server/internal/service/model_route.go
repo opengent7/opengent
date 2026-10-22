@@ -211,3 +211,61 @@ func (s *CredentialService) ModelCredential(ctx context.Context, tenantID, provi
 	clear(key)
 	return cred, nil
 }
+
+var _ gateway.ModelConnectionResolver = (*CredentialService)(nil)
+
+// ModelConnectionProbe 实现 gateway.ModelConnectionResolver（连接测试 `:test`）：在租户作用域内读取连接的当前配置，与 `/m/` 使用
+// 同一组查询（ListModelRouteProviders / ListModelRouteAccounts）与同一个推理地址规则；自有供应商取第一个启用且有凭据的账户。
+// 不返回凭据（由 Gateway 随后经 ModelCredential 解密）。
+func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, providerID string) (gateway.ModelConnectionProbe, error) {
+	var out gateway.ModelConnectionProbe
+	if tenantID == "" || providerID == "" {
+		return out, gateway.ErrModelConnectionNotFound
+	}
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		rows, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: []string{providerID}})
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return gateway.ErrModelConnectionNotFound
+		}
+		p := rows[0]
+		out = gateway.ModelConnectionProbe{
+			PluginKey: p.PluginKey, External: p.ProviderKind == domain.GatewayKindExternal,
+			Active: p.Status == domain.GatewayStatusActive, Protocol: probeProtocol(p),
+		}
+		if base, ok := gatewayBaseURL(p); ok {
+			out.BaseURL = base
+		}
+		if out.External {
+			return nil
+		}
+		accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: []string{providerID}})
+		if err != nil {
+			return err
+		}
+		if len(accounts) > 0 {
+			out.AccountID = accounts[0].ID
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, gateway.ErrModelConnectionNotFound) {
+		return gateway.ModelConnectionProbe{}, fmt.Errorf("load model gateway connection %s: %w", providerID, err)
+	}
+	return out, err
+}
+
+// probeProtocol is the protocol a connection test probes with: an Anthropic upstream speaks Anthropic, other
+// native upstreams the OpenAI-compatible API; an external connection leaves it to the connector (its
+// backend's first protocol).
+func probeProtocol(p sqlc.ListModelRouteProvidersRow) wire.Protocol {
+	switch {
+	case p.ProviderKind == domain.GatewayKindExternal:
+		return ""
+	case p.UpstreamProvider == domain.UpstreamAnthropic:
+		return wire.Anthropic
+	default:
+		return wire.Chat
+	}
+}

@@ -6,6 +6,7 @@ import { tenantKeys } from "~/features/tenants/api";
 
 export type GatewayProvider = components["schemas"]["ModelGatewayProvider"];
 export type GatewayAccount = components["schemas"]["ModelGatewayAccount"];
+export type ConnectionTestResult = components["schemas"]["ModelGatewayConnectionTestResult"];
 export type CatalogEntry = components["schemas"]["ModelCatalogEntry"];
 export type RouteGroup = components["schemas"]["ModelRouteGroup"];
 export type RouteMember = components["schemas"]["ModelRouteMember"];

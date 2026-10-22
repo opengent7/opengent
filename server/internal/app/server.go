@@ -31,6 +31,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	apphttp "github.com/opengent7/opengent/server/internal/http"
 	"github.com/opengent7/opengent/server/internal/http/handler"
 	"github.com/opengent7/opengent/server/internal/i18n"
@@ -359,6 +360,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	// 实例主动隧道（M2 U3）：为 access=instance-tunnel 的目标签发引导令牌，注册服务兑换令牌签发实例证书。
 	instanceTunnels := service.NewInstanceTunnelService(db, clk, install, logger.With("component", "instance-tunnel"))
+	modelGateway, err := buildModelGateway(cfg, db, ca, rec, box, logger)
+	if err != nil {
+		return nil, err
+	}
 	lc, err := buildLifecycle(cfg, db, ca, rec, instanceConfig, instanceTunnels.BootstrapEnv, logger)
 	if err != nil {
 		return nil, err
@@ -436,7 +441,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Instances:     instances,
 
 		ModelProviders:    providers,
-		ModelGateway:      service.NewModelGatewayService(db, rec, box),
+		ModelGateway:      modelGateway,
 		ModelRouteGroups:  service.NewModelRouteGroupService(db, rec, clk),
 		Secrets:           service.NewSecretService(db, rec, box),
 		Snapshots:         snapshots,
@@ -508,6 +513,24 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
 	return &Server{TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
+}
+
+// buildModelGateway 组装模型网关管理服务。部署开启模型网关、配置了 tunnel.credential_addr 与平台 CA 时，连接测试（`:test`）
+// 以控制面的平台组件证书经 Gateway 代换监听的内部端点执行；否则返回 UNAVAILABLE。
+func buildModelGateway(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, error) {
+	s := service.NewModelGatewayService(db, rec, box)
+	if !cfg.ModelGateway.Enabled {
+		return s, nil
+	}
+	if cfg.Tunnel.CredentialAddr == "" || ca == nil {
+		logger.Warn("model gateway connection tests are unavailable: tunnel.credential_addr or the platform CA is not configured")
+		return s, nil
+	}
+	cert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, 90*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	return s.WithConnectionTester(gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca)), nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

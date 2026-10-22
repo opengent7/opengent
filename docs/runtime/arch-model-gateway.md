@@ -1,8 +1,8 @@
 # 模型网关
 
 > 状态：有效
-> 最后核对：2026-10-22（T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
-> 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/config/config.go、server/internal/service/model_route.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/service/model_gateway_instance.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/domain/model_gateway.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/runtimeagent/model.go、server/api/openapi.yaml、admin-web/src/features/model-gateway/、admin-web/src/features/usage/、deploy/helm/opengent/
+> 最后核对：2026-10-22（连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
+> 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/config/config.go、server/internal/service/model_route.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/service/model_gateway_instance.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/domain/model_gateway.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/runtimeagent/model.go、server/api/openapi.yaml、admin-web/src/features/model-gateway/、admin-web/src/features/usage/、deploy/helm/opengent/、server/internal/gateway/modelgateway_probe.go、server/internal/gateway/modelgateway_probe_client.go
 
 模型网关让实例内的 Agent 经租户发布的**路由组**使用模型：成员不持有任何上游 Key，Gateway 按对外模型名解析路由、在自有内核与外部后端之间失败切换，并按请求记账。实施方案与剩余工作见 [plan-model-gateway-plugins.md](../design/plan-model-gateway-plugins.md)；决策见 D-057、D-059、D-076、D-077、D-078。单连接的凭据代换（`/p/`）见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)，账本口径见 [spec-usage-metering.md](spec-usage-metering.md#模型请求)，管理员操作见 [guide-admin-tenant.md](guide-admin-tenant.md#模型网关与模型路由组)。
 
@@ -39,6 +39,17 @@ flowchart LR
 
 发布校验：成员的连接存在且启用、项目范围覆盖路由组、目录条目启用并支持所选协议，否则 `INVALID_STATE`（带 `member_index`）。管理接口（tag `model-gateway`、`model-route-groups`）只授予租户管理员（超级管理员按租户管理员），其他角色 `403`、其他租户 `404`。
 
+## 连接测试
+
+`POST /model-gateway/providers/{id}:test`（`testModelGatewayProvider`，租户管理员）测试一个连接。控制面没有到外部后端与上游供应商的出站路径，也不持有上游凭据，测试在 Gateway 上执行：
+
+1. 控制面确认连接属于当前租户（否则 `404`），以控制面的平台组件证书（URI SAN `opengent://platform/control-plane`）经 mTLS 调用 Gateway 代换监听上的内部端点 `POST /internal/model-gateway/test`（请求体只有 `tenant_id` 与 `provider_id`）。控制面访问地址为 `tunnel.credential_addr`（Compose `gateway:8446`；Helm 为集群内的 `{release}-gateway-control:8446`，只在 `tunnel.credentialPublicAddr` 非空时提供）。
+2. Gateway 只接受控制面证书（实例证书、Gateway 自己的平台组件证书都是 `403`）；`model_gateway.enabled` 关闭时该路径与未知路径相同为 `404`。在请求的租户作用域内用与 `/m/` 相同的查询读取连接与凭据（`ListModelRouteProviders` / `ListModelRouteAccounts`，凭据经 `ModelCredential` 按密钥用途解密，只在内存中）：自有供应商用第一个启用且有凭据的账户（Anthropic 上游以 Anthropic 协议、其他以 OpenAI 兼容协议探测），外部连接用推理凭据（管理凭据从不使用）。
+3. 在 10 秒内先调用插件的 `ValidateConnection`，通过后再调用 `Health`（四个插件都是读 `GET /v1/models`）。停用的连接、未注册的插件、没有地址或没有可用账户时不发请求。
+4. 结果只有 `ok`、`error_class`、`latency_ms`、`checked_at`：`error_class` 为 `auth`、`rate_limited`、`upstream_http`、`upstream_unreachable`、`timeout`、`bad_request`、`unsupported`、`unhealthy`、`disabled`、`no_credential`、`no_address`、`plugin_unavailable`、`internal`。上游正文、地址与凭据不回显，也不进入日志与审计；测试失败仍是 `200`。控制面写审计 `testModelGatewayProvider`（参数只有结果分类与耗时）。
+
+部署未开启模型网关、没有配置 `tunnel.credential_addr` 或 Gateway 不可达时返回 `UNAVAILABLE`。测试不经路由、不写账本与尝试记录，也不改变路由状态（冷却、粘连）。
+
 ## 请求流程
 
 每个 `/m/` 请求（`gateway/modelgateway.go`）：
@@ -73,7 +84,7 @@ flowchart LR
 | `new-api`（v1.0.0-rc.44） | 令牌无效 / 禁用 / 过期 / 用尽 401、无权访问模型或额度不足 403 → 凭据被拒；没有可用渠道（含未知模型）503 → 可切换；渠道上游状态码透传（429 → 限流，不转发 `Retry-After`）。令牌原样发送，不要保存带渠道后缀的令牌 | `DEBUG=false`、`ERROR_LOG_ENABLED=false`、`--log-dir=`、`RetryTimes=0` | 假渠道冒烟通过；**BLOCKED**：上游错误消息与非 JSON 错误体写到标准输出，无配置可关 |
 | `sub2api`（0.2.16） | `INVALID_API_KEY` / `API_KEY_DISABLED` 401 与过期、余额不足、无订阅 403 → 凭据被拒；Key 额度用完与订阅窗口 / RPM 超限 429 → 限流；没有可用账户 503 与上游切换耗尽 502 → 可切换；group 不允许的模型 404 → 请求不合法。等待账户槽位时先回 200 与 ping，之后的失败只能以流内错误结束，不再切换 | Prompt Audit 关闭、`gateway.log_upstream_error_body: false`、`ops.enabled: false`、`log.output.to_file: false`、`gateway.max_account_switches: 1`；槽位等待短于 OpenGent 请求期限 | fixture 通过、真实冒烟 **NOT RUN**（需要管理员确认合规承诺）；**BLOCKED**：上游错误正文写日志并落入其 `ops_system_logs` 表 |
 
-BLOCKED 表示代码已可路由，但在外部后端修复或运维接受替代条件前，只用于开发与隔离验证，不承载成员流量（待确认项见 plan §2.4、§6.4）；这是告知性状态，服务端不据此拒绝路由。所有外部连接都没有真实订阅账户与真实模型调用的验收；连接测试接口（`:test`）未实现。
+BLOCKED 表示代码已可路由，但在外部后端修复或运维接受替代条件前，只用于开发与隔离验证，不承载成员流量（待确认项见 plan §2.4、§6.4）；这是告知性状态，服务端不据此拒绝路由。所有外部连接都没有真实订阅账户与真实模型调用的验收；连接测试（`:test`，见上文）只验证推理凭据与 `GET /v1/models`，不代表模型调用可用。
 
 ## 实例接入
 
@@ -110,9 +121,11 @@ Gateway 配置（`OPENGENT_` 前缀、`__` 表示层级，启动时校验）：
 | `model_gateway.account_max_concurrency` / `account_max_rpm` | `0` / `0` | 账户未设置限额时的默认值，0 为不限（0–1000 / 0–10000） |
 | `model_gateway.affinity_ttl` | `1h` | 会话粘连的保持时间 |
 
+控制面另读 `tunnel.credential_addr`（为空时连接测试返回 `UNAVAILABLE`）。
+
 - 部署：Compose 以 `OPENGENT_MODEL_GATEWAY__ENABLED`（默认 `false`）同时打开控制面与 Gateway，真实模型验收见 [ops-deploy-compose.md](ops-deploy-compose.md)（`E2E_MODEL_GATEWAY=1`）。平台 Helm Chart 用 `modelGateway.*`（`enabled` 同时下发给控制面与 Gateway，其余只给 Gateway），打开但 `tunnel.credentialPublicAddr` 为空时渲染失败，见 [ops-deploy-helm.md](ops-deploy-helm.md)。
 - 发布与回滚：镜像、配置默认值、迁移顺序（含旧版本小时汇总在滚动升级期间失败的说明）、回滚（关闭开关即回到 `404`，实例在下一次启动类操作时回退到模型供应商；数据库回退用各迁移的 down）与外部 connector 兼容性的检查项见 [ops-deploy-helm.md](ops-deploy-helm.md#发布检查模型网关m6-l)。Admin Web 在外部连接的新建 / 编辑对话框与详情页显示上表的锁定版本、不支持的管理能力与 BLOCKED 原因（静态表 `admin-web/src/features/model-gateway/connectorCompat.ts`，升级 connector 时同步修改）。
 - 自有内核随 Gateway 镜像发布，不需要部署原版 Magpie；上游同步与本地补丁记录在 `server/internal/modelgateway/UPSTREAM.md`。
 - 外部后端由服务运维方独立部署与升级（New API 为 AGPL-3.0、Sub2API 为 LGPL-3.0，OpenGent 只经 HTTP 调用、不分发其镜像），必须满足上表的部署条件；Gateway 到外部后端与上游供应商的出站由部署网络控制，不经实例的 `opengent-egress`。
 - 多副本时路由、冷却、粘连与账户限额按副本各自计算（不共享），限额实际是“每副本”上限。
-- 排障：`/m/` 全部 `404` 时先确认 `model_gateway.enabled`；模型不可用 `404` 查路由组是否发布且允许实例项目；`503` 查连接 / 目录条目 / 账户是否启用、插件是否注册；外部连接 `401` / `403` 先查推理凭据与外部平台中该令牌的分组与额度。
+- 排障：`/m/` 全部 `404` 时先确认 `model_gateway.enabled`；模型不可用 `404` 查路由组是否发布且允许实例项目；`503` 查连接 / 目录条目 / 账户是否启用、插件是否注册；外部连接 `401` / `403` 先查推理凭据与外部平台中该令牌的分组与额度。连接测试返回 `UNAVAILABLE` 时查控制面的 `model_gateway.enabled` 与 `tunnel.credential_addr`、Gateway 的 8446 是否可从控制面访问。

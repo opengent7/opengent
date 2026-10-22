@@ -20,6 +20,7 @@ import {
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { AccountsTable } from "~/features/model-gateway/components/AccountsTable";
 import { CatalogTable } from "~/features/model-gateway/components/CatalogTable";
+import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
@@ -96,7 +97,8 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
             {t(`modelGateway:plugins.${p.plugin_key}`)}
           </span>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <ConnectionTestButton provider={p} showResult />
           <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
             {t("common:actions.edit")}
           </Button>
