@@ -14,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
@@ -25,14 +26,75 @@ import (
 // ModelGatewayService 管理模型网关的自有供应商配置、外部连接、账户与模型目录（M6 L 阶段 1，plan-model-gateway-plugins.md
 // §5.1、§8）。凭据保存为模型网关用途的租户级 api_key 密钥（信封加密，只写不读），接口只返回末 4 位；本服务不接入请求路由。
 type ModelGatewayService struct {
-	store Store
-	audit *audit.Recorder
-	box   *secret.Box
+	store  Store
+	audit  *audit.Recorder
+	box    *secret.Box
+	tester ModelConnectionTester
 }
 
 // NewModelGatewayService 创建 ModelGatewayService。
 func NewModelGatewayService(s Store, rec *audit.Recorder, box *secret.Box) *ModelGatewayService {
 	return &ModelGatewayService{store: s, audit: rec, box: box}
+}
+
+// ModelConnectionTester 经 Gateway 测试连接（*gateway.ConnectionTestClient 满足）：控制面没有到外部后端的出站路径，也不持有
+// 上游凭据，测试在 Gateway 上执行。
+type ModelConnectionTester interface {
+	TestModelConnection(ctx context.Context, tenantID, providerID string) (gateway.ConnectionTestResult, error)
+}
+
+// WithConnectionTester 设置连接测试的执行方（部署开启模型网关且配置了 tunnel.credential_addr 时由 app 注入）；未设置时
+// TestProvider 返回 UNAVAILABLE。
+func (s *ModelGatewayService) WithConnectionTester(t ModelConnectionTester) *ModelGatewayService {
+	s.tester = t
+	return s
+}
+
+// errGatewayTestUnavailable 是部署未开启模型网关或 Gateway 不可达时的错误。
+var errGatewayTestUnavailable = errs.New(errs.CodeUnavailable, "the model gateway is not available for connection tests")
+
+// TestProvider 测试供应商配置或外部连接（租户管理员，`:test`）：确认连接属于当前租户（否则 404）后经 Gateway 测试，写审计
+// testModelGatewayProvider（参数只有结果分类与耗时，不含凭据与上游信息）。测试失败（凭据被拒、不可达等）不是错误，结果在
+// ConnectionTestResult 中；部署未开启模型网关或 Gateway 不可达时返回 UNAVAILABLE。
+func (s *ModelGatewayService) TestProvider(ctx context.Context, id string) (gateway.ConnectionTestResult, error) {
+	var out gateway.ConnectionTestResult
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return out, err
+	}
+	if err := authz.CanTenant(p, authz.ModelGatewayManage); err != nil {
+		return out, fmt.Errorf("model gateway: %w", err)
+	}
+	if s.tester == nil {
+		return out, errGatewayTestUnavailable
+	}
+	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		_, err := loadGatewayProvider(ctx, q, sc.TenantID, id, false)
+		return err
+	}); err != nil {
+		return out, fmt.Errorf("model gateway: %w", err)
+	}
+	out, err = s.tester.TestModelConnection(ctx, sc.TenantID, id)
+	switch {
+	case errors.Is(err, gateway.ErrModelConnectionNotFound):
+		// deleted between the check and the test
+		return out, errs.NotFound("model gateway provider")
+	case err != nil:
+		return out, errs.Wrap(errs.CodeUnavailable, errGatewayTestUnavailable.Message, err)
+	}
+	params := map[string]any{"ok": out.OK, "latency_ms": out.LatencyMS}
+	if out.ErrorClass != "" {
+		params["error_class"] = out.ErrorClass
+	}
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "testModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: params,
+		})
+	}); err != nil {
+		return gateway.ConnectionTestResult{}, fmt.Errorf("model gateway: %w", err)
+	}
+	return out, nil
 }
 
 // Page 是一页结果。

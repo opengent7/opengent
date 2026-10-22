@@ -95,6 +95,29 @@
       "backendVersion": "后端版本"
     }
   },
+  "connectionTest": {
+    "button": "测试连接",
+    "ok": "{name}：连接正常",
+    "failed": "{name}：连接测试未通过",
+    "latency": "耗时 {ms} 毫秒",
+    "resultOk": "连接正常（{ms} 毫秒）",
+    "checkedAt": "· 测试于 {time}",
+    "classes": {
+      "auth": "凭据被拒绝（401 / 403），请检查 Key 是否有效",
+      "rate_limited": "被限流或额度已用尽",
+      "upstream_http": "上游返回了错误状态",
+      "upstream_unreachable": "无法连接上游",
+      "timeout": "测试超时（10 秒）",
+      "bad_request": "上游拒绝了探测请求",
+      "unsupported": "插件不支持该连接的配置",
+      "unhealthy": "健康检查未通过",
+      "disabled": "连接已停用，未测试",
+      "no_credential": "没有可用凭据（自有供应商需要至少一个启用的账户）",
+      "no_address": "没有可用的上游地址",
+      "plugin_unavailable": "Gateway 没有该插件",
+      "internal": "Gateway 内部错误"
+    }
+  },
   "accounts": {
     "create": "添加账户",
     "edit": "编辑 {name}",
@@ -307,6 +330,9 @@
       "INVALID_STATE": "草稿不满足发布条件：成员的连接要存在且启用、项目范围要覆盖路由组的可用项目、模型目录条目要启用并支持所选协议；已停用的路由组要先启用。",
       "INVALID_STATE_MEMBER": "第 {n} 个成员不满足发布条件：连接要存在且启用、项目范围要覆盖路由组的可用项目、模型目录条目要启用并支持所选协议。",
       "INVALID_ARGUMENT": "草稿不完整（例如没有成员），不能发布。"
+    },
+    "providerTest": {
+      "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法测试连接。"
     }
   },
   "compat": {

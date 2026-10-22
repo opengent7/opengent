@@ -152,7 +152,8 @@ spec:
       port: {{ .Values.service.http.port }}
       targetPort: http
 ---
-# NodeControlService：只供控制面在集群内访问（mTLS，平台组件证书）。
+# NodeControlService 与模型网关连接测试端点（代换监听 8446 的 /internal/model-gateway/test）：只供控制面在集群内访问
+# （mTLS，平台组件证书）。
 apiVersion: v1
 kind: Service
 metadata:
@@ -168,6 +169,11 @@ spec:
     - name: control
       port: 8445
       targetPort: control
+    {{- if .Values.tunnel.credentialPublicAddr }}
+    - name: credentials
+      port: 8446
+      targetPort: credentials
+    {{- end }}
 ---
 # Tunnel Hub（TCP，节点 mTLS）：节点从集群外访问，地址写入 tunnel.hubPublicAddr。
 apiVersion: v1

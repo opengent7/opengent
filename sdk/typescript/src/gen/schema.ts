@@ -3677,6 +3677,36 @@ export interface paths {
     patch: operations["updateModelGatewayProvider"];
     trace?: never;
   };
+  "/model-gateway/providers/{provider}:test": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 测试模型网关连接
+     * @description 租户管理员。控制面没有到外部后端的出站路径，测试经 Gateway 的内部端点执行：Gateway 在租户作用域内读取连接与凭据（与 `/m/` 相同的
+     *     查询与用途校验，凭据只在 Gateway 内存中），调用连接插件的 `ValidateConnection` 与 `Health`（10 秒超时）。自有供应商使用第一个启用
+     *     的账户，外部连接使用推理凭据（管理凭据从不使用）。响应只有结果分类与耗时，不回显上游正文、地址或凭据；测试失败也是 `200`
+     *     （`ok: false` 与 `error_class`）。写审计 `testModelGatewayProvider`。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+     */
+    post: operations["testModelGatewayProvider"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}/accounts": {
     parameters: {
       query?: never;
@@ -7712,6 +7742,38 @@ export interface components {
       created_at: string;
       /** Format: date-time */
       updated_at: string;
+    };
+    /** @description 连接测试结果（只有分类与耗时，不含上游正文、地址与凭据）。 */
+    ModelGatewayConnectionTestResult: {
+      ok: boolean;
+      /**
+       * @description 失败分类，`ok` 为 `true` 时省略：`auth` 凭据被拒绝（401 / 403）、`rate_limited` 限流或额度用尽、`upstream_http` 上游其他失败状态、
+       *     `upstream_unreachable` 无法连接、`timeout` 超时、`bad_request` 上游拒绝探测请求、`unsupported` 插件不支持该连接、`unhealthy` 健康检查
+       *     未通过、`disabled` 连接已停用、`no_credential` 没有可用凭据（自有供应商没有启用的账户）、`no_address` 没有可用的上游地址、
+       *     `plugin_unavailable` Gateway 没有注册该插件、`internal` Gateway 内部错误。
+       * @enum {string}
+       */
+      error_class?:
+        | "auth"
+        | "rate_limited"
+        | "upstream_http"
+        | "upstream_unreachable"
+        | "timeout"
+        | "bad_request"
+        | "unsupported"
+        | "unhealthy"
+        | "disabled"
+        | "no_credential"
+        | "no_address"
+        | "plugin_unavailable"
+        | "internal";
+      /**
+       * Format: int64
+       * @description 测试耗时（毫秒）
+       */
+      latency_ms: number;
+      /** Format: date-time */
+      checked_at: string;
     };
     ModelGatewayProviderList: {
       items: components["schemas"]["ModelGatewayProvider"][];
@@ -16295,6 +16357,46 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  testModelGatewayProvider: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 测试结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": false,
+           *       "error_class": "auth",
+           *       "latency_ms": 95,
+           *       "checked_at": "2026-10-22T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayConnectionTestResult"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
       503: components["responses"]["Error"];
     };
   };

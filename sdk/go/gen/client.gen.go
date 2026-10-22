@@ -1698,6 +1698,57 @@ func (e ModelGatewayAccountStatus) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayConnectionTestResultErrorClass.
+const (
+	ModelGatewayConnectionTestResultErrorClassAuth                ModelGatewayConnectionTestResultErrorClass = "auth"
+	ModelGatewayConnectionTestResultErrorClassBadRequest          ModelGatewayConnectionTestResultErrorClass = "bad_request"
+	ModelGatewayConnectionTestResultErrorClassDisabled            ModelGatewayConnectionTestResultErrorClass = "disabled"
+	ModelGatewayConnectionTestResultErrorClassInternal            ModelGatewayConnectionTestResultErrorClass = "internal"
+	ModelGatewayConnectionTestResultErrorClassNoAddress           ModelGatewayConnectionTestResultErrorClass = "no_address"
+	ModelGatewayConnectionTestResultErrorClassNoCredential        ModelGatewayConnectionTestResultErrorClass = "no_credential"
+	ModelGatewayConnectionTestResultErrorClassPluginUnavailable   ModelGatewayConnectionTestResultErrorClass = "plugin_unavailable"
+	ModelGatewayConnectionTestResultErrorClassRateLimited         ModelGatewayConnectionTestResultErrorClass = "rate_limited"
+	ModelGatewayConnectionTestResultErrorClassTimeout             ModelGatewayConnectionTestResultErrorClass = "timeout"
+	ModelGatewayConnectionTestResultErrorClassUnhealthy           ModelGatewayConnectionTestResultErrorClass = "unhealthy"
+	ModelGatewayConnectionTestResultErrorClassUnsupported         ModelGatewayConnectionTestResultErrorClass = "unsupported"
+	ModelGatewayConnectionTestResultErrorClassUpstreamHttp        ModelGatewayConnectionTestResultErrorClass = "upstream_http"
+	ModelGatewayConnectionTestResultErrorClassUpstreamUnreachable ModelGatewayConnectionTestResultErrorClass = "upstream_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayConnectionTestResultErrorClass enum.
+func (e ModelGatewayConnectionTestResultErrorClass) Valid() bool {
+	switch e {
+	case ModelGatewayConnectionTestResultErrorClassAuth:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassBadRequest:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassDisabled:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassInternal:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassNoAddress:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassNoCredential:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassPluginUnavailable:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassRateLimited:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassTimeout:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassUnhealthy:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassUnsupported:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassUpstreamHttp:
+		return true
+	case ModelGatewayConnectionTestResultErrorClassUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayProviderPluginKey.
 const (
 	ModelGatewayProviderPluginKeyCliproxyapi ModelGatewayProviderPluginKey = "cliproxyapi"
@@ -1937,19 +1988,19 @@ func (e NativeAuthorizationRequestCodeChallengeMethod) Valid() bool {
 
 // Defines values for NodeFirewallStatus.
 const (
-	Healthy   NodeFirewallStatus = "healthy"
-	Unhealthy NodeFirewallStatus = "unhealthy"
-	Unknown   NodeFirewallStatus = "unknown"
+	NodeFirewallStatusHealthy   NodeFirewallStatus = "healthy"
+	NodeFirewallStatusUnhealthy NodeFirewallStatus = "unhealthy"
+	NodeFirewallStatusUnknown   NodeFirewallStatus = "unknown"
 )
 
 // Valid indicates whether the value is a known member of the NodeFirewallStatus enum.
 func (e NodeFirewallStatus) Valid() bool {
 	switch e {
-	case Healthy:
+	case NodeFirewallStatusHealthy:
 		return true
-	case Unhealthy:
+	case NodeFirewallStatusUnhealthy:
 		return true
-	case Unknown:
+	case NodeFirewallStatusUnknown:
 		return true
 	default:
 		return false
@@ -6069,6 +6120,27 @@ type ModelGatewayAccountList struct {
 	NextPageToken *string               `json:"next_page_token,omitempty"`
 }
 
+// ModelGatewayConnectionTestResult 连接测试结果（只有分类与耗时，不含上游正文、地址与凭据）。
+type ModelGatewayConnectionTestResult struct {
+	CheckedAt time.Time `json:"checked_at"`
+
+	// ErrorClass 失败分类，`ok` 为 `true` 时省略：`auth` 凭据被拒绝（401 / 403）、`rate_limited` 限流或额度用尽、`upstream_http` 上游其他失败状态、
+	// `upstream_unreachable` 无法连接、`timeout` 超时、`bad_request` 上游拒绝探测请求、`unsupported` 插件不支持该连接、`unhealthy` 健康检查
+	// 未通过、`disabled` 连接已停用、`no_credential` 没有可用凭据（自有供应商没有启用的账户）、`no_address` 没有可用的上游地址、
+	// `plugin_unavailable` Gateway 没有注册该插件、`internal` Gateway 内部错误。
+	ErrorClass *ModelGatewayConnectionTestResultErrorClass `json:"error_class,omitempty"`
+
+	// LatencyMs 测试耗时（毫秒）
+	LatencyMs int64 `json:"latency_ms"`
+	Ok        bool  `json:"ok"`
+}
+
+// ModelGatewayConnectionTestResultErrorClass 失败分类，`ok` 为 `true` 时省略：`auth` 凭据被拒绝（401 / 403）、`rate_limited` 限流或额度用尽、`upstream_http` 上游其他失败状态、
+// `upstream_unreachable` 无法连接、`timeout` 超时、`bad_request` 上游拒绝探测请求、`unsupported` 插件不支持该连接、`unhealthy` 健康检查
+// 未通过、`disabled` 连接已停用、`no_credential` 没有可用凭据（自有供应商没有启用的账户）、`no_address` 没有可用的上游地址、
+// `plugin_unavailable` Gateway 没有注册该插件、`internal` Gateway 内部错误。
+type ModelGatewayConnectionTestResultErrorClass string
+
 // ModelGatewayProvider 模型网关的自有供应商配置或外部模型网关连接（plan-model-gateway-plugins.md §5.1）。凭据只返回末 4 位。
 type ModelGatewayProvider struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
@@ -9148,6 +9220,15 @@ type GetModelCatalogEntryParams struct {
 
 // UpdateModelCatalogEntryParams defines parameters for UpdateModelCatalogEntry.
 type UpdateModelCatalogEntryParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// TestModelGatewayProviderParams defines parameters for TestModelGatewayProvider.
+type TestModelGatewayProviderParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -12580,6 +12661,17 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 	UpdateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TestModelGatewayProvider 测试模型网关连接
+	//
+	// 租户管理员。控制面没有到外部后端的出站路径，测试经 Gateway 的内部端点执行：Gateway 在租户作用域内读取连接与凭据（与 `/m/` 相同的
+	// 查询与用途校验，凭据只在 Gateway 内存中），调用连接插件的 `ValidateConnection` 与 `Health`（10 秒超时）。自有供应商使用第一个启用
+	// 的账户，外部连接使用推理凭据（管理凭据从不使用）。响应只有结果分类与耗时，不回显上游正文、地址或凭据；测试失败也是 `200`
+	// （`ok: false` 与 `error_class`）。写审计 `testModelGatewayProvider`。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:test (the `TestModelGatewayProvider` operationId).
+	TestModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListModelProviders 模型供应商列表
 	//
@@ -18227,6 +18319,27 @@ func (c *Client) UpdateModelCatalogEntryWithBody(ctx context.Context, provider M
 // Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 func (c *Client) UpdateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateModelCatalogEntryRequest(c.Server, provider, model, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestModelGatewayProvider 测试模型网关连接
+//
+// 租户管理员。控制面没有到外部后端的出站路径，测试经 Gateway 的内部端点执行：Gateway 在租户作用域内读取连接与凭据（与 `/m/` 相同的
+// 查询与用途校验，凭据只在 Gateway 内存中），调用连接插件的 `ValidateConnection` 与 `Health`（10 秒超时）。自有供应商使用第一个启用
+// 的账户，外部连接使用推理凭据（管理凭据从不使用）。响应只有结果分类与耗时，不回显上游正文、地址或凭据；测试失败也是 `200`
+// （`ok: false` 与 `error_class`）。写审计 `testModelGatewayProvider`。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+//
+// Corresponds with POST /model-gateway/providers/{provider}:test (the `TestModelGatewayProvider` operationId).
+func (c *Client) TestModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestModelGatewayProviderRequest(c.Server, provider, params)
 	if err != nil {
 		return nil, err
 	}
@@ -30424,6 +30537,64 @@ func NewUpdateModelCatalogEntryRequestWithBody(server string, provider ModelGate
 	return req, nil
 }
 
+// NewTestModelGatewayProviderRequest constructs an http.Request for the TestModelGatewayProvider method
+func NewTestModelGatewayProviderRequest(server string, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s:test", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelProvidersRequest constructs an http.Request for the ListModelProviders method
 func NewListModelProvidersRequest(server string, params *ListModelProvidersParams) (*http.Request, error) {
 	var err error
@@ -41062,6 +41233,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 	UpdateModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelCatalogEntryResp, error)
+
+	// TestModelGatewayProviderWithResponse 测试模型网关连接
+	//
+	// 租户管理员。控制面没有到外部后端的出站路径，测试经 Gateway 的内部端点执行：Gateway 在租户作用域内读取连接与凭据（与 `/m/` 相同的
+	// 查询与用途校验，凭据只在 Gateway 内存中），调用连接插件的 `ValidateConnection` 与 `Health`（10 秒超时）。自有供应商使用第一个启用
+	// 的账户，外部连接使用推理凭据（管理凭据从不使用）。响应只有结果分类与耗时，不回显上游正文、地址或凭据；测试失败也是 `200`
+	// （`ok: false` 与 `error_class`）。写审计 `testModelGatewayProvider`。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:test (the `TestModelGatewayProvider` operationId).
+	TestModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*TestModelGatewayProviderResp, error)
 
 	// ListModelProvidersWithResponse 模型供应商列表
 	//
@@ -52241,6 +52425,75 @@ func (r UpdateModelCatalogEntryResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateModelCatalogEntryResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type TestModelGatewayProviderResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayConnectionTestResult
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TestModelGatewayProviderResp) GetJSON200() *ModelGatewayConnectionTestResult {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r TestModelGatewayProviderResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r TestModelGatewayProviderResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r TestModelGatewayProviderResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r TestModelGatewayProviderResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r TestModelGatewayProviderResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r TestModelGatewayProviderResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TestModelGatewayProviderResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TestModelGatewayProviderResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -65204,6 +65457,25 @@ func (c *ClientWithResponses) UpdateModelCatalogEntryWithResponse(ctx context.Co
 	return ParseUpdateModelCatalogEntryResp(rsp)
 }
 
+// TestModelGatewayProviderWithResponse 测试模型网关连接
+//
+// 租户管理员。控制面没有到外部后端的出站路径，测试经 Gateway 的内部端点执行：Gateway 在租户作用域内读取连接与凭据（与 `/m/` 相同的
+// 查询与用途校验，凭据只在 Gateway 内存中），调用连接插件的 `ValidateConnection` 与 `Health`（10 秒超时）。自有供应商使用第一个启用
+// 的账户，外部连接使用推理凭据（管理凭据从不使用）。响应只有结果分类与耗时，不回显上游正文、地址或凭据；测试失败也是 `200`
+// （`ok: false` 与 `error_class`）。写审计 `testModelGatewayProvider`。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}:test (the `TestModelGatewayProvider` operationId).
+func (c *ClientWithResponses) TestModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*TestModelGatewayProviderResp, error) {
+	rsp, err := c.TestModelGatewayProvider(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestModelGatewayProviderResp(rsp)
+}
+
 // ListModelProvidersWithResponse 模型供应商列表
 //
 // 租户管理员。API Key 只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。.
@@ -75559,6 +75831,60 @@ func ParseUpdateModelCatalogEntryResp(rsp *http.Response) (*UpdateModelCatalogEn
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTestModelGatewayProviderResp parses an HTTP response from a TestModelGatewayProviderWithResponse call
+func ParseTestModelGatewayProviderResp(rsp *http.Response) (*TestModelGatewayProviderResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TestModelGatewayProviderResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayConnectionTestResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

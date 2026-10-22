@@ -1,0 +1,293 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi/cliproxyapitest"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api/sub2apitest"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+)
+
+const (
+	probeNativeKey = "sk-ant-PROBE-SECRET-NATIVE"
+	probeCPAKey    = "sk-cpa-PROBE-SECRET-CPA"
+	probeNewAPIKey = "napiPROBESECRETNEWAPI"
+	probeSub2Key   = "sk-s2a-PROBE-SECRET-SUB2"
+)
+
+// probeFake resolves the connections of tenant tnt_x only (any other tenant: not found) and their
+// credentials by provider/account.
+type probeFake struct {
+	conns map[string]ModelConnectionProbe
+	keys  map[string]string
+}
+
+func (f *probeFake) ModelConnectionProbe(_ context.Context, tenantID, providerID string) (ModelConnectionProbe, error) {
+	c, ok := f.conns[providerID]
+	if tenantID != "tnt_x" || !ok {
+		return ModelConnectionProbe{}, ErrModelConnectionNotFound
+	}
+	return c, nil
+}
+
+func (f *probeFake) ResolveModelRoute(context.Context, Upstream, string) (ModelRoute, error) {
+	return ModelRoute{}, ErrModelRouteNotFound
+}
+
+func (f *probeFake) ModelCredential(_ context.Context, tenantID, providerID, accountID string) (modelgateway.Credential, error) {
+	k, ok := f.keys[providerID+"/"+accountID]
+	if tenantID != "tnt_x" || !ok {
+		return modelgateway.Credential{}, ErrCredentialDenied
+	}
+	return modelgateway.Credential{Value: k}, nil
+}
+
+// probeNative is a fake Anthropic upstream: GET /v1/models answers 200 for the right key, 401 otherwise;
+// delay holds every answer.
+func probeNative(t *testing.T, delay time.Duration) *url.URL {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		switch {
+		case r.Method != http.MethodGet || r.URL.Path != "/v1/models":
+			http.NotFound(w, r)
+		case r.Header.Get("X-Api-Key") != probeNativeKey:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"message":"SECRET_UPSTREAM_ERROR"}}`)
+		default:
+			_, _ = io.WriteString(w, `{"data":[]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	return u
+}
+
+type probeEnv struct {
+	*credEnv
+	fake *probeFake
+}
+
+func newProbeEnv(t *testing.T) *probeEnv {
+	t.Helper()
+	up := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(up.Close)
+	e := newCredEnv(t, up, false)
+	fake := &probeFake{conns: map[string]ModelConnectionProbe{}, keys: map[string]string{}}
+	opt := connector.Options{Logger: e.proxy.Logger}
+	e.proxy.ModelGateway = &ModelGateway{
+		Routes: fake, Connections: fake, TestTimeout: 2 * time.Second,
+		Plugins: map[string]modelgateway.Plugin{
+			native.PluginKey:      native.New(native.Options{Logger: e.proxy.Logger}),
+			cliproxyapi.PluginKey: cliproxyapi.New(opt),
+			newapi.PluginKey:      newapi.New(opt),
+			sub2api.PluginKey:     sub2api.New(opt),
+		},
+	}
+	return &probeEnv{credEnv: e, fake: fake}
+}
+
+func (e *probeEnv) controlClient(t *testing.T, name string) *ConnectionTestClient {
+	t.Helper()
+	cert, err := e.ca.IssuePlatformClient(name, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewConnectionTestClient(strings.TrimPrefix(e.srv.URL, "https://"), "credentials.test", cert, e.ca)
+}
+
+func (e *probeEnv) post(t *testing.T, cert tls.Certificate, body string) (int, string) {
+	t.Helper()
+	resp, err := e.clientWith(cert).Post(e.srv.URL+ConnectionTestPath, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode, string(raw)
+}
+
+// TestConnectionTestRequiresControlPlaneCertificate：内部端点只接受控制面的平台组件证书——实例证书与 Gateway 自己的平台组件
+// 证书都是 403，不调用后端；只允许 POST 与完整的请求体；模型网关关闭时与未知路径一样 404（客户端视为 UNAVAILABLE）。
+func TestConnectionTestRequiresControlPlaneCertificate(t *testing.T) {
+	e := newProbeEnv(t)
+	e.fake.conns["mgw_1"] = ModelConnectionProbe{PluginKey: native.PluginKey, Active: true, BaseURL: probeNative(t, 0), Protocol: wire.Anthropic, AccountID: "mga_a"}
+	e.fake.keys["mgw_1/mga_a"] = probeNativeKey
+	body := `{"tenant_id":"tnt_x","provider_id":"mgw_1"}`
+	if status, _ := e.post(t, e.cert, body); status != http.StatusForbidden {
+		t.Fatalf("instance certificate: %d", status)
+	}
+	gw, err := e.ca.IssuePlatformClient("gateway", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := e.post(t, gw, body); status != http.StatusForbidden {
+		t.Fatalf("gateway certificate: %d", status)
+	}
+	cp, err := e.ca.IssuePlatformClient(ControlPlaneComponent, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := e.post(t, cp, `{"tenant_id":"tnt_x"}`); status != http.StatusBadRequest {
+		t.Fatalf("missing provider: %d %s", status, raw)
+	}
+	resp, err := e.clientWith(cp).Get(e.srv.URL + ConnectionTestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET: %d", resp.StatusCode)
+	}
+	res, err := e.controlClient(t, ControlPlaneComponent).TestModelConnection(context.Background(), "tnt_x", "mgw_1")
+	if err != nil || !res.OK || res.ErrorClass != "" || res.CheckedAt.IsZero() || res.LatencyMS < 0 {
+		t.Fatalf("control plane: %+v %v", res, err)
+	}
+
+	e.proxy.ModelGateway = nil
+	if _, err := e.controlClient(t, ControlPlaneComponent).TestModelConnection(context.Background(), "tnt_x", "mgw_1"); !errors.Is(err, ErrModelGatewayUnavailable) {
+		t.Fatalf("model gateway disabled: %v", err)
+	}
+}
+
+// TestConnectionTestScopesTenant：连接只在请求的租户作用域内查找——其他租户的连接与不存在的连接一样是 connection_not_found。
+func TestConnectionTestScopesTenant(t *testing.T) {
+	e := newProbeEnv(t)
+	e.fake.conns["mgw_1"] = ModelConnectionProbe{PluginKey: native.PluginKey, Active: true, BaseURL: probeNative(t, 0), Protocol: wire.Anthropic, AccountID: "mga_a"}
+	e.fake.keys["mgw_1/mga_a"] = probeNativeKey
+	c := e.controlClient(t, ControlPlaneComponent)
+	for _, tc := range []struct{ tenant, provider string }{{"tnt_other", "mgw_1"}, {"tnt_x", "mgw_missing"}} {
+		if _, err := c.TestModelConnection(context.Background(), tc.tenant, tc.provider); !errors.Is(err, ErrModelConnectionNotFound) {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+}
+
+// TestConnectionTestPlugins 覆盖四个插件各自的假后端：正确凭据 ok，错误凭据 auth；不发请求的情形（停用、未注册插件、没有地址、
+// 自有供应商没有账户、凭据已不可用）；后端超过测试上限时为 timeout。响应与日志不含凭据与上游错误正文。
+func TestConnectionTestPlugins(t *testing.T) {
+	e := newProbeEnv(t)
+	e.proxy.ModelGateway.TestTimeout = 300 * time.Millisecond
+	cpa := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{probeCPAKey}})
+	napi := newapitest.New(t, newapitest.Options{Tokens: []string{probeNewAPIKey}})
+	s2a := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{probeSub2Key}})
+	parse := func(raw string) *url.URL { u, _ := url.Parse(raw); return u }
+	nat := probeNative(t, 0)
+	conns := map[string]ModelConnectionProbe{
+		"mgw_native":   {PluginKey: native.PluginKey, Active: true, BaseURL: nat, Protocol: wire.Anthropic, AccountID: "mga_a"},
+		"mgw_native_x": {PluginKey: native.PluginKey, Active: true, BaseURL: nat, Protocol: wire.Anthropic, AccountID: "mga_wrong"},
+		"mgw_cpa":      {PluginKey: cliproxyapi.PluginKey, External: true, Active: true, BaseURL: parse(cpa.URL)},
+		"mgw_cpa_x":    {PluginKey: cliproxyapi.PluginKey, External: true, Active: true, BaseURL: parse(cpa.URL)},
+		"mgw_napi":     {PluginKey: newapi.PluginKey, External: true, Active: true, BaseURL: parse(napi.URL)},
+		"mgw_napi_x":   {PluginKey: newapi.PluginKey, External: true, Active: true, BaseURL: parse(napi.URL)},
+		"mgw_s2a":      {PluginKey: sub2api.PluginKey, External: true, Active: true, BaseURL: parse(s2a.URL)},
+		"mgw_s2a_x":    {PluginKey: sub2api.PluginKey, External: true, Active: true, BaseURL: parse(s2a.URL)},
+		"mgw_slow":     {PluginKey: native.PluginKey, Active: true, BaseURL: probeNative(t, 5*time.Second), Protocol: wire.Anthropic, AccountID: "mga_a"},
+		"mgw_off":      {PluginKey: cliproxyapi.PluginKey, External: true, Active: false, BaseURL: parse(cpa.URL)},
+		"mgw_unknown":  {PluginKey: "unregistered", External: true, Active: true, BaseURL: parse(cpa.URL)},
+		"mgw_noaddr":   {PluginKey: native.PluginKey, Active: true, Protocol: wire.Anthropic, AccountID: "mga_a"},
+		"mgw_noacct":   {PluginKey: native.PluginKey, Active: true, BaseURL: nat, Protocol: wire.Anthropic},
+		"mgw_revoked":  {PluginKey: cliproxyapi.PluginKey, External: true, Active: true, BaseURL: parse(cpa.URL)},
+	}
+	e.fake.conns = conns
+	for id, k := range map[string]string{
+		"mgw_native/mga_a": probeNativeKey, "mgw_native_x/mga_wrong": "sk-ant-WRONG", "mgw_slow/mga_a": probeNativeKey,
+		"mgw_cpa/": probeCPAKey, "mgw_cpa_x/": "sk-cpa-WRONG", "mgw_napi/": probeNewAPIKey, "mgw_napi_x/": "napiWRONG",
+		"mgw_s2a/": probeSub2Key, "mgw_s2a_x/": "sk-s2a-WRONG", "mgw_off/": probeCPAKey, "mgw_unknown/": probeCPAKey,
+		"mgw_noaddr/mga_a": probeNativeKey,
+	} {
+		e.fake.keys[id] = k
+	}
+	want := map[string]string{
+		"mgw_native": "", "mgw_native_x": domain.GatewayTestAuth,
+		"mgw_cpa": "", "mgw_cpa_x": domain.GatewayTestAuth,
+		"mgw_napi": "", "mgw_napi_x": domain.GatewayTestAuth,
+		"mgw_s2a": "", "mgw_s2a_x": domain.GatewayTestAuth,
+		"mgw_slow": domain.GatewayTestTimeout, "mgw_off": domain.GatewayTestDisabled,
+		"mgw_unknown": domain.GatewayTestPluginUnavailable, "mgw_noaddr": domain.GatewayTestNoAddress,
+		"mgw_noacct": domain.GatewayTestNoCredential, "mgw_revoked": domain.GatewayTestNoCredential,
+	}
+	c := e.controlClient(t, ControlPlaneComponent)
+	var all bytes.Buffer
+	for id, class := range want {
+		res, err := c.TestModelConnection(context.Background(), "tnt_x", id)
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if res.OK != (class == "") || res.ErrorClass != class || res.CheckedAt.IsZero() {
+			t.Errorf("%s: %+v, want %q", id, res, class)
+		}
+		if id == "mgw_slow" && res.LatencyMS > 3000 {
+			t.Errorf("timeout not bounded: %+v", res)
+		}
+		raw, _ := json.Marshal(res)
+		all.Write(raw)
+	}
+	all.WriteString(e.logs.String())
+	for _, s := range []string{probeNativeKey, probeCPAKey, probeNewAPIKey, probeSub2Key, "WRONG", "SECRET_UPSTREAM_ERROR", "127.0.0.1"} {
+		if strings.Contains(all.String(), s) {
+			t.Fatalf("%q leaked into the results or logs:\n%s", s, all.String())
+		}
+	}
+	// connectors probe with the inference key only, never the management channel
+	for _, r := range cpa.Requests() {
+		if strings.Contains(r.Path, "management") {
+			t.Errorf("CLIProxyAPI saw %+v", r)
+		}
+	}
+	if len(napi.Requests()) == 0 || len(s2a.Requests()) == 0 {
+		t.Fatal("the connectors were not probed")
+	}
+}
+
+// TestConnectionTestErrorClass 覆盖插件错误到测试分类的映射。
+func TestConnectionTestErrorClass(t *testing.T) {
+	ctx := context.Background()
+	expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer cancel()
+	cases := []struct {
+		ctx  context.Context
+		err  error
+		want string
+	}{
+		{ctx, modelgateway.NewError(modelgateway.ErrorAuth, 401, nil), domain.GatewayTestAuth},
+		{ctx, modelgateway.NewError(modelgateway.ErrorRateLimited, 429, nil), domain.GatewayTestRateLimited},
+		{ctx, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, 502, nil), domain.GatewayTestUpstreamHTTP},
+		{ctx, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, 0, nil), domain.GatewayTestUpstreamUnreachable},
+		{ctx, modelgateway.NewError(modelgateway.ErrorBadRequest, 404, nil), domain.GatewayTestBadRequest},
+		{ctx, modelgateway.ErrUnsupported, domain.GatewayTestUnsupported},
+		{ctx, fmt.Errorf("boom"), domain.GatewayTestInternal},
+		{expired, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, 0, nil), domain.GatewayTestTimeout},
+	}
+	for _, tc := range cases {
+		if got := testErrorClass(tc.ctx, tc.err); got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}

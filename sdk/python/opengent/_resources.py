@@ -141,6 +141,7 @@ from ._gen.models.model_catalog_entry import ModelCatalogEntry
 from ._gen.models.model_catalog_entry_list import ModelCatalogEntryList
 from ._gen.models.model_gateway_account import ModelGatewayAccount
 from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
+from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnectionTestResult
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_list import ModelGatewayProviderList
 from ._gen.models.model_provider import ModelProvider
@@ -797,6 +798,10 @@ from ._gen.api.model_gateway.list_model_gateway_accounts import (
 from ._gen.api.model_gateway.list_model_gateway_providers import (
     sync_detailed as _list_model_gateway_providers_sync,
     asyncio_detailed as _list_model_gateway_providers_async,
+)
+from ._gen.api.model_gateway.test_model_gateway_provider import (
+    sync_detailed as _test_model_gateway_provider_sync,
+    asyncio_detailed as _test_model_gateway_provider_async,
 )
 from ._gen.api.model_gateway.update_model_catalog_entry import (
     sync_detailed as _update_model_catalog_entry_sync,
@@ -2821,6 +2826,19 @@ class ModelGatewayResource:
                 client=self._c._raw,
                 page_size=page_size,
                 page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def test_provider(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayConnectionTestResult:
+        """testModelGatewayProvider（POST /model-gateway/providers/{provider}:test）。"""
+        return _ok(
+            _test_model_gateway_provider_sync(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
@@ -5618,6 +5636,19 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def test_provider(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayConnectionTestResult:
+        """testModelGatewayProvider（POST /model-gateway/providers/{provider}:test）。"""
+        return _ok(
+            await _test_model_gateway_provider_async(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def update_account(
         self,
         provider: str,
@@ -7032,6 +7063,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewayProvider": ("GET", "/model-gateway/providers/{provider}"),
     "updateModelGatewayProvider": ("PATCH", "/model-gateway/providers/{provider}"),
     "deleteModelGatewayProvider": ("DELETE", "/model-gateway/providers/{provider}"),
+    "testModelGatewayProvider": ("POST", "/model-gateway/providers/{provider}:test"),
     "listModelGatewayAccounts": ("GET", "/model-gateway/providers/{provider}/accounts"),
     "createModelGatewayAccount": ("POST", "/model-gateway/providers/{provider}/accounts"),
     "getModelGatewayAccount": ("GET", "/model-gateway/providers/{provider}/accounts/{account}"),

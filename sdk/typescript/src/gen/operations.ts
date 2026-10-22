@@ -518,6 +518,11 @@ export const operations = {
       path: "/model-gateway/providers",
       operationId: "listModelGatewayProviders",
     },
+    testProvider: {
+      method: "post",
+      path: "/model-gateway/providers/{provider}:test",
+      operationId: "testModelGatewayProvider",
+    },
     updateAccount: {
       method: "patch",
       path: "/model-gateway/providers/{provider}/accounts/{account}",

@@ -91,6 +91,10 @@ type ModelGateway struct {
 	// Attempts 持久化每次上游尝试（调用前写 dispatching，结束后写终态）；写入失败时拒绝调用上游并返回 503。为 nil 时不记录
 	// （只在测试中；应用组装时总是注入）。
 	Attempts AttemptRecorder
+	// Connections 读取连接供控制面的连接测试（ConnectionTestPath）使用；为 nil 时该端点 404。
+	Connections ModelConnectionResolver
+	// TestTimeout 是一次连接测试的上限（≤ 0 时为 DefaultConnectionTestTimeout）。
+	TestTimeout time.Duration
 }
 
 // ModelRouteResolver 为模型网关解析路由（service 层实现）。两个方法都在调用方的租户作用域内查询，每次请求都查库校验，

@@ -65,6 +65,11 @@ spec:
               value: {{ .Values.tunnel.credentialPublicAddr | quote }}
             - name: OPENGENT_TUNNEL__CONTROL_ADDR
               value: {{ $fullname }}-gateway-control:8445
+            {{- if .Values.tunnel.credentialPublicAddr }}
+            # 模型网关连接测试（:test）经 Gateway 代换监听的内部端点执行（集群内，只接受控制面证书）。
+            - name: OPENGENT_TUNNEL__CREDENTIAL_ADDR
+              value: {{ $fullname }}-gateway-control:8446
+            {{- end }}
             - name: OPENGENT_LIFECYCLE__WORKERS
               value: {{ .Values.server.lifecycle.workers | quote }}
             {{- if .Values.mail.smtpAddr }}

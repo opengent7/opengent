@@ -283,6 +283,10 @@ from .model_gateway_account_auth_kind import ModelGatewayAccountAuthKind
 from .model_gateway_account_limits import ModelGatewayAccountLimits
 from .model_gateway_account_list import ModelGatewayAccountList
 from .model_gateway_account_status import ModelGatewayAccountStatus
+from .model_gateway_connection_test_result import ModelGatewayConnectionTestResult
+from .model_gateway_connection_test_result_error_class import (
+    ModelGatewayConnectionTestResultErrorClass,
+)
 from .model_gateway_provider import ModelGatewayProvider
 from .model_gateway_provider_list import ModelGatewayProviderList
 from .model_gateway_provider_plugin_key import ModelGatewayProviderPluginKey
@@ -819,6 +823,8 @@ __all__ = (
     "ModelGatewayAccountLimits",
     "ModelGatewayAccountList",
     "ModelGatewayAccountStatus",
+    "ModelGatewayConnectionTestResult",
+    "ModelGatewayConnectionTestResultErrorClass",
     "ModelGatewayProvider",
     "ModelGatewayProviderList",
     "ModelGatewayProviderPluginKey",

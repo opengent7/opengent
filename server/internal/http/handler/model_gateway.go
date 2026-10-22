@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -17,6 +18,7 @@ type ModelGatewayService interface {
 	CreateProvider(ctx context.Context, in service.GatewayProviderInput) (*service.GatewayProvider, error)
 	UpdateProvider(ctx context.Context, id string, in service.GatewayProviderInput) (*service.GatewayProvider, error)
 	DeleteProvider(ctx context.Context, id string) error
+	TestProvider(ctx context.Context, id string) (gateway.ConnectionTestResult, error)
 	ListAccounts(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[*service.GatewayAccount], error)
 	GetAccount(ctx context.Context, providerID, id string) (*service.GatewayAccount, error)
 	CreateAccount(ctx context.Context, providerID string, in service.GatewayAccountInput) (*service.GatewayAccount, error)
@@ -115,6 +117,27 @@ func (a *API) DeleteModelGatewayProvider(ctx context.Context, req gen.DeleteMode
 		return nil, err
 	}
 	return gen.DeleteModelGatewayProvider204Response{}, nil
+}
+
+// TestModelGatewayProvider 经 Gateway 测试连接，只返回结果分类与耗时。
+func (a *API) TestModelGatewayProvider(ctx context.Context, req gen.TestModelGatewayProviderRequestObject) (gen.TestModelGatewayProviderResponseObject, error) {
+	res, err := a.ModelGateway.TestProvider(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	return gen.TestModelGatewayProvider200JSONResponse(connectionTestDTO(res)), nil
+}
+
+func connectionTestDTO(r gateway.ConnectionTestResult) gen.ModelGatewayConnectionTestResult {
+	out := gen.ModelGatewayConnectionTestResult{Ok: r.OK, LatencyMs: r.LatencyMS, CheckedAt: r.CheckedAt.UTC()}
+	if !r.OK {
+		class := gen.ModelGatewayConnectionTestResultErrorClass(r.ErrorClass)
+		if !class.Valid() {
+			class = gen.ModelGatewayConnectionTestResultErrorClassInternal
+		}
+		out.ErrorClass = &class
+	}
+	return out
 }
 
 // ListModelGatewayAccounts 返回账户。
