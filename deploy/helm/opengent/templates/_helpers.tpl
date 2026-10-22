@@ -131,3 +131,28 @@ app.kubernetes.io/instance: {{ .Release.Name }}
       key: secret-key
 {{- end }}
 {{- end }}
+
+
+{{/* 模型网关插件（M6 L）的环境变量：控制面只需要 enabled（.full=false），Gateway 需要全部（.full=true）。 */}}
+{{- define "opengent.modelGatewayEnv" -}}
+{{- $mg := .root.Values.modelGateway }}
+{{- if and $mg.enabled (not .root.Values.tunnel.credentialPublicAddr) }}
+{{- fail "modelGateway.enabled requires tunnel.credentialPublicAddr (the model gateway is served on the credential listener, port 8446)" }}
+{{- end }}
+- name: OPENGENT_MODEL_GATEWAY__ENABLED
+  value: {{ $mg.enabled | toString | quote }}
+{{- if and .full $mg.enabled }}
+- name: OPENGENT_MODEL_GATEWAY__MAX_REQUEST_BYTES
+  value: {{ $mg.maxRequestBytes | int64 | toString | quote }}
+- name: OPENGENT_MODEL_GATEWAY__REQUEST_READ_TIMEOUT
+  value: {{ $mg.requestReadTimeout | toString | quote }}
+- name: OPENGENT_MODEL_GATEWAY__MAX_ATTEMPTS
+  value: {{ $mg.maxAttempts | int64 | toString | quote }}
+- name: OPENGENT_MODEL_GATEWAY__ACCOUNT_MAX_CONCURRENCY
+  value: {{ $mg.accountMaxConcurrency | int64 | toString | quote }}
+- name: OPENGENT_MODEL_GATEWAY__ACCOUNT_MAX_RPM
+  value: {{ $mg.accountMaxRPM | int64 | toString | quote }}
+- name: OPENGENT_MODEL_GATEWAY__AFFINITY_TTL
+  value: {{ $mg.affinityTTL | toString | quote }}
+{{- end }}
+{{- end -}}

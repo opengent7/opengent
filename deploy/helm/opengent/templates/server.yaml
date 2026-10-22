@@ -80,6 +80,7 @@ spec:
               value: {{ .Values.mail.requireTLS | quote }}
             {{- end }}
             {{- include "opengent.objectstoreEnv" . | nindent 12 }}
+            {{- include "opengent.modelGatewayEnv" (dict "root" . "full" false) | nindent 12 }}
           ports:
             - name: api
               containerPort: 8081

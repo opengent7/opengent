@@ -1,8 +1,8 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 S5：Gateway 读取对象存储）
-> 关联代码：deploy/helm/opengent/、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go
+> 最后核对：2026-10-22（M6 L：模型网关配置项与发布检查）
+> 关联代码：deploy/helm/opengent/、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go、server/internal/config/config.go、server/internal/store/migrations/、server/internal/modelgateway/UPSTREAM.md
 
 平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 是 `deploy/helm/opengent-operator`（见下文"执行目标集群：Operator"）；Gateway 可以多副本（见下文"Gateway 多副本"）。
 
@@ -21,6 +21,7 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 - **节点接入**：注册（8443，`<release>-enroll`，指向 server）与隧道（8444，`<release>-hub`，指向 Gateway）是 TCP，默认 `service.tunnel.type=LoadBalancer`；节点访问到的地址写入 `tunnel.enrollPublicAddr` / `tunnel.hubPublicAddr`，`tunnel.serverName` 为节点校验的证书名。
 - **数据库**：默认带一个单实例 PostgreSQL（`postgresql.enabled`）；生产建议外部高可用 PostgreSQL ≥ 15，设置 `database.url`（或放进 `secrets.existingSecret` 的 `database-url`）。server 启动时迁移，迁移由 PostgreSQL advisory lock 串行化，`server.replicas` 可以大于 1；server 与 Gateway 的 initContainer 分别等待数据库可连接、迁移创建应用角色，避免启动顺序导致的重启。
 - **对象存储**：`objectstore.endpoint` 指向任意 S3 兼容服务（D-047），或 `objectstore.silo.enabled` 启用自带的 PGSTY Silo（AGPL-3.0，独立服务，D-049）。控制面（快照）与 Gateway（桌面端更新源）使用同一组配置。
+- **模型网关**（M6 L，[arch-model-gateway.md](arch-model-gateway.md)）：`modelGateway.enabled`（默认 `false`）同时下发给控制面与 Gateway（`OPENGENT_MODEL_GATEWAY__ENABLED`），打开时 Gateway 另得到 `maxRequestBytes`、`requestReadTimeout`、`maxAttempts`、`accountMaxConcurrency`、`accountMaxRPM`、`affinityTTL`（对应 `model_gateway.*`，默认值与校验范围见该文档“运维”）。模型网关挂在代换端点 8446 上，Chart 只在 `tunnel.credentialPublicAddr` 非空时监听 8446，因此打开但该地址为空时 Chart 直接失败。
 
 ## 执行目标集群：Operator
 
@@ -50,6 +51,18 @@ CI 工作流 `images` 在 main 与 `v*` 标签上把多架构镜像 `{server,gat
 - **Operator Chart** 在构建 Gateway 镜像时打包进 `/opt/opengent/install/opengent-operator.tgz`（由 `/install/opengent-operator.tgz` 提供）：Chart 版本 `v0.2.0` → `0.2.0`、提交号 → `0.0.0-g{提交号}`，appVersion 为镜像标签，因此 Operator 总是使用与平台同版本的镜像（D-052）。
 - **平台 Chart 与 Operator Chart** 在打 `v*` 标签时由 CI 工作流 `charts` 打包（`scripts/package-charts.sh`：Chart 版本 = 标签去掉 `v`，appVersion = 标签），上传为 GitHub Release 附件，同时附 SHA-256 校验文件（D-054）。默认发布到本仓库的同名 Release；仓库变量 `CHART_RELEASE_REPO` 可改为公开的发布仓库（需要 Secret `CHART_RELEASE_TOKEN`）。本仓库是私有的，附件需要 GitHub 凭据才能下载：私有化交付前应启用公开的发布仓库，或把 Chart 随交付物一起提供。
 - 安装发布版：`helm install opengent https://github.com/<发布仓库>/releases/download/v0.2.0/opengent-0.2.0.tgz -n opengent --create-namespace …`（私有仓库可先 `gh release download v0.2.0 -R opengent7/opengent -p 'opengent-*.tgz'`）。开发中的版本从仓库目录 `deploy/helm/opengent` 安装，并用 `--set image.tag=<提交号>` 指定 main 上发布的镜像。
+
+### 发布检查：模型网关（M6 L）
+
+模型网关是默认关闭的可选插件（发布门结论见 plan-model-gateway-plugins.md §10）。每次发布逐项确认：
+
+1. **镜像**：自有内核编入 `cmd/gateway`，随 `gateway` 镜像发布，没有单独的镜像，也不部署原版 Magpie。上游同步与本地补丁记录在 `server/internal/modelgateway/UPSTREAM.md`，发布说明列出本次是否同步了上游（upstream / fork SHA 是否变化）。
+2. **配置**：新部署与升级都默认 `modelGateway.enabled=false`，升级后 `/m/` 仍为 `404`，实例行为不变。打开时确认 `tunnel.credentialPublicAddr` 可从实例访问；其余配置项的默认值为 128 MiB、`60s`、`3`、`0`（不限）、`0`（不限）、`1h`，超出范围时 Gateway 启动失败（`config.Gateway.Validate`）。控制面与 Gateway 必须使用同一个 `enabled` 值。
+3. **迁移顺序**：模型网关与 LLM 用量的迁移（`20261021120000_llm_usage` 到 `20261022090000_llm_usage_cost`）只增加表、列与约束，由新版本 server 启动时执行，先于 Gateway 就绪（Gateway 的 initContainer 等待迁移）。`20261022090000_llm_usage_cost` 更换了 `llm_usage_hourly` 的唯一键：滚动升级期间仍在运行的旧版本 server 的 `usage_rollup` 写小时汇总会失败（不写入任何行），直到它被替换；新版本启动后重新计算最近的小时，不丢数据也不重复。滚动升级窗口内出现该错误属预期。
+4. **回滚**：
+   - 首选关闭开关：`modelGateway.enabled=false` 后 `helm upgrade`，Gateway 的 `/m/` 回到 `404`，不需要回退数据库；实例在下一次启动类操作（start、wake、restart、rebuild、restore）时改回模型供应商（代换 / 直接注入），运行中的实例在重启前调用 `/m/` 会失败。
+   - 回退二进制到不含这些迁移的版本时，先用当前版本的迁移文件以表所有者身份执行 `goose -dir server/internal/store/migrations postgres "$DATABASE_URL" down-to <目标版本的最后一个迁移>`（每个迁移都有 down），再部署旧镜像；旧二进制不认识新迁移，不能自己回退。回退 `20261022090000` 会把只在路由组 / 费用维度上不同的小时汇总合并回旧键（费用合计丢失，事件表的费用列保留）；回退 `20261021180000_model_gateway` 会删除模型网关的连接、账户（含密文）、目录、路由组与发布版本，执行前先导出或确认不再需要。
+5. **外部 connector 兼容性**：三个 connector 锁定外部后端版本——CLIProxyAPI `v8.0.36`、New API `v1.0.0-rc.44`、Sub2API `0.2.16`（版本、错误分类与部署条件见 arch-model-gateway.md“外部 connector 与发布状态”，fixture 在 `server/internal/modelgateway/connector/`）。三者当前都是 **BLOCKED**（外部后端把上游错误正文写日志，未放行成员流量），Admin Web 在连接的新建 / 编辑对话框与详情页显示锁定版本与该提示（`admin-web/src/features/model-gateway/connectorCompat.ts`）。升级 connector 的锁定版本或解除 BLOCKED 时，同时修改该表、arch-model-gateway.md 与本清单；外部后端镜像由服务运维方按锁定版本（建议用摘要固定）自行部署，OpenGent 不分发。
 
 ## 密钥与 CA
 

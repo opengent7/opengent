@@ -96,6 +96,23 @@ tunnel:
   credentialPublicAddr: tunnel.example.com:8446
   serverName: tunnel.example.com
 
+# 模型网关插件（M6 L，D-077；docs/runtime/arch-model-gateway.md）：挂在 Gateway 的模型凭据代换端点（8446）上，随 Gateway
+# 镜像发布，不新增进程。默认关闭：关闭时 `/m/` 一律 404，实例只用模型供应商。打开时要求 tunnel.credentialPublicAddr
+# （Chart 只在它非空时监听 8446）。enabled 同时下发给控制面（决定实例配置是否带网关条目）与 Gateway，其余只给 Gateway。
+modelGateway:
+  enabled: false
+  # 单个请求体（解压后）的上限，字节，默认 128 MiB。
+  maxRequestBytes: 134217728
+  # 读取请求体的空闲时限（Go duration）。
+  requestReadTimeout: 60s
+  # 每个请求在首字节之前最多尝试的上游次数（1–10）。
+  maxAttempts: 3
+  # 账户未设置 max_concurrency / max_rpm 时的默认上限，0 为不限（0–1000 / 0–10000）；多副本时按副本各自计算。
+  accountMaxConcurrency: 0
+  accountMaxRPM: 0
+  # 会话粘连的保持时间（Go duration）。
+  affinityTTL: 1h
+
 ingress:
   enabled: false
   className: ""

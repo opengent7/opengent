@@ -13,6 +13,13 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$out"
 for chart in opengent opengent-operator; do
   helm lint "$root/deploy/helm/$chart" --namespace opengent-system >/dev/null
+  if [ "$chart" = opengent ]; then
+    # 模型网关插件打开时也要能渲染；没有代换端点地址时必须失败（templates/_helpers.tpl opengent.modelGatewayEnv）。
+    helm lint "$root/deploy/helm/$chart" --namespace opengent-system --set modelGateway.enabled=true >/dev/null
+    if helm template t "$root/deploy/helm/$chart" --set modelGateway.enabled=true --set tunnel.credentialPublicAddr= >/dev/null 2>&1; then
+      echo "modelGateway.enabled without tunnel.credentialPublicAddr must fail" >&2; exit 1
+    fi
+  fi
   helm package "$root/deploy/helm/$chart" --version "$chart_version" --app-version "$version" -d "$out" >/dev/null
 done
 (cd "$out" && sha256sum opengent-"$chart_version".tgz opengent-operator-"$chart_version".tgz > charts-"$chart_version".sha256)
