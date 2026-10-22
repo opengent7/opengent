@@ -38,6 +38,7 @@ import {
   type Protocol,
   PROTOCOLS,
 } from "~/features/model-gateway/api";
+import { UpstreamModelPicker } from "~/features/model-gateway/components/UpstreamModelPicker";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -70,6 +71,7 @@ const PRICE_LABEL = {
 
 /**
  * 发布后端模型到模型目录。`backend_model` 与 `backend_route_ref`（外部平台的分组 / 通道）是条目的身份，创建后不能修改。
+ * 新建时可以"从上游获取"模型列表并选择后端模型（UpstreamModelPicker）。
  */
 export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
@@ -231,6 +233,21 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
                 />
                 <FieldDescription>{t("modelGateway:models.backendHelp")}</FieldDescription>
                 <FieldError errors={[errors.backend_model]} />
+                {initial === null ? (
+                  <UpstreamModelPicker
+                    provider={provider}
+                    onPick={(m) => {
+                      form.setValue("backend_model", m.id, { shouldValidate: true });
+                      // 只补空着的字段，不覆盖管理员已经填写的内容。
+                      if (m.display_name && !form.getValues("display_name")) {
+                        form.setValue("display_name", m.display_name.slice(0, 128));
+                      }
+                      if (m.context_tokens && !form.getValues("context_tokens")) {
+                        form.setValue("context_tokens", String(m.context_tokens));
+                      }
+                    }}
+                  />
+                ) : null}
               </Field>
               {external ? (
                 <Field data-invalid={Boolean(errors.backend_route_ref)}>

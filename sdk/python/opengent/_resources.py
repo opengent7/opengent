@@ -144,6 +144,7 @@ from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
 from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnectionTestResult
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_list import ModelGatewayProviderList
+from ._gen.models.model_gateway_upstream_model_list import ModelGatewayUpstreamModelList
 from ._gen.models.model_provider import ModelProvider
 from ._gen.models.model_provider_list import ModelProviderList
 from ._gen.models.model_route_group import ModelRouteGroup
@@ -794,6 +795,10 @@ from ._gen.api.model_gateway.list_model_catalog_entries import (
 from ._gen.api.model_gateway.list_model_gateway_accounts import (
     sync_detailed as _list_model_gateway_accounts_sync,
     asyncio_detailed as _list_model_gateway_accounts_async,
+)
+from ._gen.api.model_gateway.list_model_gateway_provider_upstream_models import (
+    sync_detailed as _list_model_gateway_provider_upstream_models_sync,
+    asyncio_detailed as _list_model_gateway_provider_upstream_models_async,
 )
 from ._gen.api.model_gateway.list_model_gateway_providers import (
     sync_detailed as _list_model_gateway_providers_sync,
@@ -2814,6 +2819,14 @@ class ModelGatewayResource:
                 page_size=page_size,
                 page_token=page_token,
                 x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_provider_upstream_models(self, provider: str) -> ModelGatewayUpstreamModelList:
+        """listModelGatewayProviderUpstreamModels（GET /model-gateway/providers/{provider}/upstream-models）。"""
+        return _ok(
+            _list_model_gateway_provider_upstream_models_sync(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -5623,6 +5636,14 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_provider_upstream_models(self, provider: str) -> ModelGatewayUpstreamModelList:
+        """listModelGatewayProviderUpstreamModels（GET /model-gateway/providers/{provider}/upstream-models）。"""
+        return _ok(
+            await _list_model_gateway_provider_upstream_models_async(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def list_providers(
         self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelGatewayProviderList:
@@ -7064,6 +7085,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateModelGatewayProvider": ("PATCH", "/model-gateway/providers/{provider}"),
     "deleteModelGatewayProvider": ("DELETE", "/model-gateway/providers/{provider}"),
     "testModelGatewayProvider": ("POST", "/model-gateway/providers/{provider}:test"),
+    "listModelGatewayProviderUpstreamModels": ("GET", "/model-gateway/providers/{provider}/upstream-models"),
     "listModelGatewayAccounts": ("GET", "/model-gateway/providers/{provider}/accounts"),
     "createModelGatewayAccount": ("POST", "/model-gateway/providers/{provider}/accounts"),
     "getModelGatewayAccount": ("GET", "/model-gateway/providers/{provider}/accounts/{account}"),

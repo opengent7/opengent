@@ -63,10 +63,11 @@ const (
 func Backend() connector.Backend {
 	return connector.Backend{
 		PluginKey: PluginKey, Version: Version, BackendVersions: []string{BackendVersion},
-		Protocols:  []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses},
-		AuthHeader: native.HeaderAuthorization,
+		Protocols:    []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses},
+		AuthHeader:   native.HeaderAuthorization,
+		Capabilities: []string{modelgateway.CapabilityModels},
 		OptionalCapabilities: []string{
-			modelgateway.CapabilityModels, modelgateway.CapabilityAccountsRead, modelgateway.CapabilityUsageRead,
+			modelgateway.CapabilityAccountsRead, modelgateway.CapabilityUsageRead,
 			CapabilityAPIKeysWrite, CapabilityGroupsRead, CapabilitySubscriptionsRead, CapabilityCostRead,
 		},
 	}

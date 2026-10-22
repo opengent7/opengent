@@ -118,6 +118,18 @@
       "internal": "Gateway internal error"
     }
   },
+  "upstreamModels": {
+    "button": "Fetch from upstream",
+    "count": "{count, plural, one {# upstream model} other {# upstream models}} — pick one to fill in the backend model",
+    "failedTitle": "Couldn't fetch upstream models",
+    "empty": "The upstream returned no models.",
+    "filter": "Filter models",
+    "listLabel": "Upstream models",
+    "noMatch": "No matching models",
+    "truncated": "The upstream has many models; only the first {count} are listed. Type any other model directly.",
+    "context": "{tokens} context",
+    "close": "Close the upstream model list"
+  },
   "accounts": {
     "create": "Add account",
     "edit": "Edit {name}",
@@ -333,13 +345,16 @@
     },
     "providerTest": {
       "UNAVAILABLE": "The model gateway is not enabled in this deployment, or the Gateway is unreachable; the connection cannot be tested."
+    },
+    "upstreamModels": {
+      "UNAVAILABLE": "The model gateway isn't enabled in this deployment, or the Gateway is temporarily unreachable, so upstream models can't be fetched."
     }
   },
   "compat": {
     "blockedTitle": "Not cleared for member traffic (BLOCKED)",
     "supportedTitle": "Compatible version",
     "version": "Verified backend version: {version}. Other versions are not verified.",
-    "unsupported": "Accounts, model discovery, usage and cost cannot be managed through this connection; maintain them on the external platform.",
+    "unsupported": "Accounts, usage and cost cannot be managed through this connection; maintain them on the external platform (the model list can be fetched from upstream when adding a model).",
     "reasons": {
       "cliproxyapi": "Reason: CLIProxyAPI writes upstream error bodies to stdout on upstream errors, with no option to turn it off. Use only for development and isolated testing.",
       "new-api": "Reason: New API writes upstream error messages and non-JSON error bodies to stdout, with no option to turn it off. Use only for development and isolated testing.",

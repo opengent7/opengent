@@ -17,6 +17,7 @@ package native
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -24,6 +25,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
@@ -100,9 +103,92 @@ func (p *Plugin) Manifest() modelgateway.Manifest {
 	return modelgateway.Manifest{
 		PluginKey: PluginKey, Version: Version, Kind: modelgateway.KindNative,
 		ContractVersion: modelgateway.ContractVersion, ConnectionMode: modelgateway.ConnectionBundled,
-		Capabilities: []string{"inference", "health"}, CredentialPurposes: []string{"upstream_credential"},
+		Capabilities: []string{"inference", "health", modelgateway.CapabilityModels}, CredentialPurposes: []string{"upstream_credential"},
 		SupportedProtocols: wire.Protocols(),
 	}
+}
+
+// 模型发现（ListModels）的上限：上游模型目录最多读取的字节数，模型 ID 与显示名的最大长度（与模型目录条目的
+// backend_model / display_name 一致）。
+const (
+	maxModelsBody     = 8 << 20
+	maxModelIDLen     = 256
+	maxModelNameLen   = 128
+	anthropicModelsQS = "limit=1000"
+)
+
+var _ modelgateway.ModelsPlugin = (*Plugin)(nil)
+
+// ListModels 见 modelgateway.ModelsPlugin：GET v1/models（Anthropic 上游为 Anthropic Models API，带 limit=1000，因为默认只有
+// 一页 20 条；其他为 OpenAI 兼容的模型列表），只取每项的 id、显示名（display_name / name）与上下文长度（context_length /
+// context_window）。非 2xx 按状态分类；正文不是模型列表时为 upstream_http。上游正文不进入错误与日志。
+func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]modelgateway.UpstreamModel, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.probe)
+	defer cancel()
+	query := ""
+	if up.Protocol == wire.Anthropic {
+		query = anthropicModelsQS
+	}
+	res, err := p.send(ctx, http.MethodGet, up, "v1/models", query, nil, nil, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if class := modelgateway.ClassifyStatus(res.StatusCode); class != "" {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxErrorBody))
+		return nil, modelgateway.NewError(class, res.StatusCode, nil)
+	}
+	var payload struct {
+		Data []struct {
+			ID            string `json:"id"`
+			DisplayName   string `json:"display_name"`
+			Name          string `json:"name"`
+			ContextLength int64  `json:"context_length"`
+			ContextWindow int64  `json:"context_window"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxModelsBody)).Decode(&payload); err != nil || payload.Data == nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, context.DeadlineExceeded)
+		}
+		return nil, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
+	}
+	seen := make(map[string]bool, len(payload.Data))
+	models := make([]modelgateway.UpstreamModel, 0, len(payload.Data))
+	for _, item := range payload.Data {
+		id := strings.TrimSpace(item.ID)
+		if !modelText(id, maxModelIDLen) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		m := modelgateway.UpstreamModel{ID: id}
+		name := strings.TrimSpace(item.DisplayName)
+		if name == "" {
+			name = strings.TrimSpace(item.Name)
+		}
+		if modelText(name, maxModelNameLen) && name != id {
+			m.DisplayName = name
+		}
+		if n := max(item.ContextLength, item.ContextWindow); n > 0 && n <= 100_000_000 {
+			m.ContextTokens = &n
+		}
+		models = append(models, m)
+	}
+	return models, nil
+}
+
+// modelText reports whether s is non-empty printable text of at most limit bytes (a model ID or name that can
+// go into the catalog as is).
+func modelText(s string, limit int) bool {
+	if s == "" || len(s) > limit || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // Call 见 modelgateway.Plugin。

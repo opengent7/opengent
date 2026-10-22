@@ -3707,6 +3707,38 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/providers/{provider}/upstream-models": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 读取连接的上游模型目录
+     * @description 租户管理员。供发布模型目录条目时选择上游模型 ID（不会自动写入模型目录）。与连接测试（`:test`）一样经 Gateway 的内部端点执行：
+     *     Gateway 在租户作用域内读取连接与凭据（凭据只在 Gateway 内存中），调用连接插件的 models 能力（10 秒超时）——自有供应商调用
+     *     供应商的模型列表（Anthropic Models API 或 OpenAI 兼容的 `GET /v1/models`），CLIProxyAPI / New API / Sub2API 以推理凭据调用
+     *     后端的 `GET /v1/models`（管理凭据从不使用）。只返回模型 ID 与可选的显示名、上下文长度，按上游顺序去重，最多 500 条（更多时
+     *     `truncated: true`）；不回显上游原始响应、地址或凭据。读取失败也是 `200`（`items` 为空，带 `error_class`，分类与连接测试相同）。
+     *     写审计 `listModelGatewayProviderUpstreamModels`（参数只有数量与分类）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+     */
+    get: operations["listModelGatewayProviderUpstreamModels"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}/accounts": {
     parameters: {
       query?: never;
@@ -3789,7 +3821,7 @@ export interface paths {
     };
     /**
      * 供应商配置的模型目录
-     * @description 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     * @description 租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     get: operations["listModelCatalogEntries"];
     put?: never;
@@ -7774,6 +7806,43 @@ export interface components {
       latency_ms: number;
       /** Format: date-time */
       checked_at: string;
+    };
+    /** @description 连接的上游模型目录（只有公开元数据，不含上游原始响应、地址与凭据）。 */
+    ModelGatewayUpstreamModelList: {
+      items: components["schemas"]["ModelGatewayUpstreamModel"][];
+      /** @description 上游的模型多于 500 个，只返回了前 500 个。 */
+      truncated: boolean;
+      /**
+       * @description 读取失败的分类，成功时省略；取值与含义同 `ModelGatewayConnectionTestResult.error_class`（插件没有 models 能力时为 `unsupported`）。
+       * @enum {string}
+       */
+      error_class?:
+        | "auth"
+        | "rate_limited"
+        | "upstream_http"
+        | "upstream_unreachable"
+        | "timeout"
+        | "bad_request"
+        | "unsupported"
+        | "unhealthy"
+        | "disabled"
+        | "no_credential"
+        | "no_address"
+        | "plugin_unavailable"
+        | "internal";
+      /** Format: date-time */
+      checked_at: string;
+    };
+    ModelGatewayUpstreamModel: {
+      /** @description 上游模型 ID（发布模型目录条目时的 `backend_model`） */
+      id: string;
+      /** @description 上游给出的显示名；没有或与 ID 相同时省略 */
+      display_name?: string;
+      /**
+       * Format: int64
+       * @description 上游声明的上下文长度；没有声明时省略
+       */
+      context_tokens?: number;
     };
     ModelGatewayProviderList: {
       items: components["schemas"]["ModelGatewayProvider"][];
@@ -16392,6 +16461,52 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["ModelGatewayConnectionTestResult"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  listModelGatewayProviderUpstreamModels: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 上游模型 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "claude-sonnet-5",
+           *           "display_name": "Claude Sonnet 5"
+           *         },
+           *         {
+           *           "id": "gpt-5.1",
+           *           "context_tokens": 400000
+           *         }
+           *       ],
+           *       "truncated": false,
+           *       "checked_at": "2026-10-22T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayUpstreamModelList"];
         };
       };
       401: components["responses"]["Error"];

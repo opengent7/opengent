@@ -117,7 +117,7 @@ func TestManifest(t *testing.T) {
 	}
 	for c, want := range map[string]string{
 		modelgateway.CapabilityInference: modelgateway.CapabilitySupported, modelgateway.CapabilityHealth: modelgateway.CapabilitySupported,
-		modelgateway.CapabilityModels: modelgateway.CapabilityUnsupported, modelgateway.CapabilityAccountsRead: modelgateway.CapabilityUnsupported,
+		modelgateway.CapabilityModels: modelgateway.CapabilitySupported, modelgateway.CapabilityAccountsRead: modelgateway.CapabilityUnsupported,
 		modelgateway.CapabilityOAuth: modelgateway.CapabilityUnsupported, modelgateway.CapabilityUsageRead: modelgateway.CapabilityUnsupported,
 		"accounts.write": modelgateway.CapabilityUnsupported,
 	} {

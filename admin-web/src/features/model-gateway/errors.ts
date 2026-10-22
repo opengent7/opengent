@@ -6,6 +6,7 @@ export type GatewayErrorContext =
   | "providerSave"
   | "providerDelete"
   | "providerTest"
+  | "upstreamModels"
   | "accountSave"
   | "modelSave"
   | "modelDelete"

@@ -19,6 +19,7 @@ type ModelGatewayService interface {
 	UpdateProvider(ctx context.Context, id string, in service.GatewayProviderInput) (*service.GatewayProvider, error)
 	DeleteProvider(ctx context.Context, id string) error
 	TestProvider(ctx context.Context, id string) (gateway.ConnectionTestResult, error)
+	ListUpstreamModels(ctx context.Context, id string) (gateway.ModelDiscoveryResult, error)
 	ListAccounts(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[*service.GatewayAccount], error)
 	GetAccount(ctx context.Context, providerID, id string) (*service.GatewayAccount, error)
 	CreateAccount(ctx context.Context, providerID string, in service.GatewayAccountInput) (*service.GatewayAccount, error)
@@ -134,6 +135,36 @@ func connectionTestDTO(r gateway.ConnectionTestResult) gen.ModelGatewayConnectio
 		class := gen.ModelGatewayConnectionTestResultErrorClass(r.ErrorClass)
 		if !class.Valid() {
 			class = gen.ModelGatewayConnectionTestResultErrorClassInternal
+		}
+		out.ErrorClass = &class
+	}
+	return out
+}
+
+// ListModelGatewayProviderUpstreamModels 经 Gateway 读取连接的上游模型目录，只返回模型的公开元数据与失败分类。
+func (a *API) ListModelGatewayProviderUpstreamModels(ctx context.Context, req gen.ListModelGatewayProviderUpstreamModelsRequestObject) (gen.ListModelGatewayProviderUpstreamModelsResponseObject, error) {
+	res, err := a.ModelGateway.ListUpstreamModels(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListModelGatewayProviderUpstreamModels200JSONResponse(upstreamModelsDTO(res)), nil
+}
+
+func upstreamModelsDTO(r gateway.ModelDiscoveryResult) gen.ModelGatewayUpstreamModelList {
+	out := gen.ModelGatewayUpstreamModelList{
+		Items: make([]gen.ModelGatewayUpstreamModel, 0, len(r.Models)), Truncated: r.Truncated, CheckedAt: r.CheckedAt.UTC(),
+	}
+	for _, m := range r.Models {
+		item := gen.ModelGatewayUpstreamModel{Id: m.ID, ContextTokens: m.ContextTokens}
+		if m.DisplayName != "" {
+			item.DisplayName = &m.DisplayName
+		}
+		out.Items = append(out.Items, item)
+	}
+	if r.ErrorClass != "" {
+		class := gen.ModelGatewayUpstreamModelListErrorClass(r.ErrorClass)
+		if !class.Valid() {
+			class = gen.ModelGatewayUpstreamModelListErrorClassInternal
 		}
 		out.ErrorClass = &class
 	}

@@ -124,3 +124,45 @@ it("clears an existing price when the price switch is turned off", async () => {
   expect(body.clear_price).toBe(true);
   expect(body.price).toBeUndefined();
 });
+
+it("fills the backend model, display name and context length from an upstream model", async () => {
+  const user = userEvent.setup();
+  const { create } = setup();
+  const list = vi.spyOn(api.modelGateway, "listProviderUpstreamModels").mockResolvedValue({
+    items: [
+      { id: "claude-sonnet-5", display_name: "Claude Sonnet 5", context_tokens: 200000 },
+      { id: "claude-haiku-5" },
+    ],
+    truncated: false,
+    checked_at: "2026-10-22T08:00:00Z",
+  });
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.type(dialog.getByLabelText("显示名称"), "我的 Sonnet");
+  await user.click(dialog.getByRole("button", { name: "从上游获取" }));
+  expect(list).toHaveBeenCalledWith({ path: { provider: "mgw_native" } });
+  const models = within(await dialog.findByRole("list", { name: "上游模型" }));
+  expect(dialog.getByText("上游有 2 个模型，选择一个填入后端模型")).toBeVisible();
+  await user.click(models.getByRole("button", { name: /claude-sonnet-5/ }));
+
+  expect(dialog.getByLabelText("后端模型")).toHaveValue("claude-sonnet-5");
+  // 已填写的显示名称不被覆盖，空着的上下文长度补上。
+  expect(dialog.getByLabelText("显示名称")).toHaveValue("我的 Sonnet");
+  expect(dialog.getByLabelText("上下文长度")).toHaveValue("200000");
+  expect(dialog.queryByRole("list", { name: "上游模型" })).toBeNull();
+
+  await user.type(dialog.getByLabelText("对外模型名"), "sonnet");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(create.mock.calls[0]![0].body).toMatchObject({
+    backend_model: "claude-sonnet-5",
+    display_name: "我的 Sonnet",
+    context_tokens: 200000,
+  });
+});
+
+it("does not offer upstream models when editing an entry", async () => {
+  setup(ENTRY);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.queryByRole("button", { name: "从上游获取" })).toBeNull();
+});

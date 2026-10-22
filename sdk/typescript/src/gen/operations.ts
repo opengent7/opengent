@@ -518,6 +518,11 @@ export const operations = {
       path: "/model-gateway/providers",
       operationId: "listModelGatewayProviders",
     },
+    listProviderUpstreamModels: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/upstream-models",
+      operationId: "listModelGatewayProviderUpstreamModels",
+    },
     testProvider: {
       method: "post",
       path: "/model-gateway/providers/{provider}:test",

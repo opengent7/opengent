@@ -118,6 +118,18 @@
       "internal": "Gateway 内部错误"
     }
   },
+  "upstreamModels": {
+    "button": "从上游获取",
+    "count": "上游有 {count} 个模型，选择一个填入后端模型",
+    "failedTitle": "无法获取上游模型",
+    "empty": "上游没有返回模型。",
+    "filter": "筛选模型",
+    "listLabel": "上游模型",
+    "noMatch": "没有匹配的模型",
+    "truncated": "上游模型较多，只列出前 {count} 个；没有列出的可以直接输入。",
+    "context": "上下文 {tokens}",
+    "close": "关闭上游模型列表"
+  },
   "accounts": {
     "create": "添加账户",
     "edit": "编辑 {name}",
@@ -333,13 +345,16 @@
     },
     "providerTest": {
       "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法测试连接。"
+    },
+    "upstreamModels": {
+      "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法获取上游模型。"
     }
   },
   "compat": {
     "blockedTitle": "未放行成员流量（BLOCKED）",
     "supportedTitle": "兼容版本",
     "version": "已验证的后端版本：{version}。其他版本未经验证。",
-    "unsupported": "不支持经此连接管理账户、模型发现、用量与费用，请在外部平台维护。",
+    "unsupported": "不支持经此连接管理账户、用量与费用，请在外部平台维护（模型列表可在添加模型时从上游获取）。",
     "reasons": {
       "cliproxyapi": "原因：CLIProxyAPI 在上游出错时把上游错误正文写到标准输出，且无配置可关。仅用于开发与隔离验证。",
       "new-api": "原因：New API 把上游错误消息与非 JSON 错误体写到标准输出，且无配置可关。仅用于开发与隔离验证。",
