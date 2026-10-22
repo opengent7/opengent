@@ -20,6 +20,7 @@ import {
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { AccountsTable } from "~/features/model-gateway/components/AccountsTable";
 import { CatalogTable } from "~/features/model-gateway/components/CatalogTable";
+import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
@@ -111,6 +112,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
           </Button>
         </div>
       </div>
+      <ConnectorCompatNotice pluginKey={p.plugin_key} />
       <ProviderInfo tenant={tenant} provider={p} />
       <Tabs value={tab} onValueChange={(v) => onTabChange(v as ProviderTab)}>
         <TabsList>

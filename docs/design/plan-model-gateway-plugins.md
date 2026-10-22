@@ -687,14 +687,14 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
 > - 第 1 步 **已完成**：`admin-web/src/features/model-gateway/`（连接、账户、模型目录与价格、路由组、成员、可用项目、发布与发布版本）；LLM 用量看板放在 `features/usage/`（“用量 → 模型用量”标签，`LlmUsagePage`），没有单独建 `features/llm-usage/`。
 > - 第 2 步 **部分完成**：供应商 / 账户、路由组与用量看板已做，列表均有加载 / 空 / 错误三态；插件目录页面未做（服务端没有插件目录与启停接口，§8）。
 > - 第 3 步 **部分完成**：mock API 的 Playwright `admin-web/e2e/model-gateway.spec.ts`（`e2e/mockModelGateway.ts`）覆盖自有连接 + API Key 账户（保存后不再显示明文、轮换不回显、响应中不含明文）、带价格的目录条目、外部连接（CLIProxyAPI，推理凭据只显示末 4 位、账户只读）、混合路由组（自有 + 外部成员）保存草稿 → 发布 → 发布版本快照、租户策略 `instance_model_gateway`、模型用量（租户管理员按币种分列的估算费用；审计员无费用、无资源用量标签）、非管理员不能进入模型网关页面。成员免上游 Key 的真实调用由 `e2e-live/member-model-gateway.spec.ts`（`E2E_MODEL_GATEWAY=1`，经 `/p/` 与 `/m/` 各一次真实回合，见 `docs/runtime/ops-deploy-compose.md`）覆盖；撤销由服务端集成测试 `TestModelGatewayRevocation` 覆盖。**待做**：企业订阅（OAuth / 设备码，服务端未实现）、New API 与 Sub2API 连接的单独用例（与 CLIProxyAPI 同一对话框，未单列）、撤销与成员用量的浏览器端流程、管理 OAuth 按能力逐项验收。
-> - 第 4 步 **待做**：自有 Gateway 镜像、配置迁移、升级 / 回滚与上游补丁同步（`server/internal/modelgateway/UPSTREAM.md`）尚未进入平台发布检查；Helm Chart 没有模型网关配置项；Admin Web 尚未展示三个外部 connector 的兼容版本与 `unsupported` 能力；外部连接的管理通道（只读账户、用量、费用）与连接测试接口（`:test`）未实现；Sub2API 真实冒烟 `NOT RUN`（待合规确认）；三个外部后端的正文日志问题仍为 `BLOCKED`（§2.4）。
+> - 第 4 步 **部分完成**（2026-10-22）：平台 Helm Chart 增加 `modelGateway.*`（`enabled` 下发给控制面与 Gateway，其余只给 Gateway；打开但没有 `tunnel.credentialPublicAddr` 时渲染失败，`scripts/package-charts.sh` 发布时检查）；模型网关进入平台发布检查（`docs/runtime/ops-deploy-helm.md`“发布检查：模型网关”：随 Gateway 镜像发布与 `UPSTREAM.md` 同步记录、配置默认值、迁移顺序与滚动升级期间旧版本小时汇总失败、关闭开关 / down 迁移回滚、外部 connector 锁定版本与 BLOCKED）；Admin Web 在外部连接的新建 / 编辑对话框与详情页显示锁定版本、`unsupported` 管理能力与 BLOCKED 原因（静态表 `features/model-gateway/connectorCompat.ts`）。**仍待做**：外部连接的管理通道（只读账户、用量、费用）与连接测试接口（`:test`）未实现；Sub2API 真实冒烟 `NOT RUN`（待合规确认）；三个外部后端的正文日志问题仍为 `BLOCKED`（§2.4）；BLOCKED 只是展示，服务端不拒绝路由。
 > - 第 5 步 **已完成**：稳定语义已合并到 `docs/runtime/arch-model-gateway.md`（原理、数据模型、请求流程、路由 / 切换 / 粘连、外部 connector 与发布状态、实例接入、撤销、账本与费用、运维），`arch-gateway-auth.md`、`arch-platform.md`、`spec-usage-metering.md`、`guide-admin-tenant.md` 改为指向它；本计划在第 3、4 步与阶段 1–3 的剩余项完成后再归档。
 
 ## 10. 验收矩阵与发布门
 
 | 边界 | 必须证据 | 状态规则 | 当前状态（2026-10-22） |
 | --- | --- | --- | --- |
-| 自有内核交付 | Magpie upstream/fork SHA、派生源码同步记录、OpenGent 镜像、租户隔离、升级/回滚、无原版服务依赖 | 自有 Provider × 派生版本 × 协议逐格验收；上游测试通过不能代替 OpenGent 验收 | 部分：上游 / fork SHA 与同步记录在 `modelgateway/UPSTREAM.md`，租户隔离与无原版服务依赖有测试，`/m/` 真实调用有 live 验收；独立镜像标识、升级 / 回滚未进入发布检查 |
+| 自有内核交付 | Magpie upstream/fork SHA、派生源码同步记录、OpenGent 镜像、租户隔离、升级/回滚、无原版服务依赖 | 自有 Provider × 派生版本 × 协议逐格验收；上游测试通过不能代替 OpenGent 验收 | 部分：上游 / fork SHA 与同步记录在 `modelgateway/UPSTREAM.md`，租户隔离与无原版服务依赖有测试，`/m/` 真实调用有 live 验收；镜像（随 Gateway 镜像，无独立镜像）、配置、迁移顺序与升级 / 回滚已进入发布检查（`docs/runtime/ops-deploy-helm.md`），升级 / 回滚未实测 |
 | 三个外部插件兼容性 | CLIProxyAPI、New API、Sub2API 各自固定 SHA/镜像、fixture 与真实联调 | 按外部平台 × 版本 × 协议分别标记；尚未实测均为 `NOT RUN` | 部分：三者固定版本与 fixture 齐全；CLIProxyAPI v8.0.36、New API rc.44 以假上游完成真实镜像冒烟，Sub2API 0.2.16 `NOT RUN`（合规确认）；三者正文日志 `BLOCKED`；真实上游推理均 `NOT RUN` |
 | 管理能力 | accounts/routes/OAuth/token/usage/pricing 各操作的鉴权、最小范围、配置漂移和幂等 | 明确 `unsupported`；仅能推理不算管理集成完成 | 待做：三个 connector 的管理能力均为 `unsupported`（manifest 已声明），管理通道未实现 |
 | API Key Provider | 测试 Provider 的真实请求、Token 和价格对账 | 只跑 mock 不算真实 Provider PASS | 部分：自有 API Key 连接经 `/m/` 的真实模型回合（live 验收）已跑；价格对账（目录估算 vs 供应商账单）未做 |

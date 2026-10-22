@@ -308,5 +308,16 @@
       "INVALID_STATE_MEMBER": "第 {n} 个成员不满足发布条件：连接要存在且启用、项目范围要覆盖路由组的可用项目、模型目录条目要启用并支持所选协议。",
       "INVALID_ARGUMENT": "草稿不完整（例如没有成员），不能发布。"
     }
+  },
+  "compat": {
+    "blockedTitle": "未放行成员流量（BLOCKED）",
+    "supportedTitle": "兼容版本",
+    "version": "已验证的后端版本：{version}。其他版本未经验证。",
+    "unsupported": "不支持经此连接管理账户、模型发现、用量与费用，请在外部平台维护。",
+    "reasons": {
+      "cliproxyapi": "原因：CLIProxyAPI 在上游出错时把上游错误正文写到标准输出，且无配置可关。仅用于开发与隔离验证。",
+      "new-api": "原因：New API 把上游错误消息与非 JSON 错误体写到标准输出，且无配置可关。仅用于开发与隔离验证。",
+      "sub2api": "原因：Sub2API 把上游错误正文写入日志与其 ops_system_logs 表；真实冒烟尚未运行。仅用于开发与隔离验证。"
+    }
   }
 }

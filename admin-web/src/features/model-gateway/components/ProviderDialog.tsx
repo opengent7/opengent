@@ -29,6 +29,7 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
 import {
   type GatewayProvider,
   modelGatewayKeys,
@@ -247,6 +248,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                   )}
                 </FieldDescription>
               </Field>
+              <ConnectorCompatNotice pluginKey={pluginKey} />
               <Field data-invalid={Boolean(errors.name)}>
                 <FieldLabel htmlFor="mgw-name">
                   {t("modelGateway:providers.fields.name")}

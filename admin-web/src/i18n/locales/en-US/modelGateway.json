@@ -308,5 +308,16 @@
       "INVALID_STATE_MEMBER": "Member {n} cannot be published: its connection must exist and be enabled, its project scope must cover the route group's projects, and its catalog entry must be enabled and support the chosen protocol.",
       "INVALID_ARGUMENT": "The draft is incomplete (for example it has no members) and cannot be published."
     }
+  },
+  "compat": {
+    "blockedTitle": "Not cleared for member traffic (BLOCKED)",
+    "supportedTitle": "Compatible version",
+    "version": "Verified backend version: {version}. Other versions are not verified.",
+    "unsupported": "Accounts, model discovery, usage and cost cannot be managed through this connection; maintain them on the external platform.",
+    "reasons": {
+      "cliproxyapi": "Reason: CLIProxyAPI writes upstream error bodies to stdout on upstream errors, with no option to turn it off. Use only for development and isolated testing.",
+      "new-api": "Reason: New API writes upstream error messages and non-JSON error bodies to stdout, with no option to turn it off. Use only for development and isolated testing.",
+      "sub2api": "Reason: Sub2API writes upstream error bodies to its logs and its ops_system_logs table; the live smoke test has not run. Use only for development and isolated testing."
+    }
   }
 }
