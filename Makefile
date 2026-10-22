@@ -130,7 +130,7 @@ t3code-sdk: ## 把 sdk/typescript 的构建产物同步到 t3code/packages/openg
 
 RUNTIME_IMAGE ?= opengent/runtime:$(VERSION)
 RUNTIME_ARCH ?= $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null || echo amd64)
-runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + og-init + runtime-agent）
+runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + code-server + og-init + runtime-agent）
 	@mkdir -p runtime/.build/t3-archive
 	@for c in og-init runtime-agent; do (cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$(RUNTIME_ARCH) go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o ../runtime/.build/$$c ./cmd/$$c) || exit 1; done
 	docker build -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
