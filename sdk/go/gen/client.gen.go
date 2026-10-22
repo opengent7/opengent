@@ -1836,6 +1836,57 @@ func (e ModelGatewayProviderUpstreamProvider) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayUpstreamModelListErrorClass.
+const (
+	ModelGatewayUpstreamModelListErrorClassAuth                ModelGatewayUpstreamModelListErrorClass = "auth"
+	ModelGatewayUpstreamModelListErrorClassBadRequest          ModelGatewayUpstreamModelListErrorClass = "bad_request"
+	ModelGatewayUpstreamModelListErrorClassDisabled            ModelGatewayUpstreamModelListErrorClass = "disabled"
+	ModelGatewayUpstreamModelListErrorClassInternal            ModelGatewayUpstreamModelListErrorClass = "internal"
+	ModelGatewayUpstreamModelListErrorClassNoAddress           ModelGatewayUpstreamModelListErrorClass = "no_address"
+	ModelGatewayUpstreamModelListErrorClassNoCredential        ModelGatewayUpstreamModelListErrorClass = "no_credential"
+	ModelGatewayUpstreamModelListErrorClassPluginUnavailable   ModelGatewayUpstreamModelListErrorClass = "plugin_unavailable"
+	ModelGatewayUpstreamModelListErrorClassRateLimited         ModelGatewayUpstreamModelListErrorClass = "rate_limited"
+	ModelGatewayUpstreamModelListErrorClassTimeout             ModelGatewayUpstreamModelListErrorClass = "timeout"
+	ModelGatewayUpstreamModelListErrorClassUnhealthy           ModelGatewayUpstreamModelListErrorClass = "unhealthy"
+	ModelGatewayUpstreamModelListErrorClassUnsupported         ModelGatewayUpstreamModelListErrorClass = "unsupported"
+	ModelGatewayUpstreamModelListErrorClassUpstreamHttp        ModelGatewayUpstreamModelListErrorClass = "upstream_http"
+	ModelGatewayUpstreamModelListErrorClassUpstreamUnreachable ModelGatewayUpstreamModelListErrorClass = "upstream_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayUpstreamModelListErrorClass enum.
+func (e ModelGatewayUpstreamModelListErrorClass) Valid() bool {
+	switch e {
+	case ModelGatewayUpstreamModelListErrorClassAuth:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassBadRequest:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassDisabled:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassInternal:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassNoAddress:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassNoCredential:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassPluginUnavailable:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassRateLimited:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassTimeout:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassUnhealthy:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassUnsupported:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassUpstreamHttp:
+		return true
+	case ModelGatewayUpstreamModelListErrorClassUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelProviderCredentialMode.
 const (
 	ModelProviderCredentialModeDirect     ModelProviderCredentialMode = "direct"
@@ -6199,6 +6250,33 @@ type ModelGatewayProviderList struct {
 	NextPageToken *string                `json:"next_page_token,omitempty"`
 }
 
+// ModelGatewayUpstreamModel defines model for ModelGatewayUpstreamModel.
+type ModelGatewayUpstreamModel struct {
+	// ContextTokens 上游声明的上下文长度；没有声明时省略
+	ContextTokens *int64 `json:"context_tokens,omitempty"`
+
+	// DisplayName 上游给出的显示名；没有或与 ID 相同时省略
+	DisplayName *string `json:"display_name,omitempty"`
+
+	// Id 上游模型 ID（发布模型目录条目时的 `backend_model`）
+	Id string `json:"id"`
+}
+
+// ModelGatewayUpstreamModelList 连接的上游模型目录（只有公开元数据，不含上游原始响应、地址与凭据）。
+type ModelGatewayUpstreamModelList struct {
+	CheckedAt time.Time `json:"checked_at"`
+
+	// ErrorClass 读取失败的分类，成功时省略；取值与含义同 `ModelGatewayConnectionTestResult.error_class`（插件没有 models 能力时为 `unsupported`）。
+	ErrorClass *ModelGatewayUpstreamModelListErrorClass `json:"error_class,omitempty"`
+	Items      []ModelGatewayUpstreamModel              `json:"items"`
+
+	// Truncated 上游的模型多于 500 个，只返回了前 500 个。
+	Truncated bool `json:"truncated"`
+}
+
+// ModelGatewayUpstreamModelListErrorClass 读取失败的分类，成功时省略；取值与含义同 `ModelGatewayConnectionTestResult.error_class`（插件没有 models 能力时为 `unsupported`）。
+type ModelGatewayUpstreamModelListErrorClass string
+
 // ModelPrice 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
 // 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
 type ModelPrice struct {
@@ -9223,6 +9301,12 @@ type UpdateModelCatalogEntryParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListModelGatewayProviderUpstreamModelsParams defines parameters for ListModelGatewayProviderUpstreamModels.
+type ListModelGatewayProviderUpstreamModelsParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -12601,7 +12685,7 @@ type ClientInterface interface {
 
 	// ListModelCatalogEntries 供应商配置的模型目录
 	//
-	// 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/models (the `ListModelCatalogEntries` operationId).
 	ListModelCatalogEntries(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelCatalogEntriesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12661,6 +12745,19 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 	UpdateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListModelGatewayProviderUpstreamModels 读取连接的上游模型目录
+	//
+	// 租户管理员。供发布模型目录条目时选择上游模型 ID（不会自动写入模型目录）。与连接测试（`:test`）一样经 Gateway 的内部端点执行：
+	// Gateway 在租户作用域内读取连接与凭据（凭据只在 Gateway 内存中），调用连接插件的 models 能力（10 秒超时）——自有供应商调用
+	// 供应商的模型列表（Anthropic Models API 或 OpenAI 兼容的 `GET /v1/models`），CLIProxyAPI / New API / Sub2API 以推理凭据调用
+	// 后端的 `GET /v1/models`（管理凭据从不使用）。只返回模型 ID 与可选的显示名、上下文长度，按上游顺序去重，最多 500 条（更多时
+	// `truncated: true`）；不回显上游原始响应、地址或凭据。读取失败也是 `200`（`items` 为空，带 `error_class`，分类与连接测试相同）。
+	// 写审计 `listModelGatewayProviderUpstreamModels`（参数只有数量与分类）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/upstream-models (the `ListModelGatewayProviderUpstreamModels` operationId).
+	ListModelGatewayProviderUpstreamModels(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// TestModelGatewayProvider 测试模型网关连接
 	//
@@ -18198,7 +18295,7 @@ func (c *Client) UpdateModelGatewayAccount(ctx context.Context, provider ModelGa
 
 // ListModelCatalogEntries 供应商配置的模型目录
 //
-// 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 //
 // Corresponds with GET /model-gateway/providers/{provider}/models (the `ListModelCatalogEntries` operationId).
 func (c *Client) ListModelCatalogEntries(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelCatalogEntriesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -18319,6 +18416,29 @@ func (c *Client) UpdateModelCatalogEntryWithBody(ctx context.Context, provider M
 // Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 func (c *Client) UpdateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateModelCatalogEntryRequest(c.Server, provider, model, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModelGatewayProviderUpstreamModels 读取连接的上游模型目录
+//
+// 租户管理员。供发布模型目录条目时选择上游模型 ID（不会自动写入模型目录）。与连接测试（`:test`）一样经 Gateway 的内部端点执行：
+// Gateway 在租户作用域内读取连接与凭据（凭据只在 Gateway 内存中），调用连接插件的 models 能力（10 秒超时）——自有供应商调用
+// 供应商的模型列表（Anthropic Models API 或 OpenAI 兼容的 `GET /v1/models`），CLIProxyAPI / New API / Sub2API 以推理凭据调用
+// 后端的 `GET /v1/models`（管理凭据从不使用）。只返回模型 ID 与可选的显示名、上下文长度，按上游顺序去重，最多 500 条（更多时
+// `truncated: true`）；不回显上游原始响应、地址或凭据。读取失败也是 `200`（`items` 为空，带 `error_class`，分类与连接测试相同）。
+// 写审计 `listModelGatewayProviderUpstreamModels`（参数只有数量与分类）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/upstream-models (the `ListModelGatewayProviderUpstreamModels` operationId).
+func (c *Client) ListModelGatewayProviderUpstreamModels(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelGatewayProviderUpstreamModelsRequest(c.Server, provider, params)
 	if err != nil {
 		return nil, err
 	}
@@ -30537,6 +30657,53 @@ func NewUpdateModelCatalogEntryRequestWithBody(server string, provider ModelGate
 	return req, nil
 }
 
+// NewListModelGatewayProviderUpstreamModelsRequest constructs an http.Request for the ListModelGatewayProviderUpstreamModels method
+func NewListModelGatewayProviderUpstreamModelsRequest(server string, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/upstream-models", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewTestModelGatewayProviderRequest constructs an http.Request for the TestModelGatewayProvider method
 func NewTestModelGatewayProviderRequest(server string, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams) (*http.Request, error) {
 	var err error
@@ -41167,7 +41334,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListModelCatalogEntriesWithResponse 供应商配置的模型目录
 	//
-	// 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -41233,6 +41400,21 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 	UpdateModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelCatalogEntryResp, error)
+
+	// ListModelGatewayProviderUpstreamModelsWithResponse 读取连接的上游模型目录
+	//
+	// 租户管理员。供发布模型目录条目时选择上游模型 ID（不会自动写入模型目录）。与连接测试（`:test`）一样经 Gateway 的内部端点执行：
+	// Gateway 在租户作用域内读取连接与凭据（凭据只在 Gateway 内存中），调用连接插件的 models 能力（10 秒超时）——自有供应商调用
+	// 供应商的模型列表（Anthropic Models API 或 OpenAI 兼容的 `GET /v1/models`），CLIProxyAPI / New API / Sub2API 以推理凭据调用
+	// 后端的 `GET /v1/models`（管理凭据从不使用）。只返回模型 ID 与可选的显示名、上下文长度，按上游顺序去重，最多 500 条（更多时
+	// `truncated: true`）；不回显上游原始响应、地址或凭据。读取失败也是 `200`（`items` 为空，带 `error_class`，分类与连接测试相同）。
+	// 写审计 `listModelGatewayProviderUpstreamModels`（参数只有数量与分类）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/upstream-models (the `ListModelGatewayProviderUpstreamModels` operationId).
+	ListModelGatewayProviderUpstreamModelsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayProviderUpstreamModelsResp, error)
 
 	// TestModelGatewayProviderWithResponse 测试模型网关连接
 	//
@@ -52425,6 +52607,75 @@ func (r UpdateModelCatalogEntryResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateModelCatalogEntryResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListModelGatewayProviderUpstreamModelsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayUpstreamModelList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelGatewayProviderUpstreamModelsResp) GetJSON200() *ModelGatewayUpstreamModelList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelGatewayProviderUpstreamModelsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelGatewayProviderUpstreamModelsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListModelGatewayProviderUpstreamModelsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListModelGatewayProviderUpstreamModelsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelGatewayProviderUpstreamModelsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelGatewayProviderUpstreamModelsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelGatewayProviderUpstreamModelsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelGatewayProviderUpstreamModelsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -65348,7 +65599,7 @@ func (c *ClientWithResponses) UpdateModelGatewayAccountWithResponse(ctx context.
 
 // ListModelCatalogEntriesWithResponse 供应商配置的模型目录
 //
-// 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -65455,6 +65706,27 @@ func (c *ClientWithResponses) UpdateModelCatalogEntryWithResponse(ctx context.Co
 		return nil, err
 	}
 	return ParseUpdateModelCatalogEntryResp(rsp)
+}
+
+// ListModelGatewayProviderUpstreamModelsWithResponse 读取连接的上游模型目录
+//
+// 租户管理员。供发布模型目录条目时选择上游模型 ID（不会自动写入模型目录）。与连接测试（`:test`）一样经 Gateway 的内部端点执行：
+// Gateway 在租户作用域内读取连接与凭据（凭据只在 Gateway 内存中），调用连接插件的 models 能力（10 秒超时）——自有供应商调用
+// 供应商的模型列表（Anthropic Models API 或 OpenAI 兼容的 `GET /v1/models`），CLIProxyAPI / New API / Sub2API 以推理凭据调用
+// 后端的 `GET /v1/models`（管理凭据从不使用）。只返回模型 ID 与可选的显示名、上下文长度，按上游顺序去重，最多 500 条（更多时
+// `truncated: true`）；不回显上游原始响应、地址或凭据。读取失败也是 `200`（`items` 为空，带 `error_class`，分类与连接测试相同）。
+// 写审计 `listModelGatewayProviderUpstreamModels`（参数只有数量与分类）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/upstream-models (the `ListModelGatewayProviderUpstreamModels` operationId).
+func (c *ClientWithResponses) ListModelGatewayProviderUpstreamModelsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayProviderUpstreamModelsResp, error) {
+	rsp, err := c.ListModelGatewayProviderUpstreamModels(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelGatewayProviderUpstreamModelsResp(rsp)
 }
 
 // TestModelGatewayProviderWithResponse 测试模型网关连接
@@ -75831,6 +76103,60 @@ func ParseUpdateModelCatalogEntryResp(rsp *http.Response) (*UpdateModelCatalogEn
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModelGatewayProviderUpstreamModelsResp parses an HTTP response from a ListModelGatewayProviderUpstreamModelsWithResponse call
+func ParseListModelGatewayProviderUpstreamModelsResp(rsp *http.Response) (*ListModelGatewayProviderUpstreamModelsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelGatewayProviderUpstreamModelsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayUpstreamModelList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

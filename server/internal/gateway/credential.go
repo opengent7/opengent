@@ -108,7 +108,7 @@ type RateLimiter interface {
 	Allow(key string) (bool, time.Duration)
 }
 
-// CredentialProxy 是模型凭据代换端点（需求文档 §6.5；D-057，M2 V2）。除连接测试端点外只接受实例证书（mTLS，由监听方校验链）：
+// CredentialProxy 是模型凭据代换端点（需求文档 §6.5；D-057，M2 V2）。除控制面内部端点外只接受实例证书（mTLS，由监听方校验链）：
 //
 //   - `/p/{provider}/{path...}`：按证书中的实例与路径中的供应商找到真实 Key，剥离实例发来的占位凭据，写入真实认证头，
 //     转发到供应商地址。请求与响应正文只流式转发（SSE 立即刷新、WebSocket 升级直通），不记录、不保存、不解析；日志只有
@@ -119,6 +119,7 @@ type RateLimiter interface {
 //   - `POST /v1/certificate`：节点型目标的实例没有隧道，经这里续期实例证书（请求体为 CSR 的 DER）。
 //   - `POST /internal/model-gateway/test`（ConnectionTestPath）：控制面的模型网关连接测试，只接受控制面的平台组件证书，
 //     见 modelgateway_probe.go；ModelGateway 为 nil 时 404。
+//   - `POST /internal/model-gateway/models`（ModelDiscoveryPath）：控制面读取连接的上游模型目录，鉴权与连接测试相同。
 //
 // 每次请求都重新校验实例与供应商，供应商变更、解绑与实例停止立即生效；真实 Key 不在请求之外缓存。
 type CredentialProxy struct {
@@ -154,6 +155,10 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	leaf := r.TLS.VerifiedChains[0][0]
 	if r.URL.Path == ConnectionTestPath {
 		p.serveConnectionTest(w, r, leaf)
+		return
+	}
+	if r.URL.Path == ModelDiscoveryPath {
+		p.serveModelDiscovery(w, r, leaf)
 		return
 	}
 	instanceID, err := pki.InstanceIDFromCertificate(leaf)

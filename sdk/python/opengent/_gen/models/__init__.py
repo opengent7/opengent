@@ -295,6 +295,11 @@ from .model_gateway_provider_status import ModelGatewayProviderStatus
 from .model_gateway_provider_upstream_provider import (
     ModelGatewayProviderUpstreamProvider,
 )
+from .model_gateway_upstream_model import ModelGatewayUpstreamModel
+from .model_gateway_upstream_model_list import ModelGatewayUpstreamModelList
+from .model_gateway_upstream_model_list_error_class import (
+    ModelGatewayUpstreamModelListErrorClass,
+)
 from .model_price import ModelPrice
 from .model_provider import ModelProvider
 from .model_provider_credential_mode import ModelProviderCredentialMode
@@ -831,6 +836,9 @@ __all__ = (
     "ModelGatewayProviderProviderKind",
     "ModelGatewayProviderStatus",
     "ModelGatewayProviderUpstreamProvider",
+    "ModelGatewayUpstreamModel",
+    "ModelGatewayUpstreamModelList",
+    "ModelGatewayUpstreamModelListErrorClass",
     "ModelPrice",
     "ModelProvider",
     "ModelProviderCredentialMode",

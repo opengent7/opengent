@@ -109,7 +109,8 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, ModelCatalogEntryList]]:
     """ 供应商配置的模型目录
 
-     租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_D
+    ENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -151,7 +152,8 @@ def sync(
 ) -> Optional[Union[ErrorBody, ModelCatalogEntryList]]:
     """ 供应商配置的模型目录
 
-     租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_D
+    ENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -188,7 +190,8 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, ModelCatalogEntryList]]:
     """ 供应商配置的模型目录
 
-     租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_D
+    ENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -230,7 +233,8 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, ModelCatalogEntryList]]:
     """ 供应商配置的模型目录
 
-     租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_D
+    ENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.

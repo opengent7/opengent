@@ -77,7 +77,10 @@ type Connector struct {
 	data    *native.Plugin
 }
 
-var _ modelgateway.Plugin = (*Connector)(nil)
+var (
+	_ modelgateway.Plugin       = (*Connector)(nil)
+	_ modelgateway.ModelsPlugin = (*Connector)(nil)
+)
 
 // New 创建 connector。
 func New(b Backend, opt Options) *Connector {
@@ -128,6 +131,12 @@ func (c *Connector) Call(ctx context.Context, req modelgateway.CallRequest, w ht
 // ValidateConnection 用推理凭据读取后端的模型列表（GET v1/models），校验推理地址与凭据；不使用管理凭据。
 func (c *Connector) ValidateConnection(ctx context.Context, up modelgateway.Upstream) error {
 	return c.data.ValidateConnection(ctx, c.inference(up))
+}
+
+// ListModels 见 modelgateway.ModelsPlugin：用推理凭据读取后端的模型列表（GET v1/models，OpenAI 兼容格式），不使用管理凭据
+// 与管理通道。
+func (c *Connector) ListModels(ctx context.Context, up modelgateway.Upstream) ([]modelgateway.UpstreamModel, error) {
+	return c.data.ListModels(ctx, c.inference(up))
 }
 
 // Health 用同样的探测判断后端健康（见 native.Plugin.Health）。

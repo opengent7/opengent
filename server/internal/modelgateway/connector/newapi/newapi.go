@@ -68,10 +68,11 @@ var ManagementScopes = map[string][]string{
 func Backend() connector.Backend {
 	return connector.Backend{
 		PluginKey: PluginKey, Version: Version, BackendVersions: []string{BackendVersion},
-		Protocols:  []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic},
-		AuthHeader: native.HeaderAuthorization,
+		Protocols:    []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic},
+		AuthHeader:   native.HeaderAuthorization,
+		Capabilities: []string{modelgateway.CapabilityModels},
 		OptionalCapabilities: []string{
-			modelgateway.CapabilityModels, CapabilityChannelsRead, CapabilityGroupsRead, modelgateway.CapabilityUsageRead,
+			CapabilityChannelsRead, CapabilityGroupsRead, modelgateway.CapabilityUsageRead,
 			CapabilityLogsRead, CapabilityQuotaRead, CapabilityTokensManage, CapabilityChannelsWrite, CapabilityChannelsOp,
 			CapabilityGroupsWrite,
 		},

@@ -37,10 +37,11 @@ func NewModelGatewayService(s Store, rec *audit.Recorder, box *secret.Box) *Mode
 	return &ModelGatewayService{store: s, audit: rec, box: box}
 }
 
-// ModelConnectionTester 经 Gateway 测试连接（*gateway.ConnectionTestClient 满足）：控制面没有到外部后端的出站路径，也不持有
-// 上游凭据，测试在 Gateway 上执行。
+// ModelConnectionTester 经 Gateway 测试连接与读取上游模型目录（*gateway.ConnectionTestClient 满足）：控制面没有到外部后端的
+// 出站路径，也不持有上游凭据，两者都在 Gateway 上执行。
 type ModelConnectionTester interface {
 	TestModelConnection(ctx context.Context, tenantID, providerID string) (gateway.ConnectionTestResult, error)
+	ListUpstreamModels(ctx context.Context, tenantID, providerID string) (gateway.ModelDiscoveryResult, error)
 }
 
 // WithConnectionTester 设置连接测试的执行方（部署开启模型网关且配置了 tunnel.credential_addr 时由 app 注入）；未设置时
@@ -51,37 +52,20 @@ func (s *ModelGatewayService) WithConnectionTester(t ModelConnectionTester) *Mod
 }
 
 // errGatewayTestUnavailable 是部署未开启模型网关或 Gateway 不可达时的错误。
-var errGatewayTestUnavailable = errs.New(errs.CodeUnavailable, "the model gateway is not available for connection tests")
+var errGatewayTestUnavailable = errs.New(errs.CodeUnavailable, "the model gateway is not available for connection tests or model discovery")
 
 // TestProvider 测试供应商配置或外部连接（租户管理员，`:test`）：确认连接属于当前租户（否则 404）后经 Gateway 测试，写审计
 // testModelGatewayProvider（参数只有结果分类与耗时，不含凭据与上游信息）。测试失败（凭据被拒、不可达等）不是错误，结果在
 // ConnectionTestResult 中；部署未开启模型网关或 Gateway 不可达时返回 UNAVAILABLE。
 func (s *ModelGatewayService) TestProvider(ctx context.Context, id string) (gateway.ConnectionTestResult, error) {
 	var out gateway.ConnectionTestResult
-	sc, p, err := scopeAndPrincipal(ctx)
+	tenantID, scope, err := s.beforeGatewayCall(ctx, id)
 	if err != nil {
 		return out, err
 	}
-	if err := authz.CanTenant(p, authz.ModelGatewayManage); err != nil {
-		return out, fmt.Errorf("model gateway: %w", err)
-	}
-	if s.tester == nil {
-		return out, errGatewayTestUnavailable
-	}
-	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		_, err := loadGatewayProvider(ctx, q, sc.TenantID, id, false)
-		return err
-	}); err != nil {
-		return out, fmt.Errorf("model gateway: %w", err)
-	}
-	out, err = s.tester.TestModelConnection(ctx, sc.TenantID, id)
-	switch {
-	case errors.Is(err, gateway.ErrModelConnectionNotFound):
-		// deleted between the check and the test
-		return out, errs.NotFound("model gateway provider")
-	case err != nil:
-		return out, errs.Wrap(errs.CodeUnavailable, errGatewayTestUnavailable.Message, err)
+	out, err = s.tester.TestModelConnection(ctx, tenantID, id)
+	if err := gatewayCallError(err); err != nil {
+		return gateway.ConnectionTestResult{}, err
 	}
 	params := map[string]any{"ok": out.OK, "latency_ms": out.LatencyMS}
 	if out.ErrorClass != "" {
@@ -95,6 +79,70 @@ func (s *ModelGatewayService) TestProvider(ctx context.Context, id string) (gate
 		return gateway.ConnectionTestResult{}, fmt.Errorf("model gateway: %w", err)
 	}
 	return out, nil
+}
+
+// ListUpstreamModels 读取连接的上游模型目录（租户管理员，`GET …/upstream-models`）：确认连接属于当前租户（否则 404）后经
+// Gateway 调用插件的 models 能力，写审计 listModelGatewayProviderUpstreamModels（参数只有数量、是否截断与分类，不含模型 ID、
+// 凭据与上游信息）。读取失败不是错误，分类在 ModelDiscoveryResult.ErrorClass 中；部署未开启模型网关或 Gateway 不可达时返回
+// UNAVAILABLE。结果不写入模型目录。
+func (s *ModelGatewayService) ListUpstreamModels(ctx context.Context, id string) (gateway.ModelDiscoveryResult, error) {
+	var out gateway.ModelDiscoveryResult
+	tenantID, scope, err := s.beforeGatewayCall(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	out, err = s.tester.ListUpstreamModels(ctx, tenantID, id)
+	if err := gatewayCallError(err); err != nil {
+		return gateway.ModelDiscoveryResult{}, err
+	}
+	params := map[string]any{"models": len(out.Models), "truncated": out.Truncated}
+	if out.ErrorClass != "" {
+		params["error_class"] = out.ErrorClass
+	}
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "listModelGatewayProviderUpstreamModels", ResourceType: "model_gateway_provider", ResourceID: id, Params: params,
+		})
+	}); err != nil {
+		return gateway.ModelDiscoveryResult{}, fmt.Errorf("model gateway: %w", err)
+	}
+	return out, nil
+}
+
+// beforeGatewayCall is the common part of the calls that run on the Gateway: the caller is a tenant admin, a
+// tester is configured, and the connection belongs to the caller's tenant (404 otherwise).
+func (s *ModelGatewayService) beforeGatewayCall(ctx context.Context, id string) (string, store.Scope, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return "", store.Scope{}, err
+	}
+	if err := authz.CanTenant(p, authz.ModelGatewayManage); err != nil {
+		return "", store.Scope{}, fmt.Errorf("model gateway: %w", err)
+	}
+	if s.tester == nil {
+		return "", store.Scope{}, errGatewayTestUnavailable
+	}
+	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		_, err := loadGatewayProvider(ctx, q, sc.TenantID, id, false)
+		return err
+	}); err != nil {
+		return "", store.Scope{}, fmt.Errorf("model gateway: %w", err)
+	}
+	return sc.TenantID, scope, nil
+}
+
+// gatewayCallError maps the Gateway client's errors: a connection deleted between the check and the call is
+// 404, an unreachable Gateway UNAVAILABLE.
+func gatewayCallError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, gateway.ErrModelConnectionNotFound):
+		return errs.NotFound("model gateway provider")
+	default:
+		return errs.Wrap(errs.CodeUnavailable, errGatewayTestUnavailable.Message, err)
+	}
 }
 
 // Page 是一页结果。

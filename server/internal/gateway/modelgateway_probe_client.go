@@ -15,13 +15,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/pki"
 )
 
-// ErrModelGatewayUnavailable 表示 Gateway 的连接测试端点不可用：不可达、没有开启模型网关或返回了意外的响应。
+// ErrModelGatewayUnavailable 表示 Gateway 的内部端点不可用：不可达、没有开启模型网关或返回了意外的响应。
 var ErrModelGatewayUnavailable = errors.New("model gateway unavailable")
 
-// ConnectionTestClient 是控制面调用 Gateway 连接测试端点（ConnectionTestPath）的客户端：HTTPS + mTLS，以控制面的平台
+// ConnectionTestClient 是控制面调用 Gateway 内部端点（连接测试 ConnectionTestPath 与模型发现 ModelDiscoveryPath）的客户端：HTTPS + mTLS，以控制面的平台
 // 组件证书认证，按平台 CA 与 serverName 校验 Gateway。
 type ConnectionTestClient struct {
-	url  string
+	base string
 	http *http.Client
 }
 
@@ -37,7 +37,7 @@ func NewConnectionTestClient(addr, serverName string, cert tls.Certificate, ca *
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: ca.Pool(), ServerName: serverName,
 	}
 	return &ConnectionTestClient{
-		url:  "https://" + addr + ConnectionTestPath,
+		base: "https://" + addr,
 		http: &http.Client{Transport: tr, Timeout: connectionTestClientTimeout},
 	}
 }
@@ -46,32 +46,50 @@ func NewConnectionTestClient(addr, serverName string, cert tls.Certificate, ca *
 // 网关时返回包装了 ErrModelGatewayUnavailable 的错误。
 func (c *ConnectionTestClient) TestModelConnection(ctx context.Context, tenantID, providerID string) (ConnectionTestResult, error) {
 	var out ConnectionTestResult
+	if err := c.post(ctx, ConnectionTestPath, tenantID, providerID, 4<<10, &out); err != nil {
+		return ConnectionTestResult{}, err
+	}
+	return out, nil
+}
+
+// ListUpstreamModels 请 Gateway 读取租户连接的上游模型目录（ModelDiscoveryPath），错误同 TestModelConnection。
+func (c *ConnectionTestClient) ListUpstreamModels(ctx context.Context, tenantID, providerID string) (ModelDiscoveryResult, error) {
+	var out ModelDiscoveryResult
+	if err := c.post(ctx, ModelDiscoveryPath, tenantID, providerID, 1<<20, &out); err != nil {
+		return ModelDiscoveryResult{}, err
+	}
+	return out, nil
+}
+
+// post sends the tenant and connection to one of the Gateway's internal endpoints and decodes its answer (at
+// most limit bytes) into out.
+func (c *ConnectionTestClient) post(ctx context.Context, path, tenantID, providerID string, limit int64, out any) error {
 	body, err := json.Marshal(ConnectionTestRequest{TenantID: tenantID, ProviderID: providerID})
 	if err != nil {
-		return out, err
+		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(body))
 	if err != nil {
-		return out, err
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return out, fmt.Errorf("%w: %w", ErrModelGatewayUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrModelGatewayUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
-		return out, fmt.Errorf("%w: read response: %w", ErrModelGatewayUnavailable, err)
+		return fmt.Errorf("%w: read response: %w", ErrModelGatewayUnavailable, err)
 	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound && strings.TrimSpace(string(raw)) == connectionNotFoundBody:
-		return out, ErrModelConnectionNotFound
+		return ErrModelConnectionNotFound
 	case resp.StatusCode != http.StatusOK:
-		return out, fmt.Errorf("%w: gateway status %d", ErrModelGatewayUnavailable, resp.StatusCode)
+		return fmt.Errorf("%w: gateway status %d", ErrModelGatewayUnavailable, resp.StatusCode)
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return ConnectionTestResult{}, fmt.Errorf("%w: decode response: %w", ErrModelGatewayUnavailable, err)
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("%w: decode response: %w", ErrModelGatewayUnavailable, err)
 	}
-	return out, nil
+	return nil
 }

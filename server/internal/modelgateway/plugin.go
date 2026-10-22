@@ -162,6 +162,25 @@ type Health struct {
 	CheckedAt time.Time
 }
 
+// MaxUpstreamModels 是一次模型发现最多返回的模型数（plan §6.4）。
+const MaxUpstreamModels = 500
+
+// UpstreamModel 是上游模型目录中的一项公开元数据（plan §6.4 的 models 能力）：只有模型 ID、可选的显示名与上下文长度；
+// 上游响应的其余字段（owned_by、价格、供应商扩展字段等）不进入此结构。
+type UpstreamModel struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name,omitempty"`
+	// ContextTokens 是上游声明的上下文长度；没有声明时为 nil。
+	ContextTokens *int64 `json:"context_tokens,omitempty"`
+}
+
+// ModelsPlugin 是声明了 models 能力（CapabilityModels）的插件的模型发现：用本次调用授权的推理凭据读取上游模型目录，按上游
+// 顺序返回、按 ID 去重（Host 再截断到 MaxUpstreamModels 条）。返回的错误同 Plugin（*Error，不含上游正文与凭据）。它与
+// Plugin 分离，没有声明 models 能力的插件只提供数据通道；Host 同时检查 manifest 的能力状态与本接口。
+type ModelsPlugin interface {
+	ListModels(ctx context.Context, up Upstream) ([]UpstreamModel, error)
+}
+
 // Plugin 是 og-model-gateway-plugin-v1 的数据通道（native 与 connector 共用）。所有方法都尊重 ctx 的取消与期限；
 // 返回的错误应为 *Error（或包装了 *Error），且不得包含请求 / 响应正文与凭据。
 type Plugin interface {
