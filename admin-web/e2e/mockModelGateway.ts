@@ -1,0 +1,347 @@
+import type { Page } from "@playwright/test";
+import type { components } from "@opengent/sdk";
+
+import type { Persona } from "./mockApi";
+
+type Provider = components["schemas"]["ModelGatewayProvider"];
+type Account = components["schemas"]["ModelGatewayAccount"];
+type Entry = components["schemas"]["ModelCatalogEntry"];
+type Group = components["schemas"]["ModelRouteGroup"];
+type Member = components["schemas"]["ModelRouteMember"];
+type Revision = components["schemas"]["ModelRouteRevision"];
+type Metrics = components["schemas"]["LlmUsageMetrics"];
+type Cost = components["schemas"]["LlmUsageCost"];
+
+/**
+ * 模型网关与模型用量接口的模拟（叠加在 mockApi 之上，后注册的路由先匹配，未处理的请求交回 mockApi）。
+ * 与服务端一致：凭据只保存末 4 位、从不在响应中返回；费用只对租户管理员返回（`cost_visible`）。
+ */
+export type GatewayMockState = {
+  providers: Provider[];
+  accounts: Record<string, Account[]>;
+  models: Record<string, Entry[]>;
+  groups: Group[];
+  revisions: Record<string, Revision[]>;
+  /** 写操作的请求体（按 "METHOD path" 记录），供用例断言。 */
+  writes: { key: string; body: Record<string, unknown> }[];
+  /** 所有响应正文，用于断言凭据明文从未返回给前端。 */
+  responses: string[];
+  llmRequests: { path: string; params: Record<string, string> }[];
+};
+
+const NOW = "2026-10-22T08:00:00Z";
+
+export function nativeProvider(over: Partial<Provider> = {}): Provider {
+  return {
+    id: "mgw_native",
+    plugin_key: "opengent",
+    provider_kind: "native",
+    plugin_version: "",
+    name: "Anthropic 自有",
+    upstream_provider: "anthropic",
+    upstream_base_url: "",
+    backend_version: "",
+    inference_base_url: "",
+    inference_key_last4: "",
+    management_base_url: "",
+    management_key_last4: "",
+    external_scope_ref: "",
+    status: "active",
+    allowed_project_ids: [],
+    created_at: NOW,
+    updated_at: NOW,
+    ...over,
+  };
+}
+
+export function catalogEntry(over: Partial<Entry> & Pick<Entry, "provider_id">): Entry {
+  return {
+    id: `mce_${over.provider_id}`,
+    backend_model: "claude-sonnet-4-5",
+    backend_route_ref: "",
+    model_slug: "sonnet",
+    display_name: "",
+    protocols: ["anthropic"],
+    source: "manual",
+    enabled: true,
+    created_at: NOW,
+    updated_at: NOW,
+    ...over,
+  };
+}
+
+const metrics = (requests: number, failed: number, input: number, output: number): Metrics => ({
+  request_count: requests,
+  failed_count: failed,
+  denied_count: 0,
+  aborted_count: 0,
+  usage_reported_count: requests - failed,
+  input_tokens: input,
+  output_tokens: output,
+  cache_read_tokens: 0,
+  cache_write_tokens: 0,
+  avg_latency_ms: 850,
+});
+
+const ALICE = { metrics: metrics(120, 4, 300_000, 60_000), usd: "1.8", eur: "0.25", unpriced: 6 };
+const BOB = { metrics: metrics(30, 1, 50_000, 10_000), usd: "0.3", unpriced: 1 };
+
+function cost(usd: string, eur: string | undefined, unpriced: number): Cost {
+  return {
+    estimated: [
+      ...(eur ? [{ currency: "EUR", amount: eur, request_count: 10 }] : []),
+      { currency: "USD", amount: usd, request_count: 100 },
+    ],
+    unpriced_request_count: unpriced,
+  };
+}
+
+const sum = (a: Metrics, b: Metrics): Metrics => ({
+  request_count: a.request_count + b.request_count,
+  failed_count: a.failed_count + b.failed_count,
+  denied_count: 0,
+  aborted_count: 0,
+  usage_reported_count: a.usage_reported_count + b.usage_reported_count,
+  input_tokens: a.input_tokens + b.input_tokens,
+  output_tokens: a.output_tokens + b.output_tokens,
+  cache_read_tokens: 0,
+  cache_write_tokens: 0,
+  avg_latency_ms: 850,
+});
+
+export async function mockModelGateway(
+  page: Page,
+  opts: { persona: Persona },
+): Promise<GatewayMockState> {
+  const state: GatewayMockState = {
+    providers: [],
+    accounts: {},
+    models: {},
+    groups: [],
+    revisions: {},
+    writes: [],
+    responses: [],
+    llmRequests: [],
+  };
+  const costVisible = opts.persona === "tenantAdmin" || opts.persona === "superAdmin";
+  let seq = 0;
+  const id = (prefix: string) => `${prefix}_${++seq}`;
+  const last4 = (v: unknown) => (typeof v === "string" ? v.slice(-4) : "");
+
+  await page.route("**/api/v1/**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname.replace(/^\/api\/v1/, "");
+    const key = `${req.method()} ${path}`;
+    const body = () => {
+      const b = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+      state.writes.push({ key, body: b });
+      return b;
+    };
+    const json = (status: number, payload?: unknown) => {
+      const text = payload === undefined ? "" : JSON.stringify(payload);
+      state.responses.push(text);
+      return route.fulfill({ status, contentType: "application/json", body: text });
+    };
+    const notFound = () =>
+      json(404, { error: { code: "NOT_FOUND", message: "NOT_FOUND", request_id: "req_test" } });
+    const list = <T>(items: T[]) => json(200, { items });
+    let m: RegExpExecArray | null;
+
+    // LLM 用量（读取接口）。
+    if (key === "GET /usage/llm" || key === "GET /usage/llm/report") {
+      state.llmRequests.push({ path, params: Object.fromEntries(url.searchParams) });
+      const from = url.searchParams.get("from") ?? "2026-10-20";
+      const to = url.searchParams.get("to") ?? "2026-10-21";
+      const tz = url.searchParams.get("tz") ?? "Asia/Shanghai";
+      const totals = sum(ALICE.metrics, BOB.metrics);
+      const totalCost = cost("2.1", "0.25", ALICE.unpriced + BOB.unpriced);
+      const common = { from, to, tz, cost_visible: costVisible, totals };
+      if (path === "/usage/llm") {
+        return json(200, {
+          ...common,
+          ...(costVisible ? { total_cost: totalCost } : {}),
+          daily: [
+            { date: from, metrics: ALICE.metrics },
+            { date: to, metrics: BOB.metrics },
+          ],
+        });
+      }
+      return json(200, {
+        ...common,
+        group_by: url.searchParams.get("group_by") ?? "member",
+        ...(costVisible ? { total_cost: totalCost } : {}),
+        items: [
+          {
+            key: "usr_1",
+            label: "Alice Zhang",
+            metrics: ALICE.metrics,
+            ...(costVisible ? { cost: cost(ALICE.usd, ALICE.eur, ALICE.unpriced) } : {}),
+          },
+          {
+            key: "usr_2",
+            label: "Bob Li",
+            metrics: BOB.metrics,
+            ...(costVisible ? { cost: cost(BOB.usd, undefined, BOB.unpriced) } : {}),
+          },
+        ],
+      });
+    }
+
+    if (!path.startsWith("/model-gateway/") && !path.startsWith("/model-route-groups")) {
+      return route.fallback();
+    }
+
+    // 供应商配置与外部连接。
+    if (key === "GET /model-gateway/providers") return list(state.providers);
+    if (key === "POST /model-gateway/providers") {
+      const b = body();
+      const native = b.plugin_key === "opengent";
+      const p: Provider = nativeProvider({
+        id: id("mgw"),
+        plugin_key: b.plugin_key as Provider["plugin_key"],
+        provider_kind: native ? "native" : "external_connector",
+        name: String(b.name),
+        upstream_provider: native ? (b.upstream_provider as Provider["upstream_provider"]) : "",
+        upstream_base_url: String(b.upstream_base_url ?? ""),
+        inference_base_url: String(b.inference_base_url ?? ""),
+        inference_key_last4: last4(b.inference_api_key),
+        management_base_url: String(b.management_base_url ?? ""),
+        management_key_last4: last4(b.management_api_key),
+        external_scope_ref: String(b.external_scope_ref ?? ""),
+        backend_version: String(b.backend_version ?? ""),
+        status: (b.status as Provider["status"]) ?? "active",
+        allowed_project_ids: (b.allowed_project_ids as string[]) ?? [],
+      });
+      state.providers.push(p);
+      return json(201, p);
+    }
+    if ((m = /^GET \/model-gateway\/providers\/([^/]+)$/.exec(key))) {
+      const p = state.providers.find((x) => x.id === m![1]);
+      return p ? json(200, p) : notFound();
+    }
+    if ((m = /^(GET|POST) \/model-gateway\/providers\/([^/]+)\/accounts$/.exec(key))) {
+      const pid = m[2]!;
+      if (m[1] === "GET") return list(state.accounts[pid] ?? []);
+      const b = body();
+      const a: Account = {
+        id: id("mga"),
+        provider_id: pid,
+        account_label: String(b.account_label),
+        auth_kind: "api_key",
+        status: (b.status as Account["status"]) ?? "active",
+        credential_last4: last4(b.api_key),
+        external_account_ref: "",
+        limits: (b.limits as Account["limits"]) ?? {},
+        created_at: NOW,
+        updated_at: NOW,
+      };
+      (state.accounts[pid] ??= []).push(a);
+      return json(201, a);
+    }
+    if ((m = /^PATCH \/model-gateway\/providers\/([^/]+)\/accounts\/([^/]+)$/.exec(key))) {
+      const a = state.accounts[m[1]!]?.find((x) => x.id === m![2]);
+      if (!a) return notFound();
+      const b = body();
+      if (typeof b.api_key === "string") a.credential_last4 = last4(b.api_key);
+      if (typeof b.account_label === "string") a.account_label = b.account_label;
+      return json(200, a);
+    }
+    if ((m = /^(GET|POST) \/model-gateway\/providers\/([^/]+)\/models$/.exec(key))) {
+      const pid = m[2]!;
+      if (m[1] === "GET") return list(state.models[pid] ?? []);
+      const b = body();
+      const e = catalogEntry({
+        id: id("mce"),
+        provider_id: pid,
+        backend_model: String(b.backend_model),
+        backend_route_ref: String(b.backend_route_ref ?? ""),
+        model_slug: String(b.model_slug),
+        display_name: String(b.display_name ?? ""),
+        protocols: b.protocols as Entry["protocols"],
+        enabled: b.enabled !== false,
+        ...(b.price ? { price: b.price as Entry["price"] } : {}),
+      });
+      (state.models[pid] ??= []).push(e);
+      return json(201, e);
+    }
+
+    // 路由组。
+    if (key === "GET /model-route-groups") return list(state.groups);
+    if (key === "POST /model-route-groups") {
+      const b = body();
+      const g: Group = {
+        id: id("mrg"),
+        name: String(b.name),
+        model_slug: String(b.model_slug),
+        description: String(b.description ?? ""),
+        strategy: "order",
+        status: "draft",
+        draft_version: 1,
+        members: [],
+        allowed_project_ids: [],
+        created_at: NOW,
+        updated_at: NOW,
+      };
+      state.groups.push(g);
+      return json(201, g);
+    }
+    if ((m = /^POST \/model-route-groups\/([^/:]+):publish$/.exec(key))) {
+      const g = state.groups.find((x) => x.id === m![1]);
+      if (!g) return notFound();
+      const b = body();
+      if (b.expected_version !== g.draft_version) {
+        return json(409, { error: { code: "CONFLICT", message: "x", request_id: "req_test" } });
+      }
+      const revs = (state.revisions[g.id] ??= []);
+      const plugin = (pid: string) => state.providers.find((p) => p.id === pid)?.plugin_key;
+      const r: Revision = {
+        id: id("mrr"),
+        route_group_id: g.id,
+        revision_no: revs.length + 1,
+        strategy: g.strategy,
+        members: g.members.map((x) => ({ ...x, plugin_key: plugin(x.provider_id) })),
+        published_by: "usr_1",
+        published_at: NOW,
+      };
+      revs.unshift(r);
+      Object.assign(g, {
+        status: "published",
+        published_revision_id: r.id,
+        published_at: NOW,
+        draft_version: g.draft_version + 1,
+      });
+      return json(200, { route_group: g, revision: r });
+    }
+    if ((m = /^GET \/model-route-groups\/([^/]+)\/revisions$/.exec(key))) {
+      return list(state.revisions[m[1]!] ?? []);
+    }
+    if ((m = /^GET \/model-route-groups\/([^/]+)\/revisions\/([^/]+)$/.exec(key))) {
+      const r = state.revisions[m[1]!]?.find((x) => x.id === m![2]);
+      return r ? json(200, r) : notFound();
+    }
+    if ((m = /^(GET|PATCH) \/model-route-groups\/([^/:]+)$/.exec(key))) {
+      const g = state.groups.find((x) => x.id === m![2]);
+      if (!g) return notFound();
+      if (m[1] === "PATCH") {
+        const b = body();
+        if (b.expected_version !== g.draft_version) {
+          return json(409, { error: { code: "CONFLICT", message: "x", request_id: "req_test" } });
+        }
+        if (Array.isArray(b.members)) {
+          g.members = (b.members as Member[]).map((x, i) => ({
+            ...x,
+            backend_route_ref: x.backend_route_ref ?? "",
+            priority: i,
+            weight: x.weight ?? 1,
+          }));
+        }
+        if (b.strategy) g.strategy = b.strategy as Group["strategy"];
+        g.draft_version += 1;
+      }
+      return json(200, g);
+    }
+    return notFound();
+  });
+  return state;
+}

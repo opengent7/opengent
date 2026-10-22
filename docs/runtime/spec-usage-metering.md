@@ -1,7 +1,7 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-10-22（M6 L 阶段 3：模型网关请求按目录价格估算费用、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出；同日模型网关路径 Anthropic / Responses 的流缺终止事件记为 `failed` / `upstream_stream`、用量 `partial`，Chat 缺 `[DONE]` 维持 `succeeded` + `partial`；同日外部 connector 连接的尝试与事件没有账户：`account_id` 分别为空字符串与空）。此前 2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
+> 最后核对：2026-10-22（与 arch-model-gateway.md 互链、Admin Web 模型用量看板已上线；同日 M6 L 阶段 3：模型网关请求按目录价格估算费用、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出；同日模型网关路径 Anthropic / Responses 的流缺终止事件记为 `failed` / `upstream_stream`、用量 `partial`，Chat 缺 `[DONE]` 维持 `succeeded` + `partial`；同日外部 connector 连接的尝试与事件没有账户：`account_id` 分别为空字符串与空）。此前 2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
 > 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/migrations/20261021150000_llm_usage_model_gateway_path.sql、server/internal/store/migrations/20261021200000_llm_usage_tokens.sql、server/internal/store/migrations/20261021220000_llm_attempts.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go、server/internal/gateway/modelgateway.go、server/internal/store/migrations/20261022090000_llm_usage_cost.sql、server/internal/service/llm_usage_report.go、server/internal/domain/llm_cost.go
 
 需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
@@ -53,7 +53,7 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 
 ## 模型请求
 
-模型请求账本（M6 L 阶段 0，方案见 [plan-model-gateway-plugins.md](../design/plan-model-gateway-plugins.md) §5.4）与上面的资源用量分开存放、分开汇总，不进入 `usage_records`、每日概览与报表；读取接口见下文“LLM 用量报表”（阶段 3，Admin Web 看板在后续 PR）。
+模型请求账本（M6 L 阶段 0，方案见 [plan-model-gateway-plugins.md](../design/plan-model-gateway-plugins.md) §5.4；模型网关的请求流程、路由与失败切换见 [arch-model-gateway.md](arch-model-gateway.md)）与上面的资源用量分开存放、分开汇总，不进入 `usage_records`、每日概览与报表；读取接口见下文“LLM 用量报表”，Admin Web 看板为“用量 → 模型用量”（`guide-admin-tenant.md`）。
 
 **原始事件 `llm_usage_events`（保留 30 天，只追加）。** Gateway 模型凭据代换端点（`/p/`，以及开启模型网关插件时的 `/m/`，见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)）每个请求结束后写一条终态事件（`event_kind = request_terminal`，`(tenant_id, request_id)` 唯一，重复写入忽略）：
 

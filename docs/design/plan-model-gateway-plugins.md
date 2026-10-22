@@ -1,8 +1,8 @@
 # OpenGent 自有模型网关与外部插件设计及实施计划
 
 > 状态：进行中
-> 最后核对：2026-10-22（阶段 4 服务端 / Runtime：Codex `setupMode=existing` 与 managed 状态迁移、重启 / 排空生效、`/p/` 与 `/m/` 每次请求校验所有者访问条件与负向流程，§7、§7.1、§9 阶段 4；同日阶段 3 服务端：目录价格与费用估算、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出、§11 第 5、7 项按推荐默认值实施，迁移 `20261022090000_llm_usage_cost.sql`，§5.4、§5.5、§8、§9 阶段 3；同日Anthropic / Responses 流缺终止事件改为流中断、Chat 的已知限制，§6.4 New API 段落、§11 第 13 项；同日阶段 2 第 2 步 New API connector：§2.1 真实 v1.0.0-rc.44 镜像冒烟、§2.4 正文日志结论、§6.4、§6.5、§9；同日阶段 2 第 3 步：Sub2API connector、`sub2apitest` fixture、0.2.16 正文日志复核与部署条件，§2.1、§2.4、§6.4、§9 阶段 2 第 3 步）。此前同日（阶段 2 第 1 步：外部 connector 框架与 CLIProxyAPI connector、第一组外部 fixture、真实 v8.0.36 镜像冒烟，§2.4、§6.2、§6.4、§9 阶段 2 第 1 / 4 步）。此前 2026-10-21（阶段 1 调用前持久 attempt 与崩溃未知状态：迁移 `20261021220000_llm_attempts.sql`，§9 阶段 1 第 5 步与出口门；同日阶段 1 遗留：路由组开放 `weighted` 策略、账户级限额入库，迁移 `20261021210000_model_gateway_weighted_limits.sql`，§5.1、§5.2、§6.3.2、§9 阶段 1 第 5 步；同日1e 实例使用模型网关：§9 阶段 1 第 2 步的 `Expand` 与模型变量保护、阶段 4 第 2 步的路由组模型目录已完成；同日阶段 1 route 与 `/m/` 接线：§6.3.2 的 route 行已迁入，§9 阶段 1 第 5 步的实施说明；同日阶段 1 数据模型与管理接口：迁移 `20261021180000_model_gateway.sql`、§5 / §8 / §9 的实施说明；同日阶段 1 native / translate PR：§6.3.2 的 native 与 translate 行已迁入；此前同日 D-078：跨协议转换纳入阶段 1；CLIProxyAPI 锁定 v8.0.36、Sub2API 锁定 0.2.16；fork `opengent7/magpie` 已建立）。此前 2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
-> 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/domain/model_gateway.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/modelgateway/route/、server/internal/gateway/modelgateway.go、server/internal/service/model_route.go、server/internal/service/model_gateway_instance.go、server/internal/domain/secret.go、server/internal/service/secret.go、server/internal/modelgateway/connector/、server/internal/domain/llm_cost.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/store/migrations/20261022090000_llm_usage_cost.sql、server/internal/oginit/subscriptions.go、server/internal/oginit/handler.go、server/test/model_gateway_revocation_integration_test.go
+> 最后核对：2026-10-22（阶段 5：Admin Web 的 mock Playwright 用例、`docs/runtime/arch-model-gateway.md`，§9 阶段 5 与 §10 标注当前状态；同日 阶段 4 服务端 / Runtime：Codex `setupMode=existing` 与 managed 状态迁移、重启 / 排空生效、`/p/` 与 `/m/` 每次请求校验所有者访问条件与负向流程，§7、§7.1、§9 阶段 4；同日阶段 3 服务端：目录价格与费用估算、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出、§11 第 5、7 项按推荐默认值实施，迁移 `20261022090000_llm_usage_cost.sql`，§5.4、§5.5、§8、§9 阶段 3；同日Anthropic / Responses 流缺终止事件改为流中断、Chat 的已知限制，§6.4 New API 段落、§11 第 13 项；同日阶段 2 第 2 步 New API connector：§2.1 真实 v1.0.0-rc.44 镜像冒烟、§2.4 正文日志结论、§6.4、§6.5、§9；同日阶段 2 第 3 步：Sub2API connector、`sub2apitest` fixture、0.2.16 正文日志复核与部署条件，§2.1、§2.4、§6.4、§9 阶段 2 第 3 步）。此前同日（阶段 2 第 1 步：外部 connector 框架与 CLIProxyAPI connector、第一组外部 fixture、真实 v8.0.36 镜像冒烟，§2.4、§6.2、§6.4、§9 阶段 2 第 1 / 4 步）。此前 2026-10-21（阶段 1 调用前持久 attempt 与崩溃未知状态：迁移 `20261021220000_llm_attempts.sql`，§9 阶段 1 第 5 步与出口门；同日阶段 1 遗留：路由组开放 `weighted` 策略、账户级限额入库，迁移 `20261021210000_model_gateway_weighted_limits.sql`，§5.1、§5.2、§6.3.2、§9 阶段 1 第 5 步；同日1e 实例使用模型网关：§9 阶段 1 第 2 步的 `Expand` 与模型变量保护、阶段 4 第 2 步的路由组模型目录已完成；同日阶段 1 route 与 `/m/` 接线：§6.3.2 的 route 行已迁入，§9 阶段 1 第 5 步的实施说明；同日阶段 1 数据模型与管理接口：迁移 `20261021180000_model_gateway.sql`、§5 / §8 / §9 的实施说明；同日阶段 1 native / translate PR：§6.3.2 的 native 与 translate 行已迁入；此前同日 D-078：跨协议转换纳入阶段 1；CLIProxyAPI 锁定 v8.0.36、Sub2API 锁定 0.2.16；fork `opengent7/magpie` 已建立）。此前 2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
+> 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/domain/model_gateway.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/modelgateway/route/、server/internal/gateway/modelgateway.go、server/internal/service/model_route.go、server/internal/service/model_gateway_instance.go、server/internal/domain/secret.go、server/internal/service/secret.go、server/internal/modelgateway/connector/、server/internal/domain/llm_cost.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/store/migrations/20261022090000_llm_usage_cost.sql、server/internal/oginit/subscriptions.go、server/internal/oginit/handler.go、server/test/model_gateway_revocation_integration_test.go、admin-web/src/features/model-gateway/、admin-web/e2e/model-gateway.spec.ts
 
 ## 1. 目标与结论
 
@@ -371,7 +371,7 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 | 协议与供应商适配 | Magpie 已有多协议解析、流式处理和供应商调用实现 | 去除本机配置依赖，注入带 tenant/provider/account 作用域的配置与凭据；接入统一取消、期限、错误与区域策略 |
 | 账户与订阅 | 认证流程、刷新和额度查询逻辑 | OAuth/device state 绑定租户/管理员/账户/操作；持久令牌改用 Secret 服务；刷新用账户级租约和版本校验，防并发覆盖或重复授权 |
 | 路由与调度 | 模型匹配、候选排序、账户选择及健康状态 | 模型目录/路由配置以 OpenGent 发布版本为准；缓存与池按租户隔离；统一内外尝试预算，不维护第二套 `group/*` 配置权威 |
-| 用量与成本 | 从响应中提取 Token/模型/状态的逻辑 | 用 usage hook 输出带 OpenGent 身份的事件；移除本地 JSONL 账本依赖，价格快照/更正遵循 §5.4 |
+| 用量与成本 | 从响应中提取 Token/模型/状态的逻辑 | 用 usage hook 输出带 OpenGent 身份的事件；移除本地 JSONL 账本依赖，价格快照/更正遵循 §5.4 | 部分：自有路径终态事件、调用崩溃 `unknown`、成员归属、按币种估算费用、30 天 / 13 个月保留已实现并有测试；外部路径对账、尝试级用量、跨小时更正与费用口径（`cost_basis`）未做 |
 | 管理与存储 | 复用可拆分的领域逻辑 | 原版 GUI、本机管理 API、浏览器个人登录和磁盘配置不是平台入口；统一由 OpenGent OpenAPI、service、sqlc/Secret 管理 |
 | 入口鉴权与观测 | 保留协议处理所需元数据 | 替换本机/LAN 放行规则，任何来源都经过实例证书或虚拟 Key 授权；删除正文 capture/archive/tracing 路径，日志接入 slog 与脱敏错误 |
 | 扩展加载 | Magpie 供应商/路由扩展机制 | P0 将审核过的实现适配后随自有制品编译/打包，manifest 列出扩展 key、版本、能力与凭据用途；按租户启用，遵守最小权限。原版 npm/Bun 动态加载与社区包热安装不直接继承，需独立 worker 契约与隔离验收后再开放 |
@@ -683,25 +683,34 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
 4. 自有 Gateway 镜像、配置迁移、升级/回滚和上游补丁同步进入平台发布检查；三个外部 connector 的兼容版本与不支持项明确展示。
 5. 在 `docs/runtime/` 增加 Gateway 原理、管理员操作和用量语义；实现完成后把本计划移入 `docs/archive/` 或删除，并将稳定语义沉淀到 runtime 文档。
 
+> 2026-10-22 阶段 5 进展（未归档本计划，剩余项见下）：
+> - 第 1 步 **已完成**：`admin-web/src/features/model-gateway/`（连接、账户、模型目录与价格、路由组、成员、可用项目、发布与发布版本）；LLM 用量看板放在 `features/usage/`（“用量 → 模型用量”标签，`LlmUsagePage`），没有单独建 `features/llm-usage/`。
+> - 第 2 步 **部分完成**：供应商 / 账户、路由组与用量看板已做，列表均有加载 / 空 / 错误三态；插件目录页面未做（服务端没有插件目录与启停接口，§8）。
+> - 第 3 步 **部分完成**：mock API 的 Playwright `admin-web/e2e/model-gateway.spec.ts`（`e2e/mockModelGateway.ts`）覆盖自有连接 + API Key 账户（保存后不再显示明文、轮换不回显、响应中不含明文）、带价格的目录条目、外部连接（CLIProxyAPI，推理凭据只显示末 4 位、账户只读）、混合路由组（自有 + 外部成员）保存草稿 → 发布 → 发布版本快照、租户策略 `instance_model_gateway`、模型用量（租户管理员按币种分列的估算费用；审计员无费用、无资源用量标签）、非管理员不能进入模型网关页面。成员免上游 Key 的真实调用由 `e2e-live/member-model-gateway.spec.ts`（`E2E_MODEL_GATEWAY=1`，经 `/p/` 与 `/m/` 各一次真实回合，见 `docs/runtime/ops-deploy-compose.md`）覆盖；撤销由服务端集成测试 `TestModelGatewayRevocation` 覆盖。**待做**：企业订阅（OAuth / 设备码，服务端未实现）、New API 与 Sub2API 连接的单独用例（与 CLIProxyAPI 同一对话框，未单列）、撤销与成员用量的浏览器端流程、管理 OAuth 按能力逐项验收。
+> - 第 4 步 **待做**：自有 Gateway 镜像、配置迁移、升级 / 回滚与上游补丁同步（`server/internal/modelgateway/UPSTREAM.md`）尚未进入平台发布检查；Helm Chart 没有模型网关配置项；Admin Web 尚未展示三个外部 connector 的兼容版本与 `unsupported` 能力；外部连接的管理通道（只读账户、用量、费用）与连接测试接口（`:test`）未实现；Sub2API 真实冒烟 `NOT RUN`（待合规确认）；三个外部后端的正文日志问题仍为 `BLOCKED`（§2.4）。
+> - 第 5 步 **已完成**：稳定语义已合并到 `docs/runtime/arch-model-gateway.md`（原理、数据模型、请求流程、路由 / 切换 / 粘连、外部 connector 与发布状态、实例接入、撤销、账本与费用、运维），`arch-gateway-auth.md`、`arch-platform.md`、`spec-usage-metering.md`、`guide-admin-tenant.md` 改为指向它；本计划在第 3、4 步与阶段 1–3 的剩余项完成后再归档。
+
 ## 10. 验收矩阵与发布门
 
-| 边界 | 必须证据 | 状态规则 |
-| --- | --- | --- |
-| 自有内核交付 | Magpie upstream/fork SHA、派生源码同步记录、OpenGent 镜像、租户隔离、升级/回滚、无原版服务依赖 | 自有 Provider × 派生版本 × 协议逐格验收；上游测试通过不能代替 OpenGent 验收 |
-| 三个外部插件兼容性 | CLIProxyAPI、New API、Sub2API 各自固定 SHA/镜像、fixture 与真实联调 | 按外部平台 × 版本 × 协议分别标记；尚未实测均为 `NOT RUN` |
-| 管理能力 | accounts/routes/OAuth/token/usage/pricing 各操作的鉴权、最小范围、配置漂移和幂等 | 明确 `unsupported`；仅能推理不算管理集成完成 |
-| API Key Provider | 测试 Provider 的真实请求、Token 和价格对账 | 只跑 mock 不算真实 Provider PASS |
-| 订阅 Provider | 管理员 OAuth/device-code 完成、refresh、quota/reset、条款确认 | 供应商不可用是该 cell `BLOCKED`，不改路由绕过 |
-| 路由组 | 跨插件切换、重试上限、流式中止、无候选；A→B 发布后旧 continuation 仍到 A、新请求到 B，并发发布 409、快照保留/清理 | 每个策略单独标 PASS/FAIL；撤销 A 的权限后旧 continuation 必须拒绝，不能回退 B |
-| 插件安全 | 一方制品与外部插件签名/摘要、扩展与 connector 沙箱、出站白名单、超时、崩溃恢复、无跨租户 Secret | native 与外部插件都不能绕过 Host 授权；任一越权为发布阻塞 |
-| 实例身份 | 证书取代后旧证书立即被拒、实例停止后拒绝、跨租户实例 ID 与供应商 / 路由组拼接、资源池实例只走代换 / 网关 | 每次请求校验，不缓存凭据（D-059） |
-| 虚拟 Key（P1） | 受限 locator→tenant RLS；未知 ID、正确 ID+错误 secret、跨租户 ID/secret 拼接、伪造租户头、定位后撤销竞态、数据库连接作用域复用、轮换与旧 Key 失效 | locator 不认证；后续租户查询不带 platform scope；失败不泄露租户/Key 是否存在 |
-| 多租户 | API/RLS/缓存/usage、自有账户池/refresh 与外部 Token/group/account 跨租户负向测试 | 跨租户资源必须 404；未验证共享隔离的执行单元使用租户专用边界 |
-| 用量与成本 | 自有与三个外部路径逐一对账、调用崩溃、成员归属、费用口径、跨小时更正、未知/未计价、30 天/13 个月保留 | 日志不重复入账；费用口径不混加；缺失数据不显示 0 |
-| T3 平台模式 | 登录、调用、唤醒、停用、设置锁、路由组 slug 目录与重载；Codex managed→existing 后 Gateway 生效，旧 ACCESS_TOKEN/官方 Token Sharing 参数不进入进程，会话/工作区保留 | 真实 Web/Electron 平台流程分别记录；继续使用原有 ProviderDriver |
-| 本地模式 | 上游 T3 Provider 和个人订阅回归 | 平台代码不得改变本地模式 |
+| 边界 | 必须证据 | 状态规则 | 当前状态（2026-10-22） |
+| --- | --- | --- | --- |
+| 自有内核交付 | Magpie upstream/fork SHA、派生源码同步记录、OpenGent 镜像、租户隔离、升级/回滚、无原版服务依赖 | 自有 Provider × 派生版本 × 协议逐格验收；上游测试通过不能代替 OpenGent 验收 | 部分：上游 / fork SHA 与同步记录在 `modelgateway/UPSTREAM.md`，租户隔离与无原版服务依赖有测试，`/m/` 真实调用有 live 验收；独立镜像标识、升级 / 回滚未进入发布检查 |
+| 三个外部插件兼容性 | CLIProxyAPI、New API、Sub2API 各自固定 SHA/镜像、fixture 与真实联调 | 按外部平台 × 版本 × 协议分别标记；尚未实测均为 `NOT RUN` | 部分：三者固定版本与 fixture 齐全；CLIProxyAPI v8.0.36、New API rc.44 以假上游完成真实镜像冒烟，Sub2API 0.2.16 `NOT RUN`（合规确认）；三者正文日志 `BLOCKED`；真实上游推理均 `NOT RUN` |
+| 管理能力 | accounts/routes/OAuth/token/usage/pricing 各操作的鉴权、最小范围、配置漂移和幂等 | 明确 `unsupported`；仅能推理不算管理集成完成 | 待做：三个 connector 的管理能力均为 `unsupported`（manifest 已声明），管理通道未实现 |
+| API Key Provider | 测试 Provider 的真实请求、Token 和价格对账 | 只跑 mock 不算真实 Provider PASS | 部分：自有 API Key 连接经 `/m/` 的真实模型回合（live 验收）已跑；价格对账（目录估算 vs 供应商账单）未做 |
+| 订阅 Provider | 管理员 OAuth/device-code 完成、refresh、quota/reset、条款确认 | 供应商不可用是该 cell `BLOCKED`，不改路由绕过 | 待做：OAuth / 设备码账户未实现（§11 第 4 项，首批只做 API Key） |
+| 路由组 | 跨插件切换、重试上限、流式中止、无候选；A→B 发布后旧 continuation 仍到 A、新请求到 B，并发发布 409、快照保留/清理 | 每个策略单独标 PASS/FAIL；撤销 A 的权限后旧 continuation 必须拒绝，不能回退 B | 部分：`order` / `weighted`、跨插件切换、尝试上限、首字节后不切换、无候选、并发发布 409、发布快照有单元 / 集成测试与 Admin Web 用例；continuation 粘连到旧版本与撤销后拒绝旧 continuation 未做（尚无有状态 continuation 支持） |
+| 插件安全 | 一方制品与外部插件签名/摘要、扩展与 connector 沙箱、出站白名单、超时、崩溃恢复、无跨租户 Secret | native 与外部插件都不能绕过 Host 授权；任一越权为发布阻塞 | 待做：插件签名 / 摘要与目录未实现；connector 在 Gateway 进程内（`用户待确认下.md`），出站白名单由部署网络承担；跨租户 Secret 隔离有集成测试 |
+| 实例身份 | 证书取代后旧证书立即被拒、实例停止后拒绝、跨租户实例 ID 与供应商 / 路由组拼接、资源池实例只走代换 / 网关 | 每次请求校验，不缓存凭据（D-059） | 完成：证书取代、实例停止、所有者访问条件、跨租户拼接与资源池只走代换 / 网关有集成测试（`TestModelGatewayRevocation`、`TestCredentialSubstitution`） |
+| 虚拟 Key（P1） | 受限 locator→tenant RLS；未知 ID、正确 ID+错误 secret、跨租户 ID/secret 拼接、伪造租户头、定位后撤销竞态、数据库连接作用域复用、轮换与旧 Key 失效 | locator 不认证；后续租户查询不带 platform scope；失败不泄露租户/Key 是否存在 | 未开始（P1） |
+| 多租户 | API/RLS/缓存/usage、自有账户池/refresh 与外部 Token/group/account 跨租户负向测试 | 跨租户资源必须 404；未验证共享隔离的执行单元使用租户专用边界 | 部分：API / RLS / 路由状态 / 用量的跨租户负向测试已有；外部 Token / group / account 跨租户验证依赖未实现的管理通道 |
+| 用量与成本 | 自有与三个外部路径逐一对账、调用崩溃、成员归属、费用口径、跨小时更正、未知/未计价、30 天/13 个月保留 | 日志不重复入账；费用口径不混加；缺失数据不显示 0 | 部分：自有路径终态事件、调用崩溃 `unknown`、成员归属、按币种估算费用、30 天 / 13 个月保留已实现并有测试；外部路径对账、尝试级用量、跨小时更正与费用口径（`cost_basis`）未做 |
+| T3 平台模式 | 登录、调用、唤醒、停用、设置锁、路由组 slug 目录与重载；Codex managed→existing 后 Gateway 生效，旧 ACCESS_TOKEN/官方 Token Sharing 参数不进入进程，会话/工作区保留 | 真实 Web/Electron 平台流程分别记录；继续使用原有 ProviderDriver | 部分：服务端 / Runtime 的设置锁、路由组 slug 目录、Codex managed → existing 迁移有测试，Web 平台流程有 live 验收；Electron 平台流程与模型列表热更新未做 |
+| 本地模式 | 上游 T3 Provider 和个人订阅回归 | 平台代码不得改变本地模式 | 沿用 t3code 既有回归；本阶段未改动本地模式 |
 
 发布报告必须把本地单测、CI、真实 Provider、浏览器流程、部署拓扑和供应商条款接受分开列为 `PASS`、`FAIL`、`BLOCKED` 或 `NOT RUN`。
+
+2026-10-22 发布门结论：未满足（订阅 Provider、管理能力、插件安全与外部后端正文日志未通过），模型网关保持默认关闭的可选插件；本地单测、mock 浏览器用例与 CI 检查 `PASS`，外部后端真实推理 `NOT RUN`，三个外部后端承载成员流量 `BLOCKED`。
 
 ## 11. 风险与待确认事项
 

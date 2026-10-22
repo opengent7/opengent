@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-10-19（基线提交 908eab5；M5 V3 与数据保护文档索引）
+> 最后核对：2026-10-22（基线提交 7264c81；新增 arch-model-gateway.md）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -115,7 +115,7 @@ flowchart LR
 | [plan-m6-p2.md](design/plan-m6-p2.md) | 进行中 | M6 执行计划：P2 功能（只读分享、MCP 端点、端口预览、定时任务、平台资源池、LLM 代理等）的顺序与设计 |
 | [plan-m4-ssh-lifecycle.md](design/plan-m4-ssh-lifecycle.md) | 进行中 | M4 执行计划：长期未用回收与归档恢复、成员离职处理（归档 / 删除 / 转移所有权）、SSH 主机目标的任务清单、范围边界与推进顺序 |
 | [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项 |
-| [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 草稿（评审中） | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
+| [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 进行中 | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
 | [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 草稿（评审中） | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证结论：T3 Code 改造可行性、gVisor、出站代理、双模式；结论已回写当前 PRD v1.18 |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 草稿（评审中） | 沙箱平台接入评估：接入门槛、OpenSandbox / E2B / CubeSandbox / SPACE / Vercel / Daytona / Azure 动态会话对比、统一 Provider 接口与实例主动隧道（D-046） |
@@ -144,6 +144,7 @@ flowchart LR
 | [arch-egress.md](runtime/arch-egress.md) | 有效 | 出站代理：DNS 引流、SNI / Host 判定、CONNECT、规则判定、策略文件、拦截记录与已知限制 |
 | [arch-client.md](runtime/arch-client.md) | 有效 | 成员客户端：分发形态、登录与令牌、OpenGent 线路、双模式与数据分区、实例内平台模式限制、桌面端更新 |
 | [arch-gateway-auth.md](runtime/arch-gateway-auth.md) | 有效 | Gateway 路由、实例访问的两层鉴权（请求头、一次性票据、og_gw）、转发与 CORS |
+| [arch-model-gateway.md](runtime/arch-model-gateway.md) | 有效 | 模型网关：代换监听上的插件（`/p/` 与 `/m/`）、数据模型、请求流程、路由 / 失败切换 / 粘连、外部 connector 与发布状态、实例接入、撤销、账本与费用、运维配置 |
 | [spec-lifecycle-policy.md](runtime/spec-lifecycle-policy.md) | 有效 | 生命周期策略的层级合并与写入规则、空闲判定与自动休眠、显式与访问唤醒、性能 |
 | [guide-admin-tenant.md](runtime/guide-admin-tenant.md) | 有效 | 租户管理员使用 Admin Web：接入机器、项目与成员、规格 / 配额 / 生命周期、模型供应商与密钥、出站、Skill / MCP / 插件、审计与设置 |
 | [guide-member-client.md](runtime/guide-member-client.md) | 有效 | 成员使用用户 Web 与桌面端：登录、我的实例、Workspace 与上传、个人设置、双模式、更新 |

@@ -105,7 +105,7 @@ test.describe("menus by role", () => {
       url: /\/t\/acme\/projects$/,
       items: ["项目", "Web", "用量"],
     },
-    { persona: "auditor", start: "./", url: /\/t\/acme\/audit$/, items: ["审计日志"] },
+    { persona: "auditor", start: "./", url: /\/t\/acme\/audit$/, items: ["用量", "审计日志"] },
   ];
   for (const c of cases) {
     test(c.persona, async ({ page }) => {

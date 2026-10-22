@@ -11,13 +11,14 @@ test("tenant admin sees hours and totals, changes filters, and downloads the sam
   await page.goto("./t/acme/usage?from=2026-09-20&to=2026-10-19&tz=Asia%2FShanghai");
   await expect(page.getByRole("heading", { name: "用量", exact: true })).toBeVisible();
   const web = page.getByRole("row", { name: /Web prj_web/ });
-  await expect(web.getByRole("cell")).toHaveText(["Webprj_web", "1.5", "3", "6", "12.5", "3"]);
+  await expect(web.getByRole("cell")).toHaveText(["Webprj_web", "1.5", "3", "6", "12.5", "2", "3"]);
   const totals = page.getByRole("region", { name: "用量合计" });
   await expect(totals.locator("[data-slot=card-content]")).toHaveText([
     "3.75",
     "7.5",
     "15",
     "20",
+    "3",
     "5",
   ]);
 
@@ -93,13 +94,13 @@ test("project admin can open usage and choose only managed projects", async ({ p
   await expect.poll(() => state.usageRequests.at(-1)?.params.project_id).toBe("prj_web");
 });
 
-test("auditor has no usage navigation and cannot open the route", async ({ page }) => {
+test("auditor opens only model usage and never requests the resource report", async ({ page }) => {
   const state = await mockApi(page, { persona: "auditor" });
   await page.goto("./t/acme/audit");
   await expect(page.getByRole("heading", { name: "审计日志", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "用量", exact: true })).toHaveCount(0);
-  await page.goto("./t/acme/usage");
-  await expect(page).toHaveURL(/\/t\/acme\/audit$/);
+  await page.getByRole("link", { name: "用量", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "模型用量", exact: true })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "用量类型" })).toHaveCount(0);
   expect(state.usageRequests).toEqual([]);
 });
 
@@ -120,7 +121,7 @@ test("shows loading skeletons and an empty report", async ({ page }) => {
   await expect(page.getByText("暂无用量记录", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("region", { name: "用量合计" }).locator("[data-slot=card-content]"),
-  ).toHaveText(["0", "0", "0", "0", "0"]);
+  ).toHaveText(["0", "0", "0", "0", "0", "0"]);
 });
 
 test("shows report errors with retry and export errors without a download", async ({ page }) => {
@@ -193,5 +194,6 @@ test("usage page is translated in English", async ({ page }) => {
     "Instance",
     "Machine",
     "Instance class",
+    "Machine ownership",
   ]);
 });
