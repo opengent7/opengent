@@ -3,7 +3,7 @@
 // 以 root 运行，容器只保留 CAP_SETUID / CAP_SETGID：
 //   - 以 og-runtime 身份启动 Runtime Agent；
 //   - 经 /run/opengent/init.sock 只向 Runtime Agent（按对端 uid 校验）开放 start_runtime / issue_pairing /
-//     revoke_sessions / status 四个操作；
+//     revoke_sessions / status / start_ide 等固定的操作；
 //   - 收到 start_runtime 后以 agent 身份写入家目录配置并启动 T3 Runtime（只监听 127.0.0.1:3773）。
 //
 // `og-init write-files` 是内部子命令：由 og-init 以 agent 身份执行，把配置文件写入 agent 家目录；
@@ -31,6 +31,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/oginit"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capapply"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
@@ -176,7 +177,14 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint) error {
 	if err := os.Chmod(socketPath, 0o666); err != nil { //nolint:gosec // 见上：按对端 uid 授权
 		return err
 	}
-	srv := &oginit.Server{Runtime: runtime, Agent: agent, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger} //nolint:gosec // 已校验范围
+	// code-server（M6 C17）：按需启动，空闲后退出；镜像不含 code-server 时 start_ide 报错。
+	ideProc := oginit.NewProc("code-server", oginit.Stdout, logger)
+	ideProc.Signal = oginit.SignalAs(self)
+	ide := &oginit.CodeServer{
+		Proc: ideProc, Agent: agent, Bin: cfg.CodeServerBin, Workspace: workspaceDir, Port: cfg.IDEPort,
+		Clock: clock.Real{}, Logger: logger.With("process", "code-server"),
+	}
+	srv := &oginit.Server{Runtime: runtime, Agent: agent, IDE: ide, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger} //nolint:gosec // 已校验范围
 	go func() {
 		if err := srv.Serve(lis); err != nil {
 			logger.Error("init.sock stopped", "error", err)
@@ -197,6 +205,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint) error {
 	logger.Info("stopping")
 	// 先停 T3（让在途事件落库），再停 Runtime Agent。
 	runtime.Proc.Stop(10 * time.Second)
+	ideProc.Stop(5 * time.Second)
 	ra.Stop(5 * time.Second)
 	return nil
 }

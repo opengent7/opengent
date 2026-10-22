@@ -1577,6 +1577,16 @@ func (c *Controller) IssuePairing(ctx context.Context, inst sqlc.AgentInstance) 
 	return c.agent(inst).IssuePairing(ctx)
 }
 
+// StartIDE 经 Runtime Agent 让实例内的 og-init 启动 code-server（M6 C17），返回它的回环端口。og-init 最多等待 30 秒端口就绪。
+func (c *Controller) StartIDE(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.IDEStatus, error) {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return runtimeagent.IDEStatus{}, errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	return c.agent(inst).StartIDE(ctx)
+}
+
 // IssueBreakGlassPairing 经 Runtime Agent 签发受控访问的只读配对凭据（需求文档 §7.3，M5 B1）。返回的范围超出请求时
 // （实例上的 Runtime Agent 过旧，忽略了范围）报错，不把凭据交给调用方。
 func (c *Controller) IssueBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, scopes []string, label string) (runtimeagent.Pairing, error) {

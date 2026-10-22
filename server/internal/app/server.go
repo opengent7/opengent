@@ -400,7 +400,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	pairing := service.NewTrustedIssuer(db, assertions, lc.Controller)
 	instances := service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
 		Pairing: pairing, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
-		PreviewDomain: cfg.HTTP.PreviewDomain,
+		PreviewDomain: cfg.HTTP.PreviewDomain, IDE: lc.Controller,
 	})
 	mcpEndpoints.SetInstances(instances)
 	if snapshotStorage != nil {

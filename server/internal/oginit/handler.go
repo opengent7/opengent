@@ -55,8 +55,10 @@ type PeerUID func(conn net.Conn) (uint32, error)
 
 // Server 处理 init.sock 请求。
 type Server struct {
-	Runtime    Runtime
-	Agent      Agent
+	Runtime Runtime
+	Agent   Agent
+	// IDE 为 nil 时 start_ide 不可用（M6 C17）。
+	IDE        IDE
 	PeerUID    PeerUID
 	AllowedUID uint32
 	Logger     *slog.Logger
@@ -325,6 +327,18 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			}
 		}
 		return Response{OK: true, ACP: res}
+	case OpStartIDE:
+		if s.IDE == nil {
+			return fail(errors.New("the IDE is not available in this runtime"))
+		}
+		if err := ValidateEnv(req.Env); err != nil {
+			return fail(err)
+		}
+		st, err := s.IDE.Start(ctx, req.Env)
+		if err != nil {
+			return fail(err)
+		}
+		return Response{OK: true, IDE: &st}
 	case OpStatus:
 		st := s.Runtime.Status()
 		st.RestoreProtocol = RestoreProtocolStagedV1

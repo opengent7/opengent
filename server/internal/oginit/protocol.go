@@ -10,6 +10,7 @@
 //   - issue_reader_session：以 agent 身份签发只有 orchestration:read 的 T3 会话，供 Runtime Agent 读取编排状态判定活跃度；
 //   - issue_drain_session：以 agent 身份签发只有 environment:maintain 的短期 T3 会话，供 Runtime Agent 在停止前排空 T3；
 //   - install_acp：以 agent 身份把 ACP Agent 的固定制品安装到持久卷（校验 integrity / sha256，M6 A2）；
+//   - start_ide：以 agent 身份在回环端口按需启动 code-server（M6 C17），空闲 30 分钟后自动退出，重复调用幂等；
 //   - status：查询 T3 Runtime 是否在运行；
 //   - stop_runtime / pack_volumes / unpack_volumes：快照（M2 S3）——停止 T3 后以 agent 身份打包或恢复持久卷，明文只在
 //     init.sock 上以分帧的流交给 Runtime Agent 加密上传（见 stream.go）。
@@ -52,6 +53,8 @@ const (
 	// OpInstallACP 以 agent 身份安装 ACP Agent 的固定制品（install-acp 子命令，M6 A2，D-074），返回每个 Agent 的结果。
 	// Runtime Agent 在 start_runtime 之前调用，只把安装成功的 Agent 写入 T3 设置；Env 中只有代理变量会被使用。
 	OpInstallACP = "install_acp"
+	// OpStartIDE 以 agent 身份在 127.0.0.1:IDEPort 启动 code-server（M6 C17）；已在运行时只刷新空闲计时。Env 中只有代理变量会被使用。
+	OpStartIDE = "start_ide"
 	// MaxRequestBytes 是 init.sock 上一个请求的上限（同步计划中带有 Skill 与插件包）。
 	MaxRequestBytes = 256 << 20
 )
@@ -184,6 +187,8 @@ type Response struct {
 	NextScheduledRun *time.Time `json:"next_scheduled_run,omitempty"`
 	// ACP 是 install_acp 的结果。
 	ACP []ACPInstallResult `json:"acp,omitempty"`
+	// IDE 是 start_ide 的结果。
+	IDE *IDEStatus `json:"ide,omitempty"`
 }
 
 // CapabilityReport 是适配器同步的警告与移除条目名称，不包含配置值或密钥。

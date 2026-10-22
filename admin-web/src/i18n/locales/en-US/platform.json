@@ -194,6 +194,10 @@
         "acp_qwen_code": {
           "label": "Qwen Code (ACP)",
           "help": "The image includes the Qwen Code wrapper script and adapter."
+        },
+        "ide_code_server": {
+          "label": "code-server (browser IDE)",
+          "help": "The image includes a pinned code-server, so instance owners can open an IDE in the browser through port previews (requires a preview domain on the platform)."
         }
       }
     }

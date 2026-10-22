@@ -28,6 +28,8 @@ type Activity struct {
 	PendingApprovalSince *time.Time `json:"pending_approval_since,omitempty"`
 	// TerminalProcesses 是终端中运行的前台进程数（不含交互式 shell 本身）。
 	TerminalProcesses int `json:"terminal_processes"`
+	// IDEConnections 是经转发端口（端口预览）连到实例内 code-server 的连接数（M6 C17）；旧版 Runtime Agent 不报告。
+	IDEConnections int `json:"ide_connections,omitempty"`
 	// NextScheduledRunAt 是 T3 定时任务的最早下次运行时间（M6 J）；没有或读取失败时为空，不影响 Known。
 	NextScheduledRunAt *time.Time `json:"next_scheduled_run_at,omitempty"`
 }

@@ -30,6 +30,7 @@ func TestBusy(t *testing.T) {
 		{"unknown", runtimeagent.Activity{Known: false}, nil, hold, "activity_unknown"},
 		{"run", runtimeagent.Activity{Known: true, ActiveRuns: 1}, nil, hold, "active_run"},
 		{"terminal", runtimeagent.Activity{Known: true, TerminalProcesses: 1}, nil, hold, "terminal_process"},
+		{"ide", runtimeagent.Activity{Known: true, IDEConnections: 2}, nil, hold, "ide_connection"},
 		{"recent approval within hold", runtimeagent.Activity{Known: true, PendingApprovalSince: &recent}, nil, hold, "pending_approval"},
 		{"approval past hold", runtimeagent.Activity{Known: true, PendingApprovalSince: &old}, nil, hold, ""},
 		{"approval does not block by default", runtimeagent.Activity{Known: true, PendingApprovalSince: &recent}, nil, noHold, ""},

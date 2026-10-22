@@ -84,6 +84,9 @@ func busy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.
 		return true, "active_run"
 	case a.TerminalProcesses > 0:
 		return true, "terminal_process"
+	case a.IDEConnections > 0:
+		// 浏览器中打开的 IDE（M6 C17）经端口预览访问，Gateway 不为预览前移访问时间；与打开的 T3 标签页一样视为在使用。
+		return true, "ide_connection"
 	case a.PendingApprovalSince != nil && policy.PendingApprovalHoldMinutes > 0 &&
 		now.Sub(*a.PendingApprovalSince) < time.Duration(policy.PendingApprovalHoldMinutes)*time.Minute:
 		return true, "pending_approval"

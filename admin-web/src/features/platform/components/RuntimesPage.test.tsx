@@ -30,7 +30,7 @@ const RUNTIME: Runtime = {
   created_at: "2026-10-20T08:00:00Z",
 };
 
-const label = (key: "trusted_issuer" | "mcp_assertion" | "acp_qwen_code") =>
+const label = (key: "trusted_issuer" | "mcp_assertion" | "acp_qwen_code" | "ide_code_server") =>
   i18n.t(`platform:runtimes.features.items.${key}.label`);
 
 function setup(items: Runtime[] = [RUNTIME]) {
@@ -89,6 +89,7 @@ describe("RuntimesPage features", () => {
       dialog.getByLabelText(i18n.t("platform:runtimes.image")),
       `registry.example.com/opengent/runtime@sha256:${"b".repeat(64)}`,
     );
+    await userEvent.click(dialog.getByRole("checkbox", { name: label("ide_code_server") }));
     await userEvent.click(dialog.getByRole("checkbox", { name: label("acp_qwen_code") }));
     await userEvent.click(dialog.getByRole("checkbox", { name: label("trusted_issuer") }));
     await userEvent.click(dialog.getByRole("button", { name: i18n.t("common:actions.add") }));
@@ -97,7 +98,7 @@ describe("RuntimesPage features", () => {
     expect(create.mock.calls[0]?.[0]?.body).toMatchObject({
       version: "0.5.0",
       t3_version: "0.0.47",
-      features: ["trusted_issuer", "acp:qwen-code"],
+      features: ["trusted_issuer", "acp:qwen-code", "ide:code-server"],
     });
   });
 

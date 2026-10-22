@@ -182,6 +182,9 @@ type OGInitEntrypoint struct {
 	RuntimeUID, RuntimeGID int
 	// T3Port 是 T3 Runtime 在回环上的端口（SSH 目标的实例共用主机网络，每个实例一个端口）。
 	T3Port int
+	// CodeServerBin 是镜像中的 code-server（M6 C17）；IDEPort 是它在回环上的端口。
+	CodeServerBin string
+	IDEPort       int
 }
 
 // LoadOGInitEnv 读取 og-init 环境配置。
@@ -190,6 +193,7 @@ func LoadOGInitEnv() (OGInitEntrypoint, error) {
 		LogLevel:        envValue("OPENGENT_LOG_LEVEL", "info"),
 		T3Bin:           envValue("OPENGENT_T3_BIN", "/usr/local/bin/t3"),
 		RuntimeAgentBin: envValue("OPENGENT_RUNTIME_AGENT_BIN", "/opt/opengent/runtime/runtime-agent"),
+		CodeServerBin:   envValue("OPENGENT_CODE_SERVER_BIN", "/opt/code-server/bin/code-server"),
 	}
 	var errsList []error
 	get := func(key string, fallback int) int {
@@ -206,6 +210,10 @@ func LoadOGInitEnv() (OGInitEntrypoint, error) {
 	c.T3Port = get("OPENGENT_T3_PORT", 3773)
 	if c.T3Port < 1 || c.T3Port > 65535 {
 		errsList = append(errsList, fmt.Errorf("OPENGENT_T3_PORT=%d is not a TCP port", c.T3Port))
+	}
+	c.IDEPort = get("OPENGENT_IDE_PORT", 13337)
+	if c.IDEPort < 1024 || c.IDEPort > 65535 || c.IDEPort == c.T3Port {
+		errsList = append(errsList, fmt.Errorf("OPENGENT_IDE_PORT=%d must be an unprivileged TCP port other than the T3 port", c.IDEPort))
 	}
 	if c.AgentUID == 0 || c.RuntimeUID == 0 || c.AgentUID == c.RuntimeUID {
 		errsList = append(errsList, errors.New("agent and og-runtime must be distinct non-root users"))

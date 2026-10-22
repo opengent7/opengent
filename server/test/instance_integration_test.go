@@ -232,6 +232,9 @@ type fakeRuntime struct {
 	acpInstallFails atomic.Bool
 	jobs            map[string]string
 	lastSnapshot    runtimeagent.SnapshotRequest
+	// ideStarts 是 POST /v1/ide 的次数（M6 C17）；ideFails 让启动失败。
+	ideStarts atomic.Int32
+	ideFails  atomic.Bool
 }
 
 func (r *fakeRuntime) recordEvent(event string) {
@@ -362,6 +365,14 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			protocol = ""
 		}
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp, RestoreProtocol: protocol})
+	})
+	mux.HandleFunc("POST /v1/ide", func(w http.ResponseWriter, _ *http.Request) {
+		if rt.ideFails.Load() {
+			http.Error(w, `{"error":"the IDE could not be started"}`, http.StatusBadGateway)
+			return
+		}
+		n := rt.ideStarts.Add(1)
+		_ = json.NewEncoder(w).Encode(runtimeagent.IDEStatus{Running: true, Port: 13337, Started: n == 1})
 	})
 	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
 		rt.recordEvent("drain")

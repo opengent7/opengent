@@ -28,6 +28,7 @@ type InstanceService interface {
 	Connect(ctx context.Context, instanceID string) (*service.ConnectResult, error)
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
 	OpenPreview(ctx context.Context, instanceID string, port int) (*service.InstancePreview, error)
+	OpenIDE(ctx context.Context, instanceID string) (*service.InstanceIDE, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error)
 	Rename(ctx context.Context, instanceID, name string) (sqlc.AgentInstance, error)
@@ -82,6 +83,15 @@ func (a *API) OpenInstancePreview(ctx context.Context, req gen.OpenInstancePrevi
 		return nil, err
 	}
 	return gen.OpenInstancePreview201JSONResponse{Url: out.URL, ExpiresAt: out.ExpiresAt.UTC()}, nil
+}
+
+// OpenInstanceIde 为实例所有者启动 code-server 并返回它的端口预览地址（M6 C17）。
+func (a *API) OpenInstanceIde(ctx context.Context, req gen.OpenInstanceIdeRequestObject) (gen.OpenInstanceIdeResponseObject, error) {
+	out, err := a.Instances.OpenIDE(ctx, req.Instance)
+	if err != nil {
+		return nil, err
+	}
+	return gen.OpenInstanceIde200JSONResponse{Url: out.URL, Port: out.Port, ExpiresAt: out.ExpiresAt.UTC()}, nil
 }
 
 // ListInstances 返回实例列表。

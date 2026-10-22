@@ -1,7 +1,7 @@
 # 生命周期策略与空闲休眠
 
 > 状态：有效
-> 最后核对：2026-10-20（M6 J：定时任务唤醒）
+> 最后核对：2026-10-22（M6 C17：浏览器 IDE 有连接时不休眠）。此前 2026-10-20（M6 J：定时任务唤醒）
 > 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/reclaim.go、server/internal/service/snapshot_schedule.go、server/internal/domain/snapshot_schedule.go、server/internal/domain/reclaim.go、server/internal/gateway/、server/internal/runtimeagent/activity.go、server/internal/oginit/scheduled.go、server/internal/service/instance_wake.go
 
 需求见 PRD §5.3（空闲判定、休眠、唤醒、保持唤醒、钉住、删除宽限）与 §5.3.6（策略层级）；决策见 D-025、D-029、D-030。接口以 `openapi.yaml` 的 `lifecycle-policies` 为准，实例状态与操作矩阵见 `spec-instance-state-machine.md`。
@@ -43,6 +43,7 @@ River 周期任务（选主节点，`lifecycle.idle_check_interval`，默认 1 �
 3. 到期后经 Runtime Agent `GET /v1/activity` 查询实例内活跃度（只在此时查询）。以下任一情况视为仍在使用，记一次活跃（前移 `last_active_at`）后不休眠：
    - 有进行中的 Agent 回合（T3 编排状态中 `activeRunId` 非空的线程）；
    - 终端中有前台进程（agent 用户在伪终端上、前台进程组中、不是交互式 shell）；
+   - 浏览器中打开的 IDE 有连接（M6 C17）：Runtime Agent 统计经转发端口（端口预览）连到 code-server 端口的连接数。IDE 经端口预览访问，Gateway 不为预览请求前移访问时间，所以由这里判断；打开的 IDE 标签页与打开的 T3 标签页一样让实例保持唤醒；
    - 有待处理的权限确认，且 `pending_approval_hold_minutes` > 0、等待时间未超过该值；
    - 实例内 T3 的定时任务将在 15 分钟内运行（M6 J）；
    - 活跃度读取失败或状态未知（宁可不休眠，D-030）。

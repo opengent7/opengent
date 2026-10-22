@@ -88,6 +88,7 @@ from ._gen.models.instance_capability_list import InstanceCapabilityList
 from ._gen.models.instance_class import InstanceClass
 from ._gen.models.instance_class_input import InstanceClassInput
 from ._gen.models.instance_class_list import InstanceClassList
+from ._gen.models.instance_ide import InstanceIde
 from ._gen.models.instance_list import InstanceList
 from ._gen.models.instance_operation import InstanceOperation
 from ._gen.models.instance_secret_binding_list import InstanceSecretBindingList
@@ -561,6 +562,10 @@ from ._gen.api.instances.keep_instance_awake import (
 from ._gen.api.instances.list_instances import (
     sync_detailed as _list_instances_sync,
     asyncio_detailed as _list_instances_async,
+)
+from ._gen.api.instances.open_instance_ide import (
+    sync_detailed as _open_instance_ide_sync,
+    asyncio_detailed as _open_instance_ide_async,
 )
 from ._gen.api.instances.open_instance_preview import (
     sync_detailed as _open_instance_preview_sync,
@@ -2179,6 +2184,10 @@ class InstancesResource:
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
+
+    def open_ide(self, instance: str) -> InstanceIde:
+        """openInstanceIde（POST /instances/{instance}:open-ide）。"""
+        return _ok(_open_instance_ide_sync(instance, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
     def open_preview(self, instance: str, *, body: OpenInstancePreviewBody) -> OpenInstancePreviewResponse201:
         """openInstancePreview（POST /instances/{instance}/previews）。"""
@@ -4966,6 +4975,12 @@ class AsyncInstancesResource:
             )
         )  # type: ignore[return-value]
 
+    async def open_ide(self, instance: str) -> InstanceIde:
+        """openInstanceIde（POST /instances/{instance}:open-ide）。"""
+        return _ok(
+            await _open_instance_ide_async(instance, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
     async def open_preview(self, instance: str, *, body: OpenInstancePreviewBody) -> OpenInstancePreviewResponse201:
         """openInstancePreview（POST /instances/{instance}/previews）。"""
         return _ok(
@@ -7071,6 +7086,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "transferInstance": ("POST", "/instances/{instance}:transfer"),
     "connectInstance": ("POST", "/instances/{instance}:connect"),
     "createMcpConnection": ("POST", "/instances/{instance}:mcp-connection"),
+    "openInstanceIde": ("POST", "/instances/{instance}:open-ide"),
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
     "openInstancePreview": ("POST", "/instances/{instance}/previews"),
     "getOperation": ("GET", "/operations/{operation}"),
