@@ -84,9 +84,11 @@ var poolTenantOperations = map[string]bool{
 // RefreshToken 只审计实际提交了令牌的尝试；缺失、空值和绑定失败不形成可归属的安全事件。
 // 邀请预览是只读的 POST；接受邀请自行记录成功，令牌无效的匿名失败不入审计，避免刷写。
 // 自助注册的申请是匿名请求（按 IP 限流），只在验证邮箱后由服务记录 verifySignup / signupTenant。
+// 自定义镜像规范预览是只读的 POST（不保存、不读取敏感数据），不审计。
 var selfAudited = map[string]bool{
 	"Login": true, "RefreshToken": true, "Logout": true, "PreviewInvitation": true, "GetOIDCVerificationInfo": true,
 	"AcceptInvitation": true, "VerifyOIDCEmail": true, "Signup": true, "VerifySignup": true,
+	"RenderCustomImageSpec": true,
 }
 
 // auditWrites 保证每个写操作都有审计（AGENTS.md §3.6）：失败时在这里补记失败记录；

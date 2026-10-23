@@ -153,6 +153,12 @@ other = "实例已停止，请先启动实例"
 other = "该放行规则超出租户白名单，需要提交申请由租户管理员审批"
 [error.INSTANCE_WAKE_FAILED]
 other = "实例唤醒失败"
+[error.IMAGE_SPEC_INVALID]
+other = "自定义镜像规范没有通过校验"
+[error.IMAGE_IN_USE]
+other = "该自定义镜像仍被实例使用"
+[error.BUILD_SERVICE_UNAVAILABLE]
+other = "当前部署没有开启镜像构建服务"
 [error.INSTANCE_UNAVAILABLE]
 other = "实例当前不可访问"
 

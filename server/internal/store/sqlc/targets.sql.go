@@ -138,7 +138,7 @@ func (q *Queries) CreateRegistrationToken(ctx context.Context, arg CreateRegistr
 const createTarget = `-- name: CreateTarget :one
 INSERT INTO execution_targets (id, tenant_id, name, type, min_sandbox_level, labels, created_by, access_mode)
 VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8::text, ''), 'agent'))
-RETURNING id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode
+RETURNING id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode, role, build_enabled
 `
 
 type CreateTargetParams struct {
@@ -177,6 +177,8 @@ func (q *Queries) CreateTarget(ctx context.Context, arg CreateTargetParams) (Exe
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AccessMode,
+		&i.Role,
+		&i.BuildEnabled,
 	)
 	return i, err
 }
@@ -390,7 +392,7 @@ func (q *Queries) GetRegistrationTokenByHash(ctx context.Context, tokenHash stri
 }
 
 const getTarget = `-- name: GetTarget :one
-SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode FROM execution_targets WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode, role, build_enabled FROM execution_targets WHERE tenant_id = $1 AND id = $2
 `
 
 type GetTargetParams struct {
@@ -414,6 +416,8 @@ func (q *Queries) GetTarget(ctx context.Context, arg GetTargetParams) (Execution
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AccessMode,
+		&i.Role,
+		&i.BuildEnabled,
 	)
 	return i, err
 }
@@ -710,7 +714,7 @@ func (q *Queries) IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) 
 }
 
 const listGrantedPoolTargets = `-- name: ListGrantedPoolTargets :many
-SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at, t.access_mode FROM execution_targets t
+SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at, t.access_mode, t.role, t.build_enabled FROM execution_targets t
 WHERE t.tenant_id = app_pool_tenant() AND $1::text <> app_pool_tenant()
   AND EXISTS (SELECT 1 FROM target_pool_grants g JOIN tenants tn ON tn.id = $1
               WHERE g.target_id = t.id AND (g.tenant_id = tn.id OR g.plan_id = tn.plan_id))
@@ -740,6 +744,8 @@ func (q *Queries) ListGrantedPoolTargets(ctx context.Context, tenantID string) (
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.AccessMode,
+			&i.Role,
+			&i.BuildEnabled,
 		); err != nil {
 			return nil, err
 		}
@@ -1125,7 +1131,7 @@ func (q *Queries) ListTargetNodes(ctx context.Context, arg ListTargetNodesParams
 }
 
 const listTargets = `-- name: ListTargets :many
-SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode FROM execution_targets WHERE tenant_id = $1 ORDER BY created_at, id
+SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode, role, build_enabled FROM execution_targets WHERE tenant_id = $1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error) {
@@ -1150,6 +1156,8 @@ func (q *Queries) ListTargets(ctx context.Context, tenantID string) ([]Execution
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.AccessMode,
+			&i.Role,
+			&i.BuildEnabled,
 		); err != nil {
 			return nil, err
 		}
@@ -1162,7 +1170,7 @@ func (q *Queries) ListTargets(ctx context.Context, tenantID string) ([]Execution
 }
 
 const listVisibleTargets = `-- name: ListVisibleTargets :many
-SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at, t.access_mode FROM execution_targets t
+SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at, t.access_mode, t.role, t.build_enabled FROM execution_targets t
 WHERE ($1::text IS NULL OR t.id = $1)
   AND ((t.tenant_id = app_pool_tenant() AND $2::text <> app_pool_tenant() AND EXISTS (
            SELECT 1 FROM target_pool_grants g
@@ -1221,6 +1229,8 @@ func (q *Queries) ListVisibleTargets(ctx context.Context, arg ListVisibleTargets
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.AccessMode,
+			&i.Role,
+			&i.BuildEnabled,
 		); err != nil {
 			return nil, err
 		}
@@ -1233,7 +1243,7 @@ func (q *Queries) ListVisibleTargets(ctx context.Context, arg ListVisibleTargets
 }
 
 const lockTarget = `-- name: LockTarget :one
-SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode FROM execution_targets WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode, role, build_enabled FROM execution_targets WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockTargetParams struct {
@@ -1258,6 +1268,8 @@ func (q *Queries) LockTarget(ctx context.Context, arg LockTargetParams) (Executi
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AccessMode,
+		&i.Role,
+		&i.BuildEnabled,
 	)
 	return i, err
 }
@@ -1619,7 +1631,7 @@ SET name = coalesce($1, name),
     labels = coalesce($3, labels),
     updated_at = now()
 WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode
+RETURNING id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode, role, build_enabled
 `
 
 type UpdateTargetParams struct {
@@ -1652,6 +1664,8 @@ func (q *Queries) UpdateTarget(ctx context.Context, arg UpdateTargetParams) (Exe
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AccessMode,
+		&i.Role,
+		&i.BuildEnabled,
 	)
 	return i, err
 }

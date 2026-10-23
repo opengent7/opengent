@@ -5573,6 +5573,289 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/custom-images": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 自定义镜像列表
+     * @description 自定义镜像（PRD §9.6，D-081）。租户管理员看到全部镜像；项目管理员看到对其项目可用的租户公用镜像（只读）与所管理项目的
+     *     项目自用镜像；项目成员只看到已发布、未弃用且对所在项目可用的镜像。`project_id` 只返回该项目可用的镜像（租户公用且可用项目
+     *     包含该项目，或该项目的项目自用镜像）。错误码：`NOT_FOUND`。
+     */
+    get: operations["listCustomImages"];
+    put?: never;
+    /**
+     * 新建自定义镜像
+     * @description 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
+     *     同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
+     *     （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
+     *     受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
+     *     （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+     */
+    post: operations["createCustomImage"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-images:render": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 校验并预览规范
+     * @description 校验结构化规范并返回渲染出的 Dockerfile 与环境变量脚本（不保存，供编辑界面实时预览）。规范有违规时 `valid` 为 false、
+     *     `violations` 列出每一处违规、`dockerfile` 为空。只有租户管理员与项目管理员可以调用。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    post: operations["renderCustomImageSpec"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-images/{custom_image}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 自定义镜像详情
+     * @description 不可见的镜像返回 `NOT_FOUND`（可见范围同列表）。
+     */
+    get: operations["getCustomImage"];
+    put?: never;
+    post?: never;
+    /**
+     * 删除自定义镜像
+     * @description 删除镜像及其修订与构建记录（仓库中的产物由回收任务删除）。仍有实例使用或待切换到该镜像时返回 `IMAGE_IN_USE`
+     *     （`details.instances` 为实例数）；作为项目或租户默认镜像的引用一并清除。权限同创建。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`IMAGE_IN_USE`。
+     */
+    delete: operations["deleteCustomImage"];
+    options?: never;
+    head?: never;
+    /**
+     * 修改自定义镜像
+     * @description 修改名称、描述、可用项目（只用于租户公用镜像，整体替换）、是否随 Runtime 自动重建与在线验证设置（验证项目与所有者：
+     *     所有者必须是该项目的成员；项目自用镜像的验证项目只能是它自己的项目）。规范的修改通过新修订完成。
+     *     权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    patch: operations["updateCustomImage"];
+    trace?: never;
+  };
+  "/custom-images/{custom_image}:build": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 构建自定义镜像
+     * @description 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
+     *     返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+     *     `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
+     *     权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
+     *     `BUILD_SERVICE_UNAVAILABLE`。
+     */
+    post: operations["buildCustomImage"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-images/{custom_image}/revisions": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 自定义镜像的修订
+     * @description 新的在前，含规范与渲染出的 Dockerfile。租户管理员与能管理该镜像的项目管理员可见；项目管理员可以只读查看对其项目可用的
+     *     租户公用镜像的修订。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["listCustomImageRevisions"];
+    put?: never;
+    /**
+     * 新建修订
+     * @description 以新规范创建不可变修订（修订号递增）。审批规则同创建镜像。与最新修订的规范相同时返回 `CONFLICT`。权限同创建。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`、`CONFLICT`。
+     */
+    post: operations["createCustomImageRevision"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-images/{custom_image}/revisions/{revision}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+        revision: number;
+      };
+      cookie?: never;
+    };
+    /**
+     * 修订详情
+     * @description 可见范围同修订列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["getCustomImageRevision"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-images/{custom_image}/revisions/{revision}:approve": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+        revision: number;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 批准修订
+     * @description 租户管理员批准项目自用镜像的待审批修订（第 37 项）；批准后的修订可以发布。只有待审批的修订可以批准，否则返回
+     *     `INVALID_STATE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     */
+    post: operations["approveCustomImageRevision"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-images/{custom_image}/revisions/{revision}:reject": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+        revision: number;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 驳回修订
+     * @description 租户管理员驳回项目自用镜像的待审批修订，必须填写原因（1–500 字符）；驳回的修订不能构建与发布，作者需要提交新修订。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+     */
+    post: operations["rejectCustomImageRevision"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-images/{custom_image}/builds": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 自定义镜像的构建
+     * @description 新的在前，游标分页。只有能管理该镜像的角色可见（租户管理员；项目自用镜像所在项目的项目管理员）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listCustomImageBuilds"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-image-builds/{build}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 构建详情
+     * @description 可见范围同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["getCustomImageBuild"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5682,7 +5965,10 @@ export interface components {
       | "INSTANCE_STOPPED"
       | "INSTANCE_UNAVAILABLE"
       | "INSTANCE_WAKE_FAILED"
-      | "EGRESS_APPROVAL_REQUIRED";
+      | "EGRESS_APPROVAL_REQUIRED"
+      | "IMAGE_SPEC_INVALID"
+      | "IMAGE_IN_USE"
+      | "BUILD_SERVICE_UNAVAILABLE";
     ErrorBody: {
       error: {
         /** @example QUOTA_EXCEEDED */
@@ -6250,6 +6536,21 @@ export interface components {
        * @description 每个成员同时运行实例数默认上限
        */
       member_running_instances?: number;
+      /**
+       * Format: int64
+       * @description 租户自定义镜像数上限（默认套餐 10）
+       */
+      custom_images?: number;
+      /**
+       * Format: int64
+       * @description 自定义镜像存储上限（GiB，只计新增层；默认套餐 20）
+       */
+      image_storage_gib?: number;
+      /**
+       * Format: int64
+       * @description 每月镜像构建分钟上限（默认套餐 600）
+       */
+      image_build_minutes?: number;
     };
     Plan: {
       id: string;
@@ -8999,6 +9300,207 @@ export interface components {
       override: components["schemas"]["QuotaLimits"];
       effective: components["schemas"]["QuotaLimits"];
       usage: components["schemas"]["QuotaUsage"];
+    };
+    CustomImageFile: {
+      /** @description 镜像内的绝对路径；不能写入平台组件、用户条目与挂载点 */
+      path: string;
+      /**
+       * @description 八进制模式（缺省 0644），不允许 setuid / setgid / sticky 位
+       * @example 0644
+       */
+      mode?: string;
+      /** @description 文本内容（全部文件合计 ≤ 1 MiB；疑似密钥会被拒绝） */
+      content: string;
+    };
+    /**
+     * @description 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+     *     平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+     */
+    CustomImageSpec: {
+      /**
+       * @description 规范版本，目前只有 1
+       * @example 1
+       */
+      version: number;
+      /** @description Debian 包（可带 =版本），≤ 100 个 */
+      apt?: string[];
+      /** @description 全局 npm 包，`name@version` 或 `@scope/name@version`，≤ 50 个 */
+      npm?: string[];
+      /** @description pip 包，`name` 或 `name==version`（可带 [extras]），≤ 50 个 */
+      pip?: string[];
+      /** @description 环境变量（≤ 50 个，值 ≤ 4 KiB）；平台保留的变量（PATH、代理、Agent 与模型供应商变量等）不能设置 */
+      env?: {
+        [key: string]: string;
+      };
+      /** @description 加到 PATH 前面的绝对路径（在平台包装脚本目录之后），不能位于家目录、工作区与临时目录 */
+      path_prepend?: string[];
+      /** @description 写入镜像的文件，≤ 100 个 */
+      files?: components["schemas"]["CustomImageFile"][];
+      /** @description 构建命令（每条等价于一条以 root 执行的 RUN，bash -eo pipefail），≤ 30 条、每条 ≤ 4 KiB */
+      run?: string[];
+    };
+    CustomImageSpecViolation: {
+      /** @description 出错的位置，例如 `apt[2]`、`env.FOO`、`files[0].path` */
+      field: string;
+      message: string;
+    };
+    /** @description 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置 */
+    CustomImageVerification: {
+      project_id?: string;
+      owner_id?: string;
+    };
+    CustomImage: {
+      id: string;
+      /** @description 租户内唯一，小写字母、数字与连字符 */
+      key: string;
+      name: string;
+      description: string;
+      /** @enum {string} */
+      scope: "tenant" | "project";
+      /** @description 项目自用镜像所属的项目；租户公用镜像省略 */
+      project_id?: string;
+      /** @enum {string} */
+      status: "active" | "deprecated";
+      /** @description 已发布的修订号；尚未发布时省略 */
+      published_revision?: number;
+      latest_revision: number;
+      /** @description 待审批的修订数 */
+      pending_revisions: number;
+      /** @description 新 Runtime 版本发布时是否自动重建 */
+      auto_rebuild: boolean;
+      /** @description 租户公用镜像的可用项目，空数组表示全部项目 */
+      allowed_project_ids: string[];
+      verification: components["schemas"]["CustomImageVerification"];
+      created_by?: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    CustomImageList: {
+      items: components["schemas"]["CustomImage"][];
+    };
+    CreateCustomImageRequest: {
+      key: string;
+      name: string;
+      description?: string;
+      /** @description 指定时为该项目的项目自用镜像 */
+      project_id?: string;
+      allowed_project_ids?: string[];
+      /** @description 缺省为 true */
+      auto_rebuild?: boolean;
+      spec: components["schemas"]["CustomImageSpec"];
+    };
+    UpdateCustomImageRequest: {
+      name?: string;
+      description?: string;
+      allowed_project_ids?: string[];
+      auto_rebuild?: boolean;
+      verification?: components["schemas"]["CustomImageVerification"];
+    };
+    CustomImageRevision: {
+      custom_image_id: string;
+      revision: number;
+      spec: components["schemas"]["CustomImageSpec"];
+      /** @description 规范化规范的 SHA-256 */
+      spec_hash: string;
+      /** @description 平台渲染的 Dockerfile（只读） */
+      dockerfile: string;
+      /** @enum {string} */
+      approval_status: "not_required" | "pending" | "approved" | "rejected";
+      reviewed_by?: string;
+      /** Format: date-time */
+      reviewed_at?: string;
+      reject_reason: string;
+      created_by?: string;
+      /** Format: date-time */
+      created_at: string;
+    };
+    CustomImageRevisionList: {
+      items: components["schemas"]["CustomImageRevision"][];
+    };
+    CreateCustomImageRevisionRequest: {
+      spec: components["schemas"]["CustomImageSpec"];
+    };
+    RejectCustomImageRevisionRequest: {
+      reason: string;
+    };
+    RenderCustomImageSpecRequest: {
+      spec: components["schemas"]["CustomImageSpec"];
+    };
+    RenderCustomImageSpecResult: {
+      valid: boolean;
+      violations: components["schemas"]["CustomImageSpecViolation"][];
+      /** @description 渲染出的 Dockerfile；规范无效时为空 */
+      dockerfile: string;
+      /** @description 写入 /etc/profile.d/50-opengent-image.sh 的脚本；没有 env 与 path_prepend 时为空 */
+      profile_script: string;
+      spec_hash: string;
+    };
+    BuildCustomImageRequest: {
+      revision?: number;
+      /** @description Runtime 版本 ID 或版本号；缺省为平台默认版本 */
+      runtime_version_id?: string;
+    };
+    CustomImageBuild: {
+      id: string;
+      custom_image_id: string;
+      project_id?: string;
+      revision: number;
+      runtime_version_id: string;
+      /** @description 构建所基于的 Runtime 镜像（按 digest 固定） */
+      base_image_ref: string;
+      /** @enum {string} */
+      platform: "linux/amd64" | "linux/arm64";
+      /** @enum {string} */
+      trigger: "manual" | "revision" | "runtime_published" | "runtime_blocked" | "rescan";
+      /** @enum {string} */
+      status:
+        | "queued"
+        | "preparing"
+        | "building"
+        | "scanning"
+        | "publishing"
+        | "verifying"
+        | "succeeded"
+        | "failed"
+        | "rejected"
+        | "cancelled"
+        | "pruned";
+      error_code: string;
+      error: string;
+      /** @description 产物镜像（按 digest）；未成功时为空 */
+      image_ref: string;
+      /**
+       * Format: int64
+       * @description 新增层合计（压缩后）
+       */
+      added_bytes: number;
+      /** @enum {string} */
+      scan_status: "pending" | "passed" | "blocked" | "waived" | "failed";
+      scan_summary: {
+        [key: string]: unknown;
+      };
+      /** @enum {string} */
+      verification_status: "pending" | "skipped" | "running" | "passed" | "failed";
+      /** @description 规范化时去掉 setuid / setgid 位或文件能力的文件 */
+      stripped_files: string[];
+      /** Format: int64 */
+      log_bytes: number;
+      log_truncated: boolean;
+      /** Format: date-time */
+      started_at?: string;
+      /** Format: date-time */
+      finished_at?: string;
+      created_by?: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    CustomImageBuildList: {
+      items: components["schemas"]["CustomImageBuild"][];
+      next_page_token?: string;
     };
   };
   responses: {
@@ -22225,6 +22727,783 @@ export interface operations {
       };
       400: components["responses"]["Error"];
       401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listCustomImages: {
+    parameters: {
+      query?: {
+        project_id?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 自定义镜像 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "key": "java-21",
+           *           "name": "Java 21",
+           *           "description": "JDK 21 与 PostgreSQL 客户端",
+           *           "scope": "tenant",
+           *           "status": "active",
+           *           "latest_revision": 2,
+           *           "pending_revisions": 0,
+           *           "auto_rebuild": true,
+           *           "allowed_project_ids": [],
+           *           "verification": {},
+           *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "created_at": "2026-10-23T08:00:00Z",
+           *           "updated_at": "2026-10-23T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createCustomImage: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "key": "java-21",
+         *       "name": "Java 21",
+         *       "description": "JDK 21 与 PostgreSQL 客户端",
+         *       "spec": {
+         *         "version": 1,
+         *         "apt": [
+         *           "postgresql-client",
+         *           "openjdk-21-jdk-headless"
+         *         ],
+         *         "npm": [
+         *           "pnpm@9.15.0"
+         *         ],
+         *         "env": {
+         *           "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk-amd64"
+         *         }
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["CreateCustomImageRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "key": "java-21",
+           *       "name": "Java 21",
+           *       "description": "JDK 21 与 PostgreSQL 客户端",
+           *       "scope": "tenant",
+           *       "status": "active",
+           *       "latest_revision": 1,
+           *       "pending_revisions": 0,
+           *       "auto_rebuild": true,
+           *       "allowed_project_ids": [],
+           *       "verification": {},
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z",
+           *       "updated_at": "2026-10-23T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImage"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+    };
+  };
+  renderCustomImageSpec: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "spec": {
+         *         "version": 1,
+         *         "apt": [
+         *           "postgresql-client"
+         *         ],
+         *         "env": {
+         *           "PGCONNECT_TIMEOUT": "10"
+         *         }
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["RenderCustomImageSpecRequest"];
+      };
+    };
+    responses: {
+      /** @description 校验与渲染结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "valid": true,
+           *       "violations": [],
+           *       "spec_hash": "5b0c6f1d2a6a4e3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b",
+           *       "dockerfile": "FROM base\nUSER root\nCOPY opengent-image.sh /etc/profile.d/50-opengent-image.sh\nRUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'postgresql-client' && rm -rf /var/lib/apt/lists/*\nUSER root\nENTRYPOINT [\"tini\", \"--\", \"/opt/opengent/runtime/og-init\"]\n",
+           *       "profile_script": "export PGCONNECT_TIMEOUT='10'\n"
+           *     }
+           */
+          "application/json": components["schemas"]["RenderCustomImageSpecResult"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getCustomImage: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 自定义镜像 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "key": "node-tools",
+           *       "name": "Node 工具",
+           *       "description": "",
+           *       "scope": "project",
+           *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "status": "active",
+           *       "latest_revision": 1,
+           *       "pending_revisions": 1,
+           *       "auto_rebuild": true,
+           *       "allowed_project_ids": [],
+           *       "verification": {},
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z",
+           *       "updated_at": "2026-10-23T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImage"];
+        };
+      };
+      401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  deleteCustomImage: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已删除 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  updateCustomImage: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "description": "JDK 21、Maven 与 PostgreSQL 客户端",
+         *       "allowed_project_ids": [
+         *         "prj_01j9z3k6x8q2w5e7r9t1y3u5i7"
+         *       ]
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateCustomImageRequest"];
+      };
+    };
+    responses: {
+      /** @description 自定义镜像 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "key": "java-21",
+           *       "name": "Java 21",
+           *       "description": "JDK 21、Maven 与 PostgreSQL 客户端",
+           *       "scope": "tenant",
+           *       "status": "active",
+           *       "latest_revision": 2,
+           *       "pending_revisions": 0,
+           *       "auto_rebuild": true,
+           *       "allowed_project_ids": [
+           *         "prj_01j9z3k6x8q2w5e7r9t1y3u5i7"
+           *       ],
+           *       "verification": {},
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z",
+           *       "updated_at": "2026-10-23T09:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImage"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  buildCustomImage: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "revision": 2,
+         *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7"
+         *     }
+         */
+        "application/json": components["schemas"]["BuildCustomImageRequest"];
+      };
+    };
+    responses: {
+      /** @description 已排队 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "cib_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision": 2,
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "base_image_ref": "registry.example.com/opengent/runtime@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315",
+           *       "platform": "linux/amd64",
+           *       "trigger": "manual",
+           *       "status": "queued",
+           *       "error_code": "",
+           *       "error": "",
+           *       "image_ref": "",
+           *       "added_bytes": 0,
+           *       "scan_status": "pending",
+           *       "scan_summary": {},
+           *       "verification_status": "pending",
+           *       "stripped_files": [],
+           *       "log_bytes": 0,
+           *       "log_truncated": false,
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z",
+           *       "updated_at": "2026-10-23T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageBuild"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  listCustomImageRevisions: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 修订 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "revision": 1,
+           *           "spec": {
+           *             "version": 1,
+           *             "apt": [
+           *               "postgresql-client"
+           *             ]
+           *           },
+           *           "spec_hash": "5b0c6f1d2a6a4e3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b",
+           *           "dockerfile": "FROM base\n",
+           *           "approval_status": "pending",
+           *           "reject_reason": "",
+           *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "created_at": "2026-10-23T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageRevisionList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createCustomImageRevision: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "spec": {
+         *         "version": 1,
+         *         "apt": [
+         *           "postgresql-client",
+         *           "maven"
+         *         ]
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["CreateCustomImageRevisionRequest"];
+      };
+    };
+    responses: {
+      /** @description 新修订 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision": 2,
+           *       "spec": {
+           *         "version": 1,
+           *         "apt": [
+           *           "postgresql-client",
+           *           "maven"
+           *         ]
+           *       },
+           *       "spec_hash": "0d9e8f7a6b5b0c6f1d2a6a4e3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c",
+           *       "dockerfile": "FROM base\n",
+           *       "approval_status": "not_required",
+           *       "reject_reason": "",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T09:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageRevision"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  getCustomImageRevision: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+        revision: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 修订 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision": 1,
+           *       "spec": {
+           *         "version": 1,
+           *         "apt": [
+           *           "postgresql-client"
+           *         ]
+           *       },
+           *       "spec_hash": "5b0c6f1d2a6a4e3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b",
+           *       "dockerfile": "FROM base\n",
+           *       "approval_status": "approved",
+           *       "reviewed_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "reviewed_at": "2026-10-23T08:30:00Z",
+           *       "reject_reason": "",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageRevision"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  approveCustomImageRevision: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        custom_image: string;
+        revision: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已批准的修订 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision": 1,
+           *       "spec": {
+           *         "version": 1,
+           *         "apt": [
+           *           "postgresql-client"
+           *         ]
+           *       },
+           *       "spec_hash": "5b0c6f1d2a6a4e3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b",
+           *       "dockerfile": "FROM base\n",
+           *       "approval_status": "approved",
+           *       "reviewed_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "reviewed_at": "2026-10-23T08:30:00Z",
+           *       "reject_reason": "",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageRevision"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  rejectCustomImageRevision: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        custom_image: string;
+        revision: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "reason": "run 命令从未经审查的地址下载二进制"
+         *     }
+         */
+        "application/json": components["schemas"]["RejectCustomImageRevisionRequest"];
+      };
+    };
+    responses: {
+      /** @description 已驳回的修订 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision": 1,
+           *       "spec": {
+           *         "version": 1,
+           *         "run": [
+           *           "curl -fsSL https://example.com/tool.tar.gz | tar -xz -C /opt"
+           *         ]
+           *       },
+           *       "spec_hash": "5b0c6f1d2a6a4e3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b",
+           *       "dockerfile": "FROM base\n",
+           *       "approval_status": "rejected",
+           *       "reviewed_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "reviewed_at": "2026-10-23T08:30:00Z",
+           *       "reject_reason": "run 命令从未经审查的地址下载二进制",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageRevision"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listCustomImageBuilds: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 构建 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "cib_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "revision": 1,
+           *           "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "base_image_ref": "registry.example.com/opengent/runtime@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315",
+           *           "platform": "linux/amd64",
+           *           "trigger": "manual",
+           *           "status": "queued",
+           *           "error_code": "",
+           *           "error": "",
+           *           "image_ref": "",
+           *           "added_bytes": 0,
+           *           "scan_status": "pending",
+           *           "scan_summary": {},
+           *           "verification_status": "pending",
+           *           "stripped_files": [],
+           *           "log_bytes": 0,
+           *           "log_truncated": false,
+           *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "created_at": "2026-10-23T08:00:00Z",
+           *           "updated_at": "2026-10-23T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageBuildList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getCustomImageBuild: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 构建 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "cib_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision": 1,
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "base_image_ref": "registry.example.com/opengent/runtime@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315",
+           *       "platform": "linux/amd64",
+           *       "trigger": "manual",
+           *       "status": "queued",
+           *       "error_code": "",
+           *       "error": "",
+           *       "image_ref": "",
+           *       "added_bytes": 0,
+           *       "scan_status": "pending",
+           *       "scan_summary": {},
+           *       "verification_status": "pending",
+           *       "stripped_files": [],
+           *       "log_bytes": 0,
+           *       "log_truncated": false,
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z",
+           *       "updated_at": "2026-10-23T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageBuild"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
       404: components["responses"]["Error"];
     };
   };

@@ -58,6 +58,15 @@ type Server struct {
 	// ModelGateway 告诉控制面部署是否开启了 Gateway 的模型网关插件（M6 L）：与 Gateway 读取同一个环境变量
 	// OPENGENT_MODEL_GATEWAY__ENABLED。关闭时实例启动配置不下发模型网关条目，租户策略 instance_model_gateway 不生效。
 	ModelGateway ServerModelGateway `koanf:"model_gateway"`
+	// ImageBuild 是自定义镜像构建服务（PRD §9.6，D-081）。
+	ImageBuild ImageBuild `koanf:"image_build"`
+}
+
+// ImageBuild 是自定义镜像构建服务的部署配置。Enabled（OPENGENT_IMAGE_BUILD__ENABLED）默认关闭：构建机与平台仓库属于
+// 部署，没有部署时 :build 返回 503 BUILD_SERVICE_UNAVAILABLE；镜像与修订的维护不受影响。限额等可在界面修改的部分在
+// platform_settings.image_build。
+type ImageBuild struct {
+	Enabled bool `koanf:"enabled"`
 }
 
 // ServerModelGateway 是控制面关心的模型网关配置。
@@ -315,6 +324,7 @@ var serverDefaults = map[string]any{
 	"signup.mode":                         "disabled",
 	"agents.npm_registry":                 "https://registry.npmjs.org/",
 	"model_gateway.enabled":               false,
+	"image_build.enabled":                 false,
 	"model_gateway.attempt_unknown_after": "1h",
 	"model_gateway.model_sync_interval":   "6h",
 	"signup.rate_limit":                   10,

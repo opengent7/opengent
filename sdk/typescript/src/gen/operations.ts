@@ -184,6 +184,66 @@ export const operations = {
       operationId: "setInstanceCapabilities",
     },
   },
+  customImages: {
+    approveRevision: {
+      method: "post",
+      path: "/custom-images/{custom_image}/revisions/{revision}:approve",
+      operationId: "approveCustomImageRevision",
+    },
+    build: {
+      method: "post",
+      path: "/custom-images/{custom_image}:build",
+      operationId: "buildCustomImage",
+    },
+    create: { method: "post", path: "/custom-images", operationId: "createCustomImage" },
+    createRevision: {
+      method: "post",
+      path: "/custom-images/{custom_image}/revisions",
+      operationId: "createCustomImageRevision",
+    },
+    delete: {
+      method: "delete",
+      path: "/custom-images/{custom_image}",
+      operationId: "deleteCustomImage",
+    },
+    get: { method: "get", path: "/custom-images/{custom_image}", operationId: "getCustomImage" },
+    getBuild: {
+      method: "get",
+      path: "/custom-image-builds/{build}",
+      operationId: "getCustomImageBuild",
+    },
+    getRevision: {
+      method: "get",
+      path: "/custom-images/{custom_image}/revisions/{revision}",
+      operationId: "getCustomImageRevision",
+    },
+    list: { method: "get", path: "/custom-images", operationId: "listCustomImages" },
+    listBuilds: {
+      method: "get",
+      path: "/custom-images/{custom_image}/builds",
+      operationId: "listCustomImageBuilds",
+    },
+    listRevisions: {
+      method: "get",
+      path: "/custom-images/{custom_image}/revisions",
+      operationId: "listCustomImageRevisions",
+    },
+    rejectRevision: {
+      method: "post",
+      path: "/custom-images/{custom_image}/revisions/{revision}:reject",
+      operationId: "rejectCustomImageRevision",
+    },
+    renderSpec: {
+      method: "post",
+      path: "/custom-images:render",
+      operationId: "renderCustomImageSpec",
+    },
+    update: {
+      method: "patch",
+      path: "/custom-images/{custom_image}",
+      operationId: "updateCustomImage",
+    },
+  },
   desktopReleases: {
     create: { method: "post", path: "/desktop-releases", operationId: "createDesktopRelease" },
     getPolicy: {

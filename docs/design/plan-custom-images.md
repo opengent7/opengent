@@ -1,8 +1,8 @@
 # 自定义镜像：实施方案
 
-> 状态：草稿
-> 最后核对：2026-10-23（基线提交 8e21ffd；产品负责人 2026-10-23 决定提前实施 PRD §9.6 自定义镜像）
-> 关联代码：runtime/Dockerfile、server/internal/service/instance.go、server/internal/service/instance_upgrade.go、server/internal/service/runtime_verification.go、server/internal/service/runtime_rollout.go、server/internal/store/queries/instances.sql、server/internal/provider/provider.go、server/internal/provider/docker/docker.go、server/internal/provider/systemd/image.go、server/internal/provider/k8s/render.go、server/internal/provider/sandbox/、server/internal/oginit/selfcheck.go、deploy/compose/docker-compose.yml
+> 状态：进行中
+> 最后核对：2026-10-23（CI1 完成：数据模型、规范校验与渲染、镜像 / 修订 / 构建记录接口，D-081；产品负责人 2026-10-23 同意按第 37–45 项的推荐默认值推进）
+> 关联代码：server/internal/domain/custom_image.go、server/internal/service/custom_image.go、server/internal/http/handler/custom_image.go、server/internal/store/migrations/20261023150000_custom_images.sql、server/internal/store/queries/custom_images.sql、runtime/Dockerfile、server/internal/service/instance.go、server/internal/service/instance_upgrade.go、server/internal/service/runtime_verification.go、server/internal/service/runtime_rollout.go、server/internal/store/queries/instances.sql、server/internal/provider/provider.go、server/internal/provider/docker/docker.go、server/internal/provider/systemd/image.go、server/internal/provider/k8s/render.go、server/internal/provider/sandbox/、server/internal/oginit/selfcheck.go、deploy/compose/docker-compose.yml
 
 本文给出 PRD §9.6"租户可基于平台镜像构建自定义镜像"的落地方案：自定义镜像是什么、谁能建、成员怎么选，构建服务、镜像仓库、安全扫描与验证，数据模型与接口，各执行目标的支持情况，以及 PR 拆分。需求口径以 PRD 为准，工程约定以 `AGENTS.md` 为准。需要产品负责人决定的事项见第十二节（同时记在 `用户待确认下.md`），括号中是推荐的默认值，方案按默认值写。
 
@@ -47,25 +47,25 @@
 }
 ```
 
-渲染结果（平台附加的"封口"部分不可编辑）：
+渲染结果（`domain.RenderCustomImage`，平台附加的"封口"部分不可编辑；CI1 实现，相同规范逐字节相同）：
 
 ```dockerfile
+# Rendered by OpenGent from custom image spec v1 (sha256:<规范摘要>). Do not edit.
 FROM base                       # buildctl 以命名上下文把 base 指向 oci-layout://…@<Runtime digest>
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends <apt…> && rm -rf /var/lib/apt/lists/*
-RUN npm install -g <npm…> && npm cache clean --force
-RUN apt-get update && apt-get install -y --no-install-recommends python3-pip && rm -rf /var/lib/apt/lists/* \
- && pip install --break-system-packages --no-cache-dir <pip…>        # 只在 pip 非空时出现；Debian 13 需要 PEP 668 参数
-COPY files/ /                   # prepare 步骤按 files 生成的构建上下文
+COPY files/ /                   # 只在 files 非空时出现；prepare 步骤按 files 生成构建上下文（父目录 0755）
 COPY opengent-image.sh /etc/profile.d/50-opengent-image.sh            # env 与 path_prepend
-RUN <run[0]>
-RUN <run[1]>
-# —— 平台封口 ——
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '<apt>'… && rm -rf /var/lib/apt/lists/*
+RUN npm install -g '<npm>'… && npm cache clean --force
+RUN apt-get update && … python3-pip && rm -rf /var/lib/apt/lists/* && pip install --break-system-packages --no-cache-dir '<pip>'…
+RUN ["/bin/bash", "-eo", "pipefail", "-c", "<run[0]>"]
+RUN ["/bin/bash", "-eo", "pipefail", "-c", "<run[1]>"]
+# OpenGent platform seal (not editable).
 USER root
-WORKDIR /
 ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]
-CMD []
 ```
+
+与初稿的差别（CI1 实施时确定）：files 与环境变量脚本放在包安装之前（`/etc/apt/sources.list.d/`、`pip.conf`、`npmrc` 等换源配置要先于安装生效）；`run` 用 exec 形式交给 bash（JSON 转义，命令中的换行、`USER` / `ENTRYPOINT` 字样与 `$VAR` 都不会被 Dockerfile 解释）；包名一律加单引号；封口不设置 `WORKDIR` 与 `CMD`，使镜像配置与 Runtime 镜像一致（Runtime 镜像没有 WORKDIR，重新设置 ENTRYPOINT 会清空继承的 CMD，与 Runtime 镜像相同）。profile 脚本中 PATH 为 `/opt/opengent/bin:<path_prepend>:$PATH`，平台包装脚本（R8）始终在最前。
 
 校验（领域层，表驱动测试）：
 
@@ -76,7 +76,7 @@ CMD []
 | pip | `name==version` 或 `name`，不接受 URL 与 `--` 参数；≤ 50 个 |
 | env | 名称 `^[A-Z_][A-Z0-9_]{0,63}$`；拒绝保留名：`PATH`、`HOME`、`USER`、`SHELL`、`LD_*`、`OPENGENT_*`、`T3_*`、`HTTP(S)_PROXY`、`NO_PROXY`、`NODE_OPTIONS`、og-init `deniedEnv` 中的名称，以及模型供应商相关变量（`ANTHROPIC_*`、`OPENAI_*` 等，凭据代换依赖它们）；值 ≤ 4 KiB，≤ 50 个 |
 | path_prepend | 绝对路径，不得位于家目录、`/workspace`、`/tmp`、`/run` |
-| files | 绝对路径；不得写入受保护路径（2.3）与挂载点（`/home/agent`、`/workspace`、`/tmp`、`/run`、`/var/lib/opengent-runtime`、`/run/opengent/secrets`）；模式不得带 setuid / setgid；合计 ≤ 1 MiB、≤ 100 个；不得包含疑似密钥（与 Skill 上传相同的检测，命中时拒绝并提示用租户密钥在运行时注入） |
+| files | 绝对路径（只含安全字符，不含 `$`、空格、引号与冒号）；不得写入受保护路径（2.3，另含 `/etc/shadow`、`/etc/sudoers*`、`/etc/hosts`、`/etc/resolv.conf` 与平台的 profile 脚本）与挂载点（`/home`、`/workspace`、`/tmp`、`/run`、`/var/lib/opengent-runtime`、`/proc`、`/sys`、`/dev`）；模式为八进制、不得带 setuid / setgid / sticky；合计 ≤ 1 MiB、≤ 100 个；不得包含疑似密钥（`domain.LooksLikeSecret`：私钥、云厂商与代码托管令牌、模型供应商 Key、`_authToken=`、URL 中的密码；同样用于 env 值与 run 命令。Skill 上传目前没有这项检测，CI1 新增），命中时拒绝并提示用平台密钥在运行时注入 |
 | run | ≤ 30 条，每条 ≤ 4 KiB；以 root 执行，网络按构建出站策略（第四节） |
 
 环境变量：og-init 以固定 `baseEnv` 启动 T3 与 Agent 进程，镜像配置里的 `ENV` 不会传到它们，因此 `env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（T3 按 §9.2 从非交互登录 shell 取 PATH，终端也是登录 shell）。验证阶段用 `bash -lc` 检查变量可见。若之后需要让非登录 shell 的进程也看到，再给 og-init 增加读取 `/etc/opengent/image-env.json` 的能力（新 Runtime 能力 `image_env`），不在本方案范围。
@@ -253,16 +253,16 @@ v1 不做跨构建的层缓存：Runtime 版本变化时基础 digest 改变，�
 | 表 / 列 | 主要字段 |
 | --- | --- |
 | `custom_images` | `id`、`tenant_id`、`project_id`（空 = 租户公用）、`key`（`UNIQUE (tenant_id, key)`）、`name`、`description`、`status`（`active` / `deprecated`）、`published_revision`、`auto_rebuild`、`allowed_project_ids text[]`、`verification jsonb`（验证项目、所有者、规格）、`created_by`、时间戳 |
-| `custom_image_revisions` | `tenant_id`、`project_id`、`custom_image_id`、`revision`（PK 与镜像组合）、`spec jsonb`、`spec_hash`、`dockerfile text`、`approval_status`（`not_required` / `pending` / `approved` / `rejected`）、`approved_by`、`reject_reason`、`created_by`、`created_at` |
+| `custom_image_revisions` | `tenant_id`、`project_id`、`custom_image_id`、`revision`（PK 与镜像组合）、`spec jsonb`、`spec_hash`、`dockerfile text`、`approval_status`（`not_required` / `pending` / `approved` / `rejected`）、`reviewed_by`、`reviewed_at`（批准或驳回的审批人与时间）、`reject_reason`、`created_by`、时间戳 |
 | `custom_image_builds` | `id`、`tenant_id`、`project_id`、`custom_image_id`、`revision`、`runtime_version_id`、`base_image_ref`、`platform`、`trigger`（`manual` / `revision` / `runtime_published` / `runtime_blocked` / `rescan`）、`status`、`error_code`、`error`（固定文案，不含日志）、`image_ref`、`layers jsonb`、`added_bytes`、`scan_status`、`scan_summary jsonb`、`scan_db_version`、`scan_waiver jsonb`（人、原因、时间）、`verification_status`、`verification_id`、`stripped_files jsonb`、`builder_target_id`、`builder_node_id`、`log_bytes`、`log_truncated`、`started_at`、`finished_at`、`created_by`；部分唯一索引：同一（镜像、修订、Runtime、架构）最多一个进行中构建 |
 | `custom_image_build_logs` | `tenant_id`、`build_id`、`seq`、`chunk bytea`（≤ 64 KiB）、`created_at`；PK `(build_id, seq)` |
 | `registry_robot_credentials` | `id`、`tenant_id`、`target_id`、`username`、`secret_hash`、`expires_at`、`revoked_at` |
-| `agent_instances` 新列 | `custom_image_id`（FK，`ON DELETE RESTRICT`）、`custom_image_build_id`、`pending_image jsonb`（`{"custom_image_id": "cim_…" 或 null}`，非空表示有待生效的镜像变更） |
+| `agent_instances` 新列 | `custom_image_id`（FK，默认 NO ACTION 而不是 RESTRICT：仍被引用的镜像不能删除，但删除租户 / 项目时的级联不受顺序影响）、`custom_image_build_id`、`pending_image jsonb`（`{"custom_image_id": "cim_…" 或 null}`，非空表示有待生效的镜像变更） |
 | `projects` 新列 | `default_custom_image_id`、`member_image_choice boolean default true` |
 | 租户设置 | `default_custom_image_id`；`image_policy jsonb`（扫描阈值、项目镜像是否需审批） |
 | `platform_settings` | `image_build jsonb`（开关、限额、扫描下限、日志保留） |
 | `execution_targets` | `role text CHECK (role IN ('instances', 'builder')) default 'instances'`、`build_enabled boolean`（单租户模式） |
-| 配额（套餐 / 租户覆盖，租户级） | `custom_images`（默认 10）、`image_storage_gib`（20）、`image_build_minutes`（每月 600）；项目级只限制 `custom_images` |
+| 配额（套餐 / 租户覆盖，租户级） | `custom_images`（默认 10）、`image_storage_gib`（20）、`image_build_minutes`（每月 600），写入默认套餐；项目级只限制 `custom_images`（CI6 随项目配额界面实现，CI1 只做租户级检查） |
 | 用量 | `usage_events.kind` 增加 `image_build`、`image_storage`；`usage_records.metric` 增加 `image_build_seconds`、`image_build_vcpu_seconds`、`image_storage_gib_hours`（维度：租户、项目、镜像、构建机） |
 
 sqlc 查询凡涉及上述租户表都带 `tenant_id = $1`；构建机侧的上报按构建所属租户逐个处理（与资源池节点相同）。
@@ -324,6 +324,13 @@ sqlc 查询凡涉及上述租户表都带 `tenant_id = $1`；构建机侧的上�
 | CI5 实例接入与 Runtime 升级 | 创建实例的解析顺序、项目 / 租户默认与成员选择；`ApplyPendingRuntime` 解析构建、`pending_image`、`:upgrade` 换镜像；Runtime 发布触发重建、发布计划 `waiting_image`、拉黑回退标准镜像；架构过滤；Node Agent 镜像 LRU 与 SSH rootfs 引用计数回收 | 表驱动测试覆盖解析顺序与全部回退分支；发布计划在构建未就绪时等待、就绪后继续；拉黑场景回退并发出警告；升级后持久卷数据保持（Docker 集成测试） |
 | CI6 Admin Web 与成员客户端 | 第九节全部页面、i18n、Playwright（创建镜像 → 构建日志 → 扫描 → 发布 → 设为项目默认）；t3code 镜像选择与实例详情（t3code PR + 子模块更新） | 组件测试与 Playwright；`make gen` 无 diff；成员客户端在真实 Runtime 上创建带自定义镜像的实例 |
 | CI7 K8s 构建机、沙箱目标与真实验收 | K8s 构建 Pod（模式 A / B）；OpenSandbox / E2B / CubeSandbox 私有仓库拉取核对与开放；测试机端到端验收；把有效内容沉淀到 `runtime/`（`arch-platform.md` 新增一节、`ops-deploy-*`、`guide-admin-tenant.md`），本方案删除 | 测试机：租户管理员建镜像（`postgresql-client`、`pnpm`），10 分钟内构建完成，成员实例终端 `psql --version`、`pnpm --version` 可用；新 Runtime 发布后自动重建，实例下次启动换到新构建且数据保持；K8s 与 Docker 构建机各一次；gVisor 构建机上构建通过 |
+
+进度：
+
+| PR | 状态 | 说明 |
+| --- | --- | --- |
+| CI1 | 已完成（2026-10-23） | 迁移 `20261023150000_custom_images`（第七节全部表与列，五张租户表 FORCE RLS，构建日志撤销 UPDATE）、ids `cim_` / `cib_` / `rrc_`、`domain/custom_image.go`（规范 v1 校验与渲染、审批状态机、租户镜像策略、平台构建设置）、配额字段、接口 `listCustomImages` / `createCustomImage` / `getCustomImage` / `updateCustomImage` / `deleteCustomImage` / `renderCustomImageSpec` / `listCustomImageRevisions` / `createCustomImageRevision` / `getCustomImageRevision` / `approveCustomImageRevision` / `rejectCustomImageRevision` / `buildCustomImage` / `listCustomImageBuilds` / `getCustomImageBuild`、开关 `image_build.enabled`（开启时 `:build` 只写入 queued 构建记录，执行在 CI3）。新修订自动排队构建、发布与弃用（`:publish` / `:deprecate`）、日志与扫描接口留到 CI3 / CI4 |
+| CI2–CI7 | 未开始 | — |
 
 顺序：CI1 → CI2 → CI3 → CI4 → CI5 → CI6；CI7 中的 K8s 构建机可在 CI3 之后并行。CI3 开始前先在测试机上用 rootless BuildKit 做一次 gVisor / Kata 下的最小权限试验，结论写进 CI3 的 PR 描述。
 

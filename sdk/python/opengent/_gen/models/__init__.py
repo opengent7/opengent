@@ -40,6 +40,7 @@ from .break_glass_grant import BreakGlassGrant
 from .break_glass_grant_approval_mode import BreakGlassGrantApprovalMode
 from .break_glass_grant_kind import BreakGlassGrantKind
 from .break_glass_grant_status import BreakGlassGrantStatus
+from .build_custom_image_request import BuildCustomImageRequest
 from .capability_assignment import CapabilityAssignment
 from .capability_assignment_list import CapabilityAssignmentList
 from .capability_assignment_mode import CapabilityAssignmentMode
@@ -63,6 +64,8 @@ from .create_agent_version_request import CreateAgentVersionRequest
 from .create_api_token_request import CreateApiTokenRequest
 from .create_api_token_request_scopes_item import CreateApiTokenRequestScopesItem
 from .create_break_glass_grant_request import CreateBreakGlassGrantRequest
+from .create_custom_image_request import CreateCustomImageRequest
+from .create_custom_image_revision_request import CreateCustomImageRevisionRequest
 from .create_desktop_release_request import CreateDesktopReleaseRequest
 from .create_desktop_release_request_platform import CreateDesktopReleaseRequestPlatform
 from .create_instance_request import CreateInstanceRequest
@@ -139,6 +142,26 @@ from .create_tenant_request_default_locale import CreateTenantRequestDefaultLoca
 from .create_tenant_response import CreateTenantResponse
 from .create_tenant_response_admin import CreateTenantResponseAdmin
 from .created_api_token import CreatedApiToken
+from .custom_image import CustomImage
+from .custom_image_build import CustomImageBuild
+from .custom_image_build_list import CustomImageBuildList
+from .custom_image_build_platform import CustomImageBuildPlatform
+from .custom_image_build_scan_status import CustomImageBuildScanStatus
+from .custom_image_build_scan_summary import CustomImageBuildScanSummary
+from .custom_image_build_status import CustomImageBuildStatus
+from .custom_image_build_trigger import CustomImageBuildTrigger
+from .custom_image_build_verification_status import CustomImageBuildVerificationStatus
+from .custom_image_file import CustomImageFile
+from .custom_image_list import CustomImageList
+from .custom_image_revision import CustomImageRevision
+from .custom_image_revision_approval_status import CustomImageRevisionApprovalStatus
+from .custom_image_revision_list import CustomImageRevisionList
+from .custom_image_scope import CustomImageScope
+from .custom_image_spec import CustomImageSpec
+from .custom_image_spec_env import CustomImageSpecEnv
+from .custom_image_spec_violation import CustomImageSpecViolation
+from .custom_image_status import CustomImageStatus
+from .custom_image_verification import CustomImageVerification
 from .daily_usage import DailyUsage
 from .daily_usage_list import DailyUsageList
 from .delete_tenant_request import DeleteTenantRequest
@@ -405,7 +428,10 @@ from .quotas import Quotas
 from .rebuild_instance_request import RebuildInstanceRequest
 from .refresh_request import RefreshRequest
 from .registration_token import RegistrationToken
+from .reject_custom_image_revision_request import RejectCustomImageRevisionRequest
 from .reject_signup_request_body import RejectSignupRequestBody
+from .render_custom_image_spec_request import RenderCustomImageSpecRequest
+from .render_custom_image_spec_result import RenderCustomImageSpecResult
 from .restore_instance_request import RestoreInstanceRequest
 from .role_mapping import RoleMapping
 from .role_mapping_role import RoleMappingRole
@@ -539,6 +565,7 @@ from .transfer_instance_request import TransferInstanceRequest
 from .update_agent_plugin_request import UpdateAgentPluginRequest
 from .update_agent_plugin_request_status import UpdateAgentPluginRequestStatus
 from .update_agent_request import UpdateAgentRequest
+from .update_custom_image_request import UpdateCustomImageRequest
 from .update_instance_request import UpdateInstanceRequest
 from .update_mcp_server_request import UpdateMcpServerRequest
 from .update_mcp_server_request_status import UpdateMcpServerRequestStatus
@@ -646,6 +673,7 @@ __all__ = (
     "BreakGlassGrantApprovalMode",
     "BreakGlassGrantKind",
     "BreakGlassGrantStatus",
+    "BuildCustomImageRequest",
     "CapabilityAssignment",
     "CapabilityAssignmentList",
     "CapabilityAssignmentMode",
@@ -669,6 +697,8 @@ __all__ = (
     "CreateApiTokenRequest",
     "CreateApiTokenRequestScopesItem",
     "CreateBreakGlassGrantRequest",
+    "CreateCustomImageRequest",
+    "CreateCustomImageRevisionRequest",
     "CreatedApiToken",
     "CreateDesktopReleaseRequest",
     "CreateDesktopReleaseRequestPlatform",
@@ -721,6 +751,26 @@ __all__ = (
     "CreateTenantRequestDefaultLocale",
     "CreateTenantResponse",
     "CreateTenantResponseAdmin",
+    "CustomImage",
+    "CustomImageBuild",
+    "CustomImageBuildList",
+    "CustomImageBuildPlatform",
+    "CustomImageBuildScanStatus",
+    "CustomImageBuildScanSummary",
+    "CustomImageBuildStatus",
+    "CustomImageBuildTrigger",
+    "CustomImageBuildVerificationStatus",
+    "CustomImageFile",
+    "CustomImageList",
+    "CustomImageRevision",
+    "CustomImageRevisionApprovalStatus",
+    "CustomImageRevisionList",
+    "CustomImageScope",
+    "CustomImageSpec",
+    "CustomImageSpecEnv",
+    "CustomImageSpecViolation",
+    "CustomImageStatus",
+    "CustomImageVerification",
     "DailyUsage",
     "DailyUsageList",
     "DeleteTenantRequest",
@@ -971,7 +1021,10 @@ __all__ = (
     "RebuildInstanceRequest",
     "RefreshRequest",
     "RegistrationToken",
+    "RejectCustomImageRevisionRequest",
     "RejectSignupRequestBody",
+    "RenderCustomImageSpecRequest",
+    "RenderCustomImageSpecResult",
     "RestoreInstanceRequest",
     "RoleMapping",
     "RoleMappingRole",
@@ -1099,6 +1152,7 @@ __all__ = (
     "UpdateAgentPluginRequest",
     "UpdateAgentPluginRequestStatus",
     "UpdateAgentRequest",
+    "UpdateCustomImageRequest",
     "UpdateInstanceRequest",
     "UpdateMcpServerRequest",
     "UpdateMcpServerRequestStatus",
