@@ -12,6 +12,7 @@ afterEach(() => vi.restoreAllMocks());
 const PROVIDER: GatewayProvider = {
   id: "mgw_native",
   plugin_key: "opengent",
+  conversion: "opengent",
   provider_kind: "native",
   plugin_version: "",
   name: "Anthropic 自有",

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -152,6 +153,18 @@ func (g *ModelGateway) attempts() int {
 	return g.MaxAttempts
 }
 
+// candidateProtocol decides whether a connection configured for backend conversion may send the
+// client's protocol directly. The fallback protocol remains the route member's declared backend protocol.
+func candidateProtocol(plugin modelgateway.Plugin, conversion string, client, fallback wire.Protocol) (wire.Protocol, bool) {
+	if conversion == domain.GatewayConversionBackend {
+		manifest := plugin.Manifest()
+		if manifest.Kind == modelgateway.KindExternalConnector && slices.Contains(manifest.SupportedProtocols, client) {
+			return client, true
+		}
+	}
+	return fallback, false
+}
+
 // serveModelGateway 处理 `/m/{protocol}/{path}`：
 //
 //  1. 协议段必须是已开放的协议（否则 404，不鉴权、不记账）；按实例限流；鉴权是 `/p/` 的第一段（实例当前证书、实例占用计算
@@ -255,8 +268,12 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		members[i] = g.memberLimits(m, rt.AccountLimits)
 	}
 	cands := route.Candidates(members, func(m route.Member) bool {
-		_, plugged := g.Plugins[m.PluginKey]
-		return plugged && rt.BaseURLs[m.ProviderID] != nil && (m.Protocol == proto || translate.Supported(proto, m.Protocol))
+		plugin, plugged := g.Plugins[m.PluginKey]
+		if !plugged || rt.BaseURLs[m.ProviderID] == nil {
+			return false
+		}
+		up, _ := candidateProtocol(plugin, m.Conversion, proto, m.Protocol)
+		return up == proto || translate.Supported(proto, up)
 	})
 	if len(cands) == 0 {
 		fail(http.StatusServiceUnavailable, domain.LLMStatusFailed, domain.LLMErrorUpstreamUnreachable, errs.CodeUnavailable,
@@ -313,8 +330,15 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		}
 		called, lastCalled = called+1, c
 		sent := time.Now()
-		res, err := g.Plugins[c.PluginKey].Call(ctx, modelgateway.CallRequest{
-			Upstream: modelgateway.Upstream{BaseURL: rt.BaseURLs[c.ProviderID], Protocol: c.Protocol, Model: c.BackendModel, Credential: cred},
+		plugin := g.Plugins[c.PluginKey]
+		upstreamProtocol, direct := candidateProtocol(plugin, c.Conversion, proto, c.Protocol)
+		if c.Conversion == domain.GatewayConversionBackend && !direct {
+			p.Logger.DebugContext(ctx, "external connector does not support client protocol; falling back to OpenGent conversion",
+				"plugin_key", c.PluginKey, "provider_id", c.ProviderID, "client_protocol", string(proto),
+				"backend_protocol", string(c.Protocol))
+		}
+		res, err := plugin.Call(ctx, modelgateway.CallRequest{
+			Upstream: modelgateway.Upstream{BaseURL: rt.BaseURLs[c.ProviderID], Protocol: upstreamProtocol, Model: c.BackendModel, Credential: cred},
 			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: body, Meta: meta,
 			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID,
 		}, cw)

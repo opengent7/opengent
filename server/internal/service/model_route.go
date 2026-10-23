@@ -105,7 +105,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 				continue
 			}
 			member := route.Member{
-				ProviderID: m.ProviderID, PluginKey: p.PluginKey, Protocol: wire.Protocol(m.Protocol), BackendModel: m.BackendModel,
+				ProviderID: m.ProviderID, PluginKey: p.PluginKey, Conversion: p.Conversion, Protocol: wire.Protocol(m.Protocol), BackendModel: m.BackendModel,
 				Priority: m.Priority, Weight: m.Weight, Accounts: byProvider[m.ProviderID],
 			}
 			if p.ProviderKind == domain.GatewayKindExternal {

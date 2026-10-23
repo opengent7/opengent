@@ -197,6 +197,10 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
             </span>,
           ],
           [
+            t("modelGateway:providers.fields.conversion"),
+            t(`modelGateway:conversion.${p.conversion}`),
+          ],
+          [
             t("modelGateway:providers.fields.inferenceKey"),
             <span key="key" className="font-mono">
               ••••{p.inference_key_last4}

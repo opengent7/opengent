@@ -603,6 +603,24 @@ func (e CreateModelGatewayAccountRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for CreateModelGatewayProviderRequestConversion.
+const (
+	CreateModelGatewayProviderRequestConversionBackend  CreateModelGatewayProviderRequestConversion = "backend"
+	CreateModelGatewayProviderRequestConversionOpengent CreateModelGatewayProviderRequestConversion = "opengent"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestConversion enum.
+func (e CreateModelGatewayProviderRequestConversion) Valid() bool {
+	switch e {
+	case CreateModelGatewayProviderRequestConversionBackend:
+		return true
+	case CreateModelGatewayProviderRequestConversionOpengent:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateModelGatewayProviderRequestPluginKey.
 const (
 	CreateModelGatewayProviderRequestPluginKeyCliproxyapi CreateModelGatewayProviderRequestPluginKey = "cliproxyapi"
@@ -1758,6 +1776,24 @@ func (e ModelGatewayConnectionTestResultErrorClass) Valid() bool {
 	case ModelGatewayConnectionTestResultErrorClassUpstreamHttp:
 		return true
 	case ModelGatewayConnectionTestResultErrorClassUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderConversion.
+const (
+	ModelGatewayProviderConversionBackend  ModelGatewayProviderConversion = "backend"
+	ModelGatewayProviderConversionOpengent ModelGatewayProviderConversion = "opengent"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderConversion enum.
+func (e ModelGatewayProviderConversion) Valid() bool {
+	switch e {
+	case ModelGatewayProviderConversionBackend:
+		return true
+	case ModelGatewayProviderConversionOpengent:
 		return true
 	default:
 		return false
@@ -3651,6 +3687,24 @@ func (e UpdateModelGatewayAccountRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelGatewayProviderRequestConversion.
+const (
+	UpdateModelGatewayProviderRequestConversionBackend  UpdateModelGatewayProviderRequestConversion = "backend"
+	UpdateModelGatewayProviderRequestConversionOpengent UpdateModelGatewayProviderRequestConversion = "opengent"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestConversion enum.
+func (e UpdateModelGatewayProviderRequestConversion) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestConversionBackend:
+		return true
+	case UpdateModelGatewayProviderRequestConversionOpengent:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelGatewayProviderRequestStatus.
 const (
 	UpdateModelGatewayProviderRequestStatusActive   UpdateModelGatewayProviderRequestStatus = "active"
@@ -5026,7 +5080,10 @@ type CreateModelGatewayAccountRequestStatus string
 type CreateModelGatewayProviderRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
 	BackendVersion    *string   `json:"backend_version,omitempty"`
-	ExternalScopeRef  *string   `json:"external_scope_ref,omitempty"`
+
+	// Conversion 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
+	Conversion       *CreateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
+	ExternalScopeRef *string                                      `json:"external_scope_ref,omitempty"`
 
 	// InferenceApiKey 外部连接必填；只写不读
 	InferenceApiKey *string `json:"inference_api_key,omitempty"`
@@ -5045,6 +5102,9 @@ type CreateModelGatewayProviderRequest struct {
 	// UpstreamProvider 自有类型必填
 	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
+
+// CreateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
+type CreateModelGatewayProviderRequestConversion string
 
 // CreateModelGatewayProviderRequestPluginKey defines model for CreateModelGatewayProviderRequest.PluginKey.
 type CreateModelGatewayProviderRequestPluginKey string
@@ -6255,8 +6315,11 @@ type ModelGatewayProvider struct {
 	AllowedProjectIds []string `json:"allowed_project_ids"`
 
 	// BackendVersion 外部后端版本
-	BackendVersion string    `json:"backend_version"`
-	CreatedAt      time.Time `json:"created_at"`
+	BackendVersion string `json:"backend_version"`
+
+	// Conversion 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
+	Conversion ModelGatewayProviderConversion `json:"conversion"`
+	CreatedAt  time.Time                      `json:"created_at"`
 
 	// ExternalScopeRef 外部平台的隔离范围引用（例如专用分组）
 	ExternalScopeRef string `json:"external_scope_ref"`
@@ -6288,6 +6351,9 @@ type ModelGatewayProvider struct {
 	// UpstreamProvider 自有类型的上游供应商；外部连接为空
 	UpstreamProvider ModelGatewayProviderUpstreamProvider `json:"upstream_provider"`
 }
+
+// ModelGatewayProviderConversion 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
+type ModelGatewayProviderConversion string
 
 // ModelGatewayProviderPluginKey `opengent` 为自有内核（一方插件），其余为外部 connector
 type ModelGatewayProviderPluginKey string
@@ -8035,10 +8101,13 @@ type UpdateModelGatewayAccountRequestStatus string
 type UpdateModelGatewayProviderRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
 	BackendVersion    *string   `json:"backend_version,omitempty"`
-	ExternalScopeRef  *string   `json:"external_scope_ref,omitempty"`
-	InferenceApiKey   *string   `json:"inference_api_key,omitempty"`
-	InferenceBaseUrl  *string   `json:"inference_base_url,omitempty"`
-	ManagementApiKey  *string   `json:"management_api_key,omitempty"`
+
+	// Conversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
+	Conversion       *UpdateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
+	ExternalScopeRef *string                                      `json:"external_scope_ref,omitempty"`
+	InferenceApiKey  *string                                      `json:"inference_api_key,omitempty"`
+	InferenceBaseUrl *string                                      `json:"inference_base_url,omitempty"`
+	ManagementApiKey *string                                      `json:"management_api_key,omitempty"`
 
 	// ManagementBaseUrl 设为空串（且不提供 `management_api_key`）即移除管理连接
 	ManagementBaseUrl *string                                  `json:"management_base_url,omitempty"`
@@ -8046,6 +8115,9 @@ type UpdateModelGatewayProviderRequest struct {
 	Status            *UpdateModelGatewayProviderRequestStatus `json:"status,omitempty"`
 	UpstreamBaseUrl   *string                                  `json:"upstream_base_url,omitempty"`
 }
+
+// UpdateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
+type UpdateModelGatewayProviderRequestConversion string
 
 // UpdateModelGatewayProviderRequestStatus defines model for UpdateModelGatewayProviderRequest.Status.
 type UpdateModelGatewayProviderRequestStatus string

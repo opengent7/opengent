@@ -35,6 +35,7 @@ export function nativeProvider(over: Partial<Provider> = {}): Provider {
   return {
     id: "mgw_native",
     plugin_key: "opengent",
+    conversion: "opengent",
     provider_kind: "native",
     plugin_version: "",
     name: "Anthropic 自有",

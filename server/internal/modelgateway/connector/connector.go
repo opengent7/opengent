@@ -7,8 +7,9 @@
 //     协议转换留在后端。
 //   - 推理只用连接的推理凭据（Host 解密后经 Upstream.Credential 交给本次调用，只在 Gateway 内存中）；管理凭据与
 //     管理通道不经过 Call / Health / ValidateConnection，管理能力单独声明，未实现的一律是 unsupported。
-//   - 数据通道复用自有内核（native）的 HTTP 发送、同协议直通、流式复制与 meter 计量；成员协议与客户端协议不同时的
-//     正文转换仍在 modelgateway/translate（D-078），connector 本身不读、不改正文。
+//   - 数据通道复用自有内核（native）的 HTTP 发送、同协议直通、流式复制与 meter 计量；Host 给出的上游协议
+//     （Upstream.Protocol）与客户端协议不同时的正文转换在 modelgateway/translate（D-078），connector 本身不读、不改正文。
+//     连接的 conversion=backend 时 Host 把客户端协议作为上游协议（manifest 声明支持时），由后端转换。
 //   - 上游错误只按状态码与错误对象的 type / code 分类（native），错误正文、请求头值与凭据不进入错误、日志与结果。
 //
 // 当前形态是 Gateway 进程内的 connector（不另起 worker 进程），见 plan §6.2 的说明。
@@ -118,7 +119,7 @@ func (c *Connector) Manifest() modelgateway.Manifest {
 	}
 }
 
-// Call 见 modelgateway.Plugin：按成员协议调用外部后端的推理 API（与客户端协议不同时由 translate 转换），推理凭据写入
+// Call 见 modelgateway.Plugin：按 Host 给出的上游协议调用外部后端的推理 API（与客户端协议不同时由 translate 转换），推理凭据写入
 // 后端要求的请求头，附带请求与尝试的关联头。
 func (c *Connector) Call(ctx context.Context, req modelgateway.CallRequest, w http.ResponseWriter) (modelgateway.CallResult, error) {
 	if !slices.Contains(c.backend.Protocols, req.Upstream.Protocol) {

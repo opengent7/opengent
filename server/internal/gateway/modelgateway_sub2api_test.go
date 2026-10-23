@@ -29,6 +29,8 @@ type s2aRoutes struct {
 	s2aFirst    bool
 	// model overrides the Sub2API member's backend model when set.
 	model string
+	// conversion is the Sub2API connection's conversion location (empty: opengent).
+	conversion string
 }
 
 func (f *s2aRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model string) (ModelRoute, error) {
@@ -47,7 +49,7 @@ func (f *s2aRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model 
 		RouteGroupID: "mrg_s2a", RevisionID: "mrr_s2a", Strategy: route.StrategyOrder,
 		Members: []route.Member{
 			{ProviderID: "mgw_1", PluginKey: native.PluginKey, Protocol: wire.Anthropic, BackendModel: "claude-backend-5", Priority: nativeP, Accounts: []string{"mga_a"}},
-			{ProviderID: "mgw_s2a", PluginKey: sub2api.PluginKey, Protocol: f.s2aProtocol, BackendModel: backend, Priority: s2aP, ConnectionCredential: true},
+			{ProviderID: "mgw_s2a", PluginKey: sub2api.PluginKey, Conversion: f.conversion, Protocol: f.s2aProtocol, BackendModel: backend, Priority: s2aP, ConnectionCredential: true},
 		},
 		BaseURLs: map[string]*url.URL{"mgw_1": f.native, "mgw_s2a": f.s2a},
 	}, nil

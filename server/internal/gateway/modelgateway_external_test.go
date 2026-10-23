@@ -28,6 +28,8 @@ type mixedRoutes struct {
 	native, cpa *url.URL
 	cpaProtocol wire.Protocol
 	cpaFirst    bool
+	// conversion is the CLIProxyAPI connection's conversion location (empty: opengent).
+	conversion string
 }
 
 func (f *mixedRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model string) (ModelRoute, error) {
@@ -43,7 +45,7 @@ func (f *mixedRoutes) ResolveModelRoute(_ context.Context, caller Upstream, mode
 		Members: []route.Member{
 			{ProviderID: "mgw_newapi", PluginKey: "new-api", Protocol: wire.Anthropic, BackendModel: "x", ConnectionCredential: true},
 			{ProviderID: "mgw_1", PluginKey: native.PluginKey, Protocol: wire.Anthropic, BackendModel: "claude-backend-5", Priority: nativeP, Accounts: []string{"mga_a"}},
-			{ProviderID: "mgw_cpa", PluginKey: cliproxyapi.PluginKey, Protocol: f.cpaProtocol, BackendModel: cpaModel, Priority: cpaP, ConnectionCredential: true},
+			{ProviderID: "mgw_cpa", PluginKey: cliproxyapi.PluginKey, Conversion: f.conversion, Protocol: f.cpaProtocol, BackendModel: cpaModel, Priority: cpaP, ConnectionCredential: true},
 		},
 		BaseURLs: map[string]*url.URL{"mgw_1": f.native, "mgw_cpa": f.cpa, "mgw_newapi": f.cpa},
 	}, nil

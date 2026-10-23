@@ -14,6 +14,9 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.update_model_gateway_provider_request_conversion import (
+    UpdateModelGatewayProviderRequestConversion,
+)
 from ..models.update_model_gateway_provider_request_status import (
     UpdateModelGatewayProviderRequestStatus,
 )
@@ -27,6 +30,7 @@ T = TypeVar("T", bound="UpdateModelGatewayProviderRequest")
 class UpdateModelGatewayProviderRequest:
     """ 
         Attributes:
+            conversion (Union[Unset, UpdateModelGatewayProviderRequestConversion]): 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
             name (Union[Unset, str]):
             upstream_base_url (Union[Unset, str]):
             backend_version (Union[Unset, str]):
@@ -39,6 +43,7 @@ class UpdateModelGatewayProviderRequest:
             allowed_project_ids (Union[Unset, list[str]]):
      """
 
+    conversion: Union[Unset, UpdateModelGatewayProviderRequestConversion] = UNSET
     name: Union[Unset, str] = UNSET
     upstream_base_url: Union[Unset, str] = UNSET
     backend_version: Union[Unset, str] = UNSET
@@ -56,6 +61,11 @@ class UpdateModelGatewayProviderRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        conversion: Union[Unset, str] = UNSET
+        if not isinstance(self.conversion, Unset):
+            conversion = self.conversion.value
+
+
         name = self.name
 
         upstream_base_url = self.upstream_base_url
@@ -88,6 +98,8 @@ class UpdateModelGatewayProviderRequest:
         field_dict.update(self.additional_properties)
         field_dict.update({
         })
+        if conversion is not UNSET:
+            field_dict["conversion"] = conversion
         if name is not UNSET:
             field_dict["name"] = name
         if upstream_base_url is not UNSET:
@@ -116,6 +128,16 @@ class UpdateModelGatewayProviderRequest:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        _conversion = d.pop("conversion", UNSET)
+        conversion: Union[Unset, UpdateModelGatewayProviderRequestConversion]
+        if isinstance(_conversion,  Unset):
+            conversion = UNSET
+        else:
+            conversion = UpdateModelGatewayProviderRequestConversion(_conversion)
+
+
+
+
         name = d.pop("name", UNSET)
 
         upstream_base_url = d.pop("upstream_base_url", UNSET)
@@ -146,6 +168,7 @@ class UpdateModelGatewayProviderRequest:
 
 
         update_model_gateway_provider_request = cls(
+            conversion=conversion,
             name=name,
             upstream_base_url=upstream_base_url,
             backend_version=backend_version,

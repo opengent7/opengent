@@ -43,7 +43,10 @@ type Candidate struct {
 	ProviderID string
 	AccountID  string
 	PluginKey  string
-	// Protocol 是上游协议；与客户端协议不同时由插件做协议转换。
+	// Conversion is the connection's configured conversion location.
+	Conversion string
+	// Protocol 是成员登记的上游协议；与客户端协议不同时由插件做协议转换。Conversion 为 backend 时 Host 可改用客户端协议
+	// 直通外部后端（gateway.candidateProtocol），此时 Protocol 只作回退。
 	Protocol     wire.Protocol
 	BackendModel string
 	Priority     int32

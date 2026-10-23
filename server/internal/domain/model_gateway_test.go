@@ -27,6 +27,8 @@ func TestGatewayProviderSpecNormalize(t *testing.T) {
 		wantField string
 	}{
 		{"native ok", native, GatewayKindNative, ""},
+		{"native defaults to opengent", native, GatewayKindNative, ""},
+		{"native forbids backend conversion", with(native, func(s *GatewayProviderSpec) { s.Conversion = GatewayConversionBackend }), "", "conversion"},
 		{"native custom base url", with(native, func(s *GatewayProviderSpec) { s.UpstreamBaseURL = "https://llm.example.com/v1" }), GatewayKindNative, ""},
 		{"native compatible needs url", with(native, func(s *GatewayProviderSpec) { s.UpstreamProvider = "openai_compatible" }), "", "upstream_base_url"},
 		{"native unknown upstream", with(native, func(s *GatewayProviderSpec) { s.UpstreamProvider = "x" }), "", "upstream_provider"},
@@ -36,6 +38,8 @@ func TestGatewayProviderSpecNormalize(t *testing.T) {
 		{"native forbids management key", with(native, func(s *GatewayProviderSpec) { s.HasManagementKey = true }), "", "management_api_key"},
 		{"native forbids scope ref", with(native, func(s *GatewayProviderSpec) { s.ExternalScopeRef = "group-1" }), "", "external_scope_ref"},
 		{"external ok", external, GatewayKindExternal, ""},
+		{"external backend conversion", with(external, func(s *GatewayProviderSpec) { s.Conversion = GatewayConversionBackend }), GatewayKindExternal, ""},
+		{"external invalid conversion", with(external, func(s *GatewayProviderSpec) { s.Conversion = "relay" }), "", "conversion"},
 		{"external with management", with(external, func(s *GatewayProviderSpec) {
 			s.ManagementBaseURL, s.HasManagementKey = "https://cpa.example.com/admin", true
 		}), GatewayKindExternal, ""},

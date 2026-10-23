@@ -84,6 +84,9 @@ from .create_model_gateway_account_request_status import (
     CreateModelGatewayAccountRequestStatus,
 )
 from .create_model_gateway_provider_request import CreateModelGatewayProviderRequest
+from .create_model_gateway_provider_request_conversion import (
+    CreateModelGatewayProviderRequestConversion,
+)
 from .create_model_gateway_provider_request_plugin_key import (
     CreateModelGatewayProviderRequestPluginKey,
 )
@@ -290,6 +293,7 @@ from .model_gateway_connection_test_result_error_class import (
     ModelGatewayConnectionTestResultErrorClass,
 )
 from .model_gateway_provider import ModelGatewayProvider
+from .model_gateway_provider_conversion import ModelGatewayProviderConversion
 from .model_gateway_provider_list import ModelGatewayProviderList
 from .model_gateway_provider_plugin_key import ModelGatewayProviderPluginKey
 from .model_gateway_provider_provider_kind import ModelGatewayProviderProviderKind
@@ -530,6 +534,9 @@ from .update_model_gateway_account_request_status import (
     UpdateModelGatewayAccountRequestStatus,
 )
 from .update_model_gateway_provider_request import UpdateModelGatewayProviderRequest
+from .update_model_gateway_provider_request_conversion import (
+    UpdateModelGatewayProviderRequestConversion,
+)
 from .update_model_gateway_provider_request_status import (
     UpdateModelGatewayProviderRequestStatus,
 )
@@ -653,6 +660,7 @@ __all__ = (
     "CreateModelGatewayAccountRequestAuthKind",
     "CreateModelGatewayAccountRequestStatus",
     "CreateModelGatewayProviderRequest",
+    "CreateModelGatewayProviderRequestConversion",
     "CreateModelGatewayProviderRequestPluginKey",
     "CreateModelGatewayProviderRequestStatus",
     "CreateModelGatewayProviderRequestUpstreamProvider",
@@ -836,6 +844,7 @@ __all__ = (
     "ModelGatewayConnectionTestResult",
     "ModelGatewayConnectionTestResultErrorClass",
     "ModelGatewayProvider",
+    "ModelGatewayProviderConversion",
     "ModelGatewayProviderList",
     "ModelGatewayProviderPluginKey",
     "ModelGatewayProviderProviderKind",
@@ -1060,6 +1069,7 @@ __all__ = (
     "UpdateModelGatewayAccountRequest",
     "UpdateModelGatewayAccountRequestStatus",
     "UpdateModelGatewayProviderRequest",
+    "UpdateModelGatewayProviderRequestConversion",
     "UpdateModelGatewayProviderRequestStatus",
     "UpdateModelProviderRequest",
     "UpdateModelProviderRequestCredentialMode",

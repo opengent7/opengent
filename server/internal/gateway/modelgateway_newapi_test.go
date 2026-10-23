@@ -27,6 +27,8 @@ type napRoutes struct {
 	native, nap *url.URL
 	napProtocol wire.Protocol
 	napFirst    bool
+	// conversion is the New API connection's conversion location (empty: opengent).
+	conversion string
 }
 
 func (f *napRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model string) (ModelRoute, error) {
@@ -41,7 +43,7 @@ func (f *napRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model 
 		RouteGroupID: "mrg_nap", RevisionID: "mrr_nap", Strategy: route.StrategyOrder,
 		Members: []route.Member{
 			{ProviderID: "mgw_1", PluginKey: native.PluginKey, Protocol: wire.Anthropic, BackendModel: "claude-backend-5", Priority: nativeP, Accounts: []string{"mga_a"}},
-			{ProviderID: "mgw_nap", PluginKey: newapi.PluginKey, Protocol: f.napProtocol, BackendModel: napModel, Priority: napP, ConnectionCredential: true},
+			{ProviderID: "mgw_nap", PluginKey: newapi.PluginKey, Conversion: f.conversion, Protocol: f.napProtocol, BackendModel: napModel, Priority: napP, ConnectionCredential: true},
 		},
 		BaseURLs: map[string]*url.URL{"mgw_1": f.native, "mgw_nap": f.nap},
 	}, nil

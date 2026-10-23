@@ -7810,6 +7810,12 @@ export interface components {
        * @enum {string}
        */
       plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      /**
+       * @description 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
+       * @default opengent
+       * @enum {string}
+       */
+      conversion: "opengent" | "backend";
       /** @enum {string} */
       provider_kind: "native" | "external_connector";
       /** @description 插件版本；插件目录接入前为空 */
@@ -7918,6 +7924,12 @@ export interface components {
     CreateModelGatewayProviderRequest: {
       /** @enum {string} */
       plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      /**
+       * @description 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
+       * @default opengent
+       * @enum {string}
+       */
+      conversion: "opengent" | "backend";
       name: string;
       /**
        * @description 自有类型必填
@@ -7939,6 +7951,11 @@ export interface components {
       allowed_project_ids?: string[];
     };
     UpdateModelGatewayProviderRequest: {
+      /**
+       * @description 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
+       * @enum {string}
+       */
+      conversion?: "opengent" | "backend";
       name?: string;
       upstream_base_url?: string;
       backend_version?: string;

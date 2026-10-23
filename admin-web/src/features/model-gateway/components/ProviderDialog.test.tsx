@@ -13,6 +13,7 @@ afterEach(() => vi.restoreAllMocks());
 const EXTERNAL: GatewayProvider = {
   id: "mgw_ext",
   plugin_key: "cliproxyapi",
+  conversion: "opengent",
   provider_kind: "external_connector",
   plugin_version: "",
   name: "CLIProxy 研发",
@@ -73,6 +74,7 @@ it("requires the inference URL and credential for an external connection", async
     expect(create).toHaveBeenCalledWith({
       body: {
         plugin_key: "cliproxyapi",
+        conversion: "opengent",
         name: "CLIProxy 研发",
         status: "active",
         allowed_project_ids: [],
@@ -105,6 +107,7 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
       path: { provider: EXTERNAL.id },
       body: {
         name: "CLIProxy 生产",
+        conversion: undefined,
         status: "active",
         allowed_project_ids: [],
         inference_base_url: undefined,
@@ -115,6 +118,67 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
         external_scope_ref: undefined,
       },
     }),
+  );
+});
+
+it("lets an external connection delegate protocol conversion to the backend", async () => {
+  const user = userEvent.setup();
+  const { create } = setup();
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
+  await user.click(dialog.getByRole("combobox", { name: "协议转换由谁执行" }));
+  await user.click(await screen.findByRole("option", { name: "由后端转换" }));
+  await user.type(dialog.getByLabelText("名称"), "CLIProxy 后端转换");
+  await user.type(dialog.getByLabelText("推理地址"), "https://cpa.example.com");
+  await user.type(dialog.getByLabelText("推理凭据"), "cpa-inference-key");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ conversion: "backend" }) }),
+    ),
+  );
+});
+
+it("changes the conversion location of an existing connection", async () => {
+  const user = userEvent.setup();
+  const { update } = setup(EXTERNAL);
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.click(dialog.getByRole("combobox", { name: "协议转换由谁执行" }));
+  await user.click(await screen.findByRole("option", { name: "由后端转换" }));
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ conversion: "backend" }) }),
+    ),
+  );
+});
+
+it("always creates the native provider with OpenGent conversion", async () => {
+  const user = userEvent.setup();
+  const { create } = setup();
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
+  await user.click(dialog.getByRole("combobox", { name: "协议转换由谁执行" }));
+  await user.click(await screen.findByRole("option", { name: "由后端转换" }));
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "OpenGent 内置" }));
+  expect(dialog.queryByRole("combobox", { name: "协议转换由谁执行" })).toBeNull();
+  await user.type(dialog.getByLabelText("名称"), "Anthropic 自有");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({ plugin_key: "opengent", conversion: "opengent" }),
+      }),
+    ),
   );
 });
 

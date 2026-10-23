@@ -299,6 +299,7 @@ func loadGatewayProvider(ctx context.Context, q *sqlc.Queries, tenantID, id stri
 // 只在新建时使用。InferenceAPIKey / ManagementAPIKey 提供即写入或轮换；修改时把 ManagementBaseURL 设为空串即移除管理连接。
 type GatewayProviderInput struct {
 	PluginKey, UpstreamProvider string
+	Conversion                  *string
 	Name                        *string
 	UpstreamBaseURL             *string
 	BackendVersion              *string
@@ -331,6 +332,13 @@ func assign(dst *string, src *string) {
 	if src != nil {
 		*dst = *src
 	}
+}
+
+func derefString(src *string) string {
+	if src == nil {
+		return ""
+	}
+	return *src
 }
 
 // ListProviders 返回租户的供应商配置与外部连接。
@@ -381,7 +389,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		return nil, err
 	}
 	spec := domain.GatewayProviderSpec{
-		PluginKey: in.PluginKey, UpstreamProvider: in.UpstreamProvider,
+		PluginKey: in.PluginKey, Conversion: derefString(in.Conversion), UpstreamProvider: in.UpstreamProvider,
 		HasInferenceKey: in.InferenceAPIKey != nil, HasManagementKey: in.ManagementAPIKey != nil,
 	}
 	assign(&spec.Name, in.Name)
@@ -425,7 +433,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			UpstreamProvider: spec.UpstreamProvider, UpstreamBaseUrl: spec.UpstreamBaseURL, BackendVersion: spec.BackendVersion,
 			InferenceBaseUrl: spec.InferenceBaseURL, InferenceSecretID: inferenceSecret, ManagementBaseUrl: spec.ManagementBaseURL,
 			ManagementSecretID: managementSecret, ExternalScopeRef: spec.ExternalScopeRef, Status: status,
-			AllowedProjectIds: allowed, CreatedBy: text(userID),
+			AllowedProjectIds: allowed, CreatedBy: text(userID), Conversion: spec.Conversion,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "a model gateway provider with this name already exists").WithDetails(map[string]any{"field": "name"})
@@ -436,7 +444,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id,
 			Params: map[string]any{
-				"plugin_key": spec.PluginKey, "provider_kind": kind, "name": spec.Name, "upstream_provider": spec.UpstreamProvider,
+				"plugin_key": spec.PluginKey, "provider_kind": kind, "conversion": spec.Conversion, "name": spec.Name, "upstream_provider": spec.UpstreamProvider,
 				"upstream_base_url": spec.UpstreamBaseURL, "inference_base_url": spec.InferenceBaseURL,
 				"management_base_url": spec.ManagementBaseURL, "external_scope_ref": spec.ExternalScopeRef, "status": status,
 				"allowed_project_ids": allowed, "inference_key_set": inferenceSecret.Valid, "management_key_set": managementSecret.Valid,
@@ -464,12 +472,13 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		}
 		removeManagement := in.ManagementBaseURL != nil && *in.ManagementBaseURL == "" && in.ManagementAPIKey == nil
 		spec := domain.GatewayProviderSpec{
-			PluginKey: cur.PluginKey, Name: cur.Name, UpstreamProvider: cur.UpstreamProvider, UpstreamBaseURL: cur.UpstreamBaseUrl,
+			PluginKey: cur.PluginKey, Name: cur.Name, Conversion: cur.Conversion, UpstreamProvider: cur.UpstreamProvider, UpstreamBaseURL: cur.UpstreamBaseUrl,
 			BackendVersion: cur.BackendVersion, ExternalScopeRef: cur.ExternalScopeRef, InferenceBaseURL: cur.InferenceBaseUrl,
 			ManagementBaseURL: cur.ManagementBaseUrl, HasInferenceKey: cur.InferenceSecretID.Valid || in.InferenceAPIKey != nil,
 			HasManagementKey: (cur.ManagementSecretID.Valid && !removeManagement) || in.ManagementAPIKey != nil,
 		}
 		assign(&spec.Name, in.Name)
+		assign(&spec.Conversion, in.Conversion)
 		assign(&spec.UpstreamBaseURL, in.UpstreamBaseURL)
 		assign(&spec.BackendVersion, in.BackendVersion)
 		assign(&spec.InferenceBaseURL, in.InferenceBaseURL)
@@ -499,7 +508,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		assign(&status, in.Status)
 		changed := map[string]any{}
 		for k, v := range map[string][2]string{
-			"name": {cur.Name, spec.Name}, "upstream_base_url": {cur.UpstreamBaseUrl, spec.UpstreamBaseURL},
+			"name": {cur.Name, spec.Name}, "conversion": {cur.Conversion, spec.Conversion}, "upstream_base_url": {cur.UpstreamBaseUrl, spec.UpstreamBaseURL},
 			"backend_version": {cur.BackendVersion, spec.BackendVersion}, "inference_base_url": {cur.InferenceBaseUrl, spec.InferenceBaseURL},
 			"management_base_url": {cur.ManagementBaseUrl, spec.ManagementBaseURL}, "external_scope_ref": {cur.ExternalScopeRef, spec.ExternalScopeRef},
 			"status": {cur.Status, status},
@@ -535,7 +544,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			orphan, managementSecret, changed["management_key_removed"] = managementSecret.String, pgtype.Text{}, true
 		}
 		p, err := q.UpdateModelGatewayProvider(ctx, sqlc.UpdateModelGatewayProviderParams{
-			TenantID: tenantID, ID: id, Name: spec.Name, UpstreamBaseUrl: spec.UpstreamBaseURL, BackendVersion: spec.BackendVersion,
+			TenantID: tenantID, ID: id, Name: spec.Name, Conversion: spec.Conversion, UpstreamBaseUrl: spec.UpstreamBaseURL, BackendVersion: spec.BackendVersion,
 			InferenceBaseUrl: spec.InferenceBaseURL, InferenceSecretID: inferenceSecret, ManagementBaseUrl: spec.ManagementBaseURL,
 			ManagementSecretID: managementSecret, ExternalScopeRef: spec.ExternalScopeRef, Status: status, AllowedProjectIds: allowed,
 		})

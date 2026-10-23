@@ -15538,7 +15538,7 @@ components:
     ModelGatewayProvider:
       type: object
       description: 模型网关的自有供应商配置或外部模型网关连接（plan-model-gateway-plugins.md §5.1）。凭据只返回末 4 位。
-      required: [id, plugin_key, provider_kind, plugin_version, name, upstream_provider, upstream_base_url, backend_version,
+      required: [id, plugin_key, provider_kind, plugin_version, name, conversion, upstream_provider, upstream_base_url, backend_version,
         inference_base_url, inference_key_last4, management_base_url, management_key_last4, external_scope_ref, status,
         allowed_project_ids, created_at, updated_at]
       properties:
@@ -15548,6 +15548,11 @@ components:
           type: string
           enum: [opengent, cliproxyapi, new-api, sub2api]
           description: "`opengent` 为自有内核（一方插件），其余为外部 connector"
+        conversion:
+          type: string
+          enum: [opengent, backend]
+          default: opengent
+          description: 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
         provider_kind:
           type: string
           enum: [native, external_connector]
@@ -15671,6 +15676,11 @@ components:
         plugin_key:
           type: string
           enum: [opengent, cliproxyapi, new-api, sub2api]
+        conversion:
+          type: string
+          enum: [opengent, backend]
+          default: opengent
+          description: 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
         name:
           type: string
           maxLength: 100
@@ -15713,6 +15723,10 @@ components:
     UpdateModelGatewayProviderRequest:
       type: object
       properties:
+        conversion:
+          type: string
+          enum: [opengent, backend]
+          description: 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
         name:
           type: string
           maxLength: 100

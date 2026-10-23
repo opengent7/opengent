@@ -67,8 +67,8 @@ func TestCandidatesExpandInPriorityOrder(t *testing.T) {
 		t.Fatal("a member without accounts has no candidates")
 	}
 	// an external connection's credential is on the connection: one candidate without an account
-	ext := Candidates([]Member{{ProviderID: "mgw_ext", PluginKey: "cliproxyapi", ConnectionCredential: true, Accounts: []string{"ignored"}}}, nil)
-	if len(ext) != 1 || ext[0].AccountID != "" || ext[0].Who() != "mgw_ext/" || ext[0].PluginKey != "cliproxyapi" {
+	ext := Candidates([]Member{{ProviderID: "mgw_ext", PluginKey: "cliproxyapi", Conversion: "backend", ConnectionCredential: true, Accounts: []string{"ignored"}}}, nil)
+	if len(ext) != 1 || ext[0].AccountID != "" || ext[0].Who() != "mgw_ext/" || ext[0].PluginKey != "cliproxyapi" || ext[0].Conversion != "backend" {
 		t.Fatalf("connection credential candidates %+v", ext)
 	}
 }

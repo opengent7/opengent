@@ -12,6 +12,7 @@ afterEach(() => vi.restoreAllMocks());
 const NATIVE: GatewayProvider = {
   id: "mgw_native",
   plugin_key: "opengent",
+  conversion: "opengent",
   provider_kind: "native",
   plugin_version: "",
   name: "Anthropic 企业账号",
@@ -126,6 +127,7 @@ it("keeps external connection accounts read-only", async () => {
     ...NATIVE,
     id: "mgw_ext",
     plugin_key: "cliproxyapi",
+    conversion: "opengent",
     provider_kind: "external_connector",
   });
   expect(
