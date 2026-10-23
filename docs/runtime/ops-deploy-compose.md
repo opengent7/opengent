@@ -1,8 +1,8 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
-> 关联代码：deploy/compose/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go
+> 最后核对：2026-10-23（公网中继连接器：`OPENGENT_RELAY__*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
+> 关联代码：deploy/compose/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
 
@@ -95,6 +95,16 @@ docker compose --profile sub2api up -d sub2api   # 控制台与推理 API 127.0.
 - **接入**：打开 `http://127.0.0.1:18080`，以 `OPENGENT_SUB2API_ADMIN_EMAIL` / `OPENGENT_SUB2API_ADMIN_PASSWORD` 登录，先完成"部署与运营合规承诺"的确认（运营方自己的确认；也可以管理员令牌 `POST /api/v1/admin/compliance/accept`，正文为确认语句与语言），再建 group、上游账户与推理 Key；推理 Key 按所属用户的余额计费，余额为 0 时返回 403 `INSUFFICIENT_BALANCE`。在 Admin Web 新建 Sub2API 连接，地址填 `http://sub2api:8080`，推理凭据填该 Key。
 - **冒烟**：`TestRealSub2APISmoke`（`server/internal/modelgateway/connector/sub2api/smoke_integration_test.go`，`OPENGENT_SUB2API_SMOKE_URL=http://127.0.0.1:18080` 与管理员账号，完成合规确认后运行）经管理接口建 group / 假上游账户 / 推理 Key，再跑三种协议 × 流式 / 非流式与上游 400 / 429。2026-10-22 在本 profile 上通过，正文日志核对见 arch-model-gateway.md。
 - **停用**：`docker compose --profile sub2api rm -sf sub2api sub2api-redis sub2api-db-init`；需要连数据一起删除时再删卷 `sub2api`、`sub2api-redis`，并在平台 PostgreSQL 中 `DROP DATABASE sub2api; DROP ROLE sub2api;`。
+
+## 公网中继连接器（可选）
+
+平台不能对公网开放、又要接入 E2B 时，Gateway 向外连接公网中继（D-080；中继的部署、签发与排障见 [ops-sandbox-target.md](ops-sandbox-target.md)"公网中继"）。默认不启用。
+
+1. 中继主机上 `opengent-relay init --name hk-1 --csr-file hk-1.csr`，把 CSR 拷到平台主机。
+2. 签发：`docker compose exec -T server opengent-server relay sign --name hk-1 --ca-out /tmp/platform-ca.pem < hk-1.csr > hk-1.pem`（再用 `docker compose cp server:/tmp/platform-ca.pem .` 取出 CA 证书），把证书与 CA 证书拷回中继。
+3. 在 `deploy/compose/.env` 中设置 `OPENGENT_RELAY__PEERS=hk-1@relay.example.com:7443#<spki_sha256>`（多个中继用逗号分隔），可选 `OPENGENT_RELAY__CONNECTIONS_PER_PEER`（默认 2）、`OPENGENT_RELAY__MAX_STREAMS`（默认 2048），然后 `docker compose up -d gateway`。注册流量透传到 `server:8443`（`OPENGENT_RELAY__ENROLL_UPSTREAM`，Compose 已设置）。
+
+Gateway 只需要出站访问中继的 7443 端口，不新增对外端口。执行目标选择"经中继"（`platform_entry`）尚未提供。
 
 ## 使用实例
 

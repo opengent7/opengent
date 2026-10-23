@@ -89,7 +89,9 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		return err
 	}
 	defer closePeers()
-	stop, errc, err := ServeHub(hub, ca, cfg.Tunnel.ServerName, cfg.Tunnel.HubListenAddr, logger)
+	// 公网中继（D-080）：经中继进来的沙箱连接由连接器交给这两个进程内 listener，Hub 与代换端点照常终止 TLS。
+	relayLn := newRelayListeners(cfg)
+	stop, errc, err := ServeHub(hub, ca, cfg.Tunnel.ServerName, cfg.Tunnel.HubListenAddr, logger, extra(relayLn.hub)...)
 	if err != nil {
 		return err
 	}
@@ -105,12 +107,20 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	}
 	var credErr <-chan error
 	if cfg.Tunnel.CredentialListenAddr != "" {
-		stopCred, errc, err := ServeCredentials(cfg, db, ca, clk, logger.With("component", "credential-proxy"))
+		stopCred, errc, err := ServeCredentials(cfg, db, ca, clk, logger.With("component", "credential-proxy"), extra(relayLn.credential)...)
 		if err != nil {
 			return err
 		}
 		defer stopCred()
 		credErr = errc
+	}
+	if cfg.Relay.Enabled() {
+		// 先于 Hub 与代换端点停止（defer 后进先出）：退出时先排空中继会话，再关闭本地服务。
+		stopRelay, err := startRelayConnector(ctx, cfg, ca, db, relayLn, logger)
+		if err != nil {
+			return err
+		}
+		defer stopRelay()
 	}
 	var httpErr <-chan error
 	if cfg.HTTP.Addr != "" {
@@ -155,8 +165,9 @@ func gatewayRouter(hub *tunnel.Hub, ca *pki.CA, serverName, self string, logger 
 }
 
 // ServeHub 在 addr 上启动 Tunnel Hub（服务端证书由平台 CA 签发，要求节点客户端证书），
-// 返回停止函数与错误通道（Hub 非正常退出时收到错误）。
-func ServeHub(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog.Logger) (func(), <-chan error, error) {
+// 返回停止函数与错误通道（Hub 非正常退出时收到错误）。extra 是同一 gRPC 服务器的附加 listener（中继连接器的进程内
+// listener，D-080），停止时一并关闭。
+func ServeHub(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog.Logger, extra ...net.Listener) (func(), <-chan error, error) {
 	if ca == nil {
 		return nil, nil, errors.New("tunnel hub requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
@@ -171,6 +182,9 @@ func ServeHub(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog
 	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, ca))...)
 	hub.Register(gs)
 	stop, errc := serveGRPC(gs, lis, "tunnel hub", logger)
+	for _, l := range extra {
+		go func() { _ = gs.Serve(l) }()
+	}
 	return stop, errc, nil
 }
 
@@ -358,8 +372,8 @@ func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.
 const credentialRateLimit = 600
 
 // ServeCredentials 启动模型凭据代换端点（D-057，M2 V2）：HTTPS + mTLS，只接受平台 CA 签发的客户端证书，处理方再要求是
-// 实例证书。
-func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, logger *slog.Logger) (func(), <-chan error, error) {
+// 实例证书。extra 是附加 listener（中继连接器的进程内 listener，D-080），停止时一并关闭。
+func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, logger *slog.Logger, extra ...net.Listener) (func(), <-chan error, error) {
 	if ca == nil {
 		return nil, nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
@@ -442,6 +456,9 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 			errc <- err
 		}
 	}()
+	for _, l := range extra {
+		go func() { _ = srv.ServeTLS(l, "", "") }()
+	}
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

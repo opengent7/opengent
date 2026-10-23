@@ -359,6 +359,9 @@ func load(defaults map[string]any, configFile string, out any) error {
 		if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" {
 			return key, splitList(value)
 		}
+		if key == "relay.peers" {
+			return key, parseRelayPeers(value)
+		}
 		return key, value
 	}, out)
 }
@@ -406,6 +409,8 @@ type Gateway struct {
 	ObjectStore ObjectStore `koanf:"objectstore"`
 	// ModelGateway 是挂在模型凭据代换端点上的模型网关插件（M6 L，D-077）。
 	ModelGateway ModelGateway `koanf:"model_gateway"`
+	// Relay 是公网中继的连接器（D-080）：Gateway 向外连接中继，把经中继进来的沙箱连接接到 Hub、代换端点与注册服务。
+	Relay GatewayRelay `koanf:"relay"`
 }
 
 // ModelGateway 是模型网关插件的部署开关与请求上限（D-077）。
@@ -493,6 +498,9 @@ var gatewayDefaults = map[string]any{
 	"model_gateway.account_max_concurrency": 0,
 	"model_gateway.account_max_rpm":         0,
 	"model_gateway.affinity_ttl":            "1h",
+	"relay.connections_per_peer":            2,
+	"relay.max_streams":                     2048,
+	"relay.cert_ttl":                        "2160h",
 }
 
 // LoadGateway 读取 Gateway 配置。
@@ -508,6 +516,9 @@ func LoadGateway(configFile string) (*Gateway, error) {
 func (c *Gateway) Validate() error {
 	var errs []error
 	if err := c.ObjectStore.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Relay.validate(c.Tunnel); err != nil {
 		errs = append(errs, err)
 	}
 	if c.Database.URL == "" {

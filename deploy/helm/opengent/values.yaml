@@ -67,6 +67,24 @@ gateway:
   resources: {}
   nodeSelector: {}
   tolerations: []
+  # 公网中继连接器（D-080；docs/runtime/ops-sandbox-target.md"公网中继"）：平台不能对公网开放时，Gateway 向外连接
+  # 公网中继，E2B 沙箱经中继访问注册服务、Tunnel Hub 与凭据代换端点。peers 为空时不启用（默认）。只需要出站，不新增
+  # 对外端口；注册流量透传到 <fullname>-enroll:8443。
+  relay:
+    # 每项：name（与 opengent-relay init --name 相同）、addr（中继连接器端口 host:port）、spkiSha256（opengent-server
+    # relay sign 输出的指纹）。
+    peers: []
+    #  - name: hk-1
+    #    addr: relay.example.com:7443
+    #    spkiSha256: "<64 位十六进制>"
+    # 每个 Gateway 副本到每个中继的连接数（1–16）。
+    connectionsPerPeer: 2
+    # 每条连接同时承载的数据流上限（1–65535）。
+    maxStreams: 2048
+    # 在线续期时签发的中继证书有效期（Go duration，24h–8784h）。
+    certTTL: 2160h
+    # 大于 0 时在该端口提供连接器的 /metrics（Prometheus，只在 Pod 网络内）。
+    metricsPort: 0
 
 # Redis 协议的缓存（AGENTS.md §3.4）：Gateway 多副本时记录隧道归属。三选一：url、existingSecret（键 redis-url），或
 # 启用自带的 Valkey（BSD 许可的 Redis 分支，单实例、不持久化：归属记录由 Gateway 每 15 秒续期，重启后自动恢复）。

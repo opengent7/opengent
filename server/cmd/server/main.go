@@ -1,4 +1,7 @@
 // Command server：控制面 API 与生命周期控制器。
+//
+//	opengent-server [--config FILE]                          运行控制面
+//	opengent-server relay sign --name NAME [--csr-file FILE] 为公网中继签发证书（D-080，需要平台 CA 私钥）
 package main
 
 import (
@@ -16,6 +19,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "relay" {
+		os.Exit(relayCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	configFile := flag.String("config", "", "optional YAML config file; environment variables take precedence")
 	flag.Parse()
 

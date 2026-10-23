@@ -64,6 +64,29 @@ spec:
             - name: OPENGENT_TUNNEL__CREDENTIAL_LISTEN_ADDR
               value: 0.0.0.0:8446
             {{- end }}
+            {{- with .Values.gateway.relay }}
+            {{- if .peers }}
+            # 公网中继连接器（D-080）：向外连接中继，注册流量透传到控制面。
+            - name: OPENGENT_RELAY__PEERS
+              value: {{ include "opengent.relayPeers" .peers | quote }}
+            - name: OPENGENT_RELAY__ENROLL_UPSTREAM
+              value: {{ $fullname }}-enroll:8443
+            - name: OPENGENT_RELAY__CONNECTIONS_PER_PEER
+              value: {{ .connectionsPerPeer | int | toString | quote }}
+            - name: OPENGENT_RELAY__MAX_STREAMS
+              value: {{ .maxStreams | int | toString | quote }}
+            - name: OPENGENT_RELAY__CERT_TTL
+              value: {{ .certTTL | toString | quote }}
+            - name: OPENGENT_RELAY__REPLICA
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- if gt (int .metricsPort) 0 }}
+            - name: OPENGENT_RELAY__METRICS_LISTEN_ADDR
+              value: 0.0.0.0:{{ .metricsPort | int }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- if include "opengent.redisEnabled" . }}
             # 多副本隧道路由（M2 H2）：本副本以 Pod 地址登记为节点隧道的持有者，其他副本经 8445 转发到这里。
             - name: POD_IP
@@ -89,6 +112,10 @@ spec:
               containerPort: 8445
             - name: credentials
               containerPort: 8446
+            {{- if and .Values.gateway.relay.peers (gt (int .Values.gateway.relay.metricsPort) 0) }}
+            - name: relay-metrics
+              containerPort: {{ .Values.gateway.relay.metricsPort | int }}
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /healthz

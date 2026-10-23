@@ -19,6 +19,13 @@ for chart in opengent opengent-operator; do
     if helm template t "$root/deploy/helm/$chart" --set modelGateway.enabled=true --set tunnel.credentialPublicAddr= >/dev/null 2>&1; then
       echo "modelGateway.enabled without tunnel.credentialPublicAddr must fail" >&2; exit 1
     fi
+    # 公网中继连接器（D-080）打开时也要能渲染；缺少指纹时必须失败。
+    relay_peer="gateway.relay.peers[0].name=hk-1,gateway.relay.peers[0].addr=relay.example.com:7443"
+    helm lint "$root/deploy/helm/$chart" --namespace opengent-system \
+      --set "$relay_peer,gateway.relay.peers[0].spkiSha256=$(printf '0%.0s' $(seq 64)),gateway.relay.metricsPort=9465" >/dev/null
+    if helm template t "$root/deploy/helm/$chart" --set "$relay_peer" >/dev/null 2>&1; then
+      echo "gateway.relay.peers without spkiSha256 must fail" >&2; exit 1
+    fi
   fi
   helm package "$root/deploy/helm/$chart" --version "$chart_version" --app-version "$version" -d "$out" >/dev/null
 done

@@ -1,8 +1,8 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-10-22（可选的 Sub2API：`sub2api.enabled`；外部 connector 放行；M6 L：模型网关配置项与发布检查）
-> 关联代码：deploy/helm/opengent/、deploy/helm/opengent/templates/sub2api.yaml、deploy/helm/opengent/files/sub2api-init-db.sh、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go、server/internal/config/config.go、server/internal/store/migrations/、server/internal/modelgateway/UPSTREAM.md
+> 最后核对：2026-10-23（公网中继连接器：`gateway.relay.*`，D-080）。此前 2026-10-22（可选的 Sub2API：`sub2api.enabled`；外部 connector 放行；M6 L：模型网关配置项与发布检查）
+> 关联代码：deploy/helm/opengent/、deploy/helm/opengent/templates/sub2api.yaml、deploy/helm/opengent/files/sub2api-init-db.sh、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go、server/internal/config/config.go、server/internal/store/migrations/、server/internal/modelgateway/UPSTREAM.md、server/internal/app/relay_connector.go、server/internal/config/relay.go
 
 平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 是 `deploy/helm/opengent-operator`（见下文"执行目标集群：Operator"）；Gateway 可以多副本（见下文"Gateway 多副本"）。
 
@@ -43,6 +43,28 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 - 控制面经 `<release>-gateway-control`、用户经 HTTP 入口到达任一副本；节点不在本副本时，按归属记录以平台组件证书转发到持有隧道的副本（转发请求带标记，接收方只在本地处理，不会循环转发）。
 - 持有隧道的副本退出时，节点在其终止宽限期结束后重连到其他副本并覆盖记录；期间请求仍由正在终止的副本处理。Redis 重启后记录在下一次续期时恢复（最多 15 秒内转发失败，按节点离线重试）。
 - 本地验证：OrbStack Kubernetes 1.36，Gateway 2 副本 + 自带 Valkey + Operator：经不持有隧道的副本发送控制消息并打开到实例 Runtime Agent 的数据流成功；删除持有隧道的 Pod 后约 35 秒归属切到新副本，两个副本仍都能到达实例，停止 / 启动各 4 秒完成。
+
+## 公网中继连接器（可选）
+
+平台不能对公网开放、又要接入 E2B 时，Gateway 向外连接公网中继（D-080；中继的部署、签发与排障见 [ops-sandbox-target.md](ops-sandbox-target.md)"公网中继"）。`gateway.relay.peers` 为空时不启用（默认）。
+
+```yaml
+gateway:
+  relay:
+    peers:
+      - name: hk-1                    # opengent-relay init --name
+        addr: relay.example.com:7443  # 中继的连接器端口
+        spkiSha256: "…"               # opengent-server relay sign 打印的 spki_sha256
+    connectionsPerPeer: 2
+    maxStreams: 2048
+    certTTL: 2160h
+    metricsPort: 0                    # >0 时在该端口提供连接器的 /metrics（Pod 网络内）
+```
+
+- Chart 生成 Gateway 的 `OPENGENT_RELAY__*`：`PEERS`（`名称@地址#指纹`，缺任一字段时 Chart 直接失败）、`ENROLL_UPSTREAM=<fullname>-enroll:8443`（注册流量透传到控制面）、`CONNECTIONS_PER_PEER`、`MAX_STREAMS`、`CERT_TTL`、`REPLICA`（Pod 名）、`METRICS_LISTEN_ADDR`。
+- 只需要 Gateway Pod 能出站访问中继的连接器端口；不新增 Service 或对外端口。每个副本都连接所有中继，多副本时天然分担。
+- 签发在控制面 Pod 内运行：`kubectl exec -i deploy/<fullname>-server -- opengent-server relay sign --name hk-1 < hk-1.csr > hk-1.pem`。
+- 执行目标选择"经中继"（`platform_entry`）尚未提供；目前只有连接器。
 
 ## 发布
 
