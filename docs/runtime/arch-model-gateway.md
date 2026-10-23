@@ -32,7 +32,7 @@ flowchart LR
 | --- | --- |
 | 连接 `model_gateway_providers`（`mgw_`） | 自有供应商配置（`provider_kind = native`：上游供应商 Anthropic / OpenAI / Gemini / OpenAI 兼容，上游地址为空即官方地址）或外部连接（`external_connector`：推理地址 + 推理凭据，可选管理地址 + 管理凭据，隔离范围引用）。`plugin_key` 与上游供应商创建后不可改；被路由组草稿或当前发布版本引用时不能删除，也不能改地址与隔离范围。可限定项目 |
 | 账户 `model_gateway_accounts`（`mga_`） | 自有连接的上游 API Key（只开放 `api_key`；OAuth / 设备码未实现），可设 `max_concurrency`（0–1000）/ `max_rpm`（0–10000），为空用 Gateway 默认、0 为不限。外部连接的账户在外部平台，这里没有可写账户 |
-| 目录 `model_catalog_entries`（`mce_`） | 把后端模型（外部连接可带分组 / 通道引用）发布为目录条目：支持的协议、上下文长度、可选价格（`price`，每百万 Token，自带币种） |
+| 目录 `model_catalog_entries`（`mce_`） | 把后端模型（外部连接可带分组 / 通道引用）发布为目录条目：支持的协议、上下文长度、可选价格（`price`，每百万 Token，固定 USD） |
 | 路由组 `model_route_groups`（`mrg_`）、成员 `model_route_members` | 对外模型名（租户内唯一）、策略 `order` / `weighted`、有序成员（连接 + 后端模型 + 协议 + 权重 1–100）、`allowed_project_ids`（空为全部项目）、状态 `draft` / `published` / `disabled`。修改与发布按 `draft_version` 校验（冲突 `409`） |
 | 发布版本 `model_route_revisions`（`mrr_`） | 发布时生成的不可变策略与成员快照（含成员的 `plugin_key`），应用角色没有 UPDATE 权限；路由只读当前发布版本 |
 | 凭据 | `secrets.purpose` 为 `upstream_credential`（账户）、`backend_inference` / `backend_management`（外部连接），由模型网关接口自动创建与删除；`/secrets`、模型供应商、实例绑定与 Skill / MCP / 插件都看不到也不能引用。接口只返回末 4 位 |
@@ -80,7 +80,7 @@ flowchart LR
 - **候选顺序**：成员 × 账户展开为候选。`order` 按成员顺序、同一成员内按账户创建顺序。`weighted` 按发布版本中的成员权重做平滑加权轮转（成员下每个账户都按成员权重计），本次选中的候选排最前，其余按成员顺序作为切换顺序；冷却中的候选不参与轮转；轮转状态按发布版本分开，换版本重新开始。
 - **冷却**：被限流（429）过的账户沉到同一成员末尾；失败后冷却的候选排到最后——可切换失败一分钟起指数退避（最长 10 分钟），限流按 `Retry-After`（没有时一分钟起加倍，最长 30 分钟），凭据被拒冷却 30 分钟。
 - **账户限额**：同时请求数与每分钟请求数取账户的 `max_concurrency` / `max_rpm`（每次请求随路由读取，修改立即生效），未设置时用 `model_gateway.account_max_concurrency` / `account_max_rpm`。满了先让位给后面马上可发的候选；同时请求数满时排队（每账户最多 64 个，最长 30 秒），每分钟请求数需要等待超过 30 秒时换下一个候选。
-- **失败切换**：最多 `model_gateway.max_attempts`（默认 3）次。首字节之前、错误类别可切换（凭据被拒、限流、上游 5xx、不可达）时换下一个候选——同一 `request_id` 下的新尝试，上一条先写为 `failed`。已经写出字节、请求不合法、客户端中止或流中断时不再切换（不重放）。
+- **失败切换**：最多 `model_gateway.max_attempts`（默认 3）次。首字节之前、错误类别可切换（凭据被拒、限流、上游 5xx、不可达）时换下一个候选——同一 `request_id` 下的新尝试，上一条先写为 `failed`。已经写出字节、请求不合法、客户端中止或流中断时不再切换（不重放）。实例进入 `stopping` 排空状态后，`/m/` 与 `/p/` 都按 `stopped` 的方式拒绝新请求并记为 `denied`；已经开始的流继续到上游结束或客户端断开。
 - **流完整性**（所有插件共用，按上游协议判断）：Anthropic 流在 EOF 前没有 `message_stop`、Responses 流没有 `response.completed` / `response.incomplete` / `response.failed` 时，即使连接正常关闭也视为流中断（`upstream_stream`）；流内错误事件同样如此。Chat 只能以 `data: [DONE]` 判断，中继（如 New API）在上游中断时会自己补出 `[DONE]`，缺少 `[DONE]` 的 Chat 流也记为成功、用量 `partial`（已知限制）；跨协议时 Chat 上游以 `finish_reason` 结束回复。
 - **会话粘连**：有多个候选时按会话请求头（`x-claude-code-session-id` 等）或会话前缀（第一条用户消息）的哈希，把同一会话在 `model_gateway.affinity_ttl`（默认 1 小时）内固定到上次回答的候选（冷却时不保持）；只保存 SHA-256 摘要，不落盘、不进日志。
 
@@ -107,7 +107,7 @@ BLOCKED 表示代码已可路由，但在外部后端修复或运维接受替代
 
 ## 撤销与生效
 
-Gateway 不缓存鉴权与路由结果：实例停止 / 休眠 / 删除、证书取代、成员或项目被停用 / 移出、路由组停用或项目移出、连接 / 目录条目 / 账户停用，都在提交后的下一个请求生效（实例排空期间仍可调用，已开始的流不切断），矩阵见 [arch-gateway-auth.md](arch-gateway-auth.md#撤销与生效时机)。实例配置（模型列表、协议走网关还是供应商、Codex 托管供应商）只在下一次启动类操作（start、wake、restart、rebuild、restore）的 configure 阶段更新；运行中实例的模型列表热更新尚未接入。
+Gateway 不缓存鉴权与路由结果：实例停止 / 休眠 / 删除、证书取代、成员或项目被停用 / 移出、路由组停用或项目移出、连接 / 目录条目 / 账户停用，都在提交后的下一个请求生效（实例进入 `stopping` 排空后也拒绝新模型请求，已开始的流不切断），矩阵见 [arch-gateway-auth.md](arch-gateway-auth.md#撤销与生效时机)。实例配置（模型列表、协议走网关还是供应商、Codex 托管供应商）只在下一次启动类操作（start、wake、restart、rebuild、restore）的 configure 阶段更新；运行中实例的模型列表热更新尚未接入。
 
 ## 账本、尝试与费用
 
@@ -115,7 +115,7 @@ Gateway 不缓存鉴权与路由结果：实例停止 / 休眠 / 删除、证书
 
 - 每次上游调用前写 `llm_attempts`（`dispatching` → `succeeded` / `failed` / `aborted`）；超过 1 小时仍为 `dispatching` 的由 `usage_rollup` 标为 `unknown`（待对账，不重放）。
 - 每个请求一条终态事件 `llm_usage_events`（`(tenant_id, request_id)` 去重），按小时汇总到 `llm_usage_hourly`（含路由组与费用口径维度）；原始事件与尝试 30 天、汇总 13 个月。
-- 费用只是按目录价格的内部估算（`estimated` / `catalog_estimate`，定点 12 位小数）；没有价格、没有用量或缺少缓存价格为 `unpriced`（金额为空，不是 0）；不同币种不相加。尝试级用量、后端计价、对账更正尚未实现。
+- 费用只是按目录价格的美元（USD）内部估算（`estimated` / `catalog_estimate`，定点 12 位小数）；没有价格、没有用量或缺少缓存价格为 `unpriced`（金额为空，不是 0）。尝试级用量、后端计价、对账更正尚未实现。
 - 读取接口（tag `llm-usage`）：租户管理员看全租户与费用，审计员看全租户但无费用（Admin Web 只显示模型用量标签），项目管理员只看所管理项目、无费用，成员只经 `/me/llm-usage` 看自己。
 
 ## 运维
@@ -130,6 +130,7 @@ Gateway 配置（`OPENGENT_` 前缀、`__` 表示层级，启动时校验）：
 | `model_gateway.max_attempts` | `3` | 每个请求的上游尝试上限（1–10） |
 | `model_gateway.account_max_concurrency` / `account_max_rpm` | `0` / `0` | 账户未设置限额时的默认值，0 为不限（0–1000 / 0–10000） |
 | `model_gateway.affinity_ttl` | `1h` | 会话粘连的保持时间 |
+| `model_gateway.attempt_unknown_after` | `1h` | 控制面把仍为 `dispatching` 的尝试标为 `unknown` 的阈值，最短 `5m` |
 
 控制面另读 `tunnel.credential_addr`（为空时连接测试与模型发现返回 `UNAVAILABLE`）。
 

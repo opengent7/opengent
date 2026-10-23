@@ -1449,6 +1449,21 @@ func (e LifecyclePolicyLevel) Valid() bool {
 	}
 }
 
+// Defines values for LlmCostTotalCurrency.
+const (
+	LlmCostTotalCurrencyUSD LlmCostTotalCurrency = "USD"
+)
+
+// Valid indicates whether the value is a known member of the LlmCostTotalCurrency enum.
+func (e LlmCostTotalCurrency) Valid() bool {
+	switch e {
+	case LlmCostTotalCurrencyUSD:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LlmUsageReportGroupBy.
 const (
 	LlmUsageReportGroupByDay        LlmUsageReportGroupBy = "day"
@@ -1881,6 +1896,21 @@ func (e ModelGatewayUpstreamModelListErrorClass) Valid() bool {
 	case ModelGatewayUpstreamModelListErrorClassUpstreamHttp:
 		return true
 	case ModelGatewayUpstreamModelListErrorClassUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelPriceCurrency.
+const (
+	ModelPriceCurrencyUSD ModelPriceCurrency = "USD"
+)
+
+// Valid indicates whether the value is a known member of the ModelPriceCurrency enum.
+func (e ModelPriceCurrency) Valid() bool {
+	switch e {
+	case ModelPriceCurrencyUSD:
 		return true
 	default:
 		return false
@@ -5896,14 +5926,17 @@ type LifecycleValues struct {
 // LlmCostTotal defines model for LlmCostTotal.
 type LlmCostTotal struct {
 	// Amount 估算金额（十进制字符串，最多 12 位小数）
-	Amount   string `json:"amount"`
-	Currency string `json:"currency"`
+	Amount   string               `json:"amount"`
+	Currency LlmCostTotalCurrency `json:"currency"`
 
 	// RequestCount 有估算费用的请求数
 	RequestCount int64 `json:"request_count"`
 }
 
-// LlmUsageCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+// LlmCostTotalCurrency defines model for LlmCostTotal.Currency.
+type LlmCostTotalCurrency string
+
+// LlmUsageCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
 type LlmUsageCost struct {
 	Estimated []LlmCostTotal `json:"estimated"`
 
@@ -5913,7 +5946,7 @@ type LlmUsageCost struct {
 
 // LlmUsageDay defines model for LlmUsageDay.
 type LlmUsageDay struct {
-	// Cost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+	// Cost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
 	Cost *LlmUsageCost      `json:"cost,omitempty"`
 	Date openapi_types.Date `json:"date"`
 
@@ -5944,7 +5977,7 @@ type LlmUsageOverview struct {
 	From        openapi_types.Date `json:"from"`
 	To          openapi_types.Date `json:"to"`
 
-	// TotalCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+	// TotalCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
 	TotalCost *LlmUsageCost `json:"total_cost,omitempty"`
 
 	// Totals 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
@@ -5961,7 +5994,7 @@ type LlmUsageReport struct {
 	Items       []LlmUsageReportRow   `json:"items"`
 	To          openapi_types.Date    `json:"to"`
 
-	// TotalCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+	// TotalCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
 	TotalCost *LlmUsageCost `json:"total_cost,omitempty"`
 
 	// Totals 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
@@ -5974,7 +6007,7 @@ type LlmUsageReportGroupBy string
 
 // LlmUsageReportRow defines model for LlmUsageReportRow.
 type LlmUsageReportRow struct {
-	// Cost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+	// Cost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
 	Cost  *LlmUsageCost `json:"cost,omitempty"`
 	Key   string        `json:"key"`
 	Label string        `json:"label"`
@@ -6298,11 +6331,14 @@ type ModelPrice struct {
 	CacheReadPerMtok  *string `json:"cache_read_per_mtok,omitempty"`
 	CacheWritePerMtok *string `json:"cache_write_per_mtok,omitempty"`
 
-	// Currency ISO 4217 币种代码，默认 USD
-	Currency      string `json:"currency"`
-	InputPerMtok  string `json:"input_per_mtok"`
-	OutputPerMtok string `json:"output_per_mtok"`
+	// Currency 估算费用统一使用美元；省略时为 USD
+	Currency      *ModelPriceCurrency `json:"currency,omitempty"`
+	InputPerMtok  string              `json:"input_per_mtok"`
+	OutputPerMtok string              `json:"output_per_mtok"`
 }
+
+// ModelPriceCurrency 估算费用统一使用美元；省略时为 USD
+type ModelPriceCurrency string
 
 // ModelProvider defines model for ModelProvider.
 type ModelProvider struct {
@@ -14525,7 +14561,7 @@ type ClientInterface interface {
 	// Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
 	// 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
 	// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
-	// 内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+	// 内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 	//
 	// Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
@@ -22109,7 +22145,7 @@ func (c *Client) GetDailyUsage(ctx context.Context, params *GetDailyUsageParams,
 // Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
 // 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
 // `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
-// 内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+// 内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 //
 // Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
@@ -43435,7 +43471,7 @@ type ClientWithResponsesInterface interface {
 	// Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
 	// 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
 	// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
-	// 内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+	// 内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -68968,7 +69004,7 @@ func (c *ClientWithResponses) GetDailyUsageWithResponse(ctx context.Context, par
 // Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
 // 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
 // `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
-// 内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+// 内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 //
 // Returns a wrapper object for the known response body format(s).

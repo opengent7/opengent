@@ -1,7 +1,7 @@
 //go:build integration
 
 // LLM 用量与估算费用报表（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§8、§11 第 5、7 项）：按目录价格快照估算的费用
-// 随事件写入、按币种汇总（不跨币种相加、未计价不当 0）；小时汇总重跑与重复事件不放大；总览与成员聚合一致；租户管理员看
+// 随事件写入、按 USD 汇总（未计价不当 0）；小时汇总重跑与重复事件不放大；总览与成员聚合一致；租户管理员看
 // 全部与费用、审计员只读全租户聚合（无费用）、项目管理员只看所管理的项目（无费用）、成员只经 /me 看自己（无费用）、
 // 跨租户 404；CSV 导出写审计、不含账户标识。
 package test
@@ -77,7 +77,7 @@ func TestLLMUsageCostReport(t *testing.T) {
 	usd := &gateway.ModelPriceSnapshot{CatalogEntryID: "mce_usd", Price: domain.ModelPrice{
 		Currency: "USD", InputPerMTok: "3", OutputPerMTok: "15", CacheReadPerMTok: "0.3", CacheWritePerMTok: "3.75",
 	}}
-	eur := &gateway.ModelPriceSnapshot{CatalogEntryID: "mce_eur", Price: domain.ModelPrice{Currency: "EUR", InputPerMTok: "1", OutputPerMTok: "2"}}
+	alt := &gateway.ModelPriceSnapshot{CatalogEntryID: "mce_alt", Price: domain.ModelPrice{Currency: "USD", InputPerMTok: "1", OutputPerMTok: "2"}}
 	const account = "mga_SENSITIVEACCOUNT"
 	ev := func(user, project, provider, group string, at time.Time, usage string, tok [4]int64, price *gateway.ModelPriceSnapshot) gateway.ModelRequestEvent {
 		e := gateway.ModelRequestEvent{
@@ -96,14 +96,14 @@ func TestLLMUsageCostReport(t *testing.T) {
 	}
 	day := time.Date(2026, 10, 18, 0, 0, 0, 0, time.UTC)
 	h9, h10, prev := day.Add(9*time.Hour), day.Add(10*time.Hour), day.Add(-4*time.Hour) // prev：UTC 17 日 20:00 = 上海 18 日 04:00
-	failed := ev(adminID, w.p3, provB, groupB, h10.Add(30*time.Minute), domain.LLMUsageUnknown, [4]int64{}, eur)
+	failed := ev(adminID, w.p3, provB, groupB, h10.Add(30*time.Minute), domain.LLMUsageUnknown, [4]int64{}, alt)
 	failed.Status, failed.ErrorClass, failed.StatusCode = "failed", "upstream_http", 502
 	dup := ev(memberID, w.p1, provA, groupA, h9.Add(5*time.Minute), domain.LLMUsageComplete, [4]int64{1000, 500, 0, 0}, usd) // 0.0105 USD
 	events := []gateway.ModelRequestEvent{
 		dup,
 		ev(memberID, w.p2, provA, groupA, h9.Add(10*time.Minute), domain.LLMUsageComplete, [4]int64{2000, 0, 10_000, 0}, usd), // 0.009 USD
 		ev(plainID, w.p1, provA, groupA, h9.Add(20*time.Minute), domain.LLMUsageComplete, [4]int64{0, 1000, 0, 0}, usd),       // 0.015 USD
-		ev(plainID, w.p1, provB, groupB, h10, domain.LLMUsageComplete, [4]int64{1_000_000, 1_000_000, 0, 0}, eur),             // 3 EUR
+		ev(plainID, w.p1, provB, groupB, h10, domain.LLMUsageComplete, [4]int64{1_000_000, 1_000_000, 0, 0}, alt),             // 3 USD
 		failed, // 用量未知：unpriced
 		ev(adminID, w.p3, provA, groupA, h10.Add(40*time.Minute), domain.LLMUsageComplete, [4]int64{100, 0, 0, 0}, nil), // 没有价格：unpriced
 		ev(memberID, w.p2, "mdp_subst", "", h10.Add(50*time.Minute), domain.LLMUsageUnknown, [4]int64{}, nil),           // 代换路径：不计费
@@ -142,7 +142,7 @@ func TestLLMUsageCostReport(t *testing.T) {
 		num(tot, "input_tokens") != 1_003_100 || num(tot, "output_tokens") != 1_001_500 || num(tot, "cache_read_tokens") != 10_000 {
 		t.Fatalf("overview totals: %v", overview.body)
 	}
-	wantTotal := `{"estimated":[{"amount":"3","currency":"EUR","request_count":1},{"amount":"0.0345","currency":"USD","request_count":3}],"unpriced_request_count":3}`
+	wantTotal := `{"estimated":[{"amount":"3.0345","currency":"USD","request_count":4}],"unpriced_request_count":3}`
 	if overview.body["cost_visible"] != true || costOf(overview.body["total_cost"]) != wantTotal {
 		t.Fatalf("overview cost: %s", costOf(overview.body["total_cost"]))
 	}
@@ -172,7 +172,7 @@ func TestLLMUsageCostReport(t *testing.T) {
 	m := rows(byMember)
 	if len(m) != 3 || num(m[memberID]["metrics"].(map[string]any), "request_count") != 3 ||
 		costOf(m[memberID]["cost"]) != `{"estimated":[{"amount":"0.0195","currency":"USD","request_count":2}],"unpriced_request_count":1}` ||
-		costOf(m[plainID]["cost"]) != `{"estimated":[{"amount":"3","currency":"EUR","request_count":1},{"amount":"0.015","currency":"USD","request_count":1}],"unpriced_request_count":0}` ||
+		costOf(m[plainID]["cost"]) != `{"estimated":[{"amount":"3.015","currency":"USD","request_count":2}],"unpriced_request_count":0}` ||
 		costOf(m[adminID]["cost"]) != `{"estimated":[],"unpriced_request_count":2}` || !strings.Contains(m[plainID]["label"].(string), "@") {
 		t.Fatalf("by member: %v", byMember.body)
 	}
@@ -267,7 +267,7 @@ func TestLLMUsageCostReport(t *testing.T) {
 	expect(t, report(w.adminA, "group_by=member&from=2026-10-19&to=2026-10-18"), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, report(w.adminA, "group_by=member&tz=Mars/Base"), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// CSV 导出：管理员按币种分列费用；审计员没有费用列；都不含账户标识；导出写审计。
+	// CSV 导出：管理员包含美元费用列；审计员没有费用列；都不含账户标识；导出写审计。
 	before := auditCountAction(t, "exportLlmUsageReport")
 	raw := c.raw(http.MethodGet, "/usage/llm/report/export?group_by=member&"+rng, bearer(w.adminA), h)
 	if raw.status != http.StatusOK || !strings.HasPrefix(raw.header.Get("Content-Type"), "text/csv") ||
@@ -275,8 +275,8 @@ func TestLLMUsageCostReport(t *testing.T) {
 		t.Fatalf("export: %d %v", raw.status, raw.header)
 	}
 	lines := strings.Split(strings.TrimSpace(raw.text), "\n")
-	if len(lines) != 4 || !strings.HasSuffix(lines[0], ",avg_latency_ms,estimated_cost_EUR,estimated_cost_USD,unpriced_request_count") ||
-		!strings.Contains(raw.text, plainID+",") || !strings.Contains(raw.text, ",3,0.015,0") {
+	if len(lines) != 4 || !strings.HasSuffix(lines[0], ",avg_latency_ms,estimated_cost_USD,unpriced_request_count") ||
+		!strings.Contains(raw.text, plainID+",") || !strings.Contains(raw.text, ",3.015,0") {
 		t.Fatalf("csv:\n%s", raw.text)
 	}
 	audRaw := c.raw(http.MethodGet, "/usage/llm/report/export?group_by=provider&"+rng, bearer(w.auditorA), h)
@@ -311,7 +311,8 @@ func TestLLMUsageCatalogPrice(t *testing.T) {
 	expect(t, create(map[string]any{"currency": "USD", "input_per_mtok": "1"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, create(map[string]any{"currency": "USD", "input_per_mtok": "2000000", "output_per_mtok": "1"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, create(map[string]any{"currency": "US", "input_per_mtok": "1", "output_per_mtok": "1"}), http.StatusBadRequest, "INVALID_ARGUMENT")
-	r = create(map[string]any{"currency": "usd", "input_per_mtok": "1.50", "output_per_mtok": "6"})
+	// 省略币种时兼容旧客户端并默认为 USD。
+	r = create(map[string]any{"input_per_mtok": "1.50", "output_per_mtok": "6"})
 	expect(t, r, http.StatusCreated, "")
 	entry := base + "/" + r.str("id")
 	if p := r.body["price"].(map[string]any); p["currency"] != "USD" || p["input_per_mtok"] != "1.5" || p["cache_read_per_mtok"] != nil {
@@ -323,10 +324,7 @@ func TestLLMUsageCatalogPrice(t *testing.T) {
 		bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	r = c.do(http.MethodPatch, entry, map[string]any{"price": map[string]any{"currency": "EUR", "input_per_mtok": "1", "output_per_mtok": "2", "cache_read_per_mtok": "0.1"}},
 		bearer(w.adminA), h)
-	expect(t, r, http.StatusOK, "")
-	if p := r.body["price"].(map[string]any); p["currency"] != "EUR" || p["cache_read_per_mtok"] != "0.1" {
-		t.Fatalf("updated price: %v", p)
-	}
+	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
 	// 只改别的字段时价格保留。
 	r = c.do(http.MethodPatch, entry, map[string]any{"display_name": "GPT X"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")

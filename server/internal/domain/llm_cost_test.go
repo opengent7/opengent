@@ -19,9 +19,9 @@ func TestModelPriceNormalize(t *testing.T) {
 			want: ModelPrice{Currency: "USD", InputPerMTok: "3", OutputPerMTok: "15", CacheReadPerMTok: "0.3", CacheWritePerMTok: "3.75"},
 		},
 		{
-			name: "lower-case currency and no cache prices",
-			in:   ModelPrice{Currency: "cny", InputPerMTok: "0", OutputPerMTok: "0.0000000001"},
-			want: ModelPrice{Currency: "CNY", InputPerMTok: "0", OutputPerMTok: "0.0000000001"},
+			name:    "non USD currency",
+			in:      ModelPrice{Currency: "cny", InputPerMTok: "0", OutputPerMTok: "0.0000000001"},
+			wantErr: "price.currency",
 		},
 		{name: "max price", in: ModelPrice{InputPerMTok: "1000000", OutputPerMTok: "1"}, want: ModelPrice{Currency: "USD", InputPerMTok: "1000000", OutputPerMTok: "1"}},
 		{name: "input required", in: ModelPrice{OutputPerMTok: "1"}, wantErr: "price.input_per_mtok"},
@@ -53,7 +53,7 @@ func TestModelPriceNormalize(t *testing.T) {
 
 func TestEstimateLLMCost(t *testing.T) {
 	sonnet := &ModelPrice{Currency: "USD", InputPerMTok: "3", OutputPerMTok: "15", CacheReadPerMTok: "0.3", CacheWritePerMTok: "3.75"}
-	noCache := &ModelPrice{Currency: "EUR", InputPerMTok: "2.5", OutputPerMTok: "10"}
+	noCache := &ModelPrice{Currency: "USD", InputPerMTok: "2.5", OutputPerMTok: "10"}
 	tiny := &ModelPrice{Currency: "USD", InputPerMTok: "0.0000000005", OutputPerMTok: "0.0000000015"}
 	estimated := func(currency, amount string) LLMCost {
 		return LLMCost{Status: LLMCostEstimated, Source: LLMCostSourceCatalog, Currency: currency, Amount: amount}
@@ -79,7 +79,7 @@ func TestEstimateLLMCost(t *testing.T) {
 		{name: "partial usage is estimated from the reported tokens", price: sonnet, usage: LLMUsagePartial, tokens: LLMTokens{Output: 1}, want: estimated("USD", "0.000015")},
 		{name: "cache tokens without a cache price are unpriced", price: noCache, usage: LLMUsageComplete, tokens: LLMTokens{Input: 10, CacheRead: 1}, want: unpriced},
 		{name: "cache write without a price is unpriced", price: noCache, usage: LLMUsageComplete, tokens: LLMTokens{CacheWrite: 5}, want: unpriced},
-		{name: "no cache tokens need no cache price", price: noCache, usage: LLMUsageComplete, tokens: LLMTokens{Input: 1_000_000, Output: 1_000_000}, want: estimated("EUR", "12.5")},
+		{name: "no cache tokens need no cache price", price: noCache, usage: LLMUsageComplete, tokens: LLMTokens{Input: 1_000_000, Output: 1_000_000}, want: estimated("USD", "12.5")},
 		{name: "zero tokens cost zero", price: sonnet, usage: LLMUsageComplete, want: estimated("USD", "0")},
 		// 1 × 0.0000000005 / 1e6 = 5e-16 → 12 位小数四舍五入为 0；3 × 0.0000000015 / 1e6 = 4.5e-15 → 0
 		{name: "rounds below the scale to zero", price: tiny, usage: LLMUsageComplete, tokens: LLMTokens{Input: 1, Output: 3}, want: estimated("USD", "0")},

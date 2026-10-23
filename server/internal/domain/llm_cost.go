@@ -28,7 +28,6 @@ var maxPricePerMTok = big.NewRat(1_000_000, 1)
 
 var (
 	priceRe    = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,10})?$`)
-	currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 	perMillion = big.NewRat(1_000_000, 1)
 )
 
@@ -50,8 +49,8 @@ func (p ModelPrice) Normalize() (ModelPrice, error) {
 	if p.Currency == "" {
 		p.Currency = DefaultCostCurrency
 	}
-	if !currencyRe.MatchString(p.Currency) {
-		return p, gatewayErr("price.currency", "must be a three-letter ISO 4217 code")
+	if p.Currency != DefaultCostCurrency {
+		return p, gatewayErr("price.currency", "must be USD")
 	}
 	var err error
 	if p.InputPerMTok, err = normalizePrice("price.input_per_mtok", p.InputPerMTok, true); err != nil {
@@ -141,7 +140,7 @@ func EstimateLLMCost(price *ModelPrice, usageStatus string, t LLMTokens) (LLMCos
 		}
 		total.Add(total, r.Mul(r, new(big.Rat).SetInt64(part.n)))
 	}
-	if price.Currency == "" {
+	if price.Currency != DefaultCostCurrency {
 		return unpriced, ErrInvalidPrice
 	}
 	total.Quo(total, perMillion)

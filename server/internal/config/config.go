@@ -60,9 +60,11 @@ type Server struct {
 	ModelGateway ServerModelGateway `koanf:"model_gateway"`
 }
 
-// ServerModelGateway 是控制面关心的模型网关部署开关（请求上限等只在 Gateway 的 ModelGateway 中）。
+// ServerModelGateway 是控制面关心的模型网关配置。
 type ServerModelGateway struct {
 	Enabled bool `koanf:"enabled"`
+	// AttemptUnknownAfter 是模型网关尝试保持 dispatching 多久后标为 unknown，默认 1 小时，最短 5 分钟。
+	AttemptUnknownAfter time.Duration `koanf:"attempt_unknown_after"`
 }
 
 // Agents 是经审核的 ACP Agent 的制品来源（D-074）。
@@ -291,51 +293,52 @@ type Log struct {
 }
 
 var serverDefaults = map[string]any{
-	"http.addr":                       "127.0.0.1:8081",
-	"http.read_timeout":               "30s",
-	"http.max_body_bytes":             1 << 20,
-	"http.shutdown_timeout":           "20s",
-	"database.max_conns":              20,
-	"database.migrate_on_start":       true,
-	"database.app_role":               "opengent_app",
-	"log.level":                       "info",
-	"log.format":                      "json",
-	"auth.access_token_ttl":           "15m",
-	"auth.refresh_token_ttl":          "720h",
-	"auth.refresh_reuse_grace":        "30s",
-	"auth.lockout_threshold":          5,
-	"auth.lockout_duration":           "15m",
-	"auth.login_rate_limit":           20,
-	"auth.login_rate_window":          "1m",
-	"auth.service_account_rate_limit": 600,
-	"signup.mode":                     "disabled",
-	"agents.npm_registry":             "https://registry.npmjs.org/",
-	"model_gateway.enabled":           false,
-	"signup.rate_limit":               10,
-	"auth.native_redirect_uris":       []string{"opengent://auth/callback"},
-	"http.public_url":                 "http://localhost:8080",
-	"http.env_domain":                 defaultEnvDomain,
-	"http.env_scheme":                 defaultEnvScheme,
-	"mail.from":                       "OpenGent <noreply@opengent.local>",
-	"tunnel.enroll_public_addr":       "localhost:8443",
-	"tunnel.hub_public_addr":          "localhost:8444",
-	"tunnel.server_name":              "localhost",
-	"tunnel.node_cert_ttl":            "720h",
-	"tunnel.registration_token_ttl":   "24h",
-	"mail.require_tls":                true,
-	"lifecycle.workers":               10,
-	"lifecycle.ensure_timeout":        "15m",
-	"lifecycle.ready_timeout":         "5m",
-	"lifecycle.stop_grace":            "60s",
-	"lifecycle.idle_check_interval":   "1m",
-	"objectstore.secure":              true,
-	"objectstore.region":              "us-east-1",
-	"objectstore.addressing_style":    AddressingAuto,
-	"objectstore.presign_ttl":         "15m",
-	"mail.timeout":                    "15s",
-	"bootstrap.admin_email":           "admin@opengent.local",
-	"bootstrap.admin_name":            "Super Admin",
-	"mode":                            ModeProduction,
+	"http.addr":                           "127.0.0.1:8081",
+	"http.read_timeout":                   "30s",
+	"http.max_body_bytes":                 1 << 20,
+	"http.shutdown_timeout":               "20s",
+	"database.max_conns":                  20,
+	"database.migrate_on_start":           true,
+	"database.app_role":                   "opengent_app",
+	"log.level":                           "info",
+	"log.format":                          "json",
+	"auth.access_token_ttl":               "15m",
+	"auth.refresh_token_ttl":              "720h",
+	"auth.refresh_reuse_grace":            "30s",
+	"auth.lockout_threshold":              5,
+	"auth.lockout_duration":               "15m",
+	"auth.login_rate_limit":               20,
+	"auth.login_rate_window":              "1m",
+	"auth.service_account_rate_limit":     600,
+	"signup.mode":                         "disabled",
+	"agents.npm_registry":                 "https://registry.npmjs.org/",
+	"model_gateway.enabled":               false,
+	"model_gateway.attempt_unknown_after": "1h",
+	"signup.rate_limit":                   10,
+	"auth.native_redirect_uris":           []string{"opengent://auth/callback"},
+	"http.public_url":                     "http://localhost:8080",
+	"http.env_domain":                     defaultEnvDomain,
+	"http.env_scheme":                     defaultEnvScheme,
+	"mail.from":                           "OpenGent <noreply@opengent.local>",
+	"tunnel.enroll_public_addr":           "localhost:8443",
+	"tunnel.hub_public_addr":              "localhost:8444",
+	"tunnel.server_name":                  "localhost",
+	"tunnel.node_cert_ttl":                "720h",
+	"tunnel.registration_token_ttl":       "24h",
+	"mail.require_tls":                    true,
+	"lifecycle.workers":                   10,
+	"lifecycle.ensure_timeout":            "15m",
+	"lifecycle.ready_timeout":             "5m",
+	"lifecycle.stop_grace":                "60s",
+	"lifecycle.idle_check_interval":       "1m",
+	"objectstore.secure":                  true,
+	"objectstore.region":                  "us-east-1",
+	"objectstore.addressing_style":        AddressingAuto,
+	"objectstore.presign_ttl":             "15m",
+	"mail.timeout":                        "15s",
+	"bootstrap.admin_email":               "admin@opengent.local",
+	"bootstrap.admin_name":                "Super Admin",
+	"mode":                                ModeProduction,
 }
 
 // LoadServer 读取控制面配置。configFile 为空时只使用环境变量与默认值。
@@ -658,6 +661,9 @@ func (c *Server) Validate() error {
 	}
 	if !strings.Contains(c.Bootstrap.AdminEmail, "@") {
 		errs = append(errs, errors.New("bootstrap.admin_email must be an email address"))
+	}
+	if c.ModelGateway.AttemptUnknownAfter < 5*time.Minute {
+		errs = append(errs, errors.New("model_gateway.attempt_unknown_after must be at least 5m"))
 	}
 	switch c.Mode {
 	case ModeDevelopment:

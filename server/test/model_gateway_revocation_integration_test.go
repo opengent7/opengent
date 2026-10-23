@@ -235,9 +235,9 @@ func TestModelGatewayRevocation(t *testing.T) {
 	inst, identity := newInstance(memberID)
 	expectBoth("baseline", identity, ok, ok)
 
-	// 1. 实例停止：排空中（stopping）仍可调用，让在途的回合结束；停止后立即拒绝。
+	// 1. 实例停止：排空中（stopping）也立即拒绝模型请求，停止后保持拒绝。
 	setState(inst, "stopping")
-	expectBoth("stopping (drain)", identity, ok, ok)
+	expectBoth("stopping (drain)", identity, denied, denied)
 	setState(inst, "stopped")
 	expectBoth("stopped", identity, denied, denied)
 

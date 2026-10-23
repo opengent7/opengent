@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Generator, Optional, TextIO, Ty
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.llm_cost_total_currency import LlmCostTotalCurrency
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="LlmCostTotal")
@@ -14,14 +15,14 @@ T = TypeVar("T", bound="LlmCostTotal")
 class LlmCostTotal:
     """ 
         Attributes:
-            currency (str):
+            currency (LlmCostTotalCurrency):  Default: LlmCostTotalCurrency.USD.
             amount (str): 估算金额（十进制字符串，最多 12 位小数）
             request_count (int): 有估算费用的请求数
      """
 
-    currency: str
     amount: str
     request_count: int
+    currency: LlmCostTotalCurrency = LlmCostTotalCurrency.USD
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -29,7 +30,7 @@ class LlmCostTotal:
 
 
     def to_dict(self) -> dict[str, Any]:
-        currency = self.currency
+        currency = self.currency.value
 
         amount = self.amount
 
@@ -51,7 +52,10 @@ class LlmCostTotal:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        currency = d.pop("currency")
+        currency = LlmCostTotalCurrency(d.pop("currency"))
+
+
+
 
         amount = d.pop("amount")
 

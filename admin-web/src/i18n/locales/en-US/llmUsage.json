@@ -1,6 +1,6 @@
 {
   "title": "Model usage",
-  "description": "View model gateway requests, tokens, and internal estimated cost by currency.",
+  "description": "View model gateway requests, tokens, and internal estimated cost in US dollars (USD).",
   "filters": {
     "from": "From date",
     "to": "To date",
@@ -23,9 +23,9 @@
     "outputTokens": "Output tokens"
   },
   "cost": {
-    "estimatedFor": "Estimated cost ({currency})",
+    "estimated": "Estimated cost (USD)",
     "unpriced": "Unpriced requests",
-    "note": "Costs are internal estimates from model catalog prices, not for settlement. Currencies are shown separately and never added together; unpriced requests have unknown cost.",
+    "note": "Costs are internal estimates from model catalog prices in US dollars (USD), not for settlement; unpriced requests have unknown cost.",
     "badge": "Internal estimate"
   },
   "totals": "Model usage totals",

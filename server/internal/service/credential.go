@@ -112,15 +112,15 @@ func (s *CredentialService) resolveCaller(ctx context.Context, instanceID, certS
 		meta.TargetScope = domain.LLMTargetPlatform
 	}
 	if inst.TunnelCertSerial == "" || inst.TunnelCertSerial != certSerial ||
-		!slices.Contains(domain.RunningStates(), inst.State) || !callerAccessActive(inst) {
+		inst.State == string(domain.StateStopping) || !slices.Contains(domain.RunningStates(), inst.State) || !callerAccessActive(inst) {
 		return meta, inst, gateway.ErrCredentialDenied
 	}
 	return meta, inst, nil
 }
 
 // callerAccessActive 报告实例所有者是否仍能使用平台模型：与 Gateway 访问实例的条件一致（InstanceAccessService.route）——租户
-// 未暂停、项目未归档、账号与租户成员关系未停用、仍是项目成员。成员停用与移出项目会请求停止其实例，但实例在 Stopping（排空）期间
-// 仍计入运行状态；这里每次请求都检查，撤销在请求停止的同一事务提交后立即生效，不等实例停止完成。
+// 未暂停、项目未归档、账号与租户成员关系未停用、仍是项目成员。实例进入 stopping 排空状态后，模型请求与 stopped 一样立即拒绝；
+// 成员停用与移出项目也在请求停止的同一事务提交后生效，不等实例停止完成。
 func callerAccessActive(inst sqlc.GetInstanceCredentialIdentityRow) bool {
 	return inst.TenantStatus == "active" && inst.ProjectStatus == "active" && inst.UserStatus == "active" &&
 		inst.MembershipStatus == "active" && inst.OwnerInProject

@@ -22,23 +22,30 @@ import (
 // llmUsageRecompute 是汇总时在最近已汇总小时之前额外重算的小时数：覆盖整点附近才提交的事件。
 const llmUsageRecompute = time.Hour
 
-// LLMAttemptUnknownAfter 是模型网关尝试保持 dispatching 多久之后被视为结果未知（进程崩溃、终态没有写入）：周期任务把
-// 开始早于 now - LLMAttemptUnknownAfter 仍为 dispatching 的尝试标为 unknown。要长于最长的正常请求（长时间的流式回答），
-// 否则仍在进行的尝试会先被标为 unknown（之后拿到结果时仍会改为终态）。
+// LLMAttemptUnknownAfter 是默认的模型网关尝试未知阈值。
 const LLMAttemptUnknownAfter = time.Hour
 
 // LLMUsageService 是模型请求账本（M6 L 阶段 0，plan-model-gateway-plugins.md §5.4）：Gateway 代换端点每个请求结束后
 // 写一条元数据事件，River 选主节点按小时汇总到 llm_usage_hourly。与资源用量（usage_events / usage_records）分开存放。
 // 事件只有归属、状态、耗时与字节数，不含正文与请求头值（D-057）；模型网关路径另有路由、账户、模型与 Token（D-076 白名单）。
 type LLMUsageService struct {
-	store  Store
-	logger *slog.Logger
-	audit  *audit.Recorder
+	store               Store
+	logger              *slog.Logger
+	audit               *audit.Recorder
+	attemptUnknownAfter time.Duration
 }
 
 // NewLLMUsageService 创建 LLMUsageService。
 func NewLLMUsageService(s Store, logger *slog.Logger) *LLMUsageService {
-	return &LLMUsageService{store: s, logger: logger}
+	return NewLLMUsageServiceWithUnknownAfter(s, logger, LLMAttemptUnknownAfter)
+}
+
+// NewLLMUsageServiceWithUnknownAfter 创建带有可配置尝试未知阈值的 LLM 用量服务。
+func NewLLMUsageServiceWithUnknownAfter(s Store, logger *slog.Logger, after time.Duration) *LLMUsageService {
+	if after <= 0 {
+		after = LLMAttemptUnknownAfter
+	}
+	return &LLMUsageService{store: s, logger: logger, attemptUnknownAfter: after}
 }
 
 var (
@@ -100,14 +107,14 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 	return err
 }
 
-// MarkUnknownAttempts 把各租户开始早于 now - LLMAttemptUnknownAfter 仍为 dispatching 的尝试标为 unknown（崩溃恢复，
+// MarkUnknownAttempts 把各租户开始早于 now - attempt_unknown_after 仍为 dispatching 的尝试标为 unknown（崩溃恢复，
 // plan §5.4：无法确认结果的尝试待对账，不自动重放），返回标记的条数。由用量汇总的 River 周期任务执行（启动时也执行一次）。
 func (s *LLMUsageService) MarkUnknownAttempts(ctx context.Context, now time.Time) (int64, error) {
 	tenants, err := s.tenants(ctx)
 	if err != nil {
 		return 0, err
 	}
-	before := ts(now.UTC().Add(-LLMAttemptUnknownAfter))
+	before := ts(now.UTC().Add(-s.attemptUnknownAfter))
 	var total int64
 	var errs []error
 	for _, tenantID := range tenants {

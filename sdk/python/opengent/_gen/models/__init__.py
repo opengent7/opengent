@@ -251,6 +251,7 @@ from .list_targets_response_200 import ListTargetsResponse200
 from .list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from .list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from .llm_cost_total import LlmCostTotal
+from .llm_cost_total_currency import LlmCostTotalCurrency
 from .llm_usage_cost import LlmUsageCost
 from .llm_usage_day import LlmUsageDay
 from .llm_usage_metrics import LlmUsageMetrics
@@ -302,6 +303,7 @@ from .model_gateway_upstream_model_list_error_class import (
     ModelGatewayUpstreamModelListErrorClass,
 )
 from .model_price import ModelPrice
+from .model_price_currency import ModelPriceCurrency
 from .model_provider import ModelProvider
 from .model_provider_credential_mode import ModelProviderCredentialMode
 from .model_provider_list import ModelProviderList
@@ -797,6 +799,7 @@ __all__ = (
     "ListTenantAgentsResponse200",
     "ListTenantDomainsResponse200",
     "LlmCostTotal",
+    "LlmCostTotalCurrency",
     "LlmUsageCost",
     "LlmUsageDay",
     "LlmUsageMetrics",
@@ -842,6 +845,7 @@ __all__ = (
     "ModelGatewayUpstreamModelList",
     "ModelGatewayUpstreamModelListErrorClass",
     "ModelPrice",
+    "ModelPriceCurrency",
     "ModelProvider",
     "ModelProviderCredentialMode",
     "ModelProviderList",

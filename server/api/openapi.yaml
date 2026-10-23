@@ -9963,7 +9963,7 @@ paths:
         Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
         最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
         `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
-        内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+        内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
       parameters:
         - $ref: "#/components/parameters/TenantHeader"
@@ -15090,12 +15090,13 @@ components:
       description: |
         模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
         互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
-      required: [currency, input_per_mtok, output_per_mtok]
+      required: [input_per_mtok, output_per_mtok]
       properties:
         currency:
           type: string
-          description: ISO 4217 币种代码，默认 USD
-          pattern: "^[A-Za-z]{3}$"
+          description: 估算费用统一使用美元；省略时为 USD
+          enum: [USD]
+          default: USD
           example: USD
         input_per_mtok:
           type: string
@@ -15155,6 +15156,8 @@ components:
       properties:
         currency:
           type: string
+          enum: [USD]
+          default: USD
         amount:
           type: string
           description: 估算金额（十进制字符串，最多 12 位小数）
@@ -15164,7 +15167,7 @@ components:
           description: 有估算费用的请求数
     LlmUsageCost:
       type: object
-      description: 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+      description: 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
       required: [estimated, unpriced_request_count]
       properties:
         estimated:

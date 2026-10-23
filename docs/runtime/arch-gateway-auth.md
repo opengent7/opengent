@@ -146,7 +146,7 @@ Gateway 在独立的端口（`tunnel.credential_listen_addr`，Helm / Compose �
 | 变更 | `/m/` | `/p/` |
 | --- | --- | --- |
 | 实例停止（`stopped`）、休眠（`hibernated`）、删除（`delete_pending` 及之后） | `403` | `403` |
-| 实例排空中（`stopping`、`hibernating` 等仍占用计算资源的状态） | 仍可调用（让在途回合结束） | 同左 |
+| 实例排空中（`stopping`、`hibernating` 等仍占用计算资源的状态） | 拒绝（`403`，记为 `denied`）；已开始的流不被中途切断 | 同左 |
 | 唤醒（`waking` / `running`） | 当前证书恢复可用 | 同左 |
 | 证书取代（续期或重新兑换） | 旧证书 `403` | 同左 |
 | 成员账号停用、租户成员停用、移出项目、项目归档、租户暂停 | `403`（不等实例停止完成） | 同左 |

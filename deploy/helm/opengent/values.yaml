@@ -101,6 +101,8 @@ tunnel:
 # （Chart 只在它非空时监听 8446）。enabled 同时下发给控制面（决定实例配置是否带网关条目）与 Gateway，其余只给 Gateway。
 modelGateway:
   enabled: false
+  # 控制面把超过该时长仍未结束的模型网关尝试标为 unknown（Go duration，最短 5 分钟）。
+  attemptUnknownAfter: 1h
   # 单个请求体（解压后）的上限，字节，默认 128 MiB。
   maxRequestBytes: 134217728
   # 读取请求体的空闲时限（Go duration）。

@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-21（M6 L：E2E_MODEL_GATEWAY 模型网关真实模型验收）
+> 最后核对：2026-10-22（M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
 > 关联代码：deploy/compose/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -130,7 +130,7 @@ M5 检查（B4、R9）：与 `E2E_M3=1` 一起设置 `E2E_M5=1` 时，在成员 
 
 `E2E_RUNTIME_FEATURES=trusted_issuer` 登记 Runtime 时声明受信签发方（镜像中的 t3 须包含该能力），此时检查要求两次连接得到的都是平台签发的连接断言，否则要求是 og-init 的配对凭据。准备阶段以带原因的强制方式把本次 Runtime 设为默认（验证门禁，M5 V3）。用例实现和本地静态检查不代表真实 Runtime、真实模型、桌面端或 E1 的完整验收已经完成。
 
-模型网关验收（M6 L）：`E2E_MODEL_GATEWAY=1` 需要真实 `E2E_RUNTIME_IMAGE` 与 `E2E_MODEL_PROVIDERS`，Compose 的 `OPENGENT_MODEL_GATEWAY__ENABLED=true` 同时打开控制面与 Gateway 的 `model_gateway.enabled`。用例 `member-model-gateway.spec.ts` 只单独运行，不需要 `E2E_M3`，步骤如下：
+模型网关验收（M6 L）：`E2E_MODEL_GATEWAY=1` 需要真实 `E2E_RUNTIME_IMAGE` 与 `E2E_MODEL_PROVIDERS`，Compose 的 `OPENGENT_MODEL_GATEWAY__ENABLED=true` 同时打开控制面与 Gateway 的 `model_gateway.enabled`；`OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER` 控制面默认为 `1h`，必须至少为 `5m`。用例 `member-model-gateway.spec.ts` 只单独运行，不需要 `E2E_M3`，步骤如下：
 
 1. 租户策略 `instance_model_gateway` 关闭时，新实例用 OpenAI 类型的供应商（没有时用第一个供应商）完成一个回合，请求经 `/p/`。
 2. 租户管理员用同一供应商配置建立自有连接。上游地址就是供应商的 `base_url`，以 `/v1` 结尾也可以。随后依次建立 API Key 账户、模型目录条目，以及只允许本项目的路由组，并发布路由组。

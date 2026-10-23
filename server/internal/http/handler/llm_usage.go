@@ -44,7 +44,7 @@ func llmCostDTO(c *service.LLMCosts) *gen.LlmUsageCost {
 	}
 	out := &gen.LlmUsageCost{Estimated: make([]gen.LlmCostTotal, 0, len(c.Estimated)), UnpricedRequestCount: c.UnpricedRequestCount}
 	for _, e := range c.Estimated {
-		out.Estimated = append(out.Estimated, gen.LlmCostTotal{Currency: e.Currency, Amount: e.Amount, RequestCount: e.RequestCount})
+		out.Estimated = append(out.Estimated, gen.LlmCostTotal{Currency: gen.LlmCostTotalCurrency(e.Currency), Amount: e.Amount, RequestCount: e.RequestCount})
 	}
 	return out
 }

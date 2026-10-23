@@ -78,12 +78,9 @@ const metrics = (requests: number, tokens: number): Metrics => ({
 });
 
 const COST = {
-  estimated: [
-    { currency: "USD", amount: "12.5", request_count: 30 },
-    { currency: "EUR", amount: "3.25", request_count: 8 },
-  ],
+  estimated: [{ currency: "USD", amount: "12.5", request_count: 30 }],
   unpriced_request_count: 4,
-};
+} satisfies components["schemas"]["LlmUsageCost"];
 
 function overview(costVisible: boolean): Overview {
   return {
@@ -150,24 +147,19 @@ function setup(access: TenantAccess, costVisible: boolean, search: UsageSearch =
   return { getOverview, getReport, onSearch };
 }
 
-it.each(["tenantAdmin", "superAdmin"])(
-  "shows estimated cost per currency to %s without summing currencies",
-  async (role) => {
-    setup(ROLES[role]!, true);
-    const totals = within(await screen.findByRole("region", { name: "模型用量合计" }));
-    expect(await totals.findByText("估算费用（USD）")).toBeVisible();
-    expect(totals.getByText("估算费用（EUR）")).toBeVisible();
-    expect(totals.getByText("US$12.50")).toBeVisible();
-    expect(totals.getByText("€3.25")).toBeVisible();
-    expect(totals.getAllByText("内部估算")).toHaveLength(2);
-    expect(totals.getByText("未计价请求")).toBeVisible();
-    expect(screen.getByText(/内部估算，不用于结算/)).toBeVisible();
-    // 表格每个币种一列。
-    expect(await screen.findByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
-    expect(screen.getByRole("columnheader", { name: "估算费用（EUR）" })).toBeVisible();
-    expect(screen.getByRole("tablist", { name: "用量类型" })).toBeVisible();
-  },
-);
+it.each(["tenantAdmin", "superAdmin"])("shows the USD estimated cost to %s", async (role) => {
+  setup(ROLES[role]!, true);
+  const totals = within(await screen.findByRole("region", { name: "模型用量合计" }));
+  expect(await totals.findByText("估算费用（USD）")).toBeVisible();
+  expect(totals.getByText("US$12.50")).toBeVisible();
+  expect(totals.getAllByText("内部估算")).toHaveLength(1);
+  expect(totals.getByText("未计价请求")).toBeVisible();
+  expect(screen.getByText(/内部估算，不用于结算/)).toBeVisible();
+  // 表格只有美元列。
+  expect(await screen.findByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
+  expect(screen.queryByRole("columnheader", { name: "估算费用（EUR）" })).toBeNull();
+  expect(screen.getByRole("tablist", { name: "用量类型" })).toBeVisible();
+});
 
 it.each(["auditor", "projectAdmin"])("hides cost from %s", async (role) => {
   setup(ROLES[role]!, false);

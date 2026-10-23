@@ -346,8 +346,9 @@ func catalogEntryDTO(e sqlc.ModelCatalogEntry) gen.ModelCatalogEntry {
 	if len(e.PriceSnapshot) > 0 {
 		var p domain.ModelPrice
 		if err := json.Unmarshal(e.PriceSnapshot, &p); err == nil {
+			currency := gen.ModelPriceCurrency(p.Currency)
 			out.Price = &gen.ModelPrice{
-				Currency: p.Currency, InputPerMtok: p.InputPerMTok, OutputPerMtok: p.OutputPerMTok,
+				Currency: &currency, InputPerMtok: p.InputPerMTok, OutputPerMtok: p.OutputPerMTok,
 				CacheReadPerMtok: optStr(p.CacheReadPerMTok), CacheWritePerMtok: optStr(p.CacheWritePerMTok),
 			}
 		}
@@ -360,7 +361,7 @@ func modelPriceIn(p *gen.ModelPrice) *domain.ModelPrice {
 		return nil
 	}
 	return &domain.ModelPrice{
-		Currency: p.Currency, InputPerMTok: p.InputPerMtok, OutputPerMTok: p.OutputPerMtok,
+		Currency: string(deref(p.Currency)), InputPerMTok: p.InputPerMtok, OutputPerMTok: p.OutputPerMtok,
 		CacheReadPerMTok: deref(p.CacheReadPerMtok), CacheWritePerMTok: deref(p.CacheWritePerMtok),
 	}
 }

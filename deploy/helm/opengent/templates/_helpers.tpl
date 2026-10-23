@@ -141,6 +141,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 - name: OPENGENT_MODEL_GATEWAY__ENABLED
   value: {{ $mg.enabled | toString | quote }}
+- name: OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER
+  value: {{ $mg.attemptUnknownAfter | toString | quote }}
 {{- if and .full $mg.enabled }}
 - name: OPENGENT_MODEL_GATEWAY__MAX_REQUEST_BYTES
   value: {{ $mg.maxRequestBytes | int64 | toString | quote }}

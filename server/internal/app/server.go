@@ -486,7 +486,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	usage.SetAudit(rec)
 	// 资源用量与模型请求账本共用同一个 River 周期任务（M6 L 阶段 0）；模型账本的汇总先把陈旧的 dispatching 尝试标为
 	// unknown（M6 L 阶段 1，启动时执行一次，之后每 10 分钟）。
-	llmUsage := service.NewLLMUsageService(db, logger.With("component", "llm-usage"))
+	llmUsage := service.NewLLMUsageServiceWithUnknownAfter(db, logger.With("component", "llm-usage"), cfg.ModelGateway.AttemptUnknownAfter)
 	llmUsage.SetAudit(rec)
 	lc.Controller.SetUsageRoller(usageRollers{usage, llmUsage})
 	api.Usage = usage

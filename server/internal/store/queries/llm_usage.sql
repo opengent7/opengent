@@ -33,7 +33,7 @@ ORDER BY period_start;
 
 -- name: ModelUsageForPeriod :many
 -- 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
--- cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；不同币种不相加。
+-- cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；费用统一为 USD。
 SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, route_group_id,
        cost_currency, cost_basis, cost_source, cost_status,
        (array_agg(target_scope ORDER BY occurred_at DESC, event_id DESC))[1]::text AS target_scope,
@@ -72,7 +72,7 @@ VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('user_id'), sqlc.arg('pr
     sqlc.arg('cache_write_tokens'), coalesce(sqlc.narg('cost_amount')::numeric, 0));
 
 -- name: LLMUsageReport :many
--- LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，并按币种与是否估算分列（费用不跨币种相加）。
+-- LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，费用统一为 USD。
 -- project_ids 非空时只统计这些项目（项目管理员）；user_id 非空时只统计该成员（成员本人）。分组为 day 时按 tz 划分日期。
 -- 没有供应商 / 模型 / 路由组的行（例如未路由的拒绝、代换路径没有路由组）的键为空字符串。
 SELECT (CASE sqlc.arg('group_by')::text
