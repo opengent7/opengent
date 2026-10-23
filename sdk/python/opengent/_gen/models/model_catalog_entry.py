@@ -16,6 +16,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.model_catalog_entry_disabled_reason import ModelCatalogEntryDisabledReason
 from ..models.model_catalog_entry_protocols_item import ModelCatalogEntryProtocolsItem
 from ..models.model_catalog_entry_source import ModelCatalogEntrySource
 from ..types import UNSET, Unset
@@ -49,6 +50,9 @@ class ModelCatalogEntry:
             context_tokens (Union[Unset, int]): 上下文长度；省略表示未知
             price (Union[Unset, ModelPrice]): 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
                 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
+            disabled_reason (Union[Unset, ModelCatalogEntryDisabledReason]): 停用原因：`upstream_missing`
+                表示模型同步发现上游已没有该模型而自动停用（管理员启用时清除）；手工停用或启用时省略
+            disabled_at (Union[Unset, datetime.datetime]): 自动停用的时间；没有 `disabled_reason` 时省略
      """
 
     id: str
@@ -64,6 +68,8 @@ class ModelCatalogEntry:
     updated_at: datetime.datetime
     context_tokens: Union[Unset, int] = UNSET
     price: Union[Unset, 'ModelPrice'] = UNSET
+    disabled_reason: Union[Unset, ModelCatalogEntryDisabledReason] = UNSET
+    disabled_at: Union[Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -105,6 +111,15 @@ class ModelCatalogEntry:
         if not isinstance(self.price, Unset):
             price = self.price.to_dict()
 
+        disabled_reason: Union[Unset, str] = UNSET
+        if not isinstance(self.disabled_reason, Unset):
+            disabled_reason = self.disabled_reason.value
+
+
+        disabled_at: Union[Unset, str] = UNSET
+        if not isinstance(self.disabled_at, Unset):
+            disabled_at = self.disabled_at.isoformat()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -125,6 +140,10 @@ class ModelCatalogEntry:
             field_dict["context_tokens"] = context_tokens
         if price is not UNSET:
             field_dict["price"] = price
+        if disabled_reason is not UNSET:
+            field_dict["disabled_reason"] = disabled_reason
+        if disabled_at is not UNSET:
+            field_dict["disabled_at"] = disabled_at
 
         return field_dict
 
@@ -185,6 +204,26 @@ class ModelCatalogEntry:
 
 
 
+        _disabled_reason = d.pop("disabled_reason", UNSET)
+        disabled_reason: Union[Unset, ModelCatalogEntryDisabledReason]
+        if isinstance(_disabled_reason,  Unset):
+            disabled_reason = UNSET
+        else:
+            disabled_reason = ModelCatalogEntryDisabledReason(_disabled_reason)
+
+
+
+
+        _disabled_at = d.pop("disabled_at", UNSET)
+        disabled_at: Union[Unset, datetime.datetime]
+        if isinstance(_disabled_at,  Unset):
+            disabled_at = UNSET
+        else:
+            disabled_at = isoparse(_disabled_at)
+
+
+
+
         model_catalog_entry = cls(
             id=id,
             provider_id=provider_id,
@@ -199,6 +238,8 @@ class ModelCatalogEntry:
             updated_at=updated_at,
             context_tokens=context_tokens,
             price=price,
+            disabled_reason=disabled_reason,
+            disabled_at=disabled_at,
         )
 
 

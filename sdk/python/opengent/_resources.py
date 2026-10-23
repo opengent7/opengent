@@ -143,6 +143,7 @@ from ._gen.models.model_catalog_entry_list import ModelCatalogEntryList
 from ._gen.models.model_gateway_account import ModelGatewayAccount
 from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
 from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnectionTestResult
+from ._gen.models.model_gateway_model_sync import ModelGatewayModelSync
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_list import ModelGatewayProviderList
 from ._gen.models.model_gateway_upstream_model_list import ModelGatewayUpstreamModelList
@@ -793,6 +794,10 @@ from ._gen.api.model_gateway.get_model_gateway_provider import (
     sync_detailed as _get_model_gateway_provider_sync,
     asyncio_detailed as _get_model_gateway_provider_async,
 )
+from ._gen.api.model_gateway.get_model_gateway_provider_model_sync import (
+    sync_detailed as _get_model_gateway_provider_model_sync_sync,
+    asyncio_detailed as _get_model_gateway_provider_model_sync_async,
+)
 from ._gen.api.model_gateway.list_model_catalog_entries import (
     sync_detailed as _list_model_catalog_entries_sync,
     asyncio_detailed as _list_model_catalog_entries_async,
@@ -808,6 +813,10 @@ from ._gen.api.model_gateway.list_model_gateway_provider_upstream_models import 
 from ._gen.api.model_gateway.list_model_gateway_providers import (
     sync_detailed as _list_model_gateway_providers_sync,
     asyncio_detailed as _list_model_gateway_providers_async,
+)
+from ._gen.api.model_gateway.sync_model_gateway_provider_models import (
+    sync_detailed as _sync_model_gateway_provider_models_sync,
+    asyncio_detailed as _sync_model_gateway_provider_models_async,
 )
 from ._gen.api.model_gateway.test_model_gateway_provider import (
     sync_detailed as _test_model_gateway_provider_sync,
@@ -2807,6 +2816,14 @@ class ModelGatewayResource:
             _get_model_gateway_provider_sync(provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
         )  # type: ignore[return-value]
 
+    def get_provider_model_sync(self, provider: str) -> ModelGatewayModelSync:
+        """getModelGatewayProviderModelSync（GET /model-gateway/providers/{provider}/model-sync）。"""
+        return _ok(
+            _get_model_gateway_provider_model_sync_sync(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def list_accounts(
         self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelGatewayAccountList:
@@ -2852,6 +2869,19 @@ class ModelGatewayResource:
                 client=self._c._raw,
                 page_size=page_size,
                 page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def sync_provider_models(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayModelSync:
+        """syncModelGatewayProviderModels（POST /model-gateway/providers/{provider}:sync-models）。"""
+        return _ok(
+            _sync_model_gateway_provider_models_sync(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
@@ -5635,6 +5665,14 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_provider_model_sync(self, provider: str) -> ModelGatewayModelSync:
+        """getModelGatewayProviderModelSync（GET /model-gateway/providers/{provider}/model-sync）。"""
+        return _ok(
+            await _get_model_gateway_provider_model_sync_async(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def list_accounts(
         self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelGatewayAccountList:
@@ -5680,6 +5718,19 @@ class AsyncModelGatewayResource:
                 client=self._c._raw,
                 page_size=page_size,
                 page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def sync_provider_models(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayModelSync:
+        """syncModelGatewayProviderModels（POST /model-gateway/providers/{provider}:sync-models）。"""
+        return _ok(
+            await _sync_model_gateway_provider_models_async(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
@@ -7118,6 +7169,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deleteModelGatewayProvider": ("DELETE", "/model-gateway/providers/{provider}"),
     "testModelGatewayProvider": ("POST", "/model-gateway/providers/{provider}:test"),
     "listModelGatewayProviderUpstreamModels": ("GET", "/model-gateway/providers/{provider}/upstream-models"),
+    "syncModelGatewayProviderModels": ("POST", "/model-gateway/providers/{provider}:sync-models"),
+    "getModelGatewayProviderModelSync": ("GET", "/model-gateway/providers/{provider}/model-sync"),
     "listModelGatewayAccounts": ("GET", "/model-gateway/providers/{provider}/accounts"),
     "createModelGatewayAccount": ("POST", "/model-gateway/providers/{provider}/accounts"),
     "getModelGatewayAccount": ("GET", "/model-gateway/providers/{provider}/accounts/{account}"),

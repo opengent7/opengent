@@ -25,6 +25,8 @@ type Querier interface {
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	// 回收完成：释放放置，记录回收快照；保留期截止时间在开始回收时按策略写入（SetArchiveExpiry）。
 	ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error)
+	// 上游已没有该模型时自动停用目录条目（只处理仍启用的条目）。
+	AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisableModelCatalogEntryParams) (ModelCatalogEntry, error)
 	ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRolloutParams) (RuntimeRollout, error)
 	// 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
 	ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error)
@@ -409,6 +411,8 @@ type Querier interface {
 	ListDesktopReleases(ctx context.Context, arg ListDesktopReleasesParams) ([]DesktopRelease, error)
 	// 直接注入方式的供应商（租户关闭"允许直接注入"前检查）。
 	ListDirectModelProviderIDs(ctx context.Context, tenantID string) ([]string, error)
+	// 到期的定期同步（平台作用域，跨租户）：开启同步、连接启用、从未同步或上次尝试早于 due_before。
+	ListDueModelSyncProviders(ctx context.Context, arg ListDueModelSyncProvidersParams) ([]ListDueModelSyncProvidersRow, error)
 	// 拦截记录，按最近一次出现倒序游标分页。owner_id / project_ids 用于成员与项目管理员的可见范围；为空表示不限制。
 	ListEgressBlocks(ctx context.Context, arg ListEgressBlocksParams) ([]EgressBlock, error)
 	// 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
@@ -464,7 +468,11 @@ type Querier interface {
 	ListMcpServers(ctx context.Context, tenantID string) ([]McpServer, error)
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
+	// 连接的目录中已有的后端模型（计算"上游有、目录没有"）。
+	ListModelCatalogBackendModels(ctx context.Context, arg ListModelCatalogBackendModelsParams) ([]string, error)
 	ListModelCatalogEntries(ctx context.Context, arg ListModelCatalogEntriesParams) ([]ModelCatalogEntry, error)
+	// 同步比对用的目录条目（锁定，避免与管理员的修改交错）。
+	ListModelCatalogEntriesForSync(ctx context.Context, arg ListModelCatalogEntriesForSyncParams) ([]ListModelCatalogEntriesForSyncRow, error)
 	ListModelGatewayAccountSecretIDs(ctx context.Context, arg ListModelGatewayAccountSecretIDsParams) ([]string, error)
 	ListModelGatewayAccounts(ctx context.Context, arg ListModelGatewayAccountsParams) ([]ListModelGatewayAccountsRow, error)
 	// 模型网关：自有供应商配置 / 外部连接、账户与模型目录（M6 L 阶段 1，plan-model-gateway-plugins.md §5.1）。
@@ -679,6 +687,8 @@ type Querier interface {
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
 	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error
+	// 记录一次同步尝试。models 为空（失败）时保留上一次成功读取的模型列表与时间。
+	RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error)
 	// 节点回报指令结果。operation_id 中带有发送时的 attempts，只接受当前这一次发送的结果；
 	// 并且只接受实例放置在该节点上的操作（平台作用域，按节点限定）。
 	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)

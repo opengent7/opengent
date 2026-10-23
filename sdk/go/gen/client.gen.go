@@ -621,6 +621,24 @@ func (e CreateModelGatewayProviderRequestConversion) Valid() bool {
 	}
 }
 
+// Defines values for CreateModelGatewayProviderRequestModelSync.
+const (
+	CreateModelGatewayProviderRequestModelSyncOff CreateModelGatewayProviderRequestModelSync = "off"
+	CreateModelGatewayProviderRequestModelSyncOn  CreateModelGatewayProviderRequestModelSync = "on"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestModelSync enum.
+func (e CreateModelGatewayProviderRequestModelSync) Valid() bool {
+	switch e {
+	case CreateModelGatewayProviderRequestModelSyncOff:
+		return true
+	case CreateModelGatewayProviderRequestModelSyncOn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateModelGatewayProviderRequestPluginKey.
 const (
 	CreateModelGatewayProviderRequestPluginKeyCliproxyapi CreateModelGatewayProviderRequestPluginKey = "cliproxyapi"
@@ -1644,6 +1662,21 @@ func (e McpStdioInstallType) Valid() bool {
 	}
 }
 
+// Defines values for ModelCatalogEntryDisabledReason.
+const (
+	UpstreamMissing ModelCatalogEntryDisabledReason = "upstream_missing"
+)
+
+// Valid indicates whether the value is a known member of the ModelCatalogEntryDisabledReason enum.
+func (e ModelCatalogEntryDisabledReason) Valid() bool {
+	switch e {
+	case UpstreamMissing:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelCatalogEntryProtocols.
 const (
 	ModelCatalogEntryProtocolsAnthropic ModelCatalogEntryProtocols = "anthropic"
@@ -1782,6 +1815,42 @@ func (e ModelGatewayConnectionTestResultErrorClass) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayModelSyncAutoDisableSkipped.
+const (
+	ModelGatewayModelSyncAutoDisableSkippedEmpty     ModelGatewayModelSyncAutoDisableSkipped = "empty"
+	ModelGatewayModelSyncAutoDisableSkippedTruncated ModelGatewayModelSyncAutoDisableSkipped = "truncated"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayModelSyncAutoDisableSkipped enum.
+func (e ModelGatewayModelSyncAutoDisableSkipped) Valid() bool {
+	switch e {
+	case ModelGatewayModelSyncAutoDisableSkippedEmpty:
+		return true
+	case ModelGatewayModelSyncAutoDisableSkippedTruncated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayModelSyncModelSync.
+const (
+	ModelGatewayModelSyncModelSyncOff ModelGatewayModelSyncModelSync = "off"
+	ModelGatewayModelSyncModelSyncOn  ModelGatewayModelSyncModelSync = "on"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayModelSyncModelSync enum.
+func (e ModelGatewayModelSyncModelSync) Valid() bool {
+	switch e {
+	case ModelGatewayModelSyncModelSyncOff:
+		return true
+	case ModelGatewayModelSyncModelSyncOn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayProviderConversion.
 const (
 	ModelGatewayProviderConversionBackend  ModelGatewayProviderConversion = "backend"
@@ -1794,6 +1863,24 @@ func (e ModelGatewayProviderConversion) Valid() bool {
 	case ModelGatewayProviderConversionBackend:
 		return true
 	case ModelGatewayProviderConversionOpengent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderModelSync.
+const (
+	ModelGatewayProviderModelSyncOff ModelGatewayProviderModelSync = "off"
+	ModelGatewayProviderModelSyncOn  ModelGatewayProviderModelSync = "on"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderModelSync enum.
+func (e ModelGatewayProviderModelSync) Valid() bool {
+	switch e {
+	case ModelGatewayProviderModelSyncOff:
+		return true
+	case ModelGatewayProviderModelSyncOn:
 		return true
 	default:
 		return false
@@ -1881,6 +1968,63 @@ func (e ModelGatewayProviderUpstreamProvider) Valid() bool {
 	case ModelGatewayProviderUpstreamProviderOpenai:
 		return true
 	case ModelGatewayProviderUpstreamProviderOpenaiCompatible:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewaySyncResult.
+const (
+	ModelGatewaySyncResultAuth                ModelGatewaySyncResult = "auth"
+	ModelGatewaySyncResultBadRequest          ModelGatewaySyncResult = "bad_request"
+	ModelGatewaySyncResultDisabled            ModelGatewaySyncResult = "disabled"
+	ModelGatewaySyncResultGatewayUnavailable  ModelGatewaySyncResult = "gateway_unavailable"
+	ModelGatewaySyncResultInternal            ModelGatewaySyncResult = "internal"
+	ModelGatewaySyncResultNoAddress           ModelGatewaySyncResult = "no_address"
+	ModelGatewaySyncResultNoCredential        ModelGatewaySyncResult = "no_credential"
+	ModelGatewaySyncResultOk                  ModelGatewaySyncResult = "ok"
+	ModelGatewaySyncResultPluginUnavailable   ModelGatewaySyncResult = "plugin_unavailable"
+	ModelGatewaySyncResultRateLimited         ModelGatewaySyncResult = "rate_limited"
+	ModelGatewaySyncResultTimeout             ModelGatewaySyncResult = "timeout"
+	ModelGatewaySyncResultUnhealthy           ModelGatewaySyncResult = "unhealthy"
+	ModelGatewaySyncResultUnsupported         ModelGatewaySyncResult = "unsupported"
+	ModelGatewaySyncResultUpstreamHttp        ModelGatewaySyncResult = "upstream_http"
+	ModelGatewaySyncResultUpstreamUnreachable ModelGatewaySyncResult = "upstream_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewaySyncResult enum.
+func (e ModelGatewaySyncResult) Valid() bool {
+	switch e {
+	case ModelGatewaySyncResultAuth:
+		return true
+	case ModelGatewaySyncResultBadRequest:
+		return true
+	case ModelGatewaySyncResultDisabled:
+		return true
+	case ModelGatewaySyncResultGatewayUnavailable:
+		return true
+	case ModelGatewaySyncResultInternal:
+		return true
+	case ModelGatewaySyncResultNoAddress:
+		return true
+	case ModelGatewaySyncResultNoCredential:
+		return true
+	case ModelGatewaySyncResultOk:
+		return true
+	case ModelGatewaySyncResultPluginUnavailable:
+		return true
+	case ModelGatewaySyncResultRateLimited:
+		return true
+	case ModelGatewaySyncResultTimeout:
+		return true
+	case ModelGatewaySyncResultUnhealthy:
+		return true
+	case ModelGatewaySyncResultUnsupported:
+		return true
+	case ModelGatewaySyncResultUpstreamHttp:
+		return true
+	case ModelGatewaySyncResultUpstreamUnreachable:
 		return true
 	default:
 		return false
@@ -3705,6 +3849,24 @@ func (e UpdateModelGatewayProviderRequestConversion) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelGatewayProviderRequestModelSync.
+const (
+	UpdateModelGatewayProviderRequestModelSyncOff UpdateModelGatewayProviderRequestModelSync = "off"
+	UpdateModelGatewayProviderRequestModelSyncOn  UpdateModelGatewayProviderRequestModelSync = "on"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestModelSync enum.
+func (e UpdateModelGatewayProviderRequestModelSync) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestModelSyncOff:
+		return true
+	case UpdateModelGatewayProviderRequestModelSyncOn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelGatewayProviderRequestStatus.
 const (
 	UpdateModelGatewayProviderRequestStatusActive   UpdateModelGatewayProviderRequestStatus = "active"
@@ -5079,7 +5241,10 @@ type CreateModelGatewayAccountRequestStatus string
 // CreateModelGatewayProviderRequest defines model for CreateModelGatewayProviderRequest.
 type CreateModelGatewayProviderRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
-	BackendVersion    *string   `json:"backend_version,omitempty"`
+
+	// AutoDisableMissing 同步时自动停用上游已没有的模型对应的目录条目
+	AutoDisableMissing *bool   `json:"auto_disable_missing,omitempty"`
+	BackendVersion     *string `json:"backend_version,omitempty"`
 
 	// Conversion 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
 	Conversion       *CreateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
@@ -5092,12 +5257,15 @@ type CreateModelGatewayProviderRequest struct {
 	InferenceBaseUrl *string `json:"inference_base_url,omitempty"`
 
 	// ManagementApiKey 与 `management_base_url` 同时提供；只写不读，与推理凭据分开保存
-	ManagementApiKey  *string                                    `json:"management_api_key,omitempty"`
-	ManagementBaseUrl *string                                    `json:"management_base_url,omitempty"`
-	Name              string                                     `json:"name"`
-	PluginKey         CreateModelGatewayProviderRequestPluginKey `json:"plugin_key"`
-	Status            *CreateModelGatewayProviderRequestStatus   `json:"status,omitempty"`
-	UpstreamBaseUrl   *string                                    `json:"upstream_base_url,omitempty"`
+	ManagementApiKey  *string `json:"management_api_key,omitempty"`
+	ManagementBaseUrl *string `json:"management_base_url,omitempty"`
+
+	// ModelSync 是否定期同步上游模型列表
+	ModelSync       *CreateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
+	Name            string                                      `json:"name"`
+	PluginKey       CreateModelGatewayProviderRequestPluginKey  `json:"plugin_key"`
+	Status          *CreateModelGatewayProviderRequestStatus    `json:"status,omitempty"`
+	UpstreamBaseUrl *string                                     `json:"upstream_base_url,omitempty"`
 
 	// UpstreamProvider 自有类型必填
 	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
@@ -5105,6 +5273,9 @@ type CreateModelGatewayProviderRequest struct {
 
 // CreateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
 type CreateModelGatewayProviderRequestConversion string
+
+// CreateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
+type CreateModelGatewayProviderRequestModelSync string
 
 // CreateModelGatewayProviderRequestPluginKey defines model for CreateModelGatewayProviderRequest.PluginKey.
 type CreateModelGatewayProviderRequestPluginKey string
@@ -6214,9 +6385,15 @@ type ModelCatalogEntry struct {
 	// ContextTokens 上下文长度；省略表示未知
 	ContextTokens *int64    `json:"context_tokens,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
-	DisplayName   string    `json:"display_name"`
-	Enabled       bool      `json:"enabled"`
-	Id            string    `json:"id"`
+
+	// DisabledAt 自动停用的时间；没有 `disabled_reason` 时省略
+	DisabledAt *time.Time `json:"disabled_at,omitempty"`
+
+	// DisabledReason 停用原因：`upstream_missing` 表示模型同步发现上游已没有该模型而自动停用（管理员启用时清除）；手工停用或启用时省略
+	DisabledReason *ModelCatalogEntryDisabledReason `json:"disabled_reason,omitempty"`
+	DisplayName    string                           `json:"display_name"`
+	Enabled        bool                             `json:"enabled"`
+	Id             string                           `json:"id"`
 
 	// ModelSlug 对外模型名
 	ModelSlug string `json:"model_slug"`
@@ -6229,6 +6406,9 @@ type ModelCatalogEntry struct {
 	Source     ModelCatalogEntrySource      `json:"source"`
 	UpdatedAt  time.Time                    `json:"updated_at"`
 }
+
+// ModelCatalogEntryDisabledReason 停用原因：`upstream_missing` 表示模型同步发现上游已没有该模型而自动停用（管理员启用时清除）；手工停用或启用时省略
+type ModelCatalogEntryDisabledReason string
 
 // ModelCatalogEntryProtocols defines model for ModelCatalogEntry.Protocols.
 type ModelCatalogEntryProtocols string
@@ -6309,10 +6489,46 @@ type ModelGatewayConnectionTestResult struct {
 // `plugin_unavailable` Gateway 没有注册该插件、`internal` Gateway 内部错误。
 type ModelGatewayConnectionTestResultErrorClass string
 
+// ModelGatewayModelSync 连接的模型同步状态或一次同步的结果（不含上游原始响应、地址与凭据）。
+type ModelGatewayModelSync struct {
+	// Addable 上游有、目录中没有对应 `backend_model` 的模型（按上游顺序）；添加仍需管理员确认
+	Addable            []ModelGatewayUpstreamModel `json:"addable"`
+	AutoDisableMissing bool                        `json:"auto_disable_missing"`
+
+	// AutoDisableSkipped 只在 `:sync-models` 的响应中：连接开启了自动停用，但上游列表被截断或为空，本次没有自动停用
+	AutoDisableSkipped *ModelGatewayModelSyncAutoDisableSkipped `json:"auto_disable_skipped,omitempty"`
+
+	// DisabledEntries 只在 `:sync-models` 的响应中：本次自动停用的目录条目
+	DisabledEntries *[]ModelGatewaySyncDisabledEntry `json:"disabled_entries,omitempty"`
+
+	// LastSyncedAt 最近一次同步尝试的时间；从未同步时省略
+	LastSyncedAt *time.Time                     `json:"last_synced_at,omitempty"`
+	ModelSync    ModelGatewayModelSyncModelSync `json:"model_sync"`
+
+	// ModelsCheckedAt 最近一次成功读取上游模型列表的时间（`addable` 依据的列表）；从未成功时省略
+	ModelsCheckedAt *time.Time `json:"models_checked_at,omitempty"`
+
+	// Result 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway 不可达；其余为读取上游模型列表失败的分类，取值与含义同
+	// `ModelGatewayConnectionTestResult.error_class`。只有类别，不含上游正文。
+	Result *ModelGatewaySyncResult `json:"result,omitempty"`
+
+	// Truncated 上次成功读取的上游列表多于 500 个模型，只保存了前 500 个（此时不自动停用）
+	Truncated bool `json:"truncated"`
+}
+
+// ModelGatewayModelSyncAutoDisableSkipped 只在 `:sync-models` 的响应中：连接开启了自动停用，但上游列表被截断或为空，本次没有自动停用
+type ModelGatewayModelSyncAutoDisableSkipped string
+
+// ModelGatewayModelSyncModelSync defines model for ModelGatewayModelSync.ModelSync.
+type ModelGatewayModelSyncModelSync string
+
 // ModelGatewayProvider 模型网关的自有供应商配置或外部模型网关连接（plan-model-gateway-plugins.md §5.1）。凭据只返回末 4 位。
 type ModelGatewayProvider struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
 	AllowedProjectIds []string `json:"allowed_project_ids"`
+
+	// AutoDisableMissing 同步时把上游已没有的模型对应的目录条目自动停用（上游重新出现时不自动启用）
+	AutoDisableMissing bool `json:"auto_disable_missing"`
 
 	// BackendVersion 外部后端版本
 	BackendVersion string `json:"backend_version"`
@@ -6331,10 +6547,20 @@ type ModelGatewayProvider struct {
 	// InferenceKeyLast4 外部连接推理凭据的末 4 位；自有类型为空
 	InferenceKeyLast4 string `json:"inference_key_last4"`
 
+	// LastSyncResult 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway 不可达；其余为读取上游模型列表失败的分类，取值与含义同
+	// `ModelGatewayConnectionTestResult.error_class`。只有类别，不含上游正文。
+	LastSyncResult *ModelGatewaySyncResult `json:"last_sync_result,omitempty"`
+
+	// LastSyncedAt 最近一次同步尝试的时间（定期或手动）；从未同步时省略
+	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
+
 	// ManagementBaseUrl 外部连接的管理地址；为空表示没有管理连接
 	ManagementBaseUrl  string `json:"management_base_url"`
 	ManagementKeyLast4 string `json:"management_key_last4"`
-	Name               string `json:"name"`
+
+	// ModelSync 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6 小时）；同步不新增目录条目
+	ModelSync ModelGatewayProviderModelSync `json:"model_sync"`
+	Name      string                        `json:"name"`
 
 	// PluginKey `opengent` 为自有内核（一方插件），其余为外部 connector
 	PluginKey ModelGatewayProviderPluginKey `json:"plugin_key"`
@@ -6355,6 +6581,9 @@ type ModelGatewayProvider struct {
 // ModelGatewayProviderConversion 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
 type ModelGatewayProviderConversion string
 
+// ModelGatewayProviderModelSync 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6 小时）；同步不新增目录条目
+type ModelGatewayProviderModelSync string
+
 // ModelGatewayProviderPluginKey `opengent` 为自有内核（一方插件），其余为外部 connector
 type ModelGatewayProviderPluginKey string
 
@@ -6372,6 +6601,17 @@ type ModelGatewayProviderList struct {
 	Items         []ModelGatewayProvider `json:"items"`
 	NextPageToken *string                `json:"next_page_token,omitempty"`
 }
+
+// ModelGatewaySyncDisabledEntry defines model for ModelGatewaySyncDisabledEntry.
+type ModelGatewaySyncDisabledEntry struct {
+	BackendModel string `json:"backend_model"`
+	Id           string `json:"id"`
+	ModelSlug    string `json:"model_slug"`
+}
+
+// ModelGatewaySyncResult 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway 不可达；其余为读取上游模型列表失败的分类，取值与含义同
+// `ModelGatewayConnectionTestResult.error_class`。只有类别，不含上游正文。
+type ModelGatewaySyncResult string
 
 // ModelGatewayUpstreamModel defines model for ModelGatewayUpstreamModel.
 type ModelGatewayUpstreamModel struct {
@@ -8100,7 +8340,10 @@ type UpdateModelGatewayAccountRequestStatus string
 // UpdateModelGatewayProviderRequest defines model for UpdateModelGatewayProviderRequest.
 type UpdateModelGatewayProviderRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
-	BackendVersion    *string   `json:"backend_version,omitempty"`
+
+	// AutoDisableMissing 同步时自动停用上游已没有的模型对应的目录条目
+	AutoDisableMissing *bool   `json:"auto_disable_missing,omitempty"`
+	BackendVersion     *string `json:"backend_version,omitempty"`
 
 	// Conversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
 	Conversion       *UpdateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
@@ -8110,14 +8353,20 @@ type UpdateModelGatewayProviderRequest struct {
 	ManagementApiKey *string                                      `json:"management_api_key,omitempty"`
 
 	// ManagementBaseUrl 设为空串（且不提供 `management_api_key`）即移除管理连接
-	ManagementBaseUrl *string                                  `json:"management_base_url,omitempty"`
-	Name              *string                                  `json:"name,omitempty"`
-	Status            *UpdateModelGatewayProviderRequestStatus `json:"status,omitempty"`
-	UpstreamBaseUrl   *string                                  `json:"upstream_base_url,omitempty"`
+	ManagementBaseUrl *string `json:"management_base_url,omitempty"`
+
+	// ModelSync 是否定期同步上游模型列表
+	ModelSync       *UpdateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
+	Name            *string                                     `json:"name,omitempty"`
+	Status          *UpdateModelGatewayProviderRequestStatus    `json:"status,omitempty"`
+	UpstreamBaseUrl *string                                     `json:"upstream_base_url,omitempty"`
 }
 
 // UpdateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
 type UpdateModelGatewayProviderRequestConversion string
+
+// UpdateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
+type UpdateModelGatewayProviderRequestModelSync string
 
 // UpdateModelGatewayProviderRequestStatus defines model for UpdateModelGatewayProviderRequest.Status.
 type UpdateModelGatewayProviderRequestStatus string
@@ -9404,6 +9653,12 @@ type UpdateModelGatewayAccountParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetModelGatewayProviderModelSyncParams defines parameters for GetModelGatewayProviderModelSync.
+type GetModelGatewayProviderModelSyncParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelCatalogEntriesParams defines parameters for ListModelCatalogEntries.
 type ListModelCatalogEntriesParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -9450,6 +9705,15 @@ type UpdateModelCatalogEntryParams struct {
 
 // ListModelGatewayProviderUpstreamModelsParams defines parameters for ListModelGatewayProviderUpstreamModels.
 type ListModelGatewayProviderUpstreamModelsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// SyncModelGatewayProviderModelsParams defines parameters for SyncModelGatewayProviderModels.
+type SyncModelGatewayProviderModelsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -12858,6 +13122,15 @@ type ClientInterface interface {
 	// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
 	UpdateModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, body UpdateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetModelGatewayProviderModelSync 连接的模型同步状态
+	//
+	// 租户管理员。返回上次同步的时间与结果，以及按上次成功读取的上游模型列表实时计算的"上游有、目录没有"的模型（`addable`，按上游顺序）：
+	// 管理员添加目录条目后不需要重新同步即从列表中消失。从未成功同步时 `addable` 为空、省略 `models_checked_at`。不调用 Gateway。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/model-sync (the `GetModelGatewayProviderModelSync` operationId).
+	GetModelGatewayProviderModelSync(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderModelSyncParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListModelCatalogEntries 供应商配置的模型目录
 	//
 	// 租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
@@ -12933,6 +13206,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/upstream-models (the `ListModelGatewayProviderUpstreamModels` operationId).
 	ListModelGatewayProviderUpstreamModels(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SyncModelGatewayProviderModels 立即同步连接的上游模型列表
+	//
+	// 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
+	// 定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
+	// 目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
+	// 已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
+	// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+	// 上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
+	// `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
+	// `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:sync-models (the `SyncModelGatewayProviderModels` operationId).
+	SyncModelGatewayProviderModels(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// TestModelGatewayProvider 测试模型网关连接
 	//
@@ -18504,6 +18791,25 @@ func (c *Client) UpdateModelGatewayAccount(ctx context.Context, provider ModelGa
 	return c.Client.Do(req)
 }
 
+// GetModelGatewayProviderModelSync 连接的模型同步状态
+//
+// 租户管理员。返回上次同步的时间与结果，以及按上次成功读取的上游模型列表实时计算的"上游有、目录没有"的模型（`addable`，按上游顺序）：
+// 管理员添加目录条目后不需要重新同步即从列表中消失。从未成功同步时 `addable` 为空、省略 `models_checked_at`。不调用 Gateway。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/model-sync (the `GetModelGatewayProviderModelSync` operationId).
+func (c *Client) GetModelGatewayProviderModelSync(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderModelSyncParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayProviderModelSyncRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListModelCatalogEntries 供应商配置的模型目录
 //
 // 租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
@@ -18650,6 +18956,30 @@ func (c *Client) UpdateModelCatalogEntry(ctx context.Context, provider ModelGate
 // Corresponds with GET /model-gateway/providers/{provider}/upstream-models (the `ListModelGatewayProviderUpstreamModels` operationId).
 func (c *Client) ListModelGatewayProviderUpstreamModels(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListModelGatewayProviderUpstreamModelsRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SyncModelGatewayProviderModels 立即同步连接的上游模型列表
+//
+// 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
+// 定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
+// 目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
+// 已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
+// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+// 上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
+// `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
+// `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+//
+// Corresponds with POST /model-gateway/providers/{provider}:sync-models (the `SyncModelGatewayProviderModels` operationId).
+func (c *Client) SyncModelGatewayProviderModels(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSyncModelGatewayProviderModelsRequest(c.Server, provider, params)
 	if err != nil {
 		return nil, err
 	}
@@ -30563,6 +30893,53 @@ func NewUpdateModelGatewayAccountRequestWithBody(server string, provider ModelGa
 	return req, nil
 }
 
+// NewGetModelGatewayProviderModelSyncRequest constructs an http.Request for the GetModelGatewayProviderModelSync method
+func NewGetModelGatewayProviderModelSyncRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderModelSyncParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/model-sync", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelCatalogEntriesRequest constructs an http.Request for the ListModelCatalogEntries method
 func NewListModelCatalogEntriesRequest(server string, provider ModelGatewayProviderPath, params *ListModelCatalogEntriesParams) (*http.Request, error) {
 	var err error
@@ -30958,6 +31335,64 @@ func NewListModelGatewayProviderUpstreamModelsRequest(server string, provider Mo
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewSyncModelGatewayProviderModelsRequest constructs an http.Request for the SyncModelGatewayProviderModels method
+func NewSyncModelGatewayProviderModelsRequest(server string, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderModelsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s:sync-models", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
 
 	}
 
@@ -41666,6 +42101,17 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
 	UpdateModelGatewayAccountWithResponse(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, body UpdateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayAccountResp, error)
 
+	// GetModelGatewayProviderModelSyncWithResponse 连接的模型同步状态
+	//
+	// 租户管理员。返回上次同步的时间与结果，以及按上次成功读取的上游模型列表实时计算的"上游有、目录没有"的模型（`addable`，按上游顺序）：
+	// 管理员添加目录条目后不需要重新同步即从列表中消失。从未成功同步时 `addable` 为空、省略 `models_checked_at`。不调用 Gateway。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/model-sync (the `GetModelGatewayProviderModelSync` operationId).
+	GetModelGatewayProviderModelSyncWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderModelSyncParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderModelSyncResp, error)
+
 	// ListModelCatalogEntriesWithResponse 供应商配置的模型目录
 	//
 	// 租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
@@ -41749,6 +42195,22 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/upstream-models (the `ListModelGatewayProviderUpstreamModels` operationId).
 	ListModelGatewayProviderUpstreamModelsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayProviderUpstreamModelsResp, error)
+
+	// SyncModelGatewayProviderModelsWithResponse 立即同步连接的上游模型列表
+	//
+	// 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
+	// 定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
+	// 目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
+	// 已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
+	// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+	// 上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
+	// `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
+	// `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:sync-models (the `SyncModelGatewayProviderModels` operationId).
+	SyncModelGatewayProviderModelsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderModelsParams, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderModelsResp, error)
 
 	// TestModelGatewayProviderWithResponse 测试模型网关连接
 	//
@@ -52687,6 +53149,68 @@ func (r UpdateModelGatewayAccountResp) ContentType() string {
 	return ""
 }
 
+type GetModelGatewayProviderModelSyncResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayModelSync
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayProviderModelSyncResp) GetJSON200() *ModelGatewayModelSync {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayProviderModelSyncResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayProviderModelSyncResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayProviderModelSyncResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayProviderModelSyncResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayProviderModelSyncResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayProviderModelSyncResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayProviderModelSyncResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListModelCatalogEntriesResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -53088,6 +53612,75 @@ func (r ListModelGatewayProviderUpstreamModelsResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListModelGatewayProviderUpstreamModelsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SyncModelGatewayProviderModelsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayModelSync
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SyncModelGatewayProviderModelsResp) GetJSON200() *ModelGatewayModelSync {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SyncModelGatewayProviderModelsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SyncModelGatewayProviderModelsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SyncModelGatewayProviderModelsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SyncModelGatewayProviderModelsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r SyncModelGatewayProviderModelsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SyncModelGatewayProviderModelsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SyncModelGatewayProviderModelsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SyncModelGatewayProviderModelsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -66041,6 +66634,23 @@ func (c *ClientWithResponses) UpdateModelGatewayAccountWithResponse(ctx context.
 	return ParseUpdateModelGatewayAccountResp(rsp)
 }
 
+// GetModelGatewayProviderModelSyncWithResponse 连接的模型同步状态
+//
+// 租户管理员。返回上次同步的时间与结果，以及按上次成功读取的上游模型列表实时计算的"上游有、目录没有"的模型（`addable`，按上游顺序）：
+// 管理员添加目录条目后不需要重新同步即从列表中消失。从未成功同步时 `addable` 为空、省略 `models_checked_at`。不调用 Gateway。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/model-sync (the `GetModelGatewayProviderModelSync` operationId).
+func (c *ClientWithResponses) GetModelGatewayProviderModelSyncWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderModelSyncParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderModelSyncResp, error) {
+	rsp, err := c.GetModelGatewayProviderModelSync(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayProviderModelSyncResp(rsp)
+}
+
 // ListModelCatalogEntriesWithResponse 供应商配置的模型目录
 //
 // 租户管理员。列出管理员发布到模型目录的后端模型；上游有哪些模型见 `listModelGatewayProviderUpstreamModels`（不自动写入目录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
@@ -66171,6 +66781,28 @@ func (c *ClientWithResponses) ListModelGatewayProviderUpstreamModelsWithResponse
 		return nil, err
 	}
 	return ParseListModelGatewayProviderUpstreamModelsResp(rsp)
+}
+
+// SyncModelGatewayProviderModelsWithResponse 立即同步连接的上游模型列表
+//
+// 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
+// 定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
+// 目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
+// 已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
+// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+// 上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
+// `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
+// `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}:sync-models (the `SyncModelGatewayProviderModels` operationId).
+func (c *ClientWithResponses) SyncModelGatewayProviderModelsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderModelsParams, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderModelsResp, error) {
+	rsp, err := c.SyncModelGatewayProviderModels(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSyncModelGatewayProviderModelsResp(rsp)
 }
 
 // TestModelGatewayProviderWithResponse 测试模型网关连接
@@ -76350,6 +76982,53 @@ func ParseUpdateModelGatewayAccountResp(rsp *http.Response) (*UpdateModelGateway
 	return response, nil
 }
 
+// ParseGetModelGatewayProviderModelSyncResp parses an HTTP response from a GetModelGatewayProviderModelSyncWithResponse call
+func ParseGetModelGatewayProviderModelSyncResp(rsp *http.Response) (*GetModelGatewayProviderModelSyncResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayProviderModelSyncResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayModelSync
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListModelCatalogEntriesResp parses an HTTP response from a ListModelCatalogEntriesWithResponse call
 func ParseListModelCatalogEntriesResp(rsp *http.Response) (*ListModelCatalogEntriesResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -76632,6 +77311,60 @@ func ParseListModelGatewayProviderUpstreamModelsResp(rsp *http.Response) (*ListM
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ModelGatewayUpstreamModelList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSyncModelGatewayProviderModelsResp parses an HTTP response from a SyncModelGatewayProviderModelsWithResponse call
+func ParseSyncModelGatewayProviderModelsResp(rsp *http.Response) (*SyncModelGatewayProviderModelsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SyncModelGatewayProviderModelsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayModelSync
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

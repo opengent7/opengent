@@ -17,6 +17,9 @@ from attrs import field as _attrs_field
 from ..models.update_model_gateway_provider_request_conversion import (
     UpdateModelGatewayProviderRequestConversion,
 )
+from ..models.update_model_gateway_provider_request_model_sync import (
+    UpdateModelGatewayProviderRequestModelSync,
+)
 from ..models.update_model_gateway_provider_request_status import (
     UpdateModelGatewayProviderRequestStatus,
 )
@@ -41,6 +44,8 @@ class UpdateModelGatewayProviderRequest:
             external_scope_ref (Union[Unset, str]):
             status (Union[Unset, UpdateModelGatewayProviderRequestStatus]):
             allowed_project_ids (Union[Unset, list[str]]):
+            model_sync (Union[Unset, UpdateModelGatewayProviderRequestModelSync]): 是否定期同步上游模型列表
+            auto_disable_missing (Union[Unset, bool]): 同步时自动停用上游已没有的模型对应的目录条目
      """
 
     conversion: Union[Unset, UpdateModelGatewayProviderRequestConversion] = UNSET
@@ -54,6 +59,8 @@ class UpdateModelGatewayProviderRequest:
     external_scope_ref: Union[Unset, str] = UNSET
     status: Union[Unset, UpdateModelGatewayProviderRequestStatus] = UNSET
     allowed_project_ids: Union[Unset, list[str]] = UNSET
+    model_sync: Union[Unset, UpdateModelGatewayProviderRequestModelSync] = UNSET
+    auto_disable_missing: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -93,6 +100,13 @@ class UpdateModelGatewayProviderRequest:
 
 
 
+        model_sync: Union[Unset, str] = UNSET
+        if not isinstance(self.model_sync, Unset):
+            model_sync = self.model_sync.value
+
+
+        auto_disable_missing = self.auto_disable_missing
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -120,6 +134,10 @@ class UpdateModelGatewayProviderRequest:
             field_dict["status"] = status
         if allowed_project_ids is not UNSET:
             field_dict["allowed_project_ids"] = allowed_project_ids
+        if model_sync is not UNSET:
+            field_dict["model_sync"] = model_sync
+        if auto_disable_missing is not UNSET:
+            field_dict["auto_disable_missing"] = auto_disable_missing
 
         return field_dict
 
@@ -167,6 +185,18 @@ class UpdateModelGatewayProviderRequest:
         allowed_project_ids = cast(list[str], d.pop("allowed_project_ids", UNSET))
 
 
+        _model_sync = d.pop("model_sync", UNSET)
+        model_sync: Union[Unset, UpdateModelGatewayProviderRequestModelSync]
+        if isinstance(_model_sync,  Unset):
+            model_sync = UNSET
+        else:
+            model_sync = UpdateModelGatewayProviderRequestModelSync(_model_sync)
+
+
+
+
+        auto_disable_missing = d.pop("auto_disable_missing", UNSET)
+
         update_model_gateway_provider_request = cls(
             conversion=conversion,
             name=name,
@@ -179,6 +209,8 @@ class UpdateModelGatewayProviderRequest:
             external_scope_ref=external_scope_ref,
             status=status,
             allowed_project_ids=allowed_project_ids,
+            model_sync=model_sync,
+            auto_disable_missing=auto_disable_missing,
         )
 
 

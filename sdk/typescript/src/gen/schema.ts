@@ -3776,6 +3776,67 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/providers/{provider}:sync-models": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 立即同步连接的上游模型列表
+     * @description 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
+     *     定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
+     *     目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
+     *     已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
+     *     `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+     *     上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
+     *     `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
+     *     `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+     */
+    post: operations["syncModelGatewayProviderModels"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}/model-sync": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 连接的模型同步状态
+     * @description 租户管理员。返回上次同步的时间与结果，以及按上次成功读取的上游模型列表实时计算的"上游有、目录没有"的模型（`addable`，按上游顺序）：
+     *     管理员添加目录条目后不需要重新同步即从列表中消失。从未成功同步时 `addable` 为空、省略 `models_checked_at`。不调用 Gateway。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+     */
+    get: operations["getModelGatewayProviderModelSync"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}/accounts": {
     parameters: {
       query?: never;
@@ -7843,6 +7904,23 @@ export interface components {
       status: "active" | "disabled";
       /** @description 可用的项目；空表示全部项目 */
       allowed_project_ids: string[];
+      /**
+       * @description 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6 小时）；同步不新增目录条目
+       * @default off
+       * @enum {string}
+       */
+      model_sync: "off" | "on";
+      /**
+       * @description 同步时把上游已没有的模型对应的目录条目自动停用（上游重新出现时不自动启用）
+       * @default false
+       */
+      auto_disable_missing: boolean;
+      /**
+       * Format: date-time
+       * @description 最近一次同步尝试的时间（定期或手动）；从未同步时省略
+       */
+      last_synced_at?: string;
+      last_sync_result?: components["schemas"]["ModelGatewaySyncResult"];
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
@@ -7917,6 +7995,60 @@ export interface components {
        */
       context_tokens?: number;
     };
+    /**
+     * @description 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway 不可达；其余为读取上游模型列表失败的分类，取值与含义同
+     *     `ModelGatewayConnectionTestResult.error_class`。只有类别，不含上游正文。
+     * @enum {string}
+     */
+    ModelGatewaySyncResult:
+      | "ok"
+      | "auth"
+      | "rate_limited"
+      | "upstream_http"
+      | "upstream_unreachable"
+      | "timeout"
+      | "bad_request"
+      | "unsupported"
+      | "unhealthy"
+      | "disabled"
+      | "no_credential"
+      | "no_address"
+      | "plugin_unavailable"
+      | "internal"
+      | "gateway_unavailable";
+    /** @description 连接的模型同步状态或一次同步的结果（不含上游原始响应、地址与凭据）。 */
+    ModelGatewayModelSync: {
+      /** @enum {string} */
+      model_sync: "off" | "on";
+      auto_disable_missing: boolean;
+      /**
+       * Format: date-time
+       * @description 最近一次同步尝试的时间；从未同步时省略
+       */
+      last_synced_at?: string;
+      result?: components["schemas"]["ModelGatewaySyncResult"];
+      /**
+       * Format: date-time
+       * @description 最近一次成功读取上游模型列表的时间（`addable` 依据的列表）；从未成功时省略
+       */
+      models_checked_at?: string;
+      /** @description 上次成功读取的上游列表多于 500 个模型，只保存了前 500 个（此时不自动停用） */
+      truncated: boolean;
+      /** @description 上游有、目录中没有对应 `backend_model` 的模型（按上游顺序）；添加仍需管理员确认 */
+      addable: components["schemas"]["ModelGatewayUpstreamModel"][];
+      /** @description 只在 `:sync-models` 的响应中：本次自动停用的目录条目 */
+      disabled_entries?: components["schemas"]["ModelGatewaySyncDisabledEntry"][];
+      /**
+       * @description 只在 `:sync-models` 的响应中：连接开启了自动停用，但上游列表被截断或为空，本次没有自动停用
+       * @enum {string}
+       */
+      auto_disable_skipped?: "truncated" | "empty";
+    };
+    ModelGatewaySyncDisabledEntry: {
+      id: string;
+      backend_model: string;
+      model_slug: string;
+    };
     ModelGatewayProviderList: {
       items: components["schemas"]["ModelGatewayProvider"][];
       next_page_token?: string;
@@ -7949,6 +8081,13 @@ export interface components {
       /** @enum {string} */
       status?: "active" | "disabled";
       allowed_project_ids?: string[];
+      /**
+       * @description 是否定期同步上游模型列表
+       * @enum {string}
+       */
+      model_sync?: "off" | "on";
+      /** @description 同步时自动停用上游已没有的模型对应的目录条目 */
+      auto_disable_missing?: boolean;
     };
     UpdateModelGatewayProviderRequest: {
       /**
@@ -7968,6 +8107,13 @@ export interface components {
       /** @enum {string} */
       status?: "active" | "disabled";
       allowed_project_ids?: string[];
+      /**
+       * @description 是否定期同步上游模型列表
+       * @enum {string}
+       */
+      model_sync?: "off" | "on";
+      /** @description 同步时自动停用上游已没有的模型对应的目录条目 */
+      auto_disable_missing?: boolean;
     };
     ModelGatewayAccount: {
       id: string;
@@ -8054,6 +8200,16 @@ export interface components {
       /** @enum {string} */
       source: "manual" | "discovered";
       enabled: boolean;
+      /**
+       * @description 停用原因：`upstream_missing` 表示模型同步发现上游已没有该模型而自动停用（管理员启用时清除）；手工停用或启用时省略
+       * @enum {string}
+       */
+      disabled_reason?: "upstream_missing";
+      /**
+       * Format: date-time
+       * @description 自动停用的时间；没有 `disabled_reason` 时省略
+       */
+      disabled_at?: string;
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
@@ -16325,6 +16481,8 @@ export interface operations {
            *           "external_scope_ref": "",
            *           "status": "active",
            *           "allowed_project_ids": [],
+           *           "model_sync": "off",
+           *           "auto_disable_missing": false,
            *           "created_at": "2026-10-21T08:00:00Z",
            *           "updated_at": "2026-10-21T08:00:00Z"
            *         }
@@ -16390,6 +16548,8 @@ export interface operations {
            *       "external_scope_ref": "",
            *       "status": "active",
            *       "allowed_project_ids": [],
+           *       "model_sync": "off",
+           *       "auto_disable_missing": false,
            *       "created_at": "2026-10-21T08:00:00Z",
            *       "updated_at": "2026-10-21T08:00:00Z"
            *     }
@@ -16443,6 +16603,8 @@ export interface operations {
            *       "external_scope_ref": "",
            *       "status": "active",
            *       "allowed_project_ids": [],
+           *       "model_sync": "off",
+           *       "auto_disable_missing": false,
            *       "created_at": "2026-10-21T08:00:00Z",
            *       "updated_at": "2026-10-21T08:00:00Z"
            *     }
@@ -16535,6 +16697,8 @@ export interface operations {
            *       "external_scope_ref": "",
            *       "status": "disabled",
            *       "allowed_project_ids": [],
+           *       "model_sync": "off",
+           *       "auto_disable_missing": false,
            *       "created_at": "2026-10-21T08:00:00Z",
            *       "updated_at": "2026-10-21T09:00:00Z"
            *     }
@@ -16634,6 +16798,106 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       503: components["responses"]["Error"];
+    };
+  };
+  syncModelGatewayProviderModels: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 本次同步的结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "model_sync": "on",
+           *       "auto_disable_missing": true,
+           *       "last_synced_at": "2026-10-23T08:00:00Z",
+           *       "result": "ok",
+           *       "models_checked_at": "2026-10-23T08:00:00Z",
+           *       "truncated": false,
+           *       "addable": [
+           *         {
+           *           "id": "claude-opus-5",
+           *           "display_name": "Claude Opus 5"
+           *         }
+           *       ],
+           *       "disabled_entries": [
+           *         {
+           *           "id": "mce_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "backend_model": "claude-sonnet-4",
+           *           "model_slug": "claude-sonnet-4"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayModelSync"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayProviderModelSync: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 同步状态 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "model_sync": "on",
+           *       "auto_disable_missing": false,
+           *       "last_synced_at": "2026-10-23T08:00:00Z",
+           *       "result": "timeout",
+           *       "models_checked_at": "2026-10-23T02:00:00Z",
+           *       "truncated": false,
+           *       "addable": [
+           *         {
+           *           "id": "gpt-5.1",
+           *           "context_tokens": 400000
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayModelSync"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   listModelGatewayAccounts: {

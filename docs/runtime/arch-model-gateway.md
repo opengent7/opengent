@@ -1,8 +1,8 @@
 # 模型网关
 
 > 状态：有效
-> 最后核对：2026-10-23（外部连接的协议转换位置（`conversion`）；同日成员自定义的 ACCESS_TOKEN 照常注入，只拦截平台下发的同名变量；同日LLM 用量费用对各可见角色返回、报表分页）。此前 2026-10-22（租户策略开启时只走模型网关、无路由组不下发模型与 `no_model_route` 警告；同日三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日模型发现 `…/upstream-models`；同日连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
-> 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/config/config.go、server/internal/service/model_route.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/service/model_gateway_instance.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/domain/model_gateway.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/runtimeagent/model.go、server/api/openapi.yaml、admin-web/src/features/model-gateway/、admin-web/src/features/usage/、deploy/helm/opengent/、deploy/compose/docker-compose.yml、server/internal/gateway/modelgateway_probe.go、server/internal/gateway/modelgateway_probe_client.go、server/internal/store/migrations/20261023110000_model_gateway_conversion.sql
+> 最后核对：2026-10-23（模型目录定期同步与上游下线自动停用；同日外部连接的协议转换位置（`conversion`）；同日成员自定义的 ACCESS_TOKEN 照常注入，只拦截平台下发的同名变量；同日LLM 用量费用对各可见角色返回、报表分页）。此前 2026-10-22（租户策略开启时只走模型网关、无路由组不下发模型与 `no_model_route` 警告；同日三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日模型发现 `…/upstream-models`；同日连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
+> 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/config/config.go、server/internal/service/model_route.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/service/model_gateway_instance.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/domain/model_gateway.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/runtimeagent/model.go、server/api/openapi.yaml、admin-web/src/features/model-gateway/、admin-web/src/features/usage/、deploy/helm/opengent/、deploy/compose/docker-compose.yml、server/internal/gateway/modelgateway_probe.go、server/internal/gateway/modelgateway_probe_client.go、server/internal/store/migrations/20261023110000_model_gateway_conversion.sql、server/internal/service/model_gateway_sync.go、server/internal/domain/model_sync.go、server/internal/lifecycle/queue.go、server/internal/store/migrations/20261023130000_model_gateway_model_sync.sql
 
 模型网关让实例内的 Agent 经租户发布的**路由组**使用模型：成员不持有任何上游 Key，Gateway 按对外模型名解析路由、在自有内核与外部后端之间失败切换，并按请求记账。实施方案与剩余工作见 [plan-model-gateway-plugins.md](../design/plan-model-gateway-plugins.md)；决策见 D-057、D-059、D-076、D-077、D-078。单连接的凭据代换（`/p/`）见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)，账本口径见 [spec-usage-metering.md](spec-usage-metering.md#模型请求)，管理员操作见 [guide-admin-tenant.md](guide-admin-tenant.md#模型网关与模型路由组)。
 
@@ -45,9 +45,9 @@ flowchart LR
 
 | 实体 | 要点 |
 | --- | --- |
-| 连接 `model_gateway_providers`（`mgw_`） | 自有供应商配置（`provider_kind = native`：上游供应商 Anthropic / OpenAI / Gemini / OpenAI 兼容，上游地址为空即官方地址）或外部连接（`external_connector`：推理地址 + 推理凭据，可选管理地址 + 管理凭据，隔离范围引用）。`conversion` 为 `opengent` 或外部连接可选的 `backend`，自有内核固定 `opengent`；`plugin_key` 与上游供应商创建后不可改；被路由组草稿或当前发布版本引用时不能删除，也不能改地址与隔离范围。可限定项目 |
+| 连接 `model_gateway_providers`（`mgw_`） | 自有供应商配置（`provider_kind = native`：上游供应商 Anthropic / OpenAI / Gemini / OpenAI 兼容，上游地址为空即官方地址）或外部连接（`external_connector`：推理地址 + 推理凭据，可选管理地址 + 管理凭据，隔离范围引用）。`conversion` 为 `opengent` 或外部连接可选的 `backend`，自有内核固定 `opengent`；`plugin_key` 与上游供应商创建后不可改；被路由组草稿或当前发布版本引用时不能删除，也不能改地址与隔离范围。可限定项目。`model_sync`（`off` / `on`）、`auto_disable_missing` 与上次同步的时间、结果、上游列表见“模型发现” |
 | 账户 `model_gateway_accounts`（`mga_`） | 自有连接的上游 API Key（只开放 `api_key`；OAuth / 设备码未实现），可设 `max_concurrency`（0–1000）/ `max_rpm`（0–10000），为空用 Gateway 默认、0 为不限。外部连接的账户在外部平台，这里没有可写账户 |
-| 目录 `model_catalog_entries`（`mce_`） | 把后端模型（外部连接可带分组 / 通道引用）发布为目录条目：支持的协议、上下文长度、可选价格（`price`，每百万 Token，固定 USD） |
+| 目录 `model_catalog_entries`（`mce_`） | 把后端模型（外部连接可带分组 / 通道引用）发布为目录条目：支持的协议、上下文长度、可选价格（`price`，每百万 Token，固定 USD）。`disabled_reason = upstream_missing`（与 `disabled_at`）表示被模型同步自动停用，管理员启用时清除 |
 | 路由组 `model_route_groups`（`mrg_`）、成员 `model_route_members` | 对外模型名（租户内唯一）、策略 `order` / `weighted`、有序成员（连接 + 后端模型 + 协议 + 权重 1–100）、`allowed_project_ids`（空为全部项目）、状态 `draft` / `published` / `disabled`。修改与发布按 `draft_version` 校验（冲突 `409`） |
 | 发布版本 `model_route_revisions`（`mrr_`） | 发布时生成的不可变策略与成员快照（含成员的 `plugin_key`），应用角色没有 UPDATE 权限；路由只读当前发布版本 |
 | 凭据 | `secrets.purpose` 为 `upstream_credential`（账户）、`backend_inference` / `backend_management`（外部连接），由模型网关接口自动创建与删除；`/secrets`、模型供应商、实例绑定与 Skill / MCP / 插件都看不到也不能引用。接口只返回末 4 位 |
@@ -73,6 +73,18 @@ flowchart LR
 - 结果：每项只有 `id`、可选的 `display_name`（上游的 `display_name` 或 `name`，与 ID 相同时省略）与 `context_tokens`（上游的 `context_length` 或 `context_window`）；上游响应的其余字段（owner、价格、描述等）丢弃。按上游顺序去重，丢弃空、含控制字符或超过 256 字节的 ID，最多 500 条（更多时 `truncated: true`）；上游正文最多读 8 MiB，不是模型列表时为 `upstream_http`。
 - 失败：10 秒上限，停用、未注册插件、没有地址或账户时不发请求；读取失败仍是 `200`，`items` 为空并带 `error_class`（取值与连接测试相同）。上游正文、地址与凭据不回显，不进入日志与审计。
 - 审计 `listModelGatewayProviderUpstreamModels`，参数只有数量、是否截断与分类（不含模型 ID）。结果不写入模型目录，也不缓存；每次读取都重新访问上游。
+
+### 定期同步与上游下线自动停用
+
+"从上游获取"始终由管理员确认（产品决策 2026-10-23）：同步**从不新增**目录条目。连接上有两个开关：`model_sync`（`off` 默认 / `on`）与 `auto_disable_missing`（默认 `false`），在创建 / 修改连接时设置。
+
+- 周期任务：控制面 River 周期任务 `model_sync_sweep` 每 10 分钟在平台作用域内挑选到期的连接——`model_sync = on`、连接启用、从未同步或上次尝试早于 `model_gateway.model_sync_interval`（默认 `6h`，最短 `1h`）——每次最多 50 个，按上次尝试时间排序，逐个在该租户作用域内同步。部署未开启模型网关或没有 `tunnel.credential_addr` 时什么也不做。到期按数据库中的 `last_synced_at` 判断，重启不会提前或漏掉。
+- 手动：`POST /model-gateway/providers/{id}:sync-models`（`syncModelGatewayProviderModels`，租户管理员，不要求开启定期同步）执行同一过程并返回本次结果；`GET …/model-sync`（`getModelGatewayProviderModelSync`）返回同步状态，不调用 Gateway。
+- 过程：经上面的内部端点读取上游列表（Gateway 调用在事务之外），再在一个事务中锁定连接与目录条目：记录 `last_synced_at` 与 `last_sync_result`（`ok`、连接测试的失败分类，或 Gateway 不可达时的 `gateway_unavailable`）；成功时保存上游列表（只有 ID、显示名、上下文长度，≤ 500 条）与 `last_sync_models_at`、`truncated`。**读取失败不改动任何目录条目**，也保留上一次成功的列表。
+- 可添加：`addable` 为上次成功读取的上游列表中、目录里没有对应 `backend_model` 的模型（按上游顺序），在 `GET …/model-sync` 时按当前目录实时计算——管理员添加条目后不需要重新同步。Admin Web 在连接详情中列出，并可一键带入"添加模型"对话框（仍需保存确认）。
+- 自动停用：`auto_disable_missing` 开启时，把仍启用、但上游列表中已没有其 `backend_model` 的条目设为停用（`disabled_reason = upstream_missing`、`disabled_at`），停用的条目立即不再参与路由（`ListModelRouteCatalogEntries` 只读启用的条目）；已发布版本不变，但该成员在请求时被跳过。每个条目写一条系统主体（`actor_id = model-sync`）的审计 `autoDisableModelCatalogEntry`（参数含连接、后端模型、对外模型名、原因），并给租户的全部管理员发站内通知 `model_gateway.catalog_auto_disabled`（中英文，最多列出 10 个模型）。上游列表被截断（> 500）或为空时不停用（`auto_disable_skipped`），避免因列表不完整或后端配置错误停用全部条目。手工停用的条目不受影响。
+- 重新出现：此前被自动停用的模型重新出现在上游时**不自动启用**，由管理员手工启用（启用时清除原因）。
+- 审计：每次同步写 `syncModelGatewayProviderModels`（周期任务为系统主体、手动为管理员；参数只有结果、数量、是否截断、`trigger`，不含模型 ID）。上游正文、地址与凭据不进入响应、日志与审计。
 
 
 ## 请求流程
@@ -151,7 +163,7 @@ Gateway 配置（`OPENGENT_` 前缀、`__` 表示层级，启动时校验）：
 | `model_gateway.affinity_ttl` | `1h` | 会话粘连的保持时间 |
 | `model_gateway.attempt_unknown_after` | `1h` | 控制面把仍为 `dispatching` 的尝试标为 `unknown` 的阈值，最短 `5m` |
 
-控制面另读 `tunnel.credential_addr`（为空时连接测试与模型发现返回 `UNAVAILABLE`）。
+控制面另读 `tunnel.credential_addr`（为空时连接测试、模型发现与模型同步返回 `UNAVAILABLE`，周期同步不执行）与 `model_gateway.model_sync_interval`（默认 `6h`，最短 `1h`，开启定期同步的连接读取上游模型列表的间隔）。
 
 - 部署：Compose 以 `OPENGENT_MODEL_GATEWAY__ENABLED`（默认 `false`）同时打开控制面与 Gateway，真实模型验收见 [ops-deploy-compose.md](ops-deploy-compose.md)（`E2E_MODEL_GATEWAY=1`）。平台 Helm Chart 用 `modelGateway.*`（`enabled` 同时下发给控制面与 Gateway，其余只给 Gateway），打开但 `tunnel.credentialPublicAddr` 为空时渲染失败，见 [ops-deploy-helm.md](ops-deploy-helm.md)。
 - 发布与回滚：镜像、配置默认值、迁移顺序（含旧版本小时汇总在滚动升级期间失败的说明）、回滚（关闭开关即回到 `404`，若租户策略仍开启，实例下一次启动类操作不再下发模型，关闭策略后才恢复模型供应商；数据库回退用各迁移的 down）与外部 connector 兼容性的检查项见 [ops-deploy-helm.md](ops-deploy-helm.md#发布检查模型网关m6-l)。Admin Web 在外部连接的新建 / 编辑对话框与详情页显示上表的锁定版本、已知情况与不支持的管理能力（静态表 `admin-web/src/features/model-gateway/connectorCompat.ts`，升级 connector 时同步修改）。

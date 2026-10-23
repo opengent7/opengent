@@ -136,6 +136,37 @@
     "context": "{tokens} context",
     "close": "Close the upstream model list"
   },
+  "modelSync": {
+    "legend": "Model sync",
+    "help": "Periodically reads the upstream model list through the Gateway (interval set by the deployment, 6 hours by default). Sync never adds models: new upstream models are listed in the connection's details for you to add.",
+    "periodic": "Sync the upstream model list periodically",
+    "autoDisable": "Disable models removed upstream",
+    "autoDisableHelp": "When sync finds that the upstream no longer offers a model, the matching catalog entries are disabled (they stop receiving traffic) and tenant admins are notified. They are not re-enabled automatically if the model comes back; enable them manually. Nothing is disabled when the read fails or the upstream list is empty or truncated.",
+    "title": "Model sync",
+    "periodicOn": "Periodic sync on",
+    "periodicOff": "Periodic sync off (sync manually)",
+    "autoDisableOn": "disables models removed upstream",
+    "autoDisableOff": "does not disable automatically",
+    "syncNow": "Sync now",
+    "lastSync": "Last sync:",
+    "never": "Never synced",
+    "resultOk": "Succeeded",
+    "gatewayUnavailable": "Gateway unreachable",
+    "synced": "{name}: sync finished",
+    "syncFailed": "{name}: sync did not succeed",
+    "summary": "{addable, plural, one {# model can be added} other {# models can be added}}, {disabled, plural, one {# entry disabled} other {# entries disabled}}.",
+    "skipped": {
+      "truncated": "The upstream list was truncated, so nothing was disabled.",
+      "empty": "The upstream list was empty, so nothing was disabled."
+    },
+    "addableTitle": "Upstream models not in the catalog",
+    "addableHelp": "Based on the upstream list read at {time}. Adding still needs your confirmation.",
+    "addableNever": "After a successful sync, new upstream models are listed here.",
+    "addableEmpty": "The catalog already contains every upstream model.",
+    "truncated": "The upstream has many models; only the first 500 were compared.",
+    "add": "Add",
+    "addModel": "Add {model} to the model catalog"
+  },
   "accounts": {
     "create": "Add account",
     "edit": "Edit {name}",
@@ -202,7 +233,10 @@
     "priceOutput": "Output",
     "priceCacheRead": "Cache read",
     "priceCacheWrite": "Cache write",
-    "cachePriceHelp": "Cache prices are optional; when empty, requests with those cache tokens are unpriced rather than estimated from the input price."
+    "cachePriceHelp": "Cache prices are optional; when empty, requests with those cache tokens are unpriced rather than estimated from the input price.",
+    "disabledReasons": {
+      "upstream_missing": "Removed upstream, disabled automatically at {time}"
+    }
   },
   "routeGroups": {
     "create": "New route group",
@@ -355,6 +389,9 @@
     },
     "upstreamModels": {
       "UNAVAILABLE": "The model gateway isn't enabled in this deployment, or the Gateway is temporarily unreachable, so upstream models can't be fetched."
+    },
+    "modelSync": {
+      "UNAVAILABLE": "The model gateway is not enabled for this deployment or the Gateway is unreachable, so the models cannot be synced."
     }
   },
   "compat": {

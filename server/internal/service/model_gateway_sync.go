@@ -1,0 +1,342 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/notify"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// DefaultModelSyncInterval 是定期同步的默认间隔（配置 model_gateway.model_sync_interval）。
+const DefaultModelSyncInterval = 6 * time.Hour
+
+// modelSyncBatch 是一次周期任务最多同步的连接数；没处理到的在下一个周期继续（按上次尝试时间排序）。
+const modelSyncBatch = 50
+
+// modelSyncActor 是同步写审计时的系统主体。
+const modelSyncActor = "model-sync"
+
+// maxNotifiedModels 是站内通知中最多列出的模型数。
+const maxNotifiedModels = 10
+
+// WithModelSync 设置模型目录定期同步的间隔、站内通知与时钟（应用组装时注入）。interval 为 0 时使用默认值。
+func (s *ModelGatewayService) WithModelSync(notifier *notify.Notifier, clk clock.Clock, interval time.Duration, logger *slog.Logger) *ModelGatewayService {
+	if interval <= 0 {
+		interval = DefaultModelSyncInterval
+	}
+	s.notifier, s.clock, s.syncInterval, s.logger = notifier, clk, interval, logger
+	return s
+}
+
+func (s *ModelGatewayService) now() time.Time {
+	if s.clock == nil {
+		return time.Now().UTC()
+	}
+	return s.clock.Now().UTC()
+}
+
+func (s *ModelGatewayService) log() *slog.Logger {
+	if s.logger == nil {
+		return slog.Default()
+	}
+	return s.logger
+}
+
+// ModelSyncView 是连接的模型同步状态，或一次同步的结果（Disabled 与 Skipped 只在同步结果中）。
+type ModelSyncView struct {
+	ModelSync          string
+	AutoDisableMissing bool
+	LastSyncedAt       *time.Time
+	// Result 为空表示从未同步。
+	Result          string
+	ModelsCheckedAt *time.Time
+	Truncated       bool
+	// Addable 是上游有、目录中没有对应 backend_model 的模型（按上游顺序）。
+	Addable  []modelgateway.UpstreamModel
+	Disabled []SyncDisabledEntry
+	Skipped  string
+}
+
+// SyncDisabledEntry 是一次同步中自动停用的目录条目。
+type SyncDisabledEntry struct{ ID, BackendModel, ModelSlug string }
+
+// syncModels decodes the last successful upstream listing stored on the connection.
+func syncModels(p sqlc.ModelGatewayProvider) []modelgateway.UpstreamModel {
+	var out []modelgateway.UpstreamModel
+	if len(p.LastSyncModels) > 0 {
+		_ = json.Unmarshal(p.LastSyncModels, &out)
+	}
+	return out
+}
+
+// modelSyncView builds the view from the connection row and the catalog's backend models.
+func modelSyncView(p sqlc.ModelGatewayProvider, catalog []string) *ModelSyncView {
+	upstream := syncModels(p)
+	byID := make(map[string]modelgateway.UpstreamModel, len(upstream))
+	order := make([]string, 0, len(upstream))
+	for _, m := range upstream {
+		byID[m.ID] = m
+		order = append(order, m.ID)
+	}
+	v := &ModelSyncView{
+		ModelSync: p.ModelSync, AutoDisableMissing: p.AutoDisableMissing, LastSyncedAt: timePtr(p.LastSyncedAt),
+		Result: p.LastSyncResult, ModelsCheckedAt: timePtr(p.LastSyncModelsAt), Truncated: p.LastSyncTruncated,
+		Addable: []modelgateway.UpstreamModel{},
+	}
+	for _, id := range domain.AddableModels(order, catalog) {
+		v.Addable = append(v.Addable, byID[id])
+	}
+	return v
+}
+
+// GetModelSync 返回连接的模型同步状态（租户管理员）："上游有、目录没有"按上次成功读取的上游列表与当前目录实时计算，不调用 Gateway。
+func (s *ModelGatewayService) GetModelSync(ctx context.Context, id string) (*ModelSyncView, error) {
+	var out *ModelSyncView
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
+		if err != nil {
+			return err
+		}
+		catalog, err := q.ListModelCatalogBackendModels(ctx, sqlc.ListModelCatalogBackendModelsParams{TenantID: tenantID, ProviderID: id})
+		if err != nil {
+			return err
+		}
+		out = modelSyncView(p, catalog)
+		return nil
+	})
+	return out, err
+}
+
+// SyncModels 立即同步连接的上游模型列表（租户管理员，`:sync-models`），不要求连接开启定期同步。读取失败不是错误（结果在
+// Result 中）；部署未开启模型网关为 UNAVAILABLE，Gateway 不可达时记录 gateway_unavailable 后返回 UNAVAILABLE。
+func (s *ModelGatewayService) SyncModels(ctx context.Context, id string) (*ModelSyncView, error) {
+	tenantID, scope, err := s.beforeGatewayCall(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.syncProvider(ctx, tenantID, id, scope, false)
+	if err != nil {
+		return nil, fmt.Errorf("model gateway: %w", err)
+	}
+	return out, nil
+}
+
+// SweepModelSync 同步到期的连接（River 周期任务）：开启了定期同步、连接启用、距上次尝试已满间隔。部署没有开启模型网关时
+// 什么也不做。单个连接失败只记录日志，不影响其他连接。
+func (s *ModelGatewayService) SweepModelSync(ctx context.Context, now time.Time) error {
+	if s.tester == nil {
+		return nil
+	}
+	interval := s.syncInterval
+	if interval <= 0 {
+		interval = DefaultModelSyncInterval
+	}
+	var due []sqlc.ListDueModelSyncProvidersRow
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		due, err = q.ListDueModelSyncProviders(ctx, sqlc.ListDueModelSyncProvidersParams{
+			DueBefore: pgtype.Timestamptz{Time: now.Add(-interval).UTC(), Valid: true}, PageLimit: modelSyncBatch,
+		})
+		return err
+	}); err != nil {
+		return fmt.Errorf("list due model sync: %w", err)
+	}
+	for _, d := range due {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		res, err := s.syncProvider(ctx, d.TenantID, d.ID, store.Scope{TenantID: d.TenantID}, true)
+		if err != nil {
+			if errs.From(err).Code != errs.CodeNotFound {
+				s.log().WarnContext(ctx, "model sync failed", "tenant_id", d.TenantID, "provider_id", d.ID, "error", err)
+			}
+			continue
+		}
+		s.log().InfoContext(ctx, "model sync", "tenant_id", d.TenantID, "provider_id", d.ID, "result", res.Result,
+			"addable", len(res.Addable), "disabled", len(res.Disabled))
+	}
+	return nil
+}
+
+// syncProvider reads the upstream models through the Gateway (outside any transaction), then in one transaction
+// locks the connection, records the attempt, auto-disables missing entries when enabled, writes the audit
+// entries and notifies the tenant admins. A failed read changes no catalog entry.
+func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id string, scope store.Scope, system bool) (*ModelSyncView, error) {
+	res, callErr := s.tester.ListUpstreamModels(ctx, tenantID, id)
+	switch {
+	case errors.Is(callErr, gateway.ErrModelConnectionNotFound):
+		return nil, errs.NotFound("model gateway provider")
+	case callErr != nil:
+		res = gateway.ModelDiscoveryResult{ErrorClass: domain.ModelSyncResultGatewayUnavailable}
+	}
+	now := s.now()
+	var out *ModelSyncView
+	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, id, true)
+		if err != nil {
+			return err
+		}
+		rows, err := q.ListModelCatalogEntriesForSync(ctx, sqlc.ListModelCatalogEntriesForSyncParams{TenantID: tenantID, ProviderID: id})
+		if err != nil {
+			return err
+		}
+		entries := make([]domain.ModelSyncEntry, 0, len(rows))
+		for _, r := range rows {
+			entries = append(entries, domain.ModelSyncEntry{ID: r.ID, BackendModel: r.BackendModel, Enabled: r.Enabled, DisabledReason: r.DisabledReason})
+		}
+		upstream := make([]string, 0, len(res.Models))
+		for _, m := range res.Models {
+			upstream = append(upstream, m.ID)
+		}
+		plan := domain.PlanModelSync(domain.ModelSyncInput{
+			Upstream: upstream, Truncated: res.Truncated, ErrorClass: res.ErrorClass, AutoDisable: p.AutoDisableMissing, Entries: entries,
+		})
+		var modelsRaw []byte
+		if plan.Result == domain.ModelSyncResultOK {
+			models := res.Models
+			if models == nil {
+				models = []modelgateway.UpstreamModel{}
+			}
+			if modelsRaw, err = json.Marshal(models); err != nil {
+				return err
+			}
+		}
+		p, err = q.RecordModelGatewayProviderSync(ctx, sqlc.RecordModelGatewayProviderSyncParams{
+			TenantID: tenantID, ID: id, SyncedAt: pgtype.Timestamptz{Time: now, Valid: true}, Result: plan.Result,
+			Models: modelsRaw, Truncated: res.Truncated,
+		})
+		if err != nil {
+			return err
+		}
+		disabled := []SyncDisabledEntry{}
+		for _, eid := range plan.Disable {
+			e, err := q.AutoDisableModelCatalogEntry(ctx, sqlc.AutoDisableModelCatalogEntryParams{
+				TenantID: tenantID, ProviderID: id, ID: eid, DisabledAt: pgtype.Timestamptz{Time: now, Valid: true},
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			disabled = append(disabled, SyncDisabledEntry{ID: e.ID, BackendModel: e.BackendModel, ModelSlug: e.ModelSlug})
+			// 自动停用由系统执行（手动触发的同步也一样），审计主体为系统。
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: modelSyncActor, Action: "autoDisableModelCatalogEntry",
+				ResourceType: "model_catalog_entry", ResourceID: e.ID,
+				Params: map[string]any{
+					"provider_id": id, "backend_model": e.BackendModel, "model_slug": e.ModelSlug, "reason": domain.CatalogDisabledUpstreamMissing,
+				},
+			}); err != nil {
+				return err
+			}
+		}
+		params := map[string]any{
+			"result": plan.Result, "models": len(res.Models), "truncated": res.Truncated, "addable": len(plan.Addable),
+			"disabled": len(disabled), "reappeared": len(plan.Reappeared), "trigger": "manual",
+		}
+		if plan.Skipped != "" {
+			params["auto_disable_skipped"] = plan.Skipped
+		}
+		entry := audit.Entry{Action: "syncModelGatewayProviderModels", ResourceType: "model_gateway_provider", ResourceID: id, Params: params}
+		if system {
+			entry.TenantID, entry.ActorType, entry.ActorID = tenantID, audit.ActorSystem, modelSyncActor
+			params["trigger"] = "schedule"
+		}
+		if err := s.audit.Record(ctx, q, entry); err != nil {
+			return err
+		}
+		if len(disabled) > 0 {
+			if err := s.notifyAutoDisabled(ctx, q, tenantID, p, disabled, now); err != nil {
+				return err
+			}
+		}
+		catalog := make([]string, 0, len(rows))
+		for _, r := range rows {
+			catalog = append(catalog, r.BackendModel)
+		}
+		out = modelSyncView(p, catalog)
+		out.Disabled, out.Skipped = disabled, plan.Skipped
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if callErr != nil {
+		return nil, errs.Wrap(errs.CodeUnavailable, errGatewayTestUnavailable.Message, callErr)
+	}
+	return out, nil
+}
+
+// notifyAutoDisabled 给租户管理员发站内通知（同一事务）：哪个连接的哪些目录条目因上游已没有该模型被自动停用。
+func (s *ModelGatewayService) notifyAutoDisabled(ctx context.Context, q *sqlc.Queries, tenantID string, p sqlc.ModelGatewayProvider,
+	disabled []SyncDisabledEntry, now time.Time,
+) error {
+	if s.notifier == nil {
+		return nil
+	}
+	admins, err := q.ListTenantAdminContacts(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	models := make([]string, 0, maxNotifiedModels)
+	for i, d := range disabled {
+		if i == maxNotifiedModels {
+			break
+		}
+		models = append(models, d.BackendModel)
+	}
+	entryIDs := make([]string, 0, len(disabled))
+	for _, d := range disabled {
+		entryIDs = append(entryIDs, d.ID)
+	}
+	ref, err := json.Marshal(map[string]any{"provider_id": p.ID, "entry_ids": entryIDs})
+	if err != nil {
+		return err
+	}
+	data := map[string]any{"Provider": p.Name, "Count": len(disabled), "Models": joinModels(models, len(disabled))}
+	for _, a := range admins {
+		title, body, err := s.notifier.Render("model_catalog_auto_disabled", i18n.Resolve(a.Locale.String), data)
+		if err != nil {
+			return err
+		}
+		if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
+			ID: ids.New(ids.Notification), UserID: a.ID, TenantID: text(tenantID), Type: "model_gateway.catalog_auto_disabled",
+			Title: title, Body: body, Data: ref, CreatedAt: ts(now),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func joinModels(models []string, total int) string {
+	out := ""
+	for i, m := range models {
+		if i > 0 {
+			out += ", "
+		}
+		out += m
+	}
+	if total > len(models) {
+		out += ", …"
+	}
+	return out
+}

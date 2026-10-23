@@ -17,8 +17,8 @@ SELECT * FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDAT
 INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider,
                                      upstream_base_url, backend_version, inference_base_url, inference_secret_id,
                                      management_base_url, management_secret_id, external_scope_ref, status,
-                                     allowed_project_ids, created_by, conversion)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+                                     allowed_project_ids, created_by, conversion, model_sync, auto_disable_missing)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 RETURNING *;
 
 -- name: UpdateModelGatewayProvider :one
@@ -35,6 +35,8 @@ SET name = sqlc.arg('name'),
     external_scope_ref = sqlc.arg('external_scope_ref'),
     status = sqlc.arg('status'),
     allowed_project_ids = sqlc.arg('allowed_project_ids')::text[],
+    model_sync = sqlc.arg('model_sync'),
+    auto_disable_missing = sqlc.arg('auto_disable_missing'),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
@@ -138,6 +140,9 @@ SET model_slug = sqlc.arg('model_slug'),
     protocols = sqlc.arg('protocols')::text[],
     context_tokens = sqlc.narg('context_tokens'),
     enabled = sqlc.arg('enabled'),
+    -- 启用时清除停用原因（自动停用的条目由管理员手工启用）。
+    disabled_reason = CASE WHEN sqlc.arg('enabled')::boolean THEN '' ELSE disabled_reason END,
+    disabled_at = CASE WHEN sqlc.arg('enabled')::boolean THEN NULL ELSE disabled_at END,
     price_snapshot = sqlc.narg('price_snapshot'),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = sqlc.arg('provider_id') AND id = sqlc.arg('id')
@@ -160,3 +165,40 @@ SELECT EXISTS (
           'provider_id', sqlc.arg('provider_id')::text, 'backend_model', sqlc.arg('backend_model')::text,
           'backend_route_ref', sqlc.arg('backend_route_ref')::text))
 );
+
+-- name: ListDueModelSyncProviders :many
+-- 到期的定期同步（平台作用域，跨租户）：开启同步、连接启用、从未同步或上次尝试早于 due_before。
+SELECT tenant_id, id FROM model_gateway_providers
+WHERE model_sync = 'on' AND status = 'active'
+  AND (last_synced_at IS NULL OR last_synced_at <= sqlc.arg('due_before')::timestamptz)
+ORDER BY last_synced_at NULLS FIRST, id
+LIMIT sqlc.arg('page_limit');
+
+-- name: RecordModelGatewayProviderSync :one
+-- 记录一次同步尝试。models 为空（失败）时保留上一次成功读取的模型列表与时间。
+UPDATE model_gateway_providers
+SET last_synced_at = sqlc.arg('synced_at'),
+    last_sync_result = sqlc.arg('result'),
+    last_sync_models = coalesce(sqlc.narg('models')::jsonb, last_sync_models),
+    last_sync_models_at = CASE WHEN sqlc.narg('models')::jsonb IS NULL THEN last_sync_models_at ELSE sqlc.arg('synced_at') END,
+    last_sync_truncated = CASE WHEN sqlc.narg('models')::jsonb IS NULL THEN last_sync_truncated ELSE sqlc.arg('truncated')::boolean END
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: ListModelCatalogEntriesForSync :many
+-- 同步比对用的目录条目（锁定，避免与管理员的修改交错）。
+SELECT id, backend_model, model_slug, enabled, disabled_reason FROM model_catalog_entries
+WHERE tenant_id = $1 AND provider_id = $2
+ORDER BY created_at, id
+FOR UPDATE;
+
+-- name: ListModelCatalogBackendModels :many
+-- 连接的目录中已有的后端模型（计算"上游有、目录没有"）。
+SELECT DISTINCT backend_model FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2;
+
+-- name: AutoDisableModelCatalogEntry :one
+-- 上游已没有该模型时自动停用目录条目（只处理仍启用的条目）。
+UPDATE model_catalog_entries
+SET enabled = false, disabled_reason = 'upstream_missing', disabled_at = sqlc.arg('disabled_at'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = sqlc.arg('provider_id') AND id = sqlc.arg('id') AND enabled
+RETURNING *;

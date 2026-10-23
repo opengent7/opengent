@@ -428,3 +428,8 @@ other = """你好，
 
 实例「{{.Instance}}」的只读分享已到期，需要时请让所有者重新分享。
 """
+
+[notification.model_catalog_auto_disabled.title]
+other = "模型目录条目已自动停用：{{.Provider}}"
+[notification.model_catalog_auto_disabled.body]
+other = "模型同步发现连接「{{.Provider}}」的上游已不再提供 {{.Count}} 个模型（{{.Models}}），对应的模型目录条目已自动停用，不再参与路由。上游重新提供后不会自动启用，请在模型网关的连接详情中确认后手动启用。"

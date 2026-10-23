@@ -621,6 +621,8 @@ type ModelCatalogEntry struct {
 	CreatedBy       pgtype.Text
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	DisabledReason  string
+	DisabledAt      pgtype.Timestamptz
 }
 
 type ModelGatewayAccount struct {
@@ -662,6 +664,13 @@ type ModelGatewayProvider struct {
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
 	Conversion         string
+	ModelSync          string
+	AutoDisableMissing bool
+	LastSyncedAt       pgtype.Timestamptz
+	LastSyncResult     string
+	LastSyncModels     []byte
+	LastSyncModelsAt   pgtype.Timestamptz
+	LastSyncTruncated  bool
 }
 
 type ModelProvider struct {

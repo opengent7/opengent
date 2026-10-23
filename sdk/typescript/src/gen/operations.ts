@@ -508,6 +508,11 @@ export const operations = {
       path: "/model-gateway/providers/{provider}",
       operationId: "getModelGatewayProvider",
     },
+    getProviderModelSync: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/model-sync",
+      operationId: "getModelGatewayProviderModelSync",
+    },
     listAccounts: {
       method: "get",
       path: "/model-gateway/providers/{provider}/accounts",
@@ -527,6 +532,11 @@ export const operations = {
       method: "get",
       path: "/model-gateway/providers/{provider}/upstream-models",
       operationId: "listModelGatewayProviderUpstreamModels",
+    },
+    syncProviderModels: {
+      method: "post",
+      path: "/model-gateway/providers/{provider}:sync-models",
+      operationId: "syncModelGatewayProviderModels",
     },
     testProvider: {
       method: "post",

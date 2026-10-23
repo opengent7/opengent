@@ -83,6 +83,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       backend_version: z.string().trim().max(64),
       external_scope_ref: z.string().trim().max(256),
       allowed_project_ids: z.array(z.string()).max(200),
+      model_sync: z.boolean(),
+      auto_disable_missing: z.boolean(),
     })
     .superRefine((v, ctx) => {
       const issue = (path: string, message: string) =>
@@ -126,6 +128,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       backend_version: initial?.backend_version ?? "",
       external_scope_ref: initial?.external_scope_ref ?? "",
       allowed_project_ids: initial?.allowed_project_ids ?? [],
+      model_sync: initial?.model_sync === "on",
+      auto_disable_missing: initial?.auto_disable_missing ?? false,
     },
   });
   const pluginKey = useWatch({ control: form.control, name: "plugin_key" });
@@ -153,6 +157,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
               : { conversion: v.conversion !== initial.conversion ? v.conversion : undefined }),
             status: v.status,
             allowed_project_ids: v.allowed_project_ids,
+            model_sync: v.model_sync ? "on" : "off",
+            auto_disable_missing: v.auto_disable_missing,
             ...(native
               ? { upstream_base_url: changed("upstream_base_url") }
               : {
@@ -177,6 +183,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
           name: v.name,
           status: v.status,
           allowed_project_ids: v.allowed_project_ids,
+          model_sync: v.model_sync ? "on" : "off",
+          auto_disable_missing: v.auto_disable_missing,
           ...(native
             ? {
                 upstream_provider: v.upstream_provider || undefined,
@@ -439,6 +447,45 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                   )}
                 />
               </Field>
+              <FieldSeparator />
+              <FieldSet>
+                <FieldLegend variant="label">{t("modelGateway:modelSync.legend")}</FieldLegend>
+                <FieldDescription>{t("modelGateway:modelSync.help")}</FieldDescription>
+                <Field orientation="horizontal">
+                  <Controller
+                    control={form.control}
+                    name="model_sync"
+                    render={({ field }) => (
+                      <Switch
+                        id="mgw-model-sync"
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    )}
+                  />
+                  <FieldLabel htmlFor="mgw-model-sync">
+                    {t("modelGateway:modelSync.periodic")}
+                  </FieldLabel>
+                </Field>
+                <Field orientation="horizontal">
+                  <Controller
+                    control={form.control}
+                    name="auto_disable_missing"
+                    render={({ field }) => (
+                      <Switch
+                        id="mgw-auto-disable"
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    )}
+                  />
+                  <FieldLabel htmlFor="mgw-auto-disable">
+                    {t("modelGateway:modelSync.autoDisable")}
+                  </FieldLabel>
+                </Field>
+                <FieldDescription>{t("modelGateway:modelSync.autoDisableHelp")}</FieldDescription>
+              </FieldSet>
+              <FieldSeparator />
               <Field orientation="horizontal">
                 <Controller
                   control={form.control}

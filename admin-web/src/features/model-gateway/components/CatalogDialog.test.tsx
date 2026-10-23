@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type { CatalogEntry, GatewayProvider } from "~/features/model-gateway/api";
+import type { CatalogEntry, GatewayProvider, UpstreamModel } from "~/features/model-gateway/api";
 import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
 
 afterEach(() => vi.restoreAllMocks());
@@ -26,6 +26,8 @@ const PROVIDER: GatewayProvider = {
   external_scope_ref: "",
   status: "active",
   allowed_project_ids: [],
+  model_sync: "off",
+  auto_disable_missing: false,
   created_at: "2026-10-21T08:00:00Z",
   updated_at: "2026-10-21T08:00:00Z",
 };
@@ -45,7 +47,7 @@ const ENTRY: CatalogEntry = {
   updated_at: "2026-10-21T08:00:00Z",
 };
 
-function setup(initial: CatalogEntry | null = null) {
+function setup(initial: CatalogEntry | null = null, prefill?: UpstreamModel) {
   const create = vi
     .spyOn(api.modelGateway, "createModelCatalogEntry")
     .mockResolvedValue(ENTRY as never);
@@ -58,7 +60,13 @@ function setup(initial: CatalogEntry | null = null) {
   });
   render(
     <QueryClientProvider client={client}>
-      <CatalogDialog tenant="acme" provider={PROVIDER} initial={initial} onClose={onClose} />
+      <CatalogDialog
+        tenant="acme"
+        provider={PROVIDER}
+        initial={initial}
+        prefill={prefill}
+        onClose={onClose}
+      />
     </QueryClientProvider>,
   );
   return { create, update, onClose };
@@ -163,4 +171,24 @@ it("does not offer upstream models when editing an entry", async () => {
   setup(ENTRY);
   const dialog = within(await screen.findByRole("dialog"));
   expect(dialog.queryByRole("button", { name: "从上游获取" })).toBeNull();
+});
+
+it("prefills an upstream model listed by model sync and still needs confirmation", async () => {
+  const user = userEvent.setup();
+  const { create } = setup(null, {
+    id: "claude-opus-5",
+    display_name: "Claude Opus 5",
+    context_tokens: 200000,
+  });
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByLabelText("后端模型")).toHaveValue("claude-opus-5");
+  expect(dialog.getByLabelText("显示名称")).toHaveValue("Claude Opus 5");
+  expect(dialog.getByLabelText("上下文长度")).toHaveValue("200000");
+  expect(create).not.toHaveBeenCalled();
+  await user.type(dialog.getByLabelText("对外模型名"), "opus");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(create.mock.calls[0]![0].body).toEqual(
+    expect.objectContaining({ backend_model: "claude-opus-5", model_slug: "opus" }),
+  );
 });

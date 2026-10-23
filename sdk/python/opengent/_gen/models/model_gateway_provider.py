@@ -8,6 +8,7 @@ from typing import (
     Optional,
     TextIO,
     TypeVar,
+    Union,
     cast,
 )
 
@@ -16,6 +17,7 @@ from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
 from ..models.model_gateway_provider_conversion import ModelGatewayProviderConversion
+from ..models.model_gateway_provider_model_sync import ModelGatewayProviderModelSync
 from ..models.model_gateway_provider_plugin_key import ModelGatewayProviderPluginKey
 from ..models.model_gateway_provider_provider_kind import (
     ModelGatewayProviderProviderKind,
@@ -24,6 +26,7 @@ from ..models.model_gateway_provider_status import ModelGatewayProviderStatus
 from ..models.model_gateway_provider_upstream_provider import (
     ModelGatewayProviderUpstreamProvider,
 )
+from ..models.model_gateway_sync_result import ModelGatewaySyncResult
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ModelGatewayProvider")
@@ -52,8 +55,15 @@ class ModelGatewayProvider:
             external_scope_ref (str): 外部平台的隔离范围引用（例如专用分组）
             status (ModelGatewayProviderStatus):
             allowed_project_ids (list[str]): 可用的项目；空表示全部项目
+            model_sync (ModelGatewayProviderModelSync): 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6
+                小时）；同步不新增目录条目 Default: ModelGatewayProviderModelSync.OFF.
+            auto_disable_missing (bool): 同步时把上游已没有的模型对应的目录条目自动停用（上游重新出现时不自动启用） Default: False.
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
+            last_synced_at (Union[Unset, datetime.datetime]): 最近一次同步尝试的时间（定期或手动）；从未同步时省略
+            last_sync_result (Union[Unset, ModelGatewaySyncResult]): 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway
+                不可达；其余为读取上游模型列表失败的分类，取值与含义同
+                `ModelGatewayConnectionTestResult.error_class`。只有类别，不含上游正文。
      """
 
     id: str
@@ -74,6 +84,10 @@ class ModelGatewayProvider:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     conversion: ModelGatewayProviderConversion = ModelGatewayProviderConversion.OPENGENT
+    model_sync: ModelGatewayProviderModelSync = ModelGatewayProviderModelSync.OFF
+    auto_disable_missing: bool = False
+    last_synced_at: Union[Unset, datetime.datetime] = UNSET
+    last_sync_result: Union[Unset, ModelGatewaySyncResult] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -115,9 +129,22 @@ class ModelGatewayProvider:
 
 
 
+        model_sync = self.model_sync.value
+
+        auto_disable_missing = self.auto_disable_missing
+
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
+
+        last_synced_at: Union[Unset, str] = UNSET
+        if not isinstance(self.last_synced_at, Unset):
+            last_synced_at = self.last_synced_at.isoformat()
+
+        last_sync_result: Union[Unset, str] = UNSET
+        if not isinstance(self.last_sync_result, Unset):
+            last_sync_result = self.last_sync_result.value
+
 
 
         field_dict: dict[str, Any] = {}
@@ -139,9 +166,15 @@ class ModelGatewayProvider:
             "external_scope_ref": external_scope_ref,
             "status": status,
             "allowed_project_ids": allowed_project_ids,
+            "model_sync": model_sync,
+            "auto_disable_missing": auto_disable_missing,
             "created_at": created_at,
             "updated_at": updated_at,
         })
+        if last_synced_at is not UNSET:
+            field_dict["last_synced_at"] = last_synced_at
+        if last_sync_result is not UNSET:
+            field_dict["last_sync_result"] = last_sync_result
 
         return field_dict
 
@@ -198,12 +231,39 @@ class ModelGatewayProvider:
         allowed_project_ids = cast(list[str], d.pop("allowed_project_ids"))
 
 
+        model_sync = ModelGatewayProviderModelSync(d.pop("model_sync"))
+
+
+
+
+        auto_disable_missing = d.pop("auto_disable_missing")
+
         created_at = isoparse(d.pop("created_at"))
 
 
 
 
         updated_at = isoparse(d.pop("updated_at"))
+
+
+
+
+        _last_synced_at = d.pop("last_synced_at", UNSET)
+        last_synced_at: Union[Unset, datetime.datetime]
+        if isinstance(_last_synced_at,  Unset):
+            last_synced_at = UNSET
+        else:
+            last_synced_at = isoparse(_last_synced_at)
+
+
+
+
+        _last_sync_result = d.pop("last_sync_result", UNSET)
+        last_sync_result: Union[Unset, ModelGatewaySyncResult]
+        if isinstance(_last_sync_result,  Unset):
+            last_sync_result = UNSET
+        else:
+            last_sync_result = ModelGatewaySyncResult(_last_sync_result)
 
 
 
@@ -225,8 +285,12 @@ class ModelGatewayProvider:
             external_scope_ref=external_scope_ref,
             status=status,
             allowed_project_ids=allowed_project_ids,
+            model_sync=model_sync,
+            auto_disable_missing=auto_disable_missing,
             created_at=created_at,
             updated_at=updated_at,
+            last_synced_at=last_synced_at,
+            last_sync_result=last_sync_result,
         )
 
 
