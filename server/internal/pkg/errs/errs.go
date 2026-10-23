@@ -50,6 +50,12 @@ const (
 	CodeInstanceUnavailable Code = "INSTANCE_UNAVAILABLE"
 	// CodeEgressApprovalRequired 表示项目管理员添加的放行规则超出租户白名单，需要提交申请由租户管理员审批（需求文档 §8.6.7）。
 	CodeEgressApprovalRequired Code = "EGRESS_APPROVAL_REQUIRED"
+
+	// 模型网关插件目录（plan-model-gateway-plugins.md §8）：插件对当前租户未启用，不能新建 / 修改它的连接；平台禁止了该插件，
+	// 租户不能启用（也不能新建 / 修改它的连接）。details.plugin_key 为插件。
+	CodeModelGatewayPluginDisabled   Code = "MODEL_GATEWAY_PLUGIN_DISABLED"
+	CodeModelGatewayPluginNotAllowed Code = "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED"
+
 	// CodeInstanceWakeFailed 表示访问触发的唤醒没有成功（配额不足、项目已归档、节点离线、拉取镜像失败等，需求文档 §7.4）。
 	CodeInstanceWakeFailed Code = "INSTANCE_WAKE_FAILED"
 
@@ -78,6 +84,10 @@ var statusByCode = map[Code]int{
 	CodeUnavailable:      http.StatusServiceUnavailable,
 	CodeInternal:         http.StatusInternalServerError,
 	CodePayloadTooLarge:  http.StatusRequestEntityTooLarge,
+
+	// 模型网关插件目录：插件状态与请求冲突。
+	CodeModelGatewayPluginDisabled:   http.StatusConflict,
+	CodeModelGatewayPluginNotAllowed: http.StatusConflict,
 
 	// 修改密码时当前密码错误用 400 而不是 401，避免客户端误以为令牌过期而反复刷新。
 	CodeInvalidCredentials:      http.StatusUnauthorized,

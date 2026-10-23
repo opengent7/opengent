@@ -15,6 +15,7 @@ import {
   type LucideIcon,
   NetworkIcon,
   PackageIcon,
+  PlugIcon,
   RouteIcon,
   ScrollTextIcon,
   ServerCogIcon,
@@ -50,6 +51,7 @@ export type TenantRoute =
   | "/t/$tenantSlug/config/model-providers"
   | "/t/$tenantSlug/config/model-gateway"
   | "/t/$tenantSlug/config/route-groups"
+  | "/t/$tenantSlug/config/model-gateway-plugins"
   | "/t/$tenantSlug/config/egress"
   | "/t/$tenantSlug/audit"
   | "/t/$tenantSlug/usage"
@@ -65,6 +67,7 @@ export type PlatformRoute =
   | "/platform/agents"
   | "/platform/runtimes"
   | "/platform/image-build"
+  | "/platform/model-gateway-plugins"
   | "/platform/audit"
   | "/platform/settings";
 
@@ -160,6 +163,12 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         action: "model_gateway.manage",
       },
       {
+        key: "modelGatewayPlugins",
+        to: "/t/$tenantSlug/config/model-gateway-plugins",
+        icon: PlugIcon,
+        action: "model_gateway.manage",
+      },
+      {
         key: "egress",
         to: "/t/$tenantSlug/config/egress",
         icon: NetworkIcon,
@@ -201,6 +210,11 @@ export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
       { key: "agentCatalog", to: "/platform/agents", icon: BotIcon },
       { key: "runtimes", to: "/platform/runtimes", icon: PackageIcon },
       { key: "imageBuild", to: "/platform/image-build", icon: HammerIcon },
+      {
+        key: "platformModelGatewayPlugins",
+        to: "/platform/model-gateway-plugins",
+        icon: PlugIcon,
+      },
       { key: "platformAudit", to: "/platform/audit", icon: ShieldHalfIcon },
       { key: "systemSettings", to: "/platform/settings", icon: SettingsIcon },
     ],

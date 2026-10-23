@@ -43,6 +43,8 @@
       "NOT_FOUND": "Not found, or you don't have access.",
       "PASSWORD_CHANGE_REQUIRED": "Change your initial password first.",
       "EGRESS_APPROVAL_REQUIRED": "This is outside the tenant allowlist; submit an access request instead.",
+      "MODEL_GATEWAY_PLUGIN_DISABLED": "The model gateway plugin is not enabled for this tenant.",
+      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The model gateway plugin is denied by the platform.",
       "INVALID_ARGUMENT": "Some input is invalid. Check it and try again.",
       "CONFLICT": "Conflicts with an existing resource (for example, the name is taken).",
       "INVALID_STATE": "This action isn't allowed in the current state.",

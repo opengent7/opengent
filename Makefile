@@ -38,12 +38,13 @@ build: ## 构建全部 Go 组件到 bin/
 	@mkdir -p bin
 	@for c in $(COMPONENTS); do (cd $(SERVER_DIR) && go build -ldflags "$(LDFLAGS)" -o ../bin/$$c ./cmd/$$c) || exit 1; done
 
-gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）生成；有 pnpm 时同时生成 TypeScript SDK（CI 的 sdk-typescript 任务检查一致性）
+gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插件摘要生成；有 pnpm 时同时生成 TypeScript SDK（CI 的 sdk-typescript 任务检查一致性）
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool oapi-codegen -config api/oapi-codegen.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool oapi-codegen -config ../sdk/go/oapi-codegen.yaml api/openapi.yaml
 	cd $(SERVER_DIR) && go run ./internal/tools/gensdk api/openapi.yaml ../sdk/go
 	cd $(SERVER_DIR) && go tool sqlc generate
+	cd $(SERVER_DIR) && go run ./internal/tools/mgdigest internal/modelgateway/catalog/digests_gen.go
 	cd $(SERVER_DIR)/proto && go tool buf lint && go tool buf generate
 	cd $(SERVER_DIR) && go tool controller-gen object paths=./internal/provider/k8s/api/... crd paths=./internal/provider/k8s/api/... output:crd:dir=./internal/provider/k8s/crd
 	cp $(SERVER_DIR)/internal/provider/k8s/crd/*.yaml deploy/helm/opengent-operator/crds/

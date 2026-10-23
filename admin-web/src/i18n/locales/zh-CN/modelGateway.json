@@ -353,7 +353,9 @@
     "providerSave": {
       "CONFLICT": "名称已被占用；或该连接正被路由组引用，不能修改地址或隔离范围（请新建连接）。",
       "INVALID_ARGUMENT": "输入不符合要求。地址不能指向回环、链路本地或云元数据地址；管理地址与管理凭据要同时提供。",
-      "UNAVAILABLE": "平台未配置密钥主密钥，暂时不能保存凭据。"
+      "UNAVAILABLE": "平台未配置密钥主密钥，暂时不能保存凭据。",
+      "MODEL_GATEWAY_PLUGIN_DISABLED": "该插件没有在本租户启用。请先在“模型网关插件”中启用，再新建或修改它的连接。",
+      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "平台禁止了该插件，不能新建或修改它的连接。"
     },
     "providerDelete": {
       "CONFLICT": "该连接仍被路由组的草稿或当前发布版本引用。请先在相关路由组中移除这些成员（并重新发布），再删除。"
@@ -392,6 +394,90 @@
     },
     "modelSync": {
       "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法同步。"
+    },
+    "pluginToggle": {
+      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "平台禁止了该插件，不能为本租户启用。请联系平台管理员。"
+    }
+  },
+  "pluginCatalog": {
+    "title": "模型网关插件",
+    "description": "平台注册的模型网关插件：一方内置的 OpenGent Provider 与三个外部服务 connector。启用后才能新建该插件的连接；停用后新请求不再经过它，连接与历史保留。",
+    "platformDescription": "平台注册的模型网关插件、构建期摘要与兼容性。禁止后所有租户都不能启用它，新请求不再经过它；租户的设置与连接保留。",
+    "kinds": {
+      "native": "一方内置",
+      "external_connector": "外部服务"
+    },
+    "kindHelp": {
+      "native": "随平台编译发布，不需要部署外部服务。",
+      "external_connector": "调用运维方独立部署的外部服务，OpenGent 只维护接入与兼容测试。"
+    },
+    "fields": {
+      "version": "版本",
+      "contract": "契约",
+      "digest": "摘要",
+      "protocols": "协议",
+      "credentials": "凭据用途",
+      "lockedVersions": "锁定的后端版本",
+      "source": "来源",
+      "verifiedAt": "验收日期",
+      "capabilities": "能力",
+      "knownIssues": "已知情况",
+      "connections": "连接",
+      "tenants": "有连接的租户",
+      "platformStatus": "平台状态",
+      "status": "本租户"
+    },
+    "digestHelp": "manifest 与兼容性记录的 SHA-256，构建时生成、启动时校验，不一致时服务拒绝启动。",
+    "noLockedVersions": "不适用（随平台发布）",
+    "otherVersions": "其他版本未经验证。",
+    "noKnownIssues": "无",
+    "connectionCount": "{count, plural, =0 {没有连接} other {# 个连接}}",
+    "tenantCount": "{count, plural, =0 {没有租户使用} other {# 个租户有连接}}",
+    "defaultStatus": "默认",
+    "capability": {
+      "supported": "可用",
+      "unsupported": "不支持",
+      "unsupportedWithReason": "不支持：{reason}",
+      "unsupportedList": "不支持（{reason}）：{list}",
+      "reasons": {
+        "not_verified": "锁定版本上未验证",
+        "tenant_disabled": "本租户未启用",
+        "platform_denied": "平台禁止"
+      }
+    },
+    "unavailable": {
+      "tenant_disabled": "本租户未启用：不能新建该插件的连接，已发布路由组中它的成员不接收请求。",
+      "platform_denied": "平台禁止了该插件：本租户不能启用，新请求不经过它。请联系平台管理员。"
+    },
+    "knownIssues": {
+      "upstream_error_text_logged": "上游出错时，外部服务会把上游错误文本写到它自己的日志（无配置可关）；提示词与回答不写入。",
+      "optional_deployment": "由运维方按需部署（Compose profile sub2api / Helm sub2api.enabled）。"
+    },
+    "actions": {
+      "enable": "启用",
+      "disable": "停用",
+      "allow": "允许",
+      "deny": "禁止"
+    },
+    "confirm": {
+      "enableTitle": "启用 {name}？",
+      "enableDescription": "启用后可以新建 {name} 的连接，已发布路由组中它的成员从下一个请求起接收请求。",
+      "disableTitle": "停用 {name}？",
+      "disableDescription": "停用后新请求不再经过 {name} 的连接（{connections}），也不能新建或修改它的连接；已开始的请求不中断，连接、模型目录、路由组与用量历史都保留，重新启用即恢复。",
+      "allowTitle": "允许 {name}？",
+      "allowDescription": "允许后租户管理员可以为租户启用 {name}，之前已启用的租户恢复使用。",
+      "denyTitle": "在平台禁止 {name}？",
+      "denyDescription": "禁止后所有租户都不能启用 {name}，新请求不再经过它（{tenants}）；租户的设置、连接与历史保留，重新允许即恢复。请输入插件标识确认。"
+    },
+    "toast": {
+      "enabled": "已启用 {name}",
+      "disabled": "已停用 {name}",
+      "allowed": "已在平台允许 {name}",
+      "denied": "已在平台禁止 {name}"
+    },
+    "empty": {
+      "title": "没有注册的插件",
+      "description": "当前平台没有注册模型网关插件。"
     }
   },
   "compat": {

@@ -21,6 +21,7 @@ export const platformKeys = {
   settings: () => [...platformKeys.all, "settings"] as const,
   imageBuild: () => [...platformKeys.all, "image-build-settings"] as const,
   imageBuilds: (f: object) => [...platformKeys.all, "image-builds", f] as const,
+  modelGatewayPlugins: () => [...platformKeys.all, "model-gateway-plugins"] as const,
   signupRequests: () => [...platformKeys.all, "signup-requests"] as const,
   verifications: (version: string) =>
     [...platformKeys.runtimes(), version, "verifications"] as const,
@@ -59,6 +60,13 @@ export const imageBuildSettingsQuery = () =>
   queryOptions({
     queryKey: platformKeys.imageBuild(),
     queryFn: () => api.platform.getImageBuildSettings(),
+  });
+
+/** 平台的模型网关插件目录（manifest、摘要、兼容性与平台允许 / 禁止）。 */
+export const platformGatewayPluginsQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.modelGatewayPlugins(),
+    queryFn: () => api.modelGatewayPlugins.listPlatform(),
   });
 
 export const runtimesQuery = () =>

@@ -739,6 +739,15 @@ type ModelGatewayAccount struct {
 	MaxRpm             pgtype.Int4
 }
 
+type ModelGatewayPlugin struct {
+	ID             string
+	PluginKey      string
+	PlatformStatus string
+	UpdatedBy      pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type ModelGatewayProvider struct {
 	ID                 string
 	TenantID           string
@@ -1412,6 +1421,15 @@ type TenantInvitation struct {
 	RevokedAt  pgtype.Timestamptz
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type TenantModelGatewayPlugin struct {
+	TenantID  string
+	PluginID  string
+	Status    string
+	UpdatedBy pgtype.Text
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type TenantSsoProvider struct {

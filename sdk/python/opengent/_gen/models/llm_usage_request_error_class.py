@@ -7,6 +7,7 @@ class LlmUsageRequestErrorClass(str, Enum):
     DENIED = "denied"
     INTERNAL = "internal"
     NONE = "none"
+    PLUGIN_DISABLED = "plugin_disabled"
     UPSTREAM_HTTP = "upstream_http"
     UPSTREAM_STREAM = "upstream_stream"
     UPSTREAM_UNREACHABLE = "upstream_unreachable"

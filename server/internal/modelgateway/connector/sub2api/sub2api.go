@@ -64,9 +64,11 @@ const (
 func Backend() connector.Backend {
 	return connector.Backend{
 		PluginKey: PluginKey, Version: Version, BackendVersions: []string{BackendVersion},
-		Protocols:    []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses},
-		AuthHeader:   native.HeaderAuthorization,
-		Capabilities: []string{modelgateway.CapabilityModels},
+		Protocols:  []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses},
+		AuthHeader: native.HeaderAuthorization,
+		// CompatibilityRef 是模型网关插件目录（modelgateway/catalog）中的兼容性记录：锁定的后端版本、已验证能力与已知情况。
+		CompatibilityRef: "compatibility/sub2api.json",
+		Capabilities:     []string{modelgateway.CapabilityModels},
 		OptionalCapabilities: []string{
 			modelgateway.CapabilityAccountsRead, modelgateway.CapabilityUsageRead,
 			CapabilityAPIKeysWrite, CapabilityGroupsRead, CapabilitySubscriptionsRead, CapabilityCostRead,

@@ -21,12 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
-	"github.com/opengent7/opengent/server/internal/modelgateway"
-	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
-	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi"
-	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
-	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api"
-	"github.com/opengent7/opengent/server/internal/modelgateway/native"
+	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/objectstore"
@@ -415,22 +410,17 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 		// 路由状态（冷却、轮转、并发、每分钟请求数、会话粘连）按租户隔离，只在本进程内存中。上游请求不经实例出站代理：
 		// 地址只能是租户管理员配置的连接地址（保存时拒绝回环、链路本地与云元数据地址），不跟随重定向。
 		mg := cfg.ModelGateway
+		// 插件目录（自有内核与三个外部 connector，外部后端由服务运维方独立部署，connector 只调用其推理 API）：manifest 按构建期
+		// 摘要校验，不一致时拒绝启动（plan-model-gateway-plugins.md §6.2，fail closed）。
+		plugins, err := catalog.New(catalog.Options{Clock: clk, Logger: logger})
+		if err != nil {
+			return nil, nil, fmt.Errorf("model gateway plugin catalog: %w", err)
+		}
 		proxy.ModelGateway = &gateway.ModelGateway{
 			Limits: wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
 			Routes: creds,
 			// 自有内核与外部 connector（阶段 2：CLIProxyAPI、New API）；外部后端由服务运维方独立部署，connector 只调用其推理 API。
-			Plugins: map[string]modelgateway.Plugin{
-				native.PluginKey: native.New(native.Options{Clock: clk, Logger: logger.With("component", "model-gateway")}),
-				cliproxyapi.PluginKey: cliproxyapi.New(connector.Options{
-					Clock: clk, Logger: logger.With("component", "model-gateway", "plugin", cliproxyapi.PluginKey),
-				}),
-				sub2api.PluginKey: sub2api.New(connector.Options{
-					Clock: clk, Logger: logger.With("component", "model-gateway", "plugin", sub2api.PluginKey),
-				}),
-				newapi.PluginKey: newapi.New(connector.Options{
-					Clock: clk, Logger: logger.With("component", "model-gateway", "plugin", newapi.PluginKey),
-				}),
-			},
+			Plugins:       plugins,
 			Registry:      route.NewRegistry(route.Options{Clock: clk, StickyTTL: mg.AffinityTTL}),
 			MaxAttempts:   mg.MaxAttempts,
 			AccountLimits: route.Limits{MaxConcurrency: mg.AccountMaxConcurrency, MaxRPM: mg.AccountMaxRPM},

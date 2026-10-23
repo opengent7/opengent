@@ -162,8 +162,12 @@ from ._gen.models.model_gateway_account import ModelGatewayAccount
 from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
 from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnectionTestResult
 from ._gen.models.model_gateway_model_sync import ModelGatewayModelSync
+from ._gen.models.model_gateway_platform_plugin import ModelGatewayPlatformPlugin
+from ._gen.models.model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_list import ModelGatewayProviderList
+from ._gen.models.model_gateway_tenant_plugin import ModelGatewayTenantPlugin
+from ._gen.models.model_gateway_tenant_plugin_list import ModelGatewayTenantPluginList
 from ._gen.models.model_gateway_upstream_model_list import ModelGatewayUpstreamModelList
 from ._gen.models.model_provider import ModelProvider
 from ._gen.models.model_provider_list import ModelProviderList
@@ -955,6 +959,30 @@ from ._gen.api.model_gateway.update_model_gateway_provider import (
     sync_detailed as _update_model_gateway_provider_sync,
     asyncio_detailed as _update_model_gateway_provider_async,
 )
+from ._gen.api.model_gateway_plugins.allow_model_gateway_plugin import (
+    sync_detailed as _allow_model_gateway_plugin_sync,
+    asyncio_detailed as _allow_model_gateway_plugin_async,
+)
+from ._gen.api.model_gateway_plugins.deny_model_gateway_plugin import (
+    sync_detailed as _deny_model_gateway_plugin_sync,
+    asyncio_detailed as _deny_model_gateway_plugin_async,
+)
+from ._gen.api.model_gateway_plugins.disable_model_gateway_plugin import (
+    sync_detailed as _disable_model_gateway_plugin_sync,
+    asyncio_detailed as _disable_model_gateway_plugin_async,
+)
+from ._gen.api.model_gateway_plugins.enable_model_gateway_plugin import (
+    sync_detailed as _enable_model_gateway_plugin_sync,
+    asyncio_detailed as _enable_model_gateway_plugin_async,
+)
+from ._gen.api.model_gateway_plugins.list_model_gateway_plugins import (
+    sync_detailed as _list_model_gateway_plugins_sync,
+    asyncio_detailed as _list_model_gateway_plugins_async,
+)
+from ._gen.api.model_gateway_plugins.list_platform_model_gateway_plugins import (
+    sync_detailed as _list_platform_model_gateway_plugins_sync,
+    asyncio_detailed as _list_platform_model_gateway_plugins_async,
+)
 from ._gen.api.model_providers.create_model_provider import (
     sync_detailed as _create_model_provider_sync,
     asyncio_detailed as _create_model_provider_async,
@@ -1453,6 +1481,7 @@ class _Resources:
         self.me = MeResource(self)  # type: ignore[arg-type]
         self.members = MembersResource(self)  # type: ignore[arg-type]
         self.model_gateway = ModelGatewayResource(self)  # type: ignore[arg-type]
+        self.model_gateway_plugins = ModelGatewayPluginsResource(self)  # type: ignore[arg-type]
         self.model_providers = ModelProvidersResource(self)  # type: ignore[arg-type]
         self.model_route_groups = ModelRouteGroupsResource(self)  # type: ignore[arg-type]
         self.plans = PlansResource(self)  # type: ignore[arg-type]
@@ -3422,6 +3451,45 @@ class ModelGatewayResource:
         )  # type: ignore[return-value]
 
 
+class ModelGatewayPluginsResource:
+    """modelGatewayPlugins 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def allow(self, plugin: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelGatewayPlatformPlugin:
+        """allowModelGatewayPlugin（POST /platform/model-gateway/plugins/{plugin}:allow）。"""
+        return _ok(_allow_model_gateway_plugin_sync(plugin, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def deny(self, plugin: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelGatewayPlatformPlugin:
+        """denyModelGatewayPlugin（POST /platform/model-gateway/plugins/{plugin}:deny）。"""
+        return _ok(_deny_model_gateway_plugin_sync(plugin, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def disable(self, plugin: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelGatewayTenantPlugin:
+        """disableModelGatewayPlugin（POST /model-gateway/plugins/{plugin}:disable）。"""
+        return _ok(
+            _disable_model_gateway_plugin_sync(
+                plugin, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def enable(self, plugin: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelGatewayTenantPlugin:
+        """enableModelGatewayPlugin（POST /model-gateway/plugins/{plugin}:enable）。"""
+        return _ok(
+            _enable_model_gateway_plugin_sync(
+                plugin, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def list(self) -> ModelGatewayTenantPluginList:
+        """listModelGatewayPlugins（GET /model-gateway/plugins）。"""
+        return _ok(_list_model_gateway_plugins_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
+    def list_platform(self) -> ModelGatewayPlatformPluginList:
+        """listPlatformModelGatewayPlugins（GET /platform/model-gateway/plugins）。"""
+        return _ok(_list_platform_model_gateway_plugins_sync(client=self._c._raw))  # type: ignore[return-value]
+
+
 class ModelProvidersResource:
     """modelProviders 命名空间。"""
 
@@ -4626,6 +4694,7 @@ class _AsyncResources:
         self.me = AsyncMeResource(self)  # type: ignore[arg-type]
         self.members = AsyncMembersResource(self)  # type: ignore[arg-type]
         self.model_gateway = AsyncModelGatewayResource(self)  # type: ignore[arg-type]
+        self.model_gateway_plugins = AsyncModelGatewayPluginsResource(self)  # type: ignore[arg-type]
         self.model_providers = AsyncModelProvidersResource(self)  # type: ignore[arg-type]
         self.model_route_groups = AsyncModelRouteGroupsResource(self)  # type: ignore[arg-type]
         self.plans = AsyncPlansResource(self)  # type: ignore[arg-type]
@@ -6669,6 +6738,49 @@ class AsyncModelGatewayResource:
         )  # type: ignore[return-value]
 
 
+class AsyncModelGatewayPluginsResource:
+    """modelGatewayPlugins 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def allow(self, plugin: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelGatewayPlatformPlugin:
+        """allowModelGatewayPlugin（POST /platform/model-gateway/plugins/{plugin}:allow）。"""
+        return _ok(
+            await _allow_model_gateway_plugin_async(plugin, client=self._c._raw, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
+    async def deny(self, plugin: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelGatewayPlatformPlugin:
+        """denyModelGatewayPlugin（POST /platform/model-gateway/plugins/{plugin}:deny）。"""
+        return _ok(await _deny_model_gateway_plugin_async(plugin, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def disable(self, plugin: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelGatewayTenantPlugin:
+        """disableModelGatewayPlugin（POST /model-gateway/plugins/{plugin}:disable）。"""
+        return _ok(
+            await _disable_model_gateway_plugin_async(
+                plugin, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def enable(self, plugin: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelGatewayTenantPlugin:
+        """enableModelGatewayPlugin（POST /model-gateway/plugins/{plugin}:enable）。"""
+        return _ok(
+            await _enable_model_gateway_plugin_async(
+                plugin, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def list(self) -> ModelGatewayTenantPluginList:
+        """listModelGatewayPlugins（GET /model-gateway/plugins）。"""
+        return _ok(
+            await _list_model_gateway_plugins_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    async def list_platform(self) -> ModelGatewayPlatformPluginList:
+        """listPlatformModelGatewayPlugins（GET /platform/model-gateway/plugins）。"""
+        return _ok(await _list_platform_model_gateway_plugins_async(client=self._c._raw))  # type: ignore[return-value]
+
+
 class AsyncModelProvidersResource:
     """modelProviders 命名空间。"""
 
@@ -8132,6 +8244,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelCatalogEntry": ("GET", "/model-gateway/providers/{provider}/models/{model}"),
     "updateModelCatalogEntry": ("PATCH", "/model-gateway/providers/{provider}/models/{model}"),
     "deleteModelCatalogEntry": ("DELETE", "/model-gateway/providers/{provider}/models/{model}"),
+    "listModelGatewayPlugins": ("GET", "/model-gateway/plugins"),
+    "enableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:enable"),
+    "disableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:disable"),
+    "listPlatformModelGatewayPlugins": ("GET", "/platform/model-gateway/plugins"),
+    "allowModelGatewayPlugin": ("POST", "/platform/model-gateway/plugins/{plugin}:allow"),
+    "denyModelGatewayPlugin": ("POST", "/platform/model-gateway/plugins/{plugin}:deny"),
     "listModelRouteGroups": ("GET", "/model-route-groups"),
     "createModelRouteGroup": ("POST", "/model-route-groups"),
     "getModelRouteGroup": ("GET", "/model-route-groups/{route_group}"),

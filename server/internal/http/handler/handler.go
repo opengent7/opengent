@@ -265,6 +265,8 @@ type API struct {
 	ModelGateway ModelGatewayService
 	// ModelRouteGroups 是模型网关路由组（M6 L）。
 	ModelRouteGroups ModelRouteGroupService
+	// ModelGatewayPlugins 是模型网关插件目录（平台允许 / 禁止与租户启用，M6 L 阶段 5）。
+	ModelGatewayPlugins ModelGatewayPluginService
 	// Secrets 是三作用域密钥与实例绑定。
 	Secrets SecretService
 	// Snapshots 是实例快照（M2 S2）。

@@ -316,6 +316,7 @@ type Querier interface {
 	GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error)
 	// 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
 	GetModelGatewayConnectionCredential(ctx context.Context, arg GetModelGatewayConnectionCredentialParams) (GetModelGatewayConnectionCredentialRow, error)
+	GetModelGatewayPlugin(ctx context.Context, id string) (ModelGatewayPlugin, error)
 	GetModelGatewayProvider(ctx context.Context, arg GetModelGatewayProviderParams) (ModelGatewayProvider, error)
 	GetModelGatewayProviderForUpdate(ctx context.Context, arg GetModelGatewayProviderForUpdateParams) (ModelGatewayProvider, error)
 	GetModelGatewaySecretLast4(ctx context.Context, arg GetModelGatewaySecretLast4Params) (string, error)
@@ -397,6 +398,7 @@ type Querier interface {
 	GetTenantBrandAssetMeta(ctx context.Context, arg GetTenantBrandAssetMetaParams) (string, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
 	GetTenantDomain(ctx context.Context, arg GetTenantDomainParams) (TenantDomain, error)
+	GetTenantModelGatewayPluginState(ctx context.Context, arg GetTenantModelGatewayPluginStateParams) (GetTenantModelGatewayPluginStateRow, error)
 	GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error)
 	GetTenantSecurityPolicy(ctx context.Context, id string) ([]byte, error)
 	// 实例主动隧道的拦截记录只属于没有节点的实例（Gateway 按隧道会话的实例 ID 写入）。
@@ -613,6 +615,10 @@ type Querier interface {
 	// 跨租户构建队列（平台作用域，超级管理员）：只含元数据，新的在前，按 (created_at, id) 倒序游标分页；
 	// statuses / tenant_id / builder_target_id 为 NULL 表示不过滤。
 	ListPlatformImageBuilds(ctx context.Context, arg ListPlatformImageBuildsParams) ([]ListPlatformImageBuildsRow, error)
+	// 模型网关插件目录（plan-model-gateway-plugins.md §6.1、§8）：平台允许 / 禁止（model_gateway_plugins，平台表）与租户启用状态
+	// （tenant_model_gateway_plugins，租户表，RLS）。manifest 与摘要不在数据库中（modelgateway/catalog）。
+	// 超级管理员的平台目录（平台作用域）：每个插件的平台状态，以及有该插件连接的租户数（禁止前评估影响）。
+	ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPlatformModelGatewayPluginsRow, error)
 	// 跨租户项目列表（平台作用域）；tenant_id / q 为空表示不过滤；q 已转义 LIKE 通配符。
 	ListPlatformProjects(ctx context.Context, arg ListPlatformProjectsParams) ([]ListPlatformProjectsRow, error)
 	// 跨租户用户列表（平台作用域），附带所属租户；q 已转义 LIKE 通配符。
@@ -682,6 +688,10 @@ type Querier interface {
 	ListTenantDomains(ctx context.Context, arg ListTenantDomainsParams) ([]TenantDomain, error)
 	// 租户默认镜像与项目的默认镜像、成员是否可选（创建实例时解析）。
 	ListTenantImageDefaults(ctx context.Context, arg ListTenantImageDefaultsParams) (ListTenantImageDefaultsRow, error)
+	// 请求路由与连接写入使用的插件状态（每次请求查库：启停立即生效）。
+	ListTenantModelGatewayPluginStates(ctx context.Context, tenantID string) ([]ListTenantModelGatewayPluginStatesRow, error)
+	// 租户的插件目录：平台状态、租户的设置（没有设置时为空，取默认值）与本租户该插件的连接数。
+	ListTenantModelGatewayPlugins(ctx context.Context, tenantID string) ([]ListTenantModelGatewayPluginsRow, error)
 	// 租户已配置的模型供应商类型（启用 ACP Agent 时提示缺少所需供应商）。
 	ListTenantModelProviderTypes(ctx context.Context, tenantID string) ([]string, error)
 	// 租户内全部租户级与项目级密钥，以及调用者本人的成员级密钥（租户管理员视图；可见性过滤在 service 层）。
@@ -713,6 +723,8 @@ type Querier interface {
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
 	LockInstanceIdempotencyKey(ctx context.Context, arg LockInstanceIdempotencyKeyParams) error
 	LockInstanceTunnelTokenByHash(ctx context.Context, tokenHash string) (InstanceTunnelToken, error)
+	// 启停时锁住平台行，与超级管理员的允许 / 禁止串行（禁止之后不会再有租户启用成功）。
+	LockModelGatewayPlugin(ctx context.Context, id string) (LockModelGatewayPluginRow, error)
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
@@ -893,6 +905,7 @@ type Querier interface {
 	// 三级配额的管理（M1b 任务 G3）。
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)
+	SetModelGatewayPluginPlatformStatus(ctx context.Context, arg SetModelGatewayPluginPlatformStatusParams) (ModelGatewayPlugin, error)
 	SetModelProviderLegacyKey(ctx context.Context, arg SetModelProviderLegacyKeyParams) error
 	SetModelProviderSecret(ctx context.Context, arg SetModelProviderSecretParams) error
 	SetNodeEgressPolicyHash(ctx context.Context, arg SetNodeEgressPolicyHashParams) error
@@ -1019,6 +1032,7 @@ type Querier interface {
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 	UpsertTargetK8sCredential(ctx context.Context, arg UpsertTargetK8sCredentialParams) (TargetK8sCredential, error)
 	UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentParams) (TenantAgent, error)
+	UpsertTenantModelGatewayPlugin(ctx context.Context, arg UpsertTenantModelGatewayPluginParams) (TenantModelGatewayPlugin, error)
 	UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantSSOProviderParams) (TenantSsoProvider, error)
 	// 同一实例、指标、小时重新汇总时覆盖（汇总可以重复执行）。
 	UpsertUsageRecord(ctx context.Context, arg UpsertUsageRecordParams) error

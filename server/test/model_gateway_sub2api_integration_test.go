@@ -81,6 +81,8 @@ func TestModelGatewaySub2APIConnector(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nativeID+"/models", map[string]any{
 		"backend_model": "claude-backend-5", "model_slug": "s2a-slug", "protocols": []string{"anthropic"},
 	}, bearer(w.adminA), h), http.StatusCreated, "")
+	// 外部 connector 默认不对租户启用（插件目录），先由租户管理员启用。
+	enableGatewayPlugin(t, c, w.adminA, h, "sub2api")
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "sub2api", "name": "s2a", "backend_version": "0.2.16", "inference_base_url": "https://s2a.example.com",
 		"inference_api_key": inferenceKey, "management_base_url": "https://s2a.example.com", "management_api_key": managementKey,

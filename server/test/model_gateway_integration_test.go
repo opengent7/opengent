@@ -85,10 +85,13 @@ func TestModelGatewayProvidersAndAccounts(t *testing.T) {
 		expect(t, c.do(http.MethodPost, "/model-gateway/providers", bad, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	}
 
+	// 外部 connector 默认不对租户启用：启用前新建连接被拒绝（插件目录）。
 	ext := map[string]any{
 		"plugin_key": "cliproxyapi", "name": "CLIProxy", "inference_base_url": "https://cpa.example.com/",
 		"inference_api_key": inferenceKey, "management_base_url": "https://cpa.example.com/admin", "management_api_key": managementKey,
 	}
+	expect(t, c.do(http.MethodPost, "/model-gateway/providers", ext, bearer(w.adminA), h), http.StatusConflict, "MODEL_GATEWAY_PLUGIN_DISABLED")
+	enableGatewayPlugin(t, c, w.adminA, h, "cliproxyapi")
 	r = c.do(http.MethodPost, "/model-gateway/providers", ext, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	extID := r.str("id")

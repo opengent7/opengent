@@ -104,9 +104,12 @@ func (p *Plugin) Manifest() modelgateway.Manifest {
 		PluginKey: PluginKey, Version: Version, Kind: modelgateway.KindNative,
 		ContractVersion: modelgateway.ContractVersion, ConnectionMode: modelgateway.ConnectionBundled,
 		Capabilities: []string{"inference", "health", modelgateway.CapabilityModels}, CredentialPurposes: []string{"upstream_credential"},
-		SupportedProtocols: wire.Protocols(),
+		SupportedProtocols: wire.Protocols(), BackendCompatibilityRef: CompatibilityRef,
 	}
 }
+
+// CompatibilityRef 是自有内核在插件目录（modelgateway/catalog）中的兼容性记录：Magpie 上游提交与已验证能力。
+const CompatibilityRef = "compatibility/opengent.json"
 
 // 模型发现（ListModels）的上限：上游模型目录最多读取的字节数，模型 ID 与显示名的最大长度（与模型目录条目的
 // backend_model / display_name 一致）。

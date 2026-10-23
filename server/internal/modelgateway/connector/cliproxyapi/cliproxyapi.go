@@ -39,9 +39,11 @@ const BackendVersion = "v8.0.36"
 func Backend() connector.Backend {
 	return connector.Backend{
 		PluginKey: PluginKey, Version: Version, BackendVersions: []string{BackendVersion},
-		Protocols:    []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic},
-		AuthHeader:   native.HeaderAuthorization,
-		Capabilities: []string{modelgateway.CapabilityModels},
+		Protocols:  []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic},
+		AuthHeader: native.HeaderAuthorization,
+		// CompatibilityRef 是模型网关插件目录（modelgateway/catalog）中的兼容性记录：锁定的后端版本、已验证能力与已知情况。
+		CompatibilityRef: "compatibility/cliproxyapi.json",
+		Capabilities:     []string{modelgateway.CapabilityModels},
 		OptionalCapabilities: []string{
 			modelgateway.CapabilityAccountsRead, modelgateway.CapabilityOAuth,
 			modelgateway.CapabilityUsageRead,

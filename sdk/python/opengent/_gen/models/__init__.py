@@ -354,6 +354,34 @@ from .model_gateway_model_sync_auto_disable_skipped import (
     ModelGatewayModelSyncAutoDisableSkipped,
 )
 from .model_gateway_model_sync_model_sync import ModelGatewayModelSyncModelSync
+from .model_gateway_platform_plugin import ModelGatewayPlatformPlugin
+from .model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
+from .model_gateway_platform_plugin_platform_status import (
+    ModelGatewayPlatformPluginPlatformStatus,
+)
+from .model_gateway_platform_plugin_plugin_key import (
+    ModelGatewayPlatformPluginPluginKey,
+)
+from .model_gateway_plugin_capability import ModelGatewayPluginCapability
+from .model_gateway_plugin_capability_reason import ModelGatewayPluginCapabilityReason
+from .model_gateway_plugin_capability_status import ModelGatewayPluginCapabilityStatus
+from .model_gateway_plugin_compatibility import ModelGatewayPluginCompatibility
+from .model_gateway_plugin_known_issue import ModelGatewayPluginKnownIssue
+from .model_gateway_plugin_locked_version import ModelGatewayPluginLockedVersion
+from .model_gateway_plugin_manifest import ModelGatewayPluginManifest
+from .model_gateway_plugin_manifest_connection_mode import (
+    ModelGatewayPluginManifestConnectionMode,
+)
+from .model_gateway_plugin_manifest_plugin_key import (
+    ModelGatewayPluginManifestPluginKey,
+)
+from .model_gateway_plugin_manifest_plugin_kind import (
+    ModelGatewayPluginManifestPluginKind,
+)
+from .model_gateway_plugin_manifest_supported_protocols_item import (
+    ModelGatewayPluginManifestSupportedProtocolsItem,
+)
+from .model_gateway_plugin_source import ModelGatewayPluginSource
 from .model_gateway_provider import ModelGatewayProvider
 from .model_gateway_provider_conversion import ModelGatewayProviderConversion
 from .model_gateway_provider_list import ModelGatewayProviderList
@@ -366,6 +394,19 @@ from .model_gateway_provider_upstream_provider import (
 )
 from .model_gateway_sync_disabled_entry import ModelGatewaySyncDisabledEntry
 from .model_gateway_sync_result import ModelGatewaySyncResult
+from .model_gateway_tenant_plugin import ModelGatewayTenantPlugin
+from .model_gateway_tenant_plugin_list import ModelGatewayTenantPluginList
+from .model_gateway_tenant_plugin_platform_status import (
+    ModelGatewayTenantPluginPlatformStatus,
+)
+from .model_gateway_tenant_plugin_plugin_key import ModelGatewayTenantPluginPluginKey
+from .model_gateway_tenant_plugin_status import ModelGatewayTenantPluginStatus
+from .model_gateway_tenant_plugin_status_source import (
+    ModelGatewayTenantPluginStatusSource,
+)
+from .model_gateway_tenant_plugin_unavailable_reason import (
+    ModelGatewayTenantPluginUnavailableReason,
+)
 from .model_gateway_upstream_model import ModelGatewayUpstreamModel
 from .model_gateway_upstream_model_list import ModelGatewayUpstreamModelList
 from .model_gateway_upstream_model_list_error_class import (
@@ -1004,6 +1045,22 @@ __all__ = (
     "ModelGatewayModelSync",
     "ModelGatewayModelSyncAutoDisableSkipped",
     "ModelGatewayModelSyncModelSync",
+    "ModelGatewayPlatformPlugin",
+    "ModelGatewayPlatformPluginList",
+    "ModelGatewayPlatformPluginPlatformStatus",
+    "ModelGatewayPlatformPluginPluginKey",
+    "ModelGatewayPluginCapability",
+    "ModelGatewayPluginCapabilityReason",
+    "ModelGatewayPluginCapabilityStatus",
+    "ModelGatewayPluginCompatibility",
+    "ModelGatewayPluginKnownIssue",
+    "ModelGatewayPluginLockedVersion",
+    "ModelGatewayPluginManifest",
+    "ModelGatewayPluginManifestConnectionMode",
+    "ModelGatewayPluginManifestPluginKey",
+    "ModelGatewayPluginManifestPluginKind",
+    "ModelGatewayPluginManifestSupportedProtocolsItem",
+    "ModelGatewayPluginSource",
     "ModelGatewayProvider",
     "ModelGatewayProviderConversion",
     "ModelGatewayProviderList",
@@ -1014,6 +1071,13 @@ __all__ = (
     "ModelGatewayProviderUpstreamProvider",
     "ModelGatewaySyncDisabledEntry",
     "ModelGatewaySyncResult",
+    "ModelGatewayTenantPlugin",
+    "ModelGatewayTenantPluginList",
+    "ModelGatewayTenantPluginPlatformStatus",
+    "ModelGatewayTenantPluginPluginKey",
+    "ModelGatewayTenantPluginStatus",
+    "ModelGatewayTenantPluginStatusSource",
+    "ModelGatewayTenantPluginUnavailableReason",
     "ModelGatewayUpstreamModel",
     "ModelGatewayUpstreamModelList",
     "ModelGatewayUpstreamModelListErrorClass",
