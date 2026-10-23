@@ -52,6 +52,21 @@ spec:
               value: /etc/opengent-operator/registration/token
             - name: OPENGENT_OPERATOR_LEADER_ELECTION
               value: "1"
+            # 构建 Pod 的受信步骤（prepare / publish）使用 Operator 自身的镜像（自定义镜像 CI7a）。
+            - name: OPENGENT_OPERATOR_IMAGE
+              value: {{ include "opengent-operator.image" . | quote }}
+            {{- with .Values.builds.buildkitImage }}
+            - name: OPENGENT_OPERATOR_BUILDKIT_IMAGE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.builds.trivyImage }}
+            - name: OPENGENT_OPERATOR_TRIVY_IMAGE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.builds.javaDB }}
+            - name: OPENGENT_OPERATOR_BUILD_JAVA_DB
+              value: "1"
+            {{- end }}
           ports:
             - name: metrics
               containerPort: 8080

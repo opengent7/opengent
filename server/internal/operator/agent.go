@@ -60,6 +60,11 @@ type Agent struct {
 	// egressPolicy 接收控制面下发的出站策略，egressProxy 返回实例 DNS 指向的出站代理地址（M2 N1）；为空时不启用出站。
 	egressPolicy func(*tunnelv1.EgressPolicy)
 	egressProxy  func(context.Context) string
+
+	// builds 执行自定义镜像构建（CI7a，见 build.go）；为空时集群不是构建机。
+	builds *buildRunner
+	// buildRetryDelay 是构建消息重发的间隔（测试缩短），默认 3 秒。
+	buildRetryDelay time.Duration
 }
 
 // SetEgress 启用出站代理：策略交给 setPolicy（写入代理读取的 ConfigMap），新实例的 DNS 指向 proxy 返回的地址。
@@ -146,6 +151,12 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 			return a.inst.WaitGone(ctx, instanceID)
 		}
+	case *tunnelv1.ControlMessage_RunImageBuild:
+		a.startBuild(sessionCtx, m.RunImageBuild)
+		return
+	case *tunnelv1.ControlMessage_CancelImageBuild:
+		a.cancelBuild(m.CancelImageBuild.GetBuildId(), m.CancelImageBuild.GetReason())
+		return
 	case *tunnelv1.ControlMessage_EgressPolicy:
 		if a.egressPolicy == nil {
 			a.logger.Debug("egress policy ignored: the egress proxy is not enabled", "version", m.EgressPolicy.GetVersion())
@@ -251,7 +262,7 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 // Heartbeat 返回运行中实例的已分配资源与数量。集群没有宿主防火墙，出站隔离由 NetworkPolicy 保证，因此防火墙状态
 // 报告为不需要（与 Node Agent 的 internal 网络模式相同）。
 func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
-	hb := &tunnelv1.Heartbeat{HostFirewall: &tunnelv1.HostFirewallStatus{Healthy: true, TransitionSequence: 1}}
+	hb := &tunnelv1.Heartbeat{HostFirewall: &tunnelv1.HostFirewallStatus{Healthy: true, TransitionSequence: 1}, ActiveBuilds: a.activeBuilds()}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	list, err := a.inst.List(ctx)

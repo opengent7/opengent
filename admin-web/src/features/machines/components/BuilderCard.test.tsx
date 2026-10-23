@@ -87,3 +87,26 @@ it("toggles build_enabled on a tenant Docker machine", async () => {
     }),
   );
 });
+
+it("sets a pool Kubernetes cluster's role to builder and explains the operator setup", async () => {
+  const user = userEvent.setup();
+  const update = vi
+    .spyOn(api.targets, "update")
+    .mockResolvedValue(target({ type: "kubernetes", role: "builder" }));
+  setup(target({ type: "kubernetes", name: "k3s-builder" }), true);
+  expect(screen.getByText(/builds\.enabled=true/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "构建机" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      path: { target: "tgt_1" },
+      headers: { "X-OpenGent-Tenant": "platform-pool" },
+      body: { role: "builder" },
+    }),
+  );
+});
+
+it("does not show the Kubernetes hint for Docker machines", () => {
+  setup(target(), true);
+  expect(screen.queryByText(/builds\.enabled=true/)).not.toBeInTheDocument();
+});

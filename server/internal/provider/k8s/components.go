@@ -89,6 +89,8 @@ func RenderComponents(s ComponentSpec) []client.Object {
 							env("OPENGENT_OPERATOR_CA_FINGERPRINT", s.CAFingerprint),
 							env("OPENGENT_OPERATOR_TOKEN_FILE", tunnelTokenMountDir+"/token"),
 							env("OPENGENT_OPERATOR_LEADER_ELECTION", "1"),
+							// 构建 Pod 的受信步骤使用同一镜像（自定义镜像 CI7a）。
+							env("OPENGENT_OPERATOR_IMAGE", s.OperatorImage),
 						},
 						Ports: []corev1.ContainerPort{{Name: "health", ContainerPort: 8081}},
 						LivenessProbe: &corev1.Probe{

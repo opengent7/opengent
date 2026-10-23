@@ -28,6 +28,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/imagebuild"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -65,8 +66,8 @@ type BuildOptions struct {
 	TrivyImage string
 }
 
-// DefaultBuildKitImage 是构建使用的 rootless BuildKit 镜像（v0.25.1，index digest 固定）。
-const DefaultBuildKitImage = "moby/buildkit:v0.25.1-rootless@sha256:0c0ce4929976ace509f7a53878303504b2de8857829aea4932af9f7325a30f51"
+// DefaultBuildKitImage 是构建使用的 rootless BuildKit 镜像（与 K8s 构建机相同，见 imagebuild.DefaultBuildKitImage）。
+const DefaultBuildKitImage = imagebuild.DefaultBuildKitImage
 
 // 取消原因（context.Cause）。
 var (
@@ -515,7 +516,7 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 	var rej *imageRejected
 	switch {
 	case errors.As(err, &rej):
-		return nil, fail(domain.BuildRejected, rej.v.Code, "%s", strings.TrimSpace(rej.v.Path+" "+rej.v.Message))
+		return nil, fail(domain.BuildRejected, rej.V.Code, "%s", strings.TrimSpace(rej.V.Path+" "+rej.V.Message))
 	case err != nil:
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -573,12 +574,11 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 	// publish：存储配额（新增层中租户尚未存放的部分，按 digest 去重）与推送。
 	phase(domain.BuildPublishing)
 	if m.GetStorageLimited() {
-		var newBytes int64
+		layers := make([]imagebuild.Layer, 0, len(st.Layers))
 		for _, l := range st.Layers {
-			if !l.GetBase() && !slices.Contains(m.GetStoredLayers(), l.GetDigest()) {
-				newBytes += l.GetSize()
-			}
+			layers = append(layers, imagebuild.Layer{Digest: l.GetDigest(), Size: l.GetSize(), Base: l.GetBase()})
 		}
+		newBytes := imagebuild.StorageNewBytes(layers, m.GetStoredLayers())
 		if newBytes > m.GetStorageRemainingBytes() {
 			return nil, fail(domain.BuildRejected, domain.BuildErrQuotaExceeded,
 				"pushing %d new bytes would exceed the image storage quota (%d bytes left)", newBytes, max(m.GetStorageRemainingBytes(), 0))

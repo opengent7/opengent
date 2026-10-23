@@ -41,7 +41,8 @@ func TestRenderComponents(t *testing.T) {
 		env[e.Name] = e.Value
 	}
 	if pod.ServiceAccountName != TunnelServiceAccount || pod.Containers[0].Image != spec.OperatorImage || env["OPENGENT_OPERATOR_TUNNEL_ONLY"] != "1" ||
-		env["OPENGENT_OPERATOR_HUB"] != spec.HubAddr || env["OPENGENT_OPERATOR_IDENTITY_SECRET"] != TunnelIdentity {
+		env["OPENGENT_OPERATOR_HUB"] != spec.HubAddr || env["OPENGENT_OPERATOR_IDENTITY_SECRET"] != TunnelIdentity ||
+		env["OPENGENT_OPERATOR_IMAGE"] != spec.OperatorImage {
 		t.Fatalf("tunnel deployment: %+v %v", pod, env)
 	}
 	// 实例的 NetworkPolicy 按 app.kubernetes.io/name=opengent-egress 放行代理 Pod；Service 与 DaemonSet 必须一致。

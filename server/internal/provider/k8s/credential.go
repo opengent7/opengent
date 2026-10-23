@@ -25,6 +25,11 @@ import (
 //go:embed crd/opengent.io_agentinstances.yaml
 var crdManifest string
 
+// buildCRDManifest 是自定义镜像构建的 ImageBuild CRD（CI7a）。
+//
+//go:embed crd/opengent.io_imagebuilds.yaml
+var buildCRDManifest string
+
 // 凭据形式。
 const (
 	CredentialKubeconfig = "kubeconfig"
@@ -189,6 +194,22 @@ var tunnelNamespaceRules = []rule{
 	{group: "coordination.k8s.io", resources: []string{"leases"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
 }
 
+// 自定义镜像构建（CI7a）在 BuildNamespace 中需要的权限：平台（模式 B 的调和器）创建构建 Pod、回写 ImageBuild 的状态并清理
+// 遗留对象；隧道组件写入 ImageBuild 与构建 Secret、读取构建 Pod 的日志。它们只在 RBAC 清单中，不计入 RequiredPermissions
+// （凭据健康检查）：没有这些权限的集群照常运行实例，只是不能作为构建机（构建以 PREPARE_FAILED 结束并给出原因）。
+var platformBuildRules = []rule{
+	{namespace: BuildNamespace, group: "opengent.io", resources: []string{"imagebuilds"}, verbs: []string{"get", "list", "watch", "update", "patch", "delete"}},
+	{namespace: BuildNamespace, group: "opengent.io", resources: []string{"imagebuilds/status"}, verbs: []string{"get", "update", "patch"}},
+	{namespace: BuildNamespace, group: "opengent.io", resources: []string{"imagebuilds/finalizers"}, verbs: []string{"update"}},
+	{namespace: BuildNamespace, resources: []string{"pods"}, verbs: []string{"create"}},
+}
+
+var tunnelBuildRules = []rule{
+	{namespace: BuildNamespace, group: "opengent.io", resources: []string{"imagebuilds"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
+	{namespace: BuildNamespace, resources: []string{"secrets"}, verbs: []string{"create", "patch", "delete"}},
+	{namespace: BuildNamespace, resources: []string{"pods/log"}, verbs: []string{"get"}},
+}
+
 // 出站代理只读取策略 ConfigMap 与自身 Service 的地址（与 Operator Chart 一致）。
 var egressNamespaceRules = []rule{
 	{resources: []string{"configmaps"}, verbs: []string{"get", "list", "watch"}},
@@ -293,7 +314,17 @@ metadata:
     pod-security.kubernetes.io/enforce: baseline
 ---
 `)
+	// 构建命名空间（CI7a）：rootless BuildKit 需要放宽 seccomp / AppArmor，不满足 baseline（见 RenderBuildNamespace）。
+	b.WriteString(`apiVersion: v1
+kind: Namespace
+metadata:
+  name: ` + BuildNamespace + `
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+---
+`)
 	b.WriteString(strings.TrimSpace(strings.TrimPrefix(crdManifest, "---")) + "\n")
+	b.WriteString("---\n" + strings.TrimSpace(strings.TrimPrefix(buildCRDManifest, "---")) + "\n")
 	b.WriteString(`---
 apiVersion: v1
 kind: ServiceAccount
@@ -310,9 +341,9 @@ metadata:
     kubernetes.io/service-account.name: opengent-platform
 type: kubernetes.io/service-account-token
 `)
-	writeRoleSet(&b, "opengent-platform", requiredRules, true)
+	writeRoleSet(&b, "opengent-platform", append(append([]rule(nil), requiredRules...), platformBuildRules...), true)
 	b.WriteString("---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + TunnelServiceAccount + "\n  namespace: " + SystemNamespace + "\n")
-	writeRoleSet(&b, TunnelServiceAccount, append(append([]rule(nil), tunnelClusterRules...), withNamespace(tunnelNamespaceRules)...), true)
+	writeRoleSet(&b, TunnelServiceAccount, slices.Concat(tunnelClusterRules, withNamespace(tunnelNamespaceRules), tunnelBuildRules), true)
 	b.WriteString("---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + EgressServiceAccount + "\n  namespace: " + SystemNamespace + "\n")
 	writeRoleSet(&b, EgressServiceAccount, withNamespace(egressNamespaceRules), false)
 	return b.String()
@@ -327,8 +358,21 @@ func withNamespace(rules []rule) []rule {
 	return out
 }
 
-// writeRoleSet 写出一个 ServiceAccount 的 ClusterRole（集群级规则，cluster 为 true 时）与 SystemNamespace 中的 Role 及其绑定。
+// writeRoleSet 写出一个 ServiceAccount 的 ClusterRole（集群级规则，cluster 为 true 时）、SystemNamespace 中的 Role 及其绑定，
+// 以及规则涉及 BuildNamespace 时该命名空间中的 Role 与绑定。
 func writeRoleSet(b *strings.Builder, name string, rules []rule, cluster bool) {
+	writeClusterAndSystemRoles(b, name, rules, cluster)
+	if !slices.ContainsFunc(rules, func(r rule) bool { return r.namespace == BuildNamespace }) {
+		return
+	}
+	subject := "subjects:\n  - kind: ServiceAccount\n    name: " + name + "\n    namespace: " + SystemNamespace + "\n"
+	b.WriteString("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: " + name + "\n  namespace: " + BuildNamespace + "\nrules:\n")
+	writeRules(b, rules, BuildNamespace)
+	b.WriteString("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: " + name + "\n  namespace: " + BuildNamespace +
+		"\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: Role\n  name: " + name + "\n" + subject)
+}
+
+func writeClusterAndSystemRoles(b *strings.Builder, name string, rules []rule, cluster bool) {
 	subject := "subjects:\n  - kind: ServiceAccount\n    name: " + name + "\n    namespace: " + SystemNamespace + "\n"
 	if cluster {
 		b.WriteString("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: " + name + "\nrules:\n")

@@ -377,7 +377,7 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
           </Button>
         </CardFooter>
       </Card>
-      {superAdmin && target.type === "docker" ? (
+      {superAdmin && (target.type === "docker" || target.type === "kubernetes") ? (
         <BuilderCard tenant={tenant} target={target} pool={pool} />
       ) : null}
       <Card className="border-destructive/30">

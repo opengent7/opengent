@@ -1502,8 +1502,11 @@ SELECT n.id, n.tenant_id, n.target_id, n.arch, n.sandbox_runtimes, n.capacity, n
         WHERE b.builder_node_id = n.id AND b.status IN ('preparing', 'building', 'scanning', 'publishing'))::integer AS active_builds
 FROM target_nodes n
 JOIN execution_targets t ON t.tenant_id = n.tenant_id AND t.id = n.target_id
-WHERE t.type = 'docker' AND (t.role = 'builder' OR t.build_enabled)
+WHERE t.type IN ('docker', 'kubernetes') AND (t.role = 'builder' OR t.build_enabled)
   AND n.last_heartbeat_at >= $1 AND NOT n.cordoned AND NOT n.draining
+  -- 模式 B 的集群凭据不健康时控制面不调和构建 Pod（与实例调度相同）。
+  AND NOT (t.access_mode = 'api' AND NOT EXISTS (
+      SELECT 1 FROM target_k8s_credentials c WHERE c.tenant_id = t.tenant_id AND c.target_id = t.id AND c.healthy))
 ORDER BY n.created_at, n.id
 `
 
@@ -1520,8 +1523,8 @@ type ListImageBuilderNodesRow struct {
 	ActiveBuilds    int32
 }
 
-// 平台作用域：可以执行构建的 Docker 节点（构建机角色的目标，或标记了 build_enabled 的目标）及其进行中的构建数。
-// 是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
+// 平台作用域：可以执行构建的 Docker 节点与 K8s / K3s 集群（CI7a，集群作为一个节点；构建机角色的目标，或标记了
+// build_enabled 的目标）及其进行中的构建数。是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
 func (q *Queries) ListImageBuilderNodes(ctx context.Context, heartbeatAfter pgtype.Timestamptz) ([]ListImageBuilderNodesRow, error) {
 	rows, err := q.db.Query(ctx, listImageBuilderNodes, heartbeatAfter)
 	if err != nil {

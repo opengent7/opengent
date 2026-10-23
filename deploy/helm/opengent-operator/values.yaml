@@ -22,6 +22,17 @@ egress:
       memory: 256Mi
   tolerations: []
 
+# 自定义镜像构建机（CI7a，docs/runtime/ops-image-build.md）：只在登记为构建机的集群上开启。开启后创建构建命名空间
+# opengent-builds（Pod Security privileged，rootless BuildKit 需要）与 Operator 在其中的权限。
+builds:
+  enabled: false
+  # 覆盖 rootless BuildKit 镜像（内网同步副本，必须以 digest 固定）；为空时使用内置的 moby/buildkit 版本。
+  buildkitImage: ""
+  # 覆盖漏洞扫描使用的 Trivy 镜像（同上）；为空时使用内置的 aquasec/trivy 版本。
+  trivyImage: ""
+  # 每次构建也下载 Java 索引库以扫描 jar / war（约数百 MB，K8s 构建机不缓存漏洞库）；默认关闭，报告中注明未扫描 Java 归档。
+  javaDB: false
+
 # 两个副本以 Lease 选主，只有主副本调和实例并连接 Tunnel Hub。
 replicaCount: 2
 

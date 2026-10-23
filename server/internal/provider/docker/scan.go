@@ -18,6 +18,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
+
+	"github.com/opengent7/opengent/server/internal/imagebuild"
 )
 
 // 自定义镜像的冒烟与漏洞扫描（CI4，plan-custom-images.md 2.3 第 6 点、6.1）。两者都在构建机上运行、都没有网络：
@@ -176,21 +178,9 @@ const maxScanReport = 256 << 20
 // trivyCacheDir 是容器内的缓存目录：db 与 java-db 由只读卷挂载，其余（分析缓存）写在容器内。
 const trivyCacheDir = "/tmp/trivy"
 
-// TrivyArgs 返回扫描命令（离线：不更新漏洞库、不访问网络；只扫描漏洞，不列出全部包）。
+// TrivyArgs 返回扫描命令（离线；与 K8s 构建机相同，见 imagebuild.TrivyArgs）。
 func TrivyArgs(timeout time.Duration, javaDB bool) []string {
-	args := []string{
-		"image", "--input", "/scan/image.tar", "--cache-dir", trivyCacheDir,
-		"--skip-db-update", "--skip-java-db-update", "--offline-scan", "--scanners", "vuln", "--list-all-pkgs=false",
-		"--disable-telemetry", "--skip-version-check", "--format", "json", "--output", "/scan/report.json", "--quiet",
-		"--timeout", timeout.String(),
-	}
-	if !javaDB {
-		// 没有 Java 索引库时 Trivy 遇到 jar 会失败；跳过 Java 归档（报告中注明 java_db = false）。
-		for _, g := range []string{"**/*.jar", "**/*.war", "**/*.ear", "**/*.par"} {
-			args = append(args, "--skip-files", g)
-		}
-	}
-	return args
+	return imagebuild.TrivyArgs("/scan/image.tar", "/scan/report.json", trivyCacheDir, timeout, javaDB)
 }
 
 // RunScan 在一次性容器中运行 Trivy，返回 JSON 报告。

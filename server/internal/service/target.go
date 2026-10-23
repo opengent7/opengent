@@ -359,8 +359,8 @@ type TargetUpdate struct {
 	Labels          map[string]string
 	// PlatformEntry 是沙箱目标的平台入口（direct / relay，D-080）；只用于沙箱平台目标，只影响之后新建的沙箱。
 	PlatformEntry *string
-	// Role 与 BuildEnabled 是自定义镜像构建机的设置（CI3），只有超级管理员可以修改：role = builder 只用于平台资源池租户
-	// 中的 Docker 机器；build_enabled 让租户的 Docker 机器兼作本租户的构建机（部署允许时生效）。
+	// Role 与 BuildEnabled 是自定义镜像构建机的设置（CI3 / CI7a），只有超级管理员可以修改：role = builder 只用于平台资源池
+	// 租户中的 Docker 机器与 K8s / K3s 集群；build_enabled 让租户的这类机器兼作本租户的构建机（部署允许时生效）。
 	Role         *string
 	BuildEnabled *bool
 }
@@ -430,8 +430,8 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 	return out, err
 }
 
-// setBuildRole 设置构建机角色（超级管理员）。构建机只能是 Docker 机器；role = builder 只用于平台资源池租户（服务全部
-// 租户的构建，不运行实例），仍有实例的机器不能改为构建机。
+// setBuildRole 设置构建机角色（超级管理员）。构建机是 Docker 机器或 K8s / K3s 集群（CI7a）；role = builder 只用于平台资源池
+// 租户（服务全部租户的构建，不运行实例），仍有实例的机器不能改为构建机。
 func (s *TargetService) setBuildRole(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget, role *string, buildEnabled *bool,
 	changed map[string]any,
 ) (sqlc.ExecutionTarget, error) {
@@ -442,8 +442,8 @@ func (s *TargetService) setBuildRole(ctx context.Context, q *sqlc.Queries, t sql
 	if !p.SuperAdmin {
 		return t, errs.New(errs.CodePermissionDenied, "only a super administrator can change the build machine settings")
 	}
-	if t.Type != "docker" {
-		return t, invalidArgument("role", errors.New("only docker targets can run image builds"))
+	if t.Type != "docker" && t.Type != "kubernetes" {
+		return t, invalidArgument("role", errors.New("only docker and kubernetes targets can run image builds"))
 	}
 	arg := sqlc.SetTargetBuildRoleParams{TenantID: t.TenantID, ID: t.ID}
 	if role != nil {

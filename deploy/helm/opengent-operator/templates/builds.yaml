@@ -1,0 +1,58 @@
+{{- if .Values.builds.enabled }}
+# 自定义镜像构建机（CI7a，docs/runtime/ops-image-build.md）：构建 Pod 所在的命名空间与 Operator 在其中的权限。rootless
+# BuildKit 需要放宽 seccomp / AppArmor，不满足 Pod Security baseline，因此命名空间为 privileged；能在其中创建 Pod 的只有
+# Operator（下面的 Role），Pod 的其他加固（不挂载 ServiceAccount 令牌与主机路径、资源与时长上限、gVisor / Kata）由
+# Operator 渲染保证。构建 CRD（crds/opengent.io_imagebuilds.yaml）只在首次 helm install 时安装，升级已有集群时需要先
+# kubectl apply -f crds/。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: opengent-builds
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "opengent-operator.name" . }}
+  namespace: opengent-builds
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [opengent.io]
+    resources: [imagebuilds]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [opengent.io]
+    resources: [imagebuilds/status]
+    verbs: [get, update, patch]
+  - apiGroups: [opengent.io]
+    resources: [imagebuilds/finalizers]
+    verbs: [update]
+  # 构建 Pod（集群级权限已有 get / list / watch / delete）、读取其日志；构建 Secret（集群级权限已有 create / patch）。
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "opengent-operator.name" . }}
+  namespace: opengent-builds
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "opengent-operator.name" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "opengent-operator.name" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
