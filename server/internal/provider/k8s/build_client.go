@@ -85,13 +85,13 @@ func (b *BuildClient) Pod(ctx context.Context, buildID string) (*corev1.Pod, err
 	return pod, nil
 }
 
-// Logs 跟随构建 Pod 中一个容器的日志（容器结束时返回 EOF）。
-func (b *BuildClient) Logs(ctx context.Context, buildID, container string) (io.ReadCloser, error) {
+// Logs 从头读取构建 Pod 中一个容器的日志：follow 为真时跟随（容器结束或连接断开时返回 EOF），否则返回当前的全部输出。
+func (b *BuildClient) Logs(ctx context.Context, buildID, container string, follow bool) (io.ReadCloser, error) {
 	name, err := BuildName(buildID)
 	if err != nil {
 		return nil, err
 	}
-	return b.Clientset.CoreV1().Pods(BuildNamespace).GetLogs(name, &corev1.PodLogOptions{Container: container, Follow: true}).Stream(ctx)
+	return b.Clientset.CoreV1().Pods(BuildNamespace).GetLogs(name, &corev1.PodLogOptions{Container: container, Follow: follow}).Stream(ctx)
 }
 
 // Delete 删除 ImageBuild（级联删除 Pod 与 Secret）并直接删除构建 Secret（ImageBuild 写入失败时 Secret 可能没有属主）。幂等。
