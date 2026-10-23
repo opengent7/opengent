@@ -28,19 +28,49 @@ WHERE tenant_id = $1 AND revoked_at IS NULL;
 SELECT type FROM execution_targets
 WHERE id = @id AND (tenant_id = @tenant_id OR tenant_id = @pool_tenant_id);
 
--- 租户镜像存储占用：未回收的成功构建的新增层大小之和。
--- TODO(CI4): 按层 digest 去重（同一镜像的多次构建可能共享新增层），需要 publish 写入 layers 后实现。
+-- 租户镜像存储占用（plan 5.3）：仍有产物的构建（未回收）的新增层按 digest 去重后的压缩大小之和（基础层归平台）。
 -- name: TenantImageStorageBytes :one
-SELECT COALESCE(sum(added_bytes), 0)::bigint FROM custom_image_builds
-WHERE tenant_id = $1 AND status = 'succeeded';
+SELECT coalesce(sum(size), 0)::bigint FROM (
+    SELECT DISTINCT ON (l ->> 'digest') (l ->> 'size')::bigint AS size
+    FROM custom_image_builds b, jsonb_array_elements(b.layers) l
+    WHERE b.tenant_id = $1 AND b.image_ref <> '' AND b.status IN ('built', 'verifying', 'succeeded', 'rejected', 'failed')
+      AND NOT coalesce((l ->> 'base')::boolean, false)
+    ORDER BY l ->> 'digest'
+) layers;
 
--- 回收：维护成功构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建；已发布修订在
--- published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。重新被保留的构建清除标记。
+-- 租户已经存放的新增层 digest（构建机在推送前按它去重预估新增占用）。
+-- name: TenantImageStoredLayers :many
+SELECT DISTINCT (l ->> 'digest')::text AS digest
+FROM custom_image_builds b, jsonb_array_elements(b.layers) l
+WHERE b.tenant_id = $1 AND b.image_ref <> '' AND b.status IN ('built', 'verifying', 'succeeded', 'rejected', 'failed')
+  AND NOT coalesce((l ->> 'base')::boolean, false)
+ORDER BY 1
+LIMIT 4096;
+
+-- 镜像存储计量（usage_events.kind = image_storage，平台作用域的汇总任务每次采样）：每个镜像一条，instance_id 记镜像 ID；
+-- 同一租户内被多个镜像共用的层只计入 ID 最小的镜像，合计与配额口径一致。
+-- name: InsertImageStorageSamples :execrows
+INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, kind, started_at, value)
+SELECT l.tenant_id, coalesce(ci.project_id, ''), '', l.custom_image_id, '', 'image_storage', sqlc.arg('at'), sum(l.size)::float8
+FROM (
+    SELECT DISTINCT ON (b.tenant_id, l ->> 'digest') b.tenant_id, b.custom_image_id, (l ->> 'size')::bigint AS size
+    FROM custom_image_builds b, jsonb_array_elements(b.layers) l
+    WHERE b.image_ref <> '' AND b.status IN ('built', 'verifying', 'succeeded', 'rejected', 'failed')
+      AND NOT coalesce((l ->> 'base')::boolean, false)
+    ORDER BY b.tenant_id, l ->> 'digest', b.custom_image_id
+) l
+JOIN custom_images ci ON ci.id = l.custom_image_id
+GROUP BY l.tenant_id, ci.project_id, l.custom_image_id
+HAVING sum(l.size) > 0;
+
+-- 回收：维护仍有产物的构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建（含验证实例）；
+-- 进行中的验证；已发布修订在 published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。
+-- 被拒绝或失败、但已推送产物的构建从不保留（豁免只能在回收前进行）。重新被保留的构建清除标记。
 -- 跨租户的平台清扫任务，在平台作用域下执行。
 -- name: SweepImageBuildReferences :execrows
 WITH retained AS (
     SELECT b.id FROM custom_image_builds b
-    WHERE b.status = 'succeeded' AND EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id)
+    WHERE b.image_ref <> '' AND EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id AND i.state <> 'purged')
     UNION
     SELECT latest.id FROM (
         SELECT DISTINCT ON (b.custom_image_id, b.runtime_version_id, b.platform) b.id
@@ -61,18 +91,25 @@ WITH retained AS (
     RETURNING c.id
 )
 UPDATE custom_image_builds u SET unreferenced_since = @now::timestamptz, updated_at = now()
-WHERE u.status = 'succeeded' AND u.unreferenced_since IS NULL AND u.id NOT IN (SELECT id FROM retained);
+WHERE u.status IN ('succeeded', 'built', 'rejected', 'failed') AND u.image_ref <> '' AND u.unreferenced_since IS NULL
+  AND u.id NOT IN (SELECT id FROM retained);
 
 -- name: ListPrunableImageBuilds :many
 SELECT b.id, b.tenant_id, b.custom_image_id, b.image_ref, ci.key AS image_key
 FROM custom_image_builds b
 JOIN custom_images ci ON ci.id = b.custom_image_id
-WHERE b.status = 'succeeded' AND b.unreferenced_since < @cutoff::timestamptz
+WHERE b.status IN ('succeeded', 'built', 'rejected', 'failed') AND b.image_ref <> '' AND b.unreferenced_since < @cutoff::timestamptz
 ORDER BY b.unreferenced_since, b.id
 LIMIT @max_rows;
 
 -- 先标记再删除 manifest：只回收仍未被引用的构建（与清扫之间实例可能刚开始引用它），标记后不会再被实例选中。
 -- name: MarkImageBuildPruned :execrows
 UPDATE custom_image_builds b SET status = 'pruned', updated_at = now()
-WHERE b.tenant_id = @tenant_id AND b.id = @id AND b.status = 'succeeded' AND b.unreferenced_since < @cutoff::timestamptz
-  AND NOT EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id);
+WHERE b.tenant_id = @tenant_id AND b.id = @id AND b.status IN ('succeeded', 'built', 'rejected', 'failed')
+  AND b.unreferenced_since < @cutoff::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id AND i.state <> 'purged');
+
+-- 同一产物仍被其他未回收的构建引用（重新扫描的构建与源构建共用 manifest）时不删除 manifest。
+-- name: CountLiveBuildsWithImageRef :one
+SELECT count(*) FROM custom_image_builds
+WHERE tenant_id = @tenant_id AND image_ref = @image_ref AND id <> @id AND status <> 'pruned';

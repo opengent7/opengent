@@ -321,6 +321,10 @@ type CustomImageBuild struct {
 	LastReportAt       pgtype.Timestamptz
 	BuildSeconds       int32
 	ImageRepository    string
+	ScanFindings       []byte
+	ScannedAt          pgtype.Timestamptz
+	SourceBuildID      pgtype.Text
+	ImageTag           string
 }
 
 type CustomImageBuildLog struct {
@@ -1064,17 +1068,18 @@ type RuntimeRolloutInstance struct {
 }
 
 type RuntimeVerification struct {
-	ID               string
-	RuntimeVersionID string
-	Status           string
-	InstanceID       pgtype.Text
-	TenantID         string
-	Report           []byte
-	Error            string
-	CreatedBy        string
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	FinishedAt       pgtype.Timestamptz
+	ID                 string
+	RuntimeVersionID   string
+	Status             string
+	InstanceID         pgtype.Text
+	TenantID           string
+	Report             []byte
+	Error              string
+	CreatedBy          string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	CustomImageBuildID pgtype.Text
 }
 
 type RuntimeVersion struct {

@@ -85,6 +85,8 @@ type TenantService interface {
 type PlatformService interface {
 	Settings(ctx context.Context) (*service.SystemSettings, error)
 	UpdateSettings(ctx context.Context, in service.SystemSettingsUpdate) (*service.SystemSettings, error)
+	GetImageBuildSettings(ctx context.Context) (domain.ImageBuildSettings, error)
+	UpdateImageBuildSettings(ctx context.Context, in domain.ImageBuildSettings) (domain.ImageBuildSettings, error)
 	PublicBranding(ctx context.Context) (domain.Branding, string, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
 	UpdatePlan(ctx context.Context, planID string, in service.PlanUpdate) (sqlc.Plan, error)

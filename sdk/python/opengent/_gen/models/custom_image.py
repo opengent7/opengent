@@ -45,7 +45,8 @@ class CustomImage:
             pending_revisions (int): 待审批的修订数
             auto_rebuild (bool): 新 Runtime 版本发布时是否自动重建
             allowed_project_ids (list[str]): 租户公用镜像的可用项目，空数组表示全部项目
-            verification (CustomImageVerification): 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置
+            verification (CustomImageVerification): 在线验证使用的项目、所有者与实例规格（所有者必须是该项目的成员；规格缺省为项目默认规格）；空对象表示未设置。
+                没有设置时，项目自用镜像用该项目与构建的发起人验证，租户公用镜像跳过在线验证（只做构建机上的结构检查与冒烟）。
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
             project_id (Union[Unset, str]): 项目自用镜像所属的项目；租户公用镜像省略

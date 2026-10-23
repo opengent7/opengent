@@ -4280,6 +4280,81 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /tenants/{tenant}/image-policy:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    get:
+      operationId: getTenantImagePolicy
+      tags: [tenants]
+      summary: 租户镜像策略
+      description: |
+        自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
+        （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
+        `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
+        项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 租户镜像策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantImagePolicyView"
+              example:
+                require_project_approval: true
+                scan_block_severity: HIGH
+                scan_block_unfixed: false
+                allow_scan_waiver: true
+                effective: {block_severity: HIGH, block_unfixed: false, allow_waiver: true}
+                platform_floor: {block_severity: CRITICAL, block_unfixed: false, allow_waiver: true}
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setTenantImagePolicy
+      tags: [tenants]
+      summary: 设置租户镜像策略
+      description: |
+        租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
+        `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
+        完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantImagePolicy"
+            example:
+              require_project_approval: true
+              scan_block_severity: HIGH
+              scan_block_unfixed: false
+              allow_scan_waiver: true
+      responses:
+        "200":
+          description: 修改后的租户镜像策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantImagePolicyView"
+              example:
+                require_project_approval: true
+                scan_block_severity: HIGH
+                scan_block_unfixed: false
+                allow_scan_waiver: true
+                effective: {block_severity: HIGH, block_unfixed: false, allow_waiver: true}
+                platform_floor: {block_severity: CRITICAL, block_unfixed: false, allow_waiver: true}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
   /tenants/{tenant}/brand-assets:
     post:
       operationId: createTenantBrandAsset
@@ -10854,6 +10929,96 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /platform/image-build-settings:
+    get:
+      operationId: getImageBuildSettings
+      tags: [platform]
+      summary: 镜像构建设置
+      description: |
+        超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
+        是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
+        阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 镜像构建设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageBuildSettings"
+              example:
+                max_concurrent_per_tenant: 1
+                build_timeout_minutes: 30
+                total_timeout_minutes: 45
+                cpu_cores: 2
+                memory_gib: 4
+                disk_gib: 20
+                max_added_gib: 4
+                log_mib: 10
+                log_retention_days: 30
+                platforms: [linux/amd64]
+                allow_scan_waiver: true
+                scan_min_block_severity: CRITICAL
+                scan_block_unfixed: false
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updateImageBuildSettings
+      tags: [platform]
+      summary: 修改镜像构建设置
+      description: 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImageBuildSettings"
+            example:
+              max_concurrent_per_tenant: 1
+              build_timeout_minutes: 30
+              total_timeout_minutes: 45
+              cpu_cores: 2
+              memory_gib: 4
+              disk_gib: 20
+              max_added_gib: 4
+              log_mib: 10
+              log_retention_days: 30
+              platforms: [linux/amd64]
+              allow_scan_waiver: true
+              scan_min_block_severity: CRITICAL
+              scan_block_unfixed: false
+      responses:
+        "200":
+          description: 修改后的镜像构建设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageBuildSettings"
+              example:
+                max_concurrent_per_tenant: 1
+                build_timeout_minutes: 30
+                total_timeout_minutes: 45
+                cpu_cores: 2
+                memory_gib: 4
+                disk_gib: 20
+                max_added_gib: 4
+                log_mib: 10
+                log_retention_days: 30
+                platforms: [linux/amd64]
+                allow_scan_waiver: true
+                scan_min_block_severity: CRITICAL
+                scan_block_unfixed: false
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
   /branding:
     get:
       operationId: getPublicBranding
@@ -11999,6 +12164,120 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /custom-images/{custom_image}:publish:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: custom_image
+        in: path
+        required: true
+        schema:
+          type: string
+          example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: publishCustomImage
+      tags: [custom-images]
+      summary: 发布修订
+      description: |
+        把指定修订设为镜像的已发布修订（成员可选、CI5 起实例按它解析构建），弃用的镜像同时恢复为可用。要求：修订不需要审批或已被
+        批准（否则 `IMAGE_APPROVAL_REQUIRED`）；修订在仍为 published 的 Runtime 版本上有成功的构建，即通过结构检查、冒烟、漏洞扫描
+        （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
+        否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
+        项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
+        `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublishCustomImageRequest"
+            example:
+              revision: 2
+      responses:
+        "200":
+          description: 已发布
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomImage"
+              example:
+                id: cim_01j9z3k6x8q2w5e7r9t1y3u5i7
+                key: java-21
+                name: Java 21
+                description: JDK 21 与 PostgreSQL 客户端
+                scope: tenant
+                status: active
+                published_revision: 2
+                latest_revision: 2
+                pending_revisions: 0
+                auto_rebuild: true
+                allowed_project_ids: []
+                verification: {}
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-23T08:00:00Z"
+                updated_at: "2026-10-23T10:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /custom-images/{custom_image}:deprecate:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: custom_image
+        in: path
+        required: true
+        schema:
+          type: string
+          example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: deprecateCustomImage
+      tags: [custom-images]
+      summary: 弃用镜像
+      description: |
+        停止新选择：已在使用的实例继续使用，成员不能再选择它（CI5）；再次发布修订会恢复为可用。已弃用时返回 `INVALID_STATE`。
+        权限同修改镜像。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 已弃用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomImage"
+              example:
+                id: cim_01j9z3k6x8q2w5e7r9t1y3u5i7
+                key: java-21
+                name: Java 21
+                description: JDK 21 与 PostgreSQL 客户端
+                scope: tenant
+                status: deprecated
+                published_revision: 2
+                latest_revision: 2
+                pending_revisions: 0
+                auto_rebuild: true
+                allowed_project_ids: []
+                verification: {}
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-23T08:00:00Z"
+                updated_at: "2026-10-23T10:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /custom-images/{custom_image}/revisions:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -12414,6 +12693,211 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+
+  /custom-image-builds/{build}/scan:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: build
+        in: path
+        required: true
+        schema:
+          type: string
+          example: cib_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getCustomImageBuildScan
+      tags: [custom-images]
+      summary: 漏洞扫描报告
+      description: |
+        构建机用 Trivy 扫描规范化后的产物（plan-custom-images.md 6.1）。每条漏洞标明所在层：`base`（Runtime 基础层，属于平台，
+        只展示不阻断）或新增层（按租户策略与平台下限判定）。最多保存 3000 条（严重级别高、新增层的在前），`truncated` 表示有省略。
+        `severity` 与 `layer` 只筛选返回的明细，不影响 `summary`。扫描报告只对能管理该镜像的角色可见，读取写审计。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: severity
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN]
+        - name: layer
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [base, added]
+      responses:
+        "200":
+          description: 扫描报告
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomImageScanReport"
+              example:
+                build_id: cib_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scan_status: blocked
+                scan_db_version: "2026-10-23T07:12:39Z"
+                scanned_at: "2026-10-23T08:05:00Z"
+                summary:
+                  added: {CRITICAL: 1, HIGH: 0, MEDIUM: 0, LOW: 0, UNKNOWN: 0}
+                  base: {CRITICAL: 0, HIGH: 3, MEDIUM: 12, LOW: 40, UNKNOWN: 1}
+                  blocking: 1
+                  policy: {block_severity: CRITICAL, block_unfixed: false, allow_waiver: true}
+                total: 57
+                truncated: false
+                vulnerabilities:
+                  - id: CVE-2019-10744
+                    pkg: lodash
+                    installed: 4.17.11
+                    fixed: 4.17.12
+                    severity: CRITICAL
+                    status: fixed
+                    layer: added
+                    target: Node.js
+                    type: node-pkg
+                    title: "nodejs-lodash: prototype pollution in defaultsDeep function"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /custom-image-builds/{build}:waive-scan:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: build
+        in: path
+        required: true
+        schema:
+          type: string
+          example: cib_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: waiveCustomImageBuildScan
+      tags: [custom-images]
+      summary: 豁免扫描阻断
+      description: |
+        租户管理员对被扫描策略拒绝（`status = rejected`、`scan_status = blocked`）的构建豁免，必须填写原因；豁免只对这一个构建有效，
+        写审计。豁免后构建继续进入在线验证（需要时）或直接成功。扫描失败（漏洞库不可用等）不能豁免，请重新扫描。租户策略或平台下限
+        禁止豁免时返回 `PERMISSION_DENIED`（`details.reason = waiver_disabled`）；构建不在可豁免状态时返回 `INVALID_STATE`。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WaiveCustomImageBuildScanRequest"
+            example:
+              reason: 内网工具，lodash 只在构建脚本中使用，已评估
+      responses:
+        "200":
+          description: 已豁免
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomImageBuild"
+              example:
+                id: cib_01j9z3k6x8q2w5e7r9t1y3u5i7
+                custom_image_id: cim_01j9z3k6x8q2w5e7r9t1y3u5i7
+                revision: 1
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                base_image_ref: registry.example.com/opengent/runtime@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
+                platform: linux/amd64
+                trigger: manual
+                status: succeeded
+                error_code: ""
+                error: ""
+                image_ref: registry.example.com/opengent/t-01j9z3k6x8q2w5e7r9t1y3u5i7/java-21@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
+                added_bytes: 73400320
+                scan_status: waived
+                scan_summary: {added: {CRITICAL: 1, HIGH: 0, MEDIUM: 2, LOW: 0, UNKNOWN: 0}, blocking: 1}
+                scan_db_version: "2026-10-23T07:12:39Z"
+                scan_waiver: {by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7, reason: 内网工具，已评估, at: "2026-10-23T09:00:00Z"}
+                verification_status: passed
+                stripped_files: []
+                log_bytes: 20480
+                log_truncated: false
+                build_seconds: 312
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-23T08:00:00Z"
+                updated_at: "2026-10-23T09:05:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /custom-image-builds/{build}:rescan:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: build
+        in: path
+        required: true
+        schema:
+          type: string
+          example: cib_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: rescanCustomImageBuild
+      tags: [custom-images]
+      summary: 重新扫描
+      description: |
+        用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
+        源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
+        或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
+        构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+        `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: 已排队
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomImageBuild"
+              example:
+                id: cib_01j9z3k6x8q2w5e7r9t1y3u5i7
+                custom_image_id: cim_01j9z3k6x8q2w5e7r9t1y3u5i7
+                revision: 1
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                base_image_ref: registry.example.com/opengent/runtime@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
+                platform: linux/amd64
+                trigger: rescan
+                status: queued
+                error_code: ""
+                error: ""
+                image_ref: registry.example.com/opengent/t-01j9z3k6x8q2w5e7r9t1y3u5i7/java-21@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
+                added_bytes: 73400320
+                scan_status: pending
+                scan_summary: {added: {CRITICAL: 1, HIGH: 0, MEDIUM: 2, LOW: 0, UNKNOWN: 0}, blocking: 1}
+                scan_db_version: "2026-10-23T07:12:39Z"
+                source_build_id: cib_01j9z3k6x8q2w5e7r9t1y3u5i6
+                verification_status: pending
+                stripped_files: []
+                log_bytes: 20480
+                log_truncated: false
+                build_seconds: 312
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-23T08:00:00Z"
+                updated_at: "2026-10-23T09:05:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
 
   /custom-image-builds/{build}/logs:
@@ -12934,6 +13418,9 @@ components:
         - IMAGE_SPEC_INVALID
         - IMAGE_IN_USE
         - BUILD_SERVICE_UNAVAILABLE
+        - IMAGE_NOT_READY
+        - IMAGE_SCAN_BLOCKED
+        - IMAGE_APPROVAL_REQUIRED
     ErrorBody:
       type: object
       required: [error]
@@ -18665,12 +19152,197 @@ components:
     CustomImageVerification:
       type: object
       additionalProperties: false
-      description: 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置
+      description: |
+        在线验证使用的项目、所有者与实例规格（所有者必须是该项目的成员；规格缺省为项目默认规格）；空对象表示未设置。
+        没有设置时，项目自用镜像用该项目与构建的发起人验证，租户公用镜像跳过在线验证（只做构建机上的结构检查与冒烟）。
       properties:
         project_id:
           type: string
         owner_id:
           type: string
+        instance_class:
+          type: string
+    PublishCustomImageRequest:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision:
+          type: integer
+          minimum: 1
+    WaiveCustomImageBuildScanRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    CustomImageScanWaiver:
+      type: object
+      required: [by, reason, at]
+      properties:
+        by:
+          type: string
+        reason:
+          type: string
+        at:
+          type: string
+          format: date-time
+    CustomImageVulnerability:
+      type: object
+      required: [id, pkg, installed, fixed, severity, status, layer, target, type, title]
+      properties:
+        id:
+          type: string
+          description: 漏洞编号（CVE、GHSA 等）
+        pkg:
+          type: string
+        installed:
+          type: string
+        fixed:
+          type: string
+          description: 修复版本；为空表示没有修复版本
+        severity:
+          type: string
+          enum: [CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN]
+        status:
+          type: string
+        layer:
+          type: string
+          enum: [base, added]
+          description: 所在层：Runtime 基础层（不阻断）或新增层
+        target:
+          type: string
+        type:
+          type: string
+        title:
+          type: string
+    CustomImageScanReport:
+      type: object
+      required: [build_id, scan_status, scan_db_version, summary, total, truncated, vulnerabilities]
+      properties:
+        build_id:
+          type: string
+        scan_status:
+          type: string
+          enum: [pending, passed, blocked, waived, failed]
+        scan_db_version:
+          type: string
+          description: 漏洞库的更新时间
+        scanned_at:
+          type: string
+          format: date-time
+        summary:
+          type: object
+          additionalProperties: true
+          description: |
+            `added` / `base` 是新增层与基础层按严重级别的数量；`blocking` 是触发阻断的新增层漏洞数；`policy` 是判定时的有效策略；
+            `db_stale` 表示漏洞库超过 7 天没有更新；`java_db` 为 false 时 jar / war 等没有扫描；扫描失败时 `error` 为原因。
+        waiver:
+          $ref: "#/components/schemas/CustomImageScanWaiver"
+        total:
+          type: integer
+        truncated:
+          type: boolean
+        vulnerabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomImageVulnerability"
+    ScanPolicy:
+      type: object
+      required: [block_severity, block_unfixed, allow_waiver]
+      properties:
+        block_severity:
+          type: string
+          enum: [CRITICAL, HIGH, MEDIUM, LOW, NONE]
+        block_unfixed:
+          type: boolean
+        allow_waiver:
+          type: boolean
+    TenantImagePolicy:
+      type: object
+      additionalProperties: false
+      required: [require_project_approval, scan_block_severity, scan_block_unfixed, allow_scan_waiver]
+      properties:
+        require_project_approval:
+          type: boolean
+          description: 项目自用镜像的修订需要租户管理员审批（默认 true）
+        scan_block_severity:
+          type: string
+          enum: [CRITICAL, HIGH, MEDIUM, LOW, NONE]
+          description: 新增层中达到该严重级别的漏洞阻断（默认 CRITICAL）
+        scan_block_unfixed:
+          type: boolean
+          description: 没有修复版本的漏洞也阻断（默认 false：只阻断有修复版本的）
+        allow_scan_waiver:
+          type: boolean
+          description: 允许租户管理员带原因豁免扫描阻断（默认 true）
+    TenantImagePolicyView:
+      type: object
+      required: [require_project_approval, scan_block_severity, scan_block_unfixed, allow_scan_waiver, effective, platform_floor]
+      properties:
+        require_project_approval:
+          type: boolean
+        scan_block_severity:
+          type: string
+          enum: [CRITICAL, HIGH, MEDIUM, LOW, NONE]
+        scan_block_unfixed:
+          type: boolean
+        allow_scan_waiver:
+          type: boolean
+        effective:
+          $ref: "#/components/schemas/ScanPolicy"
+        platform_floor:
+          $ref: "#/components/schemas/ScanPolicy"
+    ImageBuildSettings:
+      type: object
+      additionalProperties: false
+      required: [max_concurrent_per_tenant, build_timeout_minutes, total_timeout_minutes, cpu_cores, memory_gib, disk_gib, max_added_gib, log_mib, log_retention_days, platforms, allow_scan_waiver, scan_min_block_severity, scan_block_unfixed]
+      properties:
+        max_concurrent_per_tenant:
+          type: integer
+          minimum: 1
+        build_timeout_minutes:
+          type: integer
+          minimum: 1
+        total_timeout_minutes:
+          type: integer
+          minimum: 1
+        cpu_cores:
+          type: integer
+          minimum: 1
+        memory_gib:
+          type: integer
+          minimum: 1
+        disk_gib:
+          type: integer
+          minimum: 1
+        max_added_gib:
+          type: integer
+          minimum: 1
+        log_mib:
+          type: integer
+          minimum: 1
+        log_retention_days:
+          type: integer
+          minimum: 1
+        platforms:
+          type: array
+          items:
+            type: string
+            enum: [linux/amd64, linux/arm64]
+        allow_scan_waiver:
+          type: boolean
+          description: 平台下限：为 false 时任何租户都不能豁免扫描阻断
+        scan_min_block_severity:
+          type: string
+          enum: [CRITICAL, HIGH, MEDIUM, LOW, NONE]
+          description: 平台下限：租户的阻断阈值不能高于它（NONE 表示允许租户不阻断）
+        scan_block_unfixed:
+          type: boolean
+          description: 平台下限：为 true 时所有租户都阻断没有修复版本的漏洞
     RegistryToken:
       type: object
       required: [token, access_token, expires_in, issued_at]
@@ -18905,13 +19577,18 @@ components:
           type: string
           enum: [queued, preparing, building, scanning, publishing, verifying, built, succeeded, failed, rejected, cancelled, pruned]
           description: |
-            `built` 表示产物已推送到仓库的 staging 标签（`image_ref` 按 digest），等待扫描与验证后才变为 `succeeded`。
+            构建机上依次为 `preparing` → `building` → `scanning`（结构检查、setuid 规范化、冒烟与漏洞扫描）→ `publishing`
+            （存储配额检查与推送）；推送后控制面按扫描策略判定，需要在线验证时为 `verifying`，全部通过为 `succeeded`（才能发布）。
+            `built` 只是推送后、判定前的瞬时状态（CI3 遗留的构建可能停在这里，可重新扫描）。`pruned` 表示产物已回收。
         error_code:
           type: string
           description: |
             失败原因：`BUILD_TIMEOUT`、`BUILD_FAILED`（构建命令失败）、`PREPARE_FAILED`、`PUBLISH_FAILED`、`BUILDER_LOST`
-            （构建机失联）、`QUOTA_EXCEEDED`（本月构建分钟用尽）、`IMAGE_BASE_MODIFIED`（产物没有以基础镜像的层开头）、
-            `IMAGE_TOO_LARGE`。
+            （构建机失联）、`QUOTA_EXCEEDED`（本月构建分钟用尽，或推送会超出镜像存储配额）、`IMAGE_BASE_MODIFIED`（产物没有以
+            基础镜像的层开头）、`IMAGE_TOO_LARGE`、`IMAGE_CONFIG_MODIFIED`（入口、用户、环境变量等镜像配置与基础镜像不同）、
+            `IMAGE_PROTECTED_PATH`（修改、删除或遮盖了平台组件，或写入 `/etc/ld.so.preload`）、`IMAGE_USERS_MODIFIED`（root、
+            agent、og-runtime 的用户条目被修改或 UID 被占用）、`IMAGE_SMOKE_FAILED`（冒烟检查失败）、`IMAGE_SCAN_BLOCKED`、
+            `IMAGE_SCAN_FAILED`、`IMAGE_VERIFICATION_FAILED`（在线验证失败）。
         error:
           type: string
         image_ref:
@@ -18924,12 +19601,36 @@ components:
         scan_status:
           type: string
           enum: [pending, passed, blocked, waived, failed]
+          description: |
+            `blocked`：新增层中有达到阈值的漏洞（构建 `rejected`、`error_code = IMAGE_SCAN_BLOCKED`，可豁免或重新扫描）；
+            `failed`：扫描失败或漏洞库不可用（构建 `rejected`、`error_code = IMAGE_SCAN_FAILED`，可重新扫描）；`waived`：已豁免。
         scan_summary:
           type: object
           additionalProperties: true
+          description: 按严重级别的数量（`added` 新增层、`base` 基础层）、触发阻断的数量与判定策略，明细见扫描报告接口
+        scan_db_version:
+          type: string
+          description: 扫描使用的漏洞库更新时间
+        scanned_at:
+          type: string
+          format: date-time
+        scan_waiver:
+          $ref: "#/components/schemas/CustomImageScanWaiver"
         verification_status:
           type: string
           enum: [pending, skipped, running, passed, failed]
+          description: |
+            在线验证（D-070 泛化）：`running` 表示验证实例在运行（构建为 `verifying`）；`skipped` 表示不需要（Runtime 发布触发的
+            自动重建、修订已验证过，或租户公用镜像没有设置验证项目）。
+        verification_id:
+          type: string
+          description: 验证记录 ID（验证实例的报告）
+        source_build_id:
+          type: string
+          description: 重新扫描的源构建
+        image_tag:
+          type: string
+          description: 成功后在仓库中打的排查标签（r<修订>-<Runtime 版本>-<架构>）；实例只按 digest 引用
         stripped_files:
           type: array
           description: 规范化时去掉 setuid / setgid 位或文件能力的文件

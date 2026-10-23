@@ -66,6 +66,7 @@ from ._gen.models.custom_image_build_log_page import CustomImageBuildLogPage
 from ._gen.models.custom_image_list import CustomImageList
 from ._gen.models.custom_image_revision import CustomImageRevision
 from ._gen.models.custom_image_revision_list import CustomImageRevisionList
+from ._gen.models.custom_image_scan_report import CustomImageScanReport
 from ._gen.models.daily_usage_list import DailyUsageList
 from ._gen.models.delete_tenant_request import DeleteTenantRequest
 from ._gen.models.desktop_channel import DesktopChannel
@@ -87,12 +88,15 @@ from ._gen.models.egress_rule_request_input import EgressRuleRequestInput
 from ._gen.models.egress_rule_request_list import EgressRuleRequestList
 from ._gen.models.error_body import ErrorBody
 from ._gen.models.gateway_ticket import GatewayTicket
+from ._gen.models.get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
+from ._gen.models.get_custom_image_build_scan_severity import GetCustomImageBuildScanSeverity
 from ._gen.models.get_health_response_200 import GetHealthResponse200
 from ._gen.models.get_llm_usage_report_group_by import GetLlmUsageReportGroupBy
 from ._gen.models.get_signup_options_response_200 import GetSignupOptionsResponse200
 from ._gen.models.get_target_k8s_rbac_response_200 import GetTargetK8SRbacResponse200
 from ._gen.models.get_usage_report_group_by import GetUsageReportGroupBy
 from ._gen.models.git_package_source import GitPackageSource
+from ._gen.models.image_build_settings import ImageBuildSettings
 from ._gen.models.instance import Instance
 from ._gen.models.instance_capability_list import InstanceCapabilityList
 from ._gen.models.instance_class import InstanceClass
@@ -190,6 +194,7 @@ from ._gen.models.project_update import ProjectUpdate
 from ._gen.models.promote_runtime_rollout_request import PromoteRuntimeRolloutRequest
 from ._gen.models.public_branding import PublicBranding
 from ._gen.models.publish_agent_version_request import PublishAgentVersionRequest
+from ._gen.models.publish_custom_image_request import PublishCustomImageRequest
 from ._gen.models.publish_model_route_group_request import PublishModelRouteGroupRequest
 from ._gen.models.publish_model_route_group_response import PublishModelRouteGroupResponse
 from ._gen.models.quota_limits import QuotaLimits
@@ -242,6 +247,8 @@ from ._gen.models.target import Target
 from ._gen.models.tenant import Tenant
 from ._gen.models.tenant_agent import TenantAgent
 from ._gen.models.tenant_domain import TenantDomain
+from ._gen.models.tenant_image_policy import TenantImagePolicy
+from ._gen.models.tenant_image_policy_view import TenantImagePolicyView
 from ._gen.models.tenant_list import TenantList
 from ._gen.models.tenant_member import TenantMember
 from ._gen.models.tenant_member_list import TenantMemberList
@@ -274,6 +281,7 @@ from ._gen.models.upgrade_instance_request import UpgradeInstanceRequest
 from ._gen.models.upgrade_instance_response import UpgradeInstanceResponse
 from ._gen.models.usage_report import UsageReport
 from ._gen.models.verify_signup_body import VerifySignupBody
+from ._gen.models.waive_custom_image_build_scan_request import WaiveCustomImageBuildScanRequest
 from ._gen.types import UNSET, Unset
 from dateutil.parser import isoparse
 from ._errors import _ok
@@ -470,6 +478,10 @@ from ._gen.api.custom_images.delete_custom_image import (
     sync_detailed as _delete_custom_image_sync,
     asyncio_detailed as _delete_custom_image_async,
 )
+from ._gen.api.custom_images.deprecate_custom_image import (
+    sync_detailed as _deprecate_custom_image_sync,
+    asyncio_detailed as _deprecate_custom_image_async,
+)
 from ._gen.api.custom_images.get_custom_image import (
     sync_detailed as _get_custom_image_sync,
     asyncio_detailed as _get_custom_image_async,
@@ -481,6 +493,10 @@ from ._gen.api.custom_images.get_custom_image_build import (
 from ._gen.api.custom_images.get_custom_image_build_logs import (
     sync_detailed as _get_custom_image_build_logs_sync,
     asyncio_detailed as _get_custom_image_build_logs_async,
+)
+from ._gen.api.custom_images.get_custom_image_build_scan import (
+    sync_detailed as _get_custom_image_build_scan_sync,
+    asyncio_detailed as _get_custom_image_build_scan_async,
 )
 from ._gen.api.custom_images.get_custom_image_revision import (
     sync_detailed as _get_custom_image_revision_sync,
@@ -498,6 +514,10 @@ from ._gen.api.custom_images.list_custom_images import (
     sync_detailed as _list_custom_images_sync,
     asyncio_detailed as _list_custom_images_async,
 )
+from ._gen.api.custom_images.publish_custom_image import (
+    sync_detailed as _publish_custom_image_sync,
+    asyncio_detailed as _publish_custom_image_async,
+)
 from ._gen.api.custom_images.reject_custom_image_revision import (
     sync_detailed as _reject_custom_image_revision_sync,
     asyncio_detailed as _reject_custom_image_revision_async,
@@ -506,9 +526,17 @@ from ._gen.api.custom_images.render_custom_image_spec import (
     sync_detailed as _render_custom_image_spec_sync,
     asyncio_detailed as _render_custom_image_spec_async,
 )
+from ._gen.api.custom_images.rescan_custom_image_build import (
+    sync_detailed as _rescan_custom_image_build_sync,
+    asyncio_detailed as _rescan_custom_image_build_async,
+)
 from ._gen.api.custom_images.update_custom_image import (
     sync_detailed as _update_custom_image_sync,
     asyncio_detailed as _update_custom_image_async,
+)
+from ._gen.api.custom_images.waive_custom_image_build_scan import (
+    sync_detailed as _waive_custom_image_build_scan_sync,
+    asyncio_detailed as _waive_custom_image_build_scan_async,
 )
 from ._gen.api.desktop_releases.create_desktop_release import (
     sync_detailed as _create_desktop_release_sync,
@@ -989,6 +1017,10 @@ from ._gen.api.platform.enter_tenant_view import (
     sync_detailed as _enter_tenant_view_sync,
     asyncio_detailed as _enter_tenant_view_async,
 )
+from ._gen.api.platform.get_image_build_settings import (
+    sync_detailed as _get_image_build_settings_sync,
+    asyncio_detailed as _get_image_build_settings_async,
+)
 from ._gen.api.platform.get_system_settings import (
     sync_detailed as _get_system_settings_sync,
     asyncio_detailed as _get_system_settings_async,
@@ -1008,6 +1040,10 @@ from ._gen.api.platform.list_signup_requests import (
 from ._gen.api.platform.reject_signup_request import (
     sync_detailed as _reject_signup_request_sync,
     asyncio_detailed as _reject_signup_request_async,
+)
+from ._gen.api.platform.update_image_build_settings import (
+    sync_detailed as _update_image_build_settings_sync,
+    asyncio_detailed as _update_image_build_settings_async,
 )
 from ._gen.api.platform.update_system_settings import (
     sync_detailed as _update_system_settings_sync,
@@ -1319,6 +1355,10 @@ from ._gen.api.tenants.delete_tenant import (
     asyncio_detailed as _delete_tenant_async,
 )
 from ._gen.api.tenants.get_tenant import sync_detailed as _get_tenant_sync, asyncio_detailed as _get_tenant_async
+from ._gen.api.tenants.get_tenant_image_policy import (
+    sync_detailed as _get_tenant_image_policy_sync,
+    asyncio_detailed as _get_tenant_image_policy_async,
+)
 from ._gen.api.tenants.get_tenant_sso import (
     sync_detailed as _get_tenant_sso_sync,
     asyncio_detailed as _get_tenant_sso_async,
@@ -1339,6 +1379,10 @@ from ._gen.api.tenants.restore_tenant import (
 from ._gen.api.tenants.resume_tenant import (
     sync_detailed as _resume_tenant_sync,
     asyncio_detailed as _resume_tenant_async,
+)
+from ._gen.api.tenants.set_tenant_image_policy import (
+    sync_detailed as _set_tenant_image_policy_sync,
+    asyncio_detailed as _set_tenant_image_policy_async,
 )
 from ._gen.api.tenants.set_tenant_plan import (
     sync_detailed as _set_tenant_plan_sync,
@@ -1965,6 +2009,17 @@ class CustomImagesResource:
             )
         )  # type: ignore[return-value]
 
+    def deprecate(self, custom_image: str, *, idempotency_key: Union[Unset, str] = UNSET) -> CustomImage:
+        """deprecateCustomImage（POST /custom-images/{custom_image}:deprecate）。"""
+        return _ok(
+            _deprecate_custom_image_sync(
+                custom_image,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     def get(self, custom_image: str) -> CustomImage:
         """getCustomImage（GET /custom-images/{custom_image}）。"""
         return _ok(
@@ -1994,6 +2049,20 @@ class CustomImagesResource:
                 follow=follow,
                 last_event_id=last_event_id,
                 x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def get_build_scan(
+        self,
+        build: str,
+        *,
+        severity: Union[Unset, GetCustomImageBuildScanSeverity] = UNSET,
+        layer: Union[Unset, GetCustomImageBuildScanLayer] = UNSET,
+    ) -> CustomImageScanReport:
+        """getCustomImageBuildScan（GET /custom-image-builds/{build}/scan）。"""
+        return _ok(
+            _get_custom_image_build_scan_sync(
+                build, client=self._c._raw, severity=severity, layer=layer, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -2035,6 +2104,20 @@ class CustomImagesResource:
             )
         )  # type: ignore[return-value]
 
+    def publish(
+        self, custom_image: str, *, body: PublishCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImage:
+        """publishCustomImage（POST /custom-images/{custom_image}:publish）。"""
+        return _ok(
+            _publish_custom_image_sync(
+                custom_image,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     def reject_revision(
         self,
         custom_image: str,
@@ -2068,6 +2151,14 @@ class CustomImagesResource:
             )
         )  # type: ignore[return-value]
 
+    def rescan_build(self, build: str, *, idempotency_key: Union[Unset, str] = UNSET) -> CustomImageBuild:
+        """rescanCustomImageBuild（POST /custom-image-builds/{build}:rescan）。"""
+        return _ok(
+            _rescan_custom_image_build_sync(
+                build, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def update(
         self, custom_image: str, *, body: UpdateCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> CustomImage:
@@ -2075,6 +2166,20 @@ class CustomImagesResource:
         return _ok(
             _update_custom_image_sync(
                 custom_image,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def waive_build_scan(
+        self, build: str, *, body: WaiveCustomImageBuildScanRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImageBuild:
+        """waiveCustomImageBuildScan（POST /custom-image-builds/{build}:waive-scan）。"""
+        return _ok(
+            _waive_custom_image_build_scan_sync(
+                build,
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
@@ -3484,6 +3589,10 @@ class PlatformResource:
         """enterTenantView（POST /tenants/{tenant}:enter-view）。"""
         return _ok(_enter_tenant_view_sync(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
+    def get_image_build_settings(self) -> ImageBuildSettings:
+        """getImageBuildSettings（GET /platform/image-build-settings）。"""
+        return _ok(_get_image_build_settings_sync(client=self._c._raw))  # type: ignore[return-value]
+
     def get_system_settings(self) -> SystemSettings:
         """getSystemSettings（GET /settings）。"""
         return _ok(_get_system_settings_sync(client=self._c._raw))  # type: ignore[return-value]
@@ -3528,6 +3637,12 @@ class PlatformResource:
         return _ok(
             _reject_signup_request_sync(signup_request, client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
+
+    def update_image_build_settings(
+        self, *, body: ImageBuildSettings, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ImageBuildSettings:
+        """updateImageBuildSettings（PUT /platform/image-build-settings）。"""
+        return _ok(_update_image_build_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def update_system_settings(
         self, *, body: SystemSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
@@ -4339,6 +4454,10 @@ class TenantsResource:
         """getTenant（GET /tenants/{tenant}）。"""
         return _ok(_get_tenant_sync(tenant, client=self._c._raw))  # type: ignore[return-value]
 
+    def get_image_policy(self, tenant: str) -> TenantImagePolicyView:
+        """getTenantImagePolicy（GET /tenants/{tenant}/image-policy）。"""
+        return _ok(_get_tenant_image_policy_sync(tenant, client=self._c._raw))  # type: ignore[return-value]
+
     def get_sso(self, tenant: str) -> SSOConfig:
         """getTenantSSO（GET /tenants/{tenant}/sso）。"""
         return _ok(_get_tenant_sso_sync(tenant, client=self._c._raw))  # type: ignore[return-value]
@@ -4362,6 +4481,14 @@ class TenantsResource:
     def resume(self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
         """resumeTenant（POST /tenants/{tenant}:resume）。"""
         return _ok(_resume_tenant_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def set_image_policy(
+        self, tenant: str, *, body: TenantImagePolicy, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantImagePolicyView:
+        """setTenantImagePolicy（PUT /tenants/{tenant}/image-policy）。"""
+        return _ok(
+            _set_tenant_image_policy_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
 
     def set_plan(
         self, tenant: str, *, body: SetTenantPlanRequest, idempotency_key: Union[Unset, str] = UNSET
@@ -5062,6 +5189,17 @@ class AsyncCustomImagesResource:
             )
         )  # type: ignore[return-value]
 
+    async def deprecate(self, custom_image: str, *, idempotency_key: Union[Unset, str] = UNSET) -> CustomImage:
+        """deprecateCustomImage（POST /custom-images/{custom_image}:deprecate）。"""
+        return _ok(
+            await _deprecate_custom_image_async(
+                custom_image,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def get(self, custom_image: str) -> CustomImage:
         """getCustomImage（GET /custom-images/{custom_image}）。"""
         return _ok(
@@ -5093,6 +5231,20 @@ class AsyncCustomImagesResource:
                 follow=follow,
                 last_event_id=last_event_id,
                 x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def get_build_scan(
+        self,
+        build: str,
+        *,
+        severity: Union[Unset, GetCustomImageBuildScanSeverity] = UNSET,
+        layer: Union[Unset, GetCustomImageBuildScanLayer] = UNSET,
+    ) -> CustomImageScanReport:
+        """getCustomImageBuildScan（GET /custom-image-builds/{build}/scan）。"""
+        return _ok(
+            await _get_custom_image_build_scan_async(
+                build, client=self._c._raw, severity=severity, layer=layer, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -5134,6 +5286,20 @@ class AsyncCustomImagesResource:
             )
         )  # type: ignore[return-value]
 
+    async def publish(
+        self, custom_image: str, *, body: PublishCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImage:
+        """publishCustomImage（POST /custom-images/{custom_image}:publish）。"""
+        return _ok(
+            await _publish_custom_image_async(
+                custom_image,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def reject_revision(
         self,
         custom_image: str,
@@ -5167,6 +5333,14 @@ class AsyncCustomImagesResource:
             )
         )  # type: ignore[return-value]
 
+    async def rescan_build(self, build: str, *, idempotency_key: Union[Unset, str] = UNSET) -> CustomImageBuild:
+        """rescanCustomImageBuild（POST /custom-image-builds/{build}:rescan）。"""
+        return _ok(
+            await _rescan_custom_image_build_async(
+                build, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def update(
         self, custom_image: str, *, body: UpdateCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> CustomImage:
@@ -5174,6 +5348,20 @@ class AsyncCustomImagesResource:
         return _ok(
             await _update_custom_image_async(
                 custom_image,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def waive_build_scan(
+        self, build: str, *, body: WaiveCustomImageBuildScanRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImageBuild:
+        """waiveCustomImageBuildScan（POST /custom-image-builds/{build}:waive-scan）。"""
+        return _ok(
+            await _waive_custom_image_build_scan_async(
+                build,
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
@@ -6635,6 +6823,10 @@ class AsyncPlatformResource:
         """enterTenantView（POST /tenants/{tenant}:enter-view）。"""
         return _ok(await _enter_tenant_view_async(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
+    async def get_image_build_settings(self) -> ImageBuildSettings:
+        """getImageBuildSettings（GET /platform/image-build-settings）。"""
+        return _ok(await _get_image_build_settings_async(client=self._c._raw))  # type: ignore[return-value]
+
     async def get_system_settings(self) -> SystemSettings:
         """getSystemSettings（GET /settings）。"""
         return _ok(await _get_system_settings_async(client=self._c._raw))  # type: ignore[return-value]
@@ -6684,6 +6876,14 @@ class AsyncPlatformResource:
             await _reject_signup_request_async(
                 signup_request, client=self._c._raw, body=body, idempotency_key=idempotency_key
             )
+        )  # type: ignore[return-value]
+
+    async def update_image_build_settings(
+        self, *, body: ImageBuildSettings, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ImageBuildSettings:
+        """updateImageBuildSettings（PUT /platform/image-build-settings）。"""
+        return _ok(
+            await _update_image_build_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
     async def update_system_settings(
@@ -7542,6 +7742,10 @@ class AsyncTenantsResource:
         """getTenant（GET /tenants/{tenant}）。"""
         return _ok(await _get_tenant_async(tenant, client=self._c._raw))  # type: ignore[return-value]
 
+    async def get_image_policy(self, tenant: str) -> TenantImagePolicyView:
+        """getTenantImagePolicy（GET /tenants/{tenant}/image-policy）。"""
+        return _ok(await _get_tenant_image_policy_async(tenant, client=self._c._raw))  # type: ignore[return-value]
+
     async def get_sso(self, tenant: str) -> SSOConfig:
         """getTenantSSO（GET /tenants/{tenant}/sso）。"""
         return _ok(await _get_tenant_sso_async(tenant, client=self._c._raw))  # type: ignore[return-value]
@@ -7569,6 +7773,16 @@ class AsyncTenantsResource:
     ) -> Tenant:
         """resumeTenant（POST /tenants/{tenant}:resume）。"""
         return _ok(await _resume_tenant_async(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def set_image_policy(
+        self, tenant: str, *, body: TenantImagePolicy, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantImagePolicyView:
+        """setTenantImagePolicy（PUT /tenants/{tenant}/image-policy）。"""
+        return _ok(
+            await _set_tenant_image_policy_async(
+                tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
 
     async def set_plan(
         self, tenant: str, *, body: SetTenantPlanRequest, idempotency_key: Union[Unset, str] = UNSET
@@ -7762,6 +7976,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "markNotificationRead": ("POST", "/me/notifications/{notification}:read"),
     "setTenantBranding": ("PUT", "/tenants/{tenant}/branding"),
     "setTenantSecurityPolicy": ("PUT", "/tenants/{tenant}/security-policy"),
+    "getTenantImagePolicy": ("GET", "/tenants/{tenant}/image-policy"),
+    "setTenantImagePolicy": ("PUT", "/tenants/{tenant}/image-policy"),
     "createTenantBrandAsset": ("POST", "/tenants/{tenant}/brand-assets"),
     "getBrandAsset": ("GET", "/brand-assets/{asset}"),
     "getTenantSSO": ("GET", "/tenants/{tenant}/sso"),
@@ -7919,6 +8135,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateDesktopReleasePolicy": ("PUT", "/desktop-releases/policy/{channel}"),
     "getSystemSettings": ("GET", "/settings"),
     "updateSystemSettings": ("PUT", "/settings"),
+    "getImageBuildSettings": ("GET", "/platform/image-build-settings"),
+    "updateImageBuildSettings": ("PUT", "/platform/image-build-settings"),
     "getPublicBranding": ("GET", "/branding"),
     "streamEvents": ("GET", "/events/stream"),
     "listLifecyclePolicies": ("GET", "/lifecycle-policies"),
@@ -7944,6 +8162,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateCustomImage": ("PATCH", "/custom-images/{custom_image}"),
     "deleteCustomImage": ("DELETE", "/custom-images/{custom_image}"),
     "buildCustomImage": ("POST", "/custom-images/{custom_image}:build"),
+    "publishCustomImage": ("POST", "/custom-images/{custom_image}:publish"),
+    "deprecateCustomImage": ("POST", "/custom-images/{custom_image}:deprecate"),
     "listCustomImageRevisions": ("GET", "/custom-images/{custom_image}/revisions"),
     "createCustomImageRevision": ("POST", "/custom-images/{custom_image}/revisions"),
     "getCustomImageRevision": ("GET", "/custom-images/{custom_image}/revisions/{revision}"),
@@ -7952,5 +8172,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listCustomImageBuilds": ("GET", "/custom-images/{custom_image}/builds"),
     "getCustomImageBuild": ("GET", "/custom-image-builds/{build}"),
     "cancelCustomImageBuild": ("POST", "/custom-image-builds/{build}:cancel"),
+    "getCustomImageBuildScan": ("GET", "/custom-image-builds/{build}/scan"),
+    "waiveCustomImageBuildScan": ("POST", "/custom-image-builds/{build}:waive-scan"),
+    "rescanCustomImageBuild": ("POST", "/custom-image-builds/{build}:rescan"),
     "getCustomImageBuildLogs": ("GET", "/custom-image-builds/{build}/logs"),
 }

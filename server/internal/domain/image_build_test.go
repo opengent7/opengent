@@ -18,6 +18,12 @@ func TestNextBuildStatus(t *testing.T) {
 		{BuildBuilding, BuildFailed, BuildFailed, true},
 		{BuildPreparing, BuildCancelled, BuildCancelled, true},
 		{BuildPublishing, BuildRejected, BuildRejected, true},
+		// CI4：scanning 在 building 与 publishing 之间；重新扫描从 preparing 直接到 scanning 再到 built。
+		{BuildBuilding, BuildScanning, BuildScanning, true},
+		{BuildScanning, BuildPublishing, BuildPublishing, true},
+		{BuildPreparing, BuildScanning, BuildScanning, true},
+		{BuildScanning, BuildBuilt, BuildBuilt, true},
+		{BuildPublishing, BuildScanning, BuildPublishing, false},
 		// 不能倒退或重复。
 		{BuildBuilding, BuildPreparing, BuildBuilding, false},
 		{BuildPublishing, BuildBuilding, BuildPublishing, false},
@@ -29,7 +35,6 @@ func TestNextBuildStatus(t *testing.T) {
 		{BuildFailed, BuildBuilt, BuildFailed, false},
 		{BuildCancelled, BuildBuilding, BuildCancelled, false},
 		// 未知阶段与控制面专属的状态。
-		{BuildBuilding, "scanning", BuildBuilding, false},
 		{BuildBuilding, BuildSucceeded, BuildBuilding, false},
 		{BuildBuilding, "bogus", BuildBuilding, false},
 	}
@@ -45,7 +50,7 @@ func TestNextBuildStatus(t *testing.T) {
 }
 
 func TestBuildStatusClasses(t *testing.T) {
-	for _, s := range []string{BuildPreparing, BuildBuilding, BuildPublishing} {
+	for _, s := range []string{BuildPreparing, BuildBuilding, BuildScanning, BuildPublishing} {
 		if !BuildDispatched(s) || !BuildInProgress(s) || BuildFinished(s) {
 			t.Errorf("%s should be dispatched and in progress", s)
 		}

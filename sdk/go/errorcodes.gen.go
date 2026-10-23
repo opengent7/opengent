@@ -33,4 +33,7 @@ const (
 	CodeImageSpecInvalid        = "IMAGE_SPEC_INVALID"
 	CodeImageInUse              = "IMAGE_IN_USE"
 	CodeBuildServiceUnavailable = "BUILD_SERVICE_UNAVAILABLE"
+	CodeImageNotReady           = "IMAGE_NOT_READY"
+	CodeImageScanBlocked        = "IMAGE_SCAN_BLOCKED"
+	CodeImageApprovalRequired   = "IMAGE_APPROVAL_REQUIRED"
 )

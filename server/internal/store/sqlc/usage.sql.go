@@ -420,6 +420,19 @@ SELECT tenant_id, instance_id,
 FROM usage_events
 WHERE kind = 'snapshot_storage' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
 GROUP BY tenant_id, instance_id
+UNION ALL
+SELECT tenant_id, instance_id,
+       (array_agg(project_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(user_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(target_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(instance_class ORDER BY started_at DESC))[1]::text,
+       (array_agg(sandbox_level ORDER BY started_at DESC))[1]::text,
+       'image_storage_gib_hours'::text,
+       (avg(value) / 1073741824.0
+        * extract(epoch FROM $1::timestamptz - $2::timestamptz) / 3600.0)::float8
+FROM usage_events
+WHERE kind = 'image_storage' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
+GROUP BY tenant_id, instance_id
 `
 
 type UsageForPeriodParams struct {
@@ -443,6 +456,7 @@ type UsageForPeriodRow struct {
 // 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
 // 卷用量：时间段内采样的平均字节数 × 时长（小时）。
 // 快照存储：同样按采样平均（控制面在每次汇总时采样）。
+// 自定义镜像存储（CI4）：instance_id 是镜像 ID，按采样平均（汇总任务每次采样）。
 func (q *Queries) UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error) {
 	rows, err := q.db.Query(ctx, usageForPeriod, arg.PeriodEnd, arg.PeriodStart)
 	if err != nil {

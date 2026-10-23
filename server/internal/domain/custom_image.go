@@ -104,7 +104,7 @@ func ReviewRevision(current string, approve bool) (string, error) {
 	return ApprovalRejected, nil
 }
 
-// RevisionPublishable 报告修订能否发布（CI4）：不需要审批或已批准。
+// RevisionPublishable 报告修订能否发布：不需要审批或已批准。
 func RevisionPublishable(approval string) bool {
 	return approval == ApprovalNotRequired || approval == ApprovalApproved
 }
@@ -118,6 +118,18 @@ func RevisionBuildable(approval string) bool { return approval != ApprovalReject
 type ImagePolicy struct {
 	// RequireProjectApproval 表示项目自用镜像的修订需要租户管理员审批（默认 true，第 37 项）。
 	RequireProjectApproval bool `json:"require_project_approval"`
+	// ScanBlockSeverity 是漏洞扫描的阻断阈值：新增层中达到该严重级别的漏洞阻断（默认 CRITICAL，第 43 项；NONE 表示不阻断，
+	// 只有平台下限允许时才能设置）。
+	ScanBlockSeverity string `json:"scan_block_severity"`
+	// ScanBlockUnfixed 表示没有修复版本的漏洞也阻断（默认 false：只阻断有修复版本的）。
+	ScanBlockUnfixed bool `json:"scan_block_unfixed"`
+	// AllowScanWaiver 表示租户管理员可以带原因豁免扫描阻断（默认 true；平台下限可以禁止）。
+	AllowScanWaiver bool `json:"allow_scan_waiver"`
+}
+
+// DefaultImagePolicy 返回租户镜像策略的默认值。
+func DefaultImagePolicy() ImagePolicy {
+	return ImagePolicy{RequireProjectApproval: true, ScanBlockSeverity: SeverityCritical, AllowScanWaiver: true}
 }
 
 // ErrInvalidImagePolicy 表示镜像策略 JSON 无效。
@@ -125,7 +137,7 @@ var ErrInvalidImagePolicy = errors.New("invalid image policy")
 
 // ParseImagePolicy 解析租户镜像策略，拒绝未知键；空输入取默认值。
 func ParseImagePolicy(raw []byte) (ImagePolicy, error) {
-	p := ImagePolicy{RequireProjectApproval: true}
+	p := DefaultImagePolicy()
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return p, nil
 	}
@@ -133,6 +145,9 @@ func ParseImagePolicy(raw []byte) (ImagePolicy, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
 		return ImagePolicy{}, fmt.Errorf("%w: %w", ErrInvalidImagePolicy, err)
+	}
+	if !ValidBlockSeverity(p.ScanBlockSeverity) {
+		return ImagePolicy{}, fmt.Errorf("%w: invalid scan_block_severity %q", ErrInvalidImagePolicy, p.ScanBlockSeverity)
 	}
 	return p, nil
 }
@@ -158,6 +173,10 @@ type ImageBuildSettings struct {
 	Platforms []string `json:"platforms"`
 	// AllowScanWaiver 表示租户管理员可以豁免扫描阻断（平台下限，默认 true）。
 	AllowScanWaiver bool `json:"allow_scan_waiver"`
+	// ScanMinBlockSeverity 是租户阻断阈值的上限（平台下限，默认 CRITICAL：租户至少阻断 CRITICAL；NONE 允许租户不阻断）。
+	ScanMinBlockSeverity string `json:"scan_min_block_severity"`
+	// ScanBlockUnfixed 为真时所有租户都阻断没有修复版本的漏洞（平台下限，默认 false）。
+	ScanBlockUnfixed bool `json:"scan_block_unfixed"`
 }
 
 // DefaultImageBuildSettings 返回平台默认的构建设置（plan 4.5、第 45 项）。
@@ -165,7 +184,7 @@ func DefaultImageBuildSettings() ImageBuildSettings {
 	return ImageBuildSettings{
 		MaxConcurrentPerTenant: 1, BuildTimeoutMinutes: 30, TotalTimeoutMinutes: 45,
 		CPUCores: 2, MemoryGiB: 4, DiskGiB: 20, MaxAddedGiB: 4, LogMiB: 10, LogRetentionDays: 30,
-		Platforms: []string{PlatformAMD64}, AllowScanWaiver: true,
+		Platforms: []string{PlatformAMD64}, AllowScanWaiver: true, ScanMinBlockSeverity: SeverityCritical,
 	}
 }
 
@@ -201,6 +220,9 @@ func (s ImageBuildSettings) Validate() error {
 	}
 	if len(s.Platforms) == 0 {
 		return fmt.Errorf("%w: platforms must not be empty", ErrInvalidImageBuildSettings)
+	}
+	if !ValidBlockSeverity(s.ScanMinBlockSeverity) {
+		return fmt.Errorf("%w: invalid scan_min_block_severity %q", ErrInvalidImageBuildSettings, s.ScanMinBlockSeverity)
 	}
 	seen := map[string]bool{}
 	for _, p := range s.Platforms {

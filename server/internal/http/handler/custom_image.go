@@ -25,6 +25,13 @@ type CustomImageService interface {
 	GetBuild(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
 	CancelBuild(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
 	OpenBuildLogs(ctx context.Context, buildID string, follow bool) (*service.BuildLogReader, error)
+	Publish(ctx context.Context, id string, revision int32) (service.CustomImageView, error)
+	Deprecate(ctx context.Context, id string) (service.CustomImageView, error)
+	GetScan(ctx context.Context, buildID, severity, layer string) (service.CustomImageScanReport, error)
+	WaiveScan(ctx context.Context, buildID, reason string) (service.CustomImageBuildView, error)
+	Rescan(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
+	GetImagePolicy(ctx context.Context) (service.TenantImagePolicyView, error)
+	SetImagePolicy(ctx context.Context, p domain.ImagePolicy) (service.TenantImagePolicyView, error)
 }
 
 func specFromDTO(s gen.CustomImageSpec) domain.CustomImageSpec {
@@ -74,7 +81,9 @@ func customImageDTO(v service.CustomImageView) gen.CustomImage {
 		Status: gen.CustomImageStatus(v.Status), LatestRevision: int(v.LatestRevision), PendingRevisions: int(v.PendingRevisions),
 		AutoRebuild: v.AutoRebuild, AllowedProjectIds: v.AllowedProjectIds, CreatedBy: textPtr(v.CreatedBy),
 		CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
-		Verification: gen.CustomImageVerification{ProjectId: optString(v.Verify.ProjectID), OwnerId: optString(v.Verify.OwnerID)},
+		Verification: gen.CustomImageVerification{
+			ProjectId: optString(v.Verify.ProjectID), OwnerId: optString(v.Verify.OwnerID), InstanceClass: optString(v.Verify.InstanceClass),
+		},
 	}
 	if out.AllowedProjectIds == nil {
 		out.AllowedProjectIds = []string{}
@@ -105,6 +114,8 @@ func customImageBuildDTO(v service.CustomImageBuildView) gen.CustomImageBuild {
 		VerificationStatus: gen.CustomImageBuildVerificationStatus(v.VerificationStatus), StrippedFiles: v.Stripped,
 		LogBytes: v.LogBytes, LogTruncated: v.LogTruncated, BuildSeconds: intPtr(int(v.BuildSeconds)), StartedAt: timePtr(v.StartedAt), FinishedAt: timePtr(v.FinishedAt),
 		CreatedBy: textPtr(v.CreatedBy), CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
+		ScanDbVersion: optString(v.ScanDbVersion), ScannedAt: timePtr(v.ScannedAt), ScanWaiver: scanWaiverDTO(v.Waiver),
+		VerificationId: textPtr(v.VerificationID), SourceBuildId: textPtr(v.SourceBuildID), ImageTag: optString(v.ImageTag),
 	}
 }
 
@@ -173,7 +184,9 @@ func (a *API) UpdateCustomImage(ctx context.Context, req gen.UpdateCustomImageRe
 	b := req.Body
 	in := service.UpdateCustomImageInput{Name: b.Name, Description: b.Description, AllowedProjectIDs: b.AllowedProjectIds, AutoRebuild: b.AutoRebuild}
 	if b.Verification != nil {
-		in.Verification = &service.CustomImageVerification{ProjectID: deref(b.Verification.ProjectId), OwnerID: deref(b.Verification.OwnerId)}
+		in.Verification = &service.CustomImageVerification{
+			ProjectID: deref(b.Verification.ProjectId), OwnerID: deref(b.Verification.OwnerId), InstanceClass: deref(b.Verification.InstanceClass),
+		}
 	}
 	v, err := a.CustomImages.Update(ctx, req.CustomImage, in)
 	if err != nil {

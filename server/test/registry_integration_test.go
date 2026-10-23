@@ -7,6 +7,7 @@ package test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -218,8 +219,10 @@ func TestRegistryTokenEndpoint(t *testing.T) {
 
 	// 轮换：剩余不足 30 天时签发新凭据，旧凭据保留到自身过期（其他命名空间的 og-registry 仍引用它）。
 	later := service.NewRegistryService(db, mustBox(t), audit.NewRecorder(clock.Real{}), fixedNow(time.Now().Add(31*24*time.Hour)),
-		service.RegistryConfig{Enabled: true, Host: "registry.test", Namespace: "opengent", PullTokenTTL: 10 * time.Minute,
-			RobotTokenTTL: 5 * time.Minute, RobotTTL: 60 * 24 * time.Hour, RobotRotateBefore: 30 * 24 * time.Hour},
+		service.RegistryConfig{
+			Enabled: true, Host: "registry.test", Namespace: "opengent", PullTokenTTL: 10 * time.Minute,
+			RobotTokenTTL: 5 * time.Minute, RobotTTL: 60 * 24 * time.Hour, RobotRotateBefore: 30 * 24 * time.Hour,
+		},
 		env.signer, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	rotUser, rotPass, err := later.RobotCredential(ctx, w.tenantA, k8sA)
 	if err != nil || rotUser == userA {
@@ -303,9 +306,10 @@ func TestRegistryImageGC(t *testing.T) {
 			builds[i] = ids.New(ids.CustomImageBuild)
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO custom_image_builds (id, tenant_id, custom_image_id, revision, runtime_version_id, base_image_ref, trigger,
-				    status, image_ref, added_bytes, finished_at)
-				SELECT $1, $2, $3, 1, id, image_ref, 'manual', 'succeeded', $4, 1048576, $5 FROM runtime_versions WHERE id = $6`,
-				builds[i], w.tenantA, image, fmt.Sprintf("registry.test/%s@sha256:%064d", repo, i), base.Add(time.Duration(i)*time.Hour), runtimeID); err != nil {
+				    status, image_ref, added_bytes, finished_at, layers)
+				SELECT $1, $2, $3, 1, id, image_ref, 'manual', 'succeeded', $4, 1048576, $5, $7::jsonb FROM runtime_versions WHERE id = $6`,
+				builds[i], w.tenantA, image, fmt.Sprintf("registry.test/%s@sha256:%064d", repo, i), base.Add(time.Duration(i)*time.Hour), runtimeID,
+				layersJSON(i)); err != nil {
 				return err
 			}
 		}
@@ -323,7 +327,7 @@ func TestRegistryImageGC(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 存储配额：6 个构建各 1 MiB。
+	// 存储配额：6 个构建各有 1 MiB 的新增层，最后一个构建另外复用前一个构建的层（按 digest 去重，CI4），基础层不计。
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		if used, err := q.TenantImageStorageBytes(ctx, w.tenantA); err != nil || used != 6<<20 {
 			return fmt.Errorf("storage = %d, %w", used, err)
@@ -407,7 +411,7 @@ func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 			Image:        registryImage,
 			ExposedPorts: []string{"5000/tcp"},
 			Env: map[string]string{
-				"REGISTRY_AUTH":                      "token",
+				"REGISTRY_AUTH": "token",
 				// go-containerregistry 拒绝私有 IP 字面量的 realm（与仓库同主机时除外），测试用 localhost。
 				"REGISTRY_AUTH_TOKEN_REALM":          strings.Replace(api.URL, "127.0.0.1", "localhost", 1) + "/api/v1/registry/token",
 				"REGISTRY_AUTH_TOKEN_SERVICE":        "opengent-registry",
@@ -415,7 +419,7 @@ func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 				"REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE": "/auth/token.crt",
 				"REGISTRY_STORAGE_DELETE_ENABLED":    "true",
 			},
-			Files: []testcontainers.ContainerFile{{HostFilePath: certFile, ContainerFilePath: "/auth/token.crt", FileMode: 0o644}},
+			Files:  []testcontainers.ContainerFile{{HostFilePath: certFile, ContainerFilePath: "/auth/token.crt", FileMode: 0o644}},
 			Labels: map[string]string{"opengent.test": "registry"},
 			WaitingFor: wait.ForHTTP("/v2/").WithPort("5000/tcp").WithStatusCodeMatcher(func(s int) bool { return s == http.StatusUnauthorized }).
 				WithStartupTimeout(90 * time.Second),
@@ -579,3 +583,16 @@ func mustBox(t *testing.T) *secret.Box {
 type fixedNow time.Time
 
 func (f fixedNow) Now() time.Time { return time.Time(f) }
+
+// layersJSON 返回第 i 个测试构建的层：一个基础层、一个独有的 1 MiB 新增层；i = 5 时再复用第 4 个构建的新增层。
+func layersJSON(i int) string {
+	l := []map[string]any{
+		{"digest": fmt.Sprintf("sha256:%064x", 0xbace), "size": 5 << 20, "base": true},
+		{"digest": fmt.Sprintf("sha256:%064x", i+1), "size": 1 << 20, "base": false},
+	}
+	if i == 5 {
+		l = append(l, map[string]any{"digest": fmt.Sprintf("sha256:%064x", 5), "size": 1 << 20, "base": false})
+	}
+	b, _ := json.Marshal(l)
+	return string(b)
+}

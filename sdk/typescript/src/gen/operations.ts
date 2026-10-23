@@ -211,6 +211,11 @@ export const operations = {
       path: "/custom-images/{custom_image}",
       operationId: "deleteCustomImage",
     },
+    deprecate: {
+      method: "post",
+      path: "/custom-images/{custom_image}:deprecate",
+      operationId: "deprecateCustomImage",
+    },
     get: { method: "get", path: "/custom-images/{custom_image}", operationId: "getCustomImage" },
     getBuild: {
       method: "get",
@@ -221,6 +226,11 @@ export const operations = {
       method: "get",
       path: "/custom-image-builds/{build}/logs",
       operationId: "getCustomImageBuildLogs",
+    },
+    getBuildScan: {
+      method: "get",
+      path: "/custom-image-builds/{build}/scan",
+      operationId: "getCustomImageBuildScan",
     },
     getRevision: {
       method: "get",
@@ -238,6 +248,11 @@ export const operations = {
       path: "/custom-images/{custom_image}/revisions",
       operationId: "listCustomImageRevisions",
     },
+    publish: {
+      method: "post",
+      path: "/custom-images/{custom_image}:publish",
+      operationId: "publishCustomImage",
+    },
     rejectRevision: {
       method: "post",
       path: "/custom-images/{custom_image}/revisions/{revision}:reject",
@@ -248,10 +263,20 @@ export const operations = {
       path: "/custom-images:render",
       operationId: "renderCustomImageSpec",
     },
+    rescanBuild: {
+      method: "post",
+      path: "/custom-image-builds/{build}:rescan",
+      operationId: "rescanCustomImageBuild",
+    },
     update: {
       method: "patch",
       path: "/custom-images/{custom_image}",
       operationId: "updateCustomImage",
+    },
+    waiveBuildScan: {
+      method: "post",
+      path: "/custom-image-builds/{build}:waive-scan",
+      operationId: "waiveCustomImageBuildScan",
     },
   },
   desktopReleases: {
@@ -707,6 +732,11 @@ export const operations = {
       path: "/tenants/{tenant}:enter-view",
       operationId: "enterTenantView",
     },
+    getImageBuildSettings: {
+      method: "get",
+      path: "/platform/image-build-settings",
+      operationId: "getImageBuildSettings",
+    },
     getSystemSettings: { method: "get", path: "/settings", operationId: "getSystemSettings" },
     listProjects: {
       method: "get",
@@ -723,6 +753,11 @@ export const operations = {
       method: "post",
       path: "/signup-requests/{signup_request}:reject",
       operationId: "rejectSignupRequest",
+    },
+    updateImageBuildSettings: {
+      method: "put",
+      path: "/platform/image-build-settings",
+      operationId: "updateImageBuildSettings",
     },
     updateSystemSettings: { method: "put", path: "/settings", operationId: "updateSystemSettings" },
   },
@@ -1040,6 +1075,11 @@ export const operations = {
     create: { method: "post", path: "/tenants", operationId: "createTenant" },
     delete: { method: "post", path: "/tenants/{tenant}:delete", operationId: "deleteTenant" },
     get: { method: "get", path: "/tenants/{tenant}", operationId: "getTenant" },
+    getImagePolicy: {
+      method: "get",
+      path: "/tenants/{tenant}/image-policy",
+      operationId: "getTenantImagePolicy",
+    },
     getSSO: { method: "get", path: "/tenants/{tenant}/sso", operationId: "getTenantSSO" },
     list: { method: "get", path: "/tenants", operationId: "listTenants" },
     listAvailablePlans: {
@@ -1050,6 +1090,11 @@ export const operations = {
     putSSO: { method: "put", path: "/tenants/{tenant}/sso", operationId: "putTenantSSO" },
     restore: { method: "post", path: "/tenants/{tenant}:restore", operationId: "restoreTenant" },
     resume: { method: "post", path: "/tenants/{tenant}:resume", operationId: "resumeTenant" },
+    setImagePolicy: {
+      method: "put",
+      path: "/tenants/{tenant}/image-policy",
+      operationId: "setTenantImagePolicy",
+    },
     setPlan: { method: "put", path: "/tenants/{tenant}/plan", operationId: "setTenantPlan" },
     setSecurityPolicy: {
       method: "put",

@@ -48,6 +48,10 @@ UPDATE tenants SET branding = $2, updated_at = now() WHERE id = $1;
 -- name: SetTenantSecurityPolicy :exec
 UPDATE tenants SET security_policy = $2, updated_at = now() WHERE id = $1;
 
+-- name: SetTenantImagePolicy :exec
+-- 租户镜像策略（项目镜像审批、扫描阈值与豁免，plan 6.1），由 domain.ParseImagePolicy 校验并受平台下限约束。
+UPDATE tenants SET image_policy = $2, updated_at = now() WHERE id = $1;
+
 -- name: GetTenantSecurityPolicy :one
 SELECT security_policy FROM tenants WHERE id = $1;
 

@@ -80,6 +80,20 @@ SELECT tenant_id, instance_id,
         * extract(epoch FROM sqlc.arg('period_end')::timestamptz - sqlc.arg('period_start')::timestamptz) / 3600.0)::float8
 FROM usage_events
 WHERE kind = 'snapshot_storage' AND started_at >= sqlc.arg('period_start')::timestamptz AND started_at < sqlc.arg('period_end')::timestamptz
+GROUP BY tenant_id, instance_id
+UNION ALL
+-- 自定义镜像存储（CI4）：instance_id 是镜像 ID，按采样平均（汇总任务每次采样）。
+SELECT tenant_id, instance_id,
+       (array_agg(project_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(user_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(target_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(instance_class ORDER BY started_at DESC))[1]::text,
+       (array_agg(sandbox_level ORDER BY started_at DESC))[1]::text,
+       'image_storage_gib_hours'::text,
+       (avg(value) / 1073741824.0
+        * extract(epoch FROM sqlc.arg('period_end')::timestamptz - sqlc.arg('period_start')::timestamptz) / 3600.0)::float8
+FROM usage_events
+WHERE kind = 'image_storage' AND started_at >= sqlc.arg('period_start')::timestamptz AND started_at < sqlc.arg('period_end')::timestamptz
 GROUP BY tenant_id, instance_id;
 
 -- name: InsertSnapshotStorageSamples :execrows

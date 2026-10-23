@@ -159,6 +159,12 @@ other = "自定义镜像规范没有通过校验"
 other = "该自定义镜像仍被实例使用"
 [error.BUILD_SERVICE_UNAVAILABLE]
 other = "当前部署没有开启镜像构建服务"
+[error.IMAGE_NOT_READY]
+other = "该修订还没有可用的构建"
+[error.IMAGE_SCAN_BLOCKED]
+other = "最近的构建被漏洞扫描策略阻断，请豁免或重新扫描"
+[error.IMAGE_APPROVAL_REQUIRED]
+other = "该修订需要租户管理员批准后才能发布"
 [error.INSTANCE_UNAVAILABLE]
 other = "实例当前不可访问"
 

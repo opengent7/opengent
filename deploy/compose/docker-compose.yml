@@ -245,6 +245,9 @@ services:
       OPENGENT_REGISTRY__URL: http://image-registry:5000
       # 构建服务（D-081，默认关闭）；开启后才运行构建产物回收任务。
       OPENGENT_IMAGE_BUILD__ENABLED: ${OPENGENT_IMAGE_BUILD_ENABLED:-false}
+      # 漏洞库来源（CI4，逗号分隔，按顺序尝试）；离线部署改为内网同步副本，设为空串表示构建机只用本机已有的库。
+      OPENGENT_IMAGE_BUILD__TRIVY_DB_REPOSITORY: ${OPENGENT_IMAGE_BUILD_TRIVY_DB_REPOSITORY-mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2}
+      OPENGENT_IMAGE_BUILD__TRIVY_JAVA_DB_REPOSITORY: ${OPENGENT_IMAGE_BUILD_TRIVY_JAVA_DB_REPOSITORY-mirror.gcr.io/aquasec/trivy-java-db:1,ghcr.io/aquasecurity/trivy-java-db:1}
     ports:
       - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:${OPENGENT_ENROLL_PORT:-8443}:8443"
     volumes:

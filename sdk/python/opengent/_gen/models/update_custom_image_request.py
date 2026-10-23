@@ -35,7 +35,8 @@ class UpdateCustomImageRequest:
             description (Union[Unset, str]):
             allowed_project_ids (Union[Unset, list[str]]):
             auto_rebuild (Union[Unset, bool]):
-            verification (Union[Unset, CustomImageVerification]): 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置
+            verification (Union[Unset, CustomImageVerification]): 在线验证使用的项目、所有者与实例规格（所有者必须是该项目的成员；规格缺省为项目默认规格）；空对象表示未设置。
+                没有设置时，项目自用镜像用该项目与构建的发起人验证，租户公用镜像跳过在线验证（只做构建机上的结构检查与冒烟）。
      """
 
     name: Union[Unset, str] = UNSET

@@ -158,12 +158,19 @@ from .custom_image_list import CustomImageList
 from .custom_image_revision import CustomImageRevision
 from .custom_image_revision_approval_status import CustomImageRevisionApprovalStatus
 from .custom_image_revision_list import CustomImageRevisionList
+from .custom_image_scan_report import CustomImageScanReport
+from .custom_image_scan_report_scan_status import CustomImageScanReportScanStatus
+from .custom_image_scan_report_summary import CustomImageScanReportSummary
+from .custom_image_scan_waiver import CustomImageScanWaiver
 from .custom_image_scope import CustomImageScope
 from .custom_image_spec import CustomImageSpec
 from .custom_image_spec_env import CustomImageSpecEnv
 from .custom_image_spec_violation import CustomImageSpecViolation
 from .custom_image_status import CustomImageStatus
 from .custom_image_verification import CustomImageVerification
+from .custom_image_vulnerability import CustomImageVulnerability
+from .custom_image_vulnerability_layer import CustomImageVulnerabilityLayer
+from .custom_image_vulnerability_severity import CustomImageVulnerabilitySeverity
 from .daily_usage import DailyUsage
 from .daily_usage_list import DailyUsageList
 from .delete_tenant_request import DeleteTenantRequest
@@ -205,6 +212,8 @@ from .error_code import ErrorCode
 from .export_llm_usage_report_group_by import ExportLlmUsageReportGroupBy
 from .export_usage_report_group_by import ExportUsageReportGroupBy
 from .gateway_ticket import GatewayTicket
+from .get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
+from .get_custom_image_build_scan_severity import GetCustomImageBuildScanSeverity
 from .get_health_response_200 import GetHealthResponse200
 from .get_llm_usage_report_group_by import GetLlmUsageReportGroupBy
 from .get_signup_options_response_200 import GetSignupOptionsResponse200
@@ -212,6 +221,11 @@ from .get_signup_options_response_200_mode import GetSignupOptionsResponse200Mod
 from .get_target_k8s_rbac_response_200 import GetTargetK8SRbacResponse200
 from .get_usage_report_group_by import GetUsageReportGroupBy
 from .git_package_source import GitPackageSource
+from .image_build_settings import ImageBuildSettings
+from .image_build_settings_platforms_item import ImageBuildSettingsPlatformsItem
+from .image_build_settings_scan_min_block_severity import (
+    ImageBuildSettingsScanMinBlockSeverity,
+)
 from .instance import Instance
 from .instance_capability import InstanceCapability
 from .instance_capability_list import InstanceCapabilityList
@@ -422,6 +436,7 @@ from .public_branding import PublicBranding
 from .public_branding_default_locale import PublicBrandingDefaultLocale
 from .publish_agent_version_request import PublishAgentVersionRequest
 from .publish_agent_version_request_channel import PublishAgentVersionRequestChannel
+from .publish_custom_image_request import PublishCustomImageRequest
 from .publish_model_route_group_request import PublishModelRouteGroupRequest
 from .publish_model_route_group_response import PublishModelRouteGroupResponse
 from .quota_limits import QuotaLimits
@@ -475,6 +490,8 @@ from .sandbox_target_input_egress_policy import SandboxTargetInputEgressPolicy
 from .sandbox_target_input_hosting import SandboxTargetInputHosting
 from .sandbox_template import SandboxTemplate
 from .sandbox_template_status import SandboxTemplateStatus
+from .scan_policy import ScanPolicy
+from .scan_policy_block_severity import ScanPolicyBlockSeverity
 from .scope_quota import ScopeQuota
 from .secret import Secret
 from .secret_list import SecretList
@@ -545,6 +562,12 @@ from .tenant_agent_kind import TenantAgentKind
 from .tenant_default_locale import TenantDefaultLocale
 from .tenant_domain import TenantDomain
 from .tenant_domain_status import TenantDomainStatus
+from .tenant_image_policy import TenantImagePolicy
+from .tenant_image_policy_scan_block_severity import TenantImagePolicyScanBlockSeverity
+from .tenant_image_policy_view import TenantImagePolicyView
+from .tenant_image_policy_view_scan_block_severity import (
+    TenantImagePolicyViewScanBlockSeverity,
+)
 from .tenant_list import TenantList
 from .tenant_member import TenantMember
 from .tenant_member_list import TenantMemberList
@@ -638,6 +661,7 @@ from .verify_signup_body import VerifySignupBody
 from .verify_signup_body_refresh_token_delivery import (
     VerifySignupBodyRefreshTokenDelivery,
 )
+from .waive_custom_image_build_scan_request import WaiveCustomImageBuildScanRequest
 
 __all__ = (
     "AcceptInvitationRequest",
@@ -774,12 +798,19 @@ __all__ = (
     "CustomImageRevision",
     "CustomImageRevisionApprovalStatus",
     "CustomImageRevisionList",
+    "CustomImageScanReport",
+    "CustomImageScanReportScanStatus",
+    "CustomImageScanReportSummary",
+    "CustomImageScanWaiver",
     "CustomImageScope",
     "CustomImageSpec",
     "CustomImageSpecEnv",
     "CustomImageSpecViolation",
     "CustomImageStatus",
     "CustomImageVerification",
+    "CustomImageVulnerability",
+    "CustomImageVulnerabilityLayer",
+    "CustomImageVulnerabilitySeverity",
     "DailyUsage",
     "DailyUsageList",
     "DeleteTenantRequest",
@@ -817,6 +848,8 @@ __all__ = (
     "ExportLlmUsageReportGroupBy",
     "ExportUsageReportGroupBy",
     "GatewayTicket",
+    "GetCustomImageBuildScanLayer",
+    "GetCustomImageBuildScanSeverity",
     "GetHealthResponse200",
     "GetLlmUsageReportGroupBy",
     "GetSignupOptionsResponse200",
@@ -824,6 +857,9 @@ __all__ = (
     "GetTargetK8SRbacResponse200",
     "GetUsageReportGroupBy",
     "GitPackageSource",
+    "ImageBuildSettings",
+    "ImageBuildSettingsPlatformsItem",
+    "ImageBuildSettingsScanMinBlockSeverity",
     "Instance",
     "InstanceCapability",
     "InstanceCapabilityList",
@@ -1022,6 +1058,7 @@ __all__ = (
     "PublicBrandingDefaultLocale",
     "PublishAgentVersionRequest",
     "PublishAgentVersionRequestChannel",
+    "PublishCustomImageRequest",
     "PublishModelRouteGroupRequest",
     "PublishModelRouteGroupResponse",
     "QuotaLimits",
@@ -1075,6 +1112,8 @@ __all__ = (
     "SandboxTargetInputHosting",
     "SandboxTemplate",
     "SandboxTemplateStatus",
+    "ScanPolicy",
+    "ScanPolicyBlockSeverity",
     "ScopeQuota",
     "Secret",
     "SecretList",
@@ -1143,6 +1182,10 @@ __all__ = (
     "TenantDefaultLocale",
     "TenantDomain",
     "TenantDomainStatus",
+    "TenantImagePolicy",
+    "TenantImagePolicyScanBlockSeverity",
+    "TenantImagePolicyView",
+    "TenantImagePolicyViewScanBlockSeverity",
     "TenantList",
     "TenantMember",
     "TenantMemberList",
@@ -1214,4 +1257,5 @@ __all__ = (
     "UserPreferencesTheme",
     "VerifySignupBody",
     "VerifySignupBodyRefreshTokenDelivery",
+    "WaiveCustomImageBuildScanRequest",
 )

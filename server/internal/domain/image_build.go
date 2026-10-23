@@ -10,7 +10,8 @@ import (
 
 // 自定义镜像的构建流水线（CI3，plan-custom-images.md 第四节）：构建机选择、构建状态机、限额与配额。
 
-// BuildBuilt 表示 publish 已把产物推送到 staging 标签（按 digest 记录），等待扫描与验证（CI4）后才变为 succeeded。
+// BuildBuilt 表示 publish 已把产物推送到 staging 标签（按 digest 记录）。控制面随即在同一事务中按扫描策略判定，
+// 需要在线验证时进入 verifying，否则变为 succeeded 或 rejected；built 只是瞬时状态（CI3 遗留的构建可能停在这里）。
 const BuildBuilt = "built"
 
 // 构建失败的错误码（custom_image_builds.error_code；不是 API 错误码）。
@@ -24,12 +25,20 @@ const (
 	BuildErrBaseModified    = "IMAGE_BASE_MODIFIED"
 	BuildErrImageTooLarge   = "IMAGE_TOO_LARGE"
 	BuildErrServiceDisabled = "BUILD_SERVICE_UNAVAILABLE"
+	// CI4：结构检查（plan 2.3）、冒烟、漏洞扫描与在线验证。
+	BuildErrConfigModified     = "IMAGE_CONFIG_MODIFIED"
+	BuildErrProtectedPath      = "IMAGE_PROTECTED_PATH"
+	BuildErrUsersModified      = "IMAGE_USERS_MODIFIED"
+	BuildErrSmokeFailed        = "IMAGE_SMOKE_FAILED"
+	BuildErrScanBlocked        = "IMAGE_SCAN_BLOCKED"
+	BuildErrScanFailed         = "IMAGE_SCAN_FAILED"
+	BuildErrVerificationFailed = "IMAGE_VERIFICATION_FAILED"
 )
 
 // BuildDispatched 报告构建是否已派发到构建机且尚未结束（占用租户并发与构建机容量）。
 func BuildDispatched(status string) bool {
 	switch status {
-	case BuildPreparing, BuildBuilding, BuildPublishing:
+	case BuildPreparing, BuildBuilding, BuildScanning, BuildPublishing:
 		return true
 	}
 	return false
@@ -47,9 +56,10 @@ func BuildFinished(phase string) bool {
 // ErrInvalidBuildTransition 表示构建机回报的阶段不能从当前状态到达（重复、乱序或已结束的构建）。
 var ErrInvalidBuildTransition = errors.New("invalid build status transition")
 
-var buildPhaseOrder = map[string]int{BuildPreparing: 1, BuildBuilding: 2, BuildPublishing: 3}
+var buildPhaseOrder = map[string]int{BuildPreparing: 1, BuildBuilding: 2, BuildScanning: 3, BuildPublishing: 4}
 
-// NextBuildStatus 判定构建机回报的阶段能否写入：进行中的阶段只能前进（preparing → building → publishing），
+// NextBuildStatus 判定构建机回报的阶段能否写入：进行中的阶段只能前进（preparing → building → scanning → publishing，
+// 重新扫描跳过 building 与 publishing），
 // 结束状态可以从任一进行中阶段到达（排队中的构建只能由控制面取消）；已结束的构建不再变化。
 func NextBuildStatus(current, reported string) (string, error) {
 	if !BuildDispatched(current) {

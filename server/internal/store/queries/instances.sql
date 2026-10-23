@@ -32,9 +32,11 @@ FROM agent_instances
 WHERE tenant_id = sqlc.arg('tenant_id');
 
 -- name: CreateInstance :one
+-- custom_image_id / custom_image_build_id 只在实例使用自定义镜像的构建产物时设置（CI4 的验证实例；CI5 的成员实例）。
 INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class,
-                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
-VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12, $13)
+                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level,
+                             custom_image_id, custom_image_build_id)
+VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12, $13, sqlc.narg('custom_image_id'), sqlc.narg('custom_image_build_id'))
 RETURNING *;
 
 -- name: GetInstance :one
