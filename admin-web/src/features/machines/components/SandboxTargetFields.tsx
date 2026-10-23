@@ -10,6 +10,12 @@ import {
   type PlatformEntry,
   PlatformEntryField,
 } from "~/features/machines/components/PlatformEntryField";
+import {
+  VercelTargetOptions,
+  vercelDefaultEndpoint,
+  vercelOptions,
+  vercelOptionsValid,
+} from "~/features/machines/components/VercelTargetOptions";
 
 type Driver = components["schemas"]["SandboxDriver"];
 export type SandboxInput = {
@@ -26,7 +32,7 @@ export type SandboxInput = {
   /** Vercel 的 team / project（M7-1 驱动选项）。 */
   teamId: string;
   projectId: string;
-  /** Daytona 区域（可选）。 */
+  /** 平台区域（可选）：Daytona 区域、Vercel 区域。 */
   platformRegion: string;
 };
 
@@ -53,6 +59,7 @@ const optionPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const saasDefaults: Partial<Record<Driver["driver"], { endpoint: string; dataProcessor: string }>> =
   {
     daytona: { endpoint: "https://app.daytona.io/api", dataProcessor: "Daytona Platforms Inc." },
+    vercel: { endpoint: vercelDefaultEndpoint, dataProcessor: "Vercel Inc." },
   };
 
 /** 只能 SaaS 托管、且只接受 https 的驱动。 */
@@ -92,12 +99,7 @@ export function sandboxInputValid(v: SandboxInput): boolean {
     return false;
   }
   if (saasOnly(v.driver) && !v.endpoint.startsWith("https://")) return false;
-  if (
-    v.driver === "vercel" &&
-    (!optionPattern.test(v.teamId) || !optionPattern.test(v.projectId))
-  ) {
-    return false;
-  }
+  if (v.driver === "vercel" && !vercelOptionsValid(v)) return false;
   if (v.driver === "daytona" && v.platformRegion !== "" && !optionPattern.test(v.platformRegion)) {
     return false;
   }
@@ -117,7 +119,7 @@ export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTarg
     egress_policy: v.driver === "opensandbox" ? v.egressPolicy : "sandbox",
     platform_entry: v.platformEntry,
     max_concurrency: Number(v.maxConcurrency),
-    ...(v.driver === "vercel" ? { options: { team_id: v.teamId, project_id: v.projectId } } : {}),
+    ...(v.driver === "vercel" ? { options: vercelOptions(v) } : {}),
     ...(v.driver === "daytona" && v.platformRegion !== ""
       ? { options: { region: v.platformRegion } }
       : {}),
@@ -243,31 +245,7 @@ export function SandboxTargetFields({
           <FieldDescription>{t("sandbox.sandboxUrlHelp")}</FieldDescription>
         </Field>
       ) : null}
-      {value.driver === "vercel" ? (
-        <>
-          <Field>
-            <FieldLabel htmlFor="sandbox-team">{t("sandbox.options.team_id")}</FieldLabel>
-            <Input
-              id="sandbox-team"
-              className="font-mono"
-              placeholder="team_…"
-              value={value.teamId}
-              onChange={(e) => set({ teamId: e.target.value.trim() })}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="sandbox-project">{t("sandbox.options.project_id")}</FieldLabel>
-            <Input
-              id="sandbox-project"
-              className="font-mono"
-              placeholder="prj_…"
-              value={value.projectId}
-              onChange={(e) => set({ projectId: e.target.value.trim() })}
-            />
-            <FieldDescription>{t("sandbox.options.vercelHelp")}</FieldDescription>
-          </Field>
-        </>
-      ) : null}
+      {value.driver === "vercel" ? <VercelTargetOptions value={value} onChange={set} /> : null}
       {value.driver === "daytona" ? (
         <Field>
           <FieldLabel htmlFor="sandbox-platform-region">{t("sandbox.options.region")}</FieldLabel>

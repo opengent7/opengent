@@ -1,8 +1,8 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-24（M7-3：Daytona Cloud 驱动——接入要求、snapshot、生命周期、出站与验证状态；同日 M7-6：E2B 目标可选 `egress=platform`，`PUT /sandboxes/{id}/network` 下发原生策略、回退前改回 tunnel；同日 M7-1：E2B 出站只按 IP 放行平台地址、平台主机名固定到沙箱 `/etc/hosts`（关闭经 `8.8.8.8` 的 DNS 外传）；一致性测试的出站负向检查；单实例资源上限与驱动选项）。此前 2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
-> 关联代码：server/internal/provider/providertest/、server/test/testdata/egressprobe/、server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/service/egress_platform.go、server/internal/provider/sandbox/daytona/、server/test/provider_conformance_daytona_integration_test.go、server/test/sandbox_daytona_target_integration_test.go
+> 最后核对：2026-10-24（M7-4：Vercel Sandbox 驱动——接入要求、VCR 镜像同步、持久沙箱与快照保留、冷启动、出站只按域名放行平台地址、清除确认与验证状态；同日 M7-3：Daytona Cloud 驱动——接入要求、snapshot、生命周期、出站与验证状态；同日 M7-6：E2B 目标可选 `egress=platform`，`PUT /sandboxes/{id}/network` 下发原生策略、回退前改回 tunnel；同日 M7-1：E2B 出站只按 IP 放行平台地址、平台主机名固定到沙箱 `/etc/hosts`（关闭经 `8.8.8.8` 的 DNS 外传）；一致性测试的出站负向检查；单实例资源上限与驱动选项）。此前 2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
+> 关联代码：server/internal/provider/sandbox/vercel/、server/test/provider_conformance_vercel_integration_test.go、server/test/sandbox_vercel_target_integration_test.go、admin-web/src/features/machines/components/VercelTargetOptions.tsx、server/internal/provider/providertest/server/test/testdata/egressprobe/、server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/service/egress_platform.go、server/internal/provider/sandbox/daytona/、server/test/provider_conformance_daytona_integration_test.go、server/test/sandbox_daytona_target_integration_test.go
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。已注册的驱动：`opensandbox`（自托管）、`e2b`（E2B Embed 与 CubeSandbox 上通过一致性测试）与 `daytona`（Daytona Cloud，只允许 SaaS；M7-3 在替身上通过一致性测试，真实账号验收待运行，见下文"Daytona Cloud"）。`vercel` 已进入目标的驱动枚举（只允许 SaaS，带 `options`），驱动注册前不能创建（M7-4）。
 
@@ -156,6 +156,39 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 2026-10-24（M7-3）：没有 Daytona 账号，驱动按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 编写；`TestDaytonaConformanceFake`（替身 `daytonatest`，经真实的实例注册与实例主动隧道）与 `TestDaytonaSandboxTarget`（接入、Tier 判定、默认规格超限、休眠 / 唤醒以新令牌重新注册、清除）通过。以下**尚未在真实 Daytona 上验证**：og-init 的启动与用户切换、tmpfs 挂载、出站隔离与沙箱自身解析器的 DNS 递归、Tier 判定字段对 API Key 是否可读、唤醒（尤其归档后）耗时。
 
 `TestDaytonaConformance`：设置 `OPENGENT_TEST_DAYTONA_API_KEY`、`OPENGENT_TEST_DAYTONA_IMAGE`（Daytona 能拉取的 Runtime 镜像）、`OPENGENT_TEST_DAYTONA_PLATFORM_HOST`（沙箱访问测试平台的公网 IPv4 或主机名，一般是公网中继或带公网地址的主机）时运行，可选 `OPENGENT_TEST_DAYTONA_ENDPOINT`（默认 `https://app.daytona.io/api`）与 `OPENGENT_TEST_DAYTONA_REGION`。覆盖凭据校验（含错误 Key）、snapshot 准备、创建、幂等、经实例主动隧道访问、出站隔离（M7-1 的全部负向检查）、停止后数据保留、以新令牌冷启动后数据完整、删除，另外检查沙箱 `/etc/resolv.conf` 中的解析器不能递归解析未放行的域名。
+
+## Vercel Sandbox（SaaS）
+
+平台以 Vercel REST API（`https://api.vercel.com`，`Authorization: Bearer <Access Token>`，每个请求带 `?teamId=`）管理沙箱，经沙箱的命令接口（`/v2/sandboxes/sessions/{会话}/cmd`）在沙箱内执行命令。接口事实与来源见 `plan-m7-sandbox-drivers.md`"M7-4 实施记录"。
+
+### 接入要求
+
+- **Pro 或 Enterprise team**：Hobby 每次会话最长 45 分钟，校验不通过（错误 `vercel_plan_hobby`）。凭据校验读 team 的 `billing.plan`，读不到时提示 `vercel_plan_unknown` 并按 Pro 的单实例上限（8 vCPU / 16 GB）调度；Enterprise 为 32 vCPU / 64 GB；磁盘都是 64 GB。
+- **单独的 team 与 project**：Access Token 覆盖整个 team，不能限定到项目。为 OpenGent 建一个 team（或至少一个 project），Token 设置过期时间（没有过期时间时提示 `vercel_token_no_expiry`），到期前在机器详情中更换。目标选项 `team_id`、`project_id` 必填，`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用 project 的默认区域，再其次 `iad1`）。选项创建后不能修改：快照只在所在区域，换区域只能经 OpenGent 快照重建。
+- **平台地址必须以公网可达的主机名公布**：Vercel 只能按域名（TLS SNI）放行平台的注册服务、Tunnel Hub 与凭据代换端点；按 IP 放行要用 CIDR 规则，会放开沙箱内全部 DNS 解析（DNS 外传通道），平台拒绝这样做。`tunnel.*_public_addr`（或中继地址）是 IP 时实例启动失败（`the platform address … is an IP address`），凭据校验提示 `vercel_platform_ip`。实例 TLS 的 SNI（`tunnel.server_name`）也一并放行，因此它应当是平台自己控制的域名。
+- **Runtime 镜像**：控制面能匿名拉取、含 `linux/amd64`（多架构镜像中只复制 amd64）。镜像同步到租户的 Vercel Container Registry（下一节），租户的 Vercel 账号因此会保存 Runtime 镜像。
+- 套餐须开放 SaaS 沙箱（`allow_saas_sandbox`），租户管理员创建时确认数据处理（接入向导默认填 `https://api.vercel.com` 与数据处理方 `Vercel Inc.`），Endpoint 只接受 https。
+
+### 平台侧的行为
+
+- **镜像同步**：凭据校验通过后，控制面用目标的 Token（docker 登录名为 team ID）把默认 Runtime 版本的 `linux/amd64` 清单按 digest 原样复制到 `vcr.vercel.com/<team slug>/<project name>/opengent-runtime`（tag `rt-<digest 前 12 位>`，已存在时不再推送），等待 VCR 准备好后才创建沙箱；其他 Runtime 版本在实例首次启动时同步（期间实例停在启动中）。状态显示在机器详情的"镜像同步"记录中。
+- **启动**：每个实例一个持久沙箱，名 `og-<实例 ULID>`（去掉 `ins_`），标签 `opengent-instance` / `opengent-tenant`；资源为 vCPU（1 或偶数）与每 vCPU 2 GB 内存，取能满足规格 CPU 与内存的最小值（例如 2 vCPU / 4 GiB 的规格为 2 vCPU / 4 GB，1 vCPU / 6 GiB 为 4 vCPU / 8 GB）。快照永不过期（`snapshotExpiration=0`）、只保留最近 1 份（`keepLastSnapshots.count=1`）；每次启动核对，被修改时改回，改不回时启动失败。Vercel 不执行镜像的 ENTRYPOINT：创建或恢复后，平台经命令接口以 `sudo` 把 `/var/lib/opengent-runtime` 挂为 tmpfs（失败即启动失败，实例证书私钥不进入 Vercel 的快照），再分离启动 og-init（同一会话中已在运行时不重复）。引导令牌只在启动 og-init 的命令环境中传入，并写入 tmpfs 中的 `identity/bootstrap-token`；不写进沙箱的创建参数（恢复时会重放）。
+- **休眠为停止**：休眠停止当前会话，Vercel 自动快照文件系统（进程与内存丢失）；唤醒恢复为新会话（冷启动：运行中的进程会重启，Runtime Agent 以这次的令牌重新注册）。只有唤醒会恢复沙箱，机器详情、续期与出站同步都不会意外唤醒已休眠的实例（Vercel 只在显式 `resume=true` 时恢复）。
+- **会话上限**：每次会话最长 24 小时。控制面每 5 分钟把运行中实例的剩余时长补到 1 小时，但不超过会话开始后 24 小时；到上限时 Vercel 停止沙箱（数据随快照保留），下一次进入实例时冷启动。到期前的计划内轮换（空闲时停止 + 启动）在 M7-5 实现。控制面停止工作时沙箱最多 1 小时后被停止，不会持续计费。
+- **快照丢失**：快照过期或在 Vercel 控制台被删除时实例无法唤醒（`snapshot is gone`），平台不会用空沙箱代替，从 OpenGent 快照重建；实例应有沙箱而平台上已没有时同样启动失败。
+- **删除与最终清除**：删除沙箱（`deleteOrphanSnapshots=true`）后按沙箱名列出快照逐个删除，确认沙箱与快照都不存在才报告清除完成；1 分钟内确认不了或快照删除失败时报告 `DATA_CLEANUP_REQUIRED`，控制器重试，实例记录与配额保留到清除完成。没有独立卷：`KeepData` 的重建返回 `DATA_NOT_PROTECTED`。
+
+### 出站
+
+- tunnel 方式（默认）：网络策略为 `{allow: [平台主机名…, SNI], subnets: {deny: 红线网段}}`——默认拒绝，只按 SNI 放行平台地址，`subnets.deny` 拒绝 `169.254.0.0/16`、RFC 1918、`100.64.0.0/10`、`127.0.0.0/8`、`0.0.0.0/8`、`192.0.0.192/32`、`fc00::/7`、`fe80::/10`（Vercel 未写明默认是否拦截元数据与私有段，因此总是显式下发）。从不使用 `subnets.allow`。Agent 进程的出站经 CONNECT 入口由 Gateway 判定（D-061）。策略创建时就带上；已停止的沙箱先保存本次策略再恢复，运行中的会话不一致时整体替换。
+- 出站方式 `platform`（可选）：部署开关 `sandbox.vercel_platform_egress`（`OPENGENT_SANDBOX__VERCEL_PLATFORM_EGRESS`，默认关闭）打开后，`vercel` 目标的机器详情才能选择"平台原生"。**只在该部署通过下文 platform 模式的一致性测试后打开**。翻译出的域名加入 `allow`（按 SNI，任意端口；明文 HTTP 与 CIDR 放行不下发，域名拒绝落在通配之内时丢弃该通配），公网 CIDR 拒绝与红线放进 `subnets.deny`；运行中的会话与沙箱的保存配置同时更新。没有拦截记录。
+- 待真实核实：防火墙是否把 SNI 规则绑定到解析出的目的地址（否则任何人都能借放行的 SNI 连接任意 IP），沙箱解析器是否只应答放行的域名；`TestVercelConformance` 包含这两项探测。
+
+### 验证
+
+2026-10-24（M7-4）：没有 Vercel 账号，驱动按 Vercel 的 OpenAPI 与 `@vercel/sandbox` 3.9.0 编写；`TestVercelConformanceFake`（替身 `verceltest`：REST、VCR 与源仓库，经真实的实例注册与实例主动隧道）与 `TestVercelSandboxTarget`（接入、Hobby 不通过、镜像同步、持久沙箱与快照保留、休眠 / 唤醒以新令牌重新注册、清除后无快照）通过。以下**尚未在真实 Vercel 上验证**：VCR 推送认证与准备状态接口、`sudo` 挂载 tmpfs 与 og-init 的用户切换、出站隔离（含解析器与 SNI 伪造）、`billing.plan` 是否可读、唤醒耗时。
+
+`TestVercelConformance`：设置 `OPENGENT_TEST_VERCEL_TOKEN`、`OPENGENT_TEST_VERCEL_TEAM_ID`、`OPENGENT_TEST_VERCEL_PROJECT_ID`、`OPENGENT_TEST_VERCEL_IMAGE`（控制面能拉取、含 linux/amd64 的 Runtime 镜像）与 `OPENGENT_TEST_VERCEL_PLATFORM_HOST`（沙箱访问测试平台用的公网**主机名**，例如 nip.io 形式或公网中继）时运行，可选 `OPENGENT_TEST_VERCEL_REGION`。覆盖凭据校验（含错误 Token）、镜像同步、创建、幂等、经实例主动隧道访问、出站隔离（M7-1 的全部负向检查）、停止后数据保留、冷启动后数据完整、删除与快照清除、续期与会话上限、沙箱解析器与 SNI 伪造探测；另设 `OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN`（与 `_METADATA_DOMAIN`、`_PRIVATE_DOMAIN`）时检查 `egress=platform` 的放行、红线与 60 秒内收紧。
 
 ## 公网中继 opengent-relay（D-080）
 

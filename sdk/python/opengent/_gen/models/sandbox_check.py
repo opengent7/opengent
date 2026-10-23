@@ -39,11 +39,14 @@ class SandboxCheck:
             authorized (bool):
             checked_at (datetime.datetime):
             error (Union[Unset, str]): 校验失败的原因。Daytona 驱动（M7-3）以原因代码开头：`daytona_network_tier`（组织为 Tier 1 /
-                2，网络限制让沙箱连不上平台）、`daytona_api_key_permissions`、`daytona_organization_suspended`、`daytona_region`
+                2，网络限制让沙箱连不上平台）、`daytona_api_key_permissions`、`daytona_organization_suspended`、`daytona_region`。Vercel
+                驱动（M7-4）：`vercel_plan_hobby`（Hobby 每次会话最长 45 分钟，只支持 Pro / Enterprise）、`vercel_project_not_found`
             warnings (Union[Unset, list[SandboxCheckWarningsItem]]): 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona`
                 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona
                 的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona
-                组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期
+                组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期；`vercel_plan_unknown`：读不到 Vercel
+                team 的套餐，按 Pro 的单实例上限处理；`vercel_token_no_expiry`：Vercel Access Token 没有设置过期时间（Token 覆盖整个
+                team）；`vercel_platform_ip`：平台公布的地址是 IP，Vercel 只能按域名（SNI）放行平台地址，直连入口的实例无法启动
             limits (Union[Unset, SandboxResourceLimits]): 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0
                 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
      """

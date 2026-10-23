@@ -99,6 +99,12 @@ func TestSandboxTargetValidation(t *testing.T) {
 		{"vercel without project", func(s *SandboxTarget) {
 			s.Driver, s.Endpoint, s.Options = "vercel", "https://api.vercel.com", map[string]string{"team_id": "team_abc"}
 		}, saas, ErrInvalidSandboxOptions},
+		{"vercel with region", func(s *SandboxTarget) {
+			s.Driver, s.Endpoint, s.Options = "vercel", "https://api.vercel.com", map[string]string{"team_id": "t", "project_id": "p", "region": "fra1"}
+		}, saas, nil},
+		{"vercel with an unknown option", func(s *SandboxTarget) {
+			s.Driver, s.Endpoint, s.Options = "vercel", "https://api.vercel.com", map[string]string{"team_id": "t", "project_id": "p", "token": "x"}
+		}, saas, ErrInvalidSandboxOptions},
 		{"vercel over http", func(s *SandboxTarget) {
 			s.Driver, s.Endpoint, s.Options = "vercel", "http://10.0.0.5", map[string]string{"team_id": "t", "project_id": "p"}
 		}, saas, ErrSandboxSaaSPlainHTTP},

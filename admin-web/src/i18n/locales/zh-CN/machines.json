@@ -268,6 +268,18 @@
       "daytona_api_key_expiring": {
         "title": "API Key 即将到期",
         "description": "这个 Daytona API Key 将在 30 天内到期，到期后实例无法启动或休眠。请及时更换。"
+      },
+      "vercel_plan_unknown": {
+        "title": "无法确认 Vercel team 的套餐",
+        "description": "Access Token 读不到 team 的套餐信息，单实例上限按 Pro（8 vCPU / 16 GB）处理。Hobby team 不能承载常驻实例，请在 Vercel 控制台确认为 Pro 或 Enterprise。"
+      },
+      "vercel_token_no_expiry": {
+        "title": "Access Token 没有过期时间",
+        "description": "Vercel Access Token 覆盖整个 team。建议在 Vercel 中重新创建一个设置了过期时间的 Token，并在到期前更换。"
+      },
+      "vercel_platform_ip": {
+        "title": "平台地址是 IP",
+        "description": "Vercel 沙箱只能按域名（TLS SNI）放行平台地址；按 IP 放行会放开全部 DNS 解析，平台因此拒绝这样做。以直连入口启动的实例会失败，请用域名公布注册服务、Tunnel Hub 与凭据代换端点，或改用以域名公布的公网中继。"
       }
     },
     "hibernateStopHelp": "这个平台的休眠是停止：唤醒为冷启动，正在运行的进程会重启（数据保留）。",
@@ -354,8 +366,15 @@
       "daytona_network_tier": "Daytona 组织的网络分级不足（需要 Tier 3 及以上）",
       "daytona_api_key_permissions": "API Key 缺少所需权限",
       "daytona_organization_suspended": "Daytona 组织已被暂停",
-      "daytona_region": "所选区域不可用"
-    }
+      "daytona_region": "所选区域不可用",
+      "vercel_plan_hobby": "Vercel Hobby 套餐不支持（每次会话最长 45 分钟），请使用 Pro 或 Enterprise team",
+      "vercel_project_not_found": "在该 team 中找不到这个 Vercel project"
+    },
+    "vercel": {
+      "requirements": "只支持 Pro / Enterprise team（每次会话最长 24 小时，到达上限时平台停止沙箱，下一次进入时冷启动）。Runtime 镜像会用这个 Token 同步到该 project 的 Vercel Container Registry；休眠为停止，唤醒是冷启动，数据随 Vercel 快照保留（永不过期，只保留最近 1 份）。",
+      "regionHelp": "Vercel 区域（例如 iad1、fra1、sin1）；留空时使用 project 的默认区域。快照只在所在区域，创建后不能修改。"
+    },
+    "imageSync": "镜像同步到 Vercel Container Registry"
   },
   "sshInstall": {
     "method": "安装方式",

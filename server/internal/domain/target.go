@@ -131,12 +131,13 @@ func SandboxHostings(driver string) []string {
 var sandboxOptionRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 
 // sandboxOptionSpecs 是每个驱动接受的非机密选项：键 → 是否必填（M7-1，plan-m7-sandbox-drivers.md 第四节第 3 点）。
-// Vercel 的 Access Token 覆盖整个 team，沙箱按 team + project 寻址；Daytona 的 region 为空时使用组织默认区域。
+// Vercel 的 Access Token 覆盖整个 team，沙箱按 team + project 寻址，region 为空时使用项目的默认区域（再其次 iad1，M7-4）；
+// Daytona 的 region 为空时使用组织默认区域。
 // opensandbox 与 e2b 没有选项（它们的设置是独立的列：sandbox_url、egress_policy）。
 var sandboxOptionSpecs = map[string]map[string]bool{
 	SandboxDriverOpenSandbox: {},
 	SandboxDriverE2B:         {},
-	SandboxDriverVercel:      {"team_id": true, "project_id": true},
+	SandboxDriverVercel:      {"team_id": true, "project_id": true, "region": false},
 	SandboxDriverDaytona:     {"region": false},
 }
 
