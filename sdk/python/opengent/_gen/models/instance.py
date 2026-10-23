@@ -23,6 +23,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
   from ..models.instance_image_warning import InstanceImageWarning
   from ..models.instance_resources import InstanceResources
+  from ..models.instance_sandbox import InstanceSandbox
   from ..models.pending_instance_image import PendingInstanceImage
 
 
@@ -78,7 +79,12 @@ class Instance:
                 分钟起，按实例错开最多
                 10 分钟，部署可配置）；一直不空闲时在上限前 5 分钟（部署可配置）排空后强制重启，并给所有者发实例警告
                 `platform_session_limit`。重启期间实例为 `restarting`，数据保留（E2B 为暂停 + 恢复，Vercel 为停止快照 + 冷启动，
-                运行中的进程会重启）。与 `session_deadline` 同时给出。
+                运行中的进程会重启）。与 `session_deadline` 同时给出；最迟的强制重启时间见 `forced_restart_at`。
+            forced_restart_at (Union[Unset, datetime.datetime]): 实例一直不空闲时，计划内重启最迟在这一时刻排空后强制进行（M7-5）：`session_deadline`
+                减去部署配置的强制余量
+                （`sandbox.session_force_margin`，默认 5 分钟）。与 `session_deadline`、`planned_restart_at` 同时给出。
+            sandbox (Union[Unset, InstanceSandbox]): 实例所在沙箱平台目标对成员可见的提示（只对位于沙箱目标（`type=sandbox`）上的实例给出，其他实例省略）。按目标驱动的能力
+                计算，不暴露目标的其他配置：目标未分配给实例所在项目、成员无权查看目标时也给出。实例可见的角色（含所有者）都能读取。
             archive_expires_at (Union[Unset, datetime.datetime]): 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
      """
 
@@ -110,6 +116,8 @@ class Instance:
     reclaim_at: Union[Unset, datetime.datetime] = UNSET
     session_deadline: Union[Unset, datetime.datetime] = UNSET
     planned_restart_at: Union[Unset, datetime.datetime] = UNSET
+    forced_restart_at: Union[Unset, datetime.datetime] = UNSET
+    sandbox: Union[Unset, 'InstanceSandbox'] = UNSET
     archive_expires_at: Union[Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -120,6 +128,7 @@ class Instance:
     def to_dict(self) -> dict[str, Any]:
         from ..models.instance_image_warning import InstanceImageWarning
         from ..models.instance_resources import InstanceResources
+        from ..models.instance_sandbox import InstanceSandbox
         from ..models.pending_instance_image import PendingInstanceImage
         id = self.id
 
@@ -195,6 +204,14 @@ class Instance:
         if not isinstance(self.planned_restart_at, Unset):
             planned_restart_at = self.planned_restart_at.isoformat()
 
+        forced_restart_at: Union[Unset, str] = UNSET
+        if not isinstance(self.forced_restart_at, Unset):
+            forced_restart_at = self.forced_restart_at.isoformat()
+
+        sandbox: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.sandbox, Unset):
+            sandbox = self.sandbox.to_dict()
+
         archive_expires_at: Union[Unset, str] = UNSET
         if not isinstance(self.archive_expires_at, Unset):
             archive_expires_at = self.archive_expires_at.isoformat()
@@ -246,6 +263,10 @@ class Instance:
             field_dict["session_deadline"] = session_deadline
         if planned_restart_at is not UNSET:
             field_dict["planned_restart_at"] = planned_restart_at
+        if forced_restart_at is not UNSET:
+            field_dict["forced_restart_at"] = forced_restart_at
+        if sandbox is not UNSET:
+            field_dict["sandbox"] = sandbox
         if archive_expires_at is not UNSET:
             field_dict["archive_expires_at"] = archive_expires_at
 
@@ -257,6 +278,7 @@ class Instance:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.instance_image_warning import InstanceImageWarning
         from ..models.instance_resources import InstanceResources
+        from ..models.instance_sandbox import InstanceSandbox
         from ..models.pending_instance_image import PendingInstanceImage
         d = dict(src_dict)
         id = d.pop("id")
@@ -402,6 +424,26 @@ class Instance:
 
 
 
+        _forced_restart_at = d.pop("forced_restart_at", UNSET)
+        forced_restart_at: Union[Unset, datetime.datetime]
+        if isinstance(_forced_restart_at,  Unset):
+            forced_restart_at = UNSET
+        else:
+            forced_restart_at = isoparse(_forced_restart_at)
+
+
+
+
+        _sandbox = d.pop("sandbox", UNSET)
+        sandbox: Union[Unset, InstanceSandbox]
+        if isinstance(_sandbox,  Unset):
+            sandbox = UNSET
+        else:
+            sandbox = InstanceSandbox.from_dict(_sandbox)
+
+
+
+
         _archive_expires_at = d.pop("archive_expires_at", UNSET)
         archive_expires_at: Union[Unset, datetime.datetime]
         if isinstance(_archive_expires_at,  Unset):
@@ -441,6 +483,8 @@ class Instance:
             reclaim_at=reclaim_at,
             session_deadline=session_deadline,
             planned_restart_at=planned_restart_at,
+            forced_restart_at=forced_restart_at,
+            sandbox=sandbox,
             archive_expires_at=archive_expires_at,
         )
 

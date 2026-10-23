@@ -249,6 +249,8 @@ from .instance_image_warning_code import InstanceImageWarningCode
 from .instance_list import InstanceList
 from .instance_operation import InstanceOperation
 from .instance_resources import InstanceResources
+from .instance_sandbox import InstanceSandbox
+from .instance_sandbox_wake import InstanceSandboxWake
 from .instance_secret_binding import InstanceSecretBinding
 from .instance_secret_binding_list import InstanceSecretBindingList
 from .instance_secret_binding_scope import InstanceSecretBindingScope
@@ -955,6 +957,8 @@ __all__ = (
     "InstanceList",
     "InstanceOperation",
     "InstanceResources",
+    "InstanceSandbox",
+    "InstanceSandboxWake",
     "InstanceSecretBinding",
     "InstanceSecretBindingList",
     "InstanceSecretBindingScope",

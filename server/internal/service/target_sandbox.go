@@ -106,17 +106,18 @@ func (c capsOnly) Limits(t sandbox.Target) provider.ResourceLimits {
 	return provider.ResourceLimits{}
 }
 
-// SandboxSupportsCustomImage 报告沙箱目标能否运行自定义镜像（M7-8：目标驱动的 Capabilities.CustomImage；驱动未注册时为
-// false）。q 在调用方的租户作用域中；目标不是本租户的沙箱目标时返回 false。
-func (s *TargetService) SandboxSupportsCustomImage(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (bool, error) {
+// SandboxCapabilities 返回沙箱目标的能力（sandbox.CapabilitiesFor；驱动未注册时为沙箱家族的默认能力）。q 在调用方的租户
+// 作用域中；目标不是本租户的沙箱目标时 ok 为 false（资源池目标只有 Docker 与 K8s，也读不到）。供实例服务判断自定义镜像
+// （M7-8）与实例响应的唤醒方式（sandbox.wake）。
+func (s *TargetService) SandboxCapabilities(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (caps provider.Capabilities, ok bool, err error) {
 	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: tenantID, TargetID: targetID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return provider.Capabilities{}, false, nil
 	}
 	if err != nil {
-		return false, err
+		return provider.Capabilities{}, false, err
 	}
-	return sandbox.CapabilitiesFor(s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")).CustomImage, nil
+	return sandbox.CapabilitiesFor(s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")), true, nil
 }
 
 // sandboxConfigTarget 把目标配置转换为驱动使用的 sandbox.Target（apiKey 可为空：只计算能力与上限时不需要）。

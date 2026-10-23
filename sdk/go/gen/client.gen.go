@@ -1707,6 +1707,24 @@ func (e InstanceImageWarningCode) Valid() bool {
 	}
 }
 
+// Defines values for InstanceSandboxWake.
+const (
+	Cold InstanceSandboxWake = "cold"
+	Warm InstanceSandboxWake = "warm"
+)
+
+// Valid indicates whether the value is a known member of the InstanceSandboxWake enum.
+func (e InstanceSandboxWake) Valid() bool {
+	switch e {
+	case Cold:
+		return true
+	case Warm:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceSecretBindingScope.
 const (
 	InstanceSecretBindingScopeProject InstanceSecretBindingScope = "project"
@@ -7683,6 +7701,10 @@ type Instance struct {
 	DeleteAfter  *time.Time           `json:"delete_after,omitempty"`
 	DesiredState InstanceDesiredState `json:"desired_state"`
 
+	// ForcedRestartAt 实例一直不空闲时，计划内重启最迟在这一时刻排空后强制进行（M7-5）：`session_deadline` 减去部署配置的强制余量
+	// （`sandbox.session_force_margin`，默认 5 分钟）。与 `session_deadline`、`planned_restart_at` 同时给出。
+	ForcedRestartAt *time.Time `json:"forced_restart_at,omitempty"`
+
 	// HibernateAt 按生效存活时间预计自动休眠的时间（只对运行中的实例给出；不自动休眠时缺省）。实例内仍在使用时会推迟（spec-lifecycle-policy）
 	HibernateAt *time.Time `json:"hibernate_at,omitempty"`
 	Id          string     `json:"id"`
@@ -7716,7 +7738,7 @@ type Instance struct {
 	// PlannedRestartAt 会话上限前的计划内重启（M7-5）从这一时刻起、在实例空闲时进行（`session_deadline` 前 30 分钟起，按实例错开最多
 	// 10 分钟，部署可配置）；一直不空闲时在上限前 5 分钟（部署可配置）排空后强制重启，并给所有者发实例警告
 	// `platform_session_limit`。重启期间实例为 `restarting`，数据保留（E2B 为暂停 + 恢复，Vercel 为停止快照 + 冷启动，
-	// 运行中的进程会重启）。与 `session_deadline` 同时给出。
+	// 运行中的进程会重启）。与 `session_deadline` 同时给出；最迟的强制重启时间见 `forced_restart_at`。
 	PlannedRestartAt *time.Time `json:"planned_restart_at,omitempty"`
 	ProjectId        string     `json:"project_id"`
 
@@ -7724,6 +7746,10 @@ type Instance struct {
 	ReclaimAt        *time.Time        `json:"reclaim_at,omitempty"`
 	Resources        InstanceResources `json:"resources"`
 	RuntimeVersionId string            `json:"runtime_version_id"`
+
+	// Sandbox 实例所在沙箱平台目标对成员可见的提示（只对位于沙箱目标（`type=sandbox`）上的实例给出，其他实例省略）。按目标驱动的能力
+	// 计算，不暴露目标的其他配置：目标未分配给实例所在项目、成员无权查看目标时也给出。实例可见的角色（含所有者）都能读取。
+	Sandbox *InstanceSandbox `json:"sandbox,omitempty"`
 
 	// SessionDeadline 沙箱平台上当前这次运行（会话）的硬上限（M7-5）：E2B Pro 与 Vercel 一次会话最长 24 小时，到时平台暂停或停止沙箱。
 	// 只对运行中、位于有会话上限的沙箱目标上的实例给出；控制面每分钟检查，实例转为运行后最多几分钟才出现。
@@ -7866,6 +7892,18 @@ type InstanceResources struct {
 	DiskBytes   int64 `json:"disk_bytes"`
 	MemoryBytes int64 `json:"memory_bytes"`
 }
+
+// InstanceSandbox 实例所在沙箱平台目标对成员可见的提示（只对位于沙箱目标（`type=sandbox`）上的实例给出，其他实例省略）。按目标驱动的能力
+// 计算，不暴露目标的其他配置：目标未分配给实例所在项目、成员无权查看目标时也给出。实例可见的角色（含所有者）都能读取。
+type InstanceSandbox struct {
+	// Wake 唤醒方式：`cold` 表示目标休眠时停止沙箱（能力 `hibernate=stop`，例如 Daytona、Vercel），唤醒是冷启动——文件保留，
+	// 运行中的进程与终端会重启；`warm` 表示休眠为平台暂停（`hibernate=pause`），唤醒后进程保留。
+	Wake InstanceSandboxWake `json:"wake"`
+}
+
+// InstanceSandboxWake 唤醒方式：`cold` 表示目标休眠时停止沙箱（能力 `hibernate=stop`，例如 Daytona、Vercel），唤醒是冷启动——文件保留，
+// 运行中的进程与终端会重启；`warm` 表示休眠为平台暂停（`hibernate=pause`），唤醒后进程保留。
+type InstanceSandboxWake string
 
 // InstanceSecretBinding defines model for InstanceSecretBinding.
 type InstanceSecretBinding struct {
