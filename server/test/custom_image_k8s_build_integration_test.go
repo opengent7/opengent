@@ -48,50 +48,81 @@ import (
 
 // simulatedKubelet 实现 operator.BuildCluster：Start 后按渲染出的 Pod 依次运行各容器——受信步骤（prepare / check / publish）
 // 是真实的 imagebuild.RunStep，build、smoke 与 scan 由 fake 代替（scan 按 critical 生成报告）——把阶段写入 ImageBuild 的状态，
-// 容器输出作为日志。卷映射为临时目录。
+// 容器输出作为日志。卷映射为临时目录。与真实集群一样按构建 ID 区分构建：同一数据库中其他测试留下的排队构建也会派发到本
+// 构建机（与本测试的构建同时进行），这些构建（不是 tenant 的）在创建时失败，不占用构建机。
 type simulatedKubelet struct {
 	mu       sync.Mutex
-	ib       *v1alpha1.ImageBuild
-	pod      *corev1.Pod
-	logs     map[string]*bytes.Buffer
-	inputs   k8s.BuildInputs
-	argsOf   map[string][]string
+	builds   map[string]*simulatedBuild
+	tenant   string
 	dir      string
 	t        *testing.T
 	critical atomic.Bool
 	noDB     atomic.Bool
-	builds   atomic.Int32
+}
+
+// simulatedBuild 是一次构建在集群中的状态（受 simulatedKubelet.mu 保护）。
+type simulatedBuild struct {
+	ib     *v1alpha1.ImageBuild
+	pod    *corev1.Pod
+	logs   map[string]*bytes.Buffer
+	inputs k8s.BuildInputs
+	argsOf map[string][]string
 }
 
 func (k *simulatedKubelet) Start(ctx context.Context, ib *v1alpha1.ImageBuild, in k8s.BuildInputs) error {
+	if ib.Spec.TenantID != k.tenant {
+		return fmt.Errorf("build %s belongs to another test", ib.Spec.BuildID)
+	}
 	pod, err := k8s.RenderBuildPod(ib)
 	if err != nil {
 		return err
 	}
+	pod.Status.Phase = corev1.PodPending
+	b := &simulatedBuild{ib: ib.DeepCopy(), pod: pod, inputs: in, logs: map[string]*bytes.Buffer{}, argsOf: map[string][]string{}}
 	k.mu.Lock()
-	k.ib, k.pod, k.inputs, k.logs, k.argsOf = ib.DeepCopy(), pod, in, map[string]*bytes.Buffer{}, map[string][]string{}
-	k.pod.Status.Phase = corev1.PodPending
+	if k.builds == nil {
+		k.builds = map[string]*simulatedBuild{}
+	}
+	if _, ok := k.builds[ib.Spec.BuildID]; ok {
+		k.mu.Unlock()
+		return fmt.Errorf("build %s already exists", ib.Spec.BuildID)
+	}
+	k.builds[ib.Spec.BuildID] = b
 	k.mu.Unlock()
-	k.builds.Add(1)
-	go k.run(context.WithoutCancel(ctx)) // Pod 的生命周期独立于创建请求
+	go k.run(context.WithoutCancel(ctx), b) // Pod 的生命周期独立于创建请求
 	return nil
 }
 
-func (k *simulatedKubelet) setStatus(phase, code, msg string, mutate func(*corev1.PodStatus)) {
+// build 返回构建的状态快照（ImageBuild、输入与各容器的参数）。
+func (k *simulatedKubelet) build(id string) (*v1alpha1.ImageBuild, k8s.BuildInputs, map[string][]string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.ib.Status.Phase, k.ib.Status.Code, k.ib.Status.Message = phase, code, msg
+	b := k.builds[id]
+	if b == nil {
+		k.t.Fatalf("build %s did not run on the K8s builder", id)
+	}
+	args := map[string][]string{}
+	for c, a := range b.argsOf {
+		args[c] = a
+	}
+	return b.ib.DeepCopy(), b.inputs, args
+}
+
+func (k *simulatedKubelet) setStatus(b *simulatedBuild, phase, code, msg string, mutate func(*corev1.PodStatus)) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	b.ib.Status.Phase, b.ib.Status.Code, b.ib.Status.Message = phase, code, msg
 	if mutate != nil {
-		mutate(&k.pod.Status)
+		mutate(&b.pod.Status)
 	}
 }
 
-func (k *simulatedKubelet) setContainer(name string, state corev1.ContainerState) {
+func (k *simulatedKubelet) setContainer(b *simulatedBuild, name string, state corev1.ContainerState) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	list := &k.pod.Status.InitContainerStatuses
+	list := &b.pod.Status.InitContainerStatuses
 	if name == k8s.BuildContainerPublish {
-		list = &k.pod.Status.ContainerStatuses
+		list = &b.pod.Status.ContainerStatuses
 	}
 	for i := range *list {
 		if (*list)[i].Name == name {
@@ -102,38 +133,38 @@ func (k *simulatedKubelet) setContainer(name string, state corev1.ContainerState
 	*list = append(*list, corev1.ContainerStatus{Name: name, State: state})
 }
 
-func (k *simulatedKubelet) run(ctx context.Context) {
-	root := filepath.Join(k.dir, string(k.ib.Spec.BuildID)+fmt.Sprint(k.builds.Load()))
+func (k *simulatedKubelet) run(ctx context.Context, b *simulatedBuild) {
+	root := filepath.Join(k.dir, b.ib.Spec.BuildID)
 	dirs := map[string]string{}
 	for _, d := range []string{"input", "work", "base", "checked", "trivy", "scan", "scratch"} {
 		dirs[d] = filepath.Join(root, d)
 		_ = os.MkdirAll(dirs[d], 0o700)
 	}
 	for key, v := range map[string][]byte{
-		imagebuild.InputSpec: k.inputs.Spec, imagebuild.InputPullToken: []byte(k.inputs.PullToken),
-		imagebuild.InputPushToken: []byte(k.inputs.PushToken), imagebuild.InputNonce: []byte(k.inputs.Nonce),
-		imagebuild.InputDBToken: []byte(k.inputs.DBToken), imagebuild.InputRescanToken: []byte(k.inputs.RescanToken),
-		imagebuild.InputRequest: k.inputs.Request,
+		imagebuild.InputSpec: b.inputs.Spec, imagebuild.InputPullToken: []byte(b.inputs.PullToken),
+		imagebuild.InputPushToken: []byte(b.inputs.PushToken), imagebuild.InputNonce: []byte(b.inputs.Nonce),
+		imagebuild.InputDBToken: []byte(b.inputs.DBToken), imagebuild.InputRescanToken: []byte(b.inputs.RescanToken),
+		imagebuild.InputRequest: b.inputs.Request,
 	} {
 		_ = os.WriteFile(filepath.Join(dirs["input"], key), v, 0o600)
 	}
 	k.mu.Lock()
-	containers := append(append([]corev1.Container{}, k.pod.Spec.InitContainers...), k.pod.Spec.Containers...)
+	containers := append(append([]corev1.Container{}, b.pod.Spec.InitContainers...), b.pod.Spec.Containers...)
 	k.mu.Unlock()
 	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
 	for _, c := range containers {
 		buf := &bytes.Buffer{}
 		k.mu.Lock()
-		k.logs[c.Name], k.argsOf[c.Name] = buf, c.Args
+		b.logs[c.Name], b.argsOf[c.Name] = buf, c.Args
 		k.mu.Unlock()
-		k.setContainer(c.Name, running)
+		k.setContainer(b, c.Name, running)
 		phase := map[string]string{
 			k8s.BuildContainerPrepare: domain.BuildPreparing, k8s.BuildContainerBuild: domain.BuildBuilding, k8s.BuildContainerPublish: domain.BuildPublishing,
 		}[c.Name]
-		if phase == "" || (phase == domain.BuildPublishing && k.ib.Spec.RescanImage != "") {
+		if phase == "" || (phase == domain.BuildPublishing && b.ib.Spec.RescanImage != "") {
 			phase = domain.BuildScanning
 		}
-		k.setStatus(phase, "", "", nil)
+		k.setStatus(b, phase, "", "", nil)
 		w := &lockedWriter{mu: &k.mu, w: buf}
 		code := 0
 		switch c.Name {
@@ -155,18 +186,19 @@ func (k *simulatedKubelet) run(ctx context.Context) {
 			code = imagebuild.RunStep(ctx, args, w)
 		}
 		raw, _ := os.ReadFile(filepath.Join(root, c.Name+".termination")) //nolint:gosec // 测试临时目录
-		k.setContainer(c.Name, corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: int32(code), Message: string(raw)}})
+		k.setContainer(b, c.Name, corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: int32(code), Message: string(raw)}})
 		if code != 0 {
 			k.mu.Lock()
-			k.pod.Status.Phase = corev1.PodFailed
-			pod := k.pod.DeepCopy()
+			b.pod.Status.Phase = corev1.PodFailed
+			pod := b.pod.DeepCopy()
+			ib := b.ib.DeepCopy()
 			k.mu.Unlock()
-			o := k8s.ObserveBuild(k.ib, pod, time.Now())
-			k.setStatus(o.Phase, o.Code, o.Message, nil)
+			o := k8s.ObserveBuild(ib, pod, time.Now())
+			k.setStatus(b, o.Phase, o.Code, o.Message, nil)
 			return
 		}
 	}
-	k.setStatus(domain.BuildBuilt, "", "", func(s *corev1.PodStatus) { s.Phase = corev1.PodSucceeded })
+	k.setStatus(b, domain.BuildBuilt, "", "", func(s *corev1.PodStatus) { s.Phase = corev1.PodSucceeded })
 }
 
 // fakeBuild 代替不可信的 build 容器：在 prepare 写出的基础镜像上追加一层，按 BuildKit 的 --output type=oci 写出 tar。
@@ -254,48 +286,71 @@ func (k *simulatedKubelet) fakeScan(dirs map[string]string) error {
 	return os.WriteFile(filepath.Join(dirs["scan"], imagebuild.ScanExit), []byte("0\n"), 0o600)
 }
 
-func (k *simulatedKubelet) Get(context.Context, string) (*v1alpha1.ImageBuild, error) {
+func (k *simulatedKubelet) Get(_ context.Context, id string) (*v1alpha1.ImageBuild, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.ib == nil {
-		return nil, nil
+	if b := k.builds[id]; b != nil {
+		return b.ib.DeepCopy(), nil
 	}
-	return k.ib.DeepCopy(), nil
+	return nil, nil
 }
 
-func (k *simulatedKubelet) Pod(context.Context, string) (*corev1.Pod, error) {
+func (k *simulatedKubelet) Pod(_ context.Context, id string) (*corev1.Pod, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.pod == nil {
-		return nil, nil
+	if b := k.builds[id]; b != nil {
+		return b.pod.DeepCopy(), nil
 	}
-	return k.pod.DeepCopy(), nil
+	return nil, nil
 }
 
-// Logs 在容器结束后返回它的全部输出（模拟 Follow 到 EOF）。
-func (k *simulatedKubelet) Logs(ctx context.Context, _, container string) (io.ReadCloser, error) {
+// Logs 与 kubelet 相同，从头给出容器的输出：follow 时随输出增长继续给出，容器结束且读完后 EOF；否则只给出当前的输出。
+func (k *simulatedKubelet) Logs(ctx context.Context, id, container string, follow bool) (io.ReadCloser, error) {
+	k.mu.Lock()
+	b := k.builds[id]
+	var buf *bytes.Buffer
+	if b != nil {
+		buf = b.logs[container]
+	}
+	k.mu.Unlock()
+	if buf == nil {
+		return nil, fmt.Errorf("container %q in build %s is not running", container, id)
+	}
+	return io.NopCloser(&simulatedLogStream{ctx: ctx, k: k, b: b, container: container, buf: buf, follow: follow}), nil
+}
+
+type simulatedLogStream struct {
+	ctx       context.Context // 读取的生命周期，与真实的日志流相同
+	k         *simulatedKubelet
+	b         *simulatedBuild
+	container string
+	buf       *bytes.Buffer
+	follow    bool
+	off       int
+}
+
+func (s *simulatedLogStream) Read(p []byte) (int, error) {
 	for {
-		k.mu.Lock()
-		finished := false
-		for _, cs := range append(append([]corev1.ContainerStatus{}, k.pod.Status.InitContainerStatuses...), k.pod.Status.ContainerStatuses...) {
-			if cs.Name == container && cs.State.Terminated != nil {
+		s.k.mu.Lock()
+		data := s.buf.Bytes()
+		finished := !s.follow || s.b.pod.Status.Phase == corev1.PodFailed || s.b.pod.Status.Phase == corev1.PodSucceeded
+		for _, cs := range append(append([]corev1.ContainerStatus{}, s.b.pod.Status.InitContainerStatuses...), s.b.pod.Status.ContainerStatuses...) {
+			if cs.Name == s.container && cs.State.Terminated != nil {
 				finished = true
 			}
 		}
-		if k.pod.Status.Phase == corev1.PodFailed || k.pod.Status.Phase == corev1.PodSucceeded {
-			finished = true
-		}
-		var out string
-		if b := k.logs[container]; b != nil && finished {
-			out = b.String()
-		}
-		k.mu.Unlock()
-		if finished {
-			return io.NopCloser(strings.NewReader(out)), nil
+		n := copy(p, data[min(s.off, len(data)):])
+		s.k.mu.Unlock()
+		s.off += n
+		switch {
+		case n > 0:
+			return n, nil
+		case finished:
+			return 0, io.EOF
 		}
 		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case <-s.ctx.Done():
+			return 0, s.ctx.Err()
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
@@ -396,7 +451,7 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 	t.Cleanup(func() { cordonOtherBuilders("") })
 	// 集群的隧道组件：真实的 operator.Agent，构建 Pod 由 simulatedKubelet 执行。
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.super), ph).str("token")
-	kubelet := &simulatedKubelet{dir: t.TempDir(), t: t}
+	kubelet := &simulatedKubelet{tenant: w.tenantA, dir: t.TempDir(), t: t}
 	agent := operator.New(noInstances{}, func(context.Context) *tunnelv1.NodeInfo { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	agent.SetBuilds(operator.BuildOptions{
 		Cluster: kubelet, StepImage: "registry.example/opengent/operator:test", AllowNoEgress: true,
@@ -470,9 +525,8 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 		t.Fatalf("dispatched to %s/%s, want the K8s builder %s/%s", builderTarget, builderNode, target, e.NodeID)
 	}
 	// 写入集群的期望状态：沙箱 RuntimeClass、限额、推送目标；令牌只在构建 Secret 的输入中（推送令牌只对本仓库）。
-	kubelet.mu.Lock()
-	ib, in, prepareArgs := kubelet.ib, kubelet.inputs, strings.Join(kubelet.argsOf[k8s.BuildContainerPrepare], " ")
-	kubelet.mu.Unlock()
+	ib, in, argsOf := kubelet.build(build)
+	prepareArgs := strings.Join(argsOf[k8s.BuildContainerPrepare], " ")
 	if ib.Spec.RuntimeClassName != "gvisor" || ib.Spec.PushRepository != reg.host+"/"+repo || ib.Spec.Resources.CPUMillis != 2000 ||
 		ib.Spec.TimeoutSeconds != 30*60 || in.PushToken == "" || in.PullToken == "" {
 		t.Fatalf("image build %+v inputs %+v", ib.Spec, in)
@@ -536,10 +590,7 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 		r.str("image_ref") != c.do(http.MethodGet, "/custom-image-builds/"+failed, nil, bearer(w.adminA), hA).str("image_ref") {
 		t.Fatalf("rescanned: %v", r.body)
 	}
-	kubelet.mu.Lock()
-	rescanned := kubelet.ib.Spec.RescanImage
-	kubelet.mu.Unlock()
-	if rescanned == "" {
+	if rescanned, _, _ := kubelet.build(rescan); rescanned.Spec.RescanImage == "" {
 		t.Fatal("the rescan must run as a rescan pod")
 	}
 }

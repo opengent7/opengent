@@ -1,7 +1,6 @@
 package operator
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -41,7 +40,8 @@ type BuildCluster interface {
 	Start(ctx context.Context, ib *v1alpha1.ImageBuild, in k8s.BuildInputs) error
 	Get(ctx context.Context, buildID string) (*v1alpha1.ImageBuild, error)
 	Pod(ctx context.Context, buildID string) (*corev1.Pod, error)
-	Logs(ctx context.Context, buildID, container string) (io.ReadCloser, error)
+	// Logs 从头读取一个容器的日志；follow 为真时跟随到容器结束。
+	Logs(ctx context.Context, buildID, container string, follow bool) (io.ReadCloser, error)
 	Delete(ctx context.Context, buildID string) error
 	List(ctx context.Context) ([]string, error)
 	RuntimeClass(ctx context.Context, handler string) (string, error)
@@ -422,22 +422,87 @@ func (r *buildRunner) streamLogs(ctx context.Context, buildID, nonce string, res
 		if !r.waitStarted(ctx, buildID, c) {
 			return res()
 		}
-		rc, err := r.opts.Cluster.Logs(ctx, buildID, c)
-		if err != nil {
-			if ctx.Err() != nil {
-				return res()
-			}
-			_, _ = fmt.Fprintf(out, "[opengent] could not read the %s log: %v\n", c, err)
-			continue
-		}
 		var results *imagebuild.ResultCollector
 		if c == k8s.BuildContainerPublish {
 			results = collector
 		}
-		copyLog(rc, out, results)
-		_ = rc.Close()
+		r.readContainer(ctx, buildID, c, out, results)
+		if ctx.Err() != nil {
+			return res()
+		}
 	}
 	return res()
+}
+
+// readContainer 跟随一个容器的日志直到它结束，再完整读取一次（Follow=false）补上跟随流没有给出的部分，按已处理的字节数
+// 去重（两种读取都从日志开头开始）。跟随流不能单独作为依据：它会在容器结束前断开（API Server / kubelet 连接中断、超时），
+// 很快结束的容器也可能少给末尾几行；结果行在 publish 的末尾，只靠跟随流会丢失结果（PUBLISH_FAILED）或日志行。跟随流在
+// 容器仍在运行时结束则重新连接。
+func (r *buildRunner) readContainer(ctx context.Context, buildID, container string, out io.Writer, results *imagebuild.ResultCollector) {
+	lc := newLogCopier(out, results)
+	defer lc.finish()
+	opened := false
+	var lastErr error
+	for {
+		rc, err := r.opts.Cluster.Logs(ctx, buildID, container, true)
+		if err == nil {
+			opened = true
+			err = lc.copyFrom(rc)
+			_ = rc.Close()
+		}
+		if err != nil {
+			lastErr = err
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if r.containerDone(ctx, buildID, container) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(r.opts.PollInterval / 2):
+		}
+	}
+	rc, err := r.opts.Cluster.Logs(ctx, buildID, container, false)
+	if err == nil {
+		opened = true
+		err = lc.copyFrom(rc)
+		_ = rc.Close()
+	}
+	if err != nil {
+		lastErr = err
+	}
+	if !opened && lastErr != nil && ctx.Err() == nil {
+		lc.finish()
+		_, _ = fmt.Fprintf(out, "[opengent] could not read the %s log: %v\n", container, lastErr)
+	}
+}
+
+// containerDone 报告跟随流结束后是否不必再跟随：容器已结束，或 Pod 已结束、正在删除或消失；ctx 结束时也返回 true。
+// 读取 Pod 失败时返回 false（稍后重新连接）。
+func (r *buildRunner) containerDone(ctx context.Context, buildID, container string) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	pod, err := r.opts.Cluster.Pod(ctx, buildID)
+	if err != nil {
+		return false
+	}
+	if pod == nil || pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded || !pod.DeletionTimestamp.IsZero() {
+		return true
+	}
+	statuses := pod.Status.InitContainerStatuses
+	if container == k8s.BuildContainerPublish {
+		statuses = pod.Status.ContainerStatuses
+	}
+	for _, cs := range statuses {
+		if cs.Name == container {
+			return cs.State.Terminated != nil
+		}
+	}
+	return false
 }
 
 // waitStarted 等待容器启动（运行中或已结束）。Pod 结束而容器从未启动、Pod 消失或 ctx 结束时返回 false。
@@ -466,27 +531,80 @@ func (r *buildRunner) waitStarted(ctx context.Context, buildID, container string
 	}
 }
 
-// copyLog 逐行复制日志；results 不为空时识别结果行（不写入日志）。超长的行分段复制，不参与结果识别。
-func copyLog(rc io.Reader, out io.Writer, results *imagebuild.ResultCollector) {
-	br := bufio.NewReaderSize(rc, 64<<10)
-	lineStart := true
-	prefix := []byte(imagebuild.ResultPrefix)
-	for {
-		line, err := br.ReadSlice('\n')
-		if len(line) > 0 {
-			whole := lineStart && (err == nil || errors.Is(err, io.EOF))
-			isResult := results != nil && whole && bytes.HasPrefix(line, prefix) && results.Add(string(line))
-			if !isResult {
-				_, _ = out.Write(line)
+// maxLogLine 是参与结果识别的最长行；更长的行分段写入日志。
+const maxLogLine = 64 << 10
+
+// logCopier 把一个容器的日志逐行写入 out；results 不为空时识别结果行（不写入日志）。同一容器的日志可能分几次从头读取
+// （跟随流重连、结束后的完整读取），已处理的字节跳过；没有换行结尾的行保留到下一次读取或 finish，因此断在行中间的读取
+// 不会拆开结果行。超长的行分段写出，不参与结果识别。
+type logCopier struct {
+	out     io.Writer
+	results *imagebuild.ResultCollector
+	read    int64
+	pending []byte
+	long    bool
+}
+
+func newLogCopier(out io.Writer, results *imagebuild.ResultCollector) *logCopier {
+	return &logCopier{out: out, results: results}
+}
+
+// copyFrom 读取从日志开头开始的 rc，跳过已处理的部分。日志比已处理的短（例如 kubelet 轮转了日志文件）时没有新内容。
+func (c *logCopier) copyFrom(rc io.Reader) error {
+	if c.read > 0 {
+		if _, err := io.CopyN(io.Discard, rc, c.read); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
 			}
-			lineStart = err == nil
+			return err
 		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
+	}
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := rc.Read(buf)
+		if n > 0 {
+			c.read += int64(n)
+			c.feed(buf[:n])
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
 		}
 		if err != nil {
+			return err
+		}
+	}
+}
+
+func (c *logCopier) feed(p []byte) {
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			c.pending = append(c.pending, p...)
+			if len(c.pending) >= maxLogLine {
+				_, _ = c.out.Write(c.pending)
+				c.pending, c.long = c.pending[:0], true
+			}
 			return
 		}
+		c.pending = append(c.pending, p[:i+1]...)
+		c.emit()
+		p = p[i+1:]
+	}
+}
+
+func (c *logCopier) emit() {
+	whole := !c.long && len(c.pending) <= maxLogLine
+	isResult := c.results != nil && whole && bytes.HasPrefix(c.pending, []byte(imagebuild.ResultPrefix)) && c.results.Add(string(c.pending))
+	if !isResult {
+		_, _ = c.out.Write(c.pending)
+	}
+	c.pending, c.long = c.pending[:0], false
+}
+
+// finish 写出没有换行结尾的最后一行。
+func (c *logCopier) finish() {
+	if len(c.pending) > 0 {
+		c.emit()
 	}
 }
 

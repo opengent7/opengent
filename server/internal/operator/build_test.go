@@ -41,7 +41,7 @@ const (
 // 全部已启动，日志来自 logs。
 type fakeBuildCluster struct {
 	mu       sync.Mutex
-	mode     string // ok / fail / stuck / nostart / crd / noresult / forged
+	mode     string // ok / fail / stuck / nostart / crd / noresult / forged / cutstream
 	ib       *v1alpha1.ImageBuild
 	in       k8s.BuildInputs
 	gets     int
@@ -103,7 +103,7 @@ func (f *fakeBuildCluster) Pod(context.Context, string) (*corev1.Pod, error) {
 	return &corev1.Pod{Status: st}, nil
 }
 
-func (f *fakeBuildCluster) Logs(_ context.Context, _, container string) (io.ReadCloser, error) {
+func (f *fakeBuildCluster) Logs(_ context.Context, _, container string, follow bool) (io.ReadCloser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var s string
@@ -143,8 +143,16 @@ func (f *fakeBuildCluster) Logs(_ context.Context, _, container string) (io.Read
 			}
 		}
 	}
+	if f.mode == "cutstream" && follow {
+		// 跟随流在容器结束时断开、少给了后半部分（断在结果行中间）：完整读取补上。
+		return io.NopCloser(io.MultiReader(strings.NewReader(s[:len(s)*2/3]), errReader{io.ErrUnexpectedEOF})), nil
+	}
 	return io.NopCloser(strings.NewReader(s)), nil
 }
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
 func (f *fakeBuildCluster) Delete(_ context.Context, id string) error {
 	f.mu.Lock()
@@ -492,9 +500,89 @@ func TestCopyLogSplitsLongLines(t *testing.T) {
 	var out strings.Builder
 	long := strings.Repeat("x", 200<<10) + imagebuild.ResultPrefix + "n {}\n"
 	c := imagebuild.NewResultCollector("n")
-	copyLog(strings.NewReader(long+"tail\n"), &out, c)
+	lc := newLogCopier(&out, c)
+	if err := lc.copyFrom(strings.NewReader(long + "tail\n")); err != nil {
+		t.Fatal(err)
+	}
+	lc.finish()
 	if _, ok := c.Result(); ok || out.Len() != len(long)+len("tail\n") {
 		t.Fatalf("a result prefix inside a long line must stay in the log: %d", out.Len())
+	}
+}
+
+// 跟随流丢失末尾（断在结果行中间）时，结果与日志由容器结束后的完整读取补全。
+func TestOperatorBuildRecoversACutLogStream(t *testing.T) {
+	f := newBuildFixture("cutstream", nil)
+	send(f.agent, runImageBuild())
+	st := f.rec.finalBuild(t)
+	f.agent.Wait()
+	if st.GetPhase() != domain.BuildBuilt || st.GetImageDigest() != digestHex || st.GetScan().GetTotal() != 1 {
+		t.Fatalf("final: %+v", st)
+	}
+	logs := f.rec.buildLogs()
+	for _, want := range []string{"[prepare] rendering the build context\n", "#3 [smoke] ok   t3: 0.1\n", "[publish] pushed\n"} {
+		if strings.Count(logs, want) != 1 {
+			t.Errorf("log should contain %q exactly once:\n%s", want, logs)
+		}
+	}
+	if strings.Contains(logs, f.cluster.in.Nonce) || strings.Contains(logs, "could not read") {
+		t.Fatalf("result line leaked or read error:\n%s", logs)
+	}
+}
+
+// scriptedLogCluster 让跟随流在容器运行时多次断开（每次从头给出更多内容、断在行中间），容器结束后完整读取给出全部输出。
+type scriptedLogCluster struct {
+	*fakeBuildCluster
+	full    string
+	cuts    []int
+	follows int
+	reads   int
+}
+
+func (s *scriptedLogCluster) Logs(_ context.Context, _, _ string, follow bool) (io.ReadCloser, error) {
+	if !follow {
+		s.reads++
+		return io.NopCloser(strings.NewReader(s.full)), nil
+	}
+	n := s.cuts[min(s.follows, len(s.cuts)-1)]
+	s.follows++
+	if s.follows == 2 {
+		return nil, errors.New("connection reset") // 一次重连失败
+	}
+	return io.NopCloser(strings.NewReader(s.full[:n])), nil
+}
+
+func (s *scriptedLogCluster) Pod(context.Context, string) (*corev1.Pod, error) {
+	state := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+	if s.follows >= len(s.cuts) {
+		state = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}
+	}
+	return &corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: k8s.BuildContainerPublish, State: state}}}}, nil
+}
+
+func TestReadContainerReconnectsWithoutDuplicates(t *testing.T) {
+	st := &tunnelv1.ImageBuildStatus{Phase: domain.BuildBuilt, ImageDigest: digestHex, Scan: &tunnelv1.ImageScanResult{Ok: true}}
+	lines, err := imagebuild.ResultLines("nonce", st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logText := "[publish] checking the image storage quota\n[publish] pushing\n[publish] pushed\n"
+	full := logText + strings.Join(lines, "\n") + "\n" + "tail without newline"
+	resultAt := len(logText)
+	c := &scriptedLogCluster{fakeBuildCluster: &fakeBuildCluster{}, full: full, cuts: []int{10, 10, resultAt + 20, resultAt + 30}}
+	r := &buildRunner{opts: BuildOptions{Cluster: c, PollInterval: time.Millisecond}}
+	var out strings.Builder
+	results := imagebuild.NewResultCollector("nonce")
+	r.readContainer(context.Background(), buildID, k8s.BuildContainerPublish, &out, results)
+	if want := logText + "tail without newline"; out.String() != want {
+		t.Fatalf("log:\n%q\nwant\n%q", out.String(), want)
+	}
+	got, ok := results.Result()
+	if !ok || got.GetImageDigest() != digestHex {
+		t.Fatalf("result: %v %v", got, ok)
+	}
+	if c.follows != len(c.cuts) || c.reads != 1 {
+		t.Fatalf("follows %d reads %d", c.follows, c.reads)
 	}
 }
 
