@@ -82,24 +82,39 @@ func (a *API) SetMemberQuota(ctx context.Context, req gen.SetMemberQuotaRequestO
 }
 
 func limitsFrom(b gen.QuotaLimits) domain.Limits {
-	return domain.Limits{Instances: b.Instances, RunningInstances: b.RunningInstances, CPUCores: b.CpuCores, MemoryGiB: b.MemoryGib, StorageGiB: b.StorageGib}
+	return domain.Limits{
+		Instances: b.Instances, RunningInstances: b.RunningInstances, CPUCores: b.CpuCores, MemoryGiB: b.MemoryGib, StorageGiB: b.StorageGib,
+		CustomImages: b.CustomImages,
+	}
 }
 
 func limitsDTO(l domain.Limits) gen.QuotaLimits {
-	return gen.QuotaLimits{Instances: l.Instances, RunningInstances: l.RunningInstances, CpuCores: l.CPUCores, MemoryGib: l.MemoryGiB, StorageGib: l.StorageGiB}
+	return gen.QuotaLimits{
+		Instances: l.Instances, RunningInstances: l.RunningInstances, CpuCores: l.CPUCores, MemoryGib: l.MemoryGiB, StorageGib: l.StorageGiB,
+		CustomImages: l.CustomImages,
+	}
 }
 
 func usageDTO(u domain.ScopeUsage) gen.QuotaUsage {
 	return gen.QuotaUsage{Instances: u.Instances, RunningInstances: u.Running, CpuMillis: u.CPUMillis, MemoryBytes: u.MemoryBytes, DiskBytes: u.DiskBytes}
 }
 
+// scopeQuotaDTO 是租户或项目一级的配额与用量（含镜像数）。
 func scopeQuotaDTO(q service.ScopeQuota) gen.ScopeQuota {
-	return gen.ScopeQuota{Limits: limitsDTO(q.Limits), Usage: usageDTO(q.Usage)}
+	usage := usageDTO(q.Usage)
+	usage.CustomImages = &q.CustomImages
+	return gen.ScopeQuota{Limits: limitsDTO(q.Limits), Usage: usage}
 }
 
 func tenantQuotaDTO(q *service.TenantQuota) gen.TenantQuota {
+	img := q.Images
 	return gen.TenantQuota{
 		Tenant: scopeQuotaDTO(q.Tenant), MemberDefaults: limitsDTO(q.MemberDefaults), AdminMemberDefaults: limitsDTO(q.AdminMemberDefaults),
+		Images: gen.TenantImageQuota{
+			CustomImages: img.CustomImages, CustomImagesLimit: img.CustomImagesLimit, StorageBytes: img.StorageBytes,
+			StorageLimitGib: img.StorageLimitGiB, BuildSeconds: img.BuildSeconds, BuildMinutesLimit: img.BuildMinutesLimit,
+			BuildPeriodStart: img.BuildPeriodStart.UTC(),
+		},
 	}
 }
 

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -89,17 +91,23 @@ func instanceUsage(ctx context.Context, q *sqlc.Queries, tenantID, projectID, ow
 type QuotaService struct {
 	store Store
 	audit *audit.Recorder
+	clock clock.Clock
 }
 
 // NewQuotaService 创建 QuotaService。
 func NewQuotaService(s Store, rec *audit.Recorder) *QuotaService {
-	return &QuotaService{store: s, audit: rec}
+	return &QuotaService{store: s, audit: rec, clock: clock.Real{}}
 }
+
+// SetClock 替换时钟（本月构建分钟的统计起点；测试注入）。
+func (s *QuotaService) SetClock(c clock.Clock) { s.clock = c }
 
 // ScopeQuota 是一级的配额与当前用量。
 type ScopeQuota struct {
 	Limits domain.Limits
 	Usage  domain.ScopeUsage
+	// CustomImages 是镜像数（租户：全部镜像；项目：项目自用镜像）。
+	CustomImages int64
 }
 
 // TenantQuota 是租户的配额概览。
@@ -108,6 +116,21 @@ type TenantQuota struct {
 	// MemberDefaults 是成员的默认配额（套餐默认值叠加租户管理员的设置）；AdminMemberDefaults 是租户管理员设置的部分。
 	MemberDefaults      domain.Limits
 	AdminMemberDefaults domain.Limits
+	// Images 是自定义镜像的三项租户配额与当前用量（plan-custom-images.md 5.3）。
+	Images TenantImageQuota
+}
+
+// TenantImageQuota 是自定义镜像的租户配额与当前用量；上限为 nil 表示不限制。
+type TenantImageQuota struct {
+	CustomImages      int64
+	CustomImagesLimit *int64
+	// StorageBytes 与镜像存储配额的判定口径相同（新增层按 digest 去重）。
+	StorageBytes    int64
+	StorageLimitGiB *int64
+	// BuildSeconds 是本月计入配额的构建耗时（只计手动与修订触发）；BuildPeriodStart 是统计起点（UTC 自然月）。
+	BuildSeconds      int64
+	BuildMinutesLimit *int64
+	BuildPeriodStart  time.Time
 }
 
 // MemberQuota 是成员的配额：单独设置的部分与生效值。
@@ -149,19 +172,41 @@ func (s *QuotaService) Tenant(ctx context.Context) (*TenantQuota, error) {
 		if err != nil {
 			return err
 		}
+		images, err := s.tenantImageQuota(ctx, q, tenantID, view.Quotas)
+		if err != nil {
+			return err
+		}
 		out = &TenantQuota{
-			Tenant:              ScopeQuota{Limits: view.Quotas.TenantLimits(), Usage: u.Tenant},
+			Tenant:              ScopeQuota{Limits: view.Quotas.TenantLimits(), Usage: u.Tenant, CustomImages: images.CustomImages},
 			MemberDefaults:      view.Quotas.MemberDefaults().Overlay(admin),
 			AdminMemberDefaults: admin,
+			Images:              images,
 		}
 		return nil
 	})
 	return out, err
 }
 
+// tenantImageQuota 读取自定义镜像的用量：镜像数、镜像存储（与配额判定同一查询）与本月计入配额的构建耗时。
+func (s *QuotaService) tenantImageQuota(ctx context.Context, q *sqlc.Queries, tenantID string, quotas domain.Quotas) (TenantImageQuota, error) {
+	out := TenantImageQuota{
+		CustomImagesLimit: quotas.CustomImages, StorageLimitGiB: quotas.ImageStorageGiB, BuildMinutesLimit: quotas.ImageBuildMinutes,
+		BuildPeriodStart: domain.QuotaMonthStart(s.clock.Now()),
+	}
+	var err error
+	if out.CustomImages, err = q.CountCustomImages(ctx, tenantID); err != nil {
+		return out, err
+	}
+	if out.StorageBytes, err = q.TenantImageStorageBytes(ctx, tenantID); err != nil {
+		return out, err
+	}
+	out.BuildSeconds, err = q.TenantImageBuildSeconds(ctx, sqlc.TenantImageBuildSecondsParams{TenantID: tenantID, Since: ts(out.BuildPeriodStart)})
+	return out, err
+}
+
 // SetMemberDefaults 整体替换租户管理员设置的成员默认配额（未设置的项沿用套餐默认值）。
 func (s *QuotaService) SetMemberDefaults(ctx context.Context, l domain.Limits) (*TenantQuota, error) {
-	if err := l.Validate(); err != nil {
+	if err := l.ValidateMember(); err != nil {
 		return nil, invalidArgument("limits", err)
 	}
 	err := s.tenantScope(ctx, authz.QuotaManage, func(q *sqlc.Queries, tenantID string, _ authz.Principal) error {
@@ -197,7 +242,11 @@ func (s *QuotaService) Project(ctx context.Context, projectID string) (*ScopeQuo
 		if err != nil {
 			return err
 		}
-		out = &ScopeQuota{Limits: l, Usage: u.Project}
+		images, err := q.CountProjectCustomImages(ctx, sqlc.CountProjectCustomImagesParams{TenantID: tenantID, ProjectID: projectID})
+		if err != nil {
+			return err
+		}
+		out = &ScopeQuota{Limits: l, Usage: u.Project, CustomImages: images}
 		return nil
 	})
 	return out, err
@@ -264,7 +313,7 @@ func (s *QuotaService) Member(ctx context.Context, userID string) (*MemberQuota,
 
 // SetMember 整体替换单个成员的配额（租户管理员）；未设置的项使用成员默认配额。
 func (s *QuotaService) SetMember(ctx context.Context, userID string, l domain.Limits) (*MemberQuota, error) {
-	if err := l.Validate(); err != nil {
+	if err := l.ValidateMember(); err != nil {
 		return nil, invalidArgument("limits", err)
 	}
 	err := s.tenantScope(ctx, authz.QuotaManage, func(q *sqlc.Queries, tenantID string, _ authz.Principal) error {
@@ -289,7 +338,7 @@ func limitsParams(l domain.Limits) map[string]any {
 	out := map[string]any{}
 	for k, v := range map[string]*int64{
 		"instances": l.Instances, "running_instances": l.RunningInstances, "cpu_cores": l.CPUCores,
-		"memory_gib": l.MemoryGiB, "storage_gib": l.StorageGiB,
+		"memory_gib": l.MemoryGiB, "storage_gib": l.StorageGiB, "custom_images": l.CustomImages,
 	} {
 		if v != nil {
 			out[k] = *v

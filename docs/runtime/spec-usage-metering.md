@@ -1,7 +1,7 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-10-23（LLM 请求明细：`listLlmUsageRequests` / `listMyLlmUsageRequests`，事件的 `first_byte_ms` 与 `client_protocol`（迁移 `20261023140000_llm_usage_request_detail.sql`）；同日 LLM 用量费用对各可见角色返回、请求 / 服务模型、小时汇总的 `served_model` 维度（迁移 `20261023100000_llm_usage_served_model.sql`）；资源用量与 LLM 用量报表游标分页）。此前 2026-10-22（与 arch-model-gateway.md 互链、Admin Web 模型用量看板已上线；同日 M6 L 阶段 3：模型网关请求按目录价格估算费用、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出；同日模型网关路径 Anthropic / Responses 的流缺终止事件记为 `failed` / `upstream_stream`、用量 `partial`，Chat 缺 `[DONE]` 维持 `succeeded` + `partial`；同日外部 connector 连接的尝试与事件没有账户：`account_id` 分别为空字符串与空）。此前 2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
+> 最后核对：2026-10-24（用量报表与 CSV 增加自定义镜像的 `image_build_seconds` / `image_storage_gib_hours`，按实例分组时以镜像名称为标签）。此前 2026-10-23（LLM 请求明细：`listLlmUsageRequests` / `listMyLlmUsageRequests`，事件的 `first_byte_ms` 与 `client_protocol`（迁移 `20261023140000_llm_usage_request_detail.sql`）；同日 LLM 用量费用对各可见角色返回、请求 / 服务模型、小时汇总的 `served_model` 维度（迁移 `20261023100000_llm_usage_served_model.sql`）；资源用量与 LLM 用量报表游标分页）。此前 2026-10-22（与 arch-model-gateway.md 互链、Admin Web 模型用量看板已上线；同日 M6 L 阶段 3：模型网关请求按目录价格估算费用、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出；同日模型网关路径 Anthropic / Responses 的流缺终止事件记为 `failed` / `upstream_stream`、用量 `partial`，Chat 缺 `[DONE]` 维持 `succeeded` + `partial`；同日外部 connector 连接的尝试与事件没有账户：`account_id` 分别为空字符串与空）。此前 2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
 > 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/migrations/20261021150000_llm_usage_model_gateway_path.sql、server/internal/store/migrations/20261021200000_llm_usage_tokens.sql、server/internal/store/migrations/20261021220000_llm_attempts.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go、server/internal/gateway/modelgateway.go、server/internal/store/migrations/20261022090000_llm_usage_cost.sql、server/internal/service/llm_usage_report.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261023140000_llm_usage_request_detail.sql、server/internal/service/llm_usage_requests.go、server/internal/domain/llm_request_detail.go
 
 需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
@@ -29,6 +29,9 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | `storage_gib_hours` | 该小时内卷用量样本的平均值（GiB）× 1 小时；没有样本的小时不产生记录（例如节点离线） |
 | `wake_count` | 该小时内成功唤醒的次数 |
 | `snapshot_storage_gib_hours` | 该小时内快照存储样本的平均值（GiB）× 1 小时，口径同 `storage_gib_hours`；控制面停机的小时没有样本 |
+| `image_build_seconds` | 自定义镜像构建（`usage_events.kind = image_build`，构建结束时记录）的耗时，含 Runtime 发布或拉黑触发的自动重建；`instance_id` 记构建 ID、`target_id` 记构建机 |
+| `image_build_vcpu_seconds` | 构建耗时 × 构建限额的 vCPU（只进入小时汇总，报表不返回） |
+| `image_storage_gib_hours` | 汇总任务每次对每个镜像采样未回收的新增层（租户内按 digest 去重，共用的层只计入 ID 最小的镜像）的平均值（GiB）× 1 小时；`instance_id` 记镜像 ID，项目自用镜像带 `project_id`，租户公用镜像为空 |
 
 维度：租户、项目、成员（实例所有者）、实例、执行目标、`target_scope`（实例所在机器属于平台资源池时为 `platform`，否则为 `tenant`；资源池见 D-072）、实例规格、沙箱等级。同一小时内规格变化时，维度取该小时最近一条事件的值。
 
@@ -47,9 +50,10 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 - **分组：** `project`（项目）、`member`（实例所有者）、`instance`、`target`、`instance_class`、`target_scope`（租户自有机器 / 平台资源池）。每行带显示名，对象已删除时显示 ID。
 - **排序、分页与合计：** 按运行时长降序（相同时按分组键）；`page_size`（默认 50，最大 200）/ `page_token` 游标分页，有下一页时返回 `next_page_token`；`totals` 按筛选范围全量计算，不随分页变化。
 - **日期：** `from` / `to` 是按 `tz` 划分的日期（含两端），默认最近 30 天，最长 366 天。
+- **指标：** `UsageMetrics` 包含上表除 `image_build_vcpu_seconds` 以外的全部指标（`image_build_seconds`、`image_storage_gib_hours` 为自定义镜像，待确认第 82 项）。按 `instance` 分组时，镜像构建行的键为构建 ID、镜像存储行的键为镜像 ID，显示名都是镜像名称；租户公用镜像的记录没有项目，项目管理员的报表不含它们。
 - **权限：** 租户管理员看全部；项目管理员只看所管理的项目，指定其他项目返回 `403`；其他角色 `403`。
 
-`GET /usage/report/export` 筛选参数相同、不分页（全量），返回 CSV：第一行是表头，指标单位与 JSON 一致；以 `= + - @` 等开头的显示名加 `'` 前缀，防止电子表格执行公式。导出写审计 `exportUsageReport`。
+`GET /usage/report/export` 筛选参数相同、不分页（全量），返回 CSV：第一行是表头（最后两列为 `image_build_seconds`、`image_storage_gib_hours`），指标单位与 JSON 一致；以 `= + - @` 等开头的显示名加 `'` 前缀，防止电子表格执行公式。导出写审计 `exportUsageReport`。
 
 ## 模型请求
 

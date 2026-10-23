@@ -213,6 +213,23 @@ func (q *Queries) CountCustomImages(ctx context.Context, tenantID string) (int64
 	return count, err
 }
 
+const countProjectCustomImages = `-- name: CountProjectCustomImages :one
+SELECT count(*) FROM custom_images WHERE tenant_id = $1 AND project_id = $2::text
+`
+
+type CountProjectCustomImagesParams struct {
+	TenantID  string
+	ProjectID string
+}
+
+// 项目自用镜像数（项目级配额 custom_images）。
+func (q *Queries) CountProjectCustomImages(ctx context.Context, arg CountProjectCustomImagesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjectCustomImages, arg.TenantID, arg.ProjectID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countTenantProjects = `-- name: CountTenantProjects :one
 SELECT count(*) FROM projects WHERE tenant_id = $1 AND id = ANY($2::text[])
 `

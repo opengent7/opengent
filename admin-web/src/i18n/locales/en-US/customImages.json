@@ -470,7 +470,9 @@
       "build_failed": "rebuild failed",
       "build_timeout": "rebuild not ready within 24 hours",
       "build_service_unavailable": "build service is off"
-    }
+    },
+    "fellBackTitle": "Fell back to the platform standard image",
+    "fellBackHelp": "The Runtime version was blocked and the image “{name}” could not be rebuilt on the recommended version in time ({reason}). Since {when} the instance uses the platform standard image of the recommended version; data on persistent volumes is kept. Switch back once the image builds again."
   },
   "projectImages": {
     "defaultTitle": "Default image",
@@ -521,7 +523,6 @@
   },
   "instances": {
     "description": "Instances that use this image or switch to it on next start; the scope matches the instance list (project admins only see their projects).",
-    "truncated": "There are many instances; only the first {limit} were checked, so the list may be incomplete.",
     "empty": "No instances use this image",
     "switchingTo": "Switches to this image on next start",
     "switchingAway": "Switches away on next start",
@@ -535,10 +536,10 @@
   },
   "quota": {
     "title": "Custom image quotas",
-    "description": "From the plan and platform overrides, read-only: number of images, image storage (added layers only, deduplicated by content) and monthly build minutes (manual and new-revision builds only).",
+    "description": "Limits come from the plan and platform overrides and are read-only: images, image storage (new layers only, deduplicated by content) and build minutes per month (manual and new-revision builds only). Creating images or builds fails with \"quota exceeded\" beyond them.",
     "customImages": "Images",
     "storage": "Image storage (GiB)",
     "buildMinutes": "Build minutes per month",
-    "usageGap": "Current image storage and this month's build minutes are not shown yet; when exceeded, builds fail with “quota exceeded”."
+    "period": "Build minutes are counted from {date} (UTC); automatic rebuilds after Runtime releases or blocks do not count."
   }
 }

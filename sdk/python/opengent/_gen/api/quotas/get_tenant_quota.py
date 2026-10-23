@@ -88,7 +88,8 @@ def sync_detailed(
     """ 租户配额概览
 
      租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
-    叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+    叠加租户管理员的设置。配额值为空表示不限制。`images` 是自定义镜像的三项配额（镜像数、镜像存储、每月构建分钟）与当前用量。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -122,7 +123,8 @@ def sync(
     """ 租户配额概览
 
      租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
-    叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+    叠加租户管理员的设置。配额值为空表示不限制。`images` 是自定义镜像的三项配额（镜像数、镜像存储、每月构建分钟）与当前用量。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -151,7 +153,8 @@ async def asyncio_detailed(
     """ 租户配额概览
 
      租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
-    叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+    叠加租户管理员的设置。配额值为空表示不限制。`images` 是自定义镜像的三项配额（镜像数、镜像存储、每月构建分钟）与当前用量。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -185,7 +188,8 @@ async def asyncio(
     """ 租户配额概览
 
      租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
-    叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+    叠加租户管理员的设置。配额值为空表示不限制。`images` 是自定义镜像的三项配额（镜像数、镜像存储、每月构建分钟）与当前用量。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.

@@ -113,12 +113,14 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, TenantQuota]]:
     """ 设置成员默认配额
 
-     租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,12 +154,14 @@ def sync(
 ) -> Optional[Union[ErrorBody, TenantQuota]]:
     """ 设置成员默认配额
 
-     租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -186,12 +190,14 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, TenantQuota]]:
     """ 设置成员默认配额
 
-     租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -225,12 +231,14 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, TenantQuota]]:
     """ 设置成员默认配额
 
-     租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

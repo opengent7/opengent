@@ -2,7 +2,8 @@ import { useTranslation } from "react-i18next";
 
 import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import { QUOTA_KEYS, type QuotaLimits } from "~/features/config/quota";
+import { QUOTA_KEYS, type QuotaKey, type QuotaLimits } from "~/features/config/quota";
+import { cn } from "~/lib/utils";
 
 type QuotaLimitsFormProps = {
   idPrefix: string;
@@ -10,14 +11,22 @@ type QuotaLimitsFormProps = {
   onChange: (v: QuotaLimits) => void;
   /** 留空时生效的值（例如套餐默认），显示为占位符。 */
   placeholders?: QuotaLimits;
+  /** 编辑的配额项，缺省为五项通用配额（项目配额另有 custom_images）。 */
+  keys?: QuotaKey[];
 };
 
-/** 五项配额的输入；留空表示该层不设置（继承或不限）。 */
-export function QuotaLimitsForm({ idPrefix, value, onChange, placeholders }: QuotaLimitsFormProps) {
+/** 配额的输入；留空表示该层不设置（继承或不限）。 */
+export function QuotaLimitsForm({
+  idPrefix,
+  value,
+  onChange,
+  placeholders,
+  keys = QUOTA_KEYS,
+}: QuotaLimitsFormProps) {
   const { t } = useTranslation("config");
   return (
-    <div className="grid gap-3 sm:grid-cols-5">
-      {QUOTA_KEYS.map((k) => {
+    <div className={cn("grid gap-3", keys.length > 5 ? "sm:grid-cols-3" : "sm:grid-cols-5")}>
+      {keys.map((k) => {
         const v = value[k];
         const invalid = v !== undefined && (!Number.isInteger(v) || v < 0);
         return (
@@ -46,8 +55,6 @@ export function QuotaLimitsForm({ idPrefix, value, onChange, placeholders }: Quo
   );
 }
 
-export function quotaValid(v: QuotaLimits): boolean {
-  return QUOTA_KEYS.every(
-    (k) => v[k] === undefined || (Number.isInteger(v[k]) && (v[k] as number) >= 0),
-  );
+export function quotaValid(v: QuotaLimits, keys: QuotaKey[] = QUOTA_KEYS): boolean {
+  return keys.every((k) => v[k] === undefined || (Number.isInteger(v[k]) && (v[k] as number) >= 0));
 }

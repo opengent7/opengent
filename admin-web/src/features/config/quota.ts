@@ -4,6 +4,7 @@ export type QuotaLimits = components["schemas"]["QuotaLimits"];
 export type QuotaUsage = components["schemas"]["QuotaUsage"];
 export type QuotaKey = keyof Required<QuotaLimits>;
 
+/** 租户、项目与成员共有的五项配额。 */
 export const QUOTA_KEYS: QuotaKey[] = [
   "instances",
   "running_instances",
@@ -11,6 +12,9 @@ export const QUOTA_KEYS: QuotaKey[] = [
   "memory_gib",
   "storage_gib",
 ];
+
+/** 项目配额另有项目自用镜像数（`custom_images`，成员配额不接受）。 */
+export const PROJECT_QUOTA_KEYS: QuotaKey[] = [...QUOTA_KEYS, "custom_images"];
 
 const GiB = 1024 ** 3;
 
@@ -27,6 +31,8 @@ export function usageOf(u: QuotaUsage, key: QuotaKey): number {
       return u.memory_bytes / GiB;
     case "storage_gib":
       return u.disk_bytes / GiB;
+    case "custom_images":
+      return u.custom_images ?? 0;
   }
 }
 

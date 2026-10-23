@@ -155,7 +155,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           {inst.status_message ? <AlertDescription>{inst.status_message}</AlertDescription> : null}
         </Alert>
       ) : null}
-      <InstanceImageAlert tenant={tenant} instance={inst} />
+      <InstanceImageAlert instance={inst} imageName={imageName} />
       {s === "delete_pending" && inst.delete_after ? (
         <Alert>
           <InfoIcon />

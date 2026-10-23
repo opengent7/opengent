@@ -17,6 +17,7 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -142,5 +143,155 @@ func TestTargetK8sCredential(t *testing.T) {
 	}
 	if own, other, none := count(store.Scope{TenantID: w.tenantA}), count(store.Scope{TenantID: w.tenantB}), count(store.Scope{}); own != 1 || other != 0 || none != 0 {
 		t.Fatalf("visible credentials: own %d, other tenant %d, no scope %d", own, other, none)
+	}
+}
+
+// TestTargetK8sCredentialWarnings 覆盖凭据告警（待确认第 86 项）：缺少隧道组件 og-registry 权限时凭据仍健康，
+// check.warnings 列出 custom_image_pull_secret，message 按 Accept-Language 本地化、原文在 detail；告警变化写审计；
+// 通知租户管理员只在平台开启构建服务时进行；成员 403、其他租户 404。
+func TestTargetK8sCredentialWarnings(t *testing.T) {
+	const token = "eyJhbGciOiJSUzI1NiJ9.warning-test-service-account-token"
+	var tunnelSecret atomic.Bool
+	tunnelSecret.Store(true)
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/version":
+			_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+			var review authorizationv1.SelfSubjectAccessReview
+			_ = json.NewDecoder(r.Body).Decode(&review)
+			review.Status.Allowed = true
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
+		case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+			var review authorizationv1.SubjectAccessReview
+			_ = json.NewDecoder(r.Body).Decode(&review)
+			review.Status.Allowed = tunnelSecret.Load()
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
+		case strings.HasSuffix(r.URL.Path, "/storageclasses"):
+			_, _ = io.WriteString(w, `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[]}`)
+		case strings.HasSuffix(r.URL.Path, "/runtimeclasses"):
+			_, _ = io.WriteString(w, `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}))
+
+	c, built := newNodeClientWith(t, func(cfg *config.Server) {
+		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	})
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	lang := func(l string) opt { return func(r *http.Request) { r.Header.Set("Accept-Language", l) } }
+	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "k8s-warn", "type": "kubernetes", "access_mode": "api"}, bearer(w.adminA), h).str("id")
+	cred := map[string]any{"kind": "token", "api_server": api.URL, "ca_pem": caPEM, "token": token}
+	r := c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", cred, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if check := r.body["check"].(map[string]any); check["ok"] != true || len(check["warnings"].([]any)) != 0 {
+		t.Fatalf("healthy credential without warnings: %v", check)
+	}
+
+	// 定期校验（直接调用，与 K8sAPIRunner 相同的入口）。
+	recheck := func() {
+		t.Helper()
+		var rows []sqlc.ListK8sAPITargetsRow
+		if err := db.WithScope(context.Background(), store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			var err error
+			rows, err = q.ListK8sAPITargets(context.Background())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if row.ID != target {
+				continue
+			}
+			p, err := k8s.Parse(k8s.Credential{Kind: k8s.CredentialToken, APIServer: api.URL, CAPEM: caPEM, Token: token}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			healthy, err := built.Targets.RecheckK8sCredential(context.Background(), row, p)
+			if err != nil || !healthy {
+				t.Fatalf("recheck: healthy %v, %v", healthy, err)
+			}
+			return
+		}
+		t.Fatal("target not listed for recheck")
+	}
+	const notice = "k8s.custom.image.permission.missing"
+	notified := func() int {
+		n := 0
+		for _, typ := range notificationTypes(t, c, w.adminA) {
+			if typ == notice {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 构建服务关闭（测试默认）：告警出现时写审计，但不通知。
+	warningsAudit := auditCount(t, "k8sCredentialWarningsChanged", target, "success")
+	tunnelSecret.Store(false)
+	recheck()
+	if got := auditCount(t, "k8sCredentialWarningsChanged", target, "success"); got != warningsAudit+1 {
+		t.Fatalf("warning change audits = %d, want %d", got, warningsAudit+1)
+	}
+	if n := notified(); n != 0 {
+		t.Fatalf("notifications without the build service = %d, want 0", n)
+	}
+	// 告警消除后，开启构建服务再出现：通知一次（每次出现一次）。
+	tunnelSecret.Store(true)
+	recheck()
+	built.Targets.SetCustomImagesEnabled(true)
+	tunnelSecret.Store(false)
+	recheck()
+	if n := notified(); n != 1 {
+		t.Fatalf("notifications with the build service = %d, want 1", n)
+	}
+	recheck()
+	if n := notified(); n != 1 {
+		t.Fatalf("a persisting warning must not notify again: %d", n)
+	}
+
+	// 接口：告警按 Accept-Language 本地化，凭据仍健康。
+	for _, tc := range []struct{ lang, want string }{{"en-US", "re-apply it"}, {"zh-CN", "重新获取并执行"}} {
+		g := c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), h, lang(tc.lang))
+		expect(t, g, http.StatusOK, "")
+		check := g.body["check"].(map[string]any)
+		ws := check["warnings"].([]any)
+		if check["ok"] != true || len(ws) != 1 {
+			t.Fatalf("%s: %v", tc.lang, check)
+		}
+		wn := ws[0].(map[string]any)
+		if wn["code"] != "custom_image_pull_secret" || !strings.Contains(wn["message"].(string), tc.want) ||
+			!strings.Contains(wn["detail"].(string), "og-registry") {
+			t.Fatalf("%s: warning %v", tc.lang, wn)
+		}
+	}
+	v := c.do(http.MethodPost, "/targets/"+target+"/k8s-credential:verify", nil, bearer(w.adminA), h, lang("en-US"))
+	expect(t, v, http.StatusOK, "")
+	if ws := v.body["check"].(map[string]any)["warnings"].([]any); len(ws) != 1 {
+		t.Fatalf("verify warnings: %v", v.body)
+	}
+	if g := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h); g.str("status") == "not_ready" {
+		t.Fatalf("a warning must not make the target not ready: %v", g.body)
+	}
+	// 权限：成员 403，其他租户 404。
+	expect(t, c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.super), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	// 补齐权限后重新校验：告警消失。
+	tunnelSecret.Store(true)
+	v = c.do(http.MethodPost, "/targets/"+target+"/k8s-credential:verify", nil, bearer(w.adminA), h)
+	if ws := v.body["check"].(map[string]any)["warnings"].([]any); len(ws) != 0 {
+		t.Fatalf("warnings after the fix: %v", v.body)
 	}
 }

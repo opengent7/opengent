@@ -28,8 +28,14 @@ const (
 const NoModelRouteMessage = "No published model route group is available for this Agent; ask a tenant administrator to publish a route group."
 
 // EmitInstanceWarning 在 q 的事务中发出实例警告事件（实例所有者与可见该实例的管理员收到）。data 不得含密钥。
+// data.instance_id 总是设为该实例（客户端据此定位警告所属的实例；其余字段保持不变，向后兼容）。
 func EmitInstanceWarning(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, data map[string]any) error {
-	b, err := json.Marshal(data)
+	payload := make(map[string]any, len(data)+1)
+	for k, v := range data {
+		payload[k] = v
+	}
+	payload["instance_id"] = inst.ID
+	b, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}

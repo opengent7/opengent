@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { CheckIcon, CircleAlertIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, CopyIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -213,8 +213,19 @@ function rejectedCheck(err: unknown): Check | null {
 
 type K8sCheckResultProps = { check: Check };
 
-/** 凭据校验结果：连通性与版本、逐项缺少的权限、StorageClass 与 RuntimeClass。 */
+/** 凭据校验结果：连通性与版本、逐项缺少的权限、StorageClass 与 RuntimeClass，以及不影响健康的告警。 */
 export function K8sCheckResult({ check }: K8sCheckResultProps) {
+  return (
+    <div className="flex flex-col gap-3">
+      <K8sCheckStatus check={check} />
+      {(check.warnings ?? []).map((w) => (
+        <K8sCheckWarning key={w.code} warning={w} />
+      ))}
+    </div>
+  );
+}
+
+function K8sCheckStatus({ check }: K8sCheckResultProps) {
   const { t } = useTranslation("machines");
   if (check.ok) {
     return (
@@ -254,6 +265,37 @@ export function K8sCheckResult({ check }: K8sCheckResultProps) {
               <li key={m}>{m}</li>
             ))}
           </ul>
+        ) : null}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+type Warning = components["schemas"]["K8sCredentialWarning"];
+const KNOWN_WARNINGS = ["custom_image_pull_secret"] as const;
+type KnownWarning = (typeof KNOWN_WARNINGS)[number];
+
+function isKnownWarning(code: string): code is KnownWarning {
+  return (KNOWN_WARNINGS as readonly string[]).includes(code);
+}
+
+/**
+ * 不影响凭据健康的告警（例如隧道组件缺少写入 og-registry 拉取 Secret 的权限，只影响自定义镜像的实例）。已知代码用界面
+ * 语言的文案与处理建议，未知代码显示服务端按 Accept-Language 本地化的说明；校验时的原文作为补充细节。
+ */
+function K8sCheckWarning({ warning }: { warning: Warning }) {
+  const { t } = useTranslation("machines");
+  const known = isKnownWarning(warning.code) ? warning.code : undefined;
+  return (
+    <Alert>
+      <TriangleAlertIcon className="text-warning-foreground" />
+      <AlertTitle>
+        {known ? t(`k8sApi.warnings.${known}.title`) : t("k8sApi.warningTitle")}
+      </AlertTitle>
+      <AlertDescription>
+        <p>{known ? t(`k8sApi.warnings.${known}.help`) : warning.message}</p>
+        {warning.detail ? (
+          <p className="font-mono text-xs break-all text-muted-foreground">{warning.detail}</p>
         ) : null}
       </AlertDescription>
     </Alert>

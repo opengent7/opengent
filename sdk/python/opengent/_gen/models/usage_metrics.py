@@ -20,6 +20,9 @@ class UsageMetrics:
             storage_gib_hours (float):
             wake_count (float):
             snapshot_storage_gib_hours (float): 对象存储中快照的占用（GiB × 小时，按实例去重后的实际字节）
+            image_build_seconds (float): 自定义镜像构建耗时（秒，含 Runtime 发布或拉黑触发的自动重建，与构建分钟配额的口径不同）。按 `instance` 分组时
+                键为构建 ID，标签为镜像名称
+            image_storage_gib_hours (float): 自定义镜像存储（新增层按 digest 去重，GiB × 小时）。按 `instance` 分组时键为镜像 ID，标签为镜像名称
      """
 
     instance_running_seconds: float
@@ -28,6 +31,8 @@ class UsageMetrics:
     storage_gib_hours: float
     wake_count: float
     snapshot_storage_gib_hours: float
+    image_build_seconds: float
+    image_storage_gib_hours: float
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -47,6 +52,10 @@ class UsageMetrics:
 
         snapshot_storage_gib_hours = self.snapshot_storage_gib_hours
 
+        image_build_seconds = self.image_build_seconds
+
+        image_storage_gib_hours = self.image_storage_gib_hours
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -57,6 +66,8 @@ class UsageMetrics:
             "storage_gib_hours": storage_gib_hours,
             "wake_count": wake_count,
             "snapshot_storage_gib_hours": snapshot_storage_gib_hours,
+            "image_build_seconds": image_build_seconds,
+            "image_storage_gib_hours": image_storage_gib_hours,
         })
 
         return field_dict
@@ -78,6 +89,10 @@ class UsageMetrics:
 
         snapshot_storage_gib_hours = d.pop("snapshot_storage_gib_hours")
 
+        image_build_seconds = d.pop("image_build_seconds")
+
+        image_storage_gib_hours = d.pop("image_storage_gib_hours")
+
         usage_metrics = cls(
             instance_running_seconds=instance_running_seconds,
             vcpu_seconds=vcpu_seconds,
@@ -85,6 +100,8 @@ class UsageMetrics:
             storage_gib_hours=storage_gib_hours,
             wake_count=wake_count,
             snapshot_storage_gib_hours=snapshot_storage_gib_hours,
+            image_build_seconds=image_build_seconds,
+            image_storage_gib_hours=image_storage_gib_hours,
         )
 
 

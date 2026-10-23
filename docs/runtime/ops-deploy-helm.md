@@ -1,7 +1,7 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-10-23（K8s 拉取凭据 `og-registry` 的写入权限：模式 B RBAC 清单与凭据检查告警，Operator Chart 无需改动；Operator Chart `builds.*`，自定义镜像 CI7a；平台内置镜像仓库 `registry.*` 与 `imageBuild.enabled`，自定义镜像 CI2；同日公网中继：`gateway.relay.*` 与控制面 `tunnel.relayEntry.*`，D-080）。此前 2026-10-22（可选的 Sub2API：`sub2api.enabled`；外部 connector 放行；M6 L：模型网关配置项与发布检查）
+> 最后核对：2026-10-24（`og-registry` 权限告警显示在机器详情，只在开启构建服务时通知）。此前 2026-10-23（K8s 拉取凭据 `og-registry` 的写入权限：模式 B RBAC 清单与凭据检查告警，Operator Chart 无需改动；Operator Chart `builds.*`，自定义镜像 CI7a；平台内置镜像仓库 `registry.*` 与 `imageBuild.enabled`，自定义镜像 CI2；同日公网中继：`gateway.relay.*` 与控制面 `tunnel.relayEntry.*`，D-080）。此前 2026-10-22（可选的 Sub2API：`sub2api.enabled`；外部 connector 放行；M6 L：模型网关配置项与发布检查）
 > 关联代码：deploy/helm/opengent/、deploy/helm/opengent/templates/registry.yaml、server/internal/registry/、deploy/helm/opengent/templates/sub2api.yaml、deploy/helm/opengent/files/sub2api-init-db.sh、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go、server/internal/config/config.go、server/internal/store/migrations/、server/internal/modelgateway/UPSTREAM.md、server/internal/app/relay_connector.go、server/internal/config/relay.go
 
 平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 是 `deploy/helm/opengent-operator`（见下文"执行目标集群：Operator"）；Gateway 可以多副本（见下文"Gateway 多副本"）。
@@ -84,7 +84,7 @@ gateway:
   模式 A 的 Operator Chart 已有集群级 `secrets` `create` / `patch`（引导 Secret 也需要），无需改动；模式 B 的隧道组件
   需要 RBAC 清单中 `resourceNames: [og-registry]` 的 `create` / `patch`（2026-10-23 加入）：此前执行清单的集群要从机器详情
   重新获取并执行清单，否则使用自定义镜像的实例以 `REGISTRY_SECRET_FORBIDDEN` 失败（标准镜像不受影响，集群保持 Ready，
-  凭据检查给出告警 `custom_image_pull_secret` 并通知租户管理员）。
+  凭据检查给出告警 `custom_image_pull_secret`，显示在机器详情的凭据卡片中，开启构建服务时并通知租户管理员）。
 - 回收：`imageBuild.enabled=true` 时控制面每小时把不再被引用 7 天的构建标记为 `pruned` 并删除 manifest；blob 用仓库的
   `registry garbage-collect --delete-untagged /etc/distribution/config.yml`（先把仓库缩容到 0，或切换只读模式）在
   维护窗口执行。

@@ -239,3 +239,53 @@ func TestCheckSnapshotQuota(t *testing.T) {
 		})
 	}
 }
+
+// TestCustomImageQuotaLimits：custom_images 是租户与项目的配额（plan-custom-images.md 5.3），成员配额不接受。
+func TestCustomImageQuotaLimits(t *testing.T) {
+	l, err := ParseLimits([]byte(`{"custom_images": 3, "instances": 5}`))
+	if err != nil || l.CustomImages == nil || *l.CustomImages != 3 {
+		t.Fatalf("project limits: %+v %v", l, err)
+	}
+	if _, err := ParseLimits([]byte(`{"custom_images": -1}`)); !errors.Is(err, ErrInvalidQuotas) {
+		t.Fatalf("negative custom_images must be rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		name    string
+		limits  Limits
+		wantErr bool
+	}{
+		{"empty", Limits{}, false},
+		{"instances only", Limits{Instances: i64(2)}, false},
+		{"custom images", Limits{CustomImages: i64(1)}, true},
+		{"custom images zero", Limits{CustomImages: i64(0)}, true},
+		{"negative", Limits{Instances: i64(-1)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.limits.ValidateMember()
+			if (err != nil) != tc.wantErr || (err != nil && !errors.Is(err, ErrInvalidQuotas)) {
+				t.Fatalf("ValidateMember = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
+	if !errors.Is(Limits{CustomImages: i64(1)}.ValidateMember(), ErrMemberCustomImages) {
+		t.Fatal("member custom_images must report ErrMemberCustomImages")
+	}
+	if got := (Quotas{CustomImages: i64(10), Instances: i64(4)}).TenantLimits(); got.CustomImages == nil || *got.CustomImages != 10 {
+		t.Fatalf("tenant limits must carry custom_images: %+v", got)
+	}
+	// 项目配额覆盖租户上限之外的项；Overlay 保留 custom_images。
+	if got := (Limits{Instances: i64(1)}).Overlay(Limits{CustomImages: i64(2)}); got.CustomImages == nil || *got.CustomImages != 2 {
+		t.Fatalf("overlay: %+v", got)
+	}
+	for _, tc := range []struct {
+		count int64
+		limit *int64
+		want  bool
+	}{
+		{0, nil, false}, {100, nil, false}, {0, i64(0), true}, {1, i64(2), false}, {2, i64(2), true}, {3, i64(2), true},
+	} {
+		if got := CustomImageLimitExceeded(tc.count, tc.limit); got != tc.want {
+			t.Fatalf("CustomImageLimitExceeded(%d, %v) = %v, want %v", tc.count, tc.limit, got, tc.want)
+		}
+	}
+}

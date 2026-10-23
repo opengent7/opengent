@@ -87,6 +87,8 @@ type InstanceFilter struct {
 	// OwnerID 只在 Scope 为 tenant 时有效。
 	OwnerID  string
 	TargetID string
+	// CustomImageID 只返回当前使用该自定义镜像、或有换到该镜像的待生效变更的实例；镜像须属于本租户。
+	CustomImageID string
 	// Query 按名称做不区分大小写的包含匹配。
 	Query string
 }
@@ -140,11 +142,21 @@ func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize i
 		arg.States = f.States
 	}
 	arg.TargetID = optText(f.TargetID)
+	arg.CustomImageID = optText(f.CustomImageID)
 	arg.Q = optText(likeEscape(f.Query))
 	var rows []sqlc.AgentInstance
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		if projectID != "" {
 			if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
+				return err
+			}
+		}
+		if f.CustomImageID != "" {
+			// 其他租户或不存在的镜像返回 404（与 project_id 一致），而不是空列表。
+			if _, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: sc.TenantID, ID: f.CustomImageID}); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errs.NotFound("custom image")
+				}
 				return err
 			}
 		}

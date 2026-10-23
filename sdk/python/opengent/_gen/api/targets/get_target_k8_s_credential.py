@@ -90,6 +90,7 @@ def sync_detailed(
     """ 查看 K8s API 直连凭据
 
      租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+    `check.warnings` 是不影响凭据健康的告警（`message` 按 `Accept-Language` 本地化）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
 
     Args:
@@ -127,6 +128,7 @@ def sync(
     """ 查看 K8s API 直连凭据
 
      租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+    `check.warnings` 是不影响凭据健康的告警（`message` 按 `Accept-Language` 本地化）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
 
     Args:
@@ -159,6 +161,7 @@ async def asyncio_detailed(
     """ 查看 K8s API 直连凭据
 
      租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+    `check.warnings` 是不影响凭据健康的告警（`message` 按 `Accept-Language` 本地化）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
 
     Args:
@@ -196,6 +199,7 @@ async def asyncio(
     """ 查看 K8s API 直连凭据
 
      租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+    `check.warnings` 是不影响凭据健康的告警（`message` 按 `Accept-Language` 本地化）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
 
     Args:

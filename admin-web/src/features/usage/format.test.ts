@@ -30,8 +30,19 @@ describe("usage hours", () => {
         storage_gib_hours: 12.5,
         wake_count: 3,
         snapshot_storage_gib_hours: 4.25,
+        image_build_seconds: 90,
+        image_storage_gib_hours: 0.5,
       }),
-    ).toEqual({ running: 1.5, vcpu: 3, memory: 6, storage: 12.5, wakes: 3, snapshots: 4.25 });
+    ).toEqual({
+      running: 1.5,
+      vcpu: 3,
+      memory: 6,
+      storage: 12.5,
+      wakes: 3,
+      snapshots: 4.25,
+      imageBuild: 1.5,
+      imageStorage: 0.5,
+    });
   });
 });
 

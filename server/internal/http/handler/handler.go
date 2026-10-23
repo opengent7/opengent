@@ -5,11 +5,13 @@ package handler
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -281,6 +283,18 @@ type API struct {
 	PublicURL string
 	// Clock 用于计算令牌剩余有效期。
 	Clock interface{ Now() time.Time }
+	// Translator 本地化响应中的说明文字（K8s 凭据告警等）；为 nil 时使用内置文案。
+	Translator *i18n.Translator
+}
+
+// defaultTranslator 是未注入 Translator 时使用的内置文案（只加载一次）。
+var defaultTranslator = sync.OnceValue(i18n.MustNew)
+
+func (a *API) translator() *i18n.Translator {
+	if a.Translator != nil {
+		return a.Translator
+	}
+	return defaultTranslator()
 }
 
 var _ gen.StrictServerInterface = (*API)(nil)

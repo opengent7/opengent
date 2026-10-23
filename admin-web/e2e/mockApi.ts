@@ -124,6 +124,16 @@ type InstanceRow = {
   node_id?: string;
   runtime_version_id: string;
   pending_runtime_version_id?: string;
+  custom_image_id?: string;
+  custom_image_build_id?: string;
+  pending_image?: { custom_image_id: string | null };
+  image_warning?: {
+    code: "custom_image_unavailable";
+    custom_image_id: string;
+    runtime_version_id?: string;
+    reason: string;
+    occurred_at: string;
+  };
   status_reason: string;
   status_message: string;
   delete_after?: string;
@@ -313,6 +323,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             storage_gib_hours: 12.5,
             snapshot_storage_gib_hours: 2,
             wake_count: 3,
+            image_build_seconds: 1800,
+            image_storage_gib_hours: 4,
           },
         },
         {
@@ -325,6 +337,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             storage_gib_hours: 7.5,
             snapshot_storage_gib_hours: 1,
             wake_count: 2,
+            image_build_seconds: 0,
+            image_storage_gib_hours: 0,
           },
         },
       ],
@@ -339,6 +353,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             storage_gib_hours: 20,
             snapshot_storage_gib_hours: 3,
             wake_count: 5,
+            image_build_seconds: 1800,
+            image_storage_gib_hours: 4,
           },
         },
       ],
@@ -1191,6 +1207,9 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           wake_count: sum.wake_count + row.metrics.wake_count,
           snapshot_storage_gib_hours:
             sum.snapshot_storage_gib_hours + row.metrics.snapshot_storage_gib_hours,
+          image_build_seconds: sum.image_build_seconds + row.metrics.image_build_seconds,
+          image_storage_gib_hours:
+            sum.image_storage_gib_hours + row.metrics.image_storage_gib_hours,
         }),
         {
           instance_running_seconds: 0,
@@ -1199,6 +1218,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           storage_gib_hours: 0,
           wake_count: 0,
           snapshot_storage_gib_hours: 0,
+          image_build_seconds: 0,
+          image_storage_gib_hours: 0,
         },
       );
       if (path.endsWith("/export")) {
@@ -1207,7 +1228,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           contentType: "text/csv; charset=utf-8",
           headers: { "Content-Disposition": "attachment; filename=usage-report.csv" },
           body: [
-            "key,label,instance_running_seconds,vcpu_seconds,memory_gib_seconds,storage_gib_hours,wake_count,snapshot_storage_gib_hours",
+            "key,label,instance_running_seconds,vcpu_seconds,memory_gib_seconds,storage_gib_hours,wake_count,snapshot_storage_gib_hours,image_build_seconds,image_storage_gib_hours",
             ...items.map((row) =>
               [
                 row.key,
@@ -1218,6 +1239,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
                 row.metrics.storage_gib_hours,
                 row.metrics.wake_count,
                 row.metrics.snapshot_storage_gib_hours,
+                row.metrics.image_build_seconds,
+                row.metrics.image_storage_gib_hours,
               ].join(","),
             ),
           ].join("\r\n"),
@@ -1540,6 +1563,15 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         },
         member_defaults: { instances: 3, running_instances: 2, ...state.memberDefaults },
         admin_member_defaults: state.memberDefaults,
+        images: {
+          custom_images: 2,
+          custom_images_limit: 10,
+          storage_bytes: 1.5 * GiB,
+          storage_limit_gib: 20,
+          build_seconds: 1260,
+          build_minutes_limit: 600,
+          build_period_start: "2026-10-01T00:00:00Z",
+        },
       });
     }
     if (key === "PUT /quotas/member-defaults") {
@@ -1549,7 +1581,10 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     const pq = /^(GET|PUT) \/projects\/([^/:]+)\/quota$/.exec(key);
     if (pq) {
       if (pq[1] === "PUT") state.projectQuotas[pq[2]!] = body() as Record<string, number>;
-      return json(route, 200, { limits: state.projectQuotas[pq[2]!] ?? {}, usage });
+      return json(route, 200, {
+        limits: state.projectQuotas[pq[2]!] ?? {},
+        usage: { ...usage, custom_images: 1 },
+      });
     }
     const mq = /^(GET|PUT) \/tenants\/acme\/members\/([^/:]+)\/quota$/.exec(key);
     if (mq) {
@@ -1758,7 +1793,20 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         return stored ? json(route, 200, stored) : error(route, 404, "NOT_FOUND");
       if (method === "POST" && verify) {
         if (!stored) return error(route, 404, "NOT_FOUND");
-        stored.check = { ...stored.check, ok: true, missing: [] };
+        // 补齐权限后凭据健康，但 RBAC 清单早于 og-registry 权限：只有告警（第 86 项）。
+        stored.check = {
+          ...stored.check,
+          ok: true,
+          missing: [],
+          warnings: [
+            {
+              code: "custom_image_pull_secret",
+              message: "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限……",
+              detail:
+                "the in-cluster tunnel component may not create the og-registry image pull secret",
+            },
+          ],
+        };
         return json(route, 200, stored);
       }
       const b = body();
@@ -1775,6 +1823,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           missing: ["create daemonsets.apps in opengent-system"],
           storage_classes: ["local-path"],
           runtime_classes: [],
+          warnings: [],
           checked_at: now,
         },
         updated_at: now,
@@ -2041,9 +2090,19 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           (states.length === 0 || states.includes(i.state)) &&
           (!q.get("owner_id") || i.owner_id === q.get("owner_id")) &&
           (!q.get("target_id") || i.target_id === q.get("target_id")) &&
+          (!q.get("custom_image_id") ||
+            i.custom_image_id === q.get("custom_image_id") ||
+            i.pending_image?.custom_image_id === q.get("custom_image_id")) &&
           (!q.get("q") || i.name.toLowerCase().includes(q.get("q")!.toLowerCase())),
       );
-      return json(route, 200, { items });
+      // 与服务端一致：游标分页（模拟中 page_token 是 `off_<行偏移>`，未指定 page_size 时一次返回全部）。
+      const size = Number(q.get("page_size") ?? items.length);
+      const offset = Number(q.get("page_token")?.replace("off_", "") ?? 0);
+      const next = size > 0 && offset + size < items.length ? `off_${offset + size}` : undefined;
+      return json(route, 200, {
+        items: size > 0 ? items.slice(offset, offset + size) : items,
+        ...(next ? { next_page_token: next } : {}),
+      });
     }
     const snaps = /^(GET|DELETE) \/instances\/([^/:]+)\/snapshots(?:\/([^/:]+))?$/.exec(key);
     if (snaps) {

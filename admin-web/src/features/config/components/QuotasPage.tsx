@@ -29,7 +29,13 @@ import {
 import { LimitsDialog } from "~/features/config/components/LimitsDialog";
 import { QuotaLimitsForm, quotaValid } from "~/features/config/components/QuotaLimitsForm";
 import { QuotaUsageCell } from "~/features/config/components/QuotaUsageCell";
-import { QUOTA_KEYS, type QuotaLimits, usageOf } from "~/features/config/quota";
+import {
+  PROJECT_QUOTA_KEYS,
+  QUOTA_KEYS,
+  type QuotaKey,
+  type QuotaLimits,
+  usageOf,
+} from "~/features/config/quota";
 import { ImageQuotaCard } from "~/features/custom-images/components/ImageQuotaCard";
 import { allTenantMembersQuery } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -122,8 +128,11 @@ type Row = {
   error?: unknown;
 };
 
-function usageColumns(labels: Record<string, string>): ColumnDef<Row>[] {
-  return QUOTA_KEYS.map((k) => ({
+function usageColumns(
+  labels: Record<string, string>,
+  keys: QuotaKey[] = QUOTA_KEYS,
+): ColumnDef<Row>[] {
+  return keys.map((k) => ({
     id: k,
     header: labels[k],
     cell: ({ row }) =>
@@ -153,7 +162,10 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
       header: t("config:quotas.project"),
       cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
     },
-    ...usageColumns(Object.fromEntries(QUOTA_KEYS.map((k) => [k, t(`config:quotas.keys.${k}`)]))),
+    ...usageColumns(
+      Object.fromEntries(PROJECT_QUOTA_KEYS.map((k) => [k, t(`config:quotas.keys.${k}`)])),
+      PROJECT_QUOTA_KEYS,
+    ),
     editColumn({ actions: t("common:table.actions"), edit: t("common:actions.edit") }, setEditing),
   ];
   return (
@@ -180,6 +192,7 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
           save={(v) => api.quotas.setProject({ path: { project: editing.id }, body: v })}
           invalidate={configKeys.quotas(tenant)}
           onClose={() => setEditing(null)}
+          keys={PROJECT_QUOTA_KEYS}
         />
       ) : null}
     </Card>

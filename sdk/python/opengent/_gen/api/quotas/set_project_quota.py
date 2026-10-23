@@ -115,14 +115,15 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, ScopeQuota]]:
     """ 设置项目配额
 
-     租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUM
-    ENT`。
+     租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+    该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         project (str):  Example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -158,14 +159,15 @@ def sync(
 ) -> Optional[Union[ErrorBody, ScopeQuota]]:
     """ 设置项目配额
 
-     租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUM
-    ENT`。
+     租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+    该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         project (str):  Example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -196,14 +198,15 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, ScopeQuota]]:
     """ 设置项目配额
 
-     租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUM
-    ENT`。
+     租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+    该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         project (str):  Example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -239,14 +242,15 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, ScopeQuota]]:
     """ 设置项目配额
 
-     租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUM
-    ENT`。
+     租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+    该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         project (str):  Example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

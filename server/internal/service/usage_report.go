@@ -34,6 +34,8 @@ type UsageMetrics struct {
 	InstanceRunningSeconds, VCPUSeconds, MemoryGiBSeconds, StorageGiBHours, WakeCount float64
 	// SnapshotStorageGiBHours 是对象存储中快照的占用（GiB × 小时）。
 	SnapshotStorageGiBHours float64
+	// ImageBuildSeconds 是自定义镜像构建耗时（秒，含自动重建）；ImageStorageGiBHours 是镜像存储（GiB × 小时）。
+	ImageBuildSeconds, ImageStorageGiBHours float64
 }
 
 func (m *UsageMetrics) add(metric string, v float64) {
@@ -50,6 +52,10 @@ func (m *UsageMetrics) add(metric string, v float64) {
 		m.WakeCount += v
 	case "snapshot_storage_gib_hours":
 		m.SnapshotStorageGiBHours += v
+	case "image_build_seconds":
+		m.ImageBuildSeconds += v
+	case "image_storage_gib_hours":
+		m.ImageStorageGiBHours += v
 	}
 }
 
@@ -265,13 +271,13 @@ func (s *UsageService) ExportCSV(ctx context.Context, in UsageReportInput, now t
 	num := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 	_ = w.Write([]string{
 		r.GroupBy, "label", "instance_running_seconds", "vcpu_seconds", "memory_gib_seconds", "storage_gib_hours", "wake_count",
-		"snapshot_storage_gib_hours",
+		"snapshot_storage_gib_hours", "image_build_seconds", "image_storage_gib_hours",
 	})
 	for _, row := range r.Items {
 		m := row.Metrics
 		_ = w.Write([]string{
 			row.Key, csvSafe(row.Label), num(m.InstanceRunningSeconds), num(m.VCPUSeconds), num(m.MemoryGiBSeconds),
-			num(m.StorageGiBHours), num(m.WakeCount), num(m.SnapshotStorageGiBHours),
+			num(m.StorageGiBHours), num(m.WakeCount), num(m.SnapshotStorageGiBHours), num(m.ImageBuildSeconds), num(m.ImageStorageGiBHours),
 		})
 	}
 	w.Flush()

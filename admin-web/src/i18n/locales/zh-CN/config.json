@@ -139,7 +139,7 @@
     "noProjects": "还没有项目",
     "noMembers": "还没有成员",
     "editProject": "{name} 的项目配额",
-    "editProjectHelp": "整体替换项目配额；留空的项不在项目级限制。",
+    "editProjectHelp": "整体替换项目配额；留空的项不在项目级限制。自定义镜像数只计本项目的项目自用镜像（租户公用镜像不受项目配额限制）。",
     "editMember": "{name} 的单独配额",
     "editMemberHelp": "留空的项使用成员默认配额。",
     "keys": {
@@ -147,7 +147,8 @@
       "running_instances": "同时运行",
       "cpu_cores": "CPU（核）",
       "memory_gib": "内存（GiB）",
-      "storage_gib": "存储（GiB）"
+      "storage_gib": "存储（GiB）",
+      "custom_images": "自定义镜像"
     }
   },
   "providers": {

@@ -16,7 +16,8 @@ import (
 
 // WarningCustomImageUnavailable 是实例警告代码：Runtime 被拉黑而自定义镜像无法在推荐版本上及时就绪，实例在下次启动时改用推荐版本的
 // 标准镜像（data.custom_image_id、data.runtime_version_id、data.reason，见 domain.Fallback*）。
-const WarningCustomImageUnavailable = "custom_image_unavailable"
+// 同时保存在实例的 image_warning 上（domain.InstanceImageWarning）。
+const WarningCustomImageUnavailable = domain.WarningCustomImageUnavailable
 
 // LoadImageBuilds 返回镜像某个修订的成功构建（Runtime 为 published 或 deprecated）。
 func LoadImageBuilds(ctx context.Context, q *sqlc.Queries, tenantID, imageID string, revision int32) ([]domain.ImageBuildCandidate, error) {

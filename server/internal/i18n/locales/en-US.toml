@@ -472,3 +472,6 @@ The read-only share of "{{.Instance}}" has expired. Ask the owner to share it ag
 other = "Model catalog entries disabled: {{.Provider}}"
 [notification.model_catalog_auto_disabled.body]
 other = "Model sync found that the upstream of connection \"{{.Provider}}\" no longer offers {{.Count}} model(s) ({{.Models}}). The matching catalog entries were disabled and no longer receive traffic. They are not re-enabled automatically if the upstream offers them again; review and enable them in the connection's details."
+
+[k8s_warning.custom_image_pull_secret]
+other = "The in-cluster tunnel component may not write the image pull secret og-registry (the RBAC manifest predates this permission or was changed), so instances using custom images fail to start on this cluster (REGISTRY_SECRET_FORBIDDEN). Standard instances are not affected and the machine stays available. Get the cluster's RBAC manifest again and re-apply it (kubectl apply -f)."

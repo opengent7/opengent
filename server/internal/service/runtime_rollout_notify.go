@@ -191,6 +191,14 @@ func (s *RuntimeRolloutService) fallbackToStandardImage(ctx context.Context, q *
 	}); err != nil {
 		return cur, err
 	}
+	// 事件只推送给在线的客户端；同时保存在实例上（第 83 项），离线的客户端与不能读审计的角色也能看到原因。
+	if cur, err = q.SetInstanceImageWarning(ctx, sqlc.SetInstanceImageWarningParams{
+		TenantID: inst.TenantID, ID: inst.ID, ImageWarning: domain.MarshalImageWarning(domain.InstanceImageWarning{
+			Code: domain.WarningCustomImageUnavailable, CustomImageID: imageID, RuntimeVersionID: target.ID, Reason: reason, OccurredAt: now,
+		}),
+	}); err != nil {
+		return cur, err
+	}
 	if err := s.audit.Record(ctx, q, audit.Entry{
 		TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "fallbackCustomImage", ResourceType: "instance", ResourceID: inst.ID,
 		Params: map[string]any{"custom_image_id": imageID, "runtime_version_id": target.ID, "reason": reason},

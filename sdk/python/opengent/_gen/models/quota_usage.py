@@ -1,5 +1,14 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, BinaryIO, Generator, Optional, TextIO, TypeVar
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    BinaryIO,
+    Generator,
+    Optional,
+    TextIO,
+    TypeVar,
+    Union,
+)
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -19,6 +28,7 @@ class QuotaUsage:
             cpu_millis (int):
             memory_bytes (int):
             disk_bytes (int):
+            custom_images (Union[Unset, int]): 自定义镜像数（租户：全部镜像；项目：项目自用镜像）；成员配额中省略
      """
 
     instances: int
@@ -26,6 +36,7 @@ class QuotaUsage:
     cpu_millis: int
     memory_bytes: int
     disk_bytes: int
+    custom_images: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -43,6 +54,8 @@ class QuotaUsage:
 
         disk_bytes = self.disk_bytes
 
+        custom_images = self.custom_images
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -53,6 +66,8 @@ class QuotaUsage:
             "memory_bytes": memory_bytes,
             "disk_bytes": disk_bytes,
         })
+        if custom_images is not UNSET:
+            field_dict["custom_images"] = custom_images
 
         return field_dict
 
@@ -71,12 +86,15 @@ class QuotaUsage:
 
         disk_bytes = d.pop("disk_bytes")
 
+        custom_images = d.pop("custom_images", UNSET)
+
         quota_usage = cls(
             instances=instances,
             running_instances=running_instances,
             cpu_millis=cpu_millis,
             memory_bytes=memory_bytes,
             disk_bytes=disk_bytes,
+            custom_images=custom_images,
         )
 
 

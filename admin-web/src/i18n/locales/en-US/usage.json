@@ -26,7 +26,9 @@
     "memory": "Memory GiB-hours",
     "storage": "Storage GiB-hours",
     "snapshots": "Snapshot storage GiB-hours",
-    "wakes": "Wake count"
+    "wakes": "Wake count",
+    "imageBuild": "Image build minutes",
+    "imageStorage": "Image storage GiB-hours"
   },
   "totals": "Usage totals",
   "allProjects": "All projects",
@@ -44,5 +46,6 @@
   "scopes": {
     "tenant": "Tenant machines",
     "platform": "Platform pool"
-  }
+  },
+  "imageNote": "Image build minutes include automatic rebuilds; grouped by instance, image build and storage rows show the image name with the build or image ID as key."
 }

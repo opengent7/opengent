@@ -425,15 +425,8 @@ func (s *CustomImageService) Create(ctx context.Context, in CreateCustomImageInp
 		if err != nil {
 			return err
 		}
-		if limit := view.Quotas.CustomImages; limit != nil {
-			n, err := q.CountCustomImages(ctx, a.tenantID)
-			if err != nil {
-				return err
-			}
-			if n >= *limit {
-				return errs.New(errs.CodeQuotaExceeded, "custom image limit reached").
-					WithDetails(map[string]any{"scope": "tenant", "quota": "custom_images", "limit": *limit})
-			}
+		if err := checkCustomImageQuota(ctx, q, a.tenantID, in.ProjectID, view.Quotas.CustomImages); err != nil {
+			return err
 		}
 		autoRebuild := true
 		if in.AutoRebuild != nil {
@@ -943,4 +936,42 @@ func (s *CustomImageService) GetBuild(ctx context.Context, buildID string) (Cust
 		return CustomImageBuildView{}, fmt.Errorf("get build %s: %w", buildID, err)
 	}
 	return out, nil
+}
+
+// checkCustomImageQuota 校验能否再创建一个镜像：租户级上限（套餐，全部镜像）与项目级上限（项目配额 custom_images，只计
+// 该项目的项目自用镜像；租户公用镜像不受项目配额限制）。
+func checkCustomImageQuota(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, tenantLimit *int64) error {
+	if tenantLimit != nil {
+		n, err := q.CountCustomImages(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		if domain.CustomImageLimitExceeded(n, tenantLimit) {
+			return errs.New(errs.CodeQuotaExceeded, "custom image limit reached").
+				WithDetails(map[string]any{"scope": "tenant", "quota": "custom_images", "limit": *tenantLimit})
+		}
+	}
+	if projectID == "" {
+		return nil
+	}
+	project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID})
+	if err != nil {
+		return err
+	}
+	limits, err := domain.ParseLimits(project.QuotaOverrides)
+	if err != nil {
+		return fmt.Errorf("project %s quota: %w", projectID, err)
+	}
+	if limits.CustomImages == nil {
+		return nil
+	}
+	n, err := q.CountProjectCustomImages(ctx, sqlc.CountProjectCustomImagesParams{TenantID: tenantID, ProjectID: projectID})
+	if err != nil {
+		return err
+	}
+	if domain.CustomImageLimitExceeded(n, limits.CustomImages) {
+		return errs.New(errs.CodeQuotaExceeded, "project custom image limit reached").
+			WithDetails(map[string]any{"scope": "project", "project_id": projectID, "quota": "custom_images", "limit": *limits.CustomImages})
+	}
+	return nil
 }

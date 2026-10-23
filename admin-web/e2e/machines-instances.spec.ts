@@ -95,6 +95,9 @@ test.describe("machines", () => {
     await expect(page.getByRole("button", { name: "生成安装命令" })).toHaveCount(0);
     await page.getByRole("button", { name: "重新校验" }).click();
     await expect(page.getByText("校验通过（v1.31.2）")).toBeVisible();
+    // 不影响健康的告警：隧道组件缺少 og-registry 权限，提示重新执行 RBAC 清单（第 86 项）。
+    await expect(page.getByText("自定义镜像的实例无法在该集群启动")).toBeVisible();
+    await expect(page.getByText(/重新获取 RBAC 清单并在集群中执行/)).toBeVisible();
 
     // 在线轮换：新凭据未通过校验时继续使用原凭据，并列出新凭据缺少的权限。
     await page.getByRole("button", { name: "更换凭据" }).click();
