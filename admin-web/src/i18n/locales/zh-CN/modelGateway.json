@@ -352,14 +352,13 @@
     }
   },
   "compat": {
-    "blockedTitle": "未放行成员流量（BLOCKED）",
     "supportedTitle": "兼容版本",
     "version": "已验证的后端版本：{version}。其他版本未经验证。",
     "unsupported": "不支持经此连接管理账户、用量与费用，请在外部平台维护（模型列表可在添加模型时从上游获取）。",
-    "reasons": {
-      "cliproxyapi": "原因：CLIProxyAPI 在上游出错时把上游错误正文写到标准输出，且无配置可关。仅用于开发与隔离验证。",
-      "new-api": "原因：New API 把上游错误消息与非 JSON 错误体写到标准输出，且无配置可关。仅用于开发与隔离验证。",
-      "sub2api": "原因：Sub2API 把上游错误正文写入日志与其 ops_system_logs 表；真实冒烟尚未运行。仅用于开发与隔离验证。"
+    "known": {
+      "cliproxyapi": "已知：上游出错时 CLIProxyAPI 会把上游错误文本写到它自己的标准输出（无配置可关）。建议按部署条件关闭请求日志与日志文件。",
+      "new-api": "已知：上游出错时 New API 会把上游错误消息与非 JSON 错误体写到它自己的标准输出（无配置可关）；提示词与回答不写入。建议 DEBUG=false、ERROR_LOG_ENABLED=false。",
+      "sub2api": "已知：上游出错时 Sub2API 会把上游错误文本写到它自己的标准输出与 ops_system_logs 表（无配置可关）；提示词与回答不写入。Sub2API 由运维方按需启用（Compose profile sub2api / Helm sub2api.enabled）。"
     }
   }
 }

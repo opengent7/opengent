@@ -24,7 +24,8 @@
 //     unsupported，也从不接收管理凭据；推理 Key 可读的 /v1/usage 与 /v1/sub2api/billing 同样不调用。
 //
 // 部署前提与正文日志结论见 plan §2.4：Sub2API 0.2.16 在上游错误路径无条件把上游错误正文（前 1000 字节）写入错误级
-// 日志，并经 ops 系统日志落到它自己的 PostgreSQL，没有配置项可以关闭；处理方式确认前只做开发与隔离验证。
+// 日志，并经 ops 系统日志落到它自己的 PostgreSQL，没有配置项可以关闭；产品负责人 2026-10-22 接受这一已知情况，
+// 由运维方选择启用（Compose profile sub2api、Helm sub2api.enabled）后放行成员流量。
 // 内层的账户切换上限 gateway.max_account_switches 建议设为 1（外层失败切换由 OpenGent 负责）。
 package sub2api
 

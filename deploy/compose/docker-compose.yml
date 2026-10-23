@@ -75,6 +75,88 @@ services:
       timeout: 3s
       retries: 20
 
+  # 可选的 Sub2API（模型网关的外部后端，plugin_key=sub2api；LGPL-3.0，作为独立服务运行、不修改）：
+  #   docker compose --profile sub2api up -d sub2api
+  # 数据放在平台 PostgreSQL 实例上的独立数据库 sub2api（专用角色 sub2api，由 sub2api-db-init 以平台库所有者身份幂等创建；Sub2API 的迁移
+  # 写死 public schema，不能放进平台库的 schema），平台库、RLS 与 opengent_app 不变。Gateway 以 http://sub2api:8080 访问。
+  # 部署条件与已知的上游错误正文日志见 docs/runtime/ops-deploy-compose.md"Sub2API（可选）"。
+  sub2api-db-init:
+    profiles: [sub2api]
+    image: postgres:16-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: ${OPENGENT_DB_USER:-opengent}
+      PGPASSWORD: ${OPENGENT_DB_PASSWORD:-}
+      PGDATABASE: ${OPENGENT_DB_NAME:-opengent}
+      # 未启用 profile 时 Compose 也会插值本文件，所以这里不用 :?，必填项由 init-db.sh 检查（失败时 sub2api 不启动）。
+      SUB2API_DB_PASSWORD: ${OPENGENT_SUB2API_DB_PASSWORD:-}
+      SUB2API_REQUIRED_REDIS_PASSWORD: ${OPENGENT_SUB2API_REDIS_PASSWORD:-}
+      SUB2API_REQUIRED_ADMIN_PASSWORD: ${OPENGENT_SUB2API_ADMIN_PASSWORD:-}
+      SUB2API_REQUIRED_JWT_SECRET: ${OPENGENT_SUB2API_JWT_SECRET:-}
+    volumes:
+      # 与 Helm Chart 共用同一个脚本。
+      - ../helm/opengent/files/sub2api-init-db.sh:/init-db.sh:ro
+    command: ["sh", "/init-db.sh"]
+    restart: "no"
+
+  sub2api-redis:
+    profiles: [sub2api]
+    image: valkey/valkey:8.1-alpine@sha256:081c2f5cb575efc901aa80ff9cdbd1ec6a301682fd35e1ebb4b0990a4a4a8507
+    command: ["valkey-server", "--requirepass", "${OPENGENT_SUB2API_REDIS_PASSWORD:-}", "--appendonly", "yes"]
+    environment:
+      REDISCLI_AUTH: ${OPENGENT_SUB2API_REDIS_PASSWORD:-}
+    volumes:
+      - sub2api-redis:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  sub2api:
+    profiles: [sub2api]
+    image: weishaw/sub2api:0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c
+    depends_on:
+      sub2api-db-init:
+        condition: service_completed_successfully
+      sub2api-redis:
+        condition: service_healthy
+    environment:
+      AUTO_SETUP: "true"
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8080"
+      SERVER_MODE: release
+      TZ: UTC
+      DATABASE_HOST: postgres
+      DATABASE_PORT: "5432"
+      DATABASE_USER: sub2api
+      DATABASE_PASSWORD: ${OPENGENT_SUB2API_DB_PASSWORD:-}
+      DATABASE_DBNAME: sub2api
+      DATABASE_SSLMODE: disable
+      REDIS_HOST: sub2api-redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${OPENGENT_SUB2API_REDIS_PASSWORD:-}
+      ADMIN_EMAIL: ${OPENGENT_SUB2API_ADMIN_EMAIL:-admin@sub2api.local}
+      ADMIN_PASSWORD: ${OPENGENT_SUB2API_ADMIN_PASSWORD:-}
+      JWT_SECRET: ${OPENGENT_SUB2API_JWT_SECRET:-}
+      # 部署条件（plan-model-gateway-plugins §2.4）：不写 ops 错误详情与日志文件；内层账户切换交给 OpenGent。
+      # Prompt Audit 是 Sub2API 控制台中的设置，默认关闭，保持关闭。
+      GATEWAY_LOG_UPSTREAM_ERROR_BODY: "false"
+      OPS_ENABLED: "false"
+      LOG_OUTPUT_TO_FILE: "false"
+      GATEWAY_MAX_ACCOUNT_SWITCHES: "1"
+      # 账户的上游地址由 Sub2API 管理员填写；需要限制时打开白名单（SECURITY_URL_ALLOWLIST_*）。
+      SECURITY_URL_ALLOWLIST_ENABLED: ${OPENGENT_SUB2API_URL_ALLOWLIST_ENABLED:-false}
+    ports:
+      # Sub2API 控制台与推理 API；只绑定本机，管理员在这里完成合规确认并建 group / 账户 / 推理 Key。
+      - "127.0.0.1:${OPENGENT_SUB2API_PORT:-18080}:8080"
+    volumes:
+      - sub2api:/app/data
+    restart: unless-stopped
+
   # 本地镜像仓库：Runtime 版本必须固定 digest，本机构建的 Runtime 镜像推送到这里后登记（make runtime-image-push）。
   registry:
     image: registry:2
@@ -223,6 +305,8 @@ volumes:
   platform:
   registry:
   node:
+  sub2api:
+  sub2api-redis:
   # 出站策略卷：Node Agent 写入，opengent-egress 容器只读挂载，卷名固定以便 Node Agent 按名称挂载给代理。
   egress:
     name: ${OPENGENT_EGRESS_VOLUME:-opengent-egress}

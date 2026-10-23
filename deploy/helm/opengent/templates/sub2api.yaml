@@ -1,0 +1,235 @@
+{{- if .Values.sub2api.enabled }}
+{{- $fullname := include "opengent.fullname" . }}
+{{- $name := printf "%s-sub2api" $fullname }}
+{{- $bundledDB := not .Values.sub2api.database.host }}
+{{- if and $bundledDB (or (not .Values.postgresql.enabled) .Values.database.url) }}
+{{- fail "sub2api.enabled: set sub2api.database.host (and create the role / database, see ops-deploy-helm.md) when the bundled PostgreSQL is not used" }}
+{{- end }}
+{{- $secretName := .Values.sub2api.existingSecret | default $name }}
+{{- if not .Values.sub2api.existingSecret }}
+{{- $old := (lookup "v1" "Secret" .Release.Namespace $name).data | default dict }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sub2api
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  db-password: {{ get $old "db-password" | default (randAlphaNum 32 | b64enc) }}
+  redis-password: {{ get $old "redis-password" | default (randAlphaNum 32 | b64enc) }}
+  admin-password: {{ get $old "admin-password" | default (randAlphaNum 24 | b64enc) }}
+  jwt-secret: {{ get $old "jwt-secret" | default (randAlphaNum 48 | b64enc) }}
+---
+{{- end }}
+{{- if $bundledDB }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-init
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sub2api
+data:
+  init-db.sh: |
+    {{- .Files.Get "files/sub2api-init-db.sh" | nindent 4 }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sub2api
+spec:
+  selector:
+    {{- include "opengent.selector" . | nindent 4 }}
+    app.kubernetes.io/component: sub2api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sub2api
+spec:
+  serviceName: {{ $name }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "opengent.selector" . | nindent 6 }}
+      app.kubernetes.io/component: sub2api
+  template:
+    metadata:
+      labels:
+        {{- include "opengent.selector" . | nindent 8 }}
+        app.kubernetes.io/component: sub2api
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        # Valkey 以 999 运行，PVC 需要对它可写。
+        fsGroup: 999
+      {{- if $bundledDB }}
+      initContainers:
+        # 以平台库所有者身份在自带 PostgreSQL 上幂等建立专用角色与数据库（与 Compose 的 sub2api-db-init 同一脚本）。
+        - name: db-init
+          image: {{ .Values.postgresql.image }}
+          command: ["sh", "/scripts/init-db.sh"]
+          env:
+            - name: PGHOST
+              value: {{ $fullname }}-postgresql
+            - name: PGUSER
+              value: opengent
+            - name: PGDATABASE
+              value: opengent
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "opengent.secretName" . }}
+                  key: postgres-password
+            - name: SUB2API_DB_USER
+              value: {{ .Values.sub2api.database.user | quote }}
+            - name: SUB2API_DB_NAME
+              value: {{ .Values.sub2api.database.name | quote }}
+            - name: SUB2API_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: db-password
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 70
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: init
+              mountPath: /scripts
+              readOnly: true
+      {{- end }}
+      containers:
+        - name: sub2api
+          image: {{ .Values.sub2api.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: AUTO_SETUP
+              value: "true"
+            - name: SERVER_HOST
+              value: 0.0.0.0
+            - name: SERVER_PORT
+              value: "8080"
+            - name: SERVER_MODE
+              value: release
+            - name: TZ
+              value: UTC
+            - name: DATABASE_HOST
+              value: {{ .Values.sub2api.database.host | default (printf "%s-postgresql" $fullname) | quote }}
+            - name: DATABASE_PORT
+              value: {{ .Values.sub2api.database.port | quote }}
+            - name: DATABASE_USER
+              value: {{ .Values.sub2api.database.user | quote }}
+            - name: DATABASE_DBNAME
+              value: {{ .Values.sub2api.database.name | quote }}
+            - name: DATABASE_SSLMODE
+              value: {{ .Values.sub2api.database.sslmode | quote }}
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: db-password
+            - name: REDIS_HOST
+              value: 127.0.0.1
+            - name: REDIS_PORT
+              value: "6379"
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: redis-password
+            - name: ADMIN_EMAIL
+              value: {{ .Values.sub2api.adminEmail | quote }}
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: admin-password
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: jwt-secret
+            # 部署条件（plan-model-gateway-plugins §2.4）：不写 ops 错误详情与日志文件；内层账户切换交给 OpenGent。
+            # Prompt Audit 是 Sub2API 控制台中的设置，默认关闭，保持关闭。
+            - name: GATEWAY_LOG_UPSTREAM_ERROR_BODY
+              value: "false"
+            - name: OPS_ENABLED
+              value: "false"
+            - name: LOG_OUTPUT_TO_FILE
+              value: "false"
+            - name: GATEWAY_MAX_ACCOUNT_SWITCHES
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.sub2api.resources | nindent 12 }}
+          volumeMounts:
+            # AUTO_SETUP 每次启动按环境变量重写配置（迁移与管理员初始化是幂等的），不需要持久化。
+            - name: app-data
+              mountPath: /app/data
+        - name: valkey
+          image: {{ .Values.sub2api.redisImage }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["valkey-server"]
+          args: ["--bind", "127.0.0.1", "--requirepass", "$(REDIS_PASSWORD)", "--appendonly", "yes"]
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: redis-password
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: redis-data
+              mountPath: /data
+      volumes:
+        - name: app-data
+          emptyDir: {}
+        {{- if $bundledDB }}
+        - name: init
+          configMap:
+            name: {{ $name }}-init
+        {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: redis-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.sub2api.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.sub2api.storage }}
+{{- end }}

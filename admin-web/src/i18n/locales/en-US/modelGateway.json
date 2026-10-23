@@ -352,14 +352,13 @@
     }
   },
   "compat": {
-    "blockedTitle": "Not cleared for member traffic (BLOCKED)",
     "supportedTitle": "Compatible version",
     "version": "Verified backend version: {version}. Other versions are not verified.",
     "unsupported": "Accounts, usage and cost cannot be managed through this connection; maintain them on the external platform (the model list can be fetched from upstream when adding a model).",
-    "reasons": {
-      "cliproxyapi": "Reason: CLIProxyAPI writes upstream error bodies to stdout on upstream errors, with no option to turn it off. Use only for development and isolated testing.",
-      "new-api": "Reason: New API writes upstream error messages and non-JSON error bodies to stdout, with no option to turn it off. Use only for development and isolated testing.",
-      "sub2api": "Reason: Sub2API writes upstream error bodies to its logs and its ops_system_logs table; the live smoke test has not run. Use only for development and isolated testing."
+    "known": {
+      "cliproxyapi": "Known: on upstream errors CLIProxyAPI writes the upstream error text to its own stdout (cannot be turned off). Keep request logging and log files off as recommended.",
+      "new-api": "Known: on upstream errors New API writes upstream error messages and non-JSON error bodies to its own stdout (cannot be turned off); prompts and answers are not written. DEBUG=false and ERROR_LOG_ENABLED=false are recommended.",
+      "sub2api": "Known: on upstream errors Sub2API writes the upstream error text to its own stdout and its ops_system_logs table (cannot be turned off); prompts and answers are not written. Sub2API is deployed on demand by the operator (Compose profile sub2api / Helm sub2api.enabled)."
     }
   }
 }
