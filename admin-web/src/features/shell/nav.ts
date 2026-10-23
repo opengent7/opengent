@@ -5,6 +5,7 @@ import {
   BotMessageSquareIcon,
   Building2Icon,
   CableIcon,
+  ContainerIcon,
   CpuIcon,
   FolderKanbanIcon,
   GaugeIcon,
@@ -42,6 +43,7 @@ export type TenantRoute =
   | "/t/$tenantSlug/agents"
   | "/t/$tenantSlug/capabilities"
   | "/t/$tenantSlug/config/instance-classes"
+  | "/t/$tenantSlug/config/custom-images"
   | "/t/$tenantSlug/config/lifecycle"
   | "/t/$tenantSlug/config/quotas"
   | "/t/$tenantSlug/config/model-providers"
@@ -118,6 +120,12 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         to: "/t/$tenantSlug/config/instance-classes",
         icon: SlidersHorizontalIcon,
         action: "config.view",
+      },
+      {
+        key: "customImages",
+        to: "/t/$tenantSlug/config/custom-images",
+        icon: ContainerIcon,
+        action: "custom_images.view",
       },
       {
         key: "lifecycle",

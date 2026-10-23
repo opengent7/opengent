@@ -46,6 +46,9 @@ const ALL: Action[] = [
   "capabilities.view",
   "config.view",
   "model_gateway.manage",
+  "custom_images.view",
+  "custom_image.manage",
+  "custom_image.approve",
   "usage.view",
   "resource_usage.view",
   "audit.view",
@@ -70,7 +73,7 @@ const cases: { name: string; access: TenantAccess | null; visible: Action[]; man
     {
       name: "project admin",
       access: tenantAccess(me({ role: "member" }), tenant, projects),
-      visible: ["projects.view", "usage.view", "resource_usage.view"],
+      visible: ["projects.view", "custom_images.view", "usage.view", "resource_usage.view"],
       manages: ["prj_1"],
     },
     {
@@ -118,6 +121,24 @@ describe("can", () => {
     const a = tenantAccess(me({ role: "auditor" }), tenant, [])!;
     expect(can(a, "usage.view")).toBe(true);
     expect(can(a, "resource_usage.view")).toBe(false);
+  });
+});
+
+describe("custom images", () => {
+  it("lets a project admin manage only images of managed projects and never approve", () => {
+    const a = tenantAccess(me({ role: "member" }), tenant, projects)!;
+    expect(can(a, "custom_images.view")).toBe(true);
+    expect(can(a, "custom_image.manage")).toBe(false);
+    expect(can(a, "custom_image.manage", { projectId: "prj_1" })).toBe(true);
+    expect(can(a, "custom_image.manage", { projectId: "prj_2" })).toBe(false);
+    expect(can(a, "custom_image.approve", { projectId: "prj_1" })).toBe(false);
+  });
+
+  it("lets a tenant admin manage tenant images and approve revisions", () => {
+    const a = tenantAccess(me({ role: "tenant_admin" }), tenant, [])!;
+    expect(can(a, "custom_image.manage")).toBe(true);
+    expect(can(a, "custom_image.manage", { projectId: "prj_3" })).toBe(true);
+    expect(can(a, "custom_image.approve")).toBe(true);
   });
 });
 

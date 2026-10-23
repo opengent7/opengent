@@ -1,0 +1,86 @@
+import { useTranslation } from "react-i18next";
+
+import { Badge } from "~/components/ui/badge";
+import type { CustomImageSpec } from "~/features/custom-images/api";
+
+type SpecSummaryProps = { spec: CustomImageSpec };
+
+/** 只读的规范内容：包清单、PATH、环境变量、文件与构建命令。 */
+export function SpecSummary({ spec }: SpecSummaryProps) {
+  const { t } = useTranslation("customImages");
+  const lists = [
+    { key: "apt", items: spec.apt ?? [] },
+    { key: "npm", items: spec.npm ?? [] },
+    { key: "pip", items: spec.pip ?? [] },
+    { key: "pathPrepend", items: spec.path_prepend ?? [] },
+  ] as const;
+  const env = Object.entries(spec.env ?? {});
+  const files = spec.files ?? [];
+  const run = spec.run ?? [];
+  const empty =
+    lists.every((l) => l.items.length === 0) && !env.length && !files.length && !run.length;
+  if (empty) return <p className="text-sm text-muted-foreground">{t("spec.empty")}</p>;
+  return (
+    <dl className="grid grid-cols-1 gap-x-6 gap-y-4 text-sm md:grid-cols-[10rem_1fr]">
+      {lists
+        .filter((l) => l.items.length > 0)
+        .map((l) => (
+          <div key={l.key} className="contents">
+            <dt className="text-muted-foreground">{t(`spec.${l.key}`)}</dt>
+            <dd className="flex flex-wrap gap-1.5">
+              {l.items.map((x) => (
+                <Badge key={x} variant="outline" className="font-mono">
+                  {x}
+                </Badge>
+              ))}
+            </dd>
+          </div>
+        ))}
+      {env.length > 0 ? (
+        <div className="contents">
+          <dt className="text-muted-foreground">{t("spec.env")}</dt>
+          <dd className="flex flex-col gap-1 font-mono text-xs">
+            {env.map(([k, v]) => (
+              <span key={k} className="break-all">
+                {k}={v}
+              </span>
+            ))}
+          </dd>
+        </div>
+      ) : null}
+      {files.length > 0 ? (
+        <div className="contents">
+          <dt className="text-muted-foreground">{t("spec.files")}</dt>
+          <dd className="flex flex-col gap-2">
+            {files.map((f) => (
+              <details key={f.path} className="rounded-md border px-3 py-2">
+                <summary className="cursor-pointer font-mono text-xs">
+                  {f.path} <span className="text-muted-foreground">{f.mode ?? "0644"}</span>
+                </summary>
+                <pre className="mt-2 max-h-48 overflow-auto rounded bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
+                  {f.content}
+                </pre>
+              </details>
+            ))}
+          </dd>
+        </div>
+      ) : null}
+      {run.length > 0 ? (
+        <div className="contents">
+          <dt className="text-muted-foreground">{t("spec.run")}</dt>
+          <dd className="flex flex-col gap-1.5">
+            {run.map((cmd, i) => (
+              <pre
+                // oxlint-disable-next-line react/no-array-index-key -- 构建命令可以重复，顺序即身份。
+                key={i}
+                className="overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap"
+              >
+                {cmd}
+              </pre>
+            ))}
+          </dd>
+        </div>
+      ) : null}
+    </dl>
+  );
+}

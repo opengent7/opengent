@@ -1,8 +1,8 @@
 # 自定义镜像构建机运维
 
 > 状态：有效
-> 最后核对：2026-10-23（基线提交 19e8520；自定义镜像 CI3：Docker 构建机、一次性 rootless BuildKit、日志、取消与超时、构建分钟）
-> 关联代码：server/internal/service/custom_image_build.go、server/internal/domain/image_build.go、server/internal/nodeagent/build.go、server/internal/provider/docker/build.go、server/internal/store/migrations/20261023180000_custom_image_build_pipeline.sql、server/internal/lifecycle/queue.go、server/proto/tunnel/v1/tunnel.proto
+> 最后核对：2026-10-23（CI6a：Admin Web 机器详情中的构建机设置；基线提交 19e8520；自定义镜像 CI3：Docker 构建机、一次性 rootless BuildKit、日志、取消与超时、构建分钟）
+> 关联代码：admin-web/src/features/machines/components/BuilderCard.tsx、server/internal/service/custom_image_build.go、server/internal/domain/image_build.go、server/internal/nodeagent/build.go、server/internal/provider/docker/build.go、server/internal/store/migrations/20261023180000_custom_image_build_pipeline.sql、server/internal/lifecycle/queue.go、server/proto/tunnel/v1/tunnel.proto
 
 自定义镜像（PRD §9.6，D-081）的构建在**构建机**上进行：超级管理员登记的 Docker 机器，运行普通的 Node Agent，不运行实例。方案见 `docs/design/plan-custom-images.md` 第四节；本文是部署与排障。
 
@@ -17,8 +17,8 @@
 ## 登记构建机
 
 1. 超级管理员在资源池租户（`X-OpenGent-Tenant: platform-pool`）中创建 Docker 机器并按向导安装 Node Agent（与普通 Docker 机器相同，出站代理模式与宿主机防火墙保持默认）。
-2. `PATCH /targets/{target}`，body `{"role": "builder"}`：只有超级管理员可以设置，只接受资源池中的 Docker 机器，机器上仍有实例时返回 `INVALID_STATE`。构建机不再参与实例调度（调度查询排除 `role = builder`），也不应分配给租户。
-3. 多租户部署在构建机上安装 gVisor（`runsc` 注册为 Docker 运行时）；节点上报运行时后才会被选中。单租户部署可以改为在租户机器上设置 `{"build_enabled": true}`（同样只限超级管理员，并需要 `ALLOW_TENANT_BUILDERS`）。
+2. Admin Web 平台区"资源池"→ 机器详情 →"设置"中的"自定义镜像构建机"选择"构建机"，或直接调用 `PATCH /targets/{target}`，body `{"role": "builder"}`：只有超级管理员可以设置，只接受资源池中的 Docker 机器，机器上仍有实例时返回 `INVALID_STATE`。构建机不再参与实例调度（调度查询排除 `role = builder`），也不应分配给租户。
+3. 多租户部署在构建机上安装 gVisor（`runsc` 注册为 Docker 运行时）；节点上报运行时后才会被选中。单租户部署可以改为在租户机器上设置 `{"build_enabled": true}`（超级管理员在该租户的机器详情"设置"中打开"兼作本租户的构建机"；同样只限超级管理员，并需要 `ALLOW_TENANT_BUILDERS`）。
 
 调度：控制面的 River 周期任务 `image_build_sweep`（15 秒，新构建排队后立即执行一次）按创建顺序派发排队中的构建：每租户不超过并发上限；选择同架构、满足沙箱要求、还有容量（按 CPU / 内存可容纳的构建数）的在线节点，进行中构建最少者优先；没有可用构建机时构建留在 `queued`。
 

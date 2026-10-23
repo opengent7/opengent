@@ -1,0 +1,262 @@
+{
+  "create": "新建镜像",
+  "createHelp": "以平台 Runtime 镜像为基础追加内容；平台按规范渲染 Dockerfile，入口、用户与平台组件保持不变。",
+  "created": "已创建镜像（修订 1）",
+  "saved": "已保存",
+  "deleted": "已删除镜像",
+  "deleteTitle": "删除自定义镜像",
+  "deleteDescription": "删除 {name} 及其全部修订与构建记录，仓库中的产物由回收任务清理。仍有实例使用时不能删除。",
+  "search": "搜索名称或 key",
+  "yes": "是",
+  "no": "否",
+  "unpublished": "未发布",
+  "published": "已发布",
+  "revisionPublished": "已发布 r{n}",
+  "revisionLatest": "最新 r{n}",
+  "revisionN": "r{n}",
+  "revisionTitle": "修订 {n}",
+  "pendingCount": "{count, plural, other {# 个修订待审批}}",
+  "basics": "基本信息",
+  "specTitle": "规范",
+  "specHelp": "按类别填写要追加的内容。平台确定性地渲染 Dockerfile，不开放自由的 Dockerfile 指令。",
+  "specViewHelp": "当前最新修订的规范。修订不可变，修改规范会生成新修订。",
+  "editSpec": "编辑规范",
+  "dockerfileReadOnly": "平台按规范渲染（只读），末尾的平台封口不可编辑。",
+  "newRevision": "新修订",
+  "newRevisionHelp": "以最新修订为起点修改，保存后生成新修订。",
+  "newRevisionHelpProject": "以最新修订为起点修改，保存后生成新修订；项目自用镜像的新修订需要租户管理员审批后才能发布。",
+  "saveRevision": "保存为新修订",
+  "revisionCreated": "已保存为修订 {n}",
+  "revisionCreatedPending": "已保存为修订 {n}，等待租户管理员审批",
+  "keyHelp": "租户内唯一，小写字母、数字与连字符（1–63 个字符），创建后不能修改，会成为镜像仓库路径的一部分。",
+  "autoRebuildHelp": "平台发布新的 Runtime 版本时自动为已发布修订重建。",
+  "pickProject": "选择项目",
+  "settingsHelp": "规范之外的设置；修改规范请在“规范”标签页保存新修订。",
+  "view": "查看",
+  "buildTitle": "构建",
+  "buildInfo": "构建信息",
+  "strippedFiles": "已去除 setuid / setgid 或文件能力的文件",
+  "builtNotice": {
+    "title": "产物已推送，等待扫描与验证",
+    "description": "镜像已构建并按 digest 推送到平台仓库的临时标签。漏洞扫描、验证与发布上线后才会出现在这里。"
+  },
+  "emptyRevisions": "还没有修订",
+  "emptyBuilds": {
+    "title": "还没有构建",
+    "description": "选择修订与 Runtime 版本发起一次构建。"
+  },
+  "fields": {
+    "name": "名称",
+    "key": "Key",
+    "scope": "范围",
+    "project": "项目",
+    "status": "状态",
+    "revision": "修订",
+    "autoRebuild": "随 Runtime 自动重建",
+    "updatedAt": "更新时间",
+    "description": "说明",
+    "allowedProjects": "可用项目",
+    "approval": "审批",
+    "specHash": "规范摘要",
+    "createdAt": "创建时间",
+    "reviewedAt": "审批时间",
+    "build": "构建",
+    "runtime": "Runtime 版本",
+    "trigger": "触发方式",
+    "addedBytes": "新增大小",
+    "duration": "耗时",
+    "platform": "架构",
+    "baseImage": "基础镜像",
+    "imageRef": "产物镜像",
+    "startedAt": "开始时间",
+    "finishedAt": "结束时间"
+  },
+  "scope": {
+    "tenant": "租户公用",
+    "project": "项目自用",
+    "projectOf": "项目自用 · {name}",
+    "tenantHelp": "租户管理员维护，可限定可用项目；修订无需审批。",
+    "projectHelp": "只供该项目使用；项目管理员提交的修订需要租户管理员审批后才能发布。"
+  },
+  "filters": {
+    "allProjects": "全部项目",
+    "allScopes": "全部范围",
+    "allStatuses": "全部状态",
+    "clear": "清除筛选"
+  },
+  "empty": {
+    "title": "还没有自定义镜像",
+    "description": "在平台 Runtime 镜像上追加系统包、语言包与工具，供成员实例使用。",
+    "filtered": "没有符合筛选条件的镜像"
+  },
+  "tabs": {
+    "spec": "规范",
+    "revisions": "修订",
+    "builds": "构建",
+    "settings": "设置"
+  },
+  "spec": {
+    "apt": "系统包（apt）",
+    "aptPlaceholder": "postgresql-client\nopenjdk-21-jdk-headless",
+    "aptHelp": "每行一个 Debian 包，可写 包名=版本，最多 100 个。换源请用文件写入 /etc/apt/sources.list.d/。",
+    "npm": "全局 npm 包",
+    "npmPlaceholder": "pnpm@9.15.0",
+    "npmHelp": "每行一个，必须带版本：name@version 或 @scope/name@version，最多 50 个；不接受 git、URL 与本地路径。",
+    "pip": "pip 包",
+    "pipPlaceholder": "poetry==1.8.3",
+    "pipHelp": "每行一个：name 或 name==version（可带 [extras]），最多 50 个；不接受 URL 与 -- 参数。",
+    "pathPrepend": "PATH 前置目录",
+    "pathPrependPlaceholder": "/opt/tools/bin",
+    "pathPrependHelp": "每行一个绝对路径，加在平台包装脚本目录之后；不能位于家目录、/workspace、/tmp 与 /run。",
+    "env": "环境变量",
+    "envHelp": "写入登录 shell 的 profile 脚本（终端与 Agent 可见）。PATH、代理、Agent 与模型供应商相关的变量由平台保留；不要在这里放密钥。",
+    "envName": "第 {n} 个变量的名称",
+    "envValue": "第 {n} 个变量的值",
+    "removeEnv": "移除第 {n} 个变量",
+    "addEnv": "添加变量",
+    "files": "文件",
+    "filesHelp": "写入镜像的文本文件（合计不超过 1 MiB）。不能写入平台组件、用户条目与挂载点；疑似密钥的内容会被拒绝。",
+    "filePath": "第 {n} 个文件的路径",
+    "fileMode": "第 {n} 个文件的权限",
+    "fileContent": "第 {n} 个文件的内容",
+    "removeFile": "移除第 {n} 个文件",
+    "addFile": "添加文件",
+    "run": "构建命令",
+    "runHelp": "每条命令以 root 在 bash -eo pipefail 中执行，等价于一条 RUN，最多 30 条；网络按租户出站规则放行。",
+    "runCommand": "第 {n} 条命令",
+    "removeRun": "移除第 {n} 条命令",
+    "addRun": "添加命令",
+    "empty": "规范为空：镜像与平台 Runtime 镜像相同。"
+  },
+  "preview": {
+    "title": "渲染预览",
+    "rendering": "正在渲染",
+    "description": "平台按当前规范渲染的 Dockerfile（只读，不保存），输入停顿后自动更新。",
+    "valid": "规范有效",
+    "invalid": "{count, plural, other {# 处不符合要求}}",
+    "violations": "违规项",
+    "dockerfile": "Dockerfile",
+    "profileScript": "环境变量脚本（/etc/profile.d/50-opengent-image.sh）"
+  },
+  "validation": {
+    "key": "Key 只能包含小写字母、数字与连字符，以字母或数字开头，最长 63 个字符",
+    "name": "名称为 1–100 个字符",
+    "description": "说明最多 500 个字符",
+    "project": "请选择项目",
+    "reason": "原因为 1–500 个字符",
+    "apt": "无效的包名：{items}",
+    "npm": "需要 name@version 格式：{items}",
+    "pip": "无效的 pip 包：{items}",
+    "pathPrepend": "需要绝对路径：{items}",
+    "tooMany": "最多 {max} 项",
+    "envName": "变量名为大写字母、数字与下划线，不以数字开头，最长 64 个字符",
+    "envDuplicate": "变量名重复",
+    "envValue": "值最长 4 KiB",
+    "filePath": "需要绝对路径，只能包含字母、数字与 . _ @ + = , -",
+    "fileMode": "权限为三位八进制数，例如 0644",
+    "filesSize": "文件合计不能超过 1 MiB",
+    "runSize": "每条命令最长 4 KiB"
+  },
+  "review": {
+    "approve": "批准",
+    "reject": "驳回",
+    "approved": "已批准修订 {n}",
+    "rejected": "已驳回修订 {n}",
+    "approveTitle": "批准修订 {n}",
+    "approveDescription": "批准后该修订可以在构建、扫描与验证通过后发布到 {name}。镜像中的构建命令会以 root 在成员实例的镜像中执行，请确认来源可信。",
+    "rejectTitle": "驳回修订 {n}",
+    "rejectDescription": "驳回后该修订不能构建或发布，原因会显示给 {name} 的维护者。",
+    "reasonLabel": "驳回原因",
+    "reason": "原因：{reason}"
+  },
+  "build": {
+    "action": "构建",
+    "title": "构建 {name}",
+    "description": "在平台构建机上排队构建，进度见构建详情与日志。手动构建计入本月构建分钟。",
+    "submit": "开始构建",
+    "queued": "已排队构建修订 {n}",
+    "defaultRevision": "默认（已发布修订，没有时为最新修订）",
+    "revisionHelp": "被驳回的修订不能构建。",
+    "defaultRuntime": "平台默认版本",
+    "defaultRuntimeNamed": "平台默认版本（{version}）",
+    "runtimeHelp": "镜像以该 Runtime 版本的镜像（按 digest 固定）为基础。",
+    "openExisting": "查看进行中的构建"
+  },
+  "cancel": {
+    "action": "取消构建",
+    "title": "取消构建？",
+    "description": "构建 {id} 将被终止并清理，已产生的日志保留。进行中的构建要等构建机回报后才变为已取消。",
+    "done": "已取消构建",
+    "requested": "已请求取消，构建机清理后状态会更新"
+  },
+  "triggers": {
+    "manual": "手动",
+    "revision": "新修订",
+    "runtime_published": "Runtime 发布",
+    "runtime_blocked": "Runtime 拉黑",
+    "rescan": "重新扫描"
+  },
+  "duration": {
+    "minutes": "{m} 分 {s} 秒",
+    "seconds": "{s} 秒"
+  },
+  "logs": {
+    "title": "构建日志",
+    "description": "构建与扫描步骤的输出，保留 30 天。",
+    "autoScroll": "自动滚动",
+    "download": "下载",
+    "empty": "暂无日志",
+    "truncated": "日志超过上限，之后的输出已被丢弃。",
+    "phase": {
+      "loading": "加载中",
+      "live": "实时",
+      "reconnecting": "重新连接中",
+      "ended": "已结束",
+      "error": "无法读取"
+    }
+  },
+  "buildErrors": {
+    "generic": "构建失败",
+    "BUILD_TIMEOUT": "构建超时",
+    "BUILD_FAILED": "构建命令失败，详情见日志",
+    "PREPARE_FAILED": "准备构建上下文或拉取基础镜像失败",
+    "PUBLISH_FAILED": "推送产物失败",
+    "BUILDER_LOST": "构建机失联",
+    "QUOTA_EXCEEDED": "本月构建分钟已用尽",
+    "IMAGE_BASE_MODIFIED": "产物改动了基础镜像的层",
+    "IMAGE_TOO_LARGE": "新增层超过大小上限",
+    "BUILD_SERVICE_UNAVAILABLE": "构建服务未开启"
+  },
+  "errors": {
+    "save": {
+      "CONFLICT": "Key 已被本租户的其他镜像使用。",
+      "IMAGE_SPEC_INVALID": "规范不符合要求，请按下列位置修改。",
+      "QUOTA_EXCEEDED": "自定义镜像数量已达到租户配额。",
+      "PERMISSION_DENIED": "没有权限在该范围新建镜像。"
+    },
+    "revision": {
+      "IMAGE_SPEC_INVALID": "规范不符合要求，请按下列位置修改。"
+    },
+    "delete": {
+      "IMAGE_IN_USE": "{count, plural, =0 {仍有实例使用该镜像，不能删除。} other {仍有 # 个实例使用或待切换到该镜像，不能删除。}}"
+    },
+    "build": {
+      "BUILD_SERVICE_UNAVAILABLE": "部署未开启镜像构建服务，请联系平台管理员。",
+      "QUOTA_EXCEEDED": "本月构建分钟已用尽，下月恢复或联系管理员调整配额。",
+      "CONFLICT": "该修订在此 Runtime 版本上已有进行中的构建。",
+      "INVALID_STATE": "被驳回的修订不能构建。"
+    },
+    "cancel": {
+      "INVALID_STATE": "构建已经结束，不能取消。"
+    },
+    "review": {
+      "INVALID_STATE": "该修订已不在待审批状态，请刷新后查看。"
+    },
+    "render": {
+      "PERMISSION_DENIED": "只有租户管理员与项目管理员可以预览规范。"
+    },
+    "logs": {
+      "NOT_FOUND": "构建不存在，或日志已过保留期。"
+    }
+  }
+}

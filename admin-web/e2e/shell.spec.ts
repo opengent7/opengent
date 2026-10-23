@@ -13,6 +13,7 @@ const TENANT_MENU = [
   "Agent 版本",
   "Skill、MCP 与插件",
   "实例规格",
+  "自定义镜像",
   "生命周期策略",
   "配额",
   "模型供应商与密钥",
@@ -103,7 +104,7 @@ test.describe("menus by role", () => {
       persona: "projectAdmin",
       start: "./",
       url: /\/t\/acme\/projects$/,
-      items: ["项目", "Web", "用量"],
+      items: ["项目", "Web", "自定义镜像", "用量"],
     },
     { persona: "auditor", start: "./", url: /\/t\/acme\/audit$/, items: ["用量", "审计日志"] },
   ];

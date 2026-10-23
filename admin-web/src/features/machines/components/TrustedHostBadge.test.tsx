@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
   useNavigate: () => mocks.navigate,
+  // 不在租户路由中（访问上下文为空）：构建机设置只对超级管理员显示。
+  useMatch: () => undefined,
 }));
 
 vi.mock("~/features/machines/components/ConnectTargetWizard", () => ({

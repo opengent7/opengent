@@ -46,6 +46,7 @@ import { Route as AppTTenantSlugSettingsRouteImport } from './routes/_app/t/$ten
 import { Route as AppTTenantSlugTargetsRouteImport } from './routes/_app/t/$tenantSlug/targets'
 import { Route as AppTTenantSlugUsageRouteImport } from './routes/_app/t/$tenantSlug/usage'
 import { Route as AppTTenantSlugUsersRouteImport } from './routes/_app/t/$tenantSlug/users'
+import { Route as AppTTenantSlugConfigCustomImagesRouteImport } from './routes/_app/t/$tenantSlug/config/custom-images'
 import { Route as AppTTenantSlugConfigEgressRouteImport } from './routes/_app/t/$tenantSlug/config/egress'
 import { Route as AppTTenantSlugConfigInstanceClassesRouteImport } from './routes/_app/t/$tenantSlug/config/instance-classes'
 import { Route as AppTTenantSlugConfigLifecycleRouteImport } from './routes/_app/t/$tenantSlug/config/lifecycle'
@@ -60,10 +61,14 @@ import { Route as AppTTenantSlugProjectsIndexRouteImport } from './routes/_app/t
 import { Route as AppTTenantSlugProjectsProjectIdRouteImport } from './routes/_app/t/$tenantSlug/projects/$projectId'
 import { Route as AppTTenantSlugTargetsIndexRouteImport } from './routes/_app/t/$tenantSlug/targets/index'
 import { Route as AppTTenantSlugTargetsTargetIdRouteImport } from './routes/_app/t/$tenantSlug/targets/$targetId'
+import { Route as AppTTenantSlugConfigCustomImagesIndexRouteImport } from './routes/_app/t/$tenantSlug/config/custom-images/index'
+import { Route as AppTTenantSlugConfigCustomImagesImageIdRouteImport } from './routes/_app/t/$tenantSlug/config/custom-images/$imageId'
+import { Route as AppTTenantSlugConfigCustomImagesNewRouteImport } from './routes/_app/t/$tenantSlug/config/custom-images/new'
 import { Route as AppTTenantSlugConfigModelGatewayIndexRouteImport } from './routes/_app/t/$tenantSlug/config/model-gateway/index'
 import { Route as AppTTenantSlugConfigModelGatewayProviderIdRouteImport } from './routes/_app/t/$tenantSlug/config/model-gateway/$providerId'
 import { Route as AppTTenantSlugConfigRouteGroupsIndexRouteImport } from './routes/_app/t/$tenantSlug/config/route-groups/index'
 import { Route as AppTTenantSlugConfigRouteGroupsRouteGroupIdRouteImport } from './routes/_app/t/$tenantSlug/config/route-groups/$routeGroupId'
+import { Route as AppTTenantSlugConfigCustomImagesBuildsBuildIdRouteImport } from './routes/_app/t/$tenantSlug/config/custom-images/builds.$buildId'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -252,6 +257,12 @@ const AppTTenantSlugUsersRoute = AppTTenantSlugUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => AppTTenantSlugRoute,
 } as any)
+const AppTTenantSlugConfigCustomImagesRoute =
+  AppTTenantSlugConfigCustomImagesRouteImport.update({
+    id: '/config/custom-images',
+    path: '/config/custom-images',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
 const AppTTenantSlugConfigEgressRoute =
   AppTTenantSlugConfigEgressRouteImport.update({
     id: '/config/egress',
@@ -336,6 +347,24 @@ const AppTTenantSlugTargetsTargetIdRoute =
     path: '/$targetId',
     getParentRoute: () => AppTTenantSlugTargetsRoute,
   } as any)
+const AppTTenantSlugConfigCustomImagesIndexRoute =
+  AppTTenantSlugConfigCustomImagesIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppTTenantSlugConfigCustomImagesRoute,
+  } as any)
+const AppTTenantSlugConfigCustomImagesImageIdRoute =
+  AppTTenantSlugConfigCustomImagesImageIdRouteImport.update({
+    id: '/$imageId',
+    path: '/$imageId',
+    getParentRoute: () => AppTTenantSlugConfigCustomImagesRoute,
+  } as any)
+const AppTTenantSlugConfigCustomImagesNewRoute =
+  AppTTenantSlugConfigCustomImagesNewRouteImport.update({
+    id: '/new',
+    path: '/new',
+    getParentRoute: () => AppTTenantSlugConfigCustomImagesRoute,
+  } as any)
 const AppTTenantSlugConfigModelGatewayIndexRoute =
   AppTTenantSlugConfigModelGatewayIndexRouteImport.update({
     id: '/',
@@ -359,6 +388,12 @@ const AppTTenantSlugConfigRouteGroupsRouteGroupIdRoute =
     id: '/$routeGroupId',
     path: '/$routeGroupId',
     getParentRoute: () => AppTTenantSlugConfigRouteGroupsRoute,
+  } as any)
+const AppTTenantSlugConfigCustomImagesBuildsBuildIdRoute =
+  AppTTenantSlugConfigCustomImagesBuildsBuildIdRouteImport.update({
+    id: '/builds/$buildId',
+    path: '/builds/$buildId',
+    getParentRoute: () => AppTTenantSlugConfigCustomImagesRoute,
   } as any)
 
 export interface FileRoutesByFullPath {
@@ -398,6 +433,7 @@ export interface FileRoutesByFullPath {
   '/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
   '/platform/pool/': typeof AppPlatformPoolIndexRoute
   '/t/$tenantSlug/': typeof AppTTenantSlugIndexRoute
+  '/t/$tenantSlug/config/custom-images': typeof AppTTenantSlugConfigCustomImagesRouteWithChildren
   '/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
   '/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
   '/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
@@ -412,10 +448,14 @@ export interface FileRoutesByFullPath {
   '/t/$tenantSlug/instances/': typeof AppTTenantSlugInstancesIndexRoute
   '/t/$tenantSlug/projects/': typeof AppTTenantSlugProjectsIndexRoute
   '/t/$tenantSlug/targets/': typeof AppTTenantSlugTargetsIndexRoute
+  '/t/$tenantSlug/config/custom-images/$imageId': typeof AppTTenantSlugConfigCustomImagesImageIdRoute
+  '/t/$tenantSlug/config/custom-images/new': typeof AppTTenantSlugConfigCustomImagesNewRoute
   '/t/$tenantSlug/config/model-gateway/$providerId': typeof AppTTenantSlugConfigModelGatewayProviderIdRoute
   '/t/$tenantSlug/config/route-groups/$routeGroupId': typeof AppTTenantSlugConfigRouteGroupsRouteGroupIdRoute
+  '/t/$tenantSlug/config/custom-images/': typeof AppTTenantSlugConfigCustomImagesIndexRoute
   '/t/$tenantSlug/config/model-gateway/': typeof AppTTenantSlugConfigModelGatewayIndexRoute
   '/t/$tenantSlug/config/route-groups/': typeof AppTTenantSlugConfigRouteGroupsIndexRoute
+  '/t/$tenantSlug/config/custom-images/builds/$buildId': typeof AppTTenantSlugConfigCustomImagesBuildsBuildIdRoute
 }
 export interface FileRoutesByTo {
   '/change-password': typeof ChangePasswordRoute
@@ -461,10 +501,14 @@ export interface FileRoutesByTo {
   '/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesIndexRoute
   '/t/$tenantSlug/projects': typeof AppTTenantSlugProjectsIndexRoute
   '/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsIndexRoute
+  '/t/$tenantSlug/config/custom-images/$imageId': typeof AppTTenantSlugConfigCustomImagesImageIdRoute
+  '/t/$tenantSlug/config/custom-images/new': typeof AppTTenantSlugConfigCustomImagesNewRoute
   '/t/$tenantSlug/config/model-gateway/$providerId': typeof AppTTenantSlugConfigModelGatewayProviderIdRoute
   '/t/$tenantSlug/config/route-groups/$routeGroupId': typeof AppTTenantSlugConfigRouteGroupsRouteGroupIdRoute
+  '/t/$tenantSlug/config/custom-images': typeof AppTTenantSlugConfigCustomImagesIndexRoute
   '/t/$tenantSlug/config/model-gateway': typeof AppTTenantSlugConfigModelGatewayIndexRoute
   '/t/$tenantSlug/config/route-groups': typeof AppTTenantSlugConfigRouteGroupsIndexRoute
+  '/t/$tenantSlug/config/custom-images/builds/$buildId': typeof AppTTenantSlugConfigCustomImagesBuildsBuildIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -505,6 +549,7 @@ export interface FileRoutesById {
   '/_app/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
   '/_app/platform/pool/': typeof AppPlatformPoolIndexRoute
   '/_app/t/$tenantSlug/': typeof AppTTenantSlugIndexRoute
+  '/_app/t/$tenantSlug/config/custom-images': typeof AppTTenantSlugConfigCustomImagesRouteWithChildren
   '/_app/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
   '/_app/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
   '/_app/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
@@ -519,10 +564,14 @@ export interface FileRoutesById {
   '/_app/t/$tenantSlug/instances/': typeof AppTTenantSlugInstancesIndexRoute
   '/_app/t/$tenantSlug/projects/': typeof AppTTenantSlugProjectsIndexRoute
   '/_app/t/$tenantSlug/targets/': typeof AppTTenantSlugTargetsIndexRoute
+  '/_app/t/$tenantSlug/config/custom-images/$imageId': typeof AppTTenantSlugConfigCustomImagesImageIdRoute
+  '/_app/t/$tenantSlug/config/custom-images/new': typeof AppTTenantSlugConfigCustomImagesNewRoute
   '/_app/t/$tenantSlug/config/model-gateway/$providerId': typeof AppTTenantSlugConfigModelGatewayProviderIdRoute
   '/_app/t/$tenantSlug/config/route-groups/$routeGroupId': typeof AppTTenantSlugConfigRouteGroupsRouteGroupIdRoute
+  '/_app/t/$tenantSlug/config/custom-images/': typeof AppTTenantSlugConfigCustomImagesIndexRoute
   '/_app/t/$tenantSlug/config/model-gateway/': typeof AppTTenantSlugConfigModelGatewayIndexRoute
   '/_app/t/$tenantSlug/config/route-groups/': typeof AppTTenantSlugConfigRouteGroupsIndexRoute
+  '/_app/t/$tenantSlug/config/custom-images/builds/$buildId': typeof AppTTenantSlugConfigCustomImagesBuildsBuildIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -563,6 +612,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/users'
     | '/platform/pool/'
     | '/t/$tenantSlug/'
+    | '/t/$tenantSlug/config/custom-images'
     | '/t/$tenantSlug/config/egress'
     | '/t/$tenantSlug/config/instance-classes'
     | '/t/$tenantSlug/config/lifecycle'
@@ -577,10 +627,14 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/instances/'
     | '/t/$tenantSlug/projects/'
     | '/t/$tenantSlug/targets/'
+    | '/t/$tenantSlug/config/custom-images/$imageId'
+    | '/t/$tenantSlug/config/custom-images/new'
     | '/t/$tenantSlug/config/model-gateway/$providerId'
     | '/t/$tenantSlug/config/route-groups/$routeGroupId'
+    | '/t/$tenantSlug/config/custom-images/'
     | '/t/$tenantSlug/config/model-gateway/'
     | '/t/$tenantSlug/config/route-groups/'
+    | '/t/$tenantSlug/config/custom-images/builds/$buildId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/change-password'
@@ -626,10 +680,14 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/instances'
     | '/t/$tenantSlug/projects'
     | '/t/$tenantSlug/targets'
+    | '/t/$tenantSlug/config/custom-images/$imageId'
+    | '/t/$tenantSlug/config/custom-images/new'
     | '/t/$tenantSlug/config/model-gateway/$providerId'
     | '/t/$tenantSlug/config/route-groups/$routeGroupId'
+    | '/t/$tenantSlug/config/custom-images'
     | '/t/$tenantSlug/config/model-gateway'
     | '/t/$tenantSlug/config/route-groups'
+    | '/t/$tenantSlug/config/custom-images/builds/$buildId'
   id:
     | '__root__'
     | '/_app'
@@ -669,6 +727,7 @@ export interface FileRouteTypes {
     | '/_app/t/$tenantSlug/users'
     | '/_app/platform/pool/'
     | '/_app/t/$tenantSlug/'
+    | '/_app/t/$tenantSlug/config/custom-images'
     | '/_app/t/$tenantSlug/config/egress'
     | '/_app/t/$tenantSlug/config/instance-classes'
     | '/_app/t/$tenantSlug/config/lifecycle'
@@ -683,10 +742,14 @@ export interface FileRouteTypes {
     | '/_app/t/$tenantSlug/instances/'
     | '/_app/t/$tenantSlug/projects/'
     | '/_app/t/$tenantSlug/targets/'
+    | '/_app/t/$tenantSlug/config/custom-images/$imageId'
+    | '/_app/t/$tenantSlug/config/custom-images/new'
     | '/_app/t/$tenantSlug/config/model-gateway/$providerId'
     | '/_app/t/$tenantSlug/config/route-groups/$routeGroupId'
+    | '/_app/t/$tenantSlug/config/custom-images/'
     | '/_app/t/$tenantSlug/config/model-gateway/'
     | '/_app/t/$tenantSlug/config/route-groups/'
+    | '/_app/t/$tenantSlug/config/custom-images/builds/$buildId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -962,6 +1025,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTTenantSlugUsersRouteImport
       parentRoute: typeof AppTTenantSlugRoute
     }
+    '/_app/t/$tenantSlug/config/custom-images': {
+      id: '/_app/t/$tenantSlug/config/custom-images'
+      path: '/config/custom-images'
+      fullPath: '/t/$tenantSlug/config/custom-images'
+      preLoaderRoute: typeof AppTTenantSlugConfigCustomImagesRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
     '/_app/t/$tenantSlug/config/egress': {
       id: '/_app/t/$tenantSlug/config/egress'
       path: '/config/egress'
@@ -1060,6 +1130,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTTenantSlugTargetsTargetIdRouteImport
       parentRoute: typeof AppTTenantSlugTargetsRoute
     }
+    '/_app/t/$tenantSlug/config/custom-images/': {
+      id: '/_app/t/$tenantSlug/config/custom-images/'
+      path: '/'
+      fullPath: '/t/$tenantSlug/config/custom-images/'
+      preLoaderRoute: typeof AppTTenantSlugConfigCustomImagesIndexRouteImport
+      parentRoute: typeof AppTTenantSlugConfigCustomImagesRoute
+    }
+    '/_app/t/$tenantSlug/config/custom-images/$imageId': {
+      id: '/_app/t/$tenantSlug/config/custom-images/$imageId'
+      path: '/$imageId'
+      fullPath: '/t/$tenantSlug/config/custom-images/$imageId'
+      preLoaderRoute: typeof AppTTenantSlugConfigCustomImagesImageIdRouteImport
+      parentRoute: typeof AppTTenantSlugConfigCustomImagesRoute
+    }
+    '/_app/t/$tenantSlug/config/custom-images/new': {
+      id: '/_app/t/$tenantSlug/config/custom-images/new'
+      path: '/new'
+      fullPath: '/t/$tenantSlug/config/custom-images/new'
+      preLoaderRoute: typeof AppTTenantSlugConfigCustomImagesNewRouteImport
+      parentRoute: typeof AppTTenantSlugConfigCustomImagesRoute
+    }
     '/_app/t/$tenantSlug/config/model-gateway/': {
       id: '/_app/t/$tenantSlug/config/model-gateway/'
       path: '/'
@@ -1087,6 +1178,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/t/$tenantSlug/config/route-groups/$routeGroupId'
       preLoaderRoute: typeof AppTTenantSlugConfigRouteGroupsRouteGroupIdRouteImport
       parentRoute: typeof AppTTenantSlugConfigRouteGroupsRoute
+    }
+    '/_app/t/$tenantSlug/config/custom-images/builds/$buildId': {
+      id: '/_app/t/$tenantSlug/config/custom-images/builds/$buildId'
+      path: '/builds/$buildId'
+      fullPath: '/t/$tenantSlug/config/custom-images/builds/$buildId'
+      preLoaderRoute: typeof AppTTenantSlugConfigCustomImagesBuildsBuildIdRouteImport
+      parentRoute: typeof AppTTenantSlugConfigCustomImagesRoute
     }
   }
 }
@@ -1169,6 +1267,30 @@ const AppTTenantSlugTargetsRouteWithChildren =
     AppTTenantSlugTargetsRouteChildren,
   )
 
+interface AppTTenantSlugConfigCustomImagesRouteChildren {
+  AppTTenantSlugConfigCustomImagesImageIdRoute: typeof AppTTenantSlugConfigCustomImagesImageIdRoute
+  AppTTenantSlugConfigCustomImagesNewRoute: typeof AppTTenantSlugConfigCustomImagesNewRoute
+  AppTTenantSlugConfigCustomImagesIndexRoute: typeof AppTTenantSlugConfigCustomImagesIndexRoute
+  AppTTenantSlugConfigCustomImagesBuildsBuildIdRoute: typeof AppTTenantSlugConfigCustomImagesBuildsBuildIdRoute
+}
+
+const AppTTenantSlugConfigCustomImagesRouteChildren: AppTTenantSlugConfigCustomImagesRouteChildren =
+  {
+    AppTTenantSlugConfigCustomImagesImageIdRoute:
+      AppTTenantSlugConfigCustomImagesImageIdRoute,
+    AppTTenantSlugConfigCustomImagesNewRoute:
+      AppTTenantSlugConfigCustomImagesNewRoute,
+    AppTTenantSlugConfigCustomImagesIndexRoute:
+      AppTTenantSlugConfigCustomImagesIndexRoute,
+    AppTTenantSlugConfigCustomImagesBuildsBuildIdRoute:
+      AppTTenantSlugConfigCustomImagesBuildsBuildIdRoute,
+  }
+
+const AppTTenantSlugConfigCustomImagesRouteWithChildren =
+  AppTTenantSlugConfigCustomImagesRoute._addFileChildren(
+    AppTTenantSlugConfigCustomImagesRouteChildren,
+  )
+
 interface AppTTenantSlugConfigModelGatewayRouteChildren {
   AppTTenantSlugConfigModelGatewayProviderIdRoute: typeof AppTTenantSlugConfigModelGatewayProviderIdRoute
   AppTTenantSlugConfigModelGatewayIndexRoute: typeof AppTTenantSlugConfigModelGatewayIndexRoute
@@ -1217,6 +1339,7 @@ interface AppTTenantSlugRouteChildren {
   AppTTenantSlugUsageRoute: typeof AppTTenantSlugUsageRoute
   AppTTenantSlugUsersRoute: typeof AppTTenantSlugUsersRoute
   AppTTenantSlugIndexRoute: typeof AppTTenantSlugIndexRoute
+  AppTTenantSlugConfigCustomImagesRoute: typeof AppTTenantSlugConfigCustomImagesRouteWithChildren
   AppTTenantSlugConfigEgressRoute: typeof AppTTenantSlugConfigEgressRoute
   AppTTenantSlugConfigInstanceClassesRoute: typeof AppTTenantSlugConfigInstanceClassesRoute
   AppTTenantSlugConfigLifecycleRoute: typeof AppTTenantSlugConfigLifecycleRoute
@@ -1241,6 +1364,8 @@ const AppTTenantSlugRouteChildren: AppTTenantSlugRouteChildren = {
   AppTTenantSlugUsageRoute: AppTTenantSlugUsageRoute,
   AppTTenantSlugUsersRoute: AppTTenantSlugUsersRoute,
   AppTTenantSlugIndexRoute: AppTTenantSlugIndexRoute,
+  AppTTenantSlugConfigCustomImagesRoute:
+    AppTTenantSlugConfigCustomImagesRouteWithChildren,
   AppTTenantSlugConfigEgressRoute: AppTTenantSlugConfigEgressRoute,
   AppTTenantSlugConfigInstanceClassesRoute:
     AppTTenantSlugConfigInstanceClassesRoute,

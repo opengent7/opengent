@@ -122,5 +122,29 @@
     "failed": "Failed",
     "denied": "Denied",
     "aborted": "Aborted"
+  },
+  "customImage": {
+    "active": "Active",
+    "deprecated": "Deprecated"
+  },
+  "imageRevision": {
+    "not_required": "No approval needed",
+    "pending": "Pending approval",
+    "approved": "Approved",
+    "rejected": "Rejected"
+  },
+  "imageBuild": {
+    "queued": "Queued",
+    "preparing": "Preparing",
+    "building": "Building",
+    "scanning": "Scanning",
+    "publishing": "Pushing",
+    "verifying": "Verifying",
+    "built": "Built",
+    "succeeded": "Succeeded",
+    "failed": "Failed",
+    "rejected": "Rejected by checks",
+    "cancelled": "Cancelled",
+    "pruned": "Pruned"
   }
 }

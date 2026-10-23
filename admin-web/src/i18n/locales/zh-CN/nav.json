@@ -35,7 +35,8 @@
     "signupRequests": "注册申请",
     "pool": "资源池",
     "modelGateway": "模型网关",
-    "routeGroups": "模型路由组"
+    "routeGroups": "模型路由组",
+    "customImages": "自定义镜像"
   },
   "descriptions": {
     "usage": "资源用量报表与 CSV 导出。",
@@ -67,6 +68,7 @@
     "signupRequests": "审批已验证邮箱的新租户注册申请。",
     "pool": "平台托管的 Docker / K8s 机器，分配给租户或套餐使用。",
     "modelGateway": "自有供应商配置与外部模型网关连接、账户和模型目录。",
-    "routeGroups": "对外模型名、有序成员与发布版本。"
+    "routeGroups": "对外模型名、有序成员与发布版本。",
+    "customImages": "基于平台 Runtime 镜像追加系统包、语言包、文件与构建命令，构建后供成员实例使用。"
   }
 }

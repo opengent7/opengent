@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
   useNavigate: () => mocks.navigate,
+  // 不在租户路由中（访问上下文为空）：构建机设置只对超级管理员显示。
+  useMatch: () => undefined,
 }));
 
 vi.mock("~/features/machines/components/ConnectTargetWizard", () => ({
@@ -195,7 +197,9 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
       await screen.findByRole("combobox", { name: i18n.t("machines:fields.minSandbox") }),
     );
     await user.click(await screen.findByRole("option", { name: "kata" }));
-    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+    // 资源池的 Docker 机器另有构建机设置卡片（只限超级管理员），第一个保存按钮属于常规设置。
+    expect(screen.getByText(i18n.t("machines:builder.title"))).toBeVisible();
+    await user.click(screen.getAllByRole("button", { name: i18n.t("common:actions.save") })[0]!);
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
         path: { target: "tgt_pool" },

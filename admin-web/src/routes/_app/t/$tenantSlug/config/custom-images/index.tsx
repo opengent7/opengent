@@ -1,0 +1,22 @@
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+
+import { CustomImagesPage } from "~/features/custom-images/components/CustomImagesPage";
+import { customImageSearch } from "~/features/custom-images/search";
+
+export const Route = createFileRoute("/_app/t/$tenantSlug/config/custom-images/")({
+  validateSearch: customImageSearch,
+  component: CustomImagesRoute,
+});
+
+function CustomImagesRoute() {
+  const { tenantSlug } = Route.useParams();
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
+  return (
+    <CustomImagesPage
+      tenant={tenantSlug}
+      filters={search}
+      onFiltersChange={(f) => void navigate({ search: f, replace: true })}
+    />
+  );
+}

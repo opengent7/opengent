@@ -1,0 +1,262 @@
+{
+  "create": "New image",
+  "createHelp": "Add content on top of a platform Runtime image. The platform renders the Dockerfile from the spec; the entrypoint, users and platform components stay unchanged.",
+  "created": "Image created (revision 1)",
+  "saved": "Saved",
+  "deleted": "Image deleted",
+  "deleteTitle": "Delete custom image",
+  "deleteDescription": "Deletes {name} with all of its revisions and build records; artifacts in the registry are removed by garbage collection. Images still used by instances cannot be deleted.",
+  "search": "Search name or key",
+  "yes": "Yes",
+  "no": "No",
+  "unpublished": "Unpublished",
+  "published": "Published",
+  "revisionPublished": "Published r{n}",
+  "revisionLatest": "Latest r{n}",
+  "revisionN": "r{n}",
+  "revisionTitle": "Revision {n}",
+  "pendingCount": "{count, plural, one {# revision pending approval} other {# revisions pending approval}}",
+  "basics": "Basics",
+  "specTitle": "Spec",
+  "specHelp": "Fill in what to add by category. The platform renders the Dockerfile deterministically; free-form Dockerfile instructions are not allowed.",
+  "specViewHelp": "Spec of the latest revision. Revisions are immutable; editing the spec creates a new revision.",
+  "editSpec": "Edit spec",
+  "dockerfileReadOnly": "Rendered by the platform from the spec (read-only); the platform seal at the end cannot be edited.",
+  "newRevision": "New revision",
+  "newRevisionHelp": "Starts from the latest revision; saving creates a new revision.",
+  "newRevisionHelpProject": "Starts from the latest revision; saving creates a new revision. New revisions of project images must be approved by a tenant admin before they can be published.",
+  "saveRevision": "Save as new revision",
+  "revisionCreated": "Saved as revision {n}",
+  "revisionCreatedPending": "Saved as revision {n}, waiting for tenant admin approval",
+  "keyHelp": "Unique in the tenant: lowercase letters, digits and hyphens (1–63 characters). It cannot be changed and becomes part of the registry path.",
+  "autoRebuildHelp": "Rebuild the published revision automatically when the platform publishes a new Runtime version.",
+  "pickProject": "Choose a project",
+  "settingsHelp": "Settings other than the spec. To change the spec, save a new revision on the Spec tab.",
+  "view": "View",
+  "buildTitle": "Build",
+  "buildInfo": "Build details",
+  "strippedFiles": "Files with setuid / setgid bits or file capabilities removed",
+  "builtNotice": {
+    "title": "Pushed, waiting for scan and verification",
+    "description": "The image was built and pushed to a staging tag in the platform registry by digest. Vulnerability scanning, verification and publishing will appear here once available."
+  },
+  "emptyRevisions": "No revisions yet",
+  "emptyBuilds": {
+    "title": "No builds yet",
+    "description": "Choose a revision and Runtime version to start a build."
+  },
+  "fields": {
+    "name": "Name",
+    "key": "Key",
+    "scope": "Scope",
+    "project": "Project",
+    "status": "Status",
+    "revision": "Revision",
+    "autoRebuild": "Rebuild with Runtime",
+    "updatedAt": "Updated",
+    "description": "Description",
+    "allowedProjects": "Available to projects",
+    "approval": "Approval",
+    "specHash": "Spec digest",
+    "createdAt": "Created",
+    "reviewedAt": "Reviewed",
+    "build": "Build",
+    "runtime": "Runtime version",
+    "trigger": "Trigger",
+    "addedBytes": "Added size",
+    "duration": "Duration",
+    "platform": "Platform",
+    "baseImage": "Base image",
+    "imageRef": "Image",
+    "startedAt": "Started",
+    "finishedAt": "Finished"
+  },
+  "scope": {
+    "tenant": "Tenant-wide",
+    "project": "Project",
+    "projectOf": "Project · {name}",
+    "tenantHelp": "Maintained by tenant admins and optionally limited to some projects; revisions need no approval.",
+    "projectHelp": "Only for this project. Revisions submitted by project admins must be approved by a tenant admin before publishing."
+  },
+  "filters": {
+    "allProjects": "All projects",
+    "allScopes": "All scopes",
+    "allStatuses": "All statuses",
+    "clear": "Clear filters"
+  },
+  "empty": {
+    "title": "No custom images yet",
+    "description": "Add system packages, language packages and tools on top of the platform Runtime image for member instances.",
+    "filtered": "No images match the filters"
+  },
+  "tabs": {
+    "spec": "Spec",
+    "revisions": "Revisions",
+    "builds": "Builds",
+    "settings": "Settings"
+  },
+  "spec": {
+    "apt": "System packages (apt)",
+    "aptPlaceholder": "postgresql-client\nopenjdk-21-jdk-headless",
+    "aptHelp": "One Debian package per line, optionally name=version, up to 100. To change sources, write a file under /etc/apt/sources.list.d/.",
+    "npm": "Global npm packages",
+    "npmPlaceholder": "pnpm@9.15.0",
+    "npmHelp": "One per line with a version: name@version or @scope/name@version, up to 50. Git, URL and local paths are not accepted.",
+    "pip": "pip packages",
+    "pipPlaceholder": "poetry==1.8.3",
+    "pipHelp": "One per line: name or name==version (extras allowed), up to 50. URLs and -- options are not accepted.",
+    "pathPrepend": "Prepend to PATH",
+    "pathPrependPlaceholder": "/opt/tools/bin",
+    "pathPrependHelp": "One absolute path per line, added after the platform wrapper directory. Not under the home directory, /workspace, /tmp or /run.",
+    "env": "Environment variables",
+    "envHelp": "Written to the login shell profile script (visible to terminals and agents). PATH, proxies, agent and model provider variables are reserved by the platform. Do not put secrets here.",
+    "envName": "Name of variable {n}",
+    "envValue": "Value of variable {n}",
+    "removeEnv": "Remove variable {n}",
+    "addEnv": "Add variable",
+    "files": "Files",
+    "filesHelp": "Text files written into the image (1 MiB in total). Platform components, user entries and mount points cannot be written; content that looks like a secret is rejected.",
+    "filePath": "Path of file {n}",
+    "fileMode": "Mode of file {n}",
+    "fileContent": "Content of file {n}",
+    "removeFile": "Remove file {n}",
+    "addFile": "Add file",
+    "run": "Build commands",
+    "runHelp": "Each command runs as root in bash -eo pipefail, like one RUN, up to 30. Network access follows the tenant egress rules.",
+    "runCommand": "Command {n}",
+    "removeRun": "Remove command {n}",
+    "addRun": "Add command",
+    "empty": "The spec is empty: the image is identical to the platform Runtime image."
+  },
+  "preview": {
+    "title": "Rendered preview",
+    "rendering": "Rendering",
+    "description": "The Dockerfile the platform renders from the current spec (read-only, not saved). Updates when you pause typing.",
+    "valid": "Spec is valid",
+    "invalid": "{count, plural, one {# problem} other {# problems}}",
+    "violations": "Problems",
+    "dockerfile": "Dockerfile",
+    "profileScript": "Environment script (/etc/profile.d/50-opengent-image.sh)"
+  },
+  "validation": {
+    "key": "Use lowercase letters, digits and hyphens, starting with a letter or digit, up to 63 characters",
+    "name": "Name must be 1–100 characters",
+    "description": "Description can be at most 500 characters",
+    "project": "Choose a project",
+    "reason": "Reason must be 1–500 characters",
+    "apt": "Invalid package names: {items}",
+    "npm": "Use name@version: {items}",
+    "pip": "Invalid pip packages: {items}",
+    "pathPrepend": "Absolute paths required: {items}",
+    "tooMany": "At most {max} entries",
+    "envName": "Use uppercase letters, digits and underscores, not starting with a digit, up to 64 characters",
+    "envDuplicate": "Duplicate variable name",
+    "envValue": "Values can be at most 4 KiB",
+    "filePath": "Absolute path with letters, digits and . _ @ + = , - only",
+    "fileMode": "Mode is a three-digit octal number such as 0644",
+    "filesSize": "Files can be at most 1 MiB in total",
+    "runSize": "Each command can be at most 4 KiB"
+  },
+  "review": {
+    "approve": "Approve",
+    "reject": "Reject",
+    "approved": "Revision {n} approved",
+    "rejected": "Revision {n} rejected",
+    "approveTitle": "Approve revision {n}",
+    "approveDescription": "Once approved, this revision can be published to {name} after it is built, scanned and verified. Its build commands run as root in the image used by member instances, so make sure the source is trusted.",
+    "rejectTitle": "Reject revision {n}",
+    "rejectDescription": "A rejected revision cannot be built or published. The reason is shown to the maintainers of {name}.",
+    "reasonLabel": "Reason",
+    "reason": "Reason: {reason}"
+  },
+  "build": {
+    "action": "Build",
+    "title": "Build {name}",
+    "description": "Queues a build on a platform builder; follow progress in the build details and log. Manual builds count toward this month's build minutes.",
+    "submit": "Start build",
+    "queued": "Build of revision {n} queued",
+    "defaultRevision": "Default (published revision, otherwise the latest)",
+    "revisionHelp": "Rejected revisions cannot be built.",
+    "defaultRuntime": "Platform default",
+    "defaultRuntimeNamed": "Platform default ({version})",
+    "runtimeHelp": "The image is based on this Runtime version's image, pinned by digest.",
+    "openExisting": "Open the build in progress"
+  },
+  "cancel": {
+    "action": "Cancel build",
+    "title": "Cancel the build?",
+    "description": "Build {id} will be stopped and cleaned up; its log is kept. A running build shows as cancelled once the builder reports back.",
+    "done": "Build cancelled",
+    "requested": "Cancellation requested; the status updates once the builder cleans up"
+  },
+  "triggers": {
+    "manual": "Manual",
+    "revision": "New revision",
+    "runtime_published": "Runtime published",
+    "runtime_blocked": "Runtime blocked",
+    "rescan": "Rescan"
+  },
+  "duration": {
+    "minutes": "{m}m {s}s",
+    "seconds": "{s}s"
+  },
+  "logs": {
+    "title": "Build log",
+    "description": "Output of the build and scan steps, kept for 30 days.",
+    "autoScroll": "Auto-scroll",
+    "download": "Download",
+    "empty": "No output yet",
+    "truncated": "The log exceeded its limit; later output was dropped.",
+    "phase": {
+      "loading": "Loading",
+      "live": "Live",
+      "reconnecting": "Reconnecting",
+      "ended": "Finished",
+      "error": "Unavailable"
+    }
+  },
+  "buildErrors": {
+    "generic": "Build failed",
+    "BUILD_TIMEOUT": "The build timed out",
+    "BUILD_FAILED": "A build command failed; see the log",
+    "PREPARE_FAILED": "Preparing the build context or pulling the base image failed",
+    "PUBLISH_FAILED": "Pushing the image failed",
+    "BUILDER_LOST": "The builder stopped responding",
+    "QUOTA_EXCEEDED": "This month's build minutes are used up",
+    "IMAGE_BASE_MODIFIED": "The result modified the base image layers",
+    "IMAGE_TOO_LARGE": "The added layers exceed the size limit",
+    "BUILD_SERVICE_UNAVAILABLE": "The build service is not enabled"
+  },
+  "errors": {
+    "save": {
+      "CONFLICT": "Another image in this tenant already uses this key.",
+      "IMAGE_SPEC_INVALID": "The spec has problems. Fix the places listed below.",
+      "QUOTA_EXCEEDED": "The tenant has reached its custom image quota.",
+      "PERMISSION_DENIED": "You cannot create images in this scope."
+    },
+    "revision": {
+      "IMAGE_SPEC_INVALID": "The spec has problems. Fix the places listed below."
+    },
+    "delete": {
+      "IMAGE_IN_USE": "{count, plural, =0 {Instances still use this image, so it cannot be deleted.} one {# instance still uses or is switching to this image, so it cannot be deleted.} other {# instances still use or are switching to this image, so it cannot be deleted.}}"
+    },
+    "build": {
+      "BUILD_SERVICE_UNAVAILABLE": "Image builds are not enabled in this deployment. Contact the platform administrator.",
+      "QUOTA_EXCEEDED": "This month's build minutes are used up. They reset next month, or ask an administrator to raise the quota.",
+      "CONFLICT": "A build of this revision on this Runtime version is already in progress.",
+      "INVALID_STATE": "Rejected revisions cannot be built."
+    },
+    "cancel": {
+      "INVALID_STATE": "The build has already finished and cannot be cancelled."
+    },
+    "review": {
+      "INVALID_STATE": "This revision is no longer pending approval. Refresh to see its status."
+    },
+    "render": {
+      "PERMISSION_DENIED": "Only tenant admins and project admins can preview specs."
+    },
+    "logs": {
+      "NOT_FOUND": "The build does not exist, or its log is past retention."
+    }
+  }
+}

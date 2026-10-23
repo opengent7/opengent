@@ -298,5 +298,25 @@
     "wizardTitle": "Connect resource pool machine",
     "wizardHelp": "The resource pool only accepts Docker and Kubernetes / K3s machines; instances run in gVisor or stronger. After connecting, grant the machine to tenants or plans under Grants.",
     "sandboxHelp": "Resource pool machines require gVisor or stronger."
+  },
+  "builder": {
+    "title": "Custom image builder",
+    "poolDescription": "As a builder, this pool Docker machine only runs custom image builds: it no longer runs instances and should not be assigned to tenants. Multi-tenant deployments require gVisor or Kata on the machine.",
+    "tenantDescription": "In single-tenant deployments this Docker machine can also build this tenant's images (the deployment must allow tenant builders).",
+    "role": "Role",
+    "roles": {
+      "instances": "Runs instances",
+      "builder": "Builder"
+    },
+    "roleHelp": {
+      "instances": "Takes part in instance scheduling (default).",
+      "builder": "Only runs builds. Cannot switch while instances remain on the machine."
+    },
+    "buildEnabled": "Also build this tenant's images",
+    "buildEnabledHelp": "Build containers share this machine with instances. For single-tenant deployments only.",
+    "saved": "Builder settings saved",
+    "errors": {
+      "INVALID_STATE": "Instances are still on this machine. Move or delete them before making it a builder."
+    }
   }
 }
