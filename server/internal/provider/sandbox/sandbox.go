@@ -181,6 +181,13 @@ type Renewer interface {
 	Renew(ctx context.Context, t Target, inst provider.Instance) error
 }
 
+// SessionLimiter 由单次运行（会话）有硬上限的平台实现（M7-5：E2B Pro 与 Vercel 的 24 小时）：SessionDeadline 返回实例当前
+// 运行中会话的上限时刻（平台到时暂停或停止沙箱）；没有运行中的会话或平台不报告时 ok 为 false。只能用不唤醒沙箱的读取。
+// 控制器据此在上限前做计划内重启（service.SandboxSessionService，domain.DecideSessionRestart）。
+type SessionLimiter interface {
+	SessionDeadline(ctx context.Context, t Target, inst provider.Instance) (deadline time.Time, ok bool, err error)
+}
+
 // DataKeeper 由持久卷独立于计算资源保留的驱动实现（OpenSandbox）：Delete 带 KeepData 时只删除计算资源、保留卷
 // （做不到时返回 provider.ErrDataNotProtected 且不做任何改动），Ensure 按 DataGeneration 选择卷。
 type DataKeeper interface {
@@ -350,6 +357,34 @@ func (r *Router) Renew(ctx context.Context, inst provider.Instance) error {
 		return nil
 	}
 	return rn.Renew(ctx, t, inst)
+}
+
+// SessionDrivers 返回实现 SessionLimiter 的已注册驱动名（按名称排序）。
+func (r *Router) SessionDrivers() []string {
+	var out []string
+	for name, d := range r.Drivers {
+		if _, ok := d.(SessionLimiter); ok {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// SessionDeadline 返回实例当前会话的上限（M7-5，同步执行）；驱动没有会话上限、实例没有运行中的会话时 ok 为 false。
+func (r *Router) SessionDeadline(ctx context.Context, inst provider.Instance) (time.Time, bool, error) {
+	if inst.TargetID == "" {
+		return time.Time{}, false, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
+	}
+	sl, ok := r.Drivers[t.Driver].(SessionLimiter)
+	if !ok {
+		return time.Time{}, false, nil
+	}
+	return sl.SessionDeadline(ctx, t, inst)
 }
 
 // KeepsData 报告实例所在目标的驱动能否在删除计算资源时保留持久卷（sandbox.DataKeeper）。读取目标失败时为 false。

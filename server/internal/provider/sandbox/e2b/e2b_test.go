@@ -42,6 +42,15 @@ type fakeE2B struct {
 	networks     []fakeNetwork
 	networkFails bool
 	events       []string
+	// now 是替身的时钟（startedAt）；为空时用系统时钟。
+	now func() time.Time
+}
+
+func (f *fakeE2B) clock() time.Time {
+	if f.now != nil {
+		return f.now()
+	}
+	return time.Now().UTC()
 }
 
 type fakeNetwork struct {
@@ -57,6 +66,8 @@ type fakeTemplate struct {
 
 type fakeSandbox struct {
 	id, instance, state string
+	// started 是这次运行的开始时间（创建或恢复时设为 now）。
+	started time.Time
 }
 
 type fakeStart struct {
@@ -115,7 +126,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		items := []any{}
 		for _, s := range f.sandboxes {
 			if (want == "" || s.instance == want) && (len(states) == 0 || contains(states, s.state)) {
-				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state})
+				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano)})
 			}
 		}
 		writeJSON(http.StatusOK, items)
@@ -127,7 +138,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.created = append(f.created, body)
 		f.seq++
-		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[metaInstance].(string), state: "running"}
+		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[metaInstance].(string), state: "running", started: f.clock()}
 		f.sandboxes[s.id] = s
 		writeJSON(http.StatusCreated, session(s))
 	case len(parts) == 3 && parts[0] == "sandboxes" && r.Method == http.MethodPost:
@@ -140,7 +151,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "connect":
 			code := http.StatusOK
 			if s.state == "paused" {
-				s.state, code = "running", http.StatusCreated
+				s.state, code, s.started = "running", http.StatusCreated, f.clock()
 			}
 			writeJSON(code, session(s))
 		case "pause":
@@ -413,6 +424,43 @@ func TestRenewOnlyRunning(t *testing.T) {
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
 	require.NoError(t, d.Renew(ctx, tgt, inst))
 	assert.Len(t, f.renewed, 1, "a paused sandbox is not renewed")
+}
+
+// TestSessionDeadline 覆盖 M7-5 的会话上限：运行中的沙箱为 startedAt + SessionCap，恢复后从恢复时间重新计算；暂停、
+// 不存在或没有配置上限时不报告。
+func TestSessionDeadline(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	now := time.Date(2026, 10, 24, 8, 0, 0, 0, time.UTC)
+	f.now = func() time.Time { return now }
+	inst := provider.Instance{ID: "ins_a"}
+	_, ok, err := d.SessionDeadline(ctx, tgt, inst)
+	require.NoError(t, err)
+	assert.False(t, ok, "no cap configured")
+	assert.Zero(t, d.Capabilities().MaxRun)
+
+	d.SessionCap = 24 * time.Hour
+	assert.Equal(t, 24*time.Hour, d.Capabilities().MaxRun)
+	_, ok, err = d.SessionDeadline(ctx, tgt, inst)
+	require.NoError(t, err)
+	assert.False(t, ok, "no sandbox")
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
+	deadline, ok, err := d.SessionDeadline(ctx, tgt, inst)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, now.Add(24*time.Hour), deadline)
+
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
+	_, ok, err = d.SessionDeadline(ctx, tgt, inst)
+	require.NoError(t, err)
+	assert.False(t, ok, "a paused sandbox has no running session")
+	now = now.Add(3 * time.Hour)
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
+	deadline, ok, err = d.SessionDeadline(ctx, tgt, inst)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, now.Add(24*time.Hour), deadline, "resuming starts a new session")
+	assert.Len(t, f.created, 1, "reading the deadline never creates or resumes a sandbox")
 }
 
 func TestDelete(t *testing.T) {

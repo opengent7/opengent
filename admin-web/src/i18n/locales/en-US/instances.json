@@ -185,6 +185,8 @@
     "keepAwakeUntil": "Kept awake until",
     "desired": "Desired state",
     "reclaimAt": "Reclaim at",
+    "sessionDeadline": "Session limit",
+    "plannedRestart": "Planned restart",
     "archiveExpiresAt": "Archived until",
     "image": "Image"
   },
@@ -193,6 +195,7 @@
     "running": "Running",
     "stopped": "Stopped"
   },
+  "sessionRestartHint": "From the planned restart time the instance restarts when it is idle, before the sandbox platform's run limit; if it stays busy it is drained and restarted shortly before the limit. Data is kept, running processes restart.",
   "pinned": "Pinned",
   "status": "Status",
   "sections": {

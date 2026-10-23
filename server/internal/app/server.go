@@ -148,6 +148,8 @@ type Server struct {
 	K8sAPI *service.K8sAPIRunner
 	// SandboxRenewer 为单次运行有时长上限的沙箱平台续期（M2 U7）；RunServer 中运行。
 	SandboxRenewer *service.SandboxRenewer
+	// SandboxSessions 是单次运行上限前的计划内重启（M7-5，由生命周期队列每分钟执行；测试中直接驱动）。
+	SandboxSessions *service.SandboxSessionService
 	// Bus 是事件广播（PostgreSQL LISTEN/NOTIFY）；RunServer 退出时关闭。
 	Bus *pubsub.Postgres
 	// DB 用于后台维护任务（事件清理）。
@@ -426,7 +428,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	osb := &opensandbox.Driver{Allow: allow}
 	// E2B 协议（M2 U7，E2B Embed 上通过一致性测试）：模板构建状态记录到目标上。
-	e2bd := &e2b.Driver{Allow: allow, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress}
+	// SessionCap：E2B Pro 的连续运行上限（默认 24 小时，0 表示平台不限），上限前由控制器计划内重启（M7-5）。
+	e2bd := &e2b.Driver{Allow: allow, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress, SessionCap: cfg.Sandbox.E2BSessionCap}
 	// Daytona Cloud（M7-3）：snapshot 准备状态记录到目标上；只允许 SaaS，套餐开放 SaaS 沙箱后才能接入。真实账号上的一致性
 	// 测试待运行（plan-m7-sandbox-drivers.md "M7-3 实施记录"）。
 	dtn := &daytona.Driver{Allow: allow, Templates: targets}
@@ -441,7 +444,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		domain.SandboxDriverOpenSandbox: osb, domain.SandboxDriverE2B: e2bd, domain.SandboxDriverDaytona: dtn,
 		domain.SandboxDriverVercel: vcl,
 	})
-	// 续期：E2B 与 Vercel 的单次运行有时长上限（Vercel 续期到会话上限 24 小时为止，之后的轮换见 M7-5）。
+	// 续期：E2B 与 Vercel 的单次运行有时长上限（续期到会话上限为止；上限前的计划内重启见 SandboxSessionService，M7-5）。
 	renewer := service.NewSandboxRenewer(db, []string{domain.SandboxDriverE2B, domain.SandboxDriverVercel}, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
 	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
 	if images.Operator == "" {
@@ -582,6 +585,15 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	idle := service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle"))
 	idle.SetScheduledWaker(instances) // M6 J：T3 定时任务到期前唤醒休眠的实例
 	lc.Controller.SetIdleSweeper(idle)
+	// 单次运行上限前的计划内重启（M7-5）：E2B 与 Vercel 的会话有硬上限（驱动实现 sandbox.SessionLimiter）。
+	sessionPolicy := domain.SessionRestartPolicy{
+		IdleWindow: cfg.Sandbox.SessionRestartWindow, ForceMargin: cfg.Sandbox.SessionForceMargin,
+		IdleQuiet: cfg.Sandbox.SessionIdleQuiet, Jitter: cfg.Sandbox.SessionRestartJitter,
+	}
+	sandboxSessions := service.NewSandboxSessionService(db, lc.Queue, lc.Sandboxes, lc.Controller, rec, notifier,
+		service.SandboxSessionOptions{Policy: sessionPolicy, MaxRestarts: cfg.Sandbox.SessionMaxRestarts}, logger.With("component", "sandbox-session"))
+	lc.Controller.SetSandboxSessionSweeper(sandboxSessions)
+	instances.SetSessionRestartPolicy(sandboxSessions.Policy())
 	reclaim := service.NewReclaimService(db, lc.Queue, notifier, rec, logger.With("component", "reclaim"))
 	if snapshotStorage != nil {
 		reclaim.EnableSnapshots(snapshots)
@@ -599,7 +611,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
-	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
+	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions}, nil
 }
 
 // buildModelGateway 组装模型网关管理服务。部署开启模型网关、配置了 tunnel.credential_addr 与平台 CA 时，连接测试（`:test`）

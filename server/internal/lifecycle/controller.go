@@ -165,6 +165,14 @@ type BreakGlassSweeper interface {
 	Sweep(ctx context.Context, now time.Time) error
 }
 
+// SandboxSessionSweeper 在沙箱平台的单次运行上限前计划内重启运行中的实例（M7-5，由 service 层实现）。
+type SandboxSessionSweeper interface {
+	SweepSessions(ctx context.Context, now time.Time) error
+}
+
+// SetSandboxSessionSweeper 设置会话上限前的计划内重启（应用组装时注入）。
+func (c *Controller) SetSandboxSessionSweeper(s SandboxSessionSweeper) { c.sandboxSessions = s }
+
 // IdleSweeper 检查空闲的运行中实例并发起休眠（L3，由 service 层实现生命周期策略的判定）。
 type IdleSweeper interface {
 	SweepIdle(ctx context.Context, now time.Time) error
@@ -183,6 +191,7 @@ type Controller struct {
 	pauseMu             sync.Mutex
 	pausedOps           map[string]struct{}
 	idle                IdleSweeper
+	sandboxSessions     SandboxSessionSweeper
 	reclaim             ReclaimSweeper
 	breakGlass          BreakGlassSweeper
 	tenantPurger        TenantPurger

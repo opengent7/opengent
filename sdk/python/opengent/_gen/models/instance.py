@@ -70,6 +70,14 @@ class Instance:
             hibernate_at (Union[Unset, datetime.datetime]): 按生效存活时间预计自动休眠的时间（只对运行中的实例给出；不自动休眠时缺省）。实例内仍在使用时会推迟（spec-
                 lifecycle-policy）
             reclaim_at (Union[Unset, datetime.datetime]): 按生效策略预计长期未用回收的时间（只对休眠或停止、未钉住的实例给出）。回收前的提醒晚发时实际回收会推迟（D-064）
+            session_deadline (Union[Unset, datetime.datetime]): 沙箱平台上当前这次运行（会话）的硬上限（M7-5）：E2B Pro 与 Vercel 一次会话最长 24
+                小时，到时平台暂停或停止沙箱。
+                只对运行中、位于有会话上限的沙箱目标上的实例给出；控制面每分钟检查，实例转为运行后最多几分钟才出现。
+            planned_restart_at (Union[Unset, datetime.datetime]): 会话上限前的计划内重启（M7-5）从这一时刻起、在实例空闲时进行（`session_deadline` 前 30
+                分钟起，按实例错开最多
+                10 分钟，部署可配置）；一直不空闲时在上限前 5 分钟（部署可配置）排空后强制重启，并给所有者发实例警告
+                `platform_session_limit`。重启期间实例为 `restarting`，数据保留（E2B 为暂停 + 恢复，Vercel 为停止快照 + 冷启动，
+                运行中的进程会重启）。与 `session_deadline` 同时给出。
             archive_expires_at (Union[Unset, datetime.datetime]): 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
      """
 
@@ -99,6 +107,8 @@ class Instance:
     last_active_at: Union[Unset, datetime.datetime] = UNSET
     hibernate_at: Union[Unset, datetime.datetime] = UNSET
     reclaim_at: Union[Unset, datetime.datetime] = UNSET
+    session_deadline: Union[Unset, datetime.datetime] = UNSET
+    planned_restart_at: Union[Unset, datetime.datetime] = UNSET
     archive_expires_at: Union[Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -176,6 +186,14 @@ class Instance:
         if not isinstance(self.reclaim_at, Unset):
             reclaim_at = self.reclaim_at.isoformat()
 
+        session_deadline: Union[Unset, str] = UNSET
+        if not isinstance(self.session_deadline, Unset):
+            session_deadline = self.session_deadline.isoformat()
+
+        planned_restart_at: Union[Unset, str] = UNSET
+        if not isinstance(self.planned_restart_at, Unset):
+            planned_restart_at = self.planned_restart_at.isoformat()
+
         archive_expires_at: Union[Unset, str] = UNSET
         if not isinstance(self.archive_expires_at, Unset):
             archive_expires_at = self.archive_expires_at.isoformat()
@@ -223,6 +241,10 @@ class Instance:
             field_dict["hibernate_at"] = hibernate_at
         if reclaim_at is not UNSET:
             field_dict["reclaim_at"] = reclaim_at
+        if session_deadline is not UNSET:
+            field_dict["session_deadline"] = session_deadline
+        if planned_restart_at is not UNSET:
+            field_dict["planned_restart_at"] = planned_restart_at
         if archive_expires_at is not UNSET:
             field_dict["archive_expires_at"] = archive_expires_at
 
@@ -359,6 +381,26 @@ class Instance:
 
 
 
+        _session_deadline = d.pop("session_deadline", UNSET)
+        session_deadline: Union[Unset, datetime.datetime]
+        if isinstance(_session_deadline,  Unset):
+            session_deadline = UNSET
+        else:
+            session_deadline = isoparse(_session_deadline)
+
+
+
+
+        _planned_restart_at = d.pop("planned_restart_at", UNSET)
+        planned_restart_at: Union[Unset, datetime.datetime]
+        if isinstance(_planned_restart_at,  Unset):
+            planned_restart_at = UNSET
+        else:
+            planned_restart_at = isoparse(_planned_restart_at)
+
+
+
+
         _archive_expires_at = d.pop("archive_expires_at", UNSET)
         archive_expires_at: Union[Unset, datetime.datetime]
         if isinstance(_archive_expires_at,  Unset):
@@ -396,6 +438,8 @@ class Instance:
             last_active_at=last_active_at,
             hibernate_at=hibernate_at,
             reclaim_at=reclaim_at,
+            session_deadline=session_deadline,
+            planned_restart_at=planned_restart_at,
             archive_expires_at=archive_expires_at,
         )
 

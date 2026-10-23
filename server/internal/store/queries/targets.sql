@@ -304,3 +304,27 @@ SELECT EXISTS (
 -- name: CountLiveInstancesOnTarget :one
 -- 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
 SELECT count(*) FROM agent_instances WHERE target_id = sqlc.arg('target_id') AND state <> 'purged';
+
+-- name: ListSessionCappedInstances :many
+-- 会话有硬上限的驱动（M7-5，E2B / Vercel）的沙箱目标上运行中的实例：周期任务读取会话上限并在上限前计划内重启。跨租户，
+-- 只在平台作用域中调用；判定与写入在各租户作用域内。
+SELECT i.*
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.state = 'running' AND c.driver = ANY(sqlc.arg('drivers')::text[])
+ORDER BY i.session_deadline NULLS LAST, i.id;
+
+-- name: RecordInstanceSessionDeadline :exec
+-- 记录运行中实例当前会话的上限（M7-5；没有运行中的会话或驱动不报告时为 NULL）。只写入读取时仍是同一次运行的实例
+-- （state_changed_at 未变）：期间重启或休眠过的实例由下一轮重新读取。
+UPDATE agent_instances
+SET session_deadline = sqlc.narg('deadline'), session_checked_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state = 'running'
+  AND state_changed_at = sqlc.arg('state_changed_at');
+
+-- name: CountRestartingInstancesByTarget :many
+-- 各目标上正在重启的实例数（M7-5：计划内重启按目标限制并发，避免同时重启大批实例）。跨租户，只在平台作用域中调用。
+SELECT target_id::text AS target_id, count(*)::int AS restarting
+FROM agent_instances
+WHERE state = 'restarting' AND target_id = ANY(sqlc.arg('target_ids')::text[])
+GROUP BY target_id;

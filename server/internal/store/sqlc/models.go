@@ -124,6 +124,8 @@ type AgentInstance struct {
 	PendingImage            []byte
 	PlatformEntry           pgtype.Text
 	ImageWarning            []byte
+	SessionDeadline         pgtype.Timestamptz
+	SessionCheckedAt        pgtype.Timestamptz
 }
 
 type AgentPlugin struct {

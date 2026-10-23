@@ -385,3 +385,42 @@ func TestRouterPlatformEgress(t *testing.T) {
 func (d *egressDriver) PlatformEgressEnabled() bool { return !d.disabled }
 
 var _ EgressApplier = (*egressDriver)(nil)
+
+type sessionDriver struct {
+	plainDriver
+	deadline time.Time
+}
+
+func (d *sessionDriver) SessionDeadline(_ context.Context, _ Target, inst provider.Instance) (time.Time, bool, error) {
+	if inst.ID == "ins_paused" {
+		return time.Time{}, false, nil
+	}
+	return d.deadline, true, nil
+}
+
+// TestRouterSessionDeadline 覆盖 M7-5：只有实现 SessionLimiter 的驱动报告会话上限，其余驱动与没有运行中会话的实例不报告。
+func TestRouterSessionDeadline(t *testing.T) {
+	deadline := time.Date(2026, 10, 25, 8, 0, 0, 0, time.UTC)
+	r := &Router{
+		Drivers: map[string]Driver{"plain": &plainDriver{}, "vercel": &sessionDriver{deadline: deadline}, "e2b": &sessionDriver{deadline: deadline}},
+		Lookup: func(_ context.Context, _, targetID string) (Target, error) {
+			return Target{ID: targetID, Driver: targetID}, nil
+		},
+	}
+	if got := r.SessionDrivers(); !slices.Equal(got, []string{"e2b", "vercel"}) {
+		t.Fatalf("session drivers: %v", got)
+	}
+	ctx := context.Background()
+	if d, ok, err := r.SessionDeadline(ctx, provider.Instance{ID: "ins_1", TargetID: "vercel"}); err != nil || !ok || !d.Equal(deadline) {
+		t.Fatalf("vercel: %v %v %v", d, ok, err)
+	}
+	if _, ok, err := r.SessionDeadline(ctx, provider.Instance{ID: "ins_paused", TargetID: "e2b"}); err != nil || ok {
+		t.Fatalf("paused: %v %v", ok, err)
+	}
+	if _, ok, err := r.SessionDeadline(ctx, provider.Instance{ID: "ins_1", TargetID: "plain"}); err != nil || ok {
+		t.Fatalf("plain driver: %v %v", ok, err)
+	}
+	if _, _, err := r.SessionDeadline(ctx, provider.Instance{ID: "ins_1"}); err == nil {
+		t.Fatal("an instance without a target must fail")
+	}
+}
