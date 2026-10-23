@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -171,6 +172,43 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 			require.Equal(t, "acp_agent_unavailable", last["code"])
 			require.Equal(t, "qwen-code", last["agent"])
 			require.Equal(t, tc.warning, last["reason"])
+		})
+	}
+
+	// 网关专用模式（租户策略 instance_model_gateway，2026-10-22）：Qwen Code 只能用 chat 网关条目；只有 responses 条目、
+	// 只有模型供应商或部署 / Runtime 不能经网关时不下发，并提示 no_model_route（不含 Key）。
+	gwChat := adapter.ModelProvider{Gateway: adapter.GatewayChat, Type: "openai", Models: []adapter.Model{{Slug: "chat-route"}}}
+	gwResponses := adapter.ModelProvider{Gateway: adapter.GatewayResponses, Type: "openai", Models: []adapter.Model{{Slug: "codex-route"}}}
+	legacyOpenAI := adapter.ModelProvider{ID: "mdp_x", Substitute: true, Type: "openai"}
+	for _, tc := range []struct {
+		name   string
+		cfg    runtimeagent.ConfigRequest
+		want   int
+		reason string
+	}{
+		{name: "gateway-only with chat route", cfg: runtimeagent.ConfigRequest{ModelGatewayOnly: true, ModelProviders: []adapter.ModelProvider{gwChat}}, want: 1},
+		{name: "gateway-only with responses route only", cfg: runtimeagent.ConfigRequest{ModelGatewayOnly: true, ModelProviders: []adapter.ModelProvider{gwResponses}}, reason: "no_route_group"},
+		{name: "gateway-only ignores providers", cfg: runtimeagent.ConfigRequest{ModelGatewayOnly: true, ModelProviders: []adapter.ModelProvider{legacyOpenAI}}, reason: "no_route_group"},
+		{name: "gateway unavailable", cfg: runtimeagent.ConfigRequest{ModelGatewayOnly: true, ModelGatewayUnavailable: true}, reason: "gateway_unavailable"},
+		{name: "policy off keeps providers", cfg: runtimeagent.ConfigRequest{ModelProviders: []adapter.ModelProvider{legacyOpenAI}}, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(warnings())
+			got, err := svc.InstanceAgentsForConfig(ctx, inst, tc.cfg)
+			require.NoError(t, err)
+			require.Len(t, got, tc.want)
+			ws := warnings()
+			if tc.reason == "" {
+				require.Len(t, ws, before)
+				return
+			}
+			require.Len(t, ws, before+1)
+			last := ws[len(ws)-1]
+			require.Equal(t, "no_model_route", last["code"])
+			require.Equal(t, "qwen-code", last["agent"])
+			require.Equal(t, "chat", last["protocol"])
+			require.Equal(t, tc.reason, last["reason"])
+			require.NotEmpty(t, last["message"])
 		})
 	}
 

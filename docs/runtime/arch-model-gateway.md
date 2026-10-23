@@ -1,7 +1,7 @@
 # 模型网关
 
 > 状态：有效
-> 最后核对：2026-10-22（三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日模型发现 `…/upstream-models`；同日连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
+> 最后核对：2026-10-22（租户策略开启时只走模型网关、无路由组不下发模型与 `no_model_route` 警告；同日三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日模型发现 `…/upstream-models`；同日连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
 > 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/config/config.go、server/internal/service/model_route.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/service/model_gateway_instance.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/domain/model_gateway.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/runtimeagent/model.go、server/api/openapi.yaml、admin-web/src/features/model-gateway/、admin-web/src/features/usage/、deploy/helm/opengent/、deploy/compose/docker-compose.yml、server/internal/gateway/modelgateway_probe.go、server/internal/gateway/modelgateway_probe_client.go
 
 模型网关让实例内的 Agent 经租户发布的**路由组**使用模型：成员不持有任何上游 Key，Gateway 按对外模型名解析路由、在自有内核与外部后端之间失败切换，并按请求记账。实施方案与剩余工作见 [plan-model-gateway-plugins.md](../design/plan-model-gateway-plugins.md)；决策见 D-057、D-059、D-076、D-077、D-078。单连接的凭据代换（`/p/`）见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)，账本口径见 [spec-usage-metering.md](spec-usage-metering.md#模型请求)，管理员操作见 [guide-admin-tenant.md](guide-admin-tenant.md#模型网关与模型路由组)。
@@ -104,9 +104,9 @@ Sub2API 由运维方按需部署：平台的 Compose（profile `sub2api`）与 H
 
 实例经模型网关需要三个条件同时满足（`domain.InstanceGatewayEnabled`）：租户安全策略 `instance_model_gateway`（默认关闭，Admin Web “租户设置 → 安全策略”）、部署开关 `OPENGENT_MODEL_GATEWAY__ENABLED`（控制面与 Gateway 读取同一个变量）、Runtime Agent 能代换且 `GET /v1/status` 报告 `model_gateway: true`。
 
-- 控制面（`service/model_gateway_instance.go`）按与 Gateway 相同的规则过滤项目可用的已发布路由组，每个客户端协议下发一条不带 ID 与 Key 的网关条目，模型列表为路由组的 `model_slug`（`name` 为路由组名称），写 `useModelGatewayRoutes` 审计。Claude Code 用 `anthropic`，Codex 用 `responses`，Qwen Code 等 OpenAI 兼容的 ACP Agent 用 `chat`。
+- 控制面（`service/model_gateway_instance.go`）按与 Gateway 相同的规则过滤项目可用的已发布路由组，每个有可用路由组的客户端协议下发一条不带 ID 与 Key 的网关条目，模型列表为路由组的 `model_slug`（`name` 为路由组名称），写 `useModelGatewayRoutes` 审计。Claude Code 用 `anthropic`，Codex 用 `responses`，Qwen Code 等 OpenAI 兼容的 ACP Agent 用 `chat`。策略开启后只下发这些网关条目；没有可用路由组的协议不下发模型，并写 `instance.warning`（`code=no_model_route`、`reason=no_route_group`，带 Agent 与协议，不含 Key 与路由组 ID）提示管理员发布路由组。部署未开启模型网关或 Runtime 不支持时也不下发模型并写同一警告（`reason=gateway_unavailable`）；模型供应商不下发、Key 不解密、不写 `useModelProviderKeys`（产品负责人 2026-10-22 决定）。
 - **T3 能力与标题生成（M6 L）：** 有网关条目时启动配置的环境变量带 `T3CODE_OPENGENT_MODEL_GATEWAY=1`（`service.EnvModelGateway`），T3 的环境描述符据此报告 `capabilities.opengent.modelGateway=true`（t3code#42）；没有网关条目时不带该变量。og-init 合并 T3 设置后把不在下发列表中的默认 / 标题生成 / 提交信息 / 评审模型选择改为第一个下发的模型（#193）；标题生成设置缺省且下发了 Codex 模型、其中没有 T3 的内置默认 `gpt-6-luna` 时，写入第一个下发的 Codex 模型（推理强度保持 low），避免经 `/m/` 请求不存在的模型。
-- 有网关条目的协议优先于同协议的模型供应商；没有可用路由组的协议仍用模型供应商（代换 / 直接注入）。
+- 策略开启时没有网关条目的协议没有模型来源；模型供应商不会作为回退。策略关闭时保持模型供应商（代换 / 直接注入）的原有行为。
 - Runtime Agent 把地址改为回环端点的 `/m/anthropic`、`/m/responses/v1` 或 `/m/chat/v1`，Key 改为占位值，经适配器写入；托管的模型变量不能被成员密钥覆盖。按 Provider 实例展开、模型变量保护、默认模型归一化与 Codex `setupMode=existing` 见 [arch-platform.md](arch-platform.md#模型供应商与模型网关)，实例侧端点见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)。
 
 ## 撤销与生效
@@ -139,7 +139,7 @@ Gateway 配置（`OPENGENT_` 前缀、`__` 表示层级，启动时校验）：
 控制面另读 `tunnel.credential_addr`（为空时连接测试与模型发现返回 `UNAVAILABLE`）。
 
 - 部署：Compose 以 `OPENGENT_MODEL_GATEWAY__ENABLED`（默认 `false`）同时打开控制面与 Gateway，真实模型验收见 [ops-deploy-compose.md](ops-deploy-compose.md)（`E2E_MODEL_GATEWAY=1`）。平台 Helm Chart 用 `modelGateway.*`（`enabled` 同时下发给控制面与 Gateway，其余只给 Gateway），打开但 `tunnel.credentialPublicAddr` 为空时渲染失败，见 [ops-deploy-helm.md](ops-deploy-helm.md)。
-- 发布与回滚：镜像、配置默认值、迁移顺序（含旧版本小时汇总在滚动升级期间失败的说明）、回滚（关闭开关即回到 `404`，实例在下一次启动类操作时回退到模型供应商；数据库回退用各迁移的 down）与外部 connector 兼容性的检查项见 [ops-deploy-helm.md](ops-deploy-helm.md#发布检查模型网关m6-l)。Admin Web 在外部连接的新建 / 编辑对话框与详情页显示上表的锁定版本、已知情况与不支持的管理能力（静态表 `admin-web/src/features/model-gateway/connectorCompat.ts`，升级 connector 时同步修改）。
+- 发布与回滚：镜像、配置默认值、迁移顺序（含旧版本小时汇总在滚动升级期间失败的说明）、回滚（关闭开关即回到 `404`，若租户策略仍开启，实例下一次启动类操作不再下发模型，关闭策略后才恢复模型供应商；数据库回退用各迁移的 down）与外部 connector 兼容性的检查项见 [ops-deploy-helm.md](ops-deploy-helm.md#发布检查模型网关m6-l)。Admin Web 在外部连接的新建 / 编辑对话框与详情页显示上表的锁定版本、已知情况与不支持的管理能力（静态表 `admin-web/src/features/model-gateway/connectorCompat.ts`，升级 connector 时同步修改）。
 - 自有内核随 Gateway 镜像发布，不需要部署原版 Magpie；上游同步与本地补丁记录在 `server/internal/modelgateway/UPSTREAM.md`。
 - 外部后端由服务运维方独立部署与升级（New API 为 AGPL-3.0、Sub2API 为 LGPL-3.0，OpenGent 只经 HTTP 调用、不分发其镜像；平台 Compose / Helm 中可选的 Sub2API 只引用其官方仓库的锁定镜像，不转存、不修改），必须满足上表的部署条件；Gateway 到外部后端与上游供应商的出站由部署网络控制，不经实例的 `opengent-egress`。
 - 多副本时路由、冷却、粘连与账户限额按副本各自计算（不共享），限额实际是“每副本”上限。

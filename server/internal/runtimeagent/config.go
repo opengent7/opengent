@@ -33,11 +33,15 @@ type modelSources map[string]adapter.ModelProvider
 
 // resolveModelSources 把下发的条目按协议展开（M6 L）：模型供应商按类型覆盖协议（anthropic → anthropic；openai →
 // responses 与 chat，同一个 OpenAI 兼容地址两种接口都有），模型网关条目只覆盖自己的协议并优先于同协议的模型供应商。
+// gatewayOnly（租户策略"只走模型网关"）时忽略模型供应商条目，没有网关条目的协议没有来源。
 // 同类型的模型供应商或同协议的网关条目重复时返回错误（控制面只下发一条，重复说明配置有误）。
-func resolveModelSources(providers []adapter.ModelProvider) (modelSources, error) {
+func resolveModelSources(providers []adapter.ModelProvider, gatewayOnly bool) (modelSources, error) {
 	legacy, gateway := modelSources{}, modelSources{}
 	types := map[string]bool{}
 	for _, p := range providers {
+		if gatewayOnly && p.Gateway == "" {
+			continue
+		}
 		if p.Gateway != "" {
 			if t := adapter.GatewayType(p.Gateway); t == "" || t != p.Type {
 				return nil, fmt.Errorf("unsupported model gateway entry %q of type %q", p.Gateway, p.Type)
@@ -140,7 +144,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		out.Env = map[string]string{}
 	}
 	out.Files = append([]oginit.File(nil), req.Files...)
-	sources, err := resolveModelSources(req.ModelProviders)
+	sources, err := resolveModelSources(req.ModelProviders, req.ModelGatewayOnly)
 	if err != nil {
 		return Expanded{}, err
 	}

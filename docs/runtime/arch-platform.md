@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-22（M6 L：有网关条目时注入 `T3CODE_OPENGENT_MODEL_GATEWAY=1`、缺省标题生成选择按下发模型归一化；同日模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
+> 最后核对：2026-10-22（M6 L：租户策略开启时只走模型网关，无路由组的协议不下发模型、ACP Agent 按网关协议判断；同日有网关条目时注入 `T3CODE_OPENGENT_MODEL_GATEWAY=1`、缺省标题生成选择按下发模型归一化；同日模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/internal/service/acp_delivery.go、server/internal/service/model_provider.go、server/internal/service/model_gateway_instance.go、server/internal/service/secret.go、server/internal/domain/secret.go、runtime/bin/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -87,9 +87,9 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 ### 模型供应商与模型网关
 
-实例经模型网关使用租户已发布的路由组（M6 L）的启用条件（租户策略 `instance_model_gateway`、部署开关、Runtime Agent 报告 `model_gateway`）、路由组过滤、每个客户端协议一条网关条目（Claude Code `anthropic`、Codex `responses`、Qwen Code 等 `chat`；写 `useModelGatewayRoutes` 审计）以及“有网关条目的协议优先、其余协议回退到模型供应商”的规则见 [arch-model-gateway.md](arch-model-gateway.md#实例接入)。供应商的全部协议都由网关提供时不再下发（`anthropic` 只服务 Claude Code；`openai` 同时服务 Codex 与 Qwen Code），直接注入的 Key 也不解密。下面是实例侧的处理：
+实例经模型网关使用租户已发布的路由组（M6 L）的启用条件（租户策略 `instance_model_gateway`、部署开关、Runtime Agent 报告 `model_gateway`）、路由组过滤、每个客户端协议一条网关条目（Claude Code `anthropic`、Codex `responses`、Qwen Code 等 `chat`；写 `useModelGatewayRoutes` 审计）以及“策略开启时只走网关、无路由组不下发模型”的规则见 [arch-model-gateway.md](arch-model-gateway.md#实例接入)。供应商的 Key 在策略开启时不下发也不解密；策略关闭时保持原有模型供应商行为。下面是实例侧的处理：
 
-- Runtime Agent 的 `Expand` 按 T3 Provider 实例展开（`resolveModelSources`）：每个实例取所用协议的来源，网关条目优先于同协议的供应商；同类型的供应商或同协议的网关条目重复时拒绝配置。
+- Runtime Agent 的 `Expand` 按 T3 Provider 实例展开（`resolveModelSources`）：策略开启时只接受网关条目，每个实例取所用协议的来源；没有条目的协议没有模型列表；同类型的供应商或同协议的网关条目重复时拒绝配置。
 - Runtime Agent 写入 T3 设置时，若默认模型或标题生成、源码写入、评审指南等辅助模型选择不在该 Provider 实例下发的模型列表中，就改为列表中的第一个模型；仍在列表内的成员选择保持不变，空列表不改动。设置中没有标题生成选择时，T3 按内置默认（`codex` 的 `gpt-6-luna`）解码；该默认不在下发的 Codex 模型列表中时，og-init 显式写入列表中的第一个模型（保留默认的 `reasoningEffort=low`），新实例的标题生成不会向 `/m/` 请求未下发的模型。该规则同时适用于 `/p/` 代换与 `/m/` 模型网关。
 - 模型变量保护：平台托管实例的模型时（凭据代换，或模型网关），`ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、`OPENAI_API_KEY` 中对应类型（`domain.ModelEnvType`）的 `env` 密钥不能绑定到实例（`domain.ValidBindingEnvName`，`INVALID_ARGUMENT`、`details.reason=managed_model_env`）。绑定时按项目可用的供应商（按能代换、能隔离估计下发方式；直接注入方式但租户不允许或实例在资源池上时也算托管）与路由组判断；直接注入或项目没有该类型的平台模型时允许（成员自带 Key）。迁移前已有的冲突绑定照常下发为密钥文件，启动时 `Expand` 不把它注入托管的变量。
 
@@ -130,7 +130,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 目录中 `kind=acp` 的条目（迁移预置，目前只有 Qwen Code 能下发；Gemini CLI 待 M6 A4）经 T3 的 `acpRegistry` 驱动以 `source: "local"` 启动，不使用 T3 自己的注册表安装。
 
-- 下发条件（`service.ACPDelivery`，判断在 `domain.ACPDelivery`）：租户启用（`tenant_agents`）→ 实例的 Runtime 版本声明 `acp:<key>` → 有生效的发布版本（固定版本或 stable 最新）且版本登记了制品 → 本次下发到实例的模型供应商中有条目所需的类型（Qwen Code 为 `openai`，按项目范围与下发方式过滤后）。下发的是与 Agent 无关的条目（`ConfigRequest.acp_agents`：key、版本、npm 规格 + `dist.integrity` + npm 源，或按平台的 binary 地址 + sha256，启动参数、`auth_method_id`、包装脚本名）；凭据不单独下发。已启用但缺少版本或供应商时跳过，记日志并发出 `instance.warning`（`code=acp_agent_unavailable`，`reason=no_version` / `model_provider_missing`）；Runtime 不支持时只记日志。启用变更在实例下次启动时生效。
+- 下发条件（`service.ACPDelivery`，判断在 `domain.ACPDelivery`）：租户启用（`tenant_agents`）→ 实例的 Runtime 版本声明 `acp:<key>` → 有生效的发布版本（固定版本或 stable 最新）且版本登记了制品 → 本次下发到实例的模型供应商中有条目所需的类型（Qwen Code 为 `openai`，按项目范围与下发方式过滤后）；租户策略 `instance_model_gateway` 开启时改为要求有该 Agent 协议的网关条目（Qwen Code 为 `chat`，`responses` 条目不算），没有时跳过并发出 `instance.warning`（`code=no_model_route`）。下发的是与 Agent 无关的条目（`ConfigRequest.acp_agents`：key、版本、npm 规格 + `dist.integrity` + npm 源，或按平台的 binary 地址 + sha256，启动参数、`auth_method_id`、包装脚本名）；凭据不单独下发。已启用但缺少版本或供应商时跳过，记日志并发出 `instance.warning`（`code=acp_agent_unavailable`，`reason=no_version` / `model_provider_missing`）；Runtime 不支持时只记日志。启用变更在实例下次启动时生效。
 - 安装：Runtime Agent 在 `start_runtime` 之前经 init.sock 调用 `install_acp`，og-init 以 agent 身份执行 `og-init install-acp`（整体上限 5 分钟），安装到持久卷 `~/.opengent/acp/<key>/<version>/`，`current` 指向当前版本、`previous` 指向上一版本，其余版本清理。npm：`npm pack` 后自行计算 tarball 的 sha512 与 `dist.integrity` 比对，一致才 `npm install --prefix … --ignore-scripts`；binary：https 下载、校验 sha256、解压（拒绝越出目录的路径与链接）。版本目录中的 `receipt.json`（版本、来源、摘要）一致时跳过下载。子命令只拿到代理变量（`HTTPS_PROXY` 等，节点型目标经 DNS 指向出站代理，不需要）。npm 源由控制面配置 `agents.npm_registry`（`OPENGENT_AGENTS__NPM_REGISTRY`，默认 `https://registry.npmjs.org/`）决定，出站由预设 `agent_packages` 放行（见 arch-egress.md）。
 - 失败不阻止启动：安装失败（下载、校验、超时）的 Agent 不写入 T3 设置；Runtime Agent 在 `PUT /v1/config` 的结果与 `GET /v1/status` 中报告 `acp_agents`（`state` 为 `ready` / `install_failed` / `skipped`），控制面据此记日志并发出 `instance.warning`（`code=acp_install_failed`，带简短原因）。
 - T3 设置：Runtime Agent 为每个安装成功、且有对应供应商的 Agent 在 `providerInstances` 中写一项（与 `claudeAgent` / `codex` 一起整体替换，停用的条目下次启动时移除）。Qwen Code 的键为 `qwen-code`：

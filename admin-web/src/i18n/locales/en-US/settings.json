@@ -114,7 +114,7 @@
     "mcpEndpoint": "Allow instances as MCP endpoints",
     "mcpEndpointHelp": "When on, members can create an MCP connection for their own instance in the client so external agents can use it (instance owner only, needs a personal API token). Takes effect after the instance restarts; turning it off rejects external connections immediately. All tenant members are notified by in-app message and email.",
     "instanceModelGateway": "Instances use the model gateway",
-    "instanceModelGatewayHelp": "When on, Claude Code, Codex and Qwen Code in instances use this tenant's published route groups allowed for the instance's project (the model list is the route groups' model names; instances only hold a placeholder credential). Agents with no usable route group keep using the model providers. Requires the model gateway to be enabled in the deployment; takes effect after the instance restarts."
+    "instanceModelGatewayHelp": "When on, Claude Code, Codex and Qwen Code in instances use only this tenant's published route groups allowed for the instance's project (the model list is the route groups' model names; instances only hold a placeholder credential). Agents with no usable route group receive no model and show a warning until an administrator publishes a route group. If the deployment or Runtime cannot use the model gateway, no model is delivered. Takes effect after the instance restarts."
   },
   "plan": {
     "title": "Plan & usage",

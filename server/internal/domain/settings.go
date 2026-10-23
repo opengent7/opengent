@@ -104,14 +104,34 @@ type SecurityPolicy struct {
 	// AllowMCPEndpoint 允许实例所有者把实例作为 MCP 端点供外部 Agent 使用（M6 M，D-073）；默认关闭。
 	AllowMCPEndpoint bool `json:"allow_mcp_endpoint"`
 	// InstanceModelGateway 让实例内的 Agent 经模型网关使用租户已发布的路由组（M6 L）；默认关闭。部署也要开启模型网关
-	// （model_gateway.enabled），见 InstanceGatewayEnabled。
+	// （model_gateway.enabled），见 InstanceModelSourceFor。
 	InstanceModelGateway bool `json:"instance_model_gateway"`
 }
 
-// InstanceGatewayEnabled 判定实例启动配置是否下发模型网关条目：租户策略开启、部署开启模型网关插件，并且实例的 Runtime Agent
-// 已能经回环端点转发模型请求（凭据代换就绪且支持网关条目）。任一条件不满足时实例只使用模型供应商。
-func InstanceGatewayEnabled(p SecurityPolicy, deploymentEnabled, runtimeReady bool) bool {
-	return p.InstanceModelGateway && deploymentEnabled && runtimeReady
+// InstanceModelSource 是实例启动配置的模型来源（M6 L）。
+type InstanceModelSource string
+
+const (
+	// ModelSourceProviders 表示租户策略关闭，使用"模型供应商与密钥"（代换 / 直接注入）。
+	ModelSourceProviders InstanceModelSource = "providers"
+	// ModelSourceGateway 表示只下发项目可用的已发布路由组网关条目，没有路由组的协议不下发模型。
+	ModelSourceGateway InstanceModelSource = "gateway"
+	// ModelSourceNone 表示策略开启但部署未开启模型网关或 Runtime Agent 不能经回环端点转发，不下发任何模型。
+	ModelSourceNone InstanceModelSource = "none"
+)
+
+// InstanceModelSourceFor 决定实例的模型来源（产品负责人 2026-10-22 决定"只走模型网关"）：租户策略 instance_model_gateway
+// 开启后实例只经模型网关取模型，不回退到模型供应商（不下发、不解密其 Key）；部署开关与 Runtime 能力（凭据代换就绪且支持
+// 网关条目）任一不满足时不下发模型。策略关闭时行为不变。
+func InstanceModelSourceFor(p SecurityPolicy, deploymentEnabled, runtimeReady bool) InstanceModelSource {
+	switch {
+	case !p.InstanceModelGateway:
+		return ModelSourceProviders
+	case deploymentEnabled && runtimeReady:
+		return ModelSourceGateway
+	default:
+		return ModelSourceNone
+	}
 }
 
 // DefaultSecurityPolicy 是未设置时的策略：最低沙箱等级 standard，允许成员自行添加 Skill / MCP（§9.8 默认允许）。

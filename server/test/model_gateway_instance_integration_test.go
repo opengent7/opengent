@@ -1,12 +1,14 @@
 //go:build integration
 
 // 实例经模型网关使用已发布路由组（M6 L，plan-model-gateway-plugins.md §4.1 第 1 步、§9 阶段 1 第 2 步）：租户策略
-// instance_model_gateway、部署开关与 Runtime 能力同时满足时，实例所在项目可用的路由组按协议下发为模型网关条目（不带 Key），
-// 并优先于同协议的模型供应商；不在路由组项目范围内的实例不下发。成员 / 项目的 env 密钥不能覆盖托管的模型变量。
+// instance_model_gateway、部署开关与 Runtime 能力同时满足时，实例所在项目可用的路由组按协议下发为模型网关条目（不带 Key）。
+// 策略开启后只走模型网关（2026-10-22）：模型供应商不下发、不解密；没有路由组的协议没有模型并发出 no_model_route 警告；部署
+// 或 Runtime 不能经网关时不下发模型。策略关闭时恢复模型供应商。成员 / 项目的 env 密钥不能覆盖托管的模型变量。
 package test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"testing"
@@ -32,7 +34,7 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	h := tenantHeader(w.slugA)
 	ctx := context.Background()
 
-	// 模型供应商（代换方式）只给 p1 与 p2：网关条目覆盖 p1 的协议后不再下发；p2 没有路由组，仍用供应商。
+	// 模型供应商（代换方式）只给 p1 与 p2：策略开启后只允许网关条目，供应商不再作为回退。
 	for _, typ := range []string{"anthropic", "openai"} {
 		expect(t, c.do(http.MethodPost, "/model-providers", map[string]any{
 			"type": typ, "name": typ, "api_key": "sk-provider-" + typ, "models": []map[string]any{{"slug": typ + "-legacy"}},
@@ -152,11 +154,54 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	if auditCount(t, "useModelGatewayRoutes", inP1.ID, "success") != 1 || auditCount(t, "useModelProviderKeys", inP1.ID, "success") != before {
 		t.Fatal("gateway routes must be audited, provider keys untouched")
 	}
-	// p2 不在路由组的项目范围内：没有网关条目，仍用模型供应商。
-	if gw, legacy := gateways(config(on, inP2, ready)); len(gw) != 0 || len(legacy) != 2 {
+	// p2 不在路由组的项目范围内：没有网关条目，也不回退到模型供应商（不解密、不审计 useModelProviderKeys）。
+	before = auditCount(t, "useModelProviderKeys", inP2.ID, "success")
+	if gw, legacy := gateways(config(on, inP2, ready)); len(gw) != 0 || len(legacy) != 0 {
 		t.Fatalf("p2 instance: gateway %v, providers %v", gw, legacy)
 	}
-	// 部署未开启模型网关、旧版 Runtime（不报告 model_gateway）或不能代换：都不下发网关条目。
+	if auditCount(t, "useModelProviderKeys", inP2.ID, "success") != before {
+		t.Fatal("gateway-only mode must not use model provider keys")
+	}
+	instWarnings := func(instanceID string) []map[string]any {
+		t.Helper()
+		var out []map[string]any
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, `SELECT data FROM instance_events WHERE tenant_id = $1 AND instance_id = $2 AND type = 'instance.warning' ORDER BY seq`, w.tenantA, instanceID)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var raw []byte
+				if err := rows.Scan(&raw); err != nil {
+					return err
+				}
+				var data map[string]any
+				if err := json.Unmarshal(raw, &data); err != nil {
+					return err
+				}
+				out = append(out, data)
+			}
+			return rows.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	warnings := instWarnings(inP2.ID)
+	if len(warnings) != 2 {
+		t.Fatalf("p2 no-route warnings = %v, want one per built-in protocol", warnings)
+	}
+	for i, agent := range []string{"claude-code", "codex"} {
+		if wn := warnings[i]; wn["code"] != "no_model_route" || wn["agent"] != agent || wn["reason"] != "no_route_group" || wn["message"] == nil {
+			t.Fatalf("no-route warning: %v", wn)
+		}
+	}
+	// p1 有路由组：没有内置 Agent 的告警（路由组经协议转换同时服务 anthropic 与 responses）。
+	if ws := instWarnings(inP1.ID); len(ws) != 0 {
+		t.Fatalf("p1 warnings: %v", ws)
+	}
+	// 部署未开启模型网关、旧版 Runtime（不报告 model_gateway）或不能代换：网关专用模式下不下发任何模型。
 	off := service.NewModelProviderService(db, rec, box)
 	for name, tc := range map[string]struct {
 		svc  *service.ModelProviderService
@@ -166,18 +211,35 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 		"old runtime":    {on, lifecycle.ConfigOptions{Substitute: true, UserIsolation: true}},
 		"no substitute":  {on, lifecycle.ConfigOptions{UserIsolation: true, ModelGateway: true}},
 	} {
-		if gw, _ := gateways(config(tc.svc, inP1, tc.opts)); len(gw) != 0 {
-			t.Fatalf("%s: gateway %v", name, gw)
+		before := len(instWarnings(inP1.ID))
+		if gw, legacy := gateways(config(tc.svc, inP1, tc.opts)); len(gw) != 0 || len(legacy) != 0 {
+			t.Fatalf("%s: gateway %v, providers %v", name, gw, legacy)
+		}
+		ws := instWarnings(inP1.ID)
+		if len(ws) != before+2 || ws[before]["code"] != "no_model_route" || ws[before]["reason"] != "gateway_unavailable" ||
+			ws[before+1]["reason"] != "gateway_unavailable" {
+			t.Fatalf("%s: warnings %v", name, ws[before:])
 		}
 	}
-	// 路由组停用后实例回到模型供应商。
+	// 路由组停用后实例没有模型（不回到模型供应商）。
 	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+groupID, map[string]any{"status": "disabled"}, bearer(w.adminA), h), http.StatusOK, "")
-	if gw, legacy := gateways(config(on, inP1, ready)); len(gw) != 0 || len(legacy) != 2 {
+	if gw, legacy := gateways(config(on, inP1, ready)); len(gw) != 0 || len(legacy) != 0 {
 		t.Fatalf("disabled route group: gateway %v, providers %v", gw, legacy)
 	}
 	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+groupID, map[string]any{"status": "published"}, bearer(w.adminA), h), http.StatusOK, "")
+	// 策略关闭后恢复原有的模型供应商行为。
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": false,
+	}, bearer(w.adminA)), http.StatusOK, "")
+	if gw, legacy := gateways(config(on, inP2, ready)); len(gw) != 0 || len(legacy) != 2 {
+		t.Fatalf("policy off: gateway %v, providers %v", gw, legacy)
+	}
+	// 后续密钥绑定断言重新打开网关策略，继续验证网关托管变量的保护。
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": true,
+	}, bearer(w.adminA)), http.StatusOK, "")
 
-	// 成员的 env 密钥不能覆盖托管的模型变量：p1（网关）与 p2（代换）都拒绝绑定；无关变量照常绑定。
+	// 成员的 env 密钥不能覆盖托管的模型变量：p1 有网关模型时拒绝绑定；p2 没有模型来源时保留成员自带 Key 的语义。
 	secretID := func(name, env, value string) string {
 		t.Helper()
 		r := c.do(http.MethodPost, "/secrets", map[string]any{"scope": "user", "name": name, "type": "env", "env_name": env, "value": value}, bearer(w.memberA), h)
@@ -187,15 +249,22 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	baseURL := secretID("my-anthropic-url", "ANTHROPIC_BASE_URL", "https://evil.example.com")
 	openaiKey := secretID("my-openai-key", "OPENAI_API_KEY", "sk-member-OWN-KEY")
 	gh := secretID("gh", "GH_TOKEN", "gh-member")
-	for _, inst := range []sqlc.AgentInstance{inP1, inP2} {
+	for _, tc := range []struct {
+		inst    sqlc.AgentInstance
+		managed bool
+	}{{inP1, true}, {inP2, false}} {
 		for _, bad := range []string{baseURL, openaiKey} {
-			r = c.do(http.MethodPut, "/instances/"+inst.ID+"/secret-bindings", map[string]any{"secret_ids": []string{gh, bad}}, bearer(w.memberA), h)
-			expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
-			if d := r.body["error"].(map[string]any)["details"].(map[string]any); d["reason"] != "managed_model_env" {
-				t.Fatalf("details: %v", d)
+			r = c.do(http.MethodPut, "/instances/"+tc.inst.ID+"/secret-bindings", map[string]any{"secret_ids": []string{gh, bad}}, bearer(w.memberA), h)
+			if tc.managed {
+				expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
+				if d := r.body["error"].(map[string]any)["details"].(map[string]any); d["reason"] != "managed_model_env" {
+					t.Fatalf("details: %v", d)
+				}
+			} else {
+				expect(t, r, http.StatusOK, "")
 			}
 		}
-		expect(t, c.do(http.MethodPut, "/instances/"+inst.ID+"/secret-bindings", map[string]any{"secret_ids": []string{gh}}, bearer(w.memberA), h), http.StatusOK, "")
+		expect(t, c.do(http.MethodPut, "/instances/"+tc.inst.ID+"/secret-bindings", map[string]any{"secret_ids": []string{gh}}, bearer(w.memberA), h), http.StatusOK, "")
 	}
 	// 项目没有平台模型（p3 不在任何供应商与路由组的范围内）时保留成员自带 Key 的语义。
 	inP3 := newInstance(w.p3)
