@@ -3,6 +3,9 @@
 package k8s
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -263,6 +266,9 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 	if s.RuntimeClassName != "" {
 		pod.RuntimeClassName = &s.RuntimeClassName
 	}
+	if s.ImagePullSecret != "" {
+		pod.ImagePullSecrets = []corev1.LocalObjectReference{{Name: s.ImagePullSecret}}
+	}
 	if s.EgressProxy != "" {
 		// DNS 直接指向出站代理：只为允许的域名应答，应答地址是代理自身（需求文档 §8.6.7）。
 		pod.DNSPolicy = corev1.DNSNone
@@ -338,4 +344,36 @@ func RenderNamespace(tenantID, projectID string, q NamespaceQuota) (*Namespace, 
 		}
 	}
 	return out, nil
+}
+
+// RegistrySecretName 是命名空间中平台仓库拉取凭据的 Secret（plan-custom-images 5.2）。命名空间按租户 + 项目划分，
+// 凭据按"目标 × 租户"签发，因此同一命名空间的实例共用它。
+const RegistrySecretName = "og-registry"
+
+// RenderRegistrySecret 渲染平台仓库的 kubernetes.io/dockerconfigjson Secret（机器人凭据，kubelet 向仓库的 token 接口
+// 换取拉取令牌）。
+func RenderRegistrySecret(tenantID, projectID, server, username, password string) (*corev1.Secret, error) {
+	ns, err := NamespaceName(tenantID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if server == "" || username == "" || password == "" {
+		return nil, errors.New("registry server, username and password are required")
+	}
+	cfg := map[string]any{"auths": map[string]any{server: map[string]string{
+		"username": username, "password": password,
+		"auth": base64.StdEncoding.EncodeToString([]byte(username + ":" + password)),
+	}}}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &corev1.Secret{
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{Name: RegistrySecretName, Namespace: ns, Labels: map[string]string{
+			LabelManagedBy: ManagedBy, LabelComponent: "registry", LabelTenant: tenantID, LabelProject: projectID,
+		}},
+		Type: corev1.SecretTypeDockerConfigJson,
+		Data: map[string][]byte{corev1.DockerConfigJsonKey: raw},
+	}, nil
 }

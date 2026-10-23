@@ -79,7 +79,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSelfHosted,
-		UserIsolation: true, CustomImage: true,
+		UserIsolation: true, CustomImage: false, // 私有仓库模板构建在 CI7 核对后开放
 	}
 }
 

@@ -1,8 +1,8 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-10-23（公网中继：`gateway.relay.*` 与控制面 `tunnel.relayEntry.*`，D-080）。此前 2026-10-22（可选的 Sub2API：`sub2api.enabled`；外部 connector 放行；M6 L：模型网关配置项与发布检查）
-> 关联代码：deploy/helm/opengent/、deploy/helm/opengent/templates/sub2api.yaml、deploy/helm/opengent/files/sub2api-init-db.sh、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go、server/internal/config/config.go、server/internal/store/migrations/、server/internal/modelgateway/UPSTREAM.md、server/internal/app/relay_connector.go、server/internal/config/relay.go
+> 最后核对：2026-10-23（平台内置镜像仓库 `registry.*` 与 `imageBuild.enabled`，自定义镜像 CI2；同日公网中继：`gateway.relay.*` 与控制面 `tunnel.relayEntry.*`，D-080）。此前 2026-10-22（可选的 Sub2API：`sub2api.enabled`；外部 connector 放行；M6 L：模型网关配置项与发布检查）
+> 关联代码：deploy/helm/opengent/、deploy/helm/opengent/templates/registry.yaml、server/internal/registry/、deploy/helm/opengent/templates/sub2api.yaml、deploy/helm/opengent/files/sub2api-init-db.sh、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go、server/internal/config/config.go、server/internal/store/migrations/、server/internal/modelgateway/UPSTREAM.md、server/internal/app/relay_connector.go、server/internal/config/relay.go
 
 平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 是 `deploy/helm/opengent-operator`（见下文"执行目标集群：Operator"）；Gateway 可以多副本（见下文"Gateway 多副本"）。
 
@@ -65,6 +65,24 @@ gateway:
 - 只需要 Gateway Pod 能出站访问中继的连接器端口；不新增 Service 或对外端口。每个副本都连接所有中继，多副本时天然分担。
 - 签发在控制面 Pod 内运行：`kubectl exec -i deploy/<fullname>-server -- opengent-server relay sign --name hk-1 < hk-1.csr > hk-1.pem`。
 - 沙箱目标经中继接入还需要控制面的中继地址：`tunnel.relayEntry.enrollAddr` / `hubAddr` / `credentialAddr`（默认为空，不启用；生成控制面的 `OPENGENT_TUNNEL__RELAY_ENTRY__*`）。注册与 Hub 必须同时填写；`tunnel.credentialPublicAddr` 非空时代换地址也必须填写（控制面启动时校验）。之后租户管理员在机器详情中把目标的平台入口改为"公网中继"（ops-sandbox-target.md"按目标启用"）。
+
+## 平台内置镜像仓库（可选，自定义镜像）
+
+`registry.enabled=true` 部署 CNCF Distribution v3（`registry.image`，digest 固定）作为自定义镜像（D-081）的平台仓库：
+
+- 鉴权：token 模式，控制面是唯一的签发方（`GET /api/v1/registry/token`，realm 为 `publicURL`）。签名私钥与自签名证书
+  在 Secret `<release>-registry-token`（键 `token.key`、`token.crt`）中，首次安装时由 Chart 生成（RSA）并在升级时沿用；
+  也可用 `registry.existingSecret` 自行提供（ECDSA P-256 或 RSA）。仓库只挂载证书。
+- 访问：仓库只有 ClusterIP Service，经 Gateway 的 `/v2/` 对外提供；镜像引用中的仓库地址 `registry.host` 默认为 `publicURL`
+  的主机（令牌接口 realm 与仓库同主机，SSH 节点的 go-containerregistry 才接受）。Ingress 需要允许大请求体（镜像层），
+  例如 nginx 的 `proxy-body-size: "0"` 与较长的读写超时。
+- 存储：`registry.storage=s3`（默认）复用 `objectstore` 的连接与桶，前缀 `registry/`，可多副本；blob 不重定向到对象存储的
+  预签名地址（节点只需要能访问平台地址）。`filesystem` 使用 PVC，只能 1 个副本。
+- 拉取凭据：Docker / SSH 节点每次拉取一个单仓库、10 分钟的令牌；K8s 实例命名空间中的 `og-registry` Secret 保存按
+  "目标 × 租户"签发的机器人凭据（Operator / 模式 B 写入，Pod 以 `imagePullSecrets` 引用）。
+- 回收：`imageBuild.enabled=true` 时控制面每小时把不再被引用 7 天的构建标记为 `pruned` 并删除 manifest；blob 用仓库的
+  `registry garbage-collect --delete-untagged /etc/distribution/config.yml`（先把仓库缩容到 0，或切换只读模式）在
+  维护窗口执行。
 
 ## 发布
 

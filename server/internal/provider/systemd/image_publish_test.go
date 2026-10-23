@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func TestConcurrentPullPreservesPublishedRootfs(t *testing.T) {
 	}
 	done := make(chan result, 2)
 	for range 2 {
-		go func() { root, err := pullRootfs(ctx, dir, ref, nil); done <- result{root, err} }()
+		go func() { root, err := pullRootfs(ctx, dir, ref, "", nil); done <- result{root, err} }()
 	}
 	for range 2 {
 		select {
@@ -107,7 +108,7 @@ func TestPullDoesNotRemoveAnIncompleteExistingDirectory(t *testing.T) {
 	if err := os.WriteFile(sentinel, []byte("retain"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pullRootfs(t.Context(), dir, ref, nil); err == nil {
+	if _, err := pullRootfs(t.Context(), dir, ref, "", nil); err == nil {
 		t.Fatal("incomplete destination must not be overwritten")
 	}
 	contents, err := os.ReadFile(sentinel) //nolint:gosec // 测试临时目录内的固定文件
@@ -150,4 +151,34 @@ func runtimeRegistry(t *testing.T, beforeRequest func(*http.Request)) (ref, dige
 		t.Fatal(err)
 	}
 	return r.Name(), hash.String()
+}
+
+// 控制面签发的仓库令牌直接作为 Bearer 发送（不经 token 接口换取，也不使用节点的默认凭据）；没有令牌时不带认证头。
+func TestPullRootfsUsesRegistryToken(t *testing.T) {
+	var mu sync.Mutex
+	auths := map[string]bool{}
+	ref, _ := runtimeRegistry(t, func(r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v2/runtime/") {
+			mu.Lock()
+			auths[r.Header.Get("Authorization")] = true
+			mu.Unlock()
+		}
+	})
+	if _, err := pullRootfs(t.Context(), t.TempDir(), ref, "tok-123", nil); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if len(auths) != 1 || !auths["Bearer tok-123"] {
+		t.Fatalf("authorization headers with token: %v", auths)
+	}
+	auths = map[string]bool{}
+	mu.Unlock()
+	if _, err := pullRootfs(t.Context(), t.TempDir(), ref, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(auths) != 1 || !auths[""] {
+		t.Fatalf("authorization headers without token: %v", auths)
+	}
 }

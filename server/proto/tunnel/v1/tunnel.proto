@@ -283,6 +283,19 @@ message EnsureInstance {
   map<string, string> env = 7;
   // 实例所属项目；K8s 目标按租户 + 项目确定命名空间（D-047）。
   string project_id = 8;
+  // 镜像在平台仓库时的拉取凭据（自定义镜像 CI2）；镜像不在平台仓库时为空，节点按原方式匿名拉取。
+  // 节点只在本次拉取中使用，不写日志、不落盘（K8s 写入实例命名空间的拉取 Secret）。
+  RegistryAuth registry_auth = 9;
+}
+
+// RegistryAuth 是拉取平台仓库镜像的凭据：Docker / SSH 节点得到单个仓库的短期令牌（token）；K8s 得到按"目标 × 租户"
+// 签发的机器人凭据（username / password），由集群内组件写入命名空间的 og-registry Secret。
+message RegistryAuth {
+  // 仓库地址（host[:port]），与镜像引用中的一致。
+  string server = 1;
+  string token = 2;
+  string username = 3;
+  string password = 4;
 }
 
 message StopInstance {

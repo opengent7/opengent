@@ -428,6 +428,7 @@ from .quotas import Quotas
 from .rebuild_instance_request import RebuildInstanceRequest
 from .refresh_request import RefreshRequest
 from .registration_token import RegistrationToken
+from .registry_token import RegistryToken
 from .reject_custom_image_revision_request import RejectCustomImageRevisionRequest
 from .reject_signup_request_body import RejectSignupRequestBody
 from .render_custom_image_spec_request import RenderCustomImageSpecRequest
@@ -1023,6 +1024,7 @@ __all__ = (
     "RebuildInstanceRequest",
     "RefreshRequest",
     "RegistrationToken",
+    "RegistryToken",
     "RejectCustomImageRevisionRequest",
     "RejectSignupRequestBody",
     "RenderCustomImageSpecRequest",

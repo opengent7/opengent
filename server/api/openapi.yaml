@@ -76,6 +76,8 @@ tags:
     description: Agent 插件
   - name: custom-images
     description: 自定义镜像（PRD §9.6，D-081）：镜像、修订、构建与规范预览
+  - name: registry
+    description: 平台内置镜像仓库的 token 接口（Docker Registry v2 token 协议，自定义镜像 CI2）
   - name: capabilities
     description: Skill、MCP 与插件的下发方式与实例开关
   - name: service-accounts
@@ -11578,6 +11580,80 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /registry/token:
+    get:
+      operationId: issueRegistryToken
+      tags: [registry]
+      summary: 签发平台镜像仓库的访问令牌
+      description: |
+        Docker Registry v2 token 协议（https://distribution.github.io/distribution/spec/auth/token/），由平台内置仓库
+        （`WWW-Authenticate: Bearer realm=…/api/v1/registry/token`）与 kubelet / containerd 调用，不是给用户使用的接口。
+        以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
+        `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
+        （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
+        `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+        过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+      security: []
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          description: "`Basic base64(<username>:<password>)`"
+          schema:
+            type: string
+            maxLength: 1024
+          example: Basic dG50X3gucnJjX3k6b2dyXy4uLg==
+        - name: service
+          in: query
+          required: false
+          description: 仓库的服务名（与仓库配置 `auth.token.service` 一致）
+          schema:
+            type: string
+            maxLength: 255
+          example: opengent-registry
+        - name: scope
+          in: query
+          required: false
+          description: 请求的权限 `type:name:actions`，可重复或以空格分隔多项
+          schema:
+            type: array
+            maxItems: 20
+            items:
+              type: string
+              maxLength: 512
+          example: ["repository:opengent/t-01jabcdefghjkmnpqrstvwxyz0/java-21:pull"]
+        - name: account
+          in: query
+          required: false
+          description: 客户端填写的用户名（忽略，以 Authorization 为准）
+          schema:
+            type: string
+            maxLength: 255
+        - name: client_id
+          in: query
+          required: false
+          description: 客户端标识（忽略）
+          schema:
+            type: string
+            maxLength: 255
+      responses:
+        "200":
+          description: 令牌（`token` 与 `access_token` 相同）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistryToken"
+              example:
+                token: eyJhbGciOiJFUzI1NiIsIng1YyI6WyIuLi4iXX0.e30.sig
+                access_token: eyJhbGciOiJFUzI1NiIsIng1YyI6WyIuLi4iXX0.e30.sig
+                expires_in: 300
+                issued_at: "2026-10-23T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
   /custom-images:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -18424,6 +18500,23 @@ components:
           type: string
         owner_id:
           type: string
+    RegistryToken:
+      type: object
+      required: [token, access_token, expires_in, issued_at]
+      properties:
+        token:
+          type: string
+          description: 仓库令牌（JWT）
+        access_token:
+          type: string
+          description: 与 token 相同（OAuth2 客户端读取此字段）
+        expires_in:
+          type: integer
+          description: 有效秒数
+          example: 300
+        issued_at:
+          type: string
+          format: date-time
     CustomImage:
       type: object
       required: [id, key, name, description, scope, status, latest_revision, pending_revisions, auto_rebuild, allowed_project_ids, verification, created_at, updated_at]

@@ -290,3 +290,27 @@ func TestLoadServerRelayEntry(t *testing.T) {
 		t.Fatalf("relay address without port must be rejected: %v", err)
 	}
 }
+
+func TestLoadServerRegistry(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://x")
+	t.Setenv("OPENGENT_REGISTRY__ENABLED", "true")
+	if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "registry.host") {
+		t.Fatalf("missing host: %v", err)
+	}
+	t.Setenv("OPENGENT_REGISTRY__HOST", "registry.example.com")
+	t.Setenv("OPENGENT_REGISTRY__TOKEN_KEY_FILE", "/k")
+	t.Setenv("OPENGENT_REGISTRY__TOKEN_CERT_FILE", "/c")
+	cfg, err := LoadServer("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := cfg.Registry
+	if r.Namespace != "opengent" || r.Service != "opengent-registry" || r.PullTokenTTL != 10*time.Minute || r.RobotTTL != 60*24*time.Hour {
+		t.Fatalf("defaults: %+v", r)
+	}
+	t.Setenv("OPENGENT_REGISTRY__NAMESPACE", "Bad")
+	if _, err := LoadServer(""); err == nil {
+		t.Fatal("bad namespace accepted")
+	}
+}

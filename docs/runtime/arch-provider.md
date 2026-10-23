@@ -1,7 +1,7 @@
 # 执行目标与 Provider
 
 > 状态：有效
-> 最后核对：2026-10-23（D-080：沙箱目标的平台入口）。此前 2026-10-19（基线提交 36da987；D-068：数据保留与清理语义）
+> 最后核对：2026-10-23（自定义镜像 CI2：`CustomImage` 能力语义与 `EnsureRequest.RegistryAuth`；同日 D-080：沙箱目标的平台入口）。此前 2026-10-19（基线提交 36da987；D-068：数据保留与清理语义）
 > 关联代码：server/internal/lifecycle/provider.go、server/internal/provider/、server/internal/provider/node/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/provider/providertest/、server/internal/app/server.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/instance_tunnel.go、server/test/provider_conformance_*_integration_test.go
 
 需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
@@ -44,7 +44,8 @@
 | `UserIsolation` | 布尔 | 能否以 root 启动 og-init 并切换到 og-runtime / agent；为 false 的目标不能注入租户 / 项目级密钥（模型 Key 只能代换） |
 | `Nodes` | 布尔 | 目标有没有节点（容量按节点计算）；沙箱平台为 false，容量是并发限额 |
 | `MaxRun` | 时长 | 单次运行上限的声明（保留字段；当前续期由驱动的 `Renewer` 完成，见下文） |
-| `Exec` / `PortPreview` / `CustomImage` | 布尔 | 预留：执行命令、端口预览、自定义镜像 |
+| `Exec` / `PortPreview` | 布尔 | 预留：执行命令、端口预览 |
+| `CustomImage` | 布尔 | 能以平台签发的凭据拉取平台仓库中的租户镜像（自定义镜像 CI2）：节点型目标（Docker、SSH、K8s）为 true，沙箱平台在 CI7 核对私有仓库拉取前为 false；调度器对使用自定义镜像的实例按 `domain.TargetSupportsCustomImage` 过滤目标。拉取凭据经 `EnsureRequest.RegistryAuth` 下发：Docker / SSH 为单仓库短期令牌，K8s 为写入命名空间 `og-registry` Secret 的机器人凭据 |
 
 当前实现：Docker 与 K8s 的节点型实现为 `disk` / `stop` / `node-tunnel` / `proxy` / `l1`、`Nodes=true`、`Exec=true`（沙箱等级由实例规格映射为运行时，见 `arch-k8s.md`）；沙箱平台为 `pause` / `pause` / `instance-tunnel` / `tunnel` / `provider-managed`、`Nodes=false`、`UserIsolation=true`（OpenSandbox 与 E2B 都能以 root 启动 og-init）。
 

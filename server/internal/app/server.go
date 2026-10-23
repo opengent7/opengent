@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -46,6 +47,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/opensandbox"
 	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
+	"github.com/opengent7/opengent/server/internal/registry"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -377,6 +379,17 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	// 模型目录定期同步（River 周期任务，部署未开启模型网关时什么也不做）。
 	modelGateway.WithModelSync(notifier, clk, cfg.ModelGateway.ModelSyncInterval, logger.With("component", "model-sync"))
 	lc.Controller.SetModelSyncSweeper(modelGateway)
+	// 平台内置镜像仓库（自定义镜像 CI2）：实例拉取凭据、token 接口；构建产物回收只在构建服务开启时运行。
+	registrySvc, err := buildRegistry(cfg, db, box, rec, clk, logger.With("component", "registry"))
+	if err != nil {
+		return nil, err
+	}
+	if registrySvc.Enabled() {
+		lc.Controller.SetRegistryAuth(registrySvc.PullAuthForInstance)
+		if cfg.ImageBuild.Enabled {
+			lc.Controller.SetImageGCSweeper(registrySvc)
+		}
+	}
 	nodes := service.NewNodeService(db, rec, clk, lc.Queue, tr, logger)
 	targets := service.NewTargetService(db, rec, clk, install, lc.Queue)
 	targets.SetK8sCredentials(box)
@@ -456,6 +469,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Snapshots:         snapshots,
 		Capabilities:      caps,
 		CustomImages:      service.NewCustomImageService(db, rec, cfg.ImageBuild.Enabled),
+		Registry:          registrySvc,
 		InstanceClasses:   service.NewInstanceClassService(db, rec),
 		Quotas:            service.NewQuotaService(db, rec),
 		AuditLogs:         service.NewAuditLogService(db, rec),
@@ -791,4 +805,36 @@ func (rs usageRollers) RollupUsage(ctx context.Context, now time.Time) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// buildRegistry 组装平台仓库服务：未启用时返回关闭状态的服务（token 接口 503，实例不带仓库凭据）。签名私钥与证书
+// 从文件读取，单机部署可在首次启动时生成（registry.token_key_generate）。
+func buildRegistry(cfg *config.Server, db *store.Store, box *secret.Box, rec *audit.Recorder, clk clock.Clock,
+	logger *slog.Logger,
+) (*service.RegistryService, error) {
+	r := cfg.Registry
+	rc := service.RegistryConfig{
+		Enabled: r.Enabled, Host: r.Host, Namespace: r.Namespace, PullTokenTTL: r.PullTokenTTL, RobotTokenTTL: r.RobotTokenTTL,
+		RobotTTL: r.RobotTTL, RobotRotateBefore: r.RobotRotateBefore,
+	}
+	if !r.Enabled {
+		return service.NewRegistryService(db, box, rec, clk, rc, nil, nil, logger), nil
+	}
+	keyPEM, certPEM, err := registry.LoadKeyPair(r.TokenKeyFile, r.TokenCertFile, r.TokenKeyGenerate, clk.Now())
+	if err != nil {
+		return nil, err
+	}
+	signer, err := registry.NewSigner(keyPEM, certPEM, r.Issuer, r.Service, clk)
+	if err != nil {
+		return nil, err
+	}
+	var client *registry.Client
+	if r.URL != "" {
+		u, err := url.Parse(r.URL)
+		if err != nil {
+			return nil, fmt.Errorf("registry.url: %w", err)
+		}
+		client = registry.NewClient(u, nil)
+	}
+	return service.NewRegistryService(db, box, rec, clk, rc, signer, client, logger), nil
 }

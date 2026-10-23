@@ -33,7 +33,7 @@ func TestDeletePreservesResourcesWhenStopFails(t *testing.T) {
 			egress := &fakeEgress{started: map[string]netip.Addr{}}
 			p, err := New(Options{
 				DataDir: filepath.Join(base, "data"), UnitDir: filepath.Join(base, "units"), Run: host.run,
-				Pull:  func(context.Context, string) (string, error) { return rootfs, nil },
+				Pull:  func(context.Context, string, string) (string, error) { return rootfs, nil },
 				Chown: func(string, int, int) error { return nil }, NetNS: ns, Egress: egress,
 			})
 			if err != nil {
@@ -173,7 +173,7 @@ func TestProviderLifecycle(t *testing.T) {
 	var chowned []int
 	o := Options{
 		DataDir: filepath.Join(base, "data"), UnitDir: filepath.Join(base, "units"), Run: host.run, CreateUsers: true,
-		Pull:  func(context.Context, string) (string, error) { return rootfs, nil },
+		Pull:  func(context.Context, string, string) (string, error) { return rootfs, nil },
 		Chown: func(_ string, uid, _ int) error { chowned = append(chowned, uid); return nil },
 		NetNS: nsf, Egress: eg,
 	}

@@ -57,6 +57,10 @@ type AgentInstanceSpec struct {
 	EgressProxy string `json:"egressProxy,omitempty"`
 	// +optional
 	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+	// ImagePullSecret 是命名空间中平台仓库拉取凭据 Secret 的名称（og-registry，自定义镜像 CI2）；镜像不在平台仓库时为空。
+	// 凭据本身不写入 AgentInstance。
+	// +optional
+	ImagePullSecret string `json:"imagePullSecret,omitempty"`
 }
 
 // InstanceResources 是实例的资源上限。

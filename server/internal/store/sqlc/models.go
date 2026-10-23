@@ -315,6 +315,7 @@ type CustomImageBuild struct {
 	CreatedBy          pgtype.Text
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	UnreferencedSince  pgtype.Timestamptz
 }
 
 type CustomImageBuildLog struct {
@@ -980,6 +981,7 @@ type RegistryRobotCredential struct {
 	RevokedAt  pgtype.Timestamptz
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+	SecretEnc  []byte
 }
 
 type RiverJob struct {

@@ -37,6 +37,7 @@ type resources struct {
 	PoolGrants        *PoolGrantsResource
 	Projects          *ProjectsResource
 	Quotas            *QuotasResource
+	Registry          *RegistryResource
 	Runtimes          *RuntimesResource
 	Secrets           *SecretsResource
 	ServiceAccounts   *ServiceAccountsResource
@@ -77,6 +78,7 @@ func newResources(c *Client) resources {
 		PoolGrants:        &PoolGrantsResource{c: c},
 		Projects:          &ProjectsResource{c: c},
 		Quotas:            &QuotasResource{c: c},
+		Registry:          &RegistryResource{c: c},
 		Runtimes:          &RuntimesResource{c: c},
 		Secrets:           &SecretsResource{c: c},
 		ServiceAccounts:   &ServiceAccountsResource{c: c},
@@ -2654,6 +2656,21 @@ func (r *QuotasResource) SetProject(ctx context.Context, project gen.ProjectPath
 	return resp.JSON200, nil
 }
 
+// RegistryResource 是 Registry 命名空间的接口。
+type RegistryResource struct{ c *Client }
+
+// IssueToken 调用 issueRegistryToken（GET /registry/token）。
+func (r *RegistryResource) IssueToken(ctx context.Context, params *gen.IssueRegistryTokenParams, reqEditors ...gen.RequestEditorFn) (*gen.RegistryToken, error) {
+	resp, err := r.c.raw.IssueRegistryTokenWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // RuntimesResource 是 Runtimes 命名空间的接口。
 type RuntimesResource struct{ c *Client }
 
@@ -3789,6 +3806,7 @@ var operationTable = map[string]struct {
 	"getUsageReport":                         {"GET", "/usage/report", false},
 	"hibernateInstance":                      {"POST", "/instances/{instance}:hibernate", true},
 	"inviteTenantMember":                     {"POST", "/tenants/{tenant}/members", true},
+	"issueRegistryToken":                     {"GET", "/registry/token", false},
 	"keepInstanceAwake":                      {"POST", "/instances/{instance}:keep-awake", true},
 	"listAgentPluginVersions":                {"GET", "/agent-plugins/{plugin}/versions", false},
 	"listAgentPlugins":                       {"GET", "/agent-plugins", false},

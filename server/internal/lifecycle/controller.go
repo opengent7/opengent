@@ -186,6 +186,8 @@ type Controller struct {
 	egress              EgressSyncer
 	usage               UsageRoller
 	modelSync           ModelSyncSweeper
+	imageGC             ImageGCSweeper
+	registryAuth        func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
 	caps                CapabilitySource
 	hibernateGrace      func(context.Context, sqlc.AgentInstance) (time.Duration, error)
 }
@@ -197,6 +199,19 @@ type ModelSyncSweeper interface {
 
 // SetModelSyncSweeper 设置模型目录定期同步（应用组装时注入）。
 func (c *Controller) SetModelSyncSweeper(s ModelSyncSweeper) { c.modelSync = s }
+
+// ImageGCSweeper 回收不再被引用的自定义镜像构建产物（plan-custom-images 5.3，由 service 层实现）。
+type ImageGCSweeper interface {
+	SweepImageGC(ctx context.Context, now time.Time) error
+}
+
+// SetImageGCSweeper 设置构建产物回收（只在 image_build.enabled 且平台仓库启用时注入）。
+func (c *Controller) SetImageGCSweeper(s ImageGCSweeper) { c.imageGC = s }
+
+// SetRegistryAuth 设置实例镜像的拉取凭据来源（自定义镜像 CI2）：每次下发 Ensure 前调用，镜像不在平台仓库时返回 nil。
+func (c *Controller) SetRegistryAuth(fn func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)) {
+	c.registryAuth = fn
+}
 
 // UsageRoller 把原始用量事件按小时汇总（G7，由 service 层实现）。
 type UsageRoller interface {
@@ -692,6 +707,10 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if !classDeleted && !domain.TargetTypeAllowed(class.AllowedTargetTypes, t.Type) {
 				continue
 			}
+			// 使用自定义镜像的实例只调度到能以平台凭据拉取租户镜像的目标（Capabilities.CustomImage，CI2）。
+			if inst.CustomImageID.Valid && !domain.TargetSupportsCustomImage(t.Type) {
+				continue
+			}
 			level := domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel)
 			if t.TenantID == ids.PoolTenant {
 				// 平台资源池由多个租户共享，至少 gVisor（M6 R）；接入时已校验，这里再兜底一次。
@@ -910,8 +929,16 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 		case tunneled:
 			return errors.New("instance tunnels are not configured on this control plane")
 		}
+		var registryAuth *provider.RegistryAuth
+		if c.registryAuth != nil {
+			a, err := c.registryAuth(ctx, inst)
+			if err != nil {
+				return fmt.Errorf("registry credentials for %s: %w", inst.ID, err)
+			}
+			registryAuth = a
+		}
 		return p.Ensure(ctx, provider.EnsureRequest{
-			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image,
+			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image, RegistryAuth: registryAuth,
 			Resources:       provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
 			SandboxRuntime:  inst.SandboxRuntime,
 			Env:             env,

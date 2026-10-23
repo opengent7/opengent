@@ -62,6 +62,8 @@ RUN mkdir -p /out/relay-data && chown 65532:65532 /out/relay-data && chmod 0700 
 # 下载目录：预建挂载点（Gateway 根文件系统只读），命名卷首次挂载时继承非 root 属主。不放在 /var/lib/opengent 下：
 # Compose 把共享的平台卷只读挂载在那里，嵌套的挂载点无法在已有的只读卷中创建。
 RUN mkdir -p /out/downloads && chown 65532:65532 /out/downloads
+# 平台镜像仓库的令牌签名材料（自定义镜像 CI2）：控制面首次启动时生成，仓库容器只读挂载其中的证书，因此目录 0755。
+RUN mkdir -p /out/registry-auth && chown 65532:65532 /out/registry-auth && chmod 0755 /out/registry-auth
 
 # Operator Chart（M2 H3）：随 Gateway 在 /install/opengent-operator.tgz 提供，版本与平台相同（K8s 目标的安装命令下载它）。
 # Chart 版本规则同 version.ChartVersion：v0.2.0 → 0.2.0；提交号 → 0.0.0-g{提交号}；开发构建 → 0.0.0-dev（镜像 latest）。
@@ -91,6 +93,7 @@ RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.
 FROM gcr.io/distroless/static-debian12:nonroot AS server
 COPY --from=build /out/server /usr/local/bin/opengent-server
 COPY --from=build --chown=65532:65532 /out/data /var/lib/opengent
+COPY --from=build --chown=65532:65532 /out/registry-auth /var/lib/opengent-registry
 VOLUME ["/var/lib/opengent"]
 ENTRYPOINT ["/usr/local/bin/opengent-server"]
 

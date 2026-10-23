@@ -122,6 +122,7 @@ type Querier interface {
 	CreatePoolGrant(ctx context.Context, arg CreatePoolGrantParams) (TargetPoolGrant, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateRegistrationToken(ctx context.Context, arg CreateRegistrationTokenParams) (RegistrationToken, error)
+	CreateRegistryRobot(ctx context.Context, arg CreateRegistryRobotParams) (RegistryRobotCredential, error)
 	CreateRuntimeRollout(ctx context.Context, arg CreateRuntimeRolloutParams) (RuntimeRollout, error)
 	CreateRuntimeVerification(ctx context.Context, arg CreateRuntimeVerificationParams) (RuntimeVerification, error)
 	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
@@ -220,6 +221,8 @@ type Querier interface {
 	// Gateway 授权：申请人持有该实例生效中且未到期的授权；只读分享另要求被分享人仍是该项目的成员。
 	GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error)
 	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
+	// 当前使用的凭据：最晚过期、未吊销的一个（轮换后旧凭据保留到过期）。
+	GetActiveRegistryRobot(ctx context.Context, arg GetActiveRegistryRobotParams) (RegistryRobotCredential, error)
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
@@ -318,6 +321,9 @@ type Querier interface {
 	GetPublishedRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
 	// 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetRegistrationTokenByHash(ctx context.Context, tokenHash string) (RegistrationToken, error)
+	GetRegistryRobot(ctx context.Context, arg GetRegistryRobotParams) (RegistryRobotCredential, error)
+	// 实例所在目标的类型：本租户目标或平台资源池目标（资源池目标对被分配的租户只读可见）。
+	GetRegistryTargetType(ctx context.Context, arg GetRegistryTargetTypeParams) (string, error)
 	GetRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
 	GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeRolloutInstanceParams) (RuntimeRolloutInstance, error)
 	GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeRolloutProgressParams) (GetRuntimeRolloutProgressRow, error)
@@ -571,6 +577,7 @@ type Querier interface {
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]ListProjectsForMemberPageRow, error)
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error)
+	ListPrunableImageBuilds(ctx context.Context, arg ListPrunableImageBuildsParams) ([]ListPrunableImageBuildsRow, error)
 	// 长期未用回收的候选（平台作用域的系统任务，跨租户）：休眠或停止、未钉住，最近活跃时间（访问或创建中较晚者）早于
 	// cutoff。是否到期、发哪一次提醒由调用方按生效策略判定。
 	ListReclaimCandidates(ctx context.Context, arg ListReclaimCandidatesParams) ([]AgentInstance, error)
@@ -645,6 +652,9 @@ type Querier interface {
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
 	// 跨租户调度到平台资源池时按目标串行化容量计算（M6 R）；目标 ID 排序后加锁，避免死锁。
 	LockPoolTargets(ctx context.Context, targetIds []string) error
+	// 平台镜像仓库：机器人凭据、实例目标类型、镜像存储用量与构建产物回收（自定义镜像 CI2）。
+	// 串行化同一（租户、目标）的机器人凭据签发与轮换。
+	LockRegistryRobots(ctx context.Context, arg LockRegistryRobotsParams) error
 	LockRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
 	LockRuntimeVerification(ctx context.Context, id string) (RuntimeVerification, error)
 	// 修改权限和创建 Key 使用同一行锁，等待锁之后才读取当前 scopes。
@@ -666,6 +676,8 @@ type Querier interface {
 	LockTenantProjects(ctx context.Context, tenantID string) error
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
 	MarkBreakGlassSessionsRevoked(ctx context.Context, arg MarkBreakGlassSessionsRevokedParams) error
+	// 先标记再删除 manifest：只回收仍未被引用的构建（与清扫之间实例可能刚开始引用它），标记后不会再被实例选中。
+	MarkImageBuildPruned(ctx context.Context, arg MarkImageBuildPrunedParams) (int64, error)
 	MarkInstanceSessionRevokePending(ctx context.Context, arg MarkInstanceSessionRevokePendingParams) error
 	// 授权变化要覆盖当前未占用计算资源但仍保留工作卷的实例；下次启动前必须清理旧 T3 会话。
 	MarkInstanceSessionsForRevocation(ctx context.Context, arg MarkInstanceSessionsForRevocationParams) error
@@ -755,6 +767,7 @@ type Querier interface {
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeOtherAuthSessionFamilies(ctx context.Context, arg RevokeOtherAuthSessionFamiliesParams) error
 	RevokePendingInvitationsForEmail(ctx context.Context, arg RevokePendingInvitationsForEmailParams) error
+	RevokeTenantRegistryRobots(ctx context.Context, tenantID string) (int64, error)
 	// 账号停用时吊销该用户的全部 API Token。
 	RevokeUserApiTokens(ctx context.Context, userID string) error
 	RotateModelGatewaySecret(ctx context.Context, arg RotateModelGatewaySecretParams) (Secret, error)
@@ -825,8 +838,15 @@ type Querier interface {
 	StartSSHInstall(ctx context.Context, arg StartSSHInstallParams) error
 	// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
 	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)
+	// 回收：维护成功构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建；已发布修订在
+	// published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。重新被保留的构建清除标记。
+	// 跨租户的平台清扫任务，在平台作用域下执行。
+	SweepImageBuildReferences(ctx context.Context, now pgtype.Timestamptz) (int64, error)
 	// 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。
 	TenantAllowsSaaSSandbox(ctx context.Context, id string) (bool, error)
+	// 租户镜像存储占用：未回收的成功构建的新增层大小之和。
+	// TODO(CI4): 按层 digest 去重（同一镜像的多次构建可能共享新增层），需要 publish 写入 layers 后实现。
+	TenantImageStorageBytes(ctx context.Context, tenantID string) (int64, error)
 	TouchApiToken(ctx context.Context, arg TouchApiTokenParams) error
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error

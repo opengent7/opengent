@@ -30,7 +30,15 @@ func (p *Provider) Ensure(ctx context.Context, r provider.EnsureRequest) error {
 		Limits:         &tunnelv1.Resources{CpuMillis: r.Resources.CPUMillis, MemoryBytes: r.Resources.MemoryBytes, DiskBytes: r.Resources.DiskBytes},
 		SandboxRuntime: r.SandboxRuntime,
 		Env:            r.Env,
+		RegistryAuth:   registryAuthProto(r.RegistryAuth),
 	}}})
+}
+
+func registryAuthProto(a *provider.RegistryAuth) *tunnelv1.RegistryAuth {
+	if a == nil {
+		return nil
+	}
+	return &tunnelv1.RegistryAuth{Server: a.Server, Token: a.Token, Username: a.Username, Password: a.Password}
 }
 
 // Stop 下发 StopInstance；宽限时间按整秒下发。
@@ -68,6 +76,7 @@ func (p *Provider) Capabilities() provider.Capabilities {
 		UserIsolation: true,
 		Nodes:         true,
 		Exec:          true,
+		CustomImage:   true,
 	}
 }
 

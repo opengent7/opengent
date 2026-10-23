@@ -5573,6 +5573,32 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/registry/token": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 签发平台镜像仓库的访问令牌
+     * @description Docker Registry v2 token 协议（https://distribution.github.io/distribution/spec/auth/token/），由平台内置仓库
+     *     （`WWW-Authenticate: Bearer realm=…/api/v1/registry/token`）与 kubelet / containerd 调用，不是给用户使用的接口。
+     *     以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
+     *     `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
+     *     （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
+     *     `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+     *     过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+     */
+    get: operations["issueRegistryToken"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/custom-images": {
     parameters: {
       query?: never;
@@ -9365,6 +9391,19 @@ export interface components {
     CustomImageVerification: {
       project_id?: string;
       owner_id?: string;
+    };
+    RegistryToken: {
+      /** @description 仓库令牌（JWT） */
+      token: string;
+      /** @description 与 token 相同（OAuth2 客户端读取此字段） */
+      access_token: string;
+      /**
+       * @description 有效秒数
+       * @example 300
+       */
+      expires_in: number;
+      /** Format: date-time */
+      issued_at: string;
     };
     CustomImage: {
       id: string;
@@ -22745,6 +22784,60 @@ export interface operations {
       400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       404: components["responses"]["Error"];
+    };
+  };
+  issueRegistryToken: {
+    parameters: {
+      query?: {
+        /**
+         * @description 仓库的服务名（与仓库配置 `auth.token.service` 一致）
+         * @example opengent-registry
+         */
+        service?: string;
+        /**
+         * @description 请求的权限 `type:name:actions`，可重复或以空格分隔多项
+         * @example [
+         *       "repository:opengent/t-01jabcdefghjkmnpqrstvwxyz0/java-21:pull"
+         *     ]
+         */
+        scope?: string[];
+        /** @description 客户端填写的用户名（忽略，以 Authorization 为准） */
+        account?: string;
+        /** @description 客户端标识（忽略） */
+        client_id?: string;
+      };
+      header?: {
+        /**
+         * @description `Basic base64(<username>:<password>)`
+         * @example Basic dG50X3gucnJjX3k6b2dyXy4uLg==
+         */
+        Authorization?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 令牌（`token` 与 `access_token` 相同） */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "token": "eyJhbGciOiJFUzI1NiIsIng1YyI6WyIuLi4iXX0.e30.sig",
+           *       "access_token": "eyJhbGciOiJFUzI1NiIsIng1YyI6WyIuLi4iXX0.e30.sig",
+           *       "expires_in": 300,
+           *       "issued_at": "2026-10-23T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["RegistryToken"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   listCustomImages: {

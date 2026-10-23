@@ -268,6 +268,8 @@ type API struct {
 	Capabilities CapabilityService
 	// CustomImages 是自定义镜像（PRD §9.6，D-081）。
 	CustomImages CustomImageService
+	// Registry 是平台内置镜像仓库的 token 接口（自定义镜像 CI2）。
+	Registry RegistryService
 	// Usage 是用量汇总查询。
 	Usage UsageService
 	// LLMUsage 是 LLM 用量与估算费用查询（M6 L 阶段 3）。

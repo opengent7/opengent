@@ -1,0 +1,177 @@
+{{- if .Values.registry.enabled }}
+{{- $fullname := include "opengent.fullname" . }}
+{{- $r := .Values.registry }}
+{{- if and (eq $r.storage "s3") (not (or .Values.objectstore.endpoint .Values.objectstore.silo.enabled)) }}
+{{- fail "registry.storage=s3 requires objectstore.endpoint or objectstore.silo.enabled" }}
+{{- end }}
+{{- if and (eq $r.storage "filesystem") (gt (int $r.replicas) 1) }}
+{{- fail "registry.storage=filesystem supports only one replica" }}
+{{- end }}
+{{- if not $r.existingSecret }}
+{{- $name := printf "%s-registry-token" $fullname }}
+{{- $old := (lookup "v1" "Secret" .Release.Namespace $name).data | default dict }}
+{{- /* 令牌签名材料：首次安装时生成，升级时沿用；更换后已签发的机器人令牌仍有效（机器人凭据不依赖签名密钥）。 */}}
+{{- $cert := get $old "token.crt" }}
+{{- $key := get $old "token.key" }}
+{{- if not $cert }}
+{{- $gen := genSelfSignedCert "opengent-registry-token" nil nil 3650 }}
+{{- $cert = $gen.Cert | b64enc }}
+{{- $key = $gen.Key | b64enc }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  token.crt: {{ $cert }}
+  token.key: {{ $key }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-registry
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: registry
+spec:
+  selector:
+    {{- include "opengent.selector" . | nindent 4 }}
+    app.kubernetes.io/component: registry
+  ports:
+    - name: http
+      port: 5000
+      targetPort: 5000
+{{- if eq $r.storage "filesystem" }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullname }}-registry
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: registry
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with $r.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $r.storageSize }}
+{{- end }}
+---
+# 平台内置镜像仓库（自定义镜像 CI2）：只经 Gateway 的 /v2/ 访问；令牌由控制面签发，仓库只信任 token.crt。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-registry
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: registry
+spec:
+  replicas: {{ $r.replicas }}
+  {{- if eq $r.storage "filesystem" }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "opengent.selector" . | nindent 6 }}
+      app.kubernetes.io/component: registry
+  template:
+    metadata:
+      labels:
+        {{- include "opengent.selector" . | nindent 8 }}
+        app.kubernetes.io/component: registry
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: registry
+          image: {{ $r.image }}
+          env:
+            - name: REGISTRY_AUTH
+              value: token
+            - name: REGISTRY_AUTH_TOKEN_REALM
+              value: {{ printf "%s/api/v1/registry/token" .Values.publicURL | quote }}
+            - name: REGISTRY_AUTH_TOKEN_SERVICE
+              value: opengent-registry
+            - name: REGISTRY_AUTH_TOKEN_ISSUER
+              value: opengent
+            - name: REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE
+              value: /auth/token.crt
+            - name: REGISTRY_STORAGE_DELETE_ENABLED
+              value: "true"
+            - name: REGISTRY_HTTP_RELATIVEURLS
+              value: "true"
+            - name: OTEL_TRACES_EXPORTER
+              value: none
+            {{- if eq $r.storage "s3" }}
+            - name: REGISTRY_STORAGE
+              value: s3
+            - name: REGISTRY_STORAGE_S3_REGIONENDPOINT
+              value: {{ printf "%s://%s" (ternary "http" (ternary "https" "http" .Values.objectstore.secure) (and .Values.objectstore.silo.enabled (not .Values.objectstore.endpoint))) (.Values.objectstore.endpoint | default (printf "%s-silo:9000" $fullname)) | quote }}
+            - name: REGISTRY_STORAGE_S3_REGION
+              value: {{ .Values.objectstore.region | quote }}
+            - name: REGISTRY_STORAGE_S3_BUCKET
+              value: {{ .Values.objectstore.bucket | quote }}
+            - name: REGISTRY_STORAGE_S3_ROOTDIRECTORY
+              value: /registry
+            - name: REGISTRY_STORAGE_S3_FORCEPATHSTYLE
+              value: {{ ne .Values.objectstore.addressingStyle "virtual" | quote }}
+            # blob 不重定向到对象存储的预签名地址：节点、集群与沙箱平台只需要能访问平台地址。
+            - name: REGISTRY_STORAGE_REDIRECT_DISABLE
+              value: "true"
+            - name: REGISTRY_STORAGE_S3_ACCESSKEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}-objectstore
+                  key: access-key
+            - name: REGISTRY_STORAGE_S3_SECRETKEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}-objectstore
+                  key: secret-key
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            # 未认证的 /v2/ 返回 401；只检查端口可用。
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $r.resources | nindent 12 }}
+          volumeMounts:
+            - name: token
+              mountPath: /auth
+              readOnly: true
+            {{- if eq $r.storage "filesystem" }}
+            - name: data
+              mountPath: /var/lib/registry
+            {{- end }}
+      volumes:
+        - name: token
+          secret:
+            secretName: {{ include "opengent.registrySecretName" . }}
+            items:
+              - key: token.crt
+                path: token.crt
+        {{- if eq $r.storage "filesystem" }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $fullname }}-registry
+        {{- end }}
+{{- end }}

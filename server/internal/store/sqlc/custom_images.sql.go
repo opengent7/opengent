@@ -114,7 +114,7 @@ const createCustomImageBuild = `-- name: CreateCustomImageBuild :one
 INSERT INTO custom_image_builds (
     id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, created_by
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since
 `
 
 type CreateCustomImageBuildParams struct {
@@ -176,6 +176,7 @@ func (q *Queries) CreateCustomImageBuild(ctx context.Context, arg CreateCustomIm
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.UnreferencedSince,
 	)
 	return i, err
 }
@@ -318,7 +319,7 @@ func (q *Queries) GetCustomImage(ctx context.Context, arg GetCustomImageParams) 
 }
 
 const getCustomImageBuild = `-- name: GetCustomImageBuild :one
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at FROM custom_image_builds WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since FROM custom_image_builds WHERE tenant_id = $1 AND id = $2
 `
 
 type GetCustomImageBuildParams struct {
@@ -361,6 +362,7 @@ func (q *Queries) GetCustomImageBuild(ctx context.Context, arg GetCustomImageBui
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.UnreferencedSince,
 	)
 	return i, err
 }
@@ -518,7 +520,7 @@ func (q *Queries) GetPublishedRuntimeVersion(ctx context.Context, id string) (Ru
 }
 
 const listCustomImageBuildsPage = `-- name: ListCustomImageBuildsPage :many
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at FROM custom_image_builds
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since FROM custom_image_builds
 WHERE tenant_id = $1 AND custom_image_id = $2
   AND ($3::timestamptz IS NULL
        OR (created_at, id) < ($3::timestamptz, $4::text))
@@ -582,6 +584,7 @@ func (q *Queries) ListCustomImageBuildsPage(ctx context.Context, arg ListCustomI
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.UnreferencedSince,
 		); err != nil {
 			return nil, err
 		}

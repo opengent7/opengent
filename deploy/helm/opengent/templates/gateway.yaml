@@ -56,6 +56,11 @@ spec:
               value: /opt/opengent/install
             - name: OPENGENT_HTTP__DOWNLOADS_DIR
               value: /srv/opengent/downloads
+            {{- if .Values.registry.enabled }}
+            # 平台内置镜像仓库（自定义镜像 CI2）：/v2/ 转发到仓库 Service。
+            - name: OPENGENT_HTTP__REGISTRY_URL
+              value: http://{{ $fullname }}-registry:5000
+            {{- end }}
             - name: OPENGENT_TUNNEL__HUB_LISTEN_ADDR
               value: 0.0.0.0:8444
             - name: OPENGENT_TUNNEL__CONTROL_LISTEN_ADDR

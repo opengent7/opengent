@@ -122,7 +122,8 @@ func (r *Router) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, UserIsolation: true, Nodes: false,
-		CustomImage: true,
+		// 私有仓库拉取在 CI7 核对各平台后再开放（plan-custom-images 第十节）。
+		CustomImage: false,
 	}
 }
 
