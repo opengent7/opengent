@@ -5,6 +5,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -29,6 +30,8 @@ type Target struct {
 	SandboxURL string
 	// ClusterEgress 表示出站的网络层限制由集群执行（管理员配置的 NetworkPolicy），驱动不下发网络策略。
 	ClusterEgress bool
+	// EgressMode 是目标的出站方式（M7-6：tunnel 默认 / platform）；只有实现 EgressApplier 的驱动能使用 platform。
+	EgressMode string
 }
 
 // 恢复沙箱时补发的引导令牌（M2 U6）。有的平台恢复时重新创建容器（OpenSandbox 的 Kubernetes 后端：暂停把容器提交为镜像
@@ -87,11 +90,46 @@ type TokenDeliverer interface {
 	DeliverToken(ctx context.Context, t Target, inst provider.Instance, token string) error
 }
 
+// EgressApplier 由能把出站规则翻译为平台原生策略的驱动实现（M7-6，egress=platform）：EgressSpec 声明平台能表达什么
+// （domain.TranslatePlatformEgress 据此翻译），ApplyEgress 把策略整体替换到实例运行中的沙箱（没有运行中的沙箱时返回
+// ErrNoRunningSandbox）。驱动还必须在 Ensure 中使用 EnsureRequest.Egress：创建时就带上策略、恢复后先下发再启动 og-init。
+// 只有出站红线一致性测试（providertest 的 platform 模式）通过的平台才开放：PlatformEgressEnabled 为 false 时视同不支持
+// （例如部署开关未打开）。
+type EgressApplier interface {
+	PlatformEgressEnabled() bool
+	EgressSpec() provider.EgressSpec
+	ApplyEgress(ctx context.Context, t Target, inst provider.Instance, policy provider.NativeEgress) error
+}
+
+// ErrNoRunningSandbox 表示实例当前没有运行中的沙箱（已暂停或不存在）：策略在下次 Ensure 时随创建 / 恢复下发。
+var ErrNoRunningSandbox = errors.New("the instance has no running sandbox")
+
+// AsEgressApplier 返回驱动的原生出站策略能力：驱动实现 EgressApplier 且已开放时 ok 为 true。
+func AsEgressApplier(d any) (EgressApplier, bool) {
+	ea, ok := d.(EgressApplier)
+	if !ok || !ea.PlatformEgressEnabled() {
+		return nil, false
+	}
+	return ea, true
+}
+
+// EgressModes 返回驱动支持的出站方式：所有沙箱驱动支持 tunnel，开放了 EgressApplier 的另外支持 platform。
+func EgressModes(d Driver) []string {
+	if _, ok := AsEgressApplier(d); ok {
+		return []string{provider.EgressTunnel, provider.EgressPlatform}
+	}
+	return []string{provider.EgressTunnel}
+}
+
 // CapabilitiesFor 返回目标的能力（M7-1）：驱动的默认能力，按目标配置覆盖托管方式；沙箱家族的共同项（没有节点、经实例
-// 主动隧道访问、隔离由平台提供）固定，驱动不能改变控制器依赖的这几项。出站方式在 M7-6（egress_mode）之前固定为 tunnel。
+// 主动隧道访问、隔离由平台提供）固定，驱动不能改变控制器依赖的这几项。出站方式为 tunnel，目标选择 platform 且驱动
+// 支持时为 platform（M7-6）。
 func CapabilitiesFor(d Driver, t Target) provider.Capabilities {
 	c := d.Capabilities()
 	c.Access, c.Nodes, c.Isolation, c.Egress = provider.AccessInstanceTunnel, false, provider.IsolationProviderManaged, provider.EgressTunnel
+	if _, ok := AsEgressApplier(d); ok && t.EgressMode == provider.EgressPlatform {
+		c.Egress = provider.EgressPlatform
+	}
 	if t.Hosting != "" {
 		c.Hosting = t.Hosting
 	}
@@ -163,6 +201,12 @@ type Router struct {
 	// Timeout 是一次平台调用的上限，默认 10 分钟（首次拉取 Runtime 镜像较慢）。
 	Timeout time.Duration
 	Logger  *slog.Logger
+	// Egress 计算实例本次启动的原生出站策略（M7-6；service.EgressService.PlatformEgressFor）：目标为 platform 时为翻译结果，
+	// 目标为 tunnel 而实例此前下发过 platform 策略时为只放行平台地址的最小策略，其余为 nil。返回错误时不启动（例如
+	// 策略超过平台上限）。为空时不计算（驱动按 tunnel 方式只放行平台地址）。
+	Egress func(ctx context.Context, inst provider.Instance, t Target, spec provider.EgressSpec, platformAddrs []string) (*provider.NativeEgress, error)
+	// EgressApplied 记录随 Ensure 成功下发的策略（M7-6；同步任务据此判断是否需要更新）。
+	EgressApplied func(ctx context.Context, inst provider.Instance, t Target, policy provider.NativeEgress) error
 }
 
 // Capabilities 是沙箱目标家族的共同能力：没有节点、经实例主动隧道访问与出站、隔离由平台提供。控制器只用其中的 Access 与
@@ -203,11 +247,57 @@ func (r *Router) LimitsFor(t Target, checked *provider.ResourceLimits) provider.
 }
 
 // Ensure 实现 lifecycle.Provider：异步创建或恢复沙箱，完成后回报结果。休眠为停止的驱动在每次成功后重新投递这次启动的
-// 引导令牌（TokenDeliverer）。
+// 引导令牌（TokenDeliverer）。驱动支持原生出站策略时先计算本次的策略（M7-6），随创建 / 恢复一起下发，成功后记录。
 func (r *Router) Ensure(ctx context.Context, req provider.EnsureRequest) error {
 	return r.dispatch(ctx, req.Instance, req.AttemptID, "ensure", func(ctx context.Context, d Driver, t Target) error {
-		return ensureAndDeliver(ctx, d, t, req)
+		ea, ok := AsEgressApplier(d)
+		if !ok || r.Egress == nil {
+			if t.EgressMode == provider.EgressPlatform {
+				return fmt.Errorf("sandbox driver %s cannot apply a platform egress policy", t.Driver)
+			}
+			return ensureAndDeliver(ctx, d, t, req)
+		}
+		pol, err := r.Egress(ctx, req.Instance, t, ea.EgressSpec(), PlatformAddrs(req.Env, nil))
+		if err != nil {
+			return fmt.Errorf("egress policy for %s: %w", req.Instance.ID, err)
+		}
+		req.Egress = pol
+		if err := ensureAndDeliver(ctx, d, t, req); err != nil {
+			return err
+		}
+		if pol != nil && r.EgressApplied != nil {
+			if err := r.EgressApplied(ctx, req.Instance, t, *pol); err != nil {
+				// 记录失败只让同步任务多下发一次（摘要不同即重新下发），不影响启动。
+				r.Logger.WarnContext(ctx, "record the applied egress policy", "instance_id", req.Instance.ID, "error", err)
+			}
+		}
+		return nil
 	})
+}
+
+// EgressSpecOf 返回驱动能表达的出站策略（M7-6）；驱动未注册或不支持原生策略时 ok 为 false。
+func (r *Router) EgressSpecOf(driver string) (provider.EgressSpec, bool) {
+	ea, ok := AsEgressApplier(r.Drivers[driver])
+	if !ok {
+		return provider.EgressSpec{}, false
+	}
+	return ea.EgressSpec(), true
+}
+
+// ApplyEgress 把原生出站策略同步替换到实例运行中的沙箱（M7-6，同步任务调用）。驱动不支持时返回错误。
+func (r *Router) ApplyEgress(ctx context.Context, inst provider.Instance, policy provider.NativeEgress) error {
+	if inst.TargetID == "" {
+		return fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
+	}
+	ea, ok := AsEgressApplier(r.Drivers[t.Driver])
+	if !ok {
+		return fmt.Errorf("sandbox driver %s cannot apply a platform egress policy", t.Driver)
+	}
+	return ea.ApplyEgress(ctx, t, inst, policy)
 }
 
 // ensureAndDeliver 执行驱动的 Ensure；目标的休眠方式为 stop 时随后投递引导令牌。

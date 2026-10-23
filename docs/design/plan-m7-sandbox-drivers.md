@@ -1,8 +1,8 @@
 # M7 执行计划：更多沙箱平台驱动与平台侧出站白名单
 
-> 状态：进行中（M7-1 已完成，见第八节之后的"M7-1 实施记录"）
-> 最后核对：2026-10-24（M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
-> 关联代码：server/internal/provider/sandbox/、server/internal/provider/provider.go、server/internal/provider/providertest/、server/internal/lifecycle/provider.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/egress.go、server/internal/domain/egress.go、server/internal/domain/target.go、server/internal/runtimeagent/、server/cmd/og-init/
+> 状态：进行中（M7-1、M7-6 已完成，见第八节之后的"M7-1 实施记录"与"M7-6 实施记录"）
+> 最后核对：2026-10-24（M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
+> 关联代码：server/internal/provider/sandbox/、server/internal/provider/provider.go、server/internal/provider/providertest/、server/internal/lifecycle/provider.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/egress.go、server/internal/domain/egress.go、server/internal/domain/target.go、server/internal/runtimeagent/、server/cmd/og-init/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/provider/providertest/egress_platform.go、admin-web/src/features/machines/components/EgressModeEditor.tsx
 
 本文把 PRD §17.1 的 M7（P2 沙箱平台扩展）拆成可执行的任务：Vercel Sandbox 与 Daytona 专用驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）。完成标准：各驱动通过 Provider 一致性测试；`research-sandbox-providers.md` 平台表复核更新（本 PR 已更新）。需求口径以 PRD §8.1、§8.6.7、§8.8 为准，工程约定以 `AGENTS.md` 为准；不变边界见 PRD §8.8.4。
 
@@ -165,7 +165,7 @@ M7 的实施顺序：**Vercel → E2B**（两者都能运行时更新，红线�
 | M7-3 | Daytona 驱动：snapshot 准备、创建 / 停止 / 启动 / 删除、`autoStopInterval=0`、Tier 检查、og-init 启动方式实测、Admin Web 表单（中英文） | M7-1 | Daytona Tier 3 账号 |
 | M7-4 | Vercel 驱动：VCR 镜像同步、持久沙箱与快照保留、og-init 冷启动与 identity tmpfs、续期、清除确认、Admin Web 表单 | M7-1 | Vercel Pro team |
 | M7-5 | 单次运行上限轮换（控制器，E2B 与 Vercel 共用） | M7-4（真实验证） | Vercel Pro team |
-| M7-6 | `egress=platform` 核心：`TranslatePlatformEgress` 与表驱动测试、`egress_mode` 迁移与接口、同步与失败收紧、Runtime Agent `OPENGENT_EGRESS_MODE`、Admin Web 选择与损失展示 | M7-1 | — |
+| M7-6（已完成） | `egress=platform` 核心：`TranslatePlatformEgress` 与表驱动测试、`egress_mode` 迁移与接口、同步与失败收紧、Runtime Agent `OPENGENT_EGRESS_MODE`、Admin Web 选择与损失展示 | M7-1 | — |
 | M7-7 | `egress=platform` 平台适配：Vercel、E2B；OpenSandbox / Daytona 评估；红线一致性测试 | M7-3、M7-4、M7-6 | 测试域名（解析到元数据 / 私有地址） |
 | M7-8 | 新驱动的自定义镜像（Vercel VCR 同步租户镜像、Daytona 登记仓库），`CustomImage=true`；与 CI7 剩余项一起收尾 | M7-3、M7-4、CI7 | — |
 | M7-9 | 收尾：有效内容沉淀到 `arch-provider.md`、`ops-sandbox-target.md`、`arch-egress.md`、`guide-admin-tenant.md`；`decisions.md` 记录驱动与 `egress=platform` 决策；PRD §8.8.2 更新；调研文档状态改为有效；删除本方案 | 全部 | — |
@@ -184,6 +184,25 @@ M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间
 6. **E2B DNS 外传（第十节第 11 项，原定单独 PR，按实施要求在本 PR 修复）**：E2B 文档（`docs.e2b.dev/network/internet-access`，2026-10-24）写明 allowOut 只要有域名，`8.8.8.8` 的**全部流量**（DNS 与 DoH）自动放行、`denyOut` 去不掉，`dnsServers` 只在有域名规则时生效。旧驱动在平台地址是主机名时把主机名本身放进 allowOut，通道成立（只在平台地址为 IP 时不成立，家用测试机上的 E2B Embed 验证即属此类）。修复：allowOut 只放 IP（主机名在控制面解析为 IPv4，解析不出时不创建沙箱），主机名经 og-init 的启动脚本固定到沙箱 `/etc/hosts`（带 `# opengent-platform` 标记，只在没有时写入）；不使用 `dnsServers`（不列域名时不需要，且兼容实现是否支持未核实）。代价：平台地址的 IP 在沙箱创建后变化时需要重建；修复前创建的沙箱仍带域名规则，直到重建（见 `ops-sandbox-target.md`）。真实 E2B 无账号，未实测；负向检查（含 `8.8.8.8:53`、`1.1.1.1:53`、`8.8.8.8:443` DoH）已加入 `TestE2BConformance`。
 7. **`EgressHarness`**：`providertest.EgressHarness`（`ExecAsAgent` 以 agent 身份在实例内执行、`AllowedAddr` 为正向对照），`Run` 在"Dial 到达 Runtime Agent"之后执行 `DefaultEgressProbes`：云元数据 `169.254.169.254:80`、私有地址 `10.0.0.1:80`、未放行的公网地址 `1.1.1.1:80`、未放行的域名 `example.com:443`、直连 `8.8.8.8:53` / `1.1.1.1:53` 的 DNS 递归、`8.8.8.8:443`（DoH）。"到达"只以对端应答判断（HTTP 有应答字节、TLS 握手完成、DNS 返回带答案的 NOERROR），因为 E2B 文档写明被拒绝的连接在沙箱内也可能显示为已连接；正向对照连不上或实例内没有探测工具时测试失败而不是通过。探测工具：测试镜像带 `og-egress-probe`（`server/test/testdata/egressprobe`），真实 Runtime 镜像用等价的 Node.js 脚本。OpenSandbox 与 E2B 的一致性测试都已接入（仍只在设置环境变量时运行）。
 8. **补测存量驱动的结果**：`TestOpenSandboxConformance`（本机 Linux 测试容器，Docker 后端 release-1.1.1）在原测试配置下**未通过**——实例能直连 `1.1.1.1:80`。原因是 OpenSandbox 服务端 `[egress].mode` 默认 `dns`，出站 sidecar 只按 DNS 过滤域名，不拦截直连 IP；改为 `dns+nft` 后全部负向检查通过（DNS 在两种模式下都被 sidecar 截走、对未放行域名返回 NXDOMAIN）。测试配置、`scripts/e2e-m1a.sh` 与 `ops-sandbox-target.md` 已改为要求 `dns+nft`（`用户待确认下.md` 第 110 项）。E2B 无账号未运行；E2B Embed / CubeSandbox 的补测留到 M7-2（家用测试机）。
+
+## M7-6 实施记录（2026-10-24）
+
+按第五节实施；方案未写明处按"更安全 / 更简单"选择，记录如下（需要确认的已同步到 `用户待确认下.md` 第 111–118 项）。
+
+1. **翻译**：`domain.TranslatePlatformEgress(rules, platformAddrs, spec) (provider.NativeEgress, []EgressLoss, error)`，`spec` 为 `provider.EgressSpec`（域名、通配及是否含顶级域、按域名匹配的端口、明文 HTTP、IPv6、CIDR / 域名拒绝及是否优先、是否固定拒绝私有段、是否放开公共解析器、条数上限）。输入是 `BuildEgressPolicy` 的规则（不含平台为实例隐式放行的端点）；平台地址单独放行、由驱动表达（E2B 仍只按 IP 放行并固定到 `/etc/hosts`）。损失按代码汇总（`code`、`dropped`、受影响的规则），被拒绝规则去掉的放行不再报告其端口类损失。方案未写明的取舍：
+   - **CIDR 放行一律丢弃**（`cidr_ports`）：出站规则的 CIDR 总是限定端口（未写为 80、443），而所有平台的 CIDR 规则都不分端口，表达成整个网段即放宽（第 111 项）。因此 `NativeEgress` 没有 CIDR 放行字段，只有平台地址。
+   - **公网 CIDR 拒绝在"放行优先"的平台上丢弃全部域名放行**（`deny_not_expressible`）：任何放行域名都可能解析到该网段，平台的放行又优先于拒绝（E2B）；与"拒绝落在通配放行之内则丢弃该通配"同一原则（第 112 项）。完全落在私有 / 元数据网段内的拒绝无需表达（平台固定拒绝或已有红线拒绝）。
+   - 拒绝规则完全覆盖某条放行（含平台放开的全部端口）时直接去掉该放行，不算损失；只拒绝部分端口时按不能表达处理。
+   - 平台的域名规则不分端口：规则端口少于平台匹配的端口记 `port_not_enforced`，平台不能按域名匹配的端口（E2B 只在 80 / 443）记 `port_unreachable`，全部端口都不可达时丢弃；只按 SNI 匹配的平台（Vercel）对 80 端口记 `plain_http_unsupported`。
+   - 可能匹配云元数据主机名的通配一律丢弃（`metadata_host`，例如 `*.internal`、`*.goog`、`*.com`——出站代理在匹配时排除元数据主机名，平台做不到）；放行私有地址段（含与之相交的网段）的规则丢弃。
+   - 红线：平台必须"固定拒绝私有与元数据地址"（`PrivateDenied`，E2B）或"有优先于所有放行的 CIDR 拒绝"（此时总是追加红线网段，另含 `0.0.0.0/8` 与不在这些网段内的 Oracle 元数据 `192.0.0.192/32`），否则返回 `ErrEgressRedLineUnenforceable`。
+   - E2B 列出域名时完全放开 `8.8.8.8`：作为损失 `dns_resolver_open` 展示，不阻止选择 `platform`（第 113 项）。
+2. **数据与接口**：迁移 `20261024040000_sandbox_egress_mode.sql`：`target_sandbox_configs.egress_mode`（`tunnel` 默认 / `platform`，CHECK）与 `instance_platform_egress`（已下发的策略与摘要、未完成的更新与第一次失败时间、次数、错误；FORCE RLS）。`openapi.yaml`：`SandboxEgressMode`、目标的 `egress_mode` / `egress_modes` / `egress_pending`、驱动的 `egress_modes`、`updateTarget` 的 `egress_mode` 与 `acknowledge_egress_losses`、预览 `getTargetEgressTranslation`（`EgressTranslation`、`EgressTranslationLoss`）、实例警告 `egress_policy_fallback` / `egress_policy_unenforced`。只能在修改目标时选择（创建时总是 `tunnel`：预览需要已有目标）。切换到 `platform` 校验租户级规则与预设的翻译（失败为 `INVALID_STATE`，`details.reason` 为 `egress_platform_unsupported` / `egress_policy_too_large` / `egress_red_line_unenforceable`），项目级规则在实例启动与同步时翻译（第 114 项）。**没有新增错误码** `EGRESS_POLICY_TOO_LARGE`：切换用 `INVALID_STATE` + 原因，启动失败沿用提供方失败（消息中带 `EGRESS_POLICY_TOO_LARGE`），预览用 `error` 字段（第 115 项）。审计：`updateTarget` 的参数含 `egress_mode`、确认与损失代码。
+3. **驱动接口**：可选接口 `sandbox.EgressApplier`（`PlatformEgressEnabled`、`EgressSpec`、`ApplyEgress`）与 `EnsureRequest.Egress`。Router 在 `Ensure` 前经 `Router.Egress`（`EgressService.PlatformEgressFor`）计算策略，成功后经 `EgressApplied` 记录；目标为 `platform` 而驱动不支持时启动失败。E2B：创建时把域名放进 `allowOut`，恢复后先 `PUT /sandboxes/{id}/network`（E2B OpenAPI 的整体替换接口）再启动 og-init，失败即启动失败；`ApplyEgress` 对运行中的沙箱整体替换，已暂停时返回 `ErrNoRunningSandbox`（恢复时下发）。**E2B 的 platform 能力由部署开关 `sandbox.e2b_platform_egress` 控制，默认关闭**：方案 5.4 第 2 点要求红线一致性测试通过后才开放，而真实 E2B 尚未运行该测试；兼容实现是否支持该接口也未核实（第 116 项）。Vercel / Daytona 留给 M7-3 / M7-4 / M7-7。
+4. **同步与失败收紧**：出站同步任务（`EgressService.SyncEgressRetry`，规则变更时立即、每 30 秒）调和 `platform` 目标上运行中的实例与此前下发过原生策略的实例（目标改回 `tunnel` 时下发最小策略并删除记录），摘要与已下发的相同时不调用平台。收紧（去掉放行、增加拒绝、平台地址变化、翻译失败）失败时任务以 River snooze 10 秒后再次执行，从第一次失败起满 60 秒下发最小策略（实例警告 `egress_policy_fallback`、审计 `fallbackPlatformEgress`、通知租户管理员；之后目标策略按放宽照常重试），最小策略也失败则发起系统停止（实例警告 `egress_policy_unenforced`、审计 `stopInstance`、通知租户管理员与所有者）。放宽失败只记录与重试。实例警告只经事件流推送，没有像 `image_warning` 那样保存在实例上（第 117 项）。
+5. **Runtime Agent**：`platform` 目标上的实例环境带 `OPENGENT_EGRESS_MODE=platform`（`BootstrapEnv`）。Runtime Agent 不给 Agent 进程设置代理、不启用回环 DNS 与透明入口，**保留 CONNECT 入口**供自己经隧道访问对象存储（对象存储常是非 80 / 443 端口或私有地址，平台策略表达不了；Gateway 的隧道判定仍然开启，规则相同）。环境在启动时确定，切换出站方式后运行中的实例下次启动才改变（两条路径都受规则约束）。
+6. **Admin Web**：机器详情的"出站方式"（`EgressModeEditor`）：驱动不支持时"平台原生"不可选并说明；选择时加载预览（加载 Skeleton、错误可重试、结果：放行数量、整体错误、"没有拦截记录"的说明与逐类损失），确认后才能保存；显示策略未下发的实例数。中英文案齐全；Vitest 与 Playwright（mock）覆盖。
+7. **一致性测试**：`providertest.PlatformEgressHarness` 与 `CheckPlatformEgress`（第四节第 6 点的 platform 部分）；`TestE2BConformance` 在设置 `OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN`（与元数据 / 私有测试域名）时运行，没有 E2B 账号，未实测（第 118 项）。
 
 ## 九、风险
 

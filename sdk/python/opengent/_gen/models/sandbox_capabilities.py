@@ -21,7 +21,8 @@ class SandboxCapabilities:
         Attributes:
             persistence (SandboxCapabilitiesPersistence): 停止后数据保存在哪里：持久卷、平台暂停、平台快照
             hibernate (SandboxCapabilitiesHibernate): 休眠是平台暂停（保留进程与内存）还是停止（唤醒为冷启动）
-            egress (SandboxCapabilitiesEgress): 出站方式（沙箱目标目前固定为 `tunnel`：经实例主动隧道交给 Gateway）
+            egress (SandboxCapabilitiesEgress): 出站方式（沙箱目标为目标的 `egress_mode`：`tunnel` 经实例主动隧道交给 Gateway，`platform`
+                由沙箱平台的原生策略执行；驱动的默认能力为 `tunnel`）
             hosting (str): `self-hosted` / `saas`；驱动没有默认托管方式时为空
             user_isolation (bool): 能否以 root 启动 og-init 并切换到 og-runtime / agent；为 false 时不能注入租户 / 项目级密钥
             custom_image (bool): 能否拉取平台仓库中的租户自定义镜像

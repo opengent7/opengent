@@ -517,6 +517,22 @@ type InstanceEvent struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type InstancePlatformEgress struct {
+	InstanceID    string
+	TenantID      string
+	ProjectID     string
+	TargetID      string
+	AppliedPolicy []byte
+	AppliedDigest string
+	AppliedAt     pgtype.Timestamptz
+	PendingDigest string
+	PendingSince  pgtype.Timestamptz
+	Attempts      int32
+	LastError     string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type InstanceRecovery struct {
 	InstanceID       string
 	TenantID         string
@@ -1341,6 +1357,7 @@ type TargetSandboxConfig struct {
 	EgressPolicy   string
 	PlatformEntry  string
 	Options        []byte
+	EgressMode     string
 }
 
 type TargetSshInstall struct {

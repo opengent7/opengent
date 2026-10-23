@@ -86,6 +86,7 @@ from ._gen.models.egress_rule_rejection import EgressRuleRejection
 from ._gen.models.egress_rule_request import EgressRuleRequest
 from ._gen.models.egress_rule_request_input import EgressRuleRequestInput
 from ._gen.models.egress_rule_request_list import EgressRuleRequestList
+from ._gen.models.egress_translation import EgressTranslation
 from ._gen.models.error_body import ErrorBody
 from ._gen.models.gateway_ticket import GatewayTicket
 from ._gen.models.get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
@@ -1332,6 +1333,10 @@ from ._gen.api.targets.get_ssh_install import (
     asyncio_detailed as _get_ssh_install_async,
 )
 from ._gen.api.targets.get_target import sync_detailed as _get_target_sync, asyncio_detailed as _get_target_async
+from ._gen.api.targets.get_target_egress_translation import (
+    sync_detailed as _get_target_egress_translation_sync,
+    asyncio_detailed as _get_target_egress_translation_async,
+)
 from ._gen.api.targets.get_target_k8_s_credential import (
     sync_detailed as _get_target_k8s_credential_sync,
     asyncio_detailed as _get_target_k8s_credential_async,
@@ -4414,6 +4419,14 @@ class TargetsResource:
     def get(self, target: str) -> Target:
         """getTarget（GET /targets/{target}）。"""
         return _ok(_get_target_sync(target, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
+    def get_egress_translation(self, target: str, *, project_id: Union[Unset, str] = UNSET) -> EgressTranslation:
+        """getTargetEgressTranslation（GET /targets/{target}/egress-translation）。"""
+        return _ok(
+            _get_target_egress_translation_sync(
+                target, client=self._c._raw, project_id=project_id, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
 
     def get_k8s_credential(self, target: str) -> K8SCredential:
         """getTargetK8sCredential（GET /targets/{target}/k8s-credential）。"""
@@ -7758,6 +7771,14 @@ class AsyncTargetsResource:
         """getTarget（GET /targets/{target}）。"""
         return _ok(await _get_target_async(target, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
+    async def get_egress_translation(self, target: str, *, project_id: Union[Unset, str] = UNSET) -> EgressTranslation:
+        """getTargetEgressTranslation（GET /targets/{target}/egress-translation）。"""
+        return _ok(
+            await _get_target_egress_translation_async(
+                target, client=self._c._raw, project_id=project_id, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_k8s_credential(self, target: str) -> K8SCredential:
         """getTargetK8sCredential（GET /targets/{target}/k8s-credential）。"""
         return _ok(
@@ -8179,6 +8200,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listSandboxDrivers": ("GET", "/sandbox-drivers"),
     "getTargetSandboxCredential": ("GET", "/targets/{target}/sandbox-credential"),
     "setTargetSandboxCredential": ("PUT", "/targets/{target}/sandbox-credential"),
+    "getTargetEgressTranslation": ("GET", "/targets/{target}/egress-translation"),
     "verifyTargetSandboxCredential": ("POST", "/targets/{target}/sandbox-credential:verify"),
     "getTargetK8sRbac": ("GET", "/targets/{target}/k8s-rbac"),
     "createRegistrationToken": ("POST", "/targets/{target}/registration-tokens"),

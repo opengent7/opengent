@@ -182,6 +182,20 @@ func (q *Queries) DeleteEgressRule(ctx context.Context, arg DeleteEgressRulePara
 	return result.RowsAffected(), nil
 }
 
+const deleteInstancePlatformEgress = `-- name: DeleteInstancePlatformEgress :exec
+DELETE FROM instance_platform_egress WHERE tenant_id = $1 AND instance_id = $2
+`
+
+type DeleteInstancePlatformEgressParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+func (q *Queries) DeleteInstancePlatformEgress(ctx context.Context, arg DeleteInstancePlatformEgressParams) error {
+	_, err := q.db.Exec(ctx, deleteInstancePlatformEgress, arg.TenantID, arg.InstanceID)
+	return err
+}
+
 const getEgressRequest = `-- name: GetEgressRequest :one
 SELECT id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason, status, decided_by, decided_at, decision_reason, rule_id, created_at, updated_at FROM egress_rule_requests WHERE tenant_id = $1 AND id = $2
 `
@@ -239,6 +253,36 @@ func (q *Queries) GetEgressRule(ctx context.Context, arg GetEgressRuleParams) (E
 		&i.Description,
 		&i.Source,
 		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getInstancePlatformEgress = `-- name: GetInstancePlatformEgress :one
+SELECT instance_id, tenant_id, project_id, target_id, applied_policy, applied_digest, applied_at, pending_digest, pending_since, attempts, last_error, created_at, updated_at FROM instance_platform_egress WHERE tenant_id = $1 AND instance_id = $2
+`
+
+type GetInstancePlatformEgressParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+func (q *Queries) GetInstancePlatformEgress(ctx context.Context, arg GetInstancePlatformEgressParams) (InstancePlatformEgress, error) {
+	row := q.db.QueryRow(ctx, getInstancePlatformEgress, arg.TenantID, arg.InstanceID)
+	var i InstancePlatformEgress
+	err := row.Scan(
+		&i.InstanceID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.TargetID,
+		&i.AppliedPolicy,
+		&i.AppliedDigest,
+		&i.AppliedAt,
+		&i.PendingDigest,
+		&i.PendingSince,
+		&i.Attempts,
+		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -735,6 +779,54 @@ func (q *Queries) ListNodeEgressInstances(ctx context.Context, arg ListNodeEgres
 	return items, nil
 }
 
+const listPlatformEgressInstances = `-- name: ListPlatformEgressInstances :many
+SELECT i.id, i.tenant_id, i.project_id, i.target_id::text AS target_id, coalesce(i.platform_entry, '')::text AS platform_entry,
+       c.egress_mode
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.state = 'running'
+  AND (c.egress_mode = 'platform' OR EXISTS (SELECT 1 FROM instance_platform_egress e WHERE e.instance_id = i.id))
+ORDER BY i.id
+`
+
+type ListPlatformEgressInstancesRow struct {
+	ID            string
+	TenantID      string
+	ProjectID     string
+	TargetID      string
+	PlatformEntry string
+	EgressMode    string
+}
+
+// 需要同步原生出站策略的实例（M7-6，平台作用域的系统任务）：运行中、在沙箱目标上，且目标为 platform 或实例此前下发过
+// 原生策略（目标改回 tunnel 后要收回为只放行平台地址）。
+func (q *Queries) ListPlatformEgressInstances(ctx context.Context) ([]ListPlatformEgressInstancesRow, error) {
+	rows, err := q.db.Query(ctx, listPlatformEgressInstances)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlatformEgressInstancesRow{}
+	for rows.Next() {
+		var i ListPlatformEgressInstancesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.TargetID,
+			&i.PlatformEntry,
+			&i.EgressMode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTunnelEgressInstances = `-- name: ListTunnelEgressInstances :many
 SELECT id, tenant_id, project_id FROM agent_instances
 WHERE node_id IS NULL AND tunnel_cert_serial <> '' AND state = ANY($1::text[])
@@ -812,6 +904,76 @@ func (q *Queries) PruneEgressBlocks(ctx context.Context, createdAt pgtype.Timest
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordInstancePlatformEgressApplied = `-- name: RecordInstancePlatformEgressApplied :exec
+INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, applied_policy, applied_digest, applied_at)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7)
+ON CONFLICT (instance_id) DO UPDATE SET target_id = EXCLUDED.target_id, applied_policy = EXCLUDED.applied_policy,
+    applied_digest = EXCLUDED.applied_digest, applied_at = EXCLUDED.applied_at, pending_digest = '', pending_since = NULL,
+    attempts = 0, last_error = '', updated_at = now()
+WHERE instance_platform_egress.tenant_id = EXCLUDED.tenant_id
+`
+
+type RecordInstancePlatformEgressAppliedParams struct {
+	InstanceID    string
+	TenantID      string
+	ProjectID     string
+	TargetID      string
+	AppliedPolicy []byte
+	AppliedDigest string
+	AppliedAt     pgtype.Timestamptz
+}
+
+// 记录成功下发的原生出站策略，清除未完成的更新。
+func (q *Queries) RecordInstancePlatformEgressApplied(ctx context.Context, arg RecordInstancePlatformEgressAppliedParams) error {
+	_, err := q.db.Exec(ctx, recordInstancePlatformEgressApplied,
+		arg.InstanceID,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.TargetID,
+		arg.AppliedPolicy,
+		arg.AppliedDigest,
+		arg.AppliedAt,
+	)
+	return err
+}
+
+const recordInstancePlatformEgressFailure = `-- name: RecordInstancePlatformEgressFailure :exec
+INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, pending_digest, pending_since, attempts, last_error)
+VALUES ($1, $2, $3, $4, $5,
+        $6, 1, $7)
+ON CONFLICT (instance_id) DO UPDATE SET
+    pending_since = CASE WHEN instance_platform_egress.pending_digest = EXCLUDED.pending_digest
+                         THEN coalesce(instance_platform_egress.pending_since, EXCLUDED.pending_since) ELSE EXCLUDED.pending_since END,
+    attempts = CASE WHEN instance_platform_egress.pending_digest = EXCLUDED.pending_digest THEN instance_platform_egress.attempts + 1 ELSE 1 END,
+    pending_digest = EXCLUDED.pending_digest, last_error = EXCLUDED.last_error, updated_at = now()
+WHERE instance_platform_egress.tenant_id = EXCLUDED.tenant_id
+`
+
+type RecordInstancePlatformEgressFailureParams struct {
+	InstanceID    string
+	TenantID      string
+	ProjectID     string
+	TargetID      string
+	PendingDigest string
+	FailedAt      pgtype.Timestamptz
+	LastError     string
+}
+
+// 记录一次失败的下发：同一个目标策略的失败累计次数，pending_since 保持第一次失败的时间。
+func (q *Queries) RecordInstancePlatformEgressFailure(ctx context.Context, arg RecordInstancePlatformEgressFailureParams) error {
+	_, err := q.db.Exec(ctx, recordInstancePlatformEgressFailure,
+		arg.InstanceID,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.TargetID,
+		arg.PendingDigest,
+		arg.FailedAt,
+		arg.LastError,
+	)
+	return err
 }
 
 const setEgressPresetSetting = `-- name: SetEgressPresetSetting :exec

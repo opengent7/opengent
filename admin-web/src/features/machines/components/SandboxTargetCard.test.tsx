@@ -118,6 +118,9 @@ it("labels a stop-hibernating target with its cold start, limits and driver opti
       relay_available: true,
       instances_on_other_entry: 0,
       options: { team_id: "team_abc", project_id: "prj_def" },
+      egress_mode: "tunnel",
+      egress_modes: ["tunnel"],
+      egress_pending: 0,
       capabilities: {
         persistence: "snapshot",
         hibernate: "stop",
@@ -173,6 +176,9 @@ it("shows no limits and the pause label for existing drivers", () => {
       relay_available: false,
       instances_on_other_entry: 0,
       options: {},
+      egress_mode: "tunnel",
+      egress_modes: ["tunnel"],
+      egress_pending: 0,
       capabilities: {
         persistence: "disk",
         hibernate: "pause",

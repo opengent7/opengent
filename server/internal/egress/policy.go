@@ -277,3 +277,47 @@ func overlapsMetadata(p netip.Prefix) bool {
 	}
 	return false
 }
+
+// WildcardMatchesMetadataHost 报告通配 `*.suffix` 在平台侧是否可能匹配云元数据主机名（M7-6）：平台按域名放行时不能像出站
+// 代理那样在匹配时排除元数据主机名，因此覆盖任何元数据主机名（或其子域名）的通配都不能翻译。includeApex 表示平台的
+// 通配同时匹配顶级的 suffix 本身（Daytona）。
+func WildcardMatchesMetadataHost(suffix string, includeApex bool) bool {
+	suffix = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(suffix)), ".")
+	for _, host := range metadataHosts {
+		if strings.HasSuffix(host, "."+suffix) || isMetadataHostNormalized(suffix, host) || (includeApex && host == suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// OverlapsPrivate 报告网段是否与私有或特殊地址段（含云元数据地址）有交集。
+func OverlapsPrivate(p netip.Prefix) bool {
+	p = p.Masked()
+	if p.Addr().Is4In6() && p.Bits() >= 96 {
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()
+	}
+	for _, q := range privatePrefixes {
+		if p.Overlaps(q) {
+			return true
+		}
+	}
+	return overlapsMetadata(p)
+}
+
+// WithinPrivate 报告网段是否完全落在某个私有或特殊地址段（或云元数据地址）内。
+func WithinPrivate(p netip.Prefix) bool {
+	p = p.Masked()
+	if p.Addr().Is4In6() && p.Bits() >= 96 {
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()
+	}
+	for _, q := range append(slices.Clone(privatePrefixes), metadataPrefixes...) {
+		if q.Bits() <= p.Bits() && q.Contains(p.Addr()) {
+			return true
+		}
+	}
+	return false
+}
+
+// MetadataPrefixes 返回云元数据地址（副本）。
+func MetadataPrefixes() []netip.Prefix { return slices.Clone(metadataPrefixes) }

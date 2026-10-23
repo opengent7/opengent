@@ -14,6 +14,7 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.sandbox_egress_mode import SandboxEgressMode
 from ..models.sandbox_platform_entry import SandboxPlatformEntry
 from ..models.sandbox_target_config_driver import SandboxTargetConfigDriver
 from ..models.sandbox_target_config_egress_policy import SandboxTargetConfigEgressPolicy
@@ -39,6 +40,14 @@ T = TypeVar("T", bound="SandboxTargetConfig")
 class SandboxTargetConfig:
     """ 
         Attributes:
+            egress_mode (SandboxEgressMode): 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway
+                判定，规则、审批与
+                拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
+                的驱动开放；平台不报告被拦截的连接，拦截记录与"从拦截记录申请放行"不可用，不能精确表达的规则按"失败即收紧"丢弃或收窄
+                （`getTargetEgressTranslation`）。规则收紧 60 秒内没能下发到平台时实例改为只放行平台地址（实例警告 `egress_policy_fallback`），
+                仍失败则停止实例（`egress_policy_unenforced`）。
+            egress_modes (list[SandboxEgressMode]): 驱动支持的出站方式（所有驱动支持 `tunnel`）
+            egress_pending (int): 原生出站策略最近一次没能下发的运行中实例数（`egress_mode=platform`，或改回 `tunnel` 后尚未收回）
             driver (SandboxTargetConfigDriver):
             options (SandboxTargetOptions): 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100
                 个字母、数字、`_`、`.` 或 `-`。
@@ -70,6 +79,9 @@ class SandboxTargetConfig:
                 × 默认规格的模板，其余在首次启动时构建
      """
 
+    egress_mode: SandboxEgressMode
+    egress_modes: list[SandboxEgressMode]
+    egress_pending: int
     driver: SandboxTargetConfigDriver
     options: 'SandboxTargetOptions'
     capabilities: 'SandboxCapabilities'
@@ -100,6 +112,17 @@ class SandboxTargetConfig:
         from ..models.sandbox_resource_limits import SandboxResourceLimits
         from ..models.sandbox_target_options import SandboxTargetOptions
         from ..models.sandbox_template import SandboxTemplate
+        egress_mode = self.egress_mode.value
+
+        egress_modes = []
+        for egress_modes_item_data in self.egress_modes:
+            egress_modes_item = egress_modes_item_data.value
+            egress_modes.append(egress_modes_item)
+
+
+
+        egress_pending = self.egress_pending
+
         driver = self.driver.value
 
         options = self.options.to_dict()
@@ -149,6 +172,9 @@ class SandboxTargetConfig:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
+            "egress_mode": egress_mode,
+            "egress_modes": egress_modes,
+            "egress_pending": egress_pending,
             "driver": driver,
             "options": options,
             "capabilities": capabilities,
@@ -184,6 +210,23 @@ class SandboxTargetConfig:
         from ..models.sandbox_target_options import SandboxTargetOptions
         from ..models.sandbox_template import SandboxTemplate
         d = dict(src_dict)
+        egress_mode = SandboxEgressMode(d.pop("egress_mode"))
+
+
+
+
+        egress_modes = []
+        _egress_modes = d.pop("egress_modes")
+        for egress_modes_item_data in (_egress_modes):
+            egress_modes_item = SandboxEgressMode(egress_modes_item_data)
+
+
+
+            egress_modes.append(egress_modes_item)
+
+
+        egress_pending = d.pop("egress_pending")
+
         driver = SandboxTargetConfigDriver(d.pop("driver"))
 
 
@@ -258,6 +301,9 @@ class SandboxTargetConfig:
 
 
         sandbox_target_config = cls(
+            egress_mode=egress_mode,
+            egress_modes=egress_modes,
+            egress_pending=egress_pending,
             driver=driver,
             options=options,
             capabilities=capabilities,

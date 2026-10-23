@@ -62,12 +62,14 @@ it("labels drivers that hibernate by stopping and shows their limits", () => {
       hosting: ["saas"],
       capabilities: caps("stop"),
       limits: { max_cpu_millis: 8000, max_memory_bytes: 16 * 2 ** 30, max_disk_bytes: 0 },
+      egress_modes: ["tunnel"],
     },
     {
       driver: "e2b",
       hosting: ["self-hosted"],
       capabilities: caps("pause"),
       limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+      egress_modes: ["tunnel", "platform"],
     },
   ];
   const { rerender } = render(

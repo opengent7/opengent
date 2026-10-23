@@ -30,6 +30,9 @@ type EgressEntryConfig struct {
 	Ports map[uint16]uint16
 	// ConnectAddr 是 HTTP CONNECT 入口，默认 127.0.0.1:3128（显式使用代理的工具与 Runtime Agent 自身）。
 	ConnectAddr string
+	// ConnectOnly 只运行 HTTP CONNECT 入口，不运行回环 DNS 与透明入口（M7-6，egress=platform：Agent 进程直连互联网，只有
+	// Runtime Agent 自身访问对象存储时仍经隧道）。
+	ConnectOnly bool
 	// Open 经隧道打开一条出站流（tunnel.Agent.OpenEgress）。
 	Open   func(ctx context.Context, mode string) (net.Conn, error)
 	Logger *slog.Logger
@@ -87,6 +90,17 @@ func RunEgressEntry(ctx context.Context, cfg EgressEntryConfig) error {
 			return nil
 		}
 		return l
+	}
+	if cfg.ConnectOnly {
+		if l := listen("connect", cfg.ConnectAddr); l != nil {
+			serve("connect", l, func() string { return "connect" })
+		}
+		if started == 0 {
+			return errors.New("no egress entry could listen")
+		}
+		cfg.Logger.InfoContext(ctx, "egress entry listening (connect only)", "connect", cfg.ConnectAddr)
+		wg.Wait()
+		return nil
 	}
 	for port, lport := range cfg.Ports {
 		addr := net.JoinHostPort(cfg.TransparentIP, strconv.Itoa(int(lport)))

@@ -353,6 +353,18 @@ other = "实例将改用标准镜像"
 [notification.custom_image_unavailable.body]
 other = "实例 {{.Instance}} 使用的 Runtime 已被拉黑，自定义镜像 {{.Image}} 未能在推荐版本 {{.Version}} 上及时构建。实例将在下次启动时改用该版本的平台标准镜像，镜像中额外安装的工具不再可用；持久卷中的数据不受影响。镜像重新构建并发布后，可通过升级换回自定义镜像。"
 
+[notification.egress_policy_fallback.title]
+other = "实例出站已收紧为只允许访问平台"
+
+[notification.egress_policy_fallback.body]
+other = "实例 {{.Instance}} 收紧后的出站规则 60 秒内没能下发到沙箱平台，实例暂时只能访问平台；平台恢复接受规则后会自动重新下发。"
+
+[notification.egress_policy_unenforced.title]
+other = "实例已停止：出站规则无法执行"
+
+[notification.egress_policy_unenforced.body]
+other = "沙箱平台拒绝了实例 {{.Instance}} 的全部出站策略（包括只放行平台地址的策略），为保证出站规则生效，实例已被停止。请检查沙箱平台，或把该目标改回经隧道出站，然后重新启动实例。"
+
 [notification.custom_image_build_failed.title]
 other = "自定义镜像自动重建失败"
 

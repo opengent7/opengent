@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/com
 import { StatusBadge } from "~/components/StatusBadge";
 import { Spinner } from "~/components/ui/spinner";
 import { machineKeys, tenantHeaders } from "~/features/machines/api";
+import { EgressModeEditor } from "~/features/machines/components/EgressModeEditor";
 import {
   type PlatformEntry,
   PlatformEntryField,
@@ -132,6 +133,14 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
           current={sb.platform_entry}
           relayAvailable={sb.relay_available}
           onOtherEntry={sb.instances_on_other_entry}
+        />
+        <EgressModeEditor
+          key={sb.egress_mode}
+          tenant={tenant}
+          targetId={target.id}
+          current={sb.egress_mode}
+          modes={sb.egress_modes}
+          pending={sb.egress_pending}
         />
         {sb.templates?.length ? <SandboxTemplates templates={sb.templates} /> : null}
         {missing || replacing ? (

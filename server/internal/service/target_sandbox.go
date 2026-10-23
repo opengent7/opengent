@@ -52,6 +52,9 @@ type SandboxTargetView struct {
 	Capabilities provider.Capabilities
 	// Limits 是目标上单个实例的资源上限（驱动声明与最近一次校验读到的账号上限中较严者；0 为不限）。
 	Limits provider.ResourceLimits
+	// EgressModes 是驱动支持的出站方式（M7-6）；EgressPending 是原生出站策略未能下发的运行中实例数。
+	EgressModes   []string
+	EgressPending int64
 }
 
 // SandboxDriverView 是可用的驱动、当前租户可用的托管方式，以及驱动的默认能力与声明的资源上限（接入向导据此标注）。
@@ -60,6 +63,7 @@ type SandboxDriverView struct {
 	Hosting      []string
 	Capabilities provider.Capabilities
 	Limits       provider.ResourceLimits
+	EgressModes  []string
 }
 
 // unregisteredDriver 代替未注册驱动计算能力（例如驱动被下线后的旧目标）：只有沙箱家族的默认能力。
@@ -106,6 +110,7 @@ func sandboxConfigTarget(cfg sqlc.TargetSandboxConfig, apiKey string) sandbox.Ta
 	return sandbox.Target{
 		ID: cfg.TargetID, TenantID: cfg.TenantID, Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint, APIKey: apiKey,
 		Options: sandboxOptions(cfg.Options), SandboxURL: cfg.SandboxUrl, ClusterEgress: cfg.EgressPolicy == domain.SandboxEgressCluster,
+		EgressMode: cfg.EgressMode,
 	}
 }
 
@@ -157,7 +162,10 @@ func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriver
 				}
 			}
 			d, t := s.sandboxDriverFor(name), sandbox.Target{Driver: name}
-			out = append(out, SandboxDriverView{Driver: name, Hosting: hostings, Capabilities: sandbox.CapabilitiesFor(d, t), Limits: sandbox.LimitsFor(d, t, nil)})
+			out = append(out, SandboxDriverView{
+				Driver: name, Hosting: hostings, Capabilities: sandbox.CapabilitiesFor(d, t), Limits: sandbox.LimitsFor(d, t, nil),
+				EgressModes: s.egressModes(name),
+			})
 		}
 		return nil
 	})
@@ -237,11 +245,15 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	if err != nil {
 		return err
 	}
+	pending, err := q.CountTargetPlatformEgressPending(ctx, sqlc.CountTargetPlatformEgressPendingParams{TenantID: v.TenantID, TargetID: v.ID})
+	if err != nil {
+		return err
+	}
 	d, st := s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")
 	sv := &SandboxTargetView{
 		TargetSandboxConfig: cfg, RunningInstances: running, Templates: templates, RelayAvailable: s.install.RelayAvailable(),
 		InstancesOnOtherEntry: other, Options: st.Options, Capabilities: sandbox.CapabilitiesFor(d, st),
-		Limits: sandbox.LimitsFor(d, st, checkedLimits(cfg.CheckResult)),
+		Limits: sandbox.LimitsFor(d, st, checkedLimits(cfg.CheckResult)), EgressModes: s.egressModes(cfg.Driver), EgressPending: pending,
 	}
 	if cfg.CheckedAt.Valid {
 		var c provider.SandboxCheck

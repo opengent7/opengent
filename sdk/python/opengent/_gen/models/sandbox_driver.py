@@ -15,6 +15,7 @@ from attrs import field as _attrs_field
 
 from ..models.sandbox_driver_driver import SandboxDriverDriver
 from ..models.sandbox_driver_hosting_item import SandboxDriverHostingItem
+from ..models.sandbox_egress_mode import SandboxEgressMode
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -33,6 +34,7 @@ T = TypeVar("T", bound="SandboxDriver")
 class SandboxDriver:
     """ 
         Attributes:
+            egress_modes (list[SandboxEgressMode]): 驱动支持的出站方式（M7-6）
             driver (SandboxDriverDriver):
             capabilities (SandboxCapabilities): 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
                 `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
@@ -41,6 +43,7 @@ class SandboxDriver:
             hosting (list[SandboxDriverHostingItem]): 该驱动支持、且当前租户可以使用的托管方式（套餐未开放时不含 saas）
      """
 
+    egress_modes: list[SandboxEgressMode]
     driver: SandboxDriverDriver
     capabilities: 'SandboxCapabilities'
     limits: 'SandboxResourceLimits'
@@ -54,6 +57,13 @@ class SandboxDriver:
     def to_dict(self) -> dict[str, Any]:
         from ..models.sandbox_capabilities import SandboxCapabilities
         from ..models.sandbox_resource_limits import SandboxResourceLimits
+        egress_modes = []
+        for egress_modes_item_data in self.egress_modes:
+            egress_modes_item = egress_modes_item_data.value
+            egress_modes.append(egress_modes_item)
+
+
+
         driver = self.driver.value
 
         capabilities = self.capabilities.to_dict()
@@ -71,6 +81,7 @@ class SandboxDriver:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
+            "egress_modes": egress_modes,
             "driver": driver,
             "capabilities": capabilities,
             "limits": limits,
@@ -86,6 +97,16 @@ class SandboxDriver:
         from ..models.sandbox_capabilities import SandboxCapabilities
         from ..models.sandbox_resource_limits import SandboxResourceLimits
         d = dict(src_dict)
+        egress_modes = []
+        _egress_modes = d.pop("egress_modes")
+        for egress_modes_item_data in (_egress_modes):
+            egress_modes_item = SandboxEgressMode(egress_modes_item_data)
+
+
+
+            egress_modes.append(egress_modes_item)
+
+
         driver = SandboxDriverDriver(d.pop("driver"))
 
 
@@ -112,6 +133,7 @@ class SandboxDriver:
 
 
         sandbox_driver = cls(
+            egress_modes=egress_modes,
             driver=driver,
             capabilities=capabilities,
             limits=limits,

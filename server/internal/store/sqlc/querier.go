@@ -81,6 +81,8 @@ type Querier interface {
 	// 目标上仍使用另一个平台入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口；已归档与清除的实例没有沙箱）。
 	CountTargetInstancesOnOtherEntry(ctx context.Context, arg CountTargetInstancesOnOtherEntryParams) (int64, error)
 	CountTargetNodes(ctx context.Context, arg CountTargetNodesParams) (int64, error)
+	// 目标上原生出站策略未能下发的实例数（M7-6，机器详情展示）。
+	CountTargetPlatformEgressPending(ctx context.Context, arg CountTargetPlatformEgressPendingParams) (int64, error)
 	// 校验项目 ID 都属于本租户。
 	CountTenantProjects(ctx context.Context, arg CountTenantProjectsParams) (int64, error)
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
@@ -181,6 +183,7 @@ type Querier interface {
 	DeleteExpiredOIDCLoginStates(ctx context.Context, arg DeleteExpiredOIDCLoginStatesParams) error
 	DeleteInstanceCapability(ctx context.Context, arg DeleteInstanceCapabilityParams) error
 	DeleteInstanceClass(ctx context.Context, arg DeleteInstanceClassParams) (int64, error)
+	DeleteInstancePlatformEgress(ctx context.Context, arg DeleteInstancePlatformEgressParams) error
 	DeleteInstanceSecretBindings(ctx context.Context, arg DeleteInstanceSecretBindingsParams) error
 	// 转移实例所有权时解除原所有者个人密钥的绑定。
 	DeleteInstanceUserSecretBindings(ctx context.Context, arg DeleteInstanceUserSecretBindingsParams) error
@@ -286,6 +289,7 @@ type Querier interface {
 	GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error)
 	// 实例所在的节点（节点可能属于平台资源池，M6 R）。
 	GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error)
+	GetInstancePlatformEgress(ctx context.Context, arg GetInstancePlatformEgressParams) (InstancePlatformEgress, error)
 	GetInstanceRecovery(ctx context.Context, arg GetInstanceRecoveryParams) (InstanceRecovery, error)
 	// Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
 	// 是否仍是项目成员、租户与项目状态。
@@ -368,6 +372,8 @@ type Querier interface {
 	// Anonymous login discovery needs an explicit platform scope, like GetTenantBySlug in SSO.loadEnabled.
 	// The domain is globally unique once verified; return no private tenant configuration.
 	GetSSORoute(ctx context.Context, arg GetSSORouteParams) (GetSSORouteRow, error)
+	// 实例所在沙箱目标的出站方式（M7-6）；不是沙箱目标时没有行。
+	GetSandboxTargetEgressMode(ctx context.Context, arg GetSandboxTargetEgressModeParams) (string, error)
 	// 实例所在沙箱目标当前的平台入口（D-080）；不是沙箱目标时没有行。
 	GetSandboxTargetPlatformEntry(ctx context.Context, arg GetSandboxTargetPlatformEntryParams) (string, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
@@ -612,6 +618,9 @@ type Querier interface {
 	ListPlans(ctx context.Context) ([]Plan, error)
 	// 跨租户审计日志（超级管理员，平台作用域）；tenant_id 为空表示全部租户（含不属于任何租户的记录）。
 	ListPlatformAuditLogsPage(ctx context.Context, arg ListPlatformAuditLogsPageParams) ([]AuditLog, error)
+	// 需要同步原生出站策略的实例（M7-6，平台作用域的系统任务）：运行中、在沙箱目标上，且目标为 platform 或实例此前下发过
+	// 原生策略（目标改回 tunnel 后要收回为只放行平台地址）。
+	ListPlatformEgressInstances(ctx context.Context) ([]ListPlatformEgressInstancesRow, error)
 	// 跨租户构建队列（平台作用域，超级管理员）：只含元数据，新的在前，按 (created_at, id) 倒序游标分页；
 	// statuses / tenant_id / builder_target_id 为 NULL 表示不过滤。
 	ListPlatformImageBuilds(ctx context.Context, arg ListPlatformImageBuildsParams) ([]ListPlatformImageBuildsRow, error)
@@ -822,6 +831,10 @@ type Querier interface {
 	RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error
 	// 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
 	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
+	// 记录成功下发的原生出站策略，清除未完成的更新。
+	RecordInstancePlatformEgressApplied(ctx context.Context, arg RecordInstancePlatformEgressAppliedParams) error
+	// 记录一次失败的下发：同一个目标策略的失败累计次数，pending_since 保持第一次失败的时间。
+	RecordInstancePlatformEgressFailure(ctx context.Context, arg RecordInstancePlatformEgressFailureParams) error
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
 	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error
@@ -934,6 +947,8 @@ type Querier interface {
 	SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error)
 	SetTargetSandboxCheck(ctx context.Context, arg SetTargetSandboxCheckParams) (TargetSandboxConfig, error)
 	SetTargetSandboxCredential(ctx context.Context, arg SetTargetSandboxCredentialParams) (TargetSandboxConfig, error)
+	// 修改沙箱目标的出站方式（M7-6）：运行中实例的原生策略由同步任务在 60 秒内下发或收回。
+	SetTargetSandboxEgressMode(ctx context.Context, arg SetTargetSandboxEgressModeParams) (TargetSandboxConfig, error)
 	// 修改沙箱目标的平台入口（D-080）：只影响之后新建的沙箱。
 	SetTargetSandboxPlatformEntry(ctx context.Context, arg SetTargetSandboxPlatformEntryParams) (TargetSandboxConfig, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error

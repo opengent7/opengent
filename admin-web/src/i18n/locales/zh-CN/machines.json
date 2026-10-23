@@ -285,7 +285,62 @@
     "maxRun": "单次运行上限",
     "maxRunValue": "{hours} 小时",
     "limits": "单实例上限",
-    "noLimits": "不限"
+    "noLimits": "不限",
+    "egressMode": {
+      "label": "出站方式",
+      "modes": {
+        "tunnel": "经平台",
+        "platform": "平台原生"
+      },
+      "help": {
+        "tunnel": "出站经实例隧道由平台判定，出站规则、审批与拦截记录全部可用（默认）。",
+        "platform": "出站规则翻译为沙箱平台自己的网络策略，实例直连互联网，不占用平台带宽。平台不能精确表达的规则只会收窄或丢弃，不会放宽。"
+      },
+      "unsupported": "该沙箱驱动不能下发原生网络策略，只能经平台出站。",
+      "pending": "{count} 个运行中实例的策略更新尚未被沙箱平台接受。",
+      "effect": {
+        "tunnel": "运行中的实例在 60 秒内收回为只放行平台地址，之后继续经隧道出站。",
+        "platform": "运行中的实例在 60 秒内获得翻译后的策略，新建与唤醒的实例启动时即带上。收紧后的策略 60 秒内无法下发时，实例改为只能访问平台；仍失败则停止实例。"
+      },
+      "acknowledge": "我接受下方的翻译损失，并知晓该目标上不再有拦截记录，成员也不能从拦截记录申请放行。",
+      "saved": "出站方式已保存",
+      "previewTitle": "租户规则与预设的翻译结果",
+      "previewFailed": "无法翻译出站规则",
+      "summary": "放行 {domains} 个域名，另放行 {platform} 个平台地址。",
+      "noLosses": "所有规则都能精确翻译。",
+      "lossesLabel": "翻译损失",
+      "dropped": "已丢弃",
+      "narrowed": "有差异",
+      "noBlockRecords": {
+        "title": "没有拦截记录",
+        "description": "沙箱平台不报告被拦截的连接，该目标上出站页面无法展示拦截记录，成员也不能从拦截记录申请放行。"
+      },
+      "errors": {
+        "egress_policy_too_large": {
+          "title": "规则超过平台上限",
+          "description": "翻译后的策略超过平台上限 {max} 条。请删减规则或预设，或继续经平台出站。"
+        },
+        "egress_red_line_unenforceable": {
+          "title": "平台无法拦截元数据与私有地址",
+          "description": "该平台不能保证云元数据地址与私有地址始终被拦截，不能使用平台原生出站。"
+        }
+      },
+      "losses": {
+        "port_not_enforced": "端口不受限：平台的域名规则在其检查的所有端口上生效",
+        "port_unreachable": "部分端口不可达：平台只在 80 与 443 端口上按域名匹配",
+        "plain_http_unsupported": "明文 HTTP 不可达：平台只按 TLS SNI 匹配域名",
+        "cidr_ports": "IP 段规则已丢弃：平台不能把 IP 段限定到端口",
+        "deny_not_expressible": "放行规则已丢弃：其中的拒绝规则在该平台上不能优先",
+        "wildcard_includes_apex": "在该平台上通配同时放行上级域名本身",
+        "wildcard_unsupported": "通配规则已丢弃：平台不支持通配",
+        "domain_unsupported": "域名规则已丢弃：平台不能按域名放行",
+        "private_not_supported": "私有地址规则已丢弃",
+        "ipv6_unsupported": "IPv6 规则已丢弃",
+        "metadata_host": "通配规则已丢弃：可能匹配云元数据主机名",
+        "dns_resolver_open": "列出域名时平台完全放行一个公共 DNS 解析器，可能经 DNS 查询外传少量数据",
+        "rule_invalid": "无效规则已丢弃"
+      }
+    }
   },
   "sshInstall": {
     "method": "安装方式",

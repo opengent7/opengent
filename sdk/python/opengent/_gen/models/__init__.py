@@ -205,6 +205,10 @@ from .egress_rule_request_input import EgressRuleRequestInput
 from .egress_rule_request_list import EgressRuleRequestList
 from .egress_rule_request_status import EgressRuleRequestStatus
 from .egress_rule_source import EgressRuleSource
+from .egress_translation import EgressTranslation
+from .egress_translation_error import EgressTranslationError
+from .egress_translation_loss import EgressTranslationLoss
+from .egress_translation_loss_code import EgressTranslationLossCode
 from .error_body import ErrorBody
 from .error_body_error import ErrorBodyError
 from .error_body_error_details import ErrorBodyErrorDetails
@@ -545,6 +549,7 @@ from .sandbox_driver import SandboxDriver
 from .sandbox_driver_driver import SandboxDriverDriver
 from .sandbox_driver_hosting_item import SandboxDriverHostingItem
 from .sandbox_driver_list import SandboxDriverList
+from .sandbox_egress_mode import SandboxEgressMode
 from .sandbox_platform_entry import SandboxPlatformEntry
 from .sandbox_resource_limits import SandboxResourceLimits
 from .sandbox_target_config import SandboxTargetConfig
@@ -910,6 +915,10 @@ __all__ = (
     "EgressRuleRequestList",
     "EgressRuleRequestStatus",
     "EgressRuleSource",
+    "EgressTranslation",
+    "EgressTranslationError",
+    "EgressTranslationLoss",
+    "EgressTranslationLossCode",
     "ErrorBody",
     "ErrorBodyError",
     "ErrorBodyErrorDetails",
@@ -1214,6 +1223,7 @@ __all__ = (
     "SandboxDriverDriver",
     "SandboxDriverHostingItem",
     "SandboxDriverList",
+    "SandboxEgressMode",
     "SandboxPlatformEntry",
     "SandboxResourceLimits",
     "SandboxTargetConfig",

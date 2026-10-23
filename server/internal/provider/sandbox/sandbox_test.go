@@ -247,3 +247,141 @@ func TestRouterRedeliversTokenOnStopHibernate(t *testing.T) {
 		t.Fatal("an unplaced instance has no target capabilities")
 	}
 }
+
+// egressDriver 支持原生出站策略（M7-6）：记录 Ensure 收到的策略与 ApplyEgress 的调用。
+type egressDriver struct {
+	plainDriver
+	disabled bool
+	ensured  []*provider.NativeEgress
+	applied  []provider.NativeEgress
+}
+
+func (d *egressDriver) Ensure(_ context.Context, _ Target, r provider.EnsureRequest) error {
+	d.ensured = append(d.ensured, r.Egress)
+	return nil
+}
+
+func (d *egressDriver) EgressSpec() provider.EgressSpec {
+	return provider.EgressSpec{Domains: true, PrivateDenied: true}
+}
+
+func (d *egressDriver) ApplyEgress(_ context.Context, _ Target, _ provider.Instance, p provider.NativeEgress) error {
+	d.applied = append(d.applied, p)
+	return nil
+}
+
+// TestRouterPlatformEgress：platform 目标的 Ensure 带上计算出的策略并在成功后记录；计算失败时不启动；不支持原生策略的驱动
+// 不能以 platform 启动；能力按目标的出站方式声明。
+func TestRouterPlatformEgress(t *testing.T) {
+	ed, plain := &egressDriver{}, &plainDriver{}
+	mode := map[string]string{"egress": provider.EgressPlatform, "plain": provider.EgressPlatform}
+	results := make(chan error, 1)
+	var policyErr error
+	var recorded []string
+	var gotAddrs []string
+	r := &Router{
+		Drivers: map[string]Driver{"egress": ed, "plain": plain},
+		Lookup: func(_ context.Context, _, targetID string) (Target, error) {
+			return Target{ID: targetID, Driver: targetID, EgressMode: mode[targetID]}, nil
+		},
+		Report: func(_ context.Context, _ string, err error) error {
+			results <- err
+			return nil
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Egress: func(_ context.Context, _ provider.Instance, t Target, spec provider.EgressSpec, addrs []string) (*provider.NativeEgress, error) {
+			gotAddrs = addrs
+			if policyErr != nil {
+				return nil, policyErr
+			}
+			if t.EgressMode != provider.EgressPlatform || !spec.Domains {
+				return nil, nil
+			}
+			return &provider.NativeEgress{Platform: addrs, AllowDomains: []string{"github.com"}}, nil
+		},
+		EgressApplied: func(_ context.Context, inst provider.Instance, _ Target, p provider.NativeEgress) error {
+			recorded = append(recorded, inst.ID+":"+p.Digest())
+			return nil
+		},
+	}
+	ctx := context.Background()
+	wait := func() error {
+		select {
+		case err := <-results:
+			return err
+		case <-time.After(5 * time.Second):
+			t.Fatal("no result reported")
+		}
+		return nil
+	}
+	req := provider.EnsureRequest{AttemptID: "op_1.1", Instance: provider.Instance{ID: "ins_1", TargetID: "egress"}, Env: map[string]string{HubEnv: "hub:1"}}
+	if err := r.Ensure(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(); err != nil {
+		t.Fatal(err)
+	}
+	if len(ed.ensured) != 1 || ed.ensured[0] == nil || ed.ensured[0].AllowDomains[0] != "github.com" || len(recorded) != 1 {
+		t.Fatalf("ensured %+v, recorded %v", ed.ensured, recorded)
+	}
+	if !slices.Equal(gotAddrs, []string{"hub:1"}) {
+		t.Fatalf("platform addresses %v", gotAddrs)
+	}
+	// tunnel 目标：策略为 nil，不记录。
+	mode["egress"] = provider.EgressTunnel
+	if err := r.Ensure(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(); err != nil || ed.ensured[1] != nil || len(recorded) != 1 {
+		t.Fatalf("tunnel: %v %+v %v", err, ed.ensured, recorded)
+	}
+	// 计算失败：不调用驱动。
+	mode["egress"] = provider.EgressPlatform
+	policyErr = errors.New("EGRESS_POLICY_TOO_LARGE")
+	if err := r.Ensure(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(); err == nil || len(ed.ensured) != 2 {
+		t.Fatalf("policy error: %v, ensured %d", err, len(ed.ensured))
+	}
+	// 不支持原生策略的驱动不能以 platform 启动。
+	if err := r.Ensure(ctx, provider.EnsureRequest{AttemptID: "op_2.1", Instance: provider.Instance{ID: "ins_2", TargetID: "plain"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(); err == nil {
+		t.Fatal("a driver without native egress must not start a platform target")
+	}
+	if c := CapabilitiesFor(ed, Target{EgressMode: provider.EgressPlatform}); c.Egress != provider.EgressPlatform {
+		t.Fatalf("egress capability %s", c.Egress)
+	}
+	if c := CapabilitiesFor(plain, Target{EgressMode: provider.EgressPlatform}); c.Egress != provider.EgressTunnel {
+		t.Fatalf("unsupported driver egress capability %s", c.Egress)
+	}
+	if !slices.Equal(EgressModes(plain), []string{provider.EgressTunnel}) {
+		t.Fatal("plain driver modes")
+	}
+	if err := r.ApplyEgress(ctx, provider.Instance{ID: "ins_1", TargetID: "egress"}, provider.NativeEgress{Minimal: true}); err != nil || len(ed.applied) != 1 {
+		t.Fatalf("apply: %v", err)
+	}
+	if err := r.ApplyEgress(ctx, provider.Instance{ID: "ins_2", TargetID: "plain"}, provider.NativeEgress{}); err == nil {
+		t.Fatal("apply on an unsupported driver must fail")
+	}
+	ed.disabled = true
+	if c := CapabilitiesFor(ed, Target{EgressMode: provider.EgressPlatform}); c.Egress != provider.EgressTunnel || len(EgressModes(ed)) != 1 {
+		t.Fatalf("a disabled egress applier must look unsupported: %s", c.Egress)
+	}
+	if _, ok := r.EgressSpecOf("egress"); ok {
+		t.Fatal("a disabled egress applier has no spec")
+	}
+	ed.disabled = false
+	if spec, ok := r.EgressSpecOf("egress"); !ok || !spec.Domains {
+		t.Fatalf("spec: %v", ok)
+	}
+	if _, ok := r.EgressSpecOf("plain"); ok {
+		t.Fatal("plain driver has no egress spec")
+	}
+}
+
+func (d *egressDriver) PlatformEgressEnabled() bool { return !d.disabled }
+
+var _ EgressApplier = (*egressDriver)(nil)

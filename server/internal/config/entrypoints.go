@@ -154,6 +154,9 @@ type RuntimeAgentEntrypoint struct {
 	InstanceID     string
 	InstanceTunnel bool
 	IdentityDir    string
+	// EgressMode 是沙箱目标的出站方式（M7-6，OPENGENT_EGRESS_MODE）：platform 表示出站由沙箱平台的原生策略执行、直连
+	// 互联网；为空或其他值按 tunnel 处理。
+	EgressMode string
 	// CredentialEndpoint 是模型凭据代换端点的 host:port（D-057）；为空表示不使用代换。ModelAddr 是本地模型端点的回环
 	// 监听地址。
 	CredentialEndpoint  string
@@ -179,6 +182,7 @@ func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
 		EgressProxy:         envValue("OPENGENT_EGRESS_PROXY", ""),
 		InstanceID:          envValue("OPENGENT_INSTANCE_ID", ""),
 		InstanceTunnel:      envValue("OPENGENT_INSTANCE_TUNNEL", "") == "1",
+		EgressMode:          envValue("OPENGENT_EGRESS_MODE", ""),
 		IdentityDir:         envValue("OPENGENT_IDENTITY_DIR", "/var/lib/opengent-runtime/identity"),
 		CredentialEndpoint:  envValue("OPENGENT_CREDENTIAL_ENDPOINT", ""),
 		ModelAddr:           envValue("OPENGENT_MODEL_ADDR", "127.0.0.1:7447"),

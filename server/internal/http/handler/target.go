@@ -99,6 +99,11 @@ func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObjec
 		e := string(*req.Body.PlatformEntry)
 		in.PlatformEntry = &e
 	}
+	if req.Body.EgressMode != nil {
+		m := string(*req.Body.EgressMode)
+		in.EgressMode = &m
+	}
+	in.AcknowledgeEgressLosses = deref(req.Body.AcknowledgeEgressLosses)
 	if req.Body.Role != nil {
 		r := string(*req.Body.Role)
 		in.Role = &r
@@ -277,6 +282,7 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			PlatformEntry: gen.SandboxPlatformEntry(sb.PlatformEntry), RelayAvailable: sb.RelayAvailable,
 			InstancesOnOtherEntry: int(sb.InstancesOnOtherEntry), Options: sandboxOptionsDTO(sb.Options),
 			Capabilities: sandboxCapabilitiesDTO(sb.Capabilities), Limits: sandboxLimitsDTO(sb.Limits),
+			EgressMode: gen.SandboxEgressMode(sb.EgressMode), EgressModes: egressModesDTO(sb.EgressModes), EgressPending: int(sb.EgressPending),
 		}
 		if sb.Check != nil {
 			c := sandboxCheckDTO(*sb.Check)
@@ -369,7 +375,7 @@ func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRe
 	for _, d := range drivers {
 		item := gen.SandboxDriver{
 			Driver: gen.SandboxDriverDriver(d.Driver), Hosting: []gen.SandboxDriverHosting{},
-			Capabilities: sandboxCapabilitiesDTO(d.Capabilities), Limits: sandboxLimitsDTO(d.Limits),
+			Capabilities: sandboxCapabilitiesDTO(d.Capabilities), Limits: sandboxLimitsDTO(d.Limits), EgressModes: egressModesDTO(d.EgressModes),
 		}
 		for _, h := range d.Hosting {
 			item.Hosting = append(item.Hosting, gen.SandboxDriverHosting(h))
@@ -377,6 +383,41 @@ func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRe
 		out.Items = append(out.Items, item)
 	}
 	return gen.ListSandboxDrivers200JSONResponse(out), nil
+}
+
+func egressModesDTO(modes []string) []gen.SandboxEgressMode {
+	out := make([]gen.SandboxEgressMode, 0, len(modes))
+	for _, m := range modes {
+		out = append(out, gen.SandboxEgressMode(m))
+	}
+	return out
+}
+
+// GetTargetEgressTranslation 返回沙箱目标的原生出站策略预览（M7-6）。
+func (a *API) GetTargetEgressTranslation(ctx context.Context, req gen.GetTargetEgressTranslationRequestObject) (gen.GetTargetEgressTranslationResponseObject, error) {
+	v, err := a.Targets.EgressTranslation(ctx, req.Target, deref(req.Params.ProjectId))
+	if err != nil {
+		return nil, err
+	}
+	nonNil := func(s []string) []string {
+		if s == nil {
+			return []string{}
+		}
+		return s
+	}
+	out := gen.EgressTranslation{
+		EgressMode: gen.SandboxEgressMode(v.EgressMode), Supported: v.Supported, PlatformAddresses: nonNil(v.Policy.Platform),
+		AllowDomains: nonNil(v.Policy.AllowDomains), DenyCidrs: nonNil(v.Policy.DenyCIDRs), DenyDomains: nonNil(v.Policy.DenyDomains),
+		Losses: []gen.EgressTranslationLoss{}, MaxRules: v.MaxRules,
+	}
+	for _, l := range v.Losses {
+		out.Losses = append(out.Losses, gen.EgressTranslationLoss{Code: gen.EgressTranslationLossCode(l.Code), Dropped: l.Dropped, Rules: nonNil(l.Rules)})
+	}
+	if v.Error != "" {
+		e := gen.EgressTranslationError(v.Error)
+		out.Error = &e
+	}
+	return gen.GetTargetEgressTranslation200JSONResponse(out), nil
 }
 
 // SetTargetSandboxCredential 填写或更换沙箱平台的 API Key。

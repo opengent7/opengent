@@ -14,6 +14,7 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.sandbox_egress_mode import SandboxEgressMode
 from ..models.sandbox_platform_entry import SandboxPlatformEntry
 from ..models.update_target_request_min_sandbox_level import (
   UpdateTargetRequestMinSandboxLevel,
@@ -42,6 +43,17 @@ class UpdateTargetRequest:
             platform_entry (Union[Unset, SandboxPlatformEntry]): 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-
                 080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如
                 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+            egress_mode (Union[Unset, SandboxEgressMode]): 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md
+                第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway 判定，规则、审批与
+                拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
+                的驱动开放；平台不报告被拦截的连接，拦截记录与"从拦截记录申请放行"不可用，不能精确表达的规则按"失败即收紧"丢弃或收窄
+                （`getTargetEgressTranslation`）。规则收紧 60 秒内没能下发到平台时实例改为只放行平台地址（实例警告 `egress_policy_fallback`），
+                仍失败则停止实例（`egress_policy_unenforced`）。
+            acknowledge_egress_losses (Union[Unset, bool]): 改为 `egress_mode=platform` 时必须为
+                true：租户管理员确认翻译损失（`getTargetEgressTranslation`），以及该目标上不再有拦截记录与
+                "从拦截记录申请放行"。只用于沙箱平台目标；驱动不支持原生策略、或租户级规则不能翻译时返回 `INVALID_STATE`（`details.reason` 为
+                `egress_platform_unsupported` / `egress_policy_too_large` / `egress_red_line_unenforceable`）。运行中实例的策略在 60
+                秒内下发或收回
             role (Union[Unset, UpdateTargetRequestRole]): 只有超级管理员可以设置（自定义镜像构建机，CI3）：`builder` 只用于平台资源池租户中的 Docker
                 机器，这台机器之后只执行
                 构建、不再运行实例。
@@ -53,6 +65,8 @@ class UpdateTargetRequest:
     min_sandbox_level: Union[Unset, UpdateTargetRequestMinSandboxLevel] = UNSET
     labels: Union[Unset, 'UpdateTargetRequestLabels'] = UNSET
     platform_entry: Union[Unset, SandboxPlatformEntry] = UNSET
+    egress_mode: Union[Unset, SandboxEgressMode] = UNSET
+    acknowledge_egress_losses: Union[Unset, bool] = UNSET
     role: Union[Unset, UpdateTargetRequestRole] = UNSET
     build_enabled: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -79,6 +93,13 @@ class UpdateTargetRequest:
             platform_entry = self.platform_entry.value
 
 
+        egress_mode: Union[Unset, str] = UNSET
+        if not isinstance(self.egress_mode, Unset):
+            egress_mode = self.egress_mode.value
+
+
+        acknowledge_egress_losses = self.acknowledge_egress_losses
+
         role: Union[Unset, str] = UNSET
         if not isinstance(self.role, Unset):
             role = self.role.value
@@ -99,6 +120,10 @@ class UpdateTargetRequest:
             field_dict["labels"] = labels
         if platform_entry is not UNSET:
             field_dict["platform_entry"] = platform_entry
+        if egress_mode is not UNSET:
+            field_dict["egress_mode"] = egress_mode
+        if acknowledge_egress_losses is not UNSET:
+            field_dict["acknowledge_egress_losses"] = acknowledge_egress_losses
         if role is not UNSET:
             field_dict["role"] = role
         if build_enabled is not UNSET:
@@ -144,6 +169,18 @@ class UpdateTargetRequest:
 
 
 
+        _egress_mode = d.pop("egress_mode", UNSET)
+        egress_mode: Union[Unset, SandboxEgressMode]
+        if isinstance(_egress_mode,  Unset):
+            egress_mode = UNSET
+        else:
+            egress_mode = SandboxEgressMode(_egress_mode)
+
+
+
+
+        acknowledge_egress_losses = d.pop("acknowledge_egress_losses", UNSET)
+
         _role = d.pop("role", UNSET)
         role: Union[Unset, UpdateTargetRequestRole]
         if isinstance(_role,  Unset):
@@ -161,6 +198,8 @@ class UpdateTargetRequest:
             min_sandbox_level=min_sandbox_level,
             labels=labels,
             platform_entry=platform_entry,
+            egress_mode=egress_mode,
+            acknowledge_egress_losses=acknowledge_egress_losses,
             role=role,
             build_enabled=build_enabled,
         )

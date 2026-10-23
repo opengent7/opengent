@@ -236,6 +236,8 @@ services:
       OPENGENT_TUNNEL__CONTROL_ADDR: gateway:8445
       # 模型网关连接测试（:test）经 Gateway 代换监听的内部端点执行（只接受控制面证书）。
       OPENGENT_TUNNEL__CREDENTIAL_ADDR: gateway:8446
+      # E2B 目标的平台原生出站（egress=platform，M7-6，默认关闭）：该部署的 E2B 平台通过 platform 模式的出站一致性测试后开启。
+      OPENGENT_SANDBOX__E2B_PLATFORM_EGRESS: ${OPENGENT_SANDBOX_E2B_PLATFORM_EGRESS:-false}
       # 平台内置镜像仓库（自定义镜像 CI2，默认关闭）：镜像引用中的仓库地址默认是 Gateway（/v2/ 转发到 image-registry）。
       OPENGENT_REGISTRY__ENABLED: ${OPENGENT_REGISTRY_ENABLED:-false}
       OPENGENT_REGISTRY__HOST: ${OPENGENT_REGISTRY_HOST:-localhost:8080}

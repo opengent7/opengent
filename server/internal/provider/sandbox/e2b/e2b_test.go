@@ -38,6 +38,15 @@ type fakeE2B struct {
 	// cube 模拟 CubeSandbox 的方言：没有 /v3/templates，用 POST /templates 构建，模板详情只有 status。
 	cube      bool
 	cubeBuild map[string]any
+	// networks 是 PUT /sandboxes/{id}/network 的请求（M7-6）；networkFails 让它返回 500。events 记录网络更新与进程启动的顺序。
+	networks     []fakeNetwork
+	networkFails bool
+	events       []string
+}
+
+type fakeNetwork struct {
+	sandbox string
+	body    map[string]any
 }
 
 type fakeTemplate struct {
@@ -147,6 +156,18 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			notFound()
 		}
+	case len(parts) == 3 && parts[0] == "sandboxes" && parts[2] == "network" && r.Method == http.MethodPut:
+		if _, ok := f.sandboxes[parts[1]]; !ok {
+			notFound()
+			return
+		}
+		if f.networkFails {
+			writeJSON(http.StatusInternalServerError, map[string]any{"code": 500, "message": "network update failed"})
+			return
+		}
+		f.networks = append(f.networks, fakeNetwork{sandbox: parts[1], body: body})
+		f.events = append(f.events, "network:"+parts[1])
+		w.WriteHeader(http.StatusNoContent)
 	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
 		if _, ok := f.sandboxes[parts[1]]; !ok {
 			notFound()
@@ -262,6 +283,7 @@ func (f *fakeE2B) serveStart(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	f.events = append(f.events, "start:"+id)
 	f.starts = append(f.starts, fakeStart{
 		sandbox: id, token: r.Header.Get("X-Access-Token"), auth: r.Header.Get("Authorization"),
 		script: strings.Join(req.Process.Args, " "), args: req.Process.Args, env: req.Process.Envs,
@@ -556,7 +578,7 @@ func TestPlatformEgressNeverListsDomains(t *testing.T) {
 				_, perr := netip.ParseAddr(a)
 				assert.NoError(t, perr, "allowOut must only contain addresses, got %q", a)
 			}
-			net := d.createRequest("tpl", ensureReq("ins_x"), eg.allow)["network"].(map[string]any)
+			net := d.createRequest("tpl", ensureReq("ins_x"), eg.allow, nil)["network"].(map[string]any)
 			assert.Equal(t, []string{"0.0.0.0/0"}, net["denyOut"])
 			assert.NotContains(t, net, "dnsServers", "no domain is listed, so E2B opens no DNS server")
 			assert.NotContains(t, net["allowOut"], "8.8.8.8")
@@ -582,4 +604,91 @@ func TestResumeKeepsPinsBestEffort(t *testing.T) {
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
 	require.Len(t, f.starts, 2)
 	assert.Equal(t, []string{"-c", startScript, "og-start"}, f.starts[1].args)
+}
+
+// TestEgressSpecGuaranteesRedLine：E2B 声明固定拒绝私有段（红线由平台保证），放行优先于拒绝（不能挖洞），列出域名时放行
+// 8.8.8.8（M7-6）。
+func TestEgressSpecGuaranteesRedLine(t *testing.T) {
+	spec := (&Driver{}).EgressSpec()
+	assert.True(t, spec.PrivateDenied)
+	assert.False(t, spec.DenyOverridesAllow)
+	assert.True(t, spec.OpenResolver)
+	assert.Equal(t, []uint16{80, 443}, spec.DomainPorts)
+	assert.Equal(t, []string{provider.EgressTunnel}, sandbox.EgressModes(&Driver{}), "off unless the deployment enables it")
+	assert.Equal(t, []string{provider.EgressTunnel, provider.EgressPlatform}, sandbox.EgressModes(&Driver{PlatformEgress: true}))
+}
+
+func platformPolicy() *provider.NativeEgress {
+	return &provider.NativeEgress{Platform: []string{"relay.example.com:8443", "198.51.100.4:8446"}, AllowDomains: []string{"*.github.com", "registry.npmjs.org"}}
+}
+
+// TestEnsureCreatesWithPlatformPolicy：platform 方式创建时就带上原生策略（域名放行 + 平台地址的 IP），没有先放开再收紧的窗口。
+func TestEnsureCreatesWithPlatformPolicy(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	req := ensureReq("ins_p")
+	req.Egress = platformPolicy()
+	require.NoError(t, d.Ensure(context.Background(), tgt, req))
+	require.Len(t, f.created, 1)
+	net := f.created[0]["network"].(map[string]any)
+	assert.Equal(t, []any{"0.0.0.0/0"}, net["denyOut"])
+	assert.Equal(t, []any{"203.0.113.7", "203.0.113.8", "198.51.100.4", "*.github.com", "registry.npmjs.org"}, net["allowOut"])
+	assert.Empty(t, f.networks, "a new sandbox gets the policy at creation")
+	require.Len(t, f.starts, 1)
+	assert.Equal(t, []string{"-c", startScript, "og-start", "203.0.113.7 relay.example.com"}, f.starts[0].args)
+}
+
+// TestResumeAppliesPolicyBeforeInit：恢复暂停的沙箱后先整体替换出站规则再启动 og-init；替换失败时启动失败（fail closed）。
+func TestResumeAppliesPolicyBeforeInit(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_r")))
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_r"}}))
+	f.events = nil
+	req := ensureReq("ins_r")
+	req.Egress = platformPolicy()
+	require.NoError(t, d.Ensure(ctx, tgt, req))
+	require.Len(t, f.networks, 1)
+	sid := f.starts[0].sandbox
+	assert.Equal(t, []string{"network:" + sid, "start:" + sid}, f.events)
+	assert.Equal(t, []any{"203.0.113.7", "203.0.113.8", "198.51.100.4", "*.github.com", "registry.npmjs.org"}, f.networks[0].body["allowOut"])
+	assert.NotContains(t, f.networks[0].body, "dnsServers")
+
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_r"}}))
+	f.networkFails = true
+	starts := len(f.starts)
+	require.ErrorContains(t, d.Ensure(ctx, tgt, req), "update the network")
+	assert.Len(t, f.starts, starts, "og-init must not start with a stale policy")
+
+	// tunnel 方式（没有策略）的恢复不调用网络更新（兼容实现可能不支持）。
+	f.networkFails = false
+	f.networks = nil
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_r")))
+	assert.Empty(t, f.networks)
+}
+
+// TestApplyEgress：运行中的沙箱整体替换出站规则；暂停或不存在时返回 ErrNoRunningSandbox；平台主机名解析失败时不下发。
+func TestApplyEgress(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	inst := provider.Instance{ID: "ins_s"}
+	require.ErrorIs(t, d.ApplyEgress(ctx, tgt, inst, *platformPolicy()), sandbox.ErrNoRunningSandbox)
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_s")))
+	require.NoError(t, d.ApplyEgress(ctx, tgt, inst, *platformPolicy()))
+	require.Len(t, f.networks, 1)
+	assert.Equal(t, f.starts[0].sandbox, f.networks[0].sandbox)
+	assert.Equal(t, []any{"0.0.0.0/0"}, f.networks[0].body["denyOut"])
+
+	minimal := provider.NativeEgress{Platform: []string{"198.51.100.4:8446"}, Minimal: true}
+	require.NoError(t, d.ApplyEgress(ctx, tgt, inst, minimal))
+	assert.Equal(t, []any{"198.51.100.4"}, f.networks[1].body["allowOut"])
+
+	bad := provider.NativeEgress{Platform: []string{"missing.example.com:8443"}}
+	require.ErrorContains(t, d.ApplyEgress(ctx, tgt, inst, bad), "has no IPv4 address")
+	assert.Len(t, f.networks, 2)
+
+	f.networkFails = true
+	require.Error(t, d.ApplyEgress(ctx, tgt, inst, *platformPolicy()))
+
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
+	require.ErrorIs(t, d.ApplyEgress(ctx, tgt, inst, *platformPolicy()), sandbox.ErrNoRunningSandbox)
 }

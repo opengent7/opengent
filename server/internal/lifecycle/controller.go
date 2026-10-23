@@ -243,6 +243,12 @@ type EgressSyncer interface {
 // SetSnapshotStorage 设置快照的对象存储与密钥封装（应用组装时注入）。
 func (c *Controller) SetSnapshotStorage(s SnapshotStorage) { c.o.Snapshots = s }
 
+// EgressRetrySyncer 由需要尽快重试的出站同步实现（M7-6，egress=platform 的收紧在 60 秒内生效）：返回非 0 时出站同步任务
+// 在这么久之后再次执行（River snooze），期间规则变更放入的同步任务与它合并。
+type EgressRetrySyncer interface {
+	SyncEgressRetry(ctx context.Context, now time.Time) (time.Duration, error)
+}
+
 // SetEgressSyncer 设置出站策略下发（应用组装时注入）。
 func (c *Controller) SetEgressSyncer(s EgressSyncer) { c.egress = s }
 
