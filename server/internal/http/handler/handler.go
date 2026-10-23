@@ -92,6 +92,7 @@ type PlatformService interface {
 	UpdatePlan(ctx context.Context, planID string, in service.PlanUpdate) (sqlc.Plan, error)
 	ListProjects(ctx context.Context, tenantID, query string, pageSize int, pageToken string) (*service.PlatformProjectPage, error)
 	ListUsers(ctx context.Context, query string, pageSize int, pageToken string) (*service.PlatformUserPage, error)
+	ListImageBuilds(ctx context.Context, f service.PlatformImageBuildFilter, pageSize int, pageToken string) (*service.PlatformImageBuildPage, error)
 	EnterTenantView(ctx context.Context) error
 	ListDesktopReleases(ctx context.Context, channel string, pageSize int, pageToken string) (*service.DesktopReleasePage, error)
 	CreateDesktopRelease(ctx context.Context, in domain.DesktopRelease) (sqlc.DesktopRelease, error)

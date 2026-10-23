@@ -11063,6 +11063,83 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /platform/image-builds:
+    get:
+      operationId: listPlatformImageBuilds
+      tags: [platform]
+      summary: 跨租户构建队列
+      description: |
+        超级管理员跨租户列出自定义镜像构建（plan-custom-images.md 第九节"跨租户构建队列"），新的在前，游标分页。只含元数据：
+        不含规范、日志、漏洞明细与失败说明正文（失败原因只有 `error_code`）。可按状态（可重复）、租户与构建机筛选。每次查询写审计。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: 只返回这些状态的构建（可重复，例如 `status=queued&status=building`）
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 12
+            items:
+              type: string
+              enum: [queued, preparing, building, scanning, publishing, verifying, built, succeeded, failed, rejected, cancelled, pruned]
+        - name: tenant_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+        - name: builder_target_id
+          in: query
+          required: false
+          description: 只返回派发到该构建机（机器）的构建
+          schema:
+            type: string
+            example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 构建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformImageBuildList"
+              example:
+                items:
+                  - id: cib_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_slug: acme
+                    tenant_name: Acme
+                    custom_image_id: cim_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    custom_image_key: java-21
+                    custom_image_name: Java 21
+                    revision: 1
+                    runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    runtime_version: "1.4.0"
+                    platform: linux/amd64
+                    trigger: manual
+                    status: building
+                    error_code: ""
+                    scan_status: pending
+                    verification_status: pending
+                    builder_target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    builder_target_name: builder-1
+                    builder_node_id: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    added_bytes: 0
+                    build_seconds: 0
+                    started_at: "2026-10-23T08:00:05Z"
+                    created_at: "2026-10-23T08:00:00Z"
+                    updated_at: "2026-10-23T08:00:05Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
   /branding:
     get:
       operationId: getPublicBranding
@@ -19405,6 +19482,87 @@ components:
           $ref: "#/components/schemas/ScanPolicy"
         platform_floor:
           $ref: "#/components/schemas/ScanPolicy"
+    PlatformImageBuild:
+      type: object
+      description: 跨租户构建队列中的一项（只含元数据）
+      required: [id, tenant_id, tenant_slug, tenant_name, custom_image_id, custom_image_key, custom_image_name, revision, runtime_version_id,
+                 runtime_version, platform, trigger, status, error_code, scan_status, verification_status, added_bytes, build_seconds,
+                 created_at, updated_at]
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        tenant_slug:
+          type: string
+        tenant_name:
+          type: string
+        project_id:
+          type: string
+          description: 项目自用镜像所在的项目
+        custom_image_id:
+          type: string
+        custom_image_key:
+          type: string
+        custom_image_name:
+          type: string
+        revision:
+          type: integer
+        runtime_version_id:
+          type: string
+        runtime_version:
+          type: string
+        platform:
+          type: string
+          enum: [linux/amd64, linux/arm64]
+        trigger:
+          type: string
+          enum: [manual, revision, runtime_published, runtime_blocked, rescan]
+        status:
+          type: string
+          enum: [queued, preparing, building, scanning, publishing, verifying, built, succeeded, failed, rejected, cancelled, pruned]
+        error_code:
+          type: string
+        scan_status:
+          type: string
+          enum: [pending, passed, blocked, waived, failed]
+        verification_status:
+          type: string
+          enum: [pending, skipped, running, passed, failed]
+        builder_target_id:
+          type: string
+          description: 构建机所在的机器（派发后才有）
+        builder_target_name:
+          type: string
+        builder_node_id:
+          type: string
+        added_bytes:
+          type: integer
+          format: int64
+        build_seconds:
+          type: integer
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    PlatformImageBuildList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformImageBuild"
+        next_page_token:
+          type: string
     ImageBuildSettings:
       type: object
       additionalProperties: false

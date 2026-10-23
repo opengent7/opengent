@@ -5346,6 +5346,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/image-builds": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 跨租户构建队列
+     * @description 超级管理员跨租户列出自定义镜像构建（plan-custom-images.md 第九节"跨租户构建队列"），新的在前，游标分页。只含元数据：
+     *     不含规范、日志、漏洞明细与失败说明正文（失败原因只有 `error_code`）。可按状态（可重复）、租户与构建机筛选。每次查询写审计。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listPlatformImageBuilds"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/branding": {
     parameters: {
       query?: never;
@@ -9831,6 +9853,63 @@ export interface components {
       allow_scan_waiver: boolean;
       effective: components["schemas"]["ScanPolicy"];
       platform_floor: components["schemas"]["ScanPolicy"];
+    };
+    /** @description 跨租户构建队列中的一项（只含元数据） */
+    PlatformImageBuild: {
+      id: string;
+      tenant_id: string;
+      tenant_slug: string;
+      tenant_name: string;
+      /** @description 项目自用镜像所在的项目 */
+      project_id?: string;
+      custom_image_id: string;
+      custom_image_key: string;
+      custom_image_name: string;
+      revision: number;
+      runtime_version_id: string;
+      runtime_version: string;
+      /** @enum {string} */
+      platform: "linux/amd64" | "linux/arm64";
+      /** @enum {string} */
+      trigger: "manual" | "revision" | "runtime_published" | "runtime_blocked" | "rescan";
+      /** @enum {string} */
+      status:
+        | "queued"
+        | "preparing"
+        | "building"
+        | "scanning"
+        | "publishing"
+        | "verifying"
+        | "built"
+        | "succeeded"
+        | "failed"
+        | "rejected"
+        | "cancelled"
+        | "pruned";
+      error_code: string;
+      /** @enum {string} */
+      scan_status: "pending" | "passed" | "blocked" | "waived" | "failed";
+      /** @enum {string} */
+      verification_status: "pending" | "skipped" | "running" | "passed" | "failed";
+      /** @description 构建机所在的机器（派发后才有） */
+      builder_target_id?: string;
+      builder_target_name?: string;
+      builder_node_id?: string;
+      /** Format: int64 */
+      added_bytes: number;
+      build_seconds: number;
+      /** Format: date-time */
+      started_at?: string;
+      /** Format: date-time */
+      finished_at?: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    PlatformImageBuildList: {
+      items: components["schemas"]["PlatformImageBuild"][];
+      next_page_token?: string;
     };
     ImageBuildSettings: {
       max_concurrent_per_tenant: number;
@@ -22776,6 +22855,83 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["ImageBuildSettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  listPlatformImageBuilds: {
+    parameters: {
+      query?: {
+        /** @description 只返回这些状态的构建（可重复，例如 `status=queued&status=building`） */
+        status?: (
+          | "queued"
+          | "preparing"
+          | "building"
+          | "scanning"
+          | "publishing"
+          | "verifying"
+          | "built"
+          | "succeeded"
+          | "failed"
+          | "rejected"
+          | "cancelled"
+          | "pruned"
+        )[];
+        tenant_id?: string;
+        /** @description 只返回派发到该构建机（机器）的构建 */
+        builder_target_id?: string;
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 构建 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "cib_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "tenant_id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "tenant_slug": "acme",
+           *           "tenant_name": "Acme",
+           *           "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "custom_image_key": "java-21",
+           *           "custom_image_name": "Java 21",
+           *           "revision": 1,
+           *           "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "runtime_version": "1.4.0",
+           *           "platform": "linux/amd64",
+           *           "trigger": "manual",
+           *           "status": "building",
+           *           "error_code": "",
+           *           "scan_status": "pending",
+           *           "verification_status": "pending",
+           *           "builder_target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "builder_target_name": "builder-1",
+           *           "builder_node_id": "nod_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "added_bytes": 0,
+           *           "build_seconds": 0,
+           *           "started_at": "2026-10-23T08:00:05Z",
+           *           "created_at": "2026-10-23T08:00:00Z",
+           *           "updated_at": "2026-10-23T08:00:05Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["PlatformImageBuildList"];
         };
       };
       400: components["responses"]["Error"];

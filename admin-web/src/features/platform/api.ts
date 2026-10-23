@@ -20,6 +20,7 @@ export const platformKeys = {
   runtimes: () => [...platformKeys.all, "runtimes"] as const,
   settings: () => [...platformKeys.all, "settings"] as const,
   imageBuild: () => [...platformKeys.all, "image-build-settings"] as const,
+  imageBuilds: (f: object) => [...platformKeys.all, "image-builds", f] as const,
   signupRequests: () => [...platformKeys.all, "signup-requests"] as const,
   verifications: (version: string) =>
     [...platformKeys.runtimes(), version, "verifications"] as const,

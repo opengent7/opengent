@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
@@ -37,17 +36,14 @@ type Settings = components["schemas"]["ImageBuildSettings"];
 
 /**
  * 镜像构建（plan-custom-images.md 4.5、6.1、第九节平台区）：每租户并发、超时、构建资源与产物上限、日志、可构建的架构与
- * 漏洞扫描的平台下限。总开关 `image_build.enabled`、仓库与漏洞库来源是部署配置，接口不返回，这里只说明。
+ * 漏洞扫描的平台下限。总开关 `image_build.enabled`、仓库与漏洞库来源是部署配置，接口不返回，这里只说明。平台区"镜像构建"
+ * 页的"设置"标签（ImageBuildPage）。
  */
-export function ImageBuildSettingsPage() {
-  const { t } = useTranslation(["platform", "nav"]);
+export function ImageBuildSettings() {
+  const { t } = useTranslation(["platform"]);
   const query = useQuery(imageBuildSettingsQuery());
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.imageBuild")}
-        description={t("nav:descriptions.imageBuild")}
-      />
       <Alert className="max-w-2xl">
         <InfoIcon />
         <AlertTitle>{t("platform:imageBuild.deploymentTitle")}</AlertTitle>

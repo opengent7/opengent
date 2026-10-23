@@ -379,3 +379,24 @@ LIMIT 100;
 -- name: MarkImageBuildFailureNotified :execrows
 UPDATE custom_image_builds SET failure_notified_at = now()
 WHERE tenant_id = $1 AND id = $2 AND failure_notified_at IS NULL;
+
+-- name: ListPlatformImageBuilds :many
+-- 跨租户构建队列（平台作用域，超级管理员）：只含元数据，新的在前，按 (created_at, id) 倒序游标分页；
+-- statuses / tenant_id / builder_target_id 为 NULL 表示不过滤。
+SELECT b.id, b.tenant_id, b.project_id, b.custom_image_id, b.revision, b.runtime_version_id, b.platform, b.trigger, b.status,
+       b.error_code, b.scan_status, b.verification_status, b.builder_target_id, b.builder_node_id, b.added_bytes, b.build_seconds,
+       b.started_at, b.finished_at, b.created_at, b.updated_at,
+       t.slug AS tenant_slug, t.name AS tenant_name, ci.key AS custom_image_key, ci.name AS custom_image_name,
+       rv.version AS runtime_version, coalesce(et.name, '')::text AS builder_target_name
+FROM custom_image_builds b
+JOIN tenants t ON t.id = b.tenant_id
+JOIN custom_images ci ON ci.tenant_id = b.tenant_id AND ci.id = b.custom_image_id
+JOIN runtime_versions rv ON rv.id = b.runtime_version_id
+LEFT JOIN execution_targets et ON et.id = b.builder_target_id
+WHERE (sqlc.narg('statuses')::text[] IS NULL OR b.status = ANY(sqlc.narg('statuses')::text[]))
+  AND (sqlc.narg('tenant_id')::text IS NULL OR b.tenant_id = sqlc.narg('tenant_id'))
+  AND (sqlc.narg('builder_target_id')::text IS NULL OR b.builder_target_id = sqlc.narg('builder_target_id'))
+  AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+       OR (b.created_at, b.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+ORDER BY b.created_at DESC, b.id DESC
+LIMIT sqlc.arg('page_limit');

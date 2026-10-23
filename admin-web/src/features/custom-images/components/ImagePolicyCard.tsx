@@ -51,7 +51,7 @@ export function ImagePolicyCard({ tenant }: ImagePolicyCardProps) {
   const { t } = useTranslation("customImages");
   const query = useQuery(imagePolicyQuery(tenant));
   return (
-    <Card className="max-w-2xl">
+    <Card className="max-w-2xl" role="region" aria-label={t("imagePolicy.title")}>
       <CardHeader>
         <CardTitle>{t("imagePolicy.title")}</CardTitle>
         <CardDescription>{t("imagePolicy.description")}</CardDescription>

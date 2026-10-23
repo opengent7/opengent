@@ -285,6 +285,7 @@ from .list_my_llm_usage_requests_status import ListMyLlmUsageRequestsStatus
 from .list_my_sessions_response_200 import ListMySessionsResponse200
 from .list_plans_response_200 import ListPlansResponse200
 from .list_platform_audit_logs_result import ListPlatformAuditLogsResult
+from .list_platform_image_builds_status_item import ListPlatformImageBuildsStatusItem
 from .list_project_members_response_200 import ListProjectMembersResponse200
 from .list_runtime_verifications_response_200 import ListRuntimeVerificationsResponse200
 from .list_runtimes_response_200 import ListRuntimesResponse200
@@ -410,6 +411,15 @@ from .package_source_type import PackageSourceType
 from .pending_instance_image import PendingInstanceImage
 from .plan import Plan
 from .plan_update import PlanUpdate
+from .platform_image_build import PlatformImageBuild
+from .platform_image_build_list import PlatformImageBuildList
+from .platform_image_build_platform import PlatformImageBuildPlatform
+from .platform_image_build_scan_status import PlatformImageBuildScanStatus
+from .platform_image_build_status import PlatformImageBuildStatus
+from .platform_image_build_trigger import PlatformImageBuildTrigger
+from .platform_image_build_verification_status import (
+    PlatformImageBuildVerificationStatus,
+)
 from .platform_project import PlatformProject
 from .platform_project_list import PlatformProjectList
 from .platform_project_status import PlatformProjectStatus
@@ -925,6 +935,7 @@ __all__ = (
     "ListMySessionsResponse200",
     "ListPlansResponse200",
     "ListPlatformAuditLogsResult",
+    "ListPlatformImageBuildsStatusItem",
     "ListProjectMembersResponse200",
     "ListRuntimesResponse200",
     "ListRuntimeVerificationsResponse200",
@@ -1040,6 +1051,13 @@ __all__ = (
     "PendingInstanceImage",
     "Plan",
     "PlanUpdate",
+    "PlatformImageBuild",
+    "PlatformImageBuildList",
+    "PlatformImageBuildPlatform",
+    "PlatformImageBuildScanStatus",
+    "PlatformImageBuildStatus",
+    "PlatformImageBuildTrigger",
+    "PlatformImageBuildVerificationStatus",
     "PlatformProject",
     "PlatformProjectList",
     "PlatformProjectStatus",

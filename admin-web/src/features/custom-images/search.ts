@@ -9,10 +9,12 @@ export const customImageSearch = z.object({
   scope: z.enum(IMAGE_SCOPES).optional().catch(undefined),
   status: z.enum(IMAGE_STATUSES).optional().catch(undefined),
   q: z.string().optional(),
+  /** 只看有待审批修订的镜像（审批待办，租户管理员）。 */
+  approval: z.enum(["pending"]).optional().catch(undefined),
 });
 export type CustomImageFilters = z.infer<typeof customImageSearch>;
 
-export const IMAGE_TABS = ["spec", "revisions", "builds", "settings"] as const;
+export const IMAGE_TABS = ["spec", "revisions", "builds", "instances", "settings"] as const;
 export type ImageTab = (typeof IMAGE_TABS)[number];
 
 export const BUILD_TABS = ["overview", "scan"] as const;

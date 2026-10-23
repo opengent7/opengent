@@ -738,6 +738,11 @@ export const operations = {
       operationId: "getImageBuildSettings",
     },
     getSystemSettings: { method: "get", path: "/settings", operationId: "getSystemSettings" },
+    listImageBuilds: {
+      method: "get",
+      path: "/platform/image-builds",
+      operationId: "listPlatformImageBuilds",
+    },
     listProjects: {
       method: "get",
       path: "/platform/projects",

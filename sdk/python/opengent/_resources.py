@@ -134,6 +134,7 @@ from ._gen.models.list_my_llm_usage_requests_status import ListMyLlmUsageRequest
 from ._gen.models.list_my_sessions_response_200 import ListMySessionsResponse200
 from ._gen.models.list_plans_response_200 import ListPlansResponse200
 from ._gen.models.list_platform_audit_logs_result import ListPlatformAuditLogsResult
+from ._gen.models.list_platform_image_builds_status_item import ListPlatformImageBuildsStatusItem
 from ._gen.models.list_project_members_response_200 import ListProjectMembersResponse200
 from ._gen.models.list_runtime_verifications_response_200 import ListRuntimeVerificationsResponse200
 from ._gen.models.list_runtimes_response_200 import ListRuntimesResponse200
@@ -183,6 +184,7 @@ from ._gen.models.open_instance_preview_response_201 import OpenInstancePreviewR
 from ._gen.models.operation import Operation
 from ._gen.models.plan import Plan
 from ._gen.models.plan_update import PlanUpdate
+from ._gen.models.platform_image_build_list import PlatformImageBuildList
 from ._gen.models.platform_project_list import PlatformProjectList
 from ._gen.models.platform_user_list import PlatformUserList
 from ._gen.models.pool_grant import PoolGrant
@@ -1025,6 +1027,10 @@ from ._gen.api.platform.get_image_build_settings import (
 from ._gen.api.platform.get_system_settings import (
     sync_detailed as _get_system_settings_sync,
     asyncio_detailed as _get_system_settings_async,
+)
+from ._gen.api.platform.list_platform_image_builds import (
+    sync_detailed as _list_platform_image_builds_sync,
+    asyncio_detailed as _list_platform_image_builds_async,
 )
 from ._gen.api.platform.list_platform_projects import (
     sync_detailed as _list_platform_projects_sync,
@@ -3601,6 +3607,27 @@ class PlatformResource:
     def get_system_settings(self) -> SystemSettings:
         """getSystemSettings（GET /settings）。"""
         return _ok(_get_system_settings_sync(client=self._c._raw))  # type: ignore[return-value]
+
+    def list_image_builds(
+        self,
+        *,
+        status: Union[Unset, list[ListPlatformImageBuildsStatusItem]] = UNSET,
+        tenant_id: Union[Unset, str] = UNSET,
+        builder_target_id: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> PlatformImageBuildList:
+        """listPlatformImageBuilds（GET /platform/image-builds）。"""
+        return _ok(
+            _list_platform_image_builds_sync(
+                client=self._c._raw,
+                status=status,
+                tenant_id=tenant_id,
+                builder_target_id=builder_target_id,
+                page_size=page_size,
+                page_token=page_token,
+            )
+        )  # type: ignore[return-value]
 
     def list_projects(
         self,
@@ -6840,6 +6867,27 @@ class AsyncPlatformResource:
         """getSystemSettings（GET /settings）。"""
         return _ok(await _get_system_settings_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def list_image_builds(
+        self,
+        *,
+        status: Union[Unset, list[ListPlatformImageBuildsStatusItem]] = UNSET,
+        tenant_id: Union[Unset, str] = UNSET,
+        builder_target_id: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> PlatformImageBuildList:
+        """listPlatformImageBuilds（GET /platform/image-builds）。"""
+        return _ok(
+            await _list_platform_image_builds_async(
+                client=self._c._raw,
+                status=status,
+                tenant_id=tenant_id,
+                builder_target_id=builder_target_id,
+                page_size=page_size,
+                page_token=page_token,
+            )
+        )  # type: ignore[return-value]
+
     async def list_projects(
         self,
         *,
@@ -8153,6 +8201,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateSystemSettings": ("PUT", "/settings"),
     "getImageBuildSettings": ("GET", "/platform/image-build-settings"),
     "updateImageBuildSettings": ("PUT", "/platform/image-build-settings"),
+    "listPlatformImageBuilds": ("GET", "/platform/image-builds"),
     "getPublicBranding": ("GET", "/branding"),
     "streamEvents": ("GET", "/events/stream"),
     "listLifecyclePolicies": ("GET", "/lifecycle-policies"),

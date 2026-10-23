@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ContainerIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { ClipboardCheckIcon, ContainerIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
@@ -18,7 +19,7 @@ import {
   IMAGE_STATUSES,
 } from "~/features/custom-images/api";
 import type { CustomImageFilters } from "~/features/custom-images/search";
-import { useCanCreateImage } from "~/features/custom-images/useImageAccess";
+import { useCanApproveImages, useCanCreateImage } from "~/features/custom-images/useImageAccess";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -45,6 +46,8 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
   const query = useQuery(customImagesQuery(tenant, filters.project));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const canCreate = useCanCreateImage();
+  const canApprove = useCanApproveImages();
+  const awaiting = (query.data?.items ?? []).filter((img) => img.pending_revisions > 0);
   const set = (patch: Partial<CustomImageFilters>) => onFiltersChange({ ...filters, ...patch });
   const projectName = (id?: string) =>
     id ? (projects.data?.find((p) => p.id === id)?.name ?? id) : "";
@@ -52,9 +55,12 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
     (img) =>
       (!filters.scope || img.scope === filters.scope) &&
       (!filters.status || img.status === filters.status) &&
+      (!filters.approval || img.pending_revisions > 0) &&
       matches(img, filters.q),
   );
-  const filtered = Boolean(filters.q || filters.scope || filters.status || filters.project);
+  const filtered = Boolean(
+    filters.q || filters.scope || filters.status || filters.project || filters.approval,
+  );
 
   const columns: ColumnDef<CustomImage>[] = [
     {
@@ -165,6 +171,20 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
           ) : null
         }
       />
+      {canApprove && awaiting.length > 0 && !filters.approval ? (
+        <Alert>
+          <ClipboardCheckIcon />
+          <AlertTitle>
+            {t("customImages:approvalTodo.title", { count: awaiting.length })}
+          </AlertTitle>
+          <AlertDescription>{t("customImages:approvalTodo.description")}</AlertDescription>
+          <AlertAction>
+            <Button size="sm" variant="outline" onClick={() => set({ approval: "pending" })}>
+              {t("customImages:approvalTodo.show")}
+            </Button>
+          </AlertAction>
+        </Alert>
+      ) : null}
       <DataTable
         columns={columns}
         data={rows}
@@ -210,6 +230,9 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
               }))}
               onChange={(status) => set({ status: status as CustomImageFilters["status"] })}
             />
+            {filters.approval ? (
+              <Badge variant="secondary">{t("customImages:approvalTodo.filter")}</Badge>
+            ) : null}
             {filtered ? (
               <Button
                 variant="ghost"
@@ -220,6 +243,7 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
                     project: undefined,
                     scope: undefined,
                     status: undefined,
+                    approval: undefined,
                   })
                 }
               >

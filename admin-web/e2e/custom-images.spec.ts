@@ -128,6 +128,25 @@ test.describe("custom images", () => {
     await expect(targets.getByRole("row", { name: /rt-1\.4\.0/ })).toContainText(build.id);
     await expect(revision.getByRole("button", { name: "发布" })).toHaveCount(0);
 
+    // 设为项目默认：项目详情的“镜像”标签，可选镜像中出现刚发布的镜像。
+    await page.goto("./t/acme/projects/prj_web?tab=images");
+    await expect(page.getByText("新实例默认使用：平台标准镜像")).toBeVisible();
+    await page.getByRole("combobox", { name: "项目默认镜像" }).click();
+    await page.getByRole("option", { name: `${image.name} (${image.key})` }).click();
+    await page.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByText("镜像设置已保存")).toBeVisible();
+    expect(images.writes.find((w) => w.key === "PATCH /projects/prj_web")?.body).toEqual({
+      default_custom_image_id: image.id,
+    });
+    await expect(page.getByText(`新实例默认使用：${image.name}`)).toBeVisible();
+    await expect(page.getByText("来自项目默认镜像。")).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "可选的镜像" })
+        .getByRole("row", { name: new RegExp(image.name) }),
+    ).toContainText("项目默认");
+    await page.goto(`./t/acme/config/custom-images/${image.id}?tab=revisions`);
+
     // 弃用后可以再次发布（恢复可用）。
     await page.getByRole("button", { name: "弃用" }).click();
     dialog = page.getByRole("alertdialog", { name: "弃用镜像？" });
@@ -137,6 +156,11 @@ test.describe("custom images", () => {
       "已弃用",
     );
     await expect(revision.getByRole("button", { name: "发布" })).toBeVisible();
+
+    // 弃用后项目默认镜像不再可选：项目的镜像标签提示，创建实例时跳过它。
+    await page.goto("./t/acme/projects/prj_web?tab=images");
+    await expect(page.getByText("配置的默认镜像已不可用")).toBeVisible();
+    await expect(page.getByText("新实例默认使用：平台标准镜像")).toBeVisible();
   });
 
   test("tenant image policy keeps choices within the platform floor", async ({ page }) => {
@@ -156,8 +180,9 @@ test.describe("custom images", () => {
       "aria-disabled",
       "true",
     );
-    await page.getByRole("button", { name: "中危及以上" }).click();
-    await page.getByRole("button", { name: "保存" }).click();
+    const policy = page.getByRole("region", { name: "自定义镜像策略" });
+    await policy.getByRole("button", { name: "中危及以上" }).click();
+    await policy.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("设置已保存")).toBeVisible();
     expect(images.writes.find((w) => w.key === "PUT /tenants/acme/image-policy")?.body).toEqual({
       require_project_approval: true,
@@ -165,6 +190,27 @@ test.describe("custom images", () => {
       scan_block_unfixed: false,
       allow_scan_waiver: false,
     });
+  });
+
+  test("the tenant default image applies to projects without a default", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const images = await mockCustomImages(page);
+    const { image } = seedBlockedImage(images);
+    image.published_revision = 1;
+    await page.goto("./t/acme/settings?tab=images");
+    const card = page.getByRole("region", { name: "租户默认镜像" });
+    await card.getByRole("combobox", { name: "默认镜像" }).click();
+    await page.getByRole("option", { name: `${image.name} (${image.key})` }).click();
+    await card.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByText("租户默认镜像已保存")).toBeVisible();
+    expect(images.writes.find((w) => w.key === "PATCH /tenants/acme")?.body).toEqual({
+      default_custom_image_id: image.id,
+    });
+
+    // 项目没有默认镜像时沿用租户默认。
+    await page.goto("./t/acme/projects/prj_web?tab=images");
+    await expect(page.getByText(`新实例默认使用：${image.name}`)).toBeVisible();
+    await expect(page.getByText("项目没有设置默认镜像，沿用租户默认镜像。")).toBeVisible();
   });
 
   test("super admins set image build limits and the scan floor", async ({ page }) => {
@@ -180,6 +226,18 @@ test.describe("custom images", () => {
     expect(
       images.writes.find((w) => w.key === "PUT /platform/image-build-settings")?.body,
     ).toMatchObject({ max_concurrent_per_tenant: 2, scan_min_block_severity: "HIGH" });
+
+    // 跨租户构建队列：按状态分组筛选（同步到 URL），只显示元数据与错误码。
+    seedBlockedImage(images);
+    await page.getByRole("tab", { name: "构建队列" }).click();
+    await expect(page).toHaveURL(/tab=queue/);
+    const row = page.getByRole("row", { name: /cib_seed/ });
+    await expect(row).toContainText("Acme");
+    await expect(row).toContainText("IMAGE_SCAN_BLOCKED");
+    await page.getByRole("combobox", { name: "状态" }).click();
+    await page.getByRole("option", { name: "进行中" }).click();
+    await expect(page).toHaveURL(/status=active/);
+    await expect(page.getByText("没有符合条件的构建")).toBeVisible();
   });
 
   test("project admins see the menu but cannot create tenant-wide images", async ({ page }) => {

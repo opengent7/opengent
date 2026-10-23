@@ -25,7 +25,8 @@
     "lifecycle": "生命周期",
     "secrets": "项目级密钥",
     "egress": "出站",
-    "capabilities": "Skill / MCP / 插件"
+    "capabilities": "Skill / MCP / 插件",
+    "images": "镜像"
   },
   "create": {
     "open": "创建项目",

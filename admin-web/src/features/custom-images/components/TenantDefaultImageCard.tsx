@@ -1,0 +1,160 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { type CustomImage, customImageKeys, customImagesQuery } from "~/features/custom-images/api";
+import { defaultImageErrorMessage } from "~/features/custom-images/errors";
+import { tenantKeys } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type Tenant = components["schemas"]["Tenant"];
+type TenantDefaultImageCardProps = { tenant: Tenant };
+
+const STANDARD = "__standard__";
+
+/** 可以设为租户默认的镜像：已发布、未弃用的租户公用镜像（与服务端 `updateTenant` 的校验一致）。 */
+export function tenantDefaultCandidates(images: readonly CustomImage[]): CustomImage[] {
+  return images.filter(
+    (x) => x.scope === "tenant" && x.status === "active" && x.published_revision !== undefined,
+  );
+}
+
+/**
+ * 租户默认镜像（plan-custom-images.md 3.2）：项目没有设置默认镜像时新实例使用它；不设置时使用平台标准镜像。只有已发布的
+ * 租户公用镜像可选；限定了可用项目的镜像只对这些项目生效。
+ */
+export function TenantDefaultImageCard({ tenant }: TenantDefaultImageCardProps) {
+  const { t } = useTranslation("customImages");
+  const query = useQuery(customImagesQuery(tenant.slug));
+  return (
+    <Card className="max-w-2xl" role="region" aria-label={t("tenantDefault.title")}>
+      <CardHeader>
+        <CardTitle>{t("tenantDefault.title")}</CardTitle>
+        <CardDescription>{t("tenantDefault.description")}</CardDescription>
+      </CardHeader>
+      {query.isPending ? (
+        <CardContent>
+          <Skeleton className="h-20" aria-busy="true" />
+        </CardContent>
+      ) : query.isError ? (
+        <CardContent>
+          <ErrorAlert error={query.error} />
+        </CardContent>
+      ) : (
+        <TenantDefaultForm
+          key={tenant.default_custom_image_id ?? STANDARD}
+          tenant={tenant}
+          images={query.data.items}
+        />
+      )}
+    </Card>
+  );
+}
+
+type TenantDefaultFormProps = { tenant: Tenant; images: CustomImage[] };
+
+function TenantDefaultForm({ tenant, images }: TenantDefaultFormProps) {
+  const { t } = useTranslation(["customImages", "common"]);
+  const saved = tenant.default_custom_image_id ?? STANDARD;
+  const [value, setValue] = useState(saved);
+  const [error, setError] = useState<unknown>(null);
+  const candidates = tenantDefaultCandidates(images);
+  const current = images.find((x) => x.id === tenant.default_custom_image_id);
+  const unavailable =
+    tenant.default_custom_image_id !== undefined &&
+    !candidates.some((x) => x.id === tenant.default_custom_image_id);
+  const options = [
+    { value: STANDARD, label: t("customImages:tenantDefault.standard") },
+    ...candidates.map((x) => ({
+      value: x.id,
+      label:
+        x.allowed_project_ids.length > 0
+          ? t("customImages:tenantDefault.limitedOption", {
+              name: x.name,
+              count: x.allowed_project_ids.length,
+            })
+          : `${x.name} (${x.key})`,
+    })),
+    ...(unavailable
+      ? [
+          {
+            value: tenant.default_custom_image_id!,
+            label: t("customImages:projectImages.unavailableOption", {
+              id: current?.name ?? tenant.default_custom_image_id,
+            }),
+          },
+        ]
+      : []),
+  ];
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.tenants.update({
+        path: { tenant: tenant.slug },
+        body: { default_custom_image_id: value === STANDARD ? null : value },
+      }),
+    // 租户默认影响所有项目的"实际默认镜像"。
+    invalidate: [tenantKeys.detail(tenant.slug), customImageKeys.all(tenant.slug)],
+    success: t("customImages:tenantDefault.saved"),
+    error: defaultImageErrorMessage,
+  });
+  return (
+    <>
+      <CardContent>
+        <FieldGroup>
+          {error ? <ErrorAlert error={error} message={defaultImageErrorMessage(error)} /> : null}
+          {unavailable ? (
+            <Alert>
+              <TriangleAlertIcon />
+              <AlertTitle>{t("customImages:projectImages.unavailableTitle")}</AlertTitle>
+              <AlertDescription>{t("customImages:tenantDefault.unavailableHelp")}</AlertDescription>
+            </Alert>
+          ) : null}
+          <Field>
+            <FieldLabel>{t("customImages:tenantDefault.label")}</FieldLabel>
+            <OptionSelect
+              label={t("customImages:tenantDefault.label")}
+              value={value}
+              options={options}
+              onChange={setValue}
+            />
+            <FieldDescription>
+              {candidates.length === 0
+                ? t("customImages:tenantDefault.noCandidates")
+                : t("customImages:tenantDefault.help")}
+            </FieldDescription>
+          </Field>
+        </FieldGroup>
+      </CardContent>
+      <CardFooter className="justify-end pt-4">
+        <Button
+          disabled={value === saved || save.isPending}
+          onClick={() => {
+            setError(null);
+            save.mutate(undefined, { onError: setError });
+          }}
+        >
+          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("common:actions.save")}
+        </Button>
+      </CardFooter>
+    </>
+  );
+}

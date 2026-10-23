@@ -11,6 +11,7 @@ import { tenantQuotaQuery } from "~/features/config/api";
 import { QuotaUsageCell } from "~/features/config/components/QuotaUsageCell";
 import { QUOTA_KEYS, usageOf } from "~/features/config/quota";
 import { ImagePolicyCard } from "~/features/custom-images/components/ImagePolicyCard";
+import { TenantDefaultImageCard } from "~/features/custom-images/components/TenantDefaultImageCard";
 import { BrandingCard } from "~/features/settings/components/BrandingCard";
 import { EmailDomainsCard } from "~/features/settings/components/EmailDomainsCard";
 import { MaintenanceWindowCard } from "~/features/settings/components/MaintenanceWindowCard";
@@ -70,8 +71,9 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
           <TabsContent value="security" className="pt-4">
             <SecurityCard tenant={query.data} />
           </TabsContent>
-          {/* 自定义镜像策略（plan-custom-images.md 3.1、6.1）；租户默认镜像随实例接入（CI5 / CI6c）放在这里。 */}
+          {/* 自定义镜像（plan-custom-images.md 3.1、3.2、6.1）：租户默认镜像与镜像策略。 */}
           <TabsContent value="images" className="flex flex-col gap-6 pt-4">
+            <TenantDefaultImageCard tenant={query.data} />
             <ImagePolicyCard tenant={tenant} />
           </TabsContent>
           <TabsContent value="plan" className="flex flex-col gap-6 pt-4">

@@ -185,7 +185,8 @@
     "keepAwakeUntil": "Kept awake until",
     "desired": "Desired state",
     "reclaimAt": "Reclaim at",
-    "archiveExpiresAt": "Archived until"
+    "archiveExpiresAt": "Archived until",
+    "image": "Image"
   },
   "desired": {
     "hibernated": "Hibernated",

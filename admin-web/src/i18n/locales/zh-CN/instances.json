@@ -185,7 +185,8 @@
     "keepAwakeUntil": "保持唤醒至",
     "desired": "期望状态",
     "reclaimAt": "预计回收时间",
-    "archiveExpiresAt": "归档保留至"
+    "archiveExpiresAt": "归档保留至",
+    "image": "镜像"
   },
   "desired": {
     "hibernated": "休眠",

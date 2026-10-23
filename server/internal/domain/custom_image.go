@@ -61,6 +61,16 @@ const (
 	PlatformARM64 = "linux/arm64"
 )
 
+// ValidBuildStatus 报告 status 是否是构建状态之一（列表筛选参数校验）。
+func ValidBuildStatus(status string) bool {
+	switch status {
+	case BuildQueued, BuildPreparing, BuildBuilding, BuildScanning, BuildPublishing, BuildVerifying, BuildBuilt,
+		BuildSucceeded, BuildFailed, BuildRejected, BuildCancelled, BuildPruned:
+		return true
+	}
+	return false
+}
+
 // BuildInProgress 报告构建是否还在进行（与迁移中的部分唯一索引一致）。
 func BuildInProgress(status string) bool {
 	switch status {

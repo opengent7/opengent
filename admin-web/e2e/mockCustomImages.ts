@@ -8,12 +8,15 @@ type Spec = components["schemas"]["CustomImageSpec"];
 type Vulnerability = components["schemas"]["CustomImageVulnerability"];
 type PolicyView = components["schemas"]["TenantImagePolicyView"];
 type BuildSettings = components["schemas"]["ImageBuildSettings"];
+type ProjectImage = components["schemas"]["ProjectImage"];
+type PlatformBuild = components["schemas"]["PlatformImageBuild"];
 
 /**
  * 自定义镜像接口的模拟（叠加在 mockApi 之上，后注册的路由先匹配，未处理的请求交回 mockApi）。渲染与服务端的
  * domain.RenderCustomImage 形状一致但只覆盖用例用到的部分；构建排队后日志经 SSE 回放并以 built 结束。扫描、豁免、发布、
  * 弃用、租户镜像策略与平台构建设置按服务端规则的简化版本处理（发布要求修订有成功的构建，否则按最近一次构建返回
- * IMAGE_SCAN_BLOCKED 或 IMAGE_NOT_READY）。
+ * IMAGE_SCAN_BLOCKED 或 IMAGE_NOT_READY）。项目可选镜像与默认镜像（`listProjectImages` / `updateProject`）按 CI5 的规则
+ * 计算：已发布、未弃用、对项目可用；`updateProject` 记录后交回 mockApi 更新项目。平台构建队列由构建记录映射到租户 acme。
  */
 export type ImageMockState = {
   images: Image[];
@@ -26,6 +29,10 @@ export type ImageMockState = {
   findings: Record<string, Vulnerability[]>;
   policy: PolicyView;
   buildSettings: BuildSettings;
+  /** 项目默认镜像（`updateProject`，项目详情的"镜像"标签）。 */
+  projectDefaults: Record<string, string | undefined>;
+  memberImageChoice: Record<string, boolean>;
+  tenantDefault?: string;
 };
 
 const FLOOR = { block_severity: "CRITICAL", block_unfixed: false, allow_waiver: true } as const;
@@ -185,8 +192,29 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
       scan_min_block_severity: "CRITICAL",
       scan_block_unfixed: false,
     },
+    projectDefaults: {},
+    memberImageChoice: {},
   };
   let seq = 0;
+  /** 对项目可选的镜像（与服务端 domain.ImageOption 一致）。 */
+  const selectable = (project: string): ProjectImage[] =>
+    state.images
+      .filter(
+        (img) =>
+          img.status === "active" &&
+          img.published_revision !== undefined &&
+          (img.scope === "tenant"
+            ? img.allowed_project_ids.length === 0 || img.allowed_project_ids.includes(project)
+            : img.project_id === project),
+      )
+      .map((img) => ({
+        id: img.id,
+        key: img.key,
+        name: img.name,
+        description: img.description,
+        scope: img.scope,
+        published_revision: img.published_revision!,
+      }));
   const id = (prefix: string) => `${prefix}_${++seq}`;
 
   await page.route("**/api/v1/**", async (route) => {
@@ -247,6 +275,85 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
     if (path === "/platform/image-build-settings") {
       if (req.method() === "PUT") state.buildSettings = body() as BuildSettings;
       return json(200, state.buildSettings);
+    }
+    if ((m = /^GET \/projects\/([^/:]+)\/images$/.exec(key))) {
+      const project = m[1]!;
+      const items = selectable(project);
+      const pd = state.projectDefaults[project];
+      const td = state.tenantDefault;
+      const usable = (id?: string) => id !== undefined && items.some((x) => x.id === id);
+      return json(200, {
+        items,
+        ...(pd ? { project_default_custom_image_id: pd } : {}),
+        ...(td ? { tenant_default_custom_image_id: td } : {}),
+        effective_default: usable(pd)
+          ? { custom_image_id: pd, source: "project_default" }
+          : usable(td)
+            ? { custom_image_id: td, source: "tenant_default" }
+            : { source: "standard" },
+        member_image_choice: state.memberImageChoice[project] ?? true,
+        can_choose: true,
+      });
+    }
+    if ((m = /^PATCH \/projects\/([^/:]+)$/.exec(key))) {
+      const project = m[1]!;
+      const b = body();
+      if ("default_custom_image_id" in b) {
+        const id = b.default_custom_image_id as string | null;
+        if (id && !selectable(project).some((x) => x.id === id)) {
+          return json(400, {
+            error: {
+              code: "INVALID_ARGUMENT",
+              message: "not selectable",
+              details: { field: "default_custom_image_id", reason: "not_published" },
+              request_id: "req_test",
+            },
+          });
+        }
+        state.projectDefaults[project] = id ?? undefined;
+      }
+      if (typeof b.member_image_choice === "boolean") {
+        state.memberImageChoice[project] = b.member_image_choice;
+      }
+      return route.fallback();
+    }
+    if (/^PATCH \/tenants\/[^/:]+$/.test(key)) {
+      const b = body();
+      if ("default_custom_image_id" in b) {
+        state.tenantDefault = (b.default_custom_image_id as string | null) ?? undefined;
+      }
+      return route.fallback();
+    }
+    if (key === "GET /platform/image-builds") {
+      const items: PlatformBuild[] = state.builds.map((b) => {
+        const img = state.images.find((x) => x.id === b.custom_image_id);
+        return {
+          id: b.id,
+          tenant_id: "tnt_acme",
+          tenant_slug: "acme",
+          tenant_name: "Acme",
+          custom_image_id: b.custom_image_id,
+          custom_image_key: img?.key ?? "",
+          custom_image_name: img?.name ?? "",
+          revision: b.revision,
+          runtime_version_id: b.runtime_version_id,
+          runtime_version: "rt-1.4.0",
+          platform: b.platform,
+          trigger: b.trigger,
+          status: b.status,
+          error_code: b.error_code,
+          scan_status: b.scan_status,
+          verification_status: b.verification_status,
+          added_bytes: b.added_bytes,
+          build_seconds: b.build_seconds ?? 0,
+          created_at: b.created_at,
+          updated_at: b.updated_at,
+        };
+      });
+      const statuses = url.searchParams.getAll("status");
+      return json(200, {
+        items: statuses.length ? items.filter((x) => statuses.includes(x.status)) : items,
+      });
     }
     if (!path.startsWith("/custom-image")) return route.fallback();
 

@@ -1,8 +1,8 @@
 # 自定义镜像构建机运维
 
 > 状态：有效
-> 最后核对：2026-10-23（CI7a：K8s / K3s 构建机，含与 CI4 相同的结构检查、冒烟、扫描与存储配额；CI5：实例使用自定义镜像、Runtime 发布后的自动重建、节点侧镜像回收；CI6b：Admin Web 平台区"镜像构建"页（限额、架构与扫描下限）与漏洞报告中的库过期提示；CI6a：Admin Web 机器详情中的构建机设置；自定义镜像 CI4：结构检查与规范化、冒烟、Trivy 扫描与策略、豁免与重新扫描、在线验证、发布、存储配额与回收；CI3：Docker 构建机、一次性 rootless BuildKit、日志、取消与超时、构建分钟）
-> 关联代码：server/internal/service/custom_image_build.go、server/internal/service/custom_image_gate.go、server/internal/service/runtime_verification.go、server/internal/service/registry.go、server/internal/domain/image_build.go、server/internal/domain/image_scan.go、server/internal/domain/image_check.go、server/internal/nodeagent/build.go、server/internal/nodeagent/image_check.go、server/internal/nodeagent/image_scan.go、server/internal/provider/docker/build.go、server/internal/provider/docker/scan.go、server/internal/store/migrations/20261023180000_custom_image_build_pipeline.sql、server/internal/store/migrations/20261023190000_custom_image_scan_publish.sql、server/internal/lifecycle/queue.go、server/proto/tunnel/v1/tunnel.proto、admin-web/src/features/machines/components/BuilderCard.tsx、server/internal/service/instance_image.go、server/internal/lifecycle/image.go、server/internal/domain/instance_image.go、server/internal/provider/docker/image_cache.go、server/internal/provider/systemd/rootfs_gc.go、server/internal/nodeagent/image_gc.go、server/internal/store/migrations/20261023210000_custom_image_instances.sql、server/internal/imagebuild/、server/internal/operator/build.go、server/internal/operator/egress.go、server/internal/provider/k8s/build.go、server/internal/provider/k8s/build_reconcile.go、server/internal/provider/k8s/build_client.go、server/internal/provider/k8s/api/v1alpha1/imagebuild_types.go、deploy/helm/opengent-operator/templates/builds.yaml
+> 最后核对：2026-10-23（CI6c：平台区跨租户构建队列 `GET /platform/image-builds`；CI7a：K8s / K3s 构建机，含与 CI4 相同的结构检查、冒烟、扫描与存储配额；CI5：实例使用自定义镜像、Runtime 发布后的自动重建、节点侧镜像回收；CI6b：Admin Web 平台区"镜像构建"页（限额、架构与扫描下限）与漏洞报告中的库过期提示；CI6a：Admin Web 机器详情中的构建机设置；自定义镜像 CI4：结构检查与规范化、冒烟、Trivy 扫描与策略、豁免与重新扫描、在线验证、发布、存储配额与回收；CI3：Docker 构建机、一次性 rootless BuildKit、日志、取消与超时、构建分钟）
+> 关联代码：server/internal/service/custom_image_build.go、server/internal/service/custom_image_gate.go、server/internal/service/runtime_verification.go、server/internal/service/registry.go、server/internal/domain/image_build.go、server/internal/domain/image_scan.go、server/internal/domain/image_check.go、server/internal/nodeagent/build.go、server/internal/nodeagent/image_check.go、server/internal/nodeagent/image_scan.go、server/internal/provider/docker/build.go、server/internal/provider/docker/scan.go、server/internal/store/migrations/20261023180000_custom_image_build_pipeline.sql、server/internal/store/migrations/20261023190000_custom_image_scan_publish.sql、server/internal/lifecycle/queue.go、server/proto/tunnel/v1/tunnel.proto、admin-web/src/features/machines/components/BuilderCard.tsx、server/internal/service/instance_image.go、server/internal/lifecycle/image.go、server/internal/domain/instance_image.go、server/internal/provider/docker/image_cache.go、server/internal/provider/systemd/rootfs_gc.go、server/internal/nodeagent/image_gc.go、server/internal/store/migrations/20261023210000_custom_image_instances.sql、server/internal/imagebuild/、server/internal/operator/build.go、server/internal/operator/egress.go、server/internal/provider/k8s/build.go、server/internal/provider/k8s/build_reconcile.go、server/internal/provider/k8s/build_client.go、server/internal/provider/k8s/api/v1alpha1/imagebuild_types.go、deploy/helm/opengent-operator/templates/builds.yaml、server/internal/store/migrations/20261023230000_platform_image_builds.sql、admin-web/src/features/platform/components/ImageBuildQueue.tsx
 
 自定义镜像（PRD §9.6，D-081）的构建在**构建机**上进行：超级管理员登记的 Docker 机器（运行普通的 Node Agent）或 K8s / K3s 集群（Operator 模式 A 或 API 直连模式 B，见下文"K8s / K3s 构建机"），不运行实例。方案见 `docs/design/plan-custom-images.md` 第四节；本文是部署与排障。
 
@@ -21,6 +21,8 @@
 3. 多租户部署在构建机上安装 gVisor（`runsc` 注册为 Docker 运行时）；节点上报运行时后才会被选中。单租户部署可以改为在租户机器上设置 `{"build_enabled": true}`（超级管理员在该租户的机器详情"设置"中打开"兼作本租户的构建机"；同样只限超级管理员，并需要 `ALLOW_TENANT_BUILDERS`）。
 
 调度：控制面的 River 周期任务 `image_build_sweep`（15 秒，新构建排队后立即执行一次）按创建顺序派发排队中的构建：每租户不超过并发上限；选择同架构、满足沙箱要求、还有容量（按 CPU / 内存可容纳的构建数）的在线节点，进行中构建最少者优先；没有可用构建机时构建留在 `queued`。K8s 集群作为一个节点参与选择：容量是就绪节点可分配资源之和，沙箱运行时取自 RuntimeClass 的 handler；模式 B 的集群凭据不健康时不派发。
+
+构建队列：Admin Web 平台区"镜像构建"→"构建队列"（`GET /platform/image-builds`，超级管理员，每次查询写审计 `listPlatformImageBuilds`）按创建时间倒序列出所有租户的构建，可按状态（"进行中"为 queued 到 verifying，"失败、被拒绝或已取消"）、租户与构建机筛选。只含元数据：租户、镜像名与 key、修订、Runtime 版本与架构、触发方式、状态与错误码、扫描状态、派发到的机器、耗时；不含规范、日志、漏洞明细与失败说明正文。长时间停在 `queued` 而构建机列为空的构建说明没有可用构建机（检查构建机在线、沙箱运行时与架构）。
 
 ## 一次构建在构建机上做什么
 
@@ -87,7 +89,7 @@
 ## 存储配额、计量与回收
 
 - 口径：仍有产物的构建（`built` / `verifying` / `succeeded` / `rejected` / `failed` 且 `image_ref` 非空，未回收）的新增层，按层 digest 在租户内去重后的压缩大小之和；基础层归平台。被拒绝的构建在回收前同样占用配额。派发构建时控制面把剩余配额与已存放的层下发给构建机，推送前拒绝；推送后再确认一次。
-- 计量：用量汇总任务每次采样每个镜像的占用（`usage_events.kind = image_storage`，共用的层只计入 ID 最小的镜像），汇总为 `image_storage_gib_hours`（报表与界面在 CI6）。
+- 计量：用量汇总任务每次采样每个镜像的占用（`usage_events.kind = image_storage`，共用的层只计入 ID 最小的镜像），汇总为 `image_storage_gib_hours`（用量报表接口与 Admin Web 尚未展示该项与构建分钟 `image_build_seconds`，配额页只显示上限）。
 - 回收（`image_gc`，每小时，`image_build.enabled` 且仓库启用时）：保留——任一未清除的实例（含验证实例）当前引用的构建、已发布修订在 published / deprecated Runtime 版本上（按架构）的最新成功构建、每个镜像最近 3 次成功构建；其余仍有产物的构建（含被扫描 / 验证拒绝的）不再被引用 7 天后标记 `pruned`，再经仓库 API 删除 manifest（同一产物仍被其他未回收的构建引用时——重新扫描与源构建共用——只标记不删除）。豁免与重新扫描只能在回收前进行。
 - 仓库 blob 回收：删除 manifest 不释放空间，需要在维护窗口以只读模式运行 Distribution 的 `garbage-collect`（Compose 命令见 `ops-deploy-compose.md`"平台内置镜像仓库"；Helm 部署在 registry Deployment 缩容为 0 后用同一镜像运行一次性 Job：`registry garbage-collect --delete-untagged /etc/distribution/config.yml`，S3 后端同样适用）。建议每周一次；外部仓库（Harbor 等）用其自带的 GC 计划。
 ## K8s / K3s 构建机（CI7a）

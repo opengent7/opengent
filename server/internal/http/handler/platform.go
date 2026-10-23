@@ -125,6 +125,38 @@ func (a *API) ListPlatformUsers(ctx context.Context, req gen.ListPlatformUsersRe
 	return resp, nil
 }
 
+// ListPlatformImageBuilds 跨租户列出自定义镜像构建（构建队列）。
+func (a *API) ListPlatformImageBuilds(ctx context.Context, req gen.ListPlatformImageBuildsRequestObject) (gen.ListPlatformImageBuildsResponseObject, error) {
+	p := req.Params
+	f := service.PlatformImageBuildFilter{TenantID: deref(p.TenantId), BuilderTargetID: deref(p.BuilderTargetId)}
+	if p.Status != nil {
+		for _, st := range *p.Status {
+			f.Statuses = append(f.Statuses, string(st))
+		}
+	}
+	page, err := a.Platform.ListImageBuilds(ctx, f, deref(p.PageSize), deref(p.PageToken))
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.ListPlatformImageBuilds200JSONResponse{Items: make([]gen.PlatformImageBuild, 0, len(page.Items))}
+	for _, r := range page.Items {
+		resp.Items = append(resp.Items, gen.PlatformImageBuild{
+			Id: r.ID, TenantId: r.TenantID, TenantSlug: r.TenantSlug, TenantName: r.TenantName, ProjectId: textPtr(r.ProjectID),
+			CustomImageId: r.CustomImageID, CustomImageKey: r.CustomImageKey, CustomImageName: r.CustomImageName, Revision: int(r.Revision),
+			RuntimeVersionId: r.RuntimeVersionID, RuntimeVersion: r.RuntimeVersion, Platform: gen.PlatformImageBuildPlatform(r.Platform),
+			Trigger: gen.PlatformImageBuildTrigger(r.Trigger), Status: gen.PlatformImageBuildStatus(r.Status), ErrorCode: r.ErrorCode,
+			ScanStatus: gen.PlatformImageBuildScanStatus(r.ScanStatus), VerificationStatus: gen.PlatformImageBuildVerificationStatus(r.VerificationStatus),
+			BuilderTargetId: textPtr(r.BuilderTargetID), BuilderTargetName: optString(r.BuilderTargetName), BuilderNodeId: textPtr(r.BuilderNodeID),
+			AddedBytes: r.AddedBytes, BuildSeconds: int(r.BuildSeconds), StartedAt: timePtr(r.StartedAt), FinishedAt: timePtr(r.FinishedAt),
+			CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
+		})
+	}
+	if page.NextPageToken != "" {
+		resp.NextPageToken = &page.NextPageToken
+	}
+	return resp, nil
+}
+
 // EnterTenantView 记录超级管理员进入租户视图。
 func (a *API) EnterTenantView(ctx context.Context, _ gen.EnterTenantViewRequestObject) (gen.EnterTenantViewResponseObject, error) {
 	if err := a.Platform.EnterTenantView(ctx); err != nil {

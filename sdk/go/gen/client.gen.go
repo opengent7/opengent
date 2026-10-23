@@ -2883,6 +2883,153 @@ func (e PackageSourceType) Valid() bool {
 	}
 }
 
+// Defines values for PlatformImageBuildPlatform.
+const (
+	PlatformImageBuildPlatformLinuxamd64 PlatformImageBuildPlatform = "linux/amd64"
+	PlatformImageBuildPlatformLinuxarm64 PlatformImageBuildPlatform = "linux/arm64"
+)
+
+// Valid indicates whether the value is a known member of the PlatformImageBuildPlatform enum.
+func (e PlatformImageBuildPlatform) Valid() bool {
+	switch e {
+	case PlatformImageBuildPlatformLinuxamd64:
+		return true
+	case PlatformImageBuildPlatformLinuxarm64:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformImageBuildScanStatus.
+const (
+	PlatformImageBuildScanStatusBlocked PlatformImageBuildScanStatus = "blocked"
+	PlatformImageBuildScanStatusFailed  PlatformImageBuildScanStatus = "failed"
+	PlatformImageBuildScanStatusPassed  PlatformImageBuildScanStatus = "passed"
+	PlatformImageBuildScanStatusPending PlatformImageBuildScanStatus = "pending"
+	PlatformImageBuildScanStatusWaived  PlatformImageBuildScanStatus = "waived"
+)
+
+// Valid indicates whether the value is a known member of the PlatformImageBuildScanStatus enum.
+func (e PlatformImageBuildScanStatus) Valid() bool {
+	switch e {
+	case PlatformImageBuildScanStatusBlocked:
+		return true
+	case PlatformImageBuildScanStatusFailed:
+		return true
+	case PlatformImageBuildScanStatusPassed:
+		return true
+	case PlatformImageBuildScanStatusPending:
+		return true
+	case PlatformImageBuildScanStatusWaived:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformImageBuildStatus.
+const (
+	PlatformImageBuildStatusBuilding   PlatformImageBuildStatus = "building"
+	PlatformImageBuildStatusBuilt      PlatformImageBuildStatus = "built"
+	PlatformImageBuildStatusCancelled  PlatformImageBuildStatus = "cancelled"
+	PlatformImageBuildStatusFailed     PlatformImageBuildStatus = "failed"
+	PlatformImageBuildStatusPreparing  PlatformImageBuildStatus = "preparing"
+	PlatformImageBuildStatusPruned     PlatformImageBuildStatus = "pruned"
+	PlatformImageBuildStatusPublishing PlatformImageBuildStatus = "publishing"
+	PlatformImageBuildStatusQueued     PlatformImageBuildStatus = "queued"
+	PlatformImageBuildStatusRejected   PlatformImageBuildStatus = "rejected"
+	PlatformImageBuildStatusScanning   PlatformImageBuildStatus = "scanning"
+	PlatformImageBuildStatusSucceeded  PlatformImageBuildStatus = "succeeded"
+	PlatformImageBuildStatusVerifying  PlatformImageBuildStatus = "verifying"
+)
+
+// Valid indicates whether the value is a known member of the PlatformImageBuildStatus enum.
+func (e PlatformImageBuildStatus) Valid() bool {
+	switch e {
+	case PlatformImageBuildStatusBuilding:
+		return true
+	case PlatformImageBuildStatusBuilt:
+		return true
+	case PlatformImageBuildStatusCancelled:
+		return true
+	case PlatformImageBuildStatusFailed:
+		return true
+	case PlatformImageBuildStatusPreparing:
+		return true
+	case PlatformImageBuildStatusPruned:
+		return true
+	case PlatformImageBuildStatusPublishing:
+		return true
+	case PlatformImageBuildStatusQueued:
+		return true
+	case PlatformImageBuildStatusRejected:
+		return true
+	case PlatformImageBuildStatusScanning:
+		return true
+	case PlatformImageBuildStatusSucceeded:
+		return true
+	case PlatformImageBuildStatusVerifying:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformImageBuildTrigger.
+const (
+	PlatformImageBuildTriggerManual           PlatformImageBuildTrigger = "manual"
+	PlatformImageBuildTriggerRescan           PlatformImageBuildTrigger = "rescan"
+	PlatformImageBuildTriggerRevision         PlatformImageBuildTrigger = "revision"
+	PlatformImageBuildTriggerRuntimeBlocked   PlatformImageBuildTrigger = "runtime_blocked"
+	PlatformImageBuildTriggerRuntimePublished PlatformImageBuildTrigger = "runtime_published"
+)
+
+// Valid indicates whether the value is a known member of the PlatformImageBuildTrigger enum.
+func (e PlatformImageBuildTrigger) Valid() bool {
+	switch e {
+	case PlatformImageBuildTriggerManual:
+		return true
+	case PlatformImageBuildTriggerRescan:
+		return true
+	case PlatformImageBuildTriggerRevision:
+		return true
+	case PlatformImageBuildTriggerRuntimeBlocked:
+		return true
+	case PlatformImageBuildTriggerRuntimePublished:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformImageBuildVerificationStatus.
+const (
+	PlatformImageBuildVerificationStatusFailed  PlatformImageBuildVerificationStatus = "failed"
+	PlatformImageBuildVerificationStatusPassed  PlatformImageBuildVerificationStatus = "passed"
+	PlatformImageBuildVerificationStatusPending PlatformImageBuildVerificationStatus = "pending"
+	PlatformImageBuildVerificationStatusRunning PlatformImageBuildVerificationStatus = "running"
+	PlatformImageBuildVerificationStatusSkipped PlatformImageBuildVerificationStatus = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the PlatformImageBuildVerificationStatus enum.
+func (e PlatformImageBuildVerificationStatus) Valid() bool {
+	switch e {
+	case PlatformImageBuildVerificationStatusFailed:
+		return true
+	case PlatformImageBuildVerificationStatusPassed:
+		return true
+	case PlatformImageBuildVerificationStatusPending:
+		return true
+	case PlatformImageBuildVerificationStatusRunning:
+		return true
+	case PlatformImageBuildVerificationStatusSkipped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlatformProjectStatus.
 const (
 	PlatformProjectStatusActive   PlatformProjectStatus = "active"
@@ -5217,6 +5364,54 @@ func (e ListPlatformAuditLogsParamsResult) Valid() bool {
 	case ListPlatformAuditLogsParamsResultFailure:
 		return true
 	case ListPlatformAuditLogsParamsResultSuccess:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListPlatformImageBuildsParamsStatus.
+const (
+	ListPlatformImageBuildsParamsStatusBuilding   ListPlatformImageBuildsParamsStatus = "building"
+	ListPlatformImageBuildsParamsStatusBuilt      ListPlatformImageBuildsParamsStatus = "built"
+	ListPlatformImageBuildsParamsStatusCancelled  ListPlatformImageBuildsParamsStatus = "cancelled"
+	ListPlatformImageBuildsParamsStatusFailed     ListPlatformImageBuildsParamsStatus = "failed"
+	ListPlatformImageBuildsParamsStatusPreparing  ListPlatformImageBuildsParamsStatus = "preparing"
+	ListPlatformImageBuildsParamsStatusPruned     ListPlatformImageBuildsParamsStatus = "pruned"
+	ListPlatformImageBuildsParamsStatusPublishing ListPlatformImageBuildsParamsStatus = "publishing"
+	ListPlatformImageBuildsParamsStatusQueued     ListPlatformImageBuildsParamsStatus = "queued"
+	ListPlatformImageBuildsParamsStatusRejected   ListPlatformImageBuildsParamsStatus = "rejected"
+	ListPlatformImageBuildsParamsStatusScanning   ListPlatformImageBuildsParamsStatus = "scanning"
+	ListPlatformImageBuildsParamsStatusSucceeded  ListPlatformImageBuildsParamsStatus = "succeeded"
+	ListPlatformImageBuildsParamsStatusVerifying  ListPlatformImageBuildsParamsStatus = "verifying"
+)
+
+// Valid indicates whether the value is a known member of the ListPlatformImageBuildsParamsStatus enum.
+func (e ListPlatformImageBuildsParamsStatus) Valid() bool {
+	switch e {
+	case ListPlatformImageBuildsParamsStatusBuilding:
+		return true
+	case ListPlatformImageBuildsParamsStatusBuilt:
+		return true
+	case ListPlatformImageBuildsParamsStatusCancelled:
+		return true
+	case ListPlatformImageBuildsParamsStatusFailed:
+		return true
+	case ListPlatformImageBuildsParamsStatusPreparing:
+		return true
+	case ListPlatformImageBuildsParamsStatusPruned:
+		return true
+	case ListPlatformImageBuildsParamsStatusPublishing:
+		return true
+	case ListPlatformImageBuildsParamsStatusQueued:
+		return true
+	case ListPlatformImageBuildsParamsStatusRejected:
+		return true
+	case ListPlatformImageBuildsParamsStatusScanning:
+		return true
+	case ListPlatformImageBuildsParamsStatusSucceeded:
+		return true
+	case ListPlatformImageBuildsParamsStatusVerifying:
 		return true
 	default:
 		return false
@@ -8244,6 +8439,61 @@ type PlanUpdate struct {
 	MaxProjects *int    `json:"max_projects,omitempty"`
 	Name        *string `json:"name,omitempty"`
 	SelfService *bool   `json:"self_service,omitempty"`
+}
+
+// PlatformImageBuild 跨租户构建队列中的一项（只含元数据）
+type PlatformImageBuild struct {
+	AddedBytes    int64   `json:"added_bytes"`
+	BuildSeconds  int     `json:"build_seconds"`
+	BuilderNodeId *string `json:"builder_node_id,omitempty"`
+
+	// BuilderTargetId 构建机所在的机器（派发后才有）
+	BuilderTargetId   *string                    `json:"builder_target_id,omitempty"`
+	BuilderTargetName *string                    `json:"builder_target_name,omitempty"`
+	CreatedAt         time.Time                  `json:"created_at"`
+	CustomImageId     string                     `json:"custom_image_id"`
+	CustomImageKey    string                     `json:"custom_image_key"`
+	CustomImageName   string                     `json:"custom_image_name"`
+	ErrorCode         string                     `json:"error_code"`
+	FinishedAt        *time.Time                 `json:"finished_at,omitempty"`
+	Id                string                     `json:"id"`
+	Platform          PlatformImageBuildPlatform `json:"platform"`
+
+	// ProjectId 项目自用镜像所在的项目
+	ProjectId          *string                              `json:"project_id,omitempty"`
+	Revision           int                                  `json:"revision"`
+	RuntimeVersion     string                               `json:"runtime_version"`
+	RuntimeVersionId   string                               `json:"runtime_version_id"`
+	ScanStatus         PlatformImageBuildScanStatus         `json:"scan_status"`
+	StartedAt          *time.Time                           `json:"started_at,omitempty"`
+	Status             PlatformImageBuildStatus             `json:"status"`
+	TenantId           string                               `json:"tenant_id"`
+	TenantName         string                               `json:"tenant_name"`
+	TenantSlug         string                               `json:"tenant_slug"`
+	Trigger            PlatformImageBuildTrigger            `json:"trigger"`
+	UpdatedAt          time.Time                            `json:"updated_at"`
+	VerificationStatus PlatformImageBuildVerificationStatus `json:"verification_status"`
+}
+
+// PlatformImageBuildPlatform defines model for PlatformImageBuild.Platform.
+type PlatformImageBuildPlatform string
+
+// PlatformImageBuildScanStatus defines model for PlatformImageBuild.ScanStatus.
+type PlatformImageBuildScanStatus string
+
+// PlatformImageBuildStatus defines model for PlatformImageBuild.Status.
+type PlatformImageBuildStatus string
+
+// PlatformImageBuildTrigger defines model for PlatformImageBuild.Trigger.
+type PlatformImageBuildTrigger string
+
+// PlatformImageBuildVerificationStatus defines model for PlatformImageBuild.VerificationStatus.
+type PlatformImageBuildVerificationStatus string
+
+// PlatformImageBuildList defines model for PlatformImageBuildList.
+type PlatformImageBuildList struct {
+	Items         []PlatformImageBuild `json:"items"`
+	NextPageToken *string              `json:"next_page_token,omitempty"`
 }
 
 // PlatformProject defines model for PlatformProject.
@@ -11584,6 +11834,23 @@ type UpdateImageBuildSettingsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
+
+// ListPlatformImageBuildsParams defines parameters for ListPlatformImageBuilds.
+type ListPlatformImageBuildsParams struct {
+	// Status 只返回这些状态的构建（可重复，例如 `status=queued&status=building`）
+	Status   *[]ListPlatformImageBuildsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+	TenantId *string                                `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+
+	// BuilderTargetId 只返回派发到该构建机（机器）的构建
+	BuilderTargetId *string   `form:"builder_target_id,omitempty" json:"builder_target_id,omitempty"`
+	PageSize        *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+}
+
+// ListPlatformImageBuildsParamsStatus defines parameters for ListPlatformImageBuilds.
+type ListPlatformImageBuildsParamsStatus string
 
 // ListPlatformProjectsParams defines parameters for ListPlatformProjects.
 type ListPlatformProjectsParams struct {
@@ -15613,6 +15880,15 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
 	UpdateImageBuildSettings(ctx context.Context, params *UpdateImageBuildSettingsParams, body UpdateImageBuildSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListPlatformImageBuilds 跨租户构建队列
+	//
+	// 超级管理员跨租户列出自定义镜像构建（plan-custom-images.md 第九节"跨租户构建队列"），新的在前，游标分页。只含元数据：
+	// 不含规范、日志、漏洞明细与失败说明正文（失败原因只有 `error_code`）。可按状态（可重复）、租户与构建机筛选。每次查询写审计。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
+	ListPlatformImageBuilds(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlatformProjects 全部项目
 	//
@@ -22388,6 +22664,25 @@ func (c *Client) UpdateImageBuildSettingsWithBody(ctx context.Context, params *U
 // Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
 func (c *Client) UpdateImageBuildSettings(ctx context.Context, params *UpdateImageBuildSettingsParams, body UpdateImageBuildSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateImageBuildSettingsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListPlatformImageBuilds 跨租户构建队列
+//
+// 超级管理员跨租户列出自定义镜像构建（plan-custom-images.md 第九节"跨租户构建队列"），新的在前，游标分页。只含元数据：
+// 不含规范、日志、漏洞明细与失败说明正文（失败原因只有 `error_code`）。可按状态（可重复）、租户与构建机筛选。每次查询写审计。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
+func (c *Client) ListPlatformImageBuilds(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPlatformImageBuildsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -37288,6 +37583,108 @@ func NewUpdateImageBuildSettingsRequestWithBody(server string, params *UpdateIma
 	return req, nil
 }
 
+// NewListPlatformImageBuildsRequest constructs an http.Request for the ListPlatformImageBuilds method
+func NewListPlatformImageBuildsRequest(server string, params *ListPlatformImageBuildsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/image-builds")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.TenantId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tenant_id", *params.TenantId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.BuilderTargetId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "builder_target_id", *params.BuilderTargetId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListPlatformProjectsRequest constructs an http.Request for the ListPlatformProjects method
 func NewListPlatformProjectsRequest(server string, params *ListPlatformProjectsParams) (*http.Request, error) {
 	var err error
@@ -47943,6 +48340,17 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
 	UpdateImageBuildSettingsWithResponse(ctx context.Context, params *UpdateImageBuildSettingsParams, body UpdateImageBuildSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateImageBuildSettingsResp, error)
+
+	// ListPlatformImageBuildsWithResponse 跨租户构建队列
+	//
+	// 超级管理员跨租户列出自定义镜像构建（plan-custom-images.md 第九节"跨租户构建队列"），新的在前，游标分页。只含元数据：
+	// 不含规范、日志、漏洞明细与失败说明正文（失败原因只有 `error_code`）。可按状态（可重复）、租户与构建机筛选。每次查询写审计。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
+	ListPlatformImageBuildsWithResponse(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*ListPlatformImageBuildsResp, error)
 
 	// ListPlatformProjectsWithResponse 全部项目
 	//
@@ -62180,6 +62588,68 @@ func (r UpdateImageBuildSettingsResp) ContentType() string {
 	return ""
 }
 
+type ListPlatformImageBuildsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PlatformImageBuildList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListPlatformImageBuildsResp) GetJSON200() *PlatformImageBuildList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListPlatformImageBuildsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListPlatformImageBuildsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListPlatformImageBuildsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListPlatformImageBuildsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListPlatformImageBuildsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListPlatformImageBuildsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListPlatformImageBuildsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPlatformProjectsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -75321,6 +75791,23 @@ func (c *ClientWithResponses) UpdateImageBuildSettingsWithResponse(ctx context.C
 	return ParseUpdateImageBuildSettingsResp(rsp)
 }
 
+// ListPlatformImageBuildsWithResponse 跨租户构建队列
+//
+// 超级管理员跨租户列出自定义镜像构建（plan-custom-images.md 第九节"跨租户构建队列"），新的在前，游标分页。只含元数据：
+// 不含规范、日志、漏洞明细与失败说明正文（失败原因只有 `error_code`）。可按状态（可重复）、租户与构建机筛选。每次查询写审计。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
+func (c *ClientWithResponses) ListPlatformImageBuildsWithResponse(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*ListPlatformImageBuildsResp, error) {
+	rsp, err := c.ListPlatformImageBuilds(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListPlatformImageBuildsResp(rsp)
+}
+
 // ListPlatformProjectsWithResponse 全部项目
 //
 // 超级管理员跨租户列出项目，可按租户筛选、按名称或 slug 搜索（不区分大小写的包含匹配）。每次查询写审计。
@@ -87906,6 +88393,53 @@ func ParseUpdateImageBuildSettingsResp(rsp *http.Response) (*UpdateImageBuildSet
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ImageBuildSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListPlatformImageBuildsResp parses an HTTP response from a ListPlatformImageBuildsWithResponse call
+func ParseListPlatformImageBuildsResp(rsp *http.Response) (*ListPlatformImageBuildsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListPlatformImageBuildsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PlatformImageBuildList
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
