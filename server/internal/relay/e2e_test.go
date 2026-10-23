@@ -483,6 +483,15 @@ func (h *harness) waitResult(svc relayv1.Service, result string, n float64) {
 	waitFor(h.t, func() bool { return h.result(svc, result) >= n })
 }
 
+// waitIdle 等该服务没有正在转发的连接。active 在 forward 开始时加一、在 stream.Pipe 两个方向都退出后才减一，
+// 所以归零即表示连接已完全关闭、字节指标已定型。
+func (h *harness) waitIdle(svc relayv1.Service) {
+	h.t.Helper()
+	waitFor(h.t, func() bool {
+		return testutil.ToFloat64(h.relay.metrics.active.WithLabelValues(serviceLabel(svc))) == 0
+	})
+}
+
 // expectClosed 断言中继关闭了连接（读到 EOF 或连接错误，且没有收到任何字节）。
 func expectClosed(t *testing.T, c net.Conn) {
 	t.Helper()
@@ -528,6 +537,9 @@ func TestRelayPassthroughEndToEnd(t *testing.T) {
 				t.Fatalf("upstream %s connections: %d", serviceLabel(svc), h.ups[svc].count())
 			}
 			h.waitResult(svc, resultForwarded, 1)
+			// Close 会异步发出 close_notify（TLS 1.3 下 24 字节），中继随后才读到并转发。等中继的转发结束
+			// （两个复制方向都已退出，字节指标不再变化），之后的比对才是最终值，不会与 close_notify 赛跑。
+			h.waitIdle(svc)
 		})
 	}
 
@@ -557,6 +569,9 @@ func TestRelayPassthroughEndToEnd(t *testing.T) {
 		}
 		if up := testutil.ToFloat64(h.relay.metrics.bytes.WithLabelValues(serviceLabel(svc), "upstream")); up != float64(len(fromSandbox)) {
 			t.Fatalf("%s: upstream bytes metric %v, want %d", serviceLabel(svc), up, len(fromSandbox))
+		}
+		if down := testutil.ToFloat64(h.relay.metrics.bytes.WithLabelValues(serviceLabel(svc), "downstream")); down != float64(len(toSandbox)) {
+			t.Fatalf("%s: downstream bytes metric %v, want %d", serviceLabel(svc), down, len(toSandbox))
 		}
 	}
 
