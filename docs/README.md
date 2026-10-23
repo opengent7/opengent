@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-10-23（基线提交 8e21ffd；新增 plan-e2b-public-relay.md）
+> 最后核对：2026-10-23（基线提交 8e21ffd；新增 plan-e2b-public-relay.md、plan-custom-images.md）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -113,6 +113,7 @@ flowchart LR
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |
 | [plan-m5-enhancements.md](design/plan-m5-enhancements.md) | 进行中 | M5 执行计划：P1 增强功能（身份、SDK、受控访问、策略与数据、Docker gVisor、版本发布、租户、离线部署、客户端）的范围、推进顺序与任务清单 |
 | [plan-m6-p2.md](design/plan-m6-p2.md) | 进行中 | M6 执行计划：P2 功能（只读分享、MCP 端点、端口预览、定时任务、平台资源池、LLM 代理等）的顺序与设计 |
+| [plan-custom-images.md](design/plan-custom-images.md) | 草稿 | 自定义镜像（PRD §9.6）：受限规范、平台构建机上的一次性构建、内置仓库与按租户拉取凭据、漏洞扫描与验证、数据模型与接口、各目标支持与 PR 拆分 |
 | [plan-m4-ssh-lifecycle.md](design/plan-m4-ssh-lifecycle.md) | 进行中 | M4 执行计划：长期未用回收与归档恢复、成员离职处理（归档 / 删除 / 转移所有权）、SSH 主机目标的任务清单、范围边界与推进顺序 |
 | [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项 |
 | [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 进行中 | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |

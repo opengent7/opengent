@@ -1,0 +1,351 @@
+# 自定义镜像：实施方案
+
+> 状态：草稿
+> 最后核对：2026-10-23（基线提交 8e21ffd；产品负责人 2026-10-23 决定提前实施 PRD §9.6 自定义镜像）
+> 关联代码：runtime/Dockerfile、server/internal/service/instance.go、server/internal/service/instance_upgrade.go、server/internal/service/runtime_verification.go、server/internal/service/runtime_rollout.go、server/internal/store/queries/instances.sql、server/internal/provider/provider.go、server/internal/provider/docker/docker.go、server/internal/provider/systemd/image.go、server/internal/provider/k8s/render.go、server/internal/provider/sandbox/、server/internal/oginit/selfcheck.go、deploy/compose/docker-compose.yml
+
+本文给出 PRD §9.6"租户可基于平台镜像构建自定义镜像"的落地方案：自定义镜像是什么、谁能建、成员怎么选，构建服务、镜像仓库、安全扫描与验证，数据模型与接口，各执行目标的支持情况，以及 PR 拆分。需求口径以 PRD 为准，工程约定以 `AGENTS.md` 为准。需要产品负责人决定的事项见第十二节（同时记在 `用户待确认下.md`），括号中是推荐的默认值，方案按默认值写。
+
+## 一、现状（2026-10-23 核对）
+
+| 方面 | 现状 | 对本方案的影响 |
+| --- | --- | --- |
+| Runtime 镜像 | `runtime/Dockerfile`：`node:24-trixie-slim`（index digest 固定）+ apt 工具 + Codex / Claude Code（npm 全局）+ T3（`/opt/t3`，`/usr/local/bin/t3`）+ code-server（`/opt/code-server`）+ 包装脚本 `/opt/opengent/bin` + og-init / runtime-agent（`/opt/opengent/runtime`，`CGO_ENABLED=0` 静态编译）+ CubeSandbox envd（`/usr/bin/envd`）；入口 `tini -- og-init`；用户 agent 10001、og-runtime 10002 | 自定义镜像必须 `FROM` 已登记 Runtime 版本的 digest，并且不得改动上述文件、用户与入口 |
+| Runtime 版本 | `runtime_versions`（平台表，无 RLS）：`image_ref` 必须带 `@sha256:`，`features` 声明可选能力，状态 testing → published → deprecated / blocked，唯一默认版本 | 自定义镜像的每次构建绑定一个 Runtime 版本，能力（`features`）沿用该版本 |
+| 实例的镜像 | `agent_instances.image` 在创建时取 `rv.image_ref`（`service/instance.go` `createInTx`）；升级经 `pending_runtime_version_id`，控制器在下发 Ensure 前用 `ApplyPendingRuntime` 把 `image` 换成新版本的 `image_ref` | 需要在这两处改为"按 Runtime 版本解析自定义镜像的构建" |
+| 升级与发布计划 | `:upgrade`（记录待生效版本或重启生效）、`runtime_rollouts`（on_next_start / when_idle / scheduled / canary） | 新 Runtime 版本发布时要先重建自定义镜像，发布计划对"构建尚未就绪"的实例等待而不是失败 |
+| 验证 | D-070：`RuntimeVerificationService` 用候选版本建一个受配额约束的实例，经 og-init `selfcheck` 以 agent 身份检查 T3 / Agent CLI 版本、家目录可写、T3 进程，再清理 | 自定义镜像复用这条链路（实例镜像改为构建产物） |
+| 拉取镜像 | Docker：`ImagePull` 不带凭据；SSH：go-containerregistry `DefaultKeychain` 拉取并按 digest 展平为只读 rootfs（去掉 setuid / setgid）；K8s：Pod 无 `imagePullSecrets`；OpenSandbox：`image.uri`；E2B / CubeSandbox：按"镜像 × 规格"构建模板（`TemplateName` 以镜像摘要命名） | 目前所有目标都匿名拉取；租户私有的镜像需要按目标类型下发拉取凭据（第五节） |
+| 镜像仓库 | Compose 有 `registry:2`（只在回环发布，用于本机 Runtime 镜像）；Helm 未提供仓库，平台镜像在阿里云公开仓库 | 需要一个支持按租户鉴权的仓库 |
+| 能力声明 | `provider.Capabilities.CustomImage` 已存在（沙箱驱动为 true，其余未用） | 改为"能以平台签发的凭据拉取私有仓库镜像"，调度时过滤 |
+| 加固 | K8s：只读根文件系统、`drop ALL` + SETUID / SETGID、`allowPrivilegeEscalation=false`；Docker：`drop ALL`、`no-new-privileges`；og-init 以固定 `baseEnv` 启动子进程（不继承镜像 ENV） | setuid 程序在实例中本来无效；镜像 ENV 不会传给 Agent 进程（第二节 2.3 改用 profile.d） |
+
+## 二、自定义镜像是什么
+
+### 2.1 定义
+
+自定义镜像是**租户或项目范围**的镜像定义：以平台已发布的 Runtime 镜像（按 digest）为基础，加上受限规范中声明的系统包、语言包、文件、环境变量与构建命令，由平台构建、扫描、验证后推送到平台仓库，实例以 digest 引用。它只增加内容，不改变 Runtime 的组成与运行方式：og-init、Runtime Agent、T3、Agent CLI、入口、用户与 UID、挂载点都保持平台原样。
+
+- **镜像定义**（`custom_images`）：名称、范围（租户公用 / 项目自用）、可用项目、是否随 Runtime 自动重建、当前发布的修订号。
+- **修订**（`custom_image_revisions`）：每次修改规范生成一个不可变修订（规范、规范摘要、渲染出的 Dockerfile、审批状态）。
+- **构建**（`custom_image_builds`）：一个修订 × 一个 Runtime 版本 × 一个架构的一次构建，产物是固定 digest 的镜像。实例实际使用的是"已发布修订 × 实例的 Runtime 版本"对应的最近一次可用构建。
+
+### 2.2 规范（spec v1）
+
+不开放自由 Dockerfile，使用结构化规范，平台确定性地渲染 Dockerfile（界面只读预览）。PRD 写的是"附加 Dockerfile 片段"，结构化规范中的 `run` 等价于若干条 `RUN`，覆盖片段的常见用途，同时让平台能校验每一项（见第十二节第 38 项）。
+
+```json
+{
+  "version": 1,
+  "apt": ["postgresql-client", "openjdk-21-jdk-headless"],
+  "npm": ["pnpm@9.15.0"],
+  "pip": ["poetry==1.8.3"],
+  "env": {"JAVA_HOME": "/usr/lib/jvm/java-21-openjdk-amd64"},
+  "path_prepend": ["/opt/tools/bin"],
+  "files": [{"path": "/etc/pip.conf", "mode": "0644", "content": "[global]\nindex-url = https://mirrors.example.com/pypi/simple\n"}],
+  "run": ["curl -fsSL https://example.com/tool-1.2.3.tar.gz | tar -xz -C /opt/tools"]
+}
+```
+
+渲染结果（平台附加的"封口"部分不可编辑）：
+
+```dockerfile
+FROM base                       # buildctl 以命名上下文把 base 指向 oci-layout://…@<Runtime digest>
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends <apt…> && rm -rf /var/lib/apt/lists/*
+RUN npm install -g <npm…> && npm cache clean --force
+RUN apt-get update && apt-get install -y --no-install-recommends python3-pip && rm -rf /var/lib/apt/lists/* \
+ && pip install --break-system-packages --no-cache-dir <pip…>        # 只在 pip 非空时出现；Debian 13 需要 PEP 668 参数
+COPY files/ /                   # prepare 步骤按 files 生成的构建上下文
+COPY opengent-image.sh /etc/profile.d/50-opengent-image.sh            # env 与 path_prepend
+RUN <run[0]>
+RUN <run[1]>
+# —— 平台封口 ——
+USER root
+WORKDIR /
+ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]
+CMD []
+```
+
+校验（领域层，表驱动测试）：
+
+| 项 | 规则 |
+| --- | --- |
+| apt | 包名 `^[a-z0-9][a-z0-9+.-]*(=[A-Za-z0-9.+~:-]+)?$`，≤ 100 个；不允许改源（换源只能用 `files` 写 `/etc/apt/sources.list.d/`，经出站规则放行） |
+| npm | `name@version` 或 `@scope/name@version`，不接受 git、URL、本地路径；≤ 50 个 |
+| pip | `name==version` 或 `name`，不接受 URL 与 `--` 参数；≤ 50 个 |
+| env | 名称 `^[A-Z_][A-Z0-9_]{0,63}$`；拒绝保留名：`PATH`、`HOME`、`USER`、`SHELL`、`LD_*`、`OPENGENT_*`、`T3_*`、`HTTP(S)_PROXY`、`NO_PROXY`、`NODE_OPTIONS`、og-init `deniedEnv` 中的名称，以及模型供应商相关变量（`ANTHROPIC_*`、`OPENAI_*` 等，凭据代换依赖它们）；值 ≤ 4 KiB，≤ 50 个 |
+| path_prepend | 绝对路径，不得位于家目录、`/workspace`、`/tmp`、`/run` |
+| files | 绝对路径；不得写入受保护路径（2.3）与挂载点（`/home/agent`、`/workspace`、`/tmp`、`/run`、`/var/lib/opengent-runtime`、`/run/opengent/secrets`）；模式不得带 setuid / setgid；合计 ≤ 1 MiB、≤ 100 个；不得包含疑似密钥（与 Skill 上传相同的检测，命中时拒绝并提示用租户密钥在运行时注入） |
+| run | ≤ 30 条，每条 ≤ 4 KiB；以 root 执行，网络按构建出站策略（第四节） |
+
+环境变量：og-init 以固定 `baseEnv` 启动 T3 与 Agent 进程，镜像配置里的 `ENV` 不会传到它们，因此 `env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（T3 按 §9.2 从非交互登录 shell 取 PATH，终端也是登录 shell）。验证阶段用 `bash -lc` 检查变量可见。若之后需要让非登录 shell 的进程也看到，再给 og-init 增加读取 `/etc/opengent/image-env.json` 的能力（新 Runtime 能力 `image_env`），不在本方案范围。
+
+### 2.3 必须保持不变的部分（发布前由受信步骤检查）
+
+1. **基础层**：构建产物的前 N 层与 Runtime 镜像的层 digest 逐一相同（只允许追加）。
+2. **镜像配置**：`Entrypoint`、`Cmd`、`User`（空 / root）、`WorkingDir`、`StopSignal`、`Volumes`、`ExposedPorts`、`Healthcheck` 与基础镜像一致；`Env` 只允许与基础镜像相同（规范中的 env 走 profile.d）。
+3. **受保护路径**：基础镜像中已存在的以下文件不得被修改、删除或经 whiteout 覆盖（新增文件允许，例如 `npm install -g` 新包）：`/opt/opengent/**`、`/opt/t3/**`、`/opt/code-server/**`、`/usr/local/bin/**`、`/usr/local/lib/node_modules/**`、`/usr/bin/tini`、`/usr/bin/envd`、`/etc/qwen-code/**`；`/etc/ld.so.preload` 不得存在。
+4. **用户**：`/etc/passwd`、`/etc/group` 中 root、agent（10001）、og-runtime（10002）的条目不变（apt 包新增系统用户允许）。
+5. **规范化**：新增层中的 setuid / setgid 位与 `security.capability` 扩展属性一律去掉（与 SSH 展平一致；实例本来是 `no_new_privs`），去掉的文件列在构建报告中。
+6. **冒烟**：在产物上以 `--network none` 运行固定检查：`og-init --version`、`runtime-agent --version`、`t3 --version`、`node --version`、`codex --version`、`claude --version`、`bash -lc 'command -v t3'`，以及规范中声明的 env 可见。
+
+这些检查保证的是"平台组件完整、按平台预期运行"，不是对恶意作者的硬边界：镜像作者能让成员实例以 root 运行自己的代码（apt 包的维护脚本、`run`），信任等级等同于 Agent 插件作者（PRD §9.8）。因此创建与发布权限按第三节收紧，全部操作写审计，成员能看到实例使用的镜像与修订。
+
+## 三、权限、选择与 Runtime 升级
+
+### 3.1 谁能做什么
+
+| 角色 | 租户公用镜像 | 项目自用镜像 | 构建 / 日志 / 扫描报告 | 选择镜像 |
+| --- | --- | --- | --- | --- |
+| 超级管理员 | 只读（不进入租户内容；跨租户只看构建队列与用量） | 只读 | 平台构建队列、取消任何构建 | — |
+| 租户管理员 | 创建、修改、发布、弃用、删除；设置可用项目 | 审批发布；可停用 | 全部；豁免扫描阻断（必须填写原因） | 设置租户默认镜像 |
+| 项目管理员 | 只读 | 创建、修改、提交发布（默认需要租户管理员审批，见第 37 项） | 本项目镜像 | 设置项目默认镜像、是否允许成员选择 |
+| 项目成员 | 看到本项目可选的镜像（名称、描述、修订、包清单摘要） | 同左 | 不可见 | 项目允许时，创建实例或 `:upgrade` 时选择 |
+
+授权封装在 `authz`（`custom_image.manage`、`custom_image.approve`、`custom_image.read`、`custom_image.select`），不在 handler 中手写。
+
+### 3.2 成员如何使用
+
+解析顺序：创建实例请求中的 `custom_image_id`（项目允许成员选择时）→ 项目默认镜像 → 租户默认镜像 → 平台标准镜像（不使用自定义镜像）。实例规格只管资源与沙箱等级，不绑定镜像（避免"规格 × 镜像"组合爆炸）；有"GPU 规格配 CUDA 镜像"这类需求时再在规格上增加可用镜像列表。
+
+- 可选范围：租户公用镜像（`allowed_project_ids` 为空或包含该项目）+ 本项目的项目自用镜像；状态为已发布且未弃用。
+- 已有实例换镜像：`:upgrade` 增加可选字段 `custom_image_id`（`null` 表示换回标准镜像），与 `runtime_version_id` 一样记为待生效，在下次启动或重启时生效；持久卷不变。
+- 镜像被弃用：已有实例继续使用；不能再被新选择。镜像删除：仍有实例引用时返回 `409 IMAGE_IN_USE`（`details.instances` 为数量）。
+
+### 3.3 跟随 Runtime 升级
+
+- 基础按 digest 固定：每次构建记录 `runtime_version_id` 与 `base_image_ref`（即该版本的 `image_ref`），构建只从该 digest 开始。
+- **Runtime 版本发布时**（`:publish`）：为所有 `auto_rebuild=true` 的已发布修订排队构建该版本（`trigger=runtime_published`），平台按构建机容量限速、租户间轮转。超级管理员通常在发布与设为默认之间留出时间，构建在设为默认前完成。
+- **新建实例**：取租户默认 Runtime 版本对应的构建；还没有可用构建时，取最新一个仍为 published、且有可用构建的 Runtime 版本；都没有时返回 `409 IMAGE_NOT_READY`（`details.build_status`）。
+- **升级与发布计划**：`ApplyPendingRuntime` 改为同时解析"自定义镜像 × 待生效 Runtime 版本"的构建；没有可用构建时保留当前版本与镜像、待生效标记不清除，并触发构建；发布计划把这类实例记为 `waiting_image`（新状态，不计入失败率），构建完成后继续。构建失败时通知租户管理员。
+- **Runtime 被拉黑**（§9.5 强制升级）：先尝试为推荐版本构建；构建失败或 24 小时内未就绪时，实例在下次空闲时改用推荐版本的**标准镜像**，并发出实例警告 `custom_image_unavailable` 与所有者通知（见第 41 项）。
+- 修订变更：新修订在租户默认 Runtime 版本上构建、扫描、验证通过后才能发布；发布后对实例的生效方式与 Runtime 升级相同（默认 on-next-start，可选 when-idle）。
+
+## 四、构建服务
+
+### 4.1 方案比较
+
+| 方案 | 做法 | 优点 | 缺点 |
+| --- | --- | --- | --- |
+| A 平台常驻 BuildKit | Compose / Helm 部署一个 rootless `buildkitd`，控制面经 gRPC 提交构建 | 部署简单，本地缓存快 | 多租户共用一个守护进程与缓存（缓存污染、构建之间无隔离）；构建容器持有推送凭据；出站只能按整个守护进程限制；不能用 gVisor / Kata |
+| B 构建机上的一次性构建任务（推荐） | 超级管理员登记"构建机"（Docker 机器由 Node Agent、K8s 集群由 Operator / 模式 B 管理），每次构建在其上起一个新的容器 / Pod，结束即销毁 | 复用实例的网络隔离、出站代理、防火墙、隧道与沙箱等级；每次构建状态独立；不可信步骤不接触任何凭据 | 需要在 Node Agent / Operator 增加构建指令；构建机要单独准备 |
+| C 在租户自己的机器上构建 | 构建任务调度到租户的执行目标 | 不占平台资源 | SSH / 沙箱目标无法构建；推送凭据要下发到租户机器；PRD 要求 Docker / SSH 目标的构建仍在平台侧 |
+
+推荐 B。K8s 的 Job 方式（kaniko 已停止维护，用 rootless BuildKit 的 daemonless 模式）是 B 在 K8s 构建机上的实现，不是另一套服务。
+
+### 4.2 构建机
+
+- 构建机是登记在保留系统租户（D-072 的 `platform-pool` 同一机制，或新的系统租户 `platform-build`）名下、`execution_targets.role='builder'` 的 Docker 或 K8s 目标，不运行实例，也不加入资源池。
+- 多租户部署要求构建机支持 gVisor 或 Kata，构建容器以其运行（第 39 项）；只支持 L1 的构建机只能在 `single_tenant_mode` 下使用。单租户部署（含 Compose 单机）允许超级管理员把一台租户机器同时标记为构建机（`build_enabled`），因为同一主机不能运行两套 Node Agent（`ops-deploy-compose.md`）。
+- 架构：构建在与目标架构相同的构建机上进行，不用 QEMU 模拟（不可信步骤在模拟下慢且难以限制）。默认只构建 `linux/amd64`；有 arm64 构建机时同时构建并合成 index。调度器对使用自定义镜像的实例按节点 `arch` 过滤（`nodes.arch` 已有）。
+
+### 4.3 一次构建的四个步骤
+
+每次构建在构建机上依次运行四个容器（K8s 上是一个 Pod 的三个 init 容器 + 一个主容器），只共享一个工作目录卷：
+
+| 步骤 | 镜像 | 受信 | 网络 | 做什么 |
+| --- | --- | --- | --- | --- |
+| prepare | `opengent/builder`（新组件 `server/cmd/og-build`） | 是 | 只到平台仓库 | 以只读拉取令牌把 Runtime 镜像下载为 OCI layout；按规范生成构建上下文（Dockerfile、`files/`、profile.d 脚本） |
+| build | `moby/buildkit:rootless`（digest 固定） | **否** | 每次构建一个独立网络，只能到出站代理 | `buildctl-daemonless.sh build --frontend dockerfile.v0`（内置前端，不从 Docker Hub 拉取 `docker/dockerfile`），`--opt context:base=oci-layout://…`，`--output type=oci,dest=/work/out/image.tar`，`--progress plain`；`--oci-worker-no-process-sandbox`（构建容器本身是隔离边界）；不持有任何凭据 |
+| scan | `aquasec/trivy`（digest 固定） | 是 | 只到 Trivy 漏洞库镜像源（或平台内 Trivy server） | `trivy image --input /work/out/image.tar --format json`，另输出 CycloneDX SBOM |
+| publish | `opengent/builder` | 是 | 只到平台仓库 | 执行 2.3 的检查与规范化，按扫描策略判定；通过后以本次构建专用的推送令牌（只能推送该租户的该镜像仓库，有效期 = 构建超时）推送镜像与 SBOM（OCI referrer），把 digest、层大小、扫描摘要写入结果文件 |
+
+Node Agent / Operator 收集结果文件与每步退出码，经隧道上报控制面；控制面只信任受信步骤的输出。构建容器能伪造的只有它自己的产物内容，而产物会被 publish 重新检查。
+
+### 4.4 隔离与出站
+
+- 构建容器：非特权、rootless BuildKit 所需的 seccomp / AppArmor 放宽只用于该容器（PR 3 先在测试机上确认 gVisor 与 Kata 下的最小配置），`drop ALL` 之外只保留 rootless 所需能力；不挂载 Docker 套接字、不挂载主机路径；不注入任何平台密钥或租户密钥（第 44 项）。
+- 出站：构建网络与实例一样只能连到出站代理（Docker 由 nftables + 每构建路由网络，K8s 由 NetworkPolicy），DNS 指向代理。策略 = 启用的预设（包管理器、Debian 源、Git 托管）+ 租户级规则（项目自用镜像再加该项目的规则），拒绝优先；私有地址段默认拒绝，云元数据地址不可放行。策略以 `instance_id=<build id>` 写入代理的策略文件（代理按来源地址识别）。被拦截的连接写入 `egress_blocks`（`build_id` 维度），构建日志中给出"某域名被出站规则拦截"的提示。
+- 平台内部服务（控制面、Gateway、PostgreSQL、对象存储、仓库）对 build 步骤一律不可达；K8s 上同一 Pod 的网络是共享的，prepare / publish 需要的仓库地址对 build 也可达，但仓库拒绝匿名访问，build 拿不到令牌。
+
+### 4.5 限额（平台设置，租户不能提高）
+
+| 项 | 默认 |
+| --- | --- |
+| CPU / 内存 | 2 vCPU / 4 GiB（构建容器）；prepare / scan / publish 各 1 vCPU / 1 GiB |
+| 时长 | 构建步骤 30 分钟，整次构建 45 分钟；超时即终止并标记 `failed`（`BUILD_TIMEOUT`） |
+| 临时磁盘 | 20 GiB（工作卷 + BuildKit 状态） |
+| 产物 | 新增层合计（压缩后）≤ 4 GiB |
+| 并发 | 每租户 1 个进行中构建（排队），平台并发 = 构建机容量 |
+| 日志 | 每次构建 10 MiB，超出截断并标记 |
+
+### 4.6 构建日志
+
+- 构建与扫描步骤的标准输出由 Node Agent / Operator 按 64 KiB 分块经隧道上报，控制面写入 `custom_image_build_logs`（PostgreSQL，按 `seq` 递增）并 `NOTIFY`，Admin Web 经 `GET …/logs?follow=true`（SSE，按 `seq` 续传，与 D-026 相同）实时查看，结束后可下载全文。
+- 日志属于租户数据（构建命令输出，不是会话内容，不受 §13.2 "不保存会话正文"的约束），只对能管理该镜像的角色可见；保留 30 天（平台设置），到期由清扫任务删除。
+- Node Agent 侧对日志做与密钥相同的掩码（平台签发的令牌不应出现在 build 步骤，prepare / publish 的输出由我们控制，不打印令牌）。
+
+### 4.7 缓存
+
+v1 不做跨构建的层缓存：Runtime 版本变化时基础 digest 改变，所有 `RUN` 层都要重算，缓存只对"同一 Runtime 上改规范"有用。基础镜像由 prepare 从平台仓库拉取（同机房，速度可接受）；构建机本地按 digest 缓存 OCI layout（只读、平台内容，跨租户共享无风险）。后续若需要，按"租户 × 镜像"隔离的 BuildKit 本地缓存目录导出到平台仓库（由 publish 推送、prepare 拉取），绝不跨租户共享。
+
+### 4.8 编排
+
+- 控制面 River 任务 `image_build`：排队 → 选择构建机（同架构、有容量、满足沙箱等级）→ 经 `NodeControlService` 下发 `RunImageBuild`（Docker）或由 Operator / 模式 B 控制面创建构建 Pod（K8s）→ 轮询状态 → 收集结果 → 写库。与实例操作相同：幂等（以 build ID 命名容器 / Pod）、可取消（`:cancel` 终止并清理）、构建机失联时超时失败并清理。
+- 构建状态：`queued → preparing → building → scanning → publishing → verifying → succeeded`；终态 `failed`、`rejected`（检查或扫描策略不通过）、`cancelled`、`pruned`（产物已回收）。
+
+## 五、镜像仓库
+
+### 5.1 存放位置
+
+- **内置仓库（推荐，默认）**：CNCF Distribution（`registry` v3，digest 固定），开启 token 鉴权，控制面作为 token 签发方。Compose 复用并改造现有 `registry` 服务；Helm 增加可选的 `registry.enabled`（S3 存储后端，复用平台对象存储配置）。仓库经 Gateway 对外提供（`registry.{domain}` 或平台域名下 `/v2/`，复用 Gateway 的 TLS），节点、集群与沙箱平台都用这个地址拉取。
+- **外部仓库**（Harbor / ACR 等）：只支持静态推送 / 拉取凭据，所有租户共用拉取凭据，不能做到按租户隔离。只在 `single_tenant_mode` 下开放，或多租户部署由超级管理员显式确认风险后开放（第 40 项）。租户自带仓库不在本方案范围。
+- 命名：`<registry>/<namespace>/t-<租户 ULID 小写>/<镜像 key>@sha256:…`；SBOM 作为 OCI referrer 存同一仓库。实例只用 digest，不用标签；仓库中的标签（`<修订>-<Runtime 版本>-<架构>`）只为排查。
+
+### 5.2 鉴权与按目标类型的拉取凭据
+
+控制面实现 Docker Registry v2 token 接口（`GET /registry/token`，写入 `openapi.yaml`，标签 `registry`）：签发 JWT，`access` 只含 `repository:<namespace>/t-<租户>/*:pull`（拉取）或单个仓库的 `push,pull`（构建推送）。基础 Runtime 镜像所在仓库对已认证主体只读。
+
+| 目标 | 凭据形式 | 下发方式 |
+| --- | --- | --- |
+| Docker | 每次拉取一个短期 bearer token（10 分钟） | Ensure 请求中带上，Node Agent 填入 `ImagePullOptions.RegistryAuth`（`registrytoken`），不落盘 |
+| SSH | 同上 | Node Agent `pullRootfs` 使用 `authn.FromConfig{RegistryToken}` 代替 `DefaultKeychain` |
+| K8s / K3s | 每个实例命名空间（`og-<租户>-<项目>`，天然按租户隔离）一个 `kubernetes.io/dockerconfigjson` Secret `og-registry`：用户名为机器人身份、密码为控制面签发的长期凭据（只存哈希），token 接口用它换取该租户的拉取 JWT | Operator / 模式 B 调和时写入并按 30 天轮换；Pod 设置 `imagePullSecrets` |
+| OpenSandbox | 同 K8s 的机器人凭据（按"目标 × 租户"） | 创建请求的 `image.auth`（PR 7 核对 OpenSandbox 接口） |
+| E2B / CubeSandbox | 同上 | 模板构建请求的私有仓库凭据（E2B `fromImageRegistry`；CubeSandbox 待核对），平台仓库必须能被沙箱平台访问 |
+
+机器人凭据按"执行目标 × 租户"签发，记在新表 `registry_robot_credentials`（租户表，RLS），目标删除或租户停用时吊销。未认证请求一律拒绝，跨租户 token 访问返回 `denied`（集成测试覆盖）。
+
+### 5.3 配额、计量与回收
+
+- **存储口径**：只计新增层（基础层归平台）。每次构建记录层列表与压缩大小，租户占用 = 其保留构建引用的新增层按 digest 去重后的总和，在推送前预估、推送后确认；超出 `image_storage_gib` 时 publish 前拒绝（`QUOTA_EXCEEDED`，`details.limit`）。
+- **保留**：以下构建保留——任一实例当前或待生效引用的；已发布修订在仍为 published / deprecated 的 Runtime 版本上的最新可用构建；每个镜像最近 3 次成功构建。其余构建在不再被引用 7 天后标记 `pruned`，由回收任务经仓库 API 删除 manifest；仓库的 blob 回收由仓库自身完成（Distribution 定期以只读模式执行 `garbage-collect`，Harbor 用其自带的 GC 计划，写入运维文档）。
+- 归档实例不固定构建：恢复时按当前已发布修订与 Runtime 重新解析。
+- 节点侧：Node Agent 增加对带 OpenGent 标签、且没有容器使用的镜像的 LRU 清理；SSH 目标的展平 rootfs 改为引用计数（单元引用的 digest），未引用超过 24 小时才删除，仍保持"绝不删除被单元引用的 rootfs"；E2B 模板随构建回收删除。
+
+## 六、安全
+
+### 6.1 漏洞扫描
+
+- 扫描器：Trivy（Apache-2.0），在构建流水线的 scan 步骤运行；漏洞库来自可配置的镜像源（默认官方 `ghcr.io/aquasecurity/trivy-db`，内网 / 离线部署镜像到内置仓库，离线包附带一份库并在库过期 7 天后在界面提示）。
+- 报告区分**基础层**与**新增层**的漏洞：基础层漏洞属于平台（Runtime 版本发布时处理），只展示不阻断；新增层按租户策略判定。
+- 策略（默认，见第 43 项）：新增层中存在**有修复版本的 CRITICAL** 漏洞时阻断（构建 `rejected`，`scan_status=blocked`）；租户管理员可以对该构建豁免（必须填写原因，写审计，豁免只对该构建有效）；扫描失败或漏洞库不可用时阻断（`scan_status=failed`），可重新扫描。超级管理员可以设置平台下限（例如禁止豁免）。
+- 已发布的构建每日用新漏洞库重扫（只读产物，不重建），新出现的阻断级漏洞只通知租户管理员，不自动下线。
+
+### 6.2 来源与签名
+
+- 实例与构建机只使用控制面记录的 digest；成员与管理员都不能填写任意镜像引用，所以"镜像来自平台构建"由数据库记录与 digest 固定保证。
+- BuildKit 的 SLSA provenance 与 SBOM 作为 OCI referrer 推送，供审计与下载。
+- 镜像签名（cosign + 平台密钥、节点侧校验）不在 v1：节点只从平台仓库按 digest 拉取，签名带来的额外保证有限；需要对接外部仓库或合规要求时再做。
+
+### 6.3 验证
+
+- **结构检查与冒烟**（必做，publish 步骤，2.3）：不通过即 `rejected`，报告列出违反的条目。
+- **在线自检**（复用 D-070）：把 `RuntimeVerificationService` 泛化为"镜像验证"：用构建产物建一个正常受配额约束的实例，经 og-init `selfcheck` 检查，再清理。验证用的项目、所有者与规格由租户管理员在镜像设置中指定（所有者必须是该项目可以创建实例的活跃成员，例如管理员本人）；项目自用镜像默认用该项目与提交人。默认对每个修订在租户默认 Runtime 上的首个构建执行一次，自动重建的构建只做结构检查（第 42 项）。清理遵循 D-068（OpenSandbox 返回 `DATA_CLEANUP_REQUIRED` 时保留数据并提示人工确认）。
+
+### 6.4 威胁与对策（补充 PRD §13.1）
+
+| 威胁 | 对策 |
+| --- | --- |
+| 构建中的恶意命令逃逸到构建机，影响其他租户的构建 | 构建机专用、不运行实例；多租户部署要求 gVisor / Kata；每次构建一个新容器 / Pod，结束销毁；不可信步骤不持有任何凭据 |
+| 构建经网络访问平台内部或云元数据 | 构建网络只到出站代理，按租户出站规则；私有地址段默认拒绝，元数据地址不可放行 |
+| 镜像破坏 og-init / Runtime Agent / T3，或篡改用户与入口 | 2.3 受信检查：基础层前缀、配置、受保护路径、用户条目、`ld.so.preload`；setuid 与文件能力去除 |
+| 镜像作者（项目管理员）借镜像在成员实例中以 root 执行代码 | 信任等级等同 Agent 插件作者：项目自用镜像发布需租户管理员审批（默认），全部操作写审计，成员可见镜像来源与修订 |
+| 租户 A 拉取租户 B 的镜像 | 内置仓库按租户签发 token；K8s 机器人凭据按命名空间（租户 × 项目）；跨租户访问集成测试 |
+| 推送凭据泄露 | 推送令牌只在 publish 步骤、只对单个仓库、有效期 = 构建超时 |
+| 镜像中夹带密钥 | `files` 疑似密钥检测；不支持构建期密钥（第 44 项）；日志掩码 |
+
+## 七、数据模型
+
+全部租户表带 `tenant_id`，项目作用域表同时带 `project_id`，FORCE RLS，策略与 `(tenant_id, …)` 索引同迁移创建。ID 前缀登记到 `internal/pkg/ids`：`cim_`（自定义镜像）、`cib_`（构建）、`rrc_`（仓库机器人凭据）。
+
+| 表 / 列 | 主要字段 |
+| --- | --- |
+| `custom_images` | `id`、`tenant_id`、`project_id`（空 = 租户公用）、`key`（`UNIQUE (tenant_id, key)`）、`name`、`description`、`status`（`active` / `deprecated`）、`published_revision`、`auto_rebuild`、`allowed_project_ids text[]`、`verification jsonb`（验证项目、所有者、规格）、`created_by`、时间戳 |
+| `custom_image_revisions` | `tenant_id`、`project_id`、`custom_image_id`、`revision`（PK 与镜像组合）、`spec jsonb`、`spec_hash`、`dockerfile text`、`approval_status`（`not_required` / `pending` / `approved` / `rejected`）、`approved_by`、`reject_reason`、`created_by`、`created_at` |
+| `custom_image_builds` | `id`、`tenant_id`、`project_id`、`custom_image_id`、`revision`、`runtime_version_id`、`base_image_ref`、`platform`、`trigger`（`manual` / `revision` / `runtime_published` / `runtime_blocked` / `rescan`）、`status`、`error_code`、`error`（固定文案，不含日志）、`image_ref`、`layers jsonb`、`added_bytes`、`scan_status`、`scan_summary jsonb`、`scan_db_version`、`scan_waiver jsonb`（人、原因、时间）、`verification_status`、`verification_id`、`stripped_files jsonb`、`builder_target_id`、`builder_node_id`、`log_bytes`、`log_truncated`、`started_at`、`finished_at`、`created_by`；部分唯一索引：同一（镜像、修订、Runtime、架构）最多一个进行中构建 |
+| `custom_image_build_logs` | `tenant_id`、`build_id`、`seq`、`chunk bytea`（≤ 64 KiB）、`created_at`；PK `(build_id, seq)` |
+| `registry_robot_credentials` | `id`、`tenant_id`、`target_id`、`username`、`secret_hash`、`expires_at`、`revoked_at` |
+| `agent_instances` 新列 | `custom_image_id`（FK，`ON DELETE RESTRICT`）、`custom_image_build_id`、`pending_image jsonb`（`{"custom_image_id": "cim_…" 或 null}`，非空表示有待生效的镜像变更） |
+| `projects` 新列 | `default_custom_image_id`、`member_image_choice boolean default true` |
+| 租户设置 | `default_custom_image_id`；`image_policy jsonb`（扫描阈值、项目镜像是否需审批） |
+| `platform_settings` | `image_build jsonb`（开关、限额、扫描下限、日志保留） |
+| `execution_targets` | `role text CHECK (role IN ('instances', 'builder')) default 'instances'`、`build_enabled boolean`（单租户模式） |
+| 配额（套餐 / 租户覆盖，租户级） | `custom_images`（默认 10）、`image_storage_gib`（20）、`image_build_minutes`（每月 600）；项目级只限制 `custom_images` |
+| 用量 | `usage_events.kind` 增加 `image_build`、`image_storage`；`usage_records.metric` 增加 `image_build_seconds`、`image_build_vcpu_seconds`、`image_storage_gib_hours`（维度：租户、项目、镜像、构建机） |
+
+sqlc 查询凡涉及上述租户表都带 `tenant_id = $1`；构建机侧的上报按构建所属租户逐个处理（与资源池节点相同）。
+
+## 八、接口（`openapi.yaml`，租户内资源用 `X-OpenGent-Tenant`）
+
+| 接口 | operationId | 说明 |
+| --- | --- | --- |
+| `GET/POST /custom-images` | `listCustomImages` / `createCustomImage` | 列表支持 `project_id`、`scope`、`status` 筛选；创建时带首个修订的规范 |
+| `GET/PATCH/DELETE /custom-images/{custom_image}` | `getCustomImage` / `updateCustomImage` / `deleteCustomImage` | PATCH 改名称、描述、可用项目、自动重建、验证设置；删除被引用时 409 `IMAGE_IN_USE` |
+| `POST /custom-images:render` | `renderCustomImageSpec` | 校验规范并返回渲染后的 Dockerfile 与校验错误（不保存） |
+| `GET/POST /custom-images/{custom_image}/revisions` | `listCustomImageRevisions` / `createCustomImageRevision` | 新修订自动在租户默认 Runtime 上排队构建 |
+| `POST /custom-images/{custom_image}/revisions/{revision}:approve` / `:reject` | `approveCustomImageRevision` / `rejectCustomImageRevision` | 租户管理员审批项目自用镜像 |
+| `POST /custom-images/{custom_image}:publish` | `publishCustomImage` | 发布指定修订（要求可用构建与验证通过）；body 可选生效策略 |
+| `POST /custom-images/{custom_image}:deprecate` | `deprecateCustomImage` | 停止新选择 |
+| `POST /custom-images/{custom_image}:build` | `buildCustomImage` | 手动构建（修订、Runtime 版本可选），返回 `202` + 构建；构建服务未开启时 503 `BUILD_SERVICE_UNAVAILABLE` |
+| `GET /custom-images/{custom_image}/builds`、`GET /custom-image-builds/{build}` | `listCustomImageBuilds` / `getCustomImageBuild` | 构建详情含步骤、扫描摘要、去除的 setuid 文件、验证结果 |
+| `POST /custom-image-builds/{build}:cancel` | `cancelCustomImageBuild` | |
+| `GET /custom-image-builds/{build}/logs` | `getCustomImageBuildLogs` | `text/plain`；`follow=true` 时为 SSE，`after_seq` 续传 |
+| `GET /custom-image-builds/{build}/scan` | `getCustomImageBuildScan` | 漏洞明细（包、版本、CVE、严重级别、修复版本、所在层：基础 / 新增） |
+| `POST /custom-image-builds/{build}:waive-scan` / `:rescan` | `waiveCustomImageBuildScan` / `rescanCustomImageBuild` | 豁免必须带 `reason` |
+| `GET /projects/{project}/images` | `listProjectImages` | 成员可见：本项目可选镜像与默认镜像 |
+| 已有接口扩展 | `createInstance`、`upgradeInstance`、`getInstance`、`updateProject`、租户设置、配额、用量 | `custom_image_id`；实例响应增加 `image: {custom_image_id, name, revision, build_id}` 与待生效变更 |
+| `GET/PUT /platform/image-build-settings`、`GET /platform/image-builds` | `getImageBuildSettings` / `updateImageBuildSettings` / `listPlatformImageBuilds` | 超级管理员：开关、限额、扫描下限、跨租户构建队列（只含元数据） |
+| `GET /registry/token` | `issueRegistryToken` | Docker Registry v2 token 协议，供仓库与节点使用（标签 `registry`） |
+
+新错误码（`internal/pkg/errs`，中英文文案）：`IMAGE_NOT_READY`、`IMAGE_SPEC_INVALID`、`IMAGE_IN_USE`、`IMAGE_SCAN_BLOCKED`、`IMAGE_APPROVAL_REQUIRED`、`BUILD_SERVICE_UNAVAILABLE`、`BUILD_TIMEOUT`；配额超限沿用 `QUOTA_EXCEEDED`。所有写操作与日志、扫描报告的读取写审计（`custom_image.create/update/delete/publish/deprecate/approve/reject`、`custom_image_build.start/cancel/waive_scan/rescan`、`custom_image_build_log.read`）。三种 SDK 随 `make gen` 更新。
+
+## 九、界面与客户端
+
+- **Admin Web 租户区**："配置"分组新增"自定义镜像"：列表（名称、范围、已发布修订、各 Runtime 版本上的构建状态、新增大小、使用实例数）；详情页标签——规范（表单编辑 apt / npm / pip / env / 文件 / 命令，右侧只读 Dockerfile 预览与校验错误）、构建（列表、实时日志、步骤耗时）、漏洞（按严重级别筛选，区分基础 / 新增层，豁免对话框要求原因）、使用中的实例、设置（可用项目、自动重建、验证设置）；审批待办（项目自用镜像）。租户设置中选择默认镜像；配额页增加三项配额；用量页增加构建分钟与镜像存储。
+- **项目详情**：新增"镜像"标签：项目自用镜像（项目管理员管理，提交审批）、项目默认镜像、是否允许成员选择。
+- **平台区**：系统设置中的"镜像构建"：开关、仓库模式、限额、扫描下限、漏洞库状态；构建机在机器列表中以"构建机"角色接入；跨租户构建队列。
+- 列表三态、`StatusBadge` 映射（构建状态、扫描状态）、文案 i18n 中英齐全，遵循 AGENTS.md §4。
+- **成员客户端（t3code，`packages/opengent-*`）**：创建实例对话框在项目允许且可选镜像多于一个时显示镜像选择（默认选中项目默认）；实例详情显示镜像名称与修订、"有待生效的镜像变更"提示，以及换镜像入口（调用 `:upgrade`）。错误 `IMAGE_NOT_READY` 显示"镜像正在为新 Runtime 构建"。改动在 t3code 仓库提交，主仓库更新子模块指针。
+
+## 十、各执行目标的支持
+
+| 目标 | 运行自定义镜像 | 拉取凭据 | 作为构建机 | 说明 |
+| --- | --- | --- | --- | --- |
+| Docker | 支持（v1） | 每次拉取的短期 token | 支持（v1，推荐 gVisor / Kata） | Node Agent 增加 `RunImageBuild` 与镜像 LRU 清理 |
+| K8s / K3s（模式 A / B） | 支持（v1） | 命名空间内 `og-registry` Secret | 支持（PR 7） | 构建 Pod 在 `opengent-builds` 命名空间，NetworkPolicy 只放行出站代理与仓库，可选 RuntimeClass `gvisor` / `kata` |
+| SSH | 支持（v1） | 每次拉取的短期 token | 不支持 | 每个构建按 digest 展平为一个只读 rootfs（每个约 1–2 GB），需要 rootfs 引用计数回收；setuid 本来就去掉 |
+| OpenSandbox | 支持（PR 7 核对 `image.auth` 后开放） | 机器人凭据 | 不支持 | 沙箱平台必须能访问平台仓库 |
+| E2B（自托管 / 云） | PR 7 核对私有仓库拉取后开放 | 机器人凭据 | 不支持 | 每个"构建 × 规格"一个模板，模板数会增加，随构建回收删除；E2B 云要求仓库可从公网访问 |
+| CubeSandbox | 核对其模板接口能否带仓库凭据，能则开放 | 机器人凭据 | 不支持 | 不能时 `CustomImage=false` |
+| 平台资源池 | 同所在目标类型 | 同上 | 不作为构建机 | 强制 gVisor 不变 |
+
+`Capabilities.CustomImage` 改为"能以平台签发的凭据拉取平台仓库中的租户镜像"，调度器与机器列表对使用自定义镜像的实例过滤不支持的目标；实例创建时没有可用目标返回现有的无可用目标错误，`details.reason=custom_image_unsupported`。
+
+## 十一、PR 拆分与验收
+
+| PR | 范围 | 测试与验收 |
+| --- | --- | --- |
+| CI1 数据模型与规范 | 决策 D-081（构建方案、仓库、规范形式）；迁移（第七节全部表与列、RLS）、ids、`domain` 中的规范校验与 Dockerfile 渲染、配额字段；`openapi.yaml` 的镜像 / 修订 / 构建只读 / 渲染接口与 `make gen`；service、handler、authz、审计；开关 `image_build.enabled`（默认关闭，`:build` 返回 503） | 规范校验与渲染表驱动测试（每条规则的正反例、确定性输出）；每个接口覆盖成功、无权限（403）、跨租户（404）；RLS 跨租户读写被拒的集成测试；审批状态机单元测试 |
+| CI2 仓库与拉取凭据 | Compose 仓库改为 Distribution + token 鉴权并经 Gateway 发布；Helm 可选内置仓库；控制面 token 接口与机器人凭据；Docker / SSH / K8s 拉取凭据下发；`Capabilities.CustomImage` 语义与调度过滤 | 集成测试：匿名拉取被拒、租户 A 的 token 拉不到租户 B、推送令牌只能推送单个仓库、过期令牌被拒；Docker 与 SSH Provider 一致性测试用私有仓库镜像通过；K8s 渲染 golden 文件含 `imagePullSecrets` |
+| CI3 构建流水线（Docker 构建机） | `server/cmd/og-build`（prepare / publish、2.3 检查与规范化）、`opengent/builder` 镜像；Node Agent `RunImageBuild`（四步容器、每构建网络与出站策略、限额、取消、日志分块上报）；构建机角色；River 编排、清扫与超时；日志表与 SSE；构建用量事件 | Linux Docker 集成测试：apt + npm + 文件的规范构建成功并推送；负向：改写 `/opt/opengent/runtime/og-init`、删除 `/usr/local/bin/t3`、改 `ENTRYPOINT` / 用户条目、写 `/etc/ld.so.preload` 均 `rejected`；setuid 被去除并列出；白名单外域名在 `run` 中失败且出现拦截记录；超时与取消清理干净；构建容器内看不到任何令牌 |
+| CI4 扫描、验证、发布与回收 | Trivy 步骤与策略、豁免、重扫；镜像验证（泛化 D-070）；修订发布；存储计量与配额；保留与回收任务；仓库 GC 运维说明 | 策略单元测试（阻断 / 豁免 / 扫描失败 / 平台下限）；含已知 CRITICAL 包的规范被阻断、豁免后可发布；验证实例创建、自检、清理；超出存储配额在推送前拒绝；未引用构建 7 天后回收、被引用构建不回收 |
+| CI5 实例接入与 Runtime 升级 | 创建实例的解析顺序、项目 / 租户默认与成员选择；`ApplyPendingRuntime` 解析构建、`pending_image`、`:upgrade` 换镜像；Runtime 发布触发重建、发布计划 `waiting_image`、拉黑回退标准镜像；架构过滤；Node Agent 镜像 LRU 与 SSH rootfs 引用计数回收 | 表驱动测试覆盖解析顺序与全部回退分支；发布计划在构建未就绪时等待、就绪后继续；拉黑场景回退并发出警告；升级后持久卷数据保持（Docker 集成测试） |
+| CI6 Admin Web 与成员客户端 | 第九节全部页面、i18n、Playwright（创建镜像 → 构建日志 → 扫描 → 发布 → 设为项目默认）；t3code 镜像选择与实例详情（t3code PR + 子模块更新） | 组件测试与 Playwright；`make gen` 无 diff；成员客户端在真实 Runtime 上创建带自定义镜像的实例 |
+| CI7 K8s 构建机、沙箱目标与真实验收 | K8s 构建 Pod（模式 A / B）；OpenSandbox / E2B / CubeSandbox 私有仓库拉取核对与开放；测试机端到端验收；把有效内容沉淀到 `runtime/`（`arch-platform.md` 新增一节、`ops-deploy-*`、`guide-admin-tenant.md`），本方案删除 | 测试机：租户管理员建镜像（`postgresql-client`、`pnpm`），10 分钟内构建完成，成员实例终端 `psql --version`、`pnpm --version` 可用；新 Runtime 发布后自动重建，实例下次启动换到新构建且数据保持；K8s 与 Docker 构建机各一次；gVisor 构建机上构建通过 |
+
+顺序：CI1 → CI2 → CI3 → CI4 → CI5 → CI6；CI7 中的 K8s 构建机可在 CI3 之后并行。CI3 开始前先在测试机上用 rootless BuildKit 做一次 gVisor / Kata 下的最小权限试验，结论写进 CI3 的 PR 描述。
+
+需要的环境与材料：
+
+- 一台构建机：办公室或家用测试机上的 Docker（已装 gVisor `runsc`；Kata 需要 KVM，可选）与 K3s；
+- 仓库存储：Compose 用本地卷；Helm 验收用 S3 兼容存储（可复用 Silo，D-049）；仓库的对外地址与 TLS（`registry.{domain}` 证书，或复用 Gateway 域名下 `/v2/`）；
+- 能访问 Trivy 漏洞库（`ghcr.io` 在国内较慢时需要镜像源）、Debian / npm / PyPI 源；
+- 核对沙箱平台私有仓库拉取时需要 OpenSandbox 与 E2B 测试环境（已有自托管环境可复用）。
+
+## 十二、需要产品负责人决定的事项
+
+同时记在 `用户待确认下.md`（第 37–45 项），括号中为推荐默认值：
+
+37. 谁能创建与发布（租户管理员管理租户公用镜像；项目管理员可创建项目自用镜像，但发布需租户管理员审批）。
+38. 规范形式（结构化规范 + `run` 命令，不开放自由 Dockerfile 指令）。
+39. 构建隔离（平台专用构建机、每次构建一次性容器；多租户部署要求构建机支持 gVisor / Kata；单租户部署可把租户机器兼作构建机）。
+40. 镜像仓库（默认内置仓库 + 按租户 token 鉴权；外部仓库只在单租户模式或超级管理员确认风险后开放）。
+41. Runtime 被拉黑而自定义镜像重建失败时（通知后在下次空闲时回退到推荐版本的标准镜像）。
+42. 在线验证是否必做（结构检查与冒烟必做；在线自检对每个修订的首个构建执行一次，自动重建只做结构检查）。
+43. 漏洞策略（新增层有修复版本的 CRITICAL 阻断，可由租户管理员带原因豁免；扫描失败阻断；基础层漏洞不阻断）。
+44. 构建期私有源凭据（v1 不支持；以后用租户密钥 + BuildKit secret 挂载）。
+45. 配额默认值与计量（每租户 10 个镜像、20 GiB、每月 600 构建分钟、并发 1；Runtime 发布触发的自动重建计量但不占构建分钟配额；只构建 amd64）。
+
+确认后：在 PRD §9.6 自定义镜像一句加注"见决策 D-081"（规范形式与 PRD"附加 Dockerfile 片段"的差别），PRD 版本表升版本号；本方案状态改为"进行中"。
