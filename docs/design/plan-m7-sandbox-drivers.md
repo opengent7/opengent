@@ -1,7 +1,7 @@
 # M7 执行计划：更多沙箱平台驱动与平台侧出站白名单
 
-> 状态：进行中（M7-1、M7-6 已完成；M7-3 离线完成、待真实账号验收，见第八节之后的"M7-1 实施记录""M7-6 实施记录""M7-3 实施记录"）
-> 最后核对：2026-10-24（M7-3 Daytona 驱动：按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 实现，替身上通过一致性测试；同日 M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
+> 状态：进行中（M7-1、M7-6 已完成；M7-3、M7-4 离线完成、待真实账号验收，见第八节之后的"M7-1 实施记录""M7-6 实施记录""M7-3 实施记录""M7-4 实施记录"）
+> 最后核对：2026-10-24（M7-4 Vercel 驱动：按 Vercel 的 OpenAPI 与 `@vercel/sandbox` 3.9.0 实现，替身上通过一致性测试；同日 M7-3 Daytona 驱动：按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 实现，替身上通过一致性测试；同日 M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
 > 关联代码：server/internal/provider/sandbox/、server/internal/provider/provider.go、server/internal/provider/providertest/、server/internal/lifecycle/provider.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/egress.go、server/internal/domain/egress.go、server/internal/domain/target.go、server/internal/runtimeagent/、server/cmd/og-init/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/provider/providertest/egress_platform.go、admin-web/src/features/machines/components/EgressModeEditor.tsx
 
 本文把 PRD §17.1 的 M7（P2 沙箱平台扩展）拆成可执行的任务：Vercel Sandbox 与 Daytona 专用驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）。完成标准：各驱动通过 Provider 一致性测试；`research-sandbox-providers.md` 平台表复核更新（本 PR 已更新）。需求口径以 PRD §8.1、§8.6.7、§8.8 为准，工程约定以 `AGENTS.md` 为准；不变边界见 PRD §8.8.4。
@@ -48,7 +48,7 @@
 
 ### 3.2 Vercel Sandbox
 
-- **接口**：REST v2（`/v2/sandboxes`，按 `name` 寻址，名称在项目内唯一）。凭据为 Vercel Access Token + `teamId` + `projectId`；OIDC 令牌只在 Vercel 部署内签发，控制面不能使用。沙箱名用 `og-<实例 ULID>`，标签 `opengent.instance`。
+- **接口**：REST（创建 `POST /v3/sandboxes`，沙箱按 `name` 寻址、名称在项目内唯一；会话级调用按会话 ID，见"M7-4 实施记录"第 1 点）。凭据为 Vercel Access Token + `teamId` + `projectId`；OIDC 令牌只在 Vercel 部署内签发，控制面不能使用。沙箱名用 `og-<实例 ULID>`（去掉 `ins_` 前缀），标签 `opengent-instance` / `opengent-tenant`（只用于展示，寻址按名称）。
 - **镜像**：只能从 Vercel Container Registry（VCR）拉取，`linux/amd64`，**不执行 ENTRYPOINT / CMD**，不能直接拉取平台仓库或阿里云仓库。做法：驱动实现 `TemplatePreparer` 的"镜像同步"——用目标自己的 Token 把 Runtime 镜像（按 digest）复制到该租户 Vercel 项目的 VCR 仓库 `opengent-runtime`，状态写 `sandbox_templates`，与 E2B 的模板构建同一套展示；VCR 就绪（`Ready`）后才能创建。平台仍不持有各沙箱平台凭据（D-046 第 6 点）。
 - **启动 og-init**：创建或恢复后经 `runCommand`（`sudo`、detached）以 root 启动 og-init，已运行时不重复（与 E2B 的 `startScript` 同一脚本）。本次启动签发的引导令牌在该命令的环境中传入，不依赖创建时环境变量（恢复时创建参数会被重放，旧令牌已失效）。
 - **证书与快照**：停止时平台快照整个文件系统，`/var/lib/opengent-runtime/identity` 若在 rootfs 上，实例证书私钥会进入 Vercel 的快照。og-init 在 Vercel 上必须把该目录挂为 tmpfs（有 root 可以做到），每次冷启动重新注册。
@@ -163,7 +163,7 @@ M7 的实施顺序：**Vercel → E2B**（两者都能运行时更新，红线�
 | M7-1（已完成） | 框架：`Check(ctx, Target)`、`options` 与驱动枚举迁移、`openapi.yaml`、按目标能力 `CapabilitiesFor`、`sandbox.Limits` 与调度过滤、`Hibernate=stop` 的令牌重投与界面标注、`EgressHarness` 并补测存量驱动；E2B DNS 外传修复（第九节） | — | 家用测试机（补测存量） |
 | M7-2 | SPACE 验证：测试机部署 SPACE，`TestE2BConformance` 与出站负向检查，必要的方言处理，文档 | M7-1 的 `EgressHarness` | 家用测试机（嵌套 KVM） |
 | M7-3（离线完成，待真实验收） | Daytona 驱动：snapshot 准备、创建 / 停止 / 启动 / 删除、`autoStopInterval=0`、Tier 检查、og-init 启动方式实测、Admin Web 表单（中英文） | M7-1 | Daytona Tier 3 账号 |
-| M7-4 | Vercel 驱动：VCR 镜像同步、持久沙箱与快照保留、og-init 冷启动与 identity tmpfs、续期、清除确认、Admin Web 表单 | M7-1 | Vercel Pro team |
+| M7-4（离线完成，待真实验收） | Vercel 驱动：VCR 镜像同步、持久沙箱与快照保留、og-init 冷启动与 identity tmpfs、续期、清除确认、Admin Web 表单 | M7-1 | Vercel Pro team |
 | M7-5 | 单次运行上限轮换（控制器，E2B 与 Vercel 共用） | M7-4（真实验证） | Vercel Pro team |
 | M7-6（已完成） | `egress=platform` 核心：`TranslatePlatformEgress` 与表驱动测试、`egress_mode` 迁移与接口、同步与失败收紧、Runtime Agent `OPENGENT_EGRESS_MODE`、Admin Web 选择与损失展示 | M7-1 | — |
 | M7-7 | `egress=platform` 平台适配：Vercel、E2B；OpenSandbox / Daytona 评估；红线一致性测试 | M7-3、M7-4、M7-6 | 测试域名（解析到元数据 / 私有地址） |
@@ -243,6 +243,47 @@ M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间
 接口：`SandboxCheck.warnings` 枚举增加 `daytona_network_tier_unknown`、`daytona_api_key_expiring`（`make gen` 更新三种 SDK），`error` 的原因代码写入接口说明；平台入口提示 `platform_entry_private` 同样适用于直连入口的 Daytona 目标（Daytona Cloud 只能访问公网地址）。驱动报告的提示不再被入口提示覆盖（`checkSandbox` 改为追加）。
 
 来源（2026-10-24）：OpenAPI <https://www.daytona.io/docs/openapi.json>、Toolbox OpenAPI <https://www.daytona.io/docs/toolbox-openapi.json>、网络限制 <https://www.daytona.io/docs/en/network-limits.md>、限制与分级 <https://www.daytona.io/docs/en/limits.md>、沙箱生命周期 <https://www.daytona.io/docs/en/sandboxes.md>、snapshot <https://www.daytona.io/docs/en/snapshots.md>、API Key <https://www.daytona.io/docs/en/api-keys.md>、隔离 <https://www.daytona.io/docs/en/isolation.md>、进程执行 <https://www.daytona.io/docs/en/process-code-execution.md>；开源实现 `daytonaio/daytona@b5a5d9e78d76`：`apps/runner/pkg/docker/container_configs.go`（入口与特权）、`apps/daemon/cmd/daemon/main.go`（entrypoint session、PID 1 回收）、`apps/runner/pkg/netrules/set.go`（放行列表的 iptables 实现）、`apps/api/src/sandbox/services/sandbox.service.ts` 与 `snapshot.service.ts`（资源、命名、镜像校验）、`apps/api/src/organization/entities/organization.entity.ts`（`sandboxLimitedNetworkEgress`）。
+
+## M7-4 实施记录（2026-10-24）
+
+没有 Vercel 账号：按 Vercel 的官方 OpenAPI（`https://vercel.com/openapi.json`）、Sandbox 文档与官方 SDK `vercel/sandbox`（`@vercel/sandbox` 3.9.0，提交 `8910e62`，2026-10-22；`packages/vercel-sandbox/src/api-client/`）实现驱动 `server/internal/provider/sandbox/vercel` 与替身 `vercel/verceltest`（REST + 基于 go-containerregistry 的 VCR 与源仓库）。"已在替身上验证"指单元测试与一致性测试在替身上通过；"待真实验证"必须在 Pro team 上运行 `TestVercelConformance` 后才能确认。需要确认的决定已同步到 `用户待确认下.md`（第 126–133 项）。来源访问日期均为 2026-10-24。
+
+### 与方案（第三节 3.2）不同或方案未写明的平台事实
+
+1. **寻址与版本**：创建用 `POST /v3/sandboxes`（`/v2` 是需要 `runtime` 的旧接口；`/v4` 默认快照 7 天过期）。只有沙箱级调用按名称（`/v2/sandboxes/{name}`，名称项目内唯一、`[a-zA-Z0-9_-]{1,128}`）；命令、停止、续期、网络策略都按**当前会话 ID**（`/v2/sandboxes/sessions/{sbx_…}/…`），因此停止要先读 `currentSessionId`。`teamId` 是每个请求的查询参数；`projectId` 在创建请求体中、按名称的读写在查询参数中、列表为 `?project=`。认证 `Authorization: Bearer <Access Token>`。
+2. **自动恢复是 SDK 的逻辑，服务端不会自动恢复**（方案第 3.2 节"需要注意"的核对结论）：只有 `GET /v2/sandboxes/{name}?resume=true` 恢复已停止的沙箱，没有独立的 start / resume 接口；不带 `resume` 的读取、列表、PATCH、停止、删除都不唤醒。驱动的观察、续期、令牌投递、策略下发、校验都只用不恢复的读取（单元测试 `TestObservationAndMaintenanceNeverResume` 断言），只有 `Ensure` 恢复。
+3. **快照保留**：`persistent` 默认 true；`snapshotExpiration`（毫秒，`0` 永不过期）；`keepLastSnapshots` 是对象 `{count: 1..10, expiration?, deleteEvicted?}` 而不是整数。驱动创建时设 `persistent: true`、`snapshotExpiration: 0`、`keepLastSnapshots: {count: 1, deleteEvicted: true}`，每次 Ensure 核对，被改动（例如在 Vercel 控制台）时经 PATCH 改回，改不回时启动失败。快照过期或丢失时恢复返回 410 `snapshot_not_found`：驱动返回 `ErrSnapshotLost`，**不创建空沙箱**（数据只能经 OpenGent 快照重建）。实例已有数据而沙箱不存在时（`AllowCreateData=false`）同样不创建。
+4. **删除不级联**：`DELETE /v2/sandboxes/{name}` 默认不删快照；`deleteOrphanSnapshots=true` 在后台删除不被其他沙箱使用的快照。驱动带上该参数，再按沙箱名列出快照（`GET /v2/sandboxes/snapshots?name=`）逐个删除，直到沙箱与快照都不存在才算清除完成；1 分钟内确认不了（或快照删除失败）返回 `DATA_CLEANUP_REQUIRED`，控制器重试。`KeepData` 返回 `DATA_NOT_PROTECTED`（没有独立卷）。
+5. **会话上限与续期**：Hobby 45 分钟，Pro / Enterprise 24 小时（按会话，停止再恢复即重置）；默认超时 5 分钟。续期是 `POST …/extend-timeout {duration}`（毫秒），超过套餐上限返回 400 `sandbox_timeout_invalid`。驱动创建时超时 1 小时（`TTL`），`Renew` 每 5 分钟把剩余时长补到 1 小时但不超过"会话开始 + 24 小时"（Vercel 已加入 `SandboxRenewer` 的驱动列表）；到上限时平台停止沙箱（自动快照），下一次进入冷启动。控制面停止工作时平台在 1 小时内停止沙箱、不会一直计费。**M7-5 接入点**：`Driver.SessionDeadline(ctx, t, inst)` 返回运行中会话的硬上限，供控制器做到期前的计划内轮换，本 PR 不实现轮换。
+6. **镜像（VCR）**：仓库 `vcr.vercel.com`，docker 登录名为 **team ID**、密码为 Access Token；路径是 `vcr.vercel.com/<team slug>/<project name>/<repo>`（不是 ID，驱动经 `GET /v2/teams/{id}` 与 `GET /v9/projects/{id}` 读名称），推送即建仓库；VCR 是标准 OCI 分发接口。驱动用 go-containerregistry 把 Runtime 镜像的 `linux/amd64` 清单（多架构 index 中选取，清单字节不变）复制到 `opengent-runtime`（tag `rt-<digest 前 12 位>`），按 digest `HEAD` 判断已存在（幂等），同一目标与镜像的并发同步合并；等待 VCR 的 tag 状态 `ready` / `unoptimized`（`GET /v1/vcr/repository/{repo}/tags/{tag}`，状态字段**未核实**，读不到时不等待），创建时 `image_not_ready` 等待后重试。创建引用 `<team slug>/<project>/opengent-runtime@sha256:…`。同步状态写入 `sandbox_templates`（CPU / 内存为 0，机器详情显示"镜像同步"）。源镜像匿名拉取（平台发布的 Runtime 镜像是公开的）。层只能 gzip / zstd、单层 ≤ 2 GB、镜像 ≤ 15 GB。
+7. **资源**：`resources: {vcpus, memory}`，vCPU 为 1 或偶数，内存必须等于 `vcpus × 2048`（MB）；驱动取同时满足规格 CPU 与内存的最小值（因此实例实际资源可能大于规格，见第 129 项）。单沙箱上限 Pro 8 vCPU / 16 GB、Enterprise 32 vCPU / 64 GB，磁盘 64 GB：驱动声明 Enterprise 的上限，`Check` 按 team 的 `billing.plan` 报告 Pro 的上限（取较严者）。并发 Pro / Enterprise 10,000；控制面请求 Pro 10,000 次 / 分钟；vCPU 分配速率 Pro 起步 150 / 分钟。
+8. **命令接口与 og-init**：`POST …/cmd {command, args, env, sudo, wait}`，`command` 不经 shell；不带 `wait` 立即返回（分离运行），带 `wait` 时应答是 JSON 行流。单条命令的 `timeout` 最长 5 小时、到期 SIGKILL，因此 og-init 的启动命令**不设超时**。每次创建或恢复后：先以 `sudo` 执行准备脚本，把 `/var/lib/opengent-runtime` 挂为 og-runtime 所有的 tmpfs（失败即启动失败，不让证书私钥落到会进入快照的 rootfs），og-init 已在运行时（同一会话的重复 Ensure）不再启动；再以 `sudo` 分离运行 `tini -s -- og-init`，引导变量只在这条命令的 `env` 中（创建参数不带 `env`：恢复时会重放），随后读一次命令状态确认 og-init 没有立即退出。Router 随后经 `TokenDeliverer` 把令牌写入 tmpfs 中的 `bootstrap-token`。文件接口以镜像的默认非 root 用户运行，不使用。
+9. **网络策略**：请求格式 `{allow: [域名…], subnets: {allow, deny}}`（或 `{mode: allow-all|deny-all}`），应答总是旧格式（`mode`、`allowedDomains`、`allowedCIDRs`、`deniedCIDRs`）。更新有两处：`POST …/sessions/{id}/network-policy`（整体替换运行中会话）与 `PATCH /v2/sandboxes/{name} {networkPolicy}`（之后的会话）；驱动两处都下发，摘要一致时不调用。已停止的沙箱先 PATCH 再恢复，新会话直接带上策略。域名按 SNI，`*.x.com` 匹配任意深度子域、不含 `x.com`；`subnets.deny` 只能去掉放行带来的访问且优先；只有 deny 的策略等于 `deny-all`；`deny-all` 也拦 DNS；`subnets.allow` 完全放开 DNS 并绕过 SNI。**未写明条数上限与默认是否拦截元数据 / 私有段**（按不拦截处理，总是下发红线拒绝）。
+10. **平台地址只能按域名放行**（第 127 项）：tunnel 方式下实例只需要平台地址，驱动把注册服务、Tunnel Hub、凭据代换端点的**主机名**与实例 TLS 的 SNI（`tunnel.server_name`）放进 `allow`，红线网段放进 `subnets.deny`；平台地址是 IP 时不创建沙箱（按 CIDR 放行要用 `subnets.allow`，会放开 DNS 外传通道），`Check` 提示 `vercel_platform_ip`。与 E2B、Daytona 只按 IP 放行相反。
+11. **错误**：`{"error":{"code","message"}}`；已核实的码：410（会话已停止）、410 `snapshot_not_found`、422 `sandbox_stopping` / `sandbox_snapshotting`（等待后重试）、400 `sandbox_timeout_invalid`、`image_not_ready`、402（付款）、429（`Retry-After` 秒）。名称冲突 OpenAPI 写 409，SDK 测试 fixture 是 400 `bad_request`"already exists"，两者都按已存在处理（读取后恢复）。驱动对 429 按 `Retry-After`（≤ 20 秒）重试，对 GET / DELETE 的 5xx 重试两次（400 / 800 毫秒），POST 不在 5xx 时重试。令牌不进入错误与日志（错误只带方法与路径）。
+12. **区域**：19 个区域，创建字段 `region`；为空时用项目默认区域，再其次 `iad1`；快照只在所在区域。驱动选项增加可选的 `region`（`domain.ValidateSandboxOptions`，与 Endpoint 一样创建后不能修改）。
+13. **校验**：`GET /v2/teams/{id}`（授权与 `billing.plan`：`hobby` 不通过，原因代码 `vercel_plan_hobby`；为空时提示 `vercel_plan_unknown` 并按 Pro 上限）、`GET /v9/projects/{id}`（`vercel_project_not_found`）、`GET /v2/sandboxes?project=&limit=1`（Sandbox 接口权限）、`GET /v5/user/tokens/current`（没有过期时间时提示 `vercel_token_no_expiry`）。`GET /v9/projects/{id}` 不在研究的 Sandbox 接口范围内，按 Vercel 项目接口的通常形状实现（未核实）。
+
+### 实施与验证
+
+| 项 | 已在替身上验证 | 待真实验证 |
+| --- | --- | --- |
+| `Check`：Token、team、套餐、project、Sandbox 权限、Token 过期、IP 平台地址提示 | 单元测试 `TestCheck`；`TestVercelSandboxTarget`（Hobby 不通过、Pro 通过并报告 8 vCPU） | `billing.plan` 对 Access Token 是否可读；`/v9/projects` 形状 |
+| VCR 镜像同步（按 digest 幂等、tag 状态、`image_not_ready` 重试、记录到 `sandbox_templates`） | `TestImageSyncIsIdempotentByDigest`、`TestRetriesRateLimitsAndWaitsForImagePreparation`；`TestVercelSandboxTarget`（校验后预先同步） | **全部**：VCR 对 team ID + Token 的 Basic 认证、tag 状态接口与字段名、VCR 准备耗时 |
+| 持久沙箱、快照永不过期、只保留 1 份、保留策略被改后恢复 | `TestEnsureSyncsImageCreatesPersistentSandboxAndStartsInit`、`TestEnsureRestoresTheSnapshotRetention`、`TestStopAndStartIsAColdStartWithTokenRedelivery` | 真实快照耗时与保留 |
+| 创建 / 幂等 / 停止 / 恢复 / 删除；观察不唤醒 | 单元测试；`TestVercelConformanceFake`（`providertest.Run`，含 `EnvRefresher`、恢复只发生一次） | 状态推进与唤醒耗时 |
+| `Hibernate=stop`：tmpfs 与进程丢失、恢复以新令牌冷启动、Router 投递令牌 | `TestStopAndStartIsAColdStartWithTokenRedelivery`；`TestVercelConformanceFake`（两次注册）；`TestVercelSandboxTarget`（经控制器休眠 / 唤醒） | `sudo` 是否得到能 `mount -t tmpfs` 的 root；og-init 切换到 og-runtime / agent（`UserIsolation=true` 的前提） |
+| 清除确认（`deleteOrphanSnapshots`、逐个删除快照、`DATA_CLEANUP_REQUIRED`） | `TestDeletePurgesSandboxAndSnapshots`、`TestDeleteReportsCleanupRequiredWhenSnapshotsRemain`；`TestVercelSandboxTarget`（清除后没有快照） | 后台删除的时延（超过 1 分钟时控制器重试） |
+| 续期到会话上限、`SessionDeadline` | `TestRenewExtendsUpToTheSessionCap` | `startedAt` 与 `timeout` 的语义（超时是否从会话开始计） |
+| 网络策略：平台域名 + SNI、红线拒绝、不用 `subnets.allow`；`egress=platform` 创建 / 恢复前 / 运行时下发 | `TestEnsureSyncs…`、`TestPlatformEgressIsAppliedOnCreateResumeAndAtRuntime`、`TestEgressSpecTranslationKeepsRedLines` | `TestVercelConformance` 的 `EgressHarness`、沙箱解析器探测、按 SNI 放行的伪造探测，以及设置测试域名时的 `PlatformEgressHarness`（替身不执行网络策略） |
+
+`EgressApplier`：`EgressSpec` 为域名（SNI，任意端口，不含明文 HTTP）、通配不含顶级、IPv6、CIDR 拒绝且优先于放行、没有域名拒绝；红线由 `subnets.deny` 显式下发。由部署开关 `sandbox.vercel_platform_egress`（`OPENGENT_SANDBOX__VERCEL_PLATFORM_EGRESS`）开放，**默认关闭**，直到真实平台上的红线一致性测试通过（第 128 项）。
+
+注册：与 M7-3 相同，驱动已在控制面注册（`GET /sandbox-drivers` 列出 `vercel`），只允许 SaaS，套餐默认不开放 SaaS 沙箱（第 126 项）。成员客户端（t3code）的"唤醒为冷启动"标注（第 109、124 项）本 PR 仍未做。
+
+接口：`SandboxTargetOptions.region` 说明扩展到 Vercel；`SandboxCheck.warnings` 枚举增加 `vercel_plan_unknown`、`vercel_token_no_expiry`、`vercel_platform_ip`，`error` 的原因代码 `vercel_plan_hobby`、`vercel_project_not_found` 写入说明（`make gen` 更新三种 SDK）。没有数据库迁移。Admin Web：接入向导的 Vercel 选项拆为独立组件 `VercelTargetOptions`（team、project、区域与接入要求），选择驱动时填入默认 Endpoint 与数据处理方；校验原因与提示按代码显示；机器详情把镜像同步记录标为"镜像同步"。
+
+来源（2026-10-24）：OpenAPI <https://vercel.com/openapi.json>；SDK <https://github.com/vercel/sandbox>（`packages/vercel-sandbox/src/api-client/api-client.ts`、`validators.ts`、`base-client.ts`、`sandbox.ts`、`network-policy.ts`）；文档 <https://vercel.com/docs/sandbox>（`concepts/persistent-sandboxes`、`concepts/snapshots`、`concepts/firewall`、`concepts/images`、`concepts/authentication`、`concepts/regions`、`pricing`）；REST <https://vercel.com/docs/rest-api/sandboxes>；VCR <https://vercel.com/docs/container-registry/getting-started>；时长 <https://vercel.com/kb/guide/vercel-sandbox-duration-and-persistence>。
 
 ## 九、风险
 

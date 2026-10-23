@@ -47,6 +47,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/daytona"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/opensandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/vercel"
 	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/registry"
@@ -429,13 +430,19 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	// Daytona Cloud（M7-3）：snapshot 准备状态记录到目标上；只允许 SaaS，套餐开放 SaaS 沙箱后才能接入。真实账号上的一致性
 	// 测试待运行（plan-m7-sandbox-drivers.md "M7-3 实施记录"）。
 	dtn := &daytona.Driver{Allow: allow, Templates: targets}
+	// Vercel Sandbox（M7-4）：Runtime 镜像用目标的 Token 同步到租户的 VCR，同步状态记录到目标上；只允许 SaaS。平台地址只按
+	// 域名（SNI）放行，SNI 为 tunnel.server_name。真实账号上的一致性测试待运行（plan-m7-sandbox-drivers.md "M7-4 实施记录"）。
+	vcl := &vercel.Driver{Allow: allow, ServerName: install.ServerName, Templates: targets, PlatformEgress: cfg.Sandbox.VercelPlatformEgress}
 	lc.Sandboxes.Drivers[domain.SandboxDriverOpenSandbox] = osb
 	lc.Sandboxes.Drivers[domain.SandboxDriverE2B] = e2bd
 	lc.Sandboxes.Drivers[domain.SandboxDriverDaytona] = dtn
+	lc.Sandboxes.Drivers[domain.SandboxDriverVercel] = vcl
 	targets.SetSandboxDrivers(map[string]service.SandboxDriver{
 		domain.SandboxDriverOpenSandbox: osb, domain.SandboxDriverE2B: e2bd, domain.SandboxDriverDaytona: dtn,
+		domain.SandboxDriverVercel: vcl,
 	})
-	renewer := service.NewSandboxRenewer(db, []string{domain.SandboxDriverE2B}, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
+	// 续期：E2B 与 Vercel 的单次运行有时长上限（Vercel 续期到会话上限 24 小时为止，之后的轮换见 M7-5）。
+	renewer := service.NewSandboxRenewer(db, []string{domain.SandboxDriverE2B, domain.SandboxDriverVercel}, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
 	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
 	if images.Operator == "" {
 		images.Operator = "registry.cn-hangzhou.aliyuncs.com/opengent/operator:" + version.Version

@@ -1,0 +1,773 @@
+// Package vercel 是 Vercel Sandbox 的沙箱驱动（需求文档 §8.8；M7-4，plan-m7-sandbox-drivers.md 3.2）。只接 Pro / Enterprise
+// team（Hobby 每次会话最长 45 分钟，不满足常驻实例），凭据为 Vercel Access Token，目标选项 team_id、project_id 必填、
+// region 可选。
+//
+// 映射：每个实例一个持久沙箱（名称 og-<实例 ULID>，项目内唯一），创建时设 persistent、快照永不过期（snapshotExpiration=0）
+// 并只保留最近 1 份；休眠为停止（平台自动快照文件系统，进程与内存丢失），唤醒为恢复（GET …?resume=true，冷启动）。镜像
+// 只能来自租户自己的 VCR（见 image.go），平台不执行 ENTRYPOINT，因此每次创建或恢复后经命令接口：先以 root 把
+// /var/lib/opengent-runtime 挂为 tmpfs（实例证书私钥不进入 Vercel 的快照，冷启动后重新注册），再以 root 分离启动 og-init，
+// 引导令牌只在该命令的环境中传入（恢复时平台重放创建参数，创建时的令牌早已失效）；Router 随后另把令牌写入 TokenFile。
+// 出站只按 SNI 放行平台的域名（注册服务、Tunnel Hub、凭据代换端点与它们的证书名），并以优先于放行的 subnets.deny 拒绝
+// 元数据与私有地址段；不使用 subnets.allow（会放开全部 DNS 解析）。没有独立的数据卷（DataKeeper=false）。
+package vercel
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"github.com/google/go-containerregistry/pkg/authn"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+)
+
+// 目标选项（domain.ValidateSandboxOptions 已校验字符集）。
+const (
+	OptionTeamID    = "team_id"
+	OptionProjectID = "project_id"
+	OptionRegion    = "region"
+)
+
+const (
+	// SessionCap 是 Pro / Enterprise 每次会话的最长运行时间（Hobby 45 分钟，不支持）。停止再恢复即重置。
+	SessionCap = 24 * time.Hour
+	// serverNameEnv 是实例 TLS 连接平台时的 SNI（service.EnvTunnelServerName；注册、隧道与凭据代换共用）。
+	serverNameEnv = "OPENGENT_TUNNEL_SERVER_NAME"
+	// tagInstance / tagTenant 是沙箱的标签（展示与排障用；寻址只按名称）。
+	tagInstance = "opengent-instance"
+	tagTenant   = "opengent-tenant"
+	// runtimeStateDir 是 og-runtime 的私有目录（含 identity/），在 Vercel 上必须是 tmpfs。
+	runtimeStateDir = "/var/lib/opengent-runtime"
+)
+
+// 单个沙箱的资源上限（https://vercel.com/docs/sandbox/pricing，2026-10-24）：每 vCPU 2 GB 内存，磁盘 64 GB。Check 按 team
+// 的套餐报告实际上限（Pro 8 vCPU / 16 GB，Enterprise 32 vCPU / 64 GB），驱动声明 Enterprise 的上限。
+var (
+	limitsPro        = provider.ResourceLimits{MaxCPUMillis: 8000, MaxMemoryBytes: 16 << 30, MaxDiskBytes: 64 << 30}
+	limitsEnterprise = provider.ResourceLimits{MaxCPUMillis: 32000, MaxMemoryBytes: 64 << 30, MaxDiskBytes: 64 << 30}
+)
+
+// 校验结果中的提示（openapi.yaml SandboxCheck.warnings）。
+const (
+	// WarningPlanUnknown：读不到 team 的套餐（billing 为空或无权限），按 Pro 的上限处理。
+	WarningPlanUnknown = "vercel_plan_unknown"
+	// WarningTokenNoExpiry：Access Token 没有设置过期时间（Token 覆盖整个 team，接入指南要求设置）。
+	WarningTokenNoExpiry = "vercel_token_no_expiry" //nolint:gosec // 提示代码，不是凭据
+	// WarningPlatformIP：部署公布的平台地址是 IP：Vercel 只能按域名（SNI）放行而不放开 DNS，直连入口的实例无法启动。
+	WarningPlatformIP = "vercel_platform_ip"
+)
+
+// 校验失败的原因代码（写在 SandboxCheck.Error 开头，Admin Web 按代码显示说明；与 Daytona 的约定相同）。
+const (
+	CheckPlanHobby       = "vercel_plan_hobby"
+	CheckProjectNotFound = "vercel_project_not_found"
+)
+
+// ErrDataCleanupRequired 表示删除沙箱后不能确认它的快照都已删除（D-068）：不能把沙箱消失当作清除完成，控制器之后重试。
+var ErrDataCleanupRequired = errors.New("vercel: DATA_CLEANUP_REQUIRED: snapshots of the sandbox may still hold user data")
+
+// ErrSandboxMissing 表示实例已有数据却找不到沙箱（例如在 Vercel 控制台被删除）：不创建空沙箱，避免成员看到空的家目录。
+var ErrSandboxMissing = errors.New("vercel: the instance's sandbox does not exist and creating an empty one is not allowed")
+
+// ErrSnapshotLost 表示停止的沙箱无法恢复（快照已过期或被删除）：数据只能从 OpenGent 快照恢复（重建）。
+var ErrSnapshotLost = errors.New("vercel: the sandbox's snapshot is gone; restore the instance from an OpenGent snapshot")
+
+// Driver 实现 sandbox.Driver、TokenDeliverer、TemplatePreparer、Renewer、Limits 与 EgressApplier。
+type Driver struct {
+	// Allow 是实例可以访问的平台地址（host:port），只在启动环境与策略中都没有平台地址时使用（测试）。
+	Allow []string
+	// ServerName 是实例 TLS 连接平台时的 SNI（tunnel.server_name）；启动环境中的值优先。ApplyEgress 没有启动环境，用它。
+	ServerName string
+	// HTTP 为空时使用默认客户端（REST 与 VCR 共用其 Transport）。
+	HTTP *http.Client
+	// Registry 是 VCR 的地址，默认 vcr.vercel.com；RegistryInsecure 只用于测试（明文 HTTP 的仓库）。
+	Registry         string
+	RegistryInsecure bool
+	// SourceAuth 是拉取源 Runtime 镜像的凭据（为空时匿名：平台发布的 Runtime 镜像是公开的）。
+	SourceAuth authn.Authenticator
+	// PollInterval 是等待状态变化的轮询间隔，默认 2 秒。
+	PollInterval time.Duration
+	// TTL 是每次创建、恢复与续期后的剩余运行时长，默认 1 小时（不超过 SessionCap）；控制面定期续期（Renew）。控制面停止
+	// 工作时平台在 TTL 后停止沙箱（数据随快照保留），不会一直计费。
+	TTL time.Duration
+	// PurgeWait 是删除后确认快照已删除的最长等待，默认 1 分钟。
+	PurgeWait time.Duration
+	// Templates 记录镜像同步状态（展示用，可为空）。
+	Templates sandbox.TemplateRecorder
+	// PlatformEgress 开放 egress=platform（部署开关 sandbox.vercel_platform_egress）：只在该部署通过 platform 模式的出站一致性
+	// 测试（红线）后开启。
+	PlatformEgress bool
+	// Now 为空时使用系统时钟（测试替换）。
+	Now func() time.Time
+
+	syncs singleflight.Group
+}
+
+var (
+	_ sandbox.Driver           = (*Driver)(nil)
+	_ sandbox.TokenDeliverer   = (*Driver)(nil)
+	_ sandbox.TemplatePreparer = (*Driver)(nil)
+	_ sandbox.Renewer          = (*Driver)(nil)
+	_ sandbox.Limits           = (*Driver)(nil)
+	_ sandbox.EgressApplier    = (*Driver)(nil)
+)
+
+// Capabilities 实现 sandbox.Driver：持久化为平台快照、休眠为停止（唤醒为冷启动）、每次会话最长 24 小时。
+func (d *Driver) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Persistence: provider.PersistenceSnapshot, Hibernate: provider.HibernateStop, Access: provider.AccessInstanceTunnel,
+		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSaaS,
+		// 命令接口的 sudo 以 root 运行 og-init，og-init 再切换到 og-runtime / agent（真实平台待一致性测试核实）。
+		UserIsolation: true, MaxRun: SessionCap,
+		CustomImage: false, // 租户镜像经 VCR 同步在 M7-8
+	}
+}
+
+// Limits 实现 sandbox.Limits：Enterprise 的上限；Pro 的上限由 Check 按套餐报告（取较严者）。
+func (d *Driver) Limits(sandbox.Target) provider.ResourceLimits { return limitsEnterprise }
+
+// PlatformEgressEnabled 实现 sandbox.EgressApplier：按部署开关。
+func (d *Driver) PlatformEgressEnabled() bool { return d.PlatformEgress }
+
+// EgressSpec 实现 sandbox.EgressApplier（plan-m7-sandbox-drivers.md 5.2；https://vercel.com/docs/sandbox/concepts/firewall，
+// 2026-10-24）：域名按 TLS SNI 匹配（任意端口，明文 HTTP 只能按 CIDR，因此不支持），`*.x.com` 匹配任意深度的子域、不含
+// x.com；subnets.deny 优先于所有放行（红线由此显式下发）；没有域名拒绝；未写明条数上限、也未写明是否默认拒绝元数据与
+// 私有段（不依赖）。
+func (d *Driver) EgressSpec() provider.EgressSpec {
+	return provider.EgressSpec{Domains: true, Wildcards: true, IPv6: true, DenyCIDRs: true, DenyOverridesAllow: true}
+}
+
+func (d *Driver) interval() time.Duration {
+	if d.PollInterval <= 0 {
+		return 2 * time.Second
+	}
+	return d.PollInterval
+}
+
+func (d *Driver) ttl() time.Duration {
+	if d.TTL <= 0 {
+		return time.Hour
+	}
+	return min(d.TTL, SessionCap)
+}
+
+func (d *Driver) now() time.Time {
+	if d.Now != nil {
+		return d.Now()
+	}
+	return time.Now()
+}
+
+func (d *Driver) sleep(ctx context.Context, what string) error {
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("vercel: %s: %w", what, ctx.Err())
+	case <-time.After(d.interval()):
+		return nil
+	}
+}
+
+// SandboxName 是实例的沙箱名（项目内唯一，字符集 [a-zA-Z0-9_-]）。
+func SandboxName(instanceID string) string {
+	return "og-" + strings.TrimPrefix(instanceID, "ins_")
+}
+
+// Check 实现 sandbox.Driver：读取 team（授权与套餐）、project 与沙箱列表（Sandbox 接口的权限），以及 Token 的过期时间。
+// Hobby 不支持；读不到套餐时按 Pro 的上限并提示。
+func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
+	if t.Options[OptionTeamID] == "" || t.Options[OptionProjectID] == "" {
+		return provider.SandboxCheck{Error: "vercel targets require the team_id and project_id options"}
+	}
+	var team struct {
+		Billing *struct {
+			Plan string `json:"plan"`
+		} `json:"billing"`
+	}
+	err := d.do(ctx, t, http.MethodGet, "/v2/teams/"+url.PathEscape(t.Options[OptionTeamID]), nil, nil, &team)
+	switch {
+	case isAuth(err):
+		return provider.SandboxCheck{Reachable: true, Error: "the access token was rejected or cannot access the team"}
+	case isNotFound(err):
+		return provider.SandboxCheck{Reachable: true, Error: "the team was not found or the access token cannot access it"}
+	case err != nil:
+		if _, ok := asAPI(err); ok {
+			return provider.SandboxCheck{Reachable: true, Error: err.Error()}
+		}
+		return provider.SandboxCheck{Error: err.Error()}
+	}
+	res := provider.SandboxCheck{Reachable: true, Authorized: true}
+	limits := limitsPro
+	plan := ""
+	if team.Billing != nil {
+		plan = strings.ToLower(team.Billing.Plan)
+	}
+	switch plan {
+	case "hobby":
+		res.Error = CheckPlanHobby + ": Vercel Hobby teams are not supported (sessions are limited to 45 minutes); use a Pro or Enterprise team"
+		return res
+	case "enterprise":
+		limits = limitsEnterprise
+	case "pro":
+	default:
+		res.Warnings = append(res.Warnings, WarningPlanUnknown)
+	}
+	res.Limits = &limits
+	if err := d.do(ctx, t, http.MethodGet, "/v9/projects/"+url.PathEscape(t.Options[OptionProjectID]), nil, nil, nil); err != nil {
+		res.Error = "read project " + t.Options[OptionProjectID] + ": " + err.Error()
+		if isNotFound(err) {
+			res.Error = CheckProjectNotFound + ": " + res.Error
+		}
+		return res
+	}
+	q := url.Values{"project": {t.Options[OptionProjectID]}, "limit": {"1"}}
+	if err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes", q, nil, nil); err != nil {
+		res.Error = "list sandboxes: " + err.Error()
+		return res
+	}
+	var tok struct {
+		Token *struct {
+			ExpiresAt *int64 `json:"expiresAt"`
+		} `json:"token"`
+	}
+	if err := d.do(ctx, t, http.MethodGet, "/v5/user/tokens/current", nil, nil, &tok); err == nil && tok.Token != nil && tok.Token.ExpiresAt == nil {
+		res.Warnings = append(res.Warnings, WarningTokenNoExpiry)
+	}
+	for _, a := range d.Allow {
+		if host, _, err := net.SplitHostPort(a); err == nil {
+			if _, err := netip.ParseAddr(host); err == nil {
+				res.Warnings = append(res.Warnings, WarningPlatformIP)
+				break
+			}
+		}
+	}
+	return res
+}
+
+// get 读取实例的沙箱（不恢复）；没有时返回 nil。
+func (d *Driver) get(ctx context.Context, t sandbox.Target, name string) (*sandboxResponse, error) {
+	var res sandboxResponse
+	err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes/"+url.PathEscape(name), url.Values{"projectId": {t.Options[OptionProjectID]}}, nil, &res)
+	if isNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Ensure 实现 sandbox.Driver：没有沙箱时（只在允许创建数据时）同步镜像并创建；已停止时先保存本次的网络策略再恢复；正在
+// 停止时等待停止后恢复；运行中时保持。随后核对快照保留策略与网络策略，在会话中挂载 identity tmpfs 并启动 og-init（已在
+// 运行时不重复）。
+func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
+	name := SandboxName(r.Instance.ID)
+	pol, err := d.policy(r.Egress, r.Env)
+	if err != nil {
+		return err
+	}
+	s, err := d.get(ctx, t, name)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		if !r.AllowCreateData {
+			return fmt.Errorf("%w (%s)", ErrSandboxMissing, name)
+		}
+		if s, err = d.create(ctx, t, name, r, pol); err != nil {
+			return err
+		}
+	} else if s, err = d.resume(ctx, t, name, s, pol); err != nil {
+		return err
+	}
+	if err := d.keepRetention(ctx, t, name, s); err != nil {
+		return err
+	}
+	if s.Session == nil || s.Session.ID == "" {
+		return fmt.Errorf("vercel: sandbox %s has no current session", name)
+	}
+	if err := d.applySessionPolicy(ctx, t, s.Session, pol); err != nil {
+		return err
+	}
+	return d.startInit(ctx, t, s.Session.ID, r.Env)
+}
+
+// vcpus 把实例规格换算为 Vercel 的资源：vCPU 为 1 或偶数，内存固定为每 vCPU 2048 MB，取能同时满足 CPU 与内存的最小值。
+func vcpus(res provider.Resources) (cpus, memMB int64) {
+	cpus = max((res.CPUMillis+999)/1000, (res.MemoryBytes+(2<<30)-1)/(2<<30), 1)
+	if cpus > 1 && cpus%2 == 1 {
+		cpus++
+	}
+	return cpus, cpus * 2048
+}
+
+// create 同步镜像后创建持久沙箱：快照永不过期、只保留最近 1 份；创建时就带网络策略（不存在先放开再收紧的窗口）；不带
+// 环境变量（恢复时会重放，令牌只经 og-init 的启动命令传入）。名称已存在时读取已有的沙箱（并发或上次回报丢失）；镜像
+// 尚未就绪（image_not_ready）时等待后重试。
+func (d *Driver) create(ctx context.Context, t sandbox.Target, name string, r provider.EnsureRequest, pol networkPolicy) (*sandboxResponse, error) {
+	image, err := d.syncImage(ctx, t, r.Image)
+	if err != nil {
+		return nil, err
+	}
+	cpus, mem := vcpus(r.Resources)
+	body := map[string]any{
+		"name": name, "projectId": t.Options[OptionProjectID], "image": image,
+		"resources": map[string]any{"vcpus": cpus, "memory": mem},
+		"timeout":   d.ttl().Milliseconds(), "persistent": true, "snapshotExpiration": 0,
+		"keepLastSnapshots": map[string]any{"count": 1, "deleteEvicted": true},
+		"networkPolicy":     pol,
+		"tags":              map[string]string{tagInstance: r.Instance.ID, tagTenant: r.Instance.TenantID},
+	}
+	if region := t.Options[OptionRegion]; region != "" {
+		body["region"] = region
+	}
+	for {
+		var res sandboxResponse
+		err := d.do(ctx, t, http.MethodPost, "/v3/sandboxes", nil, body, &res)
+		switch {
+		case err == nil:
+			return &res, nil
+		case isNameTaken(err):
+			s, gerr := d.get(ctx, t, name)
+			if gerr != nil || s == nil {
+				return nil, errors.Join(err, gerr)
+			}
+			return d.resume(ctx, t, name, s, pol)
+		case isImageNotReady(err):
+			if err := d.sleep(ctx, "waiting for the image to be prepared"); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, fmt.Errorf("vercel: create sandbox %s: %w", name, err)
+		}
+	}
+}
+
+// resume 让已有的沙箱运行：正在停止 / 快照时等待；已停止时先把本次的网络策略保存到沙箱（恢复时平台按保存的配置创建新
+// 会话，不存在先放开再收紧的窗口），再恢复。快照丢失时返回 ErrSnapshotLost（不创建空沙箱）。
+func (d *Driver) resume(ctx context.Context, t sandbox.Target, name string, s *sandboxResponse, pol networkPolicy) (*sandboxResponse, error) {
+	for {
+		switch {
+		case s.Sandbox.Status == "running" && s.Session != nil && s.Session.Status == "running":
+			return s, d.savePolicy(ctx, t, name, s, pol)
+		case s.Sandbox.Status == "stopped":
+			if err := d.savePolicy(ctx, t, name, s, pol); err != nil {
+				return nil, err
+			}
+			var res sandboxResponse
+			q := url.Values{"projectId": {t.Options[OptionProjectID]}, "resume": {"true"}}
+			err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes/"+url.PathEscape(name), q, nil, &res)
+			switch {
+			case isSnapshotLost(err):
+				return nil, fmt.Errorf("%w (%s): %w", ErrSnapshotLost, name, err)
+			case isBusy(err):
+			case err != nil:
+				return nil, fmt.Errorf("vercel: resume sandbox %s: %w", name, err)
+			default:
+				s = &res
+				continue
+			}
+		}
+		// 正在启动、停止或快照：等待后重新读取。
+		if err := d.sleep(ctx, "waiting for sandbox "+name); err != nil {
+			return nil, err
+		}
+		next, err := d.get(ctx, t, name)
+		if err != nil {
+			return nil, err
+		}
+		if next == nil {
+			return nil, fmt.Errorf("vercel: sandbox %s disappeared", name)
+		}
+		s = next
+	}
+}
+
+// keepRetention 核对沙箱的快照保留策略（持久、永不过期、只保留最近 1 份），不一致时改回（例如在 Vercel 控制台被修改），
+// 改不回时启动失败：过期的快照会让长期休眠的实例丢数据。应答中没有这些字段时无法核对，不阻止启动。
+func (d *Driver) keepRetention(ctx context.Context, t sandbox.Target, name string, s *sandboxResponse) error {
+	sb := s.Sandbox
+	drift := (sb.Persistent != nil && !*sb.Persistent) || (sb.SnapshotExpiration != nil && *sb.SnapshotExpiration != 0) ||
+		(sb.KeepLastSnapshots != nil && (sb.KeepLastSnapshots.Count != 1 ||
+			(sb.KeepLastSnapshots.Expiration != nil && *sb.KeepLastSnapshots.Expiration != 0)))
+	if !drift {
+		return nil
+	}
+	body := map[string]any{
+		"persistent": true, "snapshotExpiration": 0, "keepLastSnapshots": map[string]any{"count": 1, "deleteEvicted": true},
+	}
+	if err := d.do(ctx, t, http.MethodPatch, "/v2/sandboxes/"+url.PathEscape(name), url.Values{"projectId": {t.Options[OptionProjectID]}}, body, nil); err != nil {
+		return fmt.Errorf("vercel: restore the snapshot retention of sandbox %s: %w", name, err)
+	}
+	return nil
+}
+
+// Stop 实现 sandbox.Driver：停止当前会话（持久沙箱自动快照文件系统）并等待沙箱进入 stopped。没有沙箱或已停止时视为
+// 已停止。只用不恢复的读取。
+func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	name := SandboxName(r.Instance.ID)
+	for {
+		s, err := d.get(ctx, t, name)
+		if err != nil || s == nil || s.Sandbox.Status == "stopped" {
+			return err
+		}
+		if s.Sandbox.Status == "running" && s.Sandbox.CurrentSessionID != "" {
+			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(s.Sandbox.CurrentSessionID)+"/stop", nil, nil, nil)
+			if err != nil && !isGone(err) && !isBusy(err) && !isNotFound(err) {
+				return fmt.Errorf("vercel: stop sandbox %s: %w", name, err)
+			}
+		}
+		if err := d.sleep(ctx, "waiting for sandbox "+name+" to stop"); err != nil {
+			return err
+		}
+	}
+}
+
+// Delete 实现 sandbox.Driver：删除沙箱（deleteOrphanSnapshots=true），再按沙箱名列出快照逐个删除，直到确认沙箱与快照
+// 都不存在（最终清除与重建共用：重建的数据由 OpenGent 快照保护）。确认不了时返回 ErrDataCleanupRequired，控制器重试。
+// KeepData 时返回 provider.ErrDataNotProtected：数据只在沙箱的快照中，删除沙箱即删除数据。
+func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
+	if r.KeepData {
+		return provider.ErrDataNotProtected
+	}
+	name := SandboxName(r.Instance.ID)
+	q := url.Values{"projectId": {t.Options[OptionProjectID]}, "deleteOrphanSnapshots": {"true"}}
+	wait := d.PurgeWait
+	if wait <= 0 {
+		wait = time.Minute
+	}
+	deadline := time.Now().Add(wait)
+	sandboxDeleted, snapshotDeleted := false, map[string]bool{}
+	for {
+		s, err := d.get(ctx, t, name)
+		if err != nil {
+			return err
+		}
+		if s != nil && !sandboxDeleted {
+			if err := d.do(ctx, t, http.MethodDelete, "/v2/sandboxes/"+url.PathEscape(name), q, nil, nil); err != nil && !isNotFound(err) && !isBusy(err) && !isConflict(err) {
+				return fmt.Errorf("vercel: delete sandbox %s: %w", name, err)
+			}
+			sandboxDeleted = true
+		}
+		snaps, err := d.snapshots(ctx, t, name)
+		if err != nil {
+			return err
+		}
+		if s == nil && len(snaps) == 0 {
+			return nil
+		}
+		for _, id := range snaps {
+			if snapshotDeleted[id] {
+				continue
+			}
+			if err := d.do(ctx, t, http.MethodDelete, "/v2/sandboxes/snapshots/"+url.PathEscape(id), nil, nil, nil); err != nil && !isNotFound(err) && !isBusy(err) && !isConflict(err) {
+				return fmt.Errorf("%w (%s: delete snapshot %s: %w)", ErrDataCleanupRequired, name, id, err)
+			}
+			snapshotDeleted[id] = true
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%w (%s: sandbox present %t, %d snapshots)", ErrDataCleanupRequired, name, s != nil, len(snaps))
+		}
+		if err := d.sleep(ctx, "waiting for sandbox "+name+" to be deleted"); err != nil {
+			return err
+		}
+	}
+}
+
+// snapshots 返回沙箱名下未删除的快照 ID（按页读取全部）。
+func (d *Driver) snapshots(ctx context.Context, t sandbox.Target, name string) ([]string, error) {
+	var ids []string
+	cursor := ""
+	for range 100 {
+		q := url.Values{"project": {t.Options[OptionProjectID]}, "name": {name}, "limit": {"50"}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		var res struct {
+			Snapshots []struct {
+				ID     string `json:"id"`
+				Status string `json:"status"`
+			} `json:"snapshots"`
+			Pagination struct {
+				Next any `json:"next"`
+			} `json:"pagination"`
+		}
+		if err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes/snapshots", q, nil, &res); err != nil {
+			return nil, fmt.Errorf("vercel: list snapshots of sandbox %s: %w", name, err)
+		}
+		for _, s := range res.Snapshots {
+			if s.Status != "deleted" && s.ID != "" {
+				ids = append(ids, s.ID)
+			}
+		}
+		next := ""
+		switch v := res.Pagination.Next.(type) {
+		case string:
+			next = v
+		case float64:
+			next = fmt.Sprintf("%.0f", v)
+		}
+		if next == "" || next == cursor {
+			return ids, nil
+		}
+		cursor = next
+	}
+	return ids, nil
+}
+
+// Renew 实现 sandbox.Renewer：把运行中会话的剩余时长延长到 TTL，但不超过会话上限（开始后 24 小时）；到达上限时平台停止
+// 沙箱（数据随快照保留，下一次进入时冷启动）。到期前的计划内轮换由控制器负责（M7-5，见 SessionDeadline）。没有沙箱或
+// 未运行时不处理。
+func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Instance) error {
+	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	if err != nil || s == nil || s.Sandbox.Status != "running" || s.Session == nil || s.Session.Status != "running" {
+		return err
+	}
+	start := sessionStart(s.Session)
+	end := start.Add(time.Duration(s.Session.Timeout) * time.Millisecond)
+	want := d.now().Add(d.ttl())
+	if limit := start.Add(SessionCap); want.After(limit) {
+		want = limit
+	}
+	extend := want.Sub(end).Truncate(time.Second)
+	if extend < time.Minute {
+		return nil
+	}
+	err = d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(s.Session.ID)+"/extend-timeout", nil,
+		map[string]any{"duration": extend.Milliseconds()}, nil)
+	if e, ok := asAPI(err); ok && e.Code == codeTimeoutInvalid {
+		return nil // 已到会话上限（套餐上限低于 24 小时时也在此结束）
+	}
+	return err
+}
+
+func sessionStart(s *apiSession) time.Time {
+	if s.StartedAt != nil && *s.StartedAt > 0 {
+		return time.UnixMilli(*s.StartedAt)
+	}
+	return time.UnixMilli(s.RequestedAt)
+}
+
+// SessionDeadline 返回实例运行中会话的硬上限（开始后 24 小时，平台到时停止沙箱）；没有运行中的会话时 ok 为 false。
+// 这是 M7-5"单次运行上限轮换"的接入点：控制器据此在到期前 30 分钟起、实例空闲时做一次计划内的停止 + 启动。
+func (d *Driver) SessionDeadline(ctx context.Context, t sandbox.Target, inst provider.Instance) (deadline time.Time, ok bool, err error) {
+	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	if err != nil || s == nil || s.Sandbox.Status != "running" || s.Session == nil {
+		return time.Time{}, false, err
+	}
+	return sessionStart(s.Session).Add(SessionCap).UTC(), true, nil
+}
+
+// prepareScript 以 root 在会话中执行（等待结束）：把 og-runtime 的私有目录挂为 tmpfs（实例证书私钥与引导令牌不进入
+// Vercel 的文件系统快照；冷启动后为空，Runtime Agent 用本次的令牌重新注册），挂载失败即失败（不让私钥落到 rootfs）。
+// og-init 已在运行时输出 og-init-running（同一会话内重复 Ensure）。第一行是标记（测试替身据此识别）。
+const prepareScript = `# opengent:vercel-prepare
+d=` + runtimeStateDir + `
+u=$(id -u og-runtime) && g=$(id -g og-runtime) || exit 2
+mkdir -p "$d" || exit 2
+if ! grep -qs " $d tmpfs " /proc/mounts; then
+  mount -t tmpfs -o "mode=0700,uid=$u,gid=$g,size=16m,nosuid,nodev,noexec" tmpfs "$d" || exit 3
+fi
+if pgrep -x og-init >/dev/null 2>&1; then echo og-init-running; fi
+exit 0`
+
+// initScript 以 root 分离运行 og-init（命令一直运行到会话结束；不设命令超时：单条命令最长 5 小时会杀掉守护进程）。
+// tini（镜像中有时）作为子进程回收者。
+const initScript = `# opengent:vercel-init
+if command -v tini >/dev/null 2>&1; then exec tini -s -- /opt/opengent/runtime/og-init; fi
+exec /opt/opengent/runtime/og-init`
+
+// tokenScript 以 root 把引导令牌写入 og-runtime 的私有目录（sandbox.TokenFile）：只写入 tmpfs，原子替换。
+const tokenScript = `# opengent:vercel-token
+d=` + runtimeStateDir + `
+grep -qs " $d tmpfs " /proc/mounts || exit 3
+f="$d/identity/bootstrap-token"
+mkdir -p "$d/identity" && chown og-runtime:og-runtime "$d/identity" && chmod 0700 "$d/identity" || exit 2
+umask 077
+printf %s "$OG_TOKEN" >"$f.tmp" && chown og-runtime:og-runtime "$f.tmp" && mv -f "$f.tmp" "$f"`
+
+// startInit 挂载 identity tmpfs 并（未运行时）分离启动 og-init，随后确认它没有立即退出。
+func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sessionID string, env map[string]string) error {
+	res, err := d.runWait(ctx, t, sessionID, map[string]any{"command": "/bin/sh", "args": []string{"-c", prepareScript}, "sudo": true})
+	if err != nil {
+		return fmt.Errorf("vercel: prepare og-init: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("vercel: prepare og-init: exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	}
+	if strings.Contains(res.Stdout, "og-init-running") {
+		return nil
+	}
+	var started struct {
+		Command commandRecord `json:"command"`
+	}
+	cmd := map[string]any{"command": "/bin/sh", "args": []string{"-c", initScript}, "sudo": true, "env": maps.Clone(env)}
+	if err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(sessionID)+"/cmd", nil, cmd, &started); err != nil {
+		return fmt.Errorf("vercel: start og-init: %w", err)
+	}
+	if started.Command.ID == "" {
+		return nil
+	}
+	// 启动后观察一个轮询间隔：og-init 立即退出（镜像不对、权限不足）时报告退出码。
+	if err := d.sleep(ctx, "starting og-init"); err != nil {
+		return err
+	}
+	var st struct {
+		Command commandRecord `json:"command"`
+	}
+	path := "/v2/sandboxes/sessions/" + url.PathEscape(sessionID) + "/cmd/" + url.PathEscape(started.Command.ID)
+	if err := d.do(ctx, t, http.MethodGet, path, nil, nil, &st); err != nil {
+		return fmt.Errorf("vercel: read the og-init command: %w", err)
+	}
+	if st.Command.ExitCode != nil {
+		return fmt.Errorf("vercel: og-init exited with code %d", *st.Command.ExitCode)
+	}
+	return nil
+}
+
+// DeliverToken 实现 sandbox.TokenDeliverer：把这次启动签发的引导令牌写入 TokenFile（tmpfs）。og-init 的启动命令已带同一个
+// 令牌；文件让 Runtime Agent 在没有证书时优先使用它（与 OpenSandbox Kubernetes 后端的语义相同）。
+func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
+	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	if err != nil {
+		return err
+	}
+	if s == nil || s.Sandbox.Status != "running" || s.Sandbox.CurrentSessionID == "" {
+		return sandbox.ErrNoRunningSandbox
+	}
+	res, err := d.runWait(ctx, t, s.Sandbox.CurrentSessionID, map[string]any{
+		"command": "/bin/sh", "args": []string{"-c", tokenScript}, "sudo": true, "env": map[string]string{"OG_TOKEN": token},
+	})
+	if err != nil {
+		return fmt.Errorf("vercel: deliver the bootstrap token: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("vercel: deliver the bootstrap token: exit code %d", res.ExitCode)
+	}
+	return nil
+}
+
+// policy 计算本次的网络策略：有原生策略（egress=platform 或收回时的最小策略）时用它，否则按 tunnel 方式只放行平台地址
+// （即最小策略）。平台地址与 SNI 只能按域名表达。
+func (d *Driver) policy(native *provider.NativeEgress, env map[string]string) (networkPolicy, error) {
+	if native == nil {
+		m := domain.MinimalPlatformEgress(sandbox.PlatformAddrs(env, d.Allow), d.EgressSpec())
+		native = &m
+	}
+	return d.toPolicy(*native, cmp.Or(env[serverNameEnv], d.ServerName))
+}
+
+// toPolicy 把原生策略转换为 Vercel 的网络策略：平台地址的主机名与实例连接平台时的 SNI（证书名）放进按 SNI 的域名放行，
+// 再加上翻译出的域名；拒绝网段（含红线）放进 subnets.deny。平台地址是 IP 时返回错误：按 CIDR 放行（subnets.allow）会
+// 放开全部 DNS 解析（DNS 外传通道），也绕过 SNI 判定，平台应以域名公布（或使用以域名公布的公网中继，D-080）。
+func (d *Driver) toPolicy(native provider.NativeEgress, serverName string) (networkPolicy, error) {
+	platform := native.Platform
+	if len(platform) == 0 {
+		platform = d.Allow
+	}
+	var allow []string
+	add := func(v string) {
+		v = strings.ToLower(strings.TrimSuffix(v, "."))
+		if v != "" && !slices.Contains(allow, v) {
+			allow = append(allow, v)
+		}
+	}
+	for _, a := range platform {
+		host, _, err := net.SplitHostPort(a)
+		if err != nil {
+			return networkPolicy{}, fmt.Errorf("vercel: invalid platform address %q", a)
+		}
+		if _, err := netip.ParseAddr(host); err == nil {
+			return networkPolicy{}, fmt.Errorf("vercel: the platform address %s is an IP address; Vercel sandboxes can only allow platform addresses by domain name (a CIDR rule would leave DNS open)", a)
+		}
+		add(host)
+	}
+	if len(allow) == 0 {
+		return networkPolicy{}, errors.New("vercel: no platform address to allow")
+	}
+	if serverName != "" {
+		if _, err := netip.ParseAddr(serverName); err != nil {
+			add(serverName)
+		}
+	}
+	for _, dm := range native.AllowDomains {
+		add(dm)
+	}
+	deny := slices.Clone(native.DenyCIDRs)
+	if len(deny) == 0 {
+		for _, p := range domain.RedLineDenyPrefixes() {
+			deny = append(deny, p.String())
+		}
+	}
+	slices.Sort(deny)
+	return networkPolicy{Allow: allow, Subnets: &subnets{Deny: slices.Compact(deny)}}, nil
+}
+
+// savePolicy 把网络策略保存到沙箱（PATCH，用于之后的会话）；已一致时不调用。
+func (d *Driver) savePolicy(ctx context.Context, t sandbox.Target, name string, s *sandboxResponse, pol networkPolicy) error {
+	if pol.matches(s.Sandbox.NetworkPolicy) {
+		return nil
+	}
+	if err := d.do(ctx, t, http.MethodPatch, "/v2/sandboxes/"+url.PathEscape(name), url.Values{"projectId": {t.Options[OptionProjectID]}},
+		map[string]any{"networkPolicy": pol}, nil); err != nil {
+		return fmt.Errorf("vercel: save the network policy of sandbox %s: %w", name, err)
+	}
+	s.Sandbox.NetworkPolicy = pol.view()
+	return nil
+}
+
+// applySessionPolicy 把网络策略整体替换到运行中的会话（运行时更新，不重启）；已一致时不调用。
+func (d *Driver) applySessionPolicy(ctx context.Context, t sandbox.Target, sess *apiSession, pol networkPolicy) error {
+	if pol.matches(sess.NetworkPolicy) {
+		return nil
+	}
+	if err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(sess.ID)+"/network-policy", nil, pol, nil); err != nil {
+		return fmt.Errorf("vercel: update the network policy of session %s: %w", sess.ID, err)
+	}
+	sess.NetworkPolicy = pol.view()
+	return nil
+}
+
+func (p networkPolicy) view() *policyView {
+	v := &policyView{Mode: "custom", AllowedDomains: slices.Clone(p.Allow)}
+	if p.Subnets != nil {
+		v.DeniedCIDRs = slices.Clone(p.Subnets.Deny)
+	}
+	return v
+}
+
+// ApplyEgress 实现 sandbox.EgressApplier：把策略同时下发到运行中的会话与沙箱的保存配置（之后的会话沿用）。沙箱未运行时
+// 返回 sandbox.ErrNoRunningSandbox（恢复时由 Ensure 先保存再恢复）。
+func (d *Driver) ApplyEgress(ctx context.Context, t sandbox.Target, inst provider.Instance, policy provider.NativeEgress) error {
+	name := SandboxName(inst.ID)
+	pol, err := d.toPolicy(policy, d.ServerName)
+	if err != nil {
+		return err
+	}
+	s, err := d.get(ctx, t, name)
+	if err != nil {
+		return err
+	}
+	if s == nil || s.Sandbox.Status != "running" || s.Session == nil || s.Session.Status != "running" {
+		return sandbox.ErrNoRunningSandbox
+	}
+	if err := d.applySessionPolicy(ctx, t, s.Session, pol); err != nil {
+		if isGone(err) {
+			return sandbox.ErrNoRunningSandbox
+		}
+		return err
+	}
+	return d.savePolicy(ctx, t, name, s, pol)
+}

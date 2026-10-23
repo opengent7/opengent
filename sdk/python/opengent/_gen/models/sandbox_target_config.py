@@ -52,7 +52,8 @@ class SandboxTargetConfig:
             options (SandboxTargetOptions): 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100
                 个字母、数字、`_`、`.` 或 `-`。
                 - `opensandbox`、`e2b`：没有选项（省略或空对象）。
-                - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+                - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如
+                `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
                 - `daytona`：`region` 可选（为空时使用组织默认区域）。
                 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
                  Example: {'team_id': 'team_abc123', 'project_id': 'prj_def456'}.

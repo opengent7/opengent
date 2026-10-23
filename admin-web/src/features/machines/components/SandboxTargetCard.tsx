@@ -254,7 +254,9 @@ function SandboxTemplates({ templates }: SandboxTemplatesProps) {
             </div>
             <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
               <span>
-                {t("sandbox.templateResources", { cpu: tpl.cpu_count, memory: tpl.memory_mb })}
+                {tpl.cpu_count === 0 && tpl.memory_mb === 0
+                  ? t("sandbox.imageSync")
+                  : t("sandbox.templateResources", { cpu: tpl.cpu_count, memory: tpl.memory_mb })}
               </span>
               <span>{formatDateTime(tpl.updated_at)}</span>
             </div>

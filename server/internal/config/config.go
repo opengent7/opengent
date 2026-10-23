@@ -70,8 +70,12 @@ type Server struct {
 // Sandbox 是沙箱平台驱动的部署开关。E2BPlatformEgress（OPENGENT_SANDBOX__E2B_PLATFORM_EGRESS，默认关闭）让 e2b 驱动开放
 // egress=platform（M7-6）：只在该部署的 E2B 平台通过 platform 模式的出站一致性测试（红线：放行域名解析到元数据 / 私有地址
 // 时仍不可达，plan-m7-sandbox-drivers.md 5.4 第 2 点）后开启。
+//
+// VercelPlatformEgress（OPENGENT_SANDBOX__VERCEL_PLATFORM_EGRESS，默认关闭）同样让 vercel 驱动开放 egress=platform（M7-4）：
+// Vercel 的 subnets.deny 优先于放行，红线由驱动显式下发，但真实平台上的红线一致性测试通过前不开放。
 type Sandbox struct {
-	E2BPlatformEgress bool `koanf:"e2b_platform_egress"`
+	E2BPlatformEgress    bool `koanf:"e2b_platform_egress"`
+	VercelPlatformEgress bool `koanf:"vercel_platform_egress"`
 }
 
 // Registry 是平台内置镜像仓库（CNCF Distribution，token 鉴权）在控制面侧的配置。Enabled（OPENGENT_REGISTRY__ENABLED）

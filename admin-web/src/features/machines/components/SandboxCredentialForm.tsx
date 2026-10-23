@@ -138,6 +138,8 @@ const checkReasons = [
   "daytona_api_key_permissions",
   "daytona_organization_suspended",
   "daytona_region",
+  "vercel_plan_hobby",
+  "vercel_project_not_found",
 ] as const;
 
 function checkReason(error: string | undefined): (typeof checkReasons)[number] | null {

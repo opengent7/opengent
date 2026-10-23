@@ -3905,6 +3905,9 @@ const (
 	DaytonaApiKeyExpiring     SandboxCheckWarnings = "daytona_api_key_expiring"
 	DaytonaNetworkTierUnknown SandboxCheckWarnings = "daytona_network_tier_unknown"
 	PlatformEntryPrivate      SandboxCheckWarnings = "platform_entry_private"
+	VercelPlanUnknown         SandboxCheckWarnings = "vercel_plan_unknown"
+	VercelPlatformIp          SandboxCheckWarnings = "vercel_platform_ip"
+	VercelTokenNoExpiry       SandboxCheckWarnings = "vercel_token_no_expiry"
 )
 
 // Valid indicates whether the value is a known member of the SandboxCheckWarnings enum.
@@ -3915,6 +3918,12 @@ func (e SandboxCheckWarnings) Valid() bool {
 	case DaytonaNetworkTierUnknown:
 		return true
 	case PlatformEntryPrivate:
+		return true
+	case VercelPlanUnknown:
+		return true
+	case VercelPlatformIp:
+		return true
+	case VercelTokenNoExpiry:
 		return true
 	default:
 		return false
@@ -9908,7 +9917,7 @@ type SandboxCheck struct {
 	Authorized bool      `json:"authorized"`
 	CheckedAt  time.Time `json:"checked_at"`
 
-	// Error 校验失败的原因。Daytona 驱动（M7-3）以原因代码开头：`daytona_network_tier`（组织为 Tier 1 / 2，网络限制让沙箱连不上平台）、`daytona_api_key_permissions`、`daytona_organization_suspended`、`daytona_region`
+	// Error 校验失败的原因。Daytona 驱动（M7-3）以原因代码开头：`daytona_network_tier`（组织为 Tier 1 / 2，网络限制让沙箱连不上平台）、`daytona_api_key_permissions`、`daytona_organization_suspended`、`daytona_region`。Vercel 驱动（M7-4）：`vercel_plan_hobby`（Hobby 每次会话最长 45 分钟，只支持 Pro / Enterprise）、`vercel_project_not_found`
 	Error *string `json:"error,omitempty"`
 
 	// Limits 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
@@ -9916,7 +9925,7 @@ type SandboxCheck struct {
 	Ok        bool                   `json:"ok"`
 	Reachable bool                   `json:"reachable"`
 
-	// Warnings 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona 的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期
+	// Warnings 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona 的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期；`vercel_plan_unknown`：读不到 Vercel team 的套餐，按 Pro 的单实例上限处理；`vercel_token_no_expiry`：Vercel Access Token 没有设置过期时间（Token 覆盖整个 team）；`vercel_platform_ip`：平台公布的地址是 IP，Vercel 只能按域名（SNI）放行平台地址，直连入口的实例无法启动
 	Warnings *[]SandboxCheckWarnings `json:"warnings,omitempty"`
 }
 
@@ -10022,7 +10031,7 @@ type SandboxTargetConfig struct {
 
 	// Options 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
 	// - `opensandbox`、`e2b`：没有选项（省略或空对象）。
-	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
 	// - `daytona`：`region` 可选（为空时使用组织默认区域）。
 	// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
 	Options SandboxTargetOptions `json:"options"`
@@ -10078,7 +10087,7 @@ type SandboxTargetInput struct {
 
 	// Options 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
 	// - `opensandbox`、`e2b`：没有选项（省略或空对象）。
-	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
 	// - `daytona`：`region` 可选（为空时使用组织默认区域）。
 	// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
 	Options *SandboxTargetOptions `json:"options,omitempty"`
@@ -10104,14 +10113,14 @@ type SandboxTargetInputHosting string
 
 // SandboxTargetOptions 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
 // - `opensandbox`、`e2b`：没有选项（省略或空对象）。
-// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
 // - `daytona`：`region` 可选（为空时使用组织默认区域）。
 // 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
 type SandboxTargetOptions struct {
 	// ProjectId `vercel`：Vercel project ID
 	ProjectId *string `json:"project_id,omitempty"`
 
-	// Region `daytona`：Daytona 区域（例如 `us`、`eu`）
+	// Region `daytona`：Daytona 区域（例如 `us`、`eu`）；`vercel`：Vercel 区域（例如 `iad1`、`fra1`）
 	Region *string `json:"region,omitempty"`
 
 	// TeamId `vercel`：Vercel team ID

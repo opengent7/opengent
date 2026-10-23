@@ -268,6 +268,18 @@
       "daytona_api_key_expiring": {
         "title": "The API key expires soon",
         "description": "This Daytona API key expires within 30 days; after that instances cannot start or hibernate. Replace it in time."
+      },
+      "vercel_plan_unknown": {
+        "title": "The Vercel team's plan is unknown",
+        "description": "The access token cannot read the team's plan, so per-instance limits follow Pro (8 vCPU / 16 GB). Hobby teams cannot host persistent instances; confirm in the Vercel dashboard that the team is on Pro or Enterprise."
+      },
+      "vercel_token_no_expiry": {
+        "title": "The access token never expires",
+        "description": "A Vercel access token covers the whole team. Create a token with an expiration date in Vercel and replace it before it expires."
+      },
+      "vercel_platform_ip": {
+        "title": "Platform addresses are IP addresses",
+        "description": "Vercel sandboxes can only allow platform addresses by domain name (TLS SNI); allowing an IP would leave all DNS resolution open, so the platform refuses to. Instances on the direct entry will fail to start. Publish the enrollment, tunnel hub and credential endpoints under domain names, or use a public relay published under a domain name."
       }
     },
     "hibernateStopHelp": "This platform hibernates by stopping: waking is a cold start and running processes restart (data is kept).",
@@ -354,8 +366,15 @@
       "daytona_network_tier": "The Daytona organization tier is too low (Tier 3 or above is required)",
       "daytona_api_key_permissions": "The API key lacks required permissions",
       "daytona_organization_suspended": "The Daytona organization is suspended",
-      "daytona_region": "The selected region is not available"
-    }
+      "daytona_region": "The selected region is not available",
+      "vercel_plan_hobby": "Vercel Hobby teams are not supported (sessions last at most 45 minutes); use a Pro or Enterprise team",
+      "vercel_project_not_found": "The Vercel project was not found in this team"
+    },
+    "vercel": {
+      "requirements": "Only Pro / Enterprise teams are supported (sessions last at most 24 hours; at the limit the platform stops the sandbox and the next visit cold-starts it). The Runtime image is copied with this token to the project's Vercel Container Registry. Hibernation stops the sandbox and waking is a cold start; data is kept in Vercel snapshots (never expire, only the latest one is kept).",
+      "regionHelp": "Vercel region (for example iad1, fra1, sin1); leave empty to use the project's default region. Snapshots stay in their region, so it cannot be changed later."
+    },
+    "imageSync": "Image synced to the Vercel Container Registry"
   },
   "sshInstall": {
     "method": "Installation method",
