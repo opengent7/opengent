@@ -17,6 +17,10 @@ export const deleteTenantSchema = (slug: string) =>
     reason: z.string().trim().min(1).max(2000),
   });
 
+export function deletionRemainingDays(deleteAfter: string, now = new Date()): number {
+  return Math.max(0, Math.ceil((new Date(deleteAfter).getTime() - now.getTime()) / 86_400_000));
+}
+
 /** Empty dates delegate the rolling 90-day default to the server. */
 export const exportRangeSchema = z
   .object({ from: z.iso.date().or(z.literal("")), to: z.iso.date().or(z.literal("")) })

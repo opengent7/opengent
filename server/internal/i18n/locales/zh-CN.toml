@@ -324,7 +324,7 @@ other = "发布计划 {{.Rollout}} 已自动暂停。{{if .Blocked}}目标 Runti
 [notification.tenant_deletion_scheduled.title]
 other = "租户将被删除：{{.Tenant}}"
 [notification.tenant_deletion_scheduled.body]
-other = "租户「{{.Tenant}}」已进入删除宽限期，全部实例已停止，成员不能再进入。{{.DeleteAfter}} 之后将删除实例、快照、密钥等全部数据，届时无法恢复；在此之前可以联系平台管理员恢复。"
+other = "租户「{{.Tenant}}」已进入删除宽限期，全部实例已停止，成员不能再进入。{{.DeleteAfter}} 之后将删除实例、快照、密钥等全部数据，届时无法恢复；在此之前租户管理员或平台管理员可以撤销删除。"
 [mail.tenant_deletion_scheduled.subject]
 other = "租户将被删除：{{.Tenant}}"
 [mail.tenant_deletion_scheduled.body]
@@ -333,7 +333,7 @@ other = """你好，
 租户「{{.Tenant}}」已进入删除宽限期：全部实例已停止，成员不能再进入该租户。
 {{.DeleteAfter}} 之后将删除实例、快照、密钥等全部数据，删除后无法恢复。
 
-如需恢复，请在此之前联系平台管理员。
+如需撤销删除，请在此之前由租户管理员或平台管理员操作。
 """
 [notification.tenant_deletion_cancelled.title]
 other = "租户已恢复：{{.Tenant}}"

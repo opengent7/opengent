@@ -13,6 +13,8 @@ import (
 type Scope struct {
 	TenantID string
 	Slug     string
+	// Status is the tenant lifecycle status at resolution time.
+	Status string
 	// Role 是调用者的租户角色；超级管理员不是成员时为空。
 	Role string
 	// SuperAdmin 表示调用者是超级管理员（以超级管理员身份进入租户视图）。

@@ -27,8 +27,8 @@ import (
 // DefaultTenantDeletionGrace 是租户删除宽限期（需求文档 §6.8.2，默认 30 天）。
 const DefaultTenantDeletionGrace = 30 * 24 * time.Hour
 
-// TenantDeletionService 实现租户删除（需求文档 §6.8.2，P1；M5 T1）：进入宽限期（停止全部实例、成员不能进入，超级管理员
-// 可以恢复），到期后由清除任务删除实例、快照与对象存储中的数据，最后删除租户记录（其余租户数据随之级联删除）；审计日志保留。
+// TenantDeletionService 实现租户删除（需求文档 §6.8.2，P1；M5 T1）：进入宽限期（停止全部实例、成员不能进入，租户管理员与超级管理员
+// 可以撤销），到期后由清除任务删除实例、快照与对象存储中的数据，最后删除租户记录（其余租户数据随之级联删除）；审计日志保留。
 type TenantDeletionService struct {
 	store     Store
 	audit     *audit.Recorder
@@ -56,7 +56,7 @@ func NewTenantDeletionService(s Store, rec *audit.Recorder, c clock.Clock, q *li
 }
 
 // RequestDeletion 让当前租户进入删除宽限期：租户管理员或超级管理员，必须输入租户的 slug 确认。全部实例转为停止，
-// 成员（包括租户管理员）随即不能进入该租户，只有超级管理员可以恢复。
+// 普通成员不能进入该租户；租户管理员仍可登录并撤销删除。
 func (s *TenantDeletionService) RequestDeletion(ctx context.Context, confirmSlug, reason string) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -111,28 +111,36 @@ func (s *TenantDeletionService) RequestDeletion(ctx context.Context, confirmSlug
 	return v, nil
 }
 
-// Restore 取消删除，租户回到删除前的状态（超级管理员；实例保持停止，由成员手动启动）。
+// Restore 取消删除，租户回到删除前的状态（租户管理员或超级管理员；实例保持停止，由成员手动启动）。
 func (s *TenantDeletionService) Restore(ctx context.Context) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.TenantChangeStatus); err != nil {
+	if err := authz.CanTenant(p, authz.TenantCancelDeletion); err != nil {
 		return nil, err
 	}
+	now := s.clock.Now()
 	var (
 		v     *TenantView
 		mails []pendingNotice
 	)
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		t, err := q.RestoreDeletingTenant(ctx, sc.TenantID)
+		current, err := q.GetTenant(ctx, sc.TenantID)
+		if err != nil {
+			return err
+		}
+		if err := validateTenantDeletionRestore(current, now); err != nil {
+			return err
+		}
+		t, err := q.RestoreDeletingTenant(ctx, sqlc.RestoreDeletingTenantParams{ID: sc.TenantID, Now: ts(now)})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.New(errs.CodeInvalidState, "tenant is not being deleted")
+			return errs.New(errs.CodeInvalidState, "tenant deletion grace period has ended")
 		}
 		if err != nil {
 			return err
 		}
-		if mails, err = s.notifyAdmins(ctx, q, t, "tenant_deletion_cancelled", s.clock.Now()); err != nil {
+		if mails, err = s.notifyAdmins(ctx, q, t, "tenant_deletion_cancelled", now); err != nil {
 			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
@@ -148,6 +156,13 @@ func (s *TenantDeletionService) Restore(ctx context.Context) (*TenantView, error
 	}
 	s.send(ctx, mails)
 	return v, nil
+}
+
+func validateTenantDeletionRestore(t sqlc.Tenant, now time.Time) error {
+	if !domain.TenantDeletionCancellable(t.Status, t.DeleteAfter.Time, now) {
+		return errs.New(errs.CodeInvalidState, "tenant deletion grace period has ended").WithDetails(map[string]any{"status": t.Status})
+	}
+	return nil
 }
 
 // SweepDeletions 清除宽限期已到的租户（周期任务，平台作用域）。每个租户分步进行，任何一步没有完成时下次继续：

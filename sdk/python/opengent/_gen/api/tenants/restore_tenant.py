@@ -97,8 +97,9 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, Tenant]]:
     """ 取消删除租户
 
-     超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+     该租户的租户管理员或超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+    删除宽限期已过时返回 `INVALID_STATE`；租户管理员在删除待定期间仍可登录，并通过该接口撤销删除。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中或宽限期已过）。
 
     Args:
         tenant (str):  Example: acme.
@@ -134,8 +135,9 @@ def sync(
 ) -> Optional[Union[ErrorBody, Tenant]]:
     """ 取消删除租户
 
-     超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+     该租户的租户管理员或超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+    删除宽限期已过时返回 `INVALID_STATE`；租户管理员在删除待定期间仍可登录，并通过该接口撤销删除。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中或宽限期已过）。
 
     Args:
         tenant (str):  Example: acme.
@@ -166,8 +168,9 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, Tenant]]:
     """ 取消删除租户
 
-     超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+     该租户的租户管理员或超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+    删除宽限期已过时返回 `INVALID_STATE`；租户管理员在删除待定期间仍可登录，并通过该接口撤销删除。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中或宽限期已过）。
 
     Args:
         tenant (str):  Example: acme.
@@ -203,8 +206,9 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, Tenant]]:
     """ 取消删除租户
 
-     超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+     该租户的租户管理员或超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+    删除宽限期已过时返回 `INVALID_STATE`；租户管理员在删除待定期间仍可登录，并通过该接口撤销删除。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中或宽限期已过）。
 
     Args:
         tenant (str):  Example: acme.

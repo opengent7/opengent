@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"time"
 )
 
 func i64(v int64) *int64 { return &v }
@@ -56,6 +57,29 @@ func TestNextTenantStatus(t *testing.T) {
 		if got != tc.want || (err == nil) != tc.ok {
 			t.Errorf("%s %s: got %q, %v", tc.current, tc.op, got, err)
 		}
+	}
+}
+
+func TestTenantDeletionCancellable(t *testing.T) {
+	now := time.Date(2026, 10, 22, 0, 0, 0, 0, time.UTC)
+	deadline := now.Add(30 * 24 * time.Hour)
+	for name, tc := range map[string]struct {
+		status   string
+		deadline time.Time
+		at       time.Time
+		want     bool
+	}{
+		"deleting within grace": {TenantDeleting, deadline, now, true},
+		"at deadline":           {TenantDeleting, deadline, deadline, false},
+		"after deadline":        {TenantDeleting, deadline, deadline.Add(time.Nanosecond), false},
+		"active":                {TenantActive, deadline, now, false},
+		"missing deadline":      {TenantDeleting, time.Time{}, now, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := TenantDeletionCancellable(tc.status, tc.deadline, tc.at); got != tc.want {
+				t.Fatalf("TenantDeletionCancellable() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

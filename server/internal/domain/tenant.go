@@ -69,6 +69,12 @@ const (
 	TenantDeleting  = "deleting"
 )
 
+// TenantDeletionCancellable reports whether a tenant is still inside its deletion grace period.
+// The caller supplies the clock so the boundary is deterministic in tests and services.
+func TenantDeletionCancellable(status string, deleteAfter time.Time, now time.Time) bool {
+	return status == TenantDeleting && !deleteAfter.IsZero() && now.Before(deleteAfter)
+}
+
 // 租户状态与 slug 错误。
 var (
 	ErrInvalidTenantTransition = errors.New("tenant status does not allow this operation")
