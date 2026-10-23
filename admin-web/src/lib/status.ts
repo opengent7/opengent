@@ -136,6 +136,31 @@ export const STATUS_STYLES = {
     denied: { tone: "warning", icon: CircleMinusIcon },
     aborted: { tone: "neutral", icon: CirclePauseIcon },
   },
+  customImage: {
+    active: { tone: "success", icon: CircleCheckIcon },
+    deprecated: { tone: "neutral", icon: CircleMinusIcon },
+  },
+  imageRevision: {
+    not_required: { tone: "neutral", icon: CircleCheckIcon },
+    pending: { tone: "warning", icon: CircleDashedIcon },
+    approved: { tone: "success", icon: CircleCheckIcon },
+    rejected: { tone: "error", icon: CircleXIcon },
+  },
+  // 自定义镜像构建（plan-custom-images.md 4.8）：built 表示产物已推送到 staging 标签，等待扫描与验证（CI4）。
+  imageBuild: {
+    queued: { tone: "info", icon: CircleDashedIcon },
+    preparing: { tone: "progress", icon: LoaderCircleIcon },
+    building: { tone: "progress", icon: LoaderCircleIcon },
+    scanning: { tone: "progress", icon: LoaderCircleIcon },
+    publishing: { tone: "progress", icon: LoaderCircleIcon },
+    verifying: { tone: "progress", icon: LoaderCircleIcon },
+    built: { tone: "info", icon: CircleCheckIcon },
+    succeeded: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+    rejected: { tone: "error", icon: CircleAlertIcon },
+    cancelled: { tone: "neutral", icon: CircleMinusIcon },
+    pruned: { tone: "neutral", icon: ArchiveIcon },
+  },
   operation: {
     pending: { tone: "progress", icon: LoaderCircleIcon },
     running: { tone: "progress", icon: LoaderCircleIcon },

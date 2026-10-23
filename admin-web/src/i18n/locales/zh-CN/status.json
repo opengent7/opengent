@@ -122,5 +122,29 @@
     "failed": "失败",
     "denied": "已拒绝",
     "aborted": "已中止"
+  },
+  "customImage": {
+    "active": "可用",
+    "deprecated": "已弃用"
+  },
+  "imageRevision": {
+    "not_required": "无需审批",
+    "pending": "待审批",
+    "approved": "已批准",
+    "rejected": "已驳回"
+  },
+  "imageBuild": {
+    "queued": "排队中",
+    "preparing": "准备中",
+    "building": "构建中",
+    "scanning": "扫描中",
+    "publishing": "推送中",
+    "verifying": "验证中",
+    "built": "已构建",
+    "succeeded": "成功",
+    "failed": "失败",
+    "rejected": "未通过检查",
+    "cancelled": "已取消",
+    "pruned": "已回收"
   }
 }

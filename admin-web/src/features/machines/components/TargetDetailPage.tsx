@@ -9,6 +9,7 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -26,6 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { machineKeys, nodesQuery, targetQuery, tenantHeaders } from "~/features/machines/api";
+import { BuilderCard } from "~/features/machines/components/BuilderCard";
 import { ClusterCard } from "~/features/machines/components/ClusterCard";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { K8sCredentialCard } from "~/features/machines/components/K8sCredentialCard";
@@ -41,6 +43,7 @@ import {
   POOL_SANDBOX_LEVELS,
   poolSandboxLevel,
 } from "~/features/machines/pool";
+import { useCurrentAccess } from "~/features/shell/context";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Target = components["schemas"]["Target"];
@@ -119,6 +122,9 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
               {t(`machines:types.${query.data.type}`)}
             </span>
             {query.data.type === "ssh" ? <TrustedHostBadge /> : null}
+            {query.data.role === "builder" ? (
+              <Badge variant="outline">{t("machines:builder.roles.builder")}</Badge>
+            ) : null}
             {readOnly ? <PoolBadge /> : null}
           </div>
         )}
@@ -285,6 +291,10 @@ function AccessCard({ tenant, target }: AccessCardProps) {
 
 function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCardProps) {
   const { t } = useTranslation(["machines", "common"]);
+  // 构建机设置只限超级管理员与 Docker 机器（plan-custom-images.md 4.2）；其他角色不显示。平台区（资源池）只有超级管理员
+  // 能进入，租户区按访问上下文判断。
+  const access = useCurrentAccess();
+  const superAdmin = pool || access?.isSuperAdmin === true;
   const [name, setName] = useState(target.name);
   const [level, setLevel] = useState(target.min_sandbox_level);
   const [labelsText, setLabelsText] = useState(formatLabels(target.labels));
@@ -367,6 +377,9 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
           </Button>
         </CardFooter>
       </Card>
+      {superAdmin && target.type === "docker" ? (
+        <BuilderCard tenant={tenant} target={target} pool={pool} />
+      ) : null}
       <Card className="border-destructive/30">
         <CardHeader>
           <CardTitle>{t("machines:delete.title")}</CardTitle>

@@ -31,6 +31,9 @@ export type Action =
   | "capabilities.view"
   | "config.view"
   | "model_gateway.manage"
+  | "custom_images.view"
+  | "custom_image.manage"
+  | "custom_image.approve"
   | "usage.view"
   | "resource_usage.view"
   | "audit.view"
@@ -50,6 +53,9 @@ const TENANT_ADMIN_ACTIONS: ReadonlySet<Action> = new Set([
   "capabilities.view",
   "config.view",
   "model_gateway.manage",
+  "custom_images.view",
+  "custom_image.manage",
+  "custom_image.approve",
   "usage.view",
   "resource_usage.view",
   "audit.view",
@@ -78,6 +84,12 @@ export function can(a: TenantAccess, action: Action, resource?: { projectId?: st
         (resource?.projectId === undefined || a.managedProjectIds.includes(resource.projectId))
       );
     case "project.manage":
+      return resource?.projectId !== undefined && a.managedProjectIds.includes(resource.projectId);
+    // 自定义镜像（plan-custom-images.md 3.1）：项目管理员看到对其项目可用的镜像，只能维护所管理项目的项目自用镜像；
+    // 租户公用镜像（没有 projectId）与修订审批只限租户管理员。
+    case "custom_images.view":
+      return a.managedProjectIds.length > 0;
+    case "custom_image.manage":
       return resource?.projectId !== undefined && a.managedProjectIds.includes(resource.projectId);
     case "audit.view":
       return a.tenantRole === "auditor";

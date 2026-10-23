@@ -48,7 +48,10 @@
       "INVALID_STATE": "This action isn't allowed in the current state.",
       "QUOTA_EXCEEDED": "The quota limit has been reached.",
       "OPERATION_IN_PROGRESS": "Another operation is in progress; try again shortly.",
-      "UNAVAILABLE": "The service is temporarily unavailable; try again later."
+      "UNAVAILABLE": "The service is temporarily unavailable; try again later.",
+      "IMAGE_SPEC_INVALID": "The image spec is invalid.",
+      "IMAGE_IN_USE": "The image is still used by instances.",
+      "BUILD_SERVICE_UNAVAILABLE": "The image build service is not enabled."
     },
     "unexpected": "Something went wrong",
     "network": "Can't reach the server. Check your connection and try again."

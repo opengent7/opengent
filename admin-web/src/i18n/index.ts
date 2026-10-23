@@ -24,6 +24,7 @@ import enAudit from "./locales/en-US/audit.json";
 import enConfig from "./locales/en-US/config.json";
 import enModelGateway from "./locales/en-US/modelGateway.json";
 import enMachines from "./locales/en-US/machines.json";
+import enCustomImages from "./locales/en-US/customImages.json";
 import enInstances from "./locales/en-US/instances.json";
 import enProjects from "./locales/en-US/projects.json";
 import enUsers from "./locales/en-US/users.json";
@@ -43,6 +44,7 @@ import zhAudit from "./locales/zh-CN/audit.json";
 import zhConfig from "./locales/zh-CN/config.json";
 import zhModelGateway from "./locales/zh-CN/modelGateway.json";
 import zhMachines from "./locales/zh-CN/machines.json";
+import zhCustomImages from "./locales/zh-CN/customImages.json";
 import zhInstances from "./locales/zh-CN/instances.json";
 import zhProjects from "./locales/zh-CN/projects.json";
 import zhUsers from "./locales/zh-CN/users.json";
@@ -75,6 +77,7 @@ export const resources = {
     config: zhConfig,
     modelGateway: zhModelGateway,
     machines: zhMachines,
+    customImages: zhCustomImages,
     instances: zhInstances,
     projects: zhProjects,
     users: zhUsers,
@@ -99,6 +102,7 @@ export const resources = {
     config: enConfig,
     modelGateway: enModelGateway,
     machines: enMachines,
+    customImages: enCustomImages,
     instances: enInstances,
     projects: enProjects,
     users: enUsers,

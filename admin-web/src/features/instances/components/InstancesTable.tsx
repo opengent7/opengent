@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
+import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -18,14 +19,6 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "~/components/ui/select";
 import { canRun, type InstanceAction } from "~/features/instances/actions";
 import { type InstanceFilters, instancesQuery } from "~/features/instances/api";
 import { InstanceActionsMenu } from "~/features/instances/components/InstanceActionsMenu";
@@ -41,7 +34,6 @@ import { STATUS_STYLES } from "~/lib/status";
 type Instance = components["schemas"]["Instance"];
 const STATES = Object.keys(STATUS_STYLES.instance).filter((s) => s !== "purged");
 const BULK: InstanceAction[] = ["hibernate", "stop", "delete"];
-const ALL = "__all__";
 
 type InstancesTableProps = {
   tenant: string;
@@ -375,37 +367,5 @@ export function InstancesTable({
       />
       {ui.dialog}
     </>
-  );
-}
-
-type FilterSelectProps = {
-  label: string;
-  allLabel: string;
-  value?: string;
-  options: { value: string; label: string }[];
-  onChange: (v: string | undefined) => void;
-};
-
-function FilterSelect({ label, allLabel, value, options, onChange }: FilterSelectProps) {
-  const items = [{ value: ALL, label: allLabel }, ...options];
-  return (
-    <Select<string>
-      value={value ?? ALL}
-      items={items}
-      onValueChange={(v) => onChange(!v || v === ALL ? undefined : v)}
-    >
-      <SelectTrigger size="sm" aria-label={label} className="min-w-32">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectGroup>
-          {items.map((o) => (
-            <SelectItem key={o.value} value={o.value}>
-              {o.label}
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
   );
 }

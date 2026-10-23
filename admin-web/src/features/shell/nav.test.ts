@@ -10,6 +10,7 @@ describe("tenantSection", () => {
     ["/t/acme/projects", "/t/$tenantSlug/projects"],
     ["/t/acme/projects/prj_1", "/t/$tenantSlug/projects"],
     ["/t/acme/config/quotas", "/t/$tenantSlug/config/quotas"],
+    ["/t/acme/config/custom-images/cim_1", "/t/$tenantSlug/config/custom-images"],
     ["/t/acme/unknown", "/t/$tenantSlug"],
     ["/platform/tenants", "/t/$tenantSlug"],
   ])("%s", (path, want) => {
