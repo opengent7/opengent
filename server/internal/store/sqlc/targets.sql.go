@@ -38,6 +38,39 @@ func (q *Queries) CountLiveInstancesOnTarget(ctx context.Context, targetID pgtyp
 	return count, err
 }
 
+const countRestartingInstancesByTarget = `-- name: CountRestartingInstancesByTarget :many
+SELECT target_id::text AS target_id, count(*)::int AS restarting
+FROM agent_instances
+WHERE state = 'restarting' AND target_id = ANY($1::text[])
+GROUP BY target_id
+`
+
+type CountRestartingInstancesByTargetRow struct {
+	TargetID   string
+	Restarting int32
+}
+
+// 各目标上正在重启的实例数（M7-5：计划内重启按目标限制并发，避免同时重启大批实例）。跨租户，只在平台作用域中调用。
+func (q *Queries) CountRestartingInstancesByTarget(ctx context.Context, targetIds []string) ([]CountRestartingInstancesByTargetRow, error) {
+	rows, err := q.db.Query(ctx, countRestartingInstancesByTarget, targetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountRestartingInstancesByTargetRow{}
+	for rows.Next() {
+		var i CountRestartingInstancesByTargetRow
+		if err := rows.Scan(&i.TargetID, &i.Restarting); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countTargetInstances = `-- name: CountTargetInstances :one
 SELECT count(*) FROM agent_instances
 WHERE tenant_id = $1 AND target_id = $2 AND state = ANY($3::text[])
@@ -1115,6 +1148,86 @@ func (q *Queries) ListSchedulableSandboxTargets(ctx context.Context, arg ListSch
 	return items, nil
 }
 
+const listSessionCappedInstances = `-- name: ListSessionCappedInstances :many
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.state = 'running' AND c.driver = ANY($1::text[])
+ORDER BY i.session_deadline NULLS LAST, i.id
+`
+
+// 会话有硬上限的驱动（M7-5，E2B / Vercel）的沙箱目标上运行中的实例：周期任务读取会话上限并在上限前计划内重启。跨租户，
+// 只在平台作用域中调用；判定与写入在各租户作用域内。
+func (q *Queries) ListSessionCappedInstances(ctx context.Context, drivers []string) ([]AgentInstance, error) {
+	rows, err := q.db.Query(ctx, listSessionCappedInstances, drivers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentInstance{}
+	for rows.Next() {
+		var i AgentInstance
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.State,
+			&i.DesiredState,
+			&i.TargetID,
+			&i.NodeID,
+			&i.InstanceClass,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.DiskBytes,
+			&i.RuntimeVersionID,
+			&i.Image,
+			&i.SandboxRuntime,
+			&i.ActualState,
+			&i.ActualDetail,
+			&i.StatusReason,
+			&i.StatusMessage,
+			&i.DeleteAfter,
+			&i.Pinned,
+			&i.LastActiveAt,
+			&i.StateChangedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SandboxLevel,
+			&i.KeepAwakeUntil,
+			&i.SessionRevokeVersion,
+			&i.ActualStateChangedAt,
+			&i.NodeRecoveryAttempts,
+			&i.NodeRecoveryNotBefore,
+			&i.TunnelCertSerial,
+			&i.SnapshotKey,
+			&i.ReclaimNoticeRef,
+			&i.ReclaimNoticeDay,
+			&i.ReclaimNoticeAt,
+			&i.ArchiveSnapshotID,
+			&i.ArchiveExpiresAt,
+			&i.PendingRuntimeVersionID,
+			&i.NextScheduledRunAt,
+			&i.DataGeneration,
+			&i.CustomImageID,
+			&i.CustomImageBuildID,
+			&i.PendingImage,
+			&i.PlatformEntry,
+			&i.ImageWarning,
+			&i.SessionDeadline,
+			&i.SessionCheckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTargetAssignments = `-- name: ListTargetAssignments :many
 SELECT project_id FROM target_project_assignments WHERE tenant_id = $1 AND target_id = $2 ORDER BY project_id
 `
@@ -1366,6 +1479,32 @@ type MarkRegistrationTokenUsedParams struct {
 
 func (q *Queries) MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error {
 	_, err := q.db.Exec(ctx, markRegistrationTokenUsed, arg.ID, arg.UsedAt, arg.NodeID)
+	return err
+}
+
+const recordInstanceSessionDeadline = `-- name: RecordInstanceSessionDeadline :exec
+UPDATE agent_instances
+SET session_deadline = $1, session_checked_at = now()
+WHERE tenant_id = $2 AND id = $3 AND state = 'running'
+  AND state_changed_at = $4
+`
+
+type RecordInstanceSessionDeadlineParams struct {
+	Deadline       pgtype.Timestamptz
+	TenantID       string
+	ID             string
+	StateChangedAt pgtype.Timestamptz
+}
+
+// 记录运行中实例当前会话的上限（M7-5；没有运行中的会话或驱动不报告时为 NULL）。只写入读取时仍是同一次运行的实例
+// （state_changed_at 未变）：期间重启或休眠过的实例由下一轮重新读取。
+func (q *Queries) RecordInstanceSessionDeadline(ctx context.Context, arg RecordInstanceSessionDeadlineParams) error {
+	_, err := q.db.Exec(ctx, recordInstanceSessionDeadline,
+		arg.Deadline,
+		arg.TenantID,
+		arg.ID,
+		arg.StateChangedAt,
+	)
 	return err
 }
 

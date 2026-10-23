@@ -73,9 +73,44 @@ type Server struct {
 //
 // VercelPlatformEgress（OPENGENT_SANDBOX__VERCEL_PLATFORM_EGRESS，默认关闭）同样让 vercel 驱动开放 egress=platform（M7-4）：
 // Vercel 的 subnets.deny 优先于放行，红线由驱动显式下发，但真实平台上的红线一致性测试通过前不开放。
+//
+// 单次运行上限前的计划内重启（M7-5，用户待确认第 100、134 项）：E2B 与 Vercel 的一次会话有硬上限，控制面在上限前
+// SessionRestartWindow（默认 30m）起、实例空闲（SessionIdleQuiet 内没有访问且实例内没有回合、终端、IDE、待确认）时重启，
+// 窗口起点按实例错开最多 SessionRestartJitter（默认 10m）；到上限前 SessionForceMargin（默认 5m）仍不空闲时排空后强制
+// 重启并通知所有者。同一目标上同时进行的计划内重启最多 SessionMaxRestarts 个（默认 5，强制重启不受限）。
+// E2BSessionCap（默认 24h = E2B Pro 的连续运行上限）是 e2b 驱动报告的会话上限，0 表示平台不限时长（自托管未限制时），
+// 不做计划内重启。Vercel 的上限由平台决定（24h），不可配置。
 type Sandbox struct {
 	E2BPlatformEgress    bool `koanf:"e2b_platform_egress"`
 	VercelPlatformEgress bool `koanf:"vercel_platform_egress"`
+
+	E2BSessionCap        time.Duration `koanf:"e2b_session_cap"`
+	SessionRestartWindow time.Duration `koanf:"session_restart_window"`
+	SessionForceMargin   time.Duration `koanf:"session_force_margin"`
+	SessionIdleQuiet     time.Duration `koanf:"session_idle_quiet"`
+	SessionRestartJitter time.Duration `koanf:"session_restart_jitter"`
+	SessionMaxRestarts   int           `koanf:"session_max_restarts"`
+}
+
+// validate 校验计划内重启的参数：强制余量至少 1 分钟、错开后的窗口起点早于强制时间、会话上限（非 0 时）长于窗口。
+func (s Sandbox) validate() error {
+	var errs []error
+	if s.SessionForceMargin < time.Minute {
+		errs = append(errs, errors.New("sandbox.session_force_margin must be at least 1m"))
+	}
+	if s.SessionIdleQuiet < 0 || s.SessionRestartJitter < 0 {
+		errs = append(errs, errors.New("sandbox.session_idle_quiet and sandbox.session_restart_jitter must not be negative"))
+	}
+	if s.SessionRestartWindow <= s.SessionForceMargin+s.SessionRestartJitter {
+		errs = append(errs, errors.New("sandbox.session_restart_window must be longer than session_force_margin plus session_restart_jitter"))
+	}
+	if s.SessionMaxRestarts < 1 {
+		errs = append(errs, errors.New("sandbox.session_max_restarts must be at least 1"))
+	}
+	if s.E2BSessionCap < 0 || (s.E2BSessionCap > 0 && s.E2BSessionCap <= s.SessionRestartWindow) {
+		errs = append(errs, errors.New("sandbox.e2b_session_cap must be 0 (no cap) or longer than sandbox.session_restart_window"))
+	}
+	return errors.Join(errs...)
 }
 
 // Registry 是平台内置镜像仓库（CNCF Distribution，token 鉴权）在控制面侧的配置。Enabled（OPENGENT_REGISTRY__ENABLED）
@@ -464,6 +499,12 @@ var serverDefaults = map[string]any{
 	"lifecycle.ready_timeout":                "5m",
 	"lifecycle.stop_grace":                   "60s",
 	"lifecycle.idle_check_interval":          "1m",
+	"sandbox.e2b_session_cap":                "24h",
+	"sandbox.session_restart_window":         "30m",
+	"sandbox.session_force_margin":           "5m",
+	"sandbox.session_idle_quiet":             "10m",
+	"sandbox.session_restart_jitter":         "10m",
+	"sandbox.session_max_restarts":           5,
 	"objectstore.secure":                     true,
 	"objectstore.region":                     "us-east-1",
 	"objectstore.addressing_style":           AddressingAuto,
@@ -821,6 +862,9 @@ func (c *Server) Validate() error {
 		errs = append(errs, errors.New("lifecycle: workers and timeouts must be positive"))
 	}
 	if err := c.ObjectStore.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Sandbox.validate(); err != nil {
 		errs = append(errs, err)
 	}
 	if !strings.Contains(c.Bootstrap.AdminEmail, "@") {

@@ -367,6 +367,20 @@ test.describe("instances", () => {
     await expect.poll(() => state.instances.some((i) => i.id === "ins_bob-old")).toBe(false);
   });
 
+  test("instance detail shows the sandbox session limit and the planned restart", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/instances/ins_bob-dev");
+    const card = page.locator("[data-slot=card]").filter({ hasText: "规格与位置" });
+    await expect(card.getByText("会话上限", { exact: true })).toBeVisible();
+    await expect(card.getByText("计划内重启", { exact: true })).toBeVisible();
+    await expect(card.getByText(/实例空闲时自动重启/)).toBeVisible();
+    await page.goto("./t/acme/instances/ins_bob-old");
+    await expect(page.getByText("规格与位置")).toBeVisible();
+    await expect(page.getByText("会话上限", { exact: true })).toHaveCount(0);
+  });
+
   test("instance detail lists snapshots, creates one and rebuilds from a chosen snapshot", async ({
     page,
   }) => {

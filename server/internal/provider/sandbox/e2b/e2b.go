@@ -80,6 +80,10 @@ type Driver struct {
 	// PlatformEgress 开放 egress=platform（M7-6，部署开关 sandbox.e2b_platform_egress）：只在该部署的平台通过 platform 模式的
 	// 出站一致性测试后开启。
 	PlatformEgress bool
+	// SessionCap 是一次运行（从创建或恢复起）的最长时长（M7-5，部署配置 sandbox.e2b_session_cap，默认 24 小时 = E2B Pro 的
+	// 连续运行上限；暂停再恢复即重置）。到上限时平台按 autoPause 暂停沙箱，控制器在此之前做计划内重启。0 表示平台没有上限
+	// （自托管且未限制时长），不报告会话上限。
+	SessionCap time.Duration
 }
 
 var (
@@ -87,6 +91,7 @@ var (
 	_ sandbox.Renewer          = (*Driver)(nil)
 	_ sandbox.TemplatePreparer = (*Driver)(nil)
 	_ sandbox.EgressApplier    = (*Driver)(nil)
+	_ sandbox.SessionLimiter   = (*Driver)(nil)
 )
 
 // PlatformEgressEnabled 实现 sandbox.EgressApplier：按部署开关。
@@ -157,6 +162,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSelfHosted,
 		UserIsolation: true, CustomImage: false, // 私有仓库模板构建在 CI7 核对后开放
+		MaxRun: max(d.SessionCap, 0),
 	}
 }
 
@@ -258,6 +264,8 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 type listed struct {
 	SandboxID string `json:"sandboxID"`
 	State     string `json:"state"`
+	// StartedAt 是这次运行的开始时间（创建或恢复；ListedSandbox.startedAt）。
+	StartedAt time.Time `json:"startedAt"`
 }
 
 // session 是创建、恢复返回的沙箱：envd 的访问令牌与沙箱流量的域名。
@@ -460,6 +468,19 @@ func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Inst
 		return err
 	}
 	return d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/timeout", map[string]any{"timeout": d.ttlSeconds()}, nil)
+}
+
+// SessionDeadline 实现 sandbox.SessionLimiter（M7-5）：运行中沙箱的开始时间（列表接口的 startedAt，恢复后为恢复时间）加
+// SessionCap。没有上限、沙箱不存在、已暂停或平台没有返回开始时间时 ok 为 false。只读，不唤醒暂停的沙箱。
+func (d *Driver) SessionDeadline(ctx context.Context, t sandbox.Target, inst provider.Instance) (time.Time, bool, error) {
+	if d.SessionCap <= 0 {
+		return time.Time{}, false, nil
+	}
+	s, err := d.find(ctx, t, inst.ID)
+	if err != nil || s == nil || s.State != "running" || s.StartedAt.IsZero() {
+		return time.Time{}, false, err
+	}
+	return s.StartedAt.Add(d.SessionCap).UTC(), true, nil
 }
 
 // TemplateName 是镜像与规格对应的模板名：E2B 的 CPU 与内存由模板决定，不同规格需要不同模板。

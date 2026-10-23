@@ -365,6 +365,12 @@ other = "Instance stopped: egress rules could not be enforced"
 [notification.egress_policy_unenforced.body]
 other = "The sandbox platform rejected every egress policy for instance {{.Instance}}, including the one that only allows platform addresses, so the instance was stopped to keep its egress rules enforced. Check the sandbox platform, or switch the target back to tunnel egress, then start the instance again."
 
+[notification.platform_session_limit.title]
+other = "Instance restarted before the sandbox run limit"
+
+[notification.platform_session_limit.body]
+other = "The sandbox platform hosting instance {{.Instance}} limits how long a single run can last. The instance stayed busy with no idle moment before the limit, so it was drained and restarted ahead of the limit instead of being stopped by the sandbox platform. Data is kept; turns, terminal commands and other work running at the time were interrupted, so check them before you continue."
+
 [notification.custom_image_build_failed.title]
 other = "Automatic custom image rebuild failed"
 

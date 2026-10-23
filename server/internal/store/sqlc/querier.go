@@ -73,6 +73,8 @@ type Querier interface {
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
 	CountProvidersUsingSecret(ctx context.Context, arg CountProvidersUsingSecretParams) (int64, error)
+	// 各目标上正在重启的实例数（M7-5：计划内重启按目标限制并发，避免同时重启大批实例）。跨租户，只在平台作用域中调用。
+	CountRestartingInstancesByTarget(ctx context.Context, targetIds []string) ([]CountRestartingInstancesByTargetRow, error)
 	CountRunningSSHInstalls(ctx context.Context, arg CountRunningSSHInstallsParams) (int64, error)
 	CountServiceAccounts(ctx context.Context, tenantID string) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
@@ -681,6 +683,9 @@ type Querier interface {
 	ListScheduledWakes(ctx context.Context, before pgtype.Timestamptz) ([]ListScheduledWakesRow, error)
 	ListSelfServicePlans(ctx context.Context) ([]Plan, error)
 	ListServiceAccounts(ctx context.Context, arg ListServiceAccountsParams) ([]ListServiceAccountsRow, error)
+	// 会话有硬上限的驱动（M7-5，E2B / Vercel）的沙箱目标上运行中的实例：周期任务读取会话上限并在上限前计划内重启。跨租户，
+	// 只在平台作用域中调用；判定与写入在各租户作用域内。
+	ListSessionCappedInstances(ctx context.Context, drivers []string) ([]AgentInstance, error)
 	ListSignupRequests(ctx context.Context, arg ListSignupRequestsParams) ([]SignupRequest, error)
 	ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error)
 	ListSkills(ctx context.Context, tenantID string) ([]Skill, error)
@@ -835,6 +840,9 @@ type Querier interface {
 	RecordInstancePlatformEgressApplied(ctx context.Context, arg RecordInstancePlatformEgressAppliedParams) error
 	// 记录一次失败的下发：同一个目标策略的失败累计次数，pending_since 保持第一次失败的时间。
 	RecordInstancePlatformEgressFailure(ctx context.Context, arg RecordInstancePlatformEgressFailureParams) error
+	// 记录运行中实例当前会话的上限（M7-5；没有运行中的会话或驱动不报告时为 NULL）。只写入读取时仍是同一次运行的实例
+	// （state_changed_at 未变）：期间重启或休眠过的实例由下一轮重新读取。
+	RecordInstanceSessionDeadline(ctx context.Context, arg RecordInstanceSessionDeadlineParams) error
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
 	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error

@@ -256,7 +256,22 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               <Row label={t("instances:fields.desired")}>
                 {t(`instances:desired.${inst.desired_state}`)}
               </Row>
+              {inst.session_deadline ? (
+                <Row label={t("instances:fields.sessionDeadline")}>
+                  {formatDateTime(inst.session_deadline)}
+                </Row>
+              ) : null}
+              {inst.planned_restart_at ? (
+                <Row label={t("instances:fields.plannedRestart")}>
+                  {formatDateTime(inst.planned_restart_at)}
+                </Row>
+              ) : null}
             </dl>
+            {inst.planned_restart_at ? (
+              <p className="mt-3 text-xs text-muted-foreground">
+                {t("instances:sessionRestartHint")}
+              </p>
+            ) : null}
           </CardContent>
         </Card>
       </div>

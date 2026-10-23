@@ -136,6 +136,8 @@ type InstanceRow = {
   };
   status_reason: string;
   status_message: string;
+  session_deadline?: string;
+  planned_restart_at?: string;
   delete_after?: string;
   pinned: boolean;
   last_active_at?: string;
@@ -522,7 +524,10 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     ...over,
   });
   state.instances = [
-    instance("ins_bob-dev", {}),
+    instance("ins_bob-dev", {
+      session_deadline: "2026-10-25T08:00:00Z",
+      planned_restart_at: "2026-10-25T07:35:00Z",
+    }),
     instance("ins_bob-old", { state: "stopped", desired_state: "stopped" }),
     instance("ins_carol-api", { project_id: "prj_api", owner_id: "usr_3", state: "hibernated" }),
   ];

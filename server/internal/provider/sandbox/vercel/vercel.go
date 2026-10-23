@@ -123,6 +123,7 @@ var (
 	_ sandbox.Renewer          = (*Driver)(nil)
 	_ sandbox.Limits           = (*Driver)(nil)
 	_ sandbox.EgressApplier    = (*Driver)(nil)
+	_ sandbox.SessionLimiter   = (*Driver)(nil)
 )
 
 // Capabilities 实现 sandbox.Driver：持久化为平台快照、休眠为停止（唤醒为冷启动）、每次会话最长 24 小时。
@@ -528,7 +529,7 @@ func (d *Driver) snapshots(ctx context.Context, t sandbox.Target, name string) (
 }
 
 // Renew 实现 sandbox.Renewer：把运行中会话的剩余时长延长到 TTL，但不超过会话上限（开始后 24 小时）；到达上限时平台停止
-// 沙箱（数据随快照保留，下一次进入时冷启动）。到期前的计划内轮换由控制器负责（M7-5，见 SessionDeadline）。没有沙箱或
+// 沙箱（数据随快照保留，下一次进入时冷启动）。到期前的计划内重启由控制器负责（M7-5，见 SessionDeadline）。没有沙箱或
 // 未运行时不处理。
 func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Instance) error {
 	s, err := d.get(ctx, t, SandboxName(inst.ID))
@@ -560,8 +561,8 @@ func sessionStart(s *apiSession) time.Time {
 	return time.UnixMilli(s.RequestedAt)
 }
 
-// SessionDeadline 返回实例运行中会话的硬上限（开始后 24 小时，平台到时停止沙箱）；没有运行中的会话时 ok 为 false。
-// 这是 M7-5"单次运行上限轮换"的接入点：控制器据此在到期前 30 分钟起、实例空闲时做一次计划内的停止 + 启动。
+// SessionDeadline 实现 sandbox.SessionLimiter：实例运行中会话的硬上限（开始后 24 小时，平台到时停止沙箱）；没有运行中的
+// 会话时 ok 为 false。只用不恢复的读取。控制器据此在上限前、实例空闲时做一次计划内的停止 + 启动（M7-5）。
 func (d *Driver) SessionDeadline(ctx context.Context, t sandbox.Target, inst provider.Instance) (deadline time.Time, ok bool, err error) {
 	s, err := d.get(ctx, t, SandboxName(inst.ID))
 	if err != nil || s == nil || s.Sandbox.Status != "running" || s.Session == nil {

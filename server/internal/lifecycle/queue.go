@@ -366,6 +366,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &modelSyncSweepWorker{c: c})
 	river.AddWorker(ws, &imageGCWorker{c: c})
 	river.AddWorker(ws, &imageBuildSweepWorker{c: c})
+	river.AddWorker(ws, &sandboxSessionWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -423,6 +424,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(ImageBuildSweepInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return ImageBuildSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(SandboxSessionInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return SandboxSessionSweepArgs{}, nil },
 			nil,
 		)}
 	}
@@ -639,6 +644,35 @@ func (w *egressExpiryWorker) Work(ctx context.Context, job *river.Job[EgressExpi
 		return nil
 	}
 	return w.c.egress.NotifyEgressExpiry(ctx, job.Args.TenantID, job.Args.RuleID, job.Args.ExpiresAt)
+}
+
+// SandboxSessionInterval 是沙箱会话上限检查的间隔（M7-5）：强制重启在上限前 5 分钟（默认），检查必须明显更频繁。
+const SandboxSessionInterval = time.Minute
+
+// SandboxSessionSweepArgs 是沙箱单次运行上限前计划内重启的周期任务（M7-5，由 River 的选主节点放入）。
+type SandboxSessionSweepArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (SandboxSessionSweepArgs) Kind() string { return "sandbox_session_sweep" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试、不重叠，下一个周期会再次检查。
+func (SandboxSessionSweepArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
+
+type sandboxSessionWorker struct {
+	river.WorkerDefaults[SandboxSessionSweepArgs]
+	c *Controller
+}
+
+func (w *sandboxSessionWorker) Work(ctx context.Context, _ *river.Job[SandboxSessionSweepArgs]) error {
+	if w.c.sandboxSessions == nil {
+		return nil
+	}
+	return w.c.sandboxSessions.SweepSessions(ctx, timeNow())
+}
+
+// Timeout 覆盖一轮的会话上限读取（每个最多 30 秒，8 个并发）、活跃度查询与重启发起。
+func (w *sandboxSessionWorker) Timeout(*river.Job[SandboxSessionSweepArgs]) time.Duration {
+	return 5 * time.Minute
 }
 
 // RuntimeRolloutInterval is the release and blocked-version reconciliation interval.

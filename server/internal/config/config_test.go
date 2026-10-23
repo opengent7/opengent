@@ -35,6 +35,40 @@ func TestLoadServerFromEnv(t *testing.T) {
 	}
 }
 
+// TestSandboxSessionRestartConfig 覆盖 M7-5 计划内重启参数的默认值与校验。
+func TestSandboxSessionRestartConfig(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	cfg, err := LoadServer("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Sandbox
+	if s.E2BSessionCap != 24*time.Hour || s.SessionRestartWindow != 30*time.Minute || s.SessionForceMargin != 5*time.Minute ||
+		s.SessionIdleQuiet != 10*time.Minute || s.SessionRestartJitter != 10*time.Minute || s.SessionMaxRestarts != 5 {
+		t.Fatalf("session restart defaults: %+v", s)
+	}
+	for _, tc := range []struct{ key, value, want string }{
+		{"OPENGENT_SANDBOX__SESSION_FORCE_MARGIN", "30s", "session_force_margin"},
+		{"OPENGENT_SANDBOX__SESSION_RESTART_WINDOW", "15m", "session_restart_window"},
+		{"OPENGENT_SANDBOX__SESSION_IDLE_QUIET", "-1m", "session_idle_quiet"},
+		{"OPENGENT_SANDBOX__SESSION_MAX_RESTARTS", "0", "session_max_restarts"},
+		{"OPENGENT_SANDBOX__E2B_SESSION_CAP", "20m", "e2b_session_cap"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%s=%s must be rejected: %v", tc.key, tc.value, err)
+			}
+		})
+	}
+	t.Setenv("OPENGENT_SANDBOX__E2B_SESSION_CAP", "0")
+	t.Setenv("OPENGENT_SANDBOX__SESSION_RESTART_WINDOW", "1h")
+	if cfg, err = LoadServer(""); err != nil || cfg.Sandbox.E2BSessionCap != 0 || cfg.Sandbox.SessionRestartWindow != time.Hour {
+		t.Fatalf("no E2B cap and a longer window: %+v, %v", cfg.Sandbox, err)
+	}
+}
+
 func TestGatewayValidateRequiresShutdownTimeout(t *testing.T) {
 	c := Gateway{
 		Mode:     ModeProduction,

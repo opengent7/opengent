@@ -38,7 +38,12 @@ type InstanceService struct {
 	conn  ConnectOptions
 	// snapshots 表示平台配置了对象存储与主密钥，可以执行 :snapshot 与 :rebuild。
 	snapshots bool
+	// sessionPolicy 计算实例响应中的 planned_restart_at（M7-5；与 SandboxSessionService 使用同一组参数）。
+	sessionPolicy domain.SessionRestartPolicy
 }
+
+// SetSessionRestartPolicy 设置沙箱会话上限前计划内重启的参数（应用组装时注入，默认 domain.DefaultSessionRestartPolicy）。
+func (s *InstanceService) SetSessionRestartPolicy(p domain.SessionRestartPolicy) { s.sessionPolicy = p }
 
 // PairingIssuer 经实例内 Runtime Agent 签发一次性配对凭据（*lifecycle.Controller 满足）。
 type PairingIssuer interface {
@@ -63,7 +68,7 @@ func NewInstanceService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycl
 	if conn.EnvScheme == "" {
 		conn.EnvScheme = "https"
 	}
-	return &InstanceService{store: s, audit: rec, clock: c, queue: q, conn: conn}
+	return &InstanceService{store: s, audit: rec, clock: c, queue: q, conn: conn, sessionPolicy: domain.DefaultSessionRestartPolicy()}
 }
 
 // InstanceOp 是实例与本次操作。
@@ -825,11 +830,21 @@ type InstanceTimes struct {
 	Hibernate *time.Time
 	// Reclaim 是休眠或停止、未钉住的实例预计长期未用回收的时间（reclaim_at，§5.3.4）。
 	Reclaim *time.Time
+	// SessionDeadline 是运行中实例在沙箱平台上当前会话的硬上限（session_deadline，M7-5）；PlannedRestart 是从何时起在
+	// 空闲时计划内重启（planned_restart_at；最迟在上限前强制余量处强制重启）。没有会话上限时为 nil。
+	SessionDeadline *time.Time
+	PlannedRestart  *time.Time
 }
 
-// LifecycleTimes 返回实例按生效策略预计的休眠与回收时间。只对运行中、休眠或停止的实例计算；同一请求内缓存规格查找。
+// LifecycleTimes 返回实例按生效策略预计的休眠与回收时间，以及沙箱会话上限与计划内重启时间。休眠与回收只对运行中、休眠或
+// 停止的实例计算；同一请求内缓存规格查找。
 func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]InstanceTimes, error) {
 	out := map[string]InstanceTimes{}
+	for _, inst := range insts {
+		if d, p := SessionTimes(inst, s.sessionPolicy); d != nil {
+			out[inst.ID] = InstanceTimes{SessionDeadline: d, PlannedRestart: p}
+		}
+	}
 	relevant := func(inst sqlc.AgentInstance) bool {
 		switch domain.InstanceState(inst.State) {
 		case domain.StateRunning:
@@ -870,7 +885,9 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.Agent
 			if err != nil {
 				return err
 			}
-			out[inst.ID] = InstanceTimes{Hibernate: HibernateAt(inst, policy), Reclaim: ReclaimAt(inst, policy)}
+			t := out[inst.ID]
+			t.Hibernate, t.Reclaim = HibernateAt(inst, policy), ReclaimAt(inst, policy)
+			out[inst.ID] = t
 		}
 		return nil
 	})

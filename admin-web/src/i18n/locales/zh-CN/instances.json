@@ -185,6 +185,8 @@
     "keepAwakeUntil": "保持唤醒至",
     "desired": "期望状态",
     "reclaimAt": "预计回收时间",
+    "sessionDeadline": "会话上限",
+    "plannedRestart": "计划内重启",
     "archiveExpiresAt": "归档保留至",
     "image": "镜像"
   },
@@ -193,6 +195,7 @@
     "running": "运行",
     "stopped": "停止"
   },
+  "sessionRestartHint": "沙箱平台限制单次运行时长：从计划内重启时间起，实例空闲时自动重启；一直在使用时，会在上限前不久排空后强制重启。数据保留，运行中的进程会重启。",
   "pinned": "已钉住",
   "status": "状态说明",
   "sections": {
