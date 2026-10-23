@@ -38,9 +38,12 @@ class SandboxCheck:
             reachable (bool):
             authorized (bool):
             checked_at (datetime.datetime):
-            error (Union[Unset, str]):
-            warnings (Union[Unset, list[SandboxCheckWarningsItem]]): 不影响 `ok` 的提示。`platform_entry_private`：`e2b`
-                目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云会拒绝沙箱访问），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口
+            error (Union[Unset, str]): 校验失败的原因。Daytona 驱动（M7-3）以原因代码开头：`daytona_network_tier`（组织为 Tier 1 /
+                2，网络限制让沙箱连不上平台）、`daytona_api_key_permissions`、`daytona_organization_suspended`、`daytona_region`
+            warnings (Union[Unset, list[SandboxCheckWarningsItem]]): 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona`
+                目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona
+                的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona
+                组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期
             limits (Union[Unset, SandboxResourceLimits]): 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0
                 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
      """

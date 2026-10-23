@@ -1,7 +1,7 @@
 # M7 执行计划：更多沙箱平台驱动与平台侧出站白名单
 
-> 状态：进行中（M7-1、M7-6 已完成，见第八节之后的"M7-1 实施记录"与"M7-6 实施记录"）
-> 最后核对：2026-10-24（M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
+> 状态：进行中（M7-1、M7-6 已完成；M7-3 离线完成、待真实账号验收，见第八节之后的"M7-1 实施记录""M7-6 实施记录""M7-3 实施记录"）
+> 最后核对：2026-10-24（M7-3 Daytona 驱动：按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 实现，替身上通过一致性测试；同日 M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
 > 关联代码：server/internal/provider/sandbox/、server/internal/provider/provider.go、server/internal/provider/providertest/、server/internal/lifecycle/provider.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/egress.go、server/internal/domain/egress.go、server/internal/domain/target.go、server/internal/runtimeagent/、server/cmd/og-init/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/provider/providertest/egress_platform.go、admin-web/src/features/machines/components/EgressModeEditor.tsx
 
 本文把 PRD §17.1 的 M7（P2 沙箱平台扩展）拆成可执行的任务：Vercel Sandbox 与 Daytona 专用驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）。完成标准：各驱动通过 Provider 一致性测试；`research-sandbox-providers.md` 平台表复核更新（本 PR 已更新）。需求口径以 PRD §8.1、§8.6.7、§8.8 为准，工程约定以 `AGENTS.md` 为准；不变边界见 PRD §8.8.4。
@@ -162,7 +162,7 @@ M7 的实施顺序：**Vercel → E2B**（两者都能运行时更新，红线�
 | M7-0 | 本方案与调研表复核（本 PR） | — | — |
 | M7-1（已完成） | 框架：`Check(ctx, Target)`、`options` 与驱动枚举迁移、`openapi.yaml`、按目标能力 `CapabilitiesFor`、`sandbox.Limits` 与调度过滤、`Hibernate=stop` 的令牌重投与界面标注、`EgressHarness` 并补测存量驱动；E2B DNS 外传修复（第九节） | — | 家用测试机（补测存量） |
 | M7-2 | SPACE 验证：测试机部署 SPACE，`TestE2BConformance` 与出站负向检查，必要的方言处理，文档 | M7-1 的 `EgressHarness` | 家用测试机（嵌套 KVM） |
-| M7-3 | Daytona 驱动：snapshot 准备、创建 / 停止 / 启动 / 删除、`autoStopInterval=0`、Tier 检查、og-init 启动方式实测、Admin Web 表单（中英文） | M7-1 | Daytona Tier 3 账号 |
+| M7-3（离线完成，待真实验收） | Daytona 驱动：snapshot 准备、创建 / 停止 / 启动 / 删除、`autoStopInterval=0`、Tier 检查、og-init 启动方式实测、Admin Web 表单（中英文） | M7-1 | Daytona Tier 3 账号 |
 | M7-4 | Vercel 驱动：VCR 镜像同步、持久沙箱与快照保留、og-init 冷启动与 identity tmpfs、续期、清除确认、Admin Web 表单 | M7-1 | Vercel Pro team |
 | M7-5 | 单次运行上限轮换（控制器，E2B 与 Vercel 共用） | M7-4（真实验证） | Vercel Pro team |
 | M7-6（已完成） | `egress=platform` 核心：`TranslatePlatformEgress` 与表驱动测试、`egress_mode` 迁移与接口、同步与失败收紧、Runtime Agent `OPENGENT_EGRESS_MODE`、Admin Web 选择与损失展示 | M7-1 | — |
@@ -203,6 +203,46 @@ M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间
 5. **Runtime Agent**：`platform` 目标上的实例环境带 `OPENGENT_EGRESS_MODE=platform`（`BootstrapEnv`）。Runtime Agent 不给 Agent 进程设置代理、不启用回环 DNS 与透明入口，**保留 CONNECT 入口**供自己经隧道访问对象存储（对象存储常是非 80 / 443 端口或私有地址，平台策略表达不了；Gateway 的隧道判定仍然开启，规则相同）。环境在启动时确定，切换出站方式后运行中的实例下次启动才改变（两条路径都受规则约束）。
 6. **Admin Web**：机器详情的"出站方式"（`EgressModeEditor`）：驱动不支持时"平台原生"不可选并说明；选择时加载预览（加载 Skeleton、错误可重试、结果：放行数量、整体错误、"没有拦截记录"的说明与逐类损失），确认后才能保存；显示策略未下发的实例数。中英文案齐全；Vitest 与 Playwright（mock）覆盖。
 7. **一致性测试**：`providertest.PlatformEgressHarness` 与 `CheckPlatformEgress`（第四节第 6 点的 platform 部分）；`TestE2BConformance` 在设置 `OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN`（与元数据 / 私有测试域名）时运行，没有 E2B 账号，未实测（第 118 项）。
+
+## M7-3 实施记录（2026-10-24）
+
+没有 Daytona 账号：按 Daytona 的官方 OpenAPI 规范（`https://www.daytona.io/docs/openapi.json` 与 `toolbox-openapi.json`）、文档与已归档开源仓库最后一次代码提交（`daytonaio/daytona@b5a5d9e`，v0.190.0，2026-06-23）实现驱动与替身（`server/internal/provider/sandbox/daytona/daytonatest`）。以下"已在替身上验证"指单元测试与一致性测试在替身上通过；"待真实验证"必须在 Tier 3 账号上运行 `TestDaytonaConformance` 后才能确认。需要确认的决定已同步到 `用户待确认下.md`（第 119–125 项）。来源访问日期均为 2026-10-24。
+
+### 与方案（第三节 3.3）不同或方案未写明的平台事实
+
+1. **资源由 snapshot 决定**：从 snapshot 创建沙箱时，请求中的 CPU / 内存 / 磁盘被忽略，沙箱用 snapshot 的资源（开源实现 `sandbox.service.ts` `createFromSnapshot`）。因此与 E2B 相同按"Runtime 镜像 × 规格 × 区域"命名 snapshot（`opengent-<摘要>-c<vCPU>-m<GiB>-d<GiB>`，资源向上取整到整数 GiB），复用 `TemplatePreparer` / `sandbox_templates` 的展示。snapshot 名在组织内唯一而只存在于创建时的区域，区域计入摘要。
+2. **容器入口**：Daytona 的守护进程（daemon）替换镜像的 ENTRYPOINT 成为容器的 PID 1，把 snapshot 的 `entrypoint`（没有时为镜像的 ENTRYPOINT）放进内部的"entrypoint session"执行（`container_configs.go`、`daemon/main.go`）。也就是说 Runtime 镜像的 `tini -- og-init` 会被执行，但看不到这次启动的引导令牌（驱动不把令牌写进创建参数，见第 5 点）。驱动把 snapshot 的入口设为 `sleep infinity`，og-init 只由驱动经 Toolbox 的 `/process/execute` 以 root 启动（`setsid` 脱离会话，pid 文件 + 命令行核对避免重复）。守护进程本身回收孤儿进程。
+3. **root 与特权**：文档写明容器沙箱内代码以 root 运行；守护进程以镜像的用户运行（Runtime 镜像没有 `USER`，即 root），创建参数的 `user` 只是 Daytona 侧的标注（驱动不设置）。开源实现中非 GPU 沙箱以特权容器运行，驱动据此把 `/var/lib/opengent-runtime` 挂为 tmpfs（失败时继续，写一行日志）：停止后文件系统留在 runner 上、7 天后归档到 Daytona 的对象存储，实例证书私钥不随之落盘，与 Docker 目标的 tmpfs 语义一致。待真实验证：og-init 切换到 og-runtime / agent、tmpfs 挂载。
+4. **Tier 判定**：组织对象有布尔字段 `sandboxLimitedNetworkEgress`（Tier 1 / 2 的组织级网络限制），没有分级数字。`Check` 读 `GET /api-keys/current` 拿到组织 ID 后读 `GET /organizations/{id}`：为 true 时目标 `not_ready`（错误以 `daytona_network_tier` 开头）；Key 无权读取组织或字段缺失时只给提示 `daytona_network_tier_unknown`（Tier 1 / 2 下实例会因连不上平台停在启动中，属于"失败即收紧"）。Tier 1 / 2 时沙箱对象仍显示保存的放行列表，驱动无法从沙箱判断。
+5. **引导令牌不进创建参数**：Daytona 保存创建时的 `env` 并在沙箱接口中返回，停止 / 启动也沿用；驱动不传 `env`，引导变量只在启动 og-init 的那次 Toolbox 命令的 `envs` 中传入，令牌另经 `TokenDeliverer` 写入 `bootstrap-token`（`Hibernate=stop` 的框架要求）。
+6. **网络字段互斥**：`networkBlockAll`、`networkAllowList`、`domainAllowList` 只能设置一个（否则 400），空的放行列表等于不限制。驱动只用 `networkAllowList`（IPv4 /32，最多 10 条），没有平台地址时用 `networkBlockAll`。不用 `domainAllowList`：按域名放行需要沙箱内的 DNS，且开源实现的放行列表是 runner 上 `DOCKER-USER` 链的 iptables 规则（按目的 IP `RETURN`、其余 `DROP`），域名规则的实现未开源。平台主机名在控制面解析为 IPv4，写入沙箱 `/etc/hosts`（每次启动替换带标记的行，IP 变化时随之更新）。云元数据、回环、链路本地与 IPv6 地址拒绝放行（启动失败）。
+7. **运行时修改**：`POST /sandbox/{id}/network-settings` 只对 Tier 3 / 4 开放；驱动在每次 Ensure 时核对沙箱的网络设置与自动停止，平台地址的 IP 变化（或有人在 Daytona 控制台改动）时原地更新，自动停止被打开时经 `POST /sandbox/{id}/autostop/0` 关闭。创建后读回的设置与下发的不一致时，删除这个刚创建（没有数据）的沙箱并报错（`ErrNetworkNotApplied`）。
+8. **生命周期参数**：`autoStopInterval=0` 不自动停止（文档"Running indefinitely"，默认 15 分钟，只有 Toolbox、预览与 SSH 计为活动）；`autoDeleteInterval=-1` 显式关闭（0 表示停止即删除）；`autoArchiveInterval=10080`（7 天；0 表示取最大值而不是关闭）。组织区域若配置了最长存活时间（`maxSandboxLifespan`，`ttlMinutes` 被强制且不能关闭），沙箱在任何状态下到期即销毁、数据丢失：驱动发现新沙箱带 `autoDestroyAt` 时删除它并报错，不在这样的组织上运行实例。
+9. **状态与操作**：状态取值见 `SandboxState`（`started`、`stopped`、`archived`、`error`、`destroying` / `destroyed` 等），`POST /start` 同时用于停止、归档（较慢，从对象存储取回）与暂停（VM 类）；可恢复的 `error` 经 `POST /recover`，不可恢复时报错，**任何情况下都不用空沙箱替代**。实例应有沙箱而平台上没有时（`AllowCreateData=false`）返回 `ErrSandboxMissing`，由管理员从快照重建。删除等到平台报告 `destroyed`（或 404）。沙箱按名称 `og-<实例 ULID>` 寻址（组织内唯一），以标签 `opengent.instance` 核对归属，同名而标签不符的沙箱不做任何改动。
+10. **镜像**：snapshot 镜像必须带版本标签或摘要，拒绝 `latest` / `lts` / `stable`；默认按公开镜像拉取（私有仓库要 `POST /docker-registry` 登记，M7-8），镜像须为 linux/amd64；snapshot 长期不用（组织默认 20160 分钟）会被停用（`inactive`），驱动发现后激活；构建失败的 snapshot 先删除再重建。
+11. **API Key 与 Toolbox**：Bearer API Key（JWT 才需要 `X-Daytona-Organization-ID`）。驱动需要的权限名为 `write:sandboxes`、`delete:sandboxes`、`write:snapshots`、`delete:snapshots`（方案第六节"M7-3 核对权限名"），`Check` 缺任一项时不通过；Key 30 天内到期时提示 `daytona_api_key_expiring`。**Toolbox 不受权限范围限制**：组织内任何有效的 API Key（包括没有任何权限的 Key）都能在该组织的运行中沙箱里执行命令、读写文件（`api-keys.md`），接入指南要求为 OpenGent 单独建组织。Toolbox 地址取沙箱的 `toolboxProxyUrl`，驱动只把 Key 发往 https 地址。
+12. **单沙箱上限与默认规格**：4 vCPU / 8 GiB / 10 GiB（`sandbox.Limits`；组织的 `maxCpuPerSandbox` 等更低时 `Check` 报告，调度取较严者）。**默认规格 `standard-2c4g` 的磁盘为 20 GiB，超出上限**：只有 `small-1c2g`（10 GiB）等规格能调度到 Daytona，默认规格的实例 `NO_CAPACITY`；`Prepare` 对超限规格什么也不做。
+13. **自托管**：GitHub 上 `daytonaio/daytona` 为只读归档，最后一次代码提交 2026-06-23（v0.190.0），之后只有维护说明。
+
+### 实施与验证
+
+| 项 | 已在替身上验证 | 待真实验证 |
+| --- | --- | --- |
+| `Check`：Key、权限、`sandboxLimitedNetworkEgress`、暂停、区域、组织上限、到期提示 | 单元测试 `TestCheck`；`TestDaytonaSandboxTarget`（Tier 1 时 `not_ready`、Tier 3 时 `ready` 且组织上限 2 vCPU 生效） | `GET /organizations/{id}` 对 API Key 是否可读、`sandboxLimitedNetworkEgress` 是否返回 |
+| snapshot 准备（按镜像 × 规格 × 区域、失败重建、停用后激活、`sleep infinity` 入口） | `TestEnsureCreatesSnapshotAndSandboxAndStartsInit`、`TestSnapshotFailureIsRecordedAndRetried`、`TestInactiveSnapshotIsActivated` | 阿里云公开仓库的 Runtime 镜像能否拉取、构建耗时 |
+| 创建 / 幂等 / 409 / 停止 / 启动（含归档、可恢复错误）/ 删除 | 单元测试；`TestDaytonaConformanceFake`（`providertest.Run`） | 真实状态推进与耗时（记录唤醒耗时，归档后的唤醒） |
+| `autoStopInterval=0`、`autoDeleteInterval=-1`、`autoArchiveInterval=10080`、拒绝强制 TTL | 单元测试 | 隧道长时间无 Toolbox 调用时不被停止 |
+| `Hibernate=stop`：停止清空 tmpfs、唤醒以新令牌重新注册（Router 投递令牌） | `TestHibernateStopRedeliversTokenThroughRouter`；`TestDaytonaConformanceFake`（两次注册）；`TestDaytonaSandboxTarget`（经控制器休眠 / 唤醒） | 真实冷启动后 og-init 与 Runtime Agent 恢复 |
+| og-init 经 Toolbox 以 root 启动、`/etc/hosts` 固定解析、tmpfs | 替身按脚本模拟 | **全部**（守护进程的用户、`runuser` / 切换用户、特权挂载） |
+| 出站只放行平台 IPv4 /32；元数据 / 私有 / 未放行地址 / 外部 DNS / DoH 不可达；沙箱自身解析器不能递归 | 请求构造与地址过滤（单元测试） | `TestDaytonaConformance` 的 `EgressHarness` 与解析器探测（替身没有网络可测） |
+
+一致性测试框架的改动：`providertest.EnvRefresher`（可选）——休眠为停止的目标在停止之后的再次 Ensure 前取得这次启动的新引导变量（控制器每次 Ensure 都签发新令牌，测试也必须如此；冷启动后旧令牌已用过）。Daytona 的两个 Harness 都实现了它；M7-4（Vercel）同样需要。
+
+注册：按任务要求，驱动已在控制面注册（`GET /sandbox-drivers` 列出 `daytona`），与第七节"真实一致性测试通过后注册"不同；`daytona` 只允许 SaaS，套餐默认不开放 SaaS 沙箱，等于仍由超级管理员把关（`用户待确认下.md` 第 119 项）。成员客户端（t3code）的"唤醒为冷启动"标注（第 109 项）本 PR 未做：范围限定在驱动、注册、Admin Web 与文档。`egress=platform`（M7-6 / M7-7）对 Daytona 未实现。
+
+接口：`SandboxCheck.warnings` 枚举增加 `daytona_network_tier_unknown`、`daytona_api_key_expiring`（`make gen` 更新三种 SDK），`error` 的原因代码写入接口说明；平台入口提示 `platform_entry_private` 同样适用于直连入口的 Daytona 目标（Daytona Cloud 只能访问公网地址）。驱动报告的提示不再被入口提示覆盖（`checkSandbox` 改为追加）。
+
+来源（2026-10-24）：OpenAPI <https://www.daytona.io/docs/openapi.json>、Toolbox OpenAPI <https://www.daytona.io/docs/toolbox-openapi.json>、网络限制 <https://www.daytona.io/docs/en/network-limits.md>、限制与分级 <https://www.daytona.io/docs/en/limits.md>、沙箱生命周期 <https://www.daytona.io/docs/en/sandboxes.md>、snapshot <https://www.daytona.io/docs/en/snapshots.md>、API Key <https://www.daytona.io/docs/en/api-keys.md>、隔离 <https://www.daytona.io/docs/en/isolation.md>、进程执行 <https://www.daytona.io/docs/en/process-code-execution.md>；开源实现 `daytonaio/daytona@b5a5d9e78d76`：`apps/runner/pkg/docker/container_configs.go`（入口与特权）、`apps/daemon/cmd/daemon/main.go`（entrypoint session、PID 1 回收）、`apps/runner/pkg/netrules/set.go`（放行列表的 iptables 实现）、`apps/api/src/sandbox/services/sandbox.service.ts` 与 `snapshot.service.ts`（资源、命名、镜像校验）、`apps/api/src/organization/entities/organization.entity.ts`（`sandboxLimitedNetworkEgress`）。
 
 ## 九、风险
 

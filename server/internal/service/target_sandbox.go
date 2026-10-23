@@ -297,7 +297,8 @@ func (s *TargetService) checkSandbox(ctx context.Context, cfg sqlc.TargetSandbox
 	defer cancel()
 	res := d.Check(cctx, sandboxConfigTarget(cfg, apiKey))
 	res.CheckedAt = s.clock.Now()
-	res.Warnings = s.entryWarnings(ctx, cfg)
+	// 驱动报告的提示（例如 Daytona 读不到组织的网络分级）在前，入口提示在后。
+	res.Warnings = append(res.Warnings, s.entryWarnings(ctx, cfg)...)
 	return res
 }
 

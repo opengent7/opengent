@@ -197,3 +197,37 @@ it("shows no limits and the pause label for existing drivers", () => {
   expect(screen.getByText(i18n.t("machines:sandbox.noLimits"))).toBeVisible();
   expect(screen.queryByText(i18n.t("machines:sandbox.maxRun"))).toBeNull();
 });
+
+it("explains Daytona check failures and warnings by their codes (M7-3)", () => {
+  const { unmount } = wrap(
+    <SandboxCheckResult
+      check={{
+        ok: false,
+        reachable: true,
+        authorized: true,
+        checked_at: "2026-10-24T08:00:00Z",
+        error:
+          "daytona_network_tier: the Daytona organization's network restrictions (Tier 1 / 2) override sandbox settings",
+      }}
+    />,
+  );
+  expect(
+    screen.getByText(i18n.t("machines:sandbox.checkReasons.daytona_network_tier")),
+  ).toBeVisible();
+  expect(screen.getByText(/override sandbox settings/)).toBeVisible();
+  unmount();
+  wrap(
+    <SandboxCheckResult
+      check={{
+        ok: true,
+        reachable: true,
+        authorized: true,
+        checked_at: "2026-10-24T08:00:00Z",
+        warnings: ["daytona_network_tier_unknown"],
+      }}
+    />,
+  );
+  expect(
+    screen.getByText(i18n.t("machines:sandbox.checkWarnings.daytona_network_tier_unknown.title")),
+  ).toBeVisible();
+});

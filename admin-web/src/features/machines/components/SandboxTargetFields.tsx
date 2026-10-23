@@ -49,6 +49,12 @@ export const emptySandboxInput: SandboxInput = {
 /** 驱动选项值允许的字符（与服务端一致：1–100 个字母、数字、_ . -）。 */
 const optionPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 
+/** SaaS 驱动的平台 API 默认地址与数据处理方（选择驱动时只填入空字段，管理员可以修改）。 */
+const saasDefaults: Partial<Record<Driver["driver"], { endpoint: string; dataProcessor: string }>> =
+  {
+    daytona: { endpoint: "https://app.daytona.io/api", dataProcessor: "Daytona Platforms Inc." },
+  };
+
 /** 只能 SaaS 托管、且只接受 https 的驱动。 */
 function saasOnly(driver: SandboxInput["driver"]): boolean {
   return driver === "vercel" || driver === "daytona";
@@ -158,13 +164,21 @@ export function SandboxTargetFields({
           value={value.driver ? [value.driver] : []}
           onValueChange={(v) => {
             const next = drivers.find((d) => d.driver === v[0]);
-            if (next)
+            if (next) {
+              const defaults = saasDefaults[next.driver];
               set({
                 driver: next.driver,
                 hosting: next.hosting.includes(value.hosting)
                   ? value.hosting
                   : (next.hosting[0] ?? "self-hosted"),
+                ...(defaults
+                  ? {
+                      endpoint: value.endpoint || defaults.endpoint,
+                      dataProcessor: value.dataProcessor || defaults.dataProcessor,
+                    }
+                  : {}),
               });
+            }
           }}
         >
           {drivers.map((d) => (
@@ -208,7 +222,9 @@ export function SandboxTargetFields({
         <Input
           id="sandbox-endpoint"
           className="font-mono"
-          placeholder="http://10.0.0.5:8090"
+          placeholder={
+            saasDefaults[value.driver as Driver["driver"]]?.endpoint ?? "http://10.0.0.5:8090"
+          }
           value={value.endpoint}
           onChange={(e) => set({ endpoint: e.target.value.trim() })}
         />
@@ -263,6 +279,7 @@ export function SandboxTargetFields({
             onChange={(e) => set({ platformRegion: e.target.value.trim() })}
           />
           <FieldDescription>{t("sandbox.options.daytonaHelp")}</FieldDescription>
+          <FieldDescription>{t("sandbox.options.daytonaRequirements")}</FieldDescription>
         </Field>
       ) : null}
       {value.driver === "opensandbox" ? (

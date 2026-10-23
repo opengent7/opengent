@@ -259,7 +259,15 @@
     "checkWarnings": {
       "platform_entry_private": {
         "title": "Platform addresses are private",
-        "description": "This E2B target connects directly, but the platform's published addresses are private or reserved. E2B Cloud rejects them, so instances will fail to start. Switch the platform entry to the public relay, or expose the platform on public addresses."
+        "description": "This E2B or Daytona target connects directly, but the platform's published addresses are private or reserved. E2B Cloud and Daytona sandboxes cannot reach them, so instances will fail to start. Switch the platform entry to the public relay, or expose the platform on public addresses."
+      },
+      "daytona_network_tier_unknown": {
+        "title": "The Daytona organization's tier is unknown",
+        "description": "The API key cannot read the organization, so Tier 3 or above cannot be confirmed. With Tier 1 / 2 network restrictions instances cannot reach the platform and stay starting; check the tier in the Daytona dashboard."
+      },
+      "daytona_api_key_expiring": {
+        "title": "The API key expires soon",
+        "description": "This Daytona API key expires within 30 days; after that instances cannot start or hibernate. Replace it in time."
       }
     },
     "hibernateStopHelp": "This platform hibernates by stopping: waking is a cold start and running processes restart (data is kept).",
@@ -269,7 +277,8 @@
       "project_id": "Vercel project ID",
       "region": "Platform region",
       "vercelHelp": "The access token covers the whole team; create a dedicated team and project for OpenGent.",
-      "daytonaHelp": "Leave empty to use the organization's default region."
+      "daytonaHelp": "Leave empty to use the organization's default region.",
+      "daytonaRequirements": "The Daytona organization must be Tier 3 or above (Tier 1 / 2 network restrictions keep sandboxes from reaching the platform); the API key needs write / delete:sandboxes and write / delete:snapshots. Each instance can use at most 4 vCPU / 8 GiB / 10 GiB disk; classes with larger disks (such as the default standard-2c4g, 20 GiB) are not scheduled here. Daytona must be able to pull the Runtime image publicly (linux/amd64)."
     },
     "hibernate": "Hibernation",
     "hibernates": {
@@ -340,6 +349,12 @@
         "dns_resolver_open": "The platform fully opens a public DNS resolver when domains are listed; small amounts of data could leave through DNS queries",
         "rule_invalid": "Invalid rules dropped"
       }
+    },
+    "checkReasons": {
+      "daytona_network_tier": "The Daytona organization tier is too low (Tier 3 or above is required)",
+      "daytona_api_key_permissions": "The API key lacks required permissions",
+      "daytona_organization_suspended": "The Daytona organization is suspended",
+      "daytona_region": "The selected region is not available"
     }
   },
   "sshInstall": {

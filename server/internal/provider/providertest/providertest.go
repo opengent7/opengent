@@ -47,6 +47,12 @@ type RetainedDeleteHarness interface {
 	VerifyRetainedDelete(ctx context.Context, inst provider.Instance, deleteErr error) error
 }
 
+// EnvRefresher 由每次启动都需要新引导变量的目标实现（M7-3：休眠为停止的沙箱平台，冷启动后实例证书随 tmpfs 丢失，需要这次
+// 启动签发的一次性令牌重新注册；控制器每次 Ensure 都签发新令牌，测试也要如此）。Run 在停止之后的再次 Ensure 前调用它。
+type EnvRefresher interface {
+	RefreshEnv(t *testing.T, inst provider.Instance) map[string]string
+}
+
 // 持久数据的两个位置（需求文档 §8.2）：家目录与 Workspace。
 var markers = []string{"/home/agent/.og-conformance", "/workspace/.og-conformance"}
 
@@ -150,6 +156,9 @@ func Run(t *testing.T, h Harness) {
 	})
 	step("start restores home and workspace", func(t *testing.T) {
 		req.AttemptID = nextAttempt()
+		if r, ok := h.(EnvRefresher); ok {
+			req.Env = r.RefreshEnv(t, inst)
+		}
 		if err := p.Ensure(ctx, req); err != nil {
 			t.Fatal(err)
 		}

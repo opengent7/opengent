@@ -259,7 +259,15 @@
     "checkWarnings": {
       "platform_entry_private": {
         "title": "平台地址是私有地址",
-        "description": "这个 E2B 目标使用直连入口，但平台公布的地址是私有或保留地址，E2B 云会拒绝访问，实例将无法启动。请把平台入口改为公网中继，或为平台开放公网地址。"
+        "description": "这个 E2B / Daytona 目标使用直连入口，但平台公布的地址是私有或保留地址，E2B 云与 Daytona 的沙箱访问不到，实例将无法启动。请把平台入口改为公网中继，或为平台开放公网地址。"
+      },
+      "daytona_network_tier_unknown": {
+        "title": "无法确认 Daytona 组织的网络分级",
+        "description": "API Key 读不到组织信息，无法确认组织为 Tier 3 及以上。Tier 1 / 2 的组织网络限制会让实例连不上平台、一直停在启动中；请在 Daytona 控制台确认分级。"
+      },
+      "daytona_api_key_expiring": {
+        "title": "API Key 即将到期",
+        "description": "这个 Daytona API Key 将在 30 天内到期，到期后实例无法启动或休眠。请及时更换。"
       }
     },
     "hibernateStopHelp": "这个平台的休眠是停止：唤醒为冷启动，正在运行的进程会重启（数据保留）。",
@@ -269,7 +277,8 @@
       "project_id": "Vercel Project ID",
       "region": "平台区域",
       "vercelHelp": "Access Token 覆盖整个 team，建议为 OpenGent 单独建 team 与 project。",
-      "daytonaHelp": "留空时使用组织的默认区域。"
+      "daytonaHelp": "留空时使用组织的默认区域。",
+      "daytonaRequirements": "Daytona 组织须为 Tier 3 及以上（Tier 1 / 2 的网络限制让沙箱连不上平台）；API Key 需要 write / delete:sandboxes 与 write / delete:snapshots 权限。单个实例最多 4 vCPU / 8 GiB / 10 GiB 磁盘，磁盘更大的规格（例如默认的 standard-2c4g，20 GiB）不会调度到这里。Runtime 镜像须能被 Daytona 公开拉取（linux/amd64）。"
     },
     "hibernate": "休眠方式",
     "hibernates": {
@@ -340,6 +349,12 @@
         "dns_resolver_open": "列出域名时平台完全放行一个公共 DNS 解析器，可能经 DNS 查询外传少量数据",
         "rule_invalid": "无效规则已丢弃"
       }
+    },
+    "checkReasons": {
+      "daytona_network_tier": "Daytona 组织的网络分级不足（需要 Tier 3 及以上）",
+      "daytona_api_key_permissions": "API Key 缺少所需权限",
+      "daytona_organization_suspended": "Daytona 组织已被暂停",
+      "daytona_region": "所选区域不可用"
     }
   },
   "sshInstall": {

@@ -20,7 +20,7 @@ type PlatformAddrs struct {
 	Credential string
 }
 
-// WarningPlatformEntryPrivate 是凭据校验的提示：E2B 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云拒绝沙箱
+// WarningPlatformEntryPrivate 是凭据校验的提示：E2B / Daytona 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云拒绝沙箱
 // 访问这些地址，D-062）。只是提示，不影响校验结果（CubeSandbox 等平台可以放行私有地址）。
 const WarningPlatformEntryPrivate = "platform_entry_private"
 
@@ -66,10 +66,10 @@ func (s *TargetService) setSandboxPlatformEntry(ctx context.Context, q *sqlc.Que
 	return err
 }
 
-// entryWarnings 返回凭据校验的入口提示：E2B 目标使用直连入口，而平台公布的任一地址是（或解析为）私有、回环等公网
+// entryWarnings 返回凭据校验的入口提示：E2B 或 Daytona（M7-3，Daytona Cloud 同样只能访问公网地址）目标使用直连入口，而平台公布的任一地址是（或解析为）私有、回环等公网
 // 沙箱无法访问的地址时，提示改用中继或开放公网入口。不自动切换入口。
 func (s *TargetService) entryWarnings(ctx context.Context, cfg sqlc.TargetSandboxConfig) []string {
-	if cfg.Driver != domain.SandboxDriverE2B || cfg.PlatformEntry == domain.PlatformEntryRelay {
+	if (cfg.Driver != domain.SandboxDriverE2B && cfg.Driver != domain.SandboxDriverDaytona) || cfg.PlatformEntry == domain.PlatformEntryRelay {
 		return nil
 	}
 	for _, a := range []string{s.install.EnrollAddr, s.install.HubAddr, s.install.CredentialAddr} {
