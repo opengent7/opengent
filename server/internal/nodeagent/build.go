@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
@@ -34,7 +36,9 @@ import (
 //   - prepare（受信，在本进程内）：按规范渲染构建上下文并核对 Dockerfile 摘要；按 digest 拉取基础镜像为 OCI layout（本地按
 //     digest 缓存，只读平台内容，跨租户共享无风险）；
 //   - build（不可信）：Builder 在一次性容器中运行 rootless BuildKit，不持有任何凭据，出站只经出站代理并套用租户规则；
-//   - publish（受信，在本进程内）：校验产物以基础镜像的层开头、新增层不超过上限，以单仓库推送令牌推送到 staging 标签。
+//   - scan（受信，CI4）：结构检查与规范化（plan 2.3）在本进程内，冒烟与 Trivy 扫描在一次性无网络容器中；
+//   - publish（受信，在本进程内）：校验产物以基础镜像的层开头、新增层不超过上限与存储配额，以单仓库推送令牌推送到 staging 标签。
+// 重新扫描（rescan_image）只拉取已推送的产物并扫描。
 // 推送令牌与基础镜像的拉取令牌只在本进程内存中，不进入任何容器、不写日志（日志另做掩码）。
 
 // Builder 执行不可信的 build 步骤（*docker.Provider 满足）。
@@ -55,6 +59,10 @@ type BuildOptions struct {
 	EgressSettle time.Duration
 	// Transport 用于访问镜像仓库（测试注入）；为空时使用默认传输。
 	Transport http.RoundTripper
+	// Scanner 运行冒烟与 Trivy 扫描（CI4）；为空时构建以 PUBLISH_FAILED 结束。
+	Scanner Scanner
+	// TrivyImage 是扫描使用的 Trivy 镜像（digest 固定），为空时使用 DefaultTrivyImage。
+	TrivyImage string
 }
 
 // DefaultBuildKitImage 是构建使用的 rootless BuildKit 镜像（v0.25.1，index digest 固定）。
@@ -72,6 +80,8 @@ type buildRunner struct {
 	mu      sync.Mutex
 	running map[string]context.CancelCauseFunc
 	bases   map[string]*sync.Mutex
+	dbs     scanDBs
+	logger  *slog.Logger
 }
 
 type buildEgressEntry struct {
@@ -88,7 +98,10 @@ func (a *Agent) SetBuilder(opts BuildOptions) {
 	if opts.EgressSettle == 0 {
 		opts.EgressSettle = 6 * time.Second
 	}
-	a.builds = &buildRunner{opts: opts, running: map[string]context.CancelCauseFunc{}, bases: map[string]*sync.Mutex{}}
+	if opts.TrivyImage == "" {
+		opts.TrivyImage = DefaultTrivyImage
+	}
+	a.builds = &buildRunner{opts: opts, running: map[string]context.CancelCauseFunc{}, bases: map[string]*sync.Mutex{}, logger: a.logger}
 }
 
 // CleanupOrphanBuilds 删除上次退出时遗留的构建容器、网络与工作目录（启动时调用；控制面会把这些构建按失联结束）。
@@ -183,7 +196,7 @@ func fail(phase, code, format string, args ...any) error {
 
 func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 	r := a.builds
-	log := newBuildLog(a, m.GetBuildId(), m.GetTenantId(), m.GetLogLimitBytes(), []string{m.GetPushToken(), m.GetBaseAuth().GetToken()})
+	log := newBuildLog(a, m.GetBuildId(), m.GetTenantId(), m.GetLogLimitBytes(), []string{m.GetPushToken(), m.GetBaseAuth().GetToken(), m.GetRescanAuth().GetToken(), m.GetScan().GetDbAuth().GetToken()})
 	dir := filepath.Join(r.opts.WorkDir, "builds", m.GetBuildId())
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
@@ -219,6 +232,9 @@ func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 
 func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, dir string, log *buildLog) (*tunnelv1.ImageBuildStatus, error) {
 	r := a.builds
+	if m.GetRescanImage() != "" {
+		return a.executeRescan(ctx, m, dir, log)
+	}
 	// prepare
 	_, _ = fmt.Fprintf(log, "[prepare] rendering the build context\n")
 	ctxDir, outDir := filepath.Join(dir, "context"), filepath.Join(dir, "out")
@@ -267,10 +283,93 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, dir
 	default:
 		return nil, err
 	}
-	// publish
-	a.sendBuildStatus(&tunnelv1.ImageBuildStatus{BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: domain.BuildPublishing})
-	_, _ = fmt.Fprintf(log, "[publish] checking the image\n")
-	return r.publish(ctx, m, base, outDir, log)
+	// scan（结构检查、规范化、冒烟与漏洞扫描）→ publish
+	phase := func(p string) {
+		a.sendBuildStatus(&tunnelv1.ImageBuildStatus{BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: p})
+	}
+	phase(domain.BuildScanning)
+	return r.publish(ctx, m, base, outDir, dir, log, phase)
+}
+
+// executeRescan 重新扫描已推送的产物：按 digest 拉取（单仓库拉取令牌），扫描后回报 built（digest 与层不变，不推送）。
+func (a *Agent) executeRescan(ctx context.Context, m *tunnelv1.RunImageBuild, dir string, log *buildLog) (*tunnelv1.ImageBuildStatus, error) {
+	r := a.builds
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	_, _ = fmt.Fprintf(log, "[prepare] rescanning %s\n", m.GetRescanImage())
+	base, err := r.ensureBase(ctx, m.GetBaseImage(), m.GetPlatform(), m.GetBaseAuth().GetToken())
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "pull base image: %v", err)
+	}
+	ref, err := name.NewDigest(m.GetRescanImage())
+	if err != nil {
+		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the image must be pinned by digest")
+	}
+	img, err := remote.Image(ref, r.remoteOptions(ctx, m.GetRescanAuth().GetToken())...)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "pull the image: %v", redact(err.Error(), m.GetRescanAuth().GetToken()))
+	}
+	a.sendBuildStatus(&tunnelv1.ImageBuildStatus{BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: domain.BuildScanning})
+	st, first, err := builtStatus(img, base)
+	if err != nil {
+		return nil, err
+	}
+	if d, err := img.Digest(); err != nil || d.String() != ref.DigestStr() {
+		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the pulled image does not match its digest")
+	}
+	tarPath := filepath.Join(dir, "image.tar")
+	if err := tarball.WriteToFile(tarPath, smokeTag(m.GetBuildId()), img); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "write the image archive: %v", redact(err.Error(), m.GetRescanAuth().GetToken()))
+	}
+	diffs, err := diffIDs(img)
+	if err != nil {
+		return nil, err
+	}
+	if st.Scan, err = r.scanImage(ctx, m, tarPath, diffs[:min(first, len(diffs))], log); err != nil {
+		return nil, err
+	}
+	st.ImageDigest = ref.DigestStr()
+	return st, nil
+}
+
+func smokeTag(buildID string) name.Tag {
+	t, _ := name.NewTag(docker.SmokeImageRef(buildID)) // 固定格式，构建 ID 已校验
+	return t
+}
+
+// builtStatus 返回产物的层信息（基础层标记、新增层大小），并检查产物以基础镜像的层开头。
+func builtStatus(img v1.Image, base baseImage) (*tunnelv1.ImageBuildStatus, int, error) {
+	mf, err := img.Manifest()
+	if err != nil {
+		return nil, 0, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "read the image manifest: %v", err)
+	}
+	built := make([]string, 0, len(mf.Layers))
+	for _, l := range mf.Layers {
+		built = append(built, l.Digest.String())
+	}
+	first, err := domain.CheckBaseLayers(base.layers, built)
+	if err != nil {
+		return nil, 0, fail(domain.BuildRejected, domain.BuildErrBaseModified, "the image does not start with the base image layers")
+	}
+	st := &tunnelv1.ImageBuildStatus{Phase: domain.BuildBuilt}
+	for i, l := range mf.Layers {
+		isBase := i < first
+		if !isBase {
+			st.AddedBytes += l.Size
+		}
+		st.Layers = append(st.Layers, &tunnelv1.ImageLayer{Digest: l.Digest.String(), Size: l.Size, Base: isBase})
+	}
+	return st, first, nil
 }
 
 func runtimeName(rt string) string {
@@ -390,8 +489,10 @@ func (r *buildRunner) ensureBase(ctx context.Context, ref, platform, token strin
 	return out, nil
 }
 
-// publish 校验产物并推送到 staging 标签，返回 built 结果。
-func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, base baseImage, outDir string, log io.Writer) (*tunnelv1.ImageBuildStatus, error) {
+// publish 检查与规范化产物、冒烟、扫描，检查新增层上限与存储配额后推送到 staging 标签，返回 built 结果（含扫描结果）。
+func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, base baseImage, outDir, workDir string, log io.Writer,
+	phase func(string),
+) (*tunnelv1.ImageBuildStatus, error) {
 	idx, err := layout.ImageIndexFromPath(outDir)
 	if err != nil {
 		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "read the build output: %v", err)
@@ -404,34 +505,90 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 	if err != nil {
 		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "read the built image: %v", err)
 	}
-	mf, err := img.Manifest()
+	_, first, err := builtStatus(img, base)
 	if err != nil {
-		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "read the image manifest: %v", err)
+		return nil, err
 	}
-	built := make([]string, 0, len(mf.Layers))
-	for _, l := range mf.Layers {
-		built = append(built, l.Digest.String())
-	}
-	first, err := domain.CheckBaseLayers(base.layers, built)
-	if err != nil {
-		return nil, fail(domain.BuildRejected, domain.BuildErrBaseModified, "the image does not start with the base image layers")
-	}
-	st := &tunnelv1.ImageBuildStatus{Phase: domain.BuildBuilt}
-	for i, l := range mf.Layers {
-		isBase := i < first
-		if !isBase {
-			st.AddedBytes += l.Size
+	// 结构检查与规范化（plan 2.3）。
+	_, _ = fmt.Fprintf(log, "[check] checking the image configuration, platform components and accounts\n")
+	cr, err := r.checkImage(ctx, base, img, first, workDir, log)
+	var rej *imageRejected
+	switch {
+	case errors.As(err, &rej):
+		return nil, fail(domain.BuildRejected, rej.v.Code, "%s", strings.TrimSpace(rej.v.Path+" "+rej.v.Message))
+	case err != nil:
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		st.Layers = append(st.Layers, &tunnelv1.ImageLayer{Digest: l.Digest.String(), Size: l.Size, Base: isBase})
+		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "check the image: %v", err)
 	}
+	img = cr.img
+	st, _, err := builtStatus(img, base)
+	if err != nil {
+		return nil, err
+	}
+	st.StrippedFiles = cr.stripped
 	if limit := m.GetMaxAddedBytes(); limit > 0 && st.AddedBytes > limit {
 		return nil, fail(domain.BuildRejected, domain.BuildErrImageTooLarge, "the added layers (%d bytes) exceed the limit of %d bytes", st.AddedBytes, limit)
+	}
+	if r.opts.Scanner == nil {
+		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "this build machine has no scanner configured")
+	}
+	tarPath := filepath.Join(workDir, "image.tar")
+	if err := tarball.WriteToFile(tarPath, smokeTag(m.GetBuildId()), img); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "write the image archive: %v", err)
+	}
+	// 冒烟（plan 2.3 第 6 点）。
+	spec, _ := domain.ParseCustomImageSpec(m.GetSpec()) // prepare 已校验
+	envNames := make([]string, 0, len(spec.Env))
+	for k := range spec.Env {
+		envNames = append(envNames, k)
+	}
+	_, _ = fmt.Fprintf(log, "[smoke] running the smoke checks without network\n")
+	err = r.opts.Scanner.RunSmoke(ctx, docker.SmokeSpec{
+		BuildID: m.GetBuildId(), TenantID: m.GetTenantId(), ImageTar: tarPath, SandboxRuntime: m.GetSandboxRuntime(),
+		CPUMillis: 1000, MemoryBytes: 1 << 30, Script: smokeScript(envNames), Timeout: smokeTimeout,
+	}, log)
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case errors.Is(err, docker.ErrSmokeFailed):
+		return nil, fail(domain.BuildRejected, domain.BuildErrSmokeFailed, "the smoke checks failed; see the build log")
+	default:
+		r.logWarn("run smoke checks", m.GetBuildId(), err)
+		return nil, fail(domain.BuildFailed, domain.BuildErrSmokeFailed, "the smoke checks could not run")
+	}
+	// 漏洞扫描（扫描失败不在这里结束构建：结果上报后由控制面按扫描失败阻断，可重新扫描）。
+	diffs, err := diffIDs(img)
+	if err != nil {
+		return nil, err
+	}
+	if st.Scan, err = r.scanImage(ctx, m, tarPath, diffs[:min(first, len(diffs))], log); err != nil {
+		return nil, err
+	}
+	// publish：存储配额（新增层中租户尚未存放的部分，按 digest 去重）与推送。
+	phase(domain.BuildPublishing)
+	if m.GetStorageLimited() {
+		var newBytes int64
+		for _, l := range st.Layers {
+			if !l.GetBase() && !slices.Contains(m.GetStoredLayers(), l.GetDigest()) {
+				newBytes += l.GetSize()
+			}
+		}
+		if newBytes > m.GetStorageRemainingBytes() {
+			return nil, fail(domain.BuildRejected, domain.BuildErrQuotaExceeded,
+				"pushing %d new bytes would exceed the image storage quota (%d bytes left)", newBytes, max(m.GetStorageRemainingBytes(), 0))
+		}
 	}
 	tag, err := name.NewTag(m.GetPushRepository() + ":" + m.GetPushTag())
 	if err != nil {
 		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "invalid push target")
 	}
-	_, _ = fmt.Fprintf(log, "[publish] pushing %s (%d new layers, %d bytes)\n", tag.String(), len(mf.Layers)-first, st.AddedBytes)
+	_, _ = fmt.Fprintf(log, "[publish] pushing %s (%d new layers, %d bytes)\n", tag.String(), len(st.Layers)-first, st.AddedBytes)
 	if err := remote.Write(tag, img, r.remoteOptions(ctx, m.GetPushToken())...); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

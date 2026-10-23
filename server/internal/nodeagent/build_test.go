@@ -39,7 +39,9 @@ const testPushToken = "push-token-0123456789abcdef"
 
 // fakeBuildKit 模拟不可信的 build 步骤：读取基础镜像的 OCI layout，追加一层后写出产物（不运行容器）。
 type fakeBuildKit struct {
-	mode string // ok / fail / block / modify / leak
+	mode string // ok / fail / block / modify / leak / entrypoint
+	// entries 非空时追加的层由这些 tar 条目组成（结构检查用例），否则是随机内容。
+	entries []tarEntry
 
 	mu       sync.Mutex
 	specs    []docker.BuildSpec
@@ -94,7 +96,20 @@ func (f *fakeBuildKit) RunBuild(ctx context.Context, spec docker.BuildSpec, log 
 	if f.mode == "modify" {
 		base = empty.Image // 丢掉基础层
 	}
-	extra, err := random.Layer(2048, "application/vnd.oci.image.layer.v1.tar+gzip")
+	if f.mode == "entrypoint" {
+		cfg, _ := base.ConfigFile()
+		cfg = cfg.DeepCopy()
+		cfg.Config.Entrypoint = []string{"/bin/sh"}
+		if base, err = mutate.ConfigFile(base, cfg); err != nil {
+			return err
+		}
+	}
+	var extra v1.Layer
+	if len(f.entries) > 0 {
+		extra, err = tarLayer(f.entries)
+	} else {
+		extra, err = random.Layer(2048, "application/vnd.oci.image.layer.v1.tar+gzip")
+	}
 	if err != nil {
 		return err
 	}
@@ -183,6 +198,7 @@ type buildEnv struct {
 	agent    *Agent
 	rec      *recorder
 	kit      *fakeBuildKit
+	scanner  *fakeScanner
 	base     string
 	repo     string
 	auth     *sync.Map
@@ -201,7 +217,7 @@ func newBuildEnv(t *testing.T, mode string) *buildEnv {
 	}))
 	t.Cleanup(srv.Close)
 	host := strings.TrimPrefix(srv.URL, "http://")
-	img, err := random.Image(1024, 2)
+	img, err := testRuntimeImage()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,8 +232,11 @@ func newBuildEnv(t *testing.T, mode string) *buildEnv {
 	a.SetSender(rec)
 	a.SetEgress(&EgressWriter{Dir: filepath.Join(state, "egress"), Addr: fakeAddrs{}})
 	kit := &fakeBuildKit{mode: mode, policyPath: filepath.Join(state, "egress", "policy.json")}
-	a.SetBuilder(BuildOptions{Builder: kit, WorkDir: filepath.Join(state, "work", "image-builds"), EgressSettle: time.Millisecond})
-	return &buildEnv{agent: a, rec: rec, kit: kit, base: host + "/opengent/platform/runtime@" + d.String(), repo: host + "/opengent/t-tnt/java", auth: auth, stateDir: state}
+	scanner := &fakeScanner{}
+	work := filepath.Join(state, "work", "image-builds")
+	seedScanDB(t, filepath.Join(work, "trivy", "db"), "trivy.db")
+	a.SetBuilder(BuildOptions{Builder: kit, Scanner: scanner, WorkDir: work, EgressSettle: time.Millisecond})
+	return &buildEnv{agent: a, rec: rec, kit: kit, scanner: scanner, base: host + "/opengent/platform/runtime@" + d.String(), repo: host + "/opengent/t-tnt/java", auth: auth, stateDir: state}
 }
 
 func buildMsg(t *testing.T, env *buildEnv, id string, spec domain.CustomImageSpec) *tunnelv1.RunImageBuild {
@@ -258,7 +277,7 @@ func TestBuildRunnerBuildsAndPublishes(t *testing.T) {
 	for _, s := range env.rec.statuses() {
 		phases = append(phases, s.GetPhase())
 	}
-	if strings.Join(phases, ",") != "building,publishing,built" {
+	if strings.Join(phases, ",") != "building,scanning,publishing,built" {
 		t.Fatalf("phases: %v", phases)
 	}
 	// 产物在 staging 标签上，digest 与回报一致；只追加了一层。
@@ -298,7 +317,7 @@ func TestBuildRunnerBuildsAndPublishes(t *testing.T) {
 	}
 	// 日志：各步骤都有输出，令牌被掩码。
 	logs, trunc := env.rec.logs()
-	for _, want := range []string{"[prepare] rendering", "[prepare] pulling base image", "RUN apt-get install", "[publish] pushed", "token=[redacted]"} {
+	for _, want := range []string{"[prepare] rendering", "[prepare] pulling base image", "RUN apt-get install", "[check] checking", "[smoke] running", "[scan] scanning", "[publish] pushed", "token=[redacted]"} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("log lacks %q:\n%s", want, logs)
 		}

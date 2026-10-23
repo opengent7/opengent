@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -46,6 +47,8 @@ type ImageBuildConfig struct {
 	RequireSandbox bool
 	// AllowTenantBuilders 为真时 build_enabled 的租户机器可以构建本租户的镜像（单租户部署）。
 	AllowTenantBuilders bool
+	// ScanDBRepositories / ScanJavaDBRepositories 是漏洞库来源（CI4，下发给构建机；为空表示只用构建机上已有的库）。
+	ScanDBRepositories, ScanJavaDBRepositories []string
 }
 
 // BuildEgressSource 返回构建容器的出站规则（*EgressService 满足）。
@@ -112,7 +115,37 @@ func (s *ImageBuildService) SweepImageBuilds(ctx context.Context, now time.Time)
 	if err := s.dispatch(ctx, settings, now); err != nil {
 		return err
 	}
+	s.tagSucceeded(ctx)
 	return s.purgeLogs(ctx, settings.LogRetentionCutoff(now))
+}
+
+// tagSucceeded 给成功的构建在仓库中打排查标签 r<修订>-<Runtime 版本>-<架构>（staging 标签之外；实例只按 digest 引用）。
+// 失败只记日志，下一次清扫重试。
+func (s *ImageBuildService) tagSucceeded(ctx context.Context) {
+	if !s.registry.CanTag() {
+		return
+	}
+	var rows []sqlc.ListUntaggedImageBuildsRow
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		rows, err = q.ListUntaggedImageBuilds(ctx, 20)
+		return err
+	}); err != nil {
+		s.logger.WarnContext(ctx, "list untagged image builds", "error", err)
+		return
+	}
+	for _, r := range rows {
+		tag := domain.ImageTag(r.Revision, r.RuntimeVersion, r.Platform)
+		if err := s.registry.TagImage(ctx, r.TenantID, r.ImageRef, tag); err != nil {
+			s.logger.WarnContext(ctx, "tag custom image build", "tenant_id", r.TenantID, "build_id", r.ID, "error", err)
+			continue
+		}
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries) error {
+			return q.SetImageBuildTag(ctx, sqlc.SetImageBuildTagParams{ImageTag: tag, TenantID: r.TenantID, ID: r.ID})
+		}); err != nil {
+			s.logger.WarnContext(ctx, "record custom image tag", "build_id", r.ID, "error", err)
+		}
+	}
 }
 
 // expire 结束一个超时、取消宽限已过或构建机失联的构建，并尽力通知构建机清理。
@@ -192,18 +225,31 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 		if perTenant[b.TenantID] >= settings.MaxConcurrentPerTenant {
 			continue
 		}
-		node, runtime, ok := domain.SelectBuilder(nodes, domain.BuilderRequirements{
+		req := domain.BuilderRequirements{
 			TenantID: b.TenantID, PoolTenantID: ids.PoolTenant, Platform: b.Platform,
 			CPUMillis: int64(settings.CPUCores) * 1000, MemoryBytes: int64(settings.MemoryGiB) << 30,
 			RequireSandbox: s.cfg.RequireSandbox, AllowTenantBuilders: s.cfg.AllowTenantBuilders,
-		})
-		if !ok {
-			continue
 		}
-		started, err := s.start(ctx, b, node, runtime, settings, now)
-		if err != nil {
+		var (
+			node    domain.BuilderNode
+			started bool
+		)
+		// 指令没有送达的节点（刚断开、心跳尚未过期）在本轮中排除，改选其他构建机。
+		candidates := slices.Clone(nodes)
+		for range len(nodes) {
+			var (
+				runtime string
+				ok      bool
+				err     error
+			)
+			if node, runtime, ok = domain.SelectBuilder(candidates, req); !ok {
+				break
+			}
+			if started, err = s.start(ctx, b, node, runtime, settings, now); err == nil {
+				break
+			}
 			s.logger.WarnContext(ctx, "dispatch image build", "tenant_id", b.TenantID, "build_id", b.ID, "node_id", node.ID, "error", err)
-			continue
+			candidates = slices.DeleteFunc(candidates, func(n domain.BuilderNode) bool { return n.ID == node.ID })
 		}
 		if started {
 			perTenant[b.TenantID]++
@@ -256,10 +302,6 @@ func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, 
 			return err
 		}
 		ttl := time.Duration(settings.TotalTimeoutMinutes)*time.Minute + imageBuildCancelGrace
-		push, _, err := s.registry.IssuePushToken(b.TenantID, img.Key, b.ID, ttl)
-		if err != nil {
-			return err
-		}
 		baseToken, err := s.registry.BuildPullToken(b.TenantID, b.BaseImageRef, b.ID, ttl)
 		if err != nil {
 			return err
@@ -271,11 +313,36 @@ func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, 
 			Limits:         &tunnelv1.Resources{CpuMillis: int64(settings.CPUCores) * 1000, MemoryBytes: int64(settings.MemoryGiB) << 30, DiskBytes: int64(settings.DiskGiB) << 30},
 			TimeoutSeconds: int32(settings.BuildStepTimeout() / time.Second), //nolint:gosec // 平台设置，分钟数有限
 			LogLimitBytes:  settings.LogLimitBytes(), SandboxRuntime: runtime,
-			PushRepository: repo, PushTag: domain.StagingTag(claimed.ID), PushToken: push,
 			MaxAddedBytes: int64(settings.MaxAddedGiB) << 30,
+			Scan:          &tunnelv1.ImageScanConfig{DbRepositories: s.cfg.ScanDBRepositories, JavaDbRepositories: s.cfg.ScanJavaDBRepositories},
 		}
 		if baseToken != "" {
 			msg.BaseAuth = &tunnelv1.RegistryAuth{Server: s.registry.Host(), Token: baseToken}
+		}
+		if dbToken, err := s.registry.ScanDBPullToken(append(slices.Clone(s.cfg.ScanDBRepositories), s.cfg.ScanJavaDBRepositories...), b.ID, ttl); err != nil {
+			return err
+		} else if dbToken != "" {
+			msg.Scan.DbAuth = &tunnelv1.RegistryAuth{Server: s.registry.Host(), Token: dbToken}
+		}
+		if claimed.Trigger == domain.BuildTriggerRescan {
+			// 重新扫描：只拉取已推送的产物（单仓库拉取令牌），不签发推送令牌。
+			tok, err := s.registry.BuildPullToken(b.TenantID, claimed.ImageRef, b.ID, ttl)
+			if err != nil {
+				return err
+			}
+			msg.RescanImage, msg.RescanAuth = claimed.ImageRef, &tunnelv1.RegistryAuth{Server: s.registry.Host(), Token: tok}
+		} else {
+			push, _, err := s.registry.IssuePushToken(b.TenantID, img.Key, b.ID, ttl)
+			if err != nil {
+				return err
+			}
+			msg.PushRepository, msg.PushTag, msg.PushToken = repo, domain.StagingTag(claimed.ID), push
+			// 镜像存储配额（plan 5.3）：构建机按已存放的层去重，新增部分超过剩余配额时在推送前拒绝。
+			if limited, remaining, stored, err := imageStorageHeadroom(ctx, q, b.TenantID); err != nil {
+				return err
+			} else if limited {
+				msg.StorageLimited, msg.StorageRemainingBytes, msg.StoredLayers = true, remaining, stored
+			}
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			TenantID: b.TenantID, ActorType: audit.ActorSystem, ActorID: "image-build", Action: "dispatchCustomImageBuild",
@@ -449,10 +516,14 @@ func recordImageBuildStatus(ctx context.Context, st Store, rec *audit.Recorder, 
 		}
 		r := buildResult{Status: next, Code: truncate(m.GetErrorCode(), 64), Message: truncate(m.GetMessage(), 500)}
 		if next == domain.BuildBuilt {
-			if !digestPattern.MatchString(m.GetImageDigest()) || b.ImageRepository == "" {
+			ref := b.ImageRepository + "@" + m.GetImageDigest()
+			switch {
+			case !digestPattern.MatchString(m.GetImageDigest()) || b.ImageRepository == "":
 				r = buildResult{Status: domain.BuildFailed, Code: domain.BuildErrPublishFailed, Message: "the build machine reported an invalid image digest"}
-			} else {
-				r.ImageRef, r.AddedBytes = b.ImageRepository+"@"+m.GetImageDigest(), max(m.GetAddedBytes(), 0)
+			case b.Trigger == domain.BuildTriggerRescan && ref != b.ImageRef:
+				r = buildResult{Status: domain.BuildFailed, Code: domain.BuildErrPublishFailed, Message: "the build machine scanned a different image"}
+			default:
+				r.ImageRef, r.AddedBytes = ref, max(m.GetAddedBytes(), 0)
 				for i, l := range m.GetLayers() {
 					if i >= 512 || !digestPattern.MatchString(l.GetDigest()) {
 						break
@@ -465,11 +536,15 @@ func recordImageBuildStatus(ctx context.Context, st Store, rec *audit.Recorder, 
 			// 构建机自行取消（例如节点退出）视为失败。
 			r = buildResult{Status: domain.BuildFailed, Code: domain.BuildErrBuilderLost, Message: "the build was interrupted on the build machine"}
 		}
-		_, err = finishImageBuild(ctx, q, rec, b, r, now)
+		out, err := finishImageBuild(ctx, q, rec, b, r, now)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
-		return err
+		if err != nil || out.Status != domain.BuildBuilt {
+			return err
+		}
+		// 推送后在同一事务中判定：存储配额确认、扫描策略、在线验证（CI4）。
+		return gateBuiltImage(ctx, q, rec, out, scanResultFromProto(m.GetScan()), m.GetStrippedFiles(), now)
 	})
 }
 

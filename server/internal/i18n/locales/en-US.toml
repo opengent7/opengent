@@ -159,6 +159,12 @@ other = "The custom image spec is invalid"
 other = "The custom image is still used by instances"
 [error.BUILD_SERVICE_UNAVAILABLE]
 other = "The image build service is not enabled in this deployment"
+[error.IMAGE_NOT_READY]
+other = "The custom image has no ready build for this revision yet"
+[error.IMAGE_SCAN_BLOCKED]
+other = "The latest build was blocked by the vulnerability scan policy; waive it or rescan"
+[error.IMAGE_APPROVAL_REQUIRED]
+other = "The revision must be approved by a tenant admin before it can be published"
 [error.INSTANCE_UNAVAILABLE]
 other = "The instance is not available in its current state"
 

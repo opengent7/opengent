@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -196,10 +197,15 @@ func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) 
 
 const stopTimeout = 30 * time.Second
 
-// CleanupBuild 删除构建容器、构建网络与 resolv.conf（幂等）。
+// CleanupBuild 删除构建容器、冒烟与扫描容器、冒烟镜像、构建网络与 resolv.conf（幂等）。
 func (p *Provider) CleanupBuild(ctx context.Context, buildID string) error {
-	if _, err := p.cli.ContainerRemove(ctx, containerName(buildID), client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-		return fmt.Errorf("remove build %s: %w", buildID, err)
+	for _, name := range []string{containerName(buildID), smokeContainer(buildID), scanContainer(buildID)} {
+		if _, err := p.cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+			return fmt.Errorf("remove build %s: %w", name, err)
+		}
+	}
+	if _, err := p.cli.ImageRemove(ctx, SmokeImageRef(buildID), client.ImageRemoveOptions{Force: true, PruneChildren: true}); err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("remove smoke image of %s: %w", buildID, err)
 	}
 	if p.opts.Egress != nil && p.opts.Egress.PolicyDir != "" {
 		if err := os.Remove(resolvPath(p.opts.Egress.PolicyDir, buildID)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -217,7 +223,7 @@ func (p *Provider) ListBuilds(ctx context.Context) ([]string, error) {
 	}
 	var out []string
 	for _, c := range res.Items {
-		if id := c.Labels[LabelBuild]; id != "" && c.Labels[LabelManaged] == "true" {
+		if id := c.Labels[LabelBuild]; id != "" && c.Labels[LabelManaged] == "true" && !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}

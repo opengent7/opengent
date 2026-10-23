@@ -41,10 +41,11 @@ func NewCustomImageService(s Store, rec *audit.Recorder, buildEnabled bool) *Cus
 	return &CustomImageService{store: s, audit: rec, buildEnabled: buildEnabled}
 }
 
-// CustomImageVerification 是在线验证使用的项目与所有者（CI4 使用）。
+// CustomImageVerification 是在线验证使用的项目、所有者与实例规格（CI4，plan 6.3）。
 type CustomImageVerification struct {
-	ProjectID string `json:"project_id,omitempty"`
-	OwnerID   string `json:"owner_id,omitempty"`
+	ProjectID     string `json:"project_id,omitempty"`
+	OwnerID       string `json:"owner_id,omitempty"`
+	InstanceClass string `json:"instance_class,omitempty"`
 }
 
 // CustomImageView 是镜像与其修订摘要。
@@ -66,6 +67,7 @@ type CustomImageBuildView struct {
 	sqlc.CustomImageBuild
 	Summary  map[string]any
 	Stripped []string
+	Waiver   *CustomImageScanWaiver
 }
 
 // CustomImageBuildPage 是一页构建记录。
@@ -216,7 +218,7 @@ func imageRevisionView(r sqlc.CustomImageRevision) (CustomImageRevisionView, err
 }
 
 func imageBuildView(b sqlc.CustomImageBuild) (CustomImageBuildView, error) {
-	v := CustomImageBuildView{CustomImageBuild: b, Summary: map[string]any{}, Stripped: []string{}}
+	v := CustomImageBuildView{CustomImageBuild: b, Summary: map[string]any{}, Stripped: []string{}, Waiver: scanWaiver(b.ScanWaiver)}
 	if err := json.Unmarshal(b.ScanSummary, &v.Summary); err != nil {
 		return v, fmt.Errorf("decode scan summary of %s: %w", b.ID, err)
 	}
@@ -533,6 +535,9 @@ func (s *CustomImageService) Update(ctx context.Context, id string, in UpdateCus
 // checkVerification 校验验证设置：项目与所有者同时设置或同时为空；项目是镜像可用的项目，所有者是该项目的成员。
 func checkVerification(ctx context.Context, q *sqlc.Queries, tenantID string, img sqlc.CustomImage, v CustomImageVerification) error {
 	if v.ProjectID == "" && v.OwnerID == "" {
+		if v.InstanceClass != "" {
+			return invalidArgument("verification", errors.New("instance_class requires project_id and owner_id"))
+		}
 		return nil
 	}
 	if v.ProjectID == "" || v.OwnerID == "" {
@@ -550,6 +555,10 @@ func checkVerification(ctx context.Context, q *sqlc.Queries, tenantID string, im
 	if errors.Is(err, pgx.ErrNoRows) {
 		return invalidArgument("verification.owner_id", errors.New("the owner must be a member of the project"))
 	}
+	if err != nil || v.InstanceClass == "" {
+		return err
+	}
+	_, err = resolveInstanceClass(ctx, q, tenantID, v.ProjectID, v.InstanceClass)
 	return err
 }
 

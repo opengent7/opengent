@@ -293,27 +293,31 @@ func (q *Queries) CountProjectInstances(ctx context.Context, arg CountProjectIns
 
 const createInstance = `-- name: CreateInstance :one
 INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class,
-                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
-VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12, $13)
+                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level,
+                             custom_image_id, custom_image_build_id)
+VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry
 `
 
 type CreateInstanceParams struct {
-	ID               string
-	TenantID         string
-	ProjectID        string
-	OwnerID          string
-	Name             string
-	TargetID         pgtype.Text
-	InstanceClass    string
-	CpuMillis        int64
-	MemoryBytes      int64
-	DiskBytes        int64
-	RuntimeVersionID string
-	Image            string
-	SandboxLevel     string
+	ID                 string
+	TenantID           string
+	ProjectID          string
+	OwnerID            string
+	Name               string
+	TargetID           pgtype.Text
+	InstanceClass      string
+	CpuMillis          int64
+	MemoryBytes        int64
+	DiskBytes          int64
+	RuntimeVersionID   string
+	Image              string
+	SandboxLevel       string
+	CustomImageID      pgtype.Text
+	CustomImageBuildID pgtype.Text
 }
 
+// custom_image_id / custom_image_build_id 只在实例使用自定义镜像的构建产物时设置（CI4 的验证实例；CI5 的成员实例）。
 func (q *Queries) CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error) {
 	row := q.db.QueryRow(ctx, createInstance,
 		arg.ID,
@@ -329,6 +333,8 @@ func (q *Queries) CreateInstance(ctx context.Context, arg CreateInstanceParams) 
 		arg.RuntimeVersionID,
 		arg.Image,
 		arg.SandboxLevel,
+		arg.CustomImageID,
+		arg.CustomImageBuildID,
 	)
 	var i AgentInstance
 	err := row.Scan(

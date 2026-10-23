@@ -2162,6 +2162,38 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/tenants/{tenant}/image-policy": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 租户镜像策略
+     * @description 自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
+     *     （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
+     *     `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
+     *     项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["getTenantImagePolicy"];
+    /**
+     * 设置租户镜像策略
+     * @description 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
+     *     `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
+     *     完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    put: operations["setTenantImagePolicy"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/tenants/{tenant}/brand-assets": {
     parameters: {
       query?: never;
@@ -5251,6 +5283,33 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/image-build-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 镜像构建设置
+     * @description 超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
+     *     是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
+     *     阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getImageBuildSettings"];
+    /**
+     * 修改镜像构建设置
+     * @description 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    put: operations["updateImageBuildSettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/branding": {
     parameters: {
       query?: never;
@@ -5721,6 +5780,62 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/custom-images/{custom_image}:publish": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 发布修订
+     * @description 把指定修订设为镜像的已发布修订（成员可选、CI5 起实例按它解析构建），弃用的镜像同时恢复为可用。要求：修订不需要审批或已被
+     *     批准（否则 `IMAGE_APPROVAL_REQUIRED`）；修订在仍为 published 的 Runtime 版本上有成功的构建，即通过结构检查、冒烟、漏洞扫描
+     *     （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
+     *     否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
+     *     项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
+     *     `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+     */
+    post: operations["publishCustomImage"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-images/{custom_image}:deprecate": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 弃用镜像
+     * @description 停止新选择：已在使用的实例继续使用，成员不能再选择它（CI5）；再次发布修订会恢复为可用。已弃用时返回 `INVALID_STATE`。
+     *     权限同修改镜像。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     */
+    post: operations["deprecateCustomImage"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/custom-images/{custom_image}/revisions": {
     parameters: {
       query?: never;
@@ -5910,6 +6025,91 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/custom-image-builds/{build}/scan": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 漏洞扫描报告
+     * @description 构建机用 Trivy 扫描规范化后的产物（plan-custom-images.md 6.1）。每条漏洞标明所在层：`base`（Runtime 基础层，属于平台，
+     *     只展示不阻断）或新增层（按租户策略与平台下限判定）。最多保存 3000 条（严重级别高、新增层的在前），`truncated` 表示有省略。
+     *     `severity` 与 `layer` 只筛选返回的明细，不影响 `summary`。扫描报告只对能管理该镜像的角色可见，读取写审计。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    get: operations["getCustomImageBuildScan"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-image-builds/{build}:waive-scan": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 豁免扫描阻断
+     * @description 租户管理员对被扫描策略拒绝（`status = rejected`、`scan_status = blocked`）的构建豁免，必须填写原因；豁免只对这一个构建有效，
+     *     写审计。豁免后构建继续进入在线验证（需要时）或直接成功。扫描失败（漏洞库不可用等）不能豁免，请重新扫描。租户策略或平台下限
+     *     禁止豁免时返回 `PERMISSION_DENIED`（`details.reason = waiver_disabled`）；构建不在可豁免状态时返回 `INVALID_STATE`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+     */
+    post: operations["waiveCustomImageBuildScan"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-image-builds/{build}:rescan": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 重新扫描
+     * @description 用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
+     *     源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
+     *     或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
+     *     构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+     *     `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+     */
+    post: operations["rescanCustomImageBuild"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/custom-image-builds/{build}/logs": {
     parameters: {
       query?: never;
@@ -6051,7 +6251,10 @@ export interface components {
       | "EGRESS_APPROVAL_REQUIRED"
       | "IMAGE_SPEC_INVALID"
       | "IMAGE_IN_USE"
-      | "BUILD_SERVICE_UNAVAILABLE";
+      | "BUILD_SERVICE_UNAVAILABLE"
+      | "IMAGE_NOT_READY"
+      | "IMAGE_SCAN_BLOCKED"
+      | "IMAGE_APPROVAL_REQUIRED";
     ErrorBody: {
       error: {
         /** @example QUOTA_EXCEEDED */
@@ -9459,10 +9662,114 @@ export interface components {
       field: string;
       message: string;
     };
-    /** @description 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置 */
+    /**
+     * @description 在线验证使用的项目、所有者与实例规格（所有者必须是该项目的成员；规格缺省为项目默认规格）；空对象表示未设置。
+     *     没有设置时，项目自用镜像用该项目与构建的发起人验证，租户公用镜像跳过在线验证（只做构建机上的结构检查与冒烟）。
+     */
     CustomImageVerification: {
       project_id?: string;
       owner_id?: string;
+      instance_class?: string;
+    };
+    PublishCustomImageRequest: {
+      revision: number;
+    };
+    WaiveCustomImageBuildScanRequest: {
+      reason: string;
+    };
+    CustomImageScanWaiver: {
+      by: string;
+      reason: string;
+      /** Format: date-time */
+      at: string;
+    };
+    CustomImageVulnerability: {
+      /** @description 漏洞编号（CVE、GHSA 等） */
+      id: string;
+      pkg: string;
+      installed: string;
+      /** @description 修复版本；为空表示没有修复版本 */
+      fixed: string;
+      /** @enum {string} */
+      severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "UNKNOWN";
+      status: string;
+      /**
+       * @description 所在层：Runtime 基础层（不阻断）或新增层
+       * @enum {string}
+       */
+      layer: "base" | "added";
+      target: string;
+      type: string;
+      title: string;
+    };
+    CustomImageScanReport: {
+      build_id: string;
+      /** @enum {string} */
+      scan_status: "pending" | "passed" | "blocked" | "waived" | "failed";
+      /** @description 漏洞库的更新时间 */
+      scan_db_version: string;
+      /** Format: date-time */
+      scanned_at?: string;
+      /**
+       * @description `added` / `base` 是新增层与基础层按严重级别的数量；`blocking` 是触发阻断的新增层漏洞数；`policy` 是判定时的有效策略；
+       *     `db_stale` 表示漏洞库超过 7 天没有更新；`java_db` 为 false 时 jar / war 等没有扫描；扫描失败时 `error` 为原因。
+       */
+      summary: {
+        [key: string]: unknown;
+      };
+      waiver?: components["schemas"]["CustomImageScanWaiver"];
+      total: number;
+      truncated: boolean;
+      vulnerabilities: components["schemas"]["CustomImageVulnerability"][];
+    };
+    ScanPolicy: {
+      /** @enum {string} */
+      block_severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+      block_unfixed: boolean;
+      allow_waiver: boolean;
+    };
+    TenantImagePolicy: {
+      /** @description 项目自用镜像的修订需要租户管理员审批（默认 true） */
+      require_project_approval: boolean;
+      /**
+       * @description 新增层中达到该严重级别的漏洞阻断（默认 CRITICAL）
+       * @enum {string}
+       */
+      scan_block_severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+      /** @description 没有修复版本的漏洞也阻断（默认 false：只阻断有修复版本的） */
+      scan_block_unfixed: boolean;
+      /** @description 允许租户管理员带原因豁免扫描阻断（默认 true） */
+      allow_scan_waiver: boolean;
+    };
+    TenantImagePolicyView: {
+      require_project_approval: boolean;
+      /** @enum {string} */
+      scan_block_severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+      scan_block_unfixed: boolean;
+      allow_scan_waiver: boolean;
+      effective: components["schemas"]["ScanPolicy"];
+      platform_floor: components["schemas"]["ScanPolicy"];
+    };
+    ImageBuildSettings: {
+      max_concurrent_per_tenant: number;
+      build_timeout_minutes: number;
+      total_timeout_minutes: number;
+      cpu_cores: number;
+      memory_gib: number;
+      disk_gib: number;
+      max_added_gib: number;
+      log_mib: number;
+      log_retention_days: number;
+      platforms: ("linux/amd64" | "linux/arm64")[];
+      /** @description 平台下限：为 false 时任何租户都不能豁免扫描阻断 */
+      allow_scan_waiver: boolean;
+      /**
+       * @description 平台下限：租户的阻断阈值不能高于它（NONE 表示允许租户不阻断）
+       * @enum {string}
+       */
+      scan_min_block_severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+      /** @description 平台下限：为 true 时所有租户都阻断没有修复版本的漏洞 */
+      scan_block_unfixed: boolean;
     };
     RegistryToken: {
       /** @description 仓库令牌（JWT） */
@@ -9583,7 +9890,9 @@ export interface components {
       /** @enum {string} */
       trigger: "manual" | "revision" | "runtime_published" | "runtime_blocked" | "rescan";
       /**
-       * @description `built` 表示产物已推送到仓库的 staging 标签（`image_ref` 按 digest），等待扫描与验证后才变为 `succeeded`。
+       * @description 构建机上依次为 `preparing` → `building` → `scanning`（结构检查、setuid 规范化、冒烟与漏洞扫描）→ `publishing`
+       *     （存储配额检查与推送）；推送后控制面按扫描策略判定，需要在线验证时为 `verifying`，全部通过为 `succeeded`（才能发布）。
+       *     `built` 只是推送后、判定前的瞬时状态（CI3 遗留的构建可能停在这里，可重新扫描）。`pruned` 表示产物已回收。
        * @enum {string}
        */
       status:
@@ -9601,8 +9910,11 @@ export interface components {
         | "pruned";
       /**
        * @description 失败原因：`BUILD_TIMEOUT`、`BUILD_FAILED`（构建命令失败）、`PREPARE_FAILED`、`PUBLISH_FAILED`、`BUILDER_LOST`
-       *     （构建机失联）、`QUOTA_EXCEEDED`（本月构建分钟用尽）、`IMAGE_BASE_MODIFIED`（产物没有以基础镜像的层开头）、
-       *     `IMAGE_TOO_LARGE`。
+       *     （构建机失联）、`QUOTA_EXCEEDED`（本月构建分钟用尽，或推送会超出镜像存储配额）、`IMAGE_BASE_MODIFIED`（产物没有以
+       *     基础镜像的层开头）、`IMAGE_TOO_LARGE`、`IMAGE_CONFIG_MODIFIED`（入口、用户、环境变量等镜像配置与基础镜像不同）、
+       *     `IMAGE_PROTECTED_PATH`（修改、删除或遮盖了平台组件，或写入 `/etc/ld.so.preload`）、`IMAGE_USERS_MODIFIED`（root、
+       *     agent、og-runtime 的用户条目被修改或 UID 被占用）、`IMAGE_SMOKE_FAILED`（冒烟检查失败）、`IMAGE_SCAN_BLOCKED`、
+       *     `IMAGE_SCAN_FAILED`、`IMAGE_VERIFICATION_FAILED`（在线验证失败）。
        */
       error_code: string;
       error: string;
@@ -9613,13 +9925,33 @@ export interface components {
        * @description 新增层合计（压缩后）
        */
       added_bytes: number;
-      /** @enum {string} */
+      /**
+       * @description `blocked`：新增层中有达到阈值的漏洞（构建 `rejected`、`error_code = IMAGE_SCAN_BLOCKED`，可豁免或重新扫描）；
+       *     `failed`：扫描失败或漏洞库不可用（构建 `rejected`、`error_code = IMAGE_SCAN_FAILED`，可重新扫描）；`waived`：已豁免。
+       * @enum {string}
+       */
       scan_status: "pending" | "passed" | "blocked" | "waived" | "failed";
+      /** @description 按严重级别的数量（`added` 新增层、`base` 基础层）、触发阻断的数量与判定策略，明细见扫描报告接口 */
       scan_summary: {
         [key: string]: unknown;
       };
-      /** @enum {string} */
+      /** @description 扫描使用的漏洞库更新时间 */
+      scan_db_version?: string;
+      /** Format: date-time */
+      scanned_at?: string;
+      scan_waiver?: components["schemas"]["CustomImageScanWaiver"];
+      /**
+       * @description 在线验证（D-070 泛化）：`running` 表示验证实例在运行（构建为 `verifying`）；`skipped` 表示不需要（Runtime 发布触发的
+       *     自动重建、修订已验证过，或租户公用镜像没有设置验证项目）。
+       * @enum {string}
+       */
       verification_status: "pending" | "skipped" | "running" | "passed" | "failed";
+      /** @description 验证记录 ID（验证实例的报告） */
+      verification_id?: string;
+      /** @description 重新扫描的源构建 */
+      source_build_id?: string;
+      /** @description 成功后在仓库中打的排查标签（r<修订>-<Runtime 版本>-<架构>）；实例只按 digest 引用 */
+      image_tag?: string;
       /** @description 规范化时去掉 setuid / setgid 位或文件能力的文件 */
       stripped_files: string[];
       /** Format: int64 */
@@ -14460,6 +14792,110 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  getTenantImagePolicy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 租户镜像策略 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "require_project_approval": true,
+           *       "scan_block_severity": "HIGH",
+           *       "scan_block_unfixed": false,
+           *       "allow_scan_waiver": true,
+           *       "effective": {
+           *         "block_severity": "HIGH",
+           *         "block_unfixed": false,
+           *         "allow_waiver": true
+           *       },
+           *       "platform_floor": {
+           *         "block_severity": "CRITICAL",
+           *         "block_unfixed": false,
+           *         "allow_waiver": true
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["TenantImagePolicyView"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  setTenantImagePolicy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "require_project_approval": true,
+         *       "scan_block_severity": "HIGH",
+         *       "scan_block_unfixed": false,
+         *       "allow_scan_waiver": true
+         *     }
+         */
+        "application/json": components["schemas"]["TenantImagePolicy"];
+      };
+    };
+    responses: {
+      /** @description 修改后的租户镜像策略 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "require_project_approval": true,
+           *       "scan_block_severity": "HIGH",
+           *       "scan_block_unfixed": false,
+           *       "allow_scan_waiver": true,
+           *       "effective": {
+           *         "block_severity": "HIGH",
+           *         "block_unfixed": false,
+           *         "allow_waiver": true
+           *       },
+           *       "platform_floor": {
+           *         "block_severity": "CRITICAL",
+           *         "block_unfixed": false,
+           *         "allow_waiver": true
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["TenantImagePolicyView"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   createTenantBrandAsset: {
@@ -22084,6 +22520,115 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  getImageBuildSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 镜像构建设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "max_concurrent_per_tenant": 1,
+           *       "build_timeout_minutes": 30,
+           *       "total_timeout_minutes": 45,
+           *       "cpu_cores": 2,
+           *       "memory_gib": 4,
+           *       "disk_gib": 20,
+           *       "max_added_gib": 4,
+           *       "log_mib": 10,
+           *       "log_retention_days": 30,
+           *       "platforms": [
+           *         "linux/amd64"
+           *       ],
+           *       "allow_scan_waiver": true,
+           *       "scan_min_block_severity": "CRITICAL",
+           *       "scan_block_unfixed": false
+           *     }
+           */
+          "application/json": components["schemas"]["ImageBuildSettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateImageBuildSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "max_concurrent_per_tenant": 1,
+         *       "build_timeout_minutes": 30,
+         *       "total_timeout_minutes": 45,
+         *       "cpu_cores": 2,
+         *       "memory_gib": 4,
+         *       "disk_gib": 20,
+         *       "max_added_gib": 4,
+         *       "log_mib": 10,
+         *       "log_retention_days": 30,
+         *       "platforms": [
+         *         "linux/amd64"
+         *       ],
+         *       "allow_scan_waiver": true,
+         *       "scan_min_block_severity": "CRITICAL",
+         *       "scan_block_unfixed": false
+         *     }
+         */
+        "application/json": components["schemas"]["ImageBuildSettings"];
+      };
+    };
+    responses: {
+      /** @description 修改后的镜像构建设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "max_concurrent_per_tenant": 1,
+           *       "build_timeout_minutes": 30,
+           *       "total_timeout_minutes": 45,
+           *       "cpu_cores": 2,
+           *       "memory_gib": 4,
+           *       "disk_gib": 20,
+           *       "max_added_gib": 4,
+           *       "log_mib": 10,
+           *       "log_retention_days": 30,
+           *       "platforms": [
+           *         "linux/amd64"
+           *       ],
+           *       "allow_scan_waiver": true,
+           *       "scan_min_block_severity": "CRITICAL",
+           *       "scan_block_unfixed": false
+           *     }
+           */
+          "application/json": components["schemas"]["ImageBuildSettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
   getPublicBranding: {
     parameters: {
       query?: never;
@@ -23322,6 +23867,116 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  publishCustomImage: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "revision": 2
+         *     }
+         */
+        "application/json": components["schemas"]["PublishCustomImageRequest"];
+      };
+    };
+    responses: {
+      /** @description 已发布 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "key": "java-21",
+           *       "name": "Java 21",
+           *       "description": "JDK 21 与 PostgreSQL 客户端",
+           *       "scope": "tenant",
+           *       "status": "active",
+           *       "published_revision": 2,
+           *       "latest_revision": 2,
+           *       "pending_revisions": 0,
+           *       "auto_rebuild": true,
+           *       "allowed_project_ids": [],
+           *       "verification": {},
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z",
+           *       "updated_at": "2026-10-23T10:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImage"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  deprecateCustomImage: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        custom_image: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已弃用 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "key": "java-21",
+           *       "name": "Java 21",
+           *       "description": "JDK 21 与 PostgreSQL 客户端",
+           *       "scope": "tenant",
+           *       "status": "deprecated",
+           *       "published_revision": 2,
+           *       "latest_revision": 2,
+           *       "pending_revisions": 0,
+           *       "auto_rebuild": true,
+           *       "allowed_project_ids": [],
+           *       "verification": {},
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z",
+           *       "updated_at": "2026-10-23T10:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImage"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
   listCustomImageRevisions: {
     parameters: {
       query?: never;
@@ -23772,6 +24427,235 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  getCustomImageBuildScan: {
+    parameters: {
+      query?: {
+        severity?: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "UNKNOWN";
+        layer?: "base" | "added";
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 扫描报告 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "build_id": "cib_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "scan_status": "blocked",
+           *       "scan_db_version": "2026-10-23T07:12:39Z",
+           *       "scanned_at": "2026-10-23T08:05:00Z",
+           *       "summary": {
+           *         "added": {
+           *           "CRITICAL": 1,
+           *           "HIGH": 0,
+           *           "MEDIUM": 0,
+           *           "LOW": 0,
+           *           "UNKNOWN": 0
+           *         },
+           *         "base": {
+           *           "CRITICAL": 0,
+           *           "HIGH": 3,
+           *           "MEDIUM": 12,
+           *           "LOW": 40,
+           *           "UNKNOWN": 1
+           *         },
+           *         "blocking": 1,
+           *         "policy": {
+           *           "block_severity": "CRITICAL",
+           *           "block_unfixed": false,
+           *           "allow_waiver": true
+           *         }
+           *       },
+           *       "total": 57,
+           *       "truncated": false,
+           *       "vulnerabilities": [
+           *         {
+           *           "id": "CVE-2019-10744",
+           *           "pkg": "lodash",
+           *           "installed": "4.17.11",
+           *           "fixed": "4.17.12",
+           *           "severity": "CRITICAL",
+           *           "status": "fixed",
+           *           "layer": "added",
+           *           "target": "Node.js",
+           *           "type": "node-pkg",
+           *           "title": "nodejs-lodash: prototype pollution in defaultsDeep function"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageScanReport"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  waiveCustomImageBuildScan: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "reason": "内网工具，lodash 只在构建脚本中使用，已评估"
+         *     }
+         */
+        "application/json": components["schemas"]["WaiveCustomImageBuildScanRequest"];
+      };
+    };
+    responses: {
+      /** @description 已豁免 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "cib_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision": 1,
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "base_image_ref": "registry.example.com/opengent/runtime@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315",
+           *       "platform": "linux/amd64",
+           *       "trigger": "manual",
+           *       "status": "succeeded",
+           *       "error_code": "",
+           *       "error": "",
+           *       "image_ref": "registry.example.com/opengent/t-01j9z3k6x8q2w5e7r9t1y3u5i7/java-21@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+           *       "added_bytes": 73400320,
+           *       "scan_status": "waived",
+           *       "scan_summary": {
+           *         "added": {
+           *           "CRITICAL": 1,
+           *           "HIGH": 0,
+           *           "MEDIUM": 2,
+           *           "LOW": 0,
+           *           "UNKNOWN": 0
+           *         },
+           *         "blocking": 1
+           *       },
+           *       "scan_db_version": "2026-10-23T07:12:39Z",
+           *       "scan_waiver": {
+           *         "by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "reason": "内网工具，已评估",
+           *         "at": "2026-10-23T09:00:00Z"
+           *       },
+           *       "verification_status": "passed",
+           *       "stripped_files": [],
+           *       "log_bytes": 20480,
+           *       "log_truncated": false,
+           *       "build_seconds": 312,
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z",
+           *       "updated_at": "2026-10-23T09:05:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageBuild"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  rescanCustomImageBuild: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已排队 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "cib_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision": 1,
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "base_image_ref": "registry.example.com/opengent/runtime@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315",
+           *       "platform": "linux/amd64",
+           *       "trigger": "rescan",
+           *       "status": "queued",
+           *       "error_code": "",
+           *       "error": "",
+           *       "image_ref": "registry.example.com/opengent/t-01j9z3k6x8q2w5e7r9t1y3u5i7/java-21@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+           *       "added_bytes": 73400320,
+           *       "scan_status": "pending",
+           *       "scan_summary": {
+           *         "added": {
+           *           "CRITICAL": 1,
+           *           "HIGH": 0,
+           *           "MEDIUM": 2,
+           *           "LOW": 0,
+           *           "UNKNOWN": 0
+           *         },
+           *         "blocking": 1
+           *       },
+           *       "scan_db_version": "2026-10-23T07:12:39Z",
+           *       "source_build_id": "cib_01j9z3k6x8q2w5e7r9t1y3u5i6",
+           *       "verification_status": "pending",
+           *       "stripped_files": [],
+           *       "log_bytes": 20480,
+           *       "log_truncated": false,
+           *       "build_seconds": 312,
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z",
+           *       "updated_at": "2026-10-23T09:05:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageBuild"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   getCustomImageBuildLogs: {

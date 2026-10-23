@@ -1019,16 +1019,16 @@ func (e CustomImageStatus) Valid() bool {
 
 // Defines values for CustomImageBuildPlatform.
 const (
-	Linuxamd64 CustomImageBuildPlatform = "linux/amd64"
-	Linuxarm64 CustomImageBuildPlatform = "linux/arm64"
+	CustomImageBuildPlatformLinuxamd64 CustomImageBuildPlatform = "linux/amd64"
+	CustomImageBuildPlatformLinuxarm64 CustomImageBuildPlatform = "linux/arm64"
 )
 
 // Valid indicates whether the value is a known member of the CustomImageBuildPlatform enum.
 func (e CustomImageBuildPlatform) Valid() bool {
 	switch e {
-	case Linuxamd64:
+	case CustomImageBuildPlatformLinuxamd64:
 		return true
-	case Linuxarm64:
+	case CustomImageBuildPlatformLinuxarm64:
 		return true
 	default:
 		return false
@@ -1188,6 +1188,78 @@ func (e CustomImageRevisionApprovalStatus) Valid() bool {
 	}
 }
 
+// Defines values for CustomImageScanReportScanStatus.
+const (
+	CustomImageScanReportScanStatusBlocked CustomImageScanReportScanStatus = "blocked"
+	CustomImageScanReportScanStatusFailed  CustomImageScanReportScanStatus = "failed"
+	CustomImageScanReportScanStatusPassed  CustomImageScanReportScanStatus = "passed"
+	CustomImageScanReportScanStatusPending CustomImageScanReportScanStatus = "pending"
+	CustomImageScanReportScanStatusWaived  CustomImageScanReportScanStatus = "waived"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageScanReportScanStatus enum.
+func (e CustomImageScanReportScanStatus) Valid() bool {
+	switch e {
+	case CustomImageScanReportScanStatusBlocked:
+		return true
+	case CustomImageScanReportScanStatusFailed:
+		return true
+	case CustomImageScanReportScanStatusPassed:
+		return true
+	case CustomImageScanReportScanStatusPending:
+		return true
+	case CustomImageScanReportScanStatusWaived:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CustomImageVulnerabilityLayer.
+const (
+	CustomImageVulnerabilityLayerAdded CustomImageVulnerabilityLayer = "added"
+	CustomImageVulnerabilityLayerBase  CustomImageVulnerabilityLayer = "base"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageVulnerabilityLayer enum.
+func (e CustomImageVulnerabilityLayer) Valid() bool {
+	switch e {
+	case CustomImageVulnerabilityLayerAdded:
+		return true
+	case CustomImageVulnerabilityLayerBase:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CustomImageVulnerabilitySeverity.
+const (
+	CustomImageVulnerabilitySeverityCRITICAL CustomImageVulnerabilitySeverity = "CRITICAL"
+	CustomImageVulnerabilitySeverityHIGH     CustomImageVulnerabilitySeverity = "HIGH"
+	CustomImageVulnerabilitySeverityLOW      CustomImageVulnerabilitySeverity = "LOW"
+	CustomImageVulnerabilitySeverityMEDIUM   CustomImageVulnerabilitySeverity = "MEDIUM"
+	CustomImageVulnerabilitySeverityUNKNOWN  CustomImageVulnerabilitySeverity = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageVulnerabilitySeverity enum.
+func (e CustomImageVulnerabilitySeverity) Valid() bool {
+	switch e {
+	case CustomImageVulnerabilitySeverityCRITICAL:
+		return true
+	case CustomImageVulnerabilitySeverityHIGH:
+		return true
+	case CustomImageVulnerabilitySeverityLOW:
+		return true
+	case CustomImageVulnerabilitySeverityMEDIUM:
+		return true
+	case CustomImageVulnerabilitySeverityUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DesktopChannel.
 const (
 	DesktopChannelBeta   DesktopChannel = "beta"
@@ -1329,6 +1401,51 @@ func (e EgressRuleRequestStatus) Valid() bool {
 	case EgressRuleRequestStatusPending:
 		return true
 	case EgressRuleRequestStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImageBuildSettingsPlatforms.
+const (
+	ImageBuildSettingsPlatformsLinuxamd64 ImageBuildSettingsPlatforms = "linux/amd64"
+	ImageBuildSettingsPlatformsLinuxarm64 ImageBuildSettingsPlatforms = "linux/arm64"
+)
+
+// Valid indicates whether the value is a known member of the ImageBuildSettingsPlatforms enum.
+func (e ImageBuildSettingsPlatforms) Valid() bool {
+	switch e {
+	case ImageBuildSettingsPlatformsLinuxamd64:
+		return true
+	case ImageBuildSettingsPlatformsLinuxarm64:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImageBuildSettingsScanMinBlockSeverity.
+const (
+	ImageBuildSettingsScanMinBlockSeverityCRITICAL ImageBuildSettingsScanMinBlockSeverity = "CRITICAL"
+	ImageBuildSettingsScanMinBlockSeverityHIGH     ImageBuildSettingsScanMinBlockSeverity = "HIGH"
+	ImageBuildSettingsScanMinBlockSeverityLOW      ImageBuildSettingsScanMinBlockSeverity = "LOW"
+	ImageBuildSettingsScanMinBlockSeverityMEDIUM   ImageBuildSettingsScanMinBlockSeverity = "MEDIUM"
+	ImageBuildSettingsScanMinBlockSeverityNONE     ImageBuildSettingsScanMinBlockSeverity = "NONE"
+)
+
+// Valid indicates whether the value is a known member of the ImageBuildSettingsScanMinBlockSeverity enum.
+func (e ImageBuildSettingsScanMinBlockSeverity) Valid() bool {
+	switch e {
+	case ImageBuildSettingsScanMinBlockSeverityCRITICAL:
+		return true
+	case ImageBuildSettingsScanMinBlockSeverityHIGH:
+		return true
+	case ImageBuildSettingsScanMinBlockSeverityLOW:
+		return true
+	case ImageBuildSettingsScanMinBlockSeverityMEDIUM:
+		return true
+	case ImageBuildSettingsScanMinBlockSeverityNONE:
 		return true
 	default:
 		return false
@@ -3387,6 +3504,33 @@ func (e SandboxTemplateStatus) Valid() bool {
 	}
 }
 
+// Defines values for ScanPolicyBlockSeverity.
+const (
+	ScanPolicyBlockSeverityCRITICAL ScanPolicyBlockSeverity = "CRITICAL"
+	ScanPolicyBlockSeverityHIGH     ScanPolicyBlockSeverity = "HIGH"
+	ScanPolicyBlockSeverityLOW      ScanPolicyBlockSeverity = "LOW"
+	ScanPolicyBlockSeverityMEDIUM   ScanPolicyBlockSeverity = "MEDIUM"
+	ScanPolicyBlockSeverityNONE     ScanPolicyBlockSeverity = "NONE"
+)
+
+// Valid indicates whether the value is a known member of the ScanPolicyBlockSeverity enum.
+func (e ScanPolicyBlockSeverity) Valid() bool {
+	switch e {
+	case ScanPolicyBlockSeverityCRITICAL:
+		return true
+	case ScanPolicyBlockSeverityHIGH:
+		return true
+	case ScanPolicyBlockSeverityLOW:
+		return true
+	case ScanPolicyBlockSeverityMEDIUM:
+		return true
+	case ScanPolicyBlockSeverityNONE:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SecretScope.
 const (
 	SecretScopeProject SecretScope = "project"
@@ -3945,6 +4089,60 @@ func (e TenantDomainStatus) Valid() bool {
 	case TenantDomainStatusPending:
 		return true
 	case TenantDomainStatusVerified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantImagePolicyScanBlockSeverity.
+const (
+	TenantImagePolicyScanBlockSeverityCRITICAL TenantImagePolicyScanBlockSeverity = "CRITICAL"
+	TenantImagePolicyScanBlockSeverityHIGH     TenantImagePolicyScanBlockSeverity = "HIGH"
+	TenantImagePolicyScanBlockSeverityLOW      TenantImagePolicyScanBlockSeverity = "LOW"
+	TenantImagePolicyScanBlockSeverityMEDIUM   TenantImagePolicyScanBlockSeverity = "MEDIUM"
+	TenantImagePolicyScanBlockSeverityNONE     TenantImagePolicyScanBlockSeverity = "NONE"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyScanBlockSeverity enum.
+func (e TenantImagePolicyScanBlockSeverity) Valid() bool {
+	switch e {
+	case TenantImagePolicyScanBlockSeverityCRITICAL:
+		return true
+	case TenantImagePolicyScanBlockSeverityHIGH:
+		return true
+	case TenantImagePolicyScanBlockSeverityLOW:
+		return true
+	case TenantImagePolicyScanBlockSeverityMEDIUM:
+		return true
+	case TenantImagePolicyScanBlockSeverityNONE:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantImagePolicyViewScanBlockSeverity.
+const (
+	TenantImagePolicyViewScanBlockSeverityCRITICAL TenantImagePolicyViewScanBlockSeverity = "CRITICAL"
+	TenantImagePolicyViewScanBlockSeverityHIGH     TenantImagePolicyViewScanBlockSeverity = "HIGH"
+	TenantImagePolicyViewScanBlockSeverityLOW      TenantImagePolicyViewScanBlockSeverity = "LOW"
+	TenantImagePolicyViewScanBlockSeverityMEDIUM   TenantImagePolicyViewScanBlockSeverity = "MEDIUM"
+	TenantImagePolicyViewScanBlockSeverityNONE     TenantImagePolicyViewScanBlockSeverity = "NONE"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyViewScanBlockSeverity enum.
+func (e TenantImagePolicyViewScanBlockSeverity) Valid() bool {
+	switch e {
+	case TenantImagePolicyViewScanBlockSeverityCRITICAL:
+		return true
+	case TenantImagePolicyViewScanBlockSeverityHIGH:
+		return true
+	case TenantImagePolicyViewScanBlockSeverityLOW:
+		return true
+	case TenantImagePolicyViewScanBlockSeverityMEDIUM:
+		return true
+	case TenantImagePolicyViewScanBlockSeverityNONE:
 		return true
 	default:
 		return false
@@ -4737,6 +4935,51 @@ func (e ListBreakGlassGrantsParamsKind) Valid() bool {
 	case ListBreakGlassGrantsParamsKindBreakGlass:
 		return true
 	case ListBreakGlassGrantsParamsKindShare:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetCustomImageBuildScanParamsSeverity.
+const (
+	GetCustomImageBuildScanParamsSeverityCRITICAL GetCustomImageBuildScanParamsSeverity = "CRITICAL"
+	GetCustomImageBuildScanParamsSeverityHIGH     GetCustomImageBuildScanParamsSeverity = "HIGH"
+	GetCustomImageBuildScanParamsSeverityLOW      GetCustomImageBuildScanParamsSeverity = "LOW"
+	GetCustomImageBuildScanParamsSeverityMEDIUM   GetCustomImageBuildScanParamsSeverity = "MEDIUM"
+	GetCustomImageBuildScanParamsSeverityUNKNOWN  GetCustomImageBuildScanParamsSeverity = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the GetCustomImageBuildScanParamsSeverity enum.
+func (e GetCustomImageBuildScanParamsSeverity) Valid() bool {
+	switch e {
+	case GetCustomImageBuildScanParamsSeverityCRITICAL:
+		return true
+	case GetCustomImageBuildScanParamsSeverityHIGH:
+		return true
+	case GetCustomImageBuildScanParamsSeverityLOW:
+		return true
+	case GetCustomImageBuildScanParamsSeverityMEDIUM:
+		return true
+	case GetCustomImageBuildScanParamsSeverityUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetCustomImageBuildScanParamsLayer.
+const (
+	GetCustomImageBuildScanParamsLayerAdded GetCustomImageBuildScanParamsLayer = "added"
+	GetCustomImageBuildScanParamsLayerBase  GetCustomImageBuildScanParamsLayer = "base"
+)
+
+// Valid indicates whether the value is a known member of the GetCustomImageBuildScanParamsLayer enum.
+func (e GetCustomImageBuildScanParamsLayer) Valid() bool {
+	switch e {
+	case GetCustomImageBuildScanParamsLayerAdded:
+		return true
+	case GetCustomImageBuildScanParamsLayerBase:
 		return true
 	default:
 		return false
@@ -6078,7 +6321,8 @@ type CustomImage struct {
 	Status            CustomImageStatus `json:"status"`
 	UpdatedAt         time.Time         `json:"updated_at"`
 
-	// Verification 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置
+	// Verification 在线验证使用的项目、所有者与实例规格（所有者必须是该项目的成员；规格缺省为项目默认规格）；空对象表示未设置。
+	// 没有设置时，项目自用镜像用该项目与构建的发起人验证，租户公用镜像跳过在线验证（只做构建机上的结构检查与冒烟）。
 	Verification CustomImageVerification `json:"verification"`
 }
 
@@ -6104,47 +6348,78 @@ type CustomImageBuild struct {
 	Error         string    `json:"error"`
 
 	// ErrorCode 失败原因：`BUILD_TIMEOUT`、`BUILD_FAILED`（构建命令失败）、`PREPARE_FAILED`、`PUBLISH_FAILED`、`BUILDER_LOST`
-	// （构建机失联）、`QUOTA_EXCEEDED`（本月构建分钟用尽）、`IMAGE_BASE_MODIFIED`（产物没有以基础镜像的层开头）、
-	// `IMAGE_TOO_LARGE`。
+	// （构建机失联）、`QUOTA_EXCEEDED`（本月构建分钟用尽，或推送会超出镜像存储配额）、`IMAGE_BASE_MODIFIED`（产物没有以
+	// 基础镜像的层开头）、`IMAGE_TOO_LARGE`、`IMAGE_CONFIG_MODIFIED`（入口、用户、环境变量等镜像配置与基础镜像不同）、
+	// `IMAGE_PROTECTED_PATH`（修改、删除或遮盖了平台组件，或写入 `/etc/ld.so.preload`）、`IMAGE_USERS_MODIFIED`（root、
+	// agent、og-runtime 的用户条目被修改或 UID 被占用）、`IMAGE_SMOKE_FAILED`（冒烟检查失败）、`IMAGE_SCAN_BLOCKED`、
+	// `IMAGE_SCAN_FAILED`、`IMAGE_VERIFICATION_FAILED`（在线验证失败）。
 	ErrorCode  string     `json:"error_code"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	Id         string     `json:"id"`
 
 	// ImageRef 产物镜像（按 digest）；未成功时为空
-	ImageRef         string                     `json:"image_ref"`
-	LogBytes         int64                      `json:"log_bytes"`
-	LogTruncated     bool                       `json:"log_truncated"`
-	Platform         CustomImageBuildPlatform   `json:"platform"`
-	ProjectId        *string                    `json:"project_id,omitempty"`
-	Revision         int                        `json:"revision"`
-	RuntimeVersionId string                     `json:"runtime_version_id"`
-	ScanStatus       CustomImageBuildScanStatus `json:"scan_status"`
-	ScanSummary      map[string]interface{}     `json:"scan_summary"`
-	StartedAt        *time.Time                 `json:"started_at,omitempty"`
+	ImageRef string `json:"image_ref"`
 
-	// Status `built` 表示产物已推送到仓库的 staging 标签（`image_ref` 按 digest），等待扫描与验证后才变为 `succeeded`。
+	// ImageTag 成功后在仓库中打的排查标签（r<修订>-<Runtime 版本>-<架构>）；实例只按 digest 引用
+	ImageTag         *string                  `json:"image_tag,omitempty"`
+	LogBytes         int64                    `json:"log_bytes"`
+	LogTruncated     bool                     `json:"log_truncated"`
+	Platform         CustomImageBuildPlatform `json:"platform"`
+	ProjectId        *string                  `json:"project_id,omitempty"`
+	Revision         int                      `json:"revision"`
+	RuntimeVersionId string                   `json:"runtime_version_id"`
+
+	// ScanDbVersion 扫描使用的漏洞库更新时间
+	ScanDbVersion *string `json:"scan_db_version,omitempty"`
+
+	// ScanStatus `blocked`：新增层中有达到阈值的漏洞（构建 `rejected`、`error_code = IMAGE_SCAN_BLOCKED`，可豁免或重新扫描）；
+	// `failed`：扫描失败或漏洞库不可用（构建 `rejected`、`error_code = IMAGE_SCAN_FAILED`，可重新扫描）；`waived`：已豁免。
+	ScanStatus CustomImageBuildScanStatus `json:"scan_status"`
+
+	// ScanSummary 按严重级别的数量（`added` 新增层、`base` 基础层）、触发阻断的数量与判定策略，明细见扫描报告接口
+	ScanSummary map[string]interface{} `json:"scan_summary"`
+	ScanWaiver  *CustomImageScanWaiver `json:"scan_waiver,omitempty"`
+	ScannedAt   *time.Time             `json:"scanned_at,omitempty"`
+
+	// SourceBuildId 重新扫描的源构建
+	SourceBuildId *string    `json:"source_build_id,omitempty"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+
+	// Status 构建机上依次为 `preparing` → `building` → `scanning`（结构检查、setuid 规范化、冒烟与漏洞扫描）→ `publishing`
+	// （存储配额检查与推送）；推送后控制面按扫描策略判定，需要在线验证时为 `verifying`，全部通过为 `succeeded`（才能发布）。
+	// `built` 只是推送后、判定前的瞬时状态（CI3 遗留的构建可能停在这里，可重新扫描）。`pruned` 表示产物已回收。
 	Status CustomImageBuildStatus `json:"status"`
 
 	// StrippedFiles 规范化时去掉 setuid / setgid 位或文件能力的文件
-	StrippedFiles      []string                           `json:"stripped_files"`
-	Trigger            CustomImageBuildTrigger            `json:"trigger"`
-	UpdatedAt          time.Time                          `json:"updated_at"`
+	StrippedFiles []string                `json:"stripped_files"`
+	Trigger       CustomImageBuildTrigger `json:"trigger"`
+	UpdatedAt     time.Time               `json:"updated_at"`
+
+	// VerificationId 验证记录 ID（验证实例的报告）
+	VerificationId *string `json:"verification_id,omitempty"`
+
+	// VerificationStatus 在线验证（D-070 泛化）：`running` 表示验证实例在运行（构建为 `verifying`）；`skipped` 表示不需要（Runtime 发布触发的
+	// 自动重建、修订已验证过，或租户公用镜像没有设置验证项目）。
 	VerificationStatus CustomImageBuildVerificationStatus `json:"verification_status"`
 }
 
 // CustomImageBuildPlatform defines model for CustomImageBuild.Platform.
 type CustomImageBuildPlatform string
 
-// CustomImageBuildScanStatus defines model for CustomImageBuild.ScanStatus.
+// CustomImageBuildScanStatus `blocked`：新增层中有达到阈值的漏洞（构建 `rejected`、`error_code = IMAGE_SCAN_BLOCKED`，可豁免或重新扫描）；
+// `failed`：扫描失败或漏洞库不可用（构建 `rejected`、`error_code = IMAGE_SCAN_FAILED`，可重新扫描）；`waived`：已豁免。
 type CustomImageBuildScanStatus string
 
-// CustomImageBuildStatus `built` 表示产物已推送到仓库的 staging 标签（`image_ref` 按 digest），等待扫描与验证后才变为 `succeeded`。
+// CustomImageBuildStatus 构建机上依次为 `preparing` → `building` → `scanning`（结构检查、setuid 规范化、冒烟与漏洞扫描）→ `publishing`
+// （存储配额检查与推送）；推送后控制面按扫描策略判定，需要在线验证时为 `verifying`，全部通过为 `succeeded`（才能发布）。
+// `built` 只是推送后、判定前的瞬时状态（CI3 遗留的构建可能停在这里，可重新扫描）。`pruned` 表示产物已回收。
 type CustomImageBuildStatus string
 
 // CustomImageBuildTrigger defines model for CustomImageBuild.Trigger.
 type CustomImageBuildTrigger string
 
-// CustomImageBuildVerificationStatus defines model for CustomImageBuild.VerificationStatus.
+// CustomImageBuildVerificationStatus 在线验证（D-070 泛化）：`running` 表示验证实例在运行（构建为 `verifying`）；`skipped` 表示不需要（Runtime 发布触发的
+// 自动重建、修订已验证过，或租户公用镜像没有设置验证项目）。
 type CustomImageBuildVerificationStatus string
 
 // CustomImageBuildList defines model for CustomImageBuildList.
@@ -6222,6 +6497,34 @@ type CustomImageRevisionList struct {
 	Items []CustomImageRevision `json:"items"`
 }
 
+// CustomImageScanReport defines model for CustomImageScanReport.
+type CustomImageScanReport struct {
+	BuildId string `json:"build_id"`
+
+	// ScanDbVersion 漏洞库的更新时间
+	ScanDbVersion string                          `json:"scan_db_version"`
+	ScanStatus    CustomImageScanReportScanStatus `json:"scan_status"`
+	ScannedAt     *time.Time                      `json:"scanned_at,omitempty"`
+
+	// Summary `added` / `base` 是新增层与基础层按严重级别的数量；`blocking` 是触发阻断的新增层漏洞数；`policy` 是判定时的有效策略；
+	// `db_stale` 表示漏洞库超过 7 天没有更新；`java_db` 为 false 时 jar / war 等没有扫描；扫描失败时 `error` 为原因。
+	Summary         map[string]interface{}     `json:"summary"`
+	Total           int                        `json:"total"`
+	Truncated       bool                       `json:"truncated"`
+	Vulnerabilities []CustomImageVulnerability `json:"vulnerabilities"`
+	Waiver          *CustomImageScanWaiver     `json:"waiver,omitempty"`
+}
+
+// CustomImageScanReportScanStatus defines model for CustomImageScanReport.ScanStatus.
+type CustomImageScanReportScanStatus string
+
+// CustomImageScanWaiver defines model for CustomImageScanWaiver.
+type CustomImageScanWaiver struct {
+	At     time.Time `json:"at"`
+	By     string    `json:"by"`
+	Reason string    `json:"reason"`
+}
+
 // CustomImageSpec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
 // 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
 type CustomImageSpec struct {
@@ -6257,11 +6560,38 @@ type CustomImageSpecViolation struct {
 	Message string `json:"message"`
 }
 
-// CustomImageVerification 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置
+// CustomImageVerification 在线验证使用的项目、所有者与实例规格（所有者必须是该项目的成员；规格缺省为项目默认规格）；空对象表示未设置。
+// 没有设置时，项目自用镜像用该项目与构建的发起人验证，租户公用镜像跳过在线验证（只做构建机上的结构检查与冒烟）。
 type CustomImageVerification struct {
-	OwnerId   *string `json:"owner_id,omitempty"`
-	ProjectId *string `json:"project_id,omitempty"`
+	InstanceClass *string `json:"instance_class,omitempty"`
+	OwnerId       *string `json:"owner_id,omitempty"`
+	ProjectId     *string `json:"project_id,omitempty"`
 }
+
+// CustomImageVulnerability defines model for CustomImageVulnerability.
+type CustomImageVulnerability struct {
+	// Fixed 修复版本；为空表示没有修复版本
+	Fixed string `json:"fixed"`
+
+	// Id 漏洞编号（CVE、GHSA 等）
+	Id        string `json:"id"`
+	Installed string `json:"installed"`
+
+	// Layer 所在层：Runtime 基础层（不阻断）或新增层
+	Layer    CustomImageVulnerabilityLayer    `json:"layer"`
+	Pkg      string                           `json:"pkg"`
+	Severity CustomImageVulnerabilitySeverity `json:"severity"`
+	Status   string                           `json:"status"`
+	Target   string                           `json:"target"`
+	Title    string                           `json:"title"`
+	Type     string                           `json:"type"`
+}
+
+// CustomImageVulnerabilityLayer 所在层：Runtime 基础层（不阻断）或新增层
+type CustomImageVulnerabilityLayer string
+
+// CustomImageVulnerabilitySeverity defines model for CustomImageVulnerability.Severity.
+type CustomImageVulnerabilitySeverity string
 
 // DailyUsage defines model for DailyUsage.
 type DailyUsage struct {
@@ -6556,6 +6886,34 @@ type GitPackageSource struct {
 	// Url HTTPS 仓库地址
 	Url string `json:"url"`
 }
+
+// ImageBuildSettings defines model for ImageBuildSettings.
+type ImageBuildSettings struct {
+	// AllowScanWaiver 平台下限：为 false 时任何租户都不能豁免扫描阻断
+	AllowScanWaiver        bool                          `json:"allow_scan_waiver"`
+	BuildTimeoutMinutes    int                           `json:"build_timeout_minutes"`
+	CpuCores               int                           `json:"cpu_cores"`
+	DiskGib                int                           `json:"disk_gib"`
+	LogMib                 int                           `json:"log_mib"`
+	LogRetentionDays       int                           `json:"log_retention_days"`
+	MaxAddedGib            int                           `json:"max_added_gib"`
+	MaxConcurrentPerTenant int                           `json:"max_concurrent_per_tenant"`
+	MemoryGib              int                           `json:"memory_gib"`
+	Platforms              []ImageBuildSettingsPlatforms `json:"platforms"`
+
+	// ScanBlockUnfixed 平台下限：为 true 时所有租户都阻断没有修复版本的漏洞
+	ScanBlockUnfixed bool `json:"scan_block_unfixed"`
+
+	// ScanMinBlockSeverity 平台下限：租户的阻断阈值不能高于它（NONE 表示允许租户不阻断）
+	ScanMinBlockSeverity ImageBuildSettingsScanMinBlockSeverity `json:"scan_min_block_severity"`
+	TotalTimeoutMinutes  int                                    `json:"total_timeout_minutes"`
+}
+
+// ImageBuildSettingsPlatforms defines model for ImageBuildSettings.Platforms.
+type ImageBuildSettingsPlatforms string
+
+// ImageBuildSettingsScanMinBlockSeverity 平台下限：租户的阻断阈值不能高于它（NONE 表示允许租户不阻断）
+type ImageBuildSettingsScanMinBlockSeverity string
 
 // Instance defines model for Instance.
 type Instance struct {
@@ -8027,6 +8385,11 @@ type PublishAgentVersionRequest struct {
 // PublishAgentVersionRequestChannel defines model for PublishAgentVersionRequest.Channel.
 type PublishAgentVersionRequestChannel string
 
+// PublishCustomImageRequest defines model for PublishCustomImageRequest.
+type PublishCustomImageRequest struct {
+	Revision int `json:"revision"`
+}
+
 // PublishModelRouteGroupRequest defines model for PublishModelRouteGroupRequest.
 type PublishModelRouteGroupRequest struct {
 	// ExpectedVersion 发布所基于的 `draft_version`
@@ -8578,6 +8941,16 @@ type SandboxTemplate struct {
 // SandboxTemplateStatus defines model for SandboxTemplate.Status.
 type SandboxTemplateStatus string
 
+// ScanPolicy defines model for ScanPolicy.
+type ScanPolicy struct {
+	AllowWaiver   bool                    `json:"allow_waiver"`
+	BlockSeverity ScanPolicyBlockSeverity `json:"block_severity"`
+	BlockUnfixed  bool                    `json:"block_unfixed"`
+}
+
+// ScanPolicyBlockSeverity defines model for ScanPolicy.BlockSeverity.
+type ScanPolicyBlockSeverity string
+
 // ScopeQuota defines model for ScopeQuota.
 type ScopeQuota struct {
 	// Limits 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
@@ -9034,6 +9407,37 @@ type TenantDomain struct {
 // TenantDomainStatus defines model for TenantDomain.Status.
 type TenantDomainStatus string
 
+// TenantImagePolicy defines model for TenantImagePolicy.
+type TenantImagePolicy struct {
+	// AllowScanWaiver 允许租户管理员带原因豁免扫描阻断（默认 true）
+	AllowScanWaiver bool `json:"allow_scan_waiver"`
+
+	// RequireProjectApproval 项目自用镜像的修订需要租户管理员审批（默认 true）
+	RequireProjectApproval bool `json:"require_project_approval"`
+
+	// ScanBlockSeverity 新增层中达到该严重级别的漏洞阻断（默认 CRITICAL）
+	ScanBlockSeverity TenantImagePolicyScanBlockSeverity `json:"scan_block_severity"`
+
+	// ScanBlockUnfixed 没有修复版本的漏洞也阻断（默认 false：只阻断有修复版本的）
+	ScanBlockUnfixed bool `json:"scan_block_unfixed"`
+}
+
+// TenantImagePolicyScanBlockSeverity 新增层中达到该严重级别的漏洞阻断（默认 CRITICAL）
+type TenantImagePolicyScanBlockSeverity string
+
+// TenantImagePolicyView defines model for TenantImagePolicyView.
+type TenantImagePolicyView struct {
+	AllowScanWaiver        bool                                   `json:"allow_scan_waiver"`
+	Effective              ScanPolicy                             `json:"effective"`
+	PlatformFloor          ScanPolicy                             `json:"platform_floor"`
+	RequireProjectApproval bool                                   `json:"require_project_approval"`
+	ScanBlockSeverity      TenantImagePolicyViewScanBlockSeverity `json:"scan_block_severity"`
+	ScanBlockUnfixed       bool                                   `json:"scan_block_unfixed"`
+}
+
+// TenantImagePolicyViewScanBlockSeverity defines model for TenantImagePolicyView.ScanBlockSeverity.
+type TenantImagePolicyViewScanBlockSeverity string
+
 // TenantList defines model for TenantList.
 type TenantList struct {
 	Items         []Tenant `json:"items"`
@@ -9191,7 +9595,8 @@ type UpdateCustomImageRequest struct {
 	Description       *string   `json:"description,omitempty"`
 	Name              *string   `json:"name,omitempty"`
 
-	// Verification 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置
+	// Verification 在线验证使用的项目、所有者与实例规格（所有者必须是该项目的成员；规格缺省为项目默认规格）；空对象表示未设置。
+	// 没有设置时，项目自用镜像用该项目与构建的发起人验证，租户公用镜像跳过在线验证（只做构建机上的结构检查与冒烟）。
 	Verification *CustomImageVerification `json:"verification,omitempty"`
 }
 
@@ -9499,6 +9904,11 @@ type UserPreferencesColorTheme string
 
 // UserPreferencesTheme 明暗模式；缺省表示跟随系统
 type UserPreferencesTheme string
+
+// WaiveCustomImageBuildScanRequest defines model for WaiveCustomImageBuildScanRequest.
+type WaiveCustomImageBuildScanRequest struct {
+	Reason string `json:"reason"`
+}
 
 // AuditAction defines model for AuditAction.
 type AuditAction = string
@@ -9879,8 +10289,41 @@ type GetCustomImageBuildLogsParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetCustomImageBuildScanParams defines parameters for GetCustomImageBuildScan.
+type GetCustomImageBuildScanParams struct {
+	Severity *GetCustomImageBuildScanParamsSeverity `form:"severity,omitempty" json:"severity,omitempty"`
+	Layer    *GetCustomImageBuildScanParamsLayer    `form:"layer,omitempty" json:"layer,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetCustomImageBuildScanParamsSeverity defines parameters for GetCustomImageBuildScan.
+type GetCustomImageBuildScanParamsSeverity string
+
+// GetCustomImageBuildScanParamsLayer defines parameters for GetCustomImageBuildScan.
+type GetCustomImageBuildScanParamsLayer string
+
 // CancelCustomImageBuildParams defines parameters for CancelCustomImageBuild.
 type CancelCustomImageBuildParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RescanCustomImageBuildParams defines parameters for RescanCustomImageBuild.
+type RescanCustomImageBuildParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// WaiveCustomImageBuildScanParams defines parameters for WaiveCustomImageBuildScan.
+type WaiveCustomImageBuildScanParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -9981,6 +10424,24 @@ type RejectCustomImageRevisionParams struct {
 
 // BuildCustomImageParams defines parameters for BuildCustomImage.
 type BuildCustomImageParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeprecateCustomImageParams defines parameters for DeprecateCustomImage.
+type DeprecateCustomImageParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// PublishCustomImageParams defines parameters for PublishCustomImage.
+type PublishCustomImageParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -10999,6 +11460,12 @@ type CreatePlatformBrandAssetParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdateImageBuildSettingsParams defines parameters for UpdateImageBuildSettings.
+type UpdateImageBuildSettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListPlatformProjectsParams defines parameters for ListPlatformProjects.
 type ListPlatformProjectsParams struct {
 	TenantId *string `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
@@ -11729,6 +12196,12 @@ type ExportTenantDataParams struct {
 	To   *time.Time `form:"to,omitempty" json:"to,omitempty"`
 }
 
+// SetTenantImagePolicyParams defines parameters for SetTenantImagePolicy.
+type SetTenantImagePolicyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // RevokeInvitationParams defines parameters for RevokeInvitation.
 type RevokeInvitationParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -12039,6 +12512,9 @@ type VerifySignupJSONRequestBody VerifySignupJSONBody
 // SetCapabilityAssignmentJSONRequestBody defines body for SetCapabilityAssignment for application/json ContentType.
 type SetCapabilityAssignmentJSONRequestBody = SetCapabilityAssignmentRequest
 
+// WaiveCustomImageBuildScanJSONRequestBody defines body for WaiveCustomImageBuildScan for application/json ContentType.
+type WaiveCustomImageBuildScanJSONRequestBody = WaiveCustomImageBuildScanRequest
+
 // CreateCustomImageJSONRequestBody defines body for CreateCustomImage for application/json ContentType.
 type CreateCustomImageJSONRequestBody = CreateCustomImageRequest
 
@@ -12053,6 +12529,9 @@ type RejectCustomImageRevisionJSONRequestBody = RejectCustomImageRevisionRequest
 
 // BuildCustomImageJSONRequestBody defines body for BuildCustomImage for application/json ContentType.
 type BuildCustomImageJSONRequestBody = BuildCustomImageRequest
+
+// PublishCustomImageJSONRequestBody defines body for PublishCustomImage for application/json ContentType.
+type PublishCustomImageJSONRequestBody = PublishCustomImageRequest
 
 // RenderCustomImageSpecJSONRequestBody defines body for RenderCustomImageSpec for application/json ContentType.
 type RenderCustomImageSpecJSONRequestBody = RenderCustomImageSpecRequest
@@ -12192,6 +12671,9 @@ type UpdatePlanJSONRequestBody = PlanUpdate
 // CreatePlatformBrandAssetJSONRequestBody defines body for CreatePlatformBrandAsset for application/json ContentType.
 type CreatePlatformBrandAssetJSONRequestBody = BrandAssetUpload
 
+// UpdateImageBuildSettingsJSONRequestBody defines body for UpdateImageBuildSettings for application/json ContentType.
+type UpdateImageBuildSettingsJSONRequestBody = ImageBuildSettings
+
 // CreatePoolGrantJSONRequestBody defines body for CreatePoolGrant for application/json ContentType.
 type CreatePoolGrantJSONRequestBody = CreatePoolGrantRequest
 
@@ -12296,6 +12778,9 @@ type CreateTenantBrandAssetJSONRequestBody = BrandAssetUpload
 
 // SetTenantBrandingJSONRequestBody defines body for SetTenantBranding for application/json ContentType.
 type SetTenantBrandingJSONRequestBody = Branding
+
+// SetTenantImagePolicyJSONRequestBody defines body for SetTenantImagePolicy for application/json ContentType.
+type SetTenantImagePolicyJSONRequestBody = TenantImagePolicy
 
 // InviteTenantMemberJSONRequestBody defines body for InviteTenantMember for application/json ContentType.
 type InviteTenantMemberJSONRequestBody = InviteMemberRequest
@@ -13026,6 +13511,16 @@ type ClientInterface interface {
 	// Corresponds with GET /custom-image-builds/{build}/logs (the `GetCustomImageBuildLogs` operationId).
 	GetCustomImageBuildLogs(ctx context.Context, build string, params *GetCustomImageBuildLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetCustomImageBuildScan 漏洞扫描报告
+	//
+	// 构建机用 Trivy 扫描规范化后的产物（plan-custom-images.md 6.1）。每条漏洞标明所在层：`base`（Runtime 基础层，属于平台，
+	// 只展示不阻断）或新增层（按租户策略与平台下限判定）。最多保存 3000 条（严重级别高、新增层的在前），`truncated` 表示有省略。
+	// `severity` 与 `layer` 只筛选返回的明细，不影响 `summary`。扫描报告只对能管理该镜像的角色可见，读取写审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /custom-image-builds/{build}/scan (the `GetCustomImageBuildScan` operationId).
+	GetCustomImageBuildScan(ctx context.Context, build string, params *GetCustomImageBuildScanParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CancelCustomImageBuild 取消构建
 	//
 	// 排队中的构建立即变为 `cancelled`；进行中的构建通知构建机终止并清理构建容器，构建机回报后（或 2 分钟宽限期过后）变为
@@ -13034,6 +13529,41 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /custom-image-builds/{build}:cancel (the `CancelCustomImageBuild` operationId).
 	CancelCustomImageBuild(ctx context.Context, build string, params *CancelCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RescanCustomImageBuild 重新扫描
+	//
+	// 用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
+	// 源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
+	// 或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
+	// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+	// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+	//
+	// Corresponds with POST /custom-image-builds/{build}:rescan (the `RescanCustomImageBuild` operationId).
+	RescanCustomImageBuild(ctx context.Context, build string, params *RescanCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// WaiveCustomImageBuildScanWithBody 豁免扫描阻断
+	//
+	// 租户管理员对被扫描策略拒绝（`status = rejected`、`scan_status = blocked`）的构建豁免，必须填写原因；豁免只对这一个构建有效，
+	// 写审计。豁免后构建继续进入在线验证（需要时）或直接成功。扫描失败（漏洞库不可用等）不能豁免，请重新扫描。租户策略或平台下限
+	// 禁止豁免时返回 `PERMISSION_DENIED`（`details.reason = waiver_disabled`）；构建不在可豁免状态时返回 `INVALID_STATE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /custom-image-builds/{build}:waive-scan (the `WaiveCustomImageBuildScan` operationId).
+	WaiveCustomImageBuildScanWithBody(ctx context.Context, build string, params *WaiveCustomImageBuildScanParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// WaiveCustomImageBuildScan 豁免扫描阻断
+	//
+	// 租户管理员对被扫描策略拒绝（`status = rejected`、`scan_status = blocked`）的构建豁免，必须填写原因；豁免只对这一个构建有效，
+	// 写审计。豁免后构建继续进入在线验证（需要时）或直接成功。扫描失败（漏洞库不可用等）不能豁免，请重新扫描。租户策略或平台下限
+	// 禁止豁免时返回 `PERMISSION_DENIED`（`details.reason = waiver_disabled`）；构建不在可豁免状态时返回 `INVALID_STATE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /custom-image-builds/{build}:waive-scan (the `WaiveCustomImageBuildScan` operationId).
+	WaiveCustomImageBuildScan(ctx context.Context, build string, params *WaiveCustomImageBuildScanParams, body WaiveCustomImageBuildScanJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListCustomImages 自定义镜像列表
 	//
@@ -13206,6 +13736,42 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
 	BuildCustomImage(ctx context.Context, customImage string, params *BuildCustomImageParams, body BuildCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeprecateCustomImage 弃用镜像
+	//
+	// 停止新选择：已在使用的实例继续使用，成员不能再选择它（CI5）；再次发布修订会恢复为可用。已弃用时返回 `INVALID_STATE`。
+	// 权限同修改镜像。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+	//
+	// Corresponds with POST /custom-images/{custom_image}:deprecate (the `DeprecateCustomImage` operationId).
+	DeprecateCustomImage(ctx context.Context, customImage string, params *DeprecateCustomImageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PublishCustomImageWithBody 发布修订
+	//
+	// 把指定修订设为镜像的已发布修订（成员可选、CI5 起实例按它解析构建），弃用的镜像同时恢复为可用。要求：修订不需要审批或已被
+	// 批准（否则 `IMAGE_APPROVAL_REQUIRED`）；修订在仍为 published 的 Runtime 版本上有成功的构建，即通过结构检查、冒烟、漏洞扫描
+	// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
+	// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
+	// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
+	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /custom-images/{custom_image}:publish (the `PublishCustomImage` operationId).
+	PublishCustomImageWithBody(ctx context.Context, customImage string, params *PublishCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PublishCustomImage 发布修订
+	//
+	// 把指定修订设为镜像的已发布修订（成员可选、CI5 起实例按它解析构建），弃用的镜像同时恢复为可用。要求：修订不需要审批或已被
+	// 批准（否则 `IMAGE_APPROVAL_REQUIRED`）；修订在仍为 published 的 Runtime 版本上有成功的构建，即通过结构检查、冒烟、漏洞扫描
+	// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
+	// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
+	// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
+	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /custom-images/{custom_image}:publish (the `PublishCustomImage` operationId).
+	PublishCustomImage(ctx context.Context, customImage string, params *PublishCustomImageParams, body PublishCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RenderCustomImageSpecWithBody 校验并预览规范
 	//
@@ -14879,6 +15445,34 @@ type ClientInterface interface {
 	// Corresponds with POST /platform/brand-assets (the `CreatePlatformBrandAsset` operationId).
 	CreatePlatformBrandAsset(ctx context.Context, params *CreatePlatformBrandAssetParams, body CreatePlatformBrandAssetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetImageBuildSettings 镜像构建设置
+	//
+	// 超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
+	// 是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
+	// 阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+	// 错误码：`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /platform/image-build-settings (the `GetImageBuildSettings` operationId).
+	GetImageBuildSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateImageBuildSettingsWithBody 修改镜像构建设置
+	//
+	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
+	UpdateImageBuildSettingsWithBody(ctx context.Context, params *UpdateImageBuildSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateImageBuildSettings 修改镜像构建设置
+	//
+	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
+	UpdateImageBuildSettings(ctx context.Context, params *UpdateImageBuildSettingsParams, body UpdateImageBuildSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListPlatformProjects 全部项目
 	//
 	// 超级管理员跨租户列出项目，可按租户筛选、按名称或 slug 搜索（不区分大小写的包含匹配）。每次查询写审计。
@@ -16082,6 +16676,38 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
 	ExportTenantData(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTenantImagePolicy 租户镜像策略
+	//
+	// 自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
+	// （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
+	// `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
+	// 项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Corresponds with GET /tenants/{tenant}/image-policy (the `GetTenantImagePolicy` operationId).
+	GetTenantImagePolicy(ctx context.Context, tenant TenantPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetTenantImagePolicyWithBody 设置租户镜像策略
+	//
+	// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
+	// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
+	// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /tenants/{tenant}/image-policy (the `SetTenantImagePolicy` operationId).
+	SetTenantImagePolicyWithBody(ctx context.Context, tenant TenantPath, params *SetTenantImagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetTenantImagePolicy 设置租户镜像策略
+	//
+	// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
+	// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
+	// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /tenants/{tenant}/image-policy (the `SetTenantImagePolicy` operationId).
+	SetTenantImagePolicy(ctx context.Context, tenant TenantPath, params *SetTenantImagePolicyParams, body SetTenantImagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListInvitations 待接受的邀请
 	//
@@ -17703,6 +18329,26 @@ func (c *Client) GetCustomImageBuildLogs(ctx context.Context, build string, para
 	return c.Client.Do(req)
 }
 
+// GetCustomImageBuildScan 漏洞扫描报告
+//
+// 构建机用 Trivy 扫描规范化后的产物（plan-custom-images.md 6.1）。每条漏洞标明所在层：`base`（Runtime 基础层，属于平台，
+// 只展示不阻断）或新增层（按租户策略与平台下限判定）。最多保存 3000 条（严重级别高、新增层的在前），`truncated` 表示有省略。
+// `severity` 与 `layer` 只筛选返回的明细，不影响 `summary`。扫描报告只对能管理该镜像的角色可见，读取写审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /custom-image-builds/{build}/scan (the `GetCustomImageBuildScan` operationId).
+func (c *Client) GetCustomImageBuildScan(ctx context.Context, build string, params *GetCustomImageBuildScanParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCustomImageBuildScanRequest(c.Server, build, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // CancelCustomImageBuild 取消构建
 //
 // 排队中的构建立即变为 `cancelled`；进行中的构建通知构建机终止并清理构建容器，构建机回报后（或 2 分钟宽限期过后）变为
@@ -17712,6 +18358,71 @@ func (c *Client) GetCustomImageBuildLogs(ctx context.Context, build string, para
 // Corresponds with POST /custom-image-builds/{build}:cancel (the `CancelCustomImageBuild` operationId).
 func (c *Client) CancelCustomImageBuild(ctx context.Context, build string, params *CancelCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCancelCustomImageBuildRequest(c.Server, build, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RescanCustomImageBuild 重新扫描
+//
+// 用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
+// 源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
+// 或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
+// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+//
+// Corresponds with POST /custom-image-builds/{build}:rescan (the `RescanCustomImageBuild` operationId).
+func (c *Client) RescanCustomImageBuild(ctx context.Context, build string, params *RescanCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRescanCustomImageBuildRequest(c.Server, build, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// WaiveCustomImageBuildScanWithBody 豁免扫描阻断
+//
+// 租户管理员对被扫描策略拒绝（`status = rejected`、`scan_status = blocked`）的构建豁免，必须填写原因；豁免只对这一个构建有效，
+// 写审计。豁免后构建继续进入在线验证（需要时）或直接成功。扫描失败（漏洞库不可用等）不能豁免，请重新扫描。租户策略或平台下限
+// 禁止豁免时返回 `PERMISSION_DENIED`（`details.reason = waiver_disabled`）；构建不在可豁免状态时返回 `INVALID_STATE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /custom-image-builds/{build}:waive-scan (the `WaiveCustomImageBuildScan` operationId).
+func (c *Client) WaiveCustomImageBuildScanWithBody(ctx context.Context, build string, params *WaiveCustomImageBuildScanParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewWaiveCustomImageBuildScanRequestWithBody(c.Server, build, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// WaiveCustomImageBuildScan 豁免扫描阻断
+//
+// 租户管理员对被扫描策略拒绝（`status = rejected`、`scan_status = blocked`）的构建豁免，必须填写原因；豁免只对这一个构建有效，
+// 写审计。豁免后构建继续进入在线验证（需要时）或直接成功。扫描失败（漏洞库不可用等）不能豁免，请重新扫描。租户策略或平台下限
+// 禁止豁免时返回 `PERMISSION_DENIED`（`details.reason = waiver_disabled`）；构建不在可豁免状态时返回 `INVALID_STATE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /custom-image-builds/{build}:waive-scan (the `WaiveCustomImageBuildScan` operationId).
+func (c *Client) WaiveCustomImageBuildScan(ctx context.Context, build string, params *WaiveCustomImageBuildScanParams, body WaiveCustomImageBuildScanJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewWaiveCustomImageBuildScanRequest(c.Server, build, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -18054,6 +18765,72 @@ func (c *Client) BuildCustomImageWithBody(ctx context.Context, customImage strin
 // Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
 func (c *Client) BuildCustomImage(ctx context.Context, customImage string, params *BuildCustomImageParams, body BuildCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewBuildCustomImageRequest(c.Server, customImage, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeprecateCustomImage 弃用镜像
+//
+// 停止新选择：已在使用的实例继续使用，成员不能再选择它（CI5）；再次发布修订会恢复为可用。已弃用时返回 `INVALID_STATE`。
+// 权限同修改镜像。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+//
+// Corresponds with POST /custom-images/{custom_image}:deprecate (the `DeprecateCustomImage` operationId).
+func (c *Client) DeprecateCustomImage(ctx context.Context, customImage string, params *DeprecateCustomImageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeprecateCustomImageRequest(c.Server, customImage, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PublishCustomImageWithBody 发布修订
+//
+// 把指定修订设为镜像的已发布修订（成员可选、CI5 起实例按它解析构建），弃用的镜像同时恢复为可用。要求：修订不需要审批或已被
+// 批准（否则 `IMAGE_APPROVAL_REQUIRED`）；修订在仍为 published 的 Runtime 版本上有成功的构建，即通过结构检查、冒烟、漏洞扫描
+// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
+// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
+// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
+// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /custom-images/{custom_image}:publish (the `PublishCustomImage` operationId).
+func (c *Client) PublishCustomImageWithBody(ctx context.Context, customImage string, params *PublishCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPublishCustomImageRequestWithBody(c.Server, customImage, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PublishCustomImage 发布修订
+//
+// 把指定修订设为镜像的已发布修订（成员可选、CI5 起实例按它解析构建），弃用的镜像同时恢复为可用。要求：修订不需要审批或已被
+// 批准（否则 `IMAGE_APPROVAL_REQUIRED`）；修订在仍为 published 的 Runtime 版本上有成功的构建，即通过结构检查、冒烟、漏洞扫描
+// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
+// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
+// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
+// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /custom-images/{custom_image}:publish (the `PublishCustomImage` operationId).
+func (c *Client) PublishCustomImage(ctx context.Context, customImage string, params *PublishCustomImageParams, body PublishCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPublishCustomImageRequest(c.Server, customImage, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -21396,6 +22173,64 @@ func (c *Client) CreatePlatformBrandAsset(ctx context.Context, params *CreatePla
 	return c.Client.Do(req)
 }
 
+// GetImageBuildSettings 镜像构建设置
+//
+// 超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
+// 是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
+// 阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/image-build-settings (the `GetImageBuildSettings` operationId).
+func (c *Client) GetImageBuildSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetImageBuildSettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateImageBuildSettingsWithBody 修改镜像构建设置
+//
+// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
+func (c *Client) UpdateImageBuildSettingsWithBody(ctx context.Context, params *UpdateImageBuildSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateImageBuildSettingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateImageBuildSettings 修改镜像构建设置
+//
+// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
+func (c *Client) UpdateImageBuildSettings(ctx context.Context, params *UpdateImageBuildSettingsParams, body UpdateImageBuildSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateImageBuildSettingsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListPlatformProjects 全部项目
 //
 // 超级管理员跨租户列出项目，可按租户筛选、按名称或 slug 搜索（不区分大小写的包含匹配）。每次查询写审计。
@@ -23910,6 +24745,68 @@ func (c *Client) SetTenantBranding(ctx context.Context, tenant TenantPath, param
 // Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
 func (c *Client) ExportTenantData(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExportTenantDataRequest(c.Server, tenant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTenantImagePolicy 租户镜像策略
+//
+// 自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
+// （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
+// `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
+// 项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with GET /tenants/{tenant}/image-policy (the `GetTenantImagePolicy` operationId).
+func (c *Client) GetTenantImagePolicy(ctx context.Context, tenant TenantPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTenantImagePolicyRequest(c.Server, tenant)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetTenantImagePolicyWithBody 设置租户镜像策略
+//
+// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
+// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
+// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /tenants/{tenant}/image-policy (the `SetTenantImagePolicy` operationId).
+func (c *Client) SetTenantImagePolicyWithBody(ctx context.Context, tenant TenantPath, params *SetTenantImagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetTenantImagePolicyRequestWithBody(c.Server, tenant, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetTenantImagePolicy 设置租户镜像策略
+//
+// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
+// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
+// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /tenants/{tenant}/image-policy (the `SetTenantImagePolicy` operationId).
+func (c *Client) SetTenantImagePolicy(ctx context.Context, tenant TenantPath, params *SetTenantImagePolicyParams, body SetTenantImagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetTenantImagePolicyRequest(c.Server, tenant, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -27274,6 +28171,92 @@ func NewGetCustomImageBuildLogsRequest(server string, build string, params *GetC
 	return req, nil
 }
 
+// NewGetCustomImageBuildScanRequest constructs an http.Request for the GetCustomImageBuildScan method
+func NewGetCustomImageBuildScanRequest(server string, build string, params *GetCustomImageBuildScanParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "build", build, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-image-builds/%s/scan", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Severity != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "severity", *params.Severity, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Layer != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "layer", *params.Layer, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewCancelCustomImageBuildRequest constructs an http.Request for the CancelCustomImageBuild method
 func NewCancelCustomImageBuildRequest(server string, build string, params *CancelCustomImageBuildParams) (*http.Request, error) {
 	var err error
@@ -27304,6 +28287,135 @@ func NewCancelCustomImageBuildRequest(server string, build string, params *Cance
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewRescanCustomImageBuildRequest constructs an http.Request for the RescanCustomImageBuild method
+func NewRescanCustomImageBuildRequest(server string, build string, params *RescanCustomImageBuildParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "build", build, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-image-builds/%s:rescan", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewWaiveCustomImageBuildScanRequest calls the generic WaiveCustomImageBuildScan builder with application/json body
+func NewWaiveCustomImageBuildScanRequest(server string, build string, params *WaiveCustomImageBuildScanParams, body WaiveCustomImageBuildScanJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewWaiveCustomImageBuildScanRequestWithBody(server, build, params, "application/json", bodyReader)
+}
+
+// NewWaiveCustomImageBuildScanRequestWithBody constructs an http.Request for the WaiveCustomImageBuildScan method, with any body, and a specified content type
+func NewWaiveCustomImageBuildScanRequestWithBody(server string, build string, params *WaiveCustomImageBuildScanParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "build", build, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-image-builds/%s:waive-scan", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -28068,6 +29180,135 @@ func NewBuildCustomImageRequestWithBody(server string, customImage string, param
 	}
 
 	operationPath := fmt.Sprintf("/custom-images/%s:build", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewDeprecateCustomImageRequest constructs an http.Request for the DeprecateCustomImage method
+func NewDeprecateCustomImageRequest(server string, customImage string, params *DeprecateCustomImageParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s:deprecate", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewPublishCustomImageRequest calls the generic PublishCustomImage builder with application/json body
+func NewPublishCustomImageRequest(server string, customImage string, params *PublishCustomImageParams, body PublishCustomImageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPublishCustomImageRequestWithBody(server, customImage, params, "application/json", bodyReader)
+}
+
+// NewPublishCustomImageRequestWithBody constructs an http.Request for the PublishCustomImage method, with any body, and a specified content type
+func NewPublishCustomImageRequestWithBody(server string, customImage string, params *PublishCustomImageParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s:publish", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -35778,6 +37019,88 @@ func NewCreatePlatformBrandAssetRequestWithBody(server string, params *CreatePla
 	return req, nil
 }
 
+// NewGetImageBuildSettingsRequest constructs an http.Request for the GetImageBuildSettings method
+func NewGetImageBuildSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/image-build-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateImageBuildSettingsRequest calls the generic UpdateImageBuildSettings builder with application/json body
+func NewUpdateImageBuildSettingsRequest(server string, params *UpdateImageBuildSettingsParams, body UpdateImageBuildSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateImageBuildSettingsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateImageBuildSettingsRequestWithBody constructs an http.Request for the UpdateImageBuildSettings method, with any body, and a specified content type
+func NewUpdateImageBuildSettingsRequestWithBody(server string, params *UpdateImageBuildSettingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/image-build-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListPlatformProjectsRequest constructs an http.Request for the ListPlatformProjects method
 func NewListPlatformProjectsRequest(server string, params *ListPlatformProjectsParams) (*http.Request, error) {
 	var err error
@@ -41496,6 +42819,102 @@ func NewExportTenantDataRequest(server string, tenant TenantPath, params *Export
 	return req, nil
 }
 
+// NewGetTenantImagePolicyRequest constructs an http.Request for the GetTenantImagePolicy method
+func NewGetTenantImagePolicyRequest(server string, tenant TenantPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenants/%s/image-policy", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetTenantImagePolicyRequest calls the generic SetTenantImagePolicy builder with application/json body
+func NewSetTenantImagePolicyRequest(server string, tenant TenantPath, params *SetTenantImagePolicyParams, body SetTenantImagePolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetTenantImagePolicyRequestWithBody(server, tenant, params, "application/json", bodyReader)
+}
+
+// NewSetTenantImagePolicyRequestWithBody constructs an http.Request for the SetTenantImagePolicy method, with any body, and a specified content type
+func NewSetTenantImagePolicyRequestWithBody(server string, tenant TenantPath, params *SetTenantImagePolicyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenants/%s/image-policy", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListInvitationsRequest constructs an http.Request for the ListInvitations method
 func NewListInvitationsRequest(server string, tenant TenantPath) (*http.Request, error) {
 	var err error
@@ -44141,6 +45560,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /custom-image-builds/{build}/logs (the `GetCustomImageBuildLogs` operationId).
 	GetCustomImageBuildLogsWithResponse(ctx context.Context, build string, params *GetCustomImageBuildLogsParams, reqEditors ...RequestEditorFn) (*GetCustomImageBuildLogsResp, error)
 
+	// GetCustomImageBuildScanWithResponse 漏洞扫描报告
+	//
+	// 构建机用 Trivy 扫描规范化后的产物（plan-custom-images.md 6.1）。每条漏洞标明所在层：`base`（Runtime 基础层，属于平台，
+	// 只展示不阻断）或新增层（按租户策略与平台下限判定）。最多保存 3000 条（严重级别高、新增层的在前），`truncated` 表示有省略。
+	// `severity` 与 `layer` 只筛选返回的明细，不影响 `summary`。扫描报告只对能管理该镜像的角色可见，读取写审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /custom-image-builds/{build}/scan (the `GetCustomImageBuildScan` operationId).
+	GetCustomImageBuildScanWithResponse(ctx context.Context, build string, params *GetCustomImageBuildScanParams, reqEditors ...RequestEditorFn) (*GetCustomImageBuildScanResp, error)
+
 	// CancelCustomImageBuildWithResponse 取消构建
 	//
 	// 排队中的构建立即变为 `cancelled`；进行中的构建通知构建机终止并清理构建容器，构建机回报后（或 2 分钟宽限期过后）变为
@@ -44151,6 +45582,43 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /custom-image-builds/{build}:cancel (the `CancelCustomImageBuild` operationId).
 	CancelCustomImageBuildWithResponse(ctx context.Context, build string, params *CancelCustomImageBuildParams, reqEditors ...RequestEditorFn) (*CancelCustomImageBuildResp, error)
+
+	// RescanCustomImageBuildWithResponse 重新扫描
+	//
+	// 用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
+	// 源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
+	// 或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
+	// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+	// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-image-builds/{build}:rescan (the `RescanCustomImageBuild` operationId).
+	RescanCustomImageBuildWithResponse(ctx context.Context, build string, params *RescanCustomImageBuildParams, reqEditors ...RequestEditorFn) (*RescanCustomImageBuildResp, error)
+
+	// WaiveCustomImageBuildScanWithBodyWithResponse 豁免扫描阻断
+	//
+	// 租户管理员对被扫描策略拒绝（`status = rejected`、`scan_status = blocked`）的构建豁免，必须填写原因；豁免只对这一个构建有效，
+	// 写审计。豁免后构建继续进入在线验证（需要时）或直接成功。扫描失败（漏洞库不可用等）不能豁免，请重新扫描。租户策略或平台下限
+	// 禁止豁免时返回 `PERMISSION_DENIED`（`details.reason = waiver_disabled`）；构建不在可豁免状态时返回 `INVALID_STATE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-image-builds/{build}:waive-scan (the `WaiveCustomImageBuildScan` operationId).
+	WaiveCustomImageBuildScanWithBodyWithResponse(ctx context.Context, build string, params *WaiveCustomImageBuildScanParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*WaiveCustomImageBuildScanResp, error)
+
+	// WaiveCustomImageBuildScanWithResponse 豁免扫描阻断
+	//
+	// 租户管理员对被扫描策略拒绝（`status = rejected`、`scan_status = blocked`）的构建豁免，必须填写原因；豁免只对这一个构建有效，
+	// 写审计。豁免后构建继续进入在线验证（需要时）或直接成功。扫描失败（漏洞库不可用等）不能豁免，请重新扫描。租户策略或平台下限
+	// 禁止豁免时返回 `PERMISSION_DENIED`（`details.reason = waiver_disabled`）；构建不在可豁免状态时返回 `INVALID_STATE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-image-builds/{build}:waive-scan (the `WaiveCustomImageBuildScan` operationId).
+	WaiveCustomImageBuildScanWithResponse(ctx context.Context, build string, params *WaiveCustomImageBuildScanParams, body WaiveCustomImageBuildScanJSONRequestBody, reqEditors ...RequestEditorFn) (*WaiveCustomImageBuildScanResp, error)
 
 	// ListCustomImagesWithResponse 自定义镜像列表
 	//
@@ -44337,6 +45805,44 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
 	BuildCustomImageWithResponse(ctx context.Context, customImage string, params *BuildCustomImageParams, body BuildCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*BuildCustomImageResp, error)
+
+	// DeprecateCustomImageWithResponse 弃用镜像
+	//
+	// 停止新选择：已在使用的实例继续使用，成员不能再选择它（CI5）；再次发布修订会恢复为可用。已弃用时返回 `INVALID_STATE`。
+	// 权限同修改镜像。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images/{custom_image}:deprecate (the `DeprecateCustomImage` operationId).
+	DeprecateCustomImageWithResponse(ctx context.Context, customImage string, params *DeprecateCustomImageParams, reqEditors ...RequestEditorFn) (*DeprecateCustomImageResp, error)
+
+	// PublishCustomImageWithBodyWithResponse 发布修订
+	//
+	// 把指定修订设为镜像的已发布修订（成员可选、CI5 起实例按它解析构建），弃用的镜像同时恢复为可用。要求：修订不需要审批或已被
+	// 批准（否则 `IMAGE_APPROVAL_REQUIRED`）；修订在仍为 published 的 Runtime 版本上有成功的构建，即通过结构检查、冒烟、漏洞扫描
+	// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
+	// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
+	// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
+	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images/{custom_image}:publish (the `PublishCustomImage` operationId).
+	PublishCustomImageWithBodyWithResponse(ctx context.Context, customImage string, params *PublishCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PublishCustomImageResp, error)
+
+	// PublishCustomImageWithResponse 发布修订
+	//
+	// 把指定修订设为镜像的已发布修订（成员可选、CI5 起实例按它解析构建），弃用的镜像同时恢复为可用。要求：修订不需要审批或已被
+	// 批准（否则 `IMAGE_APPROVAL_REQUIRED`）；修订在仍为 published 的 Runtime 版本上有成功的构建，即通过结构检查、冒烟、漏洞扫描
+	// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
+	// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
+	// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
+	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images/{custom_image}:publish (the `PublishCustomImage` operationId).
+	PublishCustomImageWithResponse(ctx context.Context, customImage string, params *PublishCustomImageParams, body PublishCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*PublishCustomImageResp, error)
 
 	// RenderCustomImageSpecWithBodyWithResponse 校验并预览规范
 	//
@@ -46158,6 +47664,36 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /platform/brand-assets (the `CreatePlatformBrandAsset` operationId).
 	CreatePlatformBrandAssetWithResponse(ctx context.Context, params *CreatePlatformBrandAssetParams, body CreatePlatformBrandAssetJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePlatformBrandAssetResp, error)
 
+	// GetImageBuildSettingsWithResponse 镜像构建设置
+	//
+	// 超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
+	// 是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
+	// 阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+	// 错误码：`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/image-build-settings (the `GetImageBuildSettings` operationId).
+	GetImageBuildSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetImageBuildSettingsResp, error)
+
+	// UpdateImageBuildSettingsWithBodyWithResponse 修改镜像构建设置
+	//
+	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
+	UpdateImageBuildSettingsWithBodyWithResponse(ctx context.Context, params *UpdateImageBuildSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateImageBuildSettingsResp, error)
+
+	// UpdateImageBuildSettingsWithResponse 修改镜像构建设置
+	//
+	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
+	UpdateImageBuildSettingsWithResponse(ctx context.Context, params *UpdateImageBuildSettingsParams, body UpdateImageBuildSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateImageBuildSettingsResp, error)
+
 	// ListPlatformProjectsWithResponse 全部项目
 	//
 	// 超级管理员跨租户列出项目，可按租户筛选、按名称或 slug 搜索（不区分大小写的包含匹配）。每次查询写审计。
@@ -47485,6 +49021,40 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
 	ExportTenantDataWithResponse(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*ExportTenantDataResp, error)
+
+	// GetTenantImagePolicyWithResponse 租户镜像策略
+	//
+	// 自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
+	// （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
+	// `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
+	// 项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tenants/{tenant}/image-policy (the `GetTenantImagePolicy` operationId).
+	GetTenantImagePolicyWithResponse(ctx context.Context, tenant TenantPath, reqEditors ...RequestEditorFn) (*GetTenantImagePolicyResp, error)
+
+	// SetTenantImagePolicyWithBodyWithResponse 设置租户镜像策略
+	//
+	// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
+	// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
+	// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /tenants/{tenant}/image-policy (the `SetTenantImagePolicy` operationId).
+	SetTenantImagePolicyWithBodyWithResponse(ctx context.Context, tenant TenantPath, params *SetTenantImagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetTenantImagePolicyResp, error)
+
+	// SetTenantImagePolicyWithResponse 设置租户镜像策略
+	//
+	// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
+	// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
+	// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /tenants/{tenant}/image-policy (the `SetTenantImagePolicy` operationId).
+	SetTenantImagePolicyWithResponse(ctx context.Context, tenant TenantPath, params *SetTenantImagePolicyParams, body SetTenantImagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTenantImagePolicyResp, error)
 
 	// ListInvitationsWithResponse 待接受的邀请
 	//
@@ -50819,6 +52389,75 @@ func (r GetCustomImageBuildLogsResp) ContentType() string {
 	return ""
 }
 
+type GetCustomImageBuildScanResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImageScanReport
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetCustomImageBuildScanResp) GetJSON200() *CustomImageScanReport {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetCustomImageBuildScanResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetCustomImageBuildScanResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetCustomImageBuildScanResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetCustomImageBuildScanResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetCustomImageBuildScanResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetCustomImageBuildScanResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCustomImageBuildScanResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetCustomImageBuildScanResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type CancelCustomImageBuildResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -50882,6 +52521,158 @@ func (r CancelCustomImageBuildResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CancelCustomImageBuildResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RescanCustomImageBuildResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *CustomImageBuild
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r RescanCustomImageBuildResp) GetJSON202() *CustomImageBuild {
+	return r.JSON202
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RescanCustomImageBuildResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RescanCustomImageBuildResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RescanCustomImageBuildResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RescanCustomImageBuildResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r RescanCustomImageBuildResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r RescanCustomImageBuildResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RescanCustomImageBuildResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RescanCustomImageBuildResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RescanCustomImageBuildResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type WaiveCustomImageBuildScanResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImageBuild
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r WaiveCustomImageBuildScanResp) GetJSON200() *CustomImageBuild {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r WaiveCustomImageBuildScanResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r WaiveCustomImageBuildScanResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r WaiveCustomImageBuildScanResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r WaiveCustomImageBuildScanResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r WaiveCustomImageBuildScanResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r WaiveCustomImageBuildScanResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r WaiveCustomImageBuildScanResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r WaiveCustomImageBuildScanResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r WaiveCustomImageBuildScanResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -51710,6 +53501,151 @@ func (r BuildCustomImageResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r BuildCustomImageResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeprecateCustomImageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImage
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeprecateCustomImageResp) GetJSON200() *CustomImage {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeprecateCustomImageResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeprecateCustomImageResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeprecateCustomImageResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeprecateCustomImageResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeprecateCustomImageResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeprecateCustomImageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeprecateCustomImageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeprecateCustomImageResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PublishCustomImageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImage
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PublishCustomImageResp) GetJSON200() *CustomImage {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PublishCustomImageResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PublishCustomImageResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PublishCustomImageResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PublishCustomImageResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PublishCustomImageResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r PublishCustomImageResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PublishCustomImageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PublishCustomImageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PublishCustomImageResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -59865,6 +61801,123 @@ func (r CreatePlatformBrandAssetResp) ContentType() string {
 	return ""
 }
 
+type GetImageBuildSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ImageBuildSettings
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetImageBuildSettingsResp) GetJSON200() *ImageBuildSettings {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetImageBuildSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetImageBuildSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetImageBuildSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetImageBuildSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetImageBuildSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetImageBuildSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateImageBuildSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ImageBuildSettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateImageBuildSettingsResp) GetJSON200() *ImageBuildSettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateImageBuildSettingsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateImageBuildSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateImageBuildSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateImageBuildSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateImageBuildSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateImageBuildSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateImageBuildSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPlatformProjectsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -66633,6 +68686,137 @@ func (r ExportTenantDataResp) ContentType() string {
 	return ""
 }
 
+type GetTenantImagePolicyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TenantImagePolicyView
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTenantImagePolicyResp) GetJSON200() *TenantImagePolicyView {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetTenantImagePolicyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetTenantImagePolicyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetTenantImagePolicyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTenantImagePolicyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTenantImagePolicyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTenantImagePolicyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTenantImagePolicyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetTenantImagePolicyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TenantImagePolicyView
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetTenantImagePolicyResp) GetJSON200() *TenantImagePolicyView {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetTenantImagePolicyResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetTenantImagePolicyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetTenantImagePolicyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetTenantImagePolicyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r SetTenantImagePolicyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetTenantImagePolicyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetTenantImagePolicyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetTenantImagePolicyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListInvitationsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -69506,6 +71690,24 @@ func (c *ClientWithResponses) GetCustomImageBuildLogsWithResponse(ctx context.Co
 	return ParseGetCustomImageBuildLogsResp(rsp)
 }
 
+// GetCustomImageBuildScanWithResponse 漏洞扫描报告
+//
+// 构建机用 Trivy 扫描规范化后的产物（plan-custom-images.md 6.1）。每条漏洞标明所在层：`base`（Runtime 基础层，属于平台，
+// 只展示不阻断）或新增层（按租户策略与平台下限判定）。最多保存 3000 条（严重级别高、新增层的在前），`truncated` 表示有省略。
+// `severity` 与 `layer` 只筛选返回的明细，不影响 `summary`。扫描报告只对能管理该镜像的角色可见，读取写审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /custom-image-builds/{build}/scan (the `GetCustomImageBuildScan` operationId).
+func (c *ClientWithResponses) GetCustomImageBuildScanWithResponse(ctx context.Context, build string, params *GetCustomImageBuildScanParams, reqEditors ...RequestEditorFn) (*GetCustomImageBuildScanResp, error) {
+	rsp, err := c.GetCustomImageBuildScan(ctx, build, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCustomImageBuildScanResp(rsp)
+}
+
 // CancelCustomImageBuildWithResponse 取消构建
 //
 // 排队中的构建立即变为 `cancelled`；进行中的构建通知构建机终止并清理构建容器，构建机回报后（或 2 分钟宽限期过后）变为
@@ -69521,6 +71723,61 @@ func (c *ClientWithResponses) CancelCustomImageBuildWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseCancelCustomImageBuildResp(rsp)
+}
+
+// RescanCustomImageBuildWithResponse 重新扫描
+//
+// 用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
+// 源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
+// 或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
+// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-image-builds/{build}:rescan (the `RescanCustomImageBuild` operationId).
+func (c *ClientWithResponses) RescanCustomImageBuildWithResponse(ctx context.Context, build string, params *RescanCustomImageBuildParams, reqEditors ...RequestEditorFn) (*RescanCustomImageBuildResp, error) {
+	rsp, err := c.RescanCustomImageBuild(ctx, build, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRescanCustomImageBuildResp(rsp)
+}
+
+// WaiveCustomImageBuildScanWithBodyWithResponse 豁免扫描阻断
+//
+// 租户管理员对被扫描策略拒绝（`status = rejected`、`scan_status = blocked`）的构建豁免，必须填写原因；豁免只对这一个构建有效，
+// 写审计。豁免后构建继续进入在线验证（需要时）或直接成功。扫描失败（漏洞库不可用等）不能豁免，请重新扫描。租户策略或平台下限
+// 禁止豁免时返回 `PERMISSION_DENIED`（`details.reason = waiver_disabled`）；构建不在可豁免状态时返回 `INVALID_STATE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-image-builds/{build}:waive-scan (the `WaiveCustomImageBuildScan` operationId).
+func (c *ClientWithResponses) WaiveCustomImageBuildScanWithBodyWithResponse(ctx context.Context, build string, params *WaiveCustomImageBuildScanParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*WaiveCustomImageBuildScanResp, error) {
+	rsp, err := c.WaiveCustomImageBuildScanWithBody(ctx, build, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseWaiveCustomImageBuildScanResp(rsp)
+}
+
+// WaiveCustomImageBuildScanWithResponse 豁免扫描阻断
+//
+// 租户管理员对被扫描策略拒绝（`status = rejected`、`scan_status = blocked`）的构建豁免，必须填写原因；豁免只对这一个构建有效，
+// 写审计。豁免后构建继续进入在线验证（需要时）或直接成功。扫描失败（漏洞库不可用等）不能豁免，请重新扫描。租户策略或平台下限
+// 禁止豁免时返回 `PERMISSION_DENIED`（`details.reason = waiver_disabled`）；构建不在可豁免状态时返回 `INVALID_STATE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-image-builds/{build}:waive-scan (the `WaiveCustomImageBuildScan` operationId).
+func (c *ClientWithResponses) WaiveCustomImageBuildScanWithResponse(ctx context.Context, build string, params *WaiveCustomImageBuildScanParams, body WaiveCustomImageBuildScanJSONRequestBody, reqEditors ...RequestEditorFn) (*WaiveCustomImageBuildScanResp, error) {
+	rsp, err := c.WaiveCustomImageBuildScan(ctx, build, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseWaiveCustomImageBuildScanResp(rsp)
 }
 
 // ListCustomImagesWithResponse 自定义镜像列表
@@ -69809,6 +72066,62 @@ func (c *ClientWithResponses) BuildCustomImageWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseBuildCustomImageResp(rsp)
+}
+
+// DeprecateCustomImageWithResponse 弃用镜像
+//
+// 停止新选择：已在使用的实例继续使用，成员不能再选择它（CI5）；再次发布修订会恢复为可用。已弃用时返回 `INVALID_STATE`。
+// 权限同修改镜像。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images/{custom_image}:deprecate (the `DeprecateCustomImage` operationId).
+func (c *ClientWithResponses) DeprecateCustomImageWithResponse(ctx context.Context, customImage string, params *DeprecateCustomImageParams, reqEditors ...RequestEditorFn) (*DeprecateCustomImageResp, error) {
+	rsp, err := c.DeprecateCustomImage(ctx, customImage, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeprecateCustomImageResp(rsp)
+}
+
+// PublishCustomImageWithBodyWithResponse 发布修订
+//
+// 把指定修订设为镜像的已发布修订（成员可选、CI5 起实例按它解析构建），弃用的镜像同时恢复为可用。要求：修订不需要审批或已被
+// 批准（否则 `IMAGE_APPROVAL_REQUIRED`）；修订在仍为 published 的 Runtime 版本上有成功的构建，即通过结构检查、冒烟、漏洞扫描
+// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
+// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
+// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
+// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images/{custom_image}:publish (the `PublishCustomImage` operationId).
+func (c *ClientWithResponses) PublishCustomImageWithBodyWithResponse(ctx context.Context, customImage string, params *PublishCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PublishCustomImageResp, error) {
+	rsp, err := c.PublishCustomImageWithBody(ctx, customImage, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePublishCustomImageResp(rsp)
+}
+
+// PublishCustomImageWithResponse 发布修订
+//
+// 把指定修订设为镜像的已发布修订（成员可选、CI5 起实例按它解析构建），弃用的镜像同时恢复为可用。要求：修订不需要审批或已被
+// 批准（否则 `IMAGE_APPROVAL_REQUIRED`）；修订在仍为 published 的 Runtime 版本上有成功的构建，即通过结构检查、冒烟、漏洞扫描
+// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
+// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
+// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
+// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images/{custom_image}:publish (the `PublishCustomImage` operationId).
+func (c *ClientWithResponses) PublishCustomImageWithResponse(ctx context.Context, customImage string, params *PublishCustomImageParams, body PublishCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*PublishCustomImageResp, error) {
+	rsp, err := c.PublishCustomImage(ctx, customImage, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePublishCustomImageResp(rsp)
 }
 
 // RenderCustomImageSpecWithBodyWithResponse 校验并预览规范
@@ -72627,6 +74940,54 @@ func (c *ClientWithResponses) CreatePlatformBrandAssetWithResponse(ctx context.C
 	return ParseCreatePlatformBrandAssetResp(rsp)
 }
 
+// GetImageBuildSettingsWithResponse 镜像构建设置
+//
+// 超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
+// 是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
+// 阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/image-build-settings (the `GetImageBuildSettings` operationId).
+func (c *ClientWithResponses) GetImageBuildSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetImageBuildSettingsResp, error) {
+	rsp, err := c.GetImageBuildSettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetImageBuildSettingsResp(rsp)
+}
+
+// UpdateImageBuildSettingsWithBodyWithResponse 修改镜像构建设置
+//
+// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
+func (c *ClientWithResponses) UpdateImageBuildSettingsWithBodyWithResponse(ctx context.Context, params *UpdateImageBuildSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateImageBuildSettingsResp, error) {
+	rsp, err := c.UpdateImageBuildSettingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateImageBuildSettingsResp(rsp)
+}
+
+// UpdateImageBuildSettingsWithResponse 修改镜像构建设置
+//
+// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/image-build-settings (the `UpdateImageBuildSettings` operationId).
+func (c *ClientWithResponses) UpdateImageBuildSettingsWithResponse(ctx context.Context, params *UpdateImageBuildSettingsParams, body UpdateImageBuildSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateImageBuildSettingsResp, error) {
+	rsp, err := c.UpdateImageBuildSettings(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateImageBuildSettingsResp(rsp)
+}
+
 // ListPlatformProjectsWithResponse 全部项目
 //
 // 超级管理员跨租户列出项目，可按租户筛选、按名称或 slug 搜索（不区分大小写的包含匹配）。每次查询写审计。
@@ -74745,6 +77106,58 @@ func (c *ClientWithResponses) ExportTenantDataWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseExportTenantDataResp(rsp)
+}
+
+// GetTenantImagePolicyWithResponse 租户镜像策略
+//
+// 自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
+// （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
+// `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
+// 项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tenants/{tenant}/image-policy (the `GetTenantImagePolicy` operationId).
+func (c *ClientWithResponses) GetTenantImagePolicyWithResponse(ctx context.Context, tenant TenantPath, reqEditors ...RequestEditorFn) (*GetTenantImagePolicyResp, error) {
+	rsp, err := c.GetTenantImagePolicy(ctx, tenant, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTenantImagePolicyResp(rsp)
+}
+
+// SetTenantImagePolicyWithBodyWithResponse 设置租户镜像策略
+//
+// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
+// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
+// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /tenants/{tenant}/image-policy (the `SetTenantImagePolicy` operationId).
+func (c *ClientWithResponses) SetTenantImagePolicyWithBodyWithResponse(ctx context.Context, tenant TenantPath, params *SetTenantImagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetTenantImagePolicyResp, error) {
+	rsp, err := c.SetTenantImagePolicyWithBody(ctx, tenant, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetTenantImagePolicyResp(rsp)
+}
+
+// SetTenantImagePolicyWithResponse 设置租户镜像策略
+//
+// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
+// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
+// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /tenants/{tenant}/image-policy (the `SetTenantImagePolicy` operationId).
+func (c *ClientWithResponses) SetTenantImagePolicyWithResponse(ctx context.Context, tenant TenantPath, params *SetTenantImagePolicyParams, body SetTenantImagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTenantImagePolicyResp, error) {
+	rsp, err := c.SetTenantImagePolicy(ctx, tenant, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetTenantImagePolicyResp(rsp)
 }
 
 // ListInvitationsWithResponse 待接受的邀请
@@ -77695,6 +80108,60 @@ func ParseGetCustomImageBuildLogsResp(rsp *http.Response) (*GetCustomImageBuildL
 	return response, nil
 }
 
+// ParseGetCustomImageBuildScanResp parses an HTTP response from a GetCustomImageBuildScanWithResponse call
+func ParseGetCustomImageBuildScanResp(rsp *http.Response) (*GetCustomImageBuildScanResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetCustomImageBuildScanResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImageScanReport
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseCancelCustomImageBuildResp parses an HTTP response from a CancelCustomImageBuildWithResponse call
 func ParseCancelCustomImageBuildResp(rsp *http.Response) (*CancelCustomImageBuildResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -77715,6 +80182,128 @@ func ParseCancelCustomImageBuildResp(rsp *http.Response) (*CancelCustomImageBuil
 			return nil, err
 		}
 		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRescanCustomImageBuildResp parses an HTTP response from a RescanCustomImageBuildWithResponse call
+func ParseRescanCustomImageBuildResp(rsp *http.Response) (*RescanCustomImageBuildResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RescanCustomImageBuildResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest CustomImageBuild
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseWaiveCustomImageBuildScanResp parses an HTTP response from a WaiveCustomImageBuildScanWithResponse call
+func ParseWaiveCustomImageBuildScanResp(rsp *http.Response) (*WaiveCustomImageBuildScanResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &WaiveCustomImageBuildScanResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImageBuild
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error
@@ -78394,6 +80983,121 @@ func ParseBuildCustomImageResp(rsp *http.Response) (*BuildCustomImageResp, error
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeprecateCustomImageResp parses an HTTP response from a DeprecateCustomImageWithResponse call
+func ParseDeprecateCustomImageResp(rsp *http.Response) (*DeprecateCustomImageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeprecateCustomImageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePublishCustomImageResp parses an HTTP response from a PublishCustomImageWithResponse call
+func ParsePublishCustomImageResp(rsp *http.Response) (*PublishCustomImageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PublishCustomImageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 
@@ -84795,6 +87499,93 @@ func ParseCreatePlatformBrandAssetResp(rsp *http.Response) (*CreatePlatformBrand
 	return response, nil
 }
 
+// ParseGetImageBuildSettingsResp parses an HTTP response from a GetImageBuildSettingsWithResponse call
+func ParseGetImageBuildSettingsResp(rsp *http.Response) (*GetImageBuildSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetImageBuildSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ImageBuildSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateImageBuildSettingsResp parses an HTTP response from a UpdateImageBuildSettingsWithResponse call
+func ParseUpdateImageBuildSettingsResp(rsp *http.Response) (*UpdateImageBuildSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateImageBuildSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ImageBuildSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListPlatformProjectsResp parses an HTTP response from a ListPlatformProjectsWithResponse call
 func ParseListPlatformProjectsResp(rsp *http.Response) (*ListPlatformProjectsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -90112,6 +92903,107 @@ func ParseExportTenantDataResp(rsp *http.Response) (*ExportTenantDataResp, error
 			headers.ContentDisposition = &value
 		}
 		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetTenantImagePolicyResp parses an HTTP response from a GetTenantImagePolicyWithResponse call
+func ParseGetTenantImagePolicyResp(rsp *http.Response) (*GetTenantImagePolicyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTenantImagePolicyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TenantImagePolicyView
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetTenantImagePolicyResp parses an HTTP response from a SetTenantImagePolicyWithResponse call
+func ParseSetTenantImagePolicyResp(rsp *http.Response) (*SetTenantImagePolicyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetTenantImagePolicyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TenantImagePolicyView
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
 	}
 
 	return response, nil

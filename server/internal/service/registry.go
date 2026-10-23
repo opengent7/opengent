@@ -299,8 +299,8 @@ func (s *RegistryService) Repository(tenantID, imageKey string) (string, error) 
 	return s.cfg.Host + "/" + repo, nil
 }
 
-// CheckImageStorageQuota 在推送前检查租户镜像存储配额（image_storage_gib，只计新增层）：超出时返回 QUOTA_EXCEEDED。
-// 由 CI4 的 publish 判定调用；目前用量按未回收的成功构建的 added_bytes 求和（按层去重见 TenantImageStorageBytes 的 TODO）。
+// CheckImageStorageQuota 检查租户镜像存储配额（image_storage_gib，只计新增层，按层 digest 去重）：追加 addBytes 后超出时
+// 返回 QUOTA_EXCEEDED。构建机在推送前按 imageStorageHeadroom 预估，推送后控制面再以它确认（plan 5.3）。
 func CheckImageStorageQuota(ctx context.Context, q *sqlc.Queries, tenantID string, addBytes int64) error {
 	view, err := loadView(ctx, q, tenantID)
 	if err != nil {
@@ -320,6 +320,79 @@ func CheckImageStorageQuota(ctx context.Context, q *sqlc.Queries, tenantID strin
 		})
 	}
 	return nil
+}
+
+// imageStorageHeadroom 返回派发构建时下发给构建机的存储配额：是否有限额、剩余字节数与租户已存放的新增层 digest。
+func imageStorageHeadroom(ctx context.Context, q *sqlc.Queries, tenantID string) (bool, int64, []string, error) {
+	view, err := loadView(ctx, q, tenantID)
+	if err != nil {
+		return false, 0, nil, err
+	}
+	limit := view.Quotas.ImageStorageGiB
+	if limit == nil {
+		return false, 0, nil, nil
+	}
+	used, err := q.TenantImageStorageBytes(ctx, tenantID)
+	if err != nil {
+		return false, 0, nil, err
+	}
+	stored, err := q.TenantImageStoredLayers(ctx, tenantID)
+	if err != nil {
+		return false, 0, nil, err
+	}
+	return true, max(*limit<<30-used, 0), stored, nil
+}
+
+// CanTag 报告能否给构建打排查标签（需要仓库的内部地址）。
+func (s *RegistryService) CanTag() bool { return s.Enabled() && s.client != nil }
+
+// TagImage 给租户仓库中按 digest 引用的产物再打一个标签（排查用）。
+func (s *RegistryService) TagImage(ctx context.Context, tenantID, imageRef, tag string) error {
+	img, err := domain.ParsePlatformRegistryImage(imageRef, s.cfg.Host, s.cfg.Namespace)
+	if err != nil {
+		return err
+	}
+	prefix, err := domain.RegistryTenantPrefix(s.cfg.Namespace, tenantID)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(img.Repository, prefix) {
+		return fmt.Errorf("repository %q is not in tenant %s", img.Repository, tenantID)
+	}
+	access := domain.RegistryAccess{Type: domain.RegistryResourceRepository, Name: img.Repository, Actions: []string{domain.RegistryActionPull, domain.RegistryActionPush}}
+	tok, _, err := s.signer.Issue("tag", []domain.RegistryAccess{access}, time.Minute)
+	if err != nil {
+		return err
+	}
+	return s.client.TagManifest(ctx, img.Repository, img.Digest, tag, tok)
+}
+
+// ScanDBPullToken 为构建机下载漏洞库签发拉取令牌：只对位于平台仓库 <namespace>/platform/ 下的漏洞库仓库（离线部署的同步
+// 副本）授予 pull；都不在平台仓库时返回空串（匿名下载）。
+func (s *RegistryService) ScanDBPullToken(repos []string, buildID string, ttl time.Duration) (string, error) {
+	if !s.Enabled() {
+		return "", nil
+	}
+	var access []domain.RegistryAccess
+	for _, r := range repos {
+		h, rest, ok := strings.Cut(r, "/")
+		if !ok || !strings.EqualFold(h, s.cfg.Host) {
+			continue
+		}
+		repo := rest
+		if i := strings.IndexAny(repo, ":@"); i >= 0 {
+			repo = repo[:i]
+		}
+		if !strings.HasPrefix(repo, s.cfg.Namespace+"/"+domain.RegistryPlatformDir+"/") {
+			continue
+		}
+		access = append(access, domain.RegistryAccess{Type: domain.RegistryResourceRepository, Name: repo, Actions: []string{domain.RegistryActionPull}})
+	}
+	if len(access) == 0 {
+		return "", nil
+	}
+	tok, _, err := s.signer.Issue("build:"+buildID, access, ttl)
+	return tok, err
 }
 
 // SweepImageGC 是构建产物回收任务（plan 5.3；River 周期任务，只在 image_build.enabled 且仓库启用时注册）：维护
@@ -365,6 +438,15 @@ func (s *RegistryService) pruneBuild(ctx context.Context, b sqlc.ListPrunableIma
 	}
 	if s.client == nil {
 		return nil
+	}
+	// 重新扫描的构建与源构建共用产物：仍有未回收的构建引用同一 manifest 时只标记，不删除。
+	var live int64
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
+		var err error
+		live, err = q.CountLiveBuildsWithImageRef(ctx, sqlc.CountLiveBuildsWithImageRefParams{TenantID: b.TenantID, ImageRef: b.ImageRef, ID: b.ID})
+		return err
+	}); err != nil || live > 0 {
+		return err
 	}
 	img, err := domain.ParsePlatformRegistryImage(b.ImageRef, s.cfg.Host, s.cfg.Namespace)
 	if err != nil {

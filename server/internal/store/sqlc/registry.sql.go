@@ -11,6 +11,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countLiveBuildsWithImageRef = `-- name: CountLiveBuildsWithImageRef :one
+SELECT count(*) FROM custom_image_builds
+WHERE tenant_id = $1 AND image_ref = $2 AND id <> $3 AND status <> 'pruned'
+`
+
+type CountLiveBuildsWithImageRefParams struct {
+	TenantID string
+	ImageRef string
+	ID       string
+}
+
+// 同一产物仍被其他未回收的构建引用（重新扫描的构建与源构建共用 manifest）时不删除 manifest。
+func (q *Queries) CountLiveBuildsWithImageRef(ctx context.Context, arg CountLiveBuildsWithImageRefParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countLiveBuildsWithImageRef, arg.TenantID, arg.ImageRef, arg.ID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createRegistryRobot = `-- name: CreateRegistryRobot :one
 INSERT INTO registry_robot_credentials (id, tenant_id, target_id, username, secret_hash, secret_enc, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -130,11 +149,36 @@ func (q *Queries) GetRegistryTargetType(ctx context.Context, arg GetRegistryTarg
 	return type_, err
 }
 
+const insertImageStorageSamples = `-- name: InsertImageStorageSamples :execrows
+INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, kind, started_at, value)
+SELECT l.tenant_id, coalesce(ci.project_id, ''), '', l.custom_image_id, '', 'image_storage', $1, sum(l.size)::float8
+FROM (
+    SELECT DISTINCT ON (b.tenant_id, l ->> 'digest') b.tenant_id, b.custom_image_id, (l ->> 'size')::bigint AS size
+    FROM custom_image_builds b, jsonb_array_elements(b.layers) l
+    WHERE b.image_ref <> '' AND b.status IN ('built', 'verifying', 'succeeded', 'rejected', 'failed')
+      AND NOT coalesce((l ->> 'base')::boolean, false)
+    ORDER BY b.tenant_id, l ->> 'digest', b.custom_image_id
+) l
+JOIN custom_images ci ON ci.id = l.custom_image_id
+GROUP BY l.tenant_id, ci.project_id, l.custom_image_id
+HAVING sum(l.size) > 0
+`
+
+// 镜像存储计量（usage_events.kind = image_storage，平台作用域的汇总任务每次采样）：每个镜像一条，instance_id 记镜像 ID；
+// 同一租户内被多个镜像共用的层只计入 ID 最小的镜像，合计与配额口径一致。
+func (q *Queries) InsertImageStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, insertImageStorageSamples, at)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listPrunableImageBuilds = `-- name: ListPrunableImageBuilds :many
 SELECT b.id, b.tenant_id, b.custom_image_id, b.image_ref, ci.key AS image_key
 FROM custom_image_builds b
 JOIN custom_images ci ON ci.id = b.custom_image_id
-WHERE b.status = 'succeeded' AND b.unreferenced_since < $1::timestamptz
+WHERE b.status IN ('succeeded', 'built', 'rejected', 'failed') AND b.image_ref <> '' AND b.unreferenced_since < $1::timestamptz
 ORDER BY b.unreferenced_since, b.id
 LIMIT $2
 `
@@ -197,8 +241,9 @@ func (q *Queries) LockRegistryRobots(ctx context.Context, arg LockRegistryRobots
 
 const markImageBuildPruned = `-- name: MarkImageBuildPruned :execrows
 UPDATE custom_image_builds b SET status = 'pruned', updated_at = now()
-WHERE b.tenant_id = $1 AND b.id = $2 AND b.status = 'succeeded' AND b.unreferenced_since < $3::timestamptz
-  AND NOT EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id)
+WHERE b.tenant_id = $1 AND b.id = $2 AND b.status IN ('succeeded', 'built', 'rejected', 'failed')
+  AND b.unreferenced_since < $3::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id AND i.state <> 'purged')
 `
 
 type MarkImageBuildPrunedParams struct {
@@ -232,7 +277,7 @@ func (q *Queries) RevokeTenantRegistryRobots(ctx context.Context, tenantID strin
 const sweepImageBuildReferences = `-- name: SweepImageBuildReferences :execrows
 WITH retained AS (
     SELECT b.id FROM custom_image_builds b
-    WHERE b.status = 'succeeded' AND EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id)
+    WHERE b.image_ref <> '' AND EXISTS (SELECT 1 FROM agent_instances i WHERE i.custom_image_build_id = b.id AND i.state <> 'purged')
     UNION
     SELECT latest.id FROM (
         SELECT DISTINCT ON (b.custom_image_id, b.runtime_version_id, b.platform) b.id
@@ -253,11 +298,13 @@ WITH retained AS (
     RETURNING c.id
 )
 UPDATE custom_image_builds u SET unreferenced_since = $1::timestamptz, updated_at = now()
-WHERE u.status = 'succeeded' AND u.unreferenced_since IS NULL AND u.id NOT IN (SELECT id FROM retained)
+WHERE u.status IN ('succeeded', 'built', 'rejected', 'failed') AND u.image_ref <> '' AND u.unreferenced_since IS NULL
+  AND u.id NOT IN (SELECT id FROM retained)
 `
 
-// 回收：维护成功构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建；已发布修订在
-// published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。重新被保留的构建清除标记。
+// 回收：维护仍有产物的构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建（含验证实例）；
+// 进行中的验证；已发布修订在 published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。
+// 被拒绝或失败、但已推送产物的构建从不保留（豁免只能在回收前进行）。重新被保留的构建清除标记。
 // 跨租户的平台清扫任务，在平台作用域下执行。
 func (q *Queries) SweepImageBuildReferences(ctx context.Context, now pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, sweepImageBuildReferences, now)
@@ -268,15 +315,49 @@ func (q *Queries) SweepImageBuildReferences(ctx context.Context, now pgtype.Time
 }
 
 const tenantImageStorageBytes = `-- name: TenantImageStorageBytes :one
-SELECT COALESCE(sum(added_bytes), 0)::bigint FROM custom_image_builds
-WHERE tenant_id = $1 AND status = 'succeeded'
+SELECT coalesce(sum(size), 0)::bigint FROM (
+    SELECT DISTINCT ON (l ->> 'digest') (l ->> 'size')::bigint AS size
+    FROM custom_image_builds b, jsonb_array_elements(b.layers) l
+    WHERE b.tenant_id = $1 AND b.image_ref <> '' AND b.status IN ('built', 'verifying', 'succeeded', 'rejected', 'failed')
+      AND NOT coalesce((l ->> 'base')::boolean, false)
+    ORDER BY l ->> 'digest'
+) layers
 `
 
-// 租户镜像存储占用：未回收的成功构建的新增层大小之和。
-// TODO(CI4): 按层 digest 去重（同一镜像的多次构建可能共享新增层），需要 publish 写入 layers 后实现。
+// 租户镜像存储占用（plan 5.3）：仍有产物的构建（未回收）的新增层按 digest 去重后的压缩大小之和（基础层归平台）。
 func (q *Queries) TenantImageStorageBytes(ctx context.Context, tenantID string) (int64, error) {
 	row := q.db.QueryRow(ctx, tenantImageStorageBytes, tenantID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const tenantImageStoredLayers = `-- name: TenantImageStoredLayers :many
+SELECT DISTINCT (l ->> 'digest')::text AS digest
+FROM custom_image_builds b, jsonb_array_elements(b.layers) l
+WHERE b.tenant_id = $1 AND b.image_ref <> '' AND b.status IN ('built', 'verifying', 'succeeded', 'rejected', 'failed')
+  AND NOT coalesce((l ->> 'base')::boolean, false)
+ORDER BY 1
+LIMIT 4096
+`
+
+// 租户已经存放的新增层 digest（构建机在推送前按它去重预估新增占用）。
+func (q *Queries) TenantImageStoredLayers(ctx context.Context, tenantID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, tenantImageStoredLayers, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var digest string
+		if err := rows.Scan(&digest); err != nil {
+			return nil, err
+		}
+		items = append(items, digest)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

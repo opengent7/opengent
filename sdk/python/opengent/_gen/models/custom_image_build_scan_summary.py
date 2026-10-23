@@ -12,7 +12,8 @@ T = TypeVar("T", bound="CustomImageBuildScanSummary")
 
 @_attrs_define
 class CustomImageBuildScanSummary:
-    """ 
+    """ 按严重级别的数量（`added` 新增层、`base` 基础层）、触发阻断的数量与判定策略，明细见扫描报告接口
+
      """
 
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -234,7 +234,19 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 			if err == nil {
 				m, memberErr := nq.GetMember(ctx, sqlc.GetMemberParams{TenantID: cfg.TenantID, UserID: cfg.OwnerID})
 				err = memberErr
-				if err == nil {
+				if err == nil && v.CustomImageBuildID.Valid {
+					// 镜像验证（自定义镜像 CI4）：实例使用构建产物（verifying 状态的构建）。
+					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass}
+					var b sqlc.CustomImageBuild
+					b, err = nq.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: v.TenantID, ID: v.CustomImageBuildID.String})
+					if err == nil && (b.Status != domain.BuildVerifying || b.ImageRef == "") {
+						err = errors.New("the build is no longer waiting for verification")
+					}
+					if err == nil {
+						in.customImage = &instanceCustomImage{ImageRef: b.ImageRef, CustomImageID: b.CustomImageID, BuildID: b.ID}
+						err = s.instances.createInTx(ctx, nq, nested, store.Scope{TenantID: cfg.TenantID}, authz.Principal{UserID: cfg.OwnerID, TenantRole: m.Role}, in, cfg.OwnerID, v.RuntimeVersionID, lifecycle.Actor{System: true}, in.Name, "", &op)
+					}
+				} else if err == nil {
 					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass}
 					err = s.instances.createInTx(ctx, nq, nested, store.Scope{TenantID: cfg.TenantID}, authz.Principal{UserID: cfg.OwnerID, TenantRole: m.Role}, in, cfg.OwnerID, v.RuntimeVersionID, lifecycle.Actor{System: true}, in.Name, "", &op)
 				}
@@ -334,6 +346,16 @@ func (s *RuntimeVerificationService) finish(ctx context.Context, q *sqlc.Queries
 	_, err = q.UpdateRuntimeVerification(ctx, sqlc.UpdateRuntimeVerificationParams{ID: v.ID, Status: status, InstanceID: v.InstanceID, Report: raw, Error: failure, FinishedAt: ts(now)})
 	if err != nil {
 		return err
+	}
+	if v.CustomImageBuildID.Valid {
+		if err := finishImageVerification(ctx, q, s.audit, v, failure); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID: v.TenantID, ActorType: audit.ActorSystem, ActorID: imageVerificationActor, Action: "imageVerificationFinished",
+			ResourceType: "custom_image_build", ResourceID: v.CustomImageBuildID.String,
+			Params: map[string]any{"verification_id": v.ID, "status": status, "instance_id": v.InstanceID.String},
+		})
 	}
 	return s.audit.Record(ctx, q, audit.Entry{ActorType: audit.ActorSystem, ActorID: "runtime-verification", Action: "runtimeVerificationFinished", ResourceType: "runtime_verification", ResourceID: v.ID, Params: map[string]any{"runtime_version_id": v.RuntimeVersionID, "status": status, "instance_id": v.InstanceID.String}})
 }

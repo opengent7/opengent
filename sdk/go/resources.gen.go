@@ -774,6 +774,18 @@ func (r *CustomImagesResource) Delete(ctx context.Context, customImage string, r
 	return checkResponse(resp.HTTPResponse, resp.Body)
 }
 
+// Deprecate 调用 deprecateCustomImage（POST /custom-images/{custom_image}:deprecate）。
+func (r *CustomImagesResource) Deprecate(ctx context.Context, customImage string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
+	resp, err := r.c.raw.DeprecateCustomImageWithResponse(ctx, customImage, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Get 调用 getCustomImage（GET /custom-images/{custom_image}）。
 func (r *CustomImagesResource) Get(ctx context.Context, customImage string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
 	resp, err := r.c.raw.GetCustomImageWithResponse(ctx, customImage, nil, reqEditors...)
@@ -801,6 +813,18 @@ func (r *CustomImagesResource) GetBuild(ctx context.Context, build string, reqEd
 // GetBuildLogs 调用 getCustomImageBuildLogs（GET /custom-image-builds/{build}/logs）。
 func (r *CustomImagesResource) GetBuildLogs(ctx context.Context, build string, params *gen.GetCustomImageBuildLogsParams, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuildLogPage, error) {
 	resp, err := r.c.raw.GetCustomImageBuildLogsWithResponse(ctx, build, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetBuildScan 调用 getCustomImageBuildScan（GET /custom-image-builds/{build}/scan）。
+func (r *CustomImagesResource) GetBuildScan(ctx context.Context, build string, params *gen.GetCustomImageBuildScanParams, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageScanReport, error) {
+	resp, err := r.c.raw.GetCustomImageBuildScanWithResponse(ctx, build, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -858,6 +882,18 @@ func (r *CustomImagesResource) ListRevisions(ctx context.Context, customImage st
 	return resp.JSON200, nil
 }
 
+// Publish 调用 publishCustomImage（POST /custom-images/{custom_image}:publish）。
+func (r *CustomImagesResource) Publish(ctx context.Context, customImage string, body gen.PublishCustomImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
+	resp, err := r.c.raw.PublishCustomImageWithResponse(ctx, customImage, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // RejectRevision 调用 rejectCustomImageRevision（POST /custom-images/{custom_image}/revisions/{revision}:reject）。
 func (r *CustomImagesResource) RejectRevision(ctx context.Context, customImage string, revision int, body gen.RejectCustomImageRevisionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevision, error) {
 	resp, err := r.c.raw.RejectCustomImageRevisionWithResponse(ctx, customImage, revision, nil, body, reqEditors...)
@@ -882,9 +918,33 @@ func (r *CustomImagesResource) RenderSpec(ctx context.Context, body gen.RenderCu
 	return resp.JSON200, nil
 }
 
+// RescanBuild 调用 rescanCustomImageBuild（POST /custom-image-builds/{build}:rescan）。
+func (r *CustomImagesResource) RescanBuild(ctx context.Context, build string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
+	resp, err := r.c.raw.RescanCustomImageBuildWithResponse(ctx, build, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON202, nil
+}
+
 // Update 调用 updateCustomImage（PATCH /custom-images/{custom_image}）。
 func (r *CustomImagesResource) Update(ctx context.Context, customImage string, body gen.UpdateCustomImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
 	resp, err := r.c.raw.UpdateCustomImageWithResponse(ctx, customImage, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// WaiveBuildScan 调用 waiveCustomImageBuildScan（POST /custom-image-builds/{build}:waive-scan）。
+func (r *CustomImagesResource) WaiveBuildScan(ctx context.Context, build string, body gen.WaiveCustomImageBuildScanJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
+	resp, err := r.c.raw.WaiveCustomImageBuildScanWithResponse(ctx, build, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -2366,6 +2426,18 @@ func (r *PlatformResource) EnterTenantView(ctx context.Context, tenant gen.Tenan
 	return checkResponse(resp.HTTPResponse, resp.Body)
 }
 
+// GetImageBuildSettings 调用 getImageBuildSettings（GET /platform/image-build-settings）。
+func (r *PlatformResource) GetImageBuildSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ImageBuildSettings, error) {
+	resp, err := r.c.raw.GetImageBuildSettingsWithResponse(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetSystemSettings 调用 getSystemSettings（GET /settings）。
 func (r *PlatformResource) GetSystemSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SystemSettings, error) {
 	resp, err := r.c.raw.GetSystemSettingsWithResponse(ctx, reqEditors...)
@@ -2420,6 +2492,18 @@ func (r *PlatformResource) ListUsers(ctx context.Context, params *gen.ListPlatfo
 // RejectSignupRequest 调用 rejectSignupRequest（POST /signup-requests/{signup_request}:reject）。
 func (r *PlatformResource) RejectSignupRequest(ctx context.Context, signupRequest string, body gen.RejectSignupRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SignupRequestRecord, error) {
 	resp, err := r.c.raw.RejectSignupRequestWithResponse(ctx, signupRequest, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateImageBuildSettings 调用 updateImageBuildSettings（PUT /platform/image-build-settings）。
+func (r *PlatformResource) UpdateImageBuildSettings(ctx context.Context, body gen.UpdateImageBuildSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ImageBuildSettings, error) {
+	resp, err := r.c.raw.UpdateImageBuildSettingsWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3510,6 +3594,18 @@ func (r *TenantsResource) Get(ctx context.Context, tenant gen.TenantPath, reqEdi
 	return resp.JSON200, nil
 }
 
+// GetImagePolicy 调用 getTenantImagePolicy（GET /tenants/{tenant}/image-policy）。
+func (r *TenantsResource) GetImagePolicy(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.TenantImagePolicyView, error) {
+	resp, err := r.c.raw.GetTenantImagePolicyWithResponse(ctx, tenant, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetSSO 调用 getTenantSSO（GET /tenants/{tenant}/sso）。
 func (r *TenantsResource) GetSSO(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.SSOConfig, error) {
 	resp, err := r.c.raw.GetTenantSSOWithResponse(ctx, tenant, reqEditors...)
@@ -3575,6 +3671,18 @@ func (r *TenantsResource) Restore(ctx context.Context, tenant gen.TenantPath, re
 // Resume 调用 resumeTenant（POST /tenants/{tenant}:resume）。
 func (r *TenantsResource) Resume(ctx context.Context, tenant gen.TenantPath, body gen.ResumeTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
 	resp, err := r.c.raw.ResumeTenantWithResponse(ctx, tenant, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// SetImagePolicy 调用 setTenantImagePolicy（PUT /tenants/{tenant}/image-policy）。
+func (r *TenantsResource) SetImagePolicy(ctx context.Context, tenant gen.TenantPath, body gen.SetTenantImagePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantImagePolicyView, error) {
+	resp, err := r.c.raw.SetTenantImagePolicyWithResponse(ctx, tenant, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3771,6 +3879,7 @@ var operationTable = map[string]struct {
 	"deleteTenantDomain":                     {"DELETE", "/tenant-domains/{id}", true},
 	"denyBreakGlassGrant":                    {"POST", "/break-glass-grants/{grant}:deny", true},
 	"deprecateAgentVersion":                  {"POST", "/agents/{agent}/versions/{version}:deprecate", true},
+	"deprecateCustomImage":                   {"POST", "/custom-images/{custom_image}:deprecate", true},
 	"deprecateRuntime":                       {"POST", "/runtimes/{runtime_version}:deprecate", true},
 	"disableTenantMember":                    {"DELETE", "/tenants/{tenant}/members/{user}", true},
 	"drainNode":                              {"POST", "/targets/{target}/nodes/{node}:drain", true},
@@ -3787,11 +3896,13 @@ var operationTable = map[string]struct {
 	"getCustomImage":                         {"GET", "/custom-images/{custom_image}", false},
 	"getCustomImageBuild":                    {"GET", "/custom-image-builds/{build}", false},
 	"getCustomImageBuildLogs":                {"GET", "/custom-image-builds/{build}/logs", false},
+	"getCustomImageBuildScan":                {"GET", "/custom-image-builds/{build}/scan", false},
 	"getCustomImageRevision":                 {"GET", "/custom-images/{custom_image}/revisions/{revision}", false},
 	"getDailyUsage":                          {"GET", "/usage/daily", false},
 	"getDesktopReleasePolicy":                {"GET", "/desktop-releases/policy", false},
 	"getEffectiveLifecyclePolicy":            {"GET", "/lifecycle-policies:effective", false},
 	"getHealth":                              {"GET", "/healthz", false},
+	"getImageBuildSettings":                  {"GET", "/platform/image-build-settings", false},
 	"getInstance":                            {"GET", "/instances/{instance}", false},
 	"getInstanceSnapshot":                    {"GET", "/instances/{instance}/snapshots/{snapshot}", false},
 	"getLifecyclePolicy":                     {"GET", "/lifecycle-policies/{level}/{scope_id}", false},
@@ -3827,6 +3938,7 @@ var operationTable = map[string]struct {
 	"getTargetK8sRbac":                       {"GET", "/targets/{target}/k8s-rbac", false},
 	"getTargetSandboxCredential":             {"GET", "/targets/{target}/sandbox-credential", false},
 	"getTenant":                              {"GET", "/tenants/{tenant}", false},
+	"getTenantImagePolicy":                   {"GET", "/tenants/{tenant}/image-policy", false},
 	"getTenantQuota":                         {"GET", "/quotas", false},
 	"getTenantSSO":                           {"GET", "/tenants/{tenant}/sso", false},
 	"getUsageReport":                         {"GET", "/usage/report", false},
@@ -3906,6 +4018,7 @@ var operationTable = map[string]struct {
 	"previewInvitation":                      {"POST", "/invitations:preview", false},
 	"promoteRuntimeRollout":                  {"POST", "/runtime-rollouts/{rollout}:promote", true},
 	"publishAgentVersion":                    {"POST", "/agents/{agent}/versions/{version}:publish", true},
+	"publishCustomImage":                     {"POST", "/custom-images/{custom_image}:publish", true},
 	"publishModelRouteGroup":                 {"POST", "/model-route-groups/{route_group}:publish", true},
 	"publishRuntime":                         {"POST", "/runtimes/{runtime_version}:publish", true},
 	"putTenantSSO":                           {"PUT", "/tenants/{tenant}/sso", true},
@@ -3916,6 +4029,7 @@ var operationTable = map[string]struct {
 	"rejectSignupRequest":                    {"POST", "/signup-requests/{signup_request}:reject", true},
 	"removeProjectMember":                    {"DELETE", "/projects/{project}/members/{user}", true},
 	"renderCustomImageSpec":                  {"POST", "/custom-images:render", true},
+	"rescanCustomImageBuild":                 {"POST", "/custom-image-builds/{build}:rescan", true},
 	"restartInstance":                        {"POST", "/instances/{instance}:restart", true},
 	"restoreInstance":                        {"POST", "/instances/{instance}:restore", true},
 	"restoreTenant":                          {"POST", "/tenants/{tenant}:restore", true},
@@ -3940,6 +4054,7 @@ var operationTable = map[string]struct {
 	"setTargetSandboxCredential":             {"PUT", "/targets/{target}/sandbox-credential", true},
 	"setTargetVisibility":                    {"PUT", "/targets/{target}/visibility", true},
 	"setTenantBranding":                      {"PUT", "/tenants/{tenant}/branding", true},
+	"setTenantImagePolicy":                   {"PUT", "/tenants/{tenant}/image-policy", true},
 	"setTenantPlan":                          {"PUT", "/tenants/{tenant}/plan", true},
 	"setTenantSecurityPolicy":                {"PUT", "/tenants/{tenant}/security-policy", true},
 	"signup":                                 {"POST", "/auth/signup", false},
@@ -3960,6 +4075,7 @@ var operationTable = map[string]struct {
 	"updateAgentPlugin":                      {"PATCH", "/agent-plugins/{plugin}", true},
 	"updateCustomImage":                      {"PATCH", "/custom-images/{custom_image}", true},
 	"updateDesktopReleasePolicy":             {"PUT", "/desktop-releases/policy/{channel}", true},
+	"updateImageBuildSettings":               {"PUT", "/platform/image-build-settings", true},
 	"updateInstance":                         {"PATCH", "/instances/{instance}", true},
 	"updateInstanceClass":                    {"PUT", "/instance-classes/{class}", true},
 	"updateMcpServer":                        {"PATCH", "/mcp-servers/{mcp_server}", true},
@@ -3989,5 +4105,6 @@ var operationTable = map[string]struct {
 	"verifyTargetK8sCredential":              {"POST", "/targets/{target}/k8s-credential:verify", true},
 	"verifyTargetSandboxCredential":          {"POST", "/targets/{target}/sandbox-credential:verify", true},
 	"verifyTenantDomain":                     {"POST", "/tenant-domains/{id}:verify", true},
+	"waiveCustomImageBuildScan":              {"POST", "/custom-image-builds/{build}:waive-scan", true},
 	"wakeInstance":                           {"POST", "/instances/{instance}:wake", true},
 }

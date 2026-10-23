@@ -104,6 +104,22 @@ type ImageBuild struct {
 	// AllowTenantBuilders（默认 false）：允许超级管理员标记 build_enabled 的租户机器构建本租户的镜像（单租户部署，同一主机
 	// 不能运行两套 Node Agent）。
 	AllowTenantBuilders bool `koanf:"allow_tenant_builders"`
+	// TrivyDBRepository 是漏洞库的 OCI 仓库（逗号分隔，按顺序尝试；CI4）。默认与 Trivy 相同（mirror.gcr.io 与 ghcr.io）；
+	// 离线部署改为平台仓库或内网仓库中的同步副本，设为空串表示构建机不下载、只用本机已有的库。
+	TrivyDBRepository string `koanf:"trivy_db_repository"`
+	// TrivyJavaDBRepository 是 Java 索引库（扫描 jar / war 需要），同上；为空时跳过 Java 归档。
+	TrivyJavaDBRepository string `koanf:"trivy_java_db_repository"`
+}
+
+// Repositories 把逗号分隔的仓库列表拆开（去掉空项）。
+func Repositories(list string) []string {
+	var out []string
+	for _, r := range strings.Split(list, ",") {
+		if r = strings.TrimSpace(r); r != "" {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // ServerModelGateway 是控制面关心的模型网关配置。
@@ -406,6 +422,8 @@ var serverDefaults = map[string]any{
 	"image_build.enabled":                    false,
 	"image_build.require_sandboxed_builders": true,
 	"image_build.allow_tenant_builders":      false,
+	"image_build.trivy_db_repository":        "mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2",
+	"image_build.trivy_java_db_repository":   "mirror.gcr.io/aquasec/trivy-java-db:1,ghcr.io/aquasecurity/trivy-java-db:1",
 	"registry.enabled":                       false,
 	"registry.namespace":                     "opengent",
 	"registry.service":                       "opengent-registry",

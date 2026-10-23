@@ -58,6 +58,11 @@ const (
 	CodeImageSpecInvalid        Code = "IMAGE_SPEC_INVALID"
 	CodeImageInUse              Code = "IMAGE_IN_USE"
 	CodeBuildServiceUnavailable Code = "BUILD_SERVICE_UNAVAILABLE"
+	// 自定义镜像发布（CI4）：修订还没有成功的构建（details.build_status）；最近的构建被漏洞扫描策略阻断
+	// （details.build_id，可豁免或重新扫描）；项目自用镜像的修订还没有被租户管理员批准。
+	CodeImageNotReady         Code = "IMAGE_NOT_READY"
+	CodeImageScanBlocked      Code = "IMAGE_SCAN_BLOCKED"
+	CodeImageApprovalRequired Code = "IMAGE_APPROVAL_REQUIRED"
 )
 
 var statusByCode = map[Code]int{
@@ -92,6 +97,9 @@ var statusByCode = map[Code]int{
 	CodeImageSpecInvalid:        http.StatusBadRequest,
 	CodeImageInUse:              http.StatusConflict,
 	CodeBuildServiceUnavailable: http.StatusServiceUnavailable,
+	CodeImageNotReady:           http.StatusConflict,
+	CodeImageScanBlocked:        http.StatusConflict,
+	CodeImageApprovalRequired:   http.StatusConflict,
 }
 
 // Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。

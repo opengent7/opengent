@@ -46,10 +46,14 @@ func (s *UsageService) RollupUsage(ctx context.Context, now time.Time) error {
 	current := now.UTC().Truncate(time.Hour)
 	// 快照存储没有节点上报，由汇总任务按当前对象存储占用采样（每次汇总一次，小时内取平均）。
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		_, err := q.InsertSnapshotStorageSamples(ctx, ts(now.UTC()))
+		if _, err := q.InsertSnapshotStorageSamples(ctx, ts(now.UTC())); err != nil {
+			return err
+		}
+		// 自定义镜像存储（CI4，plan 5.3）：每个镜像未回收的新增层（按 digest 去重）。
+		_, err := q.InsertImageStorageSamples(ctx, ts(now.UTC()))
 		return err
 	}); err != nil {
-		return fmt.Errorf("sample snapshot storage: %w", err)
+		return fmt.Errorf("sample snapshot and image storage: %w", err)
 	}
 	var next time.Time
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {

@@ -160,6 +160,8 @@ type Server struct {
 	// RuntimeRollouts is the periodic Runtime release reconciler (also driven directly in tests).
 	RuntimeRollouts      *service.RuntimeRolloutService
 	RuntimeVerifications *service.RuntimeVerificationService
+	// Registry 是平台仓库的控制面侧（构建产物回收、标签，自定义镜像 CI2 / CI4）。
+	Registry *service.RegistryService
 }
 
 // eventPruneInterval 是清理过期事件的间隔。
@@ -511,6 +513,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if buildOn {
 		builds := service.NewImageBuildService(db, rec, clk, service.ImageBuildConfig{
 			RequireSandbox: cfg.ImageBuild.RequireSandboxedBuilders, AllowTenantBuilders: cfg.ImageBuild.AllowTenantBuilders,
+			ScanDBRepositories:     config.Repositories(cfg.ImageBuild.TrivyDBRepository),
+			ScanJavaDBRepositories: config.Repositories(cfg.ImageBuild.TrivyJavaDBRepository),
 		}, lc.Nodes, registrySvc, egressSvc, logger.With("component", "image-build"))
 		customImages.SetBuilds(builds, lc.Queue.EnqueueImageBuildSweepNow)
 		lc.Controller.SetImageBuildSweeper(builds)
@@ -549,7 +553,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
-	return &Server{TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
+	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
 }
 
 // buildModelGateway 组装模型网关管理服务。部署开启模型网关、配置了 tunnel.credential_addr 与平台 CA 时，连接测试（`:test`）

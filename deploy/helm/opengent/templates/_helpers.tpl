@@ -180,6 +180,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "opengent.registryEnv" -}}
 - name: OPENGENT_IMAGE_BUILD__ENABLED
   value: {{ .Values.imageBuild.enabled | quote }}
+{{- if not (kindIs "invalid" .Values.imageBuild.trivyDBRepository) }}
+- name: OPENGENT_IMAGE_BUILD__TRIVY_DB_REPOSITORY
+  value: {{ .Values.imageBuild.trivyDBRepository | quote }}
+{{- end }}
+{{- if not (kindIs "invalid" .Values.imageBuild.trivyJavaDBRepository) }}
+- name: OPENGENT_IMAGE_BUILD__TRIVY_JAVA_DB_REPOSITORY
+  value: {{ .Values.imageBuild.trivyJavaDBRepository | quote }}
+{{- end }}
 {{- if .Values.registry.enabled }}
 - name: OPENGENT_REGISTRY__ENABLED
   value: "true"

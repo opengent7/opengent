@@ -16,7 +16,7 @@ type Querier interface {
 	AddInstanceSecretBinding(ctx context.Context, arg AddInstanceSecretBindingParams) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
-	// 进行中的阶段变化（preparing → building → publishing），由 domain.NextBuildStatus 判定合法后写入。
+	// 进行中的阶段变化（preparing → building → scanning → publishing），由 domain.NextBuildStatus 判定合法后写入。
 	AdvanceImageBuild(ctx context.Context, arg AdvanceImageBuildParams) (CustomImageBuild, error)
 	// 重建无法备份当前数据时换用下一组持久卷（D-079）；与操作进入调度阶段在同一事务中提交，重试不会重复递增。
 	AdvanceInstanceDataGeneration(ctx context.Context, arg AdvanceInstanceDataGenerationParams) (AgentInstance, error)
@@ -64,6 +64,8 @@ type Querier interface {
 	CountCustomImageInstances(ctx context.Context, arg CountCustomImageInstancesParams) (int64, error)
 	CountCustomImages(ctx context.Context, tenantID string) (int64, error)
 	CountInstanceClasses(ctx context.Context, tenantID string) (int64, error)
+	// 同一产物仍被其他未回收的构建引用（重新扫描的构建与源构建共用 manifest）时不删除 manifest。
+	CountLiveBuildsWithImageRef(ctx context.Context, arg CountLiveBuildsWithImageRefParams) (int64, error)
 	// 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
 	CountLiveInstancesOnTarget(ctx context.Context, targetID pgtype.Text) (int64, error)
 	// 删除项目要求项目内没有实例（已清除的除外，需求文档 §6.8.5）。
@@ -92,6 +94,7 @@ type Querier interface {
 	CreateBreakGlassGrant(ctx context.Context, arg CreateBreakGlassGrantParams) (BreakGlassGrant, error)
 	// 自定义镜像（PRD §9.6，D-081，plan-custom-images.md CI1）：镜像定义、不可变修订与构建记录。
 	CreateCustomImage(ctx context.Context, arg CreateCustomImageParams) (CustomImage, error)
+	// 重新扫描（trigger = rescan）带源构建与其产物；其他构建 source_build_id 为空、image_ref 为空串。
 	CreateCustomImageBuild(ctx context.Context, arg CreateCustomImageBuildParams) (CustomImageBuild, error)
 	CreateCustomImageRevision(ctx context.Context, arg CreateCustomImageRevisionParams) (CustomImageRevision, error)
 	CreateDesktopRelease(ctx context.Context, arg CreateDesktopReleaseParams) (DesktopRelease, error)
@@ -100,6 +103,9 @@ type Querier interface {
 	// Gateway 一次性票据（M1a 任务 C3）。
 	CreateGatewayTicket(ctx context.Context, arg CreateGatewayTicketParams) error
 	CreateHTTPIdempotency(ctx context.Context, arg CreateHTTPIdempotencyParams) (int64, error)
+	// 镜像验证（自定义镜像 CI4，D-070 泛化）：用构建产物建验证实例；租户与验证设置快照在 report.settings 中。
+	CreateImageVerification(ctx context.Context, arg CreateImageVerificationParams) (RuntimeVerification, error)
+	// custom_image_id / custom_image_build_id 只在实例使用自定义镜像的构建产物时设置（CI4 的验证实例；CI5 的成员实例）。
 	CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error)
 	CreateInstanceClass(ctx context.Context, arg CreateInstanceClassParams) (InstanceClass, error)
 	// 实例主动隧道（需求文档 §8.8.3；M2 U3）。兑换与连接校验在注册服务与 Tunnel Hub 中进行，没有租户上下文，使用平台作用域；
@@ -207,6 +213,7 @@ type Querier interface {
 	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
 	DeleteTenant(ctx context.Context, id string) (int64, error)
 	DeleteTenantDomain(ctx context.Context, arg DeleteTenantDomainParams) (TenantDomain, error)
+	DeprecateCustomImage(ctx context.Context, arg DeprecateCustomImageParams) (CustomImage, error)
 	// 第一次汇总从最早的原始事件开始。
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	// 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
@@ -222,6 +229,7 @@ type Querier interface {
 	// 按 (连接, 后端模型, 后端路由) 查找目录条目（保存路由组成员与发布时校验）。
 	FindModelCatalogEntry(ctx context.Context, arg FindModelCatalogEntryParams) (ModelCatalogEntry, error)
 	// 构建结束（built / failed / rejected / cancelled）：记录结果、结束时间与构建耗时（派发到结束，控制面时钟）。
+	// image_ref 为空串时保留原值（重新扫描的构建在排队时就带着源构建的产物）。
 	FinishImageBuild(ctx context.Context, arg FinishImageBuildParams) (CustomImageBuild, error)
 	// 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
 	FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptParams) (int64, error)
@@ -252,6 +260,7 @@ type Querier interface {
 	GetBreakGlassGrantForUpdate(ctx context.Context, arg GetBreakGlassGrantForUpdateParams) (BreakGlassGrant, error)
 	GetCustomImage(ctx context.Context, arg GetCustomImageParams) (CustomImage, error)
 	GetCustomImageBuild(ctx context.Context, arg GetCustomImageBuildParams) (CustomImageBuild, error)
+	GetCustomImageBuildForUpdate(ctx context.Context, arg GetCustomImageBuildForUpdateParams) (CustomImageBuild, error)
 	GetCustomImageForUpdate(ctx context.Context, arg GetCustomImageForUpdateParams) (CustomImage, error)
 	GetCustomImageRevision(ctx context.Context, arg GetCustomImageRevisionParams) (CustomImageRevision, error)
 	GetCustomImageRevisionForUpdate(ctx context.Context, arg GetCustomImageRevisionForUpdateParams) (CustomImageRevision, error)
@@ -285,6 +294,8 @@ type Querier interface {
 	GetLatestCustomImageRevision(ctx context.Context, arg GetLatestCustomImageRevisionParams) (CustomImageRevision, error)
 	// 实例最近一次的操作（判断失败是否来自唤醒）。
 	GetLatestOperation(ctx context.Context, arg GetLatestOperationParams) (Operation, error)
+	GetLatestRevisionBuild(ctx context.Context, arg GetLatestRevisionBuildParams) (CustomImageBuild, error)
+	// Runtime 验证（不含按构建产物运行的镜像验证）。
 	GetLatestRuntimeVerification(ctx context.Context, runtimeVersionID string) (RuntimeVerification, error)
 	// 实例最近一份可用快照（任何类型）的完成时间；没有时为 NULL。
 	GetLatestSnapshotCompletedAt(ctx context.Context, arg GetLatestSnapshotCompletedAtParams) (pgtype.Timestamptz, error)
@@ -329,6 +340,8 @@ type Querier interface {
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectCounts(ctx context.Context, arg GetProjectCountsParams) (GetProjectCountsRow, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
+	// 发布的前提：修订在仍为 published 的 Runtime 版本上有成功的构建（最近完成的一个）。
+	GetPublishableBuild(ctx context.Context, arg GetPublishableBuildParams) (CustomImageBuild, error)
 	// 模型网关按请求的模型 slug 读取已发布路由组的当前发布版本（只读不可变快照，不读草稿）。
 	GetPublishedModelRoute(ctx context.Context, arg GetPublishedModelRouteParams) (GetPublishedModelRouteRow, error)
 	// 构建可以选择的 Runtime 版本：已发布（不加锁，只读）。
@@ -393,6 +406,9 @@ type Querier interface {
 	InsertImageBuildLog(ctx context.Context, arg InsertImageBuildLogParams) (int64, error)
 	// 构建计量（usage_events.kind = image_build，value 为秒）：instance_id 记构建 ID，target_id 记构建机。
 	InsertImageBuildUsage(ctx context.Context, arg InsertImageBuildUsageParams) error
+	// 镜像存储计量（usage_events.kind = image_storage，平台作用域的汇总任务每次采样）：每个镜像一条，instance_id 记镜像 ID；
+	// 同一租户内被多个镜像共用的层只计入 ID 最小的镜像，合计与配额口径一致。
+	InsertImageStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error)
 	// 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
 	// M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
 	// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
@@ -663,6 +679,8 @@ type Querier interface {
 	ListUnfinishedRuntimeVerifications(ctx context.Context, arg ListUnfinishedRuntimeVerificationsParams) ([]RuntimeVerification, error)
 	// 租户清除：尚未清除的实例。
 	ListUnpurgedTenantInstances(ctx context.Context, tenantID string) ([]AgentInstance, error)
+	// 平台作用域：成功但还没有打排查标签的构建（清扫任务把 staging 产物再打 r<修订>-<Runtime 版本>-<架构> 标签）。
+	ListUntaggedImageBuilds(ctx context.Context, maxRows int32) ([]ListUntaggedImageBuildsRow, error)
 	// 用户有效（未吊销、未过期）的 API Token。
 	ListUserApiTokens(ctx context.Context, arg ListUserApiTokensParams) ([]ApiToken, error)
 	ListUserProjectIDs(ctx context.Context, arg ListUserProjectIDsParams) ([]string, error)
@@ -756,6 +774,7 @@ type Querier interface {
 	PruneUsageEvents(ctx context.Context, endedAt pgtype.Timestamptz) (int64, error)
 	// 删除超过保留期（13 个月）的小时汇总。
 	PruneUsageRecords(ctx context.Context, periodStart pgtype.Timestamptz) (int64, error)
+	PublishCustomImage(ctx context.Context, arg PublishCustomImageParams) (CustomImage, error)
 	// 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
 	PublishModelRouteGroup(ctx context.Context, arg PublishModelRouteGroupParams) (ModelRouteGroup, error)
 	RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBlockedRuntimeNoticeParams) (int64, error)
@@ -792,6 +811,8 @@ type Querier interface {
 	RestoreDeletingTenant(ctx context.Context, arg RestoreDeletingTenantParams) (Tenant, error)
 	// 审批只作用于待审批的修订；并发审批时后到者得到 no rows。
 	ReviewCustomImageRevision(ctx context.Context, arg ReviewCustomImageRevisionParams) (CustomImageRevision, error)
+	// 修订是否已有通过在线验证的构建（第 42 项：每个修订只验证一次）。
+	RevisionVerified(ctx context.Context, arg RevisionVerifiedParams) (bool, error)
 	RevokeApiToken(ctx context.Context, arg RevokeApiTokenParams) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) error
 	RevokeAuthSessionFamily(ctx context.Context, arg RevokeAuthSessionFamilyParams) (int64, error)
@@ -813,6 +834,14 @@ type Querier interface {
 	SetDefaultInstanceClass(ctx context.Context, arg SetDefaultInstanceClassParams) (int64, error)
 	SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
 	SetEgressPresetSetting(ctx context.Context, arg SetEgressPresetSettingParams) error
+	// 判定结果：succeeded（扫描通过或已豁免、验证通过或不需要）、verifying（等待验证实例）、rejected（扫描、配额或验证不通过）。
+	SetImageBuildOutcome(ctx context.Context, arg SetImageBuildOutcomeParams) (CustomImageBuild, error)
+	// ---------- 扫描、验证与发布（CI4，plan-custom-images.md 第六节） ----------
+	// 记录构建机上报的扫描结果与规范化时去掉的文件（构建刚结束为 built，或重新扫描的构建）。
+	SetImageBuildScan(ctx context.Context, arg SetImageBuildScanParams) (CustomImageBuild, error)
+	// 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
+	SetImageBuildSettings(ctx context.Context, imageBuild []byte) (PlatformSetting, error)
+	SetImageBuildTag(ctx context.Context, arg SetImageBuildTagParams) error
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
 	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
@@ -854,6 +883,8 @@ type Querier interface {
 	SetTargetSandboxPlatformEntry(ctx context.Context, arg SetTargetSandboxPlatformEntryParams) (TargetSandboxConfig, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
+	// 租户镜像策略（项目镜像审批、扫描阈值与豁免，plan 6.1），由 domain.ParseImagePolicy 校验并受平台下限约束。
+	SetTenantImagePolicy(ctx context.Context, arg SetTenantImagePolicyParams) error
 	SetTenantMaintenanceWindow(ctx context.Context, arg SetTenantMaintenanceWindowParams) error
 	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
 	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
@@ -872,17 +903,19 @@ type Querier interface {
 	StartSSHInstall(ctx context.Context, arg StartSSHInstallParams) error
 	// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
 	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)
-	// 回收：维护成功构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建；已发布修订在
-	// published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。重新被保留的构建清除标记。
+	// 回收：维护仍有产物的构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建（含验证实例）；
+	// 进行中的验证；已发布修订在 published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。
+	// 被拒绝或失败、但已推送产物的构建从不保留（豁免只能在回收前进行）。重新被保留的构建清除标记。
 	// 跨租户的平台清扫任务，在平台作用域下执行。
 	SweepImageBuildReferences(ctx context.Context, now pgtype.Timestamptz) (int64, error)
 	// 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。
 	TenantAllowsSaaSSandbox(ctx context.Context, id string) (bool, error)
 	// 租户在 since 之后结束的、计入配额的构建耗时（只计手动与修订触发，第 45 项：Runtime 发布触发的自动重建不占配额）。
 	TenantImageBuildSeconds(ctx context.Context, arg TenantImageBuildSecondsParams) (int64, error)
-	// 租户镜像存储占用：未回收的成功构建的新增层大小之和。
-	// TODO(CI4): 按层 digest 去重（同一镜像的多次构建可能共享新增层），需要 publish 写入 layers 后实现。
+	// 租户镜像存储占用（plan 5.3）：仍有产物的构建（未回收）的新增层按 digest 去重后的压缩大小之和（基础层归平台）。
 	TenantImageStorageBytes(ctx context.Context, tenantID string) (int64, error)
+	// 租户已经存放的新增层 digest（构建机在推送前按它去重预估新增占用）。
+	TenantImageStoredLayers(ctx context.Context, tenantID string) ([]string, error)
 	TouchApiToken(ctx context.Context, arg TouchApiTokenParams) error
 	// 平台作用域：构建机心跳中列出的进行中构建（证明构建仍在执行），只更新派发给该节点的构建。
 	TouchImageBuildsOfNode(ctx context.Context, arg TouchImageBuildsOfNodeParams) (int64, error)
@@ -949,6 +982,7 @@ type Querier interface {
 	// 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
 	// 卷用量：时间段内采样的平均字节数 × 时长（小时）。
 	// 快照存储：同样按采样平均（控制面在每次汇总时采样）。
+	// 自定义镜像存储（CI4）：instance_id 是镜像 ID，按采样平均（汇总任务每次采样）。
 	UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error)
 	UsageInstanceLabels(ctx context.Context, arg UsageInstanceLabelsParams) ([]UsageInstanceLabelsRow, error)
 	// 成员的显示名（只限本租户的成员）。
@@ -959,6 +993,8 @@ type Querier interface {
 	// 包括本租户实例使用过的平台资源池机器（M6 R）。
 	UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error)
 	VerifyTenantDomain(ctx context.Context, arg VerifyTenantDomainParams) (TenantDomain, error)
+	// 豁免扫描阻断（租户管理员，必须填写原因）：只对被扫描策略拒绝的这一个构建有效。
+	WaiveImageBuildScan(ctx context.Context, arg WaiveImageBuildScanParams) (CustomImageBuild, error)
 }
 
 var _ Querier = (*Queries)(nil)

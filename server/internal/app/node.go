@@ -84,6 +84,8 @@ type NodeOptions struct {
 	InsecureRegistries []string
 	// BuildKitImage 覆盖构建机使用的 rootless BuildKit 镜像（自定义镜像 CI3）。
 	BuildKitImage string
+	// TrivyImage 覆盖构建机扫描使用的 Trivy 镜像（自定义镜像 CI4）。
+	TrivyImage string
 }
 
 // Node Agent 的实例实现。
@@ -241,6 +243,7 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	// Docker 节点都能执行自定义镜像构建（CI3）；控制面只把构建派发给构建机角色（或兼作构建机）的目标上的节点。
 	agent.SetBuilder(nodeagent.BuildOptions{
 		Builder: prov, WorkDir: filepath.Join(opts.StateDir, "image-builds"), BuildKitImage: opts.BuildKitImage,
+		Scanner: prov, TrivyImage: opts.TrivyImage,
 	})
 	agent.CleanupOrphanBuilds(ctx)
 	tun := tunnel.NewAgent(tunnel.AgentConfig{

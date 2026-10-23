@@ -11,9 +11,51 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createImageVerification = `-- name: CreateImageVerification :one
+INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by, custom_image_build_id)
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id
+`
+
+type CreateImageVerificationParams struct {
+	ID                 string
+	RuntimeVersionID   string
+	TenantID           string
+	Report             []byte
+	CreatedBy          string
+	CustomImageBuildID pgtype.Text
+}
+
+// 镜像验证（自定义镜像 CI4，D-070 泛化）：用构建产物建验证实例；租户与验证设置快照在 report.settings 中。
+func (q *Queries) CreateImageVerification(ctx context.Context, arg CreateImageVerificationParams) (RuntimeVerification, error) {
+	row := q.db.QueryRow(ctx, createImageVerification,
+		arg.ID,
+		arg.RuntimeVersionID,
+		arg.TenantID,
+		arg.Report,
+		arg.CreatedBy,
+		arg.CustomImageBuildID,
+	)
+	var i RuntimeVerification
+	err := row.Scan(
+		&i.ID,
+		&i.RuntimeVersionID,
+		&i.Status,
+		&i.InstanceID,
+		&i.TenantID,
+		&i.Report,
+		&i.Error,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+		&i.CustomImageBuildID,
+	)
+	return i, err
+}
+
 const createRuntimeVerification = `-- name: CreateRuntimeVerification :one
 INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by)
-VALUES ($1, $2, $3, $4, $5) RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at
+VALUES ($1, $2, $3, $4, $5) RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id
 `
 
 type CreateRuntimeVerificationParams struct {
@@ -45,14 +87,17 @@ func (q *Queries) CreateRuntimeVerification(ctx context.Context, arg CreateRunti
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.CustomImageBuildID,
 	)
 	return i, err
 }
 
 const getLatestRuntimeVerification = `-- name: GetLatestRuntimeVerification :one
-SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at FROM runtime_verifications WHERE runtime_version_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id FROM runtime_verifications WHERE runtime_version_id = $1 AND custom_image_build_id IS NULL
+ORDER BY created_at DESC, id DESC LIMIT 1
 `
 
+// Runtime 验证（不含按构建产物运行的镜像验证）。
 func (q *Queries) GetLatestRuntimeVerification(ctx context.Context, runtimeVersionID string) (RuntimeVerification, error) {
 	row := q.db.QueryRow(ctx, getLatestRuntimeVerification, runtimeVersionID)
 	var i RuntimeVerification
@@ -68,13 +113,14 @@ func (q *Queries) GetLatestRuntimeVerification(ctx context.Context, runtimeVersi
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.CustomImageBuildID,
 	)
 	return i, err
 }
 
 const listRuntimeVerifications = `-- name: ListRuntimeVerifications :many
-SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at FROM runtime_verifications
-WHERE runtime_version_id = $1
+SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id FROM runtime_verifications
+WHERE runtime_version_id = $1 AND custom_image_build_id IS NULL
   AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::text))
 ORDER BY created_at DESC, id DESC LIMIT $4
 `
@@ -112,6 +158,7 @@ func (q *Queries) ListRuntimeVerifications(ctx context.Context, arg ListRuntimeV
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.CustomImageBuildID,
 		); err != nil {
 			return nil, err
 		}
@@ -124,7 +171,7 @@ func (q *Queries) ListRuntimeVerifications(ctx context.Context, arg ListRuntimeV
 }
 
 const listUnfinishedRuntimeVerifications = `-- name: ListUnfinishedRuntimeVerifications :many
-SELECT v.id, v.runtime_version_id, v.status, v.instance_id, v.tenant_id, v.report, v.error, v.created_by, v.created_at, v.updated_at, v.finished_at FROM runtime_verifications v
+SELECT v.id, v.runtime_version_id, v.status, v.instance_id, v.tenant_id, v.report, v.error, v.created_by, v.created_at, v.updated_at, v.finished_at, v.custom_image_build_id FROM runtime_verifications v
 WHERE ($1::text = '' OR v.id > $1)
   AND (v.status IN ('pending', 'running') OR EXISTS (
       SELECT 1 FROM agent_instances i WHERE i.tenant_id = v.tenant_id AND i.id = v.instance_id AND i.state <> 'purged'))
@@ -158,6 +205,7 @@ func (q *Queries) ListUnfinishedRuntimeVerifications(ctx context.Context, arg Li
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.CustomImageBuildID,
 		); err != nil {
 			return nil, err
 		}
@@ -170,7 +218,7 @@ func (q *Queries) ListUnfinishedRuntimeVerifications(ctx context.Context, arg Li
 }
 
 const lockRuntimeVerification = `-- name: LockRuntimeVerification :one
-SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at FROM runtime_verifications WHERE id = $1 FOR UPDATE SKIP LOCKED
+SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id FROM runtime_verifications WHERE id = $1 FOR UPDATE SKIP LOCKED
 `
 
 func (q *Queries) LockRuntimeVerification(ctx context.Context, id string) (RuntimeVerification, error) {
@@ -188,6 +236,7 @@ func (q *Queries) LockRuntimeVerification(ctx context.Context, id string) (Runti
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.CustomImageBuildID,
 	)
 	return i, err
 }
@@ -195,7 +244,7 @@ func (q *Queries) LockRuntimeVerification(ctx context.Context, id string) (Runti
 const updateRuntimeVerification = `-- name: UpdateRuntimeVerification :one
 UPDATE runtime_verifications
 SET status = $2, instance_id = $3, report = $4, error = $5, finished_at = $6, updated_at = now()
-WHERE id = $1 RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at
+WHERE id = $1 RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id
 `
 
 type UpdateRuntimeVerificationParams struct {
@@ -229,6 +278,7 @@ func (q *Queries) UpdateRuntimeVerification(ctx context.Context, arg UpdateRunti
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.CustomImageBuildID,
 	)
 	return i, err
 }

@@ -27,6 +27,8 @@ type NodeEntrypoint struct {
 	InsecureRegistries string
 	// BuildKitImage 是构建机运行自定义镜像构建的 rootless BuildKit 镜像（CI3）；为空时使用内置的 digest 固定版本。
 	BuildKitImage string
+	// TrivyImage 是构建机扫描自定义镜像的 Trivy 镜像（CI4）；为空时使用内置的 digest 固定版本。
+	TrivyImage string
 }
 
 // LoadNodeEnv 读取 Node Agent 环境配置。defaultEgressImage 随构建版本变化，由入口传入。
@@ -45,6 +47,7 @@ func LoadNodeEnv(defaultEgressImage string) NodeEntrypoint {
 
 		InsecureRegistries: envValue("OPENGENT_NODE_INSECURE_REGISTRIES", ""),
 		BuildKitImage:      envValue("OPENGENT_NODE_BUILDKIT_IMAGE", ""),
+		TrivyImage:         envValue("OPENGENT_NODE_TRIVY_IMAGE", ""),
 	}
 }
 

@@ -199,6 +199,10 @@ registry:
 # 自定义镜像构建服务（D-081，默认关闭）；开启后才运行构建产物回收任务（需要 registry.enabled）。
 imageBuild:
   enabled: false
+  # 漏洞库来源（自定义镜像 CI4，逗号分隔的 OCI 仓库）。null 使用内置默认（mirror.gcr.io 与 ghcr.io）；离线部署改为
+  # 内网同步副本；空串表示构建机不下载、只用本机已有的库（见 docs/runtime/ops-image-build.md）。
+  trivyDBRepository: null
+  trivyJavaDBRepository: null
 
 # S3 兼容对象存储（快照、桌面安装包；D-047）。可指向任意 S3 服务，或启用自带的 Silo（D-049，AGPL-3.0，独立服务）。
 objectstore:

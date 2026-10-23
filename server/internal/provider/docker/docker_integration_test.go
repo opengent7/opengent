@@ -203,7 +203,7 @@ func TestManagedBridgeDisablesIPv6(t *testing.T) {
 			t.Fatalf("managed bridge has IPv6 subnet %s", cfg.Subnet)
 		}
 	}
-	if err := p.ensureImage(ctx, "busybox:1.36"); err != nil {
+	if err := p.ensureImage(ctx, "busybox:1.36", ""); err != nil {
 		t.Fatal(err)
 	}
 	probeName := name + "-probe"
@@ -249,7 +249,7 @@ func TestManagedBridgeDisablesIPv6(t *testing.T) {
 func TestRoutedBridgeWithoutMasqueradePreservesLocalConnectivity(t *testing.T) {
 	ctx := context.Background()
 	p := newProvider(t)
-	if err := p.ensureImage(ctx, "busybox:1.36"); err != nil {
+	if err := p.ensureImage(ctx, "busybox:1.36", ""); err != nil {
 		t.Fatal(err)
 	}
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -329,7 +329,7 @@ func TestEgressGatewayPriorityPreservesProxyInternetAccess(t *testing.T) {
 	}
 	p := &Provider{cli: cli}
 	t.Cleanup(func() { _ = p.Close() })
-	if err := p.ensureImage(ctx, "busybox:1.36"); err != nil {
+	if err := p.ensureImage(ctx, "busybox:1.36", ""); err != nil {
 		t.Fatal(err)
 	}
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)

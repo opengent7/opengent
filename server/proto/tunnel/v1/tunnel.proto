@@ -175,6 +175,42 @@ message ImageBuildStatus {
   // 新增层（压缩后）合计字节数与全部层的 digest / 大小。
   int64 added_bytes = 7;
   repeated ImageLayer layers = 8;
+  // built 时的漏洞扫描结果（自定义镜像 CI4）；扫描失败时 ok 为 false，控制面按扫描失败阻断。
+  ImageScanResult scan = 9;
+  // 规范化时去掉 setuid / setgid 位或 security.capability 扩展属性的文件（镜像内路径，最多 200 个）。
+  repeated string stripped_files = 10;
+}
+
+// ImageScanResult 是构建机解析 Trivy 报告后的结果（只含固定字段，不含报告原文）。
+message ImageScanResult {
+  bool ok = 1;
+  // 扫描失败的固定原因（漏洞库不可用、扫描器失败等），不含输出。
+  string error = 2;
+  // 漏洞库的 UpdatedAt（RFC 3339）与是否有 Java 索引库（没有时跳过 jar / war 等）。
+  string db_updated_at = 3;
+  bool java_db = 4;
+  // 发现的漏洞总数；vulnerabilities 最多 3000 条（严重级别高、新增层的在前），truncated 表示有省略。
+  int32 total = 5;
+  bool truncated = 6;
+  repeated ImageVulnerability vulnerabilities = 7;
+}
+
+message ImageVulnerability {
+  string id = 1;
+  string pkg = 2;
+  string installed = 3;
+  // 修复版本；为空表示没有修复版本。
+  string fixed = 4;
+  // CRITICAL / HIGH / MEDIUM / LOW / UNKNOWN。
+  string severity = 5;
+  // Trivy 的状态（fixed、affected、will_not_fix 等）。
+  string status = 6;
+  // 是否在基础镜像（Runtime）的层中：基础层漏洞只展示，不阻断。
+  bool base = 7;
+  // 所在的扫描目标与类型，例如 debian / node-pkg / jar。
+  string target = 8;
+  string type = 9;
+  string title = 10;
 }
 
 message ImageLayer {
@@ -303,6 +339,26 @@ message RunImageBuild {
   string push_token = 15;
   // 新增层（压缩后）合计上限（字节）；超过时以 IMAGE_TOO_LARGE 拒绝，不推送。
   int64 max_added_bytes = 16;
+  // 漏洞扫描（CI4）：漏洞库来源；为空时不下载、只用构建机上已有的库。
+  ImageScanConfig scan = 17;
+  // 重新扫描（trigger = rescan）：不构建，按 digest 拉取已推送的产物（rescan_auth 为单仓库拉取令牌），扫描后回报 built。
+  string rescan_image = 18;
+  RegistryAuth rescan_auth = 19;
+  // 镜像存储配额（CI4，plan 5.3）：storage_limited 时，新增层中租户尚未存放的部分（stored_layers 之外，按 digest 去重）
+  // 不得超过 storage_remaining_bytes，否则以 QUOTA_EXCEEDED 拒绝，不推送。
+  bool storage_limited = 20;
+  int64 storage_remaining_bytes = 21;
+  repeated string stored_layers = 22;
+}
+
+// ImageScanConfig 是漏洞库的来源（OCI 仓库，按顺序尝试）。构建机按 digest 缓存漏洞库，过期（NextUpdate）后重新下载；
+// 下载失败时继续用已有的库并在结果中带上它的更新时间。
+message ImageScanConfig {
+  repeated string db_repositories = 1;
+  // Java 索引库（扫描 jar / war 等需要）；为空或下载失败时跳过这些文件。
+  repeated string java_db_repositories = 2;
+  // 漏洞库在平台仓库时的拉取令牌（平台命名空间，只读）。
+  RegistryAuth db_auth = 3;
 }
 
 // CancelImageBuild 取消进行中的构建：节点终止并清理构建容器与网络，回报 cancelled（或 failed，reason 为 timeout 时）。

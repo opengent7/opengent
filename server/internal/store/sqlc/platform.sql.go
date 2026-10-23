@@ -174,6 +174,27 @@ func (q *Queries) ListPlatformUsers(ctx context.Context, arg ListPlatformUsersPa
 	return items, nil
 }
 
+const setImageBuildSettings = `-- name: SetImageBuildSettings :one
+UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build
+`
+
+// 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
+func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) (PlatformSetting, error) {
+	row := q.db.QueryRow(ctx, setImageBuildSettings, imageBuild)
+	var i PlatformSetting
+	err := row.Scan(
+		&i.ID,
+		&i.Branding,
+		&i.DefaultLocale,
+		&i.DefaultTimezone,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Verification,
+		&i.ImageBuild,
+	)
+	return i, err
+}
+
 const updatePlan = `-- name: UpdatePlan :one
 UPDATE plans
 SET name = coalesce($1, name),

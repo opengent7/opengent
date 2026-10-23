@@ -7,6 +7,10 @@ SET branding = $1, default_locale = $2, default_timezone = $3, verification = co
 WHERE id = 'default'
 RETURNING *;
 
+-- name: SetImageBuildSettings :one
+-- 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
+UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING *;
+
 -- name: UpdatePlan :one
 -- 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。
 UPDATE plans

@@ -245,6 +245,13 @@ type CreateInstanceInput struct {
 	SecretIDs []string
 	// OwnerID 是实例的归属成员：服务账号调用时必填（M5 A2），用户调用时只能为空或本人。
 	OwnerID string
+	// customImage 让实例使用自定义镜像的构建产物（只供镜像验证使用，CI4；成员的选择在 CI5）。
+	customImage *instanceCustomImage
+}
+
+// instanceCustomImage 是实例使用的自定义镜像构建（产物按 digest 固定，Runtime 版本与构建一致）。
+type instanceCustomImage struct {
+	ImageRef, CustomImageID, BuildID string
 }
 
 // Create 在项目中为调用者创建实例并开始异步创建（202）。
@@ -936,11 +943,15 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 	if err != nil {
 		return err
 	}
-	inst, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
+	create := sqlc.CreateInstanceParams{
 		ID: ids.New(ids.Instance), TenantID: sc.TenantID, ProjectID: project.ID, OwnerID: ownerID, Name: name,
 		TargetID: targetID, InstanceClass: class.Key, CpuMillis: class.CPUMillis, MemoryBytes: class.MemoryBytes,
 		DiskBytes: class.DiskBytes, RuntimeVersionID: rv.ID, Image: rv.ImageRef, SandboxLevel: domain.StrongerSandbox(cls.SandboxLevel, minLevel),
-	})
+	}
+	if ci := in.customImage; ci != nil {
+		create.Image, create.CustomImageID, create.CustomImageBuildID = ci.ImageRef, text(ci.CustomImageID), text(ci.BuildID)
+	}
+	inst, err := q.CreateInstance(ctx, create)
 	if isUniqueViolation(err) {
 		return errs.New(errs.CodeConflict, "an instance with this name already exists").WithDetails(map[string]any{"field": "name"})
 	}

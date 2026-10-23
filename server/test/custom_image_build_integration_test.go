@@ -77,6 +77,7 @@ func startTokenRegistry(t *testing.T) tokenRegistry {
 				"REGISTRY_AUTH_TOKEN_SERVICE":        "opengent-registry",
 				"REGISTRY_AUTH_TOKEN_ISSUER":         "opengent",
 				"REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE": "/auth/token.crt",
+				"REGISTRY_STORAGE_DELETE_ENABLED":    "true",
 			},
 			Files:  []testcontainers.ContainerFile{{HostFilePath: r.certFile, ContainerFilePath: "/auth/token.crt", FileMode: 0o644}},
 			Labels: map[string]string{"opengent.test": "registry"},
@@ -171,10 +172,17 @@ func (stubProvider) Info(context.Context) (docker.Capacity, error) {
 func (stubProvider) RunningUsage(context.Context) (int64, int64, int, error) { return 0, 0, 0, nil }
 
 // runBuilderNode 注册并运行一个构建机节点（真实的 nodeagent.Agent，构建步骤由 kit 代替）。
-func runBuilderNode(t *testing.T, np *nodePlatform, token string, kit nodeagent.Builder) string {
+func runBuilderNode(t *testing.T, np *nodePlatform, token string, kit nodeagent.Builder, scanner ...nodeagent.Scanner) string {
 	t.Helper()
 	agent := nodeagent.New(stubProvider{}, "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
-	agent.SetBuilder(nodeagent.BuildOptions{Builder: kit, WorkDir: t.TempDir()})
+	work := t.TempDir()
+	// 构建机上已有的漏洞库（不下载）：控制面在测试中不配置漏洞库来源。
+	seedTrivyDB(t, filepath.Join(work, "trivy", "db"))
+	var sc nodeagent.Scanner = &fakeScanner{}
+	if len(scanner) > 0 {
+		sc = scanner[0]
+	}
+	agent.SetBuilder(nodeagent.BuildOptions{Builder: kit, Scanner: sc, WorkDir: work})
 	info := &tunnelv1.NodeInfo{
 		Hostname: "builder-1", AgentVersion: "0.1.0-test", Os: "linux", Arch: "amd64", SandboxRuntimes: []string{"runc", "runsc"},
 		CgroupVersion: "2", Capacity: &tunnelv1.Resources{CpuMillis: 8000, MemoryBytes: 16 << 30},
@@ -290,8 +298,9 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 		t.Fatalf("build %s did not reach %v: %v", id, want, last.body)
 		return last
 	}
-	r = waitBuild(build, domain.BuildBuilt, domain.BuildFailed)
-	if r.str("status") != domain.BuildBuilt {
+	// CI4：推送后按扫描策略判定；租户公用镜像没有设置验证项目，扫描通过后直接 succeeded。
+	r = waitBuild(build, domain.BuildSucceeded, domain.BuildFailed, domain.BuildRejected)
+	if r.str("status") != domain.BuildSucceeded || r.str("scan_status") != domain.ScanPassed || r.str("verification_status") != domain.VerificationSkipped {
 		t.Fatalf("build failed: %v", r.body)
 	}
 	repo := "opengent/t-" + strings.ToLower(strings.TrimPrefix(w.tenantA, "tnt_")) + "/java"
@@ -332,12 +341,12 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 	for _, it := range r.body["items"].([]any) {
 		text.WriteString(it.(map[string]any)["text"].(string))
 	}
-	for _, want := range []string{"[prepare] pulling base image", "RUN apt-get install postgresql-client", "[publish] pushed"} {
+	for _, want := range []string{"[prepare] pulling base image", "RUN apt-get install postgresql-client", "[smoke] ok", "[scan] scanning", "[publish] pushed"} {
 		if !strings.Contains(text.String(), want) {
 			t.Fatalf("log lacks %q:\n%s", want, text.String())
 		}
 	}
-	if r.body["complete"] != true || r.str("status") != domain.BuildBuilt {
+	if r.body["complete"] != true || r.str("status") != domain.BuildSucceeded {
 		t.Fatalf("log page: %v", r.body)
 	}
 	chunks := len(r.body["items"].([]any))
@@ -362,7 +371,7 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 	body, _ := io.ReadAll(bufio.NewReader(resp.Body))
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") ||
-		!strings.Contains(string(body), "event: log") || !strings.Contains(string(body), "event: end\ndata: {\"status\":\"built\"") {
+		!strings.Contains(string(body), "event: log") || !strings.Contains(string(body), "event: end\ndata: {\"status\":\"succeeded\"") {
 		t.Fatalf("sse %d %s:\n%s", resp.StatusCode, resp.Header.Get("Content-Type"), body)
 	}
 

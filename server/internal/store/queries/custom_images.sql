@@ -80,10 +80,15 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND custom_image_id = sqlc.arg('custom_i
 RETURNING *;
 
 -- name: CreateCustomImageBuild :one
+-- 重新扫描（trigger = rescan）带源构建与其产物；其他构建 source_build_id 为空、image_ref 为空串。
 INSERT INTO custom_image_builds (
-    id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, created_by
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, created_by,
+    source_build_id, image_ref, image_repository
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING *;
+
+-- name: GetCustomImageBuildForUpdate :one
+SELECT * FROM custom_image_builds WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
 -- name: GetCustomImageBuild :one
 SELECT * FROM custom_image_builds WHERE tenant_id = $1 AND id = $2;
@@ -110,14 +115,14 @@ SELECT * FROM custom_image_builds WHERE status = 'queued' ORDER BY created_at, i
 -- name: CountActiveImageBuildsByTenant :many
 -- 平台作用域：各租户进行中（已派发）的构建数。
 SELECT tenant_id, count(*)::integer AS active FROM custom_image_builds
-WHERE status IN ('preparing', 'building', 'publishing') GROUP BY tenant_id;
+WHERE status IN ('preparing', 'building', 'scanning', 'publishing') GROUP BY tenant_id;
 
 -- name: ListImageBuilderNodes :many
 -- 平台作用域：可以执行构建的 Docker 节点（构建机角色的目标，或标记了 build_enabled 的目标）及其进行中的构建数。
 -- 是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
 SELECT n.id, n.tenant_id, n.target_id, n.arch, n.sandbox_runtimes, n.capacity, n.created_at, t.role, t.build_enabled,
        (SELECT count(*) FROM custom_image_builds b
-        WHERE b.builder_node_id = n.id AND b.status IN ('preparing', 'building', 'publishing'))::integer AS active_builds
+        WHERE b.builder_node_id = n.id AND b.status IN ('preparing', 'building', 'scanning', 'publishing'))::integer AS active_builds
 FROM target_nodes n
 JOIN execution_targets t ON t.tenant_id = n.tenant_id AND t.id = n.target_id
 WHERE t.type = 'docker' AND (t.role = 'builder' OR t.build_enabled)
@@ -148,32 +153,34 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND builder_node
 FOR UPDATE;
 
 -- name: AdvanceImageBuild :one
--- 进行中的阶段变化（preparing → building → publishing），由 domain.NextBuildStatus 判定合法后写入。
+-- 进行中的阶段变化（preparing → building → scanning → publishing），由 domain.NextBuildStatus 判定合法后写入。
 UPDATE custom_image_builds SET status = sqlc.arg('status'), last_report_at = now(), updated_at = now()
-WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('preparing', 'building', 'publishing')
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('preparing', 'building', 'scanning', 'publishing')
 RETURNING *;
 
 -- name: FinishImageBuild :one
 -- 构建结束（built / failed / rejected / cancelled）：记录结果、结束时间与构建耗时（派发到结束，控制面时钟）。
+-- image_ref 为空串时保留原值（重新扫描的构建在排队时就带着源构建的产物）。
 UPDATE custom_image_builds
 SET status = sqlc.arg('status'), error_code = sqlc.arg('error_code'), error = sqlc.arg('error'),
-    image_ref = sqlc.arg('image_ref'), added_bytes = sqlc.arg('added_bytes'), layers = sqlc.arg('layers'),
+    image_ref = coalesce(nullif(sqlc.arg('image_ref')::text, ''), image_ref), added_bytes = sqlc.arg('added_bytes'),
+    layers = sqlc.arg('layers'),
     finished_at = sqlc.arg('now'),
     build_seconds = greatest(0, ceil(extract(epoch FROM sqlc.arg('now')::timestamptz - coalesce(started_at, sqlc.arg('now')::timestamptz))))::integer,
     last_report_at = sqlc.arg('now'), updated_at = now()
-WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('queued', 'preparing', 'building', 'publishing')
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('queued', 'preparing', 'building', 'scanning', 'publishing')
 RETURNING *;
 
 -- name: RequestImageBuildCancel :one
 -- 取消进行中的构建：先记录请求，构建机回报 cancelled 或宽限期过后由清扫任务结束。
 UPDATE custom_image_builds SET cancel_requested_at = coalesce(cancel_requested_at, sqlc.arg('now')), updated_at = now()
-WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('preparing', 'building', 'publishing')
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('preparing', 'building', 'scanning', 'publishing')
 RETURNING *;
 
 -- name: ListOverdueImageBuilds :many
 -- 平台作用域的清扫：超过截止时间、取消请求超过宽限期，或构建机长时间没有回报的进行中构建。
 SELECT * FROM custom_image_builds
-WHERE status IN ('preparing', 'building', 'publishing')
+WHERE status IN ('preparing', 'building', 'scanning', 'publishing')
   AND (deadline_at < sqlc.arg('now')
        OR cancel_requested_at < sqlc.arg('cancel_before')
        OR last_report_at < sqlc.arg('lost_before'))
@@ -184,7 +191,7 @@ LIMIT 100;
 -- 平台作用域：构建机心跳中列出的进行中构建（证明构建仍在执行），只更新派发给该节点的构建。
 UPDATE custom_image_builds SET last_report_at = sqlc.arg('now')
 WHERE builder_node_id = sqlc.arg('builder_node_id') AND id = ANY(sqlc.arg('ids')::text[])
-  AND status IN ('preparing', 'building', 'publishing');
+  AND status IN ('preparing', 'building', 'scanning', 'publishing');
 
 -- name: InsertImageBuildLog :execrows
 -- 日志分块只追加；重复上报（相同 seq）忽略。
@@ -219,3 +226,74 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND finished_at >= sqlc.arg('since') AND
 INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, kind, started_at, cpu_millis, memory_bytes, value)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('user_id'), sqlc.arg('build_id'), sqlc.arg('target_id'),
         'image_build', sqlc.arg('started_at'), sqlc.arg('cpu_millis'), sqlc.arg('memory_bytes'), sqlc.arg('seconds')::float8);
+
+-- ---------- 扫描、验证与发布（CI4，plan-custom-images.md 第六节） ----------
+
+-- name: SetImageBuildScan :one
+-- 记录构建机上报的扫描结果与规范化时去掉的文件（构建刚结束为 built，或重新扫描的构建）。
+UPDATE custom_image_builds
+SET scan_status = sqlc.arg('scan_status'), scan_summary = sqlc.arg('scan_summary'), scan_findings = sqlc.arg('scan_findings'),
+    scan_db_version = sqlc.arg('scan_db_version'), scanned_at = sqlc.arg('scanned_at'), stripped_files = sqlc.arg('stripped_files'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status = 'built'
+RETURNING *;
+
+-- name: SetImageBuildOutcome :one
+-- 判定结果：succeeded（扫描通过或已豁免、验证通过或不需要）、verifying（等待验证实例）、rejected（扫描、配额或验证不通过）。
+UPDATE custom_image_builds
+SET status = sqlc.arg('status'), error_code = sqlc.arg('error_code'), error = sqlc.arg('error'),
+    verification_status = sqlc.arg('verification_status'), verification_id = sqlc.narg('verification_id'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('built', 'verifying', 'rejected')
+RETURNING *;
+
+-- name: WaiveImageBuildScan :one
+-- 豁免扫描阻断（租户管理员，必须填写原因）：只对被扫描策略拒绝的这一个构建有效。
+UPDATE custom_image_builds
+SET scan_status = 'waived', scan_waiver = sqlc.arg('waiver'), status = 'built', error_code = '', error = '', updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status = 'rejected' AND scan_status = 'blocked'
+  AND error_code = 'IMAGE_SCAN_BLOCKED'
+RETURNING *;
+
+-- name: RevisionVerified :one
+-- 修订是否已有通过在线验证的构建（第 42 项：每个修订只验证一次）。
+SELECT EXISTS (
+    SELECT 1 FROM custom_image_builds
+    WHERE tenant_id = $1 AND custom_image_id = $2 AND revision = $3 AND verification_status = 'passed'
+)::boolean;
+
+-- name: GetPublishableBuild :one
+-- 发布的前提：修订在仍为 published 的 Runtime 版本上有成功的构建（最近完成的一个）。
+SELECT b.* FROM custom_image_builds b
+JOIN runtime_versions rv ON rv.id = b.runtime_version_id
+WHERE b.tenant_id = $1 AND b.custom_image_id = $2 AND b.revision = $3 AND b.status = 'succeeded' AND rv.status = 'published'
+ORDER BY b.finished_at DESC NULLS LAST, b.id DESC
+LIMIT 1;
+
+-- name: GetLatestRevisionBuild :one
+SELECT * FROM custom_image_builds
+WHERE tenant_id = $1 AND custom_image_id = $2 AND revision = $3
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: PublishCustomImage :one
+UPDATE custom_images SET published_revision = sqlc.arg('revision'), status = 'active', updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: DeprecateCustomImage :one
+UPDATE custom_images SET status = 'deprecated', updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND status = 'active'
+RETURNING *;
+
+-- name: ListUntaggedImageBuilds :many
+-- 平台作用域：成功但还没有打排查标签的构建（清扫任务把 staging 产物再打 r<修订>-<Runtime 版本>-<架构> 标签）。
+SELECT b.id, b.tenant_id, b.revision, b.platform, b.image_ref, rv.version AS runtime_version
+FROM custom_image_builds b
+JOIN runtime_versions rv ON rv.id = b.runtime_version_id
+WHERE b.status = 'succeeded' AND b.image_tag = '' AND b.image_ref <> ''
+ORDER BY b.finished_at, b.id
+LIMIT sqlc.arg('max_rows');
+
+-- name: SetImageBuildTag :exec
+UPDATE custom_image_builds SET image_tag = sqlc.arg('image_tag'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');

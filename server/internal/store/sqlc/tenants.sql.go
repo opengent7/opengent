@@ -456,6 +456,21 @@ func (q *Queries) SetTenantBranding(ctx context.Context, arg SetTenantBrandingPa
 	return err
 }
 
+const setTenantImagePolicy = `-- name: SetTenantImagePolicy :exec
+UPDATE tenants SET image_policy = $2, updated_at = now() WHERE id = $1
+`
+
+type SetTenantImagePolicyParams struct {
+	ID          string
+	ImagePolicy []byte
+}
+
+// 租户镜像策略（项目镜像审批、扫描阈值与豁免，plan 6.1），由 domain.ParseImagePolicy 校验并受平台下限约束。
+func (q *Queries) SetTenantImagePolicy(ctx context.Context, arg SetTenantImagePolicyParams) error {
+	_, err := q.db.Exec(ctx, setTenantImagePolicy, arg.ID, arg.ImagePolicy)
+	return err
+}
+
 const setTenantSecurityPolicy = `-- name: SetTenantSecurityPolicy :exec
 UPDATE tenants SET security_policy = $2, updated_at = now() WHERE id = $1
 `
