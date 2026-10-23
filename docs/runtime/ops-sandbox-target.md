@@ -1,8 +1,8 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-23（D-080：公网中继本体与运行方式）
-> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/
+> 最后核对：2026-10-23（D-080：公网中继的签发、Gateway 连接器与在线续期；同日中继本体与运行方式）
+> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。
 
@@ -91,7 +91,7 @@ OpenSandbox 服务端的要求（Docker 后端）：
 - 沙箱流量入口：E2B 云按官方约定推导（`https://sandbox.<域名>`）；自托管平台必须在目标上填写 `sandbox_url`（E2B Embed 为 client-proxy 的 `http://<主机>:3002`）。
 - 传输安全：E2B Embed 只提供 HTTP。`e2b` 目标的 Endpoint 与沙箱流量地址只允许 https，或私有 / 回环 IP 上的 http（平台 API Key 与 envd 令牌不经公网明文传输）。
 - 出站：`denyOut 0.0.0.0/0`，只放行平台的注册服务、Tunnel Hub 与凭据代换端点的主机（E2B 的出站规则不区分端口）。主机名同时按创建时解析出的 IPv4 地址放行：E2B 按 SNI / Host 匹配域名规则，而实例连接平台时 TLS 的服务名是平台证书名（`tunnel.server_name`），不一定等于主机名。
-- **平台地址必须是公网地址**：E2B 固定拒绝沙箱访问私有与本地地址段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、回环、链路本地），放行规则不能覆盖。`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr` 解析到私有地址时，E2B 上的实例连不上平台、一直停在启动中。
+- **平台地址必须是公网地址**：E2B 固定拒绝沙箱访问私有与本地地址段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、回环、链路本地），放行规则不能覆盖。`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr` 解析到私有地址时，E2B 上的实例连不上平台、一直停在启动中。平台不能对公网开放时改用下文的"公网中继"。
 - 休眠为暂停（保留文件系统与内存），唤醒为恢复；删除即删除沙箱与数据，没有独立的数据卷。
 - 续期：控制面每 5 分钟把运行中实例的剩余时长重置为 1 小时；续期失败时平台到期自动暂停，下一次进入实例时唤醒。
 
@@ -113,9 +113,9 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 
 `TestE2BConformance`：环境变量 `OPENGENT_TEST_E2B_ENDPOINT`、`OPENGENT_TEST_E2B_SANDBOX_URL`、`OPENGENT_TEST_E2B_API_KEY`、`OPENGENT_TEST_E2B_IMAGE`（平台能拉取的 Runtime 镜像）与 `OPENGENT_TEST_E2B_PLATFORM_HOST`（沙箱访问测试平台用的宿主机地址）指定平台时运行，覆盖创建（含模板构建）、幂等、经实例主动隧道访问、暂停后数据保留、恢复后数据完整、删除与续期。
 
-## 公网中继 opengent-relay（D-080，建设中）
+## 公网中继 opengent-relay（D-080）
 
-平台不能对公网开放时，E2B 上的实例可以经公网中继访问平台（方案见 `plan-e2b-public-relay.md`）。目前只有中继本体（`server/cmd/relay`、`server/internal/relay`、协议 `server/proto/relay/v1`）。**Gateway 侧的连接器、`opengent-server relay sign` 与执行目标的"平台入口"选项尚未提供**，所以现在还不能经中继接入实例；本节只记录中继本身如何运行。
+平台不能对公网开放时，E2B 上的实例可以经公网中继访问平台（方案见 `plan-e2b-public-relay.md`）。已提供中继本体（`server/cmd/relay`）、签发命令 `opengent-server relay sign` 与 Gateway 内的连接器。**执行目标的"平台入口"选项（`platform_entry`）尚未提供**：在它上线之前，实例拿到的仍是 `tunnel.*_public_addr`，只有把这三个地址整体改成中继地址才会经中继接入，这会影响所有目标（包括节点），只适合测试环境。
 
 中继运行在平台集群之外的公网主机上，监听三个服务端口与一个连接器端口，只透传 TCP，不终止平台 TLS，也不主动向外连接：
 
@@ -125,9 +125,41 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 | `listen.connector` `:7443` | 平台连接器（gRPC，mTLS），可用防火墙限制为平台出口地址 |
 | `listen.metrics` `127.0.0.1:9464` | `/metrics`（Prometheus）与 `/healthz`（至少有一条连接器会话时 200，否则 503），不对公网开放 |
 
-- 首次签发：`opengent-relay init --name hk-1 [--key-file …] [--csr-file …]` 在本机生成 ECDSA P-256 私钥（默认 `/var/lib/opengent-relay/relay-key.pem`，0600，已存在时复用）并输出 CSR，stderr 打印 `spki_sha256`。私钥不离开中继。证书由平台 CA 签发，只有 URI SAN `opengent://relay/<名称>`、只有 ServerAuth；中继启动时校验证书链、名称格式与私钥是否一致。
+- 首次签发（线下，中继连不到平台）：
+  1. 中继主机：`opengent-relay init --name hk-1 --csr-file hk-1.csr [--key-file …]` 生成 ECDSA P-256 私钥（默认 `/var/lib/opengent-relay/relay-key.pem`，0600，已存在时复用）与 CSR，stderr 打印 `spki_sha256`。私钥不离开中继。
+  2. 把 CSR 拷到控制面，在控制面容器内签发（需要平台 CA 私钥，Gateway 与中继都不能做）：`opengent-server relay sign --name hk-1 --csr-file hk-1.csr --out hk-1.pem --ca-out platform-ca.pem`（Compose：`docker compose exec -T server opengent-server relay sign --name hk-1 < hk-1.csr > hk-1.pem`；Helm：`kubectl exec -i deploy/<fullname>-server -- opengent-server relay sign --name hk-1 < hk-1.csr > hk-1.pem`）。CSR 默认从 stdin 读、证书默认写到 stdout；`--ttl` 默认 `2160h`（24h–8784h）。stderr 打印证书序列号、到期时间、`spki_sha256` 与 `platform_ca_fingerprint`。证书只有 URI SAN `opengent://relay/<名称>`、只有 ServerAuth，名称只取 `--name`、忽略 CSR 的主题。每次签发写一条平台范围审计（`signRelayCertificate`，`resource_type=relay`，参数只有指纹、序列号与到期时间）；审计写不进数据库时不输出证书。
+  3. 证书与 `platform-ca.pem` 拷回中继（`cert_file`、`platform_ca_file`；`platform_ca_fingerprint` 填上面打印的值）；核对 `init` 与 `sign` 打印的 `spki_sha256` 相同，再把它写进 Gateway 的 `relay.peers`。中继启动时校验证书链、名称格式与私钥是否一致。
 - 运行：`opengent-relay serve [--config FILE]`。配置项见 `server/internal/config/relay.go`，环境变量前缀 `OPENGENT_RELAY_`，层级用双下划线（例如 `OPENGENT_RELAY_LISTEN__HUB`、`OPENGENT_RELAY_LIMITS__OPEN_TIMEOUT`，`OPENGENT_RELAY_ALLOW_CIDRS` 用逗号分隔）。必填：`server_name`（等于平台的 `tunnel.server_name`）、`platform_ca_file` 与 `platform_ca_fingerprint`（平台 CA 证书及其 DER 的 SHA-256，启动时比对）。
 - 镜像：`deploy/docker/Dockerfile` 的 `relay` 目标（`registry.cn-hangzhou.aliyuncs.com/opengent/relay`），非 root，数据卷 `/var/lib/opengent-relay` 保存私钥与证书。
 - 过滤与限额：先做来源检查（`allow_cidrs`；每个来源的新建速率 `limits.per_ip_rate` / `per_ip_burst`，默认 50/s、突发 200；每个来源并发 `per_ip_concurrent` 2000；全局并发 `max_concurrent` 20000；IPv6 按 /64 计为一个来源），再在 `hello_timeout`（5 秒）内只读取 ClientHello（最多 `max_hello_bytes`，16 KiB）：SNI 必须等于 `server_name`（不区分大小写），必须支持 TLS 1.3，注册与 Hub 端口的 ALPN 必须含 `h2`。检查期间中继不向沙箱写任何字节；通过后已读字节原样转发。没有可用的连接器会话、`open_timeout`（10 秒）内连接器没有回连、或连接器拒绝时直接关闭，不排队。转发中的连接两个方向都超过 `idle_timeout`（10 分钟，0 为不限）没有数据时关闭。
-- 连接器端口只接受平台 CA 签发、名称为 `relay-connector` 的平台组件证书（`opengent://platform/relay-connector`），其他证书在 TLS 握手阶段被拒绝。中继证书剩余不到三分之一有效期时，中继在控制流上用同一把私钥请求续期，新证书原地写回 `cert_file`。
+- 连接器端口只接受平台 CA 签发、名称为 `relay-connector` 的平台组件证书（`opengent://platform/relay-connector`），其他证书在 TLS 握手阶段被拒绝。
+- 在线续期：中继证书剩余不到三分之一有效期时，中继在控制流上用同一把私钥请求续期。Gateway 只在以下条件都满足时签发：CSR 公钥的 SPKI 等于 `relay.peers[].spki_sha256`；名称取配置（不看 CSR）；当前证书剩余不到一半有效期；距该中继上次签发超过 10 分钟。签发写平台范围审计（`renewRelayCertificate`，`actor_id=gateway:<副本>`），审计写不进去就不交付证书（中继一小时后重试）。新证书原地写回 `cert_file`，私钥与指纹不变，Gateway 配置不用改。换私钥或吊销中继：重新 `init` / `sign`，更新 `relay.peers` 的指纹并重启 Gateway，旧中继随即被所有连接器拒绝。
 - 指标：`opengent_relay_connector_sessions{peer}`、`opengent_relay_connections_total{service,result}`（`forwarded`、`sni_mismatch`、`bad_hello`、`rate_limited`、`cidr_denied`、`no_connector`、`open_timeout`、`rejected_by_connector`）、`opengent_relay_active_connections{service}`、`opengent_relay_bytes_total{service,direction}`（`upstream` 为沙箱到平台）、`opengent_relay_open_seconds`、`opengent_relay_cert_expiry_seconds`。日志只有连接元数据：会话上下线为 `Info`，逐连接为 `Debug`，拒绝按服务与原因每分钟汇总一条 `Warn`。
+
+### Gateway 连接器
+
+连接器运行在每个 Gateway 副本内，只在配置了 `relay.peers` 时启用；只需要出站访问中继的连接器端口，不新增任何对外端口。
+
+| 配置（环境变量） | 默认 | 说明 |
+| --- | --- | --- |
+| `relay.peers`（`OPENGENT_RELAY__PEERS`） | 空（不启用） | 环境变量写作 `名称@host:port#指纹`，多个中继用逗号分隔；配置文件中写成 `name` / `addr` / `spki_sha256` 列表。名称与 `--name` 相同，指纹是 `relay sign` 打印的 `spki_sha256` |
+| `relay.enroll_upstream`（`OPENGENT_RELAY__ENROLL_UPSTREAM`） | 无，启用时必填 | 控制面注册服务（Compose `server:8443`，Helm `<fullname>-enroll:8443`），注册流量 TCP 透传，TLS 由注册服务终止 |
+| `relay.connections_per_peer` | `2` | 每个副本到每个中继的连接数（1–16） |
+| `relay.max_streams` | `2048` | 每条连接同时承载的数据流上限（1–65535），超出时拒绝，中继随即关闭该沙箱连接 |
+| `relay.cert_ttl` | `2160h` | 在线续期签发的中继证书有效期 |
+| `relay.replica` | 主机名（Pod 名） | 中继日志与指标中的副本名 |
+| `relay.metrics_listen_addr` | 空 | 非空时提供连接器的 `/metrics`，只在内网开放 |
+
+- 校验中继：TLS 1.3；中继证书必须由平台 CA 签发、URI SAN 是 `opengent://relay/<名称>` 且名称等于配置、SPKI 等于配置的指纹。任一不符时握手失败，日志 `relay connection failed` 写明原因（`relay name mismatch`、`SPKI fingerprint mismatch: relay presents …, configured …`、链校验失败）。连接器自己的 `relay-connector` 证书由 Gateway 用平台 CA 就地签发，只在内存中，24 小时有效、到期前自动换新。
+- 转发：中继只能请求注册、Hub、代换三种服务的枚举。Hub 与代换端点的连接经进程内 listener 交给 Gateway 现有的 TLS 服务（实例证书 mTLS 照常由 Hub / 代换端点终止）；注册透传到 `enroll_upstream`；Gateway 没有监听代换端点（`tunnel.credential_listen_addr` 为空）时拒绝代换连接。中继声明的沙箱地址只出现在日志（`relay_client_addr`）里，不参与鉴权或限流。
+- 会话：keepalive 30 秒探测、10 秒超时；断开后按退避重连（1 秒起、上限 30 秒、带抖动）；连续 5 分钟没有任何会话时记一条 `Error` 日志（`relay connector has no session to any relay`），需要人工检查中继、平台出口与指纹。Gateway 退出时先发 `Drain`（中继不再分配新连接），最多等 5 秒让已有数据流结束。
+- 指标（`relay.metrics_listen_addr`）：`opengent_gateway_relay_sessions{peer}`、`opengent_gateway_relay_streams{service}`、`opengent_gateway_relay_open_total{service,result}`（`forwarded`、`max_streams`、`unknown_service`、`upstream_unavailable`、`stream_failed`）。
+
+排障：
+
+| 现象 | 检查 |
+| --- | --- |
+| 中继 `/healthz` 503、`no_connector` 增加 | Gateway 日志 `relay connection failed` 的原因；Gateway 能否访问中继 `:7443`（防火墙只放行平台出口地址时核对出口）；中继日志中连接器证书被拒（平台 CA 不一致） |
+| `SPKI fingerprint mismatch` | 中继换过私钥（重新 `init`）：重新 `sign` 并更新 `relay.peers` 的指纹 |
+| 注册经中继失败、Hub 正常 | `relay.enroll_upstream` 是否可达；`opengent_gateway_relay_open_total{service="enroll",result="upstream_unavailable"}` |
+| `max_streams` 增加 | 调大 `relay.max_streams` 或 `relay.connections_per_peer`，或增加 Gateway 副本 |

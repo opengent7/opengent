@@ -158,3 +158,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ $mg.affinityTTL | toString | quote }}
 {{- end }}
 {{- end -}}
+
+{{/* 中继连接器的 peers（D-080）转成 OPENGENT_RELAY__PEERS：名称@host:port#指纹，逗号分隔。 */}}
+{{- define "opengent.relayPeers" -}}
+{{- $items := list }}
+{{- range . }}
+{{- if or (not .name) (not .addr) (not .spkiSha256) }}
+{{- fail "gateway.relay.peers[] needs name, addr and spkiSha256" }}
+{{- end }}
+{{- $items = append $items (printf "%s@%s#%s" .name .addr .spkiSha256) }}
+{{- end }}
+{{- join "," $items }}
+{{- end -}}

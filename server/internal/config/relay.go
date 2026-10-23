@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/pki"
 )
 
 // RelayEnvPrefix 是中继的环境变量前缀，例如 OPENGENT_RELAY_LISTEN__HUB 对应 listen.hub。
@@ -156,4 +158,101 @@ func (c *Relay) AllowedPrefixes() []netip.Prefix {
 		}
 	}
 	return out
+}
+
+// GatewayRelay 是 Gateway 内中继连接器的配置（D-080；plan-e2b-public-relay.md 5.2）。peers 为空时不启用。
+type GatewayRelay struct {
+	// Peers 是要连接的中继。环境变量 OPENGENT_RELAY__PEERS 用逗号分隔多项，每项写作 名称@host:port#SPKI指纹，
+	// 例如 hk-1@relay.example.com:7443#3f…；配置文件中写成列表。
+	Peers []RelayPeer `koanf:"peers"`
+	// ConnectionsPerPeer 是每个副本到每个中继的连接数，默认 2。
+	ConnectionsPerPeer int `koanf:"connections_per_peer"`
+	// MaxStreams 是每条连接同时承载的数据流上限，默认 2048；超出时拒绝新的沙箱连接。
+	MaxStreams int `koanf:"max_streams"`
+	// EnrollUpstream 是控制面注册服务的地址（host:port，例如 server:8443），注册流量原样透传（TLS 由注册服务终止）。
+	EnrollUpstream string `koanf:"enroll_upstream"`
+	// CertTTL 是续期时签发的中继证书有效期，默认 90 天。
+	CertTTL time.Duration `koanf:"cert_ttl"`
+	// Replica 是本副本在中继日志与指标中的名称，为空时取主机名（Pod 名）。
+	Replica string `koanf:"replica"`
+	// MetricsListenAddr 非空时在该地址提供连接器的 /metrics（Prometheus），不要对外开放。
+	MetricsListenAddr string `koanf:"metrics_listen_addr"`
+}
+
+// RelayPeer 是一个中继：名称与 SPKI 指纹必须与中继证书一致（opengent-server relay sign 的输出）。
+type RelayPeer struct {
+	Name       string `koanf:"name"`
+	Addr       string `koanf:"addr"`
+	SPKISHA256 string `koanf:"spki_sha256"`
+}
+
+// Enabled 表示配置了至少一个中继。
+func (r GatewayRelay) Enabled() bool { return len(r.Peers) > 0 }
+
+// parseRelayPeers 解析环境变量中的中继列表（名称@host:port#指纹，逗号分隔）。格式不对的项保留原样交给 validate 报错。
+func parseRelayPeers(s string) []map[string]any {
+	var out []map[string]any
+	for _, item := range splitList(s) {
+		name, rest, _ := strings.Cut(item, "@")
+		addr, fp, _ := strings.Cut(rest, "#")
+		out = append(out, map[string]any{"name": name, "addr": addr, "spki_sha256": fp})
+	}
+	return out
+}
+
+// validate 校验中继连接器配置（只在启用时）。
+func (r GatewayRelay) validate(t Tunnel) error {
+	if !r.Enabled() {
+		return nil
+	}
+	var errs []error
+	names := map[string]bool{}
+	for i, p := range r.Peers {
+		if !pki.ValidRelayName(p.Name) {
+			errs = append(errs, fmt.Errorf("relay.peers[%d].name %q must be lowercase letters, digits and '-' (at most 63)", i, p.Name))
+		}
+		if names[p.Name] {
+			errs = append(errs, fmt.Errorf("relay.peers[%d].name %q is duplicated", i, p.Name))
+		}
+		names[p.Name] = true
+		if _, _, err := net.SplitHostPort(p.Addr); err != nil {
+			errs = append(errs, fmt.Errorf("relay.peers[%d].addr must be host:port: %w", i, err))
+		}
+		if !isHex64(strings.ReplaceAll(p.SPKISHA256, ":", "")) {
+			errs = append(errs, fmt.Errorf("relay.peers[%d].spki_sha256 must be the 64-hex-digit SPKI fingerprint printed by opengent-server relay sign", i))
+		}
+	}
+	if r.ConnectionsPerPeer < 1 || r.ConnectionsPerPeer > 16 {
+		errs = append(errs, errors.New("relay.connections_per_peer must be between 1 and 16"))
+	}
+	if r.MaxStreams < 1 || r.MaxStreams > 65535 {
+		errs = append(errs, errors.New("relay.max_streams must be between 1 and 65535"))
+	}
+	if _, _, err := net.SplitHostPort(r.EnrollUpstream); err != nil {
+		errs = append(errs, errors.New("relay.enroll_upstream (the control plane's enrollment listener, host:port) is required when relay.peers is set"))
+	}
+	if r.CertTTL < 24*time.Hour || r.CertTTL > 366*24*time.Hour {
+		errs = append(errs, errors.New("relay.cert_ttl must be between 24h and 8784h"))
+	}
+	if r.MetricsListenAddr != "" {
+		if _, _, err := net.SplitHostPort(r.MetricsListenAddr); err != nil {
+			errs = append(errs, fmt.Errorf("relay.metrics_listen_addr must be host:port: %w", err))
+		}
+	}
+	if t.HubListenAddr == "" || t.CACertFile == "" || t.CAKeyFile == "" {
+		errs = append(errs, errors.New("relay.peers requires tunnel.hub_listen_addr and the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)"))
+	}
+	return errors.Join(errs...)
+}
+
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+			return false
+		}
+	}
+	return true
 }

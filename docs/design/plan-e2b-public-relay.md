@@ -1,8 +1,8 @@
 # 沙箱目标的公网中继（E2B 兼容回退）
 
-> 状态：进行中（PR1 已实现）
-> 最后核对：2026-10-23（PR1：中继本体与协议）
-> 关联代码：server/internal/tunnel/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/service/instance_tunnel.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/app/server.go、server/internal/pki/、server/internal/config/config.go、server/proto/tunnel/v1/、server/cmd/runtime-agent/main.go、server/proto/relay/v1/、server/internal/relay/、server/internal/tunnel/stream/、server/cmd/relay/、server/internal/config/relay.go
+> 状态：进行中（PR1、PR2 已实现）
+> 最后核对：2026-10-23（PR2：Gateway 连接器、relay sign 与在线续期；同日 PR1：中继本体与协议）
+> 关联代码：server/internal/tunnel/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/service/instance_tunnel.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/app/server.go、server/internal/pki/、server/internal/config/config.go、server/proto/tunnel/v1/、server/cmd/runtime-agent/main.go、server/proto/relay/v1/、server/internal/relay/、server/internal/tunnel/stream/、server/cmd/relay/、server/internal/config/relay.go、server/internal/relay/connector.go、server/internal/relay/listener.go、server/internal/app/relay_connector.go、server/cmd/server/relay.go
 
 ## 一、背景与目标
 
@@ -256,7 +256,7 @@ tunnel:
 | PR | 内容 | 测试 |
 | --- | --- | --- |
 | **PR1 中继本体与协议**（`feat(relay): …`，**已实现**，见下方说明） | `proto/relay/v1` 与生成代码；`internal/tunnel/stream` 抽取（无行为变化）；`pki.SignRelay` 等；`internal/relay` 服务端；`cmd/relay serve / init`；配置与校验；`relay` 镜像目标；D-080 定稿 | 单元：ClientHello 检查（合法 TLS 1.3 放行且回放字节无损；SNI 不符、非 TLS、超时、缺 `h2` 时拒绝）；每 IP 与全局限额、`allow_cidrs`；会话选择与排空；`Open` 超时。反向：中继证书过不了 `server_name` 主机名校验，被 Hub `peerIdentity`、`PlatformNameFromCertificate`、`InstanceIDFromCertificate`、代换端点拒绝；没有 ClientAuth 时 mTLS 握手失败 |
-| **PR2 Gateway 连接器与签发**（`feat(gateway): …`） | 连接器（多 peer、多连接、退避、keepalive、`Drain`、`max_streams`）；内存 listener 接入 Hub 与代换端点；`enroll_upstream` 透传；`opengent-server relay sign` 与审计；在线续期；Gateway 指标 | 进程内端到端（`server/test`，`integration` 标签）：真实 Hub + EnrollmentServer + 代换端点 + 中继 + 连接器，以实例主动隧道客户端经中继完成注册、`Connect`、平台 `OpenStream` 到实例端口、`Egress`、代换请求（含 SSE）；中继重启后自动恢复；两个连接器副本的负载分布与单副本退出；指纹不符、名称不符、非 `relay-connector` 客户端都被拒绝；中继无法请求枚举以外的上游；抓取中继两侧字节，断言没有出现测试用的令牌与正文标记 |
+| **PR2 Gateway 连接器与签发**（`feat(gateway): …`，**已实现**，见下方说明） | 连接器（多 peer、多连接、退避、keepalive、`Drain`、`max_streams`）；内存 listener 接入 Hub 与代换端点；`enroll_upstream` 透传；`opengent-server relay sign` 与审计；在线续期；Gateway 指标 | 进程内端到端（`server/test`，`integration` 标签）：真实 Hub + EnrollmentServer + 代换端点 + 中继 + 连接器，以实例主动隧道客户端经中继完成注册、`Connect`、平台 `OpenStream` 到实例端口、`Egress`、代换请求（含 SSE）；中继重启后自动恢复；两个连接器副本的负载分布与单副本退出；指纹不符、名称不符、非 `relay-connector` 客户端都被拒绝；中继无法请求枚举以外的上游；抓取中继两侧字节，断言没有出现测试用的令牌与正文标记 |
 | **PR3 目标级入口、部署与文档**（`feat(server): …` + `feat(admin-web): …`，可拆两个） | 迁移 `platform_entry`（含 down）与 sqlc；OpenAPI 字段与 `make gen`；`PlatformEntry` 解析、`BootstrapEnv` 与驱动放行按目标；`platform_entry_private` 警告；Admin Web 选项与 i18n；`deploy/relay/`、Helm 与 Compose 配置；上述运行时文档 | 集成：创建与修改带 `platform_entry` 的目标（未配置中继时拒绝、成员 403、跨租户 404、RLS）；`BootstrapEnv` 与 E2B `createRequest` 的放行使用中继地址；已有实例不受修改影响。Playwright：向导选择平台入口 |
 | **验收（随 PR3 或单独的小 PR，只改测试脚本）** | `TestE2BConformance` 增加 `OPENGENT_TEST_E2B_RELAY_*`（经中继公布平台）；`scripts/e2e-m1a.sh` 的 E2B 场景支持中继 | 见下文 |
 
@@ -265,6 +265,15 @@ PR1 实现说明（2026-10-23）：
 - 协议 `server/proto/relay/v1/relay.proto`；`internal/tunnel/stream` 抽出 `Conn` / `Pipe` / `Backoff`（`tunnel.Backoff` 保留为别名）；`pki.SignRelay`、`RelayURI`、`RelayNameFromCertificate`、`SPKIFingerprint`、`RelayConnectorName`；`internal/relay`（ClientHello 检查、来源限额、会话选择与排空、`Open` 超时、空闲超时、续期、指标与 `/healthz`）；`internal/app/relay.go`；`cmd/relay serve / init / version`；`config.LoadRelay`（前缀 `OPENGENT_RELAY_`）；镜像目标 `relay`（CI 一并发布）。运行方式写在 `ops-sandbox-target.md`"公网中继"。
 - 测试：`internal/relay` 的进程内端到端测试用假连接器（`relay-connector` 证书、固定中继名称与 SPKI）与三个假上游（平台 CA 签发、带 `server_name` 的 TLS，Hub 与代换要求实例证书）验证：三个端口的透传与按端口路由，中继两侧字节完全一致且不含明文标记；SNI 不符、缺 `h2`、非 TLS、只连不发被拒且不占用连接器；错误证书（其他平台组件、其他 CA、实例证书、中继证书、无证书）连不上连接器端口；无连接器、`open_timeout`、连接器拒绝；排空与最少活跃会话选择、`max_streams`；每 IP 并发、`allow_cidrs`、空闲超时；续期（同一私钥、原地写回、拒绝换钥或换名）。反向测试：Hub（mTLS 与 `peerIdentity`）、NodeControlService（`platformPeer`）、代换端点、`PinnedTLSConfig` 都拒绝中继证书。
 - 与上文的差异：限额改为数值（`per_ip_rate` + `per_ip_burst`），新增 `max_hello_bytes`、`idle_timeout`、`default_max_streams`；`max_streams` 已满时按 `no_connector` 处理。
+
+PR2 实现说明（2026-10-23）：
+
+- 连接器 `relay.Connector`（`internal/relay/connector.go`）：每个中继 `connections_per_peer` 条会话，每条会话一个独立的 gRPC 连接（keepalive 30 秒 / 10 秒，窗口 1 MiB / 16 MiB），断开后按 `stream.Backoff` 重连；`ConnectorHello` 声明 `max_streams` 与副本名（Pod 名）；退出时先 `Drain`，最多等 5 秒让已有数据流结束；连续 5 分钟没有会话记 `Error`。中继证书在 `VerifyConnection` 中校验链（平台 CA、ServerAuth）、名称与 SPKI；连接器证书由 Gateway 用平台 CA 就地签发（`relay-connector`，24 小时，只在内存中）。
+- 转发：Hub 与代换端点经进程内 `relay.Listener` 交给现有服务（`app.ServeHub` / `ServeCredentials` 增加附加 listener 参数，同一个 gRPC / http 服务器同时服务两个 listener）。交付时用 `net.Pipe` 隔开：数据流适配器的读写超时是终结性的，而 `net/http` 会反复设置并清除读超时（例如中止后台读）。枚举以外的服务、未启用的服务（例如没有代换监听）在占用配额之前拒绝；`max_streams` 满时拒绝。注册透传到 `relay.enroll_upstream`（拨号上限 5 秒，小于中继的 `open_timeout`）。
+- 签发与续期：`opengent-server relay sign`（`cmd/server/relay.go` → `app.SignRelay`）读取 CSR，签发后先写平台范围审计 `signRelayCertificate` 再输出证书，可选 `--ca-out` 输出平台 CA 证书，stderr 打印 SPKI 与 CA 指纹。在线续期由收到 `RenewRequest` 的连接器处理：CSR 公钥的 SPKI 必须等于配置、名称取配置，当前证书剩余不到一半有效期、同一中继 10 分钟内只签发一次，审计 `renewRelayCertificate` 写入失败时不交付证书。
+- 配置 `relay.*`（`config.GatewayRelay`）：`peers`（环境变量 `OPENGENT_RELAY__PEERS=名称@host:port#指纹,…`）、`connections_per_peer`、`max_streams`、`enroll_upstream`（启用时必填）、`cert_ttl`、`replica`、`metrics_listen_addr`（Gateway 没有现成的 `/metrics`，连接器指标在单独的内部端口提供）。Helm `gateway.relay.*`、Compose `OPENGENT_RELAY__*`，默认不启用；`scripts/package-charts.sh` 检查启用时能渲染、缺指纹时失败。
+- 测试（`internal/relay/connector_test.go`，进程内，不需要数据库）：真实中继 + 真实连接器 + 真实 Hub、`EnrollmentServer` 与 `CredentialProxy`，实例经中继完成注册、实例隧道（平台 `OpenStream` 到实例端口）与 SSE 模型请求，中继两侧字节中没有令牌、正文与真实 Key；连接器端口重启后自动重连；指纹或名称不符时握手失败且日志写明原因；续期（同一私钥、审计、拒绝换钥 / 未到期 / 过频 / 审计失败）；枚举以外的服务、未启用的服务、超出 `max_streams` 都回连 error 帧；退出时发 `Drain`。`relay sign` 的签发逻辑与 Gateway 配置解析有单元测试。
+- 与上文的差异：端到端测试放在 `internal/relay`（不是 `server/test` 的 integration 测试），没有覆盖 `Egress`、两个副本的负载分布与单副本退出、中继进程重启；这些留到 PR3 之后的真实环境验收。
 
 真实环境验收（需要 E2B 环境时进行）：
 

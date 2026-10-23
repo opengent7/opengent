@@ -81,3 +81,89 @@ func TestRelayValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadGatewayRelayPeers(t *testing.T) {
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+
+	cfg, err := LoadGateway("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Relay.Enabled() || cfg.Relay.ConnectionsPerPeer != 2 || cfg.Relay.MaxStreams != 2048 || cfg.Relay.CertTTL != 90*24*time.Hour {
+		t.Fatalf("relay defaults: %+v", cfg.Relay)
+	}
+
+	// Compose 默认传空字符串：不启用。
+	t.Setenv("OPENGENT_RELAY__PEERS", "")
+	if cfg, err = LoadGateway(""); err != nil || cfg.Relay.Enabled() {
+		t.Fatalf("empty peers: %+v %v", cfg, err)
+	}
+
+	upper := strings.ToUpper(testFingerprint)
+	t.Setenv("OPENGENT_RELAY__PEERS", "hk-1@relay.example.com:7443#"+testFingerprint+", sg-1@[2001:db8::1]:7443#"+upper)
+	t.Setenv("OPENGENT_RELAY__ENROLL_UPSTREAM", "server:8443")
+	t.Setenv("OPENGENT_RELAY__CONNECTIONS_PER_PEER", "3")
+	cfg, err = LoadGateway("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []RelayPeer{
+		{Name: "hk-1", Addr: "relay.example.com:7443", SPKISHA256: testFingerprint},
+		{Name: "sg-1", Addr: "[2001:db8::1]:7443", SPKISHA256: upper},
+	}
+	if len(cfg.Relay.Peers) != 2 || cfg.Relay.Peers[0] != want[0] || cfg.Relay.Peers[1] != want[1] || cfg.Relay.ConnectionsPerPeer != 3 {
+		t.Fatalf("relay peers: %+v", cfg.Relay)
+	}
+}
+
+func TestLoadGatewayRelayPeersFromFile(t *testing.T) {
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	file := filepath.Join(t.TempDir(), "gateway.yaml")
+	if err := os.WriteFile(file, []byte(`
+relay:
+  enroll_upstream: server:8443
+  peers:
+    - name: hk-2
+      addr: relay2.example.com:7443
+      spki_sha256: `+testFingerprint+`
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadGateway(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Relay.Peers) != 1 || cfg.Relay.Peers[0].Name != "hk-2" {
+		t.Fatalf("relay peers from file: %+v", cfg.Relay.Peers)
+	}
+}
+
+func TestGatewayRelayValidation(t *testing.T) {
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	good := "hk-1@relay.example.com:7443#" + testFingerprint
+	for name, env := range map[string]map[string]string{
+		"bad name":          {"OPENGENT_RELAY__PEERS": "HK_1@relay.example.com:7443#" + testFingerprint},
+		"missing port":      {"OPENGENT_RELAY__PEERS": "hk-1@relay.example.com#" + testFingerprint},
+		"short fingerprint": {"OPENGENT_RELAY__PEERS": "hk-1@relay.example.com:7443#abcd"},
+		"duplicate name":    {"OPENGENT_RELAY__PEERS": good + "," + good},
+		"no enroll":         {"OPENGENT_RELAY__PEERS": good, "OPENGENT_RELAY__ENROLL_UPSTREAM": ""},
+		"too many conns":    {"OPENGENT_RELAY__PEERS": good, "OPENGENT_RELAY__CONNECTIONS_PER_PEER": "17"},
+		"no hub":            {"OPENGENT_RELAY__PEERS": good, "OPENGENT_TUNNEL__HUB_LISTEN_ADDR": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("OPENGENT_RELAY__ENROLL_UPSTREAM", "server:8443")
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "relay") {
+				t.Fatalf("expected a relay validation error, got %v", err)
+			}
+		})
+	}
+}
