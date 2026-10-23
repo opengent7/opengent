@@ -89,9 +89,11 @@ SET target_id = sqlc.arg('target_id'), node_id = sqlc.arg('node_id'), sandbox_ru
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: ClearInstancePlacement :exec
--- 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。
+-- 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。新沙箱按目标当前的平台入口
+-- 创建（platform_entry 清空，D-080）。
 UPDATE agent_instances
-SET target_id = coalesce(sqlc.narg('target_id'), target_id), node_id = NULL, sandbox_runtime = '', updated_at = now()
+SET target_id = coalesce(sqlc.narg('target_id'), target_id), node_id = NULL, sandbox_runtime = '', platform_entry = NULL,
+    updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: SetInstanceDeleteAfter :exec

@@ -7,7 +7,11 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Spinner } from "~/components/ui/spinner";
-import { machineKeys } from "~/features/machines/api";
+import { machineKeys, tenantHeaders } from "~/features/machines/api";
+import {
+  type PlatformEntry,
+  PlatformEntryField,
+} from "~/features/machines/components/PlatformEntryField";
 import {
   SandboxCheckResult,
   SandboxCredentialForm,
@@ -55,6 +59,8 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
               <dd className="font-mono break-all">{sb.sandbox_url}</dd>
             </>
           ) : null}
+          <dt className="text-muted-foreground">{t("machines:sandbox.platformEntry")}</dt>
+          <dd>{t(`machines:sandbox.platformEntries.${sb.platform_entry}`)}</dd>
           <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
           <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
           {sb.hosting === "saas" ? (
@@ -85,6 +91,14 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             </>
           ) : null}
         </dl>
+        <PlatformEntryEditor
+          key={sb.platform_entry}
+          tenant={tenant}
+          targetId={target.id}
+          current={sb.platform_entry}
+          relayAvailable={sb.relay_available}
+          onOtherEntry={sb.instances_on_other_entry}
+        />
         {sb.templates?.length ? <SandboxTemplates templates={sb.templates} /> : null}
         {missing || replacing ? (
           <SandboxCredentialForm
@@ -113,6 +127,66 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+type PlatformEntryEditorProps = {
+  tenant: string;
+  targetId: string;
+  current: PlatformEntry;
+  relayAvailable: boolean;
+  onOtherEntry: number;
+};
+
+/**
+ * 修改沙箱目标的平台入口（D-080，租户管理员）：只影响之后新建的沙箱；已有实例重建前沿用原入口，这里显示它们的数量。
+ */
+export function PlatformEntryEditor({
+  tenant,
+  targetId,
+  current,
+  relayAvailable,
+  onOtherEntry,
+}: PlatformEntryEditorProps) {
+  const { t } = useTranslation(["machines", "common"]);
+  const [entry, setEntry] = useState<PlatformEntry>(current);
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.targets.update({
+        path: { target: targetId },
+        headers: tenantHeaders(tenant),
+        body: { platform_entry: entry },
+      }),
+    invalidate: [machineKeys.targets(tenant)],
+    success: t("machines:sandbox.platformEntrySaved"),
+  });
+  return (
+    <div className="flex flex-col gap-2">
+      <PlatformEntryField
+        value={entry}
+        relayAvailable={relayAvailable}
+        onChange={setEntry}
+        disabled={save.isPending}
+      />
+      {onOtherEntry > 0 ? (
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {t("machines:sandbox.instancesOnOtherEntry", { count: onOtherEntry })}
+        </p>
+      ) : null}
+      {entry !== current ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-xs text-muted-foreground">
+            {t("machines:sandbox.platformEntryEffect")}
+          </p>
+          <div>
+            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
+              {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {t("common:actions.save")}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

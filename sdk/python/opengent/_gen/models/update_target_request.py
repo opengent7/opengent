@@ -14,6 +14,7 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.sandbox_platform_entry import SandboxPlatformEntry
 from ..models.update_target_request_min_sandbox_level import (
   UpdateTargetRequestMinSandboxLevel,
 )
@@ -37,11 +38,15 @@ class UpdateTargetRequest:
             name (Union[Unset, str]):
             min_sandbox_level (Union[Unset, UpdateTargetRequestMinSandboxLevel]):
             labels (Union[Unset, UpdateTargetRequestLabels]):
+            platform_entry (Union[Unset, SandboxPlatformEntry]): 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-
+                080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如
+                E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
      """
 
     name: Union[Unset, str] = UNSET
     min_sandbox_level: Union[Unset, UpdateTargetRequestMinSandboxLevel] = UNSET
     labels: Union[Unset, 'UpdateTargetRequestLabels'] = UNSET
+    platform_entry: Union[Unset, SandboxPlatformEntry] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -61,6 +66,11 @@ class UpdateTargetRequest:
         if not isinstance(self.labels, Unset):
             labels = self.labels.to_dict()
 
+        platform_entry: Union[Unset, str] = UNSET
+        if not isinstance(self.platform_entry, Unset):
+            platform_entry = self.platform_entry.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -72,6 +82,8 @@ class UpdateTargetRequest:
             field_dict["min_sandbox_level"] = min_sandbox_level
         if labels is not UNSET:
             field_dict["labels"] = labels
+        if platform_entry is not UNSET:
+            field_dict["platform_entry"] = platform_entry
 
         return field_dict
 
@@ -103,10 +115,21 @@ class UpdateTargetRequest:
 
 
 
+        _platform_entry = d.pop("platform_entry", UNSET)
+        platform_entry: Union[Unset, SandboxPlatformEntry]
+        if isinstance(_platform_entry,  Unset):
+            platform_entry = UNSET
+        else:
+            platform_entry = SandboxPlatformEntry(_platform_entry)
+
+
+
+
         update_target_request = cls(
             name=name,
             min_sandbox_level=min_sandbox_level,
             labels=labels,
+            platform_entry=platform_entry,
         )
 
 

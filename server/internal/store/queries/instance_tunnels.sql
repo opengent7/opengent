@@ -42,3 +42,13 @@ LEFT JOIN users u ON u.id = i.owner_id
 LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
 LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
 WHERE i.id = $1;
+
+-- name: GetSandboxTargetPlatformEntry :one
+-- 实例所在沙箱目标当前的平台入口（D-080）；不是沙箱目标时没有行。
+SELECT platform_entry FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2;
+
+-- name: ClaimInstancePlatformEntry :one
+-- 确定实例沙箱使用的平台入口：已记录时沿用（暂停后恢复、重新拉起同一实例），否则记录给定的入口（目标当前的入口）。
+UPDATE agent_instances SET platform_entry = coalesce(platform_entry, sqlc.arg('platform_entry')::text), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING platform_entry::text;

@@ -5,6 +5,10 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import {
+  type PlatformEntry,
+  PlatformEntryField,
+} from "~/features/machines/components/PlatformEntryField";
 
 type Driver = components["schemas"]["SandboxDriver"];
 export type SandboxInput = {
@@ -13,6 +17,7 @@ export type SandboxInput = {
   endpoint: string;
   sandboxUrl: string;
   egressPolicy: "sandbox" | "cluster";
+  platformEntry: PlatformEntry;
   maxConcurrency: string;
   region: string;
   dataProcessor: string;
@@ -25,6 +30,7 @@ export const emptySandboxInput: SandboxInput = {
   endpoint: "",
   sandboxUrl: "",
   egressPolicy: "sandbox",
+  platformEntry: "direct",
   maxConcurrency: "5",
   region: "",
   dataProcessor: "",
@@ -76,6 +82,7 @@ export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTarg
     endpoint: v.endpoint.trim(),
     ...(v.driver === "e2b" && v.sandboxUrl !== "" ? { sandbox_url: v.sandboxUrl } : {}),
     egress_policy: v.driver === "opensandbox" ? v.egressPolicy : "sandbox",
+    platform_entry: v.platformEntry,
     max_concurrency: Number(v.maxConcurrency),
     ...(v.hosting === "saas"
       ? {
@@ -89,12 +96,19 @@ export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTarg
 
 type SandboxTargetFieldsProps = {
   drivers: Driver[];
+  /** 部署是否配置了公网中继（D-080）。 */
+  relayAvailable: boolean;
   value: SandboxInput;
   onChange: (v: SandboxInput) => void;
 };
 
 /** 接入向导中的沙箱平台配置：驱动、托管方式、Endpoint、并发限额；SaaS 需要标注地域与数据处理方并确认。 */
-export function SandboxTargetFields({ drivers, value, onChange }: SandboxTargetFieldsProps) {
+export function SandboxTargetFields({
+  drivers,
+  relayAvailable,
+  value,
+  onChange,
+}: SandboxTargetFieldsProps) {
   const { t } = useTranslation("machines");
   const driver = drivers.find((d) => d.driver === value.driver);
   const set = (patch: Partial<SandboxInput>) => onChange({ ...value, ...patch });
@@ -193,6 +207,11 @@ export function SandboxTargetFields({ drivers, value, onChange }: SandboxTargetF
           <FieldDescription>{t(`sandbox.egressPolicyHelp.${value.egressPolicy}`)}</FieldDescription>
         </Field>
       ) : null}
+      <PlatformEntryField
+        value={value.platformEntry}
+        relayAvailable={relayAvailable}
+        onChange={(platformEntry) => set({ platformEntry })}
+      />
       <Field>
         <FieldLabel htmlFor="sandbox-concurrency">{t("sandbox.concurrency")}</FieldLabel>
         <Input

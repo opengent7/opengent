@@ -11,6 +11,26 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimInstancePlatformEntry = `-- name: ClaimInstancePlatformEntry :one
+UPDATE agent_instances SET platform_entry = coalesce(platform_entry, $1::text), updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING platform_entry::text
+`
+
+type ClaimInstancePlatformEntryParams struct {
+	PlatformEntry string
+	TenantID      string
+	ID            string
+}
+
+// 确定实例沙箱使用的平台入口：已记录时沿用（暂停后恢复、重新拉起同一实例），否则记录给定的入口（目标当前的入口）。
+func (q *Queries) ClaimInstancePlatformEntry(ctx context.Context, arg ClaimInstancePlatformEntryParams) (string, error) {
+	row := q.db.QueryRow(ctx, claimInstancePlatformEntry, arg.PlatformEntry, arg.TenantID, arg.ID)
+	var platform_entry string
+	err := row.Scan(&platform_entry)
+	return platform_entry, err
+}
+
 const createInstanceTunnelToken = `-- name: CreateInstanceTunnelToken :one
 
 INSERT INTO instance_tunnel_tokens (id, tenant_id, instance_id, token_hash, expires_at)
@@ -128,6 +148,23 @@ func (q *Queries) GetInstanceTunnelIdentity(ctx context.Context, id string) (Get
 		&i.TunnelCertSerial,
 	)
 	return i, err
+}
+
+const getSandboxTargetPlatformEntry = `-- name: GetSandboxTargetPlatformEntry :one
+SELECT platform_entry FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
+`
+
+type GetSandboxTargetPlatformEntryParams struct {
+	TenantID string
+	TargetID string
+}
+
+// 实例所在沙箱目标当前的平台入口（D-080）；不是沙箱目标时没有行。
+func (q *Queries) GetSandboxTargetPlatformEntry(ctx context.Context, arg GetSandboxTargetPlatformEntryParams) (string, error) {
+	row := q.db.QueryRow(ctx, getSandboxTargetPlatformEntry, arg.TenantID, arg.TargetID)
+	var platform_entry string
+	err := row.Scan(&platform_entry)
+	return platform_entry, err
 }
 
 const lockInstanceTunnelTokenByHash = `-- name: LockInstanceTunnelTokenByHash :one

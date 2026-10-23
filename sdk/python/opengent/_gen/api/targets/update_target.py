@@ -115,7 +115,9 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, Target]]:
     """ 修改机器
 
-     租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVAL
+    ID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUME
+    NT`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -157,7 +159,9 @@ def sync(
 ) -> Optional[Union[ErrorBody, Target]]:
     """ 修改机器
 
-     租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVAL
+    ID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUME
+    NT`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -194,7 +198,9 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, Target]]:
     """ 修改机器
 
-     租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVAL
+    ID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUME
+    NT`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -236,7 +242,9 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, Target]]:
     """ 修改机器
 
-     租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVAL
+    ID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUME
+    NT`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.

@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -59,6 +60,37 @@ type SandboxTarget struct {
 	SandboxURL string
 	// EgressPolicy 是实例出站的网络层限制由谁执行（SandboxEgressSandbox / SandboxEgressCluster，空视为前者）。
 	EgressPolicy string
+	// PlatformEntry 是实例访问平台的入口（PlatformEntryDirect / PlatformEntryRelay，空视为前者；D-080）。
+	PlatformEntry string
+}
+
+// 沙箱目标的平台入口（D-080）：实例访问注册服务、Tunnel Hub 与凭据代换端点时使用平台公布的地址，或部署配置的公网中继地址。
+const (
+	PlatformEntryDirect = "direct"
+	PlatformEntryRelay  = "relay"
+)
+
+// ErrInvalidPlatformEntry 表示平台入口取值无效。
+var ErrInvalidPlatformEntry = errors.New("platform_entry must be direct or relay")
+
+// ValidatePlatformEntry 校验平台入口（空视为 direct）。
+func ValidatePlatformEntry(e string) error {
+	switch e {
+	case "", PlatformEntryDirect, PlatformEntryRelay:
+		return nil
+	}
+	return ErrInvalidPlatformEntry
+}
+
+// cgnat 是运营商级 NAT 地址段（RFC 6598），公网沙箱平台同样无法访问。
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// NonPublicIP 报告公网沙箱平台（例如 E2B 云，固定拒绝私有与本地地址段，D-062）无法访问的地址：私有、回环、链路本地、
+// 未指定、组播、CGNAT 与 IPv6 唯一本地地址。
+func NonPublicIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return !ip.IsValid() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() || cgnat.Contains(ip)
 }
 
 // 沙箱目标的校验错误。
@@ -122,7 +154,7 @@ func (t SandboxTarget) Validate() error {
 	default:
 		return ErrInvalidEgressPolicy
 	}
-	return nil
+	return ValidatePlatformEntry(t.PlatformEntry)
 }
 
 // secureOrPrivate 判断地址是 https，或者是私有 / 回环 IP 上的 http（空地址视为满足）。

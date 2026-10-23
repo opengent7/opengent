@@ -65,6 +65,17 @@ spec:
               value: {{ .Values.tunnel.credentialPublicAddr | quote }}
             - name: OPENGENT_TUNNEL__CONTROL_ADDR
               value: {{ $fullname }}-gateway-control:8445
+            {{- with .Values.tunnel.relayEntry }}
+            {{- if or .enrollAddr .hubAddr .credentialAddr }}
+            # 公网中继公布给沙箱的地址（D-080）：沙箱目标选择 platform_entry=relay 时使用。
+            - name: OPENGENT_TUNNEL__RELAY_ENTRY__ENROLL_ADDR
+              value: {{ .enrollAddr | quote }}
+            - name: OPENGENT_TUNNEL__RELAY_ENTRY__HUB_ADDR
+              value: {{ .hubAddr | quote }}
+            - name: OPENGENT_TUNNEL__RELAY_ENTRY__CREDENTIAL_ADDR
+              value: {{ .credentialAddr | quote }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.tunnel.credentialPublicAddr }}
             # 模型网关连接测试（:test）经 Gateway 代换监听的内部端点执行（集群内，只接受控制面证书）。
             - name: OPENGENT_TUNNEL__CREDENTIAL_ADDR

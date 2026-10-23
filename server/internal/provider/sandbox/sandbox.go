@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -33,6 +34,29 @@ const (
 	TokenEnv  = "OPENGENT_TUNNEL_TOKEN"                              //nolint:gosec // 环境变量名，不是凭据
 	TokenFile = "/var/lib/opengent-runtime/identity/bootstrap-token" //nolint:gosec // 文件路径，不是凭据
 )
+
+// 实例访问平台三个服务的地址（控制面每次启动注入，service.BootstrapEnv）。
+const (
+	EnrollEnv     = "OPENGENT_TUNNEL_ENROLL"
+	HubEnv        = "OPENGENT_TUNNEL_HUB"
+	CredentialEnv = "OPENGENT_CREDENTIAL_ENDPOINT" //nolint:gosec // 环境变量名，不是凭据
+)
+
+// PlatformAddrs 返回创建沙箱时放行的平台地址（host:port）：本次启动注入实例的注册服务、Tunnel Hub 与凭据代换地址。地址按
+// 目标的平台入口选择（直连或公网中继，D-080），出站放行与实例实际拨号的地址因此总是一致。环境中没有这些地址时（测试）
+// 用 fallback。
+func PlatformAddrs(env map[string]string, fallback []string) []string {
+	var out []string
+	for _, k := range []string{EnrollEnv, HubEnv, CredentialEnv} {
+		if a := env[k]; a != "" && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	if len(out) == 0 {
+		return fallback
+	}
+	return out
+}
 
 // Driver 是一种沙箱平台协议的实现。Ensure 创建或恢复沙箱直到平台确认运行（幂等：同一实例已有沙箱时恢复或保持）；Stop
 // 暂停（保留数据）；Delete 删除沙箱与数据。方法同步执行到平台给出结果。

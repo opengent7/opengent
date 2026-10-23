@@ -480,3 +480,18 @@ func TestCubeImageRef(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:5000/a/b:1", cubeImageRef("127.0.0.1:5000/a/b:1"))
 	assert.Equal(t, "registry.example.com/a/b@sha256:1", cubeImageRef("registry.example.com/a/b@sha256:1"))
 }
+
+// TestEnsureAllowsInjectedPlatformAddrs：放行的是本次注入实例的平台地址（按目标的平台入口选择，D-080），驱动配置的地址只是
+// 回退；已有沙箱恢复时不重新下发出站规则。
+func TestEnsureAllowsInjectedPlatformAddrs(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	req := ensureReq("ins_relay")
+	req.Env[sandbox.EnrollEnv], req.Env[sandbox.HubEnv], req.Env[sandbox.CredentialEnv] = "203.0.113.7:8443", "203.0.113.7:8444", "203.0.113.7:8446"
+	require.NoError(t, d.Ensure(ctx, tgt, req))
+	require.Len(t, f.created, 1)
+	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"203.0.113.7"}}, f.created[0]["network"],
+		"only the relay addresses are allowed")
+	require.NoError(t, d.Ensure(ctx, tgt, req))
+	assert.Len(t, f.created, 1, "resuming keeps the sandbox and its egress rules")
+}

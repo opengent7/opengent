@@ -168,8 +168,8 @@ ORDER BY t.id;
 
 -- name: InsertTargetSandboxConfig :one
 INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by,
-                                    sandbox_url, egress_policy)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                                    sandbox_url, egress_policy, platform_entry)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 RETURNING *;
 
 -- name: GetTargetSandboxConfig :one
@@ -184,6 +184,18 @@ UPDATE target_sandbox_configs
 SET credential_enc = $3, key_last4 = $4, check_result = $5, checked_at = $6, healthy = $7, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
 RETURNING *;
+
+-- name: SetTargetSandboxPlatformEntry :one
+-- 修改沙箱目标的平台入口（D-080）：只影响之后新建的沙箱。
+UPDATE target_sandbox_configs SET platform_entry = $3, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING *;
+
+-- name: CountTargetInstancesOnOtherEntry :one
+-- 目标上仍使用另一个平台入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口；已归档与清除的实例没有沙箱）。
+SELECT count(*) FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = sqlc.arg('target_id') AND platform_entry IS NOT NULL
+  AND platform_entry <> sqlc.arg('platform_entry')::text AND state NOT IN ('archived', 'purged');
 
 -- name: SetTargetSandboxCheck :one
 UPDATE target_sandbox_configs SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()

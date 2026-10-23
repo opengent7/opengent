@@ -233,7 +233,26 @@
     "noDriver": "暂无可用驱动",
     "templates": "模板",
     "templatesHelp": "实例由 Runtime 镜像构建的模板创建。校验通过后预先构建默认版本与默认规格的模板，其余在首次启动时构建。",
-    "templateResources": "{cpu} vCPU · {memory} MiB"
+    "templateResources": "{cpu} vCPU · {memory} MiB",
+    "platformEntry": "平台入口",
+    "platformEntries": {
+      "direct": "直连",
+      "relay": "公网中继"
+    },
+    "platformEntryHelp": {
+      "direct": "实例按平台公布的地址访问注册服务、隧道与凭据代换端点。沙箱平台能访问这些地址时使用（默认）。",
+      "relay": "实例经本部署配置的公网中继访问平台。平台无法对公网开放、而沙箱平台只允许访问公网地址（例如 E2B 云）时使用。中继只转发加密流量，看不到内容。"
+    },
+    "relayNotConfigured": "本部署没有配置公网中继。请先联系平台运维配置中继地址，再选择它。",
+    "platformEntryEffect": "只有之后新建的沙箱使用新入口。已有实例在重建前沿用原入口；E2B 上重建会从快照恢复数据，请先告知成员。",
+    "platformEntrySaved": "平台入口已保存",
+    "instancesOnOtherEntry": "{count, plural, other {# 个实例}}在重建前仍使用原入口。",
+    "checkWarnings": {
+      "platform_entry_private": {
+        "title": "平台地址是私有地址",
+        "description": "这个 E2B 目标使用直连入口，但平台公布的地址是私有或保留地址，E2B 云会拒绝访问，实例将无法启动。请把平台入口改为公网中继，或为平台开放公网地址。"
+      }
+    }
   },
   "sshInstall": {
     "method": "安装方式",

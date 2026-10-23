@@ -188,7 +188,7 @@ func reliabilityInstanceValues(i sqlc.AgentInstance) []any {
 		i.StateChangedAt, i.CreatedAt, i.UpdatedAt, i.SandboxLevel, i.KeepAwakeUntil, i.SessionRevokeVersion,
 		i.ActualStateChangedAt, i.NodeRecoveryAttempts, i.NodeRecoveryNotBefore, i.TunnelCertSerial, i.SnapshotKey,
 		i.ReclaimNoticeRef, i.ReclaimNoticeDay, i.ReclaimNoticeAt, i.ArchiveSnapshotID, i.ArchiveExpiresAt,
-		i.PendingRuntimeVersionID, i.NextScheduledRunAt, i.DataGeneration, i.CustomImageID, i.CustomImageBuildID, i.PendingImage,
+		i.PendingRuntimeVersionID, i.NextScheduledRunAt, i.DataGeneration, i.CustomImageID, i.CustomImageBuildID, i.PendingImage, i.PlatformEntry,
 	}
 }
 

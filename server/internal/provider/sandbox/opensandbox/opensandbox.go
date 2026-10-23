@@ -42,7 +42,8 @@ var defaultEntrypoint = []string{"tini", "--", "/opt/opengent/runtime/og-init"}
 
 // Driver 实现 sandbox.Driver。
 type Driver struct {
-	// Allow 是实例可以访问的平台地址（host:port：注册服务、Tunnel Hub、凭据代换端点）；其余出站一律拒绝。
+	// Allow 是实例可以访问的平台地址（host:port：注册服务、Tunnel Hub、凭据代换端点）；其余出站一律拒绝。只在启动环境中
+	// 没有平台地址时使用：正常情况下放行本次注入实例的地址（按目标的平台入口选择，D-080；sandbox.PlatformAddrs）。
 	Allow []string
 	// HTTP 为空时使用默认客户端。创建沙箱是同步的（含拉取镜像与启动出站 sidecar），只受调用方 ctx 约束；其余调用各有
 	// 30 秒上限。
@@ -357,7 +358,7 @@ func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[s
 		}
 	}
 	var egress []map[string]any
-	for _, a := range d.Allow {
+	for _, a := range sandbox.PlatformAddrs(r.Env, d.Allow) {
 		host, port, err := net.SplitHostPort(a)
 		n, perr := strconv.Atoi(port)
 		if err != nil || perr != nil {

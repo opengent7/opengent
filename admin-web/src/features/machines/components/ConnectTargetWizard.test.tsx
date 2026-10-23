@@ -67,7 +67,10 @@ it("creates an SSH target at the standard sandbox level and shows its install co
     pool: false,
     created_at: "2026-10-19T08:00:00Z",
   };
-  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({ items: [] });
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [],
+    relay_available: false,
+  });
   vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
   const create = vi.spyOn(api.targets, "create").mockResolvedValue(target);
   const createRegistrationToken = vi
@@ -224,7 +227,9 @@ it("connects a resource pool machine in the platform-pool tenant without SSH or 
     pool: true,
     created_at: "2026-10-20T08:00:00Z",
   };
-  const drivers = vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({ items: [] });
+  const drivers = vi
+    .spyOn(api.targets, "listSandboxDrivers")
+    .mockResolvedValue({ items: [], relay_available: false });
   const projects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
   const create = vi.spyOn(api.targets, "create").mockResolvedValue(target);
   const setVisibility = vi.spyOn(api.targets, "setVisibility");

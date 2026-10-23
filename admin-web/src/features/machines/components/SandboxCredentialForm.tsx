@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { CheckIcon, CircleAlertIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -97,10 +97,19 @@ export function SandboxCheckResult({ check }: SandboxCheckResultProps) {
   const { t } = useTranslation("machines");
   if (check.ok) {
     return (
-      <Alert>
-        <CheckIcon />
-        <AlertTitle>{t("sandbox.checkOk")}</AlertTitle>
-      </Alert>
+      <>
+        <Alert>
+          <CheckIcon />
+          <AlertTitle>{t("sandbox.checkOk")}</AlertTitle>
+        </Alert>
+        {check.warnings?.map((w) => (
+          <Alert key={w} className="*:[svg]:text-warning">
+            <TriangleAlertIcon />
+            <AlertTitle>{t(`sandbox.checkWarnings.${w}.title`)}</AlertTitle>
+            <AlertDescription>{t(`sandbox.checkWarnings.${w}.description`)}</AlertDescription>
+          </Alert>
+        ))}
+      </>
     );
   }
   return (

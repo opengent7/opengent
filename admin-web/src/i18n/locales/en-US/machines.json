@@ -233,7 +233,26 @@
     "noDriver": "No driver available",
     "templates": "Templates",
     "templatesHelp": "Instances are created from templates built from the Runtime image. After a successful check, the template for the default version and class is built ahead; others are built on first start.",
-    "templateResources": "{cpu} vCPU · {memory} MiB"
+    "templateResources": "{cpu} vCPU · {memory} MiB",
+    "platformEntry": "Platform entry",
+    "platformEntries": {
+      "direct": "Direct",
+      "relay": "Public relay"
+    },
+    "platformEntryHelp": {
+      "direct": "Instances reach the platform's enrollment, tunnel and credential endpoints at the addresses the platform publishes. Use this when those addresses are reachable from the sandbox platform (default).",
+      "relay": "Instances connect through the public relay configured for this deployment. Use this when the platform cannot be exposed to the internet but the sandbox platform only allows public addresses (for example E2B Cloud). The relay only forwards encrypted traffic and cannot read it."
+    },
+    "relayNotConfigured": "This deployment has no public relay. Ask the platform operator to configure the relay addresses before choosing it.",
+    "platformEntryEffect": "Only sandboxes created afterwards use the new entry. Existing instances keep their entry until they are rebuilt; on E2B, rebuilding restores data from a snapshot, so tell members first.",
+    "platformEntrySaved": "Platform entry saved",
+    "instancesOnOtherEntry": "{count, plural, one {# instance still uses} other {# instances still use}} the previous entry until rebuilt.",
+    "checkWarnings": {
+      "platform_entry_private": {
+        "title": "Platform addresses are private",
+        "description": "This E2B target connects directly, but the platform's published addresses are private or reserved. E2B Cloud rejects them, so instances will fail to start. Switch the platform entry to the public relay, or expose the platform on public addresses."
+      }
+    }
   },
   "sshInstall": {
     "method": "Installation method",

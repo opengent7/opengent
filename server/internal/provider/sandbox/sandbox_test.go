@@ -70,3 +70,14 @@ func TestRouterKeepData(t *testing.T) {
 		t.Fatalf("keeping driver: %v, deletes %d", err, keeping.deletes)
 	}
 }
+
+func TestPlatformAddrs(t *testing.T) {
+	fallback := []string{"gw:8443"}
+	if got := PlatformAddrs(nil, fallback); len(got) != 1 || got[0] != "gw:8443" {
+		t.Fatalf("no injected addresses: %v", got)
+	}
+	got := PlatformAddrs(map[string]string{EnrollEnv: "r:8443", HubEnv: "r:8444", CredentialEnv: "", "OTHER": "x:1"}, fallback)
+	if len(got) != 2 || got[0] != "r:8443" || got[1] != "r:8444" {
+		t.Fatalf("injected addresses: %v", got)
+	}
+}

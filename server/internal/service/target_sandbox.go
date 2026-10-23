@@ -40,6 +40,10 @@ type SandboxTargetView struct {
 	Check            *provider.SandboxCheck
 	// Templates 是目标上的模板构建记录（需要模板的驱动，M2 U7）。
 	Templates []sqlc.SandboxTemplate
+	// RelayAvailable 表示部署配置了公网中继地址，目标可以选择 platform_entry=relay（D-080）。
+	RelayAvailable bool
+	// InstancesOnOtherEntry 是仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）。
+	InstancesOnOtherEntry int64
 }
 
 // SandboxDriverView 是可用的驱动与当前租户可用的托管方式。
@@ -98,10 +102,14 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 				WithDetails(map[string]any{"reason": "saas_not_allowed"})
 		}
 	}
+	if in.PlatformEntry == domain.PlatformEntryRelay && !s.install.RelayAvailable() {
+		return errRelayNotConfigured()
+	}
 	_, err := q.InsertTargetSandboxConfig(ctx, sqlc.InsertTargetSandboxConfigParams{
 		TargetID: targetID, TenantID: sc.tenantID, Driver: in.Driver, Hosting: in.Hosting, Endpoint: in.Endpoint,
 		Region: in.Region, DataProcessor: in.DataProcessor, MaxConcurrency: in.MaxConcurrency, CreatedBy: text(sc.userID),
 		SandboxUrl: in.SandboxURL, EgressPolicy: cmp.Or(in.EgressPolicy, domain.SandboxEgressSandbox),
+		PlatformEntry: cmp.Or(in.PlatformEntry, domain.PlatformEntryDirect),
 	})
 	return err
 }
@@ -138,10 +146,20 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	if err != nil {
 		return err
 	}
-	sv := &SandboxTargetView{TargetSandboxConfig: cfg, RunningInstances: running, Templates: templates}
+	other, err := q.CountTargetInstancesOnOtherEntry(ctx, sqlc.CountTargetInstancesOnOtherEntryParams{
+		TenantID: v.TenantID, TargetID: text(v.ID), PlatformEntry: cfg.PlatformEntry,
+	})
+	if err != nil {
+		return err
+	}
+	sv := &SandboxTargetView{
+		TargetSandboxConfig: cfg, RunningInstances: running, Templates: templates, RelayAvailable: s.install.RelayAvailable(),
+		InstancesOnOtherEntry: other,
+	}
 	if cfg.CheckedAt.Valid {
 		var c provider.SandboxCheck
 		if json.Unmarshal(cfg.CheckResult, &c) == nil {
+			c = displayedCheck(c, cfg.PlatformEntry)
 			sv.Check = &c
 		}
 	}
@@ -180,6 +198,7 @@ func (s *TargetService) checkSandbox(ctx context.Context, cfg sqlc.TargetSandbox
 	defer cancel()
 	res := d.Check(cctx, cfg.Endpoint, apiKey)
 	res.CheckedAt = s.clock.Now()
+	res.Warnings = s.entryWarnings(ctx, cfg)
 	return res
 }
 
@@ -243,7 +262,7 @@ func (s *TargetService) GetSandboxCredential(ctx context.Context, targetID strin
 		}
 		var c provider.SandboxCheck
 		_ = json.Unmarshal(cfg.CheckResult, &c)
-		out = &SandboxCredentialView{KeyLast4: cfg.KeyLast4, Check: c, UpdatedAt: cfg.UpdatedAt.Time}
+		out = &SandboxCredentialView{KeyLast4: cfg.KeyLast4, Check: displayedCheck(c, cfg.PlatformEntry), UpdatedAt: cfg.UpdatedAt.Time}
 		return nil
 	})
 	return out, err

@@ -55,7 +55,8 @@ var supportedDomains = []string{"e2b.app", "e2b.dev", "e2b.pro", "e2b-staging.de
 // Driver 实现 sandbox.Driver、sandbox.Renewer 与 sandbox.TemplatePreparer。
 type Driver struct {
 	// Allow 是实例可以访问的平台地址（host:port：注册服务、Tunnel Hub、凭据代换端点）；其余出站一律拒绝。E2B 的出站规则
-	// 不区分端口，按主机放行。
+	// 不区分端口，按主机放行。只在启动环境中没有平台地址时使用：正常情况下放行本次注入实例的地址（按目标的平台入口选择，
+	// 直连或公网中继，D-080；sandbox.PlatformAddrs）。
 	Allow []string
 	// HTTP 为空时使用默认客户端。
 	HTTP *http.Client
@@ -219,7 +220,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 		if err != nil {
 			return err
 		}
-		if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(tpl, r, d.allowHosts(ctx)), &sess); err != nil {
+		if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(tpl, r, d.allowHosts(ctx, sandbox.PlatformAddrs(r.Env, d.Allow))), &sess); err != nil {
 			return err
 		}
 	}
@@ -231,15 +232,15 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 
 // allowHosts 返回放行的主机：平台地址的主机名与其解析出的 IPv4 地址。E2B 按 SNI / Host 匹配域名规则，而实例连接
 // Hub 与注册服务时 TLS 的服务名是平台证书名（不一定等于主机名），所以同时按地址放行。E2B 固定拒绝私有地址段，平台
-// 地址必须解析为公网地址。
-func (d *Driver) allowHosts(ctx context.Context) []string {
+// 地址必须解析为公网地址（平台不能对公网开放时改用公网中继，D-080）。
+func (d *Driver) allowHosts(ctx context.Context, addrs []string) []string {
 	var allow []string
 	add := func(h string) {
 		if !slices.Contains(allow, h) {
 			allow = append(allow, h)
 		}
 	}
-	for _, a := range d.Allow {
+	for _, a := range addrs {
 		host, _, err := net.SplitHostPort(a)
 		if err != nil {
 			continue

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -485,5 +486,27 @@ func TestVolumeName(t *testing.T) {
 		if got := VolumeName("ins_01ABC", tc.gen, "home"); got != tc.want {
 			t.Fatalf("VolumeName(%d) = %s, want %s", tc.gen, got, tc.want)
 		}
+	}
+}
+
+// TestNetworkPolicyAllowsInjectedPlatformAddrs：网络策略放行本次注入实例的平台地址（按目标的平台入口选择，D-080）。
+func TestNetworkPolicyAllowsInjectedPlatformAddrs(t *testing.T) {
+	d := &Driver{Allow: []string{"10.0.0.1:8444"}}
+	req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1"}, Image: "runtime", Env: map[string]string{
+		sandbox.EnrollEnv: "relay.example.com:8443", sandbox.HubEnv: "relay.example.com:8444", sandbox.CredentialEnv: "relay.example.com:8446",
+	}}
+	p := d.createRequest(sandbox.Target{}, req)["networkPolicy"].(map[string]any)
+	want := []map[string]any{
+		{"action": "allow", "target": "relay.example.com", "ports": []int{8443}},
+		{"action": "allow", "target": "relay.example.com", "ports": []int{8444}},
+		{"action": "allow", "target": "relay.example.com", "ports": []int{8446}},
+	}
+	if !reflect.DeepEqual(p["egress"], want) {
+		t.Fatalf("egress = %v, want %v", p["egress"], want)
+	}
+	req.Env = nil
+	p = d.createRequest(sandbox.Target{}, req)["networkPolicy"].(map[string]any)
+	if fallback := p["egress"].([]map[string]any); len(fallback) != 1 || fallback[0]["target"] != "10.0.0.1" {
+		t.Fatalf("without injected addresses the configured ones are used: %v", fallback)
 	}
 }

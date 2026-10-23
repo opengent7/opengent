@@ -16,6 +16,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.sandbox_check_warnings_item import SandboxCheckWarningsItem
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="SandboxCheck")
@@ -31,6 +32,8 @@ class SandboxCheck:
             authorized (bool):
             checked_at (datetime.datetime):
             error (Union[Unset, str]):
+            warnings (Union[Unset, list[SandboxCheckWarningsItem]]): 不影响 `ok` 的提示。`platform_entry_private`：`e2b`
+                目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云会拒绝沙箱访问），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口
      """
 
     ok: bool
@@ -38,6 +41,7 @@ class SandboxCheck:
     authorized: bool
     checked_at: datetime.datetime
     error: Union[Unset, str] = UNSET
+    warnings: Union[Unset, list[SandboxCheckWarningsItem]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -55,6 +59,15 @@ class SandboxCheck:
 
         error = self.error
 
+        warnings: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.warnings, Unset):
+            warnings = []
+            for warnings_item_data in self.warnings:
+                warnings_item = warnings_item_data.value
+                warnings.append(warnings_item)
+
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -66,6 +79,8 @@ class SandboxCheck:
         })
         if error is not UNSET:
             field_dict["error"] = error
+        if warnings is not UNSET:
+            field_dict["warnings"] = warnings
 
         return field_dict
 
@@ -87,12 +102,23 @@ class SandboxCheck:
 
         error = d.pop("error", UNSET)
 
+        warnings = []
+        _warnings = d.pop("warnings", UNSET)
+        for warnings_item_data in (_warnings or []):
+            warnings_item = SandboxCheckWarningsItem(warnings_item_data)
+
+
+
+            warnings.append(warnings_item)
+
+
         sandbox_check = cls(
             ok=ok,
             reachable=reachable,
             authorized=authorized,
             checked_at=checked_at,
             error=error,
+            warnings=warnings,
         )
 
 

@@ -256,3 +256,37 @@ func TestGatewayModelGatewaySwitch(t *testing.T) {
 		t.Fatalf("zero read timeout: %v", err)
 	}
 }
+
+func TestLoadServerRelayEntry(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	cfg, err := LoadServer("")
+	if err != nil || cfg.Tunnel.RelayEntry.Enabled() {
+		t.Fatalf("the relay entry is off by default: %+v, %v", cfg.Tunnel.RelayEntry, err)
+	}
+	t.Setenv("OPENGENT_TUNNEL__RELAY_ENTRY__ENROLL_ADDR", "relay.example.com:8443")
+	if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "must both be set") {
+		t.Fatalf("enroll without hub must be rejected: %v", err)
+	}
+	t.Setenv("OPENGENT_TUNNEL__RELAY_ENTRY__HUB_ADDR", "relay.example.com:8444")
+	cfg, err = LoadServer("")
+	if err != nil || cfg.Tunnel.RelayEntry.HubAddr != "relay.example.com:8444" {
+		t.Fatalf("relay entry from env: %+v, %v", cfg.Tunnel.RelayEntry, err)
+	}
+	t.Setenv("OPENGENT_TUNNEL__RELAY_ENTRY__CREDENTIAL_ADDR", "relay.example.com:8446")
+	if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "requires tunnel.credential_public_addr") {
+		t.Fatalf("a relay credential address without the credential endpoint must be rejected: %v", err)
+	}
+	t.Setenv("OPENGENT_TUNNEL__CREDENTIAL_PUBLIC_ADDR", "tunnel.example.com:8446")
+	if _, err := LoadServer(""); err != nil {
+		t.Fatalf("complete relay entry: %v", err)
+	}
+	t.Setenv("OPENGENT_TUNNEL__RELAY_ENTRY__CREDENTIAL_ADDR", "")
+	if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "credential_addr is required") {
+		t.Fatalf("missing relay credential address must be rejected: %v", err)
+	}
+	t.Setenv("OPENGENT_TUNNEL__RELAY_ENTRY__CREDENTIAL_ADDR", "relay.example.com")
+	if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "must be host:port") {
+		t.Fatalf("relay address without port must be rejected: %v", err)
+	}
+}

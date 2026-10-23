@@ -122,6 +122,7 @@ type AgentInstance struct {
 	CustomImageID           pgtype.Text
 	CustomImageBuildID      pgtype.Text
 	PendingImage            []byte
+	PlatformEntry           pgtype.Text
 }
 
 type AgentPlugin struct {
@@ -1314,6 +1315,7 @@ type TargetSandboxConfig struct {
 	UpdatedAt      pgtype.Timestamptz
 	SandboxUrl     string
 	EgressPolicy   string
+	PlatformEntry  string
 }
 
 type TargetSshInstall struct {

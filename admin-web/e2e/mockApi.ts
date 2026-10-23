@@ -1691,6 +1691,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           { driver: "e2b", hosting: ["self-hosted"] },
           { driver: "opensandbox", hosting: ["self-hosted"] },
         ],
+        relay_available: true,
       });
     }
     // 沙箱平台凭据（M2 U5）：Key "good-key" 通过校验；当前 Key 健康时失败的新 Key 不替换。
@@ -1818,9 +1819,12 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
               sandbox: {
                 region: "",
                 data_processor: "",
+                platform_entry: "direct",
                 ...body.sandbox,
                 running_instances: 0,
                 key_last4: "",
+                relay_available: true,
+                instances_on_other_entry: 0,
               },
             }
           : {}),
@@ -1833,7 +1837,12 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (tgt) {
       const x = state.targets.find((t) => t.id === tgt[2]);
       if (!x) return error(route, 404, "NOT_FOUND");
-      if (tgt[1] === "PATCH") Object.assign(x, req.postDataJSON());
+      if (tgt[1] === "PATCH") {
+        // platform_entry 属于沙箱配置（D-080）。
+        const { platform_entry, ...rest } = req.postDataJSON() as Record<string, unknown>;
+        Object.assign(x, rest);
+        if (platform_entry && x.sandbox) x.sandbox.platform_entry = platform_entry;
+      }
       if (tgt[1] === "DELETE") {
         if ((state.nodes[x.id] ?? []).length > 0) return error(route, 409, "INVALID_STATE");
         state.targets = state.targets.filter((t) => t !== x);

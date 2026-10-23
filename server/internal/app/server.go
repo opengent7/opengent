@@ -290,6 +290,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		ServerName: cfg.Tunnel.ServerName, RegistrationTTL: cfg.Tunnel.RegistrationTokenTTL,
 		OperatorChart: cfg.Tunnel.OperatorChart, OperatorChartVersion: version.ChartVersion(version.Version),
 		CredentialAddr: cfg.Tunnel.CredentialPublicAddr,
+		// 公网中继公布给沙箱的地址（D-080）：沙箱目标选择 platform_entry=relay 时使用。
+		Relay: service.PlatformAddrs{
+			Enroll: cfg.Tunnel.RelayEntry.EnrollAddr, Hub: cfg.Tunnel.RelayEntry.HubAddr, Credential: cfg.Tunnel.RelayEntry.CredentialAddr,
+		},
 	}
 	if ca != nil {
 		install.CAFingerprint = tunnel.CertificateFingerprint(ca.Certificate())
