@@ -156,14 +156,14 @@ RETURNING *;
 SELECT * FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE;
 
 -- name: RecordTargetK8sCredentialCheck :one
--- 定期校验的结果写入（平台作用域）。返回写入前的 healthy：与新结果不同说明由这一次翻转，由它负责通知；行锁让多个控制面副本
--- 串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
+-- 定期校验的结果写入（平台作用域）。返回写入前的 healthy 与校验结果：与新结果不同说明由这一次翻转（健康状态或告警），由它负责
+-- 通知；行锁让多个控制面副本串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
 UPDATE target_k8s_credentials c
 SET check_result = sqlc.arg('check_result'), checked_at = sqlc.arg('checked_at'), healthy = sqlc.arg('healthy'), updated_at = now()
-FROM (SELECT o.target_id, o.healthy FROM target_k8s_credentials o
+FROM (SELECT o.target_id, o.healthy, o.check_result FROM target_k8s_credentials o
       WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.target_id = sqlc.arg('target_id') FOR UPDATE) old
 WHERE c.target_id = old.target_id AND c.credential_enc = sqlc.arg('credential_enc')
-RETURNING old.healthy AS was_healthy;
+RETURNING old.healthy AS was_healthy, old.check_result AS was_check_result;
 
 -- name: ListK8sAPITargets :many
 -- 模式 B 的集群（平台作用域）：控制面定期重新校验凭据，为凭据健康的集群运行调和与组件部署。

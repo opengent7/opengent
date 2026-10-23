@@ -116,6 +116,21 @@ other = """你好，
 
 {{.URL}}
 """
+[notification.k8s_custom_image_permission_missing.title]
+other = "集群「{{.Target}}」无法启动自定义镜像实例"
+[notification.k8s_custom_image_permission_missing.body]
+other = "集群「{{.Target}}」中的隧道组件没有写入镜像拉取 Secret og-registry 的权限，使用自定义镜像的实例在该集群上会启动失败（REGISTRY_SECRET_FORBIDDEN）。标准镜像的实例不受影响，机器仍可用。请重新执行该集群的 RBAC 清单（kubectl apply -f）。详情：{{.Reason}}"
+[mail.k8s_custom_image_permission_missing.subject]
+other = "集群「{{.Target}}」无法启动自定义镜像实例"
+[mail.k8s_custom_image_permission_missing.body]
+other = """你好，
+
+集群「{{.Target}}」中的隧道组件没有写入镜像拉取 Secret og-registry 的权限，使用自定义镜像的实例在该集群上会启动失败（REGISTRY_SECRET_FORBIDDEN）。标准镜像的实例不受影响，机器仍可用。
+
+请在机器页面重新获取并执行该集群的 RBAC 清单（kubectl apply -f）。详情：{{.Reason}}
+
+{{.URL}}
+"""
 [notification.egress_request_decided.title]
 other = "出站放行申请{{if .Approved}}已批准{{else}}被拒绝{{end}}：{{.Target}}"
 [notification.egress_request_decided.body]

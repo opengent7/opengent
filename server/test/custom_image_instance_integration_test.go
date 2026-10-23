@@ -87,6 +87,13 @@ func (f imageFixture) lastEnsureImage(node *fakeNode) string {
 	return node.lastEnsure.GetImage()
 }
 
+// lastEnsureArch 是最近一次 Ensure 的镜像架构（K8s 目标据此设置 kubernetes.io/arch 选择器）。
+func (f imageFixture) lastEnsureArch(node *fakeNode) string {
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	return node.lastEnsure.GetArch()
+}
+
 func (f imageFixture) count(sql string, args ...any) int {
 	f.t.Helper()
 	var n int
@@ -134,6 +141,7 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 	require.Equal(t, rtA, inst["runtime_version_id"])
 	lp.waitState(t, inst["id"].(string), "running")
 	require.Equal(t, ref1, f.lastEnsureImage(node))
+	require.Equal(t, "amd64", f.lastEnsureArch(node), "custom image builds are single-arch")
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM audit_logs WHERE action = 'createInstance' AND resource_id = $1 AND params_digest->>'image_source' = 'member'`, inst["id"]))
 
 	// 未发布的镜像：成员看不到（404；memberA 是 p2 的项目管理员，镜像只对 p1 可用），管理员得到 INVALID_ARGUMENT；跨租户 404。
@@ -248,6 +256,7 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 		return err
 	}))
 	require.Equal(t, rv.ImageRef, f.lastEnsureImage(node))
+	require.Empty(t, f.lastEnsureArch(node), "standard images are multi-arch")
 	_ = ref2
 
 	// --- 修订发布：使用该镜像的实例在下次启动时换到新修订的构建。
@@ -265,6 +274,36 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 		return got.str("state") == "running" && got.str("custom_image_build_id") == build3
 	})
 	require.Equal(t, ref3, f.lastEnsureImage(node))
+}
+
+// TestCustomImageRegistrySecretForbidden：K8s 集群内组件不能写入 og-registry 拉取 Secret（模式 B 的 RBAC 清单未更新）时，
+// 实例以 REGISTRY_SECRET_FORBIDDEN 直接失败（权限问题，不重试），错误消息带有修复方法；节点为模拟节点（回报与隧道组件相同的错误码）。
+func TestCustomImageRegistrySecretForbidden(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	w := lp.w
+	f := imageFixture{t: t, lp: lp}
+	rt := useDefaultRuntime(t, lp.c, w.super, fakeDigestImage())
+	node, target, _ := lp.setupFakeNode(t)
+	img := f.createImage("img-forbidden")
+	f.seedBuild(img, 1, rt)
+	f.publish(img, 1)
+
+	node.mu.Lock()
+	node.ensureErrorCode = "REGISTRY_SECRET_FORBIDDEN"
+	node.mu.Unlock()
+	node.failEnsure.Store(true)
+	r := f.create(w.memberA, w.p1, map[string]any{"custom_image_id": img, "target_id": target})
+	expect(t, r, http.StatusAccepted, "")
+	id, opID := instOf(r)["id"].(string), opOf(r)["id"].(string)
+	lp.waitState(t, id, "failed")
+	require.Equal(t, 1, node.count(node.ensures, id), "a permission failure must not be retried")
+	var code, msg string
+	require.NoError(t, db.WithScopeTx(context.Background(), store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT error_code, error_message FROM operations WHERE tenant_id = $1 AND id = $2`, w.tenantA, opID).
+			Scan(&code, &msg)
+	}))
+	require.Equal(t, "REGISTRY_SECRET_FORBIDDEN", code)
+	require.Contains(t, msg, "REGISTRY_SECRET_FORBIDDEN")
 }
 
 func TestCustomImageRolloutWaitsForBuild(t *testing.T) {

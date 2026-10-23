@@ -11,6 +11,7 @@ import (
 	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -145,6 +146,8 @@ type rule struct {
 	resources []string
 	verbs     []string
 	namespace string
+	// names 限定资源名（resourceNames）；为空表示不限。
+	names []string
 }
 
 // requiredRules 与 Operator Chart 的 ClusterRole / Role 一致（模式 A 与 B 管理相同的资源），另加模式 B 在 SystemNamespace
@@ -178,6 +181,7 @@ var requiredRules = []rule{
 var tunnelClusterRules = []rule{
 	{group: "opengent.io", resources: []string{"agentinstances"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
 	{resources: []string{"namespaces"}, verbs: []string{"get", "list", "watch", "create", "patch"}},
+	tunnelRegistrySecretRule,
 	// 停止时按请求的宽限时间删除实例 Pod（与 Operator Chart 相同）。
 	{resources: []string{"pods"}, verbs: []string{"get", "list", "watch", "delete"}},
 	{resources: []string{"nodes"}, verbs: []string{"get", "list", "watch"}},
@@ -185,6 +189,12 @@ var tunnelClusterRules = []rule{
 	{group: "node.k8s.io", resources: []string{"runtimeclasses"}, verbs: []string{"get", "list", "watch"}},
 	{resources: []string{"events"}, verbs: []string{"create", "patch"}},
 }
+
+// tunnelRegistrySecretRule：隧道组件在实例命名空间中写入平台仓库拉取 Secret og-registry（自定义镜像 CI2）。命名空间按租户 +
+// 项目按需创建，只能是集群级规则；以 resourceNames 限定为这一个名字。Cluster.Ensure 用 server-side apply 写入：PATCH 按
+// 名字鉴权，对象不存在时 API Server 以 create + 名字再鉴权一次，因此 create 也能按名字限定（普通 POST 创建不带名字，不匹配
+// 本规则，仍被拒绝）。不授予 get / list / update / delete：隧道组件不读取任何命名空间的 Secret。
+var tunnelRegistrySecretRule = rule{resources: []string{"secrets"}, names: []string{RegistrySecretName}, verbs: []string{"create", "patch"}}
 
 var tunnelNamespaceRules = []rule{
 	{resources: []string{"secrets"}, verbs: []string{"get", "create", "update", "patch"}},
@@ -208,6 +218,12 @@ var tunnelBuildRules = []rule{
 	{namespace: BuildNamespace, group: "opengent.io", resources: []string{"imagebuilds"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
 	{namespace: BuildNamespace, resources: []string{"secrets"}, verbs: []string{"create", "patch", "delete"}},
 	{namespace: BuildNamespace, resources: []string{"pods/log"}, verbs: []string{"get"}},
+}
+
+// platformCheckRules 让平台在凭据健康检查中以 SubjectAccessReview 核对隧道组件的权限（checkTunnelRegistrySecret）。它只在 RBAC 清单中，
+// 不计入 RequiredPermissions：没有它的集群（清单早于此版本）照常健康，只是得到"需要重新执行清单"的提示。
+var platformCheckRules = []rule{
+	{group: "authorization.k8s.io", resources: []string{"subjectaccessreviews"}, verbs: []string{"create"}},
 }
 
 // 出站代理只读取策略 ConfigMap 与自身 Service 的地址（与 Operator Chart 一致）。
@@ -240,11 +256,35 @@ type CheckResult struct {
 	Reachable bool   `json:"reachable"`
 	Version   string `json:"version,omitempty"`
 	// Missing 是缺少的权限（为空且 Reachable 时凭据可用）。
-	Missing        []string  `json:"missing,omitempty"`
-	StorageClasses []string  `json:"storage_classes,omitempty"`
-	RuntimeClasses []string  `json:"runtime_classes,omitempty"`
-	Error          string    `json:"error,omitempty"`
-	CheckedAt      time.Time `json:"checked_at"`
+	Missing        []string `json:"missing,omitempty"`
+	StorageClasses []string `json:"storage_classes,omitempty"`
+	RuntimeClasses []string `json:"runtime_classes,omitempty"`
+	// Warnings 是只影响部分功能的问题，不影响 OK（集群照常 Ready、照常运行标准镜像的实例）。
+	Warnings  []CheckWarning `json:"warnings,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	CheckedAt time.Time      `json:"checked_at"`
+}
+
+// CheckWarning 是一项不影响凭据健康的问题。
+type CheckWarning struct {
+	// Code 是稳定的机器可读代码（WarningCustomImagePullSecret 等）。
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// WarningCustomImagePullSecret 表示集群内的隧道组件不能写入实例命名空间的 og-registry Secret（RBAC 清单早于自定义镜像
+// CI2 的修正，或被改动）。使用平台仓库中自定义镜像的实例无法在该集群启动（以 REGISTRY_SECRET_FORBIDDEN 失败），
+// 标准镜像的实例不受影响。管理员重新执行 RBAC 清单即可恢复。
+const WarningCustomImagePullSecret = "custom_image_pull_secret" //nolint:gosec // 告警代码，不是凭据
+
+// WarningCodes 返回告警代码（排序），用于比较两次校验的告警是否变化。
+func (r CheckResult) WarningCodes() []string {
+	out := make([]string, 0, len(r.Warnings))
+	for _, w := range r.Warnings {
+		out = append(out, w.Code)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // OK 报告凭据可以使用：集群可达且权限齐全。
@@ -280,6 +320,9 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 			res.Missing = append(res.Missing, p.String())
 		}
 	}
+	if w := checkTunnelRegistrySecret(ctx, cs); w != nil {
+		res.Warnings = append(res.Warnings, *w)
+	}
 	if scs, err := cs.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{}); err == nil {
 		for _, sc := range scs.Items {
 			res.StorageClasses = append(res.StorageClasses, sc.Name)
@@ -293,6 +336,40 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 	slices.Sort(res.StorageClasses)
 	slices.Sort(res.RuntimeClasses)
 	return res
+}
+
+// TunnelServiceAccountUser 是隧道组件 ServiceAccount 的用户名（SubjectAccessReview 的主体）。
+const TunnelServiceAccountUser = "system:serviceaccount:" + SystemNamespace + ":" + TunnelServiceAccount
+
+// checkTunnelRegistrySecret 以 SubjectAccessReview 核对隧道组件能否在任意命名空间写入 og-registry Secret（集群级规则，
+// 因此 Namespace 为空）。平台没有创建 SubjectAccessReview 的权限说明 RBAC 清单早于此版本，隧道组件同样没有该权限。
+// 返回 nil 表示没有问题。
+func checkTunnelRegistrySecret(ctx context.Context, cs kubernetes.Interface) *CheckWarning {
+	const fix = "re-apply the RBAC manifest of this cluster (kubectl apply -f); until then instances using custom images " +
+		"cannot start on this cluster, standard images are not affected"
+	for _, verb := range tunnelRegistrySecretRule.verbs {
+		review, err := cs.AuthorizationV1().SubjectAccessReviews().Create(ctx, &authorizationv1.SubjectAccessReview{
+			Spec: authorizationv1.SubjectAccessReviewSpec{
+				User:   TunnelServiceAccountUser,
+				Groups: []string{"system:serviceaccounts", "system:serviceaccounts:" + SystemNamespace, "system:authenticated"},
+				ResourceAttributes: &authorizationv1.ResourceAttributes{
+					Resource: "secrets", Verb: verb, Name: RegistrySecretName,
+				},
+			},
+		}, metav1.CreateOptions{})
+		switch {
+		case apierrors.IsForbidden(err):
+			return &CheckWarning{Code: WarningCustomImagePullSecret, Message: "the platform cannot verify that the in-cluster tunnel " +
+				"component may write the " + RegistrySecretName + " image pull secret (the RBAC manifest predates it): " + fix}
+		case err != nil:
+			return &CheckWarning{Code: WarningCustomImagePullSecret, Message: "checking the " + RegistrySecretName +
+				" image pull secret permission of the tunnel component failed: " + err.Error()}
+		case !review.Status.Allowed:
+			return &CheckWarning{Code: WarningCustomImagePullSecret, Message: "the in-cluster tunnel component (" + TunnelServiceAccountUser +
+				") may not " + verb + " the " + RegistrySecretName + " image pull secret in instance namespaces: " + fix}
+		}
+	}
+	return nil
 }
 
 func resourceAttributes(p Permission) *authorizationv1.ResourceAttributes {
@@ -341,7 +418,7 @@ metadata:
     kubernetes.io/service-account.name: opengent-platform
 type: kubernetes.io/service-account-token
 `)
-	writeRoleSet(&b, "opengent-platform", append(append([]rule(nil), requiredRules...), platformBuildRules...), true)
+	writeRoleSet(&b, "opengent-platform", slices.Concat(requiredRules, platformCheckRules, platformBuildRules), true)
 	b.WriteString("---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + TunnelServiceAccount + "\n  namespace: " + SystemNamespace + "\n")
 	writeRoleSet(&b, TunnelServiceAccount, slices.Concat(tunnelClusterRules, withNamespace(tunnelNamespaceRules), tunnelBuildRules), true)
 	b.WriteString("---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + EgressServiceAccount + "\n  namespace: " + SystemNamespace + "\n")
@@ -391,6 +468,10 @@ func writeRules(b *strings.Builder, rules []rule, namespace string) {
 		if r.namespace != namespace {
 			continue
 		}
-		fmt.Fprintf(b, "  - apiGroups: [%q]\n    resources: [%s]\n    verbs: [%s]\n", r.group, strings.Join(r.resources, ", "), strings.Join(r.verbs, ", "))
+		fmt.Fprintf(b, "  - apiGroups: [%q]\n    resources: [%s]\n", r.group, strings.Join(r.resources, ", "))
+		if len(r.names) > 0 {
+			fmt.Fprintf(b, "    resourceNames: [%s]\n", strings.Join(r.names, ", "))
+		}
+		fmt.Fprintf(b, "    verbs: [%s]\n", strings.Join(r.verbs, ", "))
 	}
 }

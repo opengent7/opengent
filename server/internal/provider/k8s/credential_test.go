@@ -267,3 +267,150 @@ func TestRBACManifestGrantsBuildPermissions(t *testing.T) {
 		}
 	}
 }
+
+// manifestRules 解析 RBAC 清单中指定种类与名称的规则（含 resourceNames）。
+type manifestRule struct {
+	APIGroups     []string `json:"apiGroups"`
+	Resources     []string `json:"resources"`
+	ResourceNames []string `json:"resourceNames"`
+	Verbs         []string `json:"verbs"`
+}
+
+func manifestRules(t *testing.T, kind, name string) []manifestRule {
+	t.Helper()
+	var out []manifestRule
+	for _, doc := range strings.Split(RBACManifest(), "\n---\n") {
+		var obj struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Rules []manifestRule `json:"rules"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+			t.Fatal(err)
+		}
+		if obj.Kind == kind && obj.Metadata.Name == name {
+			out = append(out, obj.Rules...)
+		}
+	}
+	return out
+}
+
+// TestRBACManifestLetsTheTunnelWriteOnlyTheRegistrySecret：模式 B 中 og-registry 拉取 Secret 由隧道组件写入（自定义镜像
+// CI2）。它的 ClusterRole 只对这个名字授予 server-side apply 需要的 create 与 patch，不能读取、列举或删除任何 Secret；平台
+// 账号得到核对该权限用的 SubjectAccessReview，二者都不计入凭据健康检查。
+func TestRBACManifestLetsTheTunnelWriteOnlyTheRegistrySecret(t *testing.T) {
+	var secretRules []manifestRule
+	for _, r := range manifestRules(t, "ClusterRole", TunnelServiceAccount) {
+		if slices.Contains(r.Resources, "secrets") {
+			secretRules = append(secretRules, r)
+		}
+	}
+	if len(secretRules) != 1 {
+		t.Fatalf("tunnel ClusterRole secret rules = %+v, want exactly one", secretRules)
+	}
+	r := secretRules[0]
+	if !slices.Equal(r.APIGroups, []string{""}) || !slices.Equal(r.Resources, []string{"secrets"}) ||
+		!slices.Equal(r.ResourceNames, []string{RegistrySecretName}) || !slices.Equal(r.Verbs, []string{"create", "patch"}) {
+		t.Fatalf("tunnel secret rule = %+v", r)
+	}
+	sar := false
+	for _, r := range manifestRules(t, "ClusterRole", "opengent-platform") {
+		if slices.Contains(r.APIGroups, "authorization.k8s.io") && slices.Contains(r.Resources, "subjectaccessreviews") {
+			sar = slices.Equal(r.Verbs, []string{"create"})
+		}
+	}
+	if !sar {
+		t.Fatal("the platform ClusterRole must be able to create subjectaccessreviews")
+	}
+	for _, p := range RequiredPermissions() {
+		if p.Resource == "subjectaccessreviews" {
+			t.Fatalf("the subject access review permission must not be part of the health check: %s", p)
+		}
+	}
+}
+
+// TestCheckWarnsWhenTheTunnelCannotWriteTheRegistrySecret：凭据健康检查以 SubjectAccessReview 核对隧道组件的 og-registry
+// 权限。缺少时（含平台没有 SubjectAccessReview 权限的旧清单）只给出告警，凭据仍然健康（集群照常 Ready）。
+func TestCheckWarnsWhenTheTunnelCannotWriteTheRegistrySecret(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// sar 返回 SubjectAccessReview 的 HTTP 状态与结果。
+		status  int
+		allowed func(verb string) bool
+		warn    bool
+	}{
+		{"granted", http.StatusCreated, func(string) bool { return true }, false},
+		{"patch denied", http.StatusCreated, func(v string) bool { return v != "patch" }, true},
+		{"old manifest", http.StatusForbidden, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reviews []authorizationv1.SubjectAccessReviewSpec
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/version":
+					_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+				case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+					var review authorizationv1.SelfSubjectAccessReview
+					_ = json.NewDecoder(r.Body).Decode(&review)
+					review.Status.Allowed = true
+					review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+					_ = json.NewEncoder(w).Encode(review)
+				case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+					if tc.status == http.StatusForbidden {
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,`+
+							`"message":"subjectaccessreviews.authorization.k8s.io is forbidden"}`)
+						return
+					}
+					var review authorizationv1.SubjectAccessReview
+					if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
+						t.Errorf("decode review: %v", err)
+					}
+					reviews = append(reviews, review.Spec)
+					review.Status.Allowed = tc.allowed(review.Spec.ResourceAttributes.Verb)
+					review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
+					w.WriteHeader(tc.status)
+					_ = json.NewEncoder(w).Encode(review)
+				case strings.HasSuffix(r.URL.Path, "/storageclasses"):
+					_, _ = io.WriteString(w, `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[]}`)
+				case strings.HasSuffix(r.URL.Path, "/runtimeclasses"):
+					_, _ = io.WriteString(w, `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[]}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+			p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: string(caPEM)}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := Check(context.Background(), p.Config, time.Now())
+			if !res.OK() {
+				t.Fatalf("warnings must not make the credential unhealthy: %+v", res)
+			}
+			if got := len(res.Warnings) == 1 && res.Warnings[0].Code == WarningCustomImagePullSecret &&
+				strings.Contains(res.Warnings[0].Message, RegistrySecretName); got != tc.warn {
+				t.Fatalf("warnings = %+v, want warning %v", res.Warnings, tc.warn)
+			}
+			if tc.warn {
+				if codes := res.WarningCodes(); !slices.Equal(codes, []string{WarningCustomImagePullSecret}) {
+					t.Fatalf("codes = %v", codes)
+				}
+				return
+			}
+			for _, s := range reviews {
+				a := s.ResourceAttributes
+				if s.User != TunnelServiceAccountUser || a.Resource != "secrets" || a.Name != RegistrySecretName || a.Namespace != "" {
+					t.Fatalf("review = %+v %+v", s, a)
+				}
+			}
+			if len(reviews) != 2 {
+				t.Fatalf("reviews = %d, want create and patch", len(reviews))
+			}
+		})
+	}
+}

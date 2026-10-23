@@ -31,6 +31,7 @@ func (p *Provider) Ensure(ctx context.Context, r provider.EnsureRequest) error {
 		SandboxRuntime: r.SandboxRuntime,
 		Env:            r.Env,
 		RegistryAuth:   registryAuthProto(r.RegistryAuth),
+		Arch:           r.Arch,
 	}}})
 }
 

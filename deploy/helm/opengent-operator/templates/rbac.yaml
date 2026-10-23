@@ -9,7 +9,8 @@ metadata:
   labels:
     {{- include "opengent-operator.labels" . | nindent 4 }}
 ---
-# 集群级权限：实例所在的租户 + 项目命名空间由 Operator 按需创建（D-047）。Secret 只能创建与 apply（实例引导 Secret），
+# 集群级权限：实例所在的租户 + 项目命名空间由 Operator 按需创建（D-047）。Secret 只能创建与 apply（实例引导 Secret 与
+# 自定义镜像的拉取 Secret og-registry；引导 Secret 的名字随实例变化，因此不按 resourceNames 限定），
 # 不能跨命名空间读取或列举。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

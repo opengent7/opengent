@@ -6,12 +6,14 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -24,6 +26,10 @@ type fakeInstances struct {
 	ensures int
 	// fail 非空时 Ensure 的结果为 Failed。
 	fail string
+	// ensureErr 非空时 Ensure 直接返回它（例如写入拉取 Secret 被 RBAC 拒绝）。
+	ensureErr error
+	// last 是最近一次 Ensure 的期望状态。
+	last k8s.EnsureSpec
 }
 
 func newFake() *fakeInstances { return &fakeInstances{items: map[string]*v1alpha1.AgentInstance{}} }
@@ -32,6 +38,10 @@ func (f *fakeInstances) Ensure(_ context.Context, s k8s.EnsureSpec) (*v1alpha1.A
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ensures++
+	f.last = s
+	if f.ensureErr != nil {
+		return nil, f.ensureErr
+	}
 	ai := &v1alpha1.AgentInstance{Spec: v1alpha1.AgentInstanceSpec{
 		InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
 		Running: true, AttemptID: s.AttemptID,
@@ -194,6 +204,28 @@ func TestEnsureFailureIsReported(t *testing.T) {
 	res, st := run(t, a, r, ensureMsg("op_1.1"))
 	if res.GetOk() || res.GetErrorCode() != "PROVIDER_ERROR" || st.GetState() != StateStopped {
 		t.Fatalf("result %v status %v", res, st)
+	}
+}
+
+// TestEnsurePassesArchAndRegistry：自定义镜像的架构与拉取凭据传给集群（Pod 的 kubernetes.io/arch 选择器与 og-registry
+// Secret 由 k8s.Cluster 写入）；集群内组件不能写入拉取 Secret 时以可判定的错误码回报，控制面据此直接失败而不重试。
+func TestEnsurePassesArchAndRegistry(t *testing.T) {
+	f := newFake()
+	a, r := newAgent(f)
+	msg := ensureMsg("op_1.1")
+	msg.GetEnsure().Arch = "arm64"
+	msg.GetEnsure().RegistryAuth = &tunnelv1.RegistryAuth{Server: "registry.example.com", Username: "robot", Password: "pw"}
+	if res, _ := run(t, a, r, msg); !res.GetOk() {
+		t.Fatalf("ensure: %v", res)
+	}
+	if f.last.Arch != "arm64" || f.last.Registry == nil || f.last.Registry.Username != "robot" {
+		t.Fatalf("spec = %+v", f.last)
+	}
+
+	f.ensureErr = fmt.Errorf("%w (namespace og-x): secrets \"og-registry\" is forbidden", k8s.ErrRegistrySecretForbidden)
+	res, _ := run(t, a, r, ensureMsg("op_2.1"))
+	if res.GetOk() || res.GetErrorCode() != provider.CodeRegistrySecretForbidden || !strings.Contains(res.GetMessage(), "re-apply the RBAC manifest") {
+		t.Fatalf("result %v", res)
 	}
 }
 

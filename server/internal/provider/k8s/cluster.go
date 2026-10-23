@@ -23,7 +23,14 @@ var (
 	ErrNotFound = errors.New("agent instance not found")
 	// ErrNoRuntimeClass 表示集群没有 handler 匹配的 RuntimeClass（例如未安装 gVisor）。
 	ErrNoRuntimeClass = errors.New("no runtime class for the requested sandbox runtime")
+	// ErrRegistrySecretForbidden 表示集群内组件的 ServiceAccount 不能写入实例命名空间的 og-registry Secret（模式 B 的 RBAC
+	// 清单早于自定义镜像 CI2 的修正，或模式 A 的 Chart 权限被改动）。只影响使用平台仓库镜像的实例。
+	ErrRegistrySecretForbidden = errors.New("the in-cluster component is not allowed to write the " + RegistrySecretName +
+		" image pull secret; re-apply the RBAC manifest of this cluster (API mode) or upgrade the operator chart")
 )
+
+// LabelArch 是节点架构标签（kubelet 设置）。实例使用按单一架构构建的自定义镜像时，Pod 以它选择节点。
+const LabelArch = corev1.LabelArchStable
 
 // DefaultStopGrace 是 Pod 模板的 terminationGracePeriodSeconds。停止时按请求的宽限时间删除 Pod（只能缩短不能延长），
 // 因此模板取各停止请求宽限时间的上限。
@@ -55,6 +62,9 @@ type EnsureSpec struct {
 	EgressProxy string
 	// Registry 是镜像在平台仓库时的机器人凭据（自定义镜像 CI2）：写入命名空间的 og-registry Secret，Pod 以它拉取。
 	Registry *RegistryCredential
+	// Arch 是镜像的架构（amd64、arm64）：自定义镜像按单一架构构建，Pod 只能调度到该架构的节点（nodeSelector
+	// kubernetes.io/arch）。为空时不限制（标准镜像是多架构的）。
+	Arch string
 }
 
 // RegistryCredential 是平台仓库的机器人凭据。
@@ -97,6 +107,9 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 			return nil, err
 		}
 		if err := Apply(ctx, k.c, sec); err != nil {
+			if apierrors.IsForbidden(err) {
+				return nil, fmt.Errorf("%w (namespace %s): %v", ErrRegistrySecretForbidden, ns.Namespace.Name, err)
+			}
 			return nil, fmt.Errorf("apply registry secret in %s: %w", ns.Namespace.Name, err)
 		}
 		pullSecret = sec.Name
@@ -105,6 +118,9 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
 		Running: true, AttemptID: s.AttemptID, RuntimeClassName: rc, StopGraceSeconds: DefaultStopGrace, BootstrapEnv: s.Env,
 		EgressProxy: s.EgressProxy, ImagePullSecret: pullSecret,
+	}
+	if s.Arch != "" {
+		spec.NodeSelector = map[string]string{LabelArch: s.Arch}
 	}
 	ai := &v1alpha1.AgentInstance{
 		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentInstance"},

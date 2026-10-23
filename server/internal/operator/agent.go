@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -117,7 +118,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			Resources: v1alpha1.InstanceResources{
 				CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(), DiskBytes: e.GetLimits().GetDiskBytes(),
 			},
-			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(),
+			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(), Arch: e.GetArch(),
 		}
 		if ra := e.GetRegistryAuth(); ra.GetUsername() != "" {
 			spec.Registry = &k8s.RegistryCredential{Server: ra.GetServer(), Username: ra.GetUsername(), Password: ra.GetPassword()}
@@ -310,6 +311,8 @@ func errorCode(err error) string {
 	switch {
 	case errors.Is(err, k8s.ErrNotFound):
 		return "INSTANCE_NOT_FOUND"
+	case errors.Is(err, k8s.ErrRegistrySecretForbidden):
+		return provider.CodeRegistrySecretForbidden
 	case errors.Is(err, context.DeadlineExceeded):
 		return "TIMEOUT"
 	}
