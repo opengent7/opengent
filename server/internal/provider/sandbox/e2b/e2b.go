@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
@@ -80,14 +81,19 @@ type Driver struct {
 	// PlatformEgress 开放 egress=platform（M7-6，部署开关 sandbox.e2b_platform_egress）：只在该部署的平台通过 platform 模式的
 	// 出站一致性测试后开启。
 	PlatformEgress bool
-	// SessionCap 是一次运行（从创建或恢复起）的最长时长（M7-5，部署配置 sandbox.e2b_session_cap，默认 24 小时 = E2B Pro 的
-	// 连续运行上限；暂停再恢复即重置）。到上限时平台按 autoPause 暂停沙箱，控制器在此之前做计划内重启。0 表示平台没有上限
-	// （自托管且未限制时长），不报告会话上限。
+	// SessionCap 是 E2B 云（hosting=saas）目标一次运行（从创建或恢复起）的默认最长时长（M7-5，部署配置
+	// sandbox.e2b_session_cap，默认 24 小时 = E2B Pro 的连续运行上限；暂停再恢复即重置）。到上限时平台按 autoPause 暂停
+	// 沙箱，控制器在此之前做计划内重启。0 表示没有上限。自托管目标（E2B Embed、CubeSandbox）默认没有上限，不受它影响
+	// （用户待确认第 136 项）；目标的 session_cap 选项覆盖两者（MaxRunFor）。
 	SessionCap time.Duration
 }
 
+// OptionSessionCap 是目标的单次运行上限选项（domain.SandboxOptionSessionCap，已按 domain.ParseSandboxSessionCap 校验）。
+const OptionSessionCap = domain.SandboxOptionSessionCap
+
 var (
 	_ sandbox.Driver           = (*Driver)(nil)
+	_ sandbox.RunLimiter       = (*Driver)(nil)
 	_ sandbox.Renewer          = (*Driver)(nil)
 	_ sandbox.TemplatePreparer = (*Driver)(nil)
 	_ sandbox.EgressApplier    = (*Driver)(nil)
@@ -165,8 +171,24 @@ func (d *Driver) Capabilities() provider.Capabilities {
 		// 自定义镜像（M7-8）：模板构建请求带上平台仓库的机器人凭据（E2B fromImageRegistry、CubeSandbox registryUsername /
 		// registryPassword），按"构建 × 规格"一个模板，构建被回收后删除模板（RemoveTemplate）。
 		UserIsolation: true, CustomImage: true,
-		MaxRun: max(d.SessionCap, 0),
+		// 默认托管方式为自托管，没有单次运行上限；目标的上限见 MaxRunFor（sandbox.CapabilitiesFor 据此覆盖）。
+		MaxRun: d.MaxRunFor(sandbox.Target{Hosting: provider.HostingSelfHosted}),
 	}
+}
+
+// MaxRunFor 实现 sandbox.RunLimiter：目标一次运行的上限。目标的 session_cap 选项优先（0 表示不限）；没有时 E2B 云
+// （hosting=saas）为 SessionCap，自托管不限（用户待确认第 136 项）。0 表示没有上限，不做计划内重启。
+func (d *Driver) MaxRunFor(t sandbox.Target) time.Duration {
+	if v := t.Options[OptionSessionCap]; v != "" {
+		if c, err := domain.ParseSandboxSessionCap(v); err == nil {
+			return c
+		}
+		// 写入前已校验；读到无法解析的值时按托管方式的默认值处理。
+	}
+	if t.Hosting == provider.HostingSaaS {
+		return max(d.SessionCap, 0)
+	}
+	return 0
 }
 
 // apiError 是平台返回的错误。
@@ -480,16 +502,18 @@ func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Inst
 }
 
 // SessionDeadline 实现 sandbox.SessionLimiter（M7-5）：运行中沙箱的开始时间（列表接口的 startedAt，恢复后为恢复时间）加
-// SessionCap。没有上限、沙箱不存在、已暂停或平台没有返回开始时间时 ok 为 false。只读，不唤醒暂停的沙箱。
+// 目标的上限（MaxRunFor）。目标没有上限（自托管默认）时不访问平台；沙箱不存在、已暂停或平台没有返回开始时间时 ok 为
+// false。只读，不唤醒暂停的沙箱。
 func (d *Driver) SessionDeadline(ctx context.Context, t sandbox.Target, inst provider.Instance) (time.Time, bool, error) {
-	if d.SessionCap <= 0 {
+	limit := d.MaxRunFor(t)
+	if limit <= 0 {
 		return time.Time{}, false, nil
 	}
 	s, err := d.find(ctx, t, inst.ID)
 	if err != nil || s == nil || s.State != "running" || s.StartedAt.IsZero() {
 		return time.Time{}, false, err
 	}
-	return s.StartedAt.Add(d.SessionCap).UTC(), true, nil
+	return s.StartedAt.Add(limit).UTC(), true, nil
 }
 
 // TemplateName 是镜像与规格对应的模板名：E2B 的 CPU 与内存由模板决定，不同规格需要不同模板。

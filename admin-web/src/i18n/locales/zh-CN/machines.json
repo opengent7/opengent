@@ -294,7 +294,13 @@
       "region": "平台区域",
       "vercelHelp": "Access Token 覆盖整个 team，建议为 OpenGent 单独建 team 与 project。",
       "daytonaHelp": "留空时使用组织的默认区域。",
-      "daytonaRequirements": "Daytona 组织须为 Tier 3 及以上（Tier 1 / 2 的网络限制让沙箱连不上平台）；API Key 需要 write / delete:sandboxes 与 write / delete:snapshots 权限，使用自定义镜像另需 write:registries。单个实例最多 4 vCPU / 8 GiB / 10 GiB 磁盘，磁盘更大的规格（例如默认的 standard-2c4g，20 GiB）不会调度到这里。Runtime 镜像须能被 Daytona 公开拉取（linux/amd64）。"
+      "daytonaRequirements": "Daytona 组织须为 Tier 3 及以上（Tier 1 / 2 的网络限制让沙箱连不上平台）；API Key 需要 write / delete:sandboxes 与 write / delete:snapshots 权限，使用自定义镜像另需 write:registries。单个实例最多 4 vCPU / 8 GiB / 10 GiB 磁盘，磁盘更大的规格（例如默认的 standard-2c4g，20 GiB）不会调度到这里。Runtime 镜像须能被 Daytona 公开拉取（linux/amd64）。",
+      "session_cap": "单次运行上限",
+      "sessionCapHelp": {
+        "saas": "可选。E2B 云按账号套餐限制一次运行的时长（留空为部署默认值，通常 24 小时，即 Pro；Base 账号填 1h）。到上限前平台在实例空闲时计划内重启。0 表示不限。创建后不能修改。",
+        "selfHosted": "可选。自托管的 E2B Embed、CubeSandbox 默认不限时长，不做计划内重启；平台实际限制了时长时填写（例如 6h）。创建后不能修改。"
+      },
+      "sessionCapInvalid": "填写 0，或小时 / 分钟，例如 24h、90m、1h30m。"
     },
     "hibernate": "休眠方式",
     "hibernates": {
@@ -309,6 +315,7 @@
     },
     "maxRun": "单次运行上限",
     "maxRunValue": "{hours} 小时",
+    "maxRunNone": "不限（不做计划内重启）",
     "limits": "单实例上限",
     "noLimits": "不限",
     "customImage": "自定义镜像",

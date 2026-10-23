@@ -331,7 +331,7 @@ func sandboxOptionsIn(o *gen.SandboxTargetOptions) map[string]string {
 	if o == nil {
 		return out
 	}
-	for k, v := range map[string]*string{"team_id": o.TeamId, "project_id": o.ProjectId, "region": o.Region} {
+	for k, v := range map[string]*string{"team_id": o.TeamId, "project_id": o.ProjectId, "region": o.Region, "session_cap": o.SessionCap} {
 		if v != nil && *v != "" {
 			out[k] = *v
 		}
@@ -346,7 +346,7 @@ func sandboxOptionsDTO(opts map[string]string) gen.SandboxTargetOptions {
 		}
 		return nil
 	}
-	return gen.SandboxTargetOptions{TeamId: get("team_id"), ProjectId: get("project_id"), Region: get("region")}
+	return gen.SandboxTargetOptions{TeamId: get("team_id"), ProjectId: get("project_id"), Region: get("region"), SessionCap: get("session_cap")}
 }
 
 func sandboxCapabilitiesDTO(c provider.Capabilities) gen.SandboxCapabilities {

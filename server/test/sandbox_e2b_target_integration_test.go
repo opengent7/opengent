@@ -139,3 +139,102 @@ func TestE2BSandboxTarget(t *testing.T) {
 		t.Fatalf("cross-tenant insert must be rejected by RLS, got %v", err)
 	}
 }
+
+// TestE2BSessionCapByHosting 覆盖第 136 项：单次运行上限只默认用于 E2B 云（hosting=saas，部署配置 sandbox.e2b_session_cap，
+// 默认 24 小时）；自托管目标（E2B Embed、CubeSandbox）默认不限，不做计划内重启、读取会话上限时不访问平台；目标的
+// session_cap 选项覆盖两者，格式与"长于重启窗口"在创建时校验。用注册的真实 e2b 驱动（平台地址不可达）。
+func TestE2BSessionCapByHosting(t *testing.T) {
+	c, built := newNodeClientWith(t, func(cfg *config.Server) {
+		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+		// 部署默认值（测试配置不经 koanf 加载默认值）。
+		cfg.Sandbox.E2BSessionCap, cfg.Sandbox.SessionRestartWindow = 24*time.Hour, 30*time.Minute
+		cfg.Sandbox.SessionForceMargin, cfg.Sandbox.SessionRestartJitter = 5*time.Minute, 10*time.Minute
+	})
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	ctx := context.Background()
+	var planID string
+	if err := platformRow(`SELECT plan_id FROM tenants WHERE id = $1`, w.tenantA).Scan(&planID); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": true}, bearer(w.super)), http.StatusOK, "")
+	t.Cleanup(func() { c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": false}, bearer(w.super)) })
+
+	// 驱动列表中的默认能力按自托管计算：不限。
+	r := c.do(http.MethodGet, "/sandbox-drivers", nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	for _, it := range r.body["items"].([]any) {
+		if d := it.(map[string]any); d["driver"] == "e2b" && d["capabilities"].(map[string]any)["max_run_seconds"] != float64(0) {
+			t.Fatalf("e2b driver defaults: %v", d)
+		}
+	}
+
+	create := func(name, hosting string, opts map[string]any) response {
+		t.Helper()
+		sb := map[string]any{"driver": "e2b", "hosting": hosting, "max_concurrency": 2}
+		if hosting == "saas" {
+			// 本机不可达的 https 地址：凭据校验立即失败，不构建模板。
+			sb["endpoint"], sb["region"], sb["data_processor"], sb["acknowledge_data_processing"] = "https://127.0.0.1:1", "us", "E2B", true
+		} else {
+			sb["endpoint"], sb["sandbox_url"] = "http://127.0.0.1:1", "http://127.0.0.1:1"
+		}
+		if opts != nil {
+			sb["options"] = opts
+		}
+		return c.do(http.MethodPost, "/targets", map[string]any{"name": name, "type": "sandbox", "sandbox": sb}, bearer(w.adminA), h)
+	}
+	maxRun := func(r response) float64 {
+		t.Helper()
+		return r.body["sandbox"].(map[string]any)["capabilities"].(map[string]any)["max_run_seconds"].(float64)
+	}
+	cases := []struct {
+		name, hosting string
+		opts          map[string]any
+		want          time.Duration
+	}{
+		{"e2b-cloud", "saas", nil, 24 * time.Hour},
+		{"e2b-cloud-base", "saas", map[string]any{"session_cap": "1h"}, time.Hour},
+		{"e2b-cloud-uncapped", "saas", map[string]any{"session_cap": "0"}, 0},
+		{"e2b-embed", "self-hosted", nil, 0},
+		{"cube-capped", "self-hosted", map[string]any{"session_cap": "6h"}, 6 * time.Hour},
+	}
+	targets := map[string]string{}
+	for _, tc := range cases {
+		r := create(tc.name, tc.hosting, tc.opts)
+		expect(t, r, http.StatusCreated, "")
+		if got := maxRun(r); got != tc.want.Seconds() {
+			t.Fatalf("%s: max_run_seconds = %v, want %v", tc.name, got, tc.want.Seconds())
+		}
+		id := r.str("id")
+		targets[tc.name] = id
+		if got := maxRun(c.do(http.MethodGet, "/targets/"+id, nil, bearer(w.adminA), h)); got != tc.want.Seconds() {
+			t.Fatalf("%s detail: max_run_seconds = %v", tc.name, got)
+		}
+		if v, ok := tc.opts["session_cap"]; ok && r.body["sandbox"].(map[string]any)["options"].(map[string]any)["session_cap"] != v {
+			t.Fatalf("%s options: %v", tc.name, r.body["sandbox"])
+		}
+	}
+
+	// 校验：时长格式、范围，非 0 时必须长于重启窗口（默认 30 分钟）；其他驱动不接受该选项。
+	for _, v := range []string{"30m", "10m", "1d", "721h", "abc"} {
+		r := create("bad-"+v, "self-hosted", map[string]any{"session_cap": v})
+		expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
+		if f := r.body["error"].(map[string]any)["details"].(map[string]any)["field"]; f != "sandbox.options" {
+			t.Fatalf("session_cap %s: field %v", v, f)
+		}
+	}
+	expect(t, c.do(http.MethodPost, "/targets", map[string]any{"name": "osb", "type": "sandbox", "sandbox": map[string]any{
+		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8090", "max_concurrency": 1, "options": map[string]any{"session_cap": "1h"},
+	}}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+
+	// 计划内重启读取会话上限（sandbox_session_sweep 经 Router）：没有上限的目标直接返回"没有会话上限"、不访问平台；有上限的
+	// 目标访问平台（这里不可达，返回错误，周期任务下一轮重试）。
+	for name, id := range targets {
+		expect(t, c.do(http.MethodPut, "/targets/"+id+"/sandbox-credential", map[string]any{"api_key": "key"}, bearer(w.adminA), h), http.StatusOK, "")
+		_, ok, err := built.Lifecycle.Sandboxes.SessionDeadline(ctx, provider.Instance{ID: "ins_missing", TenantID: w.tenantA, TargetID: id})
+		capped := name == "e2b-cloud" || name == "e2b-cloud-base" || name == "cube-capped"
+		if ok || (err != nil) != capped {
+			t.Fatalf("%s: SessionDeadline ok=%v err=%v, want a platform read only when capped", name, ok, err)
+		}
+	}
+}

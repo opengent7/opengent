@@ -24,7 +24,8 @@ type Target struct {
 	Hosting  string
 	Endpoint string
 	APIKey   string
-	// Options 是按驱动校验的非机密选项（M7-1：Vercel 的 team_id / project_id、Daytona 的 region；opensandbox 与 e2b 没有）。
+	// Options 是按驱动校验的非机密选项（M7-1：Vercel 的 team_id / project_id、Daytona 的 region、E2B 的 session_cap；
+	// opensandbox 没有）。
 	Options map[string]string
 	// SandboxURL 是沙箱流量入口（E2B 协议自托管时的 client-proxy；为空时由驱动按平台约定推导）。
 	SandboxURL string
@@ -83,6 +84,13 @@ type Limits interface {
 	Limits(t Target) provider.ResourceLimits
 }
 
+// RunLimiter 由单次运行上限随目标配置变化的驱动实现（用户待确认第 136 项：E2B 云有上限，自托管的 E2B Embed / CubeSandbox
+// 默认没有，目标可以用选项覆盖）：CapabilitiesFor 以 MaxRunFor 覆盖驱动默认能力中的 MaxRun；t.Hosting 已按驱动默认值补齐。
+// 同时实现 SessionLimiter 的驱动在 SessionDeadline 中使用同一个值，机器详情显示的上限与计划内重启因此一致。
+type RunLimiter interface {
+	MaxRunFor(t Target) time.Duration
+}
+
 // TokenDeliverer 由休眠为停止（Hibernate=stop）的驱动实现（M7-1）：这类平台恢复时重放创建参数或冷启动，创建时环境中的
 // 一次性引导令牌已失效、实例证书也可能随进程丢失；Router 在每次 Ensure 成功后把这次启动签发的令牌投递到实例
 // （TokenFile，与 OpenSandbox Kubernetes 后端恢复时的语义相同）。声明 stop 而未实现它的驱动启动失败。
@@ -121,9 +129,9 @@ func EgressModes(d Driver) []string {
 	return []string{provider.EgressTunnel}
 }
 
-// CapabilitiesFor 返回目标的能力（M7-1）：驱动的默认能力，按目标配置覆盖托管方式；沙箱家族的共同项（没有节点、经实例
-// 主动隧道访问、隔离由平台提供）固定，驱动不能改变控制器依赖的这几项。出站方式为 tunnel，目标选择 platform 且驱动
-// 支持时为 platform（M7-6）。
+// CapabilitiesFor 返回目标的能力（M7-1）：驱动的默认能力，按目标配置覆盖托管方式与单次运行上限（RunLimiter）；沙箱家族的
+// 共同项（没有节点、经实例主动隧道访问、隔离由平台提供）固定，驱动不能改变控制器依赖的这几项。出站方式为 tunnel，目标
+// 选择 platform 且驱动支持时为 platform（M7-6）。
 func CapabilitiesFor(d Driver, t Target) provider.Capabilities {
 	c := d.Capabilities()
 	c.Access, c.Nodes, c.Isolation, c.Egress = provider.AccessInstanceTunnel, false, provider.IsolationProviderManaged, provider.EgressTunnel
@@ -132,6 +140,10 @@ func CapabilitiesFor(d Driver, t Target) provider.Capabilities {
 	}
 	if t.Hosting != "" {
 		c.Hosting = t.Hosting
+	}
+	if rl, ok := d.(RunLimiter); ok {
+		t.Hosting = c.Hosting
+		c.MaxRun = max(rl.MaxRunFor(t), 0)
 	}
 	if c.Persistence == "" {
 		c.Persistence = provider.PersistencePause

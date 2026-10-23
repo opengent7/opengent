@@ -84,13 +84,15 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
           </dd>
           <dt className="text-muted-foreground">{t("machines:sandbox.persistence")}</dt>
           <dd>{t(`machines:sandbox.persistences.${sb.capabilities.persistence}`)}</dd>
-          {sb.capabilities.max_run_seconds > 0 ? (
+          {sb.capabilities.max_run_seconds > 0 || sb.driver === "e2b" ? (
             <>
               <dt className="text-muted-foreground">{t("machines:sandbox.maxRun")}</dt>
               <dd className="tabular-nums">
-                {t("machines:sandbox.maxRunValue", {
-                  hours: Math.round((sb.capabilities.max_run_seconds / 3600) * 10) / 10,
-                })}
+                {sb.capabilities.max_run_seconds > 0
+                  ? t("machines:sandbox.maxRunValue", {
+                      hours: Math.round((sb.capabilities.max_run_seconds / 3600) * 10) / 10,
+                    })
+                  : t("machines:sandbox.maxRunNone")}
               </dd>
             </>
           ) : null}

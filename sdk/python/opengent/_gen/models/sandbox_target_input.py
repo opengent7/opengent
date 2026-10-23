@@ -56,7 +56,8 @@ class SandboxTargetInput:
                 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
             options (Union[Unset, SandboxTargetOptions]): 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential`
                 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
-                - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+                - `opensandbox`：没有选项（省略或空对象）。
+                - `e2b`：`session_cap` 可选（单次运行上限，见该字段）。
                 - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如
                 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
                 - `daytona`：`region` 可选（为空时使用组织默认区域）。

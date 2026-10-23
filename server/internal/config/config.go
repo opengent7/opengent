@@ -78,8 +78,9 @@ type Server struct {
 // SessionRestartWindow（默认 30m）起、实例空闲（SessionIdleQuiet 内没有访问且实例内没有回合、终端、IDE、待确认）时重启，
 // 窗口起点按实例错开最多 SessionRestartJitter（默认 10m）；到上限前 SessionForceMargin（默认 5m）仍不空闲时排空后强制
 // 重启并通知所有者。同一目标上同时进行的计划内重启最多 SessionMaxRestarts 个（默认 5，强制重启不受限）。
-// E2BSessionCap（默认 24h = E2B Pro 的连续运行上限）是 e2b 驱动报告的会话上限，0 表示平台不限时长（自托管未限制时），
-// 不做计划内重启。Vercel 的上限由平台决定（24h），不可配置。
+// E2BSessionCap（默认 24h = E2B Pro 的连续运行上限）是 E2B 云（hosting=saas）目标的默认会话上限，0 表示不限时长、
+// 不做计划内重启。自托管的 e2b 目标（E2B Embed、CubeSandbox）默认不限，不受它影响；目标的 session_cap 选项覆盖两者
+// （用户待确认第 136 项）。Vercel 的上限由平台决定（24h），不可配置。
 type Sandbox struct {
 	E2BPlatformEgress    bool `koanf:"e2b_platform_egress"`
 	VercelPlatformEgress bool `koanf:"vercel_platform_egress"`

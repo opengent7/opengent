@@ -133,16 +133,35 @@ var sandboxOptionRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 // sandboxOptionSpecs 是每个驱动接受的非机密选项：键 → 是否必填（M7-1，plan-m7-sandbox-drivers.md 第四节第 3 点）。
 // Vercel 的 Access Token 覆盖整个 team，沙箱按 team + project 寻址，region 为空时使用项目的默认区域（再其次 iad1，M7-4）；
 // Daytona 的 region 为空时使用组织默认区域。
-// opensandbox 与 e2b 没有选项（它们的设置是独立的列：sandbox_url、egress_policy）。
+// E2B 的 session_cap 可选（ParseSandboxSessionCap）：为空时 SaaS（E2B 云）按部署配置 sandbox.e2b_session_cap、自托管不限。
+// opensandbox 没有选项（它的设置是独立的列：egress_policy；e2b 的 sandbox_url 同样是独立的列）。
 var sandboxOptionSpecs = map[string]map[string]bool{
 	SandboxDriverOpenSandbox: {},
-	SandboxDriverE2B:         {},
+	SandboxDriverE2B:         {SandboxOptionSessionCap: false},
 	SandboxDriverVercel:      {"team_id": true, "project_id": true, "region": false},
 	SandboxDriverDaytona:     {"region": false},
 }
 
 // ErrInvalidSandboxOptions 表示驱动选项不符合该驱动的要求。
 var ErrInvalidSandboxOptions = errors.New("invalid sandbox options")
+
+// SandboxOptionSessionCap 是 e2b 目标的单次运行上限选项（M7-5，用户待确认第 136 项）：覆盖按托管方式的默认值（SaaS 为
+// 部署配置 sandbox.e2b_session_cap，自托管不限）。
+const SandboxOptionSessionCap = "session_cap"
+
+// MaxSandboxSessionCap 是 session_cap 允许的最大值（30 天）。
+const MaxSandboxSessionCap = 720 * time.Hour
+
+// ParseSandboxSessionCap 解析 session_cap：Go 时长（例如 24h、90m、1h30m），0 表示平台不限时长（不做计划内重启），
+// 否则在 1 分钟到 720 小时之间。是否长于部署的重启窗口由服务层另外校验。
+func ParseSandboxSessionCap(v string) (time.Duration, error) {
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 || (d > 0 && d < time.Minute) || d > MaxSandboxSessionCap {
+		return 0, fmt.Errorf("%w: option %s must be 0 (no cap) or a duration between 1m and 720h, such as 24h or 90m",
+			ErrInvalidSandboxOptions, SandboxOptionSessionCap)
+	}
+	return d, nil
+}
 
 // ValidateSandboxOptions 按驱动校验非机密选项：只接受该驱动定义的键，值为 1–100 个字母、数字、下划线、点或连字符，必填项
 // 不能缺。选项不得用来存放凭据（凭据只经 setTargetSandboxCredential 写入）。
@@ -157,6 +176,11 @@ func ValidateSandboxOptions(driver string, opts map[string]string) error {
 		}
 		if !sandboxOptionRE.MatchString(v) {
 			return fmt.Errorf("%w: option %s must be 1-100 letters, digits, '_', '.' or '-'", ErrInvalidSandboxOptions, k)
+		}
+		if k == SandboxOptionSessionCap {
+			if _, err := ParseSandboxSessionCap(v); err != nil {
+				return err
+			}
 		}
 	}
 	for k, required := range spec {

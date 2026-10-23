@@ -56,6 +56,50 @@ it("sends the optional Daytona region and no options for existing drivers", () =
   expect(sandboxBody(osb).options).toBeUndefined();
 });
 
+it("sends the optional E2B session limit and explains the default by hosting (item 136)", () => {
+  const e2b = {
+    ...emptySandboxInput,
+    driver: "e2b" as const,
+    endpoint: "http://10.0.0.5:3000",
+    sandboxUrl: "http://10.0.0.5:3002",
+  };
+  expect(sandboxInputValid(e2b)).toBe(true);
+  expect(sandboxBody(e2b).options).toBeUndefined();
+  for (const v of ["0", "6h", "90m", "1h30m"]) {
+    expect(sandboxInputValid({ ...e2b, sessionCap: v })).toBe(true);
+  }
+  expect(sandboxBody({ ...e2b, sessionCap: "6h" }).options).toEqual({ session_cap: "6h" });
+  for (const v of ["6", "1d", "-1h", "abc"]) {
+    expect(sandboxInputValid({ ...e2b, sessionCap: v })).toBe(false);
+  }
+  const drivers: Driver[] = [
+    {
+      driver: "e2b",
+      hosting: ["self-hosted", "saas"],
+      capabilities: caps("pause"),
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+      egress_modes: ["tunnel"],
+    },
+  ];
+  const { rerender } = render(
+    <SandboxTargetFields drivers={drivers} relayAvailable value={e2b} onChange={() => {}} />,
+  );
+  expect(screen.getByLabelText(i18n.t("machines:sandbox.options.session_cap"))).toBeVisible();
+  expect(
+    screen.getByText(i18n.t("machines:sandbox.options.sessionCapHelp.selfHosted")),
+  ).toBeVisible();
+  rerender(
+    <SandboxTargetFields
+      drivers={drivers}
+      relayAvailable
+      value={{ ...e2b, hosting: "saas", sessionCap: "1d" }}
+      onChange={() => {}}
+    />,
+  );
+  expect(screen.getByText(i18n.t("machines:sandbox.options.sessionCapHelp.saas"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.options.sessionCapInvalid"))).toBeVisible();
+});
+
 it("labels drivers that hibernate by stopping and shows their limits", () => {
   const drivers: Driver[] = [
     {
