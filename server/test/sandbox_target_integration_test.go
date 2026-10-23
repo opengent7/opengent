@@ -12,6 +12,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -20,8 +21,12 @@ import (
 // fakeSandboxDriver 只接受 API Key "good-key"。
 type fakeSandboxDriver struct{}
 
-func (fakeSandboxDriver) Check(_ context.Context, _, apiKey string) provider.SandboxCheck {
-	if apiKey == "good-key" {
+func (fakeSandboxDriver) Capabilities() provider.Capabilities {
+	return provider.Capabilities{Persistence: provider.PersistenceDisk, Hibernate: provider.HibernatePause, Hosting: provider.HostingSelfHosted, UserIsolation: true}
+}
+
+func (fakeSandboxDriver) Check(_ context.Context, t sandbox.Target) provider.SandboxCheck {
+	if t.APIKey == "good-key" {
 		return provider.SandboxCheck{Reachable: true, Authorized: true}
 	}
 	return provider.SandboxCheck{Reachable: true, Error: "401 unauthorized"}

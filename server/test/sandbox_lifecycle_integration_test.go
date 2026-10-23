@@ -36,8 +36,8 @@ type fakeSandboxPlatform struct {
 
 func (f *fakeSandboxPlatform) Capabilities() provider.Capabilities { return provider.Capabilities{} }
 
-func (f *fakeSandboxPlatform) Check(_ context.Context, _, apiKey string) provider.SandboxCheck {
-	return provider.SandboxCheck{Reachable: true, Authorized: apiKey == "good-key"}
+func (f *fakeSandboxPlatform) Check(_ context.Context, t sandbox.Target) provider.SandboxCheck {
+	return provider.SandboxCheck{Reachable: true, Authorized: t.APIKey == "good-key"}
 }
 
 func (f *fakeSandboxPlatform) count(call string) int {
@@ -162,9 +162,12 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 	}
 
 	// 续期：只处理运行中、位于需要续期的驱动上的实例。
+	// 续期器跨租户列出实例；只统计本测试租户的（其他测试可能在同一数据库中留下运行中的沙箱实例）。
 	var renewed []provider.Instance
 	renew := func(_ context.Context, inst provider.Instance) error {
-		renewed = append(renewed, inst)
+		if inst.TenantID == w.tenantA {
+			renewed = append(renewed, inst)
+		}
 		return nil
 	}
 	if err := service.NewSandboxRenewer(db, []string{"e2b"}, renew, discard).RenewOnce(ctx); err != nil || len(renewed) != 0 {

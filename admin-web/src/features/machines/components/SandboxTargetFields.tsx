@@ -5,6 +5,7 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { formatLimits, hasLimits } from "~/features/machines/sandboxCapabilities";
 import {
   type PlatformEntry,
   PlatformEntryField,
@@ -22,6 +23,11 @@ export type SandboxInput = {
   region: string;
   dataProcessor: string;
   acknowledged: boolean;
+  /** Vercel 的 team / project（M7-1 驱动选项）。 */
+  teamId: string;
+  projectId: string;
+  /** Daytona 区域（可选）。 */
+  platformRegion: string;
 };
 
 export const emptySandboxInput: SandboxInput = {
@@ -35,7 +41,18 @@ export const emptySandboxInput: SandboxInput = {
   region: "",
   dataProcessor: "",
   acknowledged: false,
+  teamId: "",
+  projectId: "",
+  platformRegion: "",
 };
+
+/** 驱动选项值允许的字符（与服务端一致：1–100 个字母、数字、_ . -）。 */
+const optionPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+
+/** 只能 SaaS 托管、且只接受 https 的驱动。 */
+function saasOnly(driver: SandboxInput["driver"]): boolean {
+  return driver === "vercel" || driver === "daytona";
+}
 
 /** E2B 平台的地址只允许 https，或私有 / 回环 IPv4 上的 http（与服务端一致；E2B Embed 只提供 HTTP）。 */
 export function secureOrPrivate(raw: string): boolean {
@@ -68,6 +85,16 @@ export function sandboxInputValid(v: SandboxInput): boolean {
   if (v.driver === "e2b" && (!secureOrPrivate(v.endpoint) || !secureOrPrivate(v.sandboxUrl))) {
     return false;
   }
+  if (saasOnly(v.driver) && !v.endpoint.startsWith("https://")) return false;
+  if (
+    v.driver === "vercel" &&
+    (!optionPattern.test(v.teamId) || !optionPattern.test(v.projectId))
+  ) {
+    return false;
+  }
+  if (v.driver === "daytona" && v.platformRegion !== "" && !optionPattern.test(v.platformRegion)) {
+    return false;
+  }
   return (
     v.hosting !== "saas" ||
     (v.region.trim() !== "" && v.dataProcessor.trim() !== "" && v.acknowledged)
@@ -84,6 +111,10 @@ export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTarg
     egress_policy: v.driver === "opensandbox" ? v.egressPolicy : "sandbox",
     platform_entry: v.platformEntry,
     max_concurrency: Number(v.maxConcurrency),
+    ...(v.driver === "vercel" ? { options: { team_id: v.teamId, project_id: v.projectId } } : {}),
+    ...(v.driver === "daytona" && v.platformRegion !== ""
+      ? { options: { region: v.platformRegion } }
+      : {}),
     ...(v.hosting === "saas"
       ? {
           region: v.region.trim(),
@@ -130,7 +161,9 @@ export function SandboxTargetFields({
             if (next)
               set({
                 driver: next.driver,
-                hosting: next.hosting.includes(value.hosting) ? value.hosting : "self-hosted",
+                hosting: next.hosting.includes(value.hosting)
+                  ? value.hosting
+                  : (next.hosting[0] ?? "self-hosted"),
               });
           }}
         >
@@ -141,6 +174,14 @@ export function SandboxTargetFields({
           ))}
         </ToggleGroup>
         <FieldDescription>{t("sandbox.driverHelp")}</FieldDescription>
+        {driver?.capabilities.hibernate === "stop" ? (
+          <FieldDescription>{t("sandbox.hibernateStopHelp")}</FieldDescription>
+        ) : null}
+        {driver && hasLimits(driver.limits) ? (
+          <FieldDescription>
+            {t("sandbox.driverLimits", { limits: formatLimits(driver.limits) })}
+          </FieldDescription>
+        ) : null}
       </Field>
       {driver && driver.hosting.length > 1 ? (
         <Field>
@@ -184,6 +225,44 @@ export function SandboxTargetFields({
             onChange={(e) => set({ sandboxUrl: e.target.value.trim() })}
           />
           <FieldDescription>{t("sandbox.sandboxUrlHelp")}</FieldDescription>
+        </Field>
+      ) : null}
+      {value.driver === "vercel" ? (
+        <>
+          <Field>
+            <FieldLabel htmlFor="sandbox-team">{t("sandbox.options.team_id")}</FieldLabel>
+            <Input
+              id="sandbox-team"
+              className="font-mono"
+              placeholder="team_…"
+              value={value.teamId}
+              onChange={(e) => set({ teamId: e.target.value.trim() })}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="sandbox-project">{t("sandbox.options.project_id")}</FieldLabel>
+            <Input
+              id="sandbox-project"
+              className="font-mono"
+              placeholder="prj_…"
+              value={value.projectId}
+              onChange={(e) => set({ projectId: e.target.value.trim() })}
+            />
+            <FieldDescription>{t("sandbox.options.vercelHelp")}</FieldDescription>
+          </Field>
+        </>
+      ) : null}
+      {value.driver === "daytona" ? (
+        <Field>
+          <FieldLabel htmlFor="sandbox-platform-region">{t("sandbox.options.region")}</FieldLabel>
+          <Input
+            id="sandbox-platform-region"
+            className="font-mono"
+            placeholder="us"
+            value={value.platformRegion}
+            onChange={(e) => set({ platformRegion: e.target.value.trim() })}
+          />
+          <FieldDescription>{t("sandbox.options.daytonaHelp")}</FieldDescription>
         </Field>
       ) : null}
       {value.driver === "opensandbox" ? (

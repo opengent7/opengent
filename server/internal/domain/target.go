@@ -2,9 +2,11 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -42,8 +44,12 @@ func ValidateTargetType(t string) error {
 const (
 	SandboxDriverOpenSandbox = "opensandbox"
 	SandboxDriverE2B         = "e2b"
-	SandboxSelfHosted        = "self-hosted"
-	SandboxSaaS              = "saas"
+	// SandboxDriverVercel 与 SandboxDriverDaytona 是 M7 的 SaaS 驱动（plan-m7-sandbox-drivers.md）：枚举先行（M7-1），驱动通过
+	// 一致性测试后才注册，此前创建这两种目标返回"驱动不可用"。
+	SandboxDriverVercel  = "vercel"
+	SandboxDriverDaytona = "daytona"
+	SandboxSelfHosted    = "self-hosted"
+	SandboxSaaS          = "saas"
 	// SandboxEgressSandbox：平台在创建沙箱时下发只放行平台地址的网络策略（默认）；SandboxEgressCluster：平台不下发，
 	// 由管理员在集群中限制（只用于自托管的 OpenSandbox，例如其 gVisor 运行时不支持网络策略）。
 	SandboxEgressSandbox = "sandbox"
@@ -62,6 +68,8 @@ type SandboxTarget struct {
 	EgressPolicy string
 	// PlatformEntry 是实例访问平台的入口（PlatformEntryDirect / PlatformEntryRelay，空视为前者；D-080）。
 	PlatformEntry string
+	// Options 是按驱动校验的非机密选项（ValidateSandboxOptions；M7-1）。
+	Options map[string]string
 }
 
 // 沙箱目标的平台入口（D-080）：实例访问注册服务、Tunnel Hub 与凭据代换端点时使用平台公布的地址，或部署配置的公网中继地址。
@@ -95,8 +103,9 @@ func NonPublicIP(ip netip.Addr) bool {
 
 // 沙箱目标的校验错误。
 var (
-	ErrInvalidSandboxDriver   = errors.New("driver must be opensandbox or e2b")
-	ErrInvalidSandboxHosting  = errors.New("hosting must be self-hosted or saas; opensandbox is self-hosted only")
+	ErrInvalidSandboxDriver   = errors.New("driver must be opensandbox, e2b, vercel or daytona")
+	ErrInvalidSandboxHosting  = errors.New("hosting must be self-hosted or saas; opensandbox is self-hosted only; vercel and daytona are saas only")
+	ErrSandboxSaaSPlainHTTP   = errors.New("vercel and daytona endpoints must use https")
 	ErrInvalidSandboxEndpoint = errors.New("endpoint must be an http(s) URL without credentials")
 	ErrSandboxSaaSLabels      = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
 	ErrInvalidConcurrency     = errors.New("max_concurrency must be between 1 and 10000")
@@ -112,6 +121,47 @@ func SandboxHostings(driver string) []string {
 		return []string{SandboxSelfHosted}
 	case SandboxDriverE2B:
 		return []string{SandboxSelfHosted, SandboxSaaS}
+	case SandboxDriverVercel, SandboxDriverDaytona:
+		return []string{SandboxSaaS}
+	}
+	return nil
+}
+
+// sandboxOptionRE 是驱动选项值允许的字符（平台的 team / project ID、区域名）。
+var sandboxOptionRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
+
+// sandboxOptionSpecs 是每个驱动接受的非机密选项：键 → 是否必填（M7-1，plan-m7-sandbox-drivers.md 第四节第 3 点）。
+// Vercel 的 Access Token 覆盖整个 team，沙箱按 team + project 寻址；Daytona 的 region 为空时使用组织默认区域。
+// opensandbox 与 e2b 没有选项（它们的设置是独立的列：sandbox_url、egress_policy）。
+var sandboxOptionSpecs = map[string]map[string]bool{
+	SandboxDriverOpenSandbox: {},
+	SandboxDriverE2B:         {},
+	SandboxDriverVercel:      {"team_id": true, "project_id": true},
+	SandboxDriverDaytona:     {"region": false},
+}
+
+// ErrInvalidSandboxOptions 表示驱动选项不符合该驱动的要求。
+var ErrInvalidSandboxOptions = errors.New("invalid sandbox options")
+
+// ValidateSandboxOptions 按驱动校验非机密选项：只接受该驱动定义的键，值为 1–100 个字母、数字、下划线、点或连字符，必填项
+// 不能缺。选项不得用来存放凭据（凭据只经 setTargetSandboxCredential 写入）。
+func ValidateSandboxOptions(driver string, opts map[string]string) error {
+	spec, ok := sandboxOptionSpecs[driver]
+	if !ok {
+		return ErrInvalidSandboxDriver
+	}
+	for k, v := range opts {
+		if _, ok := spec[k]; !ok {
+			return fmt.Errorf("%w: %s does not accept option %q", ErrInvalidSandboxOptions, driver, k)
+		}
+		if !sandboxOptionRE.MatchString(v) {
+			return fmt.Errorf("%w: option %s must be 1-100 letters, digits, '_', '.' or '-'", ErrInvalidSandboxOptions, k)
+		}
+	}
+	for k, required := range spec {
+		if required && opts[k] == "" {
+			return fmt.Errorf("%w: %s requires option %s", ErrInvalidSandboxOptions, driver, k)
+		}
 	}
 	return nil
 }
@@ -138,6 +188,12 @@ func (t SandboxTarget) Validate() error {
 	// E2B Embed 只提供 HTTP：平台 API Key 与 envd 令牌只允许经内网明文传输（与 K8s 直连禁止跳过 TLS 一致）。
 	if t.Driver == SandboxDriverE2B && (!secureOrPrivate(t.Endpoint) || !secureOrPrivate(t.SandboxURL)) {
 		return ErrSandboxPlainHTTP
+	}
+	if (t.Driver == SandboxDriverVercel || t.Driver == SandboxDriverDaytona) && u.Scheme != "https" {
+		return ErrSandboxSaaSPlainHTTP
+	}
+	if err := ValidateSandboxOptions(t.Driver, t.Options); err != nil {
+		return err
 	}
 	if t.Hosting == SandboxSaaS && (strings.TrimSpace(t.Region) == "" || strings.TrimSpace(t.DataProcessor) == "" || !t.Acknowledged) {
 		return ErrSandboxSaaSLabels

@@ -7,7 +7,10 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { SandboxCheckResult } from "~/features/machines/components/SandboxCredentialForm";
-import { PlatformEntryEditor } from "~/features/machines/components/SandboxTargetCard";
+import {
+  PlatformEntryEditor,
+  SandboxTargetCard,
+} from "~/features/machines/components/SandboxTargetCard";
 import { i18n } from "~/i18n";
 
 type Target = components["schemas"]["Target"];
@@ -84,4 +87,107 @@ it("shows the private platform address warning without failing the check", () =>
   expect(
     screen.getByText(i18n.t("machines:sandbox.checkWarnings.platform_entry_private.title")),
   ).toBeVisible();
+});
+
+it("labels a stop-hibernating target with its cold start, limits and driver options", () => {
+  const target = {
+    id: "tgt_vercel",
+    name: "vercel",
+    type: "sandbox",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-10-24T00:00:00Z",
+    sandbox: {
+      driver: "vercel",
+      hosting: "saas",
+      endpoint: "https://api.vercel.com",
+      region: "iad1",
+      data_processor: "Vercel Inc.",
+      max_concurrency: 5,
+      running_instances: 1,
+      key_last4: "abcd",
+      egress_policy: "sandbox",
+      platform_entry: "relay",
+      relay_available: true,
+      instances_on_other_entry: 0,
+      options: { team_id: "team_abc", project_id: "prj_def" },
+      capabilities: {
+        persistence: "snapshot",
+        hibernate: "stop",
+        egress: "tunnel",
+        hosting: "saas",
+        user_isolation: true,
+        custom_image: false,
+        max_run_seconds: 86400,
+      },
+      limits: {
+        max_cpu_millis: 8000,
+        max_memory_bytes: 16 * 2 ** 30,
+        max_disk_bytes: 64 * 2 ** 30,
+      },
+    },
+  } as Target;
+  wrap(<SandboxTargetCard tenant="acme" target={target} />);
+  expect(screen.getByText(i18n.t("machines:sandbox.hibernates.stop"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.persistences.snapshot"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.maxRunValue", { hours: 24 }))).toBeVisible();
+  expect(screen.getByText("8 vCPU · 16 GiB · 64 GiB")).toBeVisible();
+  expect(screen.getByText("team_abc")).toBeVisible();
+  expect(screen.getByText("prj_def")).toBeVisible();
+});
+
+it("shows no limits and the pause label for existing drivers", () => {
+  const target = {
+    id: "tgt_osb",
+    name: "osb",
+    type: "sandbox",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-10-24T00:00:00Z",
+    sandbox: {
+      driver: "opensandbox",
+      hosting: "self-hosted",
+      endpoint: "http://10.0.0.5:8090",
+      region: "",
+      data_processor: "",
+      max_concurrency: 5,
+      running_instances: 0,
+      key_last4: "abcd",
+      egress_policy: "sandbox",
+      platform_entry: "direct",
+      relay_available: false,
+      instances_on_other_entry: 0,
+      options: {},
+      capabilities: {
+        persistence: "disk",
+        hibernate: "pause",
+        egress: "tunnel",
+        hosting: "self-hosted",
+        user_isolation: true,
+        custom_image: false,
+        max_run_seconds: 0,
+      },
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+    },
+  } as Target;
+  wrap(<SandboxTargetCard tenant="acme" target={target} />);
+  expect(screen.getByText(i18n.t("machines:sandbox.hibernates.pause"))).toBeVisible();
+  expect(screen.queryByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeNull();
+  expect(screen.getByText(i18n.t("machines:sandbox.noLimits"))).toBeVisible();
+  expect(screen.queryByText(i18n.t("machines:sandbox.maxRun"))).toBeNull();
 });

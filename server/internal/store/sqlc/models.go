@@ -1340,6 +1340,7 @@ type TargetSandboxConfig struct {
 	SandboxUrl     string
 	EgressPolicy   string
 	PlatformEntry  string
+	Options        []byte
 }
 
 type TargetSshInstall struct {

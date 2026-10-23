@@ -52,7 +52,9 @@ func TestPlatformPool(t *testing.T) {
 	})
 
 	// 分配前：租户 A 看不到这台机器，实例因没有可用机器而失败。
-	visible := func(token string, hdr opt) []string { return targetIDs(c.do(http.MethodGet, "/targets", nil, bearer(token), hdr)) }
+	visible := func(token string, hdr opt) []string {
+		return targetIDs(c.do(http.MethodGet, "/targets", nil, bearer(token), hdr))
+	}
 	if slices.Contains(visible(w.adminA, h), target) {
 		t.Fatal("an ungranted pool target must not be visible")
 	}

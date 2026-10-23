@@ -19,8 +19,12 @@ type Target struct {
 	ID       string
 	TenantID string
 	Driver   string
+	// Hosting 是目标的托管方式（self-hosted / saas）；能力声明以它覆盖驱动的默认值（CapabilitiesFor）。
+	Hosting  string
 	Endpoint string
 	APIKey   string
+	// Options 是按驱动校验的非机密选项（M7-1：Vercel 的 team_id / project_id、Daytona 的 region；opensandbox 与 e2b 没有）。
+	Options map[string]string
 	// SandboxURL 是沙箱流量入口（E2B 协议自托管时的 client-proxy；为空时由驱动按平台约定推导）。
 	SandboxURL string
 	// ClusterEgress 表示出站的网络层限制由集群执行（管理员配置的 NetworkPolicy），驱动不下发网络策略。
@@ -58,14 +62,59 @@ func PlatformAddrs(env map[string]string, fallback []string) []string {
 	return out
 }
 
-// Driver 是一种沙箱平台协议的实现。Ensure 创建或恢复沙箱直到平台确认运行（幂等：同一实例已有沙箱时恢复或保持）；Stop
-// 暂停（保留数据）；Delete 删除沙箱与数据。方法同步执行到平台给出结果。
+// Driver 是一种沙箱平台协议的实现。Capabilities 是驱动的默认能力（目标的能力见 CapabilitiesFor）；Check 用目标的 Endpoint、
+// 选项与 API Key 校验连通性、授权与账号条件（M7-1：例如 Vercel 的 team / project、Daytona 的网络分级与资源上限）；Ensure
+// 创建或恢复沙箱直到平台确认运行（幂等：同一实例已有沙箱时恢复或保持）；Stop 休眠（保留数据）；Delete 删除沙箱与数据。
+// 方法同步执行到平台给出结果。
 type Driver interface {
 	Capabilities() provider.Capabilities
-	Check(ctx context.Context, endpoint, apiKey string) provider.SandboxCheck
+	Check(ctx context.Context, t Target) provider.SandboxCheck
 	Ensure(ctx context.Context, t Target, r provider.EnsureRequest) error
 	Stop(ctx context.Context, t Target, r provider.StopRequest) error
 	Delete(ctx context.Context, t Target, r provider.DeleteRequest) error
+}
+
+// Limits 由单个沙箱有资源上限的驱动实现（M7-1，例如 Daytona 4 vCPU / 8 GiB / 10 GiB）：调度器不把超出上限的规格放到该
+// 驱动的目标（domain.PickSandboxTarget）。0 表示该项不限。
+type Limits interface {
+	Limits(t Target) provider.ResourceLimits
+}
+
+// TokenDeliverer 由休眠为停止（Hibernate=stop）的驱动实现（M7-1）：这类平台恢复时重放创建参数或冷启动，创建时环境中的
+// 一次性引导令牌已失效、实例证书也可能随进程丢失；Router 在每次 Ensure 成功后把这次启动签发的令牌投递到实例
+// （TokenFile，与 OpenSandbox Kubernetes 后端恢复时的语义相同）。声明 stop 而未实现它的驱动启动失败。
+type TokenDeliverer interface {
+	DeliverToken(ctx context.Context, t Target, inst provider.Instance, token string) error
+}
+
+// CapabilitiesFor 返回目标的能力（M7-1）：驱动的默认能力，按目标配置覆盖托管方式；沙箱家族的共同项（没有节点、经实例
+// 主动隧道访问、隔离由平台提供）固定，驱动不能改变控制器依赖的这几项。出站方式在 M7-6（egress_mode）之前固定为 tunnel。
+func CapabilitiesFor(d Driver, t Target) provider.Capabilities {
+	c := d.Capabilities()
+	c.Access, c.Nodes, c.Isolation, c.Egress = provider.AccessInstanceTunnel, false, provider.IsolationProviderManaged, provider.EgressTunnel
+	if t.Hosting != "" {
+		c.Hosting = t.Hosting
+	}
+	if c.Persistence == "" {
+		c.Persistence = provider.PersistencePause
+	}
+	if c.Hibernate == "" {
+		c.Hibernate = provider.HibernatePause
+	}
+	return c
+}
+
+// LimitsFor 返回目标上单个实例的资源上限：驱动声明的上限（Limits）与最近一次校验从平台账号读到的上限（checked，可为
+// nil）中逐项较严的一组。
+func LimitsFor(d Driver, t Target, checked *provider.ResourceLimits) provider.ResourceLimits {
+	var l provider.ResourceLimits
+	if dl, ok := d.(Limits); ok {
+		l = dl.Limits(t)
+	}
+	if checked != nil {
+		l = l.Tighter(*checked)
+	}
+	return l
 }
 
 // Template 是目标上由 Runtime 镜像构建的模板（需要模板的平台，如 E2B：CPU 与内存由模板决定，按"镜像 × 规格"命名）。
@@ -116,8 +165,8 @@ type Router struct {
 	Logger  *slog.Logger
 }
 
-// Capabilities 是沙箱目标的共同能力：没有节点、经实例主动隧道访问与出站、隔离由平台提供。驱动的差异（暂停或停止）在
-// 驱动内处理，控制器不依赖它们。
+// Capabilities 是沙箱目标家族的共同能力：没有节点、经实例主动隧道访问与出站、隔离由平台提供。控制器只用其中的 Access 与
+// Nodes；按目标不同的项（休眠方式、持久化、单次运行上限、托管方式、用户隔离）见 CapabilitiesFor。
 func (r *Router) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
@@ -127,11 +176,60 @@ func (r *Router) Capabilities() provider.Capabilities {
 	}
 }
 
-// Ensure 实现 lifecycle.Provider：异步创建或恢复沙箱，完成后回报结果。
+// CapabilitiesFor 返回实例所在目标的能力（M7-1；lifecycle.TargetCapabilities）：读取目标后按驱动与目标配置计算。
+func (r *Router) CapabilitiesFor(ctx context.Context, inst provider.Instance) (provider.Capabilities, error) {
+	if inst.TargetID == "" {
+		return provider.Capabilities{}, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return provider.Capabilities{}, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
+	}
+	d, ok := r.Drivers[t.Driver]
+	if !ok {
+		return provider.Capabilities{}, fmt.Errorf("sandbox driver %s is not available", t.Driver)
+	}
+	return CapabilitiesFor(d, t), nil
+}
+
+// LimitsFor 返回目标上单个实例的资源上限（调度过滤用；t 不需要 API Key）。驱动未注册时不限（这样的目标也不会被调度：
+// 没有驱动就不能通过凭据校验）。
+func (r *Router) LimitsFor(t Target, checked *provider.ResourceLimits) provider.ResourceLimits {
+	d, ok := r.Drivers[t.Driver]
+	if !ok {
+		return provider.ResourceLimits{}
+	}
+	return LimitsFor(d, t, checked)
+}
+
+// Ensure 实现 lifecycle.Provider：异步创建或恢复沙箱，完成后回报结果。休眠为停止的驱动在每次成功后重新投递这次启动的
+// 引导令牌（TokenDeliverer）。
 func (r *Router) Ensure(ctx context.Context, req provider.EnsureRequest) error {
 	return r.dispatch(ctx, req.Instance, req.AttemptID, "ensure", func(ctx context.Context, d Driver, t Target) error {
-		return d.Ensure(ctx, t, req)
+		return ensureAndDeliver(ctx, d, t, req)
 	})
+}
+
+// ensureAndDeliver 执行驱动的 Ensure；目标的休眠方式为 stop 时随后投递引导令牌。
+func ensureAndDeliver(ctx context.Context, d Driver, t Target, req provider.EnsureRequest) error {
+	if CapabilitiesFor(d, t).Hibernate != provider.HibernateStop {
+		return d.Ensure(ctx, t, req)
+	}
+	td, ok := d.(TokenDeliverer)
+	if !ok {
+		return fmt.Errorf("sandbox driver %s hibernates by stopping but cannot deliver bootstrap tokens", t.Driver)
+	}
+	if err := d.Ensure(ctx, t, req); err != nil {
+		return err
+	}
+	token := req.Env[TokenEnv]
+	if token == "" {
+		return nil
+	}
+	if err := td.DeliverToken(ctx, t, req.Instance, token); err != nil {
+		return fmt.Errorf("deliver the bootstrap token to %s: %w", req.Instance.ID, err)
+	}
+	return nil
 }
 
 // Stop 实现 lifecycle.Provider：异步暂停沙箱。

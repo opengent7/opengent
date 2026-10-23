@@ -2576,7 +2576,8 @@ export interface paths {
     };
     /**
      * 可用的沙箱平台驱动
-     * @description 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式。
+     * @description 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
+     *     （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
      *     错误码：`PERMISSION_DENIED`。
      */
     get: operations["listSandboxDrivers"];
@@ -7807,12 +7808,12 @@ export interface components {
     /** @description `type=sandbox` 时必填（需求文档 §8.8.3）。创建后驱动与托管方式不能修改；API Key 另行填写（`setTargetSandboxCredential`）。 */
     SandboxTargetInput: {
       /**
-       * @description 只接受已通过一致性测试的驱动（`listSandboxDrivers`）
+       * @description 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
        * @enum {string}
        */
-      driver: "opensandbox" | "e2b";
+      driver: "opensandbox" | "e2b" | "vercel" | "daytona";
       /**
-       * @description `opensandbox` 只支持 `self-hosted`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
+       * @description `opensandbox` 只支持 `self-hosted`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
        * @enum {string}
        */
       hosting: "self-hosted" | "saas";
@@ -7835,6 +7836,67 @@ export interface components {
       /** @description 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http */
       sandbox_url?: string;
       platform_entry?: components["schemas"]["SandboxPlatformEntry"];
+      options?: components["schemas"]["SandboxTargetOptions"];
+    };
+    /**
+     * @description 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
+     *     - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+     *     - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+     *     - `daytona`：`region` 可选（为空时使用组织默认区域）。
+     *     其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
+     * @example {
+     *       "team_id": "team_abc123",
+     *       "project_id": "prj_def456"
+     *     }
+     */
+    SandboxTargetOptions: {
+      /** @description `vercel`：Vercel team ID */
+      team_id?: string;
+      /** @description `vercel`：Vercel project ID */
+      project_id?: string;
+      /** @description `daytona`：Daytona 区域（例如 `us`、`eu`） */
+      region?: string;
+    };
+    /**
+     * @description 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
+     *     `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
+     */
+    SandboxCapabilities: {
+      /**
+       * @description 停止后数据保存在哪里：持久卷、平台暂停、平台快照
+       * @enum {string}
+       */
+      persistence: "disk" | "pause" | "snapshot";
+      /**
+       * @description 休眠是平台暂停（保留进程与内存）还是停止（唤醒为冷启动）
+       * @enum {string}
+       */
+      hibernate: "pause" | "stop";
+      /**
+       * @description 出站方式（沙箱目标目前固定为 `tunnel`：经实例主动隧道交给 Gateway）
+       * @enum {string}
+       */
+      egress: "proxy" | "tunnel" | "platform" | "none";
+      /** @description `self-hosted` / `saas`；驱动没有默认托管方式时为空 */
+      hosting: string;
+      /** @description 能否以 root 启动 og-init 并切换到 og-runtime / agent；为 false 时不能注入租户 / 项目级密钥 */
+      user_isolation: boolean;
+      /** @description 能否拉取平台仓库中的租户自定义镜像 */
+      custom_image: boolean;
+      /**
+       * Format: int64
+       * @description 平台的单次运行上限（秒），0 表示不限
+       */
+      max_run_seconds: number;
+    };
+    /** @description 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项） */
+    SandboxResourceLimits: {
+      /** Format: int64 */
+      max_cpu_millis: number;
+      /** Format: int64 */
+      max_memory_bytes: number;
+      /** Format: int64 */
+      max_disk_bytes: number;
     };
     /**
      * @description 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
@@ -7844,7 +7906,10 @@ export interface components {
     SandboxPlatformEntry: "direct" | "relay";
     SandboxTargetConfig: {
       /** @enum {string} */
-      driver: "opensandbox" | "e2b";
+      driver: "opensandbox" | "e2b" | "vercel" | "daytona";
+      options: components["schemas"]["SandboxTargetOptions"];
+      capabilities: components["schemas"]["SandboxCapabilities"];
+      limits: components["schemas"]["SandboxResourceLimits"];
       /** @enum {string} */
       hosting: "self-hosted" | "saas";
       endpoint: string;
@@ -7892,6 +7957,7 @@ export interface components {
       warnings?: "platform_entry_private"[];
       /** Format: date-time */
       checked_at: string;
+      limits?: components["schemas"]["SandboxResourceLimits"];
     };
     SandboxCredentialInput: {
       api_key: string;
@@ -7904,7 +7970,9 @@ export interface components {
     };
     SandboxDriver: {
       /** @enum {string} */
-      driver: "opensandbox" | "e2b";
+      driver: "opensandbox" | "e2b" | "vercel" | "daytona";
+      capabilities: components["schemas"]["SandboxCapabilities"];
+      limits: components["schemas"]["SandboxResourceLimits"];
       /** @description 该驱动支持、且当前租户可以使用的托管方式（套餐未开放时不含 saas） */
       hosting: ("self-hosted" | "saas")[];
     };
@@ -16356,9 +16424,24 @@ export interface operations {
            *           "driver": "opensandbox",
            *           "hosting": [
            *             "self-hosted"
-           *           ]
+           *           ],
+           *           "capabilities": {
+           *             "persistence": "disk",
+           *             "hibernate": "pause",
+           *             "egress": "tunnel",
+           *             "hosting": "self-hosted",
+           *             "user_isolation": true,
+           *             "custom_image": false,
+           *             "max_run_seconds": 0
+           *           },
+           *           "limits": {
+           *             "max_cpu_millis": 0,
+           *             "max_memory_bytes": 0,
+           *             "max_disk_bytes": 0
+           *           }
            *         }
-           *       ]
+           *       ],
+           *       "relay_available": false
            *     }
            */
           "application/json": components["schemas"]["SandboxDriverList"];

@@ -1,8 +1,8 @@
 # 执行目标与 Provider
 
 > 状态：有效
-> 最后核对：2026-10-23（`EnsureRequest.Arch`：K8s 的 `kubernetes.io/arch` 选择器；自定义镜像 CI2：`CustomImage` 能力语义与 `EnsureRequest.RegistryAuth`；同日 D-080：沙箱目标的平台入口）。此前 2026-10-19（基线提交 36da987；D-068：数据保留与清理语义）
-> 关联代码：server/internal/lifecycle/provider.go、server/internal/provider/、server/internal/provider/node/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/provider/providertest/、server/internal/app/server.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/instance_tunnel.go、server/test/provider_conformance_*_integration_test.go
+> 最后核对：2026-10-24（M7-1 驱动框架：按目标的能力 `CapabilitiesFor`、单实例资源上限 `sandbox.Limits` 与调度过滤、`Check(ctx, Target)` 与驱动选项、`Hibernate=stop` 的令牌重投、一致性测试的 `EgressHarness`）。此前 2026-10-23（`EnsureRequest.Arch`：K8s 的 `kubernetes.io/arch` 选择器；自定义镜像 CI2：`CustomImage` 能力语义与 `EnsureRequest.RegistryAuth`；同日 D-080：沙箱目标的平台入口）。此前 2026-10-19（基线提交 36da987；D-068：数据保留与清理语义）
+> 关联代码：server/internal/domain/instance.go（PickSandboxTarget）、server/internal/store/migrations/20261024030000_sandbox_driver_options.sql、server/test/sandbox_driver_framework_integration_test.go、server/test/testdata/egressprobe/、server/internal/lifecycle/provider.go、server/internal/provider/、server/internal/provider/node/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/provider/providertest/、server/internal/app/server.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/instance_tunnel.go、server/test/provider_conformance_*_integration_test.go
 
 需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
 
@@ -47,7 +47,9 @@
 | `Exec` / `PortPreview` | 布尔 | 预留：执行命令、端口预览 |
 | `CustomImage` | 布尔 | 能以平台签发的凭据拉取平台仓库中的租户镜像（自定义镜像 CI2）：节点型目标（Docker、SSH、K8s）为 true，沙箱平台在 CI7 核对私有仓库拉取前为 false；调度器对使用自定义镜像的实例按 `domain.TargetSupportsCustomImage` 过滤目标。拉取凭据经 `EnsureRequest.RegistryAuth` 下发：Docker / SSH 为单仓库短期令牌，K8s 为写入命名空间 `og-registry` Secret 的机器人凭据（集群内组件不能写入时回报 `REGISTRY_SECRET_FORBIDDEN`，控制面不重试）。自定义镜像按单一架构构建，`EnsureRequest.Arch`（EnsureInstance `arch`）带上构建的架构：K8s 设置 Pod 的 `kubernetes.io/arch` 选择器，其他目标由调度器按节点架构放置、忽略该字段 |
 
-当前实现：Docker 与 K8s 的节点型实现为 `disk` / `stop` / `node-tunnel` / `proxy` / `l1`、`Nodes=true`、`Exec=true`（沙箱等级由实例规格映射为运行时，见 `arch-k8s.md`）；沙箱平台为 `pause` / `pause` / `instance-tunnel` / `tunnel` / `provider-managed`、`Nodes=false`、`UserIsolation=true`（OpenSandbox 与 E2B 都能以 root 启动 og-init）。
+当前实现：Docker 与 K8s 的节点型实现为 `disk` / `stop` / `node-tunnel` / `proxy` / `l1`、`Nodes=true`、`Exec=true`（沙箱等级由实例规格映射为运行时，见 `arch-k8s.md`）。
+
+沙箱平台的能力按目标计算（M7-1）：`Provider.Capabilities()`（`sandbox.Router`）只是家族的共同能力（`instance-tunnel` / `tunnel` / `provider-managed`、`Nodes=false`），控制器只用其中的 `Access` 与 `Nodes`；`sandbox.CapabilitiesFor(驱动, 目标)` 以驱动声明的默认能力为基础、目标的托管方式覆盖 `Hosting`，并固定家族不变项（驱动不能改变 `Access`、`Nodes`、`Isolation`，`Egress` 在 `egress=platform` 之前固定为 `tunnel`）。`Router.CapabilitiesFor(ctx, inst)` 实现 `lifecycle.TargetCapabilities`：控制器判断用户隔离（是否允许注入租户 / 项目级密钥）时用目标的能力，读取目标失败按 `UserIsolation=false` 处理。机器详情（`sandbox.capabilities`）与驱动列表返回同一结果。现有驱动：OpenSandbox `disk` / `pause`，E2B `pause` / `pause`，都是 `UserIsolation=true`、`MaxRun=0`、`CustomImage=false`。
 
 ## SSH 主机目标（PRD §8.5；M4，D-065）
 
@@ -55,13 +57,16 @@
 
 ## 沙箱平台目标（PRD §8.8；M2 U5–U7）
 
-`execution_targets.type=sandbox` 的目标没有节点与注册令牌。配置在 `target_sandbox_configs`（RLS）：驱动（`opensandbox` / `e2b`）、托管方式（`self-hosted` / `saas`，OpenSandbox 只有自托管）、Endpoint、数据驻留地域与数据处理方（SaaS 必填）、平台账号的并发限额、平台入口（`platform_entry`：`direct` 默认，或经公网中继 `relay`，D-080；实例记录沙箱创建时的入口，重建前沿用，见 `ops-sandbox-target.md`"按目标启用"）；平台账号的 API Key 以主密钥信封加密、只写不读（只显示末 4 位），保存时立即由驱动校验连通性与授权（首次校验失败也保存，更换健康的 Key 时新 Key 必须通过校验）。目标状态按凭据判断：未填写为 `pending`，最近一次校验通过为 `ready`，否则 `not_ready`；`running_instances` 是占用计算资源的实例数。SaaS 托管默认关闭：套餐的 `allow_saas_sandbox` 开放后，租户管理员创建时须确认数据处理（`acknowledge_data_processing`）。驱动只有通过 Provider 一致性测试才注册（`GET /sandbox-drivers` 只列出已注册的驱动）：目前是 OpenSandbox（M2 U6）与 E2B 协议（M2 U7，E2B Embed 上通过）。平台侧配置与限制见 `ops-sandbox-target.md`，接入向导见 `guide-admin-tenant.md`。
+`execution_targets.type=sandbox` 的目标没有节点与注册令牌。配置在 `target_sandbox_configs`（RLS）：驱动（`opensandbox` / `e2b`；`vercel` / `daytona` 为 M7 预留，只允许 SaaS，驱动注册前不能创建）、托管方式（`self-hosted` / `saas`，OpenSandbox 只有自托管）、按驱动校验的非机密选项（`options`：Vercel 的 `team_id` / `project_id` 必填，Daytona 的 `region` 可选，存量驱动没有选项；创建后不能修改）、Endpoint、数据驻留地域与数据处理方（SaaS 必填）、平台账号的并发限额、平台入口（`platform_entry`：`direct` 默认，或经公网中继 `relay`，D-080；实例记录沙箱创建时的入口，重建前沿用，见 `ops-sandbox-target.md`"按目标启用"）；平台账号的 API Key 以主密钥信封加密、只写不读（只显示末 4 位），保存时立即由驱动校验连通性与授权（首次校验失败也保存，更换健康的 Key 时新 Key 必须通过校验）。目标状态按凭据判断：未填写为 `pending`，最近一次校验通过为 `ready`，否则 `not_ready`；`running_instances` 是占用计算资源的实例数。SaaS 托管默认关闭：套餐的 `allow_saas_sandbox` 开放后，租户管理员创建时须确认数据处理（`acknowledge_data_processing`）。驱动只有通过 Provider 一致性测试才注册（`GET /sandbox-drivers` 只列出已注册的驱动）：目前是 OpenSandbox（M2 U6）与 E2B 协议（M2 U7，E2B Embed 上通过）。平台侧配置与限制见 `ops-sandbox-target.md`，接入向导见 `guide-admin-tenant.md`。
 
 快照与重建（M2 完成标准第 5 项）与节点型目标相同，Runtime Agent 经实例主动隧道的出站访问对象存储（`spec-snapshots.md`）。
 
-生命周期（U5 第二步）：调度先在自有机器上选节点，没有容量时才使用沙箱目标（§8.8.1：自有基础设施是默认形态，沙箱平台应对弹性峰值）——候选是规格允许、凭据健康且未达并发限额的沙箱目标，负载比例最低者优先（`domain.PickSandboxTarget`）；要求 gVisor 及以上的规格暂不调度到沙箱目标。放置后 `node_id` 为空、`target_id` 为沙箱目标；已放置的实例只回到原目标。控制器的 `ProviderFor` 按目标类型选择 Provider（类型缓存），沙箱目标交给 `provider/sandbox.Router`：每次调用前读取目标的驱动、Endpoint 与解密后的 API Key（不缓存 Key），在后台调用驱动（创建 / 恢复、暂停、删除），完成后以 `Controller.RecordProviderResult` 写回本次尝试的结果（只接受当前这一次发送、且实例没有节点），控制器在等待阶段读取，与节点回报相同；`Dial` 经实例主动隧道。休眠映射为平台暂停，删除先停止；最终清除必须确认持久数据已清理。OpenSandbox 当前缺少独立卷删除 API，清除报告 `DATA_CLEANUP_REQUIRED` 并保留记录和配额，不能把沙箱消失当作清除完成。
+生命周期（U5 第二步）：调度先在自有机器上选节点，没有容量时才使用沙箱目标（§8.8.1：自有基础设施是默认形态，沙箱平台应对弹性峰值）——候选是规格允许、凭据健康、未达并发限额且单实例资源上限容得下实例规格的沙箱目标，负载比例最低者优先（`domain.PickSandboxTarget`）；单实例上限（M7-1）是驱动声明的 `sandbox.Limits` 与最近一次凭据校验从平台账号读到的上限（`SandboxCheck.limits`）中逐项较严的一组（`sandbox.LimitsFor`，0 为不限），可用目标全部因上限被排除时实例失败（`NO_CAPACITY`，消息写明目标与超出的 cpu / memory / disk）；要求 gVisor 及以上的规格暂不调度到沙箱目标。放置后 `node_id` 为空、`target_id` 为沙箱目标；已放置的实例只回到原目标。控制器的 `ProviderFor` 按目标类型选择 Provider（类型缓存），沙箱目标交给 `provider/sandbox.Router`：每次调用前读取目标的驱动、Endpoint 与解密后的 API Key（不缓存 Key），在后台调用驱动（创建 / 恢复、暂停、删除），完成后以 `Controller.RecordProviderResult` 写回本次尝试的结果（只接受当前这一次发送、且实例没有节点），控制器在等待阶段读取，与节点回报相同；`Dial` 经实例主动隧道。休眠映射为平台暂停，删除先停止；最终清除必须确认持久数据已清理。OpenSandbox 当前缺少独立卷删除 API，清除报告 `DATA_CLEANUP_REQUIRED` 并保留记录和配额，不能把沙箱消失当作清除完成。
 
-驱动接口 `sandbox.Driver`：`Check`（用 API Key 校验连通性与授权）、`Ensure`（创建或恢复直到平台确认运行，幂等）、`Stop`（暂停）、`Delete`；方法同步执行到平台给出结果，Router 在后台调用并回报，单次调用的上限与控制器的启动上限一致。驱动可以另外实现：
+驱动接口 `sandbox.Driver`：`Capabilities`（驱动的默认能力，目标能力见上文）、`Check(ctx, Target)`（用目标的 Endpoint、选项与 API Key 校验连通性、授权与账号条件，可在 `Limits` 中报告账号的单实例上限）、`Ensure`（创建或恢复直到平台确认运行，幂等）、`Stop`（休眠）、`Delete`；方法同步执行到平台给出结果，Router 在后台调用并回报，单次调用的上限与控制器的启动上限一致。驱动可以另外实现：
+
+- `sandbox.Limits`：单个沙箱有资源上限的平台（调度过滤，见上文）。
+- `sandbox.TokenDeliverer`：休眠为停止（`Hibernate=stop`）的平台必须实现。这类平台恢复时冷启动或重放创建参数，创建时的一次性引导令牌已失效；Router 在每次 `Ensure` 成功后把这次启动签发的令牌投递到 `/var/lib/opengent-runtime/identity/bootstrap-token`（与 OpenSandbox Kubernetes 后端恢复时的语义相同），`Ensure` 失败不投递；声明 `stop` 而没有实现它的驱动启动失败。Admin Web 对 `hibernate=stop` 的目标标注"唤醒为冷启动，正在运行的进程会重启"。
 
 - `sandbox.Renewer`：单次运行有时长上限的平台（E2B）。`service.SandboxRenewer` 每 5 分钟跨租户列出运行中、位于这些驱动目标上的实例（只取实例与目标 ID），逐个续期；失败只记录，平台到期自动暂停，下一次进入实例时唤醒。
 - `sandbox.TemplatePreparer` 与 `sandbox.TemplateRecorder`：需要模板的平台（E2B）。凭据校验通过后，目标服务在后台为默认 Runtime 版本 × 租户默认规格构建模板；构建状态写入 `sandbox_templates`（RLS），机器详情展示。模板是否可用以平台为准。
@@ -88,3 +93,5 @@
 | E2B 协议 | `TestE2BConformance` | `OPENGENT_TEST_E2B_*` 指定平台（`ops-sandbox-target.md`） |
 
 每个测试实现一个 Harness：从目标侧观察实例（不经 Provider）、以 agent 读写文件、提供访问 Runtime Agent 的平台组件证书。
+
+沙箱平台驱动另外实现 `providertest.EgressHarness`（M7-1；平台静默忽略网络配置时其余用例仍会通过，所以这是注册的前提）：在"Dial 到达 Runtime Agent"之后，以 agent 身份在实例内直连（不经 CONNECT 入口）探测 `DefaultEgressProbes`——云元数据 `169.254.169.254:80`、私有地址 `10.0.0.1:80`、未放行的公网地址 `1.1.1.1:80` 与域名 `example.com:443`、直连 `8.8.8.8:53` / `1.1.1.1:53` 的 DNS 递归、`8.8.8.8:443`（DoH）——全部必须不可达。"可达"只以对端应答判断（HTTP 有应答、TLS 握手完成、DNS 返回带答案的 NOERROR），不以建立 TCP 连接判断；先探测 Harness 给出的平台地址作为正向对照，连不上或实例内没有探测工具时测试失败。探测在测试镜像中用 `og-egress-probe`（`server/test/testdata/egressprobe`），在真实 Runtime 镜像中用等价的 Node.js 脚本（`providertest.ProbeScript`）。OpenSandbox 与 E2B 的一致性测试已接入。

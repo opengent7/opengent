@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -402,13 +403,72 @@ type SandboxCandidate struct {
 	Healthy        bool
 	MaxConcurrency int64
 	Running        int64
+	// Limits 是目标上单个实例的资源上限（驱动声明与账号上限中较严者，M7-1）；0 为不限。
+	Limits SandboxLimits
 }
 
-// PickSandboxTarget 选择凭据健康且未达并发限额的沙箱目标，负载比例最低者优先（相同时按 ID）。没有可用目标时返回 ErrNoCapacity。
-func PickSandboxTarget(cands []SandboxCandidate) (string, error) {
+// SandboxLimits 是沙箱目标上单个实例的资源上限（0 为该项不限）。
+type SandboxLimits struct {
+	MaxCPUMillis, MaxMemoryBytes, MaxDiskBytes int64
+}
+
+// SandboxSpec 是待调度实例的资源规格。
+type SandboxSpec struct {
+	CPUMillis, MemoryBytes, DiskBytes int64
+}
+
+// Exceeded 返回规格超出上限的项（cpu / memory / disk），都满足时为空。
+func (l SandboxLimits) Exceeded(s SandboxSpec) []string {
+	var out []string
+	if l.MaxCPUMillis > 0 && s.CPUMillis > l.MaxCPUMillis {
+		out = append(out, "cpu")
+	}
+	if l.MaxMemoryBytes > 0 && s.MemoryBytes > l.MaxMemoryBytes {
+		out = append(out, "memory")
+	}
+	if l.MaxDiskBytes > 0 && s.DiskBytes > l.MaxDiskBytes {
+		out = append(out, "disk")
+	}
+	return out
+}
+
+// SandboxLimitsError 表示有可用的沙箱目标，但实例规格超出了它们全部的资源上限（M7-1）。它是 ErrNoCapacity 的一种
+// （errors.Is 成立），控制器据此给出具体原因。
+type SandboxLimitsError struct {
+	// Exceeded 是每个被排除目标超出的项（目标 ID → cpu / memory / disk）。
+	Exceeded map[string][]string
+}
+
+func (e *SandboxLimitsError) Error() string {
+	ids := make([]string, 0, len(e.Exceeded))
+	for id := range e.Exceeded {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	parts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		parts = append(parts, id+" ("+strings.Join(e.Exceeded[id], ", ")+")")
+	}
+	return "the instance class exceeds the per-instance resource limits of every available sandbox target: " + strings.Join(parts, "; ")
+}
+
+// Unwrap 让 errors.Is(err, ErrNoCapacity) 成立。
+func (e *SandboxLimitsError) Unwrap() error { return ErrNoCapacity }
+
+// PickSandboxTarget 选择凭据健康、未达并发限额且单实例资源上限容得下 spec 的沙箱目标，负载比例最低者优先（相同时按 ID）。
+// 没有可用目标时返回 ErrNoCapacity；可用目标都因资源上限被排除时返回 *SandboxLimitsError（同样满足 ErrNoCapacity）。
+func PickSandboxTarget(cands []SandboxCandidate, spec SandboxSpec) (string, error) {
 	best := -1
+	var exceeded map[string][]string
 	for i, c := range cands {
 		if !c.Healthy || c.MaxConcurrency <= 0 || c.Running >= c.MaxConcurrency {
+			continue
+		}
+		if over := c.Limits.Exceeded(spec); len(over) > 0 {
+			if exceeded == nil {
+				exceeded = map[string][]string{}
+			}
+			exceeded[c.TargetID] = over
 			continue
 		}
 		if best < 0 {
@@ -422,6 +482,9 @@ func PickSandboxTarget(cands []SandboxCandidate) (string, error) {
 		}
 	}
 	if best < 0 {
+		if exceeded != nil {
+			return "", &SandboxLimitsError{Exceeded: exceeded}
+		}
 		return "", ErrNoCapacity
 	}
 	return cands[best].TargetID, nil

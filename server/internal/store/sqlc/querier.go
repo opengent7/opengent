@@ -663,7 +663,8 @@ type Querier interface {
 	// 调度候选中的平台资源池节点（M6 R）：已分配资源跨租户汇总（app_pool_node_allocated）。target_ids 已按租户的分配过滤；
 	// 资源池只接入 Agent 模式的机器，没有模式 B 的集群凭据。调用方先对这些目标加咨询锁。
 	ListSchedulablePoolNodes(ctx context.Context, arg ListSchedulablePoolNodesParams) ([]ListSchedulablePoolNodesRow, error)
-	// 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）。
+	// 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）；驱动、托管方式、选项与
+	// 最近一次校验结果用于计算单实例资源上限（M7-1）。
 	ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error)
 	// 定时快照的候选（平台作用域的系统任务，跨租户）：运行中、休眠或停止，创建已超过最短间隔。是否到期由调用方按生效策略判定。
 	ListScheduledSnapshotCandidates(ctx context.Context, arg ListScheduledSnapshotCandidatesParams) ([]AgentInstance, error)

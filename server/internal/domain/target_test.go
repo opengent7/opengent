@@ -89,7 +89,31 @@ func TestSandboxTargetValidation(t *testing.T) {
 		{"self-hosted opensandbox", nil, ok, nil},
 		{"saas e2b", nil, saas, nil},
 		{"self-hosted e2b", func(s *SandboxTarget) { s.Hosting = "self-hosted" }, saas, nil},
-		{"unknown driver", func(s *SandboxTarget) { s.Driver = "vercel" }, ok, ErrInvalidSandboxDriver},
+		{"unknown driver", func(s *SandboxTarget) { s.Driver = "modal" }, ok, ErrInvalidSandboxDriver},
+		{"vercel saas", func(s *SandboxTarget) {
+			s.Driver, s.Endpoint, s.Options = "vercel", "https://api.vercel.com", map[string]string{"team_id": "team_abc", "project_id": "prj_def"}
+		}, saas, nil},
+		{"vercel self-hosted", func(s *SandboxTarget) {
+			s.Driver, s.Hosting, s.Endpoint, s.Options = "vercel", "self-hosted", "https://api.vercel.com", map[string]string{"team_id": "t", "project_id": "p"}
+		}, saas, ErrInvalidSandboxHosting},
+		{"vercel without project", func(s *SandboxTarget) {
+			s.Driver, s.Endpoint, s.Options = "vercel", "https://api.vercel.com", map[string]string{"team_id": "team_abc"}
+		}, saas, ErrInvalidSandboxOptions},
+		{"vercel over http", func(s *SandboxTarget) {
+			s.Driver, s.Endpoint, s.Options = "vercel", "http://10.0.0.5", map[string]string{"team_id": "t", "project_id": "p"}
+		}, saas, ErrSandboxSaaSPlainHTTP},
+		{"daytona without region", func(s *SandboxTarget) { s.Driver, s.Endpoint = "daytona", "https://app.daytona.io/api" }, saas, nil},
+		{"daytona with region", func(s *SandboxTarget) {
+			s.Driver, s.Endpoint, s.Options = "daytona", "https://app.daytona.io/api", map[string]string{"region": "eu"}
+		}, saas, nil},
+		{"daytona with a vercel option", func(s *SandboxTarget) {
+			s.Driver, s.Endpoint, s.Options = "daytona", "https://app.daytona.io/api", map[string]string{"team_id": "t"}
+		}, saas, ErrInvalidSandboxOptions},
+		{"options for e2b", func(s *SandboxTarget) { s.Options = map[string]string{"region": "us"} }, saas, ErrInvalidSandboxOptions},
+		{"empty options for opensandbox", func(s *SandboxTarget) { s.Options = map[string]string{} }, ok, nil},
+		{"option value with a newline", func(s *SandboxTarget) {
+			s.Driver, s.Endpoint, s.Options = "daytona", "https://app.daytona.io/api", map[string]string{"region": "eu\nx"}
+		}, saas, ErrInvalidSandboxOptions},
 		{"opensandbox as saas", func(s *SandboxTarget) { s.Hosting = "saas" }, ok, ErrInvalidSandboxHosting},
 		{"saas without acknowledgement", func(s *SandboxTarget) { s.Acknowledged = false }, saas, ErrSandboxSaaSLabels},
 		{"saas without region", func(s *SandboxTarget) { s.Region = " " }, saas, ErrSandboxSaaSLabels},
@@ -154,5 +178,41 @@ func TestNonPublicIP(t *testing.T) {
 	}
 	if !errors.Is(ValidatePlatformEntry("Relay"), ErrInvalidPlatformEntry) {
 		t.Error("platform entries are case sensitive")
+	}
+}
+
+func TestSandboxHostingsAndOptions(t *testing.T) {
+	for driver, want := range map[string][]string{
+		"opensandbox": {"self-hosted"}, "e2b": {"self-hosted", "saas"}, "vercel": {"saas"}, "daytona": {"saas"}, "modal": nil,
+	} {
+		got := SandboxHostings(driver)
+		if len(got) != len(want) {
+			t.Fatalf("SandboxHostings(%s) = %v, want %v", driver, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("SandboxHostings(%s) = %v, want %v", driver, got, want)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		driver string
+		opts   map[string]string
+		ok     bool
+	}{
+		{"vercel", map[string]string{"team_id": "team_1", "project_id": "prj_1"}, true},
+		{"vercel", map[string]string{"team_id": "team_1", "project_id": "prj_1", "token": "x"}, false},
+		{"vercel", map[string]string{"team_id": "", "project_id": "prj_1"}, false},
+		{"vercel", map[string]string{"team_id": "team 1", "project_id": "prj_1"}, false},
+		{"daytona", nil, true},
+		{"daytona", map[string]string{"region": "us"}, true},
+		{"daytona", map[string]string{"region": string(make([]byte, 101))}, false},
+		{"e2b", nil, true},
+		{"opensandbox", map[string]string{"x": "y"}, false},
+		{"modal", nil, false},
+	} {
+		if err := ValidateSandboxOptions(tc.driver, tc.opts); (err == nil) != tc.ok {
+			t.Errorf("ValidateSandboxOptions(%s, %v) = %v, want ok=%v", tc.driver, tc.opts, err, tc.ok)
+		}
 	}
 }

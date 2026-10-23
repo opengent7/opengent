@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -55,6 +56,7 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 		if sb.PlatformEntry != nil {
 			in.Sandbox.PlatformEntry = string(*sb.PlatformEntry)
 		}
+		in.Sandbox.Options = sandboxOptionsIn(sb.Options)
 	}
 	v, err := a.Targets.Create(ctx, in)
 	if err != nil {
@@ -273,7 +275,8 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			Region: sb.Region, DataProcessor: sb.DataProcessor, MaxConcurrency: int(sb.MaxConcurrency),
 			RunningInstances: int(sb.RunningInstances), KeyLast4: sb.KeyLast4, EgressPolicy: gen.SandboxTargetConfigEgressPolicy(sb.EgressPolicy),
 			PlatformEntry: gen.SandboxPlatformEntry(sb.PlatformEntry), RelayAvailable: sb.RelayAvailable,
-			InstancesOnOtherEntry: int(sb.InstancesOnOtherEntry),
+			InstancesOnOtherEntry: int(sb.InstancesOnOtherEntry), Options: sandboxOptionsDTO(sb.Options),
+			Capabilities: sandboxCapabilitiesDTO(sb.Capabilities), Limits: sandboxLimitsDTO(sb.Limits),
 		}
 		if sb.Check != nil {
 			c := sandboxCheckDTO(*sb.Check)
@@ -309,7 +312,47 @@ func sandboxCheckDTO(c provider.SandboxCheck) gen.SandboxCheck {
 		}
 		out.Warnings = &ws
 	}
+	if c.Limits != nil {
+		l := sandboxLimitsDTO(*c.Limits)
+		out.Limits = &l
+	}
 	return out
+}
+
+// sandboxOptionsIn 把请求中的驱动选项转为键值（空值不保存）；按驱动的校验在 domain。
+func sandboxOptionsIn(o *gen.SandboxTargetOptions) map[string]string {
+	out := map[string]string{}
+	if o == nil {
+		return out
+	}
+	for k, v := range map[string]*string{"team_id": o.TeamId, "project_id": o.ProjectId, "region": o.Region} {
+		if v != nil && *v != "" {
+			out[k] = *v
+		}
+	}
+	return out
+}
+
+func sandboxOptionsDTO(opts map[string]string) gen.SandboxTargetOptions {
+	get := func(k string) *string {
+		if v, ok := opts[k]; ok {
+			return &v
+		}
+		return nil
+	}
+	return gen.SandboxTargetOptions{TeamId: get("team_id"), ProjectId: get("project_id"), Region: get("region")}
+}
+
+func sandboxCapabilitiesDTO(c provider.Capabilities) gen.SandboxCapabilities {
+	return gen.SandboxCapabilities{
+		Persistence: gen.SandboxCapabilitiesPersistence(c.Persistence), Hibernate: gen.SandboxCapabilitiesHibernate(c.Hibernate),
+		Egress: gen.SandboxCapabilitiesEgress(c.Egress), Hosting: c.Hosting, UserIsolation: c.UserIsolation, CustomImage: c.CustomImage,
+		MaxRunSeconds: int64(c.MaxRun / time.Second),
+	}
+}
+
+func sandboxLimitsDTO(l provider.ResourceLimits) gen.SandboxResourceLimits {
+	return gen.SandboxResourceLimits{MaxCpuMillis: l.MaxCPUMillis, MaxMemoryBytes: l.MaxMemoryBytes, MaxDiskBytes: l.MaxDiskBytes}
 }
 
 func sandboxCredentialDTO(v *service.SandboxCredentialView) gen.SandboxCredential {
@@ -324,7 +367,10 @@ func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRe
 	}
 	out := gen.SandboxDriverList{Items: []gen.SandboxDriver{}, RelayAvailable: a.Targets.RelayAvailable()}
 	for _, d := range drivers {
-		item := gen.SandboxDriver{Driver: gen.SandboxDriverDriver(d.Driver), Hosting: []gen.SandboxDriverHosting{}}
+		item := gen.SandboxDriver{
+			Driver: gen.SandboxDriverDriver(d.Driver), Hosting: []gen.SandboxDriverHosting{},
+			Capabilities: sandboxCapabilitiesDTO(d.Capabilities), Limits: sandboxLimitsDTO(d.Limits),
+		}
 		for _, h := range d.Hosting {
 			item.Hosting = append(item.Hosting, gen.SandboxDriverHosting(h))
 		}

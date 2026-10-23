@@ -31,10 +31,35 @@ type Provider interface {
 	Capabilities() provider.Capabilities
 }
 
+// TargetCapabilities 由能力因目标而异的 Provider 实现（M7-1：sandbox.Router 按目标的驱动与配置回答）。Provider.Capabilities
+// 只是目标家族的共同能力；需要按目标判断的地方（用户隔离、机器详情、单次运行上限）用 capabilitiesFor。
+type TargetCapabilities interface {
+	CapabilitiesFor(ctx context.Context, inst provider.Instance) (provider.Capabilities, error)
+}
+
 var (
-	_ Provider = (*node.Provider)(nil)
-	_ Provider = (*sandbox.Router)(nil)
+	_ Provider           = (*node.Provider)(nil)
+	_ Provider           = (*sandbox.Router)(nil)
+	_ TargetCapabilities = (*sandbox.Router)(nil)
 )
+
+// capabilitiesFor 返回实例所在目标的能力：Provider 能按目标回答时用目标的能力；读取目标失败时退回家族能力，并按最严处理
+// 用户隔离（UserIsolation=false：不注入租户 / 项目级密钥，模型 Key 只能代换）。
+func (c *Controller) capabilitiesFor(ctx context.Context, inst sqlc.AgentInstance) provider.Capabilities {
+	p := c.providerFor(ctx, inst)
+	tc, ok := p.(TargetCapabilities)
+	if !ok || !inst.TargetID.Valid {
+		return p.Capabilities()
+	}
+	caps, err := tc.CapabilitiesFor(ctx, instanceRef(inst))
+	if err != nil {
+		c.o.Logger.WarnContext(ctx, "load target capabilities; treating user isolation as unavailable", "instance_id", inst.ID,
+			"target_id", inst.TargetID.String, "error", err)
+		caps = p.Capabilities()
+		caps.UserIsolation = false
+	}
+	return caps
+}
 
 // providerFor 返回实例所在目标的 Provider。未配置 Options.ProviderFor 时，所有实例使用 Options.Nodes 包装的节点型实现。
 func (c *Controller) providerFor(ctx context.Context, inst sqlc.AgentInstance) Provider {

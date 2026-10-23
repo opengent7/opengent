@@ -22,10 +22,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-// SandboxDriver 是沙箱平台驱动在目标管理中需要的能力（M2 U5）：用平台账号的 API Key 校验连通性与授权。
-// 只有通过 Provider 一致性测试的驱动才注册（需求文档 §8.8.3 第 8 点）。
+// SandboxDriver 是沙箱平台驱动在目标管理中需要的能力（M2 U5；M7-1）：驱动的默认能力，以及用目标的 Endpoint、选项与
+// 平台账号的 API Key 校验连通性、授权与账号条件。只有通过 Provider 一致性测试的驱动才注册（需求文档 §8.8.3 第 8 点）。
+// 驱动可以另外实现 sandbox.Limits（单实例资源上限）。
 type SandboxDriver interface {
-	Check(ctx context.Context, endpoint, apiKey string) provider.SandboxCheck
+	Capabilities() provider.Capabilities
+	Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck
 }
 
 // SetSandboxDrivers 注册可用的沙箱平台驱动（应用组装时注入；键为驱动名）。
@@ -44,12 +46,83 @@ type SandboxTargetView struct {
 	RelayAvailable bool
 	// InstancesOnOtherEntry 是仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）。
 	InstancesOnOtherEntry int64
+	// Options 是按驱动校验的非机密选项（M7-1）。
+	Options map[string]string
+	// Capabilities 是目标的能力（sandbox.CapabilitiesFor；驱动未注册时为沙箱家族的默认能力）。
+	Capabilities provider.Capabilities
+	// Limits 是目标上单个实例的资源上限（驱动声明与最近一次校验读到的账号上限中较严者；0 为不限）。
+	Limits provider.ResourceLimits
 }
 
-// SandboxDriverView 是可用的驱动与当前租户可用的托管方式。
+// SandboxDriverView 是可用的驱动、当前租户可用的托管方式，以及驱动的默认能力与声明的资源上限（接入向导据此标注）。
 type SandboxDriverView struct {
-	Driver  string
-	Hosting []string
+	Driver       string
+	Hosting      []string
+	Capabilities provider.Capabilities
+	Limits       provider.ResourceLimits
+}
+
+// unregisteredDriver 代替未注册驱动计算能力（例如驱动被下线后的旧目标）：只有沙箱家族的默认能力。
+type unregisteredDriver struct{ sandbox.Driver }
+
+func (unregisteredDriver) Capabilities() provider.Capabilities { return provider.Capabilities{} }
+
+// sandboxDriverFor 返回目标驱动在 sandbox 包中的形态，用于计算能力与上限。
+func (s *TargetService) sandboxDriverFor(driver string) sandbox.Driver {
+	if d, ok := s.sandboxDrivers[driver].(sandbox.Driver); ok {
+		return d
+	}
+	if d, ok := s.sandboxDrivers[driver]; ok {
+		return capsOnly{d}
+	}
+	return unregisteredDriver{}
+}
+
+// capsOnly 让只实现 SandboxDriver 的驱动（测试替身）参与能力计算；资源上限按 sandbox.Limits 判断。
+type capsOnly struct{ SandboxDriver }
+
+func (c capsOnly) Ensure(context.Context, sandbox.Target, provider.EnsureRequest) error {
+	return errors.ErrUnsupported
+}
+
+func (c capsOnly) Stop(context.Context, sandbox.Target, provider.StopRequest) error {
+	return errors.ErrUnsupported
+}
+
+func (c capsOnly) Delete(context.Context, sandbox.Target, provider.DeleteRequest) error {
+	return errors.ErrUnsupported
+}
+
+// Limits 转发到被包装驱动的 sandbox.Limits（没有时不限）。
+func (c capsOnly) Limits(t sandbox.Target) provider.ResourceLimits {
+	if l, ok := c.SandboxDriver.(sandbox.Limits); ok {
+		return l.Limits(t)
+	}
+	return provider.ResourceLimits{}
+}
+
+// sandboxConfigTarget 把目标配置转换为驱动使用的 sandbox.Target（apiKey 可为空：只计算能力与上限时不需要）。
+func sandboxConfigTarget(cfg sqlc.TargetSandboxConfig, apiKey string) sandbox.Target {
+	return sandbox.Target{
+		ID: cfg.TargetID, TenantID: cfg.TenantID, Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint, APIKey: apiKey,
+		Options: sandboxOptions(cfg.Options), SandboxURL: cfg.SandboxUrl, ClusterEgress: cfg.EgressPolicy == domain.SandboxEgressCluster,
+	}
+}
+
+// sandboxOptions 解码保存的选项（无法解码时视为没有选项：写入前已按驱动校验）。
+func sandboxOptions(raw []byte) map[string]string {
+	opts := map[string]string{}
+	_ = json.Unmarshal(raw, &opts)
+	return opts
+}
+
+// checkedLimits 返回最近一次校验从平台账号读到的资源上限（没有时为 nil）。
+func checkedLimits(raw []byte) *provider.ResourceLimits {
+	var c provider.SandboxCheck
+	if json.Unmarshal(raw, &c) != nil {
+		return nil
+	}
+	return c.Limits
 }
 
 // SandboxCredentialView 是沙箱平台凭据摘要。
@@ -83,7 +156,8 @@ func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriver
 					hostings = append(hostings, h)
 				}
 			}
-			out = append(out, SandboxDriverView{Driver: name, Hosting: hostings})
+			d, t := s.sandboxDriverFor(name), sandbox.Target{Driver: name}
+			out = append(out, SandboxDriverView{Driver: name, Hosting: hostings, Capabilities: sandbox.CapabilitiesFor(d, t), Limits: sandbox.LimitsFor(d, t, nil)})
 		}
 		return nil
 	})
@@ -105,11 +179,19 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 	if in.PlatformEntry == domain.PlatformEntryRelay && !s.install.RelayAvailable() {
 		return errRelayNotConfigured()
 	}
-	_, err := q.InsertTargetSandboxConfig(ctx, sqlc.InsertTargetSandboxConfigParams{
+	opts := in.Options
+	if opts == nil {
+		opts = map[string]string{}
+	}
+	optsJSON, err := json.Marshal(opts)
+	if err != nil {
+		return err
+	}
+	_, err = q.InsertTargetSandboxConfig(ctx, sqlc.InsertTargetSandboxConfigParams{
 		TargetID: targetID, TenantID: sc.tenantID, Driver: in.Driver, Hosting: in.Hosting, Endpoint: in.Endpoint,
 		Region: in.Region, DataProcessor: in.DataProcessor, MaxConcurrency: in.MaxConcurrency, CreatedBy: text(sc.userID),
 		SandboxUrl: in.SandboxURL, EgressPolicy: cmp.Or(in.EgressPolicy, domain.SandboxEgressSandbox),
-		PlatformEntry: cmp.Or(in.PlatformEntry, domain.PlatformEntryDirect),
+		PlatformEntry: cmp.Or(in.PlatformEntry, domain.PlatformEntryDirect), Options: optsJSON,
 	})
 	return err
 }
@@ -120,6 +202,9 @@ func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
 		return invalidArgument("sandbox", errors.New("sandbox configuration is required for sandbox targets"))
 	}
 	if err := in.Validate(); err != nil {
+		if errors.Is(err, domain.ErrInvalidSandboxOptions) {
+			return invalidArgument("sandbox.options", err)
+		}
 		return invalidArgument("sandbox", err)
 	}
 	if _, ok := s.sandboxDrivers[in.Driver]; !ok {
@@ -152,9 +237,11 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	if err != nil {
 		return err
 	}
+	d, st := s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")
 	sv := &SandboxTargetView{
 		TargetSandboxConfig: cfg, RunningInstances: running, Templates: templates, RelayAvailable: s.install.RelayAvailable(),
-		InstancesOnOtherEntry: other,
+		InstancesOnOtherEntry: other, Options: st.Options, Capabilities: sandbox.CapabilitiesFor(d, st),
+		Limits: sandbox.LimitsFor(d, st, checkedLimits(cfg.CheckResult)),
 	}
 	if cfg.CheckedAt.Valid {
 		var c provider.SandboxCheck
@@ -196,7 +283,7 @@ func (s *TargetService) checkSandbox(ctx context.Context, cfg sqlc.TargetSandbox
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res := d.Check(cctx, cfg.Endpoint, apiKey)
+	res := d.Check(cctx, sandboxConfigTarget(cfg, apiKey))
 	res.CheckedAt = s.clock.Now()
 	res.Warnings = s.entryWarnings(ctx, cfg)
 	return res
@@ -398,8 +485,5 @@ func (s *TargetService) SandboxTarget(ctx context.Context, tenantID, targetID st
 	if err != nil {
 		return sandbox.Target{}, fmt.Errorf("decrypt sandbox credential of %s: %w", targetID, err)
 	}
-	return sandbox.Target{
-		ID: targetID, TenantID: tenantID, Driver: cfg.Driver, Endpoint: cfg.Endpoint, APIKey: string(key), SandboxURL: cfg.SandboxUrl,
-		ClusterEgress: cfg.EgressPolicy == domain.SandboxEgressCluster,
-	}, nil
+	return sandboxConfigTarget(cfg, string(key)), nil
 }

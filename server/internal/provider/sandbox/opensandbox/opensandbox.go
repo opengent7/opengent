@@ -149,9 +149,9 @@ func notFound(err error) bool {
 	return errors.As(err, &e) && e.Status == http.StatusNotFound
 }
 
-// Check 实现 sandbox.Driver：列出沙箱以校验 Endpoint 与 API Key。
-func (d *Driver) Check(ctx context.Context, endpoint, apiKey string) provider.SandboxCheck {
-	err := d.do(ctx, sandbox.Target{Endpoint: endpoint, APIKey: apiKey}, http.MethodGet, "/sandboxes?pageSize=1", nil, nil)
+// Check 实现 sandbox.Driver：列出沙箱以校验 Endpoint 与 API Key（自托管平台的资源上限由部署决定，不报告）。
+func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
+	err := d.do(ctx, t, http.MethodGet, "/sandboxes?pageSize=1", nil, nil)
 	var e *apiError
 	switch {
 	case err == nil:
