@@ -240,6 +240,8 @@ from .instance_class_list import InstanceClassList
 from .instance_class_sandbox_level import InstanceClassSandboxLevel
 from .instance_desired_state import InstanceDesiredState
 from .instance_ide import InstanceIde
+from .instance_image_warning import InstanceImageWarning
+from .instance_image_warning_code import InstanceImageWarningCode
 from .instance_list import InstanceList
 from .instance_operation import InstanceOperation
 from .instance_resources import InstanceResources
@@ -262,6 +264,7 @@ from .k8s_credential_check import K8SCredentialCheck
 from .k8s_credential_input import K8SCredentialInput
 from .k8s_credential_input_kind import K8SCredentialInputKind
 from .k8s_credential_kind import K8SCredentialKind
+from .k8s_credential_warning import K8SCredentialWarning
 from .keep_awake_request import KeepAwakeRequest
 from .lifecycle_policy import LifecyclePolicy
 from .lifecycle_policy_level import LifecyclePolicyLevel
@@ -586,6 +589,7 @@ from .tenant_image_policy_view import TenantImagePolicyView
 from .tenant_image_policy_view_scan_block_severity import (
     TenantImagePolicyViewScanBlockSeverity,
 )
+from .tenant_image_quota import TenantImageQuota
 from .tenant_list import TenantList
 from .tenant_member import TenantMember
 from .tenant_member_list import TenantMemberList
@@ -890,6 +894,8 @@ __all__ = (
     "InstanceClassSandboxLevel",
     "InstanceDesiredState",
     "InstanceIde",
+    "InstanceImageWarning",
+    "InstanceImageWarningCode",
     "InstanceList",
     "InstanceOperation",
     "InstanceResources",
@@ -912,6 +918,7 @@ __all__ = (
     "K8SCredentialInput",
     "K8SCredentialInputKind",
     "K8SCredentialKind",
+    "K8SCredentialWarning",
     "KeepAwakeRequest",
     "LifecyclePolicy",
     "LifecyclePolicyLevel",
@@ -1218,6 +1225,7 @@ __all__ = (
     "TenantImagePolicyScanBlockSeverity",
     "TenantImagePolicyView",
     "TenantImagePolicyViewScanBlockSeverity",
+    "TenantImageQuota",
     "TenantList",
     "TenantMember",
     "TenantMemberList",

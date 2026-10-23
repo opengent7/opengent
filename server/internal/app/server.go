@@ -402,6 +402,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	targets := service.NewTargetService(db, rec, clk, install, lc.Queue)
 	targets.SetK8sCredentials(box)
 	targets.SetNotifier(notifier, logger.With("component", "targets"))
+	// K8s 凭据告警 custom_image_pull_secret 只影响自定义镜像：构建服务关闭时不通知（告警仍写审计、仍在接口中返回，第 86 项）。
+	targets.SetCustomImagesEnabled(buildOn)
 	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点；M2 U6 起）。
 	lc.Sandboxes.Lookup = targets.SandboxTarget
 	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点）：OpenSandbox（M2 U6）。实例只能访问
@@ -464,6 +466,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	sso := service.NewSSOService(db, rec, box, authSvc,
 		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment)
 	sso.SetIDPEndpoints(idpEndpoints(cfg.IDP))
+	quotas := service.NewQuotaService(db, rec)
+	quotas.SetClock(clk)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
@@ -479,6 +483,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Notifications: service.NewNotificationService(db, rec, clk),
 		SSO:           sso,
 		PublicURL:     cfg.HTTP.PublicURL,
+		Translator:    tr,
 		Targets:       targets,
 		Instances:     instances,
 
@@ -491,7 +496,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		CustomImages:      customImages,
 		Registry:          registrySvc,
 		InstanceClasses:   service.NewInstanceClassService(db, rec),
-		Quotas:            service.NewQuotaService(db, rec),
+		Quotas:            quotas,
 		AuditLogs:         service.NewAuditLogService(db, rec),
 		BrandAssets:       service.NewBrandAssetService(db),
 		Events:            service.NewEventService(db, bus, logger),

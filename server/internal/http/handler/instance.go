@@ -103,7 +103,7 @@ func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObj
 	}
 	f := service.InstanceFilter{
 		Scope: scope, ProjectID: deref(req.Params.ProjectId), OwnerID: deref(req.Params.OwnerId),
-		TargetID: deref(req.Params.TargetId), Query: deref(req.Params.Q),
+		TargetID: deref(req.Params.TargetId), CustomImageID: deref(req.Params.CustomImageId), Query: deref(req.Params.Q),
 	}
 	if req.Params.State != nil {
 		for _, st := range *req.Params.State {
@@ -248,6 +248,14 @@ func instanceDTO(i sqlc.AgentInstance) gen.Instance {
 	if p, err := domain.ParsePendingImage(i.PendingImage); err == nil && p != nil {
 		raw, _ := json.Marshal(p.CustomImageID)
 		out.PendingImage = &gen.PendingInstanceImage{CustomImageId: raw}
+	}
+	if w, err := domain.ParseImageWarning(i.ImageWarning); err == nil && w != nil {
+		out.ImageWarning = &gen.InstanceImageWarning{
+			Code: gen.InstanceImageWarningCode(w.Code), CustomImageId: w.CustomImageID, Reason: w.Reason, OccurredAt: w.OccurredAt.UTC(),
+		}
+		if w.RuntimeVersionID != "" {
+			out.ImageWarning.RuntimeVersionId = &w.RuntimeVersionID
+		}
 	}
 	if i.TargetID.Valid {
 		out.TargetId = &i.TargetID.String

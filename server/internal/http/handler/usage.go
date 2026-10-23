@@ -35,7 +35,7 @@ func usageMetricsDTO(m service.UsageMetrics) gen.UsageMetrics {
 	return gen.UsageMetrics{
 		InstanceRunningSeconds: m.InstanceRunningSeconds, VcpuSeconds: m.VCPUSeconds,
 		MemoryGibSeconds: m.MemoryGiBSeconds, StorageGibHours: m.StorageGiBHours, WakeCount: m.WakeCount,
-		SnapshotStorageGibHours: m.SnapshotStorageGiBHours,
+		SnapshotStorageGibHours: m.SnapshotStorageGiBHours, ImageBuildSeconds: m.ImageBuildSeconds, ImageStorageGibHours: m.ImageStorageGiBHours,
 	}
 }
 

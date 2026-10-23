@@ -21,6 +21,7 @@ def _get_kwargs(
     state: Union[Unset, list[ListInstancesStateItem]] = UNSET,
     owner_id: Union[Unset, str] = UNSET,
     target_id: Union[Unset, str] = UNSET,
+    custom_image_id: Union[Unset, str] = UNSET,
     q: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
@@ -59,6 +60,8 @@ def _get_kwargs(
     params["owner_id"] = owner_id
 
     params["target_id"] = target_id
+
+    params["custom_image_id"] = custom_image_id
 
     params["q"] = q
 
@@ -132,6 +135,7 @@ def sync_detailed(
     state: Union[Unset, list[ListInstancesStateItem]] = UNSET,
     owner_id: Union[Unset, str] = UNSET,
     target_id: Union[Unset, str] = UNSET,
+    custom_image_id: Union[Unset, str] = UNSET,
     q: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
@@ -139,9 +143,9 @@ def sync_detailed(
     """ 实例列表
 
      默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-    项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+    项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器、自定义镜像筛选，
     `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
-    错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+    错误码：`NOT_FOUND`（租户、项目或自定义镜像）、`INVALID_ARGUMENT`。
 
     Args:
         page_size (Union[Unset, int]):  Default: 50.
@@ -151,6 +155,7 @@ def sync_detailed(
         state (Union[Unset, list[ListInstancesStateItem]]):
         owner_id (Union[Unset, str]):  Example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7.
         target_id (Union[Unset, str]):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        custom_image_id (Union[Unset, str]):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.
         q (Union[Unset, str]):  Example: acme.
         x_open_gent_tenant (str):  Example: acme.
 
@@ -171,6 +176,7 @@ project_id=project_id,
 state=state,
 owner_id=owner_id,
 target_id=target_id,
+custom_image_id=custom_image_id,
 q=q,
 x_open_gent_tenant=x_open_gent_tenant,
 
@@ -192,6 +198,7 @@ def sync(
     state: Union[Unset, list[ListInstancesStateItem]] = UNSET,
     owner_id: Union[Unset, str] = UNSET,
     target_id: Union[Unset, str] = UNSET,
+    custom_image_id: Union[Unset, str] = UNSET,
     q: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
@@ -199,9 +206,9 @@ def sync(
     """ 实例列表
 
      默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-    项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+    项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器、自定义镜像筛选，
     `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
-    错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+    错误码：`NOT_FOUND`（租户、项目或自定义镜像）、`INVALID_ARGUMENT`。
 
     Args:
         page_size (Union[Unset, int]):  Default: 50.
@@ -211,6 +218,7 @@ def sync(
         state (Union[Unset, list[ListInstancesStateItem]]):
         owner_id (Union[Unset, str]):  Example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7.
         target_id (Union[Unset, str]):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        custom_image_id (Union[Unset, str]):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.
         q (Union[Unset, str]):  Example: acme.
         x_open_gent_tenant (str):  Example: acme.
 
@@ -232,6 +240,7 @@ project_id=project_id,
 state=state,
 owner_id=owner_id,
 target_id=target_id,
+custom_image_id=custom_image_id,
 q=q,
 x_open_gent_tenant=x_open_gent_tenant,
 
@@ -247,6 +256,7 @@ async def asyncio_detailed(
     state: Union[Unset, list[ListInstancesStateItem]] = UNSET,
     owner_id: Union[Unset, str] = UNSET,
     target_id: Union[Unset, str] = UNSET,
+    custom_image_id: Union[Unset, str] = UNSET,
     q: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
@@ -254,9 +264,9 @@ async def asyncio_detailed(
     """ 实例列表
 
      默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-    项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+    项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器、自定义镜像筛选，
     `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
-    错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+    错误码：`NOT_FOUND`（租户、项目或自定义镜像）、`INVALID_ARGUMENT`。
 
     Args:
         page_size (Union[Unset, int]):  Default: 50.
@@ -266,6 +276,7 @@ async def asyncio_detailed(
         state (Union[Unset, list[ListInstancesStateItem]]):
         owner_id (Union[Unset, str]):  Example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7.
         target_id (Union[Unset, str]):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        custom_image_id (Union[Unset, str]):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.
         q (Union[Unset, str]):  Example: acme.
         x_open_gent_tenant (str):  Example: acme.
 
@@ -286,6 +297,7 @@ project_id=project_id,
 state=state,
 owner_id=owner_id,
 target_id=target_id,
+custom_image_id=custom_image_id,
 q=q,
 x_open_gent_tenant=x_open_gent_tenant,
 
@@ -307,6 +319,7 @@ async def asyncio(
     state: Union[Unset, list[ListInstancesStateItem]] = UNSET,
     owner_id: Union[Unset, str] = UNSET,
     target_id: Union[Unset, str] = UNSET,
+    custom_image_id: Union[Unset, str] = UNSET,
     q: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
@@ -314,9 +327,9 @@ async def asyncio(
     """ 实例列表
 
      默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-    项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+    项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器、自定义镜像筛选，
     `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
-    错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+    错误码：`NOT_FOUND`（租户、项目或自定义镜像）、`INVALID_ARGUMENT`。
 
     Args:
         page_size (Union[Unset, int]):  Default: 50.
@@ -326,6 +339,7 @@ async def asyncio(
         state (Union[Unset, list[ListInstancesStateItem]]):
         owner_id (Union[Unset, str]):  Example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7.
         target_id (Union[Unset, str]):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
+        custom_image_id (Union[Unset, str]):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.
         q (Union[Unset, str]):  Example: acme.
         x_open_gent_tenant (str):  Example: acme.
 
@@ -347,6 +361,7 @@ project_id=project_id,
 state=state,
 owner_id=owner_id,
 target_id=target_id,
+custom_image_id=custom_image_id,
 q=q,
 x_open_gent_tenant=x_open_gent_tenant,
 

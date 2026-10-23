@@ -88,6 +88,23 @@ type Limits struct {
 	CPUCores         *int64 `json:"cpu_cores,omitempty"`
 	MemoryGiB        *int64 `json:"memory_gib,omitempty"`
 	StorageGiB       *int64 `json:"storage_gib,omitempty"`
+	// CustomImages 只用于租户与项目（plan-custom-images.md 5.3）：租户级为全部镜像数（来自套餐），项目级为该项目的项目自用
+	// 镜像数。成员配额不接受该项（ValidateMember）。
+	CustomImages *int64 `json:"custom_images,omitempty"`
+}
+
+// ErrMemberCustomImages 表示成员配额中设置了只用于租户与项目的 custom_images。
+var ErrMemberCustomImages = fmt.Errorf("%w: custom_images is a tenant and project quota, not a member quota", ErrInvalidQuotas)
+
+// ValidateMember 校验成员配额（成员单独配额与成员默认配额）：除 Validate 外不能设置 custom_images。
+func (l Limits) ValidateMember() error {
+	if err := l.Validate(); err != nil {
+		return err
+	}
+	if l.CustomImages != nil {
+		return ErrMemberCustomImages
+	}
+	return nil
 }
 
 // ParseLimits 解析配额 JSON，拒绝未知键与负数；空输入视为不限制。
@@ -136,12 +153,21 @@ func (l *Limits) fields() map[string]**int64 {
 	return map[string]**int64{
 		"instances": &l.Instances, "running_instances": &l.RunningInstances,
 		"cpu_cores": &l.CPUCores, "memory_gib": &l.MemoryGiB, "storage_gib": &l.StorageGiB,
+		"custom_images": &l.CustomImages,
 	}
 }
 
 // TenantLimits 返回租户级上限。
 func (q Quotas) TenantLimits() Limits {
-	return Limits{Instances: q.Instances, RunningInstances: q.RunningInstances, CPUCores: q.CPUCores, MemoryGiB: q.MemoryGiB, StorageGiB: q.StorageGiB}
+	return Limits{
+		Instances: q.Instances, RunningInstances: q.RunningInstances, CPUCores: q.CPUCores, MemoryGiB: q.MemoryGiB, StorageGiB: q.StorageGiB,
+		CustomImages: q.CustomImages,
+	}
+}
+
+// CustomImageLimitExceeded 判断再创建一个镜像是否超出上限（limit 为 nil 表示不限制）。
+func CustomImageLimitExceeded(count int64, limit *int64) bool {
+	return limit != nil && count >= *limit
 }
 
 // MemberDefaults 返回套餐（与超级管理员覆盖）给出的成员默认配额。

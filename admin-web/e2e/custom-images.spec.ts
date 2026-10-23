@@ -240,6 +240,76 @@ test.describe("custom images", () => {
     await expect(page.getByText("没有符合条件的构建")).toBeVisible();
   });
 
+  test("instances using an image come from the server filter; a fallback explains its reason", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    const images = await mockCustomImages(page);
+    const { image } = seedBlockedImage(images);
+    image.published_revision = 1;
+    const base = state.instances[0]!;
+    state.instances.push(
+      {
+        ...base,
+        id: "ins_img-user",
+        name: "img-user",
+        custom_image_id: image.id,
+        custom_image_build_id: "cib_ok",
+      },
+      {
+        ...base,
+        id: "ins_img-next",
+        name: "img-next",
+        pending_image: { custom_image_id: image.id },
+      },
+      {
+        ...base,
+        id: "ins_fell-back",
+        name: "fell-back",
+        image_warning: {
+          code: "custom_image_unavailable",
+          custom_image_id: image.id,
+          runtime_version_id: "rtv_2",
+          reason: "build_failed",
+          occurred_at: "2026-10-23T08:00:00Z",
+        },
+      },
+    );
+    // 使用中的实例：实例列表按 custom_image_id 筛选（服务端），不再在页面中扫描全部实例（第 81 项）。
+    const filtered = page.waitForRequest(
+      (r) => r.url().includes(`/instances?`) && r.url().includes(`custom_image_id=${image.id}`),
+    );
+    await page.goto(`./t/acme/config/custom-images/${image.id}?tab=instances`);
+    await filtered;
+    await expect(page.getByRole("link", { name: "img-user" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "img-next" })).toBeVisible();
+    await expect(page.getByText("下次启动换到该镜像")).toBeVisible();
+    await expect(page.getByRole("link", { name: "bob-dev" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "fell-back" })).toHaveCount(0);
+  });
+
+  test("project admins see why an instance fell back to the standard image", async ({ page }) => {
+    // 回退原因保存在实例上（image_warning），不能读审计日志的项目管理员也能看到（第 83 项）。
+    const state = await mockApi(page, { persona: "projectAdmin" });
+    const images = await mockCustomImages(page);
+    const { image } = seedBlockedImage(images);
+    state.instances.push({
+      ...state.instances[0]!,
+      id: "ins_fell-back",
+      name: "fell-back",
+      image_warning: {
+        code: "custom_image_unavailable",
+        custom_image_id: image.id,
+        runtime_version_id: "rtv_2",
+        reason: "build_failed",
+        occurred_at: "2026-10-23T08:00:00Z",
+      },
+    });
+    await page.goto("./t/acme/instances/ins_fell-back");
+    await expect(page.getByText("已回退到平台标准镜像")).toBeVisible();
+    await expect(page.getByText(/重建失败/)).toBeVisible();
+  });
+
   test("project admins see the menu but cannot create tenant-wide images", async ({ page }) => {
     await mockApi(page, { persona: "projectAdmin" });
     await mockCustomImages(page);

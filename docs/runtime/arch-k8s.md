@@ -1,7 +1,7 @@
 # K8s / K3s 执行目标
 
 > 状态：有效
-> 最后核对：2026-10-23（自定义镜像：模式 B 隧道组件写入 `og-registry` 的权限与凭据检查告警、Pod 的 `kubernetes.io/arch` 选择器）。此前 2026-10-18（M2 E3）
+> 最后核对：2026-10-24（凭据告警出现在 `K8sCredentialCheck.warnings`，通知只在开启构建服务时发送）。此前 2026-10-23（自定义镜像：模式 B 隧道组件写入 `og-registry` 的权限与凭据检查告警、Pod 的 `kubernetes.io/arch` 选择器）。此前 2026-10-18（M2 E3）
 > 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/cmd/operator/、server/internal/service/k8s_api.go、server/internal/service/target_k8s_health.go、server/internal/lifecycle/controller.go、deploy/helm/opengent-operator/
 
 需求来源：PRD §8.3；决策 D-051（Operator 接入）、D-060（API 直连）。集群侧的配置（RBAC、gVisor）与排障见 `ops-k8s-target.md`，接入步骤见 `guide-admin-tenant.md`，出站见 `arch-egress.md`"K8s / K3s 集群上的接入"，Provider 的统一语义见 `arch-provider.md`。
@@ -49,6 +49,6 @@ K8s / K3s 目标（`targets.type = kubernetes`）在模式 A 中由 Operator 接
 
 凭据健康检查（M2 B3）：`K8sAPIRunner` 对 `checked_at` 超过 2 分钟的凭据重新校验（并发最多 8 个集群，每个 30 秒超时），结果写入 `target_k8s_credentials.check_result` 与 `healthy`。`healthy=false` 的集群停止调和、不部署组件，调度查询 `ListSchedulableNodes` 排除它，目标状态由 `domain.APITargetStatus` 从 `ready` 降为 `not_ready`；隧道组件用自己的账号运行，已运行的 Pod 与端口访问不受影响。健康状态翻转时写系统审计 `k8sCredentialHealthChanged` 并给租户管理员发站内信与邮件（`k8s_credential_failed` / `k8s_credential_recovered`）；`RecordTargetK8sCredentialCheck` 在行锁下返回写入前的值，多个控制面副本只有翻转的那一次通知，校验期间凭据被更换时不写入。更换凭据时当前凭据健康而新凭据未通过校验，返回 `INVALID_ARGUMENT`（`details.check`），保留原凭据。
 
-凭据检查还给出不影响健康的告警（`check_result.warnings`，不改变 `healthy` 与目标状态）：`custom_image_pull_secret`——平台以 SubjectAccessReview 核对隧道组件（`system:serviceaccount:opengent-system:opengent-tunnel`）能否在任意命名空间 `create` / `patch` Secret `og-registry`。平台账号的 `subjectaccessreviews` `create` 只在清单中、不计入必需权限；清单早于它时 SubjectAccessReview 被拒绝，同样视为缺少权限（新旧清单这两项一起出现）。告警集合变化时写系统审计 `k8sCredentialWarningsChanged`，凭据健康而出现该告警时（含恢复健康后仍存在）给租户管理员发站内信与邮件 `k8s_custom_image_permission_missing`（要求重新执行 RBAC 清单；凭据不健康时只有失效通知，`service.newK8sWarnings`）；判定与健康翻转共用 `RecordTargetK8sCredentialCheck` 在行锁下返回的写入前结果。告警尚未出现在 `K8sCredentialCheck` 接口中（见 `plan-custom-images.md` CI7 行）。
+凭据检查还给出不影响健康的告警（`check_result.warnings`，不改变 `healthy` 与目标状态）：`custom_image_pull_secret`——平台以 SubjectAccessReview 核对隧道组件（`system:serviceaccount:opengent-system:opengent-tunnel`）能否在任意命名空间 `create` / `patch` Secret `og-registry`。平台账号的 `subjectaccessreviews` `create` 只在清单中、不计入必需权限；清单早于它时 SubjectAccessReview 被拒绝，同样视为缺少权限（新旧清单这两项一起出现）。告警集合变化时写系统审计 `k8sCredentialWarningsChanged`，凭据健康而出现该告警时（含恢复健康后仍存在）给租户管理员发站内信与邮件 `k8s_custom_image_permission_missing`（要求重新执行 RBAC 清单；凭据不健康时只有失效通知，`service.newK8sWarnings`）；通知只在平台开启了自定义镜像构建服务（`image_build.enabled` 且启用平台仓库，`TargetService.SetCustomImagesEnabled`）时发送，未开启时只写审计（待确认第 86 项：没有自定义镜像的平台不打扰租户管理员）。判定与健康翻转共用 `RecordTargetK8sCredentialCheck` 在行锁下返回的写入前结果。凭据接口（`getTargetK8sCredential` / `setTargetK8sCredential` / `verifyTargetK8sCredential`）的 `check.warnings` 返回 `{code, message, detail?}`：`message` 按 `Accept-Language` 本地化（`i18n` 键 `k8s_warning.<code>`），`detail` 是校验时的英文原文；Admin Web 机器详情的凭据卡片与接入向导显示它。
 
 自定义镜像按单一架构构建：控制面在 EnsureInstance 中带上构建的架构（`arch`，标准镜像为空），`Cluster.Ensure` 把它写成 `AgentInstance.spec.nodeSelector`（`kubernetes.io/arch`），共用的渲染写入 Pod 模板，因此混合架构集群中实例只会调度到与构建相同架构的节点（调度器按 Operator 上报的集群架构选择目标，见 `ops-image-build.md`）。

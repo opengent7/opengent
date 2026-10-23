@@ -470,7 +470,9 @@
       "build_failed": "重建失败",
       "build_timeout": "重建超过 24 小时未就绪",
       "build_service_unavailable": "构建服务未开启"
-    }
+    },
+    "fellBackTitle": "已回退到平台标准镜像",
+    "fellBackHelp": "Runtime 版本被拉黑，而镜像“{name}”无法及时在推荐版本上重建（{reason}），实例已于 {when} 起改用推荐版本的平台标准镜像，持久卷中的数据保留。镜像重新构建成功后可再换回。"
   },
   "projectImages": {
     "defaultTitle": "默认镜像",
@@ -521,7 +523,6 @@
   },
   "instances": {
     "description": "当前使用该镜像、或下次启动将换到该镜像的实例；范围与实例列表相同（项目管理员只看到所管理项目中的实例）。",
-    "truncated": "实例较多，只检查了前 {limit} 个实例，列表可能不完整。",
     "empty": "没有实例使用该镜像",
     "switchingTo": "下次启动换到该镜像",
     "switchingAway": "下次启动换走",
@@ -535,10 +536,10 @@
   },
   "quota": {
     "title": "自定义镜像配额",
-    "description": "来自套餐与平台的覆盖，只读：镜像数、镜像存储（只计新增层，按内容去重）与每月构建分钟（只计手动与新修订触发的构建）。",
+    "description": "上限来自套餐与平台的覆盖，只读：镜像数、镜像存储（只计新增层，按内容去重）与每月构建分钟（只计手动与新修订触发的构建）。超出时新建镜像或构建会以“配额已用尽”失败。",
     "customImages": "镜像数",
     "storage": "镜像存储（GiB）",
     "buildMinutes": "每月构建分钟",
-    "usageGap": "镜像存储与本月构建分钟的当前用量暂不显示；超出时构建会以“配额已用尽”失败。"
+    "period": "本月构建分钟自 {date}（UTC）起统计，Runtime 发布或拉黑触发的自动重建不计入。"
   }
 }

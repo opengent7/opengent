@@ -2584,6 +2584,7 @@ class InstancesResource:
         state: Union[Unset, list[ListInstancesStateItem]] = UNSET,
         owner_id: Union[Unset, str] = UNSET,
         target_id: Union[Unset, str] = UNSET,
+        custom_image_id: Union[Unset, str] = UNSET,
         q: Union[Unset, str] = UNSET,
     ) -> InstanceList:
         """listInstances（GET /instances）。"""
@@ -2597,6 +2598,7 @@ class InstancesResource:
                 state=state,
                 owner_id=owner_id,
                 target_id=target_id,
+                custom_image_id=custom_image_id,
                 q=q,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -5799,6 +5801,7 @@ class AsyncInstancesResource:
         state: Union[Unset, list[ListInstancesStateItem]] = UNSET,
         owner_id: Union[Unset, str] = UNSET,
         target_id: Union[Unset, str] = UNSET,
+        custom_image_id: Union[Unset, str] = UNSET,
         q: Union[Unset, str] = UNSET,
     ) -> InstanceList:
         """listInstances（GET /instances）。"""
@@ -5812,6 +5815,7 @@ class AsyncInstancesResource:
                 state=state,
                 owner_id=owner_id,
                 target_id=target_id,
+                custom_image_id=custom_image_id,
                 q=q,
                 x_open_gent_tenant=self._c._tenant_value(),
             )

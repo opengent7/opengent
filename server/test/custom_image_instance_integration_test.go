@@ -274,6 +274,44 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 		return got.str("state") == "running" && got.str("custom_image_build_id") == build3
 	})
 	require.Equal(t, ref3, f.lastEnsureImage(node))
+
+	// --- 实例列表按镜像筛选（第 81 项）：当前使用该镜像或有换到该镜像的待生效变更；范围与实例列表相同；其他租户的镜像 404。
+	f.exec(`UPDATE agent_instances SET pending_image = jsonb_build_object('custom_image_id', $2::text) WHERE id = $1`, id, img2)
+	byImage := func(token, image, scope string, h opt) response {
+		t.Helper()
+		return c.do(http.MethodGet, "/instances?scope="+scope+"&page_size=1&custom_image_id="+image, nil, bearer(token), h)
+	}
+	idsOf := func(token, image, scope string) []string {
+		t.Helper()
+		var out []string
+		token0 := ""
+		for range 10 {
+			path := "/instances?scope=" + scope + "&page_size=1&custom_image_id=" + image
+			if token0 != "" {
+				path += "&page_token=" + token0
+			}
+			r := c.do(http.MethodGet, path, nil, bearer(token), hA)
+			expect(t, r, http.StatusOK, "")
+			for _, it := range r.body["items"].([]any) {
+				out = append(out, it.(map[string]any)["id"].(string))
+			}
+			next, _ := r.body["next_page_token"].(string)
+			if next == "" {
+				return out
+			}
+			token0 = next
+		}
+		t.Fatal("too many pages")
+		return nil
+	}
+	require.ElementsMatch(t, []string{rev, id}, idsOf(w.adminA, img2, "tenant"), "current and pending users of the image, paginated")
+	require.ElementsMatch(t, []string{rev, id}, idsOf(w.memberA, img2, "mine"))
+	require.Empty(t, idsOf(w.auditorA, img2, "mine"), "other members' instances are not visible")
+	require.Empty(t, idsOf(w.adminA, img1, "tenant"), "no instance uses img1 any more")
+	require.NotContains(t, idsOf(w.adminA, unpublished, "tenant"), rev)
+	expect(t, byImage(w.adminA, "cim_does_not_exist", "tenant", hA), http.StatusNotFound, "NOT_FOUND")
+	expect(t, byImage(w.memberB, img2, "mine", tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	expect(t, byImage(w.super, img2, "tenant", tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 }
 
 // TestCustomImageRegistrySecretForbidden：K8s 集群内组件不能写入 og-registry 拉取 Secret（模式 B 的 RBAC 清单未更新）时，
@@ -393,4 +431,41 @@ func TestCustomImageBlockedRuntimeFallback(t *testing.T) {
 	rf.sweep(rf.now.Add(time.Hour))
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM instance_events WHERE instance_id = $1 AND data->>'code' = 'custom_image_unavailable'`, id))
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM notifications WHERE type = 'custom_image.build_failed' AND tenant_id = $1`, lp.w.tenantA))
+
+	// 实例警告带 instance_id（客户端不必从镜像推断实例），并保存在实例上（第 83 项）：所有者（普通成员）离线后也能读到原因。
+	require.Equal(t, 1, f.count(`SELECT count(*) FROM instance_events WHERE instance_id = $1 AND type = 'instance.warning'
+	    AND data->>'instance_id' = $1 AND data->>'custom_image_id' = $2`, id, img))
+	warning := func(token string) map[string]any {
+		t.Helper()
+		w, _ := lp.instance(token, id).body["image_warning"].(map[string]any)
+		return w
+	}
+	for _, token := range []string{lp.w.memberA, lp.w.adminA} {
+		w := warning(token)
+		require.NotNil(t, w, "image_warning must be persisted on the instance")
+		require.Equal(t, "custom_image_unavailable", w["code"])
+		require.Equal(t, img, w["custom_image_id"])
+		require.Equal(t, target, w["runtime_version_id"])
+		require.Equal(t, "build_failed", w["reason"])
+		require.NotEmpty(t, w["occurred_at"])
+	}
+	list := lp.c.do(http.MethodGet, "/instances?scope=mine", nil, bearer(lp.w.memberA), tenantHeader(lp.w.slugA))
+	expect(t, list, http.StatusOK, "")
+	found := false
+	for _, it := range list.body["items"].([]any) {
+		if m := it.(map[string]any); m["id"] == id {
+			found = m["image_warning"] != nil
+		}
+	}
+	require.True(t, found, "the instance list carries image_warning too")
+
+	// 再次换到自定义镜像（镜像在推荐版本上已有构建）：记录待生效变更时清除警告。
+	f.seedBuild(img, 1, target)
+	expect(t, lp.c.do(http.MethodPost, "/instances/"+id+":upgrade", map[string]any{"custom_image_id": img}, bearer(lp.w.memberA),
+		tenantHeader(lp.w.slugA)), http.StatusAccepted, "")
+	require.Nil(t, warning(lp.w.memberA))
+	eventually(t, "custom image applied again", func() bool {
+		got := lp.instance(lp.w.memberA, id)
+		return got.str("state") == "running" && got.body["custom_image_id"] == img && got.body["image_warning"] == nil
+	})
 }

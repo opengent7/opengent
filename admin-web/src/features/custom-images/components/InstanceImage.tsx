@@ -3,16 +3,18 @@ import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { api } from "~/api/client";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
-import { useCan } from "~/features/access/useCan";
 import { customImagesQuery, type Instance, pendingImageId } from "~/features/custom-images/api";
-import { tenantKeys } from "~/features/tenants/api";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
-/** 实例是否涉及自定义镜像（当前使用或有待生效的镜像变更）。 */
+/** 实例是否涉及自定义镜像（当前使用、有待生效的镜像变更，或有回退到标准镜像的镜像警告）。 */
 export function involvesCustomImage(inst: Instance): boolean {
-  return Boolean(inst.custom_image_id) || pendingImageId(inst) !== undefined;
+  return (
+    Boolean(inst.custom_image_id) ||
+    pendingImageId(inst) !== undefined ||
+    Boolean(inst.image_warning)
+  );
 }
 
 /**
@@ -72,30 +74,29 @@ export function InstanceImage({ tenant, instance, imageName, showBuild }: Instan
 
 const FALLBACK_REASONS = ["build_failed", "build_timeout", "build_service_unavailable"] as const;
 
-type InstanceImageAlertProps = { tenant: string; instance: Instance };
+const imageId = (id: string) => id;
+
+type InstanceImageAlertProps = {
+  instance: Instance;
+  /** 镜像 ID → 名称（见 useImageNames）；省略时显示 ID。 */
+  imageName?: (id: string) => string;
+};
 
 /**
- * 使用自定义镜像的实例将在下次启动时换回平台标准镜像时的提示。Runtime 被拉黑而镜像无法及时重建时，平台会自动回退
- * （实例警告 `custom_image_unavailable`，审计 `fallbackCustomImage`）；能读审计日志的角色（租户管理员）据此区分自动回退与
- * 手动换回并显示原因。实例警告本身只经事件流推送给客户端，Admin Web 不订阅事件流。
+ * 实例的镜像提示。Runtime 被拉黑而镜像无法及时重建时，平台自动回退到标准镜像，并把原因保存在实例的 `image_warning`
+ * 上（`custom_image_unavailable`），所有能看到实例的角色都能读到：回退待生效时说明下次启动换回标准镜像，回退已生效时
+ * 说明实例已改用标准镜像。没有警告而有换回标准镜像的待生效变更时（`:upgrade` 手动换回）只提示待生效。
  */
-export function InstanceImageAlert({ tenant, instance }: InstanceImageAlertProps) {
+export function InstanceImageAlert({ instance, imageName = imageId }: InstanceImageAlertProps) {
   const { t } = useTranslation("customImages");
-  const canAudit = useCan("audit.view");
+  const { formatDateTime } = useTimeZoneFormats();
   const switching = Boolean(instance.custom_image_id) && pendingImageId(instance) === null;
-  const fallback = useQuery({
-    queryKey: [...tenantKeys.all(tenant), "instances", "image-fallback", instance.id],
-    queryFn: () =>
-      api.auditLogs.list({
-        query: { action: "fallbackCustomImage", resource_id: instance.id, page_size: 1 },
-      }),
-    enabled: switching && canAudit,
-    staleTime: 60_000,
-  });
-  if (!switching) return null;
-  const entry = fallback.data?.items[0];
-  const reason = typeof entry?.params.reason === "string" ? entry.params.reason : "";
-  if (!entry) {
+  const warning =
+    instance.image_warning?.code === "custom_image_unavailable"
+      ? instance.image_warning
+      : undefined;
+  if (!warning) {
+    if (!switching) return null;
     return (
       <Alert>
         <TriangleAlertIcon />
@@ -104,16 +105,25 @@ export function InstanceImageAlert({ tenant, instance }: InstanceImageAlertProps
       </Alert>
     );
   }
+  const reason = (FALLBACK_REASONS as readonly string[]).includes(warning.reason)
+    ? t(`instanceImage.reasons.${warning.reason as (typeof FALLBACK_REASONS)[number]}`)
+    : warning.reason || "—";
+  // 回退已生效（实例已不再使用该镜像）或仍待生效。
+  const applied = instance.custom_image_id !== warning.custom_image_id;
   return (
     <Alert>
       <TriangleAlertIcon className="text-warning-foreground" />
-      <AlertTitle>{t("instanceImage.unavailableTitle")}</AlertTitle>
+      <AlertTitle>
+        {applied ? t("instanceImage.fellBackTitle") : t("instanceImage.unavailableTitle")}
+      </AlertTitle>
       <AlertDescription>
-        {t("instanceImage.unavailableHelp", {
-          reason: (FALLBACK_REASONS as readonly string[]).includes(reason)
-            ? t(`instanceImage.reasons.${reason as (typeof FALLBACK_REASONS)[number]}`)
-            : reason || "—",
-        })}
+        {applied
+          ? t("instanceImage.fellBackHelp", {
+              name: imageName(warning.custom_image_id),
+              reason,
+              when: formatDateTime(warning.occurred_at),
+            })
+          : t("instanceImage.unavailableHelp", { reason })}
       </AlertDescription>
     </Alert>
   );

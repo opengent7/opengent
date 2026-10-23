@@ -68,6 +68,8 @@ type TargetService struct {
 	// notifier 在凭据失效 / 恢复时通知租户管理员（为空时只写审计）。
 	notifier *notify.Notifier
 	logger   *slog.Logger
+	// customImages 表示平台开启了自定义镜像构建服务（SetCustomImagesEnabled）。
+	customImages bool
 	// sshDial 建立 SSH 连接（为空时直接连接；测试中替换），用于经 SSH 代为安装（M4 S4）。
 	sshDial SSHDialer
 	// lookupHost 解析平台地址的主机名（凭据校验的入口提示；为空时用系统解析器，测试中替换）。

@@ -488,7 +488,12 @@ func (q *Queries) UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) 
 }
 
 const usageInstanceLabels = `-- name: UsageInstanceLabels :many
-SELECT id, name FROM agent_instances WHERE tenant_id = $1 AND id = ANY($2::text[])
+SELECT i.id, i.name FROM agent_instances i WHERE i.tenant_id = $1 AND i.id = ANY($2::text[])
+UNION ALL
+SELECT ci.id, ci.name FROM custom_images ci WHERE ci.tenant_id = $1 AND ci.id = ANY($2::text[])
+UNION ALL
+SELECT b.id, bi.name FROM custom_image_builds b JOIN custom_images bi ON bi.id = b.custom_image_id
+WHERE b.tenant_id = $1 AND b.id = ANY($2::text[])
 `
 
 type UsageInstanceLabelsParams struct {
@@ -501,6 +506,7 @@ type UsageInstanceLabelsRow struct {
 	Name string
 }
 
+// 按实例分组时，镜像构建（键为构建 ID）与镜像存储（键为镜像 ID）的行以镜像名称为标签。
 func (q *Queries) UsageInstanceLabels(ctx context.Context, arg UsageInstanceLabelsParams) ([]UsageInstanceLabelsRow, error) {
 	rows, err := q.db.Query(ctx, usageInstanceLabels, arg.TenantID, arg.Ids)
 	if err != nil {

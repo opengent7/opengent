@@ -139,7 +139,7 @@
     "noProjects": "No projects yet",
     "noMembers": "No members yet",
     "editProject": "Quota of {name}",
-    "editProjectHelp": "Replaces the project quota; empty fields aren't limited at the project level.",
+    "editProjectHelp": "Replaces the project quota; empty fields aren't limited at the project level. Custom images count only this project's own images (tenant-wide images are not limited by project quotas).",
     "editMember": "Individual quota of {name}",
     "editMemberHelp": "Empty fields use the default member quota.",
     "keys": {
@@ -147,7 +147,8 @@
       "running_instances": "Running",
       "cpu_cores": "CPU (cores)",
       "memory_gib": "Memory (GiB)",
-      "storage_gib": "Storage (GiB)"
+      "storage_gib": "Storage (GiB)",
+      "custom_images": "Custom images"
     }
   },
   "providers": {

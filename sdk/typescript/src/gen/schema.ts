@@ -2516,6 +2516,7 @@ export interface paths {
     /**
      * 查看 K8s API 直连凭据
      * @description 租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+     *     `check.warnings` 是不影响凭据健康的告警（`message` 按 `Accept-Language` 本地化）。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
      */
     get: operations["getTargetK8sCredential"];
@@ -2955,9 +2956,9 @@ export interface paths {
     /**
      * 实例列表
      * @description 默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-     *     项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+     *     项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器、自定义镜像筛选，
      *     `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
-     *     错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+     *     错误码：`NOT_FOUND`（租户、项目或自定义镜像）、`INVALID_ARGUMENT`。
      */
     get: operations["listInstances"];
     put?: never;
@@ -4841,7 +4842,8 @@ export interface paths {
     /**
      * 租户配额概览
      * @description 租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
-     *     叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+     *     叠加租户管理员的设置。配额值为空表示不限制。`images` 是自定义镜像的三项配额（镜像数、镜像存储、每月构建分钟）与当前用量。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
      */
     get: operations["getTenantQuota"];
     put?: never;
@@ -4865,7 +4867,8 @@ export interface paths {
     get?: never;
     /**
      * 设置成员默认配额
-     * @description 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     * @description 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
      */
     put: operations["setMemberQuotaDefaults"];
     post?: never;
@@ -4894,7 +4897,8 @@ export interface paths {
     get: operations["getProjectQuota"];
     /**
      * 设置项目配额
-     * @description 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     * @description 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+     *     该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     put: operations["setProjectQuota"];
     post?: never;
@@ -4922,7 +4926,8 @@ export interface paths {
     get: operations["getMemberQuota"];
     /**
      * 设置成员配额
-     * @description 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     * @description 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     put: operations["setMemberQuota"];
     post?: never;
@@ -5401,11 +5406,14 @@ export interface paths {
      *     `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
      *
      *     事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
-     *     `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
+     *     `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, instance_id, agent?, reason?, version?, message?}`，
+     *     `instance_id` 是警告所属的实例；`code` 取
      *     `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
      *     `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
-     *     `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）或
-     *     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`））、
+     *     `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
+     *     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
+     *     `no_model_route` 或 `custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+     *     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上））、
      *     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
      *     （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
      *     错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -5739,8 +5747,9 @@ export interface paths {
      * @description 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
      *     同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
      *     （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-     *     受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-     *     （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+     *     受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations` 列出每一处违规）、
+     *     `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或 `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
      */
     post: operations["createCustomImage"];
     delete?: never;
@@ -7769,9 +7778,29 @@ export interface components {
       missing: string[];
       storage_classes: string[];
       runtime_classes: string[];
+      /**
+       * @description 只影响部分功能的问题（不影响 `ok`：集群照常 Ready，标准镜像的实例照常运行）；没有时为空数组。`code` 取
+       *     `custom_image_pull_secret`（集群内的隧道组件不能写入实例命名空间的镜像拉取 Secret `og-registry`，使用自定义镜像的
+       *     实例在该集群上以 `REGISTRY_SECRET_FORBIDDEN` 启动失败；重新执行 RBAC 清单即可恢复）。
+       */
+      warnings: components["schemas"]["K8sCredentialWarning"][];
       error?: string;
       /** Format: date-time */
       checked_at: string;
+    };
+    K8sCredentialWarning: {
+      /**
+       * @description 稳定的告警代码（不翻译），客户端据此判断
+       * @example custom_image_pull_secret
+       */
+      code: string;
+      /**
+       * @description 按 `Accept-Language` 本地化的说明与处理建议
+       * @example 集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限……请重新执行该集群的 RBAC 清单。
+       */
+      message: string;
+      /** @description 校验时的原始技术细节（英文，可能省略） */
+      detail?: string;
     };
     K8sCredential: {
       /** @enum {string} */
@@ -7978,6 +8007,7 @@ export interface components {
       /** @description 实例使用的自定义镜像构建（按 digest 固定的产物）；使用平台标准镜像时省略 */
       custom_image_build_id?: string;
       pending_image?: components["schemas"]["PendingInstanceImage"];
+      image_warning?: components["schemas"]["InstanceImageWarning"];
       /** @description 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY` */
       status_reason: string;
       status_message: string;
@@ -8025,6 +8055,27 @@ export interface components {
     PendingInstanceImage: {
       /** @description 目标自定义镜像；null 表示换回平台标准镜像 */
       custom_image_id: string | null;
+    };
+    /**
+     * @description 最近一次镜像警告（与事件流中的 `instance.warning` 相同，保存在实例上，离线的客户端也能看到）；没有时省略。目前只有
+     *     `custom_image_unavailable`：实例使用的自定义镜像在推荐的 Runtime 版本上无法及时就绪（Runtime 被拉黑），平台改为在下次
+     *     启动时使用标准镜像（`pending_image.custom_image_id` 为 null，启动后 `custom_image_id` 省略）。实例再次换到自定义镜像
+     *     （`:upgrade` 指定 `custom_image_id` 等记录了换到自定义镜像的待生效变更，或启动时换上自定义镜像）时清除。实例可见的角色（含所有者）都能读取。
+     */
+    InstanceImageWarning: {
+      /** @enum {string} */
+      code: "custom_image_unavailable";
+      /** @description 无法使用的自定义镜像 */
+      custom_image_id: string;
+      /** @description 回退到的标准镜像所属的 Runtime 版本 */
+      runtime_version_id?: string;
+      /**
+       * @description `build_failed`（重建失败或被拒绝）、`build_timeout`（24 小时未就绪）或 `build_service_unavailable`（构建服务关闭）
+       * @example build_failed
+       */
+      reason: string;
+      /** Format: date-time */
+      occurred_at: string;
     };
     KeepAwakeRequest: {
       /** @description 保持唤醒的小时数；0 表示取消 */
@@ -8381,6 +8432,17 @@ export interface components {
        * @description 对象存储中快照的占用（GiB × 小时，按实例去重后的实际字节）
        */
       snapshot_storage_gib_hours: number;
+      /**
+       * Format: double
+       * @description 自定义镜像构建耗时（秒，含 Runtime 发布或拉黑触发的自动重建，与构建分钟配额的口径不同）。按 `instance` 分组时
+       *     键为构建 ID，标签为镜像名称
+       */
+      image_build_seconds: number;
+      /**
+       * Format: double
+       * @description 自定义镜像存储（新增层按 digest 去重，GiB × 小时）。按 `instance` 分组时键为镜像 ID，标签为镜像名称
+       */
+      image_storage_gib_hours: number;
     };
     /**
      * @description 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
@@ -9681,7 +9743,10 @@ export interface components {
       /** Format: date-time */
       expires_at: string;
     };
-    /** @description 一级配额；省略的项不限制（在成员配额中表示沿用默认值） */
+    /**
+     * @description 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+     *     镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
+     */
     QuotaLimits: {
       /** Format: int64 */
       instances?: number;
@@ -9693,6 +9758,11 @@ export interface components {
       memory_gib?: number;
       /** Format: int64 */
       storage_gib?: number;
+      /**
+       * Format: int64
+       * @description 自定义镜像数上限（租户：全部镜像；项目：项目自用镜像）
+       */
+      custom_images?: number;
     };
     QuotaUsage: {
       /** Format: int64 */
@@ -9708,6 +9778,11 @@ export interface components {
       memory_bytes: number;
       /** Format: int64 */
       disk_bytes: number;
+      /**
+       * Format: int64
+       * @description 自定义镜像数（租户：全部镜像；项目：项目自用镜像）；成员配额中省略
+       */
+      custom_images?: number;
     };
     ScopeQuota: {
       limits: components["schemas"]["QuotaLimits"];
@@ -9717,6 +9792,39 @@ export interface components {
       tenant: components["schemas"]["ScopeQuota"];
       member_defaults: components["schemas"]["QuotaLimits"];
       admin_member_defaults: components["schemas"]["QuotaLimits"];
+      images: components["schemas"]["TenantImageQuota"];
+    };
+    /** @description 自定义镜像的租户配额与当前用量（plan-custom-images 5.3）。上限来自套餐与超级管理员的覆盖，省略表示不限制。 */
+    TenantImageQuota: {
+      /**
+       * Format: int64
+       * @description 当前镜像数
+       */
+      custom_images: number;
+      /** Format: int64 */
+      custom_images_limit?: number;
+      /**
+       * Format: int64
+       * @description 镜像存储占用：仍有产物的构建的新增层按 digest 在租户内去重后的压缩大小之和（与存储配额的判定口径相同）
+       */
+      storage_bytes: number;
+      /** Format: int64 */
+      storage_limit_gib?: number;
+      /**
+       * Format: int64
+       * @description 本月（UTC 自然月）计入配额的构建耗时：只计手动与修订触发的构建，Runtime 发布或拉黑触发的自动重建不计
+       */
+      build_seconds: number;
+      /**
+       * Format: int64
+       * @description 每月构建分钟上限
+       */
+      build_minutes_limit?: number;
+      /**
+       * Format: date-time
+       * @description 构建分钟的统计起点（本月 1 日 00:00 UTC）
+       */
+      build_period_start: string;
     };
     MemberQuota: {
       override: components["schemas"]["QuotaLimits"];
@@ -15836,16 +15944,20 @@ export interface operations {
            *       "token_last4": "x7Kq",
            *       "insecure_skip_tls_verify": false,
            *       "check": {
-           *         "ok": false,
+           *         "ok": true,
            *         "reachable": true,
            *         "version": "v1.31.2",
-           *         "missing": [
-           *           "create daemonsets.apps in opengent-system"
-           *         ],
+           *         "missing": [],
            *         "storage_classes": [
            *           "local-path"
            *         ],
            *         "runtime_classes": [],
+           *         "warnings": [
+           *           {
+           *             "code": "custom_image_pull_secret",
+           *             "message": "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限，使用自定义镜像的实例在该集群上会启动失败。请重新执行该集群的 RBAC 清单（kubectl apply -f）。"
+           *           }
+           *         ],
            *         "checked_at": "2026-10-18T08:00:00Z"
            *       },
            *       "updated_at": "2026-10-18T08:00:00Z"
@@ -16734,6 +16846,8 @@ export interface operations {
         /** @description 只返回该成员的实例（`scope=tenant` 时有效；`scope=mine` 始终只有自己的实例） */
         owner_id?: string;
         target_id?: string;
+        /** @description 只返回当前使用该自定义镜像、或有换到该镜像的待生效变更（`pending_image`）的实例 */
+        custom_image_id?: string;
         /** @description 搜索词（不区分大小写的包含匹配） */
         q?: components["parameters"]["SearchQuery"];
       };
@@ -21508,7 +21622,16 @@ export interface operations {
            *         "instances": 3,
            *         "running_instances": 2
            *       },
-           *       "admin_member_defaults": {}
+           *       "admin_member_defaults": {},
+           *       "images": {
+           *         "custom_images": 2,
+           *         "custom_images_limit": 10,
+           *         "storage_bytes": 1073741824,
+           *         "storage_limit_gib": 20,
+           *         "build_seconds": 1260,
+           *         "build_minutes_limit": 600,
+           *         "build_period_start": "2026-10-01T00:00:00Z"
+           *       }
            *     }
            */
           "application/json": components["schemas"]["TenantQuota"];
@@ -21570,6 +21693,15 @@ export interface operations {
            *       "admin_member_defaults": {
            *         "instances": 5,
            *         "running_instances": 3
+           *       },
+           *       "images": {
+           *         "custom_images": 2,
+           *         "custom_images_limit": 10,
+           *         "storage_bytes": 1073741824,
+           *         "storage_limit_gib": 20,
+           *         "build_seconds": 1260,
+           *         "build_minutes_limit": 600,
+           *         "build_period_start": "2026-10-01T00:00:00Z"
            *       }
            *     }
            */

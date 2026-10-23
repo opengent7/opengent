@@ -124,7 +124,7 @@ func TestUsageReport(t *testing.T) {
 	if len(lines) != 3 || !strings.HasPrefix(lines[0], "project,label,instance_running_seconds") || !strings.HasPrefix(lines[1], w.p1+",p1,7200,14400") {
 		t.Fatalf("csv: %q", raw.text)
 	}
-	if auditCountAction(t, "exportUsageReport") != 1 {
+	if auditCount(t, "exportUsageReport", w.tenantA, "success") != 1 {
 		t.Fatal("exports must be audited")
 	}
 }

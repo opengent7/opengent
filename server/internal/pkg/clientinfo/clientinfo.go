@@ -11,6 +11,8 @@ const maxUserAgent = 512
 type Info struct {
 	IP        string
 	UserAgent string
+	// AcceptLanguage 是请求的 Accept-Language 头，用于本地化响应中的说明文字（错误 message 以外，例如告警）。
+	AcceptLanguage string
 }
 
 type ctxKey struct{}
@@ -19,6 +21,9 @@ type ctxKey struct{}
 func With(ctx context.Context, info Info) context.Context {
 	if len(info.UserAgent) > maxUserAgent {
 		info.UserAgent = info.UserAgent[:maxUserAgent]
+	}
+	if len(info.AcceptLanguage) > maxUserAgent {
+		info.AcceptLanguage = info.AcceptLanguage[:maxUserAgent]
 	}
 	return context.WithValue(ctx, ctxKey{}, info)
 }

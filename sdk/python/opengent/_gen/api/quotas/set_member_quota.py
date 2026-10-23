@@ -113,13 +113,15 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, MemberQuota]]:
     """ 设置成员配额
 
-     租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
         user (str):  Example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -155,13 +157,15 @@ def sync(
 ) -> Optional[Union[ErrorBody, MemberQuota]]:
     """ 设置成员配额
 
-     租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
         user (str):  Example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -192,13 +196,15 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, MemberQuota]]:
     """ 设置成员配额
 
-     租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
         user (str):  Example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -234,13 +240,15 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, MemberQuota]]:
     """ 设置成员配额
 
-     租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
         user (str):  Example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
-        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+        body (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+            镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

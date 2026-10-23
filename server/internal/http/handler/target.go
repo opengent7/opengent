@@ -6,7 +6,9 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -402,7 +404,7 @@ func (a *API) SetTargetK8sCredential(ctx context.Context, req gen.SetTargetK8sCr
 	if err != nil {
 		return nil, err
 	}
-	return gen.SetTargetK8sCredential200JSONResponse(k8sCredentialDTO(v)), nil
+	return gen.SetTargetK8sCredential200JSONResponse(a.k8sCredentialDTO(ctx, v)), nil
 }
 
 // GetTargetK8sCredential 返回 K8s API 直连凭据摘要。
@@ -411,7 +413,7 @@ func (a *API) GetTargetK8sCredential(ctx context.Context, req gen.GetTargetK8sCr
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetTargetK8sCredential200JSONResponse(k8sCredentialDTO(v)), nil
+	return gen.GetTargetK8sCredential200JSONResponse(a.k8sCredentialDTO(ctx, v)), nil
 }
 
 // VerifyTargetK8sCredential 重新校验 K8s API 直连凭据。
@@ -420,7 +422,7 @@ func (a *API) VerifyTargetK8sCredential(ctx context.Context, req gen.VerifyTarge
 	if err != nil {
 		return nil, err
 	}
-	return gen.VerifyTargetK8sCredential200JSONResponse(k8sCredentialDTO(v)), nil
+	return gen.VerifyTargetK8sCredential200JSONResponse(a.k8sCredentialDTO(ctx, v)), nil
 }
 
 // GetTargetK8sRbac 返回 K8s API 直连的最小权限 RBAC 清单。
@@ -432,11 +434,11 @@ func (a *API) GetTargetK8sRbac(ctx context.Context, req gen.GetTargetK8sRbacRequ
 	return gen.GetTargetK8sRbac200JSONResponse{Manifest: m}, nil
 }
 
-func k8sCredentialDTO(v *service.K8sCredentialView) gen.K8sCredential {
+func (a *API) k8sCredentialDTO(ctx context.Context, v *service.K8sCredentialView) gen.K8sCredential {
 	c := v.Check
 	check := gen.K8sCredentialCheck{
 		Ok: c.OK(), Reachable: c.Reachable, Missing: nonNil(c.Missing), StorageClasses: nonNil(c.StorageClasses),
-		RuntimeClasses: nonNil(c.RuntimeClasses), CheckedAt: c.CheckedAt.UTC(),
+		RuntimeClasses: nonNil(c.RuntimeClasses), Warnings: a.k8sWarnings(ctx, c.Warnings), CheckedAt: c.CheckedAt.UTC(),
 	}
 	if c.Version != "" {
 		check.Version = &c.Version
@@ -448,4 +450,21 @@ func k8sCredentialDTO(v *service.K8sCredentialView) gen.K8sCredential {
 		Kind: gen.K8sCredentialKind(v.Kind), ApiServer: v.APIServer, TokenLast4: v.TokenLast4, InsecureSkipTlsVerify: v.Insecure,
 		Check: check, UpdatedAt: v.UpdatedAt,
 	}
+}
+
+// k8sWarnings 返回凭据校验的告警：message 按 Accept-Language 本地化（未登记文案的代码沿用校验时的原文），原文放在 detail。
+func (a *API) k8sWarnings(ctx context.Context, ws []k8s.CheckWarning) []gen.K8sCredentialWarning {
+	out := make([]gen.K8sCredentialWarning, 0, len(ws))
+	for _, w := range ws {
+		item := gen.K8sCredentialWarning{Code: w.Code, Message: w.Message}
+		if msg, ok := a.translator().T("k8s_warning."+w.Code, nil, clientinfo.From(ctx).AcceptLanguage); ok {
+			item.Message = msg
+			if w.Message != "" {
+				detail := w.Message
+				item.Detail = &detail
+			}
+		}
+		out = append(out, item)
+	}
+	return out
 }

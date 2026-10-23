@@ -185,7 +185,14 @@
     "verify": "Check again",
     "verified": "Checked again",
     "rotationRejected": "The new credential failed the check; the current credential is kept.",
-    "replace": "Replace credentials"
+    "replace": "Replace credentials",
+    "warningTitle": "Cluster warning",
+    "warnings": {
+      "custom_image_pull_secret": {
+        "title": "Instances using custom images cannot start on this cluster",
+        "help": "The in-cluster tunnel component may not write the image pull secret og-registry (the RBAC manifest predates this permission or was changed), so instances using custom images fail with REGISTRY_SECRET_FORBIDDEN. Standard instances are not affected and the machine stays available. Get the RBAC manifest again, re-apply it in the cluster (kubectl apply -f) and verify again."
+      }
+    }
   },
   "sandbox": {
     "title": "Sandbox platform",

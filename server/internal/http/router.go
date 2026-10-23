@@ -187,7 +187,7 @@ func requestID() gin.HandlerFunc {
 func clientInfo() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request = c.Request.WithContext(clientinfo.With(c.Request.Context(),
-			clientinfo.Info{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()}))
+			clientinfo.Info{IP: c.ClientIP(), UserAgent: c.Request.UserAgent(), AcceptLanguage: c.GetHeader("Accept-Language")}))
 		c.Next()
 	}
 }

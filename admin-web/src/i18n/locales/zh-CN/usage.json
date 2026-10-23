@@ -26,7 +26,9 @@
     "memory": "内存 GiB·小时",
     "storage": "存储 GiB·小时",
     "snapshots": "快照存储 GiB·小时",
-    "wakes": "唤醒次数"
+    "wakes": "唤醒次数",
+    "imageBuild": "镜像构建（分钟）",
+    "imageStorage": "镜像存储 GiB·小时"
   },
   "totals": "用量合计",
   "allProjects": "全部项目",
@@ -44,5 +46,6 @@
   "scopes": {
     "tenant": "租户自有机器",
     "platform": "平台资源池"
-  }
+  },
+  "imageNote": "自定义镜像的构建分钟含自动重建；按实例分组时，镜像构建与镜像存储的行以镜像名称显示，键为构建或镜像 ID。"
 }

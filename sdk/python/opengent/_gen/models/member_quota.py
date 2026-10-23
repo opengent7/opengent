@@ -31,8 +31,10 @@ T = TypeVar("T", bound="MemberQuota")
 class MemberQuota:
     """ 
         Attributes:
-            override (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
-            effective (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+            override (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+                镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
+            effective (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+                镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
             usage (QuotaUsage):
      """
 

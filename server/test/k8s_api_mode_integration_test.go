@@ -99,6 +99,8 @@ func TestKubernetesAPIMode(t *testing.T) {
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
 	lp := startLifecyclePlatform(t)
+	// custom_image_pull_secret 告警只在平台开启构建服务时通知（第 86 项）；此处不需要真实的构建服务。
+	lp.built.Targets.SetCustomImagesEnabled(true)
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "api-direct", "type": "kubernetes", "access_mode": "api"}, bearer(w.adminA), h).str("id")
@@ -326,6 +328,11 @@ func testAPIModeOutdatedManifest(t *testing.T, admin kubernetes.Interface, restr
 	})
 	if got := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).str("status"); got != "ready" {
 		t.Fatalf("target status = %q: a missing custom image permission must not make the cluster not ready", got)
+	}
+	// 凭据接口返回告警（机器详情的凭据卡片显示）。
+	check := c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), h).body["check"].(map[string]any)
+	if ws, _ := check["warnings"].([]any); check["ok"] != true || len(ws) != 1 || ws[0].(map[string]any)["code"] != k8s.WarningCustomImagePullSecret {
+		t.Fatalf("credential check: %v", check)
 	}
 }
 

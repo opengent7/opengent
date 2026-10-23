@@ -63,8 +63,22 @@ test.describe("configuration", () => {
 
     await page.getByRole("button", { name: "编辑 Web" }).click();
     await page.getByRole("dialog").getByLabel("同时运行").fill("4");
+    // 项目配额另有项目自用镜像数（成员配额没有这一项）。
+    await page.getByRole("dialog").getByLabel("自定义镜像").fill("3");
     await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
-    await expect.poll(() => state.projectQuotas.prj_web).toEqual({ running_instances: 4 });
+    await expect
+      .poll(() => state.projectQuotas.prj_web)
+      .toEqual({ running_instances: 4, custom_images: 3 });
+
+    // 自定义镜像配额：镜像数、镜像存储与本月构建分钟的用量 / 上限（第 82 项）。
+    const card = page.locator("[data-slot=card]", { hasText: "自定义镜像配额" });
+    await expect(card.getByText("2 / 10")).toBeVisible();
+    await expect(card.getByText("1.5 / 20")).toBeVisible();
+    await expect(card.getByText("21 / 600")).toBeVisible();
+    await expect(card.getByText(/本月构建分钟自 .*起统计/)).toBeVisible();
+
+    await page.getByRole("button", { name: "编辑 Alice Zhang" }).click();
+    await expect(page.getByRole("dialog").getByLabel("自定义镜像")).toHaveCount(0);
   });
 
   test("model providers and write-only secrets", async ({ page }) => {

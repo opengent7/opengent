@@ -193,7 +193,13 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND period_start >= sqlc.arg('since') AN
 GROUP BY 1, 2;
 
 -- name: UsageInstanceLabels :many
-SELECT id, name FROM agent_instances WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);
+-- 按实例分组时，镜像构建（键为构建 ID）与镜像存储（键为镜像 ID）的行以镜像名称为标签。
+SELECT i.id, i.name FROM agent_instances i WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = ANY(sqlc.arg('ids')::text[])
+UNION ALL
+SELECT ci.id, ci.name FROM custom_images ci WHERE ci.tenant_id = sqlc.arg('tenant_id') AND ci.id = ANY(sqlc.arg('ids')::text[])
+UNION ALL
+SELECT b.id, bi.name FROM custom_image_builds b JOIN custom_images bi ON bi.id = b.custom_image_id
+WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: UsageTargetLabels :many
 -- 包括本租户实例使用过的平台资源池机器（M6 R）。

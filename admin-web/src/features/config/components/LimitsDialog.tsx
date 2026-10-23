@@ -12,7 +12,7 @@ import {
 } from "~/components/ui/dialog";
 import { Spinner } from "~/components/ui/spinner";
 import { QuotaLimitsForm, quotaValid } from "~/features/config/components/QuotaLimitsForm";
-import type { QuotaLimits } from "~/features/config/quota";
+import type { QuotaKey, QuotaLimits } from "~/features/config/quota";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type LimitsDialogProps = {
@@ -22,6 +22,8 @@ type LimitsDialogProps = {
   save: (value: QuotaLimits) => Promise<unknown>;
   invalidate: readonly unknown[];
   onClose: () => void;
+  /** 编辑的配额项（项目配额另有 custom_images），缺省为五项通用配额。 */
+  keys?: QuotaKey[];
 };
 
 /** 编辑一组配额上限（项目配额、成员单独配额）。 */
@@ -32,6 +34,7 @@ export function LimitsDialog({
   save,
   invalidate,
   onClose,
+  keys,
 }: LimitsDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const [value, setValue] = useState<QuotaLimits>(initial);
@@ -48,12 +51,15 @@ export function LimitsDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <QuotaLimitsForm idPrefix="quota-edit" value={value} onChange={setValue} />
+        <QuotaLimitsForm idPrefix="quota-edit" value={value} onChange={setValue} keys={keys} />
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
-          <Button disabled={!quotaValid(value) || m.isPending} onClick={() => m.mutate(value)}>
+          <Button
+            disabled={!quotaValid(value, keys) || m.isPending}
+            onClick={() => m.mutate(value)}
+          >
             {m.isPending ? <Spinner data-icon="inline-start" /> : null}
             {t("common:actions.save")}
           </Button>

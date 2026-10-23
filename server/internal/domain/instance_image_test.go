@@ -267,3 +267,30 @@ func TestDecideImageUpgrade(t *testing.T) {
 		})
 	}
 }
+
+func TestInstanceImageWarning(t *testing.T) {
+	for _, raw := range []string{"", "null", " ", "{}"} {
+		if w, err := ParseImageWarning([]byte(raw)); err != nil || w != nil {
+			t.Fatalf("%q: %v %v", raw, w, err)
+		}
+	}
+	at := time.Date(2026, 10, 24, 8, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	in := InstanceImageWarning{
+		Code: WarningCustomImageUnavailable, CustomImageID: "cim_x", RuntimeVersionID: "rtv_y", Reason: FallbackBuildFailed, OccurredAt: at,
+	}
+	raw := MarshalImageWarning(in)
+	w, err := ParseImageWarning(raw)
+	if err != nil || w == nil {
+		t.Fatalf("round trip: %v %v", w, err)
+	}
+	if w.Code != in.Code || w.CustomImageID != "cim_x" || w.RuntimeVersionID != "rtv_y" || w.Reason != FallbackBuildFailed ||
+		!w.OccurredAt.Equal(at) || w.OccurredAt.Location() != time.UTC {
+		t.Fatalf("round trip: %+v", w)
+	}
+	if string(raw) != `{"code":"custom_image_unavailable","custom_image_id":"cim_x","runtime_version_id":"rtv_y","reason":"build_failed","occurred_at":"2026-10-24T00:00:00Z"}` {
+		t.Fatalf("marshal: %s", raw)
+	}
+	if _, err := ParseImageWarning([]byte("{")); err == nil {
+		t.Fatal("invalid JSON must fail")
+	}
+}

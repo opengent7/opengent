@@ -1,33 +1,35 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BoxIcon, InfoIcon } from "lucide-react";
+import { BoxIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
-import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import {
   type CustomImage,
-  IMAGE_INSTANCES_SCAN_LIMIT,
   imageInstancesQuery,
   type Instance,
   pendingImageId,
 } from "~/features/custom-images/api";
 import { allTenantMembersQuery } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { formatRelative } from "~/lib/format";
 
 type ImageInstancesTabProps = { tenant: string; image: CustomImage };
 
 /**
  * 使用中的实例（plan-custom-images.md 第九节）：当前使用该镜像，或有换到该镜像的待生效变更的实例，范围与实例列表相同
- * （租户管理员为全部，项目管理员为所管理的项目）。实例列表接口没有按镜像筛选，见 imageInstancesQuery。
+ * （租户管理员为全部，项目管理员为所管理的项目）。实例列表按镜像筛选，服务端游标分页。
  */
 export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
   const { t } = useTranslation(["customImages", "instances"]);
-  const query = useQuery(imageInstancesQuery(tenant, image.id));
+  const [cursor, setCursor] = useState<string | undefined>();
+  const query = useQuery(imageInstancesQuery(tenant, image.id, cursor));
+  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
   const projects = useQuery(tenantProjectsQuery(tenant));
   const members = useQuery(allTenantMembersQuery(tenant));
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
@@ -82,14 +84,6 @@ export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-muted-foreground">{t("customImages:instances.description")}</p>
-      {query.data?.truncated ? (
-        <Alert>
-          <InfoIcon />
-          <AlertDescription>
-            {t("customImages:instances.truncated", { limit: IMAGE_INSTANCES_SCAN_LIMIT })}
-          </AlertDescription>
-        </Alert>
-      ) : null}
       <DataTable
         columns={columns}
         data={query.data?.items}
@@ -97,6 +91,7 @@ export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(i) => i.id}
+        pagination={pagination}
         empty={{ icon: BoxIcon, title: t("customImages:instances.empty") }}
       />
     </div>

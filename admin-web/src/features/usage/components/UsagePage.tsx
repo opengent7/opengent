@@ -38,7 +38,16 @@ type UsagePageProps = {
 };
 
 const ALL = "__all__";
-const METRICS = ["running", "vcpu", "memory", "storage", "snapshots", "wakes"] as const;
+const METRICS = [
+  "running",
+  "vcpu",
+  "memory",
+  "storage",
+  "snapshots",
+  "wakes",
+  "imageBuild",
+  "imageStorage",
+] as const;
 
 /**
  * 用量页：资源用量与模型用量两个标签，`view` 保存在 URL。审计员只能看模型用量（没有资源用量权限），此时不显示标签。
@@ -193,14 +202,16 @@ function ResourceUsagePage({
           />
         </Field>
       </FieldGroup>
-      <p className="text-xs text-muted-foreground">{t("timezone", { tz })}</p>
+      <p className="text-xs text-muted-foreground">
+        {t("timezone", { tz })} {t("imageNote")}
+      </p>
       {!valid ? <FieldError id="usage-range-error">{t("invalidRange")}</FieldError> : null}
       {projects.error ? <ErrorAlert error={projects.error} /> : null}
       {download.error ? <ErrorAlert error={download.error} title={t("exportFailed")} /> : null}
       {valid ? (
         <>
           {totals && !report.isError ? (
-            <section aria-label={t("totals")} className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
+            <section aria-label={t("totals")} className="grid gap-3 sm:grid-cols-4 xl:grid-cols-8">
               {METRICS.map((metric) => (
                 <Card key={metric} size="sm">
                   <CardHeader>

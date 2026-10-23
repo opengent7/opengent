@@ -94,3 +94,24 @@ func TestPaginateLLMRows(t *testing.T) {
 		})
 	}
 }
+
+// TestUsageMetricsAdd：报表合计包含自定义镜像的构建耗时与镜像存储（第 82 项），未知指标忽略。
+func TestUsageMetricsAdd(t *testing.T) {
+	var m UsageMetrics
+	for _, r := range []struct {
+		metric string
+		v      float64
+	}{
+		{"instance_running_seconds", 10},
+		{"image_build_seconds", 120},
+		{"image_build_seconds", 30},
+		{"image_storage_gib_hours", 2.5},
+		{"image_build_vcpu_seconds", 999},
+		{"snapshot_storage_gib_hours", 1},
+	} {
+		m.add(r.metric, r.v)
+	}
+	if m.InstanceRunningSeconds != 10 || m.ImageBuildSeconds != 150 || m.ImageStorageGiBHours != 2.5 || m.SnapshotStorageGiBHours != 1 {
+		t.Fatalf("metrics: %+v", m)
+	}
+}

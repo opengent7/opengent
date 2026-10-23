@@ -12,7 +12,18 @@ test("tenant admin sees hours and totals, changes filters, and downloads the sam
   await page.goto("./t/acme/usage?from=2026-09-20&to=2026-10-19&tz=Asia%2FShanghai");
   await expect(page.getByRole("heading", { name: "用量", exact: true })).toBeVisible();
   const web = page.getByRole("row", { name: /Web prj_web/ });
-  await expect(web.getByRole("cell")).toHaveText(["Webprj_web", "1.5", "3", "6", "12.5", "2", "3"]);
+  // 镜像构建按分钟、镜像存储按 GiB·小时显示（第 82 项）。
+  await expect(web.getByRole("cell")).toHaveText([
+    "Webprj_web",
+    "1.5",
+    "3",
+    "6",
+    "12.5",
+    "2",
+    "3",
+    "30",
+    "4",
+  ]);
   const totals = page.getByRole("region", { name: "用量合计" });
   await expect(totals.locator("[data-slot=card-content]")).toHaveText([
     "3.75",
@@ -21,6 +32,8 @@ test("tenant admin sees hours and totals, changes filters, and downloads the sam
     "20",
     "3",
     "5",
+    "30",
+    "4",
   ]);
 
   await page.getByRole("combobox", { name: "项目筛选" }).click();
@@ -167,7 +180,7 @@ test("shows loading skeletons and an empty report", async ({ page }) => {
   await expect(page.getByText("暂无用量记录", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("region", { name: "用量合计" }).locator("[data-slot=card-content]"),
-  ).toHaveText(["0", "0", "0", "0", "0", "0"]);
+  ).toHaveText(["0", "0", "0", "0", "0", "0", "0", "0"]);
 });
 
 test("shows report errors with retry and export errors without a download", async ({ page }) => {

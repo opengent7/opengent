@@ -21,6 +21,7 @@ from ..models.instance_state import InstanceState
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.instance_image_warning import InstanceImageWarning
   from ..models.instance_resources import InstanceResources
   from ..models.pending_instance_image import PendingInstanceImage
 
@@ -58,6 +59,11 @@ class Instance:
             pending_image (Union[Unset, PendingInstanceImage]): 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime
                 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
                 自定义镜像在目标 Runtime 版本上还没有可用构建时保留当前版本与镜像，变更继续待生效。
+            image_warning (Union[Unset, InstanceImageWarning]): 最近一次镜像警告（与事件流中的 `instance.warning`
+                相同，保存在实例上，离线的客户端也能看到）；没有时省略。目前只有
+                `custom_image_unavailable`：实例使用的自定义镜像在推荐的 Runtime 版本上无法及时就绪（Runtime 被拉黑），平台改为在下次
+                启动时使用标准镜像（`pending_image.custom_image_id` 为 null，启动后 `custom_image_id` 省略）。实例再次换到自定义镜像
+                （`:upgrade` 指定 `custom_image_id` 等记录了换到自定义镜像的待生效变更，或启动时换上自定义镜像）时清除。实例可见的角色（含所有者）都能读取。
             delete_after (Union[Unset, datetime.datetime]): 处于 `delete_pending` 时，宽限期到期的时间
             keep_awake_until (Union[Unset, datetime.datetime]): 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
             last_active_at (Union[Unset, datetime.datetime]): 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
@@ -87,6 +93,7 @@ class Instance:
     custom_image_id: Union[Unset, str] = UNSET
     custom_image_build_id: Union[Unset, str] = UNSET
     pending_image: Union[Unset, 'PendingInstanceImage'] = UNSET
+    image_warning: Union[Unset, 'InstanceImageWarning'] = UNSET
     delete_after: Union[Unset, datetime.datetime] = UNSET
     keep_awake_until: Union[Unset, datetime.datetime] = UNSET
     last_active_at: Union[Unset, datetime.datetime] = UNSET
@@ -100,6 +107,7 @@ class Instance:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.instance_image_warning import InstanceImageWarning
         from ..models.instance_resources import InstanceResources
         from ..models.pending_instance_image import PendingInstanceImage
         id = self.id
@@ -143,6 +151,10 @@ class Instance:
         pending_image: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.pending_image, Unset):
             pending_image = self.pending_image.to_dict()
+
+        image_warning: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.image_warning, Unset):
+            image_warning = self.image_warning.to_dict()
 
         delete_after: Union[Unset, str] = UNSET
         if not isinstance(self.delete_after, Unset):
@@ -199,6 +211,8 @@ class Instance:
             field_dict["custom_image_build_id"] = custom_image_build_id
         if pending_image is not UNSET:
             field_dict["pending_image"] = pending_image
+        if image_warning is not UNSET:
+            field_dict["image_warning"] = image_warning
         if delete_after is not UNSET:
             field_dict["delete_after"] = delete_after
         if keep_awake_until is not UNSET:
@@ -218,6 +232,7 @@ class Instance:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.instance_image_warning import InstanceImageWarning
         from ..models.instance_resources import InstanceResources
         from ..models.pending_instance_image import PendingInstanceImage
         d = dict(src_dict)
@@ -280,6 +295,16 @@ class Instance:
             pending_image = UNSET
         else:
             pending_image = PendingInstanceImage.from_dict(_pending_image)
+
+
+
+
+        _image_warning = d.pop("image_warning", UNSET)
+        image_warning: Union[Unset, InstanceImageWarning]
+        if isinstance(_image_warning,  Unset):
+            image_warning = UNSET
+        else:
+            image_warning = InstanceImageWarning.from_dict(_image_warning)
 
 
 
@@ -365,6 +390,7 @@ class Instance:
             custom_image_id=custom_image_id,
             custom_image_build_id=custom_image_build_id,
             pending_image=pending_image,
+            image_warning=image_warning,
             delete_after=delete_after,
             keep_awake_until=keep_awake_until,
             last_active_at=last_active_at,

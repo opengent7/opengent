@@ -123,6 +123,7 @@ type AgentInstance struct {
 	CustomImageBuildID      pgtype.Text
 	PendingImage            []byte
 	PlatformEntry           pgtype.Text
+	ImageWarning            []byte
 }
 
 type AgentPlugin struct {

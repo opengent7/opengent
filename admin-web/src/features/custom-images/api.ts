@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
@@ -182,32 +182,26 @@ export const projectImagesQuery = (tenant: string, project: string) =>
     queryFn: () => api.projects.listImages({ path: { project } }),
   });
 
-/** 在页面中查找使用某镜像的实例时最多读取的实例数（4 页 × 200）。 */
-export const IMAGE_INSTANCES_SCAN_LIMIT = 800;
-const INSTANCE_PAGE = 200;
+/** "使用中的实例"每页的实例数。 */
+export const IMAGE_INSTANCES_PAGE = 50;
 
 /**
- * 使用该镜像（当前镜像或待生效的镜像）的实例。实例列表没有按镜像筛选的参数，所以按调用者可管理的范围（`scope=tenant`）
- * 最多读取 IMAGE_INSTANCES_SCAN_LIMIT 个实例后在页面中筛选；超过时 `truncated` 为 true。
+ * 使用该镜像（当前镜像或待生效的镜像）的实例：实例列表按 `custom_image_id` 筛选（服务端游标分页），范围与实例列表
+ * 相同（`scope=tenant`：租户管理员为全部，项目管理员为所管理的项目与自己的实例）。
  */
-export const imageInstancesQuery = (tenant: string, id: string) =>
+export const imageInstancesQuery = (tenant: string, id: string, cursor?: string) =>
   queryOptions({
-    queryKey: customImageKeys.instances(tenant, id),
-    queryFn: async () => {
-      const items: Instance[] = [];
-      let scanned = 0;
-      let token: string | undefined;
-      do {
-        // oxlint-disable-next-line no-await-in-loop -- 游标分页只能逐页读取。
-        const page = await api.instances.list({
-          query: { scope: "tenant", page_size: INSTANCE_PAGE, page_token: token },
-        });
-        scanned += page.items.length;
-        items.push(...page.items.filter((i) => usesImage(i, id)));
-        token = page.next_page_token;
-      } while (token && scanned < IMAGE_INSTANCES_SCAN_LIMIT);
-      return { items, truncated: Boolean(token) };
-    },
+    queryKey: [...customImageKeys.instances(tenant, id), cursor ?? ""],
+    queryFn: () =>
+      api.instances.list({
+        query: {
+          scope: "tenant",
+          custom_image_id: id,
+          page_size: IMAGE_INSTANCES_PAGE,
+          page_token: cursor,
+        },
+      }),
+    placeholderData: keepPreviousData,
   });
 
 /** 实例当前使用该镜像，或有换到该镜像的待生效变更。 */

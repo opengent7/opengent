@@ -264,6 +264,43 @@ func MarshalPendingImage(imageID string) []byte {
 	return b
 }
 
+// WarningCustomImageUnavailable 是实例警告 custom_image_unavailable 的代码（instance.warning 的 data.code 与实例的
+// image_warning.code）：自定义镜像在推荐的 Runtime 上无法及时就绪，下次启动换回标准镜像。
+const WarningCustomImageUnavailable = "custom_image_unavailable"
+
+// InstanceImageWarning 是保存在实例上的最近一次镜像警告（agent_instances.image_warning，待确认第 83 项）：离线的客户端与
+// 不能读审计的角色也能看到回退原因。
+type InstanceImageWarning struct {
+	Code             string    `json:"code"`
+	CustomImageID    string    `json:"custom_image_id"`
+	RuntimeVersionID string    `json:"runtime_version_id,omitempty"`
+	Reason           string    `json:"reason"`
+	OccurredAt       time.Time `json:"occurred_at"`
+}
+
+// MarshalImageWarning 返回 image_warning 的 JSON（时间为 UTC）。
+func MarshalImageWarning(w InstanceImageWarning) []byte {
+	w.OccurredAt = w.OccurredAt.UTC()
+	b, _ := json.Marshal(w) // 只含字符串与时间，不会失败
+	return b
+}
+
+// ParseImageWarning 解析 image_warning；为空时返回 nil。
+func ParseImageWarning(raw []byte) (*InstanceImageWarning, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var w InstanceImageWarning
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return nil, fmt.Errorf("parse image_warning: %w", err)
+	}
+	if w.Code == "" {
+		return nil, nil
+	}
+	return &w, nil
+}
+
 // PendingApply 是控制器在启动前应用待生效变更的目标。
 type PendingApply struct {
 	// RuntimeID 是目标 Runtime 版本；ImageID 是目标自定义镜像（空表示标准镜像）。

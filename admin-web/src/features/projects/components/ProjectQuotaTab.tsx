@@ -12,7 +12,7 @@ import { useCan } from "~/features/access/useCan";
 import { configKeys, projectQuotaQuery } from "~/features/config/api";
 import { LimitsDialog } from "~/features/config/components/LimitsDialog";
 import { QuotaUsageCell } from "~/features/config/components/QuotaUsageCell";
-import { QUOTA_KEYS, usageOf } from "~/features/config/quota";
+import { PROJECT_QUOTA_KEYS, usageOf } from "~/features/config/quota";
 
 type ProjectQuotaTabProps = {
   tenant: string;
@@ -45,7 +45,7 @@ export function ProjectQuotaTab({ tenant, project }: ProjectQuotaTabProps) {
           <ErrorAlert error={query.error} />
         ) : (
           <dl className="grid grid-cols-[8rem_1fr] items-center gap-x-4 gap-y-3 text-xs">
-            {QUOTA_KEYS.map((k) => (
+            {PROJECT_QUOTA_KEYS.map((k) => (
               <div key={k} className="contents">
                 <dt className="text-muted-foreground">{t(`config:quotas.keys.${k}`)}</dt>
                 <dd>
@@ -67,6 +67,7 @@ export function ProjectQuotaTab({ tenant, project }: ProjectQuotaTabProps) {
           save={(v) => api.quotas.setProject({ path: { project: project.id }, body: v })}
           invalidate={configKeys.quotas(tenant)}
           onClose={() => setEditing(false)}
+          keys={PROJECT_QUOTA_KEYS}
         />
       ) : null}
     </Card>

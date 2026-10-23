@@ -21,7 +21,8 @@ T = TypeVar("T", bound="QuotaLimits")
 
 @_attrs_define
 class QuotaLimits:
-    """ 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+    """ 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+    镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 
         Attributes:
             instances (Union[Unset, int]):
@@ -29,6 +30,7 @@ class QuotaLimits:
             cpu_cores (Union[Unset, int]):
             memory_gib (Union[Unset, int]):
             storage_gib (Union[Unset, int]):
+            custom_images (Union[Unset, int]): 自定义镜像数上限（租户：全部镜像；项目：项目自用镜像）
      """
 
     instances: Union[Unset, int] = UNSET
@@ -36,6 +38,7 @@ class QuotaLimits:
     cpu_cores: Union[Unset, int] = UNSET
     memory_gib: Union[Unset, int] = UNSET
     storage_gib: Union[Unset, int] = UNSET
+    custom_images: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -53,6 +56,8 @@ class QuotaLimits:
 
         storage_gib = self.storage_gib
 
+        custom_images = self.custom_images
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -68,6 +73,8 @@ class QuotaLimits:
             field_dict["memory_gib"] = memory_gib
         if storage_gib is not UNSET:
             field_dict["storage_gib"] = storage_gib
+        if custom_images is not UNSET:
+            field_dict["custom_images"] = custom_images
 
         return field_dict
 
@@ -86,12 +93,15 @@ class QuotaLimits:
 
         storage_gib = d.pop("storage_gib", UNSET)
 
+        custom_images = d.pop("custom_images", UNSET)
+
         quota_limits = cls(
             instances=instances,
             running_instances=running_instances,
             cpu_cores=cpu_cores,
             memory_gib=memory_gib,
             storage_gib=storage_gib,
+            custom_images=custom_images,
         )
 
 

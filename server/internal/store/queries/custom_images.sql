@@ -18,6 +18,10 @@ SELECT * FROM custom_images WHERE tenant_id = $1 ORDER BY project_id NULLS FIRST
 -- name: CountCustomImages :one
 SELECT count(*) FROM custom_images WHERE tenant_id = $1;
 
+-- name: CountProjectCustomImages :one
+-- 项目自用镜像数（项目级配额 custom_images）。
+SELECT count(*) FROM custom_images WHERE tenant_id = sqlc.arg('tenant_id') AND project_id = sqlc.arg('project_id')::text;
+
 -- name: UpdateCustomImage :one
 UPDATE custom_images
 SET name = coalesce(sqlc.narg('name'), name),

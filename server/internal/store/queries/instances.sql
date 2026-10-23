@@ -54,7 +54,8 @@ SELECT EXISTS (
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE;
 
 -- name: ListInstancesPage :many
--- 实例列表，按 (created_at, id) 游标分页。owner_id、states、target_id、q 为空表示不按该条件过滤；admin_user_id 非空时
+-- 实例列表，按 (created_at, id) 游标分页。owner_id、states、target_id、custom_image_id、q 为空表示不按该条件过滤；
+-- custom_image_id 匹配当前使用该镜像或有换到该镜像的待生效变更的实例；admin_user_id 非空时
 -- 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
 SELECT i.* FROM agent_instances i
 WHERE i.tenant_id = sqlc.arg('tenant_id')
@@ -63,6 +64,8 @@ WHERE i.tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.narg('owner_id')::text IS NULL OR i.owner_id = sqlc.narg('owner_id'))
   AND (sqlc.narg('states')::text[] IS NULL OR i.state = ANY (sqlc.narg('states')::text[]))
   AND (sqlc.narg('target_id')::text IS NULL OR i.target_id = sqlc.narg('target_id'))
+  AND (sqlc.narg('custom_image_id')::text IS NULL OR i.custom_image_id = sqlc.narg('custom_image_id')
+       OR (i.pending_image IS NOT NULL AND i.pending_image ->> 'custom_image_id' = sqlc.narg('custom_image_id')))
   AND (sqlc.narg('q')::text IS NULL OR i.name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
   AND (sqlc.narg('admin_user_id')::text IS NULL
        OR i.owner_id = sqlc.narg('admin_user_id')
@@ -483,16 +486,28 @@ RETURNING *;
 
 -- name: SetInstanceImage :one
 -- 应用待生效的 Runtime 版本与镜像（控制器在下发 Ensure 前，自定义镜像 CI5）：写入解析出的版本与镜像，清除待生效标记。
+-- 换上自定义镜像时清除镜像警告（image_warning 只描述回退到标准镜像的原因）。
 UPDATE agent_instances
 SET runtime_version_id = sqlc.arg('runtime_version_id'), image = sqlc.arg('image'),
     custom_image_id = sqlc.narg('custom_image_id'), custom_image_build_id = sqlc.narg('custom_image_build_id'),
-    pending_runtime_version_id = NULL, pending_image = NULL, updated_at = now()
+    pending_runtime_version_id = NULL, pending_image = NULL,
+    image_warning = CASE WHEN sqlc.narg('custom_image_id')::text IS NULL THEN image_warning END,
+    updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: SetPendingImage :one
 -- 记录（或清除）待生效的镜像变更：{"custom_image_id": "cim_…"} 或 {"custom_image_id": null}（换回标准镜像）。
-UPDATE agent_instances SET pending_image = sqlc.narg('pending_image'), updated_at = now()
+-- 记录换到自定义镜像的变更时清除镜像警告。
+UPDATE agent_instances SET pending_image = sqlc.narg('pending_image'),
+    image_warning = CASE WHEN sqlc.narg('pending_image')::jsonb ->> 'custom_image_id' IS NULL THEN image_warning END,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: SetInstanceImageWarning :one
+-- 保存实例最近一次镜像警告（custom_image_unavailable，与 instance.warning 事件同一事务）。
+UPDATE agent_instances SET image_warning = sqlc.arg('image_warning'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 

@@ -1623,6 +1623,21 @@ func (e InstanceClassInputSandboxLevel) Valid() bool {
 	}
 }
 
+// Defines values for InstanceImageWarningCode.
+const (
+	CustomImageUnavailable InstanceImageWarningCode = "custom_image_unavailable"
+)
+
+// Valid indicates whether the value is a known member of the InstanceImageWarningCode enum.
+func (e InstanceImageWarningCode) Valid() bool {
+	switch e {
+	case CustomImageUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceSecretBindingScope.
 const (
 	InstanceSecretBindingScopeProject InstanceSecretBindingScope = "project"
@@ -7170,9 +7185,15 @@ type Instance struct {
 	DesiredState InstanceDesiredState `json:"desired_state"`
 
 	// HibernateAt 按生效存活时间预计自动休眠的时间（只对运行中的实例给出；不自动休眠时缺省）。实例内仍在使用时会推迟（spec-lifecycle-policy）
-	HibernateAt   *time.Time `json:"hibernate_at,omitempty"`
-	Id            string     `json:"id"`
-	InstanceClass string     `json:"instance_class"`
+	HibernateAt *time.Time `json:"hibernate_at,omitempty"`
+	Id          string     `json:"id"`
+
+	// ImageWarning 最近一次镜像警告（与事件流中的 `instance.warning` 相同，保存在实例上，离线的客户端也能看到）；没有时省略。目前只有
+	// `custom_image_unavailable`：实例使用的自定义镜像在推荐的 Runtime 版本上无法及时就绪（Runtime 被拉黑），平台改为在下次
+	// 启动时使用标准镜像（`pending_image.custom_image_id` 为 null，启动后 `custom_image_id` 省略）。实例再次换到自定义镜像
+	// （`:upgrade` 指定 `custom_image_id` 等记录了换到自定义镜像的待生效变更，或启动时换上自定义镜像）时清除。实例可见的角色（含所有者）都能读取。
+	ImageWarning  *InstanceImageWarning `json:"image_warning,omitempty"`
+	InstanceClass string                `json:"instance_class"`
 
 	// KeepAwakeUntil 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
 	KeepAwakeUntil *time.Time `json:"keep_awake_until,omitempty"`
@@ -7297,6 +7318,27 @@ type InstanceIde struct {
 	Url string `json:"url"`
 }
 
+// InstanceImageWarning 最近一次镜像警告（与事件流中的 `instance.warning` 相同，保存在实例上，离线的客户端也能看到）；没有时省略。目前只有
+// `custom_image_unavailable`：实例使用的自定义镜像在推荐的 Runtime 版本上无法及时就绪（Runtime 被拉黑），平台改为在下次
+// 启动时使用标准镜像（`pending_image.custom_image_id` 为 null，启动后 `custom_image_id` 省略）。实例再次换到自定义镜像
+// （`:upgrade` 指定 `custom_image_id` 等记录了换到自定义镜像的待生效变更，或启动时换上自定义镜像）时清除。实例可见的角色（含所有者）都能读取。
+type InstanceImageWarning struct {
+	Code InstanceImageWarningCode `json:"code"`
+
+	// CustomImageId 无法使用的自定义镜像
+	CustomImageId string    `json:"custom_image_id"`
+	OccurredAt    time.Time `json:"occurred_at"`
+
+	// Reason `build_failed`（重建失败或被拒绝）、`build_timeout`（24 小时未就绪）或 `build_service_unavailable`（构建服务关闭）
+	Reason string `json:"reason"`
+
+	// RuntimeVersionId 回退到的标准镜像所属的 Runtime 版本
+	RuntimeVersionId *string `json:"runtime_version_id,omitempty"`
+}
+
+// InstanceImageWarningCode defines model for InstanceImageWarning.Code.
+type InstanceImageWarningCode string
+
 // InstanceList defines model for InstanceList.
 type InstanceList struct {
 	Items         []Instance `json:"items"`
@@ -7417,6 +7459,11 @@ type K8sCredentialCheck struct {
 	RuntimeClasses []string `json:"runtime_classes"`
 	StorageClasses []string `json:"storage_classes"`
 	Version        *string  `json:"version,omitempty"`
+
+	// Warnings 只影响部分功能的问题（不影响 `ok`：集群照常 Ready，标准镜像的实例照常运行）；没有时为空数组。`code` 取
+	// `custom_image_pull_secret`（集群内的隧道组件不能写入实例命名空间的镜像拉取 Secret `og-registry`，使用自定义镜像的
+	// 实例在该集群上以 `REGISTRY_SECRET_FORBIDDEN` 启动失败；重新执行 RBAC 清单即可恢复）。
+	Warnings []K8sCredentialWarning `json:"warnings"`
 }
 
 // K8sCredentialInput defines model for K8sCredentialInput.
@@ -7436,6 +7483,18 @@ type K8sCredentialInput struct {
 
 // K8sCredentialInputKind defines model for K8sCredentialInput.Kind.
 type K8sCredentialInputKind string
+
+// K8sCredentialWarning defines model for K8sCredentialWarning.
+type K8sCredentialWarning struct {
+	// Code 稳定的告警代码（不翻译），客户端据此判断
+	Code string `json:"code"`
+
+	// Detail 校验时的原始技术细节（英文，可能省略）
+	Detail *string `json:"detail,omitempty"`
+
+	// Message 按 `Accept-Language` 本地化的说明与处理建议
+	Message string `json:"message"`
+}
 
 // KeepAwakeRequest defines model for KeepAwakeRequest.
 type KeepAwakeRequest struct {
@@ -7813,10 +7872,12 @@ type Me struct {
 
 // MemberQuota defines model for MemberQuota.
 type MemberQuota struct {
-	// Effective 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+	// Effective 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+	// 镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 	Effective QuotaLimits `json:"effective"`
 
-	// Override 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+	// Override 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+	// 镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 	Override QuotaLimits `json:"override"`
 	Usage    QuotaUsage  `json:"usage"`
 }
@@ -8759,9 +8820,13 @@ type PublishModelRouteGroupResponse struct {
 	RouteGroup ModelRouteGroup    `json:"route_group"`
 }
 
-// QuotaLimits 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+// QuotaLimits 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+// 镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 type QuotaLimits struct {
-	CpuCores         *int64 `json:"cpu_cores,omitempty"`
+	CpuCores *int64 `json:"cpu_cores,omitempty"`
+
+	// CustomImages 自定义镜像数上限（租户：全部镜像；项目：项目自用镜像）
+	CustomImages     *int64 `json:"custom_images,omitempty"`
 	Instances        *int64 `json:"instances,omitempty"`
 	MemoryGib        *int64 `json:"memory_gib,omitempty"`
 	RunningInstances *int64 `json:"running_instances,omitempty"`
@@ -8770,10 +8835,13 @@ type QuotaLimits struct {
 
 // QuotaUsage defines model for QuotaUsage.
 type QuotaUsage struct {
-	CpuMillis   int64 `json:"cpu_millis"`
-	DiskBytes   int64 `json:"disk_bytes"`
-	Instances   int64 `json:"instances"`
-	MemoryBytes int64 `json:"memory_bytes"`
+	CpuMillis int64 `json:"cpu_millis"`
+
+	// CustomImages 自定义镜像数（租户：全部镜像；项目：项目自用镜像）；成员配额中省略
+	CustomImages *int64 `json:"custom_images,omitempty"`
+	DiskBytes    int64  `json:"disk_bytes"`
+	Instances    int64  `json:"instances"`
+	MemoryBytes  int64  `json:"memory_bytes"`
 
 	// RunningInstances 占用或即将占用计算资源的实例数
 	RunningInstances int64 `json:"running_instances"`
@@ -9312,7 +9380,8 @@ type ScanPolicyBlockSeverity string
 
 // ScopeQuota defines model for ScopeQuota.
 type ScopeQuota struct {
-	// Limits 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+	// Limits 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+	// 镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 	Limits QuotaLimits `json:"limits"`
 	Usage  QuotaUsage  `json:"usage"`
 }
@@ -9800,6 +9869,26 @@ type TenantImagePolicyView struct {
 // TenantImagePolicyViewScanBlockSeverity defines model for TenantImagePolicyView.ScanBlockSeverity.
 type TenantImagePolicyViewScanBlockSeverity string
 
+// TenantImageQuota 自定义镜像的租户配额与当前用量（plan-custom-images 5.3）。上限来自套餐与超级管理员的覆盖，省略表示不限制。
+type TenantImageQuota struct {
+	// BuildMinutesLimit 每月构建分钟上限
+	BuildMinutesLimit *int64 `json:"build_minutes_limit,omitempty"`
+
+	// BuildPeriodStart 构建分钟的统计起点（本月 1 日 00:00 UTC）
+	BuildPeriodStart time.Time `json:"build_period_start"`
+
+	// BuildSeconds 本月（UTC 自然月）计入配额的构建耗时：只计手动与修订触发的构建，Runtime 发布或拉黑触发的自动重建不计
+	BuildSeconds int64 `json:"build_seconds"`
+
+	// CustomImages 当前镜像数
+	CustomImages      int64  `json:"custom_images"`
+	CustomImagesLimit *int64 `json:"custom_images_limit,omitempty"`
+
+	// StorageBytes 镜像存储占用：仍有产物的构建的新增层按 digest 在租户内去重后的压缩大小之和（与存储配额的判定口径相同）
+	StorageBytes    int64  `json:"storage_bytes"`
+	StorageLimitGib *int64 `json:"storage_limit_gib,omitempty"`
+}
+
 // TenantList defines model for TenantList.
 type TenantList struct {
 	Items         []Tenant `json:"items"`
@@ -9850,10 +9939,15 @@ type TenantMembershipStatus string
 
 // TenantQuota defines model for TenantQuota.
 type TenantQuota struct {
-	// AdminMemberDefaults 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+	// AdminMemberDefaults 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+	// 镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 	AdminMemberDefaults QuotaLimits `json:"admin_member_defaults"`
 
-	// MemberDefaults 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+	// Images 自定义镜像的租户配额与当前用量（plan-custom-images 5.3）。上限来自套餐与超级管理员的覆盖，省略表示不限制。
+	Images TenantImageQuota `json:"images"`
+
+	// MemberDefaults 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+	// 镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
 	MemberDefaults QuotaLimits `json:"member_defaults"`
 	Tenant         ScopeQuota  `json:"tenant"`
 }
@@ -10208,6 +10302,12 @@ type UpgradeInstanceResponse struct {
 
 // UsageMetrics defines model for UsageMetrics.
 type UsageMetrics struct {
+	// ImageBuildSeconds 自定义镜像构建耗时（秒，含 Runtime 发布或拉黑触发的自动重建，与构建分钟配额的口径不同）。按 `instance` 分组时
+	// 键为构建 ID，标签为镜像名称
+	ImageBuildSeconds float64 `json:"image_build_seconds"`
+
+	// ImageStorageGibHours 自定义镜像存储（新增层按 digest 去重，GiB × 小时）。按 `instance` 分组时键为镜像 ID，标签为镜像名称
+	ImageStorageGibHours   float64 `json:"image_storage_gib_hours"`
 	InstanceRunningSeconds float64 `json:"instance_running_seconds"`
 	MemoryGibSeconds       float64 `json:"memory_gib_seconds"`
 
@@ -11022,6 +11122,9 @@ type ListInstancesParams struct {
 	// OwnerId 只返回该成员的实例（`scope=tenant` 时有效；`scope=mine` 始终只有自己的实例）
 	OwnerId  *string `form:"owner_id,omitempty" json:"owner_id,omitempty"`
 	TargetId *string `form:"target_id,omitempty" json:"target_id,omitempty"`
+
+	// CustomImageId 只返回当前使用该自定义镜像、或有换到该镜像的待生效变更（`pending_image`）的实例
+	CustomImageId *string `form:"custom_image_id,omitempty" json:"custom_image_id,omitempty"`
 
 	// Q 搜索词（不区分大小写的包含匹配）
 	Q *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
@@ -13971,8 +14074,9 @@ type ClientInterface interface {
 	// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
 	// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
 	// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-	// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-	// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+	// 受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations` 列出每一处违规）、
+	// `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或 `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -13984,8 +14088,9 @@ type ClientInterface interface {
 	// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
 	// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
 	// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-	// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-	// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+	// 受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations` 列出每一处违规）、
+	// `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或 `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -14390,11 +14495,14 @@ type ClientInterface interface {
 	// `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
 	//
 	// 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
-	// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
+	// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, instance_id, agent?, reason?, version?, message?}`，
+	// `instance_id` 是警告所属的实例；`code` 取
 	// `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
 	// `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
-	// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）或
-	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`））、
+	// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
+	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
+	// `no_model_route` 或 `custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+	// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -14468,9 +14576,9 @@ type ClientInterface interface {
 	// ListInstances 实例列表
 	//
 	// 默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-	// 项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+	// 项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器、自定义镜像筛选，
 	// `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
-	// 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+	// 错误码：`NOT_FOUND`（租户、项目或自定义镜像）、`INVALID_ARGUMENT`。
 	//
 	// Corresponds with GET /instances (the `ListInstances` operationId).
 	ListInstances(ctx context.Context, params *ListInstancesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -16071,7 +16179,8 @@ type ClientInterface interface {
 
 	// SetProjectQuotaWithBody 设置项目配额
 	//
-	// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+	// 该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -16080,7 +16189,8 @@ type ClientInterface interface {
 
 	// SetProjectQuota 设置项目配额
 	//
-	// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+	// 该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -16105,14 +16215,16 @@ type ClientInterface interface {
 	// GetTenantQuota 租户配额概览
 	//
 	// 租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
-	// 叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	// 叠加租户管理员的设置。配额值为空表示不限制。`images` 是自定义镜像的三项配额（镜像数、镜像存储、每月构建分钟）与当前用量。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 	//
 	// Corresponds with GET /quotas (the `GetTenantQuota` operationId).
 	GetTenantQuota(ctx context.Context, params *GetTenantQuotaParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetMemberQuotaDefaultsWithBody 设置成员默认配额
 	//
-	// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -16121,7 +16233,8 @@ type ClientInterface interface {
 
 	// SetMemberQuotaDefaults 设置成员默认配额
 	//
-	// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -16709,6 +16822,7 @@ type ClientInterface interface {
 	// GetTargetK8sCredential 查看 K8s API 直连凭据
 	//
 	// 租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+	// `check.warnings` 是不影响凭据健康的告警（`message` 按 `Accept-Language` 本地化）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
 	//
 	// Corresponds with GET /targets/{target}/k8s-credential (the `GetTargetK8sCredential` operationId).
@@ -17217,7 +17331,8 @@ type ClientInterface interface {
 
 	// SetMemberQuotaWithBody 设置成员配额
 	//
-	// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -17226,7 +17341,8 @@ type ClientInterface interface {
 
 	// SetMemberQuota 设置成员配额
 	//
-	// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -18884,8 +19000,9 @@ func (c *Client) ListCustomImages(ctx context.Context, params *ListCustomImagesP
 // 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
 // 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
 // （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+// 受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations` 列出每一处违规）、
+// `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或 `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -18907,8 +19024,9 @@ func (c *Client) CreateCustomImageWithBody(ctx context.Context, params *CreateCu
 // 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
 // 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
 // （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+// 受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations` 列出每一处违规）、
+// `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或 `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -19723,11 +19841,14 @@ func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *Dele
 // `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
 //
 // 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
-// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
+// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, instance_id, agent?, reason?, version?, message?}`，
+// `instance_id` 是警告所属的实例；`code` 取
 // `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
 // `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
-// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）或
-// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`））、
+// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
+// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
+// `no_model_route` 或 `custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -19881,9 +20002,9 @@ func (c *Client) UpdateInstanceClass(ctx context.Context, class string, params *
 // ListInstances 实例列表
 //
 // 默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-// 项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+// 项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器、自定义镜像筛选，
 // `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
-// 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+// 错误码：`NOT_FOUND`（租户、项目或自定义镜像）、`INVALID_ARGUMENT`。
 //
 // Corresponds with GET /instances (the `ListInstances` operationId).
 func (c *Client) ListInstances(ctx context.Context, params *ListInstancesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -23084,7 +23205,8 @@ func (c *Client) GetProjectQuota(ctx context.Context, project ProjectPath, param
 
 // SetProjectQuotaWithBody 设置项目配额
 //
-// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+// 该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -23103,7 +23225,8 @@ func (c *Client) SetProjectQuotaWithBody(ctx context.Context, project ProjectPat
 
 // SetProjectQuota 设置项目配额
 //
-// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+// 该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -23158,7 +23281,8 @@ func (c *Client) UnarchiveProject(ctx context.Context, project ProjectPath, para
 // GetTenantQuota 租户配额概览
 //
 // 租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
-// 叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+// 叠加租户管理员的设置。配额值为空表示不限制。`images` 是自定义镜像的三项配额（镜像数、镜像存储、每月构建分钟）与当前用量。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 //
 // Corresponds with GET /quotas (the `GetTenantQuota` operationId).
 func (c *Client) GetTenantQuota(ctx context.Context, params *GetTenantQuotaParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -23175,7 +23299,8 @@ func (c *Client) GetTenantQuota(ctx context.Context, params *GetTenantQuotaParam
 
 // SetMemberQuotaDefaultsWithBody 设置成员默认配额
 //
-// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -23194,7 +23319,8 @@ func (c *Client) SetMemberQuotaDefaultsWithBody(ctx context.Context, params *Set
 
 // SetMemberQuotaDefaults 设置成员默认配额
 //
-// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -24422,6 +24548,7 @@ func (c *Client) UpdateTarget(ctx context.Context, target string, params *Update
 // GetTargetK8sCredential 查看 K8s API 直连凭据
 //
 // 租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+// `check.warnings` 是不影响凭据健康的告警（`message` 按 `Accept-Language` 本地化）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
 //
 // Corresponds with GET /targets/{target}/k8s-credential (the `GetTargetK8sCredential` operationId).
@@ -25470,7 +25597,8 @@ func (c *Client) GetMemberQuota(ctx context.Context, tenant TenantPath, user Use
 
 // SetMemberQuotaWithBody 设置成员配额
 //
-// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -25489,7 +25617,8 @@ func (c *Client) SetMemberQuotaWithBody(ctx context.Context, tenant TenantPath, 
 
 // SetMemberQuota 设置成员配额
 //
-// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -31312,6 +31441,18 @@ func NewListInstancesRequest(server string, params *ListInstancesParams) (*http.
 		if params.TargetId != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "target_id", *params.TargetId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.CustomImageId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "custom_image_id", *params.CustomImageId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -46267,8 +46408,9 @@ type ClientWithResponsesInterface interface {
 	// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
 	// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
 	// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-	// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-	// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+	// 受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations` 列出每一处违规）、
+	// `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或 `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -46280,8 +46422,9 @@ type ClientWithResponsesInterface interface {
 	// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
 	// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
 	// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-	// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-	// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+	// 受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations` 列出每一处违规）、
+	// `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或 `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -46714,11 +46857,14 @@ type ClientWithResponsesInterface interface {
 	// `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
 	//
 	// 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
-	// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
+	// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, instance_id, agent?, reason?, version?, message?}`，
+	// `instance_id` 是警告所属的实例；`code` 取
 	// `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
 	// `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
-	// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）或
-	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`））、
+	// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
+	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
+	// `no_model_route` 或 `custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+	// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -46800,9 +46946,9 @@ type ClientWithResponsesInterface interface {
 	// ListInstancesWithResponse 实例列表
 	//
 	// 默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-	// 项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+	// 项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器、自定义镜像筛选，
 	// `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
-	// 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+	// 错误码：`NOT_FOUND`（租户、项目或自定义镜像）、`INVALID_ARGUMENT`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -48555,7 +48701,8 @@ type ClientWithResponsesInterface interface {
 
 	// SetProjectQuotaWithBodyWithResponse 设置项目配额
 	//
-	// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+	// 该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -48564,7 +48711,8 @@ type ClientWithResponsesInterface interface {
 
 	// SetProjectQuotaWithResponse 设置项目配额
 	//
-	// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+	// 该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -48593,7 +48741,8 @@ type ClientWithResponsesInterface interface {
 	// GetTenantQuotaWithResponse 租户配额概览
 	//
 	// 租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
-	// 叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	// 叠加租户管理员的设置。配额值为空表示不限制。`images` 是自定义镜像的三项配额（镜像数、镜像存储、每月构建分钟）与当前用量。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -48602,7 +48751,8 @@ type ClientWithResponsesInterface interface {
 
 	// SetMemberQuotaDefaultsWithBodyWithResponse 设置成员默认配额
 	//
-	// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -48611,7 +48761,8 @@ type ClientWithResponsesInterface interface {
 
 	// SetMemberQuotaDefaultsWithResponse 设置成员默认配额
 	//
-	// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -49257,6 +49408,7 @@ type ClientWithResponsesInterface interface {
 	// GetTargetK8sCredentialWithResponse 查看 K8s API 直连凭据
 	//
 	// 租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+	// `check.warnings` 是不影响凭据健康的告警（`message` 按 `Accept-Language` 本地化）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -49817,7 +49969,8 @@ type ClientWithResponsesInterface interface {
 
 	// SetMemberQuotaWithBodyWithResponse 设置成员配额
 	//
-	// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -49826,7 +49979,8 @@ type ClientWithResponsesInterface interface {
 
 	// SetMemberQuotaWithResponse 设置成员配额
 	//
-	// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -72589,8 +72743,9 @@ func (c *ClientWithResponses) ListCustomImagesWithResponse(ctx context.Context, 
 // 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
 // 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
 // （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+// 受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations` 列出每一处违规）、
+// `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或 `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -72608,8 +72763,9 @@ func (c *ClientWithResponses) CreateCustomImageWithBodyWithResponse(ctx context.
 // 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
 // 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
 // （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+// 受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations` 列出每一处违规）、
+// `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或 `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -73288,11 +73444,14 @@ func (c *ClientWithResponses) DeleteEgressRuleWithResponse(ctx context.Context, 
 // `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
 //
 // 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
-// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
+// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, instance_id, agent?, reason?, version?, message?}`，
+// `instance_id` 是警告所属的实例；`code` 取
 // `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
 // `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
-// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）或
-// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`））、
+// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
+// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
+// `no_model_route` 或 `custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -73422,9 +73581,9 @@ func (c *ClientWithResponses) UpdateInstanceClassWithResponse(ctx context.Contex
 // ListInstancesWithResponse 实例列表
 //
 // 默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-// 项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+// 项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器、自定义镜像筛选，
 // `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
-// 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+// 错误码：`NOT_FOUND`（租户、项目或自定义镜像）、`INVALID_ARGUMENT`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -76137,7 +76296,8 @@ func (c *ClientWithResponses) GetProjectQuotaWithResponse(ctx context.Context, p
 
 // SetProjectQuotaWithBodyWithResponse 设置项目配额
 //
-// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+// 该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -76152,7 +76312,8 @@ func (c *ClientWithResponses) SetProjectQuotaWithBodyWithResponse(ctx context.Co
 
 // SetProjectQuotaWithResponse 设置项目配额
 //
-// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。`custom_images` 限制
+// 该项目的项目自用镜像数（创建镜像时检查，已有镜像不受影响）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -76199,7 +76360,8 @@ func (c *ClientWithResponses) UnarchiveProjectWithResponse(ctx context.Context, 
 // GetTenantQuotaWithResponse 租户配额概览
 //
 // 租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
-// 叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+// 叠加租户管理员的设置。配额值为空表示不限制。`images` 是自定义镜像的三项配额（镜像数、镜像存储、每月构建分钟）与当前用量。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -76214,7 +76376,8 @@ func (c *ClientWithResponses) GetTenantQuotaWithResponse(ctx context.Context, pa
 
 // SetMemberQuotaDefaultsWithBodyWithResponse 设置成员默认配额
 //
-// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -76229,7 +76392,8 @@ func (c *ClientWithResponses) SetMemberQuotaDefaultsWithBodyWithResponse(ctx con
 
 // SetMemberQuotaDefaultsWithResponse 设置成员默认配额
 //
-// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -77259,6 +77423,7 @@ func (c *ClientWithResponses) UpdateTargetWithResponse(ctx context.Context, targ
 // GetTargetK8sCredentialWithResponse 查看 K8s API 直连凭据
 //
 // 租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+// `check.warnings` 是不影响凭据健康的告警（`message` 按 `Accept-Language` 本地化）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -78143,7 +78308,8 @@ func (c *ClientWithResponses) GetMemberQuotaWithResponse(ctx context.Context, te
 
 // SetMemberQuotaWithBodyWithResponse 设置成员配额
 //
-// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -78158,7 +78324,8 @@ func (c *ClientWithResponses) SetMemberQuotaWithBodyWithResponse(ctx context.Con
 
 // SetMemberQuotaWithResponse 设置成员配额
 //
-// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。不接受 `custom_images`（`INVALID_ARGUMENT`）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

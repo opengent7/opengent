@@ -66,6 +66,8 @@ type Querier interface {
 	CountLiveBuildsWithImageRef(ctx context.Context, arg CountLiveBuildsWithImageRefParams) (int64, error)
 	// 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
 	CountLiveInstancesOnTarget(ctx context.Context, targetID pgtype.Text) (int64, error)
+	// 项目自用镜像数（项目级配额 custom_images）。
+	CountProjectCustomImages(ctx context.Context, arg CountProjectCustomImagesParams) (int64, error)
 	// 删除项目要求项目内没有实例（已清除的除外，需求文档 §6.8.5）。
 	CountProjectInstances(ctx context.Context, arg CountProjectInstancesParams) (int64, error)
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
@@ -531,7 +533,8 @@ type Querier interface {
 	ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanceSnapshotsPageParams) ([]Snapshot, error)
 	// 实例的小时汇总（报表接口为 P1；目前供对账与测试使用）。
 	ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error)
-	// 实例列表，按 (created_at, id) 游标分页。owner_id、states、target_id、q 为空表示不按该条件过滤；admin_user_id 非空时
+	// 实例列表，按 (created_at, id) 游标分页。owner_id、states、target_id、custom_image_id、q 为空表示不按该条件过滤；
+	// custom_image_id 匹配当前使用该镜像或有换到该镜像的待生效变更的实例；admin_user_id 非空时
 	// 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
 	ListInstancesPage(ctx context.Context, arg ListInstancesPageParams) ([]AgentInstance, error)
 	// 排空节点时锁定仍可能占用该节点计算资源的实例；过渡中的实例先记录期望状态，当前操作完成后再休眠。
@@ -873,7 +876,10 @@ type Querier interface {
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
 	// 应用待生效的 Runtime 版本与镜像（控制器在下发 Ensure 前，自定义镜像 CI5）：写入解析出的版本与镜像，清除待生效标记。
+	// 换上自定义镜像时清除镜像警告（image_warning 只描述回退到标准镜像的原因）。
 	SetInstanceImage(ctx context.Context, arg SetInstanceImageParams) (AgentInstance, error)
+	// 保存实例最近一次镜像警告（custom_image_unavailable，与 instance.warning 事件同一事务）。
+	SetInstanceImageWarning(ctx context.Context, arg SetInstanceImageWarningParams) (AgentInstance, error)
 	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
 	// 记下（或清除）实例内 T3 定时任务的最早下次运行时间（M6 J）。
 	SetInstanceNextScheduledRun(ctx context.Context, arg SetInstanceNextScheduledRunParams) error
@@ -897,6 +903,7 @@ type Querier interface {
 	// 快照与重建的参数，在开始操作的同一事务中写入。
 	SetOperationSnapshotParams(ctx context.Context, arg SetOperationSnapshotParamsParams) (Operation, error)
 	// 记录（或清除）待生效的镜像变更：{"custom_image_id": "cim_…"} 或 {"custom_image_id": null}（换回标准镜像）。
+	// 记录换到自定义镜像的变更时清除镜像警告。
 	SetPendingImage(ctx context.Context, arg SetPendingImageParams) (AgentInstance, error)
 	SetPendingRuntime(ctx context.Context, arg SetPendingRuntimeParams) (AgentInstance, error)
 	// 项目默认镜像与是否允许成员选择（set_default 为假时不改默认镜像）。
@@ -1021,6 +1028,7 @@ type Querier interface {
 	// 快照存储：同样按采样平均（控制面在每次汇总时采样）。
 	// 自定义镜像存储（CI4）：instance_id 是镜像 ID，按采样平均（汇总任务每次采样）。
 	UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error)
+	// 按实例分组时，镜像构建（键为构建 ID）与镜像存储（键为镜像 ID）的行以镜像名称为标签。
 	UsageInstanceLabels(ctx context.Context, arg UsageInstanceLabelsParams) ([]UsageInstanceLabelsRow, error)
 	// 成员的显示名（只限本租户的成员）。
 	UsageMemberLabels(ctx context.Context, arg UsageMemberLabelsParams) ([]UsageMemberLabelsRow, error)

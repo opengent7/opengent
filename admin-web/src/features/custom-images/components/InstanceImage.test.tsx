@@ -14,6 +14,7 @@ import {
 import {
   InstanceImage,
   InstanceImageAlert,
+  involvesCustomImage,
 } from "~/features/custom-images/components/InstanceImage";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn() }));
@@ -73,23 +74,35 @@ describe("pending image helpers", () => {
     expect(usesImage(inst({ custom_image_id: "cim_java" }), "cim_go")).toBe(false);
   });
 
-  it("scans instance pages and reports truncation", async () => {
-    const list = vi
-      .spyOn(api.instances, "list")
-      .mockResolvedValueOnce({
-        items: [inst({ id: "ins_a", custom_image_id: "cim_java" }), inst({ id: "ins_b" })],
-        next_page_token: "p2",
-      })
-      .mockResolvedValueOnce({
-        items: [inst({ id: "ins_c", pending_image: { custom_image_id: "cim_java" } })],
-      });
-    const client = new QueryClient();
-    const out = await client.fetchQuery(imageInstancesQuery("acme", "cim_java"));
-    expect(out.items.map((i) => i.id)).toEqual(["ins_a", "ins_c"]);
-    expect(out.truncated).toBe(false);
-    expect(list).toHaveBeenNthCalledWith(2, {
-      query: { scope: "tenant", page_size: 200, page_token: "p2" },
+  it("lists the instances using an image through the server-side filter", async () => {
+    const list = vi.spyOn(api.instances, "list").mockResolvedValue({
+      items: [inst({ id: "ins_a", custom_image_id: "cim_java" })],
+      next_page_token: "p2",
     });
+    const client = new QueryClient();
+    const out = await client.fetchQuery(imageInstancesQuery("acme", "cim_java", "p1"));
+    expect(out.items.map((i) => i.id)).toEqual(["ins_a"]);
+    expect(out.next_page_token).toBe("p2");
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledWith({
+      query: { scope: "tenant", custom_image_id: "cim_java", page_size: 50, page_token: "p1" },
+    });
+  });
+
+  it("treats an image warning as involving custom images", () => {
+    expect(involvesCustomImage(inst({}))).toBe(false);
+    expect(
+      involvesCustomImage(
+        inst({
+          image_warning: {
+            code: "custom_image_unavailable",
+            custom_image_id: "cim_java",
+            reason: "build_failed",
+            occurred_at: NOW,
+          },
+        }),
+      ),
+    ).toBe(true);
   });
 });
 
@@ -119,59 +132,62 @@ describe("InstanceImage", () => {
 });
 
 describe("InstanceImageAlert", () => {
-  it("explains an automatic fallback from the audit log", async () => {
-    const audit = vi.spyOn(api.auditLogs, "list").mockResolvedValue({
-      items: [
-        {
-          id: "aud_1",
-          actor_type: "system",
-          actor_id: "system",
-          actor_role: "",
-          ip: "",
-          user_agent: "",
-          action: "fallbackCustomImage",
-          resource_type: "instance",
-          resource_id: "ins_1",
-          params: { reason: "build_failed", custom_image_id: "cim_java" },
-          result: "success",
-          created_at: NOW,
-        },
-      ],
-    });
+  const warning = {
+    code: "custom_image_unavailable" as const,
+    custom_image_id: "cim_java",
+    runtime_version_id: "rtv_2",
+    reason: "build_failed",
+    occurred_at: NOW,
+  };
+
+  it("explains a pending automatic fallback from the instance's image warning", () => {
+    const audit = vi.spyOn(api.auditLogs, "list");
     wrap(
       <InstanceImageAlert
-        tenant="acme"
-        instance={inst({ custom_image_id: "cim_java", pending_image: { custom_image_id: null } })}
+        instance={inst({
+          custom_image_id: "cim_java",
+          pending_image: { custom_image_id: null },
+          image_warning: warning,
+        })}
+        imageName={names}
       />,
     );
-    expect(await screen.findByText("自定义镜像不可用，将回退到平台标准镜像")).toBeVisible();
+    expect(screen.getByText("自定义镜像不可用，将回退到平台标准镜像")).toBeVisible();
     expect(screen.getByText(/重建失败/)).toBeVisible();
-    expect(audit).toHaveBeenCalledWith({
-      query: { action: "fallbackCustomImage", resource_id: "ins_1", page_size: 1 },
-    });
+    // 原因来自实例本身，不再读取审计日志（项目管理员与成员也能看到）。
+    expect(audit).not.toHaveBeenCalled();
   });
 
-  it("shows a plain pending switch for callers without audit access", () => {
+  it("explains an applied fallback with the image name", () => {
     mocks.access.mockReturnValue({
       ...ACCESS,
       tenantRole: "member",
       managedProjectIds: ["prj_web"],
     });
-    const audit = vi.spyOn(api.auditLogs, "list");
     wrap(
       <InstanceImageAlert
-        tenant="acme"
+        instance={inst({ image_warning: { ...warning, reason: "build_timeout" } })}
+        imageName={names}
+      />,
+    );
+    expect(screen.getByText("已回退到平台标准镜像")).toBeVisible();
+    expect(screen.getByText(/Java 21/)).toBeVisible();
+    expect(screen.getByText(/重建超过 24 小时未就绪/)).toBeVisible();
+  });
+
+  it("shows a plain pending switch without a warning", () => {
+    wrap(
+      <InstanceImageAlert
         instance={inst({ custom_image_id: "cim_java", pending_image: { custom_image_id: null } })}
       />,
     );
     expect(screen.getByText("下次启动将改用平台标准镜像")).toBeVisible();
-    expect(audit).not.toHaveBeenCalled();
   });
 
   it("renders nothing without a switch back to the standard image", () => {
     const { container } = render(
       <QueryClientProvider client={new QueryClient()}>
-        <InstanceImageAlert tenant="acme" instance={inst({ custom_image_id: "cim_java" })} />
+        <InstanceImageAlert instance={inst({ custom_image_id: "cim_java" })} />
       </QueryClientProvider>,
     );
     expect(container).toBeEmptyDOMElement();

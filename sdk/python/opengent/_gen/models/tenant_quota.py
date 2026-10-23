@@ -18,6 +18,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
   from ..models.quota_limits import QuotaLimits
   from ..models.scope_quota import ScopeQuota
+  from ..models.tenant_image_quota import TenantImageQuota
 
 
 
@@ -32,13 +33,17 @@ class TenantQuota:
     """ 
         Attributes:
             tenant (ScopeQuota):
-            member_defaults (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
-            admin_member_defaults (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+            member_defaults (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+                镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
+            admin_member_defaults (QuotaLimits): 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
+                镜像数，租户级（来自套餐）限制全部镜像数；成员配额与成员默认配额不接受该项（`INVALID_ARGUMENT`）。
+            images (TenantImageQuota): 自定义镜像的租户配额与当前用量（plan-custom-images 5.3）。上限来自套餐与超级管理员的覆盖，省略表示不限制。
      """
 
     tenant: 'ScopeQuota'
     member_defaults: 'QuotaLimits'
     admin_member_defaults: 'QuotaLimits'
+    images: 'TenantImageQuota'
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -48,11 +53,14 @@ class TenantQuota:
     def to_dict(self) -> dict[str, Any]:
         from ..models.quota_limits import QuotaLimits
         from ..models.scope_quota import ScopeQuota
+        from ..models.tenant_image_quota import TenantImageQuota
         tenant = self.tenant.to_dict()
 
         member_defaults = self.member_defaults.to_dict()
 
         admin_member_defaults = self.admin_member_defaults.to_dict()
+
+        images = self.images.to_dict()
 
 
         field_dict: dict[str, Any] = {}
@@ -61,6 +69,7 @@ class TenantQuota:
             "tenant": tenant,
             "member_defaults": member_defaults,
             "admin_member_defaults": admin_member_defaults,
+            "images": images,
         })
 
         return field_dict
@@ -71,6 +80,7 @@ class TenantQuota:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.quota_limits import QuotaLimits
         from ..models.scope_quota import ScopeQuota
+        from ..models.tenant_image_quota import TenantImageQuota
         d = dict(src_dict)
         tenant = ScopeQuota.from_dict(d.pop("tenant"))
 
@@ -87,10 +97,16 @@ class TenantQuota:
 
 
 
+        images = TenantImageQuota.from_dict(d.pop("images"))
+
+
+
+
         tenant_quota = cls(
             tenant=tenant,
             member_defaults=member_defaults,
             admin_member_defaults=admin_member_defaults,
+            images=images,
         )
 
 

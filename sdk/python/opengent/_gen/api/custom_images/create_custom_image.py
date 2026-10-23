@@ -123,8 +123,11 @@ def sync_detailed(
      省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
     同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
     （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-    受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-    （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+    受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations`
+    列出每一处违规）、
+    `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或
+    `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -166,8 +169,11 @@ def sync(
      省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
     同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
     （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-    受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-    （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+    受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations`
+    列出每一处违规）、
+    `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或
+    `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -204,8 +210,11 @@ async def asyncio_detailed(
      省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
     同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
     （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-    受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-    （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+    受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations`
+    列出每一处违规）、
+    `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或
+    `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -247,8 +256,11 @@ async def asyncio(
      省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
     同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
     （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
-    受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
-    （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+    受租户配额 `custom_images` 限制；项目自用镜像另受项目配额 `custom_images`（该项目的项目自用镜像数）限制。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`（`details.violations`
+    列出每一处违规）、
+    `QUOTA_EXCEEDED`（`details.scope` 为 `tenant` 或
+    `project`，`details.quota=custom_images`）、`CONFLICT`（key 已存在）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
