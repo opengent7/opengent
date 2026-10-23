@@ -248,6 +248,17 @@ func TestCredentialProxyRejects(t *testing.T) {
 	if s := status(e.clientWith(tls.Certificate{Certificate: [][]byte{nodeLeaf.Raw}, PrivateKey: key, Leaf: nodeLeaf}), "/p/mdp_1/x"); s != http.StatusForbidden {
 		t.Fatalf("node certificate: %d", s)
 	}
+	// 公网中继证书（D-080）没有 ClientAuth：握手失败。
+	rkey, _, _ := pki.NewKey()
+	rcsr, _ := pki.NewCSR(rkey, "relay")
+	relayLeaf, err := e.ca.SignRelay(rcsr, "hk-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := e.clientWith(tls.Certificate{Certificate: [][]byte{relayLeaf.Raw}, PrivateKey: rkey, Leaf: relayLeaf}).Get(e.srv.URL + "/p/mdp_1/x"); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("a relay certificate was accepted by the credential endpoint")
+	}
 	// 没有客户端证书：握手失败。
 	pool := x509.NewCertPool()
 	pool.AddCert(e.ca.Certificate())

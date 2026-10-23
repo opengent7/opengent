@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/opengent7/opengent/server/internal/pki"
+	tunnelstream "github.com/opengent7/opengent/server/internal/tunnel/stream"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -179,7 +180,7 @@ func (a *Agent) OpenEgress(ctx context.Context, mode string) (net.Conn, error) {
 		cancel()
 		return nil, fmt.Errorf("open egress stream: %w", err)
 	}
-	return newStreamConn(newStreamID(), stream, cancel, func() { _ = stream.CloseSend() }), nil
+	return tunnelstream.NewConn(newStreamID(), stream, cancel, func() { _ = stream.CloseSend() }), nil
 }
 
 // Run 连接 Hub 并保持连接，直到 ctx 取消。
@@ -425,7 +426,7 @@ func (a *Agent) openData(ctx context.Context, client tunnelv1.TunnelServiceClien
 		}
 		return
 	}
-	pipe(newStreamConn(open.GetStreamId(), stream, cancel, func() { _ = stream.CloseSend() }), target)
+	tunnelstream.Pipe(tunnelstream.NewConn(open.GetStreamId(), stream, cancel, func() { _ = stream.CloseSend() }), target)
 }
 
 // renewLoop waits until renewal is due and retries transient failures while the

@@ -1,4 +1,4 @@
-package tunnel
+package stream
 
 import (
 	"context"
@@ -63,7 +63,7 @@ func within(t *testing.T, d time.Duration, what string, fn func()) {
 func TestCloseIsBoundedWhileWriteIsBlocked(t *testing.T) {
 	s := newStuck()
 	aborted := make(chan struct{})
-	c := newStreamConn("s1", s, func() { close(aborted); s.cancel() }, nil)
+	c := NewConn("s1", s, func() { close(aborted); s.cancel() }, nil)
 
 	writeErr := make(chan error, 1)
 	go func() {
@@ -97,7 +97,7 @@ func TestCloseSendsFinAndDrainsGracefully(t *testing.T) {
 	s.sends = make(chan *tunnelv1.DataFrame, 4)
 	aborted := make(chan struct{})
 	halfClosed := false
-	c := newStreamConn("s2", s, func() { close(aborted) }, func() { halfClosed = true })
+	c := NewConn("s2", s, func() { close(aborted) }, func() { halfClosed = true })
 	within(t, time.Second, "Close", func() { _ = c.Close() })
 	if f := <-s.sends; !f.GetFin() {
 		t.Fatalf("Close must send fin, got %v", f)
@@ -119,7 +119,7 @@ func TestCloseSendsFinAndDrainsGracefully(t *testing.T) {
 
 func TestReadDeadline(t *testing.T) {
 	s := newStuck()
-	c := newStreamConn("s3", s, s.cancel, nil)
+	c := NewConn("s3", s, s.cancel, nil)
 	_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 	var err error
 	within(t, time.Second, "Read with a deadline", func() { _, err = c.Read(make([]byte, 8)) })
@@ -130,7 +130,7 @@ func TestReadDeadline(t *testing.T) {
 
 func TestWriteDeadline(t *testing.T) {
 	s := newStuck()
-	c := newStreamConn("s4", s, s.cancel, nil)
+	c := NewConn("s4", s, s.cancel, nil)
 	_ = c.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
 	var err error
 	within(t, time.Second, "Write with a deadline", func() { _, err = c.Write([]byte("x")) })
@@ -141,7 +141,7 @@ func TestWriteDeadline(t *testing.T) {
 
 func TestDeadlineCanBeCleared(t *testing.T) {
 	s := newStuck()
-	c := newStreamConn("s5", s, s.cancel, nil)
+	c := NewConn("s5", s, s.cancel, nil)
 	_ = c.SetDeadline(time.Now().Add(100 * time.Millisecond))
 	_ = c.SetDeadline(time.Time{})
 	time.Sleep(200 * time.Millisecond)
@@ -154,7 +154,7 @@ func TestDeadlineCanBeCleared(t *testing.T) {
 
 func TestStreamCancellationUnblocksRead(t *testing.T) {
 	s := newStuck()
-	c := newStreamConn("s6", s, s.cancel, nil)
+	c := NewConn("s6", s, s.cancel, nil)
 	go func() { time.Sleep(50 * time.Millisecond); s.cancel() }()
 	var err error
 	within(t, time.Second, "Read after cancellation", func() { _, err = c.Read(make([]byte, 8)) })

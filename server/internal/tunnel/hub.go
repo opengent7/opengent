@@ -26,6 +26,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/opengent7/opengent/server/internal/pki"
+	tunnelstream "github.com/opengent7/opengent/server/internal/tunnel/stream"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -471,7 +472,7 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 	}
 	// 中止 = 让处理函数返回：gRPC 随即结束服务端流，阻塞中的 Send / Recv 立即出错。
 	done := make(chan struct{})
-	conn := newStreamConn(first.GetStreamId(), stream, func() { close(done) }, nil)
+	conn := tunnelstream.NewConn(first.GetStreamId(), stream, func() { close(done) }, nil)
 	p.ready <- openResult{conn: conn}
 	// 服务端流在处理函数返回时结束，因此保持到调用方关闭连接或节点断开。
 	select {
@@ -506,11 +507,11 @@ func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv
 	}
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
-	conn := newStreamConn("egress", stream, cancel, nil)
+	conn := tunnelstream.NewConn("egress", stream, cancel, nil)
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		defer conn.stopTimers()
+		defer conn.StopTimers()
 		h.cfg.Egress.Serve(ctx, id, mode, port, conn)
 	}()
 	// A server stream's Send/Recv are canceled only after its RPC handler

@@ -15,6 +15,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	tunnelstream "github.com/opengent7/opengent/server/internal/tunnel/stream"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -205,7 +206,7 @@ func TestEgressWriteDeadlineReleasesBlockedSender(t *testing.T) {
 			_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
 			// No client reads until this exits. Exceed HTTP/2's flow-control
 			// window so Send blocks and needs the RPC handler to return.
-			block := make([]byte, maxChunk)
+			block := make([]byte, tunnelstream.MaxChunk)
 			for {
 				if _, err := conn.Write(block); err != nil {
 					result <- err

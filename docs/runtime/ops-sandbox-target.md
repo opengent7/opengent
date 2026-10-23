@@ -1,8 +1,8 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-22（D-079：重建不丢数据，无法备份时换用新卷或拒绝）
-> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go
+> 最后核对：2026-10-23（D-080：公网中继本体与运行方式）
+> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。
 
@@ -112,3 +112,22 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 2026-10-18：在家用测试机上的 Ubuntu 24.04 虚拟机（内核 6.8，嵌套 KVM，6 vCPU / 10 GiB）中部署 E2B Embed（v0.14 API、编排器 v0.16），`TestE2BConformance` 全部通过（快照步骤同其他目标跳过）：由 Runtime 镜像构建模板（首次约数分钟）、创建（之后约 0.5 秒）、幂等、经实例主动隧道访问 Runtime Agent、暂停后数据保留、恢复后数据完整、删除与续期。测试平台以 E2B 不拒绝的地址（虚拟机上的 `198.18.0.1`）公布。2026-10-19：同一台虚拟机中部署 CubeSandbox 单机版（v0.7.3，`/data/cubelet` 为 80 GB XFS 数据盘，启用鉴权回调），`TestE2BConformance` 全部通过（模板经 CubeSandbox 的模板接口由 Runtime 镜像构建，约 1 分钟；平台地址为虚拟机的内网地址并显式放行）；随后 E2B Embed 用同一份驱动与镜像重跑，仍全部通过。
 
 `TestE2BConformance`：环境变量 `OPENGENT_TEST_E2B_ENDPOINT`、`OPENGENT_TEST_E2B_SANDBOX_URL`、`OPENGENT_TEST_E2B_API_KEY`、`OPENGENT_TEST_E2B_IMAGE`（平台能拉取的 Runtime 镜像）与 `OPENGENT_TEST_E2B_PLATFORM_HOST`（沙箱访问测试平台用的宿主机地址）指定平台时运行，覆盖创建（含模板构建）、幂等、经实例主动隧道访问、暂停后数据保留、恢复后数据完整、删除与续期。
+
+## 公网中继 opengent-relay（D-080，建设中）
+
+平台不能对公网开放时，E2B 上的实例可以经公网中继访问平台（方案见 `plan-e2b-public-relay.md`）。目前只有中继本体（`server/cmd/relay`、`server/internal/relay`、协议 `server/proto/relay/v1`）。**Gateway 侧的连接器、`opengent-server relay sign` 与执行目标的"平台入口"选项尚未提供**，所以现在还不能经中继接入实例；本节只记录中继本身如何运行。
+
+中继运行在平台集群之外的公网主机上，监听三个服务端口与一个连接器端口，只透传 TCP，不终止平台 TLS，也不主动向外连接：
+
+| 端口（默认） | 用途 |
+| --- | --- |
+| `listen.enroll` `:8443`、`listen.hub` `:8444`、`listen.credential` `:8446` | 沙箱连接，按端口对应注册服务、Tunnel Hub、凭据代换端点 |
+| `listen.connector` `:7443` | 平台连接器（gRPC，mTLS），可用防火墙限制为平台出口地址 |
+| `listen.metrics` `127.0.0.1:9464` | `/metrics`（Prometheus）与 `/healthz`（至少有一条连接器会话时 200，否则 503），不对公网开放 |
+
+- 首次签发：`opengent-relay init --name hk-1 [--key-file …] [--csr-file …]` 在本机生成 ECDSA P-256 私钥（默认 `/var/lib/opengent-relay/relay-key.pem`，0600，已存在时复用）并输出 CSR，stderr 打印 `spki_sha256`。私钥不离开中继。证书由平台 CA 签发，只有 URI SAN `opengent://relay/<名称>`、只有 ServerAuth；中继启动时校验证书链、名称格式与私钥是否一致。
+- 运行：`opengent-relay serve [--config FILE]`。配置项见 `server/internal/config/relay.go`，环境变量前缀 `OPENGENT_RELAY_`，层级用双下划线（例如 `OPENGENT_RELAY_LISTEN__HUB`、`OPENGENT_RELAY_LIMITS__OPEN_TIMEOUT`，`OPENGENT_RELAY_ALLOW_CIDRS` 用逗号分隔）。必填：`server_name`（等于平台的 `tunnel.server_name`）、`platform_ca_file` 与 `platform_ca_fingerprint`（平台 CA 证书及其 DER 的 SHA-256，启动时比对）。
+- 镜像：`deploy/docker/Dockerfile` 的 `relay` 目标（`registry.cn-hangzhou.aliyuncs.com/opengent/relay`），非 root，数据卷 `/var/lib/opengent-relay` 保存私钥与证书。
+- 过滤与限额：先做来源检查（`allow_cidrs`；每个来源的新建速率 `limits.per_ip_rate` / `per_ip_burst`，默认 50/s、突发 200；每个来源并发 `per_ip_concurrent` 2000；全局并发 `max_concurrent` 20000；IPv6 按 /64 计为一个来源），再在 `hello_timeout`（5 秒）内只读取 ClientHello（最多 `max_hello_bytes`，16 KiB）：SNI 必须等于 `server_name`（不区分大小写），必须支持 TLS 1.3，注册与 Hub 端口的 ALPN 必须含 `h2`。检查期间中继不向沙箱写任何字节；通过后已读字节原样转发。没有可用的连接器会话、`open_timeout`（10 秒）内连接器没有回连、或连接器拒绝时直接关闭，不排队。转发中的连接两个方向都超过 `idle_timeout`（10 分钟，0 为不限）没有数据时关闭。
+- 连接器端口只接受平台 CA 签发、名称为 `relay-connector` 的平台组件证书（`opengent://platform/relay-connector`），其他证书在 TLS 握手阶段被拒绝。中继证书剩余不到三分之一有效期时，中继在控制流上用同一把私钥请求续期，新证书原地写回 `cert_file`。
+- 指标：`opengent_relay_connector_sessions{peer}`、`opengent_relay_connections_total{service,result}`（`forwarded`、`sni_mismatch`、`bad_hello`、`rate_limited`、`cidr_denied`、`no_connector`、`open_timeout`、`rejected_by_connector`）、`opengent_relay_active_connections{service}`、`opengent_relay_bytes_total{service,direction}`（`upstream` 为沙箱到平台）、`opengent_relay_open_seconds`、`opengent_relay_cert_expiry_seconds`。日志只有连接元数据：会话上下线为 `Info`，逐连接为 `Debug`，拒绝按服务与原因每分钟汇总一条 `Warn`。

@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/opengent7/opengent/server/internal/pki"
+	tunnelstream "github.com/opengent7/opengent/server/internal/tunnel/stream"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -97,7 +98,7 @@ func (s *ControlServer) Dial(stream grpc.BidiStreamingServer[tunnelv1.DialFrame,
 		return err
 	}
 	done := make(chan struct{})
-	pipe(newStreamConn(id, dialServerStream{stream}, func() { close(done) }, nil), conn)
+	tunnelstream.Pipe(tunnelstream.NewConn(id, dialServerStream{stream}, func() { close(done) }, nil), conn)
 	select {
 	case <-done:
 	case <-stream.Context().Done():
@@ -212,7 +213,7 @@ func (c *ControlClient) OpenStream(ctx context.Context, nodeID, instanceID strin
 		cancel()
 		return nil, fmt.Errorf("dial %s/%s: %s", nodeID, instanceID, r.f.GetError())
 	}
-	return newStreamConn(r.f.GetStreamId(), dialClientStream{stream}, cancel, func() { _ = stream.CloseSend() }), nil
+	return tunnelstream.NewConn(r.f.GetStreamId(), dialClientStream{stream}, cancel, func() { _ = stream.CloseSend() }), nil
 }
 
 // dialClientStream 把 Dial 的客户端流适配为 frameStream。

@@ -50,7 +50,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           LATEST: ${{ steps.version.outputs.latest }}
         run: |
-          for c in server gateway node egress operator; do
+          for c in server gateway node egress operator relay; do
             tags="-t ${NAMESPACE}/${c}:${VERSION}"
             [ "$LATEST" = true ] && tags="$tags -t ${NAMESPACE}/${c}:latest"
             # shellcheck disable=SC2086 # tags 是多个参数
