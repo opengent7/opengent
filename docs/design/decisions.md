@@ -1,17 +1,17 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-23（D-080 草稿：沙箱目标的公网中继）
+> 最后核对：2026-10-23（D-080 定稿：沙箱目标的公网中继，PR1 中继本体已实现）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
-## D-080 沙箱目标的公网中继：按端口透传 TCP、由 Gateway 向外连接、中继证书只有 URI 并固定指纹（2026-10-23，草稿）
+## D-080 沙箱目标的公网中继：按端口透传 TCP、由 Gateway 向外连接、中继证书只有 URI 并固定指纹（2026-10-23，有效）
 
 - 背景：E2B 固定拒绝沙箱访问私有地址段（D-062），实例必须能从公网访问注册服务、Tunnel Hub 与凭据代换端点。产品负责人 2026-10-23 确认：默认要求平台有公网入口；另做公网中继，作为平台不能对公网开放时的回退方案。方案见 `plan-e2b-public-relay.md`。
 - 决策：
   - 中继（`server/cmd/relay`）只透传 TCP，按端口区分三个服务，不终止平台 TLS。三个服务共用 `tunnel.server_name`，无法按 SNI 分流。中继只读取 ClientHello 做过滤：SNI 必须等于 `server_name`，要求 TLS 1.3，注册与 Hub 端口要求 ALPN `h2`。
-  - 由平台发起连接：连接器内置在 Gateway 中，向外连接中继（新增 `relay.v1.RelayService`：`Connect` 控制流 + 每条转发一个 `OpenData` 流，帧沿用 `tunnel.v1.DataFrame`，`net.Conn` 适配从 `tunnel` 包抽出共用）。中继只能请求三种上游的枚举。Hub 与代换端点经内存 listener 交给现有 TLS 服务，注册服务透传到控制面。
+  - 由平台发起连接：连接器内置在 Gateway 中，向外连接中继（新增 `relay.v1.RelayService`：`Connect` 控制流 + 每条转发一个 `OpenData` 流，帧沿用 `tunnel.v1.DataFrame`，`net.Conn` 适配抽到 `internal/tunnel/stream` 共用）。中继只能请求三种上游的枚举。Hub 与代换端点经内存 listener 交给现有 TLS 服务，注册服务透传到控制面。
   - 认证：中继证书由平台 CA 签发，只有 URI SAN `opengent://relay/<名称>`（没有 DNS / IP SAN，只有 ServerAuth），连接器还固定它的 SPKI。中继只信任平台 CA 证书签发、名称为 `relay-connector` 的平台组件证书。首次签发在线下完成（中继生成 CSR，控制面签发），之后用同一把私钥在控制流上续期。
   - 执行目标的 `platform_entry`（`direct` / `relay`）决定实例环境变量与沙箱放行规则中使用的地址；只对之后新建的沙箱生效。实例侧不改代码。
 - 理由：沙箱与平台之间的 TLS、固定的 CA 指纹与实例证书都保持端到端，中继看不到令牌、证书与明文，也冒充不了平台；平台不需要任何入站暴露；复用节点隧道已验证的回连模式与流适配，不引入新依赖；连接器放在 Gateway 中，CA 私钥不扩散，多副本时天然可用。

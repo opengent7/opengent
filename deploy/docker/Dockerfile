@@ -1,4 +1,4 @@
-# OpenGent 平台组件镜像（server、gateway、node、egress、operator），构建上下文为仓库根目录：
+# OpenGent 平台组件镜像（server、gateway、node、egress、operator、relay），构建上下文为仓库根目录：
 #   docker build -f deploy/docker/Dockerfile --target server -t opengent/server .
 # Compose 部署见 deploy/compose。
 
@@ -42,7 +42,7 @@ COPY server/ ./
 ARG VERSION=dev
 ARG COMMIT=none
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    for c in server gateway node egress operator; do \
+    for c in server gateway node egress operator relay; do \
       go build -trimpath -ldflags "-s -w -X github.com/opengent7/opengent/server/internal/version.Version=${VERSION} -X github.com/opengent7/opengent/server/internal/version.Commit=${COMMIT}" \
         -o /out/$c ./cmd/$c || exit 1; \
     done
@@ -57,6 +57,8 @@ RUN cp /out/egress /out/egress-unprivileged \
     && rm -rf /var/lib/apt/lists/*
 # 数据目录：命名卷首次挂载时继承这里的属主，非 root 进程可以写入 CA 与初始密码文件。
 RUN mkdir -p /out/data && chown 65532:65532 /out/data && chmod 0700 /out/data
+# 公网中继的状态目录（私钥与证书）：非 root 进程可写，命名卷首次挂载时继承属主与 0700。
+RUN mkdir -p /out/relay-data && chown 65532:65532 /out/relay-data && chmod 0700 /out/relay-data
 # 下载目录：预建挂载点（Gateway 根文件系统只读），命名卷首次挂载时继承非 root 属主。不放在 /var/lib/opengent 下：
 # Compose 把共享的平台卷只读挂载在那里，嵌套的挂载点无法在已有的只读卷中创建。
 RUN mkdir -p /out/downloads && chown 65532:65532 /out/downloads
@@ -123,3 +125,14 @@ FROM gcr.io/distroless/static-debian12:nonroot AS operator
 COPY --from=build /out/operator /usr/local/bin/opengent-operator
 ENTRYPOINT ["/usr/local/bin/opengent-operator"]
 CMD ["run"]
+
+# 公网中继（D-080）：运行在平台集群之外的公网主机上，只透传沙箱到平台三个服务的 TCP、不终止平台 TLS。非 root，
+# 默认端口（8443 / 8444 / 8446 / 7443 / 9464）都是非特权端口。私钥与证书保存在 /var/lib/opengent-relay（数据卷）；
+# 首次签发：docker run --rm -v <卷>:/var/lib/opengent-relay <镜像> init --name <名称> > <名称>.csr
+FROM gcr.io/distroless/static-debian12:nonroot AS relay
+COPY --from=build /out/relay /usr/local/bin/opengent-relay
+COPY --from=build --chown=65532:65532 /out/relay-data /var/lib/opengent-relay
+VOLUME ["/var/lib/opengent-relay"]
+EXPOSE 8443 8444 8446 7443
+ENTRYPOINT ["/usr/local/bin/opengent-relay"]
+CMD ["serve"]

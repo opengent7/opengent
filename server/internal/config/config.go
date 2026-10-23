@@ -355,6 +355,16 @@ func LoadServer(configFile string) (*Server, error) {
 
 // load 按"默认值 < 配置文件 < 环境变量"的顺序读取配置到 out。
 func load(defaults map[string]any, configFile string, out any) error {
+	return loadPrefixed(defaults, configFile, "OPENGENT_", func(key, value string) (string, any) {
+		if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" {
+			return key, splitList(value)
+		}
+		return key, value
+	}, out)
+}
+
+// loadPrefixed 与 load 相同，但环境变量使用指定前缀（层级仍用双下划线分隔）；value 把转换后的键与原始值映射为配置值。
+func loadPrefixed(defaults map[string]any, configFile, prefix string, value func(key, value string) (string, any), out any) error {
 	k := koanf.New(".")
 	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
 		return err
@@ -365,13 +375,9 @@ func load(defaults map[string]any, configFile string, out any) error {
 		}
 	}
 	envProvider := env.Provider(".", env.Opt{
-		Prefix: "OPENGENT_",
-		TransformFunc: func(key, value string) (string, any) {
-			key = strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(key, "OPENGENT_")), "__", ".")
-			if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" {
-				return key, splitList(value)
-			}
-			return key, value
+		Prefix: prefix,
+		TransformFunc: func(key, v string) (string, any) {
+			return value(strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(key, prefix)), "__", "."), v)
 		},
 	})
 	if err := k.Load(envProvider, nil); err != nil {

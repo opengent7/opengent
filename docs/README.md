@@ -117,7 +117,7 @@ flowchart LR
 | [plan-m4-ssh-lifecycle.md](design/plan-m4-ssh-lifecycle.md) | 进行中 | M4 执行计划：长期未用回收与归档恢复、成员离职处理（归档 / 删除 / 转移所有权）、SSH 主机目标的任务清单、范围边界与推进顺序 |
 | [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项 |
 | [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 进行中 | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
-| [plan-e2b-public-relay.md](design/plan-e2b-public-relay.md) | 草稿 | 沙箱目标的公网中继（E2B 兼容回退）：按端口透传 TCP、Gateway 向外连接中继、中继证书与指纹固定、目标级平台入口、故障模式、PR 拆分与真实 E2B 验收 |
+| [plan-e2b-public-relay.md](design/plan-e2b-public-relay.md) | 进行中（PR1 已实现） | 沙箱目标的公网中继（E2B 兼容回退）：按端口透传 TCP、Gateway 向外连接中继、中继证书与指纹固定、目标级平台入口、故障模式、PR 拆分与真实 E2B 验收 |
 | [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 草稿（评审中） | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证结论：T3 Code 改造可行性、gVisor、出站代理、双模式；结论已回写当前 PRD v1.18 |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 草稿（评审中） | 沙箱平台接入评估：接入门槛、OpenSandbox / E2B / CubeSandbox / SPACE / Vercel / Daytona / Azure 动态会话对比、统一 Provider 接口与实例主动隧道（D-046） |
@@ -134,7 +134,7 @@ flowchart LR
 | [ops-deploy-helm.md](runtime/ops-deploy-helm.md) | 有效 | 平台 Helm Chart：安装、对外暴露（HTTP、节点注册与隧道）、数据库与对象存储、密钥与 CA 的生成与沿用、安全设置与当前限制 |
 | [ops-k8s-target.md](runtime/ops-k8s-target.md) | 有效 | K8s / K3s 执行目标的集群侧运维：接入（Operator / API 直连）与权限、K3s 上启用 gVisor、排障与已知限制 |
 | [ops-ssh-target.md](runtime/ops-ssh-target.md) | 有效 | SSH 主机目标：ssh 模式 Node Agent、systemd 单元与 rootfs、网络命名空间与出站入口、主机要求、接入与排障 |
-| [ops-sandbox-target.md](runtime/ops-sandbox-target.md) | 有效 | 沙箱平台目标：OpenSandbox 与 E2B 协议驱动的创建方式、模板、出站策略、平台侧要求、已知限制与一致性测试 |
+| [ops-sandbox-target.md](runtime/ops-sandbox-target.md) | 有效 | 沙箱平台目标：OpenSandbox 与 E2B 协议驱动的创建方式、模板、出站策略、平台侧要求、已知限制与一致性测试；公网中继 opengent-relay 的运行方式 |
 | [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、配额、策略触发的停止 |
 | [spec-api-errors.md](runtime/spec-api-errors.md) | 有效 | 平台 API 与 Gateway 的错误格式、错误码与实例失败原因 |
 | [spec-usage-metering.md](runtime/spec-usage-metering.md) | 有效 | 用量计量口径：原始事件、小时汇总、指标与维度、保留期 |

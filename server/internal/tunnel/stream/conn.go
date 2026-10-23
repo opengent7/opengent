@@ -1,4 +1,6 @@
-package tunnel
+// Package stream 把隧道协议中的 OpenData 双向流（tunnel.v1.DataFrame）适配为 net.Conn，并提供双向复制与重连退避。
+// 节点隧道（tunnel）与公网中继（relay）共用这些实现。
+package stream
 
 import (
 	"context"
@@ -14,29 +16,29 @@ import (
 )
 
 const (
-	// maxChunk 是单个数据帧的最大负载，远小于 gRPC 默认 4 MiB 的消息上限。
-	maxChunk = 32 * 1024
+	// MaxChunk 是单个数据帧的最大负载，远小于 gRPC 默认 4 MiB 的消息上限。
+	MaxChunk = 32 * 1024
 	// finTimeout 是 Close 等待发送 fin 的上限：有写入阻塞在流控上时不再等待，直接中止数据流。
 	finTimeout = time.Second
 	// drainGrace 是发送 fin 之后、中止数据流之前留给对端读完剩余数据的时间。
 	drainGrace = 2 * time.Second
 )
 
-// frameStream 是 OpenData 流两端共有的能力（gRPC 生成的客户端流与服务端流都满足）。
-type frameStream interface {
+// FrameStream 是 OpenData 流两端共有的能力（gRPC 生成的客户端流与服务端流都满足）。
+type FrameStream interface {
 	Send(*tunnelv1.DataFrame) error
 	Recv() (*tunnelv1.DataFrame, error)
 	Context() context.Context
 }
 
-// streamConn 把一条 OpenData 流适配为 net.Conn。
+// Conn 把一条 OpenData 流适配为 net.Conn。
 //
 //   - Read 只能由一个 goroutine 调用；Write 可并发调用（串行发送）。
 //   - Close 有界返回：先在 finTimeout 内尝试发送 fin，然后中止底层数据流，使阻塞在流控上的 Write 立即出错。
 //   - 读写超时到达时中止数据流（超时对该连接是终结性的），之后的读写返回 os.ErrDeadlineExceeded。
-type streamConn struct {
+type Conn struct {
 	id     string
-	stream frameStream
+	stream FrameStream
 	// abort 中止底层数据流（客户端流取消 context；服务端流让处理函数返回），可重复调用。
 	abort func()
 	// halfClose 在发送 fin 后调用（客户端流 CloseSend），可为 nil。
@@ -55,16 +57,17 @@ type streamConn struct {
 	rerr error
 }
 
-func newStreamConn(id string, s frameStream, abort, halfClose func()) *streamConn {
+// NewConn 创建适配器：abort 中止底层数据流（可重复调用），halfClose 在发送 fin 后调用（可为 nil）。
+func NewConn(id string, s FrameStream, abort, halfClose func()) *Conn {
 	var once sync.Once
-	return &streamConn{
+	return &Conn{
 		id: id, stream: s, halfClose: halfClose,
 		abort:   func() { once.Do(abort) },
 		sendSem: make(chan struct{}, 1), closed: make(chan struct{}),
 	}
 }
 
-func (c *streamConn) isClosed() bool {
+func (c *Conn) isClosed() bool {
 	select {
 	case <-c.closed:
 		return true
@@ -74,7 +77,7 @@ func (c *streamConn) isClosed() bool {
 }
 
 // ioErr 把底层流的错误换成调用方能判断的错误：超时、已关闭或原始错误。
-func (c *streamConn) ioErr(err error) error {
+func (c *Conn) ioErr(err error) error {
 	switch {
 	case c.deadline.Load():
 		return os.ErrDeadlineExceeded
@@ -84,7 +87,8 @@ func (c *streamConn) ioErr(err error) error {
 	return err
 }
 
-func (c *streamConn) Read(p []byte) (int, error) {
+// Read 读取对端发来的数据；对端 fin 后返回 io.EOF。
+func (c *Conn) Read(p []byte) (int, error) {
 	for len(c.buf) == 0 {
 		if c.rerr != nil {
 			return 0, c.rerr
@@ -113,7 +117,8 @@ func (c *streamConn) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func (c *streamConn) Write(p []byte) (int, error) {
+// Write 按 MaxChunk 分帧发送。
+func (c *Conn) Write(p []byte) (int, error) {
 	if c.deadline.Load() {
 		return 0, os.ErrDeadlineExceeded
 	}
@@ -128,7 +133,7 @@ func (c *streamConn) Write(p []byte) (int, error) {
 	}
 	written := 0
 	for len(p) > 0 {
-		n := min(len(p), maxChunk)
+		n := min(len(p), MaxChunk)
 		if err := c.stream.Send(&tunnelv1.DataFrame{StreamId: c.id, Data: p[:n]}); err != nil {
 			return written, c.ioErr(err)
 		}
@@ -139,10 +144,10 @@ func (c *streamConn) Write(p []byte) (int, error) {
 }
 
 // Close 关闭连接，保证有界返回。重复调用是安全的。
-func (c *streamConn) Close() error {
+func (c *Conn) Close() error {
 	c.once.Do(func() {
 		close(c.closed)
-		c.stopTimers()
+		c.StopTimers()
 		finSent := false
 		select {
 		case c.sendSem <- struct{}{}:
@@ -164,21 +169,24 @@ func (c *streamConn) Close() error {
 	return nil
 }
 
-func (c *streamConn) SetDeadline(t time.Time) error {
+// SetDeadline 同时设置读写超时（net.Conn）。
+func (c *Conn) SetDeadline(t time.Time) error {
 	if err := c.SetReadDeadline(t); err != nil {
 		return err
 	}
 	return c.SetWriteDeadline(t)
 }
 
-func (c *streamConn) SetReadDeadline(t time.Time) error {
+// SetReadDeadline 设置读超时；到达时中止数据流（net.Conn）。
+func (c *Conn) SetReadDeadline(t time.Time) error {
 	c.timerMu.Lock()
 	defer c.timerMu.Unlock()
 	c.readTimer = c.reset(c.readTimer, t)
 	return nil
 }
 
-func (c *streamConn) SetWriteDeadline(t time.Time) error {
+// SetWriteDeadline 设置写超时；到达时中止数据流（net.Conn）。
+func (c *Conn) SetWriteDeadline(t time.Time) error {
 	c.timerMu.Lock()
 	defer c.timerMu.Unlock()
 	c.writeTimer = c.reset(c.writeTimer, t)
@@ -186,7 +194,7 @@ func (c *streamConn) SetWriteDeadline(t time.Time) error {
 }
 
 // reset 替换超时计时器；零值表示不设超时，已过去的时间立即触发。
-func (c *streamConn) reset(old *time.Timer, t time.Time) *time.Timer {
+func (c *Conn) reset(old *time.Timer, t time.Time) *time.Timer {
 	if old != nil {
 		old.Stop()
 	}
@@ -196,12 +204,13 @@ func (c *streamConn) reset(old *time.Timer, t time.Time) *time.Timer {
 	return time.AfterFunc(time.Until(t), c.expire)
 }
 
-func (c *streamConn) expire() {
+func (c *Conn) expire() {
 	c.deadline.Store(true)
 	c.abort()
 }
 
-func (c *streamConn) stopTimers() {
+// StopTimers 停止读写超时计时器（连接不再使用、但底层流由调用方结束时调用）。
+func (c *Conn) StopTimers() {
 	c.timerMu.Lock()
 	defer c.timerMu.Unlock()
 	for _, tm := range []*time.Timer{c.readTimer, c.writeTimer} {
@@ -211,16 +220,19 @@ func (c *streamConn) stopTimers() {
 	}
 }
 
-func (c *streamConn) LocalAddr() net.Addr  { return tunnelAddr(c.id) }
-func (c *streamConn) RemoteAddr() net.Addr { return tunnelAddr(c.id) }
+// LocalAddr 返回以流 ID 表示的地址。
+func (c *Conn) LocalAddr() net.Addr { return addr(c.id) }
 
-type tunnelAddr string
+// RemoteAddr 返回以流 ID 表示的地址。
+func (c *Conn) RemoteAddr() net.Addr { return addr(c.id) }
 
-func (a tunnelAddr) Network() string { return "opengent-tunnel" }
-func (a tunnelAddr) String() string  { return string(a) }
+type addr string
 
-// pipe 在两个连接之间双向复制，任一方向结束后关闭两端。
-func pipe(a, b net.Conn) {
+func (a addr) Network() string { return "opengent-tunnel" }
+func (a addr) String() string  { return string(a) }
+
+// Pipe 在两个连接之间双向复制，任一方向结束后关闭两端。
+func Pipe(a, b net.Conn) {
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn) {
 		_, _ = io.Copy(dst, src)

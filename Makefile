@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 SERVER_DIR := server
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env
-COMPONENTS := server gateway node operator runtime-agent og-init egress
+COMPONENTS := server gateway node operator runtime-agent og-init egress relay
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)

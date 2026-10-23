@@ -1,0 +1,93 @@
+// 公网中继协议（D-080；方案见 docs/design/plan-e2b-public-relay.md）。
+//
+// 中继（opengent-relay）运行在公网主机上，只按端口透传沙箱到平台三个服务（注册、Tunnel Hub、凭据代换）的 TCP，
+// 不终止平台 TLS。连接方向始终是平台 → 中继：Gateway 内的连接器以 mTLS 连接 RelayService（客户端证书是平台 CA
+// 签发、名称为 relay-connector 的平台组件证书；中继证书只有 URI SAN opengent://relay/<名称>，连接器固定其 SPKI）。
+//   1. Connect 是控制流：连接器先发 ConnectorHello，中继回 RelayHello；之后中继为每条沙箱连接下发 Open。
+//   2. 连接器为每个 Open 回连一条 OpenData 流：第一帧只带 stream_id（无法连接上游时带 error），之后双向复制字节。
+//      帧沿用 tunnel.v1.DataFrame（32 KiB 分帧、fin 半关闭），多路复用由 HTTP/2 完成。
+syntax = "proto3";
+
+package relay.v1;
+
+import "google/protobuf/timestamp.proto";
+import "tunnel/v1/tunnel.proto";
+
+option go_package = "github.com/opengent7/opengent/server/proto/gen/relay/v1;relayv1";
+
+// RelayService 由中继提供，只接受连接器证书。
+service RelayService {
+  // Connect 是连接器发起的控制流：ConnectorHello / Drain / RenewResponse ↔ RelayHello / Open / RenewRequest。
+  rpc Connect(stream ConnectorMessage) returns (stream RelayMessage);
+  // OpenData 为一个 Open 回连的数据流，第一帧的 stream_id 必须是中继刚下发、尚未领取的流。
+  rpc OpenData(stream tunnel.v1.DataFrame) returns (stream tunnel.v1.DataFrame);
+}
+
+// Service 是中继能请求的上游。只有枚举，没有地址：上游地址只在 Gateway 配置中，中继无法让连接器连接任意地址。
+enum Service {
+  SERVICE_UNSPECIFIED = 0;
+  // 控制面注册服务（tunnel.enroll_listen_addr）。
+  SERVICE_ENROLL = 1;
+  // Gateway 的 Tunnel Hub（tunnel.hub_listen_addr）。
+  SERVICE_HUB = 2;
+  // Gateway 的凭据代换端点（tunnel.credential_listen_addr）。
+  SERVICE_CREDENTIAL = 3;
+}
+
+// ConnectorMessage 是连接器发给中继的控制消息。
+message ConnectorMessage {
+  oneof payload {
+    ConnectorHello hello = 1;
+    Drain drain = 2;
+    RenewResponse renew_response = 3;
+  }
+}
+
+// ConnectorHello 是控制流的第一条消息。
+message ConnectorHello {
+  // 本会话同时承载的数据流上限；中继不会给已满的会话分配新连接。0 表示使用中继的默认值。
+  uint32 max_streams = 1;
+  // 连接器所在的 Gateway 副本名（只用于中继的日志与指标标签）。
+  string replica = 2;
+}
+
+// Drain 表示连接器即将退出：中继不再给这条会话分配新连接，已有连接保持到连接器断开。
+message Drain {}
+
+// RenewResponse 回应中继的 RenewRequest。
+message RenewResponse {
+  // 新的中继证书（DER）；失败时为空。
+  bytes certificate_der = 1;
+  // 失败原因（例如 CSR 的公钥与当前证书不一致）；成功时为空。
+  string error = 2;
+}
+
+// RelayMessage 是中继发给连接器的控制消息。
+message RelayMessage {
+  oneof payload {
+    RelayHello hello = 1;
+    Open open = 2;
+    RenewRequest renew_request = 3;
+  }
+}
+
+// RelayHello 回应 ConnectorHello。
+message RelayHello {
+  // 中继证书中的名称（opengent://relay/<名称>）。
+  string relay_name = 1;
+  google.protobuf.Timestamp certificate_expires_at = 2;
+  string version = 3;
+}
+
+// Open 请求连接器为一条沙箱连接打开上游。
+message Open {
+  string stream_id = 1;
+  Service service = 2;
+  // 沙箱的来源地址，由中继声明、不可信：只用于日志与指标，不参与鉴权或限流。
+  string client_addr = 3;
+}
+
+// RenewRequest 请求为中继续期证书：CSR 必须使用与当前证书相同的私钥，固定的 SPKI 指纹因此不变。
+message RenewRequest {
+  bytes csr_der = 1;
+}

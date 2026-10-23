@@ -1,8 +1,8 @@
 # 沙箱目标的公网中继（E2B 兼容回退）
 
-> 状态：草稿
-> 最后核对：2026-10-23（基线提交 8e21ffd）
-> 关联代码：server/internal/tunnel/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/service/instance_tunnel.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/app/server.go、server/internal/pki/、server/internal/config/config.go、server/proto/tunnel/v1/、server/cmd/runtime-agent/main.go
+> 状态：进行中（PR1 已实现）
+> 最后核对：2026-10-23（PR1：中继本体与协议）
+> 关联代码：server/internal/tunnel/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/service/instance_tunnel.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/app/server.go、server/internal/pki/、server/internal/config/config.go、server/proto/tunnel/v1/、server/cmd/runtime-agent/main.go、server/proto/relay/v1/、server/internal/relay/、server/internal/tunnel/stream/、server/cmd/relay/、server/internal/config/relay.go
 
 ## 一、背景与目标
 
@@ -85,12 +85,12 @@ Gateway 副本 1..N（中继连接器）───────────┘
 
 ```proto
 service RelayService {
-  // 连接器发起的控制流：ConnectorHello / Drain / RenewRequest ↔ RelayHello / Open / RenewResponse。
+  // 连接器发起的控制流：ConnectorHello / Drain / RenewResponse ↔ RelayHello / Open / RenewRequest（续期由中继请求）。
   rpc Connect(stream ConnectorMessage) returns (stream RelayMessage);
-  // 每条转发一个数据流，元数据带 stream_id；帧沿用 tunnel.v1.DataFrame。
-  rpc OpenData(stream opengent.tunnel.v1.DataFrame) returns (stream opengent.tunnel.v1.DataFrame);
+  // 每条转发一个数据流，第一帧只带 stream_id（与节点隧道的 OpenData 相同；连接器拒绝时带 error）；帧沿用 tunnel.v1.DataFrame。
+  rpc OpenData(stream tunnel.v1.DataFrame) returns (stream tunnel.v1.DataFrame);
 }
-// Open{stream_id, service: ENROLL | HUB | CREDENTIAL, client_addr}
+// Open{stream_id, service: SERVICE_ENROLL | SERVICE_HUB | SERVICE_CREDENTIAL, client_addr}
 ```
 
 - **复用**：`tunnel` 包中把 gRPC 流适配为 `net.Conn` 的 `streamConn`（有界关闭、超时、32 KiB 分帧）、`pipe` 与退避（`backoff.go`）抽到 `internal/tunnel/stream`（只搬代码不改行为），Hub 与中继共用。多路复用继续用 HTTP/2，不引入 yamux（D-015）。
@@ -139,10 +139,14 @@ key_file: /var/lib/opengent-relay/relay-key.pem
 allow_cidrs: []            # 可选：只接受这些来源（例如沙箱平台公布的出口地址段）
 limits:
   hello_timeout: 5s        # 读完 ClientHello 的上限
-  per_ip_rate: 50/s        # 每个来源 IP 的新建连接速率（突发 200）
+  max_hello_bytes: 16384   # ClientHello 检查阶段最多读取的字节数
+  per_ip_rate: 50          # 每个来源 IP 每秒新建连接数（IPv6 按 /64 计）
+  per_ip_burst: 200
   per_ip_concurrent: 2000
   max_concurrent: 20000
   open_timeout: 10s        # 等连接器回连 OpenData 的上限
+  idle_timeout: 10m        # 转发中的连接两个方向都没有数据时关闭；0 为不限
+  default_max_streams: 2048 # 连接器未声明 max_streams 时每条会话的上限
 ```
 
 环境变量前缀为 `OPENGENT_RELAY_`，与其他组件一样通过 koanf 加载，启动时校验。E2B 等平台的沙箱可能共用少量出口地址，所以每个 IP 的限额默认偏宽；收紧时以指标为依据。
@@ -251,10 +255,16 @@ tunnel:
 
 | PR | 内容 | 测试 |
 | --- | --- | --- |
-| **PR1 中继本体与协议**（`feat(relay): …`） | `proto/relay/v1` 与生成代码；`internal/tunnel/stream` 抽取（无行为变化）；`pki.SignRelay` 等；`internal/relay` 服务端；`cmd/relay serve / init`；配置与校验；`relay` 镜像目标；D-080 定稿 | 单元：ClientHello 检查（合法 TLS 1.3 放行且回放字节无损；SNI 不符、非 TLS、超时、缺 `h2` 时拒绝）；每 IP 与全局限额、`allow_cidrs`；会话选择与排空；`Open` 超时。反向：中继证书过不了 `server_name` 主机名校验，被 Hub `peerIdentity`、`PlatformNameFromCertificate`、`InstanceIDFromCertificate`、代换端点拒绝；没有 ClientAuth 时 mTLS 握手失败 |
+| **PR1 中继本体与协议**（`feat(relay): …`，**已实现**，见下方说明） | `proto/relay/v1` 与生成代码；`internal/tunnel/stream` 抽取（无行为变化）；`pki.SignRelay` 等；`internal/relay` 服务端；`cmd/relay serve / init`；配置与校验；`relay` 镜像目标；D-080 定稿 | 单元：ClientHello 检查（合法 TLS 1.3 放行且回放字节无损；SNI 不符、非 TLS、超时、缺 `h2` 时拒绝）；每 IP 与全局限额、`allow_cidrs`；会话选择与排空；`Open` 超时。反向：中继证书过不了 `server_name` 主机名校验，被 Hub `peerIdentity`、`PlatformNameFromCertificate`、`InstanceIDFromCertificate`、代换端点拒绝；没有 ClientAuth 时 mTLS 握手失败 |
 | **PR2 Gateway 连接器与签发**（`feat(gateway): …`） | 连接器（多 peer、多连接、退避、keepalive、`Drain`、`max_streams`）；内存 listener 接入 Hub 与代换端点；`enroll_upstream` 透传；`opengent-server relay sign` 与审计；在线续期；Gateway 指标 | 进程内端到端（`server/test`，`integration` 标签）：真实 Hub + EnrollmentServer + 代换端点 + 中继 + 连接器，以实例主动隧道客户端经中继完成注册、`Connect`、平台 `OpenStream` 到实例端口、`Egress`、代换请求（含 SSE）；中继重启后自动恢复；两个连接器副本的负载分布与单副本退出；指纹不符、名称不符、非 `relay-connector` 客户端都被拒绝；中继无法请求枚举以外的上游；抓取中继两侧字节，断言没有出现测试用的令牌与正文标记 |
 | **PR3 目标级入口、部署与文档**（`feat(server): …` + `feat(admin-web): …`，可拆两个） | 迁移 `platform_entry`（含 down）与 sqlc；OpenAPI 字段与 `make gen`；`PlatformEntry` 解析、`BootstrapEnv` 与驱动放行按目标；`platform_entry_private` 警告；Admin Web 选项与 i18n；`deploy/relay/`、Helm 与 Compose 配置；上述运行时文档 | 集成：创建与修改带 `platform_entry` 的目标（未配置中继时拒绝、成员 403、跨租户 404、RLS）；`BootstrapEnv` 与 E2B `createRequest` 的放行使用中继地址；已有实例不受修改影响。Playwright：向导选择平台入口 |
 | **验收（随 PR3 或单独的小 PR，只改测试脚本）** | `TestE2BConformance` 增加 `OPENGENT_TEST_E2B_RELAY_*`（经中继公布平台）；`scripts/e2e-m1a.sh` 的 E2B 场景支持中继 | 见下文 |
+
+PR1 实现说明（2026-10-23）：
+
+- 协议 `server/proto/relay/v1/relay.proto`；`internal/tunnel/stream` 抽出 `Conn` / `Pipe` / `Backoff`（`tunnel.Backoff` 保留为别名）；`pki.SignRelay`、`RelayURI`、`RelayNameFromCertificate`、`SPKIFingerprint`、`RelayConnectorName`；`internal/relay`（ClientHello 检查、来源限额、会话选择与排空、`Open` 超时、空闲超时、续期、指标与 `/healthz`）；`internal/app/relay.go`；`cmd/relay serve / init / version`；`config.LoadRelay`（前缀 `OPENGENT_RELAY_`）；镜像目标 `relay`（CI 一并发布）。运行方式写在 `ops-sandbox-target.md`"公网中继"。
+- 测试：`internal/relay` 的进程内端到端测试用假连接器（`relay-connector` 证书、固定中继名称与 SPKI）与三个假上游（平台 CA 签发、带 `server_name` 的 TLS，Hub 与代换要求实例证书）验证：三个端口的透传与按端口路由，中继两侧字节完全一致且不含明文标记；SNI 不符、缺 `h2`、非 TLS、只连不发被拒且不占用连接器；错误证书（其他平台组件、其他 CA、实例证书、中继证书、无证书）连不上连接器端口；无连接器、`open_timeout`、连接器拒绝；排空与最少活跃会话选择、`max_streams`；每 IP 并发、`allow_cidrs`、空闲超时；续期（同一私钥、原地写回、拒绝换钥或换名）。反向测试：Hub（mTLS 与 `peerIdentity`）、NodeControlService（`platformPeer`）、代换端点、`PinnedTLSConfig` 都拒绝中继证书。
+- 与上文的差异：限额改为数值（`per_ip_rate` + `per_ip_burst`），新增 `max_hello_bytes`、`idle_timeout`、`default_max_streams`；`max_streams` 已满时按 `no_connector` 处理。
 
 真实环境验收（需要 E2B 环境时进行）：
 

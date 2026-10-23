@@ -9,9 +9,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -309,4 +311,129 @@ func parsePrivateKey(block *pem.Block) (any, error) {
 	default:
 		return x509.ParsePKCS8PrivateKey(block.Bytes)
 	}
+}
+
+// RelayConnectorName 是 Gateway 内中继连接器所用平台组件证书的名称（opengent://platform/relay-connector），中继只接受它。
+const RelayConnectorName = "relay-connector"
+
+// ErrNotRelayCertificate 表示证书没有合法的中继身份。
+var ErrNotRelayCertificate = errors.New("certificate does not identify a relay")
+
+// relayNameMaxLen 与 DNS 标签长度一致，名称会出现在 URI、日志与指标标签中。
+const relayNameMaxLen = 63
+
+// ValidRelayName 判断中继名称是否合法：小写字母、数字与连字符，不以连字符开头或结尾，最长 63 个字符。
+func ValidRelayName(name string) bool {
+	if name == "" || len(name) > relayNameMaxLen || name[0] == '-' || name[len(name)-1] == '-' {
+		return false
+	}
+	for _, r := range name {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// RelayURI 返回中继证书中的 URI SAN。
+func RelayURI(name string) *url.URL {
+	return &url.URL{Scheme: nodeURIScheme, Host: "relay", Path: "/" + name}
+}
+
+// SignRelay 为公网中继签发服务端证书（D-080）。证书只有 URI SAN opengent://relay/<名称>，没有 DNS / IP SAN，
+// ExtKeyUsage 只有 ServerAuth：实例、节点与 Gateway 按 tunnel.server_name 校验平台服务端证书时它通不过主机名校验，
+// 各服务端要求 ClientAuth 的 mTLS 也不接受它，所以中继即使被攻破也冒充不了平台或任何客户端。
+// 身份只取 name，忽略 CSR 中的主题与扩展；私钥由中继自己生成，平台只接收 CSR。
+func (ca *CA) SignRelay(csrDER []byte, name string, ttl time.Duration) (*x509.Certificate, error) {
+	if !ValidRelayName(name) {
+		return nil, fmt.Errorf("invalid relay name %q", name)
+	}
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	if err != nil {
+		return nil, fmt.Errorf("parse CSR: %w", err)
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return nil, fmt.Errorf("CSR signature: %w", err)
+	}
+	now := ca.clock.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: randomSerial(),
+		// CommonName 不是主机名形式（含空格）：Go 早已不把 CommonName 当作主机名，这里再避免其他实现误用。
+		Subject:     pkix.Name{CommonName: "opengent relay " + name, Organization: []string{"OpenGent Relay"}},
+		URIs:        []*url.URL{RelayURI(name)},
+		NotBefore:   now.Add(-clockSkew),
+		NotAfter:    now.Add(ttl),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	return ca.sign(tmpl, csr.PublicKey)
+}
+
+// RelayNameFromCertificate 从已通过链校验的中继证书中取出名称：必须只有一个 URI SAN opengent://relay/<名称>、
+// 没有 DNS / IP / 邮件 SAN，且只用于 ServerAuth。
+func RelayNameFromCertificate(cert *x509.Certificate) (string, error) {
+	if len(cert.URIs) != 1 || len(cert.DNSNames) != 0 || len(cert.IPAddresses) != 0 || len(cert.EmailAddresses) != 0 {
+		return "", ErrNotRelayCertificate
+	}
+	u := cert.URIs[0]
+	name := strings.TrimPrefix(u.Path, "/")
+	if u.Scheme != nodeURIScheme || u.Host != "relay" || !ValidRelayName(name) || u.String() != RelayURI(name).String() {
+		return "", ErrNotRelayCertificate
+	}
+	if len(cert.ExtKeyUsage) != 1 || cert.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth {
+		return "", ErrNotRelayCertificate
+	}
+	return name, nil
+}
+
+// SPKIFingerprint 返回证书公钥（SubjectPublicKeyInfo）的 SHA-256 指纹（小写十六进制）。连接器用它固定中继：
+// 续期时私钥不变，指纹也不变；换私钥后必须更新配置。
+func SPKIFingerprint(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return hex.EncodeToString(sum[:])
+}
+
+// PublicKeySPKIFingerprint 与 SPKIFingerprint 相同，但直接从公钥计算（中继 init 时还没有证书）。
+func PublicKeySPKIFingerprint(pub crypto.PublicKey) (string, error) {
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(der)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// NewKey 生成 ECDSA P-256 私钥，并返回 PKCS#8 PEM 编码。
+func NewKey() (*ecdsa.PrivateKey, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	return key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
+}
+
+// ParsePrivateKeyPEM 解析 PEM 私钥（PKCS#8、PKCS#1 RSA 或 SEC1 EC），返回可用于签名的私钥。
+func ParsePrivateKeyPEM(keyPEM []byte) (crypto.Signer, error) {
+	b, _ := pem.Decode(keyPEM)
+	if b == nil {
+		return nil, errors.New("no PEM private key block")
+	}
+	parsed, err := parsePrivateKey(b)
+	if err != nil {
+		return nil, fmt.Errorf("parse private key: %w", err)
+	}
+	key, ok := parsed.(crypto.Signer)
+	if !ok {
+		return nil, errors.New("unsupported private key type")
+	}
+	return key, nil
+}
+
+// NewCSR 用已有私钥生成 CSR（DER）。中继首次签发与续期都用同一把私钥。
+func NewCSR(key crypto.Signer, commonName string) ([]byte, error) {
+	return x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: commonName}}, key)
 }
