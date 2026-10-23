@@ -416,8 +416,9 @@ func TestModelEnvNamesMatchAdapters(t *testing.T) {
 }
 
 // TestExpandCodexSetupModeExisting 覆盖 Codex 平台绑定（plan-model-gateway-plugins §7.1）：平台写入的 providerInstances.codex
-// 固定 setupMode=existing（代换、模型网关与直接注入都一样），managed 分支的 ACCESS_TOKEN 与 T3CODE_CODEX_LAUNCH_ARGS 不进入
-// T3 进程环境（下发的变量移除、同名 env 密钥不注入），重复展开结果相同；没有 Codex 来源时不受影响。
+// 固定 setupMode=existing（代换、模型网关与直接注入都一样）；控制面下发的 ACCESS_TOKEN 与 T3CODE_CODEX_LAUNCH_ARGS（managed
+// 分支使用）被移除并警告，成员 / 项目绑定的同名 env 密钥照常注入（产品负责人 2026-10-23 决定）；托管来源的模型变量仍不能被
+// 密钥覆盖（直接注入保留自带 Key）；重复展开结果相同；没有 Codex 来源时不受影响。
 //
 //nolint:gosec // 测试用的假凭据
 func TestExpandCodexSetupModeExisting(t *testing.T) {
@@ -441,17 +442,26 @@ func TestExpandCodexSetupModeExisting(t *testing.T) {
 		}
 		return nil
 	}
-	sources := map[string]adapter.ModelProvider{
-		"gateway":    {Gateway: adapter.GatewayResponses, Type: "openai", BaseURL: "http://127.0.0.1:7447/m/responses/v1", APIKey: "og-ph-x", Models: []adapter.Model{{Slug: "gpt-route"}}},
-		"substitute": {ID: "mdp_o", Substitute: true, Type: "openai", BaseURL: "http://127.0.0.1:7447/p/mdp_o", APIKey: "og-ph-x", Models: []adapter.Model{{Slug: "gpt-x"}}},
-		"direct":     {Type: "openai", APIKey: "sk-direct", Models: []adapter.Model{{Slug: "gpt-x"}}},
+	cases := map[string]struct {
+		p adapter.ModelProvider
+		// apiKey 是 OPENAI_API_KEY 的期望值：托管来源保留占位值（成员密钥不注入并警告），直接注入时成员密钥生效。
+		apiKey   string
+		warnings int
+	}{
+		"gateway":    {adapter.ModelProvider{Gateway: adapter.GatewayResponses, Type: "openai", BaseURL: "http://127.0.0.1:7447/m/responses/v1", APIKey: "og-ph-x", Models: []adapter.Model{{Slug: "gpt-route"}}}, "og-ph-x", 3},
+		"substitute": {adapter.ModelProvider{ID: "mdp_o", Substitute: true, Type: "openai", BaseURL: "http://127.0.0.1:7447/p/mdp_o", APIKey: "og-ph-x", Models: []adapter.Model{{Slug: "gpt-x"}}}, "og-ph-x", 3},
+		"direct":     {adapter.ModelProvider{Type: "openai", APIKey: "sk-direct", Models: []adapter.Model{{Slug: "gpt-x"}}}, "sk-member", 2},
 	}
-	for name, p := range sources {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			req := ConfigRequest{
 				Env:            map[string]string{"ACCESS_TOKEN": "old-chatgpt-token", "T3CODE_CODEX_LAUNCH_ARGS": "-c model_provider=openai_token_sharing", "EXTRA": "1"},
-				ModelProviders: []adapter.ModelProvider{p},
-				Secrets:        []Secret{{FileName: "tok", EnvName: "ACCESS_TOKEN", Value: "member-token"}},
+				ModelProviders: []adapter.ModelProvider{tc.p},
+				Secrets: []Secret{
+					{FileName: "tok", EnvName: "ACCESS_TOKEN", Value: "member-token"},
+					{FileName: "args", EnvName: "T3CODE_CODEX_LAUNCH_ARGS", Value: "-c model_reasoning_effort=high"},
+					{FileName: "key", EnvName: "OPENAI_API_KEY", Value: "sk-member"},
+				},
 			}
 			first, err := Expand(req)
 			if err != nil {
@@ -461,13 +471,30 @@ func TestExpandCodexSetupModeExisting(t *testing.T) {
 			if cfg["setupMode"] != "existing" || cfg["customModels"] == nil {
 				t.Fatalf("codex config: %v", cfg)
 			}
-			for _, k := range []string{"ACCESS_TOKEN", "T3CODE_CODEX_LAUNCH_ARGS"} {
-				if _, ok := first.Env[k]; ok {
-					t.Fatalf("%s must not reach the T3 environment: %v", k, first.Env)
+			// 平台下发的值被移除，成员 / 项目绑定的同名密钥照常注入。
+			if first.Env["ACCESS_TOKEN"] != "member-token" || first.Env["T3CODE_CODEX_LAUNCH_ARGS"] != "-c model_reasoning_effort=high" {
+				t.Fatalf("member secrets must be injected, platform values dropped: %v", first.Env)
+			}
+			if first.Env["OPENAI_API_KEY"] != tc.apiKey {
+				t.Fatalf("OPENAI_API_KEY = %q, want %q", first.Env["OPENAI_API_KEY"], tc.apiKey)
+			}
+			if first.Env["EXTRA"] != "1" || len(first.Warnings) != tc.warnings {
+				t.Fatalf("env %v warnings %v", first.Env, first.Warnings)
+			}
+			for _, w := range first.Warnings {
+				if strings.Contains(w, "not injected as ACCESS_TOKEN") || strings.Contains(w, "not injected as T3CODE_CODEX_LAUNCH_ARGS") {
+					t.Fatalf("member secret must not be warned about: %v", first.Warnings)
 				}
 			}
-			if first.Env["EXTRA"] != "1" || len(first.Warnings) != 3 {
-				t.Fatalf("env %v warnings %v", first.Env, first.Warnings)
+			// 只有平台下发、成员没有绑定同名密钥时，变量不进入 T3 进程环境。
+			platformOnly, err := Expand(ConfigRequest{Env: req.Env, ModelProviders: req.ModelProviders})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, k := range codex.ManagedLaunchEnvNames {
+				if _, ok := platformOnly.Env[k]; ok {
+					t.Fatalf("platform %s must not reach the T3 environment: %v", k, platformOnly.Env)
+				}
 			}
 			again, err := Expand(req)
 			if err != nil {

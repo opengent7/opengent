@@ -19,8 +19,8 @@ var EnvNames = []string{"OPENAI_API_KEY", "OPENAI_BASE_URL"}
 const SetupModeExisting = "existing"
 
 // ManagedLaunchEnvNames 是 T3 的 managed 分支（ChatGPT Token Sharing）使用的变量：ACCESS_TOKEN 是 Token Sharing 供应商的
-// env_key，T3CODE_CODEX_LAUNCH_ARGS 覆盖 Codex 的启动参数。平台配置 Codex 时它们不进入 T3 进程环境（不继承旧的 managed
-// 启动参数与令牌）。
+// env_key，T3CODE_CODEX_LAUNCH_ARGS 覆盖 Codex 的启动参数。平台配置 Codex 时控制面下发的同名变量被移除（不继承旧的
+// managed 启动参数与令牌）；成员 / 项目绑定的同名 env 密钥照常注入（产品负责人 2026-10-23 决定）。
 var ManagedLaunchEnvNames = []string{"ACCESS_TOKEN", "T3CODE_CODEX_LAUNCH_ARGS"}
 
 // Configure 返回 Codex 使用平台供应商所需的环境变量、T3 模型列表与 setupMode=existing。config.toml 中的供应商由同步计划

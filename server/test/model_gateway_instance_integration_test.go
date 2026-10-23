@@ -285,6 +285,18 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	if ex.Env["ANTHROPIC_BASE_URL"] == "https://evil.example.com" || ex.Env["GH_TOKEN"] != "gh-member" || len(ex.Warnings) == 0 {
 		t.Fatalf("existing conflicting binding must not override the gateway: %v %v", ex.Env["ANTHROPIC_BASE_URL"], ex.Warnings)
 	}
+
+	// Codex 托管（p1 有 responses 网关条目）时，成员绑定的 ACCESS_TOKEN 照常注入（产品负责人 2026-10-23 决定）；只有平台下发的
+	// 同名变量被移除。T3CODE_CODEX_LAUNCH_ARGS 属于保留前缀 T3CODE_，密钥本身不能使用这个变量名。
+	accessToken := secretID("my-access-token", "ACCESS_TOKEN", "member-access-token")
+	expect(t, c.do(http.MethodPost, "/secrets", map[string]any{"scope": "user", "name": "my-codex-args", "type": "env", "env_name": "T3CODE_CODEX_LAUNCH_ARGS", "value": "x"}, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPut, "/instances/"+inP1.ID+"/secret-bindings", map[string]any{"secret_ids": []string{gh, accessToken}}, bearer(w.memberA), h), http.StatusOK, "")
+	if ex, err = runtimeagent.Expand(config(on, inP1, ready)); err != nil {
+		t.Fatal(err)
+	}
+	if ex.Env["ACCESS_TOKEN"] != "member-access-token" {
+		t.Fatalf("member ACCESS_TOKEN must be injected: %v", ex.Warnings)
+	}
 	if auditParamsContaining(t, "sk-member-OWN-KEY") != 0 || auditParamsContaining(t, "sk-ant-UPSTREAM-SECRET") != 0 {
 		t.Fatal("audit must not contain secret values")
 	}
