@@ -302,3 +302,59 @@ func TestCustomImageQuota(t *testing.T) {
 		t.Fatalf("default plan image quotas: %v", q)
 	}
 }
+
+// 已保存的租户镜像策略与平台构建设置中出现较新版本增加的键（滚动升级窗口或回退，AGENTS.md §3.8）：本版本忽略未知键，
+// 已知字段照常生效，读取接口与依赖策略的写操作都不失败。
+func TestCustomImageStoredSettingsForwardCompatible(t *testing.T) {
+	c := newClient(t, nil)
+	w := setupWorld(t, c)
+	hA := tenantHeader(w.slugA)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, sql, args...)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// platform_settings 是全局单行，测试结束后恢复，避免影响其他用例。
+	var original []byte
+	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		ps, err := q.GetPlatformSettings(ctx)
+		original = ps.ImageBuild
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { exec(`UPDATE platform_settings SET image_build = $1 WHERE id = 'default'`, original) })
+	exec(`UPDATE tenants SET image_policy = '{"require_project_approval": false, "scan_block_severity": "HIGH", "future_policy_key": {"x": 1}}' WHERE id = $1`, w.tenantA)
+	exec(`UPDATE platform_settings SET image_build = '{"max_concurrent_per_tenant": 2, "future_setting": {"gpu": true}}' WHERE id = 'default'`)
+
+	r := c.do(http.MethodGet, "/tenants/"+w.slugA+"/image-policy", nil, bearer(w.adminA))
+	expect(t, r, http.StatusOK, "")
+	if r.body["require_project_approval"] != false || r.str("scan_block_severity") != "HIGH" || r.body["future_policy_key"] != nil {
+		t.Fatalf("stored policy with unknown key: %v", r.body)
+	}
+	r = c.do(http.MethodGet, "/platform/image-build-settings", nil, bearer(w.super))
+	expect(t, r, http.StatusOK, "")
+	if r.body["max_concurrent_per_tenant"] != float64(2) || r.body["cpu_cores"] != float64(2) || r.body["future_setting"] != nil {
+		t.Fatalf("stored build settings with unknown key: %v", r.body)
+	}
+	// 新建修订读取租户策略：已知字段 require_project_approval=false 生效，项目自用镜像不需要审批。
+	spec := map[string]any{"version": 1, "apt": []string{"git"}}
+	r = c.do(http.MethodPost, "/custom-images", map[string]any{"key": "fwd-compat", "name": "Fwd", "project_id": w.p2, "spec": spec}, bearer(w.memberA), hA)
+	expect(t, r, http.StatusCreated, "")
+	if r.body["pending_revisions"] != float64(0) {
+		t.Fatalf("project image under stored policy: %v", r.body)
+	}
+	// 写入仍以本版本认识的字段整体替换，校验不变。
+	r = c.do(http.MethodPut, "/tenants/"+w.slugA+"/image-policy", map[string]any{
+		"require_project_approval": true, "scan_block_severity": "CRITICAL", "scan_block_unfixed": false, "allow_scan_waiver": true,
+	}, bearer(w.adminA))
+	expect(t, r, http.StatusOK, "")
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/image-policy", map[string]any{
+		"require_project_approval": true, "scan_block_severity": "SEVERE", "scan_block_unfixed": false, "allow_scan_waiver": true,
+	}, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT")
+}

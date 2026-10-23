@@ -32,7 +32,7 @@ var ErrInvalidQuotas = errors.New("invalid quotas")
 
 // ParseQuotas 解析已保存的配额 JSON（plans.default_quotas、tenants.quota_overrides），拒绝负数；空输入视为空配额。
 // 未知键被忽略：它们是较新版本增加的配额项，滚动升级窗口或回退后本版本仍要能读取（待确认第 94 项）。API 输入由生成的
-// 请求类型解析（OpenAPI 的 additionalProperties: false），不经过这里。
+// 请求类型解析，不经过这里（生成的处理函数用 ShouldBindJSON，同样不拒绝未知键）。
 func ParseQuotas(raw []byte) (Quotas, error) {
 	var q Quotas
 	if len(bytes.TrimSpace(raw)) == 0 {
