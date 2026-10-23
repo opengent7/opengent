@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -13,7 +14,7 @@ import (
 
 // InstanceService 是实例接口依赖的用例。
 type InstanceService interface {
-	Upgrade(ctx context.Context, instanceID, runtimeVersionID, idempotencyKey string) (*service.UpgradeResult, error)
+	Upgrade(ctx context.Context, instanceID string, in service.UpgradeInput, idempotencyKey string) (*service.UpgradeResult, error)
 	LifecycleTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]service.InstanceTimes, error)
 	List(ctx context.Context, f service.InstanceFilter, pageSize int, pageToken string) (*service.InstancePage, error)
 	Get(ctx context.Context, instanceID string) (sqlc.AgentInstance, error)
@@ -135,7 +136,7 @@ func (a *API) CreateInstance(ctx context.Context, req gen.CreateInstanceRequestO
 	out, err := a.Instances.Create(ctx, service.CreateInstanceInput{
 		Name: req.Body.Name, ProjectID: req.Body.ProjectId, InstanceClass: deref(req.Body.InstanceClass),
 		TargetID: deref(req.Body.TargetId), IdempotencyKey: deref(req.Params.IdempotencyKey),
-		SecretIDs: deref(req.Body.SecretIds), OwnerID: deref(req.Body.OwnerId),
+		SecretIDs: deref(req.Body.SecretIds), OwnerID: deref(req.Body.OwnerId), CustomImageID: deref(req.Body.CustomImageId),
 	})
 	if err != nil {
 		return nil, err
@@ -237,6 +238,16 @@ func instanceDTO(i sqlc.AgentInstance) gen.Instance {
 	}
 	if i.PendingRuntimeVersionID.Valid {
 		out.PendingRuntimeVersionId = &i.PendingRuntimeVersionID.String
+	}
+	if i.CustomImageID.Valid {
+		out.CustomImageId = &i.CustomImageID.String
+	}
+	if i.CustomImageBuildID.Valid {
+		out.CustomImageBuildId = &i.CustomImageBuildID.String
+	}
+	if p, err := domain.ParsePendingImage(i.PendingImage); err == nil && p != nil {
+		raw, _ := json.Marshal(p.CustomImageID)
+		out.PendingImage = &gen.PendingInstanceImage{CustomImageId: raw}
 	}
 	if i.TargetID.Valid {
 		out.TargetId = &i.TargetID.String
@@ -422,11 +433,18 @@ func instanceOpDTO(o *service.InstanceOp) gen.InstanceOperation {
 
 // UpgradeInstance 升级实例的 Runtime：运行中的实例以重启立即生效（202），否则下次启动时生效（200）。
 func (a *API) UpgradeInstance(ctx context.Context, req gen.UpgradeInstanceRequestObject) (gen.UpgradeInstanceResponseObject, error) {
-	var target string
+	var in service.UpgradeInput
 	if req.Body != nil {
-		target = deref(req.Body.RuntimeVersionId)
+		in.RuntimeVersionID = deref(req.Body.RuntimeVersionId)
+		image, err := nullableID(req.Body.CustomImageId, "custom_image_id")
+		if err != nil {
+			return nil, err
+		}
+		if image != nil {
+			in.SetImage, in.CustomImageID = true, *image
+		}
 	}
-	out, err := a.Instances.Upgrade(ctx, req.Instance, target, deref(req.Params.IdempotencyKey))
+	out, err := a.Instances.Upgrade(ctx, req.Instance, in, deref(req.Params.IdempotencyKey))
 	if err != nil {
 		return nil, err
 	}

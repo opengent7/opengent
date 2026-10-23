@@ -126,6 +126,11 @@ def sync_detailed(
     错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
     `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
     以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+    自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+    镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+    都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+    （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -170,6 +175,11 @@ def sync(
     错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
     `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
     以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+    自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+    镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+    都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+    （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -209,6 +219,11 @@ async def asyncio_detailed(
     错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
     `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
     以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+    自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+    镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+    都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+    （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -253,6 +268,11 @@ async def asyncio(
     错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
     `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
     以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+    自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+    镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+    都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+    （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.

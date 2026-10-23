@@ -407,6 +407,7 @@ from .operation_status import OperationStatus
 from .operation_type import OperationType
 from .package_source import PackageSource
 from .package_source_type import PackageSourceType
+from .pending_instance_image import PendingInstanceImage
 from .plan import Plan
 from .plan_update import PlanUpdate
 from .platform_project import PlatformProject
@@ -424,6 +425,13 @@ from .plugin_secret_ref import PluginSecretRef
 from .pool_grant import PoolGrant
 from .pool_grant_list import PoolGrantList
 from .project import Project
+from .project_image import ProjectImage
+from .project_image_list import ProjectImageList
+from .project_image_list_effective_default import ProjectImageListEffectiveDefault
+from .project_image_list_effective_default_source import (
+    ProjectImageListEffectiveDefaultSource,
+)
+from .project_image_scope import ProjectImageScope
 from .project_list import ProjectList
 from .project_member import ProjectMember
 from .project_member_role import ProjectMemberRole
@@ -1029,6 +1037,7 @@ __all__ = (
     "OperationType",
     "PackageSource",
     "PackageSourceType",
+    "PendingInstanceImage",
     "Plan",
     "PlanUpdate",
     "PlatformProject",
@@ -1046,6 +1055,11 @@ __all__ = (
     "PoolGrant",
     "PoolGrantList",
     "Project",
+    "ProjectImage",
+    "ProjectImageList",
+    "ProjectImageListEffectiveDefault",
+    "ProjectImageListEffectiveDefaultSource",
+    "ProjectImageScope",
     "ProjectList",
     "ProjectMember",
     "ProjectMemberRole",

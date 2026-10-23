@@ -198,6 +198,11 @@ type Provider struct {
 	// kernelWithoutIPv6 表示宿主机内核没有 IPv6 协议栈（例如 ipv6.disable=1）。此时容器里不存在
 	// net.ipv6.* sysctl，Docker 设置它们会让容器创建失败；内核没有 IPv6 也就不存在 IPv6 绕行。
 	kernelWithoutIPv6 bool
+	// imageUse 与 imagePolicy 用于租户镜像的 LRU 回收（自定义镜像 CI5，image_cache.go）。
+	imageUse    imageUse
+	imagePolicy ImageCachePolicy
+	// imageFilter 进一步限定回收的镜像（测试只回收自己创建的镜像）。
+	imageFilter func(refs []string) bool
 }
 
 // New 用本机 Docker（DOCKER_HOST 等环境变量）创建 Provider。
@@ -220,7 +225,7 @@ func New(opts Options) (*Provider, error) {
 			opts.SubnetPool = DefaultEgressSubnetPool
 		}
 	}
-	return &Provider{cli: cli, opts: opts, kernelWithoutIPv6: kernelWithoutIPv6(ipv6ProcDir)}, nil
+	return &Provider{cli: cli, opts: opts, kernelWithoutIPv6: kernelWithoutIPv6(ipv6ProcDir), imageUse: imageUse{started: time.Now()}}, nil
 }
 
 // ipv6ProcDir 只在内核加载了 IPv6 协议栈时存在；用 sysctl 关闭 IPv6 时目录仍在。
@@ -974,6 +979,9 @@ func (p *Provider) ensureVolume(ctx context.Context, name string, spec Spec) err
 }
 
 func (p *Provider) ensureImage(ctx context.Context, ref, registryToken string) error {
+	if IsTenantImageRef(ref) {
+		p.imageUse.touch(ref, time.Now())
+	}
 	if _, err := p.cli.ImageInspect(ctx, ref); err == nil {
 		return nil
 	} else if !errdefs.IsNotFound(err) {

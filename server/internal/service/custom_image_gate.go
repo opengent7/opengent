@@ -400,9 +400,14 @@ func (s *CustomImageService) Publish(ctx context.Context, id string, revision in
 		if out, err = imageView(ctx, q, img); err != nil {
 			return err
 		}
+		// 使用该镜像的实例在下次启动时换到新修订的构建（plan 3.3"修订变更"，on-next-start，CI5）。
+		pending, err := q.MarkImageInstancesForRevision(ctx, sqlc.MarkImageInstancesForRevisionParams{TenantID: a.tenantID, CustomImageID: text(id)})
+		if err != nil {
+			return err
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "publishCustomImage", ResourceType: "custom_image", ResourceID: id,
-			Params: map[string]any{"revision": revision, "previous_revision": prev, "build_id": build.ID, "image_ref": build.ImageRef},
+			Params: map[string]any{"revision": revision, "previous_revision": prev, "build_id": build.ID, "image_ref": build.ImageRef, "instances_pending": pending},
 		})
 	})
 	if err != nil {

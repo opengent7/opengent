@@ -32,6 +32,7 @@ type CustomImageService interface {
 	Rescan(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
 	GetImagePolicy(ctx context.Context) (service.TenantImagePolicyView, error)
 	SetImagePolicy(ctx context.Context, p domain.ImagePolicy) (service.TenantImagePolicyView, error)
+	ListProjectImages(ctx context.Context, projectID string) (service.ProjectImages, error)
 }
 
 func specFromDTO(s gen.CustomImageSpec) domain.CustomImageSpec {

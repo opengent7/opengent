@@ -85,6 +85,24 @@ func (q *Queries) CreateRuntimeRollout(ctx context.Context, arg CreateRuntimeRol
 	return i, err
 }
 
+const getBlockedRuntimeNoticeTime = `-- name: GetBlockedRuntimeNoticeTime :one
+SELECT created_at FROM runtime_blocked_notices WHERE tenant_id = $1 AND instance_id = $2 AND runtime_version_id = $3
+`
+
+type GetBlockedRuntimeNoticeTimeParams struct {
+	TenantID         string
+	InstanceID       string
+	RuntimeVersionID string
+}
+
+// 实例开始等待拉黑版本升级的时间（第一次被清扫任务发现）。
+func (q *Queries) GetBlockedRuntimeNoticeTime(ctx context.Context, arg GetBlockedRuntimeNoticeTimeParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getBlockedRuntimeNoticeTime, arg.TenantID, arg.InstanceID, arg.RuntimeVersionID)
+	var created_at pgtype.Timestamptz
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const getOpenRuntimeRollout = `-- name: GetOpenRuntimeRollout :one
 SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at FROM runtime_rollouts WHERE status IN ('active', 'paused')
 `
@@ -156,6 +174,7 @@ func (q *Queries) GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeR
 
 const getRuntimeRolloutProgress = `-- name: GetRuntimeRolloutProgress :one
 SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
+       count(*) FILTER (WHERE status = 'waiting_image')::bigint AS waiting_image,
        count(*) FILTER (WHERE status = 'upgrading')::bigint AS upgrading,
        count(*) FILTER (WHERE status = 'applied')::bigint AS applied,
        count(*) FILTER (WHERE status = 'failed')::bigint AS failed
@@ -168,10 +187,11 @@ type GetRuntimeRolloutProgressParams struct {
 }
 
 type GetRuntimeRolloutProgressRow struct {
-	Pending   int64
-	Upgrading int64
-	Applied   int64
-	Failed    int64
+	Pending      int64
+	WaitingImage int64
+	Upgrading    int64
+	Applied      int64
+	Failed       int64
 }
 
 func (q *Queries) GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeRolloutProgressParams) (GetRuntimeRolloutProgressRow, error) {
@@ -179,6 +199,7 @@ func (q *Queries) GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeR
 	var i GetRuntimeRolloutProgressRow
 	err := row.Scan(
 		&i.Pending,
+		&i.WaitingImage,
 		&i.Upgrading,
 		&i.Applied,
 		&i.Failed,
@@ -521,7 +542,7 @@ func (q *Queries) RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBloc
 const refreshPendingRuntimeRolloutProgress = `-- name: RefreshPendingRuntimeRolloutProgress :exec
 UPDATE runtime_rollout_instances r SET status = 'applied', updated_at = now()
 FROM agent_instances i WHERE r.tenant_id = $1 AND r.rollout_id = $2
-  AND i.tenant_id = $1 AND i.id = r.instance_id AND i.runtime_version_id = $3 AND r.status = 'pending'
+  AND i.tenant_id = $1 AND i.id = r.instance_id AND i.runtime_version_id = $3 AND r.status IN ('pending', 'waiting_image')
 `
 
 type RefreshPendingRuntimeRolloutProgressParams struct {
@@ -530,6 +551,7 @@ type RefreshPendingRuntimeRolloutProgressParams struct {
 	RuntimeVersionID string
 }
 
+// 等待镜像的实例也可能已经升级（例如成员手动 :upgrade）。
 func (q *Queries) RefreshPendingRuntimeRolloutProgress(ctx context.Context, arg RefreshPendingRuntimeRolloutProgressParams) error {
 	_, err := q.db.Exec(ctx, refreshPendingRuntimeRolloutProgress, arg.TenantID, arg.RolloutID, arg.RuntimeVersionID)
 	return err
@@ -556,6 +578,26 @@ type RefreshRuntimeRolloutProgressParams struct {
 func (q *Queries) RefreshRuntimeRolloutProgress(ctx context.Context, arg RefreshRuntimeRolloutProgressParams) error {
 	_, err := q.db.Exec(ctx, refreshRuntimeRolloutProgress, arg.TenantID, arg.RolloutID, arg.Target)
 	return err
+}
+
+const resumeWaitingRuntimeRolloutInstance = `-- name: ResumeWaitingRuntimeRolloutInstance :execrows
+UPDATE runtime_rollout_instances SET status = 'pending', updated_at = now()
+WHERE tenant_id = $1 AND rollout_id = $2 AND instance_id = $3 AND status = 'waiting_image'
+`
+
+type ResumeWaitingRuntimeRolloutInstanceParams struct {
+	TenantID   string
+	RolloutID  string
+	InstanceID string
+}
+
+// 构建就绪后继续：waiting_image → pending。
+func (q *Queries) ResumeWaitingRuntimeRolloutInstance(ctx context.Context, arg ResumeWaitingRuntimeRolloutInstanceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resumeWaitingRuntimeRolloutInstance, arg.TenantID, arg.RolloutID, arg.InstanceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setTenantMaintenanceWindow = `-- name: SetTenantMaintenanceWindow :exec
@@ -585,5 +627,22 @@ type TrackRuntimeRolloutInstanceParams struct {
 
 func (q *Queries) TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRuntimeRolloutInstanceParams) error {
 	_, err := q.db.Exec(ctx, trackRuntimeRolloutInstance, arg.TenantID, arg.RolloutID, arg.InstanceID)
+	return err
+}
+
+const trackWaitingRuntimeRolloutInstance = `-- name: TrackWaitingRuntimeRolloutInstance :exec
+INSERT INTO runtime_rollout_instances (tenant_id, rollout_id, instance_id, status) VALUES ($1, $2, $3, 'waiting_image')
+ON CONFLICT (rollout_id, instance_id) DO NOTHING
+`
+
+type TrackWaitingRuntimeRolloutInstanceParams struct {
+	TenantID   string
+	RolloutID  string
+	InstanceID string
+}
+
+// 自定义镜像在目标 Runtime 上还没有可用构建：记为 waiting_image（不设置待生效版本，不计入失败率）。
+func (q *Queries) TrackWaitingRuntimeRolloutInstance(ctx context.Context, arg TrackWaitingRuntimeRolloutInstanceParams) error {
+	_, err := q.db.Exec(ctx, trackWaitingRuntimeRolloutInstance, arg.TenantID, arg.RolloutID, arg.InstanceID)
 	return err
 }

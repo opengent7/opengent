@@ -125,8 +125,11 @@ def sync_detailed(
      把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
     运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
     （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-    错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-    当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+    可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+    目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+    `PERMISSION_DENIED`。
+    错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+    （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -171,8 +174,11 @@ def sync(
      把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
     运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
     （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-    错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-    当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+    可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+    目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+    `PERMISSION_DENIED`。
+    错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+    （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -212,8 +218,11 @@ async def asyncio_detailed(
      把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
     运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
     （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-    错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-    当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+    可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+    目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+    `PERMISSION_DENIED`。
+    错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+    （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -258,8 +267,11 @@ async def asyncio(
      把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
     运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
     （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-    错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-    当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+    可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+    目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+    `PERMISSION_DENIED`。
+    错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+    （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.

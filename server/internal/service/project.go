@@ -149,6 +149,10 @@ func (s *ProjectService) Get(ctx context.Context, projectID string) (sqlc.Projec
 type ProjectUpdate struct {
 	Name        *string
 	Description *string
+	// DefaultCustomImageID 是项目默认镜像（自定义镜像 CI5）：nil 不修改，指向空串表示清除。
+	DefaultCustomImageID *string
+	// MemberImageChoice 是成员能否在创建实例与 :upgrade 时选择镜像。
+	MemberImageChoice *bool
 }
 
 // Update 修改项目（项目管理员或租户管理员）。
@@ -174,6 +178,26 @@ func (s *ProjectService) Update(ctx context.Context, projectID string, in Projec
 		var err error
 		if out, err = q.UpdateProject(ctx, arg); err != nil {
 			return err
+		}
+		if in.DefaultCustomImageID != nil || in.MemberImageChoice != nil {
+			set := sqlc.SetProjectImageSettingsParams{TenantID: p.TenantID, ID: p.ID}
+			if in.DefaultCustomImageID != nil {
+				set.SetDefault = true
+				if id := *in.DefaultCustomImageID; id != "" {
+					if err := checkDefaultImage(ctx, q, p.TenantID, p.ID, id, "default_custom_image_id"); err != nil {
+						return err
+					}
+					set.DefaultCustomImageID = text(id)
+				}
+				changed["default_custom_image_id"] = *in.DefaultCustomImageID
+			}
+			if in.MemberImageChoice != nil {
+				set.MemberImageChoice = pgtype.Bool{Bool: *in.MemberImageChoice, Valid: true}
+				changed["member_image_choice"] = *in.MemberImageChoice
+			}
+			if out, err = q.SetProjectImageSettings(ctx, set); err != nil {
+				return err
+			}
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateProject", ResourceType: "project", ResourceID: p.ID, Params: changed,

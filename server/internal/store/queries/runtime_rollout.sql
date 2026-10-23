@@ -42,12 +42,14 @@ WHERE r.tenant_id = $1 AND r.rollout_id = $2 AND r.instance_id = i.id AND i.tena
   AND r.status = 'upgrading';
 
 -- name: RefreshPendingRuntimeRolloutProgress :exec
+-- 等待镜像的实例也可能已经升级（例如成员手动 :upgrade）。
 UPDATE runtime_rollout_instances r SET status = 'applied', updated_at = now()
 FROM agent_instances i WHERE r.tenant_id = $1 AND r.rollout_id = $2
-  AND i.tenant_id = $1 AND i.id = r.instance_id AND i.runtime_version_id = $3 AND r.status = 'pending';
+  AND i.tenant_id = $1 AND i.id = r.instance_id AND i.runtime_version_id = $3 AND r.status IN ('pending', 'waiting_image');
 
 -- name: GetRuntimeRolloutProgress :one
 SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
+       count(*) FILTER (WHERE status = 'waiting_image')::bigint AS waiting_image,
        count(*) FILTER (WHERE status = 'upgrading')::bigint AS upgrading,
        count(*) FILTER (WHERE status = 'applied')::bigint AS applied,
        count(*) FILTER (WHERE status = 'failed')::bigint AS failed
@@ -80,3 +82,17 @@ UPDATE tenants SET maintenance_window = $2, updated_at = now() WHERE id = $1;
 
 -- name: ListRuntimeRolloutSuperAdmins :many
 SELECT id, email, locale FROM users WHERE is_super_admin AND status = 'active';
+
+-- name: TrackWaitingRuntimeRolloutInstance :exec
+-- 自定义镜像在目标 Runtime 上还没有可用构建：记为 waiting_image（不设置待生效版本，不计入失败率）。
+INSERT INTO runtime_rollout_instances (tenant_id, rollout_id, instance_id, status) VALUES ($1, $2, $3, 'waiting_image')
+ON CONFLICT (rollout_id, instance_id) DO NOTHING;
+
+-- name: ResumeWaitingRuntimeRolloutInstance :execrows
+-- 构建就绪后继续：waiting_image → pending。
+UPDATE runtime_rollout_instances SET status = 'pending', updated_at = now()
+WHERE tenant_id = $1 AND rollout_id = $2 AND instance_id = $3 AND status = 'waiting_image';
+
+-- name: GetBlockedRuntimeNoticeTime :one
+-- 实例开始等待拉黑版本升级的时间（第一次被清扫任务发现）。
+SELECT created_at FROM runtime_blocked_notices WHERE tenant_id = $1 AND instance_id = $2 AND runtime_version_id = $3;

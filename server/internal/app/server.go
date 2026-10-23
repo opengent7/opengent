@@ -447,6 +447,18 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	snapshots := service.NewSnapshotService(db, rec, snapshotObjects)
 	runtimeRollouts := service.NewRuntimeRolloutService(db, lc.Queue, notifier, rec, logger.With("component", "runtime-rollout"))
 	lc.Controller.SetRuntimeRolloutSweeper(runtimeRollouts)
+	// Runtime 版本发布后为自动重建的自定义镜像排队构建（CI5；构建服务关闭时什么也不做）。
+	catalog := service.NewCatalogService(db, rec, clk)
+	catalog.SetRuntimePublishedHook(func(ctx context.Context, rv sqlc.RuntimeVersion) {
+		n, err := runtimeRollouts.QueueRuntimeRebuilds(context.WithoutCancel(ctx), rv)
+		if err != nil {
+			logger.ErrorContext(ctx, "queue custom image rebuilds for the published runtime", "runtime_version_id", rv.ID, "error", err)
+			return
+		}
+		if n > 0 {
+			logger.InfoContext(ctx, "queued custom image rebuilds for the published runtime", "runtime_version_id", rv.ID, "builds", n)
+		}
+	})
 	runtimeVerifications := service.NewRuntimeVerificationService(db, rec, instances, lc.Controller)
 	lc.Controller.SetRuntimeVerificationSweeper(runtimeVerifications)
 	sso := service.NewSSOService(db, rec, box, authSvc,
@@ -462,7 +474,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Signups: service.NewSignupService(db, hasher, rec, clk, notifier,
 			ratelimit.NewMemory(cfg.Signup.RateLimit, time.Hour, clk), authSvc, cfg.Signup, logger.With("component", "signup")),
 		TenantDomains:   tenantDomains,
-		Catalog:         service.NewCatalogService(db, rec, clk),
+		Catalog:         catalog,
 		RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications,
 		Notifications: service.NewNotificationService(db, rec, clk),
 		SSO:           sso,
@@ -517,6 +529,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			ScanJavaDBRepositories: config.Repositories(cfg.ImageBuild.TrivyJavaDBRepository),
 		}, lc.Nodes, registrySvc, egressSvc, logger.With("component", "image-build"))
 		customImages.SetBuilds(builds, lc.Queue.EnqueueImageBuildSweepNow)
+		runtimeRollouts.SetImageBuilds(true, lc.Queue.EnqueueImageBuildSweepNow)
 		lc.Controller.SetImageBuildSweeper(builds)
 	}
 	lc.Controller.SetCapabilitySource(caps.InstancePayload)

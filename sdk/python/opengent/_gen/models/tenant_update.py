@@ -36,12 +36,15 @@ class TenantUpdate:
             default_locale (Union[Unset, TenantUpdateDefaultLocale]):
             default_timezone (Union[Unset, str]):
             maintenance_window (Union['MaintenanceWindow', None, Unset]): 省略时不修改，null 清除窗口
+            default_custom_image_id (Union[None, Unset, str]): 租户默认镜像：已发布、未弃用的租户公用镜像（租户管理员）。省略时不修改，null 清除。项目自用镜像、未发布或已弃用的
+                镜像返回 `INVALID_ARGUMENT`（`details.reason`），不存在的镜像返回 `NOT_FOUND`。
      """
 
     name: Union[Unset, str] = UNSET
     default_locale: Union[Unset, TenantUpdateDefaultLocale] = UNSET
     default_timezone: Union[Unset, str] = UNSET
     maintenance_window: Union['MaintenanceWindow', None, Unset] = UNSET
+    default_custom_image_id: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -67,6 +70,12 @@ class TenantUpdate:
         else:
             maintenance_window = self.maintenance_window
 
+        default_custom_image_id: Union[None, Unset, str]
+        if isinstance(self.default_custom_image_id, Unset):
+            default_custom_image_id = UNSET
+        else:
+            default_custom_image_id = self.default_custom_image_id
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -80,6 +89,8 @@ class TenantUpdate:
             field_dict["default_timezone"] = default_timezone
         if maintenance_window is not UNSET:
             field_dict["maintenance_window"] = maintenance_window
+        if default_custom_image_id is not UNSET:
+            field_dict["default_custom_image_id"] = default_custom_image_id
 
         return field_dict
 
@@ -123,11 +134,22 @@ class TenantUpdate:
         maintenance_window = _parse_maintenance_window(d.pop("maintenance_window", UNSET))
 
 
+        def _parse_default_custom_image_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        default_custom_image_id = _parse_default_custom_image_id(d.pop("default_custom_image_id", UNSET))
+
+
         tenant_update = cls(
             name=name,
             default_locale=default_locale,
             default_timezone=default_timezone,
             maintenance_window=maintenance_window,
+            default_custom_image_id=default_custom_image_id,
         )
 
 

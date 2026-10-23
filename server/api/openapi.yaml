@@ -2410,6 +2410,42 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /projects/{project}/images:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: project
+        in: path
+        required: true
+        schema:
+          type: string
+          example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: listProjectImages
+      tags: [projects]
+      summary: 项目可选的镜像
+      description: |
+        项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
+        本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
+        （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+        错误码：`NOT_FOUND`（项目不可见）。
+      responses:
+        "200":
+          description: 可选的镜像
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectImageList"
+              example:
+                items:
+                  - {id: cim_01jb0000000000000000000000, key: java-21, name: Java 21, description: JDK 21 与 Maven, scope: tenant, published_revision: 3}
+                project_default_custom_image_id: cim_01jb0000000000000000000000
+                effective_default: {custom_image_id: cim_01jb0000000000000000000000, source: project_default}
+                member_image_choice: true
+                can_choose: true
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
   /projects/{project}/members:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -5913,6 +5949,11 @@ paths:
         错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
         `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
         以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+        自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+        镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+        都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+        （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+        运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
       parameters:
         - $ref: "#/components/parameters/TenantHeader"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -6201,8 +6242,11 @@ paths:
         把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
         运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
         （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-        错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-        当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+        可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+        目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+        `PERMISSION_DENIED`。
+        错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+        （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
       requestBody:
         required: false
         content:
@@ -13691,6 +13735,9 @@ components:
           type: string
           format: date-time
           description: 处于 `deleting` 时，删除宽限期到期的时间（之后清除全部租户数据）
+        default_custom_image_id:
+          type: string
+          description: 租户默认镜像（自定义镜像，plan-custom-images.md 3.2）；未设置时省略，实例在没有项目默认镜像时使用平台标准镜像
         plan_id:
           type: string
         default_locale:
@@ -14264,6 +14311,14 @@ components:
           description: 省略时不修改，null 清除窗口
           x-go-type: json.RawMessage
           x-go-type-skip-optional-pointer: true
+        default_custom_image_id:
+          type: string
+          nullable: true
+          description: |
+            租户默认镜像：已发布、未弃用的租户公用镜像（租户管理员）。省略时不修改，null 清除。项目自用镜像、未发布或已弃用的
+            镜像返回 `INVALID_ARGUMENT`（`details.reason`），不存在的镜像返回 `NOT_FOUND`。
+          x-go-type: json.RawMessage
+          x-go-type-skip-optional-pointer: true
 
     Project:
       type: object
@@ -14297,6 +14352,12 @@ components:
           type: string
           enum: [project_admin, project_member]
           description: 调用者在该项目中的角色（项目列表与详情返回）；不是项目成员（例如只以租户管理员身份可见）时缺省。Admin Web 据此决定项目管理员可见的项目（需求文档 §10.1）。
+        default_custom_image_id:
+          type: string
+          description: 项目默认镜像（自定义镜像，plan-custom-images.md 3.2）；未设置时省略
+        member_image_choice:
+          type: boolean
+          description: 项目成员能否在创建实例与 `:upgrade` 时选择镜像（项目管理员与租户管理员总是可以）
 
     ProjectUpdate:
       type: object
@@ -14308,6 +14369,17 @@ components:
         description:
           type: string
           maxLength: 1000
+        default_custom_image_id:
+          type: string
+          nullable: true
+          description: |
+            项目默认镜像：对本项目可用、已发布且未弃用的自定义镜像。省略时不修改，null 清除。不可选时 `INVALID_ARGUMENT`
+            （`details.reason`：`not_published`、`deprecated`、`not_available_to_project`），不存在时 `NOT_FOUND`。
+          x-go-type: json.RawMessage
+          x-go-type-skip-optional-pointer: true
+        member_image_choice:
+          type: boolean
+          description: 是否允许项目成员选择镜像
 
     ProjectList:
       type: object
@@ -15158,6 +15230,10 @@ components:
         pending:
           type: integer
           format: int64
+        waiting_image:
+          type: integer
+          format: int64
+          description: 使用自定义镜像、等待镜像在目标版本上构建完成的实例数（不计入失败率，构建成功后继续）
         upgrading:
           type: integer
           format: int64
@@ -16218,6 +16294,14 @@ components:
         pending_runtime_version_id:
           type: string
           description: 待生效的 Runtime 版本（`:upgrade` 后，休眠或停止的实例下次启动时生效）
+        custom_image_id:
+          type: string
+          description: 实例使用的自定义镜像；使用平台标准镜像时省略
+        custom_image_build_id:
+          type: string
+          description: 实例使用的自定义镜像构建（按 digest 固定的产物）；使用平台标准镜像时省略
+        pending_image:
+          $ref: "#/components/schemas/PendingInstanceImage"
         status_reason:
           type: string
           description: 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`
@@ -16256,6 +16340,18 @@ components:
         updated_at:
           type: string
           format: date-time
+    PendingInstanceImage:
+      type: object
+      description: |
+        待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
+        自定义镜像在目标 Runtime 版本上还没有可用构建时保留当前版本与镜像，变更继续待生效。
+      required: [custom_image_id]
+      properties:
+        custom_image_id:
+          type: string
+          nullable: true
+          description: 目标自定义镜像；null 表示换回平台标准镜像
+          x-go-type: json.RawMessage
     KeepAwakeRequest:
       type: object
       required: [hours]
@@ -16459,6 +16555,11 @@ components:
         target_id:
           type: string
           description: 指定机器（必须是项目可用的机器）；省略时由调度器选择
+        custom_image_id:
+          type: string
+          description: |
+            选择自定义镜像（项目允许成员选择时；项目管理员与租户管理员总是可以）。省略时依次使用项目默认镜像、租户默认镜像，
+            都没有（或已不可选）时使用平台标准镜像（plan-custom-images.md 3.2）。
         secret_ids:
           type: array
           maxItems: 50
@@ -17142,6 +17243,14 @@ components:
         runtime_version_id:
           type: string
           description: 目标版本的 ID 或版本号；省略时为平台默认版本
+        custom_image_id:
+          type: string
+          nullable: true
+          description: |
+            换镜像（自定义镜像 CI5）：自定义镜像 ID，null 表示换回平台标准镜像，省略表示不换。与 Runtime 版本一起记为待生效，
+            持久卷不变。
+          x-go-type: json.RawMessage
+          x-go-type-skip-optional-pointer: true
     UpgradeInstanceResponse:
       type: object
       required: [instance]
@@ -19360,6 +19469,51 @@ components:
         issued_at:
           type: string
           format: date-time
+    ProjectImage:
+      type: object
+      required: [id, key, name, description, scope, published_revision]
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        scope:
+          type: string
+          enum: [tenant, project]
+        published_revision:
+          type: integer
+    ProjectImageList:
+      type: object
+      required: [items, effective_default, member_image_choice, can_choose]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectImage"
+        project_default_custom_image_id:
+          type: string
+          description: 配置的项目默认镜像（可能已不可选）；未设置时省略
+        tenant_default_custom_image_id:
+          type: string
+          description: 配置的租户默认镜像（可能已不可选或对本项目不可用）；未设置时省略
+        effective_default:
+          type: object
+          required: [source]
+          properties:
+            custom_image_id:
+              type: string
+              description: 省略表示平台标准镜像
+            source:
+              type: string
+              enum: [project_default, tenant_default, standard]
+        member_image_choice:
+          type: boolean
+        can_choose:
+          type: boolean
     CustomImage:
       type: object
       required: [id, key, name, description, scope, status, latest_revision, pending_revisions, auto_rebuild, allowed_project_ids, verification, created_at, updated_at]

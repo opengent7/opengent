@@ -1,5 +1,14 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, BinaryIO, Generator, Optional, TextIO, TypeVar
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    BinaryIO,
+    Generator,
+    Optional,
+    TextIO,
+    TypeVar,
+    Union,
+)
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -19,6 +28,7 @@ class RuntimeRolloutProgress:
             applied (int):
             failed (int):
             remaining_eligible (int): 尚未运行目标版本的稳定状态实例数量；canary 按当前比例筛选，包含已有进度行的候选实例
+            waiting_image (Union[Unset, int]): 使用自定义镜像、等待镜像在目标版本上构建完成的实例数（不计入失败率，构建成功后继续）
      """
 
     pending: int
@@ -26,6 +36,7 @@ class RuntimeRolloutProgress:
     applied: int
     failed: int
     remaining_eligible: int
+    waiting_image: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -43,6 +54,8 @@ class RuntimeRolloutProgress:
 
         remaining_eligible = self.remaining_eligible
 
+        waiting_image = self.waiting_image
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -53,6 +66,8 @@ class RuntimeRolloutProgress:
             "failed": failed,
             "remaining_eligible": remaining_eligible,
         })
+        if waiting_image is not UNSET:
+            field_dict["waiting_image"] = waiting_image
 
         return field_dict
 
@@ -71,12 +86,15 @@ class RuntimeRolloutProgress:
 
         remaining_eligible = d.pop("remaining_eligible")
 
+        waiting_image = d.pop("waiting_image", UNSET)
+
         runtime_rollout_progress = cls(
             pending=pending,
             upgrading=upgrading,
             applied=applied,
             failed=failed,
             remaining_eligible=remaining_eligible,
+            waiting_image=waiting_image,
         )
 
 

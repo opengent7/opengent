@@ -77,77 +77,6 @@ func (q *Queries) AdvanceInstanceDataGeneration(ctx context.Context, arg Advance
 	return i, err
 }
 
-const applyPendingRuntime = `-- name: ApplyPendingRuntime :one
-UPDATE agent_instances i
-SET runtime_version_id = coalesce(rv.id, i.runtime_version_id), image = coalesce(rv.image_ref, i.image),
-    pending_runtime_version_id = NULL, updated_at = now()
-FROM agent_instances cur
-LEFT JOIN runtime_versions rv ON rv.id = cur.pending_runtime_version_id AND rv.status IN ('published', 'deprecated')
-WHERE cur.tenant_id = i.tenant_id AND cur.id = i.id
-  AND i.tenant_id = $1 AND i.id = $2 AND i.pending_runtime_version_id IS NOT NULL
-RETURNING i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry
-`
-
-type ApplyPendingRuntimeParams struct {
-	TenantID string
-	ID       string
-}
-
-// 控制器在下发 Ensure 前调用：把待生效的 Runtime 版本写入实例（版本已不可用时保留当前版本，只清除待生效版本）。
-func (q *Queries) ApplyPendingRuntime(ctx context.Context, arg ApplyPendingRuntimeParams) (AgentInstance, error) {
-	row := q.db.QueryRow(ctx, applyPendingRuntime, arg.TenantID, arg.ID)
-	var i AgentInstance
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.ProjectID,
-		&i.OwnerID,
-		&i.Name,
-		&i.State,
-		&i.DesiredState,
-		&i.TargetID,
-		&i.NodeID,
-		&i.InstanceClass,
-		&i.CpuMillis,
-		&i.MemoryBytes,
-		&i.DiskBytes,
-		&i.RuntimeVersionID,
-		&i.Image,
-		&i.SandboxRuntime,
-		&i.ActualState,
-		&i.ActualDetail,
-		&i.StatusReason,
-		&i.StatusMessage,
-		&i.DeleteAfter,
-		&i.Pinned,
-		&i.LastActiveAt,
-		&i.StateChangedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.SandboxLevel,
-		&i.KeepAwakeUntil,
-		&i.SessionRevokeVersion,
-		&i.ActualStateChangedAt,
-		&i.NodeRecoveryAttempts,
-		&i.NodeRecoveryNotBefore,
-		&i.TunnelCertSerial,
-		&i.SnapshotKey,
-		&i.ReclaimNoticeRef,
-		&i.ReclaimNoticeDay,
-		&i.ReclaimNoticeAt,
-		&i.ArchiveSnapshotID,
-		&i.ArchiveExpiresAt,
-		&i.PendingRuntimeVersionID,
-		&i.NextScheduledRunAt,
-		&i.DataGeneration,
-		&i.CustomImageID,
-		&i.CustomImageBuildID,
-		&i.PendingImage,
-		&i.PlatformEntry,
-	)
-	return i, err
-}
-
 const archiveInstance = `-- name: ArchiveInstance :one
 UPDATE agent_instances
 SET state = 'archived', node_id = NULL, sandbox_runtime = '', archive_snapshot_id = $1,
@@ -559,6 +488,22 @@ func (q *Queries) GetActiveOperation(ctx context.Context, arg GetActiveOperation
 	return i, err
 }
 
+const getImageBuildPlatform = `-- name: GetImageBuildPlatform :one
+SELECT platform FROM custom_image_builds WHERE tenant_id = $1 AND id = $2
+`
+
+type GetImageBuildPlatformParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetImageBuildPlatform(ctx context.Context, arg GetImageBuildPlatformParams) (string, error) {
+	row := q.db.QueryRow(ctx, getImageBuildPlatform, arg.TenantID, arg.ID)
+	var platform string
+	err := row.Scan(&platform)
+	return platform, err
+}
+
 const getInstance = `-- name: GetInstance :one
 SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged'
 `
@@ -775,6 +720,22 @@ func (q *Queries) GetLatestOperation(ctx context.Context, arg GetLatestOperation
 		&i.RebuildTargetID,
 	)
 	return i, err
+}
+
+const getNodeArch = `-- name: GetNodeArch :one
+SELECT arch FROM target_nodes WHERE tenant_id = $1 AND id = $2
+`
+
+type GetNodeArchParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetNodeArch(ctx context.Context, arg GetNodeArchParams) (string, error) {
+	row := q.db.QueryRow(ctx, getNodeArch, arg.TenantID, arg.ID)
+	var arch string
+	err := row.Scan(&arch)
+	return arch, err
 }
 
 const getOperation = `-- name: GetOperation :one
@@ -1748,6 +1709,36 @@ func (q *Queries) ListScheduledWakes(ctx context.Context, before pgtype.Timestam
 	return items, nil
 }
 
+const listTargetNodeArches = `-- name: ListTargetNodeArches :many
+SELECT DISTINCT arch FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND arch <> ''
+`
+
+type ListTargetNodeArchesParams struct {
+	TenantID string
+	TargetID string
+}
+
+// 指定机器上节点的架构（创建使用自定义镜像的实例时选择构建平台）。
+func (q *Queries) ListTargetNodeArches(ctx context.Context, arg ListTargetNodeArchesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listTargetNodeArches, arg.TenantID, arg.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var arch string
+		if err := rows.Scan(&arch); err != nil {
+			return nil, err
+		}
+		items = append(items, arch)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTenantSnapshotIDs = `-- name: ListTenantSnapshotIDs :many
 SELECT id FROM snapshots WHERE tenant_id = $1 ORDER BY id
 `
@@ -2362,6 +2353,86 @@ func (q *Queries) SetInstanceDesiredState(ctx context.Context, arg SetInstanceDe
 	return err
 }
 
+const setInstanceImage = `-- name: SetInstanceImage :one
+UPDATE agent_instances
+SET runtime_version_id = $1, image = $2,
+    custom_image_id = $3, custom_image_build_id = $4,
+    pending_runtime_version_id = NULL, pending_image = NULL, updated_at = now()
+WHERE tenant_id = $5 AND id = $6
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry
+`
+
+type SetInstanceImageParams struct {
+	RuntimeVersionID   string
+	Image              string
+	CustomImageID      pgtype.Text
+	CustomImageBuildID pgtype.Text
+	TenantID           string
+	ID                 string
+}
+
+// 应用待生效的 Runtime 版本与镜像（控制器在下发 Ensure 前，自定义镜像 CI5）：写入解析出的版本与镜像，清除待生效标记。
+func (q *Queries) SetInstanceImage(ctx context.Context, arg SetInstanceImageParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, setInstanceImage,
+		arg.RuntimeVersionID,
+		arg.Image,
+		arg.CustomImageID,
+		arg.CustomImageBuildID,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+		&i.PendingRuntimeVersionID,
+		&i.NextScheduledRunAt,
+		&i.DataGeneration,
+		&i.CustomImageID,
+		&i.CustomImageBuildID,
+		&i.PendingImage,
+		&i.PlatformEntry,
+	)
+	return i, err
+}
+
 const setInstanceKeepAwake = `-- name: SetInstanceKeepAwake :one
 UPDATE agent_instances SET keep_awake_until = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
@@ -2761,6 +2832,73 @@ func (q *Queries) SetOperationSnapshotParams(ctx context.Context, arg SetOperati
 		&i.RestoreSnapshotID,
 		&i.ResumeState,
 		&i.RebuildTargetID,
+	)
+	return i, err
+}
+
+const setPendingImage = `-- name: SetPendingImage :one
+UPDATE agent_instances SET pending_image = $1, updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry
+`
+
+type SetPendingImageParams struct {
+	PendingImage []byte
+	TenantID     string
+	ID           string
+}
+
+// 记录（或清除）待生效的镜像变更：{"custom_image_id": "cim_…"} 或 {"custom_image_id": null}（换回标准镜像）。
+func (q *Queries) SetPendingImage(ctx context.Context, arg SetPendingImageParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, setPendingImage, arg.PendingImage, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+		&i.PendingRuntimeVersionID,
+		&i.NextScheduledRunAt,
+		&i.DataGeneration,
+		&i.CustomImageID,
+		&i.CustomImageBuildID,
+		&i.PendingImage,
+		&i.PlatformEntry,
 	)
 	return i, err
 }

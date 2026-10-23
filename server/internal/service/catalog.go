@@ -28,6 +28,13 @@ type CatalogService struct {
 	store Store
 	audit *audit.Recorder
 	clock clock.Clock
+	// onRuntimePublished 在 Runtime 版本发布（提交后）调用：为自动重建的自定义镜像排队构建（CI5）。
+	onRuntimePublished func(ctx context.Context, rv sqlc.RuntimeVersion)
+}
+
+// SetRuntimePublishedHook 设置 Runtime 版本发布后的回调（失败只影响自动重建，由调用方记录）。
+func (s *CatalogService) SetRuntimePublishedHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
+	s.onRuntimePublished = fn
 }
 
 // NewCatalogService 创建 CatalogService。
@@ -429,6 +436,9 @@ func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason stri
 			Params: map[string]any{"version": rv.Version, "from": rv.Status, "to": out.Status, "reason": reason, "force": len(force) > 0 && force[0]},
 		})
 	})
+	if err == nil && op == "publish" && s.onRuntimePublished != nil {
+		s.onRuntimePublished(ctx, out)
+	}
 	return s.runtimeView(ctx, out, err)
 }
 

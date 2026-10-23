@@ -49,7 +49,12 @@ func (a *API) UpdateProject(ctx context.Context, req gen.UpdateProjectRequestObj
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	p, err := a.Projects.Update(ctx, req.Project, service.ProjectUpdate{Name: req.Body.Name, Description: req.Body.Description})
+	in := service.ProjectUpdate{Name: req.Body.Name, Description: req.Body.Description, MemberImageChoice: req.Body.MemberImageChoice}
+	var err error
+	if in.DefaultCustomImageID, err = nullableID(req.Body.DefaultCustomImageId, "default_custom_image_id"); err != nil {
+		return nil, err
+	}
+	p, err := a.Projects.Update(ctx, req.Project, in)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +70,10 @@ func projectDTO(p sqlc.Project, role string, memberCount, instanceCount int64) g
 	out := gen.Project{
 		Id: p.ID, Slug: p.Slug, Name: p.Name, Description: p.Description,
 		Status: gen.ProjectStatus(p.Status), CreatedAt: p.CreatedAt.Time,
-		MemberCount: memberCount, InstanceCount: instanceCount,
+		MemberCount: memberCount, InstanceCount: instanceCount, MemberImageChoice: &p.MemberImageChoice,
+	}
+	if p.DefaultCustomImageID.Valid {
+		out.DefaultCustomImageId = &p.DefaultCustomImageID.String
 	}
 	if role != "" {
 		r := gen.ProjectMyRole(role)

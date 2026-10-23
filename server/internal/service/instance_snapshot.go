@@ -314,11 +314,36 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 			if rv.Status != domain.RuntimePublished {
 				return errs.New(errs.CodeInvalidState, "the recovery runtime version must be published")
 			}
+			image := rv.ImageRef
+			var build domain.ImageBuildCandidate
+			if inst.CustomImageID.Valid {
+				// 自定义镜像（CI5）：恢复版本上必须有该镜像已发布修订的构建。
+				img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: inst.TenantID, ID: inst.CustomImageID.String})
+				if err != nil {
+					return err
+				}
+				b, platform, ok, err := lifecycle.ImageBuildFor(ctx, q, inst, img, rv.ID)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return imageNotReady(ctx, q, img, rv.ID, platform)
+				}
+				image, build = b.ImageRef, b
+			}
 			inst, err = q.SetInstanceRecoveryRuntime(ctx, sqlc.SetInstanceRecoveryRuntimeParams{
-				TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: rv.ID, Image: rv.ImageRef,
+				TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: rv.ID, Image: image,
 			})
 			if err != nil {
 				return err
+			}
+			if build.BuildID != "" {
+				if inst, err = q.SetInstanceImage(ctx, sqlc.SetInstanceImageParams{
+					TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: rv.ID, Image: image,
+					CustomImageID: inst.CustomImageID, CustomImageBuildID: text(build.BuildID),
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "running"}); err != nil {
@@ -598,6 +623,14 @@ func (s *InstanceService) Restore(ctx context.Context, instanceID string, in Res
 		}
 		if err := q.ClearInstanceArchive(ctx, sqlc.ClearInstanceArchiveParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
+		}
+		// 归档实例不固定构建（plan 5.3）：恢复时按当前已发布修订与 Runtime 重新解析自定义镜像（启动前应用）。
+		if inst.CustomImageID.Valid && len(inst.PendingImage) == 0 {
+			if inst, err = q.SetPendingImage(ctx, sqlc.SetPendingImageParams{
+				TenantID: inst.TenantID, ID: inst.ID, PendingImage: domain.MarshalPendingImage(inst.CustomImageID.String),
+			}); err != nil {
+				return err
+			}
 		}
 		op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestore, domain.StateProvisioning,
 			lifecycle.Actor{UserID: p.UserID}, in.IdempotencyKey)

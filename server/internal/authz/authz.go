@@ -210,6 +210,22 @@ func CanProject(p Principal, projectRole string, a ProjectAction) error {
 	return nil
 }
 
+// CanChooseCustomImage 判定能否在创建实例或 :upgrade 时显式选择自定义镜像（plan-custom-images.md 3.1）：项目允许成员
+// 选择（memberChoice）时能在项目中创建实例的成员都可以；否则只有项目管理员与租户管理员。
+func CanChooseCustomImage(p Principal, projectRole string, memberChoice bool) error {
+	if err := CanProject(p, projectRole, ProjectCreateInstance); err != nil {
+		return err
+	}
+	if memberChoice {
+		return nil
+	}
+	if err := CanProject(p, projectRole, ProjectUpdate); err != nil {
+		return errs.New(errs.CodePermissionDenied, "the project does not allow members to choose an image").
+			WithDetails(map[string]any{"field": "custom_image_id", "reason": "member_image_choice_disabled"})
+	}
+	return nil
+}
+
 func denied(action string) error {
 	return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": action})
 }

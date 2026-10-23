@@ -88,8 +88,10 @@ type record struct {
 
 // Provider 实现 nodeagent.Provider（SSH 目标）。
 type Provider struct {
-	o         Options
-	mu        sync.Mutex
+	o  Options
+	mu sync.Mutex
+	// pullMu：Ensure（拉取 rootfs 到记录引用）持读锁，rootfs 回收持写锁（rootfs_gc.go）。
+	pullMu    sync.RWMutex
 	recs      map[string]record
 	stateFile string
 }
@@ -226,6 +228,8 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 	if len(spec.Cmd) > 0 {
 		return errors.New("custom commands are not supported on SSH targets")
 	}
+	p.pullMu.RLock()
+	defer p.pullMu.RUnlock()
 	r, err := p.allocate(spec)
 	if err != nil {
 		return err

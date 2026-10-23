@@ -188,6 +188,7 @@ from ._gen.models.platform_user_list import PlatformUserList
 from ._gen.models.pool_grant import PoolGrant
 from ._gen.models.pool_grant_list import PoolGrantList
 from ._gen.models.project import Project
+from ._gen.models.project_image_list import ProjectImageList
 from ._gen.models.project_list import ProjectList
 from ._gen.models.project_member import ProjectMember
 from ._gen.models.project_update import ProjectUpdate
@@ -1078,6 +1079,10 @@ from ._gen.api.projects.delete_project import (
     asyncio_detailed as _delete_project_async,
 )
 from ._gen.api.projects.get_project import sync_detailed as _get_project_sync, asyncio_detailed as _get_project_async
+from ._gen.api.projects.list_project_images import (
+    sync_detailed as _list_project_images_sync,
+    asyncio_detailed as _list_project_images_async,
+)
 from ._gen.api.projects.list_project_members import (
     sync_detailed as _list_project_members_sync,
     asyncio_detailed as _list_project_members_async,
@@ -3737,6 +3742,10 @@ class ProjectsResource:
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
+
+    def list_images(self, project: str) -> ProjectImageList:
+        """listProjectImages（GET /projects/{project}/images）。"""
+        return _ok(_list_project_images_sync(project, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
     def list_members(self, project: str) -> ListProjectMembersResponse200:
         """listProjectMembers（GET /projects/{project}/members）。"""
@@ -6980,6 +6989,12 @@ class AsyncProjectsResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_images(self, project: str) -> ProjectImageList:
+        """listProjectImages（GET /projects/{project}/images）。"""
+        return _ok(
+            await _list_project_images_async(project, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
     async def list_members(self, project: str) -> ListProjectMembersResponse200:
         """listProjectMembers（GET /projects/{project}/members）。"""
         return _ok(
@@ -7930,6 +7945,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deleteProject": ("DELETE", "/projects/{project}"),
     "archiveProject": ("POST", "/projects/{project}:archive"),
     "unarchiveProject": ("POST", "/projects/{project}:unarchive"),
+    "listProjectImages": ("GET", "/projects/{project}/images"),
     "listProjectMembers": ("GET", "/projects/{project}/members"),
     "addProjectMember": ("POST", "/projects/{project}/members"),
     "updateProjectMember": ("PATCH", "/projects/{project}/members/{user}"),

@@ -456,17 +456,6 @@ UPDATE agent_instances SET pending_runtime_version_id = sqlc.narg('runtime_versi
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
--- name: ApplyPendingRuntime :one
--- 控制器在下发 Ensure 前调用：把待生效的 Runtime 版本写入实例（版本已不可用时保留当前版本，只清除待生效版本）。
-UPDATE agent_instances i
-SET runtime_version_id = coalesce(rv.id, i.runtime_version_id), image = coalesce(rv.image_ref, i.image),
-    pending_runtime_version_id = NULL, updated_at = now()
-FROM agent_instances cur
-LEFT JOIN runtime_versions rv ON rv.id = cur.pending_runtime_version_id AND rv.status IN ('published', 'deprecated')
-WHERE cur.tenant_id = i.tenant_id AND cur.id = i.id
-  AND i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('id') AND i.pending_runtime_version_id IS NOT NULL
-RETURNING i.*;
-
 -- name: ListUnpurgedTenantInstances :many
 -- 租户清除：尚未清除的实例。
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND state <> 'purged' ORDER BY id;
@@ -491,3 +480,28 @@ LIMIT 100;
 UPDATE agent_instances SET data_generation = data_generation + 1, updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
+
+-- name: SetInstanceImage :one
+-- 应用待生效的 Runtime 版本与镜像（控制器在下发 Ensure 前，自定义镜像 CI5）：写入解析出的版本与镜像，清除待生效标记。
+UPDATE agent_instances
+SET runtime_version_id = sqlc.arg('runtime_version_id'), image = sqlc.arg('image'),
+    custom_image_id = sqlc.narg('custom_image_id'), custom_image_build_id = sqlc.narg('custom_image_build_id'),
+    pending_runtime_version_id = NULL, pending_image = NULL, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: SetPendingImage :one
+-- 记录（或清除）待生效的镜像变更：{"custom_image_id": "cim_…"} 或 {"custom_image_id": null}（换回标准镜像）。
+UPDATE agent_instances SET pending_image = sqlc.narg('pending_image'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: GetNodeArch :one
+SELECT arch FROM target_nodes WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ListTargetNodeArches :many
+-- 指定机器上节点的架构（创建使用自定义镜像的实例时选择构建平台）。
+SELECT DISTINCT arch FROM target_nodes WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = sqlc.arg('target_id') AND arch <> '';
+
+-- name: GetImageBuildPlatform :one
+SELECT platform FROM custom_image_builds WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');

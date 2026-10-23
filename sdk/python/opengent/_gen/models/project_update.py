@@ -8,6 +8,7 @@ from typing import (
     TextIO,
     TypeVar,
     Union,
+    cast,
 )
 
 from attrs import define as _attrs_define
@@ -25,10 +26,16 @@ class ProjectUpdate:
         Attributes:
             name (Union[Unset, str]):
             description (Union[Unset, str]):
+            default_custom_image_id (Union[None, Unset, str]): 项目默认镜像：对本项目可用、已发布且未弃用的自定义镜像。省略时不修改，null 清除。不可选时
+                `INVALID_ARGUMENT`
+                （`details.reason`：`not_published`、`deprecated`、`not_available_to_project`），不存在时 `NOT_FOUND`。
+            member_image_choice (Union[Unset, bool]): 是否允许项目成员选择镜像
      """
 
     name: Union[Unset, str] = UNSET
     description: Union[Unset, str] = UNSET
+    default_custom_image_id: Union[None, Unset, str] = UNSET
+    member_image_choice: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -40,6 +47,14 @@ class ProjectUpdate:
 
         description = self.description
 
+        default_custom_image_id: Union[None, Unset, str]
+        if isinstance(self.default_custom_image_id, Unset):
+            default_custom_image_id = UNSET
+        else:
+            default_custom_image_id = self.default_custom_image_id
+
+        member_image_choice = self.member_image_choice
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -49,6 +64,10 @@ class ProjectUpdate:
             field_dict["name"] = name
         if description is not UNSET:
             field_dict["description"] = description
+        if default_custom_image_id is not UNSET:
+            field_dict["default_custom_image_id"] = default_custom_image_id
+        if member_image_choice is not UNSET:
+            field_dict["member_image_choice"] = member_image_choice
 
         return field_dict
 
@@ -61,9 +80,23 @@ class ProjectUpdate:
 
         description = d.pop("description", UNSET)
 
+        def _parse_default_custom_image_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        default_custom_image_id = _parse_default_custom_image_id(d.pop("default_custom_image_id", UNSET))
+
+
+        member_image_choice = d.pop("member_image_choice", UNSET)
+
         project_update = cls(
             name=name,
             description=description,
+            default_custom_image_id=default_custom_image_id,
+            member_image_choice=member_image_choice,
         )
 
 

@@ -2976,6 +2976,45 @@ func (e ProjectStatus) Valid() bool {
 	}
 }
 
+// Defines values for ProjectImageScope.
+const (
+	ProjectImageScopeProject ProjectImageScope = "project"
+	ProjectImageScopeTenant  ProjectImageScope = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the ProjectImageScope enum.
+func (e ProjectImageScope) Valid() bool {
+	switch e {
+	case ProjectImageScopeProject:
+		return true
+	case ProjectImageScopeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectImageListEffectiveDefaultSource.
+const (
+	ProjectImageListEffectiveDefaultSourceProjectDefault ProjectImageListEffectiveDefaultSource = "project_default"
+	ProjectImageListEffectiveDefaultSourceStandard       ProjectImageListEffectiveDefaultSource = "standard"
+	ProjectImageListEffectiveDefaultSourceTenantDefault  ProjectImageListEffectiveDefaultSource = "tenant_default"
+)
+
+// Valid indicates whether the value is a known member of the ProjectImageListEffectiveDefaultSource enum.
+func (e ProjectImageListEffectiveDefaultSource) Valid() bool {
+	switch e {
+	case ProjectImageListEffectiveDefaultSourceProjectDefault:
+		return true
+	case ProjectImageListEffectiveDefaultSourceStandard:
+		return true
+	case ProjectImageListEffectiveDefaultSourceTenantDefault:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProjectMemberRole.
 const (
 	ProjectMemberRoleProjectAdmin  ProjectMemberRole = "project_admin"
@@ -5918,6 +5957,10 @@ type CreateDesktopReleaseRequestPlatform string
 
 // CreateInstanceRequest defines model for CreateInstanceRequest.
 type CreateInstanceRequest struct {
+	// CustomImageId 选择自定义镜像（项目允许成员选择时；项目管理员与租户管理员总是可以）。省略时依次使用项目默认镜像、租户默认镜像，
+	// 都没有（或已不可选）时使用平台标准镜像（plan-custom-images.md 3.2）。
+	CustomImageId *string `json:"custom_image_id,omitempty"`
+
 	// InstanceClass 规格的 key（项目可用的规格之一），默认为租户默认规格
 	InstanceClass *string `json:"instance_class,omitempty"`
 	Name          string  `json:"name"`
@@ -6921,6 +6964,12 @@ type Instance struct {
 	ArchiveExpiresAt *time.Time `json:"archive_expires_at,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
 
+	// CustomImageBuildId 实例使用的自定义镜像构建（按 digest 固定的产物）；使用平台标准镜像时省略
+	CustomImageBuildId *string `json:"custom_image_build_id,omitempty"`
+
+	// CustomImageId 实例使用的自定义镜像；使用平台标准镜像时省略
+	CustomImageId *string `json:"custom_image_id,omitempty"`
+
 	// DeleteAfter 处于 `delete_pending` 时，宽限期到期的时间
 	DeleteAfter  *time.Time           `json:"delete_after,omitempty"`
 	DesiredState InstanceDesiredState `json:"desired_state"`
@@ -6938,6 +6987,10 @@ type Instance struct {
 	Name         string     `json:"name"`
 	NodeId       *string    `json:"node_id,omitempty"`
 	OwnerId      string     `json:"owner_id"`
+
+	// PendingImage 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
+	// 自定义镜像在目标 Runtime 版本上还没有可用构建时保留当前版本与镜像，变更继续待生效。
+	PendingImage *PendingInstanceImage `json:"pending_image,omitempty"`
 
 	// PendingRuntimeVersionId 待生效的 Runtime 版本（`:upgrade` 后，休眠或停止的实例下次启动时生效）
 	PendingRuntimeVersionId *string `json:"pending_runtime_version_id,omitempty"`
@@ -8154,6 +8207,13 @@ type PackageSource struct {
 // PackageSourceType defines model for PackageSource.Type.
 type PackageSourceType string
 
+// PendingInstanceImage 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
+// 自定义镜像在目标 Runtime 版本上还没有可用构建时保留当前版本与镜像，变更继续待生效。
+type PendingInstanceImage struct {
+	// CustomImageId 目标自定义镜像；null 表示换回平台标准镜像
+	CustomImageId json.RawMessage `json:"custom_image_id"`
+}
+
 // Plan defines model for Plan.
 type Plan struct {
 	// AllowSaasSandbox 是否允许本套餐的租户接入 SaaS 托管的沙箱平台（需求文档 §8.8.4，默认关闭）
@@ -8307,15 +8367,21 @@ type PoolGrantList struct {
 
 // Project defines model for Project.
 type Project struct {
-	CreatedAt   time.Time `json:"created_at"`
-	Description string    `json:"description"`
-	Id          string    `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// DefaultCustomImageId 项目默认镜像（自定义镜像，plan-custom-images.md 3.2）；未设置时省略
+	DefaultCustomImageId *string `json:"default_custom_image_id,omitempty"`
+	Description          string  `json:"description"`
+	Id                   string  `json:"id"`
 
 	// InstanceCount 项目实例数，不含已清除的实例
 	InstanceCount int64 `json:"instance_count"`
 
 	// MemberCount 项目成员数
 	MemberCount int64 `json:"member_count"`
+
+	// MemberImageChoice 项目成员能否在创建实例与 `:upgrade` 时选择镜像（项目管理员与租户管理员总是可以）
+	MemberImageChoice *bool `json:"member_image_choice,omitempty"`
 
 	// MyRole 调用者在该项目中的角色（项目列表与详情返回）；不是项目成员（例如只以租户管理员身份可见）时缺省。Admin Web 据此决定项目管理员可见的项目（需求文档 §10.1）。
 	MyRole *ProjectMyRole `json:"my_role,omitempty"`
@@ -8329,6 +8395,40 @@ type ProjectMyRole string
 
 // ProjectStatus defines model for Project.Status.
 type ProjectStatus string
+
+// ProjectImage defines model for ProjectImage.
+type ProjectImage struct {
+	Description       string            `json:"description"`
+	Id                string            `json:"id"`
+	Key               string            `json:"key"`
+	Name              string            `json:"name"`
+	PublishedRevision int               `json:"published_revision"`
+	Scope             ProjectImageScope `json:"scope"`
+}
+
+// ProjectImageScope defines model for ProjectImage.Scope.
+type ProjectImageScope string
+
+// ProjectImageList defines model for ProjectImageList.
+type ProjectImageList struct {
+	CanChoose        bool `json:"can_choose"`
+	EffectiveDefault struct {
+		// CustomImageId 省略表示平台标准镜像
+		CustomImageId *string                                `json:"custom_image_id,omitempty"`
+		Source        ProjectImageListEffectiveDefaultSource `json:"source"`
+	} `json:"effective_default"`
+	Items             []ProjectImage `json:"items"`
+	MemberImageChoice bool           `json:"member_image_choice"`
+
+	// ProjectDefaultCustomImageId 配置的项目默认镜像（可能已不可选）；未设置时省略
+	ProjectDefaultCustomImageId *string `json:"project_default_custom_image_id,omitempty"`
+
+	// TenantDefaultCustomImageId 配置的租户默认镜像（可能已不可选或对本项目不可用）；未设置时省略
+	TenantDefaultCustomImageId *string `json:"tenant_default_custom_image_id,omitempty"`
+}
+
+// ProjectImageListEffectiveDefaultSource defines model for ProjectImageList.EffectiveDefault.Source.
+type ProjectImageListEffectiveDefaultSource string
 
 // ProjectList defines model for ProjectList.
 type ProjectList struct {
@@ -8350,8 +8450,14 @@ type ProjectMemberRole string
 
 // ProjectUpdate defines model for ProjectUpdate.
 type ProjectUpdate struct {
-	Description *string `json:"description,omitempty"`
-	Name        *string `json:"name,omitempty"`
+	// DefaultCustomImageId 项目默认镜像：对本项目可用、已发布且未弃用的自定义镜像。省略时不修改，null 清除。不可选时 `INVALID_ARGUMENT`
+	// （`details.reason`：`not_published`、`deprecated`、`not_available_to_project`），不存在时 `NOT_FOUND`。
+	DefaultCustomImageId json.RawMessage `json:"default_custom_image_id,omitempty"`
+	Description          *string         `json:"description,omitempty"`
+
+	// MemberImageChoice 是否允许项目成员选择镜像
+	MemberImageChoice *bool   `json:"member_image_choice,omitempty"`
+	Name              *string `json:"name,omitempty"`
 }
 
 // PromoteRuntimeRolloutRequest defines model for PromoteRuntimeRolloutRequest.
@@ -8581,6 +8687,9 @@ type RuntimeRolloutProgress struct {
 	// RemainingEligible 尚未运行目标版本的稳定状态实例数量；canary 按当前比例筛选，包含已有进度行的候选实例
 	RemainingEligible int64 `json:"remaining_eligible"`
 	Upgrading         int64 `json:"upgrading"`
+
+	// WaitingImage 使用自定义镜像、等待镜像在目标版本上构建完成的实例数（不计入失败率，构建成功后继续）
+	WaitingImage *int64 `json:"waiting_image,omitempty"`
 }
 
 // RuntimeVerification defines model for RuntimeVerification.
@@ -9329,9 +9438,12 @@ type TargetVisibility string
 
 // Tenant defines model for Tenant.
 type Tenant struct {
-	Branding      Branding            `json:"branding"`
-	CreatedAt     time.Time           `json:"created_at"`
-	DefaultLocale TenantDefaultLocale `json:"default_locale"`
+	Branding  Branding  `json:"branding"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// DefaultCustomImageId 租户默认镜像（自定义镜像，plan-custom-images.md 3.2）；未设置时省略，实例在没有项目默认镜像时使用平台标准镜像
+	DefaultCustomImageId *string             `json:"default_custom_image_id,omitempty"`
+	DefaultLocale        TenantDefaultLocale `json:"default_locale"`
 
 	// DefaultTimezone IANA 时区名
 	DefaultTimezone string `json:"default_timezone"`
@@ -9537,8 +9649,11 @@ type TenantStatusChange struct {
 
 // TenantUpdate defines model for TenantUpdate.
 type TenantUpdate struct {
-	DefaultLocale   *TenantUpdateDefaultLocale `json:"default_locale,omitempty"`
-	DefaultTimezone *string                    `json:"default_timezone,omitempty"`
+	// DefaultCustomImageId 租户默认镜像：已发布、未弃用的租户公用镜像（租户管理员）。省略时不修改，null 清除。项目自用镜像、未发布或已弃用的
+	// 镜像返回 `INVALID_ARGUMENT`（`details.reason`），不存在的镜像返回 `NOT_FOUND`。
+	DefaultCustomImageId json.RawMessage            `json:"default_custom_image_id,omitempty"`
+	DefaultLocale        *TenantUpdateDefaultLocale `json:"default_locale,omitempty"`
+	DefaultTimezone      *string                    `json:"default_timezone,omitempty"`
 
 	// MaintenanceWindow 省略时不修改，null 清除窗口
 	MaintenanceWindow json.RawMessage `json:"maintenance_window,omitempty"`
@@ -9827,6 +9942,10 @@ type UpdateTenantAgentRequest struct {
 
 // UpgradeInstanceRequest defines model for UpgradeInstanceRequest.
 type UpgradeInstanceRequest struct {
+	// CustomImageId 换镜像（自定义镜像 CI5）：自定义镜像 ID，null 表示换回平台标准镜像，省略表示不换。与 Runtime 版本一起记为待生效，
+	// 持久卷不变。
+	CustomImageId json.RawMessage `json:"custom_image_id,omitempty"`
+
 	// RuntimeVersionId 目标版本的 ID 或版本号；省略时为平台默认版本
 	RuntimeVersionId *string `json:"runtime_version_id,omitempty"`
 }
@@ -11546,6 +11665,12 @@ type UpdateProjectParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListProjectImagesParams defines parameters for ListProjectImages.
+type ListProjectImagesParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -14091,6 +14216,11 @@ type ClientInterface interface {
 	// 错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
 	// `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
 	// 以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+	// 自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+	// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+	// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -14105,6 +14235,11 @@ type ClientInterface interface {
 	// 错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
 	// `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
 	// 以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+	// 自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+	// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+	// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -14601,8 +14736,11 @@ type ClientInterface interface {
 	// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
 	// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
 	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-	// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-	// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+	// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+	// `PERMISSION_DENIED`。
+	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -14614,8 +14752,11 @@ type ClientInterface interface {
 	// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
 	// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
 	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-	// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-	// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+	// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+	// `PERMISSION_DENIED`。
+	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -15580,6 +15721,16 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /projects/{project} (the `UpdateProject` operationId).
 	UpdateProject(ctx context.Context, project string, params *UpdateProjectParams, body UpdateProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListProjectImages 项目可选的镜像
+	//
+	// 项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
+	// 本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
+	// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+	// 错误码：`NOT_FOUND`（项目不可见）。
+	//
+	// Corresponds with GET /projects/{project}/images (the `ListProjectImages` operationId).
+	ListProjectImages(ctx context.Context, project string, params *ListProjectImagesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListProjectMembers 项目成员列表
 	//
@@ -19479,6 +19630,11 @@ func (c *Client) ListInstances(ctx context.Context, params *ListInstancesParams,
 // 错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
 // `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
 // 以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+// 自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -19503,6 +19659,11 @@ func (c *Client) CreateInstanceWithBody(ctx context.Context, params *CreateInsta
 // 错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
 // `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
 // 以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+// 自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -20439,8 +20600,11 @@ func (c *Client) UnpinInstance(ctx context.Context, instance InstancePath, param
 // 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
 // 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
 // （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+// `PERMISSION_DENIED`。
+// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -20462,8 +20626,11 @@ func (c *Client) UpgradeInstanceWithBody(ctx context.Context, instance InstanceP
 // 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
 // 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
 // （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+// `PERMISSION_DENIED`。
+// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -22459,6 +22626,26 @@ func (c *Client) UpdateProjectWithBody(ctx context.Context, project string, para
 // Corresponds with PATCH /projects/{project} (the `UpdateProject` operationId).
 func (c *Client) UpdateProject(ctx context.Context, project string, params *UpdateProjectParams, body UpdateProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateProjectRequest(c.Server, project, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListProjectImages 项目可选的镜像
+//
+// 项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
+// 本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
+// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+// 错误码：`NOT_FOUND`（项目不可见）。
+//
+// Corresponds with GET /projects/{project}/images (the `ListProjectImages` operationId).
+func (c *Client) ListProjectImages(ctx context.Context, project string, params *ListProjectImagesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListProjectImagesRequest(c.Server, project, params)
 	if err != nil {
 		return nil, err
 	}
@@ -37746,6 +37933,53 @@ func NewUpdateProjectRequestWithBody(server string, project string, params *Upda
 	return req, nil
 }
 
+// NewListProjectImagesRequest constructs an http.Request for the ListProjectImages method
+func NewListProjectImagesRequest(server string, project string, params *ListProjectImagesParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/projects/%s/images", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListProjectMembersRequest constructs an http.Request for the ListProjectMembers method
 func NewListProjectMembersRequest(server string, project ProjectPath, params *ListProjectMembersParams) (*http.Request, error) {
 	var err error
@@ -46186,6 +46420,11 @@ type ClientWithResponsesInterface interface {
 	// 错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
 	// `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
 	// 以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+	// 自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+	// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+	// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -46200,6 +46439,11 @@ type ClientWithResponsesInterface interface {
 	// 错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
 	// `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
 	// 以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+	// 自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+	// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+	// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -46734,8 +46978,11 @@ type ClientWithResponsesInterface interface {
 	// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
 	// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
 	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-	// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-	// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+	// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+	// `PERMISSION_DENIED`。
+	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -46747,8 +46994,11 @@ type ClientWithResponsesInterface interface {
 	// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
 	// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
 	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-	// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-	// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+	// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+	// `PERMISSION_DENIED`。
+	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -47815,6 +48065,18 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /projects/{project} (the `UpdateProject` operationId).
 	UpdateProjectWithResponse(ctx context.Context, project string, params *UpdateProjectParams, body UpdateProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateProjectResp, error)
+
+	// ListProjectImagesWithResponse 项目可选的镜像
+	//
+	// 项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
+	// 本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
+	// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+	// 错误码：`NOT_FOUND`（项目不可见）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /projects/{project}/images (the `ListProjectImages` operationId).
+	ListProjectImagesWithResponse(ctx context.Context, project string, params *ListProjectImagesParams, reqEditors ...RequestEditorFn) (*ListProjectImagesResp, error)
 
 	// ListProjectMembersWithResponse 项目成员列表
 	//
@@ -62580,6 +62842,61 @@ func (r UpdateProjectResp) ContentType() string {
 	return ""
 }
 
+type ListProjectImagesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProjectImageList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListProjectImagesResp) GetJSON200() *ProjectImageList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListProjectImagesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListProjectImagesResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListProjectImagesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListProjectImagesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListProjectImagesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListProjectImagesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListProjectMembersResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -72658,6 +72975,11 @@ func (c *ClientWithResponses) ListInstancesWithResponse(ctx context.Context, par
 // 错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
 // `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
 // 以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+// 自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -72678,6 +73000,11 @@ func (c *ClientWithResponses) CreateInstanceWithBodyWithResponse(ctx context.Con
 // 错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
 // `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
 // 以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+// 自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -73476,8 +73803,11 @@ func (c *ClientWithResponses) UnpinInstanceWithResponse(ctx context.Context, ins
 // 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
 // 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
 // （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+// `PERMISSION_DENIED`。
+// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -73495,8 +73825,11 @@ func (c *ClientWithResponses) UpgradeInstanceWithBodyWithResponse(ctx context.Co
 // 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
 // 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
 // （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+// `PERMISSION_DENIED`。
+// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -75186,6 +75519,24 @@ func (c *ClientWithResponses) UpdateProjectWithResponse(ctx context.Context, pro
 		return nil, err
 	}
 	return ParseUpdateProjectResp(rsp)
+}
+
+// ListProjectImagesWithResponse 项目可选的镜像
+//
+// 项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
+// 本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
+// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+// 错误码：`NOT_FOUND`（项目不可见）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /projects/{project}/images (the `ListProjectImages` operationId).
+func (c *ClientWithResponses) ListProjectImagesWithResponse(ctx context.Context, project string, params *ListProjectImagesParams, reqEditors ...RequestEditorFn) (*ListProjectImagesResp, error) {
+	rsp, err := c.ListProjectImages(ctx, project, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListProjectImagesResp(rsp)
 }
 
 // ListProjectMembersWithResponse 项目成员列表
@@ -88098,6 +88449,46 @@ func ParseUpdateProjectResp(rsp *http.Response) (*UpdateProjectResp, error) {
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListProjectImagesResp parses an HTTP response from a ListProjectImagesWithResponse call
+func ParseListProjectImagesResp(rsp *http.Response) (*ListProjectImagesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListProjectImagesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectImageList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

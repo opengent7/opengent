@@ -30,6 +30,8 @@ class CreateInstanceRequest:
                 以用户身份调用时只能省略或填本人。
             instance_class (Union[Unset, str]): 规格的 key（项目可用的规格之一），默认为租户默认规格
             target_id (Union[Unset, str]): 指定机器（必须是项目可用的机器）；省略时由调度器选择
+            custom_image_id (Union[Unset, str]): 选择自定义镜像（项目允许成员选择时；项目管理员与租户管理员总是可以）。省略时依次使用项目默认镜像、租户默认镜像，
+                都没有（或已不可选）时使用平台标准镜像（plan-custom-images.md 3.2）。
             secret_ids (Union[Unset, list[str]]): 绑定的密钥（规则同 `setInstanceSecretBindings`）
      """
 
@@ -38,6 +40,7 @@ class CreateInstanceRequest:
     owner_id: Union[Unset, str] = UNSET
     instance_class: Union[Unset, str] = UNSET
     target_id: Union[Unset, str] = UNSET
+    custom_image_id: Union[Unset, str] = UNSET
     secret_ids: Union[Unset, list[str]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -55,6 +58,8 @@ class CreateInstanceRequest:
         instance_class = self.instance_class
 
         target_id = self.target_id
+
+        custom_image_id = self.custom_image_id
 
         secret_ids: Union[Unset, list[str]] = UNSET
         if not isinstance(self.secret_ids, Unset):
@@ -75,6 +80,8 @@ class CreateInstanceRequest:
             field_dict["instance_class"] = instance_class
         if target_id is not UNSET:
             field_dict["target_id"] = target_id
+        if custom_image_id is not UNSET:
+            field_dict["custom_image_id"] = custom_image_id
         if secret_ids is not UNSET:
             field_dict["secret_ids"] = secret_ids
 
@@ -95,6 +102,8 @@ class CreateInstanceRequest:
 
         target_id = d.pop("target_id", UNSET)
 
+        custom_image_id = d.pop("custom_image_id", UNSET)
+
         secret_ids = cast(list[str], d.pop("secret_ids", UNSET))
 
 
@@ -104,6 +113,7 @@ class CreateInstanceRequest:
             owner_id=owner_id,
             instance_class=instance_class,
             target_id=target_id,
+            custom_image_id=custom_image_id,
             secret_ids=secret_ids,
         )
 

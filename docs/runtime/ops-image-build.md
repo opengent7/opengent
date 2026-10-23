@@ -1,8 +1,8 @@
 # 自定义镜像构建机运维
 
 > 状态：有效
-> 最后核对：2026-10-23（CI6b：Admin Web 平台区"镜像构建"页（限额、架构与扫描下限）与漏洞报告中的库过期提示；CI6a：Admin Web 机器详情中的构建机设置；自定义镜像 CI4：结构检查与规范化、冒烟、Trivy 扫描与策略、豁免与重新扫描、在线验证、发布、存储配额与回收；CI3：Docker 构建机、一次性 rootless BuildKit、日志、取消与超时、构建分钟）
-> 关联代码：server/internal/service/custom_image_build.go、server/internal/service/custom_image_gate.go、server/internal/service/runtime_verification.go、server/internal/service/registry.go、server/internal/domain/image_build.go、server/internal/domain/image_scan.go、server/internal/domain/image_check.go、server/internal/nodeagent/build.go、server/internal/nodeagent/image_check.go、server/internal/nodeagent/image_scan.go、server/internal/provider/docker/build.go、server/internal/provider/docker/scan.go、server/internal/store/migrations/20261023180000_custom_image_build_pipeline.sql、server/internal/store/migrations/20261023190000_custom_image_scan_publish.sql、server/internal/lifecycle/queue.go、server/proto/tunnel/v1/tunnel.proto、admin-web/src/features/machines/components/BuilderCard.tsx
+> 最后核对：2026-10-23（CI5：实例使用自定义镜像、Runtime 发布后的自动重建、节点侧镜像回收；CI6b：Admin Web 平台区"镜像构建"页（限额、架构与扫描下限）与漏洞报告中的库过期提示；CI6a：Admin Web 机器详情中的构建机设置；自定义镜像 CI4：结构检查与规范化、冒烟、Trivy 扫描与策略、豁免与重新扫描、在线验证、发布、存储配额与回收；CI3：Docker 构建机、一次性 rootless BuildKit、日志、取消与超时、构建分钟）
+> 关联代码：server/internal/service/custom_image_build.go、server/internal/service/custom_image_gate.go、server/internal/service/runtime_verification.go、server/internal/service/registry.go、server/internal/domain/image_build.go、server/internal/domain/image_scan.go、server/internal/domain/image_check.go、server/internal/nodeagent/build.go、server/internal/nodeagent/image_check.go、server/internal/nodeagent/image_scan.go、server/internal/provider/docker/build.go、server/internal/provider/docker/scan.go、server/internal/store/migrations/20261023180000_custom_image_build_pipeline.sql、server/internal/store/migrations/20261023190000_custom_image_scan_publish.sql、server/internal/lifecycle/queue.go、server/proto/tunnel/v1/tunnel.proto、admin-web/src/features/machines/components/BuilderCard.tsx、server/internal/service/instance_image.go、server/internal/lifecycle/image.go、server/internal/domain/instance_image.go、server/internal/provider/docker/image_cache.go、server/internal/provider/systemd/rootfs_gc.go、server/internal/nodeagent/image_gc.go、server/internal/store/migrations/20261023210000_custom_image_instances.sql
 
 自定义镜像（PRD §9.6，D-081）的构建在**构建机**上进行：超级管理员登记的 Docker 机器，运行普通的 Node Agent，不运行实例。方案见 `docs/design/plan-custom-images.md` 第四节；本文是部署与排障。
 
@@ -70,6 +70,19 @@
 
 - `POST /custom-images/{image}:publish {"revision": N}`：修订必须不需要审批或已批准（`IMAGE_APPROVAL_REQUIRED`），且在仍为 published 的 Runtime 版本上有 `succeeded` 的构建（否则最近一次构建被扫描阻断时 `IMAGE_SCAN_BLOCKED`，其他情况 `IMAGE_NOT_READY`）。发布同时把弃用的镜像恢复为可用；`:deprecate` 停止新选择。成员如何按发布的修订解析构建在 CI5。
 - 成功的构建由构建清扫任务（`image_build_sweep`，需要 `OPENGENT_REGISTRY__URL`）在仓库中再打排查标签 `r<修订>-<Runtime 版本>-<架构>`（记在 `image_tag`）；实例只按 digest 引用，`staging-<构建 ID>` 标签保留。
+
+## 实例使用自定义镜像（CI5）
+
+- 选择顺序：创建实例请求中的 `custom_image_id` → 项目默认镜像（`PATCH /projects/{project}` 的 `default_custom_image_id`，项目管理员）→ 租户默认镜像（`PATCH /tenants/{tenant}` 的 `default_custom_image_id`，租户管理员，只能是租户公用镜像）→ 平台标准镜像。默认镜像已弃用、未发布或不再对项目可用时跳过（审计 `createInstance` 的 `image_source` 与 `skipped_default_images`）。项目 `member_image_choice = false` 时成员不能显式选择（`PERMISSION_DENIED`），项目管理员与租户管理员不受限制。成员可见的可选镜像与实际默认镜像：`GET /projects/{project}/images`。
+- 构建：已发布修订在平台默认 Runtime 版本上的最近成功构建；没有时取最新一个仍为 published、且有构建的版本（实例的 Runtime 版本随之确定）；都没有时 `409 IMAGE_NOT_READY`。架构按指定机器的节点架构或平台设置 `platforms`；调度器只把实例放到与构建同架构的节点（K8s 目标按 Operator 上报的节点架构，Pod 尚未设置 `kubernetes.io/arch` 选择器）。沙箱目标仍不能运行自定义镜像（指定时 `INVALID_ARGUMENT`，`details.reason=custom_image_unsupported`）。
+- 换镜像与升级：`:upgrade` 的 `custom_image_id`（null 为标准镜像）与 Runtime 版本一起待生效，下次启动应用，持久卷不变；目标版本上没有构建时 `IMAGE_NOT_READY`。修订发布后使用该镜像的实例下次启动换到新修订的构建。
+- Runtime 发布：`:publish` 之后为所有 `auto_rebuild` 的已发布镜像排队构建（`trigger = runtime_published`，平台设置的每个架构一个，按每租户并发上限派发，租户之间轮转；不计构建分钟）。建议发布与设为默认 / 创建发布计划之间留出构建时间。发布计划对还没有构建的实例记为 `waiting_image`，构建成功后继续；构建失败时租户管理员收到站内信，修正后手动 `:build` 该版本即可继续。
+- Runtime 拉黑：先为推荐版本重建（`trigger = runtime_blocked`）；失败、构建服务不可用或 24 小时未就绪时实例回退到推荐版本的标准镜像（实例警告 `custom_image_unavailable`、所有者站内信、审计 `fallbackCustomImage`）。镜像重建并发布后，成员可用 `:upgrade` 换回。
+
+## 节点侧镜像回收（CI5）
+
+- Docker 节点：Node Agent 每小时检查平台仓库中的租户镜像（仓库路径含 `/t-<租户>/`）：没有任何容器（含已停止的容器）使用、最近 1 小时没有被实例拉取或启动的镜像，未用超过 7 天的删除，其余在合计超过 20 GiB 时按最近使用时间从旧到新删除。最近使用时间只在 Node Agent 内存中，重启后从启动时间重新计算（只会推迟删除）。平台 Runtime 镜像、出站代理与构建用的镜像不受影响。
+- SSH 节点：展平的 rootfs（`<data-dir>/runtimes/<digest>`）按实例单元的引用计数回收：没有任何实例（含保留卷、尚未彻底删除的实例）引用的目录记下开始时间（`<data-dir>/runtimes-unreferenced.json`），满 24 小时后删除；中断的拉取留下的 `.pull-*` 临时目录直接删除。回收与实例的拉取 / 启动互斥，被引用的 rootfs 永不删除。
 
 ## 存储配额、计量与回收
 
