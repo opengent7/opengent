@@ -51,6 +51,9 @@ type Querier interface {
 	CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error)
 	// 引用该密钥的 MCP Server 与 Agent 插件数（被引用的密钥不能撤销）。
 	CountCapabilitiesUsingSecret(ctx context.Context, arg CountCapabilitiesUsingSecretParams) (int32, error)
+	// 当前使用或待切换到该镜像的实例数（删除镜像前检查）。
+	CountCustomImageInstances(ctx context.Context, arg CountCustomImageInstancesParams) (int64, error)
+	CountCustomImages(ctx context.Context, tenantID string) (int64, error)
 	CountInstanceClasses(ctx context.Context, tenantID string) (int64, error)
 	// 删除项目要求项目内没有实例（已清除的除外，需求文档 §6.8.5）。
 	CountProjectInstances(ctx context.Context, arg CountProjectInstancesParams) (int64, error)
@@ -63,6 +66,8 @@ type Querier interface {
 	// 沙箱目标上占用计算资源的实例数（并发限额，M2 U5）。
 	CountTargetInstances(ctx context.Context, arg CountTargetInstancesParams) (int64, error)
 	CountTargetNodes(ctx context.Context, arg CountTargetNodesParams) (int64, error)
+	// 校验项目 ID 都属于本租户。
+	CountTenantProjects(ctx context.Context, arg CountTenantProjectsParams) (int64, error)
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
 	CountUserApiTokens(ctx context.Context, arg CountUserApiTokensParams) (int64, error)
 	CreateAgentPlugin(ctx context.Context, arg CreateAgentPluginParams) (AgentPlugin, error)
@@ -72,6 +77,10 @@ type Querier interface {
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateBrandAsset(ctx context.Context, arg CreateBrandAssetParams) (CreateBrandAssetRow, error)
 	CreateBreakGlassGrant(ctx context.Context, arg CreateBreakGlassGrantParams) (BreakGlassGrant, error)
+	// 自定义镜像（PRD §9.6，D-081，plan-custom-images.md CI1）：镜像定义、不可变修订与构建记录。
+	CreateCustomImage(ctx context.Context, arg CreateCustomImageParams) (CustomImage, error)
+	CreateCustomImageBuild(ctx context.Context, arg CreateCustomImageBuildParams) (CustomImageBuild, error)
+	CreateCustomImageRevision(ctx context.Context, arg CreateCustomImageRevisionParams) (CustomImageRevision, error)
 	CreateDesktopRelease(ctx context.Context, arg CreateDesktopReleaseParams) (DesktopRelease, error)
 	CreateEgressRequest(ctx context.Context, arg CreateEgressRequestParams) (EgressRuleRequest, error)
 	CreateEgressRule(ctx context.Context, arg CreateEgressRuleParams) (EgressRule, error)
@@ -131,6 +140,8 @@ type Querier interface {
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateTenantDomain(ctx context.Context, arg CreateTenantDomainParams) (TenantDomain, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	// 各镜像的最新修订号与待审批修订数（列表视图）。
+	CustomImageRevisionSummaries(ctx context.Context, tenantID string) ([]CustomImageRevisionSummariesRow, error)
 	// 租户每日用量（概览趋势图）：按时区划分日期，可按项目筛选。
 	DailyUsage(ctx context.Context, arg DailyUsageParams) ([]DailyUsageRow, error)
 	DailyWakeDuration(ctx context.Context, arg DailyWakeDurationParams) ([]DailyWakeDurationRow, error)
@@ -140,6 +151,7 @@ type Querier interface {
 	DeleteCapabilityAssignment(ctx context.Context, arg DeleteCapabilityAssignmentParams) error
 	// 删除条目时一并删除其下发方式与实例开关。
 	DeleteCapabilityReferences(ctx context.Context, arg DeleteCapabilityReferencesParams) error
+	DeleteCustomImage(ctx context.Context, arg DeleteCustomImageParams) (int64, error)
 	DeleteEgressRule(ctx context.Context, arg DeleteEgressRuleParams) (int64, error)
 	// 签发新票据时顺带清理本租户一小时前过期的票据。
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
@@ -218,6 +230,11 @@ type Querier interface {
 	GetBrandAsset(ctx context.Context, id string) (BrandAsset, error)
 	GetBreakGlassGrant(ctx context.Context, arg GetBreakGlassGrantParams) (BreakGlassGrant, error)
 	GetBreakGlassGrantForUpdate(ctx context.Context, arg GetBreakGlassGrantForUpdateParams) (BreakGlassGrant, error)
+	GetCustomImage(ctx context.Context, arg GetCustomImageParams) (CustomImage, error)
+	GetCustomImageBuild(ctx context.Context, arg GetCustomImageBuildParams) (CustomImageBuild, error)
+	GetCustomImageForUpdate(ctx context.Context, arg GetCustomImageForUpdateParams) (CustomImage, error)
+	GetCustomImageRevision(ctx context.Context, arg GetCustomImageRevisionParams) (CustomImageRevision, error)
+	GetCustomImageRevisionForUpdate(ctx context.Context, arg GetCustomImageRevisionForUpdateParams) (CustomImageRevision, error)
 	GetDefaultInstanceClass(ctx context.Context, tenantID string) (InstanceClass, error)
 	GetDefaultPlan(ctx context.Context) (Plan, error)
 	GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error)
@@ -243,6 +260,7 @@ type Querier interface {
 	GetInstanceTunnelIdentity(ctx context.Context, id string) (GetInstanceTunnelIdentityRow, error)
 	// 平台作用域内调用（接受邀请时还不知道租户）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
+	GetLatestCustomImageRevision(ctx context.Context, arg GetLatestCustomImageRevisionParams) (CustomImageRevision, error)
 	// 实例最近一次的操作（判断失败是否来自唤醒）。
 	GetLatestOperation(ctx context.Context, arg GetLatestOperationParams) (Operation, error)
 	GetLatestRuntimeVerification(ctx context.Context, runtimeVersionID string) (RuntimeVerification, error)
@@ -291,6 +309,8 @@ type Querier interface {
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
 	// 模型网关按请求的模型 slug 读取已发布路由组的当前发布版本（只读不可变快照，不读草稿）。
 	GetPublishedModelRoute(ctx context.Context, arg GetPublishedModelRouteParams) (GetPublishedModelRouteRow, error)
+	// 构建可以选择的 Runtime 版本：已发布（不加锁，只读）。
+	GetPublishedRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
 	// 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetRegistrationTokenByHash(ctx context.Context, tokenHash string) (RegistrationToken, error)
 	GetRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
@@ -407,6 +427,11 @@ type Querier interface {
 	ListCapabilityAssignmentsForProjects(ctx context.Context, arg ListCapabilityAssignmentsForProjectsParams) ([]CapabilityAssignment, error)
 	// 周期对账以显式平台作用域读取全部运行实例；租户变更必须提供 tenant_id。
 	ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error)
+	// 镜像的构建，最新的在前，按 (created_at, id) 倒序游标分页。
+	ListCustomImageBuildsPage(ctx context.Context, arg ListCustomImageBuildsPageParams) ([]CustomImageBuild, error)
+	ListCustomImageRevisions(ctx context.Context, arg ListCustomImageRevisionsParams) ([]CustomImageRevision, error)
+	// 租户公用镜像在前，然后按项目与 key。
+	ListCustomImages(ctx context.Context, tenantID string) ([]CustomImage, error)
 	ListDesktopChannelPolicies(ctx context.Context) ([]DesktopChannelPolicy, error)
 	ListDesktopReleases(ctx context.Context, arg ListDesktopReleasesParams) ([]DesktopRelease, error)
 	// 直接注入方式的供应商（租户关闭"允许直接注入"前检查）。
@@ -660,6 +685,7 @@ type Querier interface {
 	ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeriodParams) ([]ModelUsageForPeriodRow, error)
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
 	NextCapabilitySyncRevision(ctx context.Context) (int64, error)
+	NextCustomImageRevision(ctx context.Context, arg NextCustomImageRevisionParams) (int32, error)
 	NextModelRouteRevisionNo(ctx context.Context, arg NextModelRouteRevisionNoParams) (int32, error)
 	NextSkillVersion(ctx context.Context, arg NextSkillVersionParams) (int32, error)
 	// 调用方持有实例锁。只接受本实例的可用快照；已有来源不可被重试覆盖。
@@ -713,6 +739,8 @@ type Querier interface {
 	// 修改生命周期策略后，从修改时刻重新计算受影响的运行中实例的空闲时长（需求文档 §5.3.1）。为空的条件不过滤。
 	ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error
 	RestoreDeletingTenant(ctx context.Context, arg RestoreDeletingTenantParams) (Tenant, error)
+	// 审批只作用于待审批的修订；并发审批时后到者得到 no rows。
+	ReviewCustomImageRevision(ctx context.Context, arg ReviewCustomImageRevisionParams) (CustomImageRevision, error)
 	RevokeApiToken(ctx context.Context, arg RevokeApiTokenParams) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) error
 	RevokeAuthSessionFamily(ctx context.Context, arg RevokeAuthSessionFamilyParams) (int64, error)
@@ -801,6 +829,7 @@ type Querier interface {
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
 	UpdateAgentPlugin(ctx context.Context, arg UpdateAgentPluginParams) (AgentPlugin, error)
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)
+	UpdateCustomImage(ctx context.Context, arg UpdateCustomImageParams) (CustomImage, error)
 	UpdateDesktopChannelPolicy(ctx context.Context, arg UpdateDesktopChannelPolicyParams) (DesktopChannelPolicy, error)
 	UpdateInstanceClass(ctx context.Context, arg UpdateInstanceClassParams) (InstanceClass, error)
 	UpdateInstanceState(ctx context.Context, arg UpdateInstanceStateParams) (AgentInstance, error)

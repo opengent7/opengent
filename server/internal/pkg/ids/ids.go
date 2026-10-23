@@ -96,6 +96,10 @@ const (
 	ModelRouteGroup      Kind = "mrg"
 	ModelRouteMember     Kind = "mrm"
 	ModelRouteRevision   Kind = "mrr"
+	// 自定义镜像（PRD §9.6，D-081）：镜像定义、构建与平台仓库的机器人凭据。修订以（镜像，修订号）标识，没有单独的 ID。
+	CustomImage             Kind = "cim"
+	CustomImageBuild        Kind = "cib"
+	RegistryRobotCredential Kind = "rrc"
 )
 
 // PoolTenant 是平台资源池的保留系统租户（M6 R）：资源池机器记在它名下，它不能有成员与项目。
@@ -110,7 +114,7 @@ var prefixes = map[Kind]bool{
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, ModelRequest: true, LLMUsageHourly: true, LLMAttempt: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
 	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
-	ModelRouteRevision: true,
+	ModelRouteRevision: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

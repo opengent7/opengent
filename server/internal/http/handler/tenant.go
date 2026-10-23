@@ -202,6 +202,7 @@ func quotasDTO(q domain.Quotas) gen.Quotas {
 		Instances: q.Instances, RunningInstances: q.RunningInstances, CpuCores: q.CPUCores,
 		MemoryGib: q.MemoryGiB, StorageGib: q.StorageGiB,
 		MemberInstances: q.MemberInstances, MemberRunningInstances: q.MemberRunningInstances,
+		CustomImages: q.CustomImages, ImageStorageGib: q.ImageStorageGiB, ImageBuildMinutes: q.ImageBuildMinutes,
 	}
 }
 
@@ -210,6 +211,7 @@ func quotasFromDTO(q gen.Quotas) domain.Quotas {
 		Instances: q.Instances, RunningInstances: q.RunningInstances, CPUCores: q.CpuCores,
 		MemoryGiB: q.MemoryGib, StorageGiB: q.StorageGib,
 		MemberInstances: q.MemberInstances, MemberRunningInstances: q.MemberRunningInstances,
+		CustomImages: q.CustomImages, ImageStorageGiB: q.ImageStorageGib, ImageBuildMinutes: q.ImageBuildMinutes,
 	}
 }
 

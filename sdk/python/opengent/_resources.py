@@ -23,6 +23,7 @@ from ._gen.models.brand_asset import BrandAsset
 from ._gen.models.brand_asset_upload import BrandAssetUpload
 from ._gen.models.branding import Branding
 from ._gen.models.break_glass_grant import BreakGlassGrant
+from ._gen.models.build_custom_image_request import BuildCustomImageRequest
 from ._gen.models.capability_assignment import CapabilityAssignment
 from ._gen.models.capability_assignment_list import CapabilityAssignmentList
 from ._gen.models.capability_egress_list import CapabilityEgressList
@@ -33,6 +34,8 @@ from ._gen.models.create_agent_plugin_request import CreateAgentPluginRequest
 from ._gen.models.create_agent_version_request import CreateAgentVersionRequest
 from ._gen.models.create_api_token_request import CreateApiTokenRequest
 from ._gen.models.create_break_glass_grant_request import CreateBreakGlassGrantRequest
+from ._gen.models.create_custom_image_request import CreateCustomImageRequest
+from ._gen.models.create_custom_image_revision_request import CreateCustomImageRevisionRequest
 from ._gen.models.create_desktop_release_request import CreateDesktopReleaseRequest
 from ._gen.models.create_instance_request import CreateInstanceRequest
 from ._gen.models.create_instance_share_request import CreateInstanceShareRequest
@@ -56,6 +59,12 @@ from ._gen.models.create_tenant_domain_body import CreateTenantDomainBody
 from ._gen.models.create_tenant_request import CreateTenantRequest
 from ._gen.models.create_tenant_response import CreateTenantResponse
 from ._gen.models.created_api_token import CreatedApiToken
+from ._gen.models.custom_image import CustomImage
+from ._gen.models.custom_image_build import CustomImageBuild
+from ._gen.models.custom_image_build_list import CustomImageBuildList
+from ._gen.models.custom_image_list import CustomImageList
+from ._gen.models.custom_image_revision import CustomImageRevision
+from ._gen.models.custom_image_revision_list import CustomImageRevisionList
 from ._gen.models.daily_usage_list import DailyUsageList
 from ._gen.models.delete_tenant_request import DeleteTenantRequest
 from ._gen.models.desktop_channel import DesktopChannel
@@ -186,7 +195,10 @@ from ._gen.models.quota_limits import QuotaLimits
 from ._gen.models.rebuild_instance_request import RebuildInstanceRequest
 from ._gen.models.refresh_request import RefreshRequest
 from ._gen.models.registration_token import RegistrationToken
+from ._gen.models.reject_custom_image_revision_request import RejectCustomImageRevisionRequest
 from ._gen.models.reject_signup_request_body import RejectSignupRequestBody
+from ._gen.models.render_custom_image_spec_request import RenderCustomImageSpecRequest
+from ._gen.models.render_custom_image_spec_result import RenderCustomImageSpecResult
 from ._gen.models.restore_instance_request import RestoreInstanceRequest
 from ._gen.models.runtime_rollout import RuntimeRollout
 from ._gen.models.runtime_rollout_list import RuntimeRolloutList
@@ -239,6 +251,7 @@ from ._gen.models.token_response import TokenResponse
 from ._gen.models.transfer_instance_request import TransferInstanceRequest
 from ._gen.models.update_agent_plugin_request import UpdateAgentPluginRequest
 from ._gen.models.update_agent_request import UpdateAgentRequest
+from ._gen.models.update_custom_image_request import UpdateCustomImageRequest
 from ._gen.models.update_instance_request import UpdateInstanceRequest
 from ._gen.models.update_mcp_server_request import UpdateMcpServerRequest
 from ._gen.models.update_me_request import UpdateMeRequest
@@ -430,6 +443,62 @@ from ._gen.api.capabilities.set_capability_assignment import (
 from ._gen.api.capabilities.set_instance_capabilities import (
     sync_detailed as _set_instance_capabilities_sync,
     asyncio_detailed as _set_instance_capabilities_async,
+)
+from ._gen.api.custom_images.approve_custom_image_revision import (
+    sync_detailed as _approve_custom_image_revision_sync,
+    asyncio_detailed as _approve_custom_image_revision_async,
+)
+from ._gen.api.custom_images.build_custom_image import (
+    sync_detailed as _build_custom_image_sync,
+    asyncio_detailed as _build_custom_image_async,
+)
+from ._gen.api.custom_images.create_custom_image import (
+    sync_detailed as _create_custom_image_sync,
+    asyncio_detailed as _create_custom_image_async,
+)
+from ._gen.api.custom_images.create_custom_image_revision import (
+    sync_detailed as _create_custom_image_revision_sync,
+    asyncio_detailed as _create_custom_image_revision_async,
+)
+from ._gen.api.custom_images.delete_custom_image import (
+    sync_detailed as _delete_custom_image_sync,
+    asyncio_detailed as _delete_custom_image_async,
+)
+from ._gen.api.custom_images.get_custom_image import (
+    sync_detailed as _get_custom_image_sync,
+    asyncio_detailed as _get_custom_image_async,
+)
+from ._gen.api.custom_images.get_custom_image_build import (
+    sync_detailed as _get_custom_image_build_sync,
+    asyncio_detailed as _get_custom_image_build_async,
+)
+from ._gen.api.custom_images.get_custom_image_revision import (
+    sync_detailed as _get_custom_image_revision_sync,
+    asyncio_detailed as _get_custom_image_revision_async,
+)
+from ._gen.api.custom_images.list_custom_image_builds import (
+    sync_detailed as _list_custom_image_builds_sync,
+    asyncio_detailed as _list_custom_image_builds_async,
+)
+from ._gen.api.custom_images.list_custom_image_revisions import (
+    sync_detailed as _list_custom_image_revisions_sync,
+    asyncio_detailed as _list_custom_image_revisions_async,
+)
+from ._gen.api.custom_images.list_custom_images import (
+    sync_detailed as _list_custom_images_sync,
+    asyncio_detailed as _list_custom_images_async,
+)
+from ._gen.api.custom_images.reject_custom_image_revision import (
+    sync_detailed as _reject_custom_image_revision_sync,
+    asyncio_detailed as _reject_custom_image_revision_async,
+)
+from ._gen.api.custom_images.render_custom_image_spec import (
+    sync_detailed as _render_custom_image_spec_sync,
+    asyncio_detailed as _render_custom_image_spec_async,
+)
+from ._gen.api.custom_images.update_custom_image import (
+    sync_detailed as _update_custom_image_sync,
+    asyncio_detailed as _update_custom_image_async,
 )
 from ._gen.api.desktop_releases.create_desktop_release import (
     sync_detailed as _create_desktop_release_sync,
@@ -1302,6 +1371,7 @@ class _Resources:
         self.branding = BrandingResource(self)  # type: ignore[arg-type]
         self.break_glass = BreakGlassResource(self)  # type: ignore[arg-type]
         self.capabilities = CapabilitiesResource(self)  # type: ignore[arg-type]
+        self.custom_images = CustomImagesResource(self)  # type: ignore[arg-type]
         self.desktop_releases = DesktopReleasesResource(self)  # type: ignore[arg-type]
         self.domains = DomainsResource(self)  # type: ignore[arg-type]
         self.egress = EgressResource(self)  # type: ignore[arg-type]
@@ -1794,6 +1864,172 @@ class CapabilitiesResource:
         return _ok(
             _set_instance_capabilities_sync(
                 instance,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
+class CustomImagesResource:
+    """customImages 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def approve_revision(
+        self, custom_image: str, revision: int, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImageRevision:
+        """approveCustomImageRevision（POST /custom-images/{custom_image}/revisions/{revision}:approve）。"""
+        return _ok(
+            _approve_custom_image_revision_sync(
+                custom_image,
+                revision,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def build(
+        self, custom_image: str, *, body: BuildCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImageBuild:
+        """buildCustomImage（POST /custom-images/{custom_image}:build）。"""
+        return _ok(
+            _build_custom_image_sync(
+                custom_image,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def create(self, *, body: CreateCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET) -> CustomImage:
+        """createCustomImage（POST /custom-images）。"""
+        return _ok(
+            _create_custom_image_sync(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def create_revision(
+        self, custom_image: str, *, body: CreateCustomImageRevisionRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImageRevision:
+        """createCustomImageRevision（POST /custom-images/{custom_image}/revisions）。"""
+        return _ok(
+            _create_custom_image_revision_sync(
+                custom_image,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def delete(self, custom_image: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteCustomImage（DELETE /custom-images/{custom_image}）。"""
+        return _ok(
+            _delete_custom_image_sync(
+                custom_image,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def get(self, custom_image: str) -> CustomImage:
+        """getCustomImage（GET /custom-images/{custom_image}）。"""
+        return _ok(
+            _get_custom_image_sync(custom_image, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    def get_build(self, build: str) -> CustomImageBuild:
+        """getCustomImageBuild（GET /custom-image-builds/{build}）。"""
+        return _ok(_get_custom_image_build_sync(build, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
+    def get_revision(self, custom_image: str, revision: int) -> CustomImageRevision:
+        """getCustomImageRevision（GET /custom-images/{custom_image}/revisions/{revision}）。"""
+        return _ok(
+            _get_custom_image_revision_sync(
+                custom_image, revision, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def list(self, *, project_id: Union[Unset, str] = UNSET) -> CustomImageList:
+        """listCustomImages（GET /custom-images）。"""
+        return _ok(
+            _list_custom_images_sync(
+                client=self._c._raw, project_id=project_id, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def list_builds(
+        self, custom_image: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> CustomImageBuildList:
+        """listCustomImageBuilds（GET /custom-images/{custom_image}/builds）。"""
+        return _ok(
+            _list_custom_image_builds_sync(
+                custom_image,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_revisions(self, custom_image: str) -> CustomImageRevisionList:
+        """listCustomImageRevisions（GET /custom-images/{custom_image}/revisions）。"""
+        return _ok(
+            _list_custom_image_revisions_sync(
+                custom_image, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def reject_revision(
+        self,
+        custom_image: str,
+        revision: int,
+        *,
+        body: RejectCustomImageRevisionRequest,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> CustomImageRevision:
+        """rejectCustomImageRevision（POST /custom-images/{custom_image}/revisions/{revision}:reject）。"""
+        return _ok(
+            _reject_custom_image_revision_sync(
+                custom_image,
+                revision,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def render_spec(
+        self, *, body: RenderCustomImageSpecRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RenderCustomImageSpecResult:
+        """renderCustomImageSpec（POST /custom-images:render）。"""
+        return _ok(
+            _render_custom_image_spec_sync(
+                client=self._c._raw,
+                body=body,
+                x_open_gent_tenant=self._c._tenant_value(),
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
+
+    def update(
+        self, custom_image: str, *, body: UpdateCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImage:
+        """updateCustomImage（PATCH /custom-images/{custom_image}）。"""
+        return _ok(
+            _update_custom_image_sync(
+                custom_image,
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
@@ -4139,6 +4375,7 @@ class _AsyncResources:
         self.branding = AsyncBrandingResource(self)  # type: ignore[arg-type]
         self.break_glass = AsyncBreakGlassResource(self)  # type: ignore[arg-type]
         self.capabilities = AsyncCapabilitiesResource(self)  # type: ignore[arg-type]
+        self.custom_images = AsyncCustomImagesResource(self)  # type: ignore[arg-type]
         self.desktop_releases = AsyncDesktopReleasesResource(self)  # type: ignore[arg-type]
         self.domains = AsyncDomainsResource(self)  # type: ignore[arg-type]
         self.egress = AsyncEgressResource(self)  # type: ignore[arg-type]
@@ -4663,6 +4900,176 @@ class AsyncCapabilitiesResource:
         return _ok(
             await _set_instance_capabilities_async(
                 instance,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
+class AsyncCustomImagesResource:
+    """customImages 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def approve_revision(
+        self, custom_image: str, revision: int, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImageRevision:
+        """approveCustomImageRevision（POST /custom-images/{custom_image}/revisions/{revision}:approve）。"""
+        return _ok(
+            await _approve_custom_image_revision_async(
+                custom_image,
+                revision,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def build(
+        self, custom_image: str, *, body: BuildCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImageBuild:
+        """buildCustomImage（POST /custom-images/{custom_image}:build）。"""
+        return _ok(
+            await _build_custom_image_async(
+                custom_image,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def create(
+        self, *, body: CreateCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImage:
+        """createCustomImage（POST /custom-images）。"""
+        return _ok(
+            await _create_custom_image_async(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def create_revision(
+        self, custom_image: str, *, body: CreateCustomImageRevisionRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImageRevision:
+        """createCustomImageRevision（POST /custom-images/{custom_image}/revisions）。"""
+        return _ok(
+            await _create_custom_image_revision_async(
+                custom_image,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def delete(self, custom_image: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteCustomImage（DELETE /custom-images/{custom_image}）。"""
+        return _ok(
+            await _delete_custom_image_async(
+                custom_image,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def get(self, custom_image: str) -> CustomImage:
+        """getCustomImage（GET /custom-images/{custom_image}）。"""
+        return _ok(
+            await _get_custom_image_async(custom_image, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    async def get_build(self, build: str) -> CustomImageBuild:
+        """getCustomImageBuild（GET /custom-image-builds/{build}）。"""
+        return _ok(
+            await _get_custom_image_build_async(build, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    async def get_revision(self, custom_image: str, revision: int) -> CustomImageRevision:
+        """getCustomImageRevision（GET /custom-images/{custom_image}/revisions/{revision}）。"""
+        return _ok(
+            await _get_custom_image_revision_async(
+                custom_image, revision, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def list(self, *, project_id: Union[Unset, str] = UNSET) -> CustomImageList:
+        """listCustomImages（GET /custom-images）。"""
+        return _ok(
+            await _list_custom_images_async(
+                client=self._c._raw, project_id=project_id, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def list_builds(
+        self, custom_image: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> CustomImageBuildList:
+        """listCustomImageBuilds（GET /custom-images/{custom_image}/builds）。"""
+        return _ok(
+            await _list_custom_image_builds_async(
+                custom_image,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def list_revisions(self, custom_image: str) -> CustomImageRevisionList:
+        """listCustomImageRevisions（GET /custom-images/{custom_image}/revisions）。"""
+        return _ok(
+            await _list_custom_image_revisions_async(
+                custom_image, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def reject_revision(
+        self,
+        custom_image: str,
+        revision: int,
+        *,
+        body: RejectCustomImageRevisionRequest,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> CustomImageRevision:
+        """rejectCustomImageRevision（POST /custom-images/{custom_image}/revisions/{revision}:reject）。"""
+        return _ok(
+            await _reject_custom_image_revision_async(
+                custom_image,
+                revision,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def render_spec(
+        self, *, body: RenderCustomImageSpecRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RenderCustomImageSpecResult:
+        """renderCustomImageSpec（POST /custom-images:render）。"""
+        return _ok(
+            await _render_custom_image_spec_async(
+                client=self._c._raw,
+                body=body,
+                x_open_gent_tenant=self._c._tenant_value(),
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
+
+    async def update(
+        self, custom_image: str, *, body: UpdateCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> CustomImage:
+        """updateCustomImage（PATCH /custom-images/{custom_image}）。"""
+        return _ok(
+            await _update_custom_image_async(
+                custom_image,
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
@@ -7397,4 +7804,18 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "approveEgressRuleRequest": ("POST", "/egress-rule-requests/{egress_request}:approve"),
     "rejectEgressRuleRequest": ("POST", "/egress-rule-requests/{egress_request}:reject"),
     "listEgressBlocks": ("GET", "/egress-blocks"),
+    "listCustomImages": ("GET", "/custom-images"),
+    "createCustomImage": ("POST", "/custom-images"),
+    "renderCustomImageSpec": ("POST", "/custom-images:render"),
+    "getCustomImage": ("GET", "/custom-images/{custom_image}"),
+    "updateCustomImage": ("PATCH", "/custom-images/{custom_image}"),
+    "deleteCustomImage": ("DELETE", "/custom-images/{custom_image}"),
+    "buildCustomImage": ("POST", "/custom-images/{custom_image}:build"),
+    "listCustomImageRevisions": ("GET", "/custom-images/{custom_image}/revisions"),
+    "createCustomImageRevision": ("POST", "/custom-images/{custom_image}/revisions"),
+    "getCustomImageRevision": ("GET", "/custom-images/{custom_image}/revisions/{revision}"),
+    "approveCustomImageRevision": ("POST", "/custom-images/{custom_image}/revisions/{revision}:approve"),
+    "rejectCustomImageRevision": ("POST", "/custom-images/{custom_image}/revisions/{revision}:reject"),
+    "listCustomImageBuilds": ("GET", "/custom-images/{custom_image}/builds"),
+    "getCustomImageBuild": ("GET", "/custom-image-builds/{build}"),
 }

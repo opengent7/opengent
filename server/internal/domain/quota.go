@@ -20,6 +20,10 @@ type Quotas struct {
 	// 成员默认值（按租户统计），租户管理员日后可在租户设置中调整。
 	MemberInstances        *int64 `json:"member_instances,omitempty"`
 	MemberRunningInstances *int64 `json:"member_running_instances,omitempty"`
+	// 自定义镜像（PRD §9.6，plan-custom-images.md 5.3、第 45 项；租户级）：镜像数、镜像存储（只计新增层，GiB）与每月构建分钟。
+	CustomImages      *int64 `json:"custom_images,omitempty"`
+	ImageStorageGiB   *int64 `json:"image_storage_gib,omitempty"`
+	ImageBuildMinutes *int64 `json:"image_build_minutes,omitempty"`
 }
 
 // ErrInvalidQuotas 表示配额 JSON 含未知键或负数。
@@ -72,6 +76,7 @@ func (q *Quotas) fields() map[string]**int64 {
 		"instances": &q.Instances, "running_instances": &q.RunningInstances,
 		"cpu_cores": &q.CPUCores, "memory_gib": &q.MemoryGiB, "storage_gib": &q.StorageGiB,
 		"member_instances": &q.MemberInstances, "member_running_instances": &q.MemberRunningInstances,
+		"custom_images": &q.CustomImages, "image_storage_gib": &q.ImageStorageGiB, "image_build_minutes": &q.ImageBuildMinutes,
 	}
 }
 

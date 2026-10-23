@@ -31,6 +31,9 @@ class Quotas:
             storage_gib (Union[Unset, int]): 存储总量上限（GiB，含休眠实例）
             member_instances (Union[Unset, int]): 每个成员的实例数默认上限
             member_running_instances (Union[Unset, int]): 每个成员同时运行实例数默认上限
+            custom_images (Union[Unset, int]): 租户自定义镜像数上限（默认套餐 10）
+            image_storage_gib (Union[Unset, int]): 自定义镜像存储上限（GiB，只计新增层；默认套餐 20）
+            image_build_minutes (Union[Unset, int]): 每月镜像构建分钟上限（默认套餐 600）
      """
 
     instances: Union[Unset, int] = UNSET
@@ -40,6 +43,9 @@ class Quotas:
     storage_gib: Union[Unset, int] = UNSET
     member_instances: Union[Unset, int] = UNSET
     member_running_instances: Union[Unset, int] = UNSET
+    custom_images: Union[Unset, int] = UNSET
+    image_storage_gib: Union[Unset, int] = UNSET
+    image_build_minutes: Union[Unset, int] = UNSET
 
 
 
@@ -60,6 +66,12 @@ class Quotas:
 
         member_running_instances = self.member_running_instances
 
+        custom_images = self.custom_images
+
+        image_storage_gib = self.image_storage_gib
+
+        image_build_minutes = self.image_build_minutes
+
 
         field_dict: dict[str, Any] = {}
 
@@ -79,6 +91,12 @@ class Quotas:
             field_dict["member_instances"] = member_instances
         if member_running_instances is not UNSET:
             field_dict["member_running_instances"] = member_running_instances
+        if custom_images is not UNSET:
+            field_dict["custom_images"] = custom_images
+        if image_storage_gib is not UNSET:
+            field_dict["image_storage_gib"] = image_storage_gib
+        if image_build_minutes is not UNSET:
+            field_dict["image_build_minutes"] = image_build_minutes
 
         return field_dict
 
@@ -101,6 +119,12 @@ class Quotas:
 
         member_running_instances = d.pop("member_running_instances", UNSET)
 
+        custom_images = d.pop("custom_images", UNSET)
+
+        image_storage_gib = d.pop("image_storage_gib", UNSET)
+
+        image_build_minutes = d.pop("image_build_minutes", UNSET)
+
         quotas = cls(
             instances=instances,
             running_instances=running_instances,
@@ -109,6 +133,9 @@ class Quotas:
             storage_gib=storage_gib,
             member_instances=member_instances,
             member_running_instances=member_running_instances,
+            custom_images=custom_images,
+            image_storage_gib=image_storage_gib,
+            image_build_minutes=image_build_minutes,
         )
 
         return quotas

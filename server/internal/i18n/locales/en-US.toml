@@ -153,6 +153,12 @@ other = "The instance is stopped; start it first"
 other = "This allow rule goes beyond the tenant allowlist and needs approval from a tenant admin"
 [error.INSTANCE_WAKE_FAILED]
 other = "The instance could not be woken up"
+[error.IMAGE_SPEC_INVALID]
+other = "The custom image spec is invalid"
+[error.IMAGE_IN_USE]
+other = "The custom image is still used by instances"
+[error.BUILD_SERVICE_UNAVAILABLE]
+other = "The image build service is not enabled in this deployment"
 [error.INSTANCE_UNAVAILABLE]
 other = "The instance is not available in its current state"
 

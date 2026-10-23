@@ -264,6 +264,8 @@ type API struct {
 	Snapshots SnapshotService
 	// Capabilities 是 Skill、MCP 与 Agent 插件。
 	Capabilities CapabilityService
+	// CustomImages 是自定义镜像（PRD §9.6，D-081）。
+	CustomImages CustomImageService
 	// Usage 是用量汇总查询。
 	Usage UsageService
 	// LLMUsage 是 LLM 用量与估算费用查询（M6 L 阶段 3）。

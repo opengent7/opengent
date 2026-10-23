@@ -119,6 +119,9 @@ type AgentInstance struct {
 	PendingRuntimeVersionID pgtype.Text
 	NextScheduledRunAt      pgtype.Timestamptz
 	DataGeneration          int32
+	CustomImageID           pgtype.Text
+	CustomImageBuildID      pgtype.Text
+	PendingImage            []byte
 }
 
 type AgentPlugin struct {
@@ -262,6 +265,82 @@ type CapabilityAssignment struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type CustomImage struct {
+	ID                string
+	TenantID          string
+	ProjectID         pgtype.Text
+	Key               string
+	Name              string
+	Description       string
+	Status            string
+	PublishedRevision pgtype.Int4
+	AutoRebuild       bool
+	AllowedProjectIds []string
+	Verification      []byte
+	CreatedBy         pgtype.Text
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
+type CustomImageBuild struct {
+	ID                 string
+	TenantID           string
+	ProjectID          pgtype.Text
+	CustomImageID      string
+	Revision           int32
+	RuntimeVersionID   string
+	BaseImageRef       string
+	Platform           string
+	Trigger            string
+	Status             string
+	ErrorCode          string
+	Error              string
+	ImageRef           string
+	Layers             []byte
+	AddedBytes         int64
+	ScanStatus         string
+	ScanSummary        []byte
+	ScanDbVersion      string
+	ScanWaiver         []byte
+	VerificationStatus string
+	VerificationID     pgtype.Text
+	StrippedFiles      []byte
+	BuilderTargetID    pgtype.Text
+	BuilderNodeID      pgtype.Text
+	LogBytes           int64
+	LogTruncated       bool
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	CreatedBy          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type CustomImageBuildLog struct {
+	TenantID  string
+	BuildID   string
+	Seq       int32
+	Chunk     []byte
+	CreatedAt pgtype.Timestamptz
+}
+
+type CustomImageRevision struct {
+	TenantID       string
+	ProjectID      pgtype.Text
+	CustomImageID  string
+	Revision       int32
+	Spec           []byte
+	SpecHash       string
+	Dockerfile     string
+	ApprovalStatus string
+	ReviewedBy     pgtype.Text
+	ReviewedAt     pgtype.Timestamptz
+	RejectReason   string
+	CreatedBy      pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type DesktopChannelPolicy struct {
 	Channel            string
 	RecommendedVersion string
@@ -359,6 +438,8 @@ type ExecutionTarget struct {
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
 	AccessMode      string
+	Role            string
+	BuildEnabled    bool
 }
 
 type GatewayTicket struct {
@@ -847,6 +928,7 @@ type PlatformSetting struct {
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
 	Verification    []byte
+	ImageBuild      []byte
 }
 
 type Project struct {
@@ -861,6 +943,8 @@ type Project struct {
 	CreatedBy              pgtype.Text
 	CreatedAt              pgtype.Timestamptz
 	UpdatedAt              pgtype.Timestamptz
+	DefaultCustomImageID   pgtype.Text
+	MemberImageChoice      bool
 }
 
 type ProjectMember struct {
@@ -883,6 +967,18 @@ type RegistrationToken struct {
 	NodeID    pgtype.Text
 	CreatedBy pgtype.Text
 	CreatedAt pgtype.Timestamptz
+}
+
+type RegistryRobotCredential struct {
+	ID         string
+	TenantID   string
+	TargetID   string
+	Username   string
+	SecretHash string
+	ExpiresAt  pgtype.Timestamptz
+	RevokedAt  pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type RiverJob struct {
@@ -1241,24 +1337,26 @@ type TargetSshInstall struct {
 }
 
 type Tenant struct {
-	ID                  string
-	Name                string
-	Slug                string
-	Status              string
-	PlanID              string
-	QuotaOverrides      []byte
-	Branding            []byte
-	DefaultLocale       string
-	DefaultTimezone     string
-	SecurityPolicy      []byte
-	Settings            []byte
-	DeleteAfter         pgtype.Timestamptz
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	MemberQuotaDefaults []byte
-	StatusBeforeDelete  pgtype.Text
-	MaintenanceWindow   []byte
-	System              bool
+	ID                   string
+	Name                 string
+	Slug                 string
+	Status               string
+	PlanID               string
+	QuotaOverrides       []byte
+	Branding             []byte
+	DefaultLocale        string
+	DefaultTimezone      string
+	SecurityPolicy       []byte
+	Settings             []byte
+	DeleteAfter          pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	MemberQuotaDefaults  []byte
+	StatusBeforeDelete   pgtype.Text
+	MaintenanceWindow    []byte
+	System               bool
+	DefaultCustomImageID pgtype.Text
+	ImagePolicy          []byte
 }
 
 type TenantAgent struct {

@@ -12,7 +12,7 @@ import (
 )
 
 const getPlatformSettings = `-- name: GetPlatformSettings :one
-SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification FROM platform_settings WHERE id = 'default'
+SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build FROM platform_settings WHERE id = 'default'
 `
 
 func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -26,6 +26,7 @@ func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, err
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Verification,
+		&i.ImageBuild,
 	)
 	return i, err
 }
@@ -227,7 +228,7 @@ const updatePlatformSettings = `-- name: UpdatePlatformSettings :one
 UPDATE platform_settings
 SET branding = $1, default_locale = $2, default_timezone = $3, verification = coalesce($4::jsonb, verification), updated_at = now()
 WHERE id = 'default'
-RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification
+RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build
 `
 
 type UpdatePlatformSettingsParams struct {
@@ -253,6 +254,7 @@ func (q *Queries) UpdatePlatformSettings(ctx context.Context, arg UpdatePlatform
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Verification,
+		&i.ImageBuild,
 	)
 	return i, err
 }

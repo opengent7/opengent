@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-22（D-079：DATA_NOT_PROTECTED）
+> 最后核对：2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -49,6 +49,9 @@
 | `EGRESS_APPROVAL_REQUIRED` | 403 | 项目管理员添加的放行规则超出租户白名单，需要提交申请（`POST /egress-rule-requests`）由租户管理员审批 | `private`（是否为私有地址段） |
 | `INSTANCE_WAKE_FAILED` | 409 | 访问触发的唤醒没有成功：被拒绝（配额不足、项目已归档、节点正在排空），或唤醒操作在节点上失败 | `instance_id`、`state`、`reason`（`QUOTA_EXCEEDED`、`INVALID_STATE` 或失败原因码）、`message` |
 | `INSTANCE_UNAVAILABLE` | 409 | 实例处于其他不可访问的状态（失败、删除中），或未能响应 | `instance_id`、`state` |
+| `IMAGE_SPEC_INVALID` | 400 | 自定义镜像的结构化规范没有通过校验（D-081） | `violations`（`[{field, message}]`，`field` 如 `apt[2]`、`env.FOO`、`files[0].path`） |
+| `IMAGE_IN_USE` | 409 | 自定义镜像仍被实例使用或待切换，不能删除 | `instances`（实例数） |
+| `BUILD_SERVICE_UNAVAILABLE` | 503 | 部署没有开启镜像构建服务（`image_build.enabled`） | — |
 
 ## 实例操作失败原因
 

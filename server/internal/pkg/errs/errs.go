@@ -52,6 +52,12 @@ const (
 	CodeEgressApprovalRequired Code = "EGRESS_APPROVAL_REQUIRED"
 	// CodeInstanceWakeFailed 表示访问触发的唤醒没有成功（配额不足、项目已归档、节点离线、拉取镜像失败等，需求文档 §7.4）。
 	CodeInstanceWakeFailed Code = "INSTANCE_WAKE_FAILED"
+
+	// 自定义镜像（PRD §9.6，D-081）：规范没有通过校验（details.violations）；镜像仍被实例使用（details.instances）；
+	// 部署没有开启镜像构建服务（image_build.enabled）。
+	CodeImageSpecInvalid        Code = "IMAGE_SPEC_INVALID"
+	CodeImageInUse              Code = "IMAGE_IN_USE"
+	CodeBuildServiceUnavailable Code = "BUILD_SERVICE_UNAVAILABLE"
 )
 
 var statusByCode = map[Code]int{
@@ -69,20 +75,23 @@ var statusByCode = map[Code]int{
 	CodePayloadTooLarge:  http.StatusRequestEntityTooLarge,
 
 	// 修改密码时当前密码错误用 400 而不是 401，避免客户端误以为令牌过期而反复刷新。
-	CodeInvalidCredentials:     http.StatusUnauthorized,
-	CodeInvalidCurrentPassword: http.StatusBadRequest,
-	CodeAccountLocked:          http.StatusForbidden,
-	CodeAccountDisabled:        http.StatusForbidden,
-	CodePasswordChangeRequired: http.StatusForbidden,
-	CodeWeakPassword:           http.StatusBadRequest,
-	CodeSSORequired:            http.StatusForbidden,
-	CodeTenantSuspended:        http.StatusForbidden,
-	CodeInvitationInvalid:      http.StatusGone,
-	CodeInstanceWaking:         http.StatusServiceUnavailable,
-	CodeInstanceStopped:        http.StatusConflict,
-	CodeInstanceUnavailable:    http.StatusConflict,
-	CodeInstanceWakeFailed:     http.StatusConflict,
-	CodeEgressApprovalRequired: http.StatusForbidden,
+	CodeInvalidCredentials:      http.StatusUnauthorized,
+	CodeInvalidCurrentPassword:  http.StatusBadRequest,
+	CodeAccountLocked:           http.StatusForbidden,
+	CodeAccountDisabled:         http.StatusForbidden,
+	CodePasswordChangeRequired:  http.StatusForbidden,
+	CodeWeakPassword:            http.StatusBadRequest,
+	CodeSSORequired:             http.StatusForbidden,
+	CodeTenantSuspended:         http.StatusForbidden,
+	CodeInvitationInvalid:       http.StatusGone,
+	CodeInstanceWaking:          http.StatusServiceUnavailable,
+	CodeInstanceStopped:         http.StatusConflict,
+	CodeInstanceUnavailable:     http.StatusConflict,
+	CodeInstanceWakeFailed:      http.StatusConflict,
+	CodeEgressApprovalRequired:  http.StatusForbidden,
+	CodeImageSpecInvalid:        http.StatusBadRequest,
+	CodeImageInUse:              http.StatusConflict,
+	CodeBuildServiceUnavailable: http.StatusServiceUnavailable,
 }
 
 // Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。

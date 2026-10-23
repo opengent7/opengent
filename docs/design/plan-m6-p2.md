@@ -1,7 +1,7 @@
 # M6 执行计划：P2 功能
 
 > 状态：进行中
-> 最后核对：2026-10-23（自定义镜像改为设计中，方案见 plan-custom-images.md；同日 C17 收尾：t3code 子模块更新到 9fcb96281，成员客户端打开 IDE 按钮，真实 Runtime IDE 检查通过）。此前 2026-10-22（L：三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日 C17 IDE 联动服务端与 Runtime：code-server 4.141.0、og-init `start_ide`、`:open-ide`；同日 L 阶段 4 服务端 / Runtime：Codex `setupMode=existing` 与 managed 状态迁移、重启生效矩阵、Gateway 撤销校验与负向流程；同日 L 阶段 3 服务端：费用估算与 LLM 用量报表接口；同日 L 阶段 2 第 2 步：New API connector；同日第 3 步：Sub2API connector）。此前同日（L 阶段 2 第 1 步：外部 connector 框架与 CLIProxyAPI connector）。此前 2026-10-21（产品负责人确认 R / M / L / 更多 Agent / 企业微信；A1、A2 实施；L 阶段 1 网关骨架、native / translate、数据模型与管理接口、route 与 `/m/` 接线、1e 实例使用模型网关、调用前持久 attempt；L 阶段 2 New API connector）
+> 最后核对：2026-10-23（自定义镜像 CI1 完成，D-081；此前同日自定义镜像改为设计中，方案见 plan-custom-images.md；同日 C17 收尾：t3code 子模块更新到 9fcb96281，成员客户端打开 IDE 按钮，真实 Runtime IDE 检查通过）。此前 2026-10-22（L：三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日 C17 IDE 联动服务端与 Runtime：code-server 4.141.0、og-init `start_ide`、`:open-ide`；同日 L 阶段 4 服务端 / Runtime：Codex `setupMode=existing` 与 managed 状态迁移、重启生效矩阵、Gateway 撤销校验与负向流程；同日 L 阶段 3 服务端：费用估算与 LLM 用量报表接口；同日 L 阶段 2 第 2 步：New API connector；同日第 3 步：Sub2API connector）。此前同日（L 阶段 2 第 1 步：外部 connector 框架与 CLIProxyAPI connector）。此前 2026-10-21（产品负责人确认 R / M / L / 更多 Agent / 企业微信；A1、A2 实施；L 阶段 1 网关骨架、native / translate、数据模型与管理接口、route 与 `/m/` 接线、1e 实例使用模型网关、调用前持久 attempt；L 阶段 2 New API connector）
 > 关联代码：server/、admin-web/、t3code/
 
 本文把需求文档 §17.1 中 M6（P2 功能，依赖"按需"）拆成可执行的任务。M5 只剩需要测试机的验收（G、D2、Rocky 9）和等待产品负责人决定的事项（T3 原有界面全量翻译、移动端），因此按"先做不依赖测试机、改动集中的功能"开始 M6。这个开工决定与排序记录在 `用户待确认下.md`，可以随时调整。需求与验收口径以 PRD 为准，工程约定以 `AGENTS.md` 为准。
@@ -22,7 +22,7 @@
 | W | 已完成 | #170 | 企业微信取不到邮箱（D-075）：企业微信客户端内打开登录页（UA 含 `wxwork`）时改用 `snsapi_privateinfo` 网页授权，经 `user_ticket` 读取邮箱；扫码登录取不到邮箱时提示在企业微信内打开（`sso_error=wecom_open_in_app`）。开放平台地址可配置 `idp.wecom_open_url`。真实应用验收需要测试应用 |
 | C17 | 已完成 | #205、t3code#44、子模块更新 PR | IDE 联动（按 `用户待确认下.md` 第 27 条的默认做法，第九节）：服务端与 Runtime 已实现——Runtime 镜像带 code-server 4.141.0（官方发布包，两种架构校验 sha256），Runtime 能力 `ide:code-server`（迁移 `20261022120000_runtime_feature_ide`）；og-init `start_ide` 以 agent 身份在 `127.0.0.1:13337` 按需启动（`--auth none`，工作区 `/workspace`，数据在 `~/.opengent/code-server`，30 分钟无连接自动退出，重复调用幂等）；Runtime Agent `POST /v1/ide`（只接受平台组件证书）；`POST /instances/{id}:open-ide`（只限所有者的登录会话，复用端口预览的票据与地址，审计 `openInstanceIde`）。成员客户端（t3code#44）：实例详情中"在浏览器中打开 IDE"按钮，调用 `openInstanceIde` 打开返回的预览地址（Web 预留标签页、桌面端 `openExternal`），Runtime 不支持时提示重启 / 升级，实例停止时禁用。t3code 子模块更新到 9fcb96281（含 t3code#43、#44），两种架构的制品已发布；真实 Runtime 回归（2026-10-23）：`TestRealRuntimeIDE`（code-server 首页 200）、`TestRealRuntimeImage`、`TestRealRuntimeMCPEndpoint` 全部通过 |
 | S1 | 已完成 | #151 | 只读分享：`kind=share` 授权、所有者创建、项目成员校验、Gateway 要求被分享人仍在项目中、分享标签吊销、通知；成员客户端 t3code#36（分享管理与"分享给我"） |
-| CI | 设计中 | — | 自定义镜像（PRD §9.6，产品负责人 2026-10-23 决定提前实施）：方案见 [plan-custom-images.md](plan-custom-images.md)（草稿）——平台构建机上的一次性 BuildKit 构建、内置仓库按租户鉴权、Trivy 扫描、复用 D-070 自检，分 CI1–CI7 实施；待确认事项见 `用户待确认下.md` 第 37–45 项 |
+| CI | 进行中 | CI1 | 自定义镜像（PRD §9.6，产品负责人 2026-10-23 决定提前实施，D-081）：方案见 [plan-custom-images.md](plan-custom-images.md)。CI1（数据模型、规范校验与渲染、镜像 / 修订 / 构建记录接口、开关 `image_build.enabled`）已完成——平台构建机上的一次性 BuildKit 构建、内置仓库按租户鉴权、Trivy 扫描、复用 D-070 自检，分 CI1–CI7 实施；待确认事项见 `用户待确认下.md` 第 37–45 项 |
 
 ## 一、范围与顺序
 
@@ -213,7 +213,7 @@ PRD：§9.1–9.2（P2：Gemini CLI、Qwen Code 等）、§6.5、R8。
   - 根目录是只读的 Runtime 镜像 rootfs，只绑定实例自己的家目录与工作区，并且有 `ProtectSystem=strict`、`PrivateDevices` 与独立网络命名空间（`ops-ssh-target.md`）；
   - 再用 bubblewrap 包一层，得到的隔离与现在相同，反而会和 T3、Agent 自带的沙箱设置冲突（平台模式已关闭 Codex 的 bubblewrap）。
   - 结论是不单独实施。如需更强隔离，应该用 Docker / K8s 目标的 gVisor 或 Kata。
-- **自定义镜像（§9.6）：** 设计中。产品负责人 2026-10-23 决定提前实施；构建服务、镜像仓库配额、构建日志与安全扫描的方案与 PR 拆分见 [plan-custom-images.md](plan-custom-images.md)（进度表 CI）。
+- **自定义镜像（§9.6）：** 进行中（CI1 已完成，D-081）。产品负责人 2026-10-23 决定提前实施；构建服务、镜像仓库配额、构建日志与安全扫描的方案与 PR 拆分见 [plan-custom-images.md](plan-custom-images.md)（进度表 CI）。
 - **IDE 联动（C17）：** 两个方向（已按 code-server 实施服务端与 Runtime，见进度表 C17 与 `arch-gateway-auth.md`「IDE」一节）：
   - code-server：在实例中运行，经端口预览访问，已具备基础；
   - VS Code Remote Tunnels：需要微软账号，与平台身份体系冲突。

@@ -92,6 +92,10 @@ const (
 	// ModelUsageRead 查看全租户的 LLM 用量聚合（plan-model-gateway-plugins.md §5.5、§11 第 5 项）：租户管理员与审计员（只读）。
 	// 项目管理员按 ProjectReadModelUsage 看所管理项目的聚合；成员只经 /me 看自己的用量。费用随可见范围返回。
 	ModelUsageRead TenantAction = "model_usage.read"
+	// CustomImageManage 维护租户公用的自定义镜像与全部镜像的构建（PRD §9.6，plan-custom-images.md 3.1）。
+	CustomImageManage TenantAction = "custom_image.manage"
+	// CustomImageApprove 审批项目自用镜像的修订（第 37 项：项目管理员提交，租户管理员审批）。
+	CustomImageApprove TenantAction = "custom_image.approve"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	// TenantCancelDeletion 允许租户管理员在删除宽限期内撤销本租户的删除。
@@ -129,6 +133,8 @@ var tenantRules = map[TenantAction]map[string]bool{
 	ModelGatewayManage:    {TenantAdmin: true},
 	RouteGroupManage:      {TenantAdmin: true},
 	ModelUsageRead:        {TenantAdmin: true, Auditor: true},
+	CustomImageManage:     {TenantAdmin: true},
+	CustomImageApprove:    {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。
@@ -166,6 +172,8 @@ const (
 	ProjectManageCapabilities ProjectAction = "project.manage_capabilities"
 	// ProjectReadModelUsage 查看本项目的 LLM 用量聚合（费用随项目范围返回）。
 	ProjectReadModelUsage ProjectAction = "project.read_model_usage"
+	// ProjectManageCustomImages 维护本项目的项目自用镜像（修订需要租户管理员审批，plan-custom-images.md 3.1）。
+	ProjectManageCustomImages ProjectAction = "project.manage_custom_images"
 )
 
 // 项目动作所需的项目角色；租户管理员不受此表限制（除 tenantAdminOnly 外都允许）。
@@ -179,6 +187,7 @@ var projectRules = map[ProjectAction]map[string]bool{
 	ProjectManageSecrets:      {ProjectAdmin: true},
 	ProjectManageCapabilities: {ProjectAdmin: true},
 	ProjectReadModelUsage:     {ProjectAdmin: true},
+	ProjectManageCustomImages: {ProjectAdmin: true},
 }
 
 // CanProject 判定项目级动作。projectRole 为调用者在该项目中的角色，不是项目成员时为空。

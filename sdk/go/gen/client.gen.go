@@ -981,6 +981,210 @@ func (e CreatedApiTokenScopes) Valid() bool {
 	}
 }
 
+// Defines values for CustomImageScope.
+const (
+	CustomImageScopeProject CustomImageScope = "project"
+	CustomImageScopeTenant  CustomImageScope = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageScope enum.
+func (e CustomImageScope) Valid() bool {
+	switch e {
+	case CustomImageScopeProject:
+		return true
+	case CustomImageScopeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CustomImageStatus.
+const (
+	CustomImageStatusActive     CustomImageStatus = "active"
+	CustomImageStatusDeprecated CustomImageStatus = "deprecated"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageStatus enum.
+func (e CustomImageStatus) Valid() bool {
+	switch e {
+	case CustomImageStatusActive:
+		return true
+	case CustomImageStatusDeprecated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CustomImageBuildPlatform.
+const (
+	Linuxamd64 CustomImageBuildPlatform = "linux/amd64"
+	Linuxarm64 CustomImageBuildPlatform = "linux/arm64"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageBuildPlatform enum.
+func (e CustomImageBuildPlatform) Valid() bool {
+	switch e {
+	case Linuxamd64:
+		return true
+	case Linuxarm64:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CustomImageBuildScanStatus.
+const (
+	CustomImageBuildScanStatusBlocked CustomImageBuildScanStatus = "blocked"
+	CustomImageBuildScanStatusFailed  CustomImageBuildScanStatus = "failed"
+	CustomImageBuildScanStatusPassed  CustomImageBuildScanStatus = "passed"
+	CustomImageBuildScanStatusPending CustomImageBuildScanStatus = "pending"
+	CustomImageBuildScanStatusWaived  CustomImageBuildScanStatus = "waived"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageBuildScanStatus enum.
+func (e CustomImageBuildScanStatus) Valid() bool {
+	switch e {
+	case CustomImageBuildScanStatusBlocked:
+		return true
+	case CustomImageBuildScanStatusFailed:
+		return true
+	case CustomImageBuildScanStatusPassed:
+		return true
+	case CustomImageBuildScanStatusPending:
+		return true
+	case CustomImageBuildScanStatusWaived:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CustomImageBuildStatus.
+const (
+	CustomImageBuildStatusBuilding   CustomImageBuildStatus = "building"
+	CustomImageBuildStatusCancelled  CustomImageBuildStatus = "cancelled"
+	CustomImageBuildStatusFailed     CustomImageBuildStatus = "failed"
+	CustomImageBuildStatusPreparing  CustomImageBuildStatus = "preparing"
+	CustomImageBuildStatusPruned     CustomImageBuildStatus = "pruned"
+	CustomImageBuildStatusPublishing CustomImageBuildStatus = "publishing"
+	CustomImageBuildStatusQueued     CustomImageBuildStatus = "queued"
+	CustomImageBuildStatusRejected   CustomImageBuildStatus = "rejected"
+	CustomImageBuildStatusScanning   CustomImageBuildStatus = "scanning"
+	CustomImageBuildStatusSucceeded  CustomImageBuildStatus = "succeeded"
+	CustomImageBuildStatusVerifying  CustomImageBuildStatus = "verifying"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageBuildStatus enum.
+func (e CustomImageBuildStatus) Valid() bool {
+	switch e {
+	case CustomImageBuildStatusBuilding:
+		return true
+	case CustomImageBuildStatusCancelled:
+		return true
+	case CustomImageBuildStatusFailed:
+		return true
+	case CustomImageBuildStatusPreparing:
+		return true
+	case CustomImageBuildStatusPruned:
+		return true
+	case CustomImageBuildStatusPublishing:
+		return true
+	case CustomImageBuildStatusQueued:
+		return true
+	case CustomImageBuildStatusRejected:
+		return true
+	case CustomImageBuildStatusScanning:
+		return true
+	case CustomImageBuildStatusSucceeded:
+		return true
+	case CustomImageBuildStatusVerifying:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CustomImageBuildTrigger.
+const (
+	CustomImageBuildTriggerManual           CustomImageBuildTrigger = "manual"
+	CustomImageBuildTriggerRescan           CustomImageBuildTrigger = "rescan"
+	CustomImageBuildTriggerRevision         CustomImageBuildTrigger = "revision"
+	CustomImageBuildTriggerRuntimeBlocked   CustomImageBuildTrigger = "runtime_blocked"
+	CustomImageBuildTriggerRuntimePublished CustomImageBuildTrigger = "runtime_published"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageBuildTrigger enum.
+func (e CustomImageBuildTrigger) Valid() bool {
+	switch e {
+	case CustomImageBuildTriggerManual:
+		return true
+	case CustomImageBuildTriggerRescan:
+		return true
+	case CustomImageBuildTriggerRevision:
+		return true
+	case CustomImageBuildTriggerRuntimeBlocked:
+		return true
+	case CustomImageBuildTriggerRuntimePublished:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CustomImageBuildVerificationStatus.
+const (
+	CustomImageBuildVerificationStatusFailed  CustomImageBuildVerificationStatus = "failed"
+	CustomImageBuildVerificationStatusPassed  CustomImageBuildVerificationStatus = "passed"
+	CustomImageBuildVerificationStatusPending CustomImageBuildVerificationStatus = "pending"
+	CustomImageBuildVerificationStatusRunning CustomImageBuildVerificationStatus = "running"
+	CustomImageBuildVerificationStatusSkipped CustomImageBuildVerificationStatus = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageBuildVerificationStatus enum.
+func (e CustomImageBuildVerificationStatus) Valid() bool {
+	switch e {
+	case CustomImageBuildVerificationStatusFailed:
+		return true
+	case CustomImageBuildVerificationStatusPassed:
+		return true
+	case CustomImageBuildVerificationStatusPending:
+		return true
+	case CustomImageBuildVerificationStatusRunning:
+		return true
+	case CustomImageBuildVerificationStatusSkipped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CustomImageRevisionApprovalStatus.
+const (
+	CustomImageRevisionApprovalStatusApproved    CustomImageRevisionApprovalStatus = "approved"
+	CustomImageRevisionApprovalStatusNotRequired CustomImageRevisionApprovalStatus = "not_required"
+	CustomImageRevisionApprovalStatusPending     CustomImageRevisionApprovalStatus = "pending"
+	CustomImageRevisionApprovalStatusRejected    CustomImageRevisionApprovalStatus = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageRevisionApprovalStatus enum.
+func (e CustomImageRevisionApprovalStatus) Valid() bool {
+	switch e {
+	case CustomImageRevisionApprovalStatusApproved:
+		return true
+	case CustomImageRevisionApprovalStatusNotRequired:
+		return true
+	case CustomImageRevisionApprovalStatusPending:
+		return true
+	case CustomImageRevisionApprovalStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DesktopChannel.
 const (
 	DesktopChannelBeta   DesktopChannel = "beta"
@@ -5192,6 +5396,14 @@ type BreakGlassGrantKind string
 // BreakGlassGrantStatus defines model for BreakGlassGrant.Status.
 type BreakGlassGrantStatus string
 
+// BuildCustomImageRequest defines model for BuildCustomImageRequest.
+type BuildCustomImageRequest struct {
+	Revision *int `json:"revision,omitempty"`
+
+	// RuntimeVersionId Runtime 版本 ID 或版本号；缺省为平台默认版本
+	RuntimeVersionId *string `json:"runtime_version_id,omitempty"`
+}
+
 // CapabilityAssignment defines model for CapabilityAssignment.
 type CapabilityAssignment struct {
 	CapabilityId   string                   `json:"capability_id"`
@@ -5344,6 +5556,31 @@ type CreateBreakGlassGrantRequest struct {
 	// IncludeFilesystem 是否允许只读查看文件（`filesystem:read`），默认 false
 	IncludeFilesystem *bool  `json:"include_filesystem,omitempty"`
 	Reason            string `json:"reason"`
+}
+
+// CreateCustomImageRequest defines model for CreateCustomImageRequest.
+type CreateCustomImageRequest struct {
+	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+
+	// AutoRebuild 缺省为 true
+	AutoRebuild *bool   `json:"auto_rebuild,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Key         string  `json:"key"`
+	Name        string  `json:"name"`
+
+	// ProjectId 指定时为该项目的项目自用镜像
+	ProjectId *string `json:"project_id,omitempty"`
+
+	// Spec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+	// 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+	Spec CustomImageSpec `json:"spec"`
+}
+
+// CreateCustomImageRevisionRequest defines model for CreateCustomImageRevisionRequest.
+type CreateCustomImageRevisionRequest struct {
+	// Spec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+	// 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+	Spec CustomImageSpec `json:"spec"`
 }
 
 // CreateDesktopReleaseRequest defines model for CreateDesktopReleaseRequest.
@@ -5739,6 +5976,189 @@ type CreatedApiToken struct {
 
 // CreatedApiTokenScopes defines model for CreatedApiToken.Scopes.
 type CreatedApiTokenScopes string
+
+// CustomImage defines model for CustomImage.
+type CustomImage struct {
+	// AllowedProjectIds 租户公用镜像的可用项目，空数组表示全部项目
+	AllowedProjectIds []string `json:"allowed_project_ids"`
+
+	// AutoRebuild 新 Runtime 版本发布时是否自动重建
+	AutoRebuild bool      `json:"auto_rebuild"`
+	CreatedAt   time.Time `json:"created_at"`
+	CreatedBy   *string   `json:"created_by,omitempty"`
+	Description string    `json:"description"`
+	Id          string    `json:"id"`
+
+	// Key 租户内唯一，小写字母、数字与连字符
+	Key            string `json:"key"`
+	LatestRevision int    `json:"latest_revision"`
+	Name           string `json:"name"`
+
+	// PendingRevisions 待审批的修订数
+	PendingRevisions int `json:"pending_revisions"`
+
+	// ProjectId 项目自用镜像所属的项目；租户公用镜像省略
+	ProjectId *string `json:"project_id,omitempty"`
+
+	// PublishedRevision 已发布的修订号；尚未发布时省略
+	PublishedRevision *int              `json:"published_revision,omitempty"`
+	Scope             CustomImageScope  `json:"scope"`
+	Status            CustomImageStatus `json:"status"`
+	UpdatedAt         time.Time         `json:"updated_at"`
+
+	// Verification 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置
+	Verification CustomImageVerification `json:"verification"`
+}
+
+// CustomImageScope defines model for CustomImage.Scope.
+type CustomImageScope string
+
+// CustomImageStatus defines model for CustomImage.Status.
+type CustomImageStatus string
+
+// CustomImageBuild defines model for CustomImageBuild.
+type CustomImageBuild struct {
+	// AddedBytes 新增层合计（压缩后）
+	AddedBytes int64 `json:"added_bytes"`
+
+	// BaseImageRef 构建所基于的 Runtime 镜像（按 digest 固定）
+	BaseImageRef  string     `json:"base_image_ref"`
+	CreatedAt     time.Time  `json:"created_at"`
+	CreatedBy     *string    `json:"created_by,omitempty"`
+	CustomImageId string     `json:"custom_image_id"`
+	Error         string     `json:"error"`
+	ErrorCode     string     `json:"error_code"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	Id            string     `json:"id"`
+
+	// ImageRef 产物镜像（按 digest）；未成功时为空
+	ImageRef         string                     `json:"image_ref"`
+	LogBytes         int64                      `json:"log_bytes"`
+	LogTruncated     bool                       `json:"log_truncated"`
+	Platform         CustomImageBuildPlatform   `json:"platform"`
+	ProjectId        *string                    `json:"project_id,omitempty"`
+	Revision         int                        `json:"revision"`
+	RuntimeVersionId string                     `json:"runtime_version_id"`
+	ScanStatus       CustomImageBuildScanStatus `json:"scan_status"`
+	ScanSummary      map[string]interface{}     `json:"scan_summary"`
+	StartedAt        *time.Time                 `json:"started_at,omitempty"`
+	Status           CustomImageBuildStatus     `json:"status"`
+
+	// StrippedFiles 规范化时去掉 setuid / setgid 位或文件能力的文件
+	StrippedFiles      []string                           `json:"stripped_files"`
+	Trigger            CustomImageBuildTrigger            `json:"trigger"`
+	UpdatedAt          time.Time                          `json:"updated_at"`
+	VerificationStatus CustomImageBuildVerificationStatus `json:"verification_status"`
+}
+
+// CustomImageBuildPlatform defines model for CustomImageBuild.Platform.
+type CustomImageBuildPlatform string
+
+// CustomImageBuildScanStatus defines model for CustomImageBuild.ScanStatus.
+type CustomImageBuildScanStatus string
+
+// CustomImageBuildStatus defines model for CustomImageBuild.Status.
+type CustomImageBuildStatus string
+
+// CustomImageBuildTrigger defines model for CustomImageBuild.Trigger.
+type CustomImageBuildTrigger string
+
+// CustomImageBuildVerificationStatus defines model for CustomImageBuild.VerificationStatus.
+type CustomImageBuildVerificationStatus string
+
+// CustomImageBuildList defines model for CustomImageBuildList.
+type CustomImageBuildList struct {
+	Items         []CustomImageBuild `json:"items"`
+	NextPageToken *string            `json:"next_page_token,omitempty"`
+}
+
+// CustomImageFile defines model for CustomImageFile.
+type CustomImageFile struct {
+	// Content 文本内容（全部文件合计 ≤ 1 MiB；疑似密钥会被拒绝）
+	Content string `json:"content"`
+
+	// Mode 八进制模式（缺省 0644），不允许 setuid / setgid / sticky 位
+	Mode *string `json:"mode,omitempty"`
+
+	// Path 镜像内的绝对路径；不能写入平台组件、用户条目与挂载点
+	Path string `json:"path"`
+}
+
+// CustomImageList defines model for CustomImageList.
+type CustomImageList struct {
+	Items []CustomImage `json:"items"`
+}
+
+// CustomImageRevision defines model for CustomImageRevision.
+type CustomImageRevision struct {
+	ApprovalStatus CustomImageRevisionApprovalStatus `json:"approval_status"`
+	CreatedAt      time.Time                         `json:"created_at"`
+	CreatedBy      *string                           `json:"created_by,omitempty"`
+	CustomImageId  string                            `json:"custom_image_id"`
+
+	// Dockerfile 平台渲染的 Dockerfile（只读）
+	Dockerfile   string     `json:"dockerfile"`
+	RejectReason string     `json:"reject_reason"`
+	ReviewedAt   *time.Time `json:"reviewed_at,omitempty"`
+	ReviewedBy   *string    `json:"reviewed_by,omitempty"`
+	Revision     int        `json:"revision"`
+
+	// Spec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+	// 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+	Spec CustomImageSpec `json:"spec"`
+
+	// SpecHash 规范化规范的 SHA-256
+	SpecHash string `json:"spec_hash"`
+}
+
+// CustomImageRevisionApprovalStatus defines model for CustomImageRevision.ApprovalStatus.
+type CustomImageRevisionApprovalStatus string
+
+// CustomImageRevisionList defines model for CustomImageRevisionList.
+type CustomImageRevisionList struct {
+	Items []CustomImageRevision `json:"items"`
+}
+
+// CustomImageSpec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+// 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+type CustomImageSpec struct {
+	// Apt Debian 包（可带 =版本），≤ 100 个
+	Apt *[]string `json:"apt,omitempty"`
+
+	// Env 环境变量（≤ 50 个，值 ≤ 4 KiB）；平台保留的变量（PATH、代理、Agent 与模型供应商变量等）不能设置
+	Env *map[string]string `json:"env,omitempty"`
+
+	// Files 写入镜像的文件，≤ 100 个
+	Files *[]CustomImageFile `json:"files,omitempty"`
+
+	// Npm 全局 npm 包，`name@version` 或 `@scope/name@version`，≤ 50 个
+	Npm *[]string `json:"npm,omitempty"`
+
+	// PathPrepend 加到 PATH 前面的绝对路径（在平台包装脚本目录之后），不能位于家目录、工作区与临时目录
+	PathPrepend *[]string `json:"path_prepend,omitempty"`
+
+	// Pip pip 包，`name` 或 `name==version`（可带 [extras]），≤ 50 个
+	Pip *[]string `json:"pip,omitempty"`
+
+	// Run 构建命令（每条等价于一条以 root 执行的 RUN，bash -eo pipefail），≤ 30 条、每条 ≤ 4 KiB
+	Run *[]string `json:"run,omitempty"`
+
+	// Version 规范版本，目前只有 1
+	Version int `json:"version"`
+}
+
+// CustomImageSpecViolation defines model for CustomImageSpecViolation.
+type CustomImageSpecViolation struct {
+	// Field 出错的位置，例如 `apt[2]`、`env.FOO`、`files[0].path`
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
+// CustomImageVerification 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置
+type CustomImageVerification struct {
+	OwnerId   *string `json:"owner_id,omitempty"`
+	ProjectId *string `json:"project_id,omitempty"`
+}
 
 // DailyUsage defines model for DailyUsage.
 type DailyUsage struct {
@@ -7542,6 +7962,15 @@ type Quotas struct {
 	// CpuCores 运行中实例的 CPU 核数总量上限
 	CpuCores *int64 `json:"cpu_cores,omitempty"`
 
+	// CustomImages 租户自定义镜像数上限（默认套餐 10）
+	CustomImages *int64 `json:"custom_images,omitempty"`
+
+	// ImageBuildMinutes 每月镜像构建分钟上限（默认套餐 600）
+	ImageBuildMinutes *int64 `json:"image_build_minutes,omitempty"`
+
+	// ImageStorageGib 自定义镜像存储上限（GiB，只计新增层；默认套餐 20）
+	ImageStorageGib *int64 `json:"image_storage_gib,omitempty"`
+
 	// Instances 租户实例总数上限
 	Instances *int64 `json:"instances,omitempty"`
 
@@ -7589,6 +8018,30 @@ type RegistrationToken struct {
 	// `helm upgrade --install opengent-operator … --namespace opengent-system`，需在能访问目标集群的终端执行。
 	InstallCommand string `json:"install_command"`
 	Token          string `json:"token"`
+}
+
+// RejectCustomImageRevisionRequest defines model for RejectCustomImageRevisionRequest.
+type RejectCustomImageRevisionRequest struct {
+	Reason string `json:"reason"`
+}
+
+// RenderCustomImageSpecRequest defines model for RenderCustomImageSpecRequest.
+type RenderCustomImageSpecRequest struct {
+	// Spec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+	// 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+	Spec CustomImageSpec `json:"spec"`
+}
+
+// RenderCustomImageSpecResult defines model for RenderCustomImageSpecResult.
+type RenderCustomImageSpecResult struct {
+	// Dockerfile 渲染出的 Dockerfile；规范无效时为空
+	Dockerfile string `json:"dockerfile"`
+
+	// ProfileScript 写入 /etc/profile.d/50-opengent-image.sh 的脚本；没有 env 与 path_prepend 时为空
+	ProfileScript string                     `json:"profile_script"`
+	SpecHash      string                     `json:"spec_hash"`
+	Valid         bool                       `json:"valid"`
+	Violations    []CustomImageSpecViolation `json:"violations"`
 }
 
 // RestoreInstanceRequest defines model for RestoreInstanceRequest.
@@ -8582,6 +9035,17 @@ type UpdateAgentRequest struct {
 	EnabledByDefault *bool   `json:"enabled_by_default,omitempty"`
 }
 
+// UpdateCustomImageRequest defines model for UpdateCustomImageRequest.
+type UpdateCustomImageRequest struct {
+	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+	AutoRebuild       *bool     `json:"auto_rebuild,omitempty"`
+	Description       *string   `json:"description,omitempty"`
+	Name              *string   `json:"name,omitempty"`
+
+	// Verification 在线验证使用的项目与所有者（所有者必须是该项目的成员）；空对象表示未设置
+	Verification *CustomImageVerification `json:"verification,omitempty"`
+}
+
 // UpdateInstanceRequest defines model for UpdateInstanceRequest.
 type UpdateInstanceRequest struct {
 	Name string `json:"name"`
@@ -9231,6 +9695,121 @@ type SetCapabilityAssignmentParams struct {
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetCustomImageBuildParams defines parameters for GetCustomImageBuild.
+type GetCustomImageBuildParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListCustomImagesParams defines parameters for ListCustomImages.
+type ListCustomImagesParams struct {
+	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateCustomImageParams defines parameters for CreateCustomImage.
+type CreateCustomImageParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteCustomImageParams defines parameters for DeleteCustomImage.
+type DeleteCustomImageParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetCustomImageParams defines parameters for GetCustomImage.
+type GetCustomImageParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateCustomImageParams defines parameters for UpdateCustomImage.
+type UpdateCustomImageParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListCustomImageBuildsParams defines parameters for ListCustomImageBuilds.
+type ListCustomImageBuildsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListCustomImageRevisionsParams defines parameters for ListCustomImageRevisions.
+type ListCustomImageRevisionsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateCustomImageRevisionParams defines parameters for CreateCustomImageRevision.
+type CreateCustomImageRevisionParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetCustomImageRevisionParams defines parameters for GetCustomImageRevision.
+type GetCustomImageRevisionParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ApproveCustomImageRevisionParams defines parameters for ApproveCustomImageRevision.
+type ApproveCustomImageRevisionParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RejectCustomImageRevisionParams defines parameters for RejectCustomImageRevision.
+type RejectCustomImageRevisionParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// BuildCustomImageParams defines parameters for BuildCustomImage.
+type BuildCustomImageParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RenderCustomImageSpecParams defines parameters for RenderCustomImageSpec.
+type RenderCustomImageSpecParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // ListDesktopReleasesParams defines parameters for ListDesktopReleases.
@@ -11257,6 +11836,24 @@ type VerifySignupJSONRequestBody VerifySignupJSONBody
 // SetCapabilityAssignmentJSONRequestBody defines body for SetCapabilityAssignment for application/json ContentType.
 type SetCapabilityAssignmentJSONRequestBody = SetCapabilityAssignmentRequest
 
+// CreateCustomImageJSONRequestBody defines body for CreateCustomImage for application/json ContentType.
+type CreateCustomImageJSONRequestBody = CreateCustomImageRequest
+
+// UpdateCustomImageJSONRequestBody defines body for UpdateCustomImage for application/json ContentType.
+type UpdateCustomImageJSONRequestBody = UpdateCustomImageRequest
+
+// CreateCustomImageRevisionJSONRequestBody defines body for CreateCustomImageRevision for application/json ContentType.
+type CreateCustomImageRevisionJSONRequestBody = CreateCustomImageRevisionRequest
+
+// RejectCustomImageRevisionJSONRequestBody defines body for RejectCustomImageRevision for application/json ContentType.
+type RejectCustomImageRevisionJSONRequestBody = RejectCustomImageRevisionRequest
+
+// BuildCustomImageJSONRequestBody defines body for BuildCustomImage for application/json ContentType.
+type BuildCustomImageJSONRequestBody = BuildCustomImageRequest
+
+// RenderCustomImageSpecJSONRequestBody defines body for RenderCustomImageSpec for application/json ContentType.
+type RenderCustomImageSpecJSONRequestBody = RenderCustomImageSpecRequest
+
 // CreateDesktopReleaseJSONRequestBody defines body for CreateDesktopRelease for application/json ContentType.
 type CreateDesktopReleaseJSONRequestBody = CreateDesktopReleaseRequest
 
@@ -12207,6 +12804,205 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /capability-assignments (the `SetCapabilityAssignment` operationId).
 	SetCapabilityAssignment(ctx context.Context, params *SetCapabilityAssignmentParams, body SetCapabilityAssignmentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetCustomImageBuild 构建详情
+	//
+	// 可见范围同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with GET /custom-image-builds/{build} (the `GetCustomImageBuild` operationId).
+	GetCustomImageBuild(ctx context.Context, build string, params *GetCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListCustomImages 自定义镜像列表
+	//
+	// 自定义镜像（PRD §9.6，D-081）。租户管理员看到全部镜像；项目管理员看到对其项目可用的租户公用镜像（只读）与所管理项目的
+	// 项目自用镜像；项目成员只看到已发布、未弃用且对所在项目可用的镜像。`project_id` 只返回该项目可用的镜像（租户公用且可用项目
+	// 包含该项目，或该项目的项目自用镜像）。错误码：`NOT_FOUND`。
+	//
+	// Corresponds with GET /custom-images (the `ListCustomImages` operationId).
+	ListCustomImages(ctx context.Context, params *ListCustomImagesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateCustomImageWithBody 新建自定义镜像
+	//
+	// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
+	// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
+	// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
+	// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
+	// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /custom-images (the `CreateCustomImage` operationId).
+	CreateCustomImageWithBody(ctx context.Context, params *CreateCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateCustomImage 新建自定义镜像
+	//
+	// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
+	// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
+	// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
+	// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
+	// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /custom-images (the `CreateCustomImage` operationId).
+	CreateCustomImage(ctx context.Context, params *CreateCustomImageParams, body CreateCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteCustomImage 删除自定义镜像
+	//
+	// 删除镜像及其修订与构建记录（仓库中的产物由回收任务删除）。仍有实例使用或待切换到该镜像时返回 `IMAGE_IN_USE`
+	// （`details.instances` 为实例数）；作为项目或租户默认镜像的引用一并清除。权限同创建。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`IMAGE_IN_USE`。
+	//
+	// Corresponds with DELETE /custom-images/{custom_image} (the `DeleteCustomImage` operationId).
+	DeleteCustomImage(ctx context.Context, customImage string, params *DeleteCustomImageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetCustomImage 自定义镜像详情
+	//
+	// 不可见的镜像返回 `NOT_FOUND`（可见范围同列表）。.
+	//
+	// Corresponds with GET /custom-images/{custom_image} (the `GetCustomImage` operationId).
+	GetCustomImage(ctx context.Context, customImage string, params *GetCustomImageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateCustomImageWithBody 修改自定义镜像
+	//
+	// 修改名称、描述、可用项目（只用于租户公用镜像，整体替换）、是否随 Runtime 自动重建与在线验证设置（验证项目与所有者：
+	// 所有者必须是该项目的成员；项目自用镜像的验证项目只能是它自己的项目）。规范的修改通过新修订完成。
+	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /custom-images/{custom_image} (the `UpdateCustomImage` operationId).
+	UpdateCustomImageWithBody(ctx context.Context, customImage string, params *UpdateCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateCustomImage 修改自定义镜像
+	//
+	// 修改名称、描述、可用项目（只用于租户公用镜像，整体替换）、是否随 Runtime 自动重建与在线验证设置（验证项目与所有者：
+	// 所有者必须是该项目的成员；项目自用镜像的验证项目只能是它自己的项目）。规范的修改通过新修订完成。
+	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /custom-images/{custom_image} (the `UpdateCustomImage` operationId).
+	UpdateCustomImage(ctx context.Context, customImage string, params *UpdateCustomImageParams, body UpdateCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListCustomImageBuilds 自定义镜像的构建
+	//
+	// 新的在前，游标分页。只有能管理该镜像的角色可见（租户管理员；项目自用镜像所在项目的项目管理员）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /custom-images/{custom_image}/builds (the `ListCustomImageBuilds` operationId).
+	ListCustomImageBuilds(ctx context.Context, customImage string, params *ListCustomImageBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListCustomImageRevisions 自定义镜像的修订
+	//
+	// 新的在前，含规范与渲染出的 Dockerfile。租户管理员与能管理该镜像的项目管理员可见；项目管理员可以只读查看对其项目可用的
+	// 租户公用镜像的修订。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Corresponds with GET /custom-images/{custom_image}/revisions (the `ListCustomImageRevisions` operationId).
+	ListCustomImageRevisions(ctx context.Context, customImage string, params *ListCustomImageRevisionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateCustomImageRevisionWithBody 新建修订
+	//
+	// 以新规范创建不可变修订（修订号递增）。审批规则同创建镜像。与最新修订的规范相同时返回 `CONFLICT`。权限同创建。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /custom-images/{custom_image}/revisions (the `CreateCustomImageRevision` operationId).
+	CreateCustomImageRevisionWithBody(ctx context.Context, customImage string, params *CreateCustomImageRevisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateCustomImageRevision 新建修订
+	//
+	// 以新规范创建不可变修订（修订号递增）。审批规则同创建镜像。与最新修订的规范相同时返回 `CONFLICT`。权限同创建。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /custom-images/{custom_image}/revisions (the `CreateCustomImageRevision` operationId).
+	CreateCustomImageRevision(ctx context.Context, customImage string, params *CreateCustomImageRevisionParams, body CreateCustomImageRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetCustomImageRevision 修订详情
+	//
+	// 可见范围同修订列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with GET /custom-images/{custom_image}/revisions/{revision} (the `GetCustomImageRevision` operationId).
+	GetCustomImageRevision(ctx context.Context, customImage string, revision int, params *GetCustomImageRevisionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveCustomImageRevision 批准修订
+	//
+	// 租户管理员批准项目自用镜像的待审批修订（第 37 项）；批准后的修订可以发布。只有待审批的修订可以批准，否则返回
+	// `INVALID_STATE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+	//
+	// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:approve (the `ApproveCustomImageRevision` operationId).
+	ApproveCustomImageRevision(ctx context.Context, customImage string, revision int, params *ApproveCustomImageRevisionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RejectCustomImageRevisionWithBody 驳回修订
+	//
+	// 租户管理员驳回项目自用镜像的待审批修订，必须填写原因（1–500 字符）；驳回的修订不能构建与发布，作者需要提交新修订。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:reject (the `RejectCustomImageRevision` operationId).
+	RejectCustomImageRevisionWithBody(ctx context.Context, customImage string, revision int, params *RejectCustomImageRevisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RejectCustomImageRevision 驳回修订
+	//
+	// 租户管理员驳回项目自用镜像的待审批修订，必须填写原因（1–500 字符）；驳回的修订不能构建与发布，作者需要提交新修订。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:reject (the `RejectCustomImageRevision` operationId).
+	RejectCustomImageRevision(ctx context.Context, customImage string, revision int, params *RejectCustomImageRevisionParams, body RejectCustomImageRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BuildCustomImageWithBody 构建自定义镜像
+	//
+	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
+	// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
+	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
+	// `BUILD_SERVICE_UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
+	BuildCustomImageWithBody(ctx context.Context, customImage string, params *BuildCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BuildCustomImage 构建自定义镜像
+	//
+	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
+	// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
+	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
+	// `BUILD_SERVICE_UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
+	BuildCustomImage(ctx context.Context, customImage string, params *BuildCustomImageParams, body BuildCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenderCustomImageSpecWithBody 校验并预览规范
+	//
+	// 校验结构化规范并返回渲染出的 Dockerfile 与环境变量脚本（不保存，供编辑界面实时预览）。规范有违规时 `valid` 为 false、
+	// `violations` 列出每一处违规、`dockerfile` 为空。只有租户管理员与项目管理员可以调用。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /custom-images:render (the `RenderCustomImageSpec` operationId).
+	RenderCustomImageSpecWithBody(ctx context.Context, params *RenderCustomImageSpecParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenderCustomImageSpec 校验并预览规范
+	//
+	// 校验结构化规范并返回渲染出的 Dockerfile 与环境变量脚本（不保存，供编辑界面实时预览）。规范有违规时 `valid` 为 false、
+	// `violations` 列出每一处违规、`dockerfile` 为空。只有租户管理员与项目管理员可以调用。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /custom-images:render (the `RenderCustomImageSpec` operationId).
+	RenderCustomImageSpec(ctx context.Context, params *RenderCustomImageSpecParams, body RenderCustomImageSpecJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListDesktopReleases 桌面端版本列表（超级管理员）
 	//
@@ -16621,6 +17417,405 @@ func (c *Client) SetCapabilityAssignmentWithBody(ctx context.Context, params *Se
 // Corresponds with PUT /capability-assignments (the `SetCapabilityAssignment` operationId).
 func (c *Client) SetCapabilityAssignment(ctx context.Context, params *SetCapabilityAssignmentParams, body SetCapabilityAssignmentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetCapabilityAssignmentRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetCustomImageBuild 构建详情
+//
+// 可见范围同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with GET /custom-image-builds/{build} (the `GetCustomImageBuild` operationId).
+func (c *Client) GetCustomImageBuild(ctx context.Context, build string, params *GetCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCustomImageBuildRequest(c.Server, build, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListCustomImages 自定义镜像列表
+//
+// 自定义镜像（PRD §9.6，D-081）。租户管理员看到全部镜像；项目管理员看到对其项目可用的租户公用镜像（只读）与所管理项目的
+// 项目自用镜像；项目成员只看到已发布、未弃用且对所在项目可用的镜像。`project_id` 只返回该项目可用的镜像（租户公用且可用项目
+// 包含该项目，或该项目的项目自用镜像）。错误码：`NOT_FOUND`。
+//
+// Corresponds with GET /custom-images (the `ListCustomImages` operationId).
+func (c *Client) ListCustomImages(ctx context.Context, params *ListCustomImagesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListCustomImagesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateCustomImageWithBody 新建自定义镜像
+//
+// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
+// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
+// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
+// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
+// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /custom-images (the `CreateCustomImage` operationId).
+func (c *Client) CreateCustomImageWithBody(ctx context.Context, params *CreateCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateCustomImageRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateCustomImage 新建自定义镜像
+//
+// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
+// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
+// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
+// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
+// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /custom-images (the `CreateCustomImage` operationId).
+func (c *Client) CreateCustomImage(ctx context.Context, params *CreateCustomImageParams, body CreateCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateCustomImageRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteCustomImage 删除自定义镜像
+//
+// 删除镜像及其修订与构建记录（仓库中的产物由回收任务删除）。仍有实例使用或待切换到该镜像时返回 `IMAGE_IN_USE`
+// （`details.instances` 为实例数）；作为项目或租户默认镜像的引用一并清除。权限同创建。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`IMAGE_IN_USE`。
+//
+// Corresponds with DELETE /custom-images/{custom_image} (the `DeleteCustomImage` operationId).
+func (c *Client) DeleteCustomImage(ctx context.Context, customImage string, params *DeleteCustomImageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteCustomImageRequest(c.Server, customImage, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetCustomImage 自定义镜像详情
+//
+// 不可见的镜像返回 `NOT_FOUND`（可见范围同列表）。.
+//
+// Corresponds with GET /custom-images/{custom_image} (the `GetCustomImage` operationId).
+func (c *Client) GetCustomImage(ctx context.Context, customImage string, params *GetCustomImageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCustomImageRequest(c.Server, customImage, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateCustomImageWithBody 修改自定义镜像
+//
+// 修改名称、描述、可用项目（只用于租户公用镜像，整体替换）、是否随 Runtime 自动重建与在线验证设置（验证项目与所有者：
+// 所有者必须是该项目的成员；项目自用镜像的验证项目只能是它自己的项目）。规范的修改通过新修订完成。
+// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /custom-images/{custom_image} (the `UpdateCustomImage` operationId).
+func (c *Client) UpdateCustomImageWithBody(ctx context.Context, customImage string, params *UpdateCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateCustomImageRequestWithBody(c.Server, customImage, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateCustomImage 修改自定义镜像
+//
+// 修改名称、描述、可用项目（只用于租户公用镜像，整体替换）、是否随 Runtime 自动重建与在线验证设置（验证项目与所有者：
+// 所有者必须是该项目的成员；项目自用镜像的验证项目只能是它自己的项目）。规范的修改通过新修订完成。
+// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /custom-images/{custom_image} (the `UpdateCustomImage` operationId).
+func (c *Client) UpdateCustomImage(ctx context.Context, customImage string, params *UpdateCustomImageParams, body UpdateCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateCustomImageRequest(c.Server, customImage, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListCustomImageBuilds 自定义镜像的构建
+//
+// 新的在前，游标分页。只有能管理该镜像的角色可见（租户管理员；项目自用镜像所在项目的项目管理员）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /custom-images/{custom_image}/builds (the `ListCustomImageBuilds` operationId).
+func (c *Client) ListCustomImageBuilds(ctx context.Context, customImage string, params *ListCustomImageBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListCustomImageBuildsRequest(c.Server, customImage, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListCustomImageRevisions 自定义镜像的修订
+//
+// 新的在前，含规范与渲染出的 Dockerfile。租户管理员与能管理该镜像的项目管理员可见；项目管理员可以只读查看对其项目可用的
+// 租户公用镜像的修订。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with GET /custom-images/{custom_image}/revisions (the `ListCustomImageRevisions` operationId).
+func (c *Client) ListCustomImageRevisions(ctx context.Context, customImage string, params *ListCustomImageRevisionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListCustomImageRevisionsRequest(c.Server, customImage, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateCustomImageRevisionWithBody 新建修订
+//
+// 以新规范创建不可变修订（修订号递增）。审批规则同创建镜像。与最新修订的规范相同时返回 `CONFLICT`。权限同创建。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /custom-images/{custom_image}/revisions (the `CreateCustomImageRevision` operationId).
+func (c *Client) CreateCustomImageRevisionWithBody(ctx context.Context, customImage string, params *CreateCustomImageRevisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateCustomImageRevisionRequestWithBody(c.Server, customImage, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateCustomImageRevision 新建修订
+//
+// 以新规范创建不可变修订（修订号递增）。审批规则同创建镜像。与最新修订的规范相同时返回 `CONFLICT`。权限同创建。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /custom-images/{custom_image}/revisions (the `CreateCustomImageRevision` operationId).
+func (c *Client) CreateCustomImageRevision(ctx context.Context, customImage string, params *CreateCustomImageRevisionParams, body CreateCustomImageRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateCustomImageRevisionRequest(c.Server, customImage, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetCustomImageRevision 修订详情
+//
+// 可见范围同修订列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with GET /custom-images/{custom_image}/revisions/{revision} (the `GetCustomImageRevision` operationId).
+func (c *Client) GetCustomImageRevision(ctx context.Context, customImage string, revision int, params *GetCustomImageRevisionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCustomImageRevisionRequest(c.Server, customImage, revision, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveCustomImageRevision 批准修订
+//
+// 租户管理员批准项目自用镜像的待审批修订（第 37 项）；批准后的修订可以发布。只有待审批的修订可以批准，否则返回
+// `INVALID_STATE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+//
+// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:approve (the `ApproveCustomImageRevision` operationId).
+func (c *Client) ApproveCustomImageRevision(ctx context.Context, customImage string, revision int, params *ApproveCustomImageRevisionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveCustomImageRevisionRequest(c.Server, customImage, revision, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RejectCustomImageRevisionWithBody 驳回修订
+//
+// 租户管理员驳回项目自用镜像的待审批修订，必须填写原因（1–500 字符）；驳回的修订不能构建与发布，作者需要提交新修订。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:reject (the `RejectCustomImageRevision` operationId).
+func (c *Client) RejectCustomImageRevisionWithBody(ctx context.Context, customImage string, revision int, params *RejectCustomImageRevisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRejectCustomImageRevisionRequestWithBody(c.Server, customImage, revision, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RejectCustomImageRevision 驳回修订
+//
+// 租户管理员驳回项目自用镜像的待审批修订，必须填写原因（1–500 字符）；驳回的修订不能构建与发布，作者需要提交新修订。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:reject (the `RejectCustomImageRevision` operationId).
+func (c *Client) RejectCustomImageRevision(ctx context.Context, customImage string, revision int, params *RejectCustomImageRevisionParams, body RejectCustomImageRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRejectCustomImageRevisionRequest(c.Server, customImage, revision, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BuildCustomImageWithBody 构建自定义镜像
+//
+// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
+// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
+// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
+// `BUILD_SERVICE_UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
+func (c *Client) BuildCustomImageWithBody(ctx context.Context, customImage string, params *BuildCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBuildCustomImageRequestWithBody(c.Server, customImage, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BuildCustomImage 构建自定义镜像
+//
+// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
+// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
+// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
+// `BUILD_SERVICE_UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
+func (c *Client) BuildCustomImage(ctx context.Context, customImage string, params *BuildCustomImageParams, body BuildCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBuildCustomImageRequest(c.Server, customImage, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RenderCustomImageSpecWithBody 校验并预览规范
+//
+// 校验结构化规范并返回渲染出的 Dockerfile 与环境变量脚本（不保存，供编辑界面实时预览）。规范有违规时 `valid` 为 false、
+// `violations` 列出每一处违规、`dockerfile` 为空。只有租户管理员与项目管理员可以调用。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /custom-images:render (the `RenderCustomImageSpec` operationId).
+func (c *Client) RenderCustomImageSpecWithBody(ctx context.Context, params *RenderCustomImageSpecParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenderCustomImageSpecRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RenderCustomImageSpec 校验并预览规范
+//
+// 校验结构化规范并返回渲染出的 Dockerfile 与环境变量脚本（不保存，供编辑界面实时预览）。规范有违规时 `valid` 为 false、
+// `violations` 列出每一处违规、`dockerfile` 为空。只有租户管理员与项目管理员可以调用。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /custom-images:render (the `RenderCustomImageSpec` operationId).
+func (c *Client) RenderCustomImageSpec(ctx context.Context, params *RenderCustomImageSpecParams, body RenderCustomImageSpecJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenderCustomImageSpecRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -25614,6 +26809,896 @@ func NewSetCapabilityAssignmentRequestWithBody(server string, params *SetCapabil
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetCustomImageBuildRequest constructs an http.Request for the GetCustomImageBuild method
+func NewGetCustomImageBuildRequest(server string, build string, params *GetCustomImageBuildParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "build", build, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-image-builds/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewListCustomImagesRequest constructs an http.Request for the ListCustomImages method
+func NewListCustomImagesRequest(server string, params *ListCustomImagesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateCustomImageRequest calls the generic CreateCustomImage builder with application/json body
+func NewCreateCustomImageRequest(server string, params *CreateCustomImageParams, body CreateCustomImageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateCustomImageRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateCustomImageRequestWithBody constructs an http.Request for the CreateCustomImage method, with any body, and a specified content type
+func NewCreateCustomImageRequestWithBody(server string, params *CreateCustomImageParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteCustomImageRequest constructs an http.Request for the DeleteCustomImage method
+func NewDeleteCustomImageRequest(server string, customImage string, params *DeleteCustomImageParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetCustomImageRequest constructs an http.Request for the GetCustomImage method
+func NewGetCustomImageRequest(server string, customImage string, params *GetCustomImageParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateCustomImageRequest calls the generic UpdateCustomImage builder with application/json body
+func NewUpdateCustomImageRequest(server string, customImage string, params *UpdateCustomImageParams, body UpdateCustomImageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateCustomImageRequestWithBody(server, customImage, params, "application/json", bodyReader)
+}
+
+// NewUpdateCustomImageRequestWithBody constructs an http.Request for the UpdateCustomImage method, with any body, and a specified content type
+func NewUpdateCustomImageRequestWithBody(server string, customImage string, params *UpdateCustomImageParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListCustomImageBuildsRequest constructs an http.Request for the ListCustomImageBuilds method
+func NewListCustomImageBuildsRequest(server string, customImage string, params *ListCustomImageBuildsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s/builds", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewListCustomImageRevisionsRequest constructs an http.Request for the ListCustomImageRevisions method
+func NewListCustomImageRevisionsRequest(server string, customImage string, params *ListCustomImageRevisionsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s/revisions", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateCustomImageRevisionRequest calls the generic CreateCustomImageRevision builder with application/json body
+func NewCreateCustomImageRevisionRequest(server string, customImage string, params *CreateCustomImageRevisionParams, body CreateCustomImageRevisionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateCustomImageRevisionRequestWithBody(server, customImage, params, "application/json", bodyReader)
+}
+
+// NewCreateCustomImageRevisionRequestWithBody constructs an http.Request for the CreateCustomImageRevision method, with any body, and a specified content type
+func NewCreateCustomImageRevisionRequestWithBody(server string, customImage string, params *CreateCustomImageRevisionParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s/revisions", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetCustomImageRevisionRequest constructs an http.Request for the GetCustomImageRevision method
+func NewGetCustomImageRevisionRequest(server string, customImage string, revision int, params *GetCustomImageRevisionParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "revision", revision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s/revisions/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewApproveCustomImageRevisionRequest constructs an http.Request for the ApproveCustomImageRevision method
+func NewApproveCustomImageRevisionRequest(server string, customImage string, revision int, params *ApproveCustomImageRevisionParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "revision", revision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s/revisions/%s:approve", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewRejectCustomImageRevisionRequest calls the generic RejectCustomImageRevision builder with application/json body
+func NewRejectCustomImageRevisionRequest(server string, customImage string, revision int, params *RejectCustomImageRevisionParams, body RejectCustomImageRevisionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRejectCustomImageRevisionRequestWithBody(server, customImage, revision, params, "application/json", bodyReader)
+}
+
+// NewRejectCustomImageRevisionRequestWithBody constructs an http.Request for the RejectCustomImageRevision method, with any body, and a specified content type
+func NewRejectCustomImageRevisionRequestWithBody(server string, customImage string, revision int, params *RejectCustomImageRevisionParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "revision", revision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s/revisions/%s:reject", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewBuildCustomImageRequest calls the generic BuildCustomImage builder with application/json body
+func NewBuildCustomImageRequest(server string, customImage string, params *BuildCustomImageParams, body BuildCustomImageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBuildCustomImageRequestWithBody(server, customImage, params, "application/json", bodyReader)
+}
+
+// NewBuildCustomImageRequestWithBody constructs an http.Request for the BuildCustomImage method, with any body, and a specified content type
+func NewBuildCustomImageRequestWithBody(server string, customImage string, params *BuildCustomImageParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "custom_image", customImage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images/%s:build", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewRenderCustomImageSpecRequest calls the generic RenderCustomImageSpec builder with application/json body
+func NewRenderCustomImageSpecRequest(server string, params *RenderCustomImageSpecParams, body RenderCustomImageSpecJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRenderCustomImageSpecRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewRenderCustomImageSpecRequestWithBody constructs an http.Request for the RenderCustomImageSpec method, with any body, and a specified content type
+func NewRenderCustomImageSpecRequestWithBody(server string, params *RenderCustomImageSpecParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-images:render")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+		if params.IdempotencyKey != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam1)
+		}
 
 	}
 
@@ -41459,6 +43544,221 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /capability-assignments (the `SetCapabilityAssignment` operationId).
 	SetCapabilityAssignmentWithResponse(ctx context.Context, params *SetCapabilityAssignmentParams, body SetCapabilityAssignmentJSONRequestBody, reqEditors ...RequestEditorFn) (*SetCapabilityAssignmentResp, error)
 
+	// GetCustomImageBuildWithResponse 构建详情
+	//
+	// 可见范围同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /custom-image-builds/{build} (the `GetCustomImageBuild` operationId).
+	GetCustomImageBuildWithResponse(ctx context.Context, build string, params *GetCustomImageBuildParams, reqEditors ...RequestEditorFn) (*GetCustomImageBuildResp, error)
+
+	// ListCustomImagesWithResponse 自定义镜像列表
+	//
+	// 自定义镜像（PRD §9.6，D-081）。租户管理员看到全部镜像；项目管理员看到对其项目可用的租户公用镜像（只读）与所管理项目的
+	// 项目自用镜像；项目成员只看到已发布、未弃用且对所在项目可用的镜像。`project_id` 只返回该项目可用的镜像（租户公用且可用项目
+	// 包含该项目，或该项目的项目自用镜像）。错误码：`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /custom-images (the `ListCustomImages` operationId).
+	ListCustomImagesWithResponse(ctx context.Context, params *ListCustomImagesParams, reqEditors ...RequestEditorFn) (*ListCustomImagesResp, error)
+
+	// CreateCustomImageWithBodyWithResponse 新建自定义镜像
+	//
+	// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
+	// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
+	// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
+	// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
+	// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images (the `CreateCustomImage` operationId).
+	CreateCustomImageWithBodyWithResponse(ctx context.Context, params *CreateCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateCustomImageResp, error)
+
+	// CreateCustomImageWithResponse 新建自定义镜像
+	//
+	// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
+	// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
+	// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
+	// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
+	// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images (the `CreateCustomImage` operationId).
+	CreateCustomImageWithResponse(ctx context.Context, params *CreateCustomImageParams, body CreateCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCustomImageResp, error)
+
+	// DeleteCustomImageWithResponse 删除自定义镜像
+	//
+	// 删除镜像及其修订与构建记录（仓库中的产物由回收任务删除）。仍有实例使用或待切换到该镜像时返回 `IMAGE_IN_USE`
+	// （`details.instances` 为实例数）；作为项目或租户默认镜像的引用一并清除。权限同创建。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`IMAGE_IN_USE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /custom-images/{custom_image} (the `DeleteCustomImage` operationId).
+	DeleteCustomImageWithResponse(ctx context.Context, customImage string, params *DeleteCustomImageParams, reqEditors ...RequestEditorFn) (*DeleteCustomImageResp, error)
+
+	// GetCustomImageWithResponse 自定义镜像详情
+	//
+	// 不可见的镜像返回 `NOT_FOUND`（可见范围同列表）。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /custom-images/{custom_image} (the `GetCustomImage` operationId).
+	GetCustomImageWithResponse(ctx context.Context, customImage string, params *GetCustomImageParams, reqEditors ...RequestEditorFn) (*GetCustomImageResp, error)
+
+	// UpdateCustomImageWithBodyWithResponse 修改自定义镜像
+	//
+	// 修改名称、描述、可用项目（只用于租户公用镜像，整体替换）、是否随 Runtime 自动重建与在线验证设置（验证项目与所有者：
+	// 所有者必须是该项目的成员；项目自用镜像的验证项目只能是它自己的项目）。规范的修改通过新修订完成。
+	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /custom-images/{custom_image} (the `UpdateCustomImage` operationId).
+	UpdateCustomImageWithBodyWithResponse(ctx context.Context, customImage string, params *UpdateCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateCustomImageResp, error)
+
+	// UpdateCustomImageWithResponse 修改自定义镜像
+	//
+	// 修改名称、描述、可用项目（只用于租户公用镜像，整体替换）、是否随 Runtime 自动重建与在线验证设置（验证项目与所有者：
+	// 所有者必须是该项目的成员；项目自用镜像的验证项目只能是它自己的项目）。规范的修改通过新修订完成。
+	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /custom-images/{custom_image} (the `UpdateCustomImage` operationId).
+	UpdateCustomImageWithResponse(ctx context.Context, customImage string, params *UpdateCustomImageParams, body UpdateCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateCustomImageResp, error)
+
+	// ListCustomImageBuildsWithResponse 自定义镜像的构建
+	//
+	// 新的在前，游标分页。只有能管理该镜像的角色可见（租户管理员；项目自用镜像所在项目的项目管理员）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /custom-images/{custom_image}/builds (the `ListCustomImageBuilds` operationId).
+	ListCustomImageBuildsWithResponse(ctx context.Context, customImage string, params *ListCustomImageBuildsParams, reqEditors ...RequestEditorFn) (*ListCustomImageBuildsResp, error)
+
+	// ListCustomImageRevisionsWithResponse 自定义镜像的修订
+	//
+	// 新的在前，含规范与渲染出的 Dockerfile。租户管理员与能管理该镜像的项目管理员可见；项目管理员可以只读查看对其项目可用的
+	// 租户公用镜像的修订。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /custom-images/{custom_image}/revisions (the `ListCustomImageRevisions` operationId).
+	ListCustomImageRevisionsWithResponse(ctx context.Context, customImage string, params *ListCustomImageRevisionsParams, reqEditors ...RequestEditorFn) (*ListCustomImageRevisionsResp, error)
+
+	// CreateCustomImageRevisionWithBodyWithResponse 新建修订
+	//
+	// 以新规范创建不可变修订（修订号递增）。审批规则同创建镜像。与最新修订的规范相同时返回 `CONFLICT`。权限同创建。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images/{custom_image}/revisions (the `CreateCustomImageRevision` operationId).
+	CreateCustomImageRevisionWithBodyWithResponse(ctx context.Context, customImage string, params *CreateCustomImageRevisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateCustomImageRevisionResp, error)
+
+	// CreateCustomImageRevisionWithResponse 新建修订
+	//
+	// 以新规范创建不可变修订（修订号递增）。审批规则同创建镜像。与最新修订的规范相同时返回 `CONFLICT`。权限同创建。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images/{custom_image}/revisions (the `CreateCustomImageRevision` operationId).
+	CreateCustomImageRevisionWithResponse(ctx context.Context, customImage string, params *CreateCustomImageRevisionParams, body CreateCustomImageRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCustomImageRevisionResp, error)
+
+	// GetCustomImageRevisionWithResponse 修订详情
+	//
+	// 可见范围同修订列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /custom-images/{custom_image}/revisions/{revision} (the `GetCustomImageRevision` operationId).
+	GetCustomImageRevisionWithResponse(ctx context.Context, customImage string, revision int, params *GetCustomImageRevisionParams, reqEditors ...RequestEditorFn) (*GetCustomImageRevisionResp, error)
+
+	// ApproveCustomImageRevisionWithResponse 批准修订
+	//
+	// 租户管理员批准项目自用镜像的待审批修订（第 37 项）；批准后的修订可以发布。只有待审批的修订可以批准，否则返回
+	// `INVALID_STATE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:approve (the `ApproveCustomImageRevision` operationId).
+	ApproveCustomImageRevisionWithResponse(ctx context.Context, customImage string, revision int, params *ApproveCustomImageRevisionParams, reqEditors ...RequestEditorFn) (*ApproveCustomImageRevisionResp, error)
+
+	// RejectCustomImageRevisionWithBodyWithResponse 驳回修订
+	//
+	// 租户管理员驳回项目自用镜像的待审批修订，必须填写原因（1–500 字符）；驳回的修订不能构建与发布，作者需要提交新修订。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:reject (the `RejectCustomImageRevision` operationId).
+	RejectCustomImageRevisionWithBodyWithResponse(ctx context.Context, customImage string, revision int, params *RejectCustomImageRevisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RejectCustomImageRevisionResp, error)
+
+	// RejectCustomImageRevisionWithResponse 驳回修订
+	//
+	// 租户管理员驳回项目自用镜像的待审批修订，必须填写原因（1–500 字符）；驳回的修订不能构建与发布，作者需要提交新修订。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:reject (the `RejectCustomImageRevision` operationId).
+	RejectCustomImageRevisionWithResponse(ctx context.Context, customImage string, revision int, params *RejectCustomImageRevisionParams, body RejectCustomImageRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*RejectCustomImageRevisionResp, error)
+
+	// BuildCustomImageWithBodyWithResponse 构建自定义镜像
+	//
+	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
+	// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
+	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
+	// `BUILD_SERVICE_UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
+	BuildCustomImageWithBodyWithResponse(ctx context.Context, customImage string, params *BuildCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BuildCustomImageResp, error)
+
+	// BuildCustomImageWithResponse 构建自定义镜像
+	//
+	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
+	// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
+	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
+	// `BUILD_SERVICE_UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
+	BuildCustomImageWithResponse(ctx context.Context, customImage string, params *BuildCustomImageParams, body BuildCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*BuildCustomImageResp, error)
+
+	// RenderCustomImageSpecWithBodyWithResponse 校验并预览规范
+	//
+	// 校验结构化规范并返回渲染出的 Dockerfile 与环境变量脚本（不保存，供编辑界面实时预览）。规范有违规时 `valid` 为 false、
+	// `violations` 列出每一处违规、`dockerfile` 为空。只有租户管理员与项目管理员可以调用。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images:render (the `RenderCustomImageSpec` operationId).
+	RenderCustomImageSpecWithBodyWithResponse(ctx context.Context, params *RenderCustomImageSpecParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenderCustomImageSpecResp, error)
+
+	// RenderCustomImageSpecWithResponse 校验并预览规范
+	//
+	// 校验结构化规范并返回渲染出的 Dockerfile 与环境变量脚本（不保存，供编辑界面实时预览）。规范有违规时 `valid` 为 false、
+	// `violations` 列出每一处违规、`dockerfile` 为空。只有租户管理员与项目管理员可以调用。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-images:render (the `RenderCustomImageSpec` operationId).
+	RenderCustomImageSpecWithResponse(ctx context.Context, params *RenderCustomImageSpecParams, body RenderCustomImageSpecJSONRequestBody, reqEditors ...RequestEditorFn) (*RenderCustomImageSpecResp, error)
+
 	// ListDesktopReleasesWithResponse 桌面端版本列表（超级管理员）
 	//
 	// 按创建时间倒序，游标分页。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
@@ -47758,6 +50058,958 @@ func (r SetCapabilityAssignmentResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetCapabilityAssignmentResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetCustomImageBuildResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImageBuild
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetCustomImageBuildResp) GetJSON200() *CustomImageBuild {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetCustomImageBuildResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetCustomImageBuildResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetCustomImageBuildResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetCustomImageBuildResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetCustomImageBuildResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCustomImageBuildResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetCustomImageBuildResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListCustomImagesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImageList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListCustomImagesResp) GetJSON200() *CustomImageList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListCustomImagesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListCustomImagesResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListCustomImagesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListCustomImagesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListCustomImagesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListCustomImagesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateCustomImageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *CustomImage
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateCustomImageResp) GetJSON201() *CustomImage {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateCustomImageResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateCustomImageResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateCustomImageResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateCustomImageResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateCustomImageResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r CreateCustomImageResp) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateCustomImageResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateCustomImageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateCustomImageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateCustomImageResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteCustomImageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteCustomImageResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteCustomImageResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteCustomImageResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteCustomImageResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteCustomImageResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteCustomImageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteCustomImageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteCustomImageResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetCustomImageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImage
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetCustomImageResp) GetJSON200() *CustomImage {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetCustomImageResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetCustomImageResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetCustomImageResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetCustomImageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCustomImageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetCustomImageResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateCustomImageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImage
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateCustomImageResp) GetJSON200() *CustomImage {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateCustomImageResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateCustomImageResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateCustomImageResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateCustomImageResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateCustomImageResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateCustomImageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateCustomImageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateCustomImageResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListCustomImageBuildsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImageBuildList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListCustomImageBuildsResp) GetJSON200() *CustomImageBuildList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListCustomImageBuildsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListCustomImageBuildsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListCustomImageBuildsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListCustomImageBuildsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListCustomImageBuildsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListCustomImageBuildsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListCustomImageBuildsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListCustomImageBuildsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListCustomImageRevisionsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImageRevisionList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListCustomImageRevisionsResp) GetJSON200() *CustomImageRevisionList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListCustomImageRevisionsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListCustomImageRevisionsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListCustomImageRevisionsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListCustomImageRevisionsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListCustomImageRevisionsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListCustomImageRevisionsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListCustomImageRevisionsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateCustomImageRevisionResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *CustomImageRevision
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateCustomImageRevisionResp) GetJSON201() *CustomImageRevision {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateCustomImageRevisionResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateCustomImageRevisionResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateCustomImageRevisionResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateCustomImageRevisionResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateCustomImageRevisionResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateCustomImageRevisionResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateCustomImageRevisionResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateCustomImageRevisionResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateCustomImageRevisionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetCustomImageRevisionResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImageRevision
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetCustomImageRevisionResp) GetJSON200() *CustomImageRevision {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetCustomImageRevisionResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetCustomImageRevisionResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetCustomImageRevisionResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetCustomImageRevisionResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetCustomImageRevisionResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCustomImageRevisionResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetCustomImageRevisionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveCustomImageRevisionResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImageRevision
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveCustomImageRevisionResp) GetJSON200() *CustomImageRevision {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ApproveCustomImageRevisionResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ApproveCustomImageRevisionResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ApproveCustomImageRevisionResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ApproveCustomImageRevisionResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveCustomImageRevisionResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveCustomImageRevisionResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveCustomImageRevisionResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveCustomImageRevisionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RejectCustomImageRevisionResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImageRevision
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RejectCustomImageRevisionResp) GetJSON200() *CustomImageRevision {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r RejectCustomImageRevisionResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RejectCustomImageRevisionResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RejectCustomImageRevisionResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RejectCustomImageRevisionResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RejectCustomImageRevisionResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r RejectCustomImageRevisionResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RejectCustomImageRevisionResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RejectCustomImageRevisionResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RejectCustomImageRevisionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type BuildCustomImageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *CustomImageBuild
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r BuildCustomImageResp) GetJSON202() *CustomImageBuild {
+	return r.JSON202
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r BuildCustomImageResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r BuildCustomImageResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r BuildCustomImageResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r BuildCustomImageResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r BuildCustomImageResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r BuildCustomImageResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r BuildCustomImageResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BuildCustomImageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BuildCustomImageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BuildCustomImageResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RenderCustomImageSpecResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RenderCustomImageSpecResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RenderCustomImageSpecResp) GetJSON200() *RenderCustomImageSpecResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r RenderCustomImageSpecResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RenderCustomImageSpecResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RenderCustomImageSpecResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RenderCustomImageSpecResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r RenderCustomImageSpecResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RenderCustomImageSpecResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RenderCustomImageSpecResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RenderCustomImageSpecResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -65389,6 +68641,341 @@ func (c *ClientWithResponses) SetCapabilityAssignmentWithResponse(ctx context.Co
 	return ParseSetCapabilityAssignmentResp(rsp)
 }
 
+// GetCustomImageBuildWithResponse 构建详情
+//
+// 可见范围同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /custom-image-builds/{build} (the `GetCustomImageBuild` operationId).
+func (c *ClientWithResponses) GetCustomImageBuildWithResponse(ctx context.Context, build string, params *GetCustomImageBuildParams, reqEditors ...RequestEditorFn) (*GetCustomImageBuildResp, error) {
+	rsp, err := c.GetCustomImageBuild(ctx, build, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCustomImageBuildResp(rsp)
+}
+
+// ListCustomImagesWithResponse 自定义镜像列表
+//
+// 自定义镜像（PRD §9.6，D-081）。租户管理员看到全部镜像；项目管理员看到对其项目可用的租户公用镜像（只读）与所管理项目的
+// 项目自用镜像；项目成员只看到已发布、未弃用且对所在项目可用的镜像。`project_id` 只返回该项目可用的镜像（租户公用且可用项目
+// 包含该项目，或该项目的项目自用镜像）。错误码：`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /custom-images (the `ListCustomImages` operationId).
+func (c *ClientWithResponses) ListCustomImagesWithResponse(ctx context.Context, params *ListCustomImagesParams, reqEditors ...RequestEditorFn) (*ListCustomImagesResp, error) {
+	rsp, err := c.ListCustomImages(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListCustomImagesResp(rsp)
+}
+
+// CreateCustomImageWithBodyWithResponse 新建自定义镜像
+//
+// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
+// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
+// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
+// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
+// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images (the `CreateCustomImage` operationId).
+func (c *ClientWithResponses) CreateCustomImageWithBodyWithResponse(ctx context.Context, params *CreateCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateCustomImageResp, error) {
+	rsp, err := c.CreateCustomImageWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateCustomImageResp(rsp)
+}
+
+// CreateCustomImageWithResponse 新建自定义镜像
+//
+// 省略 `project_id` 为租户公用镜像（租户管理员）；指定 `project_id` 为该项目的项目自用镜像（租户管理员或该项目的项目管理员）。
+// 同时创建修订 1：平台校验结构化规范并渲染 Dockerfile（D-081）。项目自用镜像的修订默认需要租户管理员审批后才能发布
+// （租户管理员本人创建的修订直接为已批准）。`allowed_project_ids` 只用于租户公用镜像，空数组表示全部项目。
+// 受租户配额 `custom_images` 限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`
+// （`details.violations` 列出每一处违规）、`QUOTA_EXCEEDED`、`CONFLICT`（key 已存在）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images (the `CreateCustomImage` operationId).
+func (c *ClientWithResponses) CreateCustomImageWithResponse(ctx context.Context, params *CreateCustomImageParams, body CreateCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCustomImageResp, error) {
+	rsp, err := c.CreateCustomImage(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateCustomImageResp(rsp)
+}
+
+// DeleteCustomImageWithResponse 删除自定义镜像
+//
+// 删除镜像及其修订与构建记录（仓库中的产物由回收任务删除）。仍有实例使用或待切换到该镜像时返回 `IMAGE_IN_USE`
+// （`details.instances` 为实例数）；作为项目或租户默认镜像的引用一并清除。权限同创建。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`IMAGE_IN_USE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /custom-images/{custom_image} (the `DeleteCustomImage` operationId).
+func (c *ClientWithResponses) DeleteCustomImageWithResponse(ctx context.Context, customImage string, params *DeleteCustomImageParams, reqEditors ...RequestEditorFn) (*DeleteCustomImageResp, error) {
+	rsp, err := c.DeleteCustomImage(ctx, customImage, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteCustomImageResp(rsp)
+}
+
+// GetCustomImageWithResponse 自定义镜像详情
+//
+// 不可见的镜像返回 `NOT_FOUND`（可见范围同列表）。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /custom-images/{custom_image} (the `GetCustomImage` operationId).
+func (c *ClientWithResponses) GetCustomImageWithResponse(ctx context.Context, customImage string, params *GetCustomImageParams, reqEditors ...RequestEditorFn) (*GetCustomImageResp, error) {
+	rsp, err := c.GetCustomImage(ctx, customImage, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCustomImageResp(rsp)
+}
+
+// UpdateCustomImageWithBodyWithResponse 修改自定义镜像
+//
+// 修改名称、描述、可用项目（只用于租户公用镜像，整体替换）、是否随 Runtime 自动重建与在线验证设置（验证项目与所有者：
+// 所有者必须是该项目的成员；项目自用镜像的验证项目只能是它自己的项目）。规范的修改通过新修订完成。
+// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /custom-images/{custom_image} (the `UpdateCustomImage` operationId).
+func (c *ClientWithResponses) UpdateCustomImageWithBodyWithResponse(ctx context.Context, customImage string, params *UpdateCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateCustomImageResp, error) {
+	rsp, err := c.UpdateCustomImageWithBody(ctx, customImage, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateCustomImageResp(rsp)
+}
+
+// UpdateCustomImageWithResponse 修改自定义镜像
+//
+// 修改名称、描述、可用项目（只用于租户公用镜像，整体替换）、是否随 Runtime 自动重建与在线验证设置（验证项目与所有者：
+// 所有者必须是该项目的成员；项目自用镜像的验证项目只能是它自己的项目）。规范的修改通过新修订完成。
+// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /custom-images/{custom_image} (the `UpdateCustomImage` operationId).
+func (c *ClientWithResponses) UpdateCustomImageWithResponse(ctx context.Context, customImage string, params *UpdateCustomImageParams, body UpdateCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateCustomImageResp, error) {
+	rsp, err := c.UpdateCustomImage(ctx, customImage, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateCustomImageResp(rsp)
+}
+
+// ListCustomImageBuildsWithResponse 自定义镜像的构建
+//
+// 新的在前，游标分页。只有能管理该镜像的角色可见（租户管理员；项目自用镜像所在项目的项目管理员）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /custom-images/{custom_image}/builds (the `ListCustomImageBuilds` operationId).
+func (c *ClientWithResponses) ListCustomImageBuildsWithResponse(ctx context.Context, customImage string, params *ListCustomImageBuildsParams, reqEditors ...RequestEditorFn) (*ListCustomImageBuildsResp, error) {
+	rsp, err := c.ListCustomImageBuilds(ctx, customImage, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListCustomImageBuildsResp(rsp)
+}
+
+// ListCustomImageRevisionsWithResponse 自定义镜像的修订
+//
+// 新的在前，含规范与渲染出的 Dockerfile。租户管理员与能管理该镜像的项目管理员可见；项目管理员可以只读查看对其项目可用的
+// 租户公用镜像的修订。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /custom-images/{custom_image}/revisions (the `ListCustomImageRevisions` operationId).
+func (c *ClientWithResponses) ListCustomImageRevisionsWithResponse(ctx context.Context, customImage string, params *ListCustomImageRevisionsParams, reqEditors ...RequestEditorFn) (*ListCustomImageRevisionsResp, error) {
+	rsp, err := c.ListCustomImageRevisions(ctx, customImage, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListCustomImageRevisionsResp(rsp)
+}
+
+// CreateCustomImageRevisionWithBodyWithResponse 新建修订
+//
+// 以新规范创建不可变修订（修订号递增）。审批规则同创建镜像。与最新修订的规范相同时返回 `CONFLICT`。权限同创建。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images/{custom_image}/revisions (the `CreateCustomImageRevision` operationId).
+func (c *ClientWithResponses) CreateCustomImageRevisionWithBodyWithResponse(ctx context.Context, customImage string, params *CreateCustomImageRevisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateCustomImageRevisionResp, error) {
+	rsp, err := c.CreateCustomImageRevisionWithBody(ctx, customImage, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateCustomImageRevisionResp(rsp)
+}
+
+// CreateCustomImageRevisionWithResponse 新建修订
+//
+// 以新规范创建不可变修订（修订号递增）。审批规则同创建镜像。与最新修订的规范相同时返回 `CONFLICT`。权限同创建。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_SPEC_INVALID`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images/{custom_image}/revisions (the `CreateCustomImageRevision` operationId).
+func (c *ClientWithResponses) CreateCustomImageRevisionWithResponse(ctx context.Context, customImage string, params *CreateCustomImageRevisionParams, body CreateCustomImageRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCustomImageRevisionResp, error) {
+	rsp, err := c.CreateCustomImageRevision(ctx, customImage, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateCustomImageRevisionResp(rsp)
+}
+
+// GetCustomImageRevisionWithResponse 修订详情
+//
+// 可见范围同修订列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /custom-images/{custom_image}/revisions/{revision} (the `GetCustomImageRevision` operationId).
+func (c *ClientWithResponses) GetCustomImageRevisionWithResponse(ctx context.Context, customImage string, revision int, params *GetCustomImageRevisionParams, reqEditors ...RequestEditorFn) (*GetCustomImageRevisionResp, error) {
+	rsp, err := c.GetCustomImageRevision(ctx, customImage, revision, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCustomImageRevisionResp(rsp)
+}
+
+// ApproveCustomImageRevisionWithResponse 批准修订
+//
+// 租户管理员批准项目自用镜像的待审批修订（第 37 项）；批准后的修订可以发布。只有待审批的修订可以批准，否则返回
+// `INVALID_STATE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:approve (the `ApproveCustomImageRevision` operationId).
+func (c *ClientWithResponses) ApproveCustomImageRevisionWithResponse(ctx context.Context, customImage string, revision int, params *ApproveCustomImageRevisionParams, reqEditors ...RequestEditorFn) (*ApproveCustomImageRevisionResp, error) {
+	rsp, err := c.ApproveCustomImageRevision(ctx, customImage, revision, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveCustomImageRevisionResp(rsp)
+}
+
+// RejectCustomImageRevisionWithBodyWithResponse 驳回修订
+//
+// 租户管理员驳回项目自用镜像的待审批修订，必须填写原因（1–500 字符）；驳回的修订不能构建与发布，作者需要提交新修订。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:reject (the `RejectCustomImageRevision` operationId).
+func (c *ClientWithResponses) RejectCustomImageRevisionWithBodyWithResponse(ctx context.Context, customImage string, revision int, params *RejectCustomImageRevisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RejectCustomImageRevisionResp, error) {
+	rsp, err := c.RejectCustomImageRevisionWithBody(ctx, customImage, revision, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRejectCustomImageRevisionResp(rsp)
+}
+
+// RejectCustomImageRevisionWithResponse 驳回修订
+//
+// 租户管理员驳回项目自用镜像的待审批修订，必须填写原因（1–500 字符）；驳回的修订不能构建与发布，作者需要提交新修订。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images/{custom_image}/revisions/{revision}:reject (the `RejectCustomImageRevision` operationId).
+func (c *ClientWithResponses) RejectCustomImageRevisionWithResponse(ctx context.Context, customImage string, revision int, params *RejectCustomImageRevisionParams, body RejectCustomImageRevisionJSONRequestBody, reqEditors ...RequestEditorFn) (*RejectCustomImageRevisionResp, error) {
+	rsp, err := c.RejectCustomImageRevision(ctx, customImage, revision, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRejectCustomImageRevisionResp(rsp)
+}
+
+// BuildCustomImageWithBodyWithResponse 构建自定义镜像
+//
+// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
+// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
+// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
+// `BUILD_SERVICE_UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
+func (c *ClientWithResponses) BuildCustomImageWithBodyWithResponse(ctx context.Context, customImage string, params *BuildCustomImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BuildCustomImageResp, error) {
+	rsp, err := c.BuildCustomImageWithBody(ctx, customImage, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBuildCustomImageResp(rsp)
+}
+
+// BuildCustomImageWithResponse 构建自定义镜像
+//
+// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
+// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
+// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
+// `BUILD_SERVICE_UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images/{custom_image}:build (the `BuildCustomImage` operationId).
+func (c *ClientWithResponses) BuildCustomImageWithResponse(ctx context.Context, customImage string, params *BuildCustomImageParams, body BuildCustomImageJSONRequestBody, reqEditors ...RequestEditorFn) (*BuildCustomImageResp, error) {
+	rsp, err := c.BuildCustomImage(ctx, customImage, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBuildCustomImageResp(rsp)
+}
+
+// RenderCustomImageSpecWithBodyWithResponse 校验并预览规范
+//
+// 校验结构化规范并返回渲染出的 Dockerfile 与环境变量脚本（不保存，供编辑界面实时预览）。规范有违规时 `valid` 为 false、
+// `violations` 列出每一处违规、`dockerfile` 为空。只有租户管理员与项目管理员可以调用。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images:render (the `RenderCustomImageSpec` operationId).
+func (c *ClientWithResponses) RenderCustomImageSpecWithBodyWithResponse(ctx context.Context, params *RenderCustomImageSpecParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenderCustomImageSpecResp, error) {
+	rsp, err := c.RenderCustomImageSpecWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenderCustomImageSpecResp(rsp)
+}
+
+// RenderCustomImageSpecWithResponse 校验并预览规范
+//
+// 校验结构化规范并返回渲染出的 Dockerfile 与环境变量脚本（不保存，供编辑界面实时预览）。规范有违规时 `valid` 为 false、
+// `violations` 列出每一处违规、`dockerfile` 为空。只有租户管理员与项目管理员可以调用。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-images:render (the `RenderCustomImageSpec` operationId).
+func (c *ClientWithResponses) RenderCustomImageSpecWithResponse(ctx context.Context, params *RenderCustomImageSpecParams, body RenderCustomImageSpecJSONRequestBody, reqEditors ...RequestEditorFn) (*RenderCustomImageSpecResp, error) {
+	rsp, err := c.RenderCustomImageSpec(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenderCustomImageSpecResp(rsp)
+}
+
 // ListDesktopReleasesWithResponse 桌面端版本列表（超级管理员）
 //
 // 按创建时间倒序，游标分页。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
@@ -73088,6 +76675,751 @@ func ParseSetCapabilityAssignmentResp(rsp *http.Response) (*SetCapabilityAssignm
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetCustomImageBuildResp parses an HTTP response from a GetCustomImageBuildWithResponse call
+func ParseGetCustomImageBuildResp(rsp *http.Response) (*GetCustomImageBuildResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetCustomImageBuildResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImageBuild
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListCustomImagesResp parses an HTTP response from a ListCustomImagesWithResponse call
+func ParseListCustomImagesResp(rsp *http.Response) (*ListCustomImagesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListCustomImagesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImageList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateCustomImageResp parses an HTTP response from a CreateCustomImageWithResponse call
+func ParseCreateCustomImageResp(rsp *http.Response) (*CreateCustomImageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateCustomImageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest CustomImage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteCustomImageResp parses an HTTP response from a DeleteCustomImageWithResponse call
+func ParseDeleteCustomImageResp(rsp *http.Response) (*DeleteCustomImageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteCustomImageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetCustomImageResp parses an HTTP response from a GetCustomImageWithResponse call
+func ParseGetCustomImageResp(rsp *http.Response) (*GetCustomImageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetCustomImageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateCustomImageResp parses an HTTP response from a UpdateCustomImageWithResponse call
+func ParseUpdateCustomImageResp(rsp *http.Response) (*UpdateCustomImageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateCustomImageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListCustomImageBuildsResp parses an HTTP response from a ListCustomImageBuildsWithResponse call
+func ParseListCustomImageBuildsResp(rsp *http.Response) (*ListCustomImageBuildsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListCustomImageBuildsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImageBuildList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListCustomImageRevisionsResp parses an HTTP response from a ListCustomImageRevisionsWithResponse call
+func ParseListCustomImageRevisionsResp(rsp *http.Response) (*ListCustomImageRevisionsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListCustomImageRevisionsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImageRevisionList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateCustomImageRevisionResp parses an HTTP response from a CreateCustomImageRevisionWithResponse call
+func ParseCreateCustomImageRevisionResp(rsp *http.Response) (*CreateCustomImageRevisionResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateCustomImageRevisionResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest CustomImageRevision
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetCustomImageRevisionResp parses an HTTP response from a GetCustomImageRevisionWithResponse call
+func ParseGetCustomImageRevisionResp(rsp *http.Response) (*GetCustomImageRevisionResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetCustomImageRevisionResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImageRevision
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveCustomImageRevisionResp parses an HTTP response from a ApproveCustomImageRevisionWithResponse call
+func ParseApproveCustomImageRevisionResp(rsp *http.Response) (*ApproveCustomImageRevisionResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveCustomImageRevisionResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImageRevision
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRejectCustomImageRevisionResp parses an HTTP response from a RejectCustomImageRevisionWithResponse call
+func ParseRejectCustomImageRevisionResp(rsp *http.Response) (*RejectCustomImageRevisionResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RejectCustomImageRevisionResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImageRevision
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseBuildCustomImageResp parses an HTTP response from a BuildCustomImageWithResponse call
+func ParseBuildCustomImageResp(rsp *http.Response) (*BuildCustomImageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BuildCustomImageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest CustomImageBuild
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRenderCustomImageSpecResp parses an HTTP response from a RenderCustomImageSpecWithResponse call
+func ParseRenderCustomImageSpecResp(rsp *http.Response) (*RenderCustomImageSpecResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RenderCustomImageSpecResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RenderCustomImageSpecResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

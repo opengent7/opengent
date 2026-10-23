@@ -17,6 +17,7 @@ type resources struct {
 	Branding          *BrandingResource
 	BreakGlass        *BreakGlassResource
 	Capabilities      *CapabilitiesResource
+	CustomImages      *CustomImagesResource
 	DesktopReleases   *DesktopReleasesResource
 	Domains           *DomainsResource
 	Egress            *EgressResource
@@ -56,6 +57,7 @@ func newResources(c *Client) resources {
 		Branding:          &BrandingResource{c: c},
 		BreakGlass:        &BreakGlassResource{c: c},
 		Capabilities:      &CapabilitiesResource{c: c},
+		CustomImages:      &CustomImagesResource{c: c},
 		DesktopReleases:   &DesktopReleasesResource{c: c},
 		Domains:           &DomainsResource{c: c},
 		Egress:            &EgressResource{c: c},
@@ -689,6 +691,174 @@ func (r *CapabilitiesResource) SetAssignment(ctx context.Context, body gen.SetCa
 // SetInstance 调用 setInstanceCapabilities（PATCH /instances/{instance}/capabilities）。
 func (r *CapabilitiesResource) SetInstance(ctx context.Context, instance string, body gen.SetInstanceCapabilitiesJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceCapabilityList, error) {
 	resp, err := r.c.raw.SetInstanceCapabilitiesWithResponse(ctx, instance, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// CustomImagesResource 是 CustomImages 命名空间的接口。
+type CustomImagesResource struct{ c *Client }
+
+// ApproveRevision 调用 approveCustomImageRevision（POST /custom-images/{custom_image}/revisions/{revision}:approve）。
+func (r *CustomImagesResource) ApproveRevision(ctx context.Context, customImage string, revision int, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevision, error) {
+	resp, err := r.c.raw.ApproveCustomImageRevisionWithResponse(ctx, customImage, revision, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// Build 调用 buildCustomImage（POST /custom-images/{custom_image}:build）。
+func (r *CustomImagesResource) Build(ctx context.Context, customImage string, body gen.BuildCustomImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
+	resp, err := r.c.raw.BuildCustomImageWithResponse(ctx, customImage, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON202, nil
+}
+
+// Create 调用 createCustomImage（POST /custom-images）。
+func (r *CustomImagesResource) Create(ctx context.Context, body gen.CreateCustomImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
+	resp, err := r.c.raw.CreateCustomImageWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// CreateRevision 调用 createCustomImageRevision（POST /custom-images/{custom_image}/revisions）。
+func (r *CustomImagesResource) CreateRevision(ctx context.Context, customImage string, body gen.CreateCustomImageRevisionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevision, error) {
+	resp, err := r.c.raw.CreateCustomImageRevisionWithResponse(ctx, customImage, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// Delete 调用 deleteCustomImage（DELETE /custom-images/{custom_image}）。
+func (r *CustomImagesResource) Delete(ctx context.Context, customImage string, reqEditors ...gen.RequestEditorFn) error {
+	resp, err := r.c.raw.DeleteCustomImageWithResponse(ctx, customImage, nil, reqEditors...)
+	if err != nil {
+		return err
+	}
+	return checkResponse(resp.HTTPResponse, resp.Body)
+}
+
+// Get 调用 getCustomImage（GET /custom-images/{custom_image}）。
+func (r *CustomImagesResource) Get(ctx context.Context, customImage string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
+	resp, err := r.c.raw.GetCustomImageWithResponse(ctx, customImage, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetBuild 调用 getCustomImageBuild（GET /custom-image-builds/{build}）。
+func (r *CustomImagesResource) GetBuild(ctx context.Context, build string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
+	resp, err := r.c.raw.GetCustomImageBuildWithResponse(ctx, build, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetRevision 调用 getCustomImageRevision（GET /custom-images/{custom_image}/revisions/{revision}）。
+func (r *CustomImagesResource) GetRevision(ctx context.Context, customImage string, revision int, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevision, error) {
+	resp, err := r.c.raw.GetCustomImageRevisionWithResponse(ctx, customImage, revision, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// List 调用 listCustomImages（GET /custom-images）。
+func (r *CustomImagesResource) List(ctx context.Context, params *gen.ListCustomImagesParams, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageList, error) {
+	resp, err := r.c.raw.ListCustomImagesWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListBuilds 调用 listCustomImageBuilds（GET /custom-images/{custom_image}/builds）。
+func (r *CustomImagesResource) ListBuilds(ctx context.Context, customImage string, params *gen.ListCustomImageBuildsParams, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuildList, error) {
+	resp, err := r.c.raw.ListCustomImageBuildsWithResponse(ctx, customImage, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListRevisions 调用 listCustomImageRevisions（GET /custom-images/{custom_image}/revisions）。
+func (r *CustomImagesResource) ListRevisions(ctx context.Context, customImage string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevisionList, error) {
+	resp, err := r.c.raw.ListCustomImageRevisionsWithResponse(ctx, customImage, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// RejectRevision 调用 rejectCustomImageRevision（POST /custom-images/{custom_image}/revisions/{revision}:reject）。
+func (r *CustomImagesResource) RejectRevision(ctx context.Context, customImage string, revision int, body gen.RejectCustomImageRevisionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevision, error) {
+	resp, err := r.c.raw.RejectCustomImageRevisionWithResponse(ctx, customImage, revision, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// RenderSpec 调用 renderCustomImageSpec（POST /custom-images:render）。
+func (r *CustomImagesResource) RenderSpec(ctx context.Context, body gen.RenderCustomImageSpecJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RenderCustomImageSpecResult, error) {
+	resp, err := r.c.raw.RenderCustomImageSpecWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// Update 调用 updateCustomImage（PATCH /custom-images/{custom_image}）。
+func (r *CustomImagesResource) Update(ctx context.Context, customImage string, body gen.UpdateCustomImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
+	resp, err := r.c.raw.UpdateCustomImageWithResponse(ctx, customImage, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3484,12 +3654,14 @@ var operationTable = map[string]struct {
 	"allowMcpServerEgress":                   {"POST", "/mcp-servers/{mcp_server}/egress:allow", true},
 	"approveAgentPluginVersion":              {"POST", "/agent-plugins/{plugin}/versions/{version}:approve", true},
 	"approveBreakGlassGrant":                 {"POST", "/break-glass-grants/{grant}:approve", true},
+	"approveCustomImageRevision":             {"POST", "/custom-images/{custom_image}/revisions/{revision}:approve", true},
 	"approveEgressRuleRequest":               {"POST", "/egress-rule-requests/{egress_request}:approve", true},
 	"approveSignupRequest":                   {"POST", "/signup-requests/{signup_request}:approve", true},
 	"archiveInstance":                        {"POST", "/instances/{instance}:archive", true},
 	"archiveProject":                         {"POST", "/projects/{project}:archive", true},
 	"blockAgentVersion":                      {"POST", "/agents/{agent}/versions/{version}:block", true},
 	"blockRuntime":                           {"POST", "/runtimes/{runtime_version}:block", true},
+	"buildCustomImage":                       {"POST", "/custom-images/{custom_image}:build", true},
 	"cancelRuntimeRollout":                   {"POST", "/runtime-rollouts/{rollout}:cancel", true},
 	"changeMyPassword":                       {"PUT", "/me/password", true},
 	"changeTenantPlan":                       {"POST", "/tenants/{tenant}:change-plan", true},
@@ -3500,6 +3672,8 @@ var operationTable = map[string]struct {
 	"createAgentPluginVersion":               {"POST", "/agent-plugins/{plugin}/versions", true},
 	"createAgentVersion":                     {"POST", "/agents/{agent}/versions", true},
 	"createBreakGlassGrant":                  {"POST", "/instances/{instance}/break-glass-grants", true},
+	"createCustomImage":                      {"POST", "/custom-images", true},
+	"createCustomImageRevision":              {"POST", "/custom-images/{custom_image}/revisions", true},
 	"createDesktopRelease":                   {"POST", "/desktop-releases", true},
 	"createEgressRule":                       {"POST", "/egress-rules", true},
 	"createEgressRuleRequest":                {"POST", "/egress-rule-requests", true},
@@ -3533,6 +3707,7 @@ var operationTable = map[string]struct {
 	"createTenantBrandAsset":                 {"POST", "/tenants/{tenant}/brand-assets", true},
 	"createTenantDomain":                     {"POST", "/tenant-domains", true},
 	"deleteAgentPlugin":                      {"DELETE", "/agent-plugins/{plugin}", true},
+	"deleteCustomImage":                      {"DELETE", "/custom-images/{custom_image}", true},
 	"deleteEgressRule":                       {"DELETE", "/egress-rules/{rule}", true},
 	"deleteInstance":                         {"DELETE", "/instances/{instance}", true},
 	"deleteInstanceClass":                    {"DELETE", "/instance-classes/{class}", true},
@@ -3567,6 +3742,9 @@ var operationTable = map[string]struct {
 	"getAgentPluginEgress":                   {"GET", "/agent-plugins/{plugin}/egress", false},
 	"getBrandAsset":                          {"GET", "/brand-assets/{asset}", false},
 	"getBreakGlassGrant":                     {"GET", "/break-glass-grants/{grant}", false},
+	"getCustomImage":                         {"GET", "/custom-images/{custom_image}", false},
+	"getCustomImageBuild":                    {"GET", "/custom-image-builds/{build}", false},
+	"getCustomImageRevision":                 {"GET", "/custom-images/{custom_image}/revisions/{revision}", false},
 	"getDailyUsage":                          {"GET", "/usage/daily", false},
 	"getDesktopReleasePolicy":                {"GET", "/desktop-releases/policy", false},
 	"getEffectiveLifecyclePolicy":            {"GET", "/lifecycle-policies:effective", false},
@@ -3620,6 +3798,9 @@ var operationTable = map[string]struct {
 	"listAvailablePlans":                     {"GET", "/tenants/{tenant}/available-plans", false},
 	"listBreakGlassGrants":                   {"GET", "/break-glass-grants", false},
 	"listCapabilityAssignments":              {"GET", "/capability-assignments", false},
+	"listCustomImageBuilds":                  {"GET", "/custom-images/{custom_image}/builds", false},
+	"listCustomImageRevisions":               {"GET", "/custom-images/{custom_image}/revisions", false},
+	"listCustomImages":                       {"GET", "/custom-images", false},
 	"listDesktopReleases":                    {"GET", "/desktop-releases", false},
 	"listEgressBlocks":                       {"GET", "/egress-blocks", false},
 	"listEgressPresets":                      {"GET", "/egress-presets", false},
@@ -3686,9 +3867,11 @@ var operationTable = map[string]struct {
 	"putTenantSSO":                           {"PUT", "/tenants/{tenant}/sso", true},
 	"rebuildInstance":                        {"POST", "/instances/{instance}:rebuild", true},
 	"refreshToken":                           {"POST", "/auth/refresh", false},
+	"rejectCustomImageRevision":              {"POST", "/custom-images/{custom_image}/revisions/{revision}:reject", true},
 	"rejectEgressRuleRequest":                {"POST", "/egress-rule-requests/{egress_request}:reject", true},
 	"rejectSignupRequest":                    {"POST", "/signup-requests/{signup_request}:reject", true},
 	"removeProjectMember":                    {"DELETE", "/projects/{project}/members/{user}", true},
+	"renderCustomImageSpec":                  {"POST", "/custom-images:render", true},
 	"restartInstance":                        {"POST", "/instances/{instance}:restart", true},
 	"restoreInstance":                        {"POST", "/instances/{instance}:restore", true},
 	"restoreTenant":                          {"POST", "/tenants/{tenant}:restore", true},
@@ -3731,6 +3914,7 @@ var operationTable = map[string]struct {
 	"unpinInstance":                          {"POST", "/instances/{instance}:unpin", true},
 	"updateAgent":                            {"PATCH", "/agents/{agent}", true},
 	"updateAgentPlugin":                      {"PATCH", "/agent-plugins/{plugin}", true},
+	"updateCustomImage":                      {"PATCH", "/custom-images/{custom_image}", true},
 	"updateDesktopReleasePolicy":             {"PUT", "/desktop-releases/policy/{channel}", true},
 	"updateInstance":                         {"PATCH", "/instances/{instance}", true},
 	"updateInstanceClass":                    {"PUT", "/instance-classes/{class}", true},

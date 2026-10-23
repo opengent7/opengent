@@ -95,28 +95,27 @@ func TestWithTxCommitAndRollback(t *testing.T) {
 	}
 }
 
-// seed 在平台作用域内创建两个租户、一个跨两个租户的用户，以及每个租户一个项目。
+// seed 在平台作用域内创建两个租户、一个跨两个租户的用户，以及每个租户一个项目。租户与项目用只列出必需列的 SQL 插入
+// （不用 sqlc 的 RETURNING *），迁移测试在较早的版本上调用时不受之后新增列的影响。
 func seed(t *testing.T, s *Store) (tenantA, tenantB, user string) {
 	t.Helper()
 	ctx := context.Background()
 	tenantA, tenantB, user = ids.New(ids.Tenant), ids.New(ids.Tenant), ids.New(ids.User)
-	err := s.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+	err := s.WithScopeTx(ctx, Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: user, Email: "u@example.com", Name: "U"}); err != nil {
 			return err
 		}
 		for i, tid := range []string{tenantA, tenantB} {
 			slug := []string{"tenant-a", "tenant-b"}[i]
-			if _, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
-				ID: tid, Name: slug, Slug: slug, PlanID: "pln_default", DefaultLocale: "zh-CN", DefaultTimezone: "Asia/Shanghai",
-			}); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO tenants (id, name, slug, plan_id, default_locale, default_timezone)
+				VALUES ($1, $2, $2, 'pln_default', 'zh-CN', 'Asia/Shanghai')`, tid, slug); err != nil {
 				return err
 			}
 			if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{TenantID: tid, UserID: user, Role: "member"}); err != nil {
 				return err
 			}
-			if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{
-				ID: ids.New(ids.Project), TenantID: tid, Name: "default", Slug: "default",
-			}); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO projects (id, tenant_id, name, slug) VALUES ($1, $2, 'default', 'default')`,
+				ids.New(ids.Project), tid); err != nil {
 				return err
 			}
 		}
