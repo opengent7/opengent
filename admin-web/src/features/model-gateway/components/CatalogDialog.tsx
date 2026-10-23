@@ -37,6 +37,7 @@ import {
   modelGatewayKeys,
   type Protocol,
   PROTOCOLS,
+  type UpstreamModel,
 } from "~/features/model-gateway/api";
 import { UpstreamModelPicker } from "~/features/model-gateway/components/UpstreamModelPicker";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
@@ -48,6 +49,8 @@ type CatalogDialogProps = {
   tenant: string;
   provider: GatewayProvider;
   initial: CatalogEntry | null;
+  /** 新建时预填的上游模型（模型同步列出的"上游有、目录没有"），保存前仍可修改。 */
+  prefill?: UpstreamModel;
   onClose: () => void;
 };
 
@@ -73,7 +76,7 @@ const PRICE_LABEL = {
  * 发布后端模型到模型目录。`backend_model` 与 `backend_route_ref`（外部平台的分组 / 通道）是条目的身份，创建后不能修改。
  * 新建时可以"从上游获取"模型列表并选择后端模型（UpstreamModelPicker）。
  */
-export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDialogProps) {
+export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: CatalogDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);
   const external = provider.provider_kind === "external_connector";
@@ -127,12 +130,16 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
-      backend_model: initial?.backend_model ?? "",
+      backend_model: initial?.backend_model ?? prefill?.id ?? "",
       backend_route_ref: initial?.backend_route_ref ?? "",
       model_slug: initial?.model_slug ?? "",
-      display_name: initial?.display_name ?? "",
+      display_name: initial?.display_name ?? prefill?.display_name?.slice(0, 128) ?? "",
       protocols: initial?.protocols ?? defaultProtocols(provider),
-      context_tokens: initial?.context_tokens ? String(initial.context_tokens) : "",
+      context_tokens: initial?.context_tokens
+        ? String(initial.context_tokens)
+        : prefill?.context_tokens
+          ? String(prefill.context_tokens)
+          : "",
       enabled: initial?.enabled ?? true,
       price_enabled: initial?.price !== undefined,
       input: initial?.price?.input_per_mtok ?? "",

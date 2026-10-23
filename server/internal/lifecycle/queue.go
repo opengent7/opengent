@@ -143,6 +143,23 @@ func (UsageRollupArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+// ModelSyncSweepInterval 是检查到期模型同步的间隔；每个连接的同步间隔由配置 model_gateway.model_sync_interval 决定
+// （按上次尝试时间判断到期，重启不会提前或漏掉同步）。
+const ModelSyncSweepInterval = 10 * time.Minute
+
+// ModelSyncSweepArgs 是模型目录定期同步的周期任务（M6 L，由 River 的选主节点放入）。
+type ModelSyncSweepArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (ModelSyncSweepArgs) Kind() string { return "model_sync_sweep" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试，下一个周期会再次检查。
+func (ModelSyncSweepArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
 // CapabilitySyncInterval 是短暂故障耗尽重试后的全量对账间隔。
 const CapabilitySyncInterval = 15 * time.Minute
 
@@ -307,6 +324,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
 	river.AddWorker(ws, &capabilitySyncWorker{c: c})
+	river.AddWorker(ws, &modelSyncSweepWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -353,6 +371,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			river.PeriodicInterval(UsageRollupInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return UsageRollupArgs{}, nil },
 			&river.PeriodicJobOpts{RunOnStart: true},
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(ModelSyncSweepInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return ModelSyncSweepArgs{}, nil },
+			nil,
 		)}
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), cfg)
@@ -479,6 +501,23 @@ func (w *usageRollupWorker) Work(ctx context.Context, _ *river.Job[UsageRollupAr
 
 func (w *usageRollupWorker) Timeout(*river.Job[UsageRollupArgs]) time.Duration {
 	return 10 * time.Minute
+}
+
+type modelSyncSweepWorker struct {
+	river.WorkerDefaults[ModelSyncSweepArgs]
+	c *Controller
+}
+
+func (w *modelSyncSweepWorker) Work(ctx context.Context, _ *river.Job[ModelSyncSweepArgs]) error {
+	if w.c.modelSync == nil {
+		return nil
+	}
+	return w.c.modelSync.SweepModelSync(ctx, timeNow())
+}
+
+// Timeout 覆盖一批（最多 50 个连接，每个经 Gateway 读取最多 10 秒）。
+func (w *modelSyncSweepWorker) Timeout(*river.Job[ModelSyncSweepArgs]) time.Duration {
+	return 15 * time.Minute
 }
 
 // NewInsertOnlyQueue 创建只写入任务、不执行任务的队列：供不运行控制器的进程（Gateway 访问唤醒）在事务中放入操作，

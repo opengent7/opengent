@@ -27,6 +27,8 @@ const EXTERNAL: GatewayProvider = {
   external_scope_ref: "",
   status: "active",
   allowed_project_ids: [],
+  model_sync: "off",
+  auto_disable_missing: false,
   created_at: "2026-10-21T08:00:00Z",
   updated_at: "2026-10-21T08:00:00Z",
 };
@@ -78,6 +80,8 @@ it("requires the inference URL and credential for an external connection", async
         name: "CLIProxy 研发",
         status: "active",
         allowed_project_ids: [],
+        model_sync: "off",
+        auto_disable_missing: false,
         inference_base_url: "https://cpa.example.com",
         inference_api_key: "cpa-inference-key",
         management_base_url: undefined,
@@ -110,6 +114,8 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
         conversion: undefined,
         status: "active",
         allowed_project_ids: [],
+        model_sync: "off",
+        auto_disable_missing: false,
         inference_base_url: undefined,
         inference_api_key: undefined,
         management_base_url: undefined,
@@ -196,4 +202,21 @@ it("explains a referenced connection conflict by error code", async () => {
     ),
   ).toBeVisible();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it("turns on periodic model sync and auto-disable for a connection", async () => {
+  const user = userEvent.setup();
+  const { update } = setup(EXTERNAL);
+  const dialog = within(await screen.findByRole("dialog"));
+  const periodic = dialog.getByRole("switch", { name: "定期同步上游模型列表" });
+  const autoDisable = dialog.getByRole("switch", { name: "上游下线的模型自动停用" });
+  expect(periodic).not.toBeChecked();
+  expect(autoDisable).not.toBeChecked();
+  await user.click(periodic);
+  await user.click(autoDisable);
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  expect(update.mock.calls[0]![0].body).toEqual(
+    expect.objectContaining({ model_sync: "on", auto_disable_missing: true }),
+  );
 });

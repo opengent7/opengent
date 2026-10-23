@@ -87,6 +87,9 @@ from .create_model_gateway_provider_request import CreateModelGatewayProviderReq
 from .create_model_gateway_provider_request_conversion import (
     CreateModelGatewayProviderRequestConversion,
 )
+from .create_model_gateway_provider_request_model_sync import (
+    CreateModelGatewayProviderRequestModelSync,
+)
 from .create_model_gateway_provider_request_plugin_key import (
     CreateModelGatewayProviderRequestPluginKey,
 )
@@ -280,6 +283,7 @@ from .mcp_stdio_install_type import McpStdioInstallType
 from .me import Me
 from .member_quota import MemberQuota
 from .model_catalog_entry import ModelCatalogEntry
+from .model_catalog_entry_disabled_reason import ModelCatalogEntryDisabledReason
 from .model_catalog_entry_list import ModelCatalogEntryList
 from .model_catalog_entry_protocols_item import ModelCatalogEntryProtocolsItem
 from .model_catalog_entry_source import ModelCatalogEntrySource
@@ -292,15 +296,23 @@ from .model_gateway_connection_test_result import ModelGatewayConnectionTestResu
 from .model_gateway_connection_test_result_error_class import (
     ModelGatewayConnectionTestResultErrorClass,
 )
+from .model_gateway_model_sync import ModelGatewayModelSync
+from .model_gateway_model_sync_auto_disable_skipped import (
+    ModelGatewayModelSyncAutoDisableSkipped,
+)
+from .model_gateway_model_sync_model_sync import ModelGatewayModelSyncModelSync
 from .model_gateway_provider import ModelGatewayProvider
 from .model_gateway_provider_conversion import ModelGatewayProviderConversion
 from .model_gateway_provider_list import ModelGatewayProviderList
+from .model_gateway_provider_model_sync import ModelGatewayProviderModelSync
 from .model_gateway_provider_plugin_key import ModelGatewayProviderPluginKey
 from .model_gateway_provider_provider_kind import ModelGatewayProviderProviderKind
 from .model_gateway_provider_status import ModelGatewayProviderStatus
 from .model_gateway_provider_upstream_provider import (
     ModelGatewayProviderUpstreamProvider,
 )
+from .model_gateway_sync_disabled_entry import ModelGatewaySyncDisabledEntry
+from .model_gateway_sync_result import ModelGatewaySyncResult
 from .model_gateway_upstream_model import ModelGatewayUpstreamModel
 from .model_gateway_upstream_model_list import ModelGatewayUpstreamModelList
 from .model_gateway_upstream_model_list_error_class import (
@@ -537,6 +549,9 @@ from .update_model_gateway_provider_request import UpdateModelGatewayProviderReq
 from .update_model_gateway_provider_request_conversion import (
     UpdateModelGatewayProviderRequestConversion,
 )
+from .update_model_gateway_provider_request_model_sync import (
+    UpdateModelGatewayProviderRequestModelSync,
+)
 from .update_model_gateway_provider_request_status import (
     UpdateModelGatewayProviderRequestStatus,
 )
@@ -661,6 +676,7 @@ __all__ = (
     "CreateModelGatewayAccountRequestStatus",
     "CreateModelGatewayProviderRequest",
     "CreateModelGatewayProviderRequestConversion",
+    "CreateModelGatewayProviderRequestModelSync",
     "CreateModelGatewayProviderRequestPluginKey",
     "CreateModelGatewayProviderRequestStatus",
     "CreateModelGatewayProviderRequestUpstreamProvider",
@@ -833,6 +849,7 @@ __all__ = (
     "Me",
     "MemberQuota",
     "ModelCatalogEntry",
+    "ModelCatalogEntryDisabledReason",
     "ModelCatalogEntryList",
     "ModelCatalogEntryProtocolsItem",
     "ModelCatalogEntrySource",
@@ -843,13 +860,19 @@ __all__ = (
     "ModelGatewayAccountStatus",
     "ModelGatewayConnectionTestResult",
     "ModelGatewayConnectionTestResultErrorClass",
+    "ModelGatewayModelSync",
+    "ModelGatewayModelSyncAutoDisableSkipped",
+    "ModelGatewayModelSyncModelSync",
     "ModelGatewayProvider",
     "ModelGatewayProviderConversion",
     "ModelGatewayProviderList",
+    "ModelGatewayProviderModelSync",
     "ModelGatewayProviderPluginKey",
     "ModelGatewayProviderProviderKind",
     "ModelGatewayProviderStatus",
     "ModelGatewayProviderUpstreamProvider",
+    "ModelGatewaySyncDisabledEntry",
+    "ModelGatewaySyncResult",
     "ModelGatewayUpstreamModel",
     "ModelGatewayUpstreamModelList",
     "ModelGatewayUpstreamModelListErrorClass",
@@ -1070,6 +1093,7 @@ __all__ = (
     "UpdateModelGatewayAccountRequestStatus",
     "UpdateModelGatewayProviderRequest",
     "UpdateModelGatewayProviderRequestConversion",
+    "UpdateModelGatewayProviderRequestModelSync",
     "UpdateModelGatewayProviderRequestStatus",
     "UpdateModelProviderRequest",
     "UpdateModelProviderRequestCredentialMode",

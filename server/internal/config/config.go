@@ -65,6 +65,8 @@ type ServerModelGateway struct {
 	Enabled bool `koanf:"enabled"`
 	// AttemptUnknownAfter 是模型网关尝试保持 dispatching 多久后标为 unknown，默认 1 小时，最短 5 分钟。
 	AttemptUnknownAfter time.Duration `koanf:"attempt_unknown_after"`
+	// ModelSyncInterval 是开启了定期同步的连接读取上游模型列表的间隔，默认 6 小时，最短 1 小时。
+	ModelSyncInterval time.Duration `koanf:"model_sync_interval"`
 }
 
 // Agents 是经审核的 ACP Agent 的制品来源（D-074）。
@@ -314,6 +316,7 @@ var serverDefaults = map[string]any{
 	"agents.npm_registry":                 "https://registry.npmjs.org/",
 	"model_gateway.enabled":               false,
 	"model_gateway.attempt_unknown_after": "1h",
+	"model_gateway.model_sync_interval":   "6h",
 	"signup.rate_limit":                   10,
 	"auth.native_redirect_uris":           []string{"opengent://auth/callback"},
 	"http.public_url":                     "http://localhost:8080",
@@ -664,6 +667,9 @@ func (c *Server) Validate() error {
 	}
 	if c.ModelGateway.AttemptUnknownAfter < 5*time.Minute {
 		errs = append(errs, errors.New("model_gateway.attempt_unknown_after must be at least 5m"))
+	}
+	if c.ModelGateway.ModelSyncInterval < time.Hour {
+		errs = append(errs, errors.New("model_gateway.model_sync_interval must be at least 1h"))
 	}
 	switch c.Mode {
 	case ModeDevelopment:

@@ -11,11 +11,56 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const autoDisableModelCatalogEntry = `-- name: AutoDisableModelCatalogEntry :one
+UPDATE model_catalog_entries
+SET enabled = false, disabled_reason = 'upstream_missing', disabled_at = $1, updated_at = now()
+WHERE tenant_id = $2 AND provider_id = $3 AND id = $4 AND enabled
+RETURNING id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at
+`
+
+type AutoDisableModelCatalogEntryParams struct {
+	DisabledAt pgtype.Timestamptz
+	TenantID   string
+	ProviderID string
+	ID         string
+}
+
+// 上游已没有该模型时自动停用目录条目（只处理仍启用的条目）。
+func (q *Queries) AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisableModelCatalogEntryParams) (ModelCatalogEntry, error) {
+	row := q.db.QueryRow(ctx, autoDisableModelCatalogEntry,
+		arg.DisabledAt,
+		arg.TenantID,
+		arg.ProviderID,
+		arg.ID,
+	)
+	var i ModelCatalogEntry
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProviderID,
+		&i.BackendModel,
+		&i.BackendRouteRef,
+		&i.ModelSlug,
+		&i.DisplayName,
+		&i.Protocols,
+		&i.ContextTokens,
+		&i.PriceSnapshot,
+		&i.Source,
+		&i.Enabled,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DisabledReason,
+		&i.DisabledAt,
+	)
+	return i, err
+}
+
 const createModelCatalogEntry = `-- name: CreateModelCatalogEntry :one
 INSERT INTO model_catalog_entries (id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name,
                                    protocols, context_tokens, source, enabled, created_by, price_snapshot)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at
+RETURNING id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at
 `
 
 type CreateModelCatalogEntryParams struct {
@@ -67,6 +112,8 @@ func (q *Queries) CreateModelCatalogEntry(ctx context.Context, arg CreateModelCa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DisabledReason,
+		&i.DisabledAt,
 	)
 	return i, err
 }
@@ -131,9 +178,9 @@ const createModelGatewayProvider = `-- name: CreateModelGatewayProvider :one
 INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider,
                                      upstream_base_url, backend_version, inference_base_url, inference_secret_id,
                                      management_base_url, management_secret_id, external_scope_ref, status,
-                                     allowed_project_ids, created_by, conversion)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion
+                                     allowed_project_ids, created_by, conversion, model_sync, auto_disable_missing)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated
 `
 
 type CreateModelGatewayProviderParams struct {
@@ -155,6 +202,8 @@ type CreateModelGatewayProviderParams struct {
 	AllowedProjectIds  []string
 	CreatedBy          pgtype.Text
 	Conversion         string
+	ModelSync          string
+	AutoDisableMissing bool
 }
 
 func (q *Queries) CreateModelGatewayProvider(ctx context.Context, arg CreateModelGatewayProviderParams) (ModelGatewayProvider, error) {
@@ -177,6 +226,8 @@ func (q *Queries) CreateModelGatewayProvider(ctx context.Context, arg CreateMode
 		arg.AllowedProjectIds,
 		arg.CreatedBy,
 		arg.Conversion,
+		arg.ModelSync,
+		arg.AutoDisableMissing,
 	)
 	var i ModelGatewayProvider
 	err := row.Scan(
@@ -200,6 +251,13 @@ func (q *Queries) CreateModelGatewayProvider(ctx context.Context, arg CreateMode
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Conversion,
+		&i.ModelSync,
+		&i.AutoDisableMissing,
+		&i.LastSyncedAt,
+		&i.LastSyncResult,
+		&i.LastSyncModels,
+		&i.LastSyncModelsAt,
+		&i.LastSyncTruncated,
 	)
 	return i, err
 }
@@ -329,7 +387,7 @@ func (q *Queries) DeleteModelGatewaySecret(ctx context.Context, arg DeleteModelG
 }
 
 const findModelCatalogEntry = `-- name: FindModelCatalogEntry :one
-SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at FROM model_catalog_entries
+SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4
 `
 
@@ -365,12 +423,14 @@ func (q *Queries) FindModelCatalogEntry(ctx context.Context, arg FindModelCatalo
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DisabledReason,
+		&i.DisabledAt,
 	)
 	return i, err
 }
 
 const getModelCatalogEntry = `-- name: GetModelCatalogEntry :one
-SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2 AND id = $3
+SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2 AND id = $3
 `
 
 type GetModelCatalogEntryParams struct {
@@ -398,6 +458,8 @@ func (q *Queries) GetModelCatalogEntry(ctx context.Context, arg GetModelCatalogE
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DisabledReason,
+		&i.DisabledAt,
 	)
 	return i, err
 }
@@ -444,7 +506,7 @@ func (q *Queries) GetModelGatewayAccount(ctx context.Context, arg GetModelGatewa
 }
 
 const getModelGatewayProvider = `-- name: GetModelGatewayProvider :one
-SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2
 `
 
 type GetModelGatewayProviderParams struct {
@@ -476,12 +538,19 @@ func (q *Queries) GetModelGatewayProvider(ctx context.Context, arg GetModelGatew
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Conversion,
+		&i.ModelSync,
+		&i.AutoDisableMissing,
+		&i.LastSyncedAt,
+		&i.LastSyncResult,
+		&i.LastSyncModels,
+		&i.LastSyncModelsAt,
+		&i.LastSyncTruncated,
 	)
 	return i, err
 }
 
 const getModelGatewayProviderForUpdate = `-- name: GetModelGatewayProviderForUpdate :one
-SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetModelGatewayProviderForUpdateParams struct {
@@ -513,6 +582,13 @@ func (q *Queries) GetModelGatewayProviderForUpdate(ctx context.Context, arg GetM
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Conversion,
+		&i.ModelSync,
+		&i.AutoDisableMissing,
+		&i.LastSyncedAt,
+		&i.LastSyncResult,
+		&i.LastSyncModels,
+		&i.LastSyncModelsAt,
+		&i.LastSyncTruncated,
 	)
 	return i, err
 }
@@ -533,8 +609,77 @@ func (q *Queries) GetModelGatewaySecretLast4(ctx context.Context, arg GetModelGa
 	return last4, err
 }
 
+const listDueModelSyncProviders = `-- name: ListDueModelSyncProviders :many
+SELECT tenant_id, id FROM model_gateway_providers
+WHERE model_sync = 'on' AND status = 'active'
+  AND (last_synced_at IS NULL OR last_synced_at <= $1::timestamptz)
+ORDER BY last_synced_at NULLS FIRST, id
+LIMIT $2
+`
+
+type ListDueModelSyncProvidersParams struct {
+	DueBefore pgtype.Timestamptz
+	PageLimit int32
+}
+
+type ListDueModelSyncProvidersRow struct {
+	TenantID string
+	ID       string
+}
+
+// 到期的定期同步（平台作用域，跨租户）：开启同步、连接启用、从未同步或上次尝试早于 due_before。
+func (q *Queries) ListDueModelSyncProviders(ctx context.Context, arg ListDueModelSyncProvidersParams) ([]ListDueModelSyncProvidersRow, error) {
+	rows, err := q.db.Query(ctx, listDueModelSyncProviders, arg.DueBefore, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDueModelSyncProvidersRow{}
+	for rows.Next() {
+		var i ListDueModelSyncProvidersRow
+		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelCatalogBackendModels = `-- name: ListModelCatalogBackendModels :many
+SELECT DISTINCT backend_model FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2
+`
+
+type ListModelCatalogBackendModelsParams struct {
+	TenantID   string
+	ProviderID string
+}
+
+// 连接的目录中已有的后端模型（计算"上游有、目录没有"）。
+func (q *Queries) ListModelCatalogBackendModels(ctx context.Context, arg ListModelCatalogBackendModelsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listModelCatalogBackendModels, arg.TenantID, arg.ProviderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var backend_model string
+		if err := rows.Scan(&backend_model); err != nil {
+			return nil, err
+		}
+		items = append(items, backend_model)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listModelCatalogEntries = `-- name: ListModelCatalogEntries :many
-SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at FROM model_catalog_entries
+SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = $2
   AND ($3::timestamptz IS NULL
        OR (created_at, id) > ($3::timestamptz, $4::text))
@@ -580,6 +725,55 @@ func (q *Queries) ListModelCatalogEntries(ctx context.Context, arg ListModelCata
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DisabledReason,
+			&i.DisabledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelCatalogEntriesForSync = `-- name: ListModelCatalogEntriesForSync :many
+SELECT id, backend_model, model_slug, enabled, disabled_reason FROM model_catalog_entries
+WHERE tenant_id = $1 AND provider_id = $2
+ORDER BY created_at, id
+FOR UPDATE
+`
+
+type ListModelCatalogEntriesForSyncParams struct {
+	TenantID   string
+	ProviderID string
+}
+
+type ListModelCatalogEntriesForSyncRow struct {
+	ID             string
+	BackendModel   string
+	ModelSlug      string
+	Enabled        bool
+	DisabledReason string
+}
+
+// 同步比对用的目录条目（锁定，避免与管理员的修改交错）。
+func (q *Queries) ListModelCatalogEntriesForSync(ctx context.Context, arg ListModelCatalogEntriesForSyncParams) ([]ListModelCatalogEntriesForSyncRow, error) {
+	rows, err := q.db.Query(ctx, listModelCatalogEntriesForSync, arg.TenantID, arg.ProviderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelCatalogEntriesForSyncRow{}
+	for rows.Next() {
+		var i ListModelCatalogEntriesForSyncRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.BackendModel,
+			&i.ModelSlug,
+			&i.Enabled,
+			&i.DisabledReason,
 		); err != nil {
 			return nil, err
 		}
@@ -688,7 +882,7 @@ func (q *Queries) ListModelGatewayAccounts(ctx context.Context, arg ListModelGat
 
 const listModelGatewayProviders = `-- name: ListModelGatewayProviders :many
 
-SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion FROM model_gateway_providers
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated FROM model_gateway_providers
 WHERE tenant_id = $1
   AND ($2::timestamptz IS NULL
        OR (created_at, id) > ($2::timestamptz, $3::text))
@@ -738,6 +932,13 @@ func (q *Queries) ListModelGatewayProviders(ctx context.Context, arg ListModelGa
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Conversion,
+			&i.ModelSync,
+			&i.AutoDisableMissing,
+			&i.LastSyncedAt,
+			&i.LastSyncResult,
+			&i.LastSyncModels,
+			&i.LastSyncModelsAt,
+			&i.LastSyncTruncated,
 		); err != nil {
 			return nil, err
 		}
@@ -808,6 +1009,69 @@ func (q *Queries) ModelGatewayProviderInUse(ctx context.Context, arg ModelGatewa
 	return exists, err
 }
 
+const recordModelGatewayProviderSync = `-- name: RecordModelGatewayProviderSync :one
+UPDATE model_gateway_providers
+SET last_synced_at = $1,
+    last_sync_result = $2,
+    last_sync_models = coalesce($3::jsonb, last_sync_models),
+    last_sync_models_at = CASE WHEN $3::jsonb IS NULL THEN last_sync_models_at ELSE $1 END,
+    last_sync_truncated = CASE WHEN $3::jsonb IS NULL THEN last_sync_truncated ELSE $4::boolean END
+WHERE tenant_id = $5 AND id = $6
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated
+`
+
+type RecordModelGatewayProviderSyncParams struct {
+	SyncedAt  pgtype.Timestamptz
+	Result    string
+	Models    []byte
+	Truncated bool
+	TenantID  string
+	ID        string
+}
+
+// 记录一次同步尝试。models 为空（失败）时保留上一次成功读取的模型列表与时间。
+func (q *Queries) RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error) {
+	row := q.db.QueryRow(ctx, recordModelGatewayProviderSync,
+		arg.SyncedAt,
+		arg.Result,
+		arg.Models,
+		arg.Truncated,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i ModelGatewayProvider
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.PluginKey,
+		&i.PluginVersion,
+		&i.ProviderKind,
+		&i.Name,
+		&i.UpstreamProvider,
+		&i.UpstreamBaseUrl,
+		&i.BackendVersion,
+		&i.InferenceBaseUrl,
+		&i.InferenceSecretID,
+		&i.ManagementBaseUrl,
+		&i.ManagementSecretID,
+		&i.ExternalScopeRef,
+		&i.Status,
+		&i.AllowedProjectIds,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Conversion,
+		&i.ModelSync,
+		&i.AutoDisableMissing,
+		&i.LastSyncedAt,
+		&i.LastSyncResult,
+		&i.LastSyncModels,
+		&i.LastSyncModelsAt,
+		&i.LastSyncTruncated,
+	)
+	return i, err
+}
+
 const rotateModelGatewaySecret = `-- name: RotateModelGatewaySecret :one
 UPDATE secrets SET value_enc = $1, last4 = $2, updated_at = now()
 WHERE tenant_id = $3 AND id = $4 AND purpose = $5
@@ -860,10 +1124,13 @@ SET model_slug = $1,
     protocols = $3::text[],
     context_tokens = $4,
     enabled = $5,
+    -- 启用时清除停用原因（自动停用的条目由管理员手工启用）。
+    disabled_reason = CASE WHEN $5::boolean THEN '' ELSE disabled_reason END,
+    disabled_at = CASE WHEN $5::boolean THEN NULL ELSE disabled_at END,
     price_snapshot = $6,
     updated_at = now()
 WHERE tenant_id = $7 AND provider_id = $8 AND id = $9
-RETURNING id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at
+RETURNING id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at
 `
 
 type UpdateModelCatalogEntryParams struct {
@@ -908,6 +1175,8 @@ func (q *Queries) UpdateModelCatalogEntry(ctx context.Context, arg UpdateModelCa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DisabledReason,
+		&i.DisabledAt,
 	)
 	return i, err
 }
@@ -980,9 +1249,11 @@ SET name = $1,
     external_scope_ref = $9,
     status = $10,
     allowed_project_ids = $11::text[],
+    model_sync = $12,
+    auto_disable_missing = $13,
     updated_at = now()
-WHERE tenant_id = $12 AND id = $13
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion
+WHERE tenant_id = $14 AND id = $15
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated
 `
 
 type UpdateModelGatewayProviderParams struct {
@@ -997,6 +1268,8 @@ type UpdateModelGatewayProviderParams struct {
 	ExternalScopeRef   string
 	Status             string
 	AllowedProjectIds  []string
+	ModelSync          string
+	AutoDisableMissing bool
 	TenantID           string
 	ID                 string
 }
@@ -1015,6 +1288,8 @@ func (q *Queries) UpdateModelGatewayProvider(ctx context.Context, arg UpdateMode
 		arg.ExternalScopeRef,
 		arg.Status,
 		arg.AllowedProjectIds,
+		arg.ModelSync,
+		arg.AutoDisableMissing,
 		arg.TenantID,
 		arg.ID,
 	)
@@ -1040,6 +1315,13 @@ func (q *Queries) UpdateModelGatewayProvider(ctx context.Context, arg UpdateMode
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Conversion,
+		&i.ModelSync,
+		&i.AutoDisableMissing,
+		&i.LastSyncedAt,
+		&i.LastSyncResult,
+		&i.LastSyncModels,
+		&i.LastSyncModelsAt,
+		&i.LastSyncTruncated,
 	)
 	return i, err
 }

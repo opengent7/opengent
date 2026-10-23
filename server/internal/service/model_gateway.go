@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/notify"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
@@ -30,6 +33,11 @@ type ModelGatewayService struct {
 	audit  *audit.Recorder
 	box    *secret.Box
 	tester ModelConnectionTester
+	// 模型目录定期同步（WithModelSync）。
+	notifier     *notify.Notifier
+	clock        clock.Clock
+	syncInterval time.Duration
+	logger       *slog.Logger
 }
 
 // NewModelGatewayService 创建 ModelGatewayService。
@@ -310,6 +318,9 @@ type GatewayProviderInput struct {
 	ExternalScopeRef            *string
 	Status                      *string
 	AllowedProjectIDs           *[]string
+	// ModelSync 与 AutoDisableMissing 是模型目录的定期同步与"上游已下线自动停用"。
+	ModelSync          *string
+	AutoDisableMissing *bool
 }
 
 func validKeys(in GatewayProviderInput) error {
@@ -322,6 +333,11 @@ func validKeys(in GatewayProviderInput) error {
 	}
 	if in.Status != nil {
 		if err := domain.ValidateGatewayStatus(*in.Status); err != nil {
+			return gatewayFieldErr(err)
+		}
+	}
+	if in.ModelSync != nil {
+		if err := domain.ValidateModelSync(*in.ModelSync); err != nil {
 			return gatewayFieldErr(err)
 		}
 	}
@@ -404,6 +420,9 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	}
 	status := domain.GatewayStatusActive
 	assign(&status, in.Status)
+	modelSync := domain.ModelSyncOff
+	assign(&modelSync, in.ModelSync)
+	autoDisable := in.AutoDisableMissing != nil && *in.AutoDisableMissing
 	var out *GatewayProvider
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		allowed := []string{}
@@ -434,6 +453,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			InferenceBaseUrl: spec.InferenceBaseURL, InferenceSecretID: inferenceSecret, ManagementBaseUrl: spec.ManagementBaseURL,
 			ManagementSecretID: managementSecret, ExternalScopeRef: spec.ExternalScopeRef, Status: status,
 			AllowedProjectIds: allowed, CreatedBy: text(userID), Conversion: spec.Conversion,
+			ModelSync: modelSync, AutoDisableMissing: autoDisable,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "a model gateway provider with this name already exists").WithDetails(map[string]any{"field": "name"})
@@ -448,6 +468,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				"upstream_base_url": spec.UpstreamBaseURL, "inference_base_url": spec.InferenceBaseURL,
 				"management_base_url": spec.ManagementBaseURL, "external_scope_ref": spec.ExternalScopeRef, "status": status,
 				"allowed_project_ids": allowed, "inference_key_set": inferenceSecret.Valid, "management_key_set": managementSecret.Valid,
+				"model_sync": modelSync, "auto_disable_missing": autoDisable,
 			},
 		}); err != nil {
 			return err
@@ -506,12 +527,21 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		}
 		status := cur.Status
 		assign(&status, in.Status)
+		modelSync := cur.ModelSync
+		assign(&modelSync, in.ModelSync)
+		autoDisable := cur.AutoDisableMissing
+		if in.AutoDisableMissing != nil {
+			autoDisable = *in.AutoDisableMissing
+		}
 		changed := map[string]any{}
+		if autoDisable != cur.AutoDisableMissing {
+			changed["auto_disable_missing"] = autoDisable
+		}
 		for k, v := range map[string][2]string{
 			"name": {cur.Name, spec.Name}, "conversion": {cur.Conversion, spec.Conversion}, "upstream_base_url": {cur.UpstreamBaseUrl, spec.UpstreamBaseURL},
 			"backend_version": {cur.BackendVersion, spec.BackendVersion}, "inference_base_url": {cur.InferenceBaseUrl, spec.InferenceBaseURL},
 			"management_base_url": {cur.ManagementBaseUrl, spec.ManagementBaseURL}, "external_scope_ref": {cur.ExternalScopeRef, spec.ExternalScopeRef},
-			"status": {cur.Status, status},
+			"status": {cur.Status, status}, "model_sync": {cur.ModelSync, modelSync},
 		} {
 			if v[0] != v[1] {
 				changed[k] = v[1]
@@ -547,6 +577,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			TenantID: tenantID, ID: id, Name: spec.Name, Conversion: spec.Conversion, UpstreamBaseUrl: spec.UpstreamBaseURL, BackendVersion: spec.BackendVersion,
 			InferenceBaseUrl: spec.InferenceBaseURL, InferenceSecretID: inferenceSecret, ManagementBaseUrl: spec.ManagementBaseURL,
 			ManagementSecretID: managementSecret, ExternalScopeRef: spec.ExternalScopeRef, Status: status, AllowedProjectIds: allowed,
+			ModelSync: modelSync, AutoDisableMissing: autoDisable,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "a model gateway provider with this name already exists").WithDetails(map[string]any{"field": "name"})

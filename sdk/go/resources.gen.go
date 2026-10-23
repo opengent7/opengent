@@ -1817,6 +1817,18 @@ func (r *ModelGatewayResource) GetProvider(ctx context.Context, provider gen.Mod
 	return resp.JSON200, nil
 }
 
+// GetProviderModelSync 调用 getModelGatewayProviderModelSync（GET /model-gateway/providers/{provider}/model-sync）。
+func (r *ModelGatewayResource) GetProviderModelSync(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayModelSync, error) {
+	resp, err := r.c.raw.GetModelGatewayProviderModelSyncWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListAccounts 调用 listModelGatewayAccounts（GET /model-gateway/providers/{provider}/accounts）。
 func (r *ModelGatewayResource) ListAccounts(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.ListModelGatewayAccountsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccountList, error) {
 	resp, err := r.c.raw.ListModelGatewayAccountsWithResponse(ctx, provider, params, reqEditors...)
@@ -1856,6 +1868,18 @@ func (r *ModelGatewayResource) ListProviderUpstreamModels(ctx context.Context, p
 // ListProviders 调用 listModelGatewayProviders（GET /model-gateway/providers）。
 func (r *ModelGatewayResource) ListProviders(ctx context.Context, params *gen.ListModelGatewayProvidersParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderList, error) {
 	resp, err := r.c.raw.ListModelGatewayProvidersWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// SyncProviderModels 调用 syncModelGatewayProviderModels（POST /model-gateway/providers/{provider}:sync-models）。
+func (r *ModelGatewayResource) SyncProviderModels(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayModelSync, error) {
+	resp, err := r.c.raw.SyncModelGatewayProviderModelsWithResponse(ctx, provider, nil, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3535,6 +3559,7 @@ var operationTable = map[string]struct {
 	"getModelCatalogEntry":                   {"GET", "/model-gateway/providers/{provider}/models/{model}", false},
 	"getModelGatewayAccount":                 {"GET", "/model-gateway/providers/{provider}/accounts/{account}", false},
 	"getModelGatewayProvider":                {"GET", "/model-gateway/providers/{provider}", false},
+	"getModelGatewayProviderModelSync":       {"GET", "/model-gateway/providers/{provider}/model-sync", false},
 	"getModelProvider":                       {"GET", "/model-providers/{provider}", false},
 	"getModelRouteGroup":                     {"GET", "/model-route-groups/{route_group}", false},
 	"getModelRouteGroupRevision":             {"GET", "/model-route-groups/{route_group}/revisions/{revision}", false},
@@ -3670,6 +3695,7 @@ var operationTable = map[string]struct {
 	"stopInstance":                           {"POST", "/instances/{instance}:stop", true},
 	"streamEvents":                           {"GET", "/events/stream", false},
 	"suspendTenant":                          {"POST", "/tenants/{tenant}:suspend", true},
+	"syncModelGatewayProviderModels":         {"POST", "/model-gateway/providers/{provider}:sync-models", true},
 	"testModelGatewayProvider":               {"POST", "/model-gateway/providers/{provider}:test", true},
 	"testTenantSSO":                          {"POST", "/tenants/{tenant}/sso:test", true},
 	"transferInstance":                       {"POST", "/instances/{instance}:transfer", true},

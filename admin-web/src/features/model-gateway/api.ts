@@ -10,6 +10,8 @@ export type ConnectionTestResult = components["schemas"]["ModelGatewayConnection
 export type UpstreamModelList = components["schemas"]["ModelGatewayUpstreamModelList"];
 export type UpstreamModel = components["schemas"]["ModelGatewayUpstreamModel"];
 export type CatalogEntry = components["schemas"]["ModelCatalogEntry"];
+export type ModelSync = components["schemas"]["ModelGatewayModelSync"];
+export type SyncResult = components["schemas"]["ModelGatewaySyncResult"];
 export type RouteGroup = components["schemas"]["ModelRouteGroup"];
 export type RouteMember = components["schemas"]["ModelRouteMember"];
 export type RouteMemberInput = components["schemas"]["ModelRouteMemberInput"];
@@ -56,6 +58,9 @@ export const modelGatewayKeys = {
     [...modelGatewayKeys.all(tenant), "accounts", provider] as const,
   models: (tenant: string, provider: string) =>
     [...modelGatewayKeys.all(tenant), "models", provider] as const,
+  /** 在模型目录之下：目录变化（添加、停用）时一并失效"上游有、目录没有"。 */
+  modelSync: (tenant: string, provider: string) =>
+    [...modelGatewayKeys.models(tenant, provider), "sync"] as const,
   routeGroups: (tenant: string) => [...modelGatewayKeys.all(tenant), "route-groups"] as const,
   routeGroup: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "route-group", id] as const,
@@ -117,6 +122,13 @@ export const allCatalogEntriesQuery = (tenant: string, provider: string) =>
           query: { page_size: 200, page_token },
         }),
       ),
+  });
+
+/** 连接的模型同步状态（上次同步与"上游有、目录没有"，服务端实时计算，不调用上游）。 */
+export const modelSyncQuery = (tenant: string, provider: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.modelSync(tenant, provider),
+    queryFn: () => api.modelGateway.getProviderModelSync({ path: { provider } }),
   });
 
 export const routeGroupsPageQuery = (tenant: string, cursor?: string) =>

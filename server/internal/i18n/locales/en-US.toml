@@ -428,3 +428,8 @@ other = """Hello,
 
 The read-only share of "{{.Instance}}" has expired. Ask the owner to share it again if needed.
 """
+
+[notification.model_catalog_auto_disabled.title]
+other = "Model catalog entries disabled: {{.Provider}}"
+[notification.model_catalog_auto_disabled.body]
+other = "Model sync found that the upstream of connection \"{{.Provider}}\" no longer offers {{.Count}} model(s) ({{.Models}}). The matching catalog entries were disabled and no longer receive traffic. They are not re-enabled automatically if the upstream offers them again; review and enable them in the connection's details."

@@ -185,9 +185,18 @@ type Controller struct {
 	runtimeRollout      RuntimeRolloutSweeper
 	egress              EgressSyncer
 	usage               UsageRoller
+	modelSync           ModelSyncSweeper
 	caps                CapabilitySource
 	hibernateGrace      func(context.Context, sqlc.AgentInstance) (time.Duration, error)
 }
+
+// ModelSyncSweeper 同步到期的模型网关连接的上游模型列表（M6 L，由 service 层实现）。
+type ModelSyncSweeper interface {
+	SweepModelSync(ctx context.Context, now time.Time) error
+}
+
+// SetModelSyncSweeper 设置模型目录定期同步（应用组装时注入）。
+func (c *Controller) SetModelSyncSweeper(s ModelSyncSweeper) { c.modelSync = s }
 
 // UsageRoller 把原始用量事件按小时汇总（G7，由 service 层实现）。
 type UsageRoller interface {

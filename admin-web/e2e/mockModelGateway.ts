@@ -49,6 +49,8 @@ export function nativeProvider(over: Partial<Provider> = {}): Provider {
     external_scope_ref: "",
     status: "active",
     allowed_project_ids: [],
+    model_sync: "off",
+    auto_disable_missing: false,
     created_at: NOW,
     updated_at: NOW,
     ...over,
@@ -209,6 +211,8 @@ export async function mockModelGateway(
         backend_version: String(b.backend_version ?? ""),
         status: (b.status as Provider["status"]) ?? "active",
         allowed_project_ids: (b.allowed_project_ids as string[]) ?? [],
+        model_sync: b.model_sync === "on" ? "on" : "off",
+        auto_disable_missing: b.auto_disable_missing === true,
       });
       state.providers.push(p);
       return json(201, p);
@@ -216,6 +220,16 @@ export async function mockModelGateway(
     if ((m = /^GET \/model-gateway\/providers\/([^/]+)$/.exec(key))) {
       const p = state.providers.find((x) => x.id === m![1]);
       return p ? json(200, p) : notFound();
+    }
+    if ((m = /^GET \/model-gateway\/providers\/([^/]+)\/model-sync$/.exec(key))) {
+      const p = state.providers.find((x) => x.id === m![1]);
+      if (!p) return notFound();
+      return json(200, {
+        model_sync: p.model_sync,
+        auto_disable_missing: p.auto_disable_missing,
+        truncated: false,
+        addable: [],
+      });
     }
     if ((m = /^(GET|POST) \/model-gateway\/providers\/([^/]+)\/accounts$/.exec(key))) {
       const pid = m[2]!;

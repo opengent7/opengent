@@ -3,6 +3,9 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
@@ -20,6 +23,8 @@ type ModelGatewayService interface {
 	DeleteProvider(ctx context.Context, id string) error
 	TestProvider(ctx context.Context, id string) (gateway.ConnectionTestResult, error)
 	ListUpstreamModels(ctx context.Context, id string) (gateway.ModelDiscoveryResult, error)
+	SyncModels(ctx context.Context, id string) (*service.ModelSyncView, error)
+	GetModelSync(ctx context.Context, id string) (*service.ModelSyncView, error)
 	ListAccounts(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[*service.GatewayAccount], error)
 	GetAccount(ctx context.Context, providerID, id string) (*service.GatewayAccount, error)
 	CreateAccount(ctx context.Context, providerID string, in service.GatewayAccountInput) (*service.GatewayAccount, error)
@@ -79,6 +84,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 		UpstreamBaseURL: b.UpstreamBaseUrl, BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
 		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
+		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
 	})
 	if err != nil {
 		return nil, err
@@ -105,6 +111,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 		Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl, BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
 		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
+		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
 	})
 	if err != nil {
 		return nil, err
@@ -167,6 +174,56 @@ func upstreamModelsDTO(r gateway.ModelDiscoveryResult) gen.ModelGatewayUpstreamM
 			class = gen.ModelGatewayUpstreamModelListErrorClassInternal
 		}
 		out.ErrorClass = &class
+	}
+	return out
+}
+
+// SyncModelGatewayProviderModels 立即同步连接的上游模型列表，返回本次结果。
+func (a *API) SyncModelGatewayProviderModels(ctx context.Context, req gen.SyncModelGatewayProviderModelsRequestObject) (gen.SyncModelGatewayProviderModelsResponseObject, error) {
+	v, err := a.ModelGateway.SyncModels(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	return gen.SyncModelGatewayProviderModels200JSONResponse(modelSyncDTO(v)), nil
+}
+
+// GetModelGatewayProviderModelSync 返回连接的模型同步状态。
+func (a *API) GetModelGatewayProviderModelSync(ctx context.Context, req gen.GetModelGatewayProviderModelSyncRequestObject) (gen.GetModelGatewayProviderModelSyncResponseObject, error) {
+	v, err := a.ModelGateway.GetModelSync(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelGatewayProviderModelSync200JSONResponse(modelSyncDTO(v)), nil
+}
+
+// syncResult maps a stored sync result; "" (never synced) is nil.
+func syncResult(r string) *gen.ModelGatewaySyncResult {
+	if r == "" {
+		return nil
+	}
+	v := gen.ModelGatewaySyncResult(r)
+	if !v.Valid() {
+		v = gen.ModelGatewaySyncResultInternal
+	}
+	return &v
+}
+
+func modelSyncDTO(v *service.ModelSyncView) gen.ModelGatewayModelSync {
+	out := gen.ModelGatewayModelSync{
+		ModelSync: gen.ModelGatewayModelSyncModelSync(v.ModelSync), AutoDisableMissing: v.AutoDisableMissing,
+		LastSyncedAt: v.LastSyncedAt, Result: syncResult(v.Result), ModelsCheckedAt: v.ModelsCheckedAt, Truncated: v.Truncated,
+		Addable: upstreamModelsDTO(gateway.ModelDiscoveryResult{Models: v.Addable}).Items,
+	}
+	if v.Disabled != nil {
+		entries := make([]gen.ModelGatewaySyncDisabledEntry, 0, len(v.Disabled))
+		for _, d := range v.Disabled {
+			entries = append(entries, gen.ModelGatewaySyncDisabledEntry{Id: d.ID, BackendModel: d.BackendModel, ModelSlug: d.ModelSlug})
+		}
+		out.DisabledEntries = &entries
+	}
+	if v.Skipped != "" {
+		skipped := gen.ModelGatewayModelSyncAutoDisableSkipped(v.Skipped)
+		out.AutoDisableSkipped = &skipped
 	}
 	return out
 }
@@ -308,7 +365,17 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		InferenceKeyLast4: p.InferenceKeyLast4, ManagementBaseUrl: p.ManagementBaseUrl, ManagementKeyLast4: p.ManagementKeyLast4,
 		ExternalScopeRef: p.ExternalScopeRef, Status: gen.ModelGatewayProviderStatus(p.Status),
 		AllowedProjectIds: nonNil(p.AllowedProjectIds), CreatedAt: p.CreatedAt.Time.UTC(), UpdatedAt: p.UpdatedAt.Time.UTC(),
+		ModelSync: gen.ModelGatewayProviderModelSync(p.ModelSync), AutoDisableMissing: p.AutoDisableMissing,
+		LastSyncedAt: utcPtr(p.LastSyncedAt), LastSyncResult: syncResult(p.LastSyncResult),
 	}
+}
+
+func utcPtr(t pgtype.Timestamptz) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	v := t.Time.UTC()
+	return &v
 }
 
 func accountLimitsIn(in *gen.ModelGatewayAccountLimits) *domain.AccountLimits {
@@ -338,6 +405,10 @@ func catalogEntryDTO(e sqlc.ModelCatalogEntry) gen.ModelCatalogEntry {
 		Id: e.ID, ProviderId: e.ProviderID, BackendModel: e.BackendModel, BackendRouteRef: e.BackendRouteRef, ModelSlug: e.ModelSlug,
 		DisplayName: e.DisplayName, Protocols: typed[gen.ModelCatalogEntryProtocols](e.Protocols),
 		Source: gen.ModelCatalogEntrySource(e.Source), Enabled: e.Enabled, CreatedAt: e.CreatedAt.Time.UTC(), UpdatedAt: e.UpdatedAt.Time.UTC(),
+	}
+	if e.DisabledReason != "" && !e.Enabled {
+		reason := gen.ModelCatalogEntryDisabledReason(e.DisabledReason)
+		out.DisabledReason, out.DisabledAt = &reason, utcPtr(e.DisabledAt)
 	}
 	if e.ContextTokens.Valid {
 		n := int64(e.ContextTokens.Int32)

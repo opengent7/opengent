@@ -21,7 +21,7 @@ import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { formatNumber } from "~/lib/format";
+import { formatDateTime, formatNumber } from "~/lib/format";
 
 type CatalogTableProps = { tenant: string; provider: GatewayProvider };
 
@@ -101,7 +101,16 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
       id: "enabled",
       header: t("modelGateway:models.fields.status"),
       cell: ({ row }) => (
-        <StatusBadge kind="catalogEntry" status={row.original.enabled ? "enabled" : "disabled"} />
+        <div className="flex flex-col items-start gap-1">
+          <StatusBadge kind="catalogEntry" status={row.original.enabled ? "enabled" : "disabled"} />
+          {!row.original.enabled && row.original.disabled_reason ? (
+            <span className="text-xs text-muted-foreground" data-testid="catalog-disabled-reason">
+              {t(`modelGateway:models.disabledReasons.${row.original.disabled_reason}`, {
+                time: row.original.disabled_at ? formatDateTime(row.original.disabled_at) : "",
+              })}
+            </span>
+          ) : null}
+        </div>
       ),
     },
     {

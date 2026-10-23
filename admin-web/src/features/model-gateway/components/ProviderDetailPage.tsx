@@ -16,13 +16,16 @@ import {
   type GatewayProvider,
   gatewayProviderQuery,
   modelGatewayKeys,
+  type UpstreamModel,
 } from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { AccountsTable } from "~/features/model-gateway/components/AccountsTable";
+import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
 import { CatalogTable } from "~/features/model-gateway/components/CatalogTable";
 import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
+import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -66,6 +69,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   const query = useQuery(gatewayProviderQuery(tenant, providerId));
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [adding, setAdding] = useState<UpstreamModel | null>(null);
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const remove = useApiMutation({
     mutationFn: () => api.modelGateway.deleteProvider({ path: { provider: providerId } }),
@@ -116,6 +120,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
       </div>
       <ConnectorCompatNotice pluginKey={p.plugin_key} />
       <ProviderInfo tenant={tenant} provider={p} />
+      <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
       <Tabs value={tab} onValueChange={(v) => onTabChange(v as ProviderTab)}>
         <TabsList>
           {PROVIDER_TABS.map((x) => (
@@ -133,6 +138,16 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
       </Tabs>
       {editing ? (
         <ProviderDialog tenant={tenant} initial={p} onClose={() => setEditing(false)} />
+      ) : null}
+      {adding ? (
+        <CatalogDialog
+          key={adding.id}
+          tenant={tenant}
+          provider={p}
+          initial={null}
+          prefill={adding}
+          onClose={() => setAdding(null)}
+        />
       ) : null}
       <ConfirmDialog
         open={deleting}
