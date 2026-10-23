@@ -16,6 +16,7 @@ import { type CustomImage, customImageKeys, customImageQuery } from "~/features/
 import { BuildImageDialog } from "~/features/custom-images/components/BuildImageDialog";
 import { BuildsTab } from "~/features/custom-images/components/BuildsTab";
 import { DeprecateImageButton } from "~/features/custom-images/components/PublishActions";
+import { ImageInstancesTab } from "~/features/custom-images/components/ImageInstancesTab";
 import { ImageSettingsCard } from "~/features/custom-images/components/ImageSettingsCard";
 import { ImageVerificationCard } from "~/features/custom-images/components/ImageVerificationCard";
 import { RevisionsTab } from "~/features/custom-images/components/RevisionsTab";
@@ -35,7 +36,7 @@ type CustomImageDetailPageProps = {
 
 /**
  * 自定义镜像详情（plan-custom-images.md 第九节）：规范（只读预览与新修订）、修订（审批、发布与各 Runtime 版本上的构建）、
- * 构建、设置（含在线验证）；可以弃用已发布的镜像。构建与设置只对能管理该镜像的角色显示（服务端同样只对这些角色返回构建）。
+ * 构建、使用中的实例、设置（含在线验证）；可以弃用已发布的镜像。构建与设置只对能管理该镜像的角色显示（服务端同样只对这些角色返回构建）。
  */
 export function CustomImageDetailPage(props: CustomImageDetailPageProps) {
   const { t } = useTranslation("nav");
@@ -96,6 +97,9 @@ function ImageView({
         </TabsList>
         <TabsContent value="spec" className="pt-4">
           <SpecTab tenant={tenant} image={image} canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="instances" className="pt-4">
+          <ImageInstancesTab tenant={tenant} image={image} />
         </TabsContent>
         <TabsContent value="revisions" className="pt-4">
           <RevisionsTab

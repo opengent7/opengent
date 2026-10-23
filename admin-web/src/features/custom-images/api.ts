@@ -18,6 +18,9 @@ export type ScanPolicy = components["schemas"]["ScanPolicy"];
 export type TenantImagePolicy = components["schemas"]["TenantImagePolicy"];
 export type TenantImagePolicyView = components["schemas"]["TenantImagePolicyView"];
 export type ImageVerification = components["schemas"]["CustomImageVerification"];
+export type ProjectImageList = components["schemas"]["ProjectImageList"];
+export type ProjectImage = components["schemas"]["ProjectImage"];
+export type Instance = components["schemas"]["Instance"];
 
 export const IMAGE_SCOPES = [
   "tenant",
@@ -69,6 +72,11 @@ export const customImageKeys = {
   recentBuilds: (tenant: string, id: string) =>
     [...customImageKeys.builds(tenant, id), "recent"] as const,
   policy: (tenant: string) => [...customImageKeys.all(tenant), "policy"] as const,
+  /** 项目可选的镜像与默认镜像（项目默认、租户默认变化后都要失效，所以挂在租户的镜像 key 之下）。 */
+  projectImages: (tenant: string, project: string) =>
+    [...customImageKeys.all(tenant), "project-images", project] as const,
+  instances: (tenant: string, id: string) =>
+    [...customImageKeys.detail(tenant, id), "instances"] as const,
 };
 
 /** 可见的镜像（接口不分页，按可见范围返回全部；范围与状态筛选在页面完成）。 */
@@ -166,3 +174,52 @@ export const imagePolicyQuery = (tenant: string) =>
     queryKey: customImageKeys.policy(tenant),
     queryFn: () => api.tenants.getImagePolicy({ path: { tenant } }),
   });
+
+/** 项目可选的镜像、配置的项目默认 / 租户默认镜像与实际生效的默认镜像（`listProjectImages`，项目成员可见）。 */
+export const projectImagesQuery = (tenant: string, project: string) =>
+  queryOptions({
+    queryKey: customImageKeys.projectImages(tenant, project),
+    queryFn: () => api.projects.listImages({ path: { project } }),
+  });
+
+/** 在页面中查找使用某镜像的实例时最多读取的实例数（4 页 × 200）。 */
+export const IMAGE_INSTANCES_SCAN_LIMIT = 800;
+const INSTANCE_PAGE = 200;
+
+/**
+ * 使用该镜像（当前镜像或待生效的镜像）的实例。实例列表没有按镜像筛选的参数，所以按调用者可管理的范围（`scope=tenant`）
+ * 最多读取 IMAGE_INSTANCES_SCAN_LIMIT 个实例后在页面中筛选；超过时 `truncated` 为 true。
+ */
+export const imageInstancesQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: customImageKeys.instances(tenant, id),
+    queryFn: async () => {
+      const items: Instance[] = [];
+      let scanned = 0;
+      let token: string | undefined;
+      do {
+        // oxlint-disable-next-line no-await-in-loop -- 游标分页只能逐页读取。
+        const page = await api.instances.list({
+          query: { scope: "tenant", page_size: INSTANCE_PAGE, page_token: token },
+        });
+        scanned += page.items.length;
+        items.push(...page.items.filter((i) => usesImage(i, id)));
+        token = page.next_page_token;
+      } while (token && scanned < IMAGE_INSTANCES_SCAN_LIMIT);
+      return { items, truncated: Boolean(token) };
+    },
+  });
+
+/** 实例当前使用该镜像，或有换到该镜像的待生效变更。 */
+export function usesImage(inst: Instance, id: string): boolean {
+  return inst.custom_image_id === id || pendingImageId(inst) === id;
+}
+
+/**
+ * 待生效的镜像变更：undefined 表示没有；null 表示下次启动换回平台标准镜像（`:upgrade` 换回或 Runtime 拉黑回退）；
+ * 字符串为目标自定义镜像。
+ */
+export function pendingImageId(inst: Instance): string | null | undefined {
+  if (!inst.pending_image) return undefined;
+  return inst.pending_image.custom_image_id ?? null;
+}

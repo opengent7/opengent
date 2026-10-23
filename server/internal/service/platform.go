@@ -342,6 +342,64 @@ func (s *PlatformService) ListUsers(ctx context.Context, query string, pageSize 
 	return page, nil
 }
 
+// PlatformImageBuildFilter 是跨租户构建队列的筛选条件，空值表示不过滤。
+type PlatformImageBuildFilter struct {
+	Statuses        []string
+	TenantID        string
+	BuilderTargetID string
+}
+
+// PlatformImageBuildPage 是一页跨租户构建。
+type PlatformImageBuildPage struct {
+	Items         []sqlc.ListPlatformImageBuildsRow
+	NextPageToken string
+}
+
+// ListImageBuilds 跨租户列出自定义镜像构建（超级管理员，plan-custom-images.md 第九节），新的在前；只含元数据，每次查询写审计。
+func (s *PlatformService) ListImageBuilds(ctx context.Context, f PlatformImageBuildFilter, pageSize int, pageToken string) (*PlatformImageBuildPage, error) {
+	for _, st := range f.Statuses {
+		if !domain.ValidBuildStatus(st) {
+			return nil, errs.New(errs.CodeInvalidArgument, "invalid status").WithDetails(map[string]any{"field": "status"})
+		}
+	}
+	cur, err := pagination.Decode(pageToken)
+	if err != nil {
+		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+	}
+	beforeAt, beforeID, err := cursorArgs(cur)
+	if err != nil {
+		return nil, err
+	}
+	size := pagination.PageSize(pageSize)
+	arg := sqlc.ListPlatformImageBuildsParams{
+		TenantID: optText(f.TenantID), BuilderTargetID: optText(f.BuilderTargetID), BeforeCreatedAt: beforeAt, BeforeID: beforeID,
+		PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+	}
+	if len(f.Statuses) > 0 {
+		arg.Statuses = f.Statuses
+	}
+	page := &PlatformImageBuildPage{Items: []sqlc.ListPlatformImageBuildsRow{}}
+	err = s.platform(ctx, authz.PlatformListAll, func(q *sqlc.Queries, _ string) error {
+		rows, err := q.ListPlatformImageBuilds(ctx, arg)
+		if err != nil {
+			return err
+		}
+		if len(rows) > size {
+			rows = rows[:size]
+			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
+		}
+		page.Items = rows
+		return s.audit.Record(ctx, q, audit.Entry{
+			ActorRole: "super_admin", Action: "listPlatformImageBuilds", ResourceType: "custom_image_build",
+			Params: map[string]any{"status": f.Statuses, "tenant_id": f.TenantID, "builder_target_id": f.BuilderTargetID},
+		})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list platform image builds: %w", err)
+	}
+	return page, nil
+}
+
 // EnterTenantView 记录超级管理员进入某个租户视图（需求文档 §10.2.14）。
 func (s *PlatformService) EnterTenantView(ctx context.Context) error {
 	sc, p, err := scopeAndPrincipal(ctx)

@@ -13,6 +13,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { can, isTenantAdmin } from "~/features/access/permissions";
 import { InstanceBreakGlassCard } from "~/features/breakGlass/components/InstanceBreakGlassCard";
+import {
+  InstanceImage,
+  InstanceImageAlert,
+  involvesCustomImage,
+  useImageNames,
+} from "~/features/custom-images/components/InstanceImage";
 import { canRun, type InstanceAction } from "~/features/instances/actions";
 import { instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
 import { LIFECYCLE } from "~/features/instances/components/InstanceActionsMenu";
@@ -43,6 +49,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const targets = useQuery(targetsQuery(tenant));
   const ui = useInstanceActionUI(tenant, currentTenant?.id);
   const runtimes = useQuery(instanceRuntimesQuery(currentTenant?.id ?? tenant));
+  const imageName = useImageNames(tenant, query.data ? involvesCustomImage(query.data) : false);
 
   const back = (
     <Button
@@ -148,6 +155,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           {inst.status_message ? <AlertDescription>{inst.status_message}</AlertDescription> : null}
         </Alert>
       ) : null}
+      <InstanceImageAlert tenant={tenant} instance={inst} />
       {s === "delete_pending" && inst.delete_after ? (
         <Alert>
           <InfoIcon />
@@ -241,6 +249,9 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
                     </Badge>
                   ) : null}
                 </span>
+              </Row>
+              <Row label={t("instances:fields.image")}>
+                <InstanceImage tenant={tenant} instance={inst} imageName={imageName} showBuild />
               </Row>
               <Row label={t("instances:fields.desired")}>
                 {t(`instances:desired.${inst.desired_state}`)}

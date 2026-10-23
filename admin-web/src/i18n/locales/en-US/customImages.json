@@ -95,7 +95,8 @@
     "spec": "Spec",
     "revisions": "Revisions",
     "builds": "Builds",
-    "settings": "Settings"
+    "settings": "Settings",
+    "instances": "Instances"
   },
   "spec": {
     "apt": "System packages (apt)",
@@ -455,5 +456,89 @@
     "unfixedAllowed": "fixable only",
     "waiverAllowed": "waivers allowed",
     "waiverForbidden": "waivers forbidden"
+  },
+  "instanceImage": {
+    "standard": "Platform standard image",
+    "buildLink": "Build {id}",
+    "pendingStandard": "Pending: back to the standard image",
+    "pendingImage": "Pending: {name}",
+    "switchingTitle": "Switches to the platform standard image on next start",
+    "switchingHelp": "The instance has a pending change back to the platform standard image. Data on persistent volumes is kept.",
+    "unavailableTitle": "Custom image unavailable; falling back to the standard image",
+    "unavailableHelp": "The current Runtime version was blocked and the image could not be rebuilt on the recommended version in time ({reason}). On next start the instance uses the platform standard image of the recommended version; the owner has been notified. Switch back once the image builds successfully.",
+    "reasons": {
+      "build_failed": "rebuild failed",
+      "build_timeout": "rebuild not ready within 24 hours",
+      "build_service_unavailable": "build service is off"
+    }
+  },
+  "projectImages": {
+    "defaultTitle": "Default image",
+    "defaultDescription": "The image used when members create an instance in this project without choosing one, and whether members may choose.",
+    "effective": "New instances use: {name}",
+    "sources": {
+      "project_default": "From the project default image.",
+      "tenant_default": "The project has no default image, so the tenant default applies.",
+      "standard": "Neither the project nor the tenant has a usable default, so the platform standard image applies."
+    },
+    "unavailableTitle": "The configured default image is unavailable",
+    "unavailableHelp": "The image is deprecated, unpublished or no longer available to this project, so instance creation skips it. Choose another image or clear it.",
+    "unavailableOption": "{id} (unavailable)",
+    "default": "Project default image",
+    "defaultHelp": "Only published, non-deprecated images available to this project can be chosen. Existing instances are not affected.",
+    "noDefault": "Not set (use the tenant default)",
+    "memberChoice": "Members may choose the image",
+    "memberChoiceHelp": "When off, only project admins and tenant admins can choose an image when creating or upgrading instances; members get the default.",
+    "saved": "Image settings saved",
+    "availableTitle": "Available images",
+    "availableDescription": "Published images this project can use: tenant-wide images available to this project and this project's own images.",
+    "availableEmpty": "No custom images are available to this project",
+    "availableEmptyHelp": "Instances use the platform standard image. Published tenant-wide or project images appear here.",
+    "projectDefault": "Project default",
+    "tenantDefault": "Tenant default",
+    "ownTitle": "Project images",
+    "ownDescription": "Images that belong only to this project, maintained by project admins; revisions may need tenant admin approval before publishing.",
+    "ownEmpty": "This project has no project images yet",
+    "createOwn": "New project image"
+  },
+  "defaultImage": {
+    "reasons": {
+      "not_published": "This image has not been published, so it cannot be the default.",
+      "deprecated": "This image is deprecated, so it cannot be the default.",
+      "not_available_to_project": "This image cannot be the default here (it is a project image, or its available projects exclude this project)."
+    }
+  },
+  "tenantDefault": {
+    "title": "Tenant default image",
+    "description": "The image new instances use when their project has no default image. When not set, the platform standard image is used.",
+    "label": "Default image",
+    "standard": "Platform standard image (not set)",
+    "limitedOption": "{name} ({count, plural, one {# project only} other {# projects only}})",
+    "help": "Only published, non-deprecated tenant-wide images can be chosen; images limited to some projects only apply to those projects. Existing instances are not affected.",
+    "noCandidates": "There are no published tenant-wide images yet. Create and publish one under Configuration → Custom images.",
+    "unavailableHelp": "The image is deprecated or no longer published, so instance creation skips it and uses the platform standard image. Choose another image or clear it.",
+    "saved": "Tenant default image saved"
+  },
+  "instances": {
+    "description": "Instances that use this image or switch to it on next start; the scope matches the instance list (project admins only see their projects).",
+    "truncated": "There are many instances; only the first {limit} were checked, so the list may be incomplete.",
+    "empty": "No instances use this image",
+    "switchingTo": "Switches to this image on next start",
+    "switchingAway": "Switches away on next start",
+    "newRevisionPending": "New revision pending"
+  },
+  "approvalTodo": {
+    "title": "{count, plural, one {# image has revisions awaiting approval} other {# images have revisions awaiting approval}}",
+    "description": "Project image revisions need tenant admin approval before they can be built and published.",
+    "show": "Show pending only",
+    "filter": "Pending approval"
+  },
+  "quota": {
+    "title": "Custom image quotas",
+    "description": "From the plan and platform overrides, read-only: number of images, image storage (added layers only, deduplicated by content) and monthly build minutes (manual and new-revision builds only).",
+    "customImages": "Images",
+    "storage": "Image storage (GiB)",
+    "buildMinutes": "Build minutes per month",
+    "usageGap": "Current image storage and this month's build minutes are not shown yet; when exceeded, builds fail with “quota exceeded”."
   }
 }

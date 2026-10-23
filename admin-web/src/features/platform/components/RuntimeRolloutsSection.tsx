@@ -17,7 +17,15 @@ import { formatNumber } from "~/lib/format";
 
 type Rollout = components["schemas"]["RuntimeRollout"];
 type RuntimeRolloutsSectionProps = { versions: components["schemas"]["RuntimeVersion"][] };
-const counts = ["pending", "upgrading", "applied", "failed", "remaining_eligible"] as const;
+/** 进度计数；`waiting_image`：使用自定义镜像、等待镜像在目标版本上构建完成的实例（CI5，不计入失败率）。 */
+const counts = [
+  "pending",
+  "waiting_image",
+  "upgrading",
+  "applied",
+  "failed",
+  "remaining_eligible",
+] as const;
 
 export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps) {
   const { t } = useTranslation(["platform", "common"]);
@@ -72,7 +80,7 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
       id: key,
       header: t(`platform:rollouts.counts.${key}`),
       cell: ({ row }) => (
-        <span className="tabular-nums">{formatNumber(row.original.progress[key])}</span>
+        <span className="tabular-nums">{formatNumber(row.original.progress[key] ?? 0)}</span>
       ),
     })),
     {

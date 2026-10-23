@@ -2450,6 +2450,18 @@ func (r *PlatformResource) GetSystemSettings(ctx context.Context, reqEditors ...
 	return resp.JSON200, nil
 }
 
+// ListImageBuilds 调用 listPlatformImageBuilds（GET /platform/image-builds）。
+func (r *PlatformResource) ListImageBuilds(ctx context.Context, params *gen.ListPlatformImageBuildsParams, reqEditors ...gen.RequestEditorFn) (*gen.PlatformImageBuildList, error) {
+	resp, err := r.c.raw.ListPlatformImageBuildsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListProjects 调用 listPlatformProjects（GET /platform/projects）。
 func (r *PlatformResource) ListProjects(ctx context.Context, params *gen.ListPlatformProjectsParams, reqEditors ...gen.RequestEditorFn) (*gen.PlatformProjectList, error) {
 	resp, err := r.c.raw.ListPlatformProjectsWithResponse(ctx, params, reqEditors...)
@@ -3996,6 +4008,7 @@ var operationTable = map[string]struct {
 	"listMySessions":                         {"GET", "/me/sessions", false},
 	"listPlans":                              {"GET", "/plans", false},
 	"listPlatformAuditLogs":                  {"GET", "/platform/audit-logs", false},
+	"listPlatformImageBuilds":                {"GET", "/platform/image-builds", false},
 	"listPlatformProjects":                   {"GET", "/platform/projects", false},
 	"listPlatformUsers":                      {"GET", "/platform/users", false},
 	"listPoolGrants":                         {"GET", "/pool-grants", false},

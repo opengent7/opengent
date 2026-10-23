@@ -30,6 +30,7 @@ import { LimitsDialog } from "~/features/config/components/LimitsDialog";
 import { QuotaLimitsForm, quotaValid } from "~/features/config/components/QuotaLimitsForm";
 import { QuotaUsageCell } from "~/features/config/components/QuotaUsageCell";
 import { QUOTA_KEYS, type QuotaLimits, usageOf } from "~/features/config/quota";
+import { ImageQuotaCard } from "~/features/custom-images/components/ImageQuotaCard";
 import { allTenantMembersQuery } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -37,13 +38,14 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Usage = components["schemas"]["QuotaUsage"];
 type TenantScopedProps = { tenant: string };
 
-/** 配额（需求文档 §10.2.8、§6.6）：租户上限与用量、成员默认配额、项目配额、成员单独配额。 */
+/** 配额（需求文档 §10.2.8、§6.6）：租户上限与用量、自定义镜像配额、成员默认配额、项目配额、成员单独配额。 */
 export function QuotasPage({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "nav"]);
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.quotas")} description={t("nav:descriptions.quotas")} />
       <TenantCard tenant={tenant} />
+      <ImageQuotaCard tenant={tenant} />
       <ProjectQuotas tenant={tenant} />
       <MemberQuotas tenant={tenant} />
     </div>

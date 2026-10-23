@@ -19,6 +19,11 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  InstanceImage,
+  involvesCustomImage,
+  useImageNames,
+} from "~/features/custom-images/components/InstanceImage";
 import { canRun, type InstanceAction } from "~/features/instances/actions";
 import { type InstanceFilters, instancesQuery } from "~/features/instances/api";
 import { InstanceActionsMenu } from "~/features/instances/components/InstanceActionsMenu";
@@ -60,6 +65,7 @@ export function InstancesTable({
   const members = useQuery(allTenantMembersQuery(tenant));
   const targets = useQuery(targetsQuery(tenant));
   const ui = useInstanceActionUI(tenant);
+  const imageName = useImageNames(tenant, (query.data?.items ?? []).some(involvesCustomImage));
   const [selection, setSelection] = useState<RowSelectionState>({});
   const set = (patch: Partial<InstanceFilters>) => {
     setSelection({});
@@ -169,6 +175,14 @@ export function InstancesTable({
       meta: { label: t("instances:fields.runtime") },
       cell: ({ row }) => (
         <span className="font-mono text-muted-foreground">{row.original.runtime_version_id}</span>
+      ),
+    },
+    {
+      id: "image",
+      header: t("instances:fields.image"),
+      meta: { label: t("instances:fields.image") },
+      cell: ({ row }) => (
+        <InstanceImage tenant={tenant} instance={row.original} imageName={imageName} />
       ),
     },
     {

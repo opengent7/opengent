@@ -59,3 +59,19 @@ export function blockingBuildId(err: unknown): string | undefined {
   const id = err.details.build_id;
   return typeof id === "string" && id !== "" ? id : undefined;
 }
+
+const UNSELECTABLE_REASONS = ["not_published", "deprecated", "not_available_to_project"] as const;
+
+/**
+ * 设置项目默认 / 租户默认镜像失败时的文案：镜像不可选时按 `details.reason`（未发布、已弃用、对该项目不可用）说明，
+ * 其余按错误码的通用文案。
+ */
+export function defaultImageErrorMessage(err: unknown): string {
+  if (isApiError(err, "INVALID_ARGUMENT")) {
+    const reason = err.details.reason;
+    if ((UNSELECTABLE_REASONS as readonly unknown[]).includes(reason)) {
+      return String(i18n.t(`customImages:defaultImage.reasons.${reason as string}` as never));
+    }
+  }
+  return errorMessage(err);
+}

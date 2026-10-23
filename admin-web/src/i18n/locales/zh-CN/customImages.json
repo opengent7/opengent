@@ -95,7 +95,8 @@
     "spec": "规范",
     "revisions": "修订",
     "builds": "构建",
-    "settings": "设置"
+    "settings": "设置",
+    "instances": "使用中的实例"
   },
   "spec": {
     "apt": "系统包（apt）",
@@ -455,5 +456,89 @@
     "unfixedAllowed": "只阻断有修复版本的",
     "waiverAllowed": "允许豁免",
     "waiverForbidden": "禁止豁免"
+  },
+  "instanceImage": {
+    "standard": "平台标准镜像",
+    "buildLink": "构建 {id}",
+    "pendingStandard": "待生效：换回标准镜像",
+    "pendingImage": "待生效：{name}",
+    "switchingTitle": "下次启动将改用平台标准镜像",
+    "switchingHelp": "实例有换回平台标准镜像的待生效变更，持久卷中的数据保留。",
+    "unavailableTitle": "自定义镜像不可用，将回退到平台标准镜像",
+    "unavailableHelp": "当前 Runtime 版本已被拉黑，而镜像无法及时在推荐版本上重建（{reason}）。实例下次启动时改用推荐版本的平台标准镜像，所有者已收到通知；镜像重新构建成功后可再换回。",
+    "reasons": {
+      "build_failed": "重建失败",
+      "build_timeout": "重建超过 24 小时未就绪",
+      "build_service_unavailable": "构建服务未开启"
+    }
+  },
+  "projectImages": {
+    "defaultTitle": "默认镜像",
+    "defaultDescription": "成员在本项目创建实例且不选择镜像时使用的镜像，以及成员能否自行选择镜像。",
+    "effective": "新实例默认使用：{name}",
+    "sources": {
+      "project_default": "来自项目默认镜像。",
+      "tenant_default": "项目没有设置默认镜像，沿用租户默认镜像。",
+      "standard": "项目与租户都没有可用的默认镜像，使用平台标准镜像。"
+    },
+    "unavailableTitle": "配置的默认镜像已不可用",
+    "unavailableHelp": "该镜像已弃用、未发布或不再对本项目可用，创建实例时会跳过它。请选择其他镜像或清除。",
+    "unavailableOption": "{id}（不可用）",
+    "default": "项目默认镜像",
+    "defaultHelp": "只能选择对本项目可用、已发布且未弃用的镜像。已有实例不受影响。",
+    "noDefault": "不设置（沿用租户默认）",
+    "memberChoice": "允许成员选择镜像",
+    "memberChoiceHelp": "关闭后只有项目管理员与租户管理员能在创建实例或升级时选择镜像，成员使用默认镜像。",
+    "saved": "镜像设置已保存",
+    "availableTitle": "可选的镜像",
+    "availableDescription": "本项目可以使用的已发布镜像：可用项目包含本项目的租户公用镜像与本项目的项目自用镜像。",
+    "availableEmpty": "本项目还没有可选的自定义镜像",
+    "availableEmptyHelp": "实例使用平台标准镜像。发布租户公用镜像或项目自用镜像后会出现在这里。",
+    "projectDefault": "项目默认",
+    "tenantDefault": "租户默认",
+    "ownTitle": "项目自用镜像",
+    "ownDescription": "只属于本项目的镜像，由项目管理员维护；修订按租户策略需要租户管理员审批后才能发布。",
+    "ownEmpty": "本项目还没有项目自用镜像",
+    "createOwn": "新建项目自用镜像"
+  },
+  "defaultImage": {
+    "reasons": {
+      "not_published": "该镜像还没有发布，不能设为默认镜像。",
+      "deprecated": "该镜像已弃用，不能设为默认镜像。",
+      "not_available_to_project": "该镜像不能用作这里的默认镜像（项目自用镜像，或可用项目不包含本项目）。"
+    }
+  },
+  "tenantDefault": {
+    "title": "租户默认镜像",
+    "description": "项目没有设置默认镜像时，新实例使用的镜像。不设置时使用平台标准镜像。",
+    "label": "默认镜像",
+    "standard": "平台标准镜像（不设置）",
+    "limitedOption": "{name}（仅 {count} 个项目可用）",
+    "help": "只能选择已发布、未弃用的租户公用镜像；限定了可用项目的镜像只对这些项目生效。已有实例不受影响。",
+    "noCandidates": "还没有已发布的租户公用镜像，先在“配置 → 自定义镜像”中创建并发布。",
+    "unavailableHelp": "该镜像已弃用或不再发布，创建实例时会跳过它而使用平台标准镜像。请选择其他镜像或清除。",
+    "saved": "租户默认镜像已保存"
+  },
+  "instances": {
+    "description": "当前使用该镜像、或下次启动将换到该镜像的实例；范围与实例列表相同（项目管理员只看到所管理项目中的实例）。",
+    "truncated": "实例较多，只检查了前 {limit} 个实例，列表可能不完整。",
+    "empty": "没有实例使用该镜像",
+    "switchingTo": "下次启动换到该镜像",
+    "switchingAway": "下次启动换走",
+    "newRevisionPending": "新修订待生效"
+  },
+  "approvalTodo": {
+    "title": "{count, plural, other {# 个镜像有待审批的修订}}",
+    "description": "项目自用镜像的修订需要租户管理员批准后才能构建发布。",
+    "show": "只看待审批",
+    "filter": "待审批"
+  },
+  "quota": {
+    "title": "自定义镜像配额",
+    "description": "来自套餐与平台的覆盖，只读：镜像数、镜像存储（只计新增层，按内容去重）与每月构建分钟（只计手动与新修订触发的构建）。",
+    "customImages": "镜像数",
+    "storage": "镜像存储（GiB）",
+    "buildMinutes": "每月构建分钟",
+    "usageGap": "镜像存储与本月构建分钟的当前用量暂不显示；超出时构建会以“配额已用尽”失败。"
   }
 }

@@ -277,7 +277,8 @@
       "upgrading": "升级中",
       "applied": "已生效",
       "failed": "失败",
-      "remaining_eligible": "剩余候选"
+      "remaining_eligible": "剩余候选",
+      "waiting_image": "等待镜像"
     },
     "created": "创建时间",
     "pause": "暂停",
@@ -406,5 +407,24 @@
       "totalShorter": "不能短于构建步骤超时",
       "platforms": "至少选择一个架构"
     }
+  },
+  "imageBuildQueue": {
+    "tabs": {
+      "settings": "设置",
+      "queue": "构建队列"
+    },
+    "tenant": "租户",
+    "image": "镜像与修订",
+    "builder": "构建机",
+    "allStatuses": "全部状态",
+    "allBuilders": "全部构建机",
+    "groups": {
+      "active": "进行中",
+      "unsuccessful": "失败、被拒绝或已取消"
+    },
+    "clear": "清除筛选",
+    "empty": "还没有构建",
+    "emptyHelp": "各租户的自定义镜像构建会按创建时间出现在这里。",
+    "emptyFiltered": "没有符合条件的构建"
   }
 }

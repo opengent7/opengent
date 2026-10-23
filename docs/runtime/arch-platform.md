@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-23（D-080：通信路径补充沙箱经公网中继接入；同日 Codex：只拦截平台下发的 `ACCESS_TOKEN` / `T3CODE_CODEX_LAUNCH_ARGS`，成员 / 项目的同名 env 密钥照常注入）。此前 2026-10-22（M6 L：租户策略开启时只走模型网关，无路由组的协议不下发模型、ACP Agent 按网关协议判断；同日有网关条目时注入 `T3CODE_OPENGENT_MODEL_GATEWAY=1`、缺省标题生成选择按下发模型归一化；同日模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
+> 最后核对：2026-10-23（CI6c：平台跨租户构建队列 `GET /platform/image-builds`；同日 D-080：通信路径补充沙箱经公网中继接入；同日 Codex：只拦截平台下发的 `ACCESS_TOKEN` / `T3CODE_CODEX_LAUNCH_ARGS`，成员 / 项目的同名 env 密钥照常注入）。此前 2026-10-22（M6 L：租户策略开启时只走模型网关，无路由组的协议不下发模型、ACP Agent 按网关协议判断；同日有网关条目时注入 `T3CODE_OPENGENT_MODEL_GATEWAY=1`、缺省标题生成选择按下发模型归一化；同日模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/internal/service/acp_delivery.go、server/internal/service/model_provider.go、server/internal/service/model_gateway_instance.go、server/internal/service/secret.go、server/internal/domain/secret.go、runtime/bin/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -153,7 +153,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 - 安全策略：`PUT /tenants/{tenant}/security-policy`，包括最低沙箱等级（默认 `standard`）与是否允许成员自行添加 Skill / MCP / Agent 插件（默认允许；禁用时按上文仅托管策略同步清理）。新实例的沙箱等级取规格与租户最低等级中较强者，已有实例保持创建时的等级；提高最低等级前，必须先修改或删除低于该等级的规格（否则 `INVALID_STATE`）。
 - 默认语言与时区沿用 `PATCH /tenants/{tenant}`。所有修改写审计。
 - 用户偏好：`PATCH /me` 修改姓名、语言、时区（空字符串表示跟随租户默认）与界面偏好（明暗模式 `light` / `dark` / `system`，色彩主题 `zinc` / `slate` / `blue` / `violet` / `green` / `orange`，按项合并）；`GET /me` 返回偏好与 `preferences_updated_at`，桌面端据此按"最后一次修改"同步（需求文档 §10.4）。
-- 平台管理（超级管理员）：`GET/PUT /settings`（平台品牌、平台默认语言与时区；`public_url`、`env_domain` 只读展示部署配置）、`POST /platform/brand-assets`、`PATCH /plans/{plan}`（`max_projects` 为 0 表示不限）、`GET /platform/projects` 与 `GET /platform/users`（跨租户列表与搜索，每次查询写审计）。登录页使用公开的 `GET /branding`。Admin Web 以超级管理员身份切换到某个租户时调用 `POST /tenants/{tenant}:enter-view`，写一条 `enterTenantView` 审计作为进入租户视图的标记。
+- 平台管理（超级管理员）：`GET/PUT /settings`（平台品牌、平台默认语言与时区；`public_url`、`env_domain` 只读展示部署配置）、`POST /platform/brand-assets`、`PATCH /plans/{plan}`（`max_projects` 为 0 表示不限）、`GET /platform/projects` 与 `GET /platform/users`（跨租户列表与搜索，每次查询写审计）、`GET /platform/image-builds`（跨租户自定义镜像构建队列，只含元数据，每次查询写审计，见 `ops-image-build.md`）。登录页使用公开的 `GET /branding`。Admin Web 以超级管理员身份切换到某个租户时调用 `POST /tenants/{tenant}:enter-view`，写一条 `enterTenantView` 审计作为进入租户视图的标记。
 - 控制面 API 请求体上限为 `http.max_body_bytes`（默认 1 MiB），超过返回 `PAYLOAD_TOO_LARGE`。
 
 ## 认证与数据

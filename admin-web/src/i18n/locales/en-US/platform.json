@@ -277,7 +277,8 @@
       "upgrading": "Upgrading",
       "applied": "Applied",
       "failed": "Failed",
-      "remaining_eligible": "Remaining eligible"
+      "remaining_eligible": "Remaining eligible",
+      "waiting_image": "Waiting for image"
     },
     "created": "Created at",
     "pause": "Pause",
@@ -406,5 +407,24 @@
       "totalShorter": "Cannot be shorter than the build step timeout",
       "platforms": "Choose at least one architecture"
     }
+  },
+  "imageBuildQueue": {
+    "tabs": {
+      "settings": "Settings",
+      "queue": "Build queue"
+    },
+    "tenant": "Tenant",
+    "image": "Image and revision",
+    "builder": "Builder",
+    "allStatuses": "All statuses",
+    "allBuilders": "All builders",
+    "groups": {
+      "active": "In progress",
+      "unsuccessful": "Failed, rejected or cancelled"
+    },
+    "clear": "Clear filters",
+    "empty": "No builds yet",
+    "emptyHelp": "Custom image builds of all tenants appear here by creation time.",
+    "emptyFiltered": "No builds match the filters"
   }
 }

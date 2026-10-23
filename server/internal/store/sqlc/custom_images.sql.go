@@ -1636,6 +1636,120 @@ func (q *Queries) ListOverdueImageBuilds(ctx context.Context, arg ListOverdueIma
 	return items, nil
 }
 
+const listPlatformImageBuilds = `-- name: ListPlatformImageBuilds :many
+SELECT b.id, b.tenant_id, b.project_id, b.custom_image_id, b.revision, b.runtime_version_id, b.platform, b.trigger, b.status,
+       b.error_code, b.scan_status, b.verification_status, b.builder_target_id, b.builder_node_id, b.added_bytes, b.build_seconds,
+       b.started_at, b.finished_at, b.created_at, b.updated_at,
+       t.slug AS tenant_slug, t.name AS tenant_name, ci.key AS custom_image_key, ci.name AS custom_image_name,
+       rv.version AS runtime_version, coalesce(et.name, '')::text AS builder_target_name
+FROM custom_image_builds b
+JOIN tenants t ON t.id = b.tenant_id
+JOIN custom_images ci ON ci.tenant_id = b.tenant_id AND ci.id = b.custom_image_id
+JOIN runtime_versions rv ON rv.id = b.runtime_version_id
+LEFT JOIN execution_targets et ON et.id = b.builder_target_id
+WHERE ($1::text[] IS NULL OR b.status = ANY($1::text[]))
+  AND ($2::text IS NULL OR b.tenant_id = $2)
+  AND ($3::text IS NULL OR b.builder_target_id = $3)
+  AND ($4::timestamptz IS NULL
+       OR (b.created_at, b.id) < ($4::timestamptz, $5::text))
+ORDER BY b.created_at DESC, b.id DESC
+LIMIT $6
+`
+
+type ListPlatformImageBuildsParams struct {
+	Statuses        []string
+	TenantID        pgtype.Text
+	BuilderTargetID pgtype.Text
+	BeforeCreatedAt pgtype.Timestamptz
+	BeforeID        pgtype.Text
+	PageLimit       int32
+}
+
+type ListPlatformImageBuildsRow struct {
+	ID                 string
+	TenantID           string
+	ProjectID          pgtype.Text
+	CustomImageID      string
+	Revision           int32
+	RuntimeVersionID   string
+	Platform           string
+	Trigger            string
+	Status             string
+	ErrorCode          string
+	ScanStatus         string
+	VerificationStatus string
+	BuilderTargetID    pgtype.Text
+	BuilderNodeID      pgtype.Text
+	AddedBytes         int64
+	BuildSeconds       int32
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	TenantSlug         string
+	TenantName         string
+	CustomImageKey     string
+	CustomImageName    string
+	RuntimeVersion     string
+	BuilderTargetName  string
+}
+
+// 跨租户构建队列（平台作用域，超级管理员）：只含元数据，新的在前，按 (created_at, id) 倒序游标分页；
+// statuses / tenant_id / builder_target_id 为 NULL 表示不过滤。
+func (q *Queries) ListPlatformImageBuilds(ctx context.Context, arg ListPlatformImageBuildsParams) ([]ListPlatformImageBuildsRow, error) {
+	rows, err := q.db.Query(ctx, listPlatformImageBuilds,
+		arg.Statuses,
+		arg.TenantID,
+		arg.BuilderTargetID,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlatformImageBuildsRow{}
+	for rows.Next() {
+		var i ListPlatformImageBuildsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.CustomImageID,
+			&i.Revision,
+			&i.RuntimeVersionID,
+			&i.Platform,
+			&i.Trigger,
+			&i.Status,
+			&i.ErrorCode,
+			&i.ScanStatus,
+			&i.VerificationStatus,
+			&i.BuilderTargetID,
+			&i.BuilderNodeID,
+			&i.AddedBytes,
+			&i.BuildSeconds,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TenantSlug,
+			&i.TenantName,
+			&i.CustomImageKey,
+			&i.CustomImageName,
+			&i.RuntimeVersion,
+			&i.BuilderTargetName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listQueuedImageBuilds = `-- name: ListQueuedImageBuilds :many
 
 SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at FROM custom_image_builds WHERE status = 'queued' ORDER BY created_at, id LIMIT $1

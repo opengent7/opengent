@@ -25,7 +25,8 @@
     "lifecycle": "Lifecycle",
     "secrets": "Project secrets",
     "egress": "Egress",
-    "capabilities": "Skills / MCP / plugins"
+    "capabilities": "Skills / MCP / plugins",
+    "images": "Images"
   },
   "create": {
     "open": "New project",

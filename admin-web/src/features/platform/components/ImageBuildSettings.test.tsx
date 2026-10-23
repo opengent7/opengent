@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import { ImageBuildSettingsPage } from "~/features/platform/components/ImageBuildSettingsPage";
+import { ImageBuildSettings } from "~/features/platform/components/ImageBuildSettings";
 
 const SETTINGS: components["schemas"]["ImageBuildSettings"] = {
   max_concurrent_per_tenant: 1,
@@ -35,7 +35,7 @@ function setup() {
   });
   render(
     <QueryClientProvider client={client}>
-      <ImageBuildSettingsPage />
+      <ImageBuildSettings />
     </QueryClientProvider>,
   );
 }
