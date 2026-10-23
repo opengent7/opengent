@@ -61,7 +61,8 @@ type Output struct {
 	CustomModels []map[string]string
 	// T3Config 是 providerInstances.<driver>.config 中除 customModels 之外由平台固定的字段（例如 Codex 的 setupMode）。
 	T3Config map[string]any
-	// DropEnv 是平台配置这个 Agent 时不能出现在 T3 进程环境中的变量：从下发的环境变量中移除，绑定的 env 密钥也不注入。
+	// DropEnv 是平台配置这个 Agent 时不能由平台带入 T3 进程环境的变量：只从控制面下发的环境变量中移除；成员 / 项目绑定的
+	// 同名 env 密钥照常注入（产品负责人 2026-10-23 决定）。
 	DropEnv []string
 }
 

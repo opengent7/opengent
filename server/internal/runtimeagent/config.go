@@ -136,8 +136,9 @@ func expandACPAgents(req ConfigRequest, sources modelSources, instances map[stri
 // 来源保留成员自带 Key 的语义（plan-model-gateway-plugins §3.2）。
 //
 // Codex（plan-model-gateway-plugins §7.1）：平台写入的 providerInstances.codex 固定 setupMode=existing（T3 走非 managed 分支），
-// T3 managed 分支的 ACCESS_TOKEN 与 T3CODE_CODEX_LAUNCH_ARGS 不进入 T3 进程环境。残留的 ChatGPT 凭据由 og-init 在启动 T3 前
-// 删除（oginit.ScrubSubscriptions）。
+// 平台下发的 ACCESS_TOKEN 与 T3CODE_CODEX_LAUNCH_ARGS（T3 managed 分支使用）从 T3 进程环境中移除；成员 / 项目绑定的同名 env
+// 密钥照常注入，保留兼容（产品负责人 2026-10-23 决定）。残留的 ChatGPT 凭据由 og-init 在启动 T3 前删除
+// （oginit.ScrubSubscriptions）。
 func Expand(req ConfigRequest) (Expanded, error) {
 	out := Expanded{Env: maps.Clone(req.Env)}
 	if out.Env == nil {
@@ -157,7 +158,6 @@ func Expand(req ConfigRequest) (Expanded, error) {
 				delete(out.Env, k)
 				out.Warnings = append(out.Warnings, fmt.Sprintf("environment variable %s dropped: it is reserved by the platform %s configuration", k, o.T3Driver))
 			}
-			protected[k] = true
 		}
 		maps.Copy(out.Env, o.Env)
 		protectModelEnv(protected, p, o.Env, names)
