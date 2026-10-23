@@ -115,3 +115,42 @@ LIMIT sqlc.arg('page_limit');
 -- name: PruneEgressBlocks :execrows
 -- 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
 DELETE FROM egress_blocks WHERE created_at < $1;
+
+-- name: ListPlatformEgressInstances :many
+-- 需要同步原生出站策略的实例（M7-6，平台作用域的系统任务）：运行中、在沙箱目标上，且目标为 platform 或实例此前下发过
+-- 原生策略（目标改回 tunnel 后要收回为只放行平台地址）。
+SELECT i.id, i.tenant_id, i.project_id, i.target_id::text AS target_id, coalesce(i.platform_entry, '')::text AS platform_entry,
+       c.egress_mode
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.state = 'running'
+  AND (c.egress_mode = 'platform' OR EXISTS (SELECT 1 FROM instance_platform_egress e WHERE e.instance_id = i.id))
+ORDER BY i.id;
+
+-- name: GetInstancePlatformEgress :one
+SELECT * FROM instance_platform_egress WHERE tenant_id = $1 AND instance_id = $2;
+
+-- name: RecordInstancePlatformEgressApplied :exec
+-- 记录成功下发的原生出站策略，清除未完成的更新。
+INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, applied_policy, applied_digest, applied_at)
+VALUES (sqlc.arg('instance_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('target_id'), sqlc.arg('applied_policy'),
+        sqlc.arg('applied_digest'), sqlc.arg('applied_at'))
+ON CONFLICT (instance_id) DO UPDATE SET target_id = EXCLUDED.target_id, applied_policy = EXCLUDED.applied_policy,
+    applied_digest = EXCLUDED.applied_digest, applied_at = EXCLUDED.applied_at, pending_digest = '', pending_since = NULL,
+    attempts = 0, last_error = '', updated_at = now()
+WHERE instance_platform_egress.tenant_id = EXCLUDED.tenant_id;
+
+-- name: RecordInstancePlatformEgressFailure :exec
+-- 记录一次失败的下发：同一个目标策略的失败累计次数，pending_since 保持第一次失败的时间。
+INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, pending_digest, pending_since, attempts, last_error)
+VALUES (sqlc.arg('instance_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('target_id'), sqlc.arg('pending_digest'),
+        sqlc.arg('failed_at'), 1, sqlc.arg('last_error'))
+ON CONFLICT (instance_id) DO UPDATE SET
+    pending_since = CASE WHEN instance_platform_egress.pending_digest = EXCLUDED.pending_digest
+                         THEN coalesce(instance_platform_egress.pending_since, EXCLUDED.pending_since) ELSE EXCLUDED.pending_since END,
+    attempts = CASE WHEN instance_platform_egress.pending_digest = EXCLUDED.pending_digest THEN instance_platform_egress.attempts + 1 ELSE 1 END,
+    pending_digest = EXCLUDED.pending_digest, last_error = EXCLUDED.last_error, updated_at = now()
+WHERE instance_platform_egress.tenant_id = EXCLUDED.tenant_id;
+
+-- name: DeleteInstancePlatformEgress :exec
+DELETE FROM instance_platform_egress WHERE tenant_id = $1 AND instance_id = $2;

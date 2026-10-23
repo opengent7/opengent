@@ -59,6 +59,21 @@ func (h *e2bHarness) ExecAsAgent(ctx context.Context, inst provider.Instance, sc
 }
 func (h *e2bHarness) PlatformCert() tls.Certificate { return h.cert }
 
+// e2bPlatformHarness 另外运行 egress=platform 的检查（M7-6）：经驱动的 ApplyEgress（PUT /sandboxes/{id}/network）下发策略。
+type e2bPlatformHarness struct {
+	*e2bHarness
+	driver  *e2b.Driver
+	targets providertest.PlatformEgressTargets
+}
+
+var _ providertest.PlatformEgressHarness = (*e2bPlatformHarness)(nil)
+
+func (h *e2bPlatformHarness) ApplyPlatformEgress(ctx context.Context, inst provider.Instance, policy provider.NativeEgress) error {
+	return h.driver.ApplyEgress(ctx, h.target, inst, policy)
+}
+
+func (h *e2bPlatformHarness) PlatformEgress() providertest.PlatformEgressTargets { return h.targets }
+
 // Timeout 包括首次由 Runtime 镜像构建模板。
 func (h *e2bHarness) Timeout() time.Duration { return 12 * time.Minute }
 
@@ -222,6 +237,12 @@ func (h *e2bHarness) ReadFile(ctx context.Context, inst provider.Instance, path 
 //	OPENGENT_TEST_E2B_API_KEY      团队 API Key
 //	OPENGENT_TEST_E2B_IMAGE        平台能拉取的 Runtime 镜像
 //	OPENGENT_TEST_E2B_PLATFORM_HOST 沙箱访问测试平台（注册服务与 Hub）用的宿主机地址
+//
+// egress=platform（M7-6）的检查另需（不设置 OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN 时跳过）：
+//
+//	OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN  放行后必须可达（TLS 443）的公网域名，例如 example.org
+//	OPENGENT_TEST_EGRESS_METADATA_DOMAIN 自有测试域名，解析到 169.254.169.254（放行后仍必须不可达）
+//	OPENGENT_TEST_EGRESS_PRIVATE_DOMAIN  自有测试域名，解析到私有地址（如 10.0.0.1；放行后仍必须不可达）
 func TestE2BConformance(t *testing.T) {
 	endpoint, sandboxURL, apiKey, image, platformHost := os.Getenv("OPENGENT_TEST_E2B_ENDPOINT"), os.Getenv("OPENGENT_TEST_E2B_SANDBOX_URL"),
 		os.Getenv("OPENGENT_TEST_E2B_API_KEY"), os.Getenv("OPENGENT_TEST_E2B_IMAGE"), os.Getenv("OPENGENT_TEST_E2B_PLATFORM_HOST")
@@ -277,7 +298,7 @@ func TestE2BConformance(t *testing.T) {
 		return env
 	}
 
-	driver := &e2b.Driver{Allow: []string{enrollPublic, hubPublic}, TTL: 20 * time.Minute}
+	driver := &e2b.Driver{Allow: []string{enrollPublic, hubPublic}, TTL: 20 * time.Minute, PlatformEgress: os.Getenv("OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN") != ""}
 	target := sandbox.Target{ID: ids.New(ids.Target), TenantID: w.tenantA, Driver: "e2b", Endpoint: endpoint, APIKey: apiKey, SandboxURL: sandboxURL}
 	if c := driver.Check(ctx, target); !c.OK() {
 		t.Fatalf("check: %+v", c)
@@ -305,7 +326,15 @@ func TestE2BConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &e2bHarness{p: router, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv, allowed: hubPublic}
-	providertest.Run(t, h)
+	if domain := os.Getenv("OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN"); domain != "" {
+		providertest.Run(t, &e2bPlatformHarness{e2bHarness: h, driver: driver, targets: providertest.PlatformEgressTargets{
+			Platform: []string{enrollPublic, hubPublic}, Allowed: domain,
+			MetadataDomain: os.Getenv("OPENGENT_TEST_EGRESS_METADATA_DOMAIN"), PrivateDomain: os.Getenv("OPENGENT_TEST_EGRESS_PRIVATE_DOMAIN"),
+		}})
+	} else {
+		t.Log("egress=platform checks skipped: set OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN (and the metadata / private test domains)")
+		providertest.Run(t, h)
+	}
 
 	// 续期：运行中的沙箱剩余时长重置为 TTL（Run 结束时实例已删除，另起一个）。
 	req := h.NewInstance(t)

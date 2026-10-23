@@ -3470,6 +3470,18 @@ func (r *TargetsResource) Get(ctx context.Context, target string, reqEditors ...
 	return resp.JSON200, nil
 }
 
+// GetEgressTranslation 调用 getTargetEgressTranslation（GET /targets/{target}/egress-translation）。
+func (r *TargetsResource) GetEgressTranslation(ctx context.Context, target string, params *gen.GetTargetEgressTranslationParams, reqEditors ...gen.RequestEditorFn) (*gen.EgressTranslation, error) {
+	resp, err := r.c.raw.GetTargetEgressTranslationWithResponse(ctx, target, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetK8sCredential 调用 getTargetK8sCredential（GET /targets/{target}/k8s-credential）。
 func (r *TargetsResource) GetK8sCredential(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*gen.K8sCredential, error) {
 	resp, err := r.c.raw.GetTargetK8sCredentialWithResponse(ctx, target, nil, reqEditors...)
@@ -4039,6 +4051,7 @@ var operationTable = map[string]struct {
 	"getSkill":                               {"GET", "/skills/{skill}", false},
 	"getSystemSettings":                      {"GET", "/settings", false},
 	"getTarget":                              {"GET", "/targets/{target}", false},
+	"getTargetEgressTranslation":             {"GET", "/targets/{target}/egress-translation", false},
 	"getTargetK8sCredential":                 {"GET", "/targets/{target}/k8s-credential", false},
 	"getTargetK8sRbac":                       {"GET", "/targets/{target}/k8s-rbac", false},
 	"getTargetSandboxCredential":             {"GET", "/targets/{target}/sandbox-credential", false},

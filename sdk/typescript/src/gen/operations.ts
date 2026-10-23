@@ -1045,6 +1045,11 @@ export const operations = {
       operationId: "drainNode",
     },
     get: { method: "get", path: "/targets/{target}", operationId: "getTarget" },
+    getEgressTranslation: {
+      method: "get",
+      path: "/targets/{target}/egress-translation",
+      operationId: "getTargetEgressTranslation",
+    },
     getK8sCredential: {
       method: "get",
       path: "/targets/{target}/k8s-credential",

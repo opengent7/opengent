@@ -41,6 +41,9 @@ const (
 	EnvCredentialEndpoint = sandbox.CredentialEnv
 	// EnvInstanceTunnel 为 "1" 时 Runtime Agent 以实例证书建立实例主动隧道（没有节点的目标）。
 	EnvInstanceTunnel = "OPENGENT_INSTANCE_TUNNEL"
+	// EnvEgressMode 是沙箱目标的出站方式（M7-6）：platform 时 Runtime Agent 不给 Agent 进程设置代理、不启用回环 DNS 与透明
+	// 入口（出站由沙箱平台的原生策略执行、直连互联网）。其余情况不设置（tunnel）。
+	EnvEgressMode = "OPENGENT_EGRESS_MODE"
 )
 
 // errInstanceTunnelClosed 表示实例已删除或证书已被取代。
@@ -96,10 +99,18 @@ func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.Agen
 		return nil, err
 	}
 	var addrs PlatformAddrs
+	egressMode := ""
 	err = s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		entry, err := instancePlatformEntry(ctx, q, inst)
 		if err != nil {
 			return err
+		}
+		if tunneled && inst.TargetID.Valid {
+			mode, err := q.GetSandboxTargetEgressMode(ctx, sqlc.GetSandboxTargetEgressModeParams{TenantID: inst.TenantID, TargetID: inst.TargetID.String})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("load egress mode of target %s: %w", inst.TargetID.String, err)
+			}
+			egressMode = mode
 		}
 		if addrs, err = i.PlatformEntry(entry); err != nil {
 			return fmt.Errorf("%w: instance %s uses the public relay but tunnel.relay_entry is not set", lifecycle.ErrIdentityUnconfigured, inst.ID)
@@ -121,6 +132,9 @@ func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.Agen
 	}
 	if tunneled {
 		env[EnvTunnelHub], env[EnvInstanceTunnel] = addrs.Hub, "1"
+		if egressMode == domain.SandboxEgressModePlatform {
+			env[EnvEgressMode] = domain.SandboxEgressModePlatform
+		}
 	}
 	if addrs.Credential != "" {
 		env[EnvCredentialEndpoint] = addrs.Credential

@@ -74,6 +74,8 @@ type TargetService struct {
 	sshDial SSHDialer
 	// lookupHost 解析平台地址的主机名（凭据校验的入口提示；为空时用系统解析器，测试中替换）。
 	lookupHost func(ctx context.Context, host string) ([]netip.Addr, error)
+	// egress 翻译沙箱目标的原生出站策略（M7-6；为空时不能选择 egress_mode=platform）。
+	egress EgressTranslator
 }
 
 // NewTargetService 创建 TargetService。
@@ -361,6 +363,9 @@ type TargetUpdate struct {
 	Labels          map[string]string
 	// PlatformEntry 是沙箱目标的平台入口（direct / relay，D-080）；只用于沙箱平台目标，只影响之后新建的沙箱。
 	PlatformEntry *string
+	// EgressMode 是沙箱目标的出站方式（tunnel / platform，M7-6）；改为 platform 需要 AcknowledgeEgressLosses。
+	EgressMode              *string
+	AcknowledgeEgressLosses bool
 	// Role 与 BuildEnabled 是自定义镜像构建机的设置（CI3 / CI7a），只有超级管理员可以修改：role = builder 只用于平台资源池
 	// 租户中的 Docker 机器与 K8s / K3s 集群；build_enabled 让租户的这类机器兼作本租户的构建机（部署允许时生效）。
 	Role         *string
@@ -400,6 +405,19 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		}
 		changed["platform_entry"] = *in.PlatformEntry
 	}
+	if in.EgressMode != nil {
+		if err := domain.ValidateSandboxEgressMode(*in.EgressMode); err != nil {
+			return nil, invalidArgument("egress_mode", err)
+		}
+		if *in.EgressMode == domain.SandboxEgressModePlatform && !in.AcknowledgeEgressLosses {
+			return nil, invalidArgument("acknowledge_egress_losses",
+				errors.New("switching to egress_mode=platform requires acknowledging the translation losses and that blocked connections are no longer recorded"))
+		}
+		changed["egress_mode"] = *in.EgressMode
+		if *in.EgressMode == domain.SandboxEgressModePlatform {
+			changed["acknowledge_egress_losses"] = true
+		}
+	}
 	var out *TargetView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		arg.TenantID = sc.tenantID
@@ -418,6 +436,11 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 				return err
 			}
 		}
+		if in.EgressMode != nil {
+			if err := s.setSandboxEgressMode(ctx, q, t, *in.EgressMode, changed); err != nil {
+				return err
+			}
+		}
 		if in.Role != nil || in.BuildEnabled != nil {
 			if t, err = s.setBuildRole(ctx, q, t, in.Role, in.BuildEnabled, changed); err != nil {
 				return err
@@ -429,6 +452,12 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		out, err = s.view(ctx, q, t)
 		return err
 	})
+	if err == nil && in.EgressMode != nil && s.queue != nil {
+		// 运行中实例的原生策略立即下发或收回（失败时由每 30 秒的周期同步补上）。
+		if qerr := s.queue.EnqueueEgressSyncNow(ctx); qerr != nil {
+			s.log().WarnContext(ctx, "enqueue egress sync after an egress mode change", "target_id", targetID, "error", qerr)
+		}
+	}
 	return out, err
 }
 

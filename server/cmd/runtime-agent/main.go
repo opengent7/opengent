@@ -8,6 +8,7 @@
 //	OPENGENT_RUNTIME_ADDR       T3 Runtime 地址，默认 127.0.0.1:3773
 //	OPENGENT_TUNNEL_*           实例证书的引导配置（令牌一次性，M2 U3、V1）
 //	OPENGENT_INSTANCE_TUNNEL    为 1 时以实例证书建立实例主动隧道（没有节点的目标）
+//	OPENGENT_EGRESS_MODE        platform 时出站由沙箱平台的原生策略执行（M7-6）：Agent 进程不设代理，不启用回环 DNS 与透明入口
 //	OPENGENT_IDENTITY_DIR       保存实例证书的目录，默认 /var/lib/opengent-runtime/identity
 //	OPENGENT_CREDENTIAL_ENDPOINT 模型凭据代换端点（host:port，D-057）
 //	OPENGENT_MODEL_ADDR         本地模型端点的回环地址，默认 127.0.0.1:7447
@@ -53,7 +54,7 @@ func main() {
 		AgentUID:    cfg.AgentUID,
 		EgressProxy: cfg.EgressProxy,
 		ObjectProxy: connectEntryProxy(cfg.InstanceTunnel, cfg.EgressProxy),
-		AgentProxy:  connectEntryProxy(cfg.InstanceTunnel, cfg.EgressProxy),
+		AgentProxy:  agentProxy(cfg),
 		// 模型凭据代换（D-057）：回环上的本地模型端点，经实例证书转给 Gateway。
 		ModelAddr: cfg.ModelAddr, CredentialEndpoint: cfg.CredentialEndpoint, CredentialServerName: cfg.TunnelServerName,
 	})
@@ -148,8 +149,9 @@ func tunnelConfig(cfg config.RuntimeAgentEntrypoint, id *runtimeagent.Identity) 
 	return runtimeagent.TunnelConfig{
 		InstanceID: cfg.InstanceID, HubAddr: cfg.TunnelHub, ServerName: cfg.TunnelServerName, Identity: id,
 		Version: version.Version, Targets: targets,
-		// 沙箱上的实例只能访问 Gateway：出站经隧道交给平台（D-061），入口使用默认地址。
-		Egress: &runtimeagent.EgressEntryConfig{},
+		// 沙箱上的实例只能访问 Gateway：出站经隧道交给平台（D-061），入口使用默认地址。egress=platform（M7-6）时 Agent 进程
+		// 直连，只保留 CONNECT 入口供 Runtime Agent 经隧道访问对象存储（快照）。
+		Egress: &runtimeagent.EgressEntryConfig{ConnectOnly: platformEgress(cfg)},
 	}, nil
 }
 
@@ -159,6 +161,20 @@ func parseCA(s string) (*x509.Certificate, error) {
 		return nil, errors.New("no PEM certificate")
 	}
 	return x509.ParseCertificate(b.Bytes)
+}
+
+// platformEgress 报告出站是否由沙箱平台的原生策略执行（M7-6）：只对实例主动隧道的实例有意义。
+func platformEgress(cfg config.RuntimeAgentEntrypoint) bool {
+	return cfg.InstanceTunnel && cfg.EgressMode == "platform"
+}
+
+// agentProxy 返回 Agent 进程（T3、终端、Agent CLI）的代理：egress=platform 时为空（直连，由平台策略判定；Gateway 的隧道
+// 出站判定仍然开启，旧版 Runtime 或显式使用 127.0.0.1:3128 的工具经隧道出站时结果相同）。
+func agentProxy(cfg config.RuntimeAgentEntrypoint) string {
+	if platformEgress(cfg) {
+		return ""
+	}
+	return connectEntryProxy(cfg.InstanceTunnel, cfg.EgressProxy)
 }
 
 // connectEntryProxy 返回访问对象存储与 Agent 进程出站的代理：实例主动隧道的实例经本地 CONNECT 入口（出站经隧道交给 Gateway），其余实例用

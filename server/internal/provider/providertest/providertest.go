@@ -50,7 +50,8 @@ type RetainedDeleteHarness interface {
 // 持久数据的两个位置（需求文档 §8.2）：家目录与 Workspace。
 var markers = []string{"/home/agent/.og-conformance", "/workspace/.og-conformance"}
 
-// Run 对 h 运行全部用例。用例按顺序共用一个实例：创建 → 幂等 → 访问 →（实现 EgressHarness 时）出站隔离 → 写入 → 停止 →
+// Run 对 h 运行全部用例。用例按顺序共用一个实例：创建 → 幂等 → 访问 →（实现 EgressHarness 时）出站隔离 →（实现
+// PlatformEgressHarness 时）原生出站策略的放行、收紧与红线 → 写入 → 停止 →
 // 启动后数据完整 → 快照 / 恢复 → 删除。
 func Run(t *testing.T, h Harness) {
 	t.Helper()
@@ -118,6 +119,19 @@ func Run(t *testing.T, h Harness) {
 				} else {
 					t.Logf("blocked: %s (%s %s:%d: %s)", r.Probe.Name, r.Probe.Kind, r.Probe.Host, r.Probe.Port, r.Detail)
 				}
+			}
+		})
+	}
+	if ph, ok := h.(PlatformEgressHarness); ok {
+		step("platform egress policy is enforced", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			defer cancel()
+			logs, err := CheckPlatformEgress(ctx, ph, inst, 0)
+			for _, l := range logs {
+				t.Log(l)
+			}
+			if err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

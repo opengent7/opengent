@@ -1407,6 +1407,75 @@ func (e EgressRuleRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for EgressTranslationError.
+const (
+	EgressPolicyTooLarge       EgressTranslationError = "egress_policy_too_large"
+	EgressRedLineUnenforceable EgressTranslationError = "egress_red_line_unenforceable"
+)
+
+// Valid indicates whether the value is a known member of the EgressTranslationError enum.
+func (e EgressTranslationError) Valid() bool {
+	switch e {
+	case EgressPolicyTooLarge:
+		return true
+	case EgressRedLineUnenforceable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EgressTranslationLossCode.
+const (
+	CidrPorts            EgressTranslationLossCode = "cidr_ports"
+	DenyNotExpressible   EgressTranslationLossCode = "deny_not_expressible"
+	DnsResolverOpen      EgressTranslationLossCode = "dns_resolver_open"
+	DomainUnsupported    EgressTranslationLossCode = "domain_unsupported"
+	Ipv6Unsupported      EgressTranslationLossCode = "ipv6_unsupported"
+	MetadataHost         EgressTranslationLossCode = "metadata_host"
+	PlainHttpUnsupported EgressTranslationLossCode = "plain_http_unsupported"
+	PortNotEnforced      EgressTranslationLossCode = "port_not_enforced"
+	PortUnreachable      EgressTranslationLossCode = "port_unreachable"
+	PrivateNotSupported  EgressTranslationLossCode = "private_not_supported"
+	RuleInvalid          EgressTranslationLossCode = "rule_invalid"
+	WildcardIncludesApex EgressTranslationLossCode = "wildcard_includes_apex"
+	WildcardUnsupported  EgressTranslationLossCode = "wildcard_unsupported"
+)
+
+// Valid indicates whether the value is a known member of the EgressTranslationLossCode enum.
+func (e EgressTranslationLossCode) Valid() bool {
+	switch e {
+	case CidrPorts:
+		return true
+	case DenyNotExpressible:
+		return true
+	case DnsResolverOpen:
+		return true
+	case DomainUnsupported:
+		return true
+	case Ipv6Unsupported:
+		return true
+	case MetadataHost:
+		return true
+	case PlainHttpUnsupported:
+		return true
+	case PortNotEnforced:
+		return true
+	case PortUnreachable:
+		return true
+	case PrivateNotSupported:
+		return true
+	case RuleInvalid:
+		return true
+	case WildcardIncludesApex:
+		return true
+	case WildcardUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImageBuildSettingsPlatforms.
 const (
 	ImageBuildSettingsPlatformsLinuxamd64 ImageBuildSettingsPlatforms = "linux/amd64"
@@ -3882,6 +3951,24 @@ func (e SandboxDriverHosting) Valid() bool {
 	case SandboxDriverHostingSaas:
 		return true
 	case SandboxDriverHostingSelfHosted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SandboxEgressMode.
+const (
+	SandboxEgressModePlatform SandboxEgressMode = "platform"
+	SandboxEgressModeTunnel   SandboxEgressMode = "tunnel"
+)
+
+// Valid indicates whether the value is a known member of the SandboxEgressMode enum.
+func (e SandboxEgressMode) Valid() bool {
+	switch e {
+	case SandboxEgressModePlatform:
+		return true
+	case SandboxEgressModeTunnel:
 		return true
 	default:
 		return false
@@ -7445,6 +7532,58 @@ type EgressRuleRequestList struct {
 	Items []EgressRuleRequest `json:"items"`
 }
 
+// EgressTranslation 沙箱目标的原生出站策略预览（M7-6，`getTargetEgressTranslation`）
+type EgressTranslation struct {
+	// AllowDomains 放行的域名（精确或 `*.` 通配，匹配语义按平台）
+	AllowDomains []string `json:"allow_domains"`
+
+	// DenyCidrs 拒绝的网段（平台的拒绝优先于放行时总是包含云元数据、私有与链路本地网段）
+	DenyCidrs []string `json:"deny_cidrs"`
+
+	// DenyDomains 拒绝的域名（只有支持域名拒绝的平台）
+	DenyDomains []string `json:"deny_domains"`
+
+	// EgressMode 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway 判定，规则、审批与
+	// 拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
+	// 的驱动开放；平台不报告被拦截的连接，拦截记录与"从拦截记录申请放行"不可用，不能精确表达的规则按"失败即收紧"丢弃或收窄
+	// （`getTargetEgressTranslation`）。规则收紧 60 秒内没能下发到平台时实例改为只放行平台地址（实例警告 `egress_policy_fallback`），
+	// 仍失败则停止实例（`egress_policy_unenforced`）。
+	EgressMode SandboxEgressMode `json:"egress_mode"`
+
+	// Error 非空表示整个策略不能下发
+	Error  *EgressTranslationError `json:"error,omitempty"`
+	Losses []EgressTranslationLoss `json:"losses"`
+
+	// MaxRules 平台的策略条数上限，0 表示不限
+	MaxRules int `json:"max_rules"`
+
+	// PlatformAddresses 总是放行的平台地址（注册服务、Tunnel Hub、凭据代换端点，`host:port`）
+	PlatformAddresses []string `json:"platform_addresses"`
+
+	// Supported 驱动能否下发原生出站策略（不能时只能使用 `tunnel`，其余字段为空）
+	Supported bool `json:"supported"`
+}
+
+// EgressTranslationError 非空表示整个策略不能下发
+type EgressTranslationError string
+
+// EgressTranslationLoss 一类翻译损失。`dropped=true` 表示受影响的规则没有下发（实例失去这部分访问），否则规则已下发但语义与 Gateway 的判定不完全相同。
+// `code`：`port_not_enforced`（平台的域名规则不分端口）、`port_unreachable`（部分端口平台不能按域名匹配）、`plain_http_unsupported`
+// （平台只按 TLS SNI 匹配，明文 HTTP 不可达）、`cidr_ports`（平台的 CIDR 规则不分端口，CIDR 放行一律丢弃）、`deny_not_expressible`
+// （拒绝规则落在放行之内而平台不能优先拒绝，丢弃该放行）、`wildcard_includes_apex`（平台的 `*.x.com` 同时放行 `x.com`）、
+// `wildcard_unsupported`、`domain_unsupported`、`private_not_supported`（放行私有地址段）、`ipv6_unsupported`、`metadata_host`
+// （通配可能匹配云元数据主机名）、`dns_resolver_open`（列出域名时平台完全放行一个公共解析器，可经 DNS 外传少量数据）、`rule_invalid`。
+type EgressTranslationLoss struct {
+	Code    EgressTranslationLossCode `json:"code"`
+	Dropped bool                      `json:"dropped"`
+
+	// Rules 受影响的规则（`域名` 或 `CIDR`，端口不是默认的 80、443 时加 `:端口`）
+	Rules []string `json:"rules"`
+}
+
+// EgressTranslationLossCode defines model for EgressTranslationLoss.Code.
+type EgressTranslationLossCode string
+
 // ErrorBody defines model for ErrorBody.
 type ErrorBody struct {
 	Error struct {
@@ -9730,7 +9869,7 @@ type SandboxCapabilities struct {
 	// CustomImage 能否拉取平台仓库中的租户自定义镜像
 	CustomImage bool `json:"custom_image"`
 
-	// Egress 出站方式（沙箱目标目前固定为 `tunnel`：经实例主动隧道交给 Gateway）
+	// Egress 出站方式（沙箱目标为目标的 `egress_mode`：`tunnel` 经实例主动隧道交给 Gateway，`platform` 由沙箱平台的原生策略执行；驱动的默认能力为 `tunnel`）
 	Egress SandboxCapabilitiesEgress `json:"egress"`
 
 	// Hibernate 休眠是平台暂停（保留进程与内存）还是停止（唤醒为冷启动）
@@ -9749,7 +9888,7 @@ type SandboxCapabilities struct {
 	UserIsolation bool `json:"user_isolation"`
 }
 
-// SandboxCapabilitiesEgress 出站方式（沙箱目标目前固定为 `tunnel`：经实例主动隧道交给 Gateway）
+// SandboxCapabilitiesEgress 出站方式（沙箱目标为目标的 `egress_mode`：`tunnel` 经实例主动隧道交给 Gateway，`platform` 由沙箱平台的原生策略执行；驱动的默认能力为 `tunnel`）
 type SandboxCapabilitiesEgress string
 
 // SandboxCapabilitiesHibernate 休眠是平台暂停（保留进程与内存）还是停止（唤醒为冷启动）
@@ -9795,6 +9934,9 @@ type SandboxDriver struct {
 	Capabilities SandboxCapabilities `json:"capabilities"`
 	Driver       SandboxDriverDriver `json:"driver"`
 
+	// EgressModes 驱动支持的出站方式（M7-6）
+	EgressModes []SandboxEgressMode `json:"egress_modes"`
+
 	// Hosting 该驱动支持、且当前租户可以使用的托管方式（套餐未开放时不含 saas）
 	Hosting []SandboxDriverHosting `json:"hosting"`
 
@@ -9816,6 +9958,13 @@ type SandboxDriverList struct {
 	RelayAvailable bool `json:"relay_available"`
 }
 
+// SandboxEgressMode 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway 判定，规则、审批与
+// 拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
+// 的驱动开放；平台不报告被拦截的连接，拦截记录与"从拦截记录申请放行"不可用，不能精确表达的规则按"失败即收紧"丢弃或收窄
+// （`getTargetEgressTranslation`）。规则收紧 60 秒内没能下发到平台时实例改为只放行平台地址（实例警告 `egress_policy_fallback`），
+// 仍失败则停止实例（`egress_policy_unenforced`）。
+type SandboxEgressMode string
+
 // SandboxPlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
 type SandboxPlatformEntry string
 
@@ -9834,6 +9983,19 @@ type SandboxTargetConfig struct {
 	Check         *SandboxCheck             `json:"check,omitempty"`
 	DataProcessor string                    `json:"data_processor"`
 	Driver        SandboxTargetConfigDriver `json:"driver"`
+
+	// EgressMode 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway 判定，规则、审批与
+	// 拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
+	// 的驱动开放；平台不报告被拦截的连接，拦截记录与"从拦截记录申请放行"不可用，不能精确表达的规则按"失败即收紧"丢弃或收窄
+	// （`getTargetEgressTranslation`）。规则收紧 60 秒内没能下发到平台时实例改为只放行平台地址（实例警告 `egress_policy_fallback`），
+	// 仍失败则停止实例（`egress_policy_unenforced`）。
+	EgressMode SandboxEgressMode `json:"egress_mode"`
+
+	// EgressModes 驱动支持的出站方式（所有驱动支持 `tunnel`）
+	EgressModes []SandboxEgressMode `json:"egress_modes"`
+
+	// EgressPending 原生出站策略最近一次没能下发的运行中实例数（`egress_mode=platform`，或改回 `tunnel` 后尚未收回）
+	EgressPending int `json:"egress_pending"`
 
 	// EgressPolicy 实例出站的网络层限制由谁执行（见 `SandboxTargetInput.egress_policy`）
 	EgressPolicy SandboxTargetConfigEgressPolicy `json:"egress_policy"`
@@ -10851,8 +11013,20 @@ type UpdateSkillRequestStatus string
 
 // UpdateTargetRequest defines model for UpdateTargetRequest.
 type UpdateTargetRequest struct {
+	// AcknowledgeEgressLosses 改为 `egress_mode=platform` 时必须为 true：租户管理员确认翻译损失（`getTargetEgressTranslation`），以及该目标上不再有拦截记录与
+	// "从拦截记录申请放行"。只用于沙箱平台目标；驱动不支持原生策略、或租户级规则不能翻译时返回 `INVALID_STATE`（`details.reason` 为
+	// `egress_platform_unsupported` / `egress_policy_too_large` / `egress_red_line_unenforceable`）。运行中实例的策略在 60 秒内下发或收回
+	AcknowledgeEgressLosses *bool `json:"acknowledge_egress_losses,omitempty"`
+
 	// BuildEnabled 只有超级管理员可以设置：让这台 Docker 租户机器兼作本租户的构建机（只在部署允许 `image_build.allow_tenant_builders` 时生效）。
-	BuildEnabled    *bool                               `json:"build_enabled,omitempty"`
+	BuildEnabled *bool `json:"build_enabled,omitempty"`
+
+	// EgressMode 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway 判定，规则、审批与
+	// 拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
+	// 的驱动开放；平台不报告被拦截的连接，拦截记录与"从拦截记录申请放行"不可用，不能精确表达的规则按"失败即收紧"丢弃或收窄
+	// （`getTargetEgressTranslation`）。规则收紧 60 秒内没能下发到平台时实例改为只放行平台地址（实例警告 `egress_policy_fallback`），
+	// 仍失败则停止实例（`egress_policy_unenforced`）。
+	EgressMode      *SandboxEgressMode                  `json:"egress_mode,omitempty"`
 	Labels          *map[string]string                  `json:"labels,omitempty"`
 	MinSandboxLevel *UpdateTargetRequestMinSandboxLevel `json:"min_sandbox_level,omitempty"`
 	Name            *string                             `json:"name,omitempty"`
@@ -13095,6 +13269,15 @@ type UpdateTargetParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetTargetEgressTranslationParams defines parameters for GetTargetEgressTranslation.
+type GetTargetEgressTranslationParams struct {
+	// ProjectId 同时翻译该项目的项目级规则
+	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetTargetK8sCredentialParams defines parameters for GetTargetK8sCredential.
 type GetTargetK8sCredentialParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -15136,8 +15319,10 @@ type ClientInterface interface {
 	// `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
 	// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
 	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
-	// `no_model_route` 或 `custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
-	// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上））、
+	// `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+	// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
+	// `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）
+	// 或 `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -17500,7 +17685,7 @@ type ClientInterface interface {
 
 	// UpdateTargetWithBody 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -17509,12 +17694,24 @@ type ClientInterface interface {
 
 	// UpdateTarget 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PATCH /targets/{target} (the `UpdateTarget` operationId).
 	UpdateTarget(ctx context.Context, target string, params *UpdateTargetParams, body UpdateTargetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTargetEgressTranslation 沙箱目标的原生出站策略预览
+	//
+	// 租户管理员（M7-6，`egress=platform`）。把租户级出站规则与启用的预设（给出 `project_id` 时加上该项目的规则）翻译为目标驱动的原生
+	// 出站策略，返回翻译结果与损失。目标为 `tunnel` 时同样可以预览，供选择出站方式前确认。翻译按"失败即收紧"：平台不能精确表达的
+	// 规则只翻译得更窄或丢弃（`losses[].dropped=true`），不会更宽；云元数据地址与主机名、私有地址段任何情况下不放行。
+	// 驱动不支持原生策略时 `supported=false`。`error` 非空表示整个策略不能下发（`egress_policy_too_large`：超过平台条数上限；
+	// `egress_red_line_unenforceable`：平台不能保证红线），此时不能选择 `platform`，已是 `platform` 的目标上该项目的实例只放行平台地址。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标或项目不存在）、`INVALID_STATE`（不是沙箱目标）。
+	//
+	// Corresponds with GET /targets/{target}/egress-translation (the `GetTargetEgressTranslation` operationId).
+	GetTargetEgressTranslation(ctx context.Context, target string, params *GetTargetEgressTranslationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetTargetK8sCredential 查看 K8s API 直连凭据
 	//
@@ -20544,8 +20741,10 @@ func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *Dele
 // `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
 // `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
 // `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
-// `no_model_route` 或 `custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
-// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上））、
+// `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
+// `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）
+// 或 `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -25328,7 +25527,7 @@ func (c *Client) GetTarget(ctx context.Context, target string, params *GetTarget
 
 // UpdateTargetWithBody 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -25347,13 +25546,35 @@ func (c *Client) UpdateTargetWithBody(ctx context.Context, target string, params
 
 // UpdateTarget 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PATCH /targets/{target} (the `UpdateTarget` operationId).
 func (c *Client) UpdateTarget(ctx context.Context, target string, params *UpdateTargetParams, body UpdateTargetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateTargetRequest(c.Server, target, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTargetEgressTranslation 沙箱目标的原生出站策略预览
+//
+// 租户管理员（M7-6，`egress=platform`）。把租户级出站规则与启用的预设（给出 `project_id` 时加上该项目的规则）翻译为目标驱动的原生
+// 出站策略，返回翻译结果与损失。目标为 `tunnel` 时同样可以预览，供选择出站方式前确认。翻译按"失败即收紧"：平台不能精确表达的
+// 规则只翻译得更窄或丢弃（`losses[].dropped=true`），不会更宽；云元数据地址与主机名、私有地址段任何情况下不放行。
+// 驱动不支持原生策略时 `supported=false`。`error` 非空表示整个策略不能下发（`egress_policy_too_large`：超过平台条数上限；
+// `egress_red_line_unenforceable`：平台不能保证红线），此时不能选择 `platform`，已是 `platform` 的目标上该项目的实例只放行平台地址。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标或项目不存在）、`INVALID_STATE`（不是沙箱目标）。
+//
+// Corresponds with GET /targets/{target}/egress-translation (the `GetTargetEgressTranslation` operationId).
+func (c *Client) GetTargetEgressTranslation(ctx context.Context, target string, params *GetTargetEgressTranslationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTargetEgressTranslationRequest(c.Server, target, params)
 	if err != nil {
 		return nil, err
 	}
@@ -42868,6 +43089,80 @@ func NewUpdateTargetRequestWithBody(server string, target string, params *Update
 	return req, nil
 }
 
+// NewGetTargetEgressTranslationRequest constructs an http.Request for the GetTargetEgressTranslation method
+func NewGetTargetEgressTranslationRequest(server string, target string, params *GetTargetEgressTranslationParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "target", target, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/targets/%s/egress-translation", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetTargetK8sCredentialRequest constructs an http.Request for the GetTargetK8sCredential method
 func NewGetTargetK8sCredentialRequest(server string, target string, params *GetTargetK8sCredentialParams) (*http.Request, error) {
 	var err error
@@ -47963,8 +48258,10 @@ type ClientWithResponsesInterface interface {
 	// `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
 	// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
 	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
-	// `no_model_route` 或 `custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
-	// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上））、
+	// `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+	// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
+	// `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）
+	// 或 `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -50563,7 +50860,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithBodyWithResponse 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -50572,12 +50869,26 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithResponse 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /targets/{target} (the `UpdateTarget` operationId).
 	UpdateTargetWithResponse(ctx context.Context, target string, params *UpdateTargetParams, body UpdateTargetJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTargetResp, error)
+
+	// GetTargetEgressTranslationWithResponse 沙箱目标的原生出站策略预览
+	//
+	// 租户管理员（M7-6，`egress=platform`）。把租户级出站规则与启用的预设（给出 `project_id` 时加上该项目的规则）翻译为目标驱动的原生
+	// 出站策略，返回翻译结果与损失。目标为 `tunnel` 时同样可以预览，供选择出站方式前确认。翻译按"失败即收紧"：平台不能精确表达的
+	// 规则只翻译得更窄或丢弃（`losses[].dropped=true`），不会更宽；云元数据地址与主机名、私有地址段任何情况下不放行。
+	// 驱动不支持原生策略时 `supported=false`。`error` 非空表示整个策略不能下发（`egress_policy_too_large`：超过平台条数上限；
+	// `egress_red_line_unenforceable`：平台不能保证红线），此时不能选择 `platform`，已是 `platform` 的目标上该项目的实例只放行平台地址。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标或项目不存在）、`INVALID_STATE`（不是沙箱目标）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /targets/{target}/egress-translation (the `GetTargetEgressTranslation` operationId).
+	GetTargetEgressTranslationWithResponse(ctx context.Context, target string, params *GetTargetEgressTranslationParams, reqEditors ...RequestEditorFn) (*GetTargetEgressTranslationResp, error)
 
 	// GetTargetK8sCredentialWithResponse 查看 K8s API 直连凭据
 	//
@@ -68977,6 +69288,75 @@ func (r UpdateTargetResp) ContentType() string {
 	return ""
 }
 
+type GetTargetEgressTranslationResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EgressTranslation
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTargetEgressTranslationResp) GetJSON200() *EgressTranslation {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetTargetEgressTranslationResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetTargetEgressTranslationResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetTargetEgressTranslationResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetTargetEgressTranslationResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTargetEgressTranslationResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTargetEgressTranslationResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTargetEgressTranslationResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTargetEgressTranslationResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetTargetK8sCredentialResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -74989,8 +75369,10 @@ func (c *ClientWithResponses) DeleteEgressRuleWithResponse(ctx context.Context, 
 // `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
 // `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
 // `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
-// `no_model_route` 或 `custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
-// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上））、
+// `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
+// `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）
+// 或 `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -79041,7 +79423,7 @@ func (c *ClientWithResponses) GetTargetWithResponse(ctx context.Context, target 
 
 // UpdateTargetWithBodyWithResponse 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -79056,7 +79438,7 @@ func (c *ClientWithResponses) UpdateTargetWithBodyWithResponse(ctx context.Conte
 
 // UpdateTargetWithResponse 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -79067,6 +79449,26 @@ func (c *ClientWithResponses) UpdateTargetWithResponse(ctx context.Context, targ
 		return nil, err
 	}
 	return ParseUpdateTargetResp(rsp)
+}
+
+// GetTargetEgressTranslationWithResponse 沙箱目标的原生出站策略预览
+//
+// 租户管理员（M7-6，`egress=platform`）。把租户级出站规则与启用的预设（给出 `project_id` 时加上该项目的规则）翻译为目标驱动的原生
+// 出站策略，返回翻译结果与损失。目标为 `tunnel` 时同样可以预览，供选择出站方式前确认。翻译按"失败即收紧"：平台不能精确表达的
+// 规则只翻译得更窄或丢弃（`losses[].dropped=true`），不会更宽；云元数据地址与主机名、私有地址段任何情况下不放行。
+// 驱动不支持原生策略时 `supported=false`。`error` 非空表示整个策略不能下发（`egress_policy_too_large`：超过平台条数上限；
+// `egress_red_line_unenforceable`：平台不能保证红线），此时不能选择 `platform`，已是 `platform` 的目标上该项目的实例只放行平台地址。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标或项目不存在）、`INVALID_STATE`（不是沙箱目标）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /targets/{target}/egress-translation (the `GetTargetEgressTranslation` operationId).
+func (c *ClientWithResponses) GetTargetEgressTranslationWithResponse(ctx context.Context, target string, params *GetTargetEgressTranslationParams, reqEditors ...RequestEditorFn) (*GetTargetEgressTranslationResp, error) {
+	rsp, err := c.GetTargetEgressTranslation(ctx, target, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTargetEgressTranslationResp(rsp)
 }
 
 // GetTargetK8sCredentialWithResponse 查看 K8s API 直连凭据
@@ -94165,6 +94567,60 @@ func ParseUpdateTargetResp(rsp *http.Response) (*UpdateTargetResp, error) {
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTargetEgressTranslationResp parses an HTTP response from a GetTargetEgressTranslationWithResponse call
+func ParseGetTargetEgressTranslationResp(rsp *http.Response) (*GetTargetEgressTranslationResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTargetEgressTranslationResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EgressTranslation
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

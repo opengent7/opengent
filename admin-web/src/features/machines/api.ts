@@ -21,6 +21,8 @@ export const machineKeys = {
   sshInstall: (tenant: string, target: string, install: string | undefined) =>
     [...machineKeys.target(tenant, target), "ssh-installs", install ?? ""] as const,
   sandboxDrivers: (tenant: string) => [...machineKeys.targets(tenant), "sandbox-drivers"] as const,
+  egressTranslation: (tenant: string, target: string) =>
+    [...machineKeys.target(tenant, target), "egress-translation"] as const,
 };
 
 /** 平台资源池机器所在的保留系统租户（slug）；超级管理员以它为租户头接入与维护资源池机器（需求文档 §6.8.7）。 */
@@ -48,6 +50,14 @@ export const targetsQuery = (tenant: string, project?: string) =>
     queryKey: machineKeys.targetList(tenant, project),
     queryFn: () =>
       api.targets.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
+  });
+
+/** 沙箱目标的原生出站策略预览（M7-6，egress=platform）：翻译结果与损失。 */
+export const egressTranslationQuery = (tenant: string, target: string) =>
+  queryOptions({
+    queryKey: machineKeys.egressTranslation(tenant, target),
+    queryFn: () =>
+      api.targets.getEgressTranslation({ path: { target }, headers: tenantHeaders(tenant) }),
   });
 
 export const targetQuery = (tenant: string, id: string) =>

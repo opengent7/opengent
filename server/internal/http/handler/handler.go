@@ -201,6 +201,7 @@ type TargetService interface {
 	SetSandboxCredential(ctx context.Context, targetID, apiKey string) (*service.SandboxCredentialView, error)
 	GetSandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
 	VerifySandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
+	EgressTranslation(ctx context.Context, targetID, projectID string) (*service.EgressTranslationView, error)
 	K8sRBACManifest(ctx context.Context, targetID string) (string, error)
 }
 

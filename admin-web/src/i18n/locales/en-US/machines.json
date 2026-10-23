@@ -285,7 +285,62 @@
     "maxRun": "Session limit",
     "maxRunValue": "{hours} h",
     "limits": "Per-instance limits",
-    "noLimits": "None"
+    "noLimits": "None",
+    "egressMode": {
+      "label": "Egress mode",
+      "modes": {
+        "tunnel": "Through the platform",
+        "platform": "Platform-native"
+      },
+      "help": {
+        "tunnel": "Egress goes through the instance tunnel and the platform applies the egress rules, approvals and blocked-connection records (default).",
+        "platform": "Egress rules are translated into the sandbox platform's own network policy and instances connect directly, without using platform bandwidth. Rules the platform cannot express exactly are narrowed or dropped, never widened."
+      },
+      "unsupported": "This sandbox driver cannot apply native network policies, so only the platform path is available.",
+      "pending": "{count, plural, one {# running instance has} other {# running instances have}} a policy update that the sandbox platform has not accepted yet.",
+      "effect": {
+        "tunnel": "Running instances drop back to platform addresses only within 60 seconds and keep egressing through the tunnel.",
+        "platform": "Running instances get the translated policy within 60 seconds; new and woken instances start with it. If a tightened policy cannot be applied within 60 seconds, the instance is limited to platform addresses, and stopped if even that fails."
+      },
+      "acknowledge": "I accept the translation losses below and that blocked connections on this target are no longer recorded or requestable.",
+      "saved": "Egress mode saved",
+      "previewTitle": "Translation for tenant rules and presets",
+      "previewFailed": "Could not translate the egress rules",
+      "summary": "{domains, plural, one {# domain} other {# domains}} allowed, plus {platform, plural, one {# platform address} other {# platform addresses}}.",
+      "noLosses": "All rules translate exactly.",
+      "lossesLabel": "Translation losses",
+      "dropped": "Dropped",
+      "narrowed": "Differs",
+      "noBlockRecords": {
+        "title": "No blocked-connection records",
+        "description": "The sandbox platform does not report blocked connections, so the egress page cannot show them and members cannot request access from them on this target."
+      },
+      "errors": {
+        "egress_policy_too_large": {
+          "title": "Too many rules for this platform",
+          "description": "The translated policy exceeds the platform limit of {max} rules. Remove rules or presets, or keep the platform path."
+        },
+        "egress_red_line_unenforceable": {
+          "title": "Platform cannot block metadata and private addresses",
+          "description": "This platform cannot guarantee that cloud metadata and private addresses stay blocked, so native egress is not allowed."
+        }
+      },
+      "losses": {
+        "port_not_enforced": "Ports not enforced: domain rules match on every port the platform inspects",
+        "port_unreachable": "Some ports unreachable: the platform matches domains only on ports 80 and 443",
+        "plain_http_unsupported": "Plain HTTP unreachable: the platform matches domains by TLS SNI only",
+        "cidr_ports": "IP range rules dropped: the platform cannot limit IP ranges to ports",
+        "deny_not_expressible": "Allow rules dropped: a deny rule inside them cannot take priority on this platform",
+        "wildcard_includes_apex": "Wildcards also allow the parent domain on this platform",
+        "wildcard_unsupported": "Wildcards dropped: the platform does not support them",
+        "domain_unsupported": "Domain rules dropped: the platform cannot allow by domain",
+        "private_not_supported": "Private address rules dropped",
+        "ipv6_unsupported": "IPv6 rules dropped",
+        "metadata_host": "Wildcards dropped: they could match cloud metadata hostnames",
+        "dns_resolver_open": "The platform fully opens a public DNS resolver when domains are listed; small amounts of data could leave through DNS queries",
+        "rule_invalid": "Invalid rules dropped"
+      }
+    }
   },
   "sshInstall": {
     "method": "Installation method",

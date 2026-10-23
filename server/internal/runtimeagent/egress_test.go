@@ -106,3 +106,48 @@ func TestEgressEntryForwardsEverythingThroughTheTunnel(t *testing.T) {
 		t.Fatalf("AAAA answer: %+v", aaaa)
 	}
 }
+
+// TestEgressEntryConnectOnly：egress=platform（M7-6）只运行 CONNECT 入口（Runtime Agent 经隧道访问对象存储），不监听回环
+// DNS 与透明入口（Agent 进程直连，由沙箱平台的原生策略判定）。
+func TestEgressEntryConnectOnly(t *testing.T) {
+	open := func(_ context.Context, mode string) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			defer func() { _ = b.Close() }()
+			_, _ = io.WriteString(b, mode+"\n")
+		}()
+		return a, nil
+	}
+	https, connect, dns := freePort(t), freePort(t), freePort(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- RunEgressEntry(ctx, EgressEntryConfig{
+			DNSAddr: "127.0.0.1:" + strconv.Itoa(int(dns)), TransparentIP: "127.0.0.1", Ports: map[uint16]uint16{443: https},
+			ConnectAddr: "127.0.0.1:" + strconv.Itoa(int(connect)), Open: open, Logger: slog.New(slog.DiscardHandler), ConnectOnly: true,
+		})
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	var conn net.Conn
+	var err error
+	for range 50 {
+		if conn, err = net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(int(connect))); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, _ := bufio.NewReader(conn).ReadString('\n')
+	_ = conn.Close()
+	if line != "connect\n" {
+		t.Fatalf("connect entry: %q", line)
+	}
+	for _, port := range []uint16{https, dns} {
+		if c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(int(port)), 200*time.Millisecond); err == nil {
+			_ = c.Close()
+			t.Fatalf("port %d must not listen in connect-only mode", port)
+		}
+	}
+}

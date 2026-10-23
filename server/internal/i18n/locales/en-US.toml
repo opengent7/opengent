@@ -353,6 +353,18 @@ other = "Instance will switch to the standard image"
 [notification.custom_image_unavailable.body]
 other = "The Runtime used by instance {{.Instance}} has been blocked, and custom image {{.Image}} could not be built in time for the recommended version {{.Version}}. On its next start the instance switches to the platform standard image of that version, so tools added by the custom image are no longer available; data on persistent volumes is not affected. After the image is rebuilt and published, you can switch back with an upgrade."
 
+[notification.egress_policy_fallback.title]
+other = "Instance egress restricted to platform addresses"
+
+[notification.egress_policy_fallback.body]
+other = "The tightened egress rules could not be applied to the sandbox platform within 60 seconds for instance {{.Instance}}. The instance can now only reach the platform until the platform accepts the rules again; the update is retried automatically."
+
+[notification.egress_policy_unenforced.title]
+other = "Instance stopped: egress rules could not be enforced"
+
+[notification.egress_policy_unenforced.body]
+other = "The sandbox platform rejected every egress policy for instance {{.Instance}}, including the one that only allows platform addresses, so the instance was stopped to keep its egress rules enforced. Check the sandbox platform, or switch the target back to tunnel egress, then start the instance again."
+
 [notification.custom_image_build_failed.title]
 other = "Automatic custom image rebuild failed"
 

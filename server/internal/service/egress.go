@@ -48,6 +48,9 @@ type EgressService struct {
 	substitution bool
 	// npmRegistry 是 ACP Agent npm 制品的来源（"Agent 制品"预设，M6 A2）；为空时为 DefaultNPMRegistry。
 	npmRegistry string
+	// platformDriver 与 platformAddrs 用于 egress=platform 的沙箱目标（M7-6，egress_platform.go）；为空时不同步。
+	platformDriver PlatformEgressDriver
+	platformAddrs  func(entry string) (PlatformAddrs, error)
 }
 
 // SetAgentPackageRegistry 设置 ACP Agent npm 制品的来源（应用组装时注入，与 ACPDelivery 一致）。

@@ -59,6 +59,9 @@ type EnsureRequest struct {
 	// Arch 是镜像的架构（amd64、arm64），只在实例使用按单一架构构建的自定义镜像时填写。K8s 目标据此设置 Pod 的
 	// kubernetes.io/arch nodeSelector；其他目标由调度器按节点架构放置，忽略它。
 	Arch string
+	// Egress 是沙箱平台的原生出站策略（M7-6，egress=platform）：非 nil 时驱动在创建时就带上它、恢复后先下发再启动 og-init；
+	// nil 时按 tunnel 方式只放行平台地址。只有实现 sandbox.EgressApplier 的驱动使用。
+	Egress *NativeEgress
 }
 
 // RegistryAuth 是拉取平台仓库中镜像的凭据（plan-custom-images 5.2）。Docker / SSH 节点每次拉取使用 Token（单个仓库、

@@ -150,6 +150,23 @@ func (q *Queries) GetInstanceTunnelIdentity(ctx context.Context, id string) (Get
 	return i, err
 }
 
+const getSandboxTargetEgressMode = `-- name: GetSandboxTargetEgressMode :one
+SELECT egress_mode FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
+`
+
+type GetSandboxTargetEgressModeParams struct {
+	TenantID string
+	TargetID string
+}
+
+// 实例所在沙箱目标的出站方式（M7-6）；不是沙箱目标时没有行。
+func (q *Queries) GetSandboxTargetEgressMode(ctx context.Context, arg GetSandboxTargetEgressModeParams) (string, error) {
+	row := q.db.QueryRow(ctx, getSandboxTargetEgressMode, arg.TenantID, arg.TargetID)
+	var egress_mode string
+	err := row.Scan(&egress_mode)
+	return egress_mode, err
+}
+
 const getSandboxTargetPlatformEntry = `-- name: GetSandboxTargetPlatformEntry :one
 SELECT platform_entry FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
 `

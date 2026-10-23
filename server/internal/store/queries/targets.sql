@@ -198,6 +198,16 @@ UPDATE target_sandbox_configs SET platform_entry = $3, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
 RETURNING *;
 
+-- name: SetTargetSandboxEgressMode :one
+-- 修改沙箱目标的出站方式（M7-6）：运行中实例的原生策略由同步任务在 60 秒内下发或收回。
+UPDATE target_sandbox_configs SET egress_mode = $3, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING *;
+
+-- name: CountTargetPlatformEgressPending :one
+-- 目标上原生出站策略未能下发的实例数（M7-6，机器详情展示）。
+SELECT count(*) FROM instance_platform_egress WHERE tenant_id = $1 AND target_id = $2 AND pending_digest <> '';
+
 -- name: CountTargetInstancesOnOtherEntry :one
 -- 目标上仍使用另一个平台入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口；已归档与清除的实例没有沙箱）。
 SELECT count(*) FROM agent_instances

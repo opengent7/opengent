@@ -63,6 +63,15 @@ type Server struct {
 	ImageBuild ImageBuild `koanf:"image_build"`
 	// Registry 是平台内置镜像仓库（自定义镜像，plan-custom-images 第五节，CI2）。
 	Registry Registry `koanf:"registry"`
+	// Sandbox 是沙箱平台驱动的部署开关（M7）。
+	Sandbox Sandbox `koanf:"sandbox"`
+}
+
+// Sandbox 是沙箱平台驱动的部署开关。E2BPlatformEgress（OPENGENT_SANDBOX__E2B_PLATFORM_EGRESS，默认关闭）让 e2b 驱动开放
+// egress=platform（M7-6）：只在该部署的 E2B 平台通过 platform 模式的出站一致性测试（红线：放行域名解析到元数据 / 私有地址
+// 时仍不可达，plan-m7-sandbox-drivers.md 5.4 第 2 点）后开启。
+type Sandbox struct {
+	E2BPlatformEgress bool `koanf:"e2b_platform_egress"`
 }
 
 // Registry 是平台内置镜像仓库（CNCF Distribution，token 鉴权）在控制面侧的配置。Enabled（OPENGENT_REGISTRY__ENABLED）

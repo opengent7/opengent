@@ -617,6 +617,13 @@ func (w *egressSyncWorker) Work(ctx context.Context, _ *river.Job[EgressSyncArgs
 	if w.c.egress == nil {
 		return nil
 	}
+	if rs, ok := w.c.egress.(EgressRetrySyncer); ok {
+		retry, err := rs.SyncEgressRetry(ctx, timeNow())
+		if err == nil && retry > 0 {
+			return river.JobSnooze(retry)
+		}
+		return err
+	}
 	return w.c.egress.SyncEgress(ctx, timeNow())
 }
 

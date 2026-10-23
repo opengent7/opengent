@@ -52,3 +52,7 @@ SELECT platform_entry FROM target_sandbox_configs WHERE tenant_id = $1 AND targe
 UPDATE agent_instances SET platform_entry = coalesce(platform_entry, sqlc.arg('platform_entry')::text), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING platform_entry::text;
+
+-- name: GetSandboxTargetEgressMode :one
+-- 实例所在沙箱目标的出站方式（M7-6）；不是沙箱目标时没有行。
+SELECT egress_mode FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2;

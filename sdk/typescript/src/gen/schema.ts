@@ -2469,7 +2469,7 @@ export interface paths {
     head?: never;
     /**
      * 修改机器
-     * @description 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+     * @description 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
      */
     patch: operations["updateTarget"];
     trace?: never;
@@ -2613,6 +2613,36 @@ export interface paths {
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是沙箱目标）、`UNAVAILABLE`（未配置主密钥）。
      */
     put: operations["setTargetSandboxCredential"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/targets/{target}/egress-translation": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        target: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 沙箱目标的原生出站策略预览
+     * @description 租户管理员（M7-6，`egress=platform`）。把租户级出站规则与启用的预设（给出 `project_id` 时加上该项目的规则）翻译为目标驱动的原生
+     *     出站策略，返回翻译结果与损失。目标为 `tunnel` 时同样可以预览，供选择出站方式前确认。翻译按"失败即收紧"：平台不能精确表达的
+     *     规则只翻译得更窄或丢弃（`losses[].dropped=true`），不会更宽；云元数据地址与主机名、私有地址段任何情况下不放行。
+     *     驱动不支持原生策略时 `supported=false`。`error` 非空表示整个策略不能下发（`egress_policy_too_large`：超过平台条数上限；
+     *     `egress_red_line_unenforceable`：平台不能保证红线），此时不能选择 `platform`，已是 `platform` 的目标上该项目的实例只放行平台地址。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标或项目不存在）、`INVALID_STATE`（不是沙箱目标）。
+     */
+    get: operations["getTargetEgressTranslation"];
+    put?: never;
     post?: never;
     delete?: never;
     options?: never;
@@ -5570,8 +5600,10 @@ export interface paths {
      *     `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
      *     `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
      *     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
-     *     `no_model_route` 或 `custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
-     *     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上））、
+     *     `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
+     *     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
+     *     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）
+     *     或 `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`））、
      *     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
      *     （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
      *     错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -7873,7 +7905,7 @@ export interface components {
        */
       hibernate: "pause" | "stop";
       /**
-       * @description 出站方式（沙箱目标目前固定为 `tunnel`：经实例主动隧道交给 Gateway）
+       * @description 出站方式（沙箱目标为目标的 `egress_mode`：`tunnel` 经实例主动隧道交给 Gateway，`platform` 由沙箱平台的原生策略执行；驱动的默认能力为 `tunnel`）
        * @enum {string}
        */
       egress: "proxy" | "tunnel" | "platform" | "none";
@@ -7905,6 +7937,11 @@ export interface components {
      */
     SandboxPlatformEntry: "direct" | "relay";
     SandboxTargetConfig: {
+      egress_mode: components["schemas"]["SandboxEgressMode"];
+      /** @description 驱动支持的出站方式（所有驱动支持 `tunnel`） */
+      egress_modes: components["schemas"]["SandboxEgressMode"][];
+      /** @description 原生出站策略最近一次没能下发的运行中实例数（`egress_mode=platform`，或改回 `tunnel` 后尚未收回） */
+      egress_pending: number;
       /** @enum {string} */
       driver: "opensandbox" | "e2b" | "vercel" | "daytona";
       options: components["schemas"]["SandboxTargetOptions"];
@@ -7969,6 +8006,8 @@ export interface components {
       updated_at: string;
     };
     SandboxDriver: {
+      /** @description 驱动支持的出站方式（M7-6） */
+      egress_modes: components["schemas"]["SandboxEgressMode"][];
       /** @enum {string} */
       driver: "opensandbox" | "e2b" | "vercel" | "daytona";
       capabilities: components["schemas"]["SandboxCapabilities"];
@@ -7981,6 +8020,65 @@ export interface components {
       /** @description 部署是否配置了公网中继地址（`tunnel.relay_entry`），即沙箱目标能否选择 `platform_entry=relay` */
       relay_available: boolean;
     };
+    /** @description 沙箱目标的原生出站策略预览（M7-6，`getTargetEgressTranslation`） */
+    EgressTranslation: {
+      egress_mode: components["schemas"]["SandboxEgressMode"];
+      /** @description 驱动能否下发原生出站策略（不能时只能使用 `tunnel`，其余字段为空） */
+      supported: boolean;
+      /** @description 总是放行的平台地址（注册服务、Tunnel Hub、凭据代换端点，`host:port`） */
+      platform_addresses: string[];
+      /** @description 放行的域名（精确或 `*.` 通配，匹配语义按平台） */
+      allow_domains: string[];
+      /** @description 拒绝的网段（平台的拒绝优先于放行时总是包含云元数据、私有与链路本地网段） */
+      deny_cidrs: string[];
+      /** @description 拒绝的域名（只有支持域名拒绝的平台） */
+      deny_domains: string[];
+      losses: components["schemas"]["EgressTranslationLoss"][];
+      /**
+       * @description 非空表示整个策略不能下发
+       * @enum {string}
+       */
+      error?: "egress_policy_too_large" | "egress_red_line_unenforceable";
+      /** @description 平台的策略条数上限，0 表示不限 */
+      max_rules: number;
+    };
+    /**
+     * @description 一类翻译损失。`dropped=true` 表示受影响的规则没有下发（实例失去这部分访问），否则规则已下发但语义与 Gateway 的判定不完全相同。
+     *     `code`：`port_not_enforced`（平台的域名规则不分端口）、`port_unreachable`（部分端口平台不能按域名匹配）、`plain_http_unsupported`
+     *     （平台只按 TLS SNI 匹配，明文 HTTP 不可达）、`cidr_ports`（平台的 CIDR 规则不分端口，CIDR 放行一律丢弃）、`deny_not_expressible`
+     *     （拒绝规则落在放行之内而平台不能优先拒绝，丢弃该放行）、`wildcard_includes_apex`（平台的 `*.x.com` 同时放行 `x.com`）、
+     *     `wildcard_unsupported`、`domain_unsupported`、`private_not_supported`（放行私有地址段）、`ipv6_unsupported`、`metadata_host`
+     *     （通配可能匹配云元数据主机名）、`dns_resolver_open`（列出域名时平台完全放行一个公共解析器，可经 DNS 外传少量数据）、`rule_invalid`。
+     */
+    EgressTranslationLoss: {
+      /** @enum {string} */
+      code:
+        | "port_not_enforced"
+        | "port_unreachable"
+        | "plain_http_unsupported"
+        | "cidr_ports"
+        | "deny_not_expressible"
+        | "wildcard_includes_apex"
+        | "wildcard_unsupported"
+        | "domain_unsupported"
+        | "private_not_supported"
+        | "ipv6_unsupported"
+        | "metadata_host"
+        | "dns_resolver_open"
+        | "rule_invalid";
+      dropped: boolean;
+      /** @description 受影响的规则（`域名` 或 `CIDR`，端口不是默认的 80、443 时加 `:端口`） */
+      rules: string[];
+    };
+    /**
+     * @description 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway 判定，规则、审批与
+     *     拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
+     *     的驱动开放；平台不报告被拦截的连接，拦截记录与"从拦截记录申请放行"不可用，不能精确表达的规则按"失败即收紧"丢弃或收窄
+     *     （`getTargetEgressTranslation`）。规则收紧 60 秒内没能下发到平台时实例改为只放行平台地址（实例警告 `egress_policy_fallback`），
+     *     仍失败则停止实例（`egress_policy_unenforced`）。
+     * @enum {string}
+     */
+    SandboxEgressMode: "tunnel" | "platform";
     K8sCredentialInput: {
       /** @enum {string} */
       kind: "kubeconfig" | "token";
@@ -8047,6 +8145,13 @@ export interface components {
         [key: string]: string;
       };
       platform_entry?: components["schemas"]["SandboxPlatformEntry"];
+      egress_mode?: components["schemas"]["SandboxEgressMode"];
+      /**
+       * @description 改为 `egress_mode=platform` 时必须为 true：租户管理员确认翻译损失（`getTargetEgressTranslation`），以及该目标上不再有拦截记录与
+       *     "从拦截记录申请放行"。只用于沙箱平台目标；驱动不支持原生策略、或租户级规则不能翻译时返回 `INVALID_STATE`（`details.reason` 为
+       *     `egress_platform_unsupported` / `egress_policy_too_large` / `egress_red_line_unenforceable`）。运行中实例的策略在 60 秒内下发或收回
+       */
+      acknowledge_egress_losses?: boolean;
       /**
        * @description 只有超级管理员可以设置（自定义镜像构建机，CI3）：`builder` 只用于平台资源池租户中的 Docker 机器，这台机器之后只执行
        *     构建、不再运行实例。
@@ -16532,6 +16637,70 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
       503: components["responses"]["Error"];
+    };
+  };
+  getTargetEgressTranslation: {
+    parameters: {
+      query?: {
+        /** @description 同时翻译该项目的项目级规则 */
+        project_id?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        target: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 翻译结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "egress_mode": "tunnel",
+           *       "supported": true,
+           *       "platform_addresses": [
+           *         "gw.example.com:8443",
+           *         "gw.example.com:8444"
+           *       ],
+           *       "allow_domains": [
+           *         "*.github.com",
+           *         "github.com",
+           *         "registry.npmjs.org"
+           *       ],
+           *       "deny_cidrs": [],
+           *       "deny_domains": [],
+           *       "losses": [
+           *         {
+           *           "code": "dns_resolver_open",
+           *           "dropped": false,
+           *           "rules": []
+           *         },
+           *         {
+           *           "code": "port_unreachable",
+           *           "dropped": true,
+           *           "rules": [
+           *             "git.example.com:22"
+           *           ]
+           *         }
+           *       ],
+           *       "max_rules": 0
+           *     }
+           */
+          "application/json": components["schemas"]["EgressTranslation"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   verifyTargetSandboxCredential: {

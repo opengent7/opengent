@@ -202,6 +202,56 @@ test.describe("machines", () => {
     await expect(template.getByText("就绪", { exact: true })).toBeVisible();
   });
 
+  test("switches an E2B target to platform-native egress after reviewing the losses", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/targets");
+    await page.getByRole("button", { name: "接入机器" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /沙箱平台/ }).click();
+    await dialog.getByRole("button", { name: "E2B 兼容", exact: true }).click();
+    await dialog.getByLabel("平台 API 地址").fill("http://192.168.31.234:3000");
+    await dialog.getByLabel("并发限额").fill("2");
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByLabel("名称").fill("native");
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
+    await dialog.getByLabel("API Key").fill("good-key");
+    await dialog.getByRole("button", { name: "保存并校验" }).click();
+    await expect(dialog.getByText("校验通过")).toBeVisible();
+    await dialog.getByRole("button", { name: "查看机器" }).click();
+    await expect(page).toHaveURL(/targets\/tgt_native/);
+
+    // 默认经平台出站；选择平台原生后展示翻译结果与损失，确认后才能保存。
+    await expect(page.getByRole("button", { name: "经平台" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await page.getByRole("button", { name: "平台原生" }).click();
+    const losses = page.getByRole("list", { name: "翻译损失" });
+    await expect(
+      losses.getByText("部分端口不可达：平台只在 80 与 443 端口上按域名匹配"),
+    ).toBeVisible();
+    await expect(losses.getByText("git.example.com:22")).toBeVisible();
+    await expect(page.getByText("没有拦截记录")).toBeVisible();
+    await expect(page.getByText("放行 3 个域名，另放行 2 个平台地址。")).toBeVisible();
+    const save = page.getByRole("button", { name: "保存" });
+    await expect(save).toBeDisabled();
+    await page.getByRole("checkbox", { name: /我接受下方的翻译损失/ }).click();
+    await save.click();
+    await expect(page.getByText("出站方式已保存")).toBeVisible();
+    expect(state.writes.find((w) => w.key === "PATCH /targets/tgt_native")?.body).toEqual({
+      egress_mode: "platform",
+      acknowledge_egress_losses: true,
+    });
+    await expect(page.getByRole("button", { name: "平台原生" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByRole("button", { name: "保存" })).toHaveCount(0);
+  });
+
   test("manages nodes, visibility and deletion of a machine", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/targets/tgt_main");

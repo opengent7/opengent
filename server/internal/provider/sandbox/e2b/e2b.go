@@ -7,6 +7,7 @@ package e2b
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -76,13 +77,79 @@ type Driver struct {
 	Templates sandbox.TemplateRecorder
 	// Resolve 解析平台主机名的 IPv4 地址；为空时使用系统解析器（测试替换）。
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
+	// PlatformEgress 开放 egress=platform（M7-6，部署开关 sandbox.e2b_platform_egress）：只在该部署的平台通过 platform 模式的
+	// 出站一致性测试后开启。
+	PlatformEgress bool
 }
 
 var (
 	_ sandbox.Driver           = (*Driver)(nil)
 	_ sandbox.Renewer          = (*Driver)(nil)
 	_ sandbox.TemplatePreparer = (*Driver)(nil)
+	_ sandbox.EgressApplier    = (*Driver)(nil)
 )
+
+// PlatformEgressEnabled 实现 sandbox.EgressApplier：按部署开关。
+func (d *Driver) PlatformEgressEnabled() bool { return d.PlatformEgress }
+
+// EgressSpec 实现 sandbox.EgressApplier（M7-6，egress=platform；plan-m7-sandbox-drivers.md 5.2）：allowOut 可以是 IP、CIDR
+// 或域名（`*.` 通配，不含顶级域），域名只在 80（Host）/ 443（SNI）上判定；denyOut 只有 CIDR，且放行优先于拒绝（不能挖洞）；
+// 平台固定拒绝私有与链路本地段（D-062，红线由此保证，platform 模式的一致性测试核实）；列出域名时 8.8.8.8 的全部流量
+// 自动放行（DNS 外传通道，作为损失展示）。没有已知的条数上限。
+func (d *Driver) EgressSpec() provider.EgressSpec {
+	return provider.EgressSpec{
+		Domains: true, Wildcards: true, DomainPorts: []uint16{80, 443}, PlainHTTP: true, DenyCIDRs: true,
+		PrivateDenied: true, OpenResolver: true,
+	}
+}
+
+// ApplyEgress 实现 sandbox.EgressApplier：经 PUT /sandboxes/{id}/network 整体替换运行中沙箱的出站规则（平台地址仍只按
+// IP 放行）。沙箱已暂停或不存在时返回 sandbox.ErrNoRunningSandbox（恢复时由 Ensure 下发）。
+func (d *Driver) ApplyEgress(ctx context.Context, t sandbox.Target, inst provider.Instance, policy provider.NativeEgress) error {
+	s, err := d.find(ctx, t, inst.ID)
+	if err != nil {
+		return err
+	}
+	if s == nil || s.State != "running" {
+		return sandbox.ErrNoRunningSandbox
+	}
+	eg, err := d.platformEgress(ctx, d.policyPlatform(&policy, nil))
+	if err != nil {
+		return err
+	}
+	return d.updateNetwork(ctx, t, s.SandboxID, eg.allow, &policy)
+}
+
+// policyPlatform 返回放行的平台地址：策略中的平台地址（控制面按实例的平台入口计算）优先，其次是本次启动环境中的地址。
+func (d *Driver) policyPlatform(policy *provider.NativeEgress, env map[string]string) []string {
+	if policy != nil && len(policy.Platform) > 0 {
+		return policy.Platform
+	}
+	return sandbox.PlatformAddrs(env, d.Allow)
+}
+
+// network 组装出站规则：默认拒绝，放行平台地址的 IP；有原生策略时另外放行其中的域名、追加其中的拒绝网段。
+func network(allow []string, policy *provider.NativeEgress) map[string]any {
+	allowOut := slices.Clone(allow)
+	denyOut := []string{"0.0.0.0/0"}
+	if policy != nil {
+		allowOut = append(allowOut, policy.AllowDomains...)
+		denyOut = append(denyOut, policy.DenyCIDRs...)
+	}
+	if allowOut == nil {
+		allowOut = []string{}
+	}
+	return map[string]any{"denyOut": denyOut, "allowOut": allowOut}
+}
+
+// updateNetwork 整体替换沙箱的出站规则（E2B 的 PUT /sandboxes/{id}/network；省略的字段被清除，dnsServers 省略即默认
+// 8.8.8.8，只在列出域名时放行）。
+func (d *Driver) updateNetwork(ctx context.Context, t sandbox.Target, sandboxID string, allow []string, policy *provider.NativeEgress) error {
+	if err := d.do(ctx, t, http.MethodPut, "/sandboxes/"+url.PathEscape(sandboxID)+"/network", network(allow, policy), nil); err != nil {
+		return fmt.Errorf("e2b: update the network of sandbox %s: %w", sandboxID, err)
+	}
+	return nil
+}
 
 // Capabilities 实现 sandbox.Driver。
 func (d *Driver) Capabilities() provider.Capabilities {
@@ -219,16 +286,27 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	if err != nil {
 		return err
 	}
-	addrs := sandbox.PlatformAddrs(r.Env, d.Allow)
+	addrs := d.policyPlatform(r.Egress, r.Env)
 	var sess session
 	var eg platformEgress
 	if s != nil {
-		// connect 恢复暂停的沙箱并只延长剩余时长；返回 envd 令牌。出站规则在创建时确定，恢复不重新下发；/etc/hosts 中已有
-		// 平台固定解析时脚本保留原样，只为没有的旧沙箱补写（解析失败时不补写，不阻止恢复）。
+		// connect 恢复暂停的沙箱并只延长剩余时长；返回 envd 令牌。tunnel 方式的出站规则在创建时确定，恢复不重新下发；
+		// /etc/hosts 中已有平台固定解析时脚本保留原样，只为没有的旧沙箱补写（解析失败时不补写，不阻止恢复）。有原生出站
+		// 策略时（M7-6）在启动 og-init 之前整体替换为本次的策略，失败即启动失败。
 		if err := d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/connect", map[string]any{"timeout": d.ttlSeconds()}, &sess); err != nil {
 			return err
 		}
-		eg, _ = d.platformEgress(ctx, addrs)
+		if r.Egress != nil {
+			if eg, err = d.platformEgress(ctx, addrs); err != nil {
+				return err
+			}
+			id := cmp.Or(sess.SandboxID, s.SandboxID)
+			if err := d.updateNetwork(ctx, t, id, eg.allow, r.Egress); err != nil {
+				return err
+			}
+		} else {
+			eg, _ = d.platformEgress(ctx, addrs)
+		}
 	} else {
 		if eg, err = d.platformEgress(ctx, addrs); err != nil {
 			return err
@@ -237,7 +315,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 		if err != nil {
 			return err
 		}
-		if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(tpl, r, eg.allow), &sess); err != nil {
+		if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(tpl, r, eg.allow, r.Egress), &sess); err != nil {
 			return err
 		}
 	}
@@ -312,15 +390,16 @@ func (d *Driver) resolve(ctx context.Context, host string) ([]netip.Addr, error)
 	return out, err
 }
 
-// createRequest 组装创建请求：模板、元数据、到期自动暂停（保留内存）与只放行 Gateway 的出站规则（只有 IP，见
-// platformEgress；不列出域名，因此 E2B 不会自动放行 8.8.8.8，dnsServers 也就无需设置）。
-func (d *Driver) createRequest(tpl string, r provider.EnsureRequest, allow []string) map[string]any {
+// createRequest 组装创建请求：模板、元数据、到期自动暂停（保留内存）与出站规则。tunnel 方式只放行 Gateway（只有 IP，见
+// platformEgress；不列出域名，因此 E2B 不会自动放行 8.8.8.8，dnsServers 也就无需设置）；platform 方式（M7-6）创建时就带上
+// 原生策略，不存在先放开再收紧的窗口。
+func (d *Driver) createRequest(tpl string, r provider.EnsureRequest, allow []string, policy *provider.NativeEgress) map[string]any {
 	return map[string]any{
 		"templateID": tpl,
 		"timeout":    d.ttlSeconds(),
 		"autoPause":  true,
 		"metadata":   map[string]string{metaInstance: r.Instance.ID, "opengent.tenant": r.Instance.TenantID},
-		"network":    map[string]any{"denyOut": []string{"0.0.0.0/0"}, "allowOut": allow},
+		"network":    network(allow, policy),
 	}
 }
 

@@ -1743,12 +1743,14 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             hosting: ["self-hosted"],
             capabilities: sandboxCapabilities("pause"),
             limits: noLimits,
+            egress_modes: ["tunnel", "platform"],
           },
           {
             driver: "opensandbox",
             hosting: ["self-hosted"],
             capabilities: { ...sandboxCapabilities("disk"), hosting: "self-hosted" },
             limits: noLimits,
+            egress_modes: ["tunnel"],
           },
         ],
         relay_available: true,
@@ -1899,6 +1901,9 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
                   body.sandbox.driver === "opensandbox" ? "disk" : "pause",
                 ),
                 limits: noLimits,
+                egress_mode: "tunnel",
+                egress_modes: body.sandbox.driver === "e2b" ? ["tunnel", "platform"] : ["tunnel"],
+                egress_pending: 0,
                 ...body.sandbox,
                 running_instances: 0,
                 key_last4: "",
@@ -1912,13 +1917,49 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       state.nodes[x.id] = [];
       return json(route, 201, x);
     }
+    // 原生出站策略预览（M7-6）：e2b 目标支持，固定的翻译结果与损失。
+    const egressTr = /^GET \/targets\/([^/:]+)\/egress-translation$/.exec(key);
+    if (egressTr) {
+      const x = state.targets.find((t) => t.id === egressTr[1]);
+      if (!x?.sandbox) return error(route, 404, "NOT_FOUND");
+      const supported = x.sandbox.driver === "e2b";
+      return json(route, 200, {
+        egress_mode: x.sandbox.egress_mode ?? "tunnel",
+        supported,
+        platform_addresses: supported ? ["gw.opengent.test:8443", "gw.opengent.test:8444"] : [],
+        allow_domains: supported ? ["*.github.com", "github.com", "registry.npmjs.org"] : [],
+        deny_cidrs: [],
+        deny_domains: [],
+        losses: supported
+          ? [
+              { code: "dns_resolver_open", dropped: false, rules: [] },
+              { code: "port_unreachable", dropped: true, rules: ["git.example.com:22"] },
+            ]
+          : [],
+        max_rules: 0,
+      });
+    }
     const tgt = /^(GET|PATCH|DELETE) \/targets\/([^/:]+)$/.exec(key);
     if (tgt) {
       const x = state.targets.find((t) => t.id === tgt[2]);
       if (!x) return error(route, 404, "NOT_FOUND");
       if (tgt[1] === "PATCH") {
-        // platform_entry 属于沙箱配置（D-080）。
-        const { platform_entry, ...rest } = req.postDataJSON() as Record<string, unknown>;
+        // platform_entry 与 egress_mode（M7-6）属于沙箱配置（D-080）。
+        const { platform_entry, egress_mode, acknowledge_egress_losses, ...rest } =
+          req.postDataJSON() as Record<string, unknown>;
+        if (egress_mode !== undefined) {
+          state.writes.push({ key, body: { egress_mode, acknowledge_egress_losses } });
+          if (egress_mode === "platform" && acknowledge_egress_losses !== true) {
+            return error(route, 400, "INVALID_ARGUMENT");
+          }
+          if (x.sandbox) {
+            x.sandbox.egress_mode = egress_mode;
+            x.sandbox.capabilities = {
+              ...(x.sandbox.capabilities as Record<string, unknown>),
+              egress: egress_mode,
+            };
+          }
+        }
         Object.assign(x, rest);
         if (platform_entry && x.sandbox) x.sandbox.platform_entry = platform_entry;
       }

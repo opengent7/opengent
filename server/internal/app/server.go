@@ -138,6 +138,8 @@ type Server struct {
 	CA *pki.CA
 	// Lifecycle 是实例生命周期控制器。
 	Lifecycle *Lifecycle
+	// Egress 维护出站规则并同步各类目标的出站策略（含 egress=platform 的原生策略，M7-6；测试中直接驱动同步）。
+	Egress *service.EgressService
 	// Targets 管理执行目标（测试中注入沙箱平台驱动）。
 	Targets *service.TargetService
 	// K8sAPI 驱动模式 B 的集群（调和与集群内组件，M2 B2）；RunServer 中运行。
@@ -422,7 +424,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	osb := &opensandbox.Driver{Allow: allow}
 	// E2B 协议（M2 U7，E2B Embed 上通过一致性测试）：模板构建状态记录到目标上。
-	e2bd := &e2b.Driver{Allow: allow, Templates: targets}
+	e2bd := &e2b.Driver{Allow: allow, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress}
 	lc.Sandboxes.Drivers[domain.SandboxDriverOpenSandbox] = osb
 	lc.Sandboxes.Drivers[domain.SandboxDriverE2B] = e2bd
 	targets.SetSandboxDrivers(map[string]service.SandboxDriver{domain.SandboxDriverOpenSandbox: osb, domain.SandboxDriverE2B: e2bd})
@@ -534,6 +536,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	egressSvc.SetPlatformRules(platformRules)
 	egressSvc.SetCredentialSubstitution(cfg.Tunnel.CredentialPublicAddr != "")
 	egressSvc.SetAgentPackageRegistry(acpAgents.Registry())
+	// egress=platform（M7-6）：沙箱目标的原生出站策略随 Ensure 下发、由出站同步任务更新与收紧。
+	egressSvc.SetPlatformEgress(lc.Sandboxes, install.PlatformEntry)
+	lc.Sandboxes.Egress, lc.Sandboxes.EgressApplied = egressSvc.PlatformEgressFor, egressSvc.RecordPlatformEgress
+	targets.SetEgressTranslator(egressSvc)
 	lc.Controller.SetEgressSyncer(egressSvc)
 	if buildOn {
 		builds := service.NewImageBuildService(db, rec, clk, service.ImageBuildConfig{
@@ -579,7 +585,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
-	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
+	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
 }
 
 // buildModelGateway 组装模型网关管理服务。部署开启模型网关、配置了 tunnel.credential_addr 与平台 CA 时，连接测试（`:test`）
