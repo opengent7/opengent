@@ -452,10 +452,12 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 		return c.awaitSnapshot(ctx, op, inst)
 	case phaseSnapshotResume:
 		return c.resumeAfterSnapshot(ctx, op, inst)
-	case phaseRebuildDelete:
+	case phaseRebuildDelete, phaseRebuildKeepDelete:
 		return c.sendRebuildDelete(ctx, op, inst)
 	case phaseAwaitRebuildDelete:
 		return c.awaitNode(ctx, op, inst, c.o.StopTimeout, phaseRebuildDelete, c.rebuildDeleted)
+	case phaseAwaitRebuildKeepDelete:
+		return c.awaitRebuildKeepDelete(ctx, op, inst)
 	case phaseRestore:
 		return c.startRestore(ctx, op, inst)
 	case phaseAwaitRestore:
@@ -905,6 +907,7 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			SandboxRuntime:  inst.SandboxRuntime,
 			Env:             env,
 			AllowCreateData: allowCreateData,
+			DataGeneration:  inst.DataGeneration,
 		})
 	})
 }
@@ -1331,6 +1334,17 @@ func (c *Controller) fail(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 	if (op.Type == OpSnapshot || op.Type == OpReclaim) && snapshotCapturePhase(op.Phase) {
 		return c.snapshotFailed(ctx, op, inst, code+": "+msg)
 	}
+	// 重建前快照未完成：当前数据尚未保全，按 D-079 决定失败、拒绝或从已有快照恢复到新卷。
+	if op.Type == OpRebuild && snapshotCapturePhase(op.Phase) {
+		return c.rebuildCaptureFailed(ctx, op, inst, code, msg)
+	}
+	return c.failWith(ctx, op, inst, code, msg, nil)
+}
+
+// failWith 使操作失败、实例转 Failed；extra 在同一事务中执行（例如发出实例警告）。
+func (c *Controller) failWith(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, code, msg string,
+	extra func(q *sqlc.Queries) error,
+) (next, error) {
 	c.clearConfig(op.ID)
 	c.forgetStartupPause(op.ID)
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -1350,10 +1364,15 @@ func (c *Controller) fail(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 				return err
 			}
 		}
-		_, err = q.FinishOperation(ctx, sqlc.FinishOperationParams{
+		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
 			TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed, ErrorCode: code, ErrorMessage: msg,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if extra != nil {
+			return extra(q)
+		}
+		return nil
 	})
 	if err != nil {
 		return next{}, fmt.Errorf("fail operation %s: %w", op.ID, err)

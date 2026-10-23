@@ -26,7 +26,8 @@ import (
 // snapshot_resume 回到原状态，操作结果取自快照记录。
 //
 // :rebuild —— [重建前快照：同上直到 await_snapshot] → rebuild_delete（删除计算资源与卷）→ schedule → ensure →
-// restore → await_restore → configure → await_ready。
+// restore → await_restore → configure → await_ready。重建前快照失败且当前数据无法保全时见 rebuild_protection.go（D-079）：
+// 从已有快照恢复时以 rebuild_keep_delete 只删除计算资源、换用新卷，或以 DATA_NOT_PROTECTED 拒绝。
 const (
 	phaseDrainBeforeSnapshot  = "drain_before_snapshot"
 	phaseSnapshotEnsure       = "snapshot_ensure"
@@ -418,8 +419,16 @@ func (c *Controller) sendRebuildDelete(ctx context.Context, op sqlc.Operation, i
 			"operation_id", op.ID, "node_id", inst.NodeID.String)
 		return c.rebuildDeleted(ctx, op, inst)
 	}
-	return c.send(ctx, op, inst, phaseRebuildDelete, phaseAwaitRebuildDelete, func(ctx context.Context, p Provider, attemptID string) error {
-		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst), Rebuild: true})
+	keep, err := c.rebuildMustKeepData(ctx, op, inst)
+	if err != nil {
+		return next{}, err
+	}
+	sendPhase, awaitPhase := phaseRebuildDelete, phaseAwaitRebuildDelete
+	if keep {
+		sendPhase, awaitPhase = phaseRebuildKeepDelete, phaseAwaitRebuildKeepDelete
+	}
+	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
+		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst), Rebuild: true, KeepData: keep})
 	})
 }
 

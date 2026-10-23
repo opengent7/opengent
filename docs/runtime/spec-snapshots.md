@@ -1,8 +1,8 @@
 # 实例快照
 
 > 状态：有效
-> 最后核对：2026-10-20（出站代理暂时拒绝时重试上传与下载）
-> 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/store/migrations/20261018120000_snapshot_v2.sql、server/internal/store/migrations/20261019170000_snapshot_pack_gc.sql、server/internal/snapshot/cdc.go、server/internal/snapshot/v2.go、server/internal/lifecycle/snapshot.go、server/internal/lifecycle/recovery.go、server/internal/store/migrations/20261020020000_instance_recovery_sources.sql、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/snapshot_schedule.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、cmd/runtime-agent/main.go、cmd/og-init（snapshot-pack / snapshot-unpack）
+> 最后核对：2026-10-22（D-079：沙箱重建的数据保护与新卷恢复）
+> 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/store/migrations/20261018120000_snapshot_v2.sql、server/internal/store/migrations/20261019170000_snapshot_pack_gc.sql、server/internal/snapshot/cdc.go、server/internal/snapshot/v2.go、server/internal/lifecycle/snapshot.go、server/internal/lifecycle/recovery.go、server/internal/lifecycle/rebuild_protection.go、server/internal/domain/rebuild_protection.go、server/internal/store/migrations/20261022200000_instance_data_generation.sql、server/internal/store/migrations/20261020020000_instance_recovery_sources.sql、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/snapshot_schedule.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、cmd/runtime-agent/main.go、cmd/og-init（snapshot-pack / snapshot-unpack）
 
 需求来源：PRD §5.3.7；数据驻留规则见 D-017、D-047。接口以 `openapi.yaml` 的 `snapshots` 标签为准，表结构以迁移为准。本文只写语义。实例侧的打包、加密与直传（S3）见下文"实例侧格式与流程"；`:snapshot`、`:rebuild` 的生命周期操作（S4）见"快照与重建操作"。
 
@@ -54,6 +54,13 @@
   3. 下发 `DeleteRequest.Rebuild=true` 替换旧计算资源。OpenSandbox 新卷独立保留，旧版卷只有在来源保护建立后才允许通过重建流程替换；节点失联或已移除时保留旧资源。`target_id` 换到所属项目可用、实例规格允许的执行目标，否则保持原目标。重新调度创建后恢复数据；缺失卷的创建仅在有受保护可用来源的恢复阶段允许。
   4. 恢复时先在每个目标卷内建立私有暂存目录，解包并验证所有卷、归档结束标记和完整传输流，再替换原目录内容；快照之后新增的文件也会被移除。下载、校验或暂存失败不改原文件。暂存需要额外磁盘空间；跨卷替换不是原子操作，替换中断后必须沿用受保护来源重试，不能启动部分恢复结果。
   5. 恢复失败时实例转 `failed`（`RESTORE_FAILED`），来源与重建前备份保持受保护，可以再次重建。普通启动、重试、升级、快照、回收与最终清除不能绕过未完成恢复；停止和软删除不解除保护。Runtime Agent 确认数据恢复完成后，控制器在事务中解除当前来源保护，实例转 `starting` 并下发配置启动 T3。恢复之前不响应停止要求（目标卷可能不完整），之后照常。
+  6. **当前数据无法保全时（D-079）**：重建前快照未完成时按 `domain.DecideRebuildCapture` 处理，任何分支都不删除未保全的数据。
+     - 重建前不是 `failed` 的实例、或目标不能保留持久卷（节点型目标、E2B）：操作失败（`SNAPSHOT_FAILED`），不删除任何数据，可稍后再试。仍可读取的实例不会被历史快照替换。
+     - 原为 `failed` 且目标能保留持久卷（OpenSandbox）、有可恢复快照（显式 `snapshot_id`，否则最近一份可用快照）：重建前快照记为 `failed`，操作改为从该快照恢复并固定为恢复来源（无备份），阶段 `rebuild_keep_delete` 下发 `DeleteRequest{Rebuild, KeepData}`，只删除计算资源、原卷不动；成功后 `agent_instances.data_generation` 加 1（与进入调度同一事务），新沙箱挂载新的一组卷并恢复。发出 `instance.warning` `rebuild_from_earlier_snapshot`（`snapshot_id`、`snapshot_completed_at`、`data_generation`、`previous_data_generation`）：快照之后的写入保留在旧卷中，需管理员人工找回。
+     - 同上但没有可恢复快照：操作与实例原因为 `DATA_NOT_PROTECTED`，发出 `rebuild_data_not_protected`（`reason=no_snapshot`）。
+     - Provider 拒绝 `KeepData` 删除（旧版沙箱的卷会随它删除）：不做任何改动，解除本次固定的恢复来源（没有删除任何数据），操作与实例原因为 `DATA_NOT_PROTECTED`，发出 `rebuild_data_not_protected`（`reason=volumes_not_retained`）。
+     - 固定来源没有备份（来自更早快照）的未完成恢复，后续重建同样走 `KeepData` 删除并换用新卷，不会把恢复写到可能仍有未保全数据的卷上；这会留下部分恢复的旧卷组，同样需要人工清理。
+     - 同步拒绝：`skip_snapshot=true`（已放置的实例）与没有可用快照时，`409 INVALID_STATE` 的 `details.reason` 为 `data_not_protected`。
 - **跨失败保护**：`instance_recoveries` 独立于 Operation 存续，控制面重启、失败或多次重建不改变固定来源。引用外键保护快照行，删除 / GC 路径在实例锁下检查恢复引用，来源与重建前备份的索引、密文段和 pack 不得被清理。来源已丢失的历史恢复以阻断记录保留，需修复真实数据与来源关联，不能删除阻断记录后直接启动部分恢复卷。
 - **上传与恢复**：控制面为每份快照生成数据密钥，以主密钥封装后写入 `wrapped_key`（重试沿用同一密钥），按实例磁盘规格（1.25 倍，至少 1 GiB）签发预签名 PUT 地址（段默认 32 MiB，地址约 4000 个以内，磁盘更大时增大段），有效期覆盖整个任务（2.5 小时）；恢复按记录的段数签发 GET 地址。完成后写入密文大小与段数（`segments`）。Runtime Agent 重启导致任务丢失时重新发起，次数用完后失败。
 - **出站**：平台为所有实例隐式放行对象存储的地址（端点域名与 `<bucket>.<端点>` 两种寻址风格；IP 端点按单地址放行），与租户 / 项目规则一起下发。K8s 实例 Pod 与 Docker 实例一样注入 `OPENGENT_EGRESS_PROXY`。端点是解析到私有地址的域名时代理仍会拒绝，此时用 IP 端点或公网地址。

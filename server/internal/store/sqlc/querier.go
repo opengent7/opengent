@@ -16,6 +16,8 @@ type Querier interface {
 	AddInstanceSecretBinding(ctx context.Context, arg AddInstanceSecretBindingParams) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
+	// 重建无法备份当前数据时换用下一组持久卷（D-079）；与操作进入调度阶段在同一事务中提交，重试不会重复递增。
+	AdvanceInstanceDataGeneration(ctx context.Context, arg AdvanceInstanceDataGenerationParams) (AgentInstance, error)
 	// 与恢复操作在同一事务内推进；连续稳定运行后由实际状态上报清零。
 	AdvanceNodeRecoveryBackoff(ctx context.Context, arg AdvanceNodeRecoveryBackoffParams) error
 	// 控制器在下发 Ensure 前调用：把待生效的 Runtime 版本写入实例（版本已不可用时保留当前版本，只清除待生效版本）。

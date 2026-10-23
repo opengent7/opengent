@@ -307,6 +307,10 @@ func (d *Driver) waitState(ctx context.Context, t sandbox.Target, instanceID, wa
 
 // Delete 实现 sandbox.Driver：删除沙箱与其数据。没有沙箱时视为已删除。
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
+	if r.KeepData {
+		// E2B 的数据只在沙箱内，删除沙箱即删除数据。
+		return provider.ErrDataNotProtected
+	}
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil || s == nil {
 		return err

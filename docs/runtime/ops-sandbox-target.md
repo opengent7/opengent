@@ -1,8 +1,8 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-19（基线提交 36da987；D-068：保留卷与失败恢复保护）
-> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go
+> 最后核对：2026-10-22（D-079：重建不丢数据，无法备份时换用新卷或拒绝）
+> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。
 
@@ -10,7 +10,7 @@
 
 平台以 OpenSandbox 的生命周期 API（`/v1/sandboxes`，认证头 `OPEN-SANDBOX-API-KEY`）管理沙箱：
 
-- 创建：镜像为实例的 Runtime 版本，入口与 Runtime 镜像相同（`tini -- og-init`，OpenSandbox 在其前注入 execd，两者共存）；资源上限按实例规格；元数据 `opengent.instance` 标记实例；家目录与 Workspace 是两个命名卷（`og-<实例 ULID>-home` / `-workspace`），设置 `deleteOnSandboxTermination=false`，并以 `opengent.storage=retained-v1` 标记沙箱；卷独立于计算资源保留，不设置自动过期。
+- 创建：镜像为实例的 Runtime 版本，入口与 Runtime 镜像相同（`tini -- og-init`，OpenSandbox 在其前注入 execd，两者共存）；资源上限按实例规格；元数据 `opengent.instance` 标记实例；家目录与 Workspace 是两个命名卷（`og-<实例 ULID>-home` / `-workspace`；实例换用第 N 组卷后为 `og-<实例 ULID>-g<N>-home` / `-workspace`，见下文"Failed 沙箱的重建"），设置 `deleteOnSandboxTermination=false`，并以 `opengent.storage=retained-v1` 标记沙箱；卷独立于计算资源保留，不设置自动过期。
 - 出站：创建时的网络策略为默认拒绝，只放行平台的注册服务、Tunnel Hub 与凭据代换端点（`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr`，按主机与端口）；目标的 `egress_policy=cluster` 时不下发网络策略，由管理员在集群中限制（见下文"Kubernetes 后端与 gVisor"）。实例的其他出站经实例主动隧道交给 Gateway：OpenSandbox 的出站组件会截走实例的 DNS，Agent 进程经 `HTTPS_PROXY`（Runtime Agent 的 CONNECT 入口）出站，明文 HTTP 的转发代理请求不可用（`arch-egress.md`）。
 - 休眠为暂停（`/pause`；Docker 后端保留进程，Kubernetes 后端把容器提交为镜像后删除 Pod，数据在 PVC 中），唤醒为恢复；暂停后平台又报告运行（Kubernetes 后端提交镜像失败）时休眠操作立即失败；只有带 `retained-v1` 标记的 Failed 沙箱可自动替换计算资源，等待旧沙箱终止后重新挂载原卷，禁止补建缺失卷；旧版或未知保留策略的 Failed 沙箱保持不动并报错。最终清除不能确认卷已删除时报告清理未完成，见下文。
 
@@ -21,6 +21,22 @@ OpenSandbox 服务端的要求（Docker 后端）：
 - 沙箱必须能访问平台的 Tunnel Hub 与注册服务（上述公开地址）。
 
 接入：租户管理员创建 `type=sandbox`、`driver=opensandbox`、`hosting=self-hosted` 的目标（Endpoint 为 OpenSandbox 服务地址、并发限额），再填写 API Key；校验通过后目标就绪，自有机器没有容量时实例调度到这里。
+
+### Failed 沙箱的重建（D-079）
+
+重建无论如何不能丢数据。OpenSandbox 1.1.1 没有单独保留或删除卷的接口，但卷按名称独立创建（`createIfNotExists`）且 `deleteOnSandboxTermination=false` 时不随沙箱删除，平台借此"只删计算资源、换用新卷名"：
+
+| 情况 | 行为 |
+| --- | --- |
+| 沙箱仍可读取（运行、暂停，或带 `retained-v1` 的 Failed 沙箱替换计算资源后能启动） | 先做重建前快照，再替换计算资源、恢复该快照（原卷名不变） |
+| 原为 `failed`，重建前快照做不出来，有可用快照（显式 `snapshot_id` 或最近一份） | 只删除计算资源，原卷保留；实例 `data_generation` 加 1，新沙箱挂载 `og-<ULID>-g<N>-*` 新卷并从该快照恢复；发出 `rebuild_from_earlier_snapshot` 警告 |
+| 原为 `failed`，做不出快照且没有可用快照 | 拒绝（`DATA_NOT_PROTECTED`，警告 `reason=no_snapshot`），不删除任何东西 |
+| 旧版沙箱（无 `retained-v1`，卷随沙箱删除）且做不出快照 | 驱动拒绝删除（`DATA_NOT_PROTECTED`，警告 `reason=volumes_not_retained`），沙箱与卷保持不动 |
+
+管理员处理：
+
+- **找回快照之后的写入**：`rebuild_from_earlier_snapshot` 警告中的 `previous_data_generation` 指出旧卷组（0 为 `og-<ULID>-home` / `-workspace`，N 为 `og-<ULID>-gN-*`）。Docker 后端是同名 Docker 卷，Kubernetes 后端是沙箱命名空间中的同名 PVC；把需要的文件导出（例如临时容器 / Pod 只读挂载该卷后复制），交给成员在实例中合并。确认无需保留后再按下文"最终清除"的手工流程删除旧卷。
+- **`DATA_NOT_PROTECTED`**：先在后端导出或修复数据——修复沙箱使其能启动后重新 `:rebuild`（会先做重建前快照）；或手工导出卷内容、为实例做一份快照后再重建。旧版沙箱也可以在后端把卷数据复制到 `og-<ULID>-*` 同名的新卷保全后再处理。不要删除沙箱或卷来"解除"阻断。
 
 ### Kubernetes 后端与 gVisor
 
@@ -49,7 +65,7 @@ OpenSandbox 服务端的要求（Docker 后端）：
 
 ### 已知限制
 
-- **最终清除未自动实现**：OpenSandbox 1.1.1 没有单独删除卷的 API。新卷独立保留后，驱动不能只删除沙箱就宣称数据清除成功；最终 purge / 归档清理报告 `DATA_CLEANUP_REQUIRED`，保留实例记录、资源归属与配额。已无沙箱也不代表卷已清除。后端卷清理与控制面确认流程尚未自动实现，不能靠手工删库或解除恢复引用绕过。
+- **最终清除未自动实现**：OpenSandbox 1.1.1 没有单独删除卷的 API（实例可能有多组卷 `og-<ULID>-*` 与 `og-<ULID>-g<N>-*`，清理时都要核对）。新卷独立保留后，驱动不能只删除沙箱就宣称数据清除成功；最终 purge / 归档清理报告 `DATA_CLEANUP_REQUIRED`，保留实例记录、资源归属与配额。已无沙箱也不代表卷已清除。后端卷清理与控制面确认流程尚未自动实现，不能靠手工删库或解除恢复引用绕过。
 - **旧版数据须安全迁移**：旧沙箱的卷可能仍为 `deleteOnSandboxTermination=true`，升级不会修改其既有删除行为；不要手改 `retained-v1` 元数据假装已迁移。旧沙箱可正常运行时，重建先生成并保护完整快照，再删除旧资源、以新保留策略恢复。旧沙箱已 Failed 时，禁止普通启动或快照准备自动删除它；须先在后端保全卷与数据，恢复原卷可读性，或在确认已有完整恢复来源后迁移。历史快照不包含之后的写入，不能静默替代最新数据。
 - **缺卷即失败**：普通启动和快照准备不会补空卷。保留卷恢复仍要求底层卷可挂载；存储损坏、PVC 丢失等问题须修复存储或使用受保护快照恢复，不能删除旧资源来掩盖错误。
 - **恢复镜像也须升级**：新版控制面只接受 `staged-v1` 安全恢复能力及成功标记。旧实例仍固定旧镜像，缺能力时保留恢复来源并失败；发布包含本修复的 Runtime 后，可在受保护重试的 `:rebuild` 请求中指定 `runtime_version_id` 继续从同一快照恢复，不能解除保护后直接启动。升级顺序与暂存空间要求见 `spec-snapshots.md`。

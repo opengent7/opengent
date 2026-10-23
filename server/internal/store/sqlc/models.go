@@ -118,6 +118,7 @@ type AgentInstance struct {
 	ArchiveExpiresAt        pgtype.Timestamptz
 	PendingRuntimeVersionID pgtype.Text
 	NextScheduledRunAt      pgtype.Timestamptz
+	DataGeneration          int32
 }
 
 type AgentPlugin struct {

@@ -133,11 +133,15 @@ def sync_detailed(
     期间为 `rebuilding`，完成后为 `running`。
     `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
     快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+    原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+    恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+    拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-    错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`
-    、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+    错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+    `details.reason` 为
+    `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -183,11 +187,15 @@ def sync(
     期间为 `rebuilding`，完成后为 `running`。
     `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
     快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+    原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+    恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+    拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-    错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`
-    、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+    错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+    `details.reason` 为
+    `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -228,11 +236,15 @@ async def asyncio_detailed(
     期间为 `rebuilding`，完成后为 `running`。
     `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
     快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+    原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+    恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+    拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-    错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`
-    、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+    错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+    `details.reason` 为
+    `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -278,11 +290,15 @@ async def asyncio(
     期间为 `rebuilding`，完成后为 `running`。
     `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
     快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+    原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+    恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+    拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-    错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`
-    、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+    错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+    `details.reason` 为
+    `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.

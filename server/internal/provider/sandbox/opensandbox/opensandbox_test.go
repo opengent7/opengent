@@ -407,3 +407,83 @@ func TestFindDoesNotTreatFirstPageAsMissing(t *testing.T) {
 		})
 	}
 }
+
+// TestRebuildWithoutCaptureKeepsData 覆盖 D-079：当前数据未保全的重建只删除计算资源。保留卷的沙箱删除计算资源后旧卷
+// 不动，新的一组卷按 DataGeneration 命名；旧版（卷随沙箱删除）的沙箱一律拒绝，不发出任何删除。
+func TestRebuildWithoutCaptureKeepsData(t *testing.T) {
+	ctx := context.Background()
+	t.Run("retained volumes survive and a fresh generation is created", func(t *testing.T) {
+		f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+		srv := httptest.NewServer(f)
+		defer srv.Close()
+		d := &Driver{PollInterval: time.Millisecond}
+		tgt := sandbox.Target{Endpoint: srv.URL, APIKey: "key"}
+		inst := provider.Instance{ID: "ins_01ABC"}
+		if err := d.Ensure(ctx, tgt, provider.EnsureRequest{Instance: inst, AllowCreateData: true}); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range f.volumes {
+			v.content = "uncaptured-writes"
+		}
+		for _, s := range f.sandboxes {
+			s.state = "Failed"
+		}
+		if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: inst, Rebuild: true, KeepData: true}); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.sandboxes) != 0 || len(f.volumes) != 2 {
+			t.Fatalf("compute-only deletion: sandboxes %d volumes %d", len(f.sandboxes), len(f.volumes))
+		}
+		// 没有沙箱时重复删除是幂等的。
+		if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: inst, Rebuild: true, KeepData: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Ensure(ctx, tgt, provider.EnsureRequest{Instance: inst, AllowCreateData: true, DataGeneration: 1}); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"og-01abc-home", "og-01abc-workspace"} {
+			if v := f.volumes[name]; v == nil || v.content != "uncaptured-writes" {
+				t.Fatalf("original volume %s changed: %+v", name, v)
+			}
+		}
+		for _, name := range []string{"og-01abc-g1-home", "og-01abc-g1-workspace"} {
+			if v := f.volumes[name]; v == nil || v.content != "" {
+				t.Fatalf("fresh volume %s: %+v", name, v)
+			}
+		}
+		last := f.created[len(f.created)-1]["volumes"].([]any)
+		for _, v := range last {
+			pvc := v.(map[string]any)["pvc"].(map[string]any)
+			if !strings.Contains(pvc["claimName"].(string), "-g1-") || pvc["deleteOnSandboxTermination"].(bool) {
+				t.Fatalf("fresh volume request: %v", pvc)
+			}
+		}
+	})
+	t.Run("legacy sandbox is refused untouched", func(t *testing.T) {
+		f := &fakeServer{
+			sandboxes: map[string]*fakeSandbox{"legacy": {id: "legacy", instance: "ins_01ABC", state: "Failed"}},
+			volumes:   map[string]*fakeVolume{"og-01abc-home": {content: "session", deleteWith: "legacy"}, "og-01abc-workspace": {content: "work", deleteWith: "legacy"}},
+		}
+		srv := httptest.NewServer(f)
+		defer srv.Close()
+		d := &Driver{}
+		err := d.Delete(ctx, sandbox.Target{Endpoint: srv.URL, APIKey: "key"}, provider.DeleteRequest{Instance: provider.Instance{ID: "ins_01ABC"}, Rebuild: true, KeepData: true})
+		if !errors.Is(err, provider.ErrDataNotProtected) || !strings.HasPrefix(err.Error(), provider.CodeDataNotProtected+":") {
+			t.Fatalf("legacy sandbox: %v", err)
+		}
+		if len(f.deleted) != 0 || len(f.volumes) != 2 || len(f.sandboxes) != 1 {
+			t.Fatal("refused deletion changed the legacy sandbox or its data")
+		}
+	})
+}
+
+func TestVolumeName(t *testing.T) {
+	for _, tc := range []struct {
+		gen  int32
+		want string
+	}{{0, "og-01abc-home"}, {1, "og-01abc-g1-home"}, {12, "og-01abc-g12-home"}} {
+		if got := VolumeName("ins_01ABC", tc.gen, "home"); got != tc.want {
+			t.Fatalf("VolumeName(%d) = %s, want %s", tc.gen, got, tc.want)
+		}
+	}
+}

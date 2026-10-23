@@ -55,7 +55,13 @@ type Driver struct {
 	ExecdPort int
 }
 
-var _ sandbox.Driver = (*Driver)(nil)
+var (
+	_ sandbox.Driver     = (*Driver)(nil)
+	_ sandbox.DataKeeper = (*Driver)(nil)
+)
+
+// KeepsData 实现 sandbox.DataKeeper：新卷以 deleteOnSandboxTermination=false 创建，独立于计算资源保留。
+func (d *Driver) KeepsData() bool { return true }
 
 // Capabilities 实现 sandbox.Driver。
 func (d *Driver) Capabilities() provider.Capabilities {
@@ -331,14 +337,23 @@ func (d *Driver) deliverToken(ctx context.Context, t sandbox.Target, id, token s
 	}
 }
 
+// VolumeName 是实例第 generation 组持久卷中 name（home / workspace）的卷名：第 0 组为 og-<ULID>-<name>（与旧版本相同），
+// 之后为 og-<ULID>-g<N>-<name>。无法备份当前数据的重建换用下一组卷，旧卷保持不动，供管理员人工找回（D-079）。
+func VolumeName(instanceID string, generation int32, name string) string {
+	vol := strings.ToLower(strings.TrimPrefix(instanceID, "ins_"))
+	if generation > 0 {
+		return "og-" + vol + "-g" + strconv.FormatInt(int64(generation), 10) + "-" + name
+	}
+	return "og-" + vol + "-" + name
+}
+
 // createRequest 组装创建请求：Runtime 镜像、引导环境、资源上限、两个命名卷与只放行 Gateway 的出站策略（目标选择由集群
 // 限制出站时不下发：OpenSandbox 的 gVisor 运行时拒绝网络策略）。
 func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[string]any {
-	vol := strings.ToLower(strings.TrimPrefix(r.Instance.ID, "ins_"))
 	volume := func(name, path string) map[string]any {
 		return map[string]any{
 			"name": name, "mountPath": path,
-			"pvc": map[string]any{"claimName": "og-" + vol + "-" + name, "createIfNotExists": r.AllowCreateData, "deleteOnSandboxTermination": false},
+			"pvc": map[string]any{"claimName": VolumeName(r.Instance.ID, r.DataGeneration, name), "createIfNotExists": r.AllowCreateData, "deleteOnSandboxTermination": false},
 		}
 	}
 	var egress []map[string]any
@@ -416,10 +431,21 @@ func (d *Driver) deleteCompute(ctx context.Context, t sandbox.Target, id string)
 
 // Delete replaces compute for a snapshot-backed rebuild. Final purge reports retained data
 // rather than releasing the instance record while unmanaged volumes still hold user data.
+// KeepData (the current data was not captured) only deletes compute whose volumes are retained
+// independently; a legacy sandbox would take its volumes with it, so it is left untouched.
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {
 		return err
+	}
+	if r.KeepData {
+		if s == nil {
+			return nil
+		}
+		if s.Metadata[metaStorage] != retainedStorage {
+			return fmt.Errorf("%w: legacy sandbox %s may delete its volumes with it", provider.ErrDataNotProtected, s.ID)
+		}
+		return d.deleteCompute(ctx, t, s.ID)
 	}
 	if s != nil {
 		if !r.Rebuild && s.Metadata[metaStorage] == retainedStorage {

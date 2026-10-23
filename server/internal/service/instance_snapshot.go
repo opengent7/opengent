@@ -172,6 +172,9 @@ func (s *InstanceService) Snapshot(ctx context.Context, instanceID, idempotencyK
 	return out, nil
 }
 
+// reasonDataNotProtected 是重建因无法保全当前数据而被拒绝时 details.reason 的取值（D-079）。
+const reasonDataNotProtected = "data_not_protected"
+
 // RebuildInput 是 :rebuild 的参数。
 type RebuildInput struct {
 	SnapshotID       string
@@ -239,7 +242,8 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 			return errs.New(errs.CodeInvalidState, "changing the recovery runtime requires an unfinished protected recovery")
 		}
 		if recoveryErr != nil && in.SkipSnapshot && placed && inst.State != string(domain.StateUnavailable) {
-			return errs.New(errs.CodeInvalidState, "rebuilding an instance with existing data requires a pre-rebuild snapshot")
+			return errs.New(errs.CodeInvalidState, "rebuilding an instance with existing data requires a pre-rebuild snapshot").
+				WithDetails(map[string]any{"reason": reasonDataNotProtected})
 		}
 		var restore pgtype.Text
 		if recoveryErr == nil {
@@ -279,7 +283,7 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 			snap, err := q.LatestAvailableSnapshot(ctx, sqlc.LatestAvailableSnapshotParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errs.New(errs.CodeInvalidState, "the instance has no available snapshot to rebuild from").
-					WithDetails(map[string]any{"state": inst.State})
+					WithDetails(map[string]any{"state": inst.State, "reason": reasonDataNotProtected})
 			}
 			if err != nil {
 				return err
