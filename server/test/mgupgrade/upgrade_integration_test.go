@@ -2,11 +2,12 @@
 
 // Package mgupgrade 用真实二进制验证模型网关的升级与回滚（plan-model-gateway-plugins.md §10“自有内核交付”，
 // ops-deploy-helm.md“发布检查：模型网关”）。不随 make test / make test-int 运行：需要
-// scripts/verify-model-gateway-upgrade.sh 构建三个版本的 server / gateway 并启动临时 PostgreSQL，再以
+// scripts/verify-model-gateway-upgrade.sh 构建四个版本的 server / gateway 并启动临时 PostgreSQL，再以
 // OPENGENT_TEST_MG_UPGRADE=1 调用本测试。
 //
 // 版本：old = 模型网关迁移之前的 main（最后一个迁移 OLD_VERSION），mid = 20261022090000_llm_usage_cost 之前的 main
-// （小时汇总的旧唯一键），new = 当前提交。实例不是真实容器：实例行与引导令牌由测试写入数据库，之后用 Runtime Agent 的
+// （小时汇总的旧唯一键），preimg = 20261023150000_custom_images 之前的 main（TestPlanQuotasRollingUpgrade，严格解析套餐配额），
+// new = 当前提交。实例不是真实容器：实例行与引导令牌由测试写入数据库，之后用 Runtime Agent 的
 // 注册代码（runtimeagent.LoadOrEnrollIdentity）向控制面换取实例证书，再以该证书经 Gateway 的凭据代换监听调用 /p/ 与 /m/，
 // 与实例内 Runtime Agent 的调用方式相同。上游是本进程的假上游（httptest），回放 modelgateway/testdata 的 SSE 夹具。
 package mgupgrade
@@ -252,18 +253,23 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	if n := d.scalar(`SELECT count(*) FROM llm_usage_events`); n != "0" {
 		t.Fatalf("the old gateway wrote %s ledger rows", n)
 	}
-	// 只记录、不断言：旧二进制在新结构上的写操作（结论写进发布检查）。
+	// 旧二进制在新结构上的读写：want 为 0 的只记录（结论写进发布检查）；读取套餐配额的接口必须成功（待确认第 94 项：
+	// 自定义镜像的套餐配额在 plans.image_quotas，旧版本严格解析的 default_quotas 中没有它不认识的键）。
 	var window []string
 	for _, c := range []struct {
 		method, path string
 		body         any
+		want         int
 	}{
-		{http.MethodGet, "/tenants/acme", nil},
-		{http.MethodPost, "/projects", map[string]any{"name": "rolling", "slug": "rolling"}},
-		{http.MethodPost, "/secrets", map[string]any{"name": "rolling", "type": "env", "scope": "tenant", "env_name": "ROLLING", "value": "v"}},
-		{http.MethodPatch, "/model-providers/" + providerID, map[string]any{"name": "anthropic-sub-renamed"}},
+		{http.MethodGet, "/tenants/acme", nil, http.StatusOK},
+		{http.MethodPost, "/projects", map[string]any{"name": "rolling", "slug": "rolling"}, http.StatusCreated},
+		{http.MethodPost, "/secrets", map[string]any{"name": "rolling", "type": "env", "scope": "tenant", "env_name": "ROLLING", "value": "v"}, 0},
+		{http.MethodPatch, "/model-providers/" + providerID, map[string]any{"name": "anthropic-sub-renamed"}, 0},
 	} {
 		r := a.do(c.method, c.path, c.body, adminTok, "acme")
+		if c.want != 0 && r.status != c.want {
+			t.Fatalf("old server in the rolling window: %s %s -> %d, want %d: %s", c.method, c.path, r.status, c.want, r.raw)
+		}
 		window = append(window, fmt.Sprintf("%s %s -> %d %s", c.method, c.path, r.status, r.str("error", "code")))
 	}
 	a.do(http.MethodPatch, "/model-providers/"+providerID, map[string]any{"name": "anthropic-sub"}, adminTok, "acme")
@@ -466,7 +472,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	h.startGateway("old", nil)
 	a.must(http.StatusOK, http.MethodGet, "/projects", nil, adminTok, "acme")
 	a.must(http.StatusOK, http.MethodGet, "/model-providers", nil, adminTok, "acme")
-	// 回退后旧版本的写操作恢复（滚动升级窗口中因套餐配额的新键失败的接口）。
+	// 回退后旧版本读取套餐配额的接口照常工作（与滚动升级窗口内相同）。
 	a.must(http.StatusOK, http.MethodGet, "/tenants/acme", nil, adminTok, "")
 	a.must(http.StatusCreated, http.MethodPost, "/projects", map[string]any{"name": "after-rollback", "slug": "after-rollback"}, adminTok, "acme")
 	expectSubstitution("old /p/ after down-to")

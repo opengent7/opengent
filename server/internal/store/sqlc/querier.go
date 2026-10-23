@@ -1005,7 +1005,8 @@ type Querier interface {
 	UpdateNodeFirewallHealth(ctx context.Context, arg UpdateNodeFirewallHealthParams) error
 	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error)
 	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error)
-	// 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。
+	// 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。配额拆成 default_quotas 与 image_quotas 两列
+	// （domain.Quotas.PlanColumns），两者同时写入。
 	UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, error)
 	UpdatePlatformSettings(ctx context.Context, arg UpdatePlatformSettingsParams) (PlatformSetting, error)
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)

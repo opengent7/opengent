@@ -199,30 +199,34 @@ const updatePlan = `-- name: UpdatePlan :one
 UPDATE plans
 SET name = coalesce($1, name),
     default_quotas = coalesce($2, default_quotas),
-    max_projects = CASE WHEN $3::integer IS NULL THEN max_projects
-                        WHEN $3::integer = 0 THEN NULL
-                        ELSE $3::integer END,
-    allow_saas_sandbox = coalesce($4, allow_saas_sandbox),
-    self_service = coalesce($5, self_service),
+    image_quotas = coalesce($3, image_quotas),
+    max_projects = CASE WHEN $4::integer IS NULL THEN max_projects
+                        WHEN $4::integer = 0 THEN NULL
+                        ELSE $4::integer END,
+    allow_saas_sandbox = coalesce($5, allow_saas_sandbox),
+    self_service = coalesce($6, self_service),
     updated_at = now()
-WHERE id = $6
-RETURNING id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service
+WHERE id = $7
+RETURNING id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas
 `
 
 type UpdatePlanParams struct {
 	Name             pgtype.Text
 	DefaultQuotas    []byte
+	ImageQuotas      []byte
 	MaxProjects      pgtype.Int4
 	AllowSaasSandbox pgtype.Bool
 	SelfService      pgtype.Bool
 	ID               string
 }
 
-// 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。
+// 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。配额拆成 default_quotas 与 image_quotas 两列
+// （domain.Quotas.PlanColumns），两者同时写入。
 func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, error) {
 	row := q.db.QueryRow(ctx, updatePlan,
 		arg.Name,
 		arg.DefaultQuotas,
+		arg.ImageQuotas,
 		arg.MaxProjects,
 		arg.AllowSaasSandbox,
 		arg.SelfService,
@@ -241,6 +245,7 @@ func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, e
 		&i.UpdatedAt,
 		&i.AllowSaasSandbox,
 		&i.SelfService,
+		&i.ImageQuotas,
 	)
 	return i, err
 }

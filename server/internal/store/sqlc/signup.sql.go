@@ -65,7 +65,7 @@ func (q *Queries) CreateSignupRequest(ctx context.Context, arg CreateSignupReque
 }
 
 const getPlanByKey = `-- name: GetPlanByKey :one
-SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service FROM plans WHERE key = $1
+SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas FROM plans WHERE key = $1
 `
 
 func (q *Queries) GetPlanByKey(ctx context.Context, key string) (Plan, error) {
@@ -83,6 +83,7 @@ func (q *Queries) GetPlanByKey(ctx context.Context, key string) (Plan, error) {
 		&i.UpdatedAt,
 		&i.AllowSaasSandbox,
 		&i.SelfService,
+		&i.ImageQuotas,
 	)
 	return i, err
 }
@@ -146,7 +147,7 @@ func (q *Queries) GetSignupRequestByToken(ctx context.Context, tokenHash string)
 }
 
 const listSelfServicePlans = `-- name: ListSelfServicePlans :many
-SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service FROM plans WHERE self_service ORDER BY name
+SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas FROM plans WHERE self_service ORDER BY name
 `
 
 func (q *Queries) ListSelfServicePlans(ctx context.Context) ([]Plan, error) {
@@ -170,6 +171,7 @@ func (q *Queries) ListSelfServicePlans(ctx context.Context) ([]Plan, error) {
 			&i.UpdatedAt,
 			&i.AllowSaasSandbox,
 			&i.SelfService,
+			&i.ImageQuotas,
 		); err != nil {
 			return nil, err
 		}

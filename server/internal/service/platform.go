@@ -216,7 +216,8 @@ func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in Plan
 		if err := in.DefaultQuotas.Validate(); err != nil {
 			return sqlc.Plan{}, invalidArgument("default_quotas", err)
 		}
-		arg.DefaultQuotas, changed["default_quotas"] = in.DefaultQuotas.JSON(), json.RawMessage(in.DefaultQuotas.JSON())
+		arg.DefaultQuotas, arg.ImageQuotas = in.DefaultQuotas.PlanColumns()
+		changed["default_quotas"] = json.RawMessage(in.DefaultQuotas.JSON())
 	}
 	if in.MaxProjects != nil {
 		if *in.MaxProjects < 0 {
