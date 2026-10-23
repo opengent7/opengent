@@ -68,6 +68,13 @@ type ModelRequestEvent struct {
 	BytesOut      int64
 	ClientAborted bool
 	OccurredAt    time.Time
+	// ClientProtocol 是实例内 Agent 使用的客户端协议（domain.LLMClient*）：模型网关路径取自 `/m/{protocol}`，代换路径按请求
+	// 路径归类，无法判断时为空。用于请求明细推断调用方应用。
+	ClientProtocol string
+	// FirstByteMS 是从收到请求到向实例写出首个字节（状态行或正文）的毫秒数（与 LatencyMS 同一起点，只计时、不读正文）；
+	// HasFirstByte 为 false 时没有写出上游响应（拒绝、上游不可达等），列为空。
+	FirstByteMS  int64
+	HasFirstByte bool
 
 	// 以下只由模型网关路径（`/m/`）填写，都是 D-076 白名单内的元数据：路由组与发布版本、最终尝试的连接账户、请求的模型 slug、
 	// 上游回答的模型与响应 ID、各项 Token。代换路径为空，UsageStatus 为空时按 unknown 记。
@@ -185,7 +192,9 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	up, err := p.Resolver.ResolveCredential(r.Context(), instanceID, serial, providerID)
-	rec := modelRequest{proxy: p, r: r, up: up, instanceID: instanceID, path: domain.LLMProtocolPath(rest), start: start}
+	path := domain.LLMProtocolPath(rest)
+	rec := modelRequest{proxy: p, r: r, up: up, instanceID: instanceID, path: path, start: start}
+	rec.gateway.ClientProtocol = domain.LLMClientProtocolForPath(path)
 	if errors.Is(err, ErrCredentialDenied) {
 		p.Logger.WarnContext(r.Context(), "credential substitution denied", "instance_id", instanceID, "provider_id", providerID)
 		http.Error(w, "credential substitution denied", http.StatusForbidden)
@@ -238,6 +247,10 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		v := recover()
 		clientGone := r.Context().Err() != nil
 		outcome, errorClass := domain.LLMOutcome(cw.status, proxyFailed, v != nil, clientGone)
+		if !proxyFailed {
+			// 上游不可达时写出的 502 是 Gateway 自己的响应，不算首字节
+			rec.firstByte = cw.first
+		}
 		rec.record(cw.status, outcome, errorClass, body.n, cw.n)
 		p.Logger.InfoContext(r.Context(), "model request",
 			"instance_id", instanceID, "tenant_id", up.TenantID, "provider_id", providerID, "method", r.Method,
@@ -278,6 +291,8 @@ type modelRequest struct {
 	// path 是账本的协议路径类别（domain.LLMPath*）。
 	path  string
 	start time.Time
+	// firstByte 是向实例写出首个上游响应字节的时间；为零时没有写出（事件的 first_byte_ms 为空）。
+	firstByte time.Time
 	// gateway 是模型网关路径补充的字段（路由、账户、模型与 Token）；代换路径为零值。
 	gateway ModelRequestEvent
 }
@@ -317,6 +332,10 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 		e.ProviderID = g.ProviderID
 	}
 	e.Price, e.FinalAttempt = g.Price, g.FinalAttempt
+	e.ClientProtocol = g.ClientProtocol
+	if !m.firstByte.IsZero() {
+		e.FirstByteMS, e.HasFirstByte = max(m.firstByte.Sub(m.start).Milliseconds(), 0), true
+	}
 	if err := p.Usage.RecordModelRequest(ctx, e); err != nil {
 		p.Logger.WarnContext(ctx, "record model request", "instance_id", m.instanceID, "request_id", e.RequestID, "error", err)
 		return false

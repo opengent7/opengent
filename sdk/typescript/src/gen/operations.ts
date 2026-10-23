@@ -379,6 +379,16 @@ export const operations = {
     getMy: { method: "get", path: "/me/llm-usage", operationId: "getMyLlmUsage" },
     getOverview: { method: "get", path: "/usage/llm", operationId: "getLlmUsageOverview" },
     getReport: { method: "get", path: "/usage/llm/report", operationId: "getLlmUsageReport" },
+    listMyRequests: {
+      method: "get",
+      path: "/me/llm-usage/requests",
+      operationId: "listMyLlmUsageRequests",
+    },
+    listRequests: {
+      method: "get",
+      path: "/usage/llm/requests",
+      operationId: "listLlmUsageRequests",
+    },
   },
   mcpServers: {
     allowEgress: {

@@ -724,6 +724,66 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /me/llm-usage/requests:
+    get:
+      operationId: listMyLlmUsageRequests
+      tags: [llm-usage]
+      summary: 我的 LLM 请求明细
+      description: |
+        调用者本人在当前租户的 LLM 请求明细（经自己的实例），字段与分页同 `listLlmUsageRequests`。任何租户成员都可以查看；
+        可按自己所属的项目、模型与状态筛选。原始事件保留 30 天。
+        错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/LlmUsageFrom"
+        - $ref: "#/components/parameters/LlmUsageTo"
+        - $ref: "#/components/parameters/LlmUsageTz"
+        - $ref: "#/components/parameters/LlmUsageProject"
+        - $ref: "#/components/parameters/LlmUsageModel"
+        - $ref: "#/components/parameters/LlmUsageStatus"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 本人的请求明细
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LlmUsageRequestList"
+              example:
+                from: "2026-10-22"
+                to: "2026-10-23"
+                tz: Asia/Shanghai
+                items:
+                  - request_id: mrq_01JBCDEFGHJKMNPQRSTVWXYZ01
+                    occurred_at: "2026-10-23T02:15:04Z"
+                    project_id: prj_01JABCDEF
+                    project_label: web
+                    user_id: usr_01JABCDEF
+                    member_label: Alice <alice@example.com>
+                    app: claude_code
+                    client_protocol: anthropic
+                    protocol_path: model_gateway
+                    requested_model: claude-sonnet-4-5
+                    served_model: claude-sonnet-4-5-20250929
+                    input_tokens: 1200
+                    output_tokens: 640
+                    cache_read_tokens: 48000
+                    usage_status: complete
+                    cost_usd: "0.0276"
+                    tokens_per_second: 71.1
+                    first_byte_ms: 820
+                    latency_ms: 9820
+                    status: succeeded
+                    error_class: none
+                    status_code: 200
+                next_page_token: eyJjIjoiMjAyNi0xMC0yM1QwMjoxNTowNFoiLCJpIjoibXJxXzAxIn0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
   /me/api-tokens:
     get:
       operationId: listMyAPITokens
@@ -10210,6 +10270,75 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /usage/llm/requests:
+    get:
+      operationId: listLlmUsageRequests
+      tags: [llm-usage]
+      summary: LLM 请求明细
+      description: |
+        当前租户一段日期内（按 `tz` 划分）的 LLM 请求明细，每个终态请求一行，按时间倒序游标分页。数据来自原始请求事件，
+        **原始事件保留 30 天**，更早的日期没有明细（按天与分组的汇总见 `getLlmUsageOverview` / `getLlmUsageReport`）。
+        字段：时间、项目、成员、应用（调用方 Agent，由客户端协议推断：Anthropic Messages → Claude Code，OpenAI Responses →
+        Codex，OpenAI Chat → Qwen Code 等；无法判断时为空，见 `protocol_path`）、请求与服务模型、新增输入（不含缓存）/ 输出 /
+        缓存命中 Token（没有报告用量时省略）、内部估算费用（USD，未计价时省略）、速度（输出 Token ÷ 首字节之后的耗时）、
+        首字节耗时、总耗时与状态（含错误类别）。只有元数据：不返回请求或响应正文、密钥、连接账户与上游响应 ID。
+        范围同 `getLlmUsageOverview`：租户管理员与审计员看全租户，项目管理员只看所管理的项目，其他成员 403（用
+        `listMyLlmUsageRequests` 看自己的请求）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/LlmUsageFrom"
+        - $ref: "#/components/parameters/LlmUsageTo"
+        - $ref: "#/components/parameters/LlmUsageTz"
+        - $ref: "#/components/parameters/LlmUsageProject"
+        - $ref: "#/components/parameters/LlmUsageMember"
+        - $ref: "#/components/parameters/LlmUsageModel"
+        - $ref: "#/components/parameters/LlmUsageStatus"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 请求明细
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LlmUsageRequestList"
+              example:
+                from: "2026-10-22"
+                to: "2026-10-23"
+                tz: Asia/Shanghai
+                items:
+                  - request_id: mrq_01JBCDEFGHJKMNPQRSTVWXYZ01
+                    occurred_at: "2026-10-23T02:15:04Z"
+                    project_id: prj_01JABCDEF
+                    project_label: web
+                    user_id: usr_01JABCDEF
+                    member_label: Alice <alice@example.com>
+                    app: claude_code
+                    client_protocol: anthropic
+                    protocol_path: model_gateway
+                    requested_model: claude-sonnet-4-5
+                    served_model: claude-sonnet-4-5-20250929
+                    input_tokens: 1200
+                    output_tokens: 640
+                    cache_read_tokens: 48000
+                    usage_status: complete
+                    cost_usd: "0.0276"
+                    tokens_per_second: 71.1
+                    first_byte_ms: 820
+                    latency_ms: 9820
+                    status: succeeded
+                    error_class: none
+                    status_code: 200
+                next_page_token: eyJjIjoiMjAyNi0xMC0yM1QwMjoxNTowNFoiLCJpIjoibXJxXzAxIn0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
   /usage/daily:
     get:
       operationId: getDailyUsage
@@ -11565,6 +11694,30 @@ components:
       required: false
       schema:
         type: string
+    LlmUsageMember:
+      name: user_id
+      in: query
+      required: false
+      description: 只看该成员的请求
+      schema:
+        type: string
+        example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+    LlmUsageModel:
+      name: model
+      in: query
+      required: false
+      description: 模型名，同时匹配请求模型与服务模型（精确匹配）
+      schema:
+        type: string
+        maxLength: 256
+        example: claude-sonnet-4-5
+    LlmUsageStatus:
+      name: status
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [succeeded, failed, denied, aborted]
     TenantHeader:
       name: X-OpenGent-Tenant
       in: header
@@ -15328,6 +15481,108 @@ components:
           $ref: "#/components/schemas/LlmUsageMetrics"
         total_cost:
           $ref: "#/components/schemas/LlmUsageCost"
+        next_page_token:
+          type: string
+          description: 下一页游标；没有下一页时省略
+    LlmUsageRequest:
+      type: object
+      description: 一个 LLM 请求的终态元数据（不含正文、密钥、连接账户与上游响应 ID）。未知的值省略。
+      required: [request_id, occurred_at, project_id, project_label, user_id, member_label, protocol_path, usage_status, latency_ms, status, error_class, status_code]
+      properties:
+        request_id:
+          type: string
+          description: 平台为请求分配的 ID
+        occurred_at:
+          type: string
+          format: date-time
+          description: 请求结束的时间
+        project_id:
+          type: string
+        project_label:
+          type: string
+          description: 项目名；项目已删除时为 ID
+        user_id:
+          type: string
+        member_label:
+          type: string
+          description: 成员（名字 <邮箱>）；成员已移除时为 ID
+        app:
+          type: string
+          enum: [claude_code, codex, qwen_code]
+          description: |
+            调用方 Agent，由客户端协议推断（平台不读取请求头与正文）：anthropic → Claude Code，responses → Codex，
+            chat → Qwen Code 等 OpenAI 兼容的 ACP Agent。代换路径的 models 等请求按供应商类型推断（anthropic → Claude Code），
+            仍无法判断时省略。
+        client_protocol:
+          type: string
+          enum: [anthropic, responses, chat]
+          description: 客户端协议；无法判断时省略
+        protocol_path:
+          type: string
+          enum: [messages, chat_completions, responses, models, embeddings, other, model_gateway]
+          description: 账本的协议路径类别；`model_gateway` 为模型网关路径（`/m/`），其余为代换路径（`/p/`）
+        requested_model:
+          type: string
+          description: 请求方选择的模型名（模型网关路径）
+        served_model:
+          type: string
+          description: 上游响应报告的实际模型名
+        input_tokens:
+          type: integer
+          format: int64
+          description: 新增输入 Token（不含缓存读写）；没有报告用量时省略
+        output_tokens:
+          type: integer
+          format: int64
+        cache_read_tokens:
+          type: integer
+          format: int64
+          description: 缓存命中（读取）Token
+        usage_status:
+          type: string
+          enum: [unknown, partial, complete]
+        cost_usd:
+          type: string
+          description: 内部估算费用（USD，十进制字符串），不是供应商账单；未计价（没有价格、没有报告用量或代换路径）时省略
+          example: "0.0276"
+        tokens_per_second:
+          type: number
+          format: double
+          description: 输出速度 = output_tokens ÷ (latency_ms − first_byte_ms) 秒；没有输出 Token 或首字节耗时时省略
+        first_byte_ms:
+          type: integer
+          format: int64
+          description: 从 Gateway 收到请求到向实例写出首个字节的毫秒数；没有写出上游响应时省略
+        latency_ms:
+          type: integer
+          format: int64
+          description: 总耗时（毫秒）
+        status:
+          type: string
+          enum: [succeeded, failed, denied, aborted]
+        error_class:
+          type: string
+          enum: [none, denied, bad_request, upstream_http, upstream_unreachable, upstream_stream, client_aborted, internal]
+        status_code:
+          type: integer
+          format: int32
+          description: 写给实例的 HTTP 状态码
+    LlmUsageRequestList:
+      type: object
+      required: [from, to, tz, items]
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        tz:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LlmUsageRequest"
         next_page_token:
           type: string
           description: 下一页游标；没有下一页时省略

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { secondsToHours, usageDisplayMetrics } from "~/features/usage/format";
+import {
+  formatDuration,
+  formatRequestTime,
+  formatSpeed,
+  secondsToHours,
+  usageDisplayMetrics,
+} from "~/features/usage/format";
 import { defaultUsageRange, validUsageRange } from "~/features/usage/search";
 
 describe("usage hours", () => {
@@ -50,5 +56,16 @@ describe("usage date range", () => {
     ["", "2026-03-01", false],
   ])("validates %s through %s", (from, to, valid) => {
     expect(validUsageRange(from, to)).toBe(valid);
+  });
+});
+
+describe("request log formats", () => {
+  it("formats durations, speed and request times", () => {
+    expect(formatDuration(820, "en-US")).toBe("820 ms");
+    expect(formatDuration(9820, "en-US")).toBe("9.82 sec");
+    expect(formatSpeed(71.111, "en-US")).toBe("71.1 tokens/s");
+    expect(formatRequestTime("2026-10-23T02:15:04Z", "en-CA", "Asia/Shanghai")).toBe(
+      "2026-10-23, 10:15:04",
+    );
   });
 });

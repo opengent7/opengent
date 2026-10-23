@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 import { mockApi } from "./mockApi";
+import { mockModelGateway } from "./mockModelGateway";
 
 test("tenant admin sees hours and totals, changes filters, and downloads the same report", async ({
   page,
@@ -241,4 +242,50 @@ test("usage page is translated in English", async ({ page }) => {
     "Instance class",
     "Machine ownership",
   ]);
+});
+
+test("tenant admin opens the LLM request log, filters it and pages with the cursor in the URL", async ({
+  page,
+}) => {
+  await mockApi(page, { persona: "tenantAdmin" });
+  const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+  await page.goto("./t/acme/usage?view=llm&from=2026-10-22&to=2026-10-23&tz=Asia%2FShanghai");
+  await page.getByRole("tab", { name: "请求明细" }).click();
+  await expect(page).toHaveURL(/llm_view=requests/);
+  await expect(page.getByRole("button", { name: "导出 CSV" })).toHaveCount(0);
+  const alice = page.getByRole("row", { name: /Alice Zhang/ });
+  await expect(alice.getByRole("cell")).toHaveText([
+    "Web",
+    "Alice Zhang <alice@example.com>",
+    "2026/10/23 10:15:04",
+    "Claude Code",
+    "sonnet实际：claude-sonnet-4-5",
+    "1,200",
+    "640",
+    "48,000",
+    /US\$0\.0276|\$0\.0276/,
+    "71.1 tokens/s",
+    /820/,
+    /9\.82/,
+    "成功",
+  ]);
+  await expect
+    .poll(() => gw.llmRequests.find((r) => r.path === "/usage/llm/requests")?.params)
+    .toEqual({ from: "2026-10-22", to: "2026-10-23", tz: "Asia/Shanghai", page_size: "50" });
+
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page).toHaveURL(/req_cursor=req_p2/);
+  const bob = page.getByRole("row", { name: /Bob Li/ });
+  await expect(bob.getByText("上游错误 · 502")).toBeVisible();
+  await expect(bob.getByRole("cell", { name: "—" })).toHaveCount(6);
+
+  await page.getByRole("combobox", { name: "状态筛选" }).click();
+  await page.getByRole("option", { name: "失败" }).click();
+  await expect(page).toHaveURL(/llm_status=failed/);
+  await expect(page).not.toHaveURL(/req_cursor=/);
+  await expect(page.getByRole("row", { name: /Alice Zhang/ })).toHaveCount(0);
+  await expect(page.getByRole("row", { name: /Bob Li/ })).toBeVisible();
+  for (const body of gw.responses) {
+    expect(body).not.toContain("mga_");
+  }
 });

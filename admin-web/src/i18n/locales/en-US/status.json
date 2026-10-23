@@ -116,5 +116,11 @@
     "draft": "Draft",
     "published": "Published",
     "disabled": "Disabled"
+  },
+  "llmRequest": {
+    "succeeded": "Succeeded",
+    "failed": "Failed",
+    "denied": "Denied",
+    "aborted": "Aborted"
   }
 }

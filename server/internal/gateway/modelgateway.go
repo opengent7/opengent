@@ -195,14 +195,20 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	caller, err := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
 	rec := modelRequest{proxy: p, r: r, up: caller, instanceID: instanceID, path: domain.LLMPathModelGateway, start: start}
 	rec.gateway.RequestID = ids.New(ids.ModelRequest)
+	rec.gateway.ClientProtocol = string(proto)
 	cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
 	var (
 		status              int
 		outcome, errorClass string
 		bytesIn             int64
 		attempts            int
+		// wrote 表示插件已向实例写出上游响应（OpenGent 自己写的错误不算首字节）。
+		wrote bool
 	)
 	defer func() {
+		if wrote {
+			rec.firstByte = cw.first
+		}
 		if !rec.record(status, outcome, errorClass, bytesIn, cw.n) && rec.gateway.FinalAttempt != nil {
 			// the terminal event was not written: still close the last attempt (left dispatching it would turn unknown)
 			g.finishAttempt(r.Context(), p, rec.gateway.FinalAttempt)
@@ -348,7 +354,7 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		}
 		return res.Wrote, err
 	})
-	attempts = called
+	attempts, wrote = called, out.Wrote
 	switch {
 	case called > 0:
 		rec.gateway.ProviderID, rec.gateway.AccountID = lastCalled.ProviderID, lastCalled.AccountID

@@ -16,3 +16,55 @@ export function usageDisplayMetrics(metrics: components["schemas"]["UsageMetrics
     snapshots: metrics.snapshot_storage_gib_hours,
   };
 }
+
+/** 金额是十进制字符串，统一按美元格式化。 */
+export function formatCurrency(amount: string, locale: string): string {
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return `USD ${amount}`;
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 6,
+    }).format(value);
+  } catch {
+    return `USD ${new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(value)}`;
+  }
+}
+
+/** 毫秒耗时：1 秒以内显示毫秒，否则显示秒（最多两位小数）。 */
+export function formatDuration(ms: number, locale: string): string {
+  if (ms < 1000) {
+    return new Intl.NumberFormat(locale, {
+      style: "unit",
+      unit: "millisecond",
+      unitDisplay: "short",
+      maximumFractionDigits: 0,
+    }).format(ms);
+  }
+  return new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: "second",
+    unitDisplay: "short",
+    maximumFractionDigits: 2,
+  }).format(ms / 1000);
+}
+
+/** 输出速度（tokens/s），保留一位小数。 */
+export function formatSpeed(tokensPerSecond: number, locale: string): string {
+  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(tokensPerSecond)} tokens/s`;
+}
+
+/** 请求时间：按统计时区显示到秒（24 小时制）。 */
+export function formatRequestTime(iso: string, locale: string, timeZone: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(new Date(iso));
+}

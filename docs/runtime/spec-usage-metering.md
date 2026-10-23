@@ -1,8 +1,8 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-10-23（LLM 用量费用对各可见角色返回、请求 / 服务模型、小时汇总的 `served_model` 维度（迁移 `20261023100000_llm_usage_served_model.sql`）；资源用量与 LLM 用量报表游标分页）。此前 2026-10-22（与 arch-model-gateway.md 互链、Admin Web 模型用量看板已上线；同日 M6 L 阶段 3：模型网关请求按目录价格估算费用、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出；同日模型网关路径 Anthropic / Responses 的流缺终止事件记为 `failed` / `upstream_stream`、用量 `partial`，Chat 缺 `[DONE]` 维持 `succeeded` + `partial`；同日外部 connector 连接的尝试与事件没有账户：`account_id` 分别为空字符串与空）。此前 2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
-> 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/migrations/20261021150000_llm_usage_model_gateway_path.sql、server/internal/store/migrations/20261021200000_llm_usage_tokens.sql、server/internal/store/migrations/20261021220000_llm_attempts.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go、server/internal/gateway/modelgateway.go、server/internal/store/migrations/20261022090000_llm_usage_cost.sql、server/internal/service/llm_usage_report.go、server/internal/domain/llm_cost.go
+> 最后核对：2026-10-23（LLM 请求明细：`listLlmUsageRequests` / `listMyLlmUsageRequests`，事件的 `first_byte_ms` 与 `client_protocol`（迁移 `20261023140000_llm_usage_request_detail.sql`）；同日 LLM 用量费用对各可见角色返回、请求 / 服务模型、小时汇总的 `served_model` 维度（迁移 `20261023100000_llm_usage_served_model.sql`）；资源用量与 LLM 用量报表游标分页）。此前 2026-10-22（与 arch-model-gateway.md 互链、Admin Web 模型用量看板已上线；同日 M6 L 阶段 3：模型网关请求按目录价格估算费用、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出；同日模型网关路径 Anthropic / Responses 的流缺终止事件记为 `failed` / `upstream_stream`、用量 `partial`，Chat 缺 `[DONE]` 维持 `succeeded` + `partial`；同日外部 connector 连接的尝试与事件没有账户：`account_id` 分别为空字符串与空）。此前 2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
+> 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/migrations/20261021150000_llm_usage_model_gateway_path.sql、server/internal/store/migrations/20261021200000_llm_usage_tokens.sql、server/internal/store/migrations/20261021220000_llm_attempts.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go、server/internal/gateway/modelgateway.go、server/internal/store/migrations/20261022090000_llm_usage_cost.sql、server/internal/service/llm_usage_report.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261023140000_llm_usage_request_detail.sql、server/internal/service/llm_usage_requests.go、server/internal/domain/llm_request_detail.go
 
 需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
 
@@ -69,6 +69,8 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | `status_code` | 写给实例的状态码 |
 | `method`、`protocol_path` | HTTP 方法（其他方法记 `other`）；路径类别 `messages` / `chat_completions` / `responses` / `models` / `embeddings` / `other`，模型网关路径（`/m/{protocol}/…`）为 `model_gateway`，不记完整路径 |
 | `latency_ms`、`bytes_in`、`bytes_out` | 从收到请求到响应结束的毫秒数；请求与响应正文的字节数（只计数，不读取内容） |
+| `first_byte_ms` | 从收到请求到向实例写出首个上游响应字节（状态行或正文）的毫秒数，与 `latency_ms` 同一起点（只计时，不读正文）；拒绝、上游不可达（Gateway 自己写的 `502`）、模型网关没有插件写出上游响应（全部候选失败后 OpenGent 写的错误）时为空。2026-10-23 之前的事件为空 |
+| `client_protocol` | 实例内 Agent 的客户端协议 `anthropic` / `responses` / `chat`：模型网关路径取自 `/m/{protocol}`，代换路径按 `protocol_path`（`messages` / `responses` / `chat_completions`）归类，`models`、`embeddings` 等无法判断时为空。2026-10-23 之前的事件为空 |
 | `attempt_id` | 只有模型网关路径：最后一条尝试（`llm_attempts`，见下文）；没有调用过上游时为空 |
 | `price_snapshot`、`cost_status`、`cost_amount`、`cost_currency`、`cost_source` | 只有模型网关路径（有路由组）：见下文“费用”；代换路径与没有解析到路由组的请求全部为空 |
 | `occurred_at` | 请求结束时间 |
@@ -98,6 +100,25 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 **小时汇总 `llm_usage_hourly`（保留 13 个月）。** 与资源用量共用 River 周期任务 `usage_rollup`，逐租户在租户作用域内汇总已结束的小时：从租户最近已汇总小时的前一小时开始重算（覆盖整点附近才提交的事件），首次从保留期起点开始；只重算有事件的小时，保留期起点所在、事件已部分清理的小时不再重算。每个小时整体重算：在同一事务中删除该小时的全部汇总行，再按维度 `(user_id, project_id, instance_id, provider_id, requested_model, served_model, route_group_id, cost_currency, cost_basis, cost_source, cost_status)` 写入新的合计（唯一键带上 `tenant_id` 与 `period_start`，空值视为相同），重跑与重复事件（终态事件按 `(tenant_id, request_id)` 去重）都不放大。一个事件只有一种费用口径，因此请求数与 Token 不会因口径维度重复计数；`cost_amount` 是 `estimated` 事件的金额合计（其余口径为 0）。`request_count` 是全部终态请求，`failed_count`、`denied_count`、`aborted_count` 分别计数、互不包含；`latency_ms`、`bytes_in`、`bytes_out` 为合计（平均耗时 = `latency_ms / request_count`）；`usage_reported_count` 是 `usage_status` 不为 `unknown` 的请求数，`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens` 是这些请求的 Token 合计（覆盖率 = `usage_reported_count / request_count`）；`target_scope` 取该小时最近一条事件的值。模型网关路径的 `provider_id` 是连接（`mgw_`）、`model`（即 `requested_model`）是请求的模型 slug、`served_model` 是上游报告的实际模型、`route_group_id` 是路由组。升级前已汇总的小时没有路由组、费用口径与 `served_model` 维度（为空），重算时整小时替换。
 
 **清理与权限。** 控制面每 10 分钟逐租户删除早于 30 天的事件与尝试记录（尝试按 `started_at`）、早于 13 个月的小时汇总。三张表都开启 `FORCE` RLS（策略同 `usage_events`），写入、汇总、标记 `unknown` 与清理都在所属租户的作用域内执行，只有列出租户使用平台作用域；应用角色不能 `UPDATE` 事件（尝试记录需要改状态，可以 `UPDATE`）。租户删除时级联删除。
+
+## 请求明细（2026-10-23）
+
+产品负责人 2026-10-23 决定提供 LLM 请求明细（类似 New API 的“使用日志”）：`listLlmUsageRequests`（`GET /usage/llm/requests`）与 `listMyLlmUsageRequests`（`GET /me/llm-usage/requests`，本人），每个终态事件一行，按 `(occurred_at, event_id)` 倒序游标分页（`page_size` 默认 50、最大 200）。数据直接来自原始事件 `llm_usage_events`，因此**只有最近 30 天**有明细；更早的用量只在小时汇总与报表中。筛选：`from`、`to`、`tz`（同报表，按 `tz` 划分日期、最长 366 天）、`project_id`、`user_id`（只有租户接口）、`model`（精确匹配请求模型或服务模型）、`status`。可见范围与费用同下文“LLM 用量报表”的表格（`service.llmUsageView` 共用）：租户管理员 / 超级管理员与审计员全租户，项目管理员只看所管理的项目（不管理的项目 `403`、看不到的 `404`），其他成员 `403`、只能用 `/me`（`/me` 不接受 `user_id`），其他租户 `404`。
+
+| 列 | 字段 | 来源与口径 |
+| --- | --- | --- |
+| 时间 | `occurred_at` | 请求结束时间（RFC 3339 UTC，界面按统计时区显示到秒） |
+| 项目、成员 | `project_id` / `project_label`、`user_id` / `member_label` | 事件归属；显示名同报表（项目名、“名字 <邮箱>”），对象已删除时为 ID |
+| 应用 | `app`、`client_protocol`、`protocol_path` | 由客户端协议推断（平台不读请求头与正文）：`anthropic` → `claude_code`，`responses` → `codex`，`chat` → `qwen_code`（Runtime 中只有 Claude Code 用 Anthropic Messages、只有 Codex 用 Responses，Chat 是 Qwen Code 等 OpenAI 兼容的 ACP Agent）。协议取事件的 `client_protocol`，旧事件按 `protocol_path` 推断；仍无法判断时（代换路径的 `models` 等）按代换供应商类型推断——`anthropic` 类型只供 Claude Code，`openai` 类型 Codex 与 Qwen Code 都用、不推断；`app` 为空时界面显示协议或接口类别 |
+| 模型 | `requested_model`、`served_model` | 请求模型；服务模型不同时一并显示。代换路径没有模型 |
+| 新增输入、输出、缓存命中 | `input_tokens`、`output_tokens`、`cache_read_tokens` | 事件的 Token（四类互不包含，输入不含缓存读写）；`usage_status = unknown` 时省略（界面“—”，不是 0） |
+| 成本 | `cost_usd` | `cost_status = estimated` 的美元内部估算金额（最多 12 位小数、去掉末尾的 0）；未计价与代换路径省略 |
+| 速度 | `tokens_per_second` | `output_tokens ÷ ((latency_ms − first_byte_ms) / 1000)`；没有报告输出 Token、输出为 0、没有首字节耗时或首字节之后没有耗时时省略 |
+| 首字 | `first_byte_ms` | 事件的 `first_byte_ms`；旧事件回退到最后一条尝试（`llm_attempts.first_byte_ms`，从该尝试发出算起） |
+| 耗时 | `latency_ms` | 事件总耗时 |
+| 状态 | `status`、`error_class`、`status_code` | 终态与错误类别、写给实例的状态码 |
+
+响应只有上述元数据：不返回连接账户、上游响应 ID、价格快照、请求头与任何正文。
 
 ## LLM 用量报表（M6 L 阶段 3）
 

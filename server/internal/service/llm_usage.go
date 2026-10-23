@@ -144,7 +144,8 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 	if err := domain.ValidateLLMRequest(e.Status, e.ErrorClass, e.Method, e.ProtocolPath, e.TargetScope, e.StatusCode); err != nil {
 		return err
 	}
-	if e.LatencyMS < 0 || e.BytesIn < 0 || e.BytesOut < 0 || e.OccurredAt.IsZero() {
+	if e.LatencyMS < 0 || e.BytesIn < 0 || e.BytesOut < 0 || e.OccurredAt.IsZero() || e.FirstByteMS < 0 ||
+		(!e.HasFirstByte && e.FirstByteMS != 0) || !domain.ValidLLMClientProtocol(e.ClientProtocol) {
 		return domain.ErrInvalidLLMRequest
 	}
 	if err := domain.ValidateLLMUsage(e.UsageStatus, e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheWriteTokens); err != nil {
@@ -189,6 +190,8 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 			LatencyMs: e.LatencyMS, BytesIn: e.BytesIn, BytesOut: e.BytesOut, ClientAborted: e.ClientAborted,
 			PriceSnapshot: cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
 			CostStatus: optText(cost.Status), CostSource: optText(cost.Source), OccurredAt: ts(e.OccurredAt.UTC()),
+			FirstByteMs:    pgtype.Int8{Int64: e.FirstByteMS, Valid: e.HasFirstByte},
+			ClientProtocol: optText(e.ClientProtocol),
 		})
 	})
 	if err != nil {

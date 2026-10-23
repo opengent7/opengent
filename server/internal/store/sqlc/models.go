@@ -541,6 +541,8 @@ type LlmUsageEvent struct {
 	OccurredAt            pgtype.Timestamptz
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
+	FirstByteMs           pgtype.Int8
+	ClientProtocol        pgtype.Text
 }
 
 type LlmUsageHourly struct {

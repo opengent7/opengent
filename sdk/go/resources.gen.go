@@ -1436,6 +1436,30 @@ func (r *LlmUsageResource) GetReport(ctx context.Context, params *gen.GetLlmUsag
 	return resp.JSON200, nil
 }
 
+// ListMyRequests 调用 listMyLlmUsageRequests（GET /me/llm-usage/requests）。
+func (r *LlmUsageResource) ListMyRequests(ctx context.Context, params *gen.ListMyLlmUsageRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageRequestList, error) {
+	resp, err := r.c.raw.ListMyLlmUsageRequestsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListRequests 调用 listLlmUsageRequests（GET /usage/llm/requests）。
+func (r *LlmUsageResource) ListRequests(ctx context.Context, params *gen.ListLlmUsageRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageRequestList, error) {
+	resp, err := r.c.raw.ListLlmUsageRequestsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // McpServersResource 是 McpServers 命名空间的接口。
 type McpServersResource struct{ c *Client }
 
@@ -3608,6 +3632,7 @@ var operationTable = map[string]struct {
 	"listInstances":                          {"GET", "/instances", false},
 	"listInvitations":                        {"GET", "/tenants/{tenant}/invitations", false},
 	"listLifecyclePolicies":                  {"GET", "/lifecycle-policies", false},
+	"listLlmUsageRequests":                   {"GET", "/usage/llm/requests", false},
 	"listMcpServers":                         {"GET", "/mcp-servers", false},
 	"listModelCatalogEntries":                {"GET", "/model-gateway/providers/{provider}/models", false},
 	"listModelGatewayAccounts":               {"GET", "/model-gateway/providers/{provider}/accounts", false},
@@ -3617,6 +3642,7 @@ var operationTable = map[string]struct {
 	"listModelRouteGroupRevisions":           {"GET", "/model-route-groups/{route_group}/revisions", false},
 	"listModelRouteGroups":                   {"GET", "/model-route-groups", false},
 	"listMyAPITokens":                        {"GET", "/me/api-tokens", false},
+	"listMyLlmUsageRequests":                 {"GET", "/me/llm-usage/requests", false},
 	"listMyNotifications":                    {"GET", "/me/notifications", false},
 	"listMySessions":                         {"GET", "/me/sessions", false},
 	"listPlans":                              {"GET", "/plans", false},

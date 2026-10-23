@@ -21,17 +21,21 @@ import {
 import { Field, FieldError, FieldGroup, FieldLabel, FieldTitle } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { LlmRequestsTable } from "~/features/usage/components/LlmRequestsTable";
 import {
   exportLlmUsageReport,
   llmUsageOverviewQuery,
   llmUsageReportQuery,
 } from "~/features/usage/api";
+import { formatCurrency } from "~/features/usage/format";
 import {
   defaultUsageRange,
   LLM_GROUP_BY,
+  LLM_VIEWS,
   type LlmUsageFilters,
   type UsageSearch,
   validUsageRange,
@@ -59,21 +63,6 @@ export function tokenTotal(m: LlmMetrics): number {
   return m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens;
 }
 
-/** 金额是十进制字符串，统一按美元格式化。 */
-export function formatCurrency(amount: string, locale: string): string {
-  const value = Number(amount);
-  if (!Number.isFinite(value)) return `USD ${amount}`;
-  try {
-    return new Intl.NumberFormat(locale, {
-      style: "currency",
-      currency: "USD",
-      maximumFractionDigits: 6,
-    }).format(value);
-  } catch {
-    return `USD ${new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(value)}`;
-  }
-}
-
 /** 估算费用统一来自 USD；忽略迁移前可能残留的其他币种记录。 */
 function estimatedUSD(cost: LlmCost | undefined) {
   return cost?.estimated.find((item) => item.currency === "USD");
@@ -96,6 +85,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   };
   const { from, to } = filters;
   const groupBy = search.llm_group_by;
+  const llmView = search.llm_view;
   const valid = validUsageRange(from, to);
 
   // 首次访问也保存实际日期和时区，分享链接与稍后导出不会改变统计范围。
@@ -105,9 +95,18 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     }
   }, [search, from, to, tz, onSearch]);
 
-  // 筛选条件或分组变化时回到第一页。
+  // 筛选条件或分组变化时回到第一页（汇总报表与请求明细的游标都清空）。
   const set = (patch: Partial<UsageSearch>) =>
-    onSearch({ ...search, from, to, tz, view: "llm", llm_cursor: undefined, ...patch });
+    onSearch({
+      ...search,
+      from,
+      to,
+      tz,
+      view: "llm",
+      llm_cursor: undefined,
+      req_cursor: undefined,
+      ...patch,
+    });
   const projects = useQuery(tenantProjectsQuery(access.tenant.slug));
   const allProjects = isTenantAdmin(access) || access.tenantRole === "auditor";
   const visibleProjects = (projects.data ?? []).filter(
@@ -115,11 +114,11 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   );
   const overview = useQuery({
     ...llmUsageOverviewQuery(access.tenant.id, filters),
-    enabled: valid,
+    enabled: valid && llmView === "report",
   });
   const report = useQuery({
     ...llmUsageReportQuery(access.tenant.id, filters, groupBy, search.llm_cursor),
-    enabled: valid,
+    enabled: valid && llmView === "report",
   });
   const pagination = useCursorPage(
     search.llm_cursor,
@@ -250,26 +249,45 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
         title={t("title")}
         description={t("description")}
         actions={
-          <Button disabled={!valid || download.isPending} onClick={() => download.mutate()}>
-            <DownloadIcon data-icon="inline-start" />
-            {download.isPending ? t("exporting") : t("export")}
-          </Button>
+          llmView === "report" ? (
+            <Button disabled={!valid || download.isPending} onClick={() => download.mutate()}>
+              <DownloadIcon data-icon="inline-start" />
+              {download.isPending ? t("exporting") : t("export")}
+            </Button>
+          ) : null
         }
       />
       {tabs}
+      <Tabs
+        value={llmView}
+        onValueChange={(value) => {
+          const next = LLM_VIEWS.find((v) => v === value);
+          if (next) set({ llm_view: next });
+        }}
+      >
+        <TabsList aria-label={t("views.label")}>
+          {LLM_VIEWS.map((value) => (
+            <TabsTrigger key={value} value={value}>
+              {t(`views.${value}`)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
       <FieldGroup className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Field>
-          <FieldTitle>{t("filters.groupBy")}</FieldTitle>
-          <OptionSelect
-            label={t("filters.groupBy")}
-            value={groupBy}
-            options={LLM_GROUP_BY.map((value) => ({ value, label: t(`groups.${value}`) }))}
-            onChange={(value) => {
-              const group = LLM_GROUP_BY.find((g) => g === value);
-              if (group) set({ llm_group_by: group });
-            }}
-          />
-        </Field>
+        {llmView === "report" ? (
+          <Field>
+            <FieldTitle>{t("filters.groupBy")}</FieldTitle>
+            <OptionSelect
+              label={t("filters.groupBy")}
+              value={groupBy}
+              options={LLM_GROUP_BY.map((value) => ({ value, label: t(`groups.${value}`) }))}
+              onChange={(value) => {
+                const group = LLM_GROUP_BY.find((g) => g === value);
+                if (group) set({ llm_group_by: group });
+              }}
+            />
+          </Field>
+        ) : null}
         <Field data-invalid={!valid}>
           <FieldLabel htmlFor="llm-usage-from">{t("filters.from")}</FieldLabel>
           <Input
@@ -310,7 +328,10 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
       {!valid ? <FieldError id="llm-usage-range-error">{t("invalidRange")}</FieldError> : null}
       {projects.error ? <ErrorAlert error={projects.error} /> : null}
       {download.error ? <ErrorAlert error={download.error} title={t("exportFailed")} /> : null}
-      {valid ? (
+      {valid && llmView === "requests" ? (
+        <LlmRequestsTable access={access} filters={filters} search={search} onSearch={onSearch} />
+      ) : null}
+      {valid && llmView === "report" ? (
         <>
           {overview.error ? (
             <ErrorAlert error={overview.error} />

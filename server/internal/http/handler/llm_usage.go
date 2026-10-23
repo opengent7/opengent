@@ -18,6 +18,8 @@ type LLMUsageService interface {
 	Report(ctx context.Context, in service.LLMUsageReportInput, now time.Time) (*service.LLMUsageReport, error)
 	MyUsage(ctx context.Context, in service.LLMUsageReportInput, now time.Time) (*service.LLMUsageReport, error)
 	ExportCSV(ctx context.Context, in service.LLMUsageReportInput, now time.Time) ([]byte, *service.LLMUsageReport, error)
+	ListRequests(ctx context.Context, in service.LLMUsageRequestsInput, now time.Time) (*service.LLMUsageRequests, error)
+	MyRequests(ctx context.Context, in service.LLMUsageRequestsInput, now time.Time) (*service.LLMUsageRequests, error)
 }
 
 func llmUsageInput(groupBy string, from, to *openapi_types.Date, tz, projectID *string, pageSize *int, pageToken *string) service.LLMUsageReportInput {
@@ -127,4 +129,82 @@ func (a *API) ExportLlmUsageReport(ctx context.Context, req gen.ExportLlmUsageRe
 		Body: bytes.NewReader(body), ContentLength: int64(len(body)),
 		Headers: gen.ExportLlmUsageReport200ResponseHeaders{ContentDisposition: &name},
 	}, nil
+}
+
+func llmRequestsInput(from, to *openapi_types.Date, tz, projectID, userID, model *string, status string, pageSize *int, pageToken *string) service.LLMUsageRequestsInput {
+	in := service.LLMUsageRequestsInput{
+		TZ: deref(tz), ProjectID: deref(projectID), UserID: deref(userID), Model: deref(model), Status: status,
+		PageSize: deref(pageSize), PageToken: deref(pageToken),
+	}
+	if from != nil {
+		in.From = from.Time
+	}
+	if to != nil {
+		in.To = to.Time
+	}
+	return in
+}
+
+func optString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func llmRequestsDTO(r *service.LLMUsageRequests) gen.LlmUsageRequestList {
+	out := gen.LlmUsageRequestList{
+		From: openapi_types.Date{Time: r.From}, To: openapi_types.Date{Time: r.To}, Tz: r.TZ,
+		Items: make([]gen.LlmUsageRequest, 0, len(r.Items)), NextPageToken: pageToken(&r.NextPageToken),
+	}
+	for _, it := range r.Items {
+		row := gen.LlmUsageRequest{
+			RequestId: it.RequestID, OccurredAt: it.OccurredAt, ProjectId: it.ProjectID, ProjectLabel: it.ProjectLabel,
+			UserId: it.UserID, MemberLabel: it.MemberLabel, ProtocolPath: gen.LlmUsageRequestProtocolPath(it.ProtocolPath),
+			RequestedModel: optString(it.RequestedModel), ServedModel: optString(it.ServedModel),
+			InputTokens: it.InputTokens, OutputTokens: it.OutputTokens, CacheReadTokens: it.CacheReadTokens,
+			UsageStatus: gen.LlmUsageRequestUsageStatus(it.UsageStatus), CostUsd: optString(it.CostUSD),
+			TokensPerSecond: it.TokensPerSecond, FirstByteMs: it.FirstByteMS, LatencyMs: it.LatencyMS,
+			Status: gen.LlmUsageRequestStatus(it.Status), ErrorClass: gen.LlmUsageRequestErrorClass(it.ErrorClass),
+			StatusCode: it.StatusCode,
+		}
+		if it.App != "" {
+			app := gen.LlmUsageRequestApp(it.App)
+			row.App = &app
+		}
+		if it.ClientProtocol != "" {
+			cp := gen.LlmUsageRequestClientProtocol(it.ClientProtocol)
+			row.ClientProtocol = &cp
+		}
+		out.Items = append(out.Items, row)
+	}
+	return out
+}
+
+// ListLlmUsageRequests 返回 LLM 请求明细（原始事件，保留 30 天）。
+func (a *API) ListLlmUsageRequests(ctx context.Context, req gen.ListLlmUsageRequestsRequestObject) (gen.ListLlmUsageRequestsResponseObject, error) {
+	p := req.Params
+	status := ""
+	if p.Status != nil {
+		status = string(*p.Status)
+	}
+	r, err := a.LLMUsage.ListRequests(ctx, llmRequestsInput(p.From, p.To, p.Tz, p.ProjectId, p.UserId, p.Model, status, p.PageSize, p.PageToken), a.Clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListLlmUsageRequests200JSONResponse(llmRequestsDTO(r)), nil
+}
+
+// ListMyLlmUsageRequests 返回调用者本人的 LLM 请求明细。
+func (a *API) ListMyLlmUsageRequests(ctx context.Context, req gen.ListMyLlmUsageRequestsRequestObject) (gen.ListMyLlmUsageRequestsResponseObject, error) {
+	p := req.Params
+	status := ""
+	if p.Status != nil {
+		status = string(*p.Status)
+	}
+	r, err := a.LLMUsage.MyRequests(ctx, llmRequestsInput(p.From, p.To, p.Tz, p.ProjectId, nil, p.Model, status, p.PageSize, p.PageToken), a.Clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListMyLlmUsageRequests200JSONResponse(llmRequestsDTO(r)), nil
 }

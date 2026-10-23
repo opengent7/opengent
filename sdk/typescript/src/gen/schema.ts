@@ -345,6 +345,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/me/llm-usage/requests": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 我的 LLM 请求明细
+     * @description 调用者本人在当前租户的 LLM 请求明细（经自己的实例），字段与分页同 `listLlmUsageRequests`。任何租户成员都可以查看；
+     *     可按自己所属的项目、模型与状态筛选。原始事件保留 30 天。
+     *     错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+     */
+    get: operations["listMyLlmUsageRequests"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/me/api-tokens": {
     parameters: {
       query?: never;
@@ -4956,6 +4978,34 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/usage/llm/requests": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * LLM 请求明细
+     * @description 当前租户一段日期内（按 `tz` 划分）的 LLM 请求明细，每个终态请求一行，按时间倒序游标分页。数据来自原始请求事件，
+     *     **原始事件保留 30 天**，更早的日期没有明细（按天与分组的汇总见 `getLlmUsageOverview` / `getLlmUsageReport`）。
+     *     字段：时间、项目、成员、应用（调用方 Agent，由客户端协议推断：Anthropic Messages → Claude Code，OpenAI Responses →
+     *     Codex，OpenAI Chat → Qwen Code 等；无法判断时为空，见 `protocol_path`）、请求与服务模型、新增输入（不含缓存）/ 输出 /
+     *     缓存命中 Token（没有报告用量时省略）、内部估算费用（USD，未计价时省略）、速度（输出 Token ÷ 首字节之后的耗时）、
+     *     首字节耗时、总耗时与状态（含错误类别）。只有元数据：不返回请求或响应正文、密钥、连接账户与上游响应 ID。
+     *     范围同 `getLlmUsageOverview`：租户管理员与审计员看全租户，项目管理员只看所管理的项目，其他成员 403（用
+     *     `listMyLlmUsageRequests` 看自己的请求）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+     */
+    get: operations["listLlmUsageRequests"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/usage/daily": {
     parameters: {
       query?: never;
@@ -7710,6 +7760,111 @@ export interface components {
       /** @description 下一页游标；没有下一页时省略 */
       next_page_token?: string;
     };
+    /** @description 一个 LLM 请求的终态元数据（不含正文、密钥、连接账户与上游响应 ID）。未知的值省略。 */
+    LlmUsageRequest: {
+      /** @description 平台为请求分配的 ID */
+      request_id: string;
+      /**
+       * Format: date-time
+       * @description 请求结束的时间
+       */
+      occurred_at: string;
+      project_id: string;
+      /** @description 项目名；项目已删除时为 ID */
+      project_label: string;
+      user_id: string;
+      /** @description 成员（名字 <邮箱>）；成员已移除时为 ID */
+      member_label: string;
+      /**
+       * @description 调用方 Agent，由客户端协议推断（平台不读取请求头与正文）：anthropic → Claude Code，responses → Codex，
+       *     chat → Qwen Code 等 OpenAI 兼容的 ACP Agent。代换路径的 models 等请求按供应商类型推断（anthropic → Claude Code），
+       *     仍无法判断时省略。
+       * @enum {string}
+       */
+      app?: "claude_code" | "codex" | "qwen_code";
+      /**
+       * @description 客户端协议；无法判断时省略
+       * @enum {string}
+       */
+      client_protocol?: "anthropic" | "responses" | "chat";
+      /**
+       * @description 账本的协议路径类别；`model_gateway` 为模型网关路径（`/m/`），其余为代换路径（`/p/`）
+       * @enum {string}
+       */
+      protocol_path:
+        | "messages"
+        | "chat_completions"
+        | "responses"
+        | "models"
+        | "embeddings"
+        | "other"
+        | "model_gateway";
+      /** @description 请求方选择的模型名（模型网关路径） */
+      requested_model?: string;
+      /** @description 上游响应报告的实际模型名 */
+      served_model?: string;
+      /**
+       * Format: int64
+       * @description 新增输入 Token（不含缓存读写）；没有报告用量时省略
+       */
+      input_tokens?: number;
+      /** Format: int64 */
+      output_tokens?: number;
+      /**
+       * Format: int64
+       * @description 缓存命中（读取）Token
+       */
+      cache_read_tokens?: number;
+      /** @enum {string} */
+      usage_status: "unknown" | "partial" | "complete";
+      /**
+       * @description 内部估算费用（USD，十进制字符串），不是供应商账单；未计价（没有价格、没有报告用量或代换路径）时省略
+       * @example 0.0276
+       */
+      cost_usd?: string;
+      /**
+       * Format: double
+       * @description 输出速度 = output_tokens ÷ (latency_ms − first_byte_ms) 秒；没有输出 Token 或首字节耗时时省略
+       */
+      tokens_per_second?: number;
+      /**
+       * Format: int64
+       * @description 从 Gateway 收到请求到向实例写出首个字节的毫秒数；没有写出上游响应时省略
+       */
+      first_byte_ms?: number;
+      /**
+       * Format: int64
+       * @description 总耗时（毫秒）
+       */
+      latency_ms: number;
+      /** @enum {string} */
+      status: "succeeded" | "failed" | "denied" | "aborted";
+      /** @enum {string} */
+      error_class:
+        | "none"
+        | "denied"
+        | "bad_request"
+        | "upstream_http"
+        | "upstream_unreachable"
+        | "upstream_stream"
+        | "client_aborted"
+        | "internal";
+      /**
+       * Format: int32
+       * @description 写给实例的 HTTP 状态码
+       */
+      status_code: number;
+    };
+    LlmUsageRequestList: {
+      /** Format: date */
+      from: string;
+      /** Format: date */
+      to: string;
+      tz: string;
+      items: components["schemas"]["LlmUsageRequest"][];
+      /** @description 下一页游标；没有下一页时省略 */
+      next_page_token?: string;
+    };
     LlmUsageDay: {
       /** Format: date */
       date: string;
@@ -8932,6 +9087,11 @@ export interface components {
     /** @description IANA 时区名，默认 UTC */
     LlmUsageTz: string;
     LlmUsageProject: string;
+    /** @description 只看该成员的请求 */
+    LlmUsageMember: string;
+    /** @description 模型名，同时匹配请求模型与服务模型（精确匹配） */
+    LlmUsageModel: string;
+    LlmUsageStatus: "succeeded" | "failed" | "denied" | "aborted";
     /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
     TenantHeader: string;
     /** @description 租户 ID 或 slug */
@@ -9674,6 +9834,80 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["LlmUsageOverview"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listMyLlmUsageRequests: {
+    parameters: {
+      query?: {
+        /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
+        from?: components["parameters"]["LlmUsageFrom"];
+        /** @description 结束日期（含），默认今天；范围最长 366 天 */
+        to?: components["parameters"]["LlmUsageTo"];
+        /** @description IANA 时区名，默认 UTC */
+        tz?: components["parameters"]["LlmUsageTz"];
+        project_id?: components["parameters"]["LlmUsageProject"];
+        /** @description 模型名，同时匹配请求模型与服务模型（精确匹配） */
+        model?: components["parameters"]["LlmUsageModel"];
+        status?: components["parameters"]["LlmUsageStatus"];
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 本人的请求明细 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "from": "2026-10-22",
+           *       "to": "2026-10-23",
+           *       "tz": "Asia/Shanghai",
+           *       "items": [
+           *         {
+           *           "request_id": "mrq_01JBCDEFGHJKMNPQRSTVWXYZ01",
+           *           "occurred_at": "2026-10-23T02:15:04Z",
+           *           "project_id": "prj_01JABCDEF",
+           *           "project_label": "web",
+           *           "user_id": "usr_01JABCDEF",
+           *           "member_label": "Alice <alice@example.com>",
+           *           "app": "claude_code",
+           *           "client_protocol": "anthropic",
+           *           "protocol_path": "model_gateway",
+           *           "requested_model": "claude-sonnet-4-5",
+           *           "served_model": "claude-sonnet-4-5-20250929",
+           *           "input_tokens": 1200,
+           *           "output_tokens": 640,
+           *           "cache_read_tokens": 48000,
+           *           "usage_status": "complete",
+           *           "cost_usd": "0.0276",
+           *           "tokens_per_second": 71.1,
+           *           "first_byte_ms": 820,
+           *           "latency_ms": 9820,
+           *           "status": "succeeded",
+           *           "error_class": "none",
+           *           "status_code": 200
+           *         }
+           *       ],
+           *       "next_page_token": "eyJjIjoiMjAyNi0xMC0yM1QwMjoxNTowNFoiLCJpIjoibXJxXzAxIn0"
+           *     }
+           */
+          "application/json": components["schemas"]["LlmUsageRequestList"];
         };
       };
       400: components["responses"]["Error"];
@@ -20482,6 +20716,83 @@ export interface operations {
            *     prj_01JABCDEF,web,80,2,0,0,78,150000,30000,600000,8000,1980.0,0.93,2
            */
           "text/csv": string;
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listLlmUsageRequests: {
+    parameters: {
+      query?: {
+        /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
+        from?: components["parameters"]["LlmUsageFrom"];
+        /** @description 结束日期（含），默认今天；范围最长 366 天 */
+        to?: components["parameters"]["LlmUsageTo"];
+        /** @description IANA 时区名，默认 UTC */
+        tz?: components["parameters"]["LlmUsageTz"];
+        project_id?: components["parameters"]["LlmUsageProject"];
+        /** @description 只看该成员的请求 */
+        user_id?: components["parameters"]["LlmUsageMember"];
+        /** @description 模型名，同时匹配请求模型与服务模型（精确匹配） */
+        model?: components["parameters"]["LlmUsageModel"];
+        status?: components["parameters"]["LlmUsageStatus"];
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 请求明细 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "from": "2026-10-22",
+           *       "to": "2026-10-23",
+           *       "tz": "Asia/Shanghai",
+           *       "items": [
+           *         {
+           *           "request_id": "mrq_01JBCDEFGHJKMNPQRSTVWXYZ01",
+           *           "occurred_at": "2026-10-23T02:15:04Z",
+           *           "project_id": "prj_01JABCDEF",
+           *           "project_label": "web",
+           *           "user_id": "usr_01JABCDEF",
+           *           "member_label": "Alice <alice@example.com>",
+           *           "app": "claude_code",
+           *           "client_protocol": "anthropic",
+           *           "protocol_path": "model_gateway",
+           *           "requested_model": "claude-sonnet-4-5",
+           *           "served_model": "claude-sonnet-4-5-20250929",
+           *           "input_tokens": 1200,
+           *           "output_tokens": 640,
+           *           "cache_read_tokens": 48000,
+           *           "usage_status": "complete",
+           *           "cost_usd": "0.0276",
+           *           "tokens_per_second": 71.1,
+           *           "first_byte_ms": 820,
+           *           "latency_ms": 9820,
+           *           "status": "succeeded",
+           *           "error_class": "none",
+           *           "status_code": 200
+           *         }
+           *       ],
+           *       "next_page_token": "eyJjIjoiMjAyNi0xMC0yM1QwMjoxNTowNFoiLCJpIjoibXJxXzAxIn0"
+           *     }
+           */
+          "application/json": components["schemas"]["LlmUsageRequestList"];
         };
       };
       400: components["responses"]["Error"];

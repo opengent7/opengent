@@ -400,6 +400,9 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 		provider, path       string
 		bytesIn, minBytesOut int64
 		aborted              bool
+		// protocol 是推断的客户端协议；firstByte 表示写出了上游响应（事件带首字节耗时）。
+		protocol  string
+		firstByte bool
 	}
 	cases := []struct {
 		name     string
@@ -416,19 +419,19 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 			name:     "success",
 			upstream: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) },
 			path:     "/p/mdp_1/v1/messages",
-			want:     want{code: 200, status: "succeeded", errorClass: "none", provider: "mdp_1", path: "messages", bytesIn: int64(len(prompt)), minBytesOut: int64(len(answer))},
+			want:     want{code: 200, status: "succeeded", errorClass: "none", provider: "mdp_1", path: "messages", bytesIn: int64(len(prompt)), minBytesOut: int64(len(answer)), protocol: "anthropic", firstByte: true},
 		},
 		{
 			name:     "upstream 5xx",
 			upstream: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, answer, http.StatusServiceUnavailable) },
 			path:     "/p/mdp_1/chat/completions",
-			want:     want{code: 503, status: "failed", errorClass: "upstream_http", provider: "mdp_1", path: "chat_completions", bytesIn: int64(len(prompt)), minBytesOut: 1},
+			want:     want{code: 503, status: "failed", errorClass: "upstream_http", provider: "mdp_1", path: "chat_completions", bytesIn: int64(len(prompt)), minBytesOut: 1, protocol: "chat", firstByte: true},
 		},
 		{
 			name:   "upstream unreachable",
 			closed: true,
 			path:   "/p/mdp_1/responses",
-			want:   want{code: 502, status: "failed", errorClass: "upstream_unreachable", provider: "mdp_1", path: "responses"},
+			want:   want{code: 502, status: "failed", errorClass: "upstream_unreachable", provider: "mdp_1", path: "responses", protocol: "responses"},
 		},
 		{
 			name: "client abort",
@@ -440,13 +443,13 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 			},
 			abort: true,
 			path:  "/p/mdp_1/v1/messages",
-			want:  want{code: 200, status: "aborted", errorClass: "client_aborted", provider: "mdp_1", path: "messages", bytesIn: int64(len(prompt)), minBytesOut: 1, aborted: true},
+			want:  want{code: 200, status: "aborted", errorClass: "client_aborted", provider: "mdp_1", path: "messages", bytesIn: int64(len(prompt)), minBytesOut: 1, aborted: true, protocol: "anthropic", firstByte: true},
 		},
 		{
 			name: "denied without provider",
 			deny: true,
 			path: "/p/mdp_unknown/v1/messages",
-			want: want{code: 403, status: "denied", errorClass: "denied", path: "messages"},
+			want: want{code: 403, status: "denied", errorClass: "denied", path: "messages", protocol: "anthropic"},
 		},
 		{
 			name:     "denied for project",
@@ -460,7 +463,7 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 			upstream: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) },
 			sinkErr:  errors.New("database unavailable"),
 			path:     "/p/mdp_1/v1/messages",
-			want:     want{code: 200, status: "succeeded", errorClass: "none", provider: "mdp_1", path: "messages", bytesIn: int64(len(prompt)), minBytesOut: int64(len(answer))},
+			want:     want{code: 200, status: "succeeded", errorClass: "none", provider: "mdp_1", path: "messages", bytesIn: int64(len(prompt)), minBytesOut: int64(len(answer)), protocol: "anthropic", firstByte: true},
 		},
 	}
 	for _, tc := range cases {
@@ -514,6 +517,11 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 				ev.ProtocolPath != w.path || ev.Method != http.MethodPost || ev.ClientAborted != w.aborted ||
 				ev.BytesIn != w.bytesIn || ev.BytesOut < w.minBytesOut || ev.LatencyMS < 0 {
 				t.Fatalf("event %+v, want %+v", ev, w)
+			}
+			if ev.ClientProtocol != w.protocol || ev.HasFirstByte != w.firstByte || ev.FirstByteMS < 0 || ev.FirstByteMS > ev.LatencyMS ||
+				(!ev.HasFirstByte && ev.FirstByteMS != 0) {
+				t.Fatalf("event protocol / first byte %q %v %d (latency %d), want %q %v", ev.ClientProtocol, ev.HasFirstByte,
+					ev.FirstByteMS, ev.LatencyMS, w.protocol, w.firstByte)
 			}
 			if ev.TenantID != "tnt_x" || ev.ProjectID != "prj_x" || ev.UserID != "usr_x" || ev.InstanceID != e.instance ||
 				ev.TargetScope != "platform" || !strings.HasPrefix(ev.RequestID, "lrq_") || ev.OccurredAt.IsZero() {
