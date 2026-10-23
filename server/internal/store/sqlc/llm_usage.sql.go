@@ -173,17 +173,17 @@ func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequest
 }
 
 const insertModelUsageHourly = `-- name: InsertModelUsageHourly :exec
-INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, route_group_id,
+INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
     cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,
     denied_count, aborted_count, latency_ms, bytes_in, bytes_out, usage_reported_count, input_tokens, output_tokens,
     cache_read_tokens, cache_write_tokens, cost_amount)
 VALUES ($1, $2, $3, $4, $5,
-    $6, $7, $8, $9,
-    $10, $11, $12, $13,
-    $14, $15, $16, $17,
-    $18, $19, $20, $21,
-    $22, $23, $24, $25,
-    $26, coalesce($27::numeric, 0))
+    $6, $7, $8, $9, $10,
+    $11, $12, $13, $14,
+    $15, $16, $17, $18,
+    $19, $20, $21, $22,
+    $23, $24, $25, $26,
+    $27, coalesce($28::numeric, 0))
 `
 
 type InsertModelUsageHourlyParams struct {
@@ -194,6 +194,7 @@ type InsertModelUsageHourlyParams struct {
 	InstanceID         string
 	ProviderID         pgtype.Text
 	Model              pgtype.Text
+	ServedModel        pgtype.Text
 	RouteGroupID       pgtype.Text
 	CostCurrency       pgtype.Text
 	CostBasis          pgtype.Text
@@ -226,6 +227,7 @@ func (q *Queries) InsertModelUsageHourly(ctx context.Context, arg InsertModelUsa
 		arg.InstanceID,
 		arg.ProviderID,
 		arg.Model,
+		arg.ServedModel,
 		arg.RouteGroupID,
 		arg.CostCurrency,
 		arg.CostBasis,
@@ -296,6 +298,8 @@ SELECT (CASE $1::text
             WHEN 'route_group' THEN coalesce(route_group_id, '')
             WHEN 'day' THEN to_char(period_start AT TIME ZONE $2::text, 'YYYY-MM-DD')
             ELSE '' END)::text AS key,
+       (CASE WHEN $1::text = 'model' THEN coalesce(model, '') ELSE '' END)::text AS requested_model,
+       (CASE WHEN $1::text = 'model' THEN coalesce(served_model, '') ELSE '' END)::text AS served_model,
        coalesce(cost_currency, '')::text AS cost_currency,
        (cost_status IS NOT DISTINCT FROM 'estimated')::boolean AS estimated,
        sum(request_count)::bigint AS request_count, sum(failed_count)::bigint AS failed_count,
@@ -309,7 +313,7 @@ WHERE tenant_id = $3 AND period_start >= $4 AND period_start < $5
   AND ($6::text IS NULL OR project_id = $6)
   AND ($7::text[] IS NULL OR project_id = ANY($7::text[]))
   AND ($8::text IS NULL OR user_id = $8)
-GROUP BY 1, 2, 3
+GROUP BY 1, 2, 3, 4, 5
 `
 
 type LLMUsageReportParams struct {
@@ -325,6 +329,8 @@ type LLMUsageReportParams struct {
 
 type LLMUsageReportRow struct {
 	Key                string
+	RequestedModel     string
+	ServedModel        string
 	CostCurrency       string
 	Estimated          bool
 	RequestCount       int64
@@ -363,6 +369,8 @@ func (q *Queries) LLMUsageReport(ctx context.Context, arg LLMUsageReportParams) 
 		var i LLMUsageReportRow
 		if err := rows.Scan(
 			&i.Key,
+			&i.RequestedModel,
+			&i.ServedModel,
 			&i.CostCurrency,
 			&i.Estimated,
 			&i.RequestCount,
@@ -512,7 +520,7 @@ func (q *Queries) MarkLLMAttemptsUnknown(ctx context.Context, arg MarkLLMAttempt
 }
 
 const modelUsageForPeriod = `-- name: ModelUsageForPeriod :many
-SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, route_group_id,
+SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, served_model, route_group_id,
        cost_currency, cost_basis, cost_source, cost_status,
        (array_agg(target_scope ORDER BY occurred_at DESC, event_id DESC))[1]::text AS target_scope,
        count(*)::bigint AS request_count,
@@ -527,7 +535,7 @@ SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, 
        coalesce(sum(cost_amount), 0)::numeric AS cost_amount
 FROM llm_usage_events
 WHERE tenant_id = $1 AND occurred_at >= $2 AND occurred_at < $3
-GROUP BY user_id, project_id, instance_id, provider_id, requested_model, route_group_id,
+GROUP BY user_id, project_id, instance_id, provider_id, requested_model, served_model, route_group_id,
          cost_currency, cost_basis, cost_source, cost_status
 `
 
@@ -543,6 +551,7 @@ type ModelUsageForPeriodRow struct {
 	InstanceID         string
 	ProviderID         pgtype.Text
 	Model              pgtype.Text
+	ServedModel        pgtype.Text
 	RouteGroupID       pgtype.Text
 	CostCurrency       pgtype.Text
 	CostBasis          pgtype.Text
@@ -581,6 +590,7 @@ func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeri
 			&i.InstanceID,
 			&i.ProviderID,
 			&i.Model,
+			&i.ServedModel,
 			&i.RouteGroupID,
 			&i.CostCurrency,
 			&i.CostBasis,

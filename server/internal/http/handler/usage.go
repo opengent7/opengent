@@ -9,6 +9,7 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -19,8 +20,8 @@ type UsageService interface {
 	ExportCSV(ctx context.Context, in service.UsageReportInput, now time.Time) ([]byte, *service.UsageReport, error)
 }
 
-func usageReportInput(groupBy string, from, to *openapi_types.Date, tz, projectID *string) service.UsageReportInput {
-	in := service.UsageReportInput{GroupBy: groupBy, TZ: deref(tz), ProjectID: deref(projectID)}
+func usageReportInput(groupBy string, from, to *openapi_types.Date, tz, projectID *string, pageSize *int, pageToken *string) service.UsageReportInput {
+	in := service.UsageReportInput{GroupBy: groupBy, TZ: deref(tz), ProjectID: deref(projectID), PageSize: deref(pageSize), PageToken: deref(pageToken)}
 	if from != nil {
 		in.From = from.Time
 	}
@@ -41,7 +42,11 @@ func usageMetricsDTO(m service.UsageMetrics) gen.UsageMetrics {
 // GetUsageReport 返回用量报表。
 func (a *API) GetUsageReport(ctx context.Context, req gen.GetUsageReportRequestObject) (gen.GetUsageReportResponseObject, error) {
 	p := req.Params
-	r, err := a.Usage.Report(ctx, usageReportInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId), a.Clock.Now())
+	pageSize := pagination.DefaultPageSize
+	if p.PageSize != nil {
+		pageSize = *p.PageSize
+	}
+	r, err := a.Usage.Report(ctx, usageReportInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId, &pageSize, p.PageToken), a.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -51,14 +56,14 @@ func (a *API) GetUsageReport(ctx context.Context, req gen.GetUsageReportRequestO
 	}
 	return gen.GetUsageReport200JSONResponse{
 		GroupBy: gen.UsageReportGroupBy(r.GroupBy), From: openapi_types.Date{Time: r.From}, To: openapi_types.Date{Time: r.To},
-		Tz: r.TZ, Items: items, Totals: usageMetricsDTO(r.Totals),
+		Tz: r.TZ, Items: items, Totals: usageMetricsDTO(r.Totals), NextPageToken: pageToken(&r.NextPageToken),
 	}, nil
 }
 
 // ExportUsageReport 以 CSV 导出用量报表。
 func (a *API) ExportUsageReport(ctx context.Context, req gen.ExportUsageReportRequestObject) (gen.ExportUsageReportResponseObject, error) {
 	p := req.Params
-	body, r, err := a.Usage.ExportCSV(ctx, usageReportInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId), a.Clock.Now())
+	body, r, err := a.Usage.ExportCSV(ctx, usageReportInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
 	if err != nil {
 		return nil, err
 	}

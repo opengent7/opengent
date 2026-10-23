@@ -20,6 +20,8 @@ def _get_kwargs(
     to: Union[Unset, datetime.date] = UNSET,
     tz: Union[Unset, str] = UNSET,
     project_id: Union[Unset, str] = UNSET,
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> dict[str, Any]:
@@ -48,6 +50,10 @@ def _get_kwargs(
     params["tz"] = tz
 
     params["project_id"] = project_id
+
+    params["page_size"] = page_size
+
+    params["page_token"] = page_token
 
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
@@ -124,6 +130,8 @@ def sync_detailed(
     to: Union[Unset, datetime.date] = UNSET,
     tz: Union[Unset, str] = UNSET,
     project_id: Union[Unset, str] = UNSET,
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[ErrorBody, LlmUsageReport]]:
@@ -141,6 +149,8 @@ def sync_detailed(
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
         project_id (Union[Unset, str]):
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -158,6 +168,8 @@ from_=from_,
 to=to,
 tz=tz,
 project_id=project_id,
+page_size=page_size,
+page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -176,6 +188,8 @@ def sync(
     to: Union[Unset, datetime.date] = UNSET,
     tz: Union[Unset, str] = UNSET,
     project_id: Union[Unset, str] = UNSET,
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[ErrorBody, LlmUsageReport]]:
@@ -193,6 +207,8 @@ def sync(
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
         project_id (Union[Unset, str]):
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -211,6 +227,8 @@ from_=from_,
 to=to,
 tz=tz,
 project_id=project_id,
+page_size=page_size,
+page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,
 
     ).parsed
@@ -223,6 +241,8 @@ async def asyncio_detailed(
     to: Union[Unset, datetime.date] = UNSET,
     tz: Union[Unset, str] = UNSET,
     project_id: Union[Unset, str] = UNSET,
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[ErrorBody, LlmUsageReport]]:
@@ -240,6 +260,8 @@ async def asyncio_detailed(
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
         project_id (Union[Unset, str]):
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -257,6 +279,8 @@ from_=from_,
 to=to,
 tz=tz,
 project_id=project_id,
+page_size=page_size,
+page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -275,6 +299,8 @@ async def asyncio(
     to: Union[Unset, datetime.date] = UNSET,
     tz: Union[Unset, str] = UNSET,
     project_id: Union[Unset, str] = UNSET,
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[ErrorBody, LlmUsageReport]]:
@@ -292,6 +318,8 @@ async def asyncio(
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
         project_id (Union[Unset, str]):
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -310,6 +338,8 @@ from_=from_,
 to=to,
 tz=tz,
 project_id=project_id,
+page_size=page_size,
+page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )).parsed

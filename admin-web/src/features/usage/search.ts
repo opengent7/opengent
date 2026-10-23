@@ -29,13 +29,16 @@ export const usageSearch = z.object({
   to: z.string().optional().catch(undefined),
   tz: z.string().refine(isValidTimeZone).optional().catch(undefined),
   project_id: z.string().optional().catch(undefined),
+  /** 资源用量与模型用量报表各自的游标（page_token），筛选条件变化时清空。 */
+  cursor: z.string().optional().catch(undefined),
+  llm_cursor: z.string().optional().catch(undefined),
 });
 
 export type UsageSearch = z.infer<typeof usageSearch>;
 export type UsageView = (typeof USAGE_VIEWS)[number];
 export type LlmUsageGroupBy = (typeof LLM_GROUP_BY)[number];
-/** 资源用量报表的请求参数（不含页面状态 view / llm_group_by）。 */
-export type UsageFilters = Omit<UsageSearch, "view" | "llm_group_by"> & {
+/** 资源用量报表的筛选参数（不含页面状态 view / llm_group_by 与游标；CSV 导出同样使用）。 */
+export type UsageFilters = Omit<UsageSearch, "view" | "llm_group_by" | "cursor" | "llm_cursor"> & {
   from: string;
   to: string;
   tz: string;

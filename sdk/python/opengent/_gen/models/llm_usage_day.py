@@ -36,7 +36,7 @@ class LlmUsageDay:
         Attributes:
             date (datetime.date):
             metrics (LlmUsageMetrics): 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
-            cost (Union[Unset, LlmUsageCost]): 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
+            cost (Union[Unset, LlmUsageCost]): 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
      """
 
     date: datetime.date

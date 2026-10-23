@@ -116,7 +116,7 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, LlmUsageOverview]]:
     """ 我的 LLM 用量
 
-     调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+     调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token、平均耗时与内部估算费用。
     任何租户成员都可以查看；可按自己所属的项目筛选。
     错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
 
@@ -163,7 +163,7 @@ def sync(
 ) -> Optional[Union[ErrorBody, LlmUsageOverview]]:
     """ 我的 LLM 用量
 
-     调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+     调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token、平均耗时与内部估算费用。
     任何租户成员都可以查看；可按自己所属的项目筛选。
     错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
 
@@ -205,7 +205,7 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, LlmUsageOverview]]:
     """ 我的 LLM 用量
 
-     调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+     调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token、平均耗时与内部估算费用。
     任何租户成员都可以查看；可按自己所属的项目筛选。
     错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
 
@@ -252,7 +252,7 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, LlmUsageOverview]]:
     """ 我的 LLM 用量
 
-     调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+     调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token、平均耗时与内部估算费用。
     任何租户成员都可以查看；可按自己所属的项目筛选。
     错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
 

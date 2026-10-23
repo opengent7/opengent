@@ -124,7 +124,12 @@ const SEARCH: UsageSearch = usageSearch.parse({
   tz: "Asia/Shanghai",
 });
 
-function setup(access: TenantAccess, costVisible: boolean, search: UsageSearch = SEARCH) {
+function setup(
+  access: TenantAccess,
+  costVisible: boolean,
+  search: UsageSearch = SEARCH,
+  nextPageToken?: string,
+) {
   vi.spyOn(api.projects, "list").mockResolvedValue({
     items: [
       { id: "prj_1", name: "Alpha" },
@@ -134,9 +139,10 @@ function setup(access: TenantAccess, costVisible: boolean, search: UsageSearch =
   const getOverview = vi
     .spyOn(api.llmUsage, "getOverview")
     .mockResolvedValue(overview(costVisible) as never);
-  const getReport = vi
-    .spyOn(api.llmUsage, "getReport")
-    .mockResolvedValue(report(costVisible) as never);
+  const getReport = vi.spyOn(api.llmUsage, "getReport").mockResolvedValue({
+    ...report(costVisible),
+    ...(nextPageToken ? { next_page_token: nextPageToken } : {}),
+  } as never);
   const onSearch = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -161,23 +167,48 @@ it.each(["tenantAdmin", "superAdmin"])("shows the USD estimated cost to %s", asy
   expect(screen.getByRole("tablist", { name: "用量类型" })).toBeVisible();
 });
 
-it.each(["auditor", "projectAdmin"])("hides cost from %s", async (role) => {
-  setup(ROLES[role]!, false);
+it.each(["auditor", "projectAdmin"])("shows cost to %s", async (role) => {
+  setup(ROLES[role]!, true);
   const totals = within(await screen.findByRole("region", { name: "模型用量合计" }));
   expect(await totals.findByText("42")).toBeVisible();
   expect(totals.getByText("12,345")).toBeVisible();
-  expect(screen.queryByText(/估算费用（/)).toBeNull();
-  expect(screen.queryByText("内部估算")).toBeNull();
-  expect(screen.queryByText("未计价请求")).toBeNull();
+  expect(totals.getByText("估算费用（USD）")).toBeVisible();
+  expect(totals.getByText("内部估算")).toBeVisible();
+  expect(totals.getByText("未计价请求")).toBeVisible();
   expect(await screen.findByText("Alice")).toBeVisible();
 });
 
 it("shows only model usage to an auditor, without the resource tab", async () => {
   // 即使 URL 是资源用量，审计员也只能看到模型用量。
-  const { getOverview } = setup(ROLES.auditor!, false, { ...SEARCH, view: "resources" });
+  const { getOverview } = setup(ROLES.auditor!, true, { ...SEARCH, view: "resources" });
   expect(await screen.findByRole("heading", { name: "模型用量" })).toBeVisible();
   expect(screen.queryByRole("tablist")).toBeNull();
   await waitFor(() => expect(getOverview).toHaveBeenCalled());
+});
+
+it("pages the model report with the cursor kept in the URL", async () => {
+  const { getReport, getOverview, onSearch } = setup(
+    ROLES.projectAdmin!,
+    true,
+    { ...SEARCH, llm_cursor: "cursor-1" },
+    "cursor-2",
+  );
+  await waitFor(() =>
+    expect(getReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({ page_size: 50, page_token: "cursor-1" }),
+      }),
+    ),
+  );
+  // 总览（合计与费用卡片）不随分页变化。
+  expect(getOverview.mock.calls[0]![0]!.query).not.toHaveProperty("page_token");
+  await userEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  expect(onSearch).toHaveBeenLastCalledWith(expect.objectContaining({ llm_cursor: "cursor-2" }));
+  // 筛选条件变化时回到第一页。
+  fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-10-03" } });
+  expect(onSearch).toHaveBeenLastCalledWith(
+    expect.objectContaining({ to: "2026-10-03", llm_cursor: undefined }),
+  );
 });
 
 it("syncs filters to the URL and exports with the current filters", async () => {
@@ -196,6 +227,7 @@ it("syncs filters to the URL and exports with the current filters", async () => 
           tz: "Asia/Shanghai",
           project_id: "prj_1",
           group_by: "model",
+          page_size: 50,
         },
         headers: { "X-OpenGent-Tenant": "tnt_1" },
       }),

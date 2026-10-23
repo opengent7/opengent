@@ -6,16 +6,19 @@ import type { LlmUsageFilters, LlmUsageGroupBy, UsageFilters } from "~/features/
 
 export const usageKeys = {
   all: (tenantId: string) => [tenantId, "usage"] as const,
-  report: (tenantId: string, filters: UsageFilters) =>
-    [...usageKeys.all(tenantId), "report", filters] as const,
+  report: (tenantId: string, filters: UsageFilters, cursor?: string) =>
+    [...usageKeys.all(tenantId), "report", filters, cursor] as const,
 };
 
-export const usageReportQuery = (tenantId: string, filters: UsageFilters) =>
+/** 报表每页的分组行数；合计按全量范围计算，不受分页影响。 */
+export const USAGE_PAGE_SIZE = 50;
+
+export const usageReportQuery = (tenantId: string, filters: UsageFilters, cursor?: string) =>
   queryOptions({
-    queryKey: usageKeys.report(tenantId, filters),
+    queryKey: usageKeys.report(tenantId, filters, cursor),
     queryFn: ({ signal }) =>
       api.usage.getReport({
-        query: filters,
+        query: { ...filters, page_size: USAGE_PAGE_SIZE, page_token: cursor },
         headers: { "X-OpenGent-Tenant": tenantId },
         signal,
       }),
@@ -25,8 +28,8 @@ export const llmUsageKeys = {
   all: (tenantId: string) => [tenantId, "llm-usage"] as const,
   overview: (tenantId: string, filters: LlmUsageFilters) =>
     [...llmUsageKeys.all(tenantId), "overview", filters] as const,
-  report: (tenantId: string, filters: LlmUsageFilters, groupBy: LlmUsageGroupBy) =>
-    [...llmUsageKeys.all(tenantId), "report", groupBy, filters] as const,
+  report: (tenantId: string, filters: LlmUsageFilters, groupBy: LlmUsageGroupBy, cursor?: string) =>
+    [...llmUsageKeys.all(tenantId), "report", groupBy, filters, cursor] as const,
 };
 
 export const llmUsageOverviewQuery = (tenantId: string, filters: LlmUsageFilters) =>
@@ -44,12 +47,13 @@ export const llmUsageReportQuery = (
   tenantId: string,
   filters: LlmUsageFilters,
   groupBy: LlmUsageGroupBy,
+  cursor?: string,
 ) =>
   queryOptions({
-    queryKey: llmUsageKeys.report(tenantId, filters, groupBy),
+    queryKey: llmUsageKeys.report(tenantId, filters, groupBy, cursor),
     queryFn: ({ signal }) =>
       api.llmUsage.getReport({
-        query: { ...filters, group_by: groupBy },
+        query: { ...filters, group_by: groupBy, page_size: USAGE_PAGE_SIZE, page_token: cursor },
         headers: { "X-OpenGent-Tenant": tenantId },
         signal,
       }),

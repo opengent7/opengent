@@ -50,12 +50,14 @@ test("tenant admin sees hours and totals, changes filters, and downloads the sam
   );
   const lastReport = state.usageRequests.findLast((r) => r.path === "/usage/report")!;
   const exported = state.usageRequests.at(-1)!;
+  // 导出与当前报表的筛选条件相同，但不分页（全量）。
+  const { page_size: _pageSize, ...reportFilters } = lastReport.params;
+  expect(exported.params).toEqual(reportFilters);
   expect(exported).toMatchObject({
     path: "/usage/report/export",
     tenant: "tnt_acme",
     authorization: "Bearer at",
   });
-  expect(exported.params).toEqual(lastReport.params);
   expect(exported.params).toEqual({
     group_by: "member",
     from: "2026-10-01",
@@ -63,6 +65,43 @@ test("tenant admin sees hours and totals, changes filters, and downloads the sam
     tz: "Asia/Shanghai",
     project_id: "prj_web",
   });
+});
+
+test("pages the report with the cursor in the URL while totals cover the whole range", async ({
+  page,
+}) => {
+  const state = await mockApi(page, { persona: "tenantAdmin" });
+  state.usagePageSize = 1;
+  await page.goto("./t/acme/usage?from=2026-09-20&to=2026-10-19&tz=Asia%2FShanghai");
+  const totals = page.getByRole("region", { name: "用量合计" });
+  const firstTotal = totals.locator("[data-slot=card-content]").first();
+  await expect(firstTotal).toHaveText("3.75");
+  const body = page.locator("tbody");
+  await expect(body.getByRole("row")).toHaveCount(1);
+  const first = (await body.getByRole("row").first().textContent()) ?? "";
+  await expect(page.getByRole("button", { name: "上一页" })).toBeDisabled();
+
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page).toHaveURL(/cursor=off_1/);
+  await expect(body.getByRole("row")).toHaveCount(1);
+  await expect(body.getByRole("row").first()).not.toHaveText(first);
+  await expect(firstTotal).toHaveText("3.75");
+  expect(state.usageRequests.at(-1)?.params).toMatchObject({
+    page_size: "50",
+    page_token: "off_1",
+  });
+
+  await page.getByRole("button", { name: "上一页" }).click();
+  await expect(page).not.toHaveURL(/cursor=/);
+  await expect(body.getByRole("row").first()).toHaveText(first);
+
+  // 改变筛选条件回到第一页。
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page).toHaveURL(/cursor=off_1/);
+  await page.getByRole("combobox", { name: "分组方式" }).click();
+  await page.getByRole("option", { name: "成员", exact: true }).click();
+  await expect(page).toHaveURL(/group_by=member/);
+  await expect(page).not.toHaveURL(/cursor=/);
 });
 
 test("defaults to the last 30 dates in the user's time zone", async ({ page }) => {
@@ -74,7 +113,13 @@ test("defaults to the last 30 dates in the user's time zone", async ({ page }) =
   await expect(page.getByLabel("结束日期", { exact: true })).toHaveValue("2026-10-18");
   await expect
     .poll(() => state.usageRequests.at(-1)?.params)
-    .toEqual({ group_by: "project", from: "2026-09-19", to: "2026-10-18", tz: "Pacific/Honolulu" });
+    .toEqual({
+      group_by: "project",
+      from: "2026-09-19",
+      to: "2026-10-18",
+      tz: "Pacific/Honolulu",
+      page_size: "50",
+    });
   await expect(page).toHaveURL(/tz=Pacific%2FHonolulu/);
 });
 

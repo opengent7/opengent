@@ -36,6 +36,7 @@ import {
   type UsageSearch,
   validUsageRange,
 } from "~/features/usage/search";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
@@ -79,8 +80,7 @@ function estimatedUSD(cost: LlmCost | undefined) {
 }
 
 /**
- * 模型网关用量：日期范围、时区、项目与分组同步到 URL。费用可见性完全以接口返回的 `cost_visible` 为准
- * （只有租户管理员与超级管理员为 true），前端不自行判断角色。
+ * 模型网关用量：日期范围、时区、项目、分组与报表游标同步到 URL。费用以接口返回为准（各角色在可见范围内都能看到内部估算费用）。
  */
 export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePageProps) {
   const { t, i18n } = useTranslation("llmUsage");
@@ -105,8 +105,9 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     }
   }, [search, from, to, tz, onSearch]);
 
+  // 筛选条件或分组变化时回到第一页。
   const set = (patch: Partial<UsageSearch>) =>
-    onSearch({ ...search, from, to, tz, view: "llm", ...patch });
+    onSearch({ ...search, from, to, tz, view: "llm", llm_cursor: undefined, ...patch });
   const projects = useQuery(tenantProjectsQuery(access.tenant.slug));
   const allProjects = isTenantAdmin(access) || access.tenantRole === "auditor";
   const visibleProjects = (projects.data ?? []).filter(
@@ -117,9 +118,14 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     enabled: valid,
   });
   const report = useQuery({
-    ...llmUsageReportQuery(access.tenant.id, filters, groupBy),
+    ...llmUsageReportQuery(access.tenant.id, filters, groupBy, search.llm_cursor),
     enabled: valid,
   });
+  const pagination = useCursorPage(
+    search.llm_cursor,
+    (cursor) => onSearch({ ...search, from, to, tz, view: "llm", llm_cursor: cursor }),
+    report.data?.next_page_token,
+  );
   const download = useMutation({
     mutationFn: () => exportLlmUsageReport(access.tenant.id, filters, groupBy),
   });
@@ -156,6 +162,12 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
       cell: ({ row: { original: row } }) => (
         <div className="flex flex-col gap-0.5">
           <span className="font-medium">{row.label || row.key || t("unassigned")}</span>
+          {row.requested_model ? (
+            <span className="text-xs text-muted-foreground">
+              {t("models.requested")}: {row.requested_model}
+              {row.served_model ? ` · ${t("models.served")}: ${row.served_model}` : ""}
+            </span>
+          ) : null}
           {row.key && row.key !== row.label ? (
             <span className="font-mono text-xs text-muted-foreground">{row.key}</span>
           ) : null}
@@ -380,6 +392,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
             error={report.error}
             onRetry={() => void report.refetch()}
             getRowId={(row) => row.key}
+            pagination={pagination}
             empty={{
               icon: BotMessageSquareIcon,
               title: t("empty.title"),

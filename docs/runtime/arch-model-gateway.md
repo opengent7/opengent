@@ -1,7 +1,7 @@
 # 模型网关
 
 > 状态：有效
-> 最后核对：2026-10-22（租户策略开启时只走模型网关、无路由组不下发模型与 `no_model_route` 警告；同日三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日模型发现 `…/upstream-models`；同日连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
+> 最后核对：2026-10-23（LLM 用量费用对各可见角色返回、报表分页）。此前 2026-10-22（租户策略开启时只走模型网关、无路由组不下发模型与 `no_model_route` 警告；同日三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日模型发现 `…/upstream-models`；同日连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
 > 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/config/config.go、server/internal/service/model_route.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/service/model_gateway_instance.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/domain/model_gateway.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/runtimeagent/model.go、server/api/openapi.yaml、admin-web/src/features/model-gateway/、admin-web/src/features/usage/、deploy/helm/opengent/、deploy/compose/docker-compose.yml、server/internal/gateway/modelgateway_probe.go、server/internal/gateway/modelgateway_probe_client.go
 
 模型网关让实例内的 Agent 经租户发布的**路由组**使用模型：成员不持有任何上游 Key，Gateway 按对外模型名解析路由、在自有内核与外部后端之间失败切换，并按请求记账。实施方案与剩余工作见 [plan-model-gateway-plugins.md](../design/plan-model-gateway-plugins.md)；决策见 D-057、D-059、D-076、D-077、D-078。单连接的凭据代换（`/p/`）见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)，账本口径见 [spec-usage-metering.md](spec-usage-metering.md#模型请求)，管理员操作见 [guide-admin-tenant.md](guide-admin-tenant.md#模型网关与模型路由组)。
@@ -120,7 +120,7 @@ Gateway 不缓存鉴权与路由结果：实例停止 / 休眠 / 删除、证书
 - 每次上游调用前写 `llm_attempts`（`dispatching` → `succeeded` / `failed` / `aborted`）；超过 1 小时仍为 `dispatching` 的由 `usage_rollup` 标为 `unknown`（待对账，不重放）。
 - 每个请求一条终态事件 `llm_usage_events`（`(tenant_id, request_id)` 去重），按小时汇总到 `llm_usage_hourly`（含路由组与费用口径维度）；原始事件与尝试 30 天、汇总 13 个月。
 - 费用只是按目录价格的美元（USD）内部估算（`estimated` / `catalog_estimate`，定点 12 位小数）；没有价格、没有用量或缺少缓存价格为 `unpriced`（金额为空，不是 0）。尝试级用量、后端计价、对账更正尚未实现。
-- 读取接口（tag `llm-usage`）：租户管理员看全租户与费用，审计员看全租户但无费用（Admin Web 只显示模型用量标签），项目管理员只看所管理项目、无费用，成员只经 `/me/llm-usage` 看自己。
+- 读取接口（tag `llm-usage`）：租户管理员与审计员看全租户，项目管理员只看所管理项目，成员只经 `/me/llm-usage` 看自己；各自可见范围内都返回费用。LLM 报表与资源报表使用游标分页，合计不随分页变化，CSV 全量导出。
 
 ## 运维
 

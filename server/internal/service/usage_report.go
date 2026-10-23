@@ -12,6 +12,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -59,11 +61,12 @@ type UsageReportRow struct {
 
 // UsageReport 是一份用量报表。From、To 是按 TZ 划分的日期（含两端）。
 type UsageReport struct {
-	GroupBy  string
-	From, To time.Time
-	TZ       string
-	Items    []UsageReportRow
-	Totals   UsageMetrics
+	GroupBy       string
+	From, To      time.Time
+	TZ            string
+	Items         []UsageReportRow
+	Totals        UsageMetrics
+	NextPageToken string
 }
 
 // UsageReportInput 是报表的参数；From、To 为零时取默认（最近 30 天）。
@@ -72,6 +75,8 @@ type UsageReportInput struct {
 	From, To  time.Time
 	TZ        string
 	ProjectID string
+	PageSize  int
+	PageToken string
 }
 
 // SetAudit 设置审计（导出报表写审计）。
@@ -152,7 +157,63 @@ func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time
 		}
 		return a.Key < b.Key
 	})
+	if in.PageSize > 0 || in.PageToken != "" {
+		items, next, err := paginateUsageRows(out.Items, in.PageSize, in.PageToken)
+		if err != nil {
+			return nil, err
+		}
+		out.Items, out.NextPageToken = items, next
+	}
 	return out, nil
+}
+
+// paginateUsageRows 对已排序的报表行分页。游标是上一页最后一行的运行时长（降序）与分组键（升序）。
+func paginateUsageRows(items []UsageReportRow, requested int, token string) ([]UsageReportRow, string, error) {
+	return pageReportRows(items, requested, token,
+		func(r UsageReportRow) pagination.Cursor {
+			return pagination.Cursor{CreatedAt: strconv.FormatFloat(r.Metrics.InstanceRunningSeconds, 'g', -1, 64), ID: r.Key}
+		},
+		func(r UsageReportRow, c pagination.Cursor) (bool, error) {
+			v, err := strconv.ParseFloat(c.CreatedAt, 64)
+			if err != nil {
+				return false, err
+			}
+			return r.Metrics.InstanceRunningSeconds < v || (r.Metrics.InstanceRunningSeconds == v && r.Key > c.ID), nil
+		})
+}
+
+// pageReportRows 对内存中已排序的报表行做游标分页（报表先全量聚合，合计不受分页影响）。page_token 是上一页最后一行的排序键；
+// 下一页从排序上位于其后的第一行开始，翻页之间数据变化也不会重复或跳过未变化的行。
+func pageReportRows[T any](items []T, requested int, token string, cursorOf func(T) pagination.Cursor,
+	after func(T, pagination.Cursor) (bool, error),
+) ([]T, string, error) {
+	size := pagination.PageSize(requested)
+	start := 0
+	if token != "" {
+		c, err := pagination.Decode(token)
+		if err != nil {
+			return nil, "", errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+		}
+		start = len(items)
+		for i, item := range items {
+			ok, err := after(item, *c)
+			if err != nil {
+				return nil, "", errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+			}
+			if ok {
+				start = i
+				break
+			}
+		}
+	}
+	if start >= len(items) {
+		return []T{}, "", nil
+	}
+	end := start + size
+	if end >= len(items) {
+		return items[start:], "", nil
+	}
+	return items[start:end], pagination.Encode(cursorOf(items[end-1])), nil
 }
 
 // reportWindow 是报表的日期范围：From、To 是按 Loc 划分的日期（含两端，时间部分为 UTC 零点），[Since, Until) 是对应的时刻。

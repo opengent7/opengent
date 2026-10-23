@@ -14,7 +14,7 @@ type Cost = components["schemas"]["LlmUsageCost"];
 
 /**
  * 模型网关与模型用量接口的模拟（叠加在 mockApi 之上，后注册的路由先匹配，未处理的请求交回 mockApi）。
- * 与服务端一致：凭据只保存末 4 位、从不在响应中返回；费用只对租户管理员返回（`cost_visible`）。
+ * 与服务端一致：凭据只保存末 4 位、从不在响应中返回；所有可见角色都返回内部估算费用。
  */
 export type GatewayMockState = {
   providers: Provider[];
@@ -108,7 +108,7 @@ const sum = (a: Metrics, b: Metrics): Metrics => ({
 
 export async function mockModelGateway(
   page: Page,
-  opts: { persona: Persona },
+  _opts: { persona: Persona },
 ): Promise<GatewayMockState> {
   const state: GatewayMockState = {
     providers: [],
@@ -120,7 +120,6 @@ export async function mockModelGateway(
     responses: [],
     llmRequests: [],
   };
-  const costVisible = opts.persona === "tenantAdmin" || opts.persona === "superAdmin";
   let seq = 0;
   const id = (prefix: string) => `${prefix}_${++seq}`;
   const last4 = (v: unknown) => (typeof v === "string" ? v.slice(-4) : "");
@@ -153,11 +152,11 @@ export async function mockModelGateway(
       const tz = url.searchParams.get("tz") ?? "Asia/Shanghai";
       const totals = sum(ALICE.metrics, BOB.metrics);
       const totalCost = cost("2.1", ALICE.unpriced + BOB.unpriced);
-      const common = { from, to, tz, cost_visible: costVisible, totals };
+      const common = { from, to, tz, cost_visible: true, totals };
       if (path === "/usage/llm") {
         return json(200, {
           ...common,
-          ...(costVisible ? { total_cost: totalCost } : {}),
+          total_cost: totalCost,
           daily: [
             { date: from, metrics: ALICE.metrics },
             { date: to, metrics: BOB.metrics },
@@ -167,19 +166,19 @@ export async function mockModelGateway(
       return json(200, {
         ...common,
         group_by: url.searchParams.get("group_by") ?? "member",
-        ...(costVisible ? { total_cost: totalCost } : {}),
+        total_cost: totalCost,
         items: [
           {
             key: "usr_1",
             label: "Alice Zhang",
             metrics: ALICE.metrics,
-            ...(costVisible ? { cost: cost(ALICE.usd, ALICE.unpriced) } : {}),
+            cost: cost(ALICE.usd, ALICE.unpriced),
           },
           {
             key: "usr_2",
             label: "Bob Li",
             metrics: BOB.metrics,
-            ...(costVisible ? { cost: cost(BOB.usd, BOB.unpriced) } : {}),
+            cost: cost(BOB.usd, BOB.unpriced),
           },
         ],
       });

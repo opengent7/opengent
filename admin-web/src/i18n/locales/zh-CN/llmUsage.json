@@ -15,6 +15,10 @@
     "route_group": "路由组",
     "day": "日期"
   },
+  "models": {
+    "requested": "请求模型",
+    "served": "服务模型"
+  },
   "metrics": {
     "requests": "请求数",
     "failed": "失败数",

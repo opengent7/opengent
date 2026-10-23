@@ -5936,7 +5936,7 @@ type LlmCostTotal struct {
 // LlmCostTotalCurrency defines model for LlmCostTotal.Currency.
 type LlmCostTotalCurrency string
 
-// LlmUsageCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
+// LlmUsageCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 type LlmUsageCost struct {
 	Estimated []LlmCostTotal `json:"estimated"`
 
@@ -5946,7 +5946,7 @@ type LlmUsageCost struct {
 
 // LlmUsageDay defines model for LlmUsageDay.
 type LlmUsageDay struct {
-	// Cost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
+	// Cost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 	Cost *LlmUsageCost      `json:"cost,omitempty"`
 	Date openapi_types.Date `json:"date"`
 
@@ -5977,7 +5977,7 @@ type LlmUsageOverview struct {
 	From        openapi_types.Date `json:"from"`
 	To          openapi_types.Date `json:"to"`
 
-	// TotalCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
+	// TotalCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 	TotalCost *LlmUsageCost `json:"total_cost,omitempty"`
 
 	// Totals 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
@@ -5992,9 +5992,12 @@ type LlmUsageReport struct {
 	From        openapi_types.Date    `json:"from"`
 	GroupBy     LlmUsageReportGroupBy `json:"group_by"`
 	Items       []LlmUsageReportRow   `json:"items"`
-	To          openapi_types.Date    `json:"to"`
 
-	// TotalCost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
+	// NextPageToken 下一页游标；没有下一页时省略
+	NextPageToken *string            `json:"next_page_token,omitempty"`
+	To            openapi_types.Date `json:"to"`
+
+	// TotalCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 	TotalCost *LlmUsageCost `json:"total_cost,omitempty"`
 
 	// Totals 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
@@ -6007,13 +6010,19 @@ type LlmUsageReportGroupBy string
 
 // LlmUsageReportRow defines model for LlmUsageReportRow.
 type LlmUsageReportRow struct {
-	// Cost 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
+	// Cost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 	Cost  *LlmUsageCost `json:"cost,omitempty"`
 	Key   string        `json:"key"`
 	Label string        `json:"label"`
 
 	// Metrics 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
 	Metrics LlmUsageMetrics `json:"metrics"`
+
+	// RequestedModel 请求方选择的模型名；按其他维度分组时为空
+	RequestedModel *string `json:"requested_model,omitempty"`
+
+	// ServedModel 上游响应报告的实际模型名；按其他维度分组时为空
+	ServedModel *string `json:"served_model,omitempty"`
 }
 
 // LoginRequest defines model for LoginRequest.
@@ -8175,9 +8184,12 @@ type UsageReport struct {
 	From    openapi_types.Date `json:"from"`
 	GroupBy UsageReportGroupBy `json:"group_by"`
 	Items   []UsageReportRow   `json:"items"`
-	To      openapi_types.Date `json:"to"`
-	Totals  UsageMetrics       `json:"totals"`
-	Tz      string             `json:"tz"`
+
+	// NextPageToken 下一页游标；没有下一页时省略
+	NextPageToken *string            `json:"next_page_token,omitempty"`
+	To            openapi_types.Date `json:"to"`
+	Totals        UsageMetrics       `json:"totals"`
+	Tz            string             `json:"tz"`
 }
 
 // UsageReportGroupBy defines model for UsageReport.GroupBy.
@@ -10389,6 +10401,10 @@ type GetLlmUsageReportParams struct {
 	// Tz IANA 时区名，默认 UTC
 	Tz        *LlmUsageTz      `form:"tz,omitempty" json:"tz,omitempty"`
 	ProjectId *LlmUsageProject `form:"project_id,omitempty" json:"project_id,omitempty"`
+	PageSize  *PageSize        `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
@@ -10420,7 +10436,11 @@ type ExportLlmUsageReportParamsGroupBy string
 
 // GetUsageReportParams defines parameters for GetUsageReport.
 type GetUsageReportParams struct {
-	GroupBy GetUsageReportParamsGroupBy `form:"group_by" json:"group_by"`
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken                  `form:"page_token,omitempty" json:"page_token,omitempty"`
+	GroupBy   GetUsageReportParamsGroupBy `form:"group_by" json:"group_by"`
 
 	// From 起始日期（含，按 `tz` 划分），默认结束日期前 29 天
 	From *openapi_types.Date `form:"from,omitempty" json:"from,omitempty"`
@@ -12568,7 +12588,7 @@ type ClientInterface interface {
 
 	// GetMyLlmUsage 我的 LLM 用量
 	//
-	// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+	// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token、平均耗时与内部估算费用。
 	// 任何租户成员都可以查看；可按自己所属的项目筛选。
 	// 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
 	//
@@ -14572,7 +14592,7 @@ type ClientInterface interface {
 	// 当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
 	// Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
 	// 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
-	// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+	// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）对所有可见范围的角色返回，是按模型目录价格的
 	// 内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 	//
@@ -14591,7 +14611,7 @@ type ClientInterface interface {
 
 	// ExportLlmUsageReport 导出 LLM 用量报表（CSV）
 	//
-	// 与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+	// 与 `getLlmUsageReport` 相同的筛选参数与权限，返回 UTF-8 CSV（第一行是表头），导出始终为全量结果，不分页。不导出账户维度与外部账户标识；能看费用时每个
 	// 出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 	//
@@ -14601,7 +14621,8 @@ type ClientInterface interface {
 	// GetUsageReport 用量报表
 	//
 	// 按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
-	// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+	// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。结果使用
+	// `page_size` / `page_token` / `next_page_token` 游标分页，`totals` 按筛选范围全量计算。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 	//
 	// Corresponds with GET /usage/report (the `GetUsageReport` operationId).
@@ -17993,7 +18014,7 @@ func (c *Client) RevokeMyAPIToken(ctx context.Context, token string, params *Rev
 
 // GetMyLlmUsage 我的 LLM 用量
 //
-// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token、平均耗时与内部估算费用。
 // 任何租户成员都可以查看；可按自己所属的项目筛选。
 // 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
 //
@@ -22167,7 +22188,7 @@ func (c *Client) GetDailyUsage(ctx context.Context, params *GetDailyUsageParams,
 // 当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
 // Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
 // 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
-// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）对所有可见范围的角色返回，是按模型目录价格的
 // 内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 //
@@ -22206,7 +22227,7 @@ func (c *Client) GetLlmUsageReport(ctx context.Context, params *GetLlmUsageRepor
 
 // ExportLlmUsageReport 导出 LLM 用量报表（CSV）
 //
-// 与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+// 与 `getLlmUsageReport` 相同的筛选参数与权限，返回 UTF-8 CSV（第一行是表头），导出始终为全量结果，不分页。不导出账户维度与外部账户标识；能看费用时每个
 // 出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 //
@@ -22226,7 +22247,8 @@ func (c *Client) ExportLlmUsageReport(ctx context.Context, params *ExportLlmUsag
 // GetUsageReport 用量报表
 //
 // 按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
-// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。结果使用
+// `page_size` / `page_token` / `next_page_token` 游标分页，`totals` 按筛选范围全量计算。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 //
 // Corresponds with GET /usage/report (the `GetUsageReport` operationId).
@@ -39057,6 +39079,30 @@ func NewGetLlmUsageReportRequest(server string, params *GetLlmUsageReportParams)
 
 		}
 
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -39222,6 +39268,30 @@ func NewGetUsageReportRequest(server string, params *GetUsageReportParams) (*htt
 		// styled parameters, preserving literal commas as delimiters
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
 
 		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "group_by", params.GroupBy, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 			return nil, err
@@ -41302,7 +41372,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetMyLlmUsageWithResponse 我的 LLM 用量
 	//
-	// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+	// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token、平均耗时与内部估算费用。
 	// 任何租户成员都可以查看；可按自己所属的项目筛选。
 	// 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
 	//
@@ -43504,7 +43574,7 @@ type ClientWithResponsesInterface interface {
 	// 当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
 	// Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
 	// 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
-	// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+	// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）对所有可见范围的角色返回，是按模型目录价格的
 	// 内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 	//
@@ -43527,7 +43597,7 @@ type ClientWithResponsesInterface interface {
 
 	// ExportLlmUsageReportWithResponse 导出 LLM 用量报表（CSV）
 	//
-	// 与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+	// 与 `getLlmUsageReport` 相同的筛选参数与权限，返回 UTF-8 CSV（第一行是表头），导出始终为全量结果，不分页。不导出账户维度与外部账户标识；能看费用时每个
 	// 出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 	//
@@ -43539,7 +43609,8 @@ type ClientWithResponsesInterface interface {
 	// GetUsageReportWithResponse 用量报表
 	//
 	// 按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
-	// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+	// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。结果使用
+	// `page_size` / `page_token` / `next_page_token` 游标分页，`totals` 按筛选范围全量计算。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -65544,7 +65615,7 @@ func (c *ClientWithResponses) RevokeMyAPITokenWithResponse(ctx context.Context, 
 
 // GetMyLlmUsageWithResponse 我的 LLM 用量
 //
-// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+// 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token、平均耗时与内部估算费用。
 // 任何租户成员都可以查看；可按自己所属的项目筛选。
 // 错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
 //
@@ -69048,7 +69119,7 @@ func (c *ClientWithResponses) GetDailyUsageWithResponse(ctx context.Context, par
 // 当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
 // Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
 // 最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
-// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+// `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）对所有可见范围的角色返回，是按模型目录价格的
 // 内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 //
@@ -69083,7 +69154,7 @@ func (c *ClientWithResponses) GetLlmUsageReportWithResponse(ctx context.Context,
 
 // ExportLlmUsageReportWithResponse 导出 LLM 用量报表（CSV）
 //
-// 与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+// 与 `getLlmUsageReport` 相同的筛选参数与权限，返回 UTF-8 CSV（第一行是表头），导出始终为全量结果，不分页。不导出账户维度与外部账户标识；能看费用时每个
 // 出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 //
@@ -69101,7 +69172,8 @@ func (c *ClientWithResponses) ExportLlmUsageReportWithResponse(ctx context.Conte
 // GetUsageReportWithResponse 用量报表
 //
 // 按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
-// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。结果使用
+// `page_size` / `page_token` / `next_page_token` 游标分页，`totals` 按筛选范围全量计算。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 //
 // Returns a wrapper object for the known response body format(s).

@@ -34,7 +34,7 @@ ORDER BY period_start;
 -- name: ModelUsageForPeriod :many
 -- 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
 -- cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；费用统一为 USD。
-SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, route_group_id,
+SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, served_model, route_group_id,
        cost_currency, cost_basis, cost_source, cost_status,
        (array_agg(target_scope ORDER BY occurred_at DESC, event_id DESC))[1]::text AS target_scope,
        count(*)::bigint AS request_count,
@@ -49,7 +49,7 @@ SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, 
        coalesce(sum(cost_amount), 0)::numeric AS cost_amount
 FROM llm_usage_events
 WHERE tenant_id = $1 AND occurred_at >= sqlc.arg('period_start') AND occurred_at < sqlc.arg('period_end')
-GROUP BY user_id, project_id, instance_id, provider_id, requested_model, route_group_id,
+GROUP BY user_id, project_id, instance_id, provider_id, requested_model, served_model, route_group_id,
          cost_currency, cost_basis, cost_source, cost_status;
 
 -- name: DeleteModelUsageHour :execrows
@@ -59,12 +59,12 @@ DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start = sqlc.arg('p
 
 -- name: InsertModelUsageHourly :exec
 -- Token 是报告了用量的请求之和（usage_reported_count 条）；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
-INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, route_group_id,
+INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
     cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,
     denied_count, aborted_count, latency_ms, bytes_in, bytes_out, usage_reported_count, input_tokens, output_tokens,
     cache_read_tokens, cache_write_tokens, cost_amount)
 VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('user_id'), sqlc.arg('project_id'), sqlc.arg('instance_id'),
-    sqlc.narg('provider_id'), sqlc.narg('model'), sqlc.narg('route_group_id'), sqlc.narg('cost_currency'),
+    sqlc.narg('provider_id'), sqlc.narg('model'), sqlc.narg('served_model'), sqlc.narg('route_group_id'), sqlc.narg('cost_currency'),
     sqlc.narg('cost_basis'), sqlc.narg('cost_source'), sqlc.narg('cost_status'), sqlc.arg('target_scope'),
     sqlc.arg('period_start'), sqlc.arg('request_count'), sqlc.arg('failed_count'), sqlc.arg('denied_count'),
     sqlc.arg('aborted_count'), sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'),
@@ -83,6 +83,8 @@ SELECT (CASE sqlc.arg('group_by')::text
             WHEN 'route_group' THEN coalesce(route_group_id, '')
             WHEN 'day' THEN to_char(period_start AT TIME ZONE sqlc.arg('tz')::text, 'YYYY-MM-DD')
             ELSE '' END)::text AS key,
+       (CASE WHEN sqlc.arg('group_by')::text = 'model' THEN coalesce(model, '') ELSE '' END)::text AS requested_model,
+       (CASE WHEN sqlc.arg('group_by')::text = 'model' THEN coalesce(served_model, '') ELSE '' END)::text AS served_model,
        coalesce(cost_currency, '')::text AS cost_currency,
        (cost_status IS NOT DISTINCT FROM 'estimated')::boolean AS estimated,
        sum(request_count)::bigint AS request_count, sum(failed_count)::bigint AS failed_count,
@@ -96,7 +98,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND period_start >= sqlc.arg('since') AN
   AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
   AND (sqlc.narg('project_ids')::text[] IS NULL OR project_id = ANY(sqlc.narg('project_ids')::text[]))
   AND (sqlc.narg('user_id')::text IS NULL OR user_id = sqlc.narg('user_id'))
-GROUP BY 1, 2, 3;
+GROUP BY 1, 2, 3, 4, 5;
 
 -- name: LLMUsageProviderLabels :many
 -- 供应商分组的显示名：模型网关连接或单连接模型供应商（代换路径）的名称，只限本租户。不含外部账户标识。

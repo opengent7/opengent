@@ -309,6 +309,7 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 			if err := q.InsertModelUsageHourly(ctx, sqlc.InsertModelUsageHourlyParams{
 				ID: ids.New(ids.LLMUsageHourly), TenantID: tenantID, UserID: r.UserID, ProjectID: r.ProjectID,
 				InstanceID: r.InstanceID, ProviderID: r.ProviderID, Model: r.Model, RouteGroupID: r.RouteGroupID,
+				ServedModel:  r.ServedModel,
 				CostCurrency: r.CostCurrency, CostBasis: r.CostBasis, CostSource: r.CostSource, CostStatus: r.CostStatus,
 				TargetScope: r.TargetScope, PeriodStart: ts(start), RequestCount: r.RequestCount, FailedCount: r.FailedCount,
 				DeniedCount: r.DeniedCount, AbortedCount: r.AbortedCount, LatencyMs: r.LatencyMs,

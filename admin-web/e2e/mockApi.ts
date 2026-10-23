@@ -189,6 +189,8 @@ export type MockState = {
     components["schemas"]["UsageReport"]["group_by"],
     components["schemas"]["UsageReportRow"][]
   >;
+  /** 覆盖资源用量报表的每页行数（界面固定请求 50），用于在少量数据上验证游标分页。 */
+  usagePageSize?: number;
   breakGlassGrants: components["schemas"]["BreakGlassGrant"][];
   securityPolicy: components["schemas"]["TenantSecurityPolicy"];
   personalTokens: components["schemas"]["ApiToken"][];
@@ -1221,13 +1223,18 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           ].join("\r\n"),
         });
       }
+      // 与服务端一致：报表游标分页，合计按全量计算；page_token 在模拟中是 `off_<行偏移>`。
+      const size = state.usagePageSize ?? Number(url.searchParams.get("page_size") ?? 50);
+      const offset = Number(url.searchParams.get("page_token")?.replace("off_", "") ?? 0);
+      const next = offset + size < items.length ? `off_${offset + size}` : undefined;
       return json(route, 200, {
         group_by: group,
         from: url.searchParams.get("from"),
         to: url.searchParams.get("to"),
         tz: url.searchParams.get("tz"),
-        items,
+        items: items.slice(offset, offset + size),
         totals,
+        ...(next ? { next_page_token: next } : {}),
       });
     }
     // 概览、审计、租户设置、Agent 目录。

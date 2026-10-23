@@ -18,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -122,22 +123,24 @@ func (c *costAcc) costs() *LLMCosts {
 	return out
 }
 
-// LLMUsageReportRow 是报表的一行。Cost 只在调用者能看费用时非空。
+// LLMUsageReportRow 是报表的一行。模型分组时同时返回请求模型与服务模型。
 type LLMUsageReportRow struct {
-	Key, Label string
-	Metrics    LLMUsageMetrics
-	Cost       *LLMCosts
+	Key, Label                  string
+	RequestedModel, ServedModel string
+	Metrics                     LLMUsageMetrics
+	Cost                        *LLMCosts
 }
 
-// LLMUsageReport 是一份 LLM 用量报表。From、To 是按 TZ 划分的日期（含两端）。CostVisible 为 false 时各行与合计都没有费用。
+// LLMUsageReport 是一份 LLM 用量报表。From、To 是按 TZ 划分的日期（含两端）。
 type LLMUsageReport struct {
-	GroupBy     string
-	From, To    time.Time
-	TZ          string
-	CostVisible bool
-	Items       []LLMUsageReportRow
-	Totals      LLMUsageMetrics
-	TotalCost   *LLMCosts
+	GroupBy       string
+	From, To      time.Time
+	TZ            string
+	CostVisible   bool
+	Items         []LLMUsageReportRow
+	Totals        LLMUsageMetrics
+	TotalCost     *LLMCosts
+	NextPageToken string
 }
 
 // LLMUsageReportInput 是报表的参数；From、To 为零时取默认（最近 30 天）。
@@ -146,20 +149,22 @@ type LLMUsageReportInput struct {
 	From, To  time.Time
 	TZ        string
 	ProjectID string
+	PageSize  int
+	PageToken string
 }
 
 // SetAudit 设置审计（导出报表写审计）。
 func (s *LLMUsageService) SetAudit(a *audit.Recorder) { s.audit = a }
 
-// llmView 是调用者能看到的范围：projects 非 nil 时只看这些项目，userID 非空时只看该成员；cost 表示能看估算费用。
+// llmView 是调用者能看到的范围：projects 非 nil 时只看这些项目，userID 非空时只看该成员。
 type llmView struct {
 	projects []string
 	userID   string
 	cost     bool
 }
 
-// llmUsageView 按 §11 第 5、7 项决定调用者的范围：租户管理员（含超级管理员）与审计员看全租户，只有前者看费用；项目管理员只看所
-// 管理的项目、不看费用；其他成员没有租户报表（403），只能经 self（/me）看自己的用量。不是租户成员时 404（由租户解析保证）。
+// llmUsageView 按 §11 第 5、7 项决定调用者的范围：租户管理员（含超级管理员）与审计员看全租户，项目管理员看所管理的项目；
+// 成员只能经 self（/me）看自己的用量。所有可见范围都返回内部估算费用。不是租户成员时 404（由租户解析保证）。
 func llmUsageView(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, p authz.Principal, self bool) (llmView, error) {
 	switch {
 	case self:
@@ -171,14 +176,14 @@ func llmUsageView(ctx context.Context, q *sqlc.Queries, tenantID, projectID stri
 				return llmView{}, err
 			}
 		}
-		return llmView{userID: p.UserID}, nil
+		return llmView{userID: p.UserID, cost: true}, nil
 	case authz.CanTenant(p, authz.ModelUsageRead) == nil:
 		if projectID != "" {
 			if err := projectExists(ctx, q, tenantID, projectID); err != nil {
 				return llmView{}, err
 			}
 		}
-		return llmView{cost: authz.CanTenant(p, authz.ModelUsageCostRead) == nil}, nil
+		return llmView{cost: true}, nil
 	}
 	roles, err := q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: tenantID, UserID: p.UserID})
 	if err != nil {
@@ -201,7 +206,7 @@ func llmUsageView(ctx context.Context, q *sqlc.Queries, tenantID, projectID stri
 	if len(projects) == 0 {
 		return llmView{}, authz.CanTenant(p, authz.ModelUsageRead)
 	}
-	return llmView{projects: projects}, nil
+	return llmView{projects: projects, cost: true}, nil
 }
 
 // projectExists 校验项目属于当前租户（不存在时 404）。用于能看全租户用量的角色（审计员不是项目成员，也能按项目筛选）。
@@ -220,7 +225,7 @@ func (s *LLMUsageService) Report(ctx context.Context, in LLMUsageReportInput, no
 	return s.report(ctx, in, now, false)
 }
 
-// MyUsage 返回调用者本人在当前租户的 LLM 用量（按日期），不含费用（§11 第 5 项）。
+// MyUsage 返回调用者本人在当前租户的 LLM 用量（按日期），包含内部估算费用。
 func (s *LLMUsageService) MyUsage(ctx context.Context, in LLMUsageReportInput, now time.Time) (*LLMUsageReport, error) {
 	in.GroupBy = LLMGroupDay
 	return s.report(ctx, in, now, true)
@@ -262,6 +267,14 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 				row = &LLMUsageReportRow{Key: r.Key, Label: r.Key}
 				byKey[r.Key], costs[r.Key] = row, &costAcc{}
 				keys = append(keys, r.Key)
+			}
+			if in.GroupBy == LLMGroupModel {
+				row.RequestedModel = r.RequestedModel
+				if row.ServedModel == "" {
+					row.ServedModel = r.ServedModel
+				} else if row.ServedModel != r.ServedModel {
+					row.ServedModel = ""
+				}
 			}
 			row.Metrics.add(r)
 			out.Totals.add(r)
@@ -314,7 +327,35 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 		}
 		return a.Key < b.Key
 	})
+	if in.PageSize > 0 || in.PageToken != "" {
+		items, next, err := paginateLLMRows(out.Items, in.GroupBy, in.PageSize, in.PageToken)
+		if err != nil {
+			return nil, err
+		}
+		out.Items, out.NextPageToken = items, next
+	}
 	return out, nil
+}
+
+// paginateLLMRows 对已排序的报表行分页。游标是上一页最后一行的排序键：按日期分组时是日期（升序），其他分组是请求数（降序）
+// 加分组键（升序）。
+func paginateLLMRows(items []LLMUsageReportRow, groupBy string, requested int, token string) ([]LLMUsageReportRow, string, error) {
+	if groupBy == LLMGroupDay {
+		return pageReportRows(items, requested, token,
+			func(r LLMUsageReportRow) pagination.Cursor { return pagination.Cursor{ID: r.Key} },
+			func(r LLMUsageReportRow, c pagination.Cursor) (bool, error) { return r.Key > c.ID, nil })
+	}
+	return pageReportRows(items, requested, token,
+		func(r LLMUsageReportRow) pagination.Cursor {
+			return pagination.Cursor{CreatedAt: strconv.FormatInt(r.Metrics.RequestCount, 10), ID: r.Key}
+		},
+		func(r LLMUsageReportRow, c pagination.Cursor) (bool, error) {
+			n, err := strconv.ParseInt(c.CreatedAt, 10, 64)
+			if err != nil {
+				return false, err
+			}
+			return r.Metrics.RequestCount < n || (r.Metrics.RequestCount == n && r.Key > c.ID), nil
+		})
 }
 
 // ExportCSV 返回报表的 CSV（第一行是表头）并写审计。不导出账户维度与外部账户标识；能看费用时每个出现的币种一列
@@ -337,6 +378,9 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 		r.GroupBy, "label", "request_count", "failed_count", "denied_count", "aborted_count", "usage_reported_count",
 		"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "avg_latency_ms",
 	}
+	if r.GroupBy == LLMGroupModel {
+		header = append([]string{r.GroupBy, "label", "requested_model", "served_model"}, header[2:]...)
+	}
 	if r.CostVisible {
 		for _, c := range currencies {
 			header = append(header, "estimated_cost_"+c)
@@ -350,6 +394,9 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 			csvSafe(row.Key), csvSafe(row.Label), n(m.RequestCount), n(m.FailedCount), n(m.DeniedCount), n(m.AbortedCount),
 			n(m.UsageReportedCount), n(m.InputTokens), n(m.OutputTokens), n(m.CacheReadTokens), n(m.CacheWriteTokens),
 			strconv.FormatFloat(m.AvgLatencyMS(), 'f', 1, 64),
+		}
+		if r.GroupBy == LLMGroupModel {
+			line = append([]string{csvSafe(row.Key), csvSafe(row.Label), csvSafe(row.RequestedModel), csvSafe(row.ServedModel)}, line[2:]...)
 		}
 		if r.CostVisible && row.Cost != nil {
 			for _, cur := range currencies {

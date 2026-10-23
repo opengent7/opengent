@@ -74,6 +74,17 @@ func TestUsageReport(t *testing.T) {
 	if tot := r.body["totals"].(map[string]any); tot["instance_running_seconds"].(float64) != 10800 || tot["vcpu_seconds"].(float64) != 14400 {
 		t.Fatalf("totals: %v", r.body)
 	}
+	page := report(w.adminA, "group_by=project&page_size=1&from=2026-10-18&to=2026-10-18")
+	expect(t, page, http.StatusOK, "")
+	if len(page.body["items"].([]any)) != 1 || page.body["next_page_token"] == nil ||
+		page.body["totals"].(map[string]any)["instance_running_seconds"].(float64) != 10800 {
+		t.Fatalf("resource pagination: %v", page.body)
+	}
+	page2 := report(w.adminA, "group_by=project&page_size=1&page_token="+page.body["next_page_token"].(string)+"&from=2026-10-18&to=2026-10-18")
+	expect(t, page2, http.StatusOK, "")
+	if len(page2.body["items"].([]any)) != 1 || page2.body["next_page_token"] != nil {
+		t.Fatalf("resource second page: %v", page2.body)
+	}
 	// 上海时区的 18 日包含 UTC 17 日 20:00 那一小时。
 	if rows := items(report(w.adminA, "group_by=project&from=2026-10-18&to=2026-10-18&tz=Asia/Shanghai")); metric(rows[w.p2], "instance_running_seconds") != 7200 {
 		t.Fatalf("time zone: %v", rows)

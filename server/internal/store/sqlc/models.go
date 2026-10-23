@@ -573,6 +573,7 @@ type LlmUsageHourly struct {
 	CostSource         pgtype.Text
 	CostStatus         pgtype.Text
 	CostAmount         pgtype.Numeric
+	ServedModel        pgtype.Text
 }
 
 type McpServer struct {
