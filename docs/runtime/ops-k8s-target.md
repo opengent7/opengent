@@ -1,7 +1,7 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-10-20（Kata：kata-deploy 安装的 handler 映射与真实验证）
+> 最后核对：2026-10-23（模式 B 隧道组件写入 `og-registry` 拉取 Secret 的权限与凭据检查告警）。此前 2026-10-20（Kata：kata-deploy 安装的 handler 映射与真实验证）
 > 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/internal/service/k8s_api.go、server/internal/domain/instance.go、server/internal/operator/clusterinfo.go、deploy/helm/opengent-operator/
 
 接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
@@ -19,7 +19,7 @@
 ## 接入、升级与移除
 
 - 模式 A：机器向导给出的 `helm upgrade --install` 命令（注册令牌经 `--set-file` 从临时文件读取，或预先放进 Secret 用 `registration.existingSecret`）。注册令牌只在首次注册时使用，之后身份保存在 `opengent-operator-identity`；升级时去掉令牌参数重新执行同一命令。内网环境把 `image.registry` 指向镜像仓库的同步副本（Operator 与出站代理共用）。移除：`helm uninstall opengent-operator -n opengent-system` 后删除命名空间；实例命名空间（`og-<租户>-<项目>`）与其中的 PVC 不归 Chart 管理，卸载 Chart 不会删除实例数据；先在平台中删除实例（调和会删除实例资源），再卸载。
-- 模式 B：在集群中执行向导给出的 RBAC 清单，再提交 Token 与 CA。隧道组件与出站代理由平台部署和升级，镜像默认与平台同版本；内网环境由平台运维设置 `tunnel.k8s_operator_image` / `tunnel.k8s_egress_image`。平台升级后 RBAC 清单可能增加权限（例如隧道组件停止实例时删除 Pod 的权限），从机器详情重新获取并执行清单。移除机器后平台停止调和，`opengent-system` 中的组件与 RBAC 由管理员删除。
+- 模式 B：在集群中执行向导给出的 RBAC 清单，再提交 Token 与 CA。隧道组件与出站代理由平台部署和升级，镜像默认与平台同版本；内网环境由平台运维设置 `tunnel.k8s_operator_image` / `tunnel.k8s_egress_image`。平台升级后 RBAC 清单可能增加权限（例如隧道组件停止实例时删除 Pod 的权限；2026-10-23 起隧道组件写入自定义镜像拉取 Secret `og-registry` 的权限，限定为这一个名字的 `create` / `patch`，平台账号核对它用的 `subjectaccessreviews` `create`），从机器详情重新获取并执行清单。新增的这类权限不计入凭据健康检查：缺少时机器保持就绪，凭据检查只给出告警并通知租户管理员。移除机器后平台停止调和，`opengent-system` 中的组件与 RBAC 由管理员删除。
 
 ## 排障
 
@@ -38,6 +38,7 @@ kubectl -n og-<租户>-<项目> describe pod ins-<实例 ULID>-0
 | 实例失败，原因为无法调度 | 规格的资源超过节点可分配量，或沙箱等级要求的 RuntimeClass 不存在 |
 | 机器一直未就绪（模式 A） | Operator 不能访问注册服务 / Tunnel Hub，或注册令牌已过期（24 小时）：重新生成安装命令 |
 | 机器变为未就绪（模式 B） | 凭据校验失败（Token 吊销、权限收回）：按机器详情列出的缺少权限补齐后重新校验 |
+| 使用自定义镜像的实例失败，原因 `REGISTRY_SECRET_FORBIDDEN`（模式 B） | RBAC 清单早于 2026-10-23，隧道组件不能写入 `og-registry`：重新获取并执行清单后重新启动实例；标准镜像的实例不受影响 |
 | 隧道组件缩容为 0 后又恢复（模式 B） | 凭据健康且平台仍在调和时，后续约 30 秒的调和周期会重新部署组件；这是已认可的自愈行为（D-069）。缩容不能维持断开，不能用该现象作为持续网络中断恢复的实测证据 |
 | 实例能直接访问外网 | CNI 没有执行 NetworkPolicy（见"集群要求"） |
 

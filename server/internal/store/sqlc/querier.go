@@ -817,9 +817,9 @@ type Querier interface {
 	// API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前这一次发送、且实例没有节点
 	// （平台作用域）。
 	RecordOperationProviderResult(ctx context.Context, arg RecordOperationProviderResultParams) (int64, error)
-	// 定期校验的结果写入（平台作用域）。返回写入前的 healthy：与新结果不同说明由这一次翻转，由它负责通知；行锁让多个控制面副本
-	// 串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
-	RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (bool, error)
+	// 定期校验的结果写入（平台作用域）。返回写入前的 healthy 与校验结果：与新结果不同说明由这一次翻转（健康状态或告警），由它负责
+	// 通知；行锁让多个控制面副本串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
+	RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (RecordTargetK8sCredentialCheckRow, error)
 	// 等待镜像的实例也可能已经升级（例如成员手动 :upgrade）。
 	RefreshPendingRuntimeRolloutProgress(ctx context.Context, arg RefreshPendingRuntimeRolloutProgressParams) error
 	RefreshRuntimeRolloutProgress(ctx context.Context, arg RefreshRuntimeRolloutProgressParams) error

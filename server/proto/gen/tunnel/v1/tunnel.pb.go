@@ -3023,7 +3023,10 @@ type EnsureInstance struct {
 	ProjectId string `protobuf:"bytes,8,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	// 镜像在平台仓库时的拉取凭据（自定义镜像 CI2）；镜像不在平台仓库时为空，节点按原方式匿名拉取。
 	// 节点只在本次拉取中使用，不写日志、不落盘（K8s 写入实例命名空间的拉取 Secret）。
-	RegistryAuth  *RegistryAuth `protobuf:"bytes,9,opt,name=registry_auth,json=registryAuth,proto3" json:"registry_auth,omitempty"`
+	RegistryAuth *RegistryAuth `protobuf:"bytes,9,opt,name=registry_auth,json=registryAuth,proto3" json:"registry_auth,omitempty"`
+	// 镜像的架构（amd64、arm64）：自定义镜像按单一架构构建时填写，K8s 目标据此设置 Pod 的 kubernetes.io/arch
+	// nodeSelector（混合架构集群）；为空表示不限制。节点型目标由调度器按架构放置，忽略该字段。
+	Arch          string `protobuf:"bytes,10,opt,name=arch,proto3" json:"arch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3119,6 +3122,13 @@ func (x *EnsureInstance) GetRegistryAuth() *RegistryAuth {
 		return x.RegistryAuth
 	}
 	return nil
+}
+
+func (x *EnsureInstance) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
 }
 
 // RegistryAuth 是拉取平台仓库镜像的凭据：Docker / SSH 节点得到单个仓库的短期令牌（token）；K8s 得到按"目标 × 租户"
@@ -3789,7 +3799,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x0fexpires_at_unix\x18\x05 \x01(\x03R\rexpiresAtUnix\"a\n" +
 	"\bHelloAck\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12<\n" +
-	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xa9\x03\n" +
+	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xbd\x03\n" +
 	"\x0eEnsureInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -3801,7 +3811,9 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x03env\x18\a \x03(\v2\".tunnel.v1.EnsureInstance.EnvEntryR\x03env\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\b \x01(\tR\tprojectId\x12<\n" +
-	"\rregistry_auth\x18\t \x01(\v2\x17.tunnel.v1.RegistryAuthR\fregistryAuth\x1a6\n" +
+	"\rregistry_auth\x18\t \x01(\v2\x17.tunnel.v1.RegistryAuthR\fregistryAuth\x12\x12\n" +
+	"\x04arch\x18\n" +
+	" \x01(\tR\x04arch\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"t\n" +

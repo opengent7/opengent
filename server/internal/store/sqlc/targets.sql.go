@@ -1338,10 +1338,10 @@ func (q *Queries) MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistr
 const recordTargetK8sCredentialCheck = `-- name: RecordTargetK8sCredentialCheck :one
 UPDATE target_k8s_credentials c
 SET check_result = $1, checked_at = $2, healthy = $3, updated_at = now()
-FROM (SELECT o.target_id, o.healthy FROM target_k8s_credentials o
+FROM (SELECT o.target_id, o.healthy, o.check_result FROM target_k8s_credentials o
       WHERE o.tenant_id = $5 AND o.target_id = $6 FOR UPDATE) old
 WHERE c.target_id = old.target_id AND c.credential_enc = $4
-RETURNING old.healthy AS was_healthy
+RETURNING old.healthy AS was_healthy, old.check_result AS was_check_result
 `
 
 type RecordTargetK8sCredentialCheckParams struct {
@@ -1353,9 +1353,14 @@ type RecordTargetK8sCredentialCheckParams struct {
 	TargetID      string
 }
 
-// 定期校验的结果写入（平台作用域）。返回写入前的 healthy：与新结果不同说明由这一次翻转，由它负责通知；行锁让多个控制面副本
-// 串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
-func (q *Queries) RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (bool, error) {
+type RecordTargetK8sCredentialCheckRow struct {
+	WasHealthy     bool
+	WasCheckResult []byte
+}
+
+// 定期校验的结果写入（平台作用域）。返回写入前的 healthy 与校验结果：与新结果不同说明由这一次翻转（健康状态或告警），由它负责
+// 通知；行锁让多个控制面副本串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
+func (q *Queries) RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (RecordTargetK8sCredentialCheckRow, error) {
 	row := q.db.QueryRow(ctx, recordTargetK8sCredentialCheck,
 		arg.CheckResult,
 		arg.CheckedAt,
@@ -1364,9 +1369,9 @@ func (q *Queries) RecordTargetK8sCredentialCheck(ctx context.Context, arg Record
 		arg.TenantID,
 		arg.TargetID,
 	)
-	var was_healthy bool
-	err := row.Scan(&was_healthy)
-	return was_healthy, err
+	var i RecordTargetK8sCredentialCheckRow
+	err := row.Scan(&i.WasHealthy, &i.WasCheckResult)
+	return i, err
 }
 
 const setNodeScheduling = `-- name: SetNodeScheduling :one

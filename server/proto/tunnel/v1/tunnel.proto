@@ -422,6 +422,9 @@ message EnsureInstance {
   // 镜像在平台仓库时的拉取凭据（自定义镜像 CI2）；镜像不在平台仓库时为空，节点按原方式匿名拉取。
   // 节点只在本次拉取中使用，不写日志、不落盘（K8s 写入实例命名空间的拉取 Secret）。
   RegistryAuth registry_auth = 9;
+  // 镜像的架构（amd64、arm64）：自定义镜像按单一架构构建时填写，K8s 目标据此设置 Pod 的 kubernetes.io/arch
+  // nodeSelector（混合架构集群）；为空表示不限制。节点型目标由调度器按架构放置，忽略该字段。
+  string arch = 10;
 }
 
 // RegistryAuth 是拉取平台仓库镜像的凭据：Docker / SSH 节点得到单个仓库的短期令牌（token）；K8s 得到按"目标 × 租户"

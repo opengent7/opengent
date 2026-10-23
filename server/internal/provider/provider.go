@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// CodeRegistrySecretForbidden 是 K8s 集群内组件不能写入实例命名空间的平台仓库拉取 Secret（og-registry）时回报的错误前缀：
+// 权限问题，重试不会成功，只影响使用自定义镜像的实例（自定义镜像 CI2）。
+const CodeRegistrySecretForbidden = "REGISTRY_SECRET_FORBIDDEN"
+
 // CodeDataNotProtected 是 Provider 拒绝删除未备份的持久数据时的错误前缀（经异步回报的错误文本以它开头）。
 const CodeDataNotProtected = "DATA_NOT_PROTECTED"
 
@@ -52,6 +56,9 @@ type EnsureRequest struct {
 	Env map[string]string
 	// RegistryAuth 是镜像在平台仓库时的拉取凭据（自定义镜像 CI2）；为 nil 时匿名拉取。
 	RegistryAuth *RegistryAuth
+	// Arch 是镜像的架构（amd64、arm64），只在实例使用按单一架构构建的自定义镜像时填写。K8s 目标据此设置 Pod 的
+	// kubernetes.io/arch nodeSelector；其他目标由调度器按节点架构放置，忽略它。
+	Arch string
 }
 
 // RegistryAuth 是拉取平台仓库中镜像的凭据（plan-custom-images 5.2）。Docker / SSH 节点每次拉取使用 Token（单个仓库、

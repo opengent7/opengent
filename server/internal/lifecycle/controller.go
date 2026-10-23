@@ -63,6 +63,8 @@ const (
 	ReasonInstanceNotFound      = "INSTANCE_NOT_FOUND"
 	ReasonHostFirewallUnhealthy = "HOST_FIREWALL_UNHEALTHY"
 	ReasonInstanceClassDeleted  = "INSTANCE_CLASS_DELETED"
+	// ReasonRegistrySecretForbidden：K8s 集群内组件不能写入实例命名空间的 og-registry 拉取 Secret（见 provider.CodeRegistrySecretForbidden）。
+	ReasonRegistrySecretForbidden = provider.CodeRegistrySecretForbidden
 )
 
 var errInstanceClassDeleted = errors.New("instance class deleted")
@@ -940,6 +942,10 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 				"custom_image_id", inst.CustomImageID.String, "custom_image_build_id", inst.CustomImageBuildID.String)
 		}
 	}
+	arch, err := c.imageArch(ctx, inst)
+	if err != nil {
+		return next{}, err
+	}
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		env := map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID}
 		// 每次启动都为实例签发引导令牌换取实例证书（M2 V1）：没有节点的目标用它建立实例主动隧道（必需），节点型目标用它
@@ -967,7 +973,7 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			registryAuth = a
 		}
 		return p.Ensure(ctx, provider.EnsureRequest{
-			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image, RegistryAuth: registryAuth,
+			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image, RegistryAuth: registryAuth, Arch: arch,
 			Resources:       provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
 			SandboxRuntime:  inst.SandboxRuntime,
 			Env:             env,
@@ -975,6 +981,27 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			DataGeneration:  inst.DataGeneration,
 		})
 	})
+}
+
+// imageArch 返回实例自定义镜像构建的架构（amd64、arm64）：自定义镜像按单一架构构建，K8s 目标据此设置 Pod 的
+// kubernetes.io/arch 选择器（CI5 与方案的差别第 7 项）。标准镜像（多架构）返回空串。
+func (c *Controller) imageArch(ctx context.Context, inst sqlc.AgentInstance) (string, error) {
+	if !inst.CustomImageBuildID.Valid {
+		return "", nil
+	}
+	var platform string
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		p, err := q.GetImageBuildPlatform(ctx, sqlc.GetImageBuildPlatformParams{TenantID: inst.TenantID, ID: inst.CustomImageBuildID.String})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		platform = p
+		return err
+	})
+	if err != nil {
+		return "", fmt.Errorf("load image build platform of %s: %w", inst.ID, err)
+	}
+	return domain.PlatformArch(platform), nil
 }
 
 func (c *Controller) sendStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -1051,6 +1078,11 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 			}
 			c.logStartupPaused(ctx, op, inst, "node rejected instance startup because host firewall is unhealthy")
 			return waitFor(max(2*c.o.PollInterval, time.Second)), nil
+		}
+		// 集群内组件没有写入 og-registry 拉取 Secret 的权限（RBAC 清单未更新）：重试不会成功，直接以明确的原因失败，
+		// 消息中带有修复方法（重新执行 RBAC 清单）。只发生在使用自定义镜像的实例上。
+		if (retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure) && nodeErrorCode(op.NodeError) == provider.CodeRegistrySecretForbidden {
+			return c.fail(ctx, op, inst, ReasonRegistrySecretForbidden, op.NodeError)
 		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, op.NodeError)
 	}

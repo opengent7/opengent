@@ -116,6 +116,21 @@ The credential of cluster {{.Target}} passes the check again and the machine is 
 
 {{.URL}}
 """
+[notification.k8s_custom_image_permission_missing.title]
+other = "Custom images cannot start on cluster {{.Target}}"
+[notification.k8s_custom_image_permission_missing.body]
+other = "The in-cluster tunnel component of cluster {{.Target}} may not write the image pull secret og-registry, so instances using custom images fail to start there (REGISTRY_SECRET_FORBIDDEN). Standard instances are not affected and the machine stays available. Re-apply the cluster's RBAC manifest (kubectl apply -f). Details: {{.Reason}}"
+[mail.k8s_custom_image_permission_missing.subject]
+other = "Custom images cannot start on cluster {{.Target}}"
+[mail.k8s_custom_image_permission_missing.body]
+other = """Hello,
+
+The in-cluster tunnel component of cluster {{.Target}} may not write the image pull secret og-registry, so instances using custom images fail to start there (REGISTRY_SECRET_FORBIDDEN). Standard instances are not affected and the machine stays available.
+
+Re-apply the cluster's RBAC manifest from the machine page (kubectl apply -f). Details: {{.Reason}}
+
+{{.URL}}
+"""
 [notification.egress_request_decided.title]
 other = "Egress request {{if .Approved}}approved{{else}}rejected{{end}}: {{.Target}}"
 [notification.egress_request_decided.body]

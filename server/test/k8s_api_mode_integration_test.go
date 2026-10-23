@@ -5,6 +5,7 @@ package test
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,14 +17,23 @@ import (
 
 	dockerclient "github.com/moby/moby/client"
 	authenticationv1 "k8s.io/api/authentication/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
+	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 	"github.com/opengent7/opengent/server/internal/provider/node"
 	"github.com/opengent7/opengent/server/internal/provider/providertest"
 	"github.com/opengent7/opengent/server/internal/tunnel"
@@ -94,8 +104,9 @@ func TestKubernetesAPIMode(t *testing.T) {
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "api-direct", "type": "kubernetes", "access_mode": "api"}, bearer(w.adminA), h).str("id")
 
 	// 平台账号的凭据：校验全部通过。
+	platformToken := saToken("opengent-platform")
 	r := c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
-		"kind": "token", "api_server": adminCfg.Host, "ca_pem": caPEM, "token": saToken("opengent-platform"),
+		"kind": "token", "api_server": adminCfg.Host, "ca_pem": caPEM, "token": platformToken,
 	}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if check := r.body["check"].(map[string]any); check["ok"] != true {
@@ -136,8 +147,9 @@ func TestKubernetesAPIMode(t *testing.T) {
 	}
 	tunCtx, stopTunnel := context.WithCancel(ctx)
 	tunDone := make(chan struct{})
+	tunnelToken := saToken(k8s.TunnelServiceAccount)
 	go func() {
-		_ = app.RunOperatorWithConfig(tunCtx, restricted(saToken(k8s.TunnelServiceAccount)), config.OperatorEntrypoint{
+		_ = app.RunOperatorWithConfig(tunCtx, restricted(tunnelToken), config.OperatorEntrypoint{
 			Namespace: k8s.SystemNamespace, IdentitySecret: k8s.TunnelIdentity, EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr,
 			ServerName: "localhost", CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), TokenFile: tokenFile,
 			ClusterName: "api-direct", HealthAddr: "0", MetricsAddr: "0", LeaderElection: true, TunnelOnly: true,
@@ -161,10 +173,20 @@ func TestKubernetesAPIMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	providertest.Run(t, &k8sHarness{
+	harness := &k8sHarness{
 		p: node.New(lp.hub), kube: admin, kubeContext: kubeContext, cert: cert, image: image,
 		tenantID: w.tenantA, projectID: w.p1, nodeID: nodeID,
 		caPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: lp.built.CA.Certificate().Raw})),
+	}
+	providertest.Run(t, harness)
+	testAPIModeCustomImage(t, harness, admin, restricted(tunnelToken), goarchOfDocker(t, cli))
+	testAPIModeOutdatedManifest(t, admin, restricted, platformToken, tunnelToken, c, w, h, target)
+	if out, err := exec.Command("kubectl", "--context", kubeContext, "apply", "-f", manifest).CombinedOutput(); err != nil { //nolint:gosec // test-owned file
+		t.Fatalf("re-apply the manifest: %v\n%s", err, out)
+	}
+	eventually(t, "the custom image warning clears after re-applying the manifest", func() bool {
+		res := k8s.Check(ctx, restricted(platformToken), time.Now())
+		return res.OK() && len(res.Warnings) == 0
 	})
 
 	// 在线轮换（M2 B3）：当前凭据健康时，未通过校验的新凭据不替换。
@@ -202,3 +224,120 @@ func TestKubernetesAPIMode(t *testing.T) {
 }
 
 func ptrInt64(v int64) *int64 { return &v }
+
+// testAPIModeCustomImage：模式 B 中使用平台仓库镜像的实例（自定义镜像 CI2 / CI5）——隧道组件以受限账号写入实例命名空间的
+// og-registry Secret（只能按名字 apply，不能读取或创建其他 Secret），Pod 以它拉取，并按镜像架构设置 kubernetes.io/arch 选择器。
+// 仓库地址与镜像不同：kubelet 对镜像所在仓库匿名拉取，这里只验证 Secret 的写入与引用。
+func testAPIModeCustomImage(t *testing.T, h *k8sHarness, admin kubernetes.Interface, tunnelCfg *rest.Config, arch string) {
+	t.Helper()
+	ctx := context.Background()
+	req := h.NewInstance(t)
+	req.AttemptID, req.Arch = "op_registry.1", arch
+	req.RegistryAuth = &provider.RegistryAuth{Server: "registry.opengent.test", Username: "robot-api-mode", Password: "robot-secret"}
+	t.Cleanup(func() {
+		_ = h.p.Delete(context.Background(), provider.DeleteRequest{AttemptID: "op_registry.9", Instance: req.Instance})
+	})
+	if err := h.p.Ensure(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	waitObserved(t, h, req.Instance, "running with the pull secret", func(o providertest.Observation) bool { return o.Running })
+	ns, name := h.names(req.Instance)
+	sec, err := admin.CoreV1().Secrets(ns).Get(ctx, k8s.RegistrySecretName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sec.Type != corev1.SecretTypeDockerConfigJson || !strings.Contains(string(sec.Data[corev1.DockerConfigJsonKey]), "robot-api-mode") {
+		t.Fatalf("pull secret: type %s", sec.Type)
+	}
+	sts, err := admin.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := sts.Spec.Template.Spec
+	if pod.NodeSelector[k8s.LabelArch] != arch || len(pod.ImagePullSecrets) != 1 || pod.ImagePullSecrets[0].Name != k8s.RegistrySecretName {
+		t.Fatalf("pod template: nodeSelector %v, imagePullSecrets %v", pod.NodeSelector, pod.ImagePullSecrets)
+	}
+	// 隧道账号只能写这一个名字：读取它、创建其他 Secret 都被拒绝。
+	tunnel := kubernetes.NewForConfigOrDie(tunnelCfg)
+	if _, err := tunnel.CoreV1().Secrets(ns).Get(ctx, k8s.RegistrySecretName, metav1.GetOptions{}); !apierrors.IsForbidden(err) {
+		t.Fatalf("the tunnel account read the pull secret: %v", err)
+	}
+	other := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "not-og-registry", Namespace: ns}}
+	if _, err := tunnel.CoreV1().Secrets(ns).Create(ctx, other, metav1.CreateOptions{}); !apierrors.IsForbidden(err) {
+		t.Fatalf("the tunnel account created another secret: %v", err)
+	}
+	if err := h.p.Delete(ctx, provider.DeleteRequest{AttemptID: "op_registry.2", Instance: req.Instance}); err != nil {
+		t.Fatal(err)
+	}
+	waitObserved(t, h, req.Instance, "deleted", func(o providertest.Observation) bool { return !o.Exists })
+}
+
+// testAPIModeOutdatedManifest：RBAC 清单早于 og-registry 权限的集群（去掉隧道组件的 og-registry 规则与平台的
+// SubjectAccessReview 权限）：凭据仍然健康、目标保持 Ready，只给出告警并通知租户管理员；写入拉取 Secret 以可判定的错误失败。
+func testAPIModeOutdatedManifest(t *testing.T, admin kubernetes.Interface, restricted func(string) *rest.Config, platformToken, tunnelToken string,
+	c *client, w world, h opt, target string,
+) {
+	t.Helper()
+	ctx := context.Background()
+	strip := func(name string, drop func(rbacv1.PolicyRule) bool) {
+		t.Helper()
+		role, err := admin.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		role.Rules = slices.DeleteFunc(role.Rules, drop)
+		if _, err := admin.RbacV1().ClusterRoles().Update(ctx, role, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	strip(k8s.TunnelServiceAccount, func(r rbacv1.PolicyRule) bool { return slices.Contains(r.Resources, "secrets") })
+	strip("opengent-platform", func(r rbacv1.PolicyRule) bool { return slices.Contains(r.Resources, "subjectaccessreviews") })
+
+	eventually(t, "a non-fatal warning for custom images", func() bool {
+		res := k8s.Check(ctx, restricted(platformToken), time.Now())
+		return res.OK() && slices.Equal(res.WarningCodes(), []string{k8s.WarningCustomImagePullSecret})
+	})
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	tc, err := ctrlclient.New(restricted(tunnelToken), ctrlclient.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := k8s.EnsureSpec{
+		AttemptID: "op_outdated.1", InstanceID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1, Image: "registry.opengent.test/x@sha256:" + strings.Repeat("0", 64),
+		Resources: v1alpha1.InstanceResources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: 1 << 30},
+		Registry:  &k8s.RegistryCredential{Server: "registry.opengent.test", Username: "robot", Password: "pw"},
+	}
+	eventually(t, "the tunnel account is denied the pull secret", func() bool {
+		_, err := k8s.NewCluster(tc).Ensure(ctx, spec)
+		return errors.Is(err, k8s.ErrRegistrySecretForbidden)
+	})
+	if _, err := k8s.NewCluster(tc).Find(ctx, spec.InstanceID); !errors.Is(err, k8s.ErrNotFound) {
+		t.Fatalf("an agent instance was written without its pull secret: %v", err)
+	}
+	// 定期校验（3 秒）记录告警并通知租户管理员；目标保持 Ready。
+	eventually(t, "tenant admins are told to re-apply the manifest", func() bool {
+		return slices.Contains(notificationTypes(t, c, w.adminA), "k8s.custom.image.permission.missing")
+	})
+	if got := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).str("status"); got != "ready" {
+		t.Fatalf("target status = %q: a missing custom image permission must not make the cluster not ready", got)
+	}
+}
+
+func waitObserved(t *testing.T, h *k8sHarness, inst provider.Instance, what string, ok func(providertest.Observation) bool) {
+	t.Helper()
+	deadline := time.Now().Add(h.Timeout())
+	for time.Now().Before(deadline) {
+		o, err := h.Observe(context.Background(), inst)
+		if err == nil && ok(o) {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for instance %s to be %s", inst.ID, what)
+}
