@@ -58,7 +58,7 @@ RETURNING *;
 
 -- name: RestoreDeletingTenant :one
 UPDATE tenants SET status = coalesce(status_before_delete, 'suspended'), status_before_delete = NULL, delete_after = NULL, updated_at = now()
-WHERE id = $1 AND status = 'deleting'
+WHERE id = $1 AND status = 'deleting' AND delete_after > sqlc.arg('now')
 RETURNING *;
 
 -- name: ListTenantsToPurge :many

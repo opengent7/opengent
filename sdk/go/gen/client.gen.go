@@ -14467,8 +14467,8 @@ type ClientInterface interface {
 
 	// DeleteTenantWithBody 删除租户
 	//
-	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
-	// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（固定 30 天，状态 `deleting`）：全部实例停止，普通成员
+	// 不能再进入该租户，租户管理员仍可登录并撤销删除；租户管理员收到通知。宽限期内租户管理员与超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
 	// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
 	//
@@ -14479,8 +14479,8 @@ type ClientInterface interface {
 
 	// DeleteTenant 删除租户
 	//
-	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
-	// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（固定 30 天，状态 `deleting`）：全部实例停止，普通成员
+	// 不能再进入该租户，租户管理员仍可登录并撤销删除；租户管理员收到通知。宽限期内租户管理员与超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
 	// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
 	//
@@ -14500,8 +14500,9 @@ type ClientInterface interface {
 
 	// RestoreTenant 取消删除租户
 	//
-	// 超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+	// 该租户的租户管理员或超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+	// 删除宽限期已过时返回 `INVALID_STATE`；租户管理员在删除待定期间仍可登录，并通过该接口撤销删除。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中或宽限期已过）。
 	//
 	// Corresponds with POST /tenants/{tenant}:restore (the `RestoreTenant` operationId).
 	RestoreTenant(ctx context.Context, tenant TenantPath, params *RestoreTenantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -21961,8 +21962,8 @@ func (c *Client) ChangeTenantPlan(ctx context.Context, tenant TenantPath, params
 
 // DeleteTenantWithBody 删除租户
 //
-// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
-// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（固定 30 天，状态 `deleting`）：全部实例停止，普通成员
+// 不能再进入该租户，租户管理员仍可登录并撤销删除；租户管理员收到通知。宽限期内租户管理员与超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
 // 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
 //
@@ -21983,8 +21984,8 @@ func (c *Client) DeleteTenantWithBody(ctx context.Context, tenant TenantPath, pa
 
 // DeleteTenant 删除租户
 //
-// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
-// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（固定 30 天，状态 `deleting`）：全部实例停止，普通成员
+// 不能再进入该租户，租户管理员仍可登录并撤销删除；租户管理员收到通知。宽限期内租户管理员与超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
 // 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
 //
@@ -22024,8 +22025,9 @@ func (c *Client) EnterTenantView(ctx context.Context, tenant TenantPath, params 
 
 // RestoreTenant 取消删除租户
 //
-// 超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+// 该租户的租户管理员或超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+// 删除宽限期已过时返回 `INVALID_STATE`；租户管理员在删除待定期间仍可登录，并通过该接口撤销删除。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中或宽限期已过）。
 //
 // Corresponds with POST /tenants/{tenant}:restore (the `RestoreTenant` operationId).
 func (c *Client) RestoreTenant(ctx context.Context, tenant TenantPath, params *RestoreTenantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -43371,8 +43373,8 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteTenantWithBodyWithResponse 删除租户
 	//
-	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
-	// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（固定 30 天，状态 `deleting`）：全部实例停止，普通成员
+	// 不能再进入该租户，租户管理员仍可登录并撤销删除；租户管理员收到通知。宽限期内租户管理员与超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
 	// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
 	//
@@ -43383,8 +43385,8 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteTenantWithResponse 删除租户
 	//
-	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
-	// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（固定 30 天，状态 `deleting`）：全部实例停止，普通成员
+	// 不能再进入该租户，租户管理员仍可登录并撤销删除；租户管理员收到通知。宽限期内租户管理员与超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
 	// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
 	//
@@ -43406,8 +43408,9 @@ type ClientWithResponsesInterface interface {
 
 	// RestoreTenantWithResponse 取消删除租户
 	//
-	// 超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+	// 该租户的租户管理员或超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+	// 删除宽限期已过时返回 `INVALID_STATE`；租户管理员在删除待定期间仍可登录，并通过该接口撤销删除。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中或宽限期已过）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -68850,8 +68853,8 @@ func (c *ClientWithResponses) ChangeTenantPlanWithResponse(ctx context.Context, 
 
 // DeleteTenantWithBodyWithResponse 删除租户
 //
-// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
-// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（固定 30 天，状态 `deleting`）：全部实例停止，普通成员
+// 不能再进入该租户，租户管理员仍可登录并撤销删除；租户管理员收到通知。宽限期内租户管理员与超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
 // 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
 //
@@ -68868,8 +68871,8 @@ func (c *ClientWithResponses) DeleteTenantWithBodyWithResponse(ctx context.Conte
 
 // DeleteTenantWithResponse 删除租户
 //
-// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
-// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（固定 30 天，状态 `deleting`）：全部实例停止，普通成员
+// 不能再进入该租户，租户管理员仍可登录并撤销删除；租户管理员收到通知。宽限期内租户管理员与超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
 // 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
 //
@@ -68903,8 +68906,9 @@ func (c *ClientWithResponses) EnterTenantViewWithResponse(ctx context.Context, t
 
 // RestoreTenantWithResponse 取消删除租户
 //
-// 超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+// 该租户的租户管理员或超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+// 删除宽限期已过时返回 `INVALID_STATE`；租户管理员在删除待定期间仍可登录，并通过该接口撤销删除。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中或宽限期已过）。
 //
 // Returns a wrapper object for the known response body format(s).
 //

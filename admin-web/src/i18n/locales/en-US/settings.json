@@ -154,7 +154,13 @@
     "title": "Danger zone",
     "delete": "Delete tenant",
     "reason": "Reason for deletion",
-    "description": "Export your data first. Deletion starts a 30-day grace period. Members and tenant admins lose access; only a super admin can cancel deletion. All tenant data is purged after the deadline."
+    "description": "Export your data first. Deletion starts a 30-day grace period. Members lose access while tenant admins can still cancel deletion. All tenant data is purged after the deadline.",
+    "pendingTitle": "Tenant deletion pending",
+    "pendingDescription": "Deletion is scheduled in {days, plural, one {# day} other {# days}} ({when}). Tenant admins can cancel during the grace period.",
+    "cancel": "Cancel deletion",
+    "cancelTitle": "Cancel tenant deletion",
+    "cancelDescription": "The tenant will return to its previous status. Instances remain stopped until members start them.",
+    "cancelSuccess": "Tenant deletion cancelled"
   },
   "domains": {
     "title": "Email domains",

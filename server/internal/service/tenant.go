@@ -107,7 +107,7 @@ func loadView(ctx context.Context, q *sqlc.Queries, tenantID string) (*TenantVie
 }
 
 // Resolve 按 ID 或 slug 解析租户并校验调用者的成员关系（租户中间件调用）。
-// 不是有效成员（且不是超级管理员）时返回 NOT_FOUND；租户停用后只有超级管理员能进入。
+// 不是有效成员（且不是超级管理员）时返回 NOT_FOUND；租户停用后只有超级管理员能进入，删除待定期间仅租户管理员可进入撤销删除。
 func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref string) (tenant.Scope, error) {
 	// 普通用户在用户作用域内查询，RLS 只放行其所属租户；超级管理员可进入任一租户。
 	scope := store.Scope{UserID: id.UserID}
@@ -163,10 +163,10 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 			return tenant.Scope{}, fmt.Errorf("resolve service account tenant %q: %w", ref, err)
 		}
 	}
-	if t.Status != domain.TenantActive && !id.IsSuperAdmin {
+	if !id.IsSuperAdmin && t.Status != domain.TenantActive && (t.Status != domain.TenantDeleting || role != authz.TenantAdmin) {
 		return tenant.Scope{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
 	}
-	return tenant.Scope{TenantID: t.ID, Slug: t.Slug, Role: role, SuperAdmin: id.IsSuperAdmin}, nil
+	return tenant.Scope{TenantID: t.ID, Slug: t.Slug, Status: t.Status, Role: role, SuperAdmin: id.IsSuperAdmin}, nil
 }
 
 // Get 返回当前租户。

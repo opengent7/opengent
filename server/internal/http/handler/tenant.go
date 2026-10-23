@@ -188,7 +188,7 @@ func (a *API) DeleteTenant(ctx context.Context, req gen.DeleteTenantRequestObjec
 	return gen.DeleteTenant200JSONResponse(tenantDTO(v)), nil
 }
 
-// RestoreTenant 取消删除租户（超级管理员）。
+// RestoreTenant 取消删除租户（租户管理员或超级管理员，宽限期内）。
 func (a *API) RestoreTenant(ctx context.Context, _ gen.RestoreTenantRequestObject) (gen.RestoreTenantResponseObject, error) {
 	v, err := a.TenantDeletion.Restore(ctx)
 	if err != nil {

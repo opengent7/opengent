@@ -96,22 +96,25 @@ const (
 	ModelUsageCostRead TenantAction = "model_usage.cost_read"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
-	TenantSetPlan      TenantAction = "tenant.set_plan"
+	// TenantCancelDeletion 允许租户管理员在删除宽限期内撤销本租户的删除。
+	TenantCancelDeletion TenantAction = "tenant.cancel_deletion"
+	TenantSetPlan        TenantAction = "tenant.set_plan"
 )
 
 // superAdminOnly 是只有超级管理员能执行的租户级动作；租户内角色一律 403。
 var superAdminOnly = map[TenantAction]bool{TenantChangeStatus: true, TenantSetPlan: true}
 
 var tenantRules = map[TenantAction]map[string]bool{
-	TenantRead:     {TenantAdmin: true, Member: true, Auditor: true},
-	TenantUpdate:   {TenantAdmin: true},
-	ProjectListAll: {TenantAdmin: true},
-	ProjectCreate:  {TenantAdmin: true},
-	MemberList:     {TenantAdmin: true, Member: true, Auditor: true},
-	MemberManage:   {TenantAdmin: true},
-	SSOManage:      {TenantAdmin: true},
-	TargetManage:   {TenantAdmin: true},
-	TargetListAll:  {TenantAdmin: true},
+	TenantRead:           {TenantAdmin: true, Member: true, Auditor: true},
+	TenantUpdate:         {TenantAdmin: true},
+	TenantCancelDeletion: {TenantAdmin: true},
+	ProjectListAll:       {TenantAdmin: true},
+	ProjectCreate:        {TenantAdmin: true},
+	MemberList:           {TenantAdmin: true, Member: true, Auditor: true},
+	MemberManage:         {TenantAdmin: true},
+	SSOManage:            {TenantAdmin: true},
+	TargetManage:         {TenantAdmin: true},
+	TargetListAll:        {TenantAdmin: true},
 
 	InstanceListAll:       {TenantAdmin: true},
 	ModelProviderManage:   {TenantAdmin: true},

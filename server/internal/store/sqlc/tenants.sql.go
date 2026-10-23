@@ -393,12 +393,17 @@ func (q *Queries) MarkTenantDeleting(ctx context.Context, arg MarkTenantDeleting
 
 const restoreDeletingTenant = `-- name: RestoreDeletingTenant :one
 UPDATE tenants SET status = coalesce(status_before_delete, 'suspended'), status_before_delete = NULL, delete_after = NULL, updated_at = now()
-WHERE id = $1 AND status = 'deleting'
+WHERE id = $1 AND status = 'deleting' AND delete_after > $2
 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system
 `
 
-func (q *Queries) RestoreDeletingTenant(ctx context.Context, id string) (Tenant, error) {
-	row := q.db.QueryRow(ctx, restoreDeletingTenant, id)
+type RestoreDeletingTenantParams struct {
+	ID  string
+	Now pgtype.Timestamptz
+}
+
+func (q *Queries) RestoreDeletingTenant(ctx context.Context, arg RestoreDeletingTenantParams) (Tenant, error) {
+	row := q.db.QueryRow(ctx, restoreDeletingTenant, arg.ID, arg.Now)
 	var i Tenant
 	err := row.Scan(
 		&i.ID,

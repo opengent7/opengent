@@ -9,6 +9,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -55,11 +57,20 @@ func resolveTenant(resolver TenantResolver, ops map[string]operation) gen.Strict
 				// 平台资源池的系统租户只用于接入与维护资源池机器，没有成员、项目与实例（M6 R）。
 				return nil, errs.NotFound("tenant")
 			}
+			if sc.Status == domain.TenantDeleting && !sc.SuperAdmin && sc.Role == authz.TenantAdmin && !deletionTenantOperations[operationID] {
+				return nil, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
+			}
 			ctx := tenant.With(c.Request.Context(), sc)
 			c.Request = c.Request.WithContext(logx.With(ctx, slog.String("tenant_id", sc.TenantID)))
 			return next(c, req)
 		}
 	}
+}
+
+// deletionTenantOperations 是删除宽限期内租户管理员仍可使用的最小接口集合：查看状态并撤销删除。
+var deletionTenantOperations = map[string]bool{
+	"GetTenant":     true,
+	"RestoreTenant": true,
 }
 
 // poolTenantOperations 是平台资源池系统租户中允许的接口：机器与节点的接入和维护（M6 R）。

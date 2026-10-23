@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import type { z } from "zod";
 
 import { setCurrentTenant } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { platformKeys } from "~/features/platform/api";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
@@ -24,15 +25,48 @@ import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { meKeys } from "~/features/auth/api";
-import { useDeleteTenant } from "~/features/settings/api";
-import { deleteTenantSchema } from "~/features/settings/schema";
+import { useCancelTenantDeletion, useDeleteTenant } from "~/features/settings/api";
+import { deleteTenantSchema, deletionRemainingDays } from "~/features/settings/schema";
 import { tenantKeys } from "~/features/tenants/api";
+import { formatDateTime } from "~/lib/format";
 
 type TenantDangerCardProps = { tenant: components["schemas"]["Tenant"] };
 
 export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
   const { t } = useTranslation("settings");
   const [open, setOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const cancel = useCancelTenantDeletion(tenant, t("danger.cancelSuccess"));
+  if (tenant.status === "deleting" && tenant.delete_after) {
+    const remainingDays = deletionRemainingDays(tenant.delete_after);
+    return (
+      <Card className="max-w-2xl">
+        <CardHeader>
+          <CardTitle>{t("danger.pendingTitle")}</CardTitle>
+          <CardDescription>
+            {t("danger.pendingDescription", {
+              days: remainingDays,
+              when: formatDateTime(tenant.delete_after),
+            })}
+          </CardDescription>
+        </CardHeader>
+        <CardFooter className="justify-end">
+          <Button onClick={() => setCancelOpen(true)}>{t("danger.cancel")}</Button>
+        </CardFooter>
+        <ConfirmDialog
+          open={cancelOpen}
+          onOpenChange={setCancelOpen}
+          title={t("danger.cancelTitle")}
+          description={t("danger.cancelDescription")}
+          error={cancel.error ? <ErrorAlert error={cancel.error} /> : undefined}
+          confirmLabel={t("danger.cancel")}
+          onConfirm={async () => {
+            await cancel.mutateAsync();
+          }}
+        />
+      </Card>
+    );
+  }
   return (
     <Card className="max-w-2xl">
       <CardHeader>

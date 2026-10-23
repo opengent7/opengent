@@ -63,6 +63,14 @@ export function useDeleteTenant(tenant: Tenant, onSuccess: () => Promise<void>) 
   });
 }
 
+export function useCancelTenantDeletion(tenant: Tenant, success: string) {
+  return useApiMutation({
+    mutationFn: () => api.tenants.restore({ path: { tenant: tenant.slug } }),
+    invalidate: [tenantKeys.detail(tenant.slug)],
+    success,
+  });
+}
+
 export function useDomainMutations(tenantId: string) {
   const headers = { "X-OpenGent-Tenant": tenantId };
   const invalidate = [settingsKeys.domains(tenantId)];

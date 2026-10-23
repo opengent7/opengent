@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   deleteTenantSchema,
+  deletionRemainingDays,
   exportRangeSchema,
   maintenanceWindowSchema,
 } from "~/features/settings/schema";
@@ -48,6 +49,14 @@ describe("tenant deletion confirmation", () => {
       confirm_slug: "acme",
       reason: "Done",
     });
+  });
+});
+
+describe("tenant deletion grace period", () => {
+  it("rounds up remaining days and clamps expired deadlines", () => {
+    const now = new Date("2026-10-22T00:00:00Z");
+    expect(deletionRemainingDays("2026-10-23T00:00:00Z", now)).toBe(1);
+    expect(deletionRemainingDays("2026-10-21T00:00:00Z", now)).toBe(0);
   });
 });
 
