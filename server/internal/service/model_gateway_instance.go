@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
@@ -16,6 +17,42 @@ import (
 // instanceGatewayProtocols 是实例内 Agent 使用的客户端协议（M6 L）：Claude Code 用 Anthropic Messages，Codex 用 OpenAI
 // Responses（config.toml 的 wire_api），Qwen Code 等 OpenAI 兼容的 ACP Agent 用 OpenAI Chat。
 var instanceGatewayProtocols = []string{adapter.GatewayAnthropic, adapter.GatewayResponses, adapter.GatewayChat}
+
+// instanceBuiltinGatewayProtocols 是随 Runtime 提供的内置 Agent（Claude Code、Codex）的协议；ACP Agent（chat）只在租户启用
+// 并进入 ACPDelivery 时判断与告警。
+var instanceBuiltinGatewayProtocols = []string{adapter.GatewayAnthropic, adapter.GatewayResponses}
+
+// builtinGatewayAgents 是内置协议对应的 Agent key（instance.warning 的 agent 字段）。
+var builtinGatewayAgents = map[string]string{adapter.GatewayAnthropic: "claude-code", adapter.GatewayResponses: "codex"}
+
+// no_model_route 警告的 reason：没有可用的已发布路由组，或部署 / Runtime 不能经模型网关（此时所有协议都没有模型）。
+const (
+	noModelRouteNoRouteGroup       = "no_route_group"
+	noModelRouteGatewayUnavailable = "gateway_unavailable"
+)
+
+// noModelRouteWarning 组装 no_model_route 警告的 data（只有协议、Agent 与固定文案，不含 Key 与路由组 ID）。
+func noModelRouteWarning(agent, protocol, reason string) map[string]any {
+	return map[string]any{
+		"code": lifecycle.WarningNoModelRoute, "agent": agent, "protocol": protocol, "reason": reason,
+		"message": lifecycle.NoModelRouteMessage,
+	}
+}
+
+// missingBuiltinWarnings 返回网关专用模式下内置 Agent 中没有模型的协议对应的警告（source 为 gateway 或 none）。
+func (r instanceGatewayRoutes) missingBuiltinWarnings(source domain.InstanceModelSource) []map[string]any {
+	reason := noModelRouteNoRouteGroup
+	if source != domain.ModelSourceGateway {
+		reason = noModelRouteGatewayUnavailable
+	}
+	var out []map[string]any
+	for _, p := range instanceBuiltinGatewayProtocols {
+		if len(r.Models[p]) == 0 {
+			out = append(out, noModelRouteWarning(builtinGatewayAgents[p], p, reason))
+		}
+	}
+	return out
+}
 
 // EnvModelGateway 是实例的启动配置带模型网关条目时注入 T3 的开关（M6 L）：T3 平台模式据此在环境描述符中报告模型网关能力
 // （t3code#42）；没有网关条目时不注入。
@@ -27,18 +64,6 @@ type instanceGatewayRoutes struct {
 	Models map[string][]adapter.Model
 	// RouteGroupIDs 是至少一个协议可用的路由组（写入审计）。
 	RouteGroupIDs []string
-}
-
-// covers 判定模型供应商的全部协议是否都由模型网关条目提供（此时供应商不再下发，直接注入的 Key 也不进入实例）：anthropic
-// 供应商只给 Claude Code；openai 供应商同时给 Codex（responses）与 OpenAI 兼容的 ACP Agent（chat）。
-func (r instanceGatewayRoutes) covers(providerType string) bool {
-	switch providerType {
-	case "anthropic":
-		return len(r.Models[adapter.GatewayAnthropic]) > 0
-	case "openai":
-		return len(r.Models[adapter.GatewayResponses]) > 0 && len(r.Models[adapter.GatewayChat]) > 0
-	}
-	return false
 }
 
 // entries 返回下发给 Runtime Agent 的模型网关条目：每个有可用路由组的协议一条，不带 ID 与 Key（实例证书 + 占位凭据，D-077）。
@@ -151,25 +176,10 @@ func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 	if err != nil {
 		return nil, err
 	}
-	onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
-	if err != nil {
-		return nil, err
-	}
-	rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
-	if err != nil {
-		return nil, err
-	}
 	var out []string
 	add := func(t string) {
 		if !slices.Contains(out, t) {
 			out = append(out, t)
-		}
-	}
-	directAllowed := policy.AllowDirectModelKeys && !onPool
-	for _, r := range rows {
-		if domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) && domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) &&
-			domain.ModelProviderDelivery(r.CredentialMode, true, directAllowed) == domain.DeliverSubstitute {
-			add(r.Type)
 		}
 	}
 	if policy.InstanceModelGateway {
@@ -179,6 +189,22 @@ func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 		}
 		for _, e := range routes.entries() {
 			add(e.Type)
+		}
+		return out, nil
+	}
+	onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	directAllowed := policy.AllowDirectModelKeys && !onPool
+	for _, r := range rows {
+		if domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) && domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) &&
+			domain.ModelProviderDelivery(r.CredentialMode, true, directAllowed) == domain.DeliverSubstitute {
+			add(r.Type)
 		}
 	}
 	return out, nil

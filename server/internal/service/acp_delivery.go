@@ -10,6 +10,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -27,6 +28,20 @@ type ACPDelivery struct {
 	logger   *slog.Logger
 }
 
+// acpGatewayProtocol 是 ACP Agent 所需供应商类型对应的模型网关客户端协议：anthropic → anthropic，其余（openai 兼容）→ chat。
+func acpGatewayProtocol(providerType string) string {
+	if providerType == "anthropic" {
+		return adapter.GatewayAnthropic
+	}
+	return adapter.GatewayChat
+}
+
+// acpGatewayOnlyMissing 判定网关专用模式下 ACP Agent 是否因没有本协议的网关条目而不能下发：只在 domain.ACPDelivery 已通过
+// 或只缺模型来源时改判（Runtime 不支持、缺版本等原因保持不变）。
+func acpGatewayOnlyMissing(requiredType string, ok bool, reason string, gatewayProtocols map[string]bool) bool {
+	return requiredType != "" && (ok || reason == domain.ACPSkipModelProviderMissing) && !gatewayProtocols[acpGatewayProtocol(requiredType)]
+}
+
 // NewACPDelivery 创建 ACPDelivery；registry 是 npm 制品的来源（为空时为 DefaultNPMRegistry）。
 func NewACPDelivery(s Store, registry string, logger *slog.Logger) *ACPDelivery {
 	if registry == "" {
@@ -42,6 +57,34 @@ func (d *ACPDelivery) Registry() string { return d.registry }
 // 已启用但不能下发的 Agent 不导致失败：记录日志，并在缺少版本或供应商时发出 instance.warning 事件（Runtime 不支持时
 // 只记日志，旧镜像本来就没有这个 Agent）。
 func (d *ACPDelivery) InstanceAgents(ctx context.Context, inst sqlc.AgentInstance, providerTypes []string) ([]adapter.ACPAgent, error) {
+	return d.instanceAgents(ctx, inst, providerTypes, nil)
+}
+
+// InstanceAgentsForConfig 按本次实例配置的实际模型来源下发 ACP Agent。网关专用模式（cfg.ModelGatewayOnly）下 Agent 的模型
+// 只能来自其协议的网关条目（openai 类型的 responses 条目不服务 chat 协议的 ACP Agent），没有时跳过并发出 no_model_route 警告。
+func (d *ACPDelivery) InstanceAgentsForConfig(ctx context.Context, inst sqlc.AgentInstance, cfg runtimeagent.ConfigRequest) ([]adapter.ACPAgent, error) {
+	if !cfg.ModelGatewayOnly {
+		return d.instanceAgents(ctx, inst, TypesOf(cfg.ModelProviders), nil)
+	}
+	gw := &acpGatewayOnly{protocols: map[string]bool{}, reason: noModelRouteNoRouteGroup}
+	if cfg.ModelGatewayUnavailable {
+		gw.reason = noModelRouteGatewayUnavailable
+	}
+	for _, p := range cfg.ModelProviders {
+		if p.Gateway != "" {
+			gw.protocols[p.Gateway] = true
+		}
+	}
+	return d.instanceAgents(ctx, inst, TypesOf(cfg.ModelProviders), gw)
+}
+
+// acpGatewayOnly 是网关专用模式下可用的网关协议与 no_model_route 警告的原因。
+type acpGatewayOnly struct {
+	protocols map[string]bool
+	reason    string
+}
+
+func (d *ACPDelivery) instanceAgents(ctx context.Context, inst sqlc.AgentInstance, providerTypes []string, gw *acpGatewayOnly) ([]adapter.ACPAgent, error) {
 	var out []adapter.ACPAgent
 	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		candidates, err := tenantACPAgents(ctx, q, inst.TenantID)
@@ -60,6 +103,14 @@ func (d *ACPDelivery) InstanceAgents(ctx context.Context, inst sqlc.AgentInstanc
 				Key: c.agent.Key, Enabled: c.enabled, RuntimeFeatures: features, Version: c.version, Packages: c.packages,
 				RequiredProviderType: c.spec.ModelProviderType, ProviderTypes: providerTypes,
 			})
+			if gw != nil && acpGatewayOnlyMissing(c.spec.ModelProviderType, ok, reason, gw.protocols) {
+				d.logger.WarnContext(ctx, "acp agent not delivered", "instance_id", inst.ID, "agent", c.agent.Key, "reason", lifecycle.WarningNoModelRoute)
+				if err := lifecycle.EmitInstanceWarning(ctx, q, inst,
+					noModelRouteWarning(c.agent.Key, acpGatewayProtocol(c.spec.ModelProviderType), gw.reason)); err != nil {
+					return err
+				}
+				continue
+			}
 			if !ok {
 				if reason == "" {
 					continue

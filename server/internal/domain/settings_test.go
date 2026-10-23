@@ -97,8 +97,9 @@ func TestPreferences(t *testing.T) {
 	}
 }
 
-// TestInstanceGatewayEnabled 实例经模型网关取模型需要租户策略、部署开关与 Runtime 能力同时满足（M6 L）；策略默认关闭。
-func TestInstanceGatewayEnabled(t *testing.T) {
+// TestInstanceModelSourceFor 覆盖实例模型来源（M6 L，2026-10-22 只走模型网关）：策略关闭用模型供应商；策略开启时部署与 Runtime
+// 都就绪才走网关，否则不下发模型（不回退到模型供应商）；策略默认关闭。
+func TestInstanceModelSourceFor(t *testing.T) {
 	if DefaultSecurityPolicy().InstanceModelGateway {
 		t.Fatal("instance_model_gateway must default to off")
 	}
@@ -107,14 +108,17 @@ func TestInstanceGatewayEnabled(t *testing.T) {
 		t.Fatalf("parse: %+v %v", p, err)
 	}
 	for _, tc := range []struct {
-		policy, deployment, runtime, want bool
+		policy, deployment, runtime bool
+		want                        InstanceModelSource
 	}{
-		{true, true, true, true},
-		{false, true, true, false},
-		{true, false, true, false},
-		{true, true, false, false},
+		{true, true, true, ModelSourceGateway},
+		{true, false, true, ModelSourceNone},
+		{true, true, false, ModelSourceNone},
+		{true, false, false, ModelSourceNone},
+		{false, true, true, ModelSourceProviders},
+		{false, false, false, ModelSourceProviders},
 	} {
-		if got := InstanceGatewayEnabled(SecurityPolicy{InstanceModelGateway: tc.policy}, tc.deployment, tc.runtime); got != tc.want {
+		if got := InstanceModelSourceFor(SecurityPolicy{InstanceModelGateway: tc.policy}, tc.deployment, tc.runtime); got != tc.want {
 			t.Errorf("%+v: %v", tc, got)
 		}
 	}

@@ -551,17 +551,12 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 // 每个供应商按 modelProviderDelivery 决定代换（不带 Key 下发，也不解密；实例经 Gateway 的代换端点使用）、直接注入或
 // 不下发（D-057）。
 //
-// 模型网关（M6 L）：domain.InstanceGatewayEnabled 成立时（租户策略 instance_model_gateway、部署开关与 Runtime 能力），每个
-// 客户端协议（Claude Code anthropic、Codex responses、Qwen Code chat）有项目可用的已发布路由组的，下发一条模型网关条目
-// （只有协议与路由组的模型名，不带 Key），并优先于同协议的模型供应商；供应商的全部协议都由网关条目提供时不再下发（直接注入
-// 的 Key 也不解密）。没有可用路由组的协议仍使用模型供应商。有网关条目时 Env 带 EnvModelGateway=1（T3 报告模型网关能力）。
+// 模型网关（M6 L）：租户策略 instance_model_gateway 开启后，实例只接收项目可用的已发布路由组网关条目；没有路由组的协议
+// 不下发任何模型，也不读取或解密模型供应商。部署开关或 Runtime 能力不满足时同样不下发模型，并写 instance.warning。策略
+// 关闭时保持模型供应商的原有行为。有网关条目时 Env 带 EnvModelGateway=1（T3 报告模型网关能力）。
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
-		if err != nil {
-			return err
-		}
 		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
 		if err != nil {
 			return err
@@ -570,64 +565,80 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		if err != nil {
 			return err
 		}
-		onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
-		if err != nil {
-			return err
-		}
-		// 平台资源池的机器由多个租户共享：真实 Key 不进入实例，租户策略中的"直接注入"不生效（M6 R）。
-		directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation && !onPool
 		var routes instanceGatewayRoutes
-		if domain.InstanceGatewayEnabled(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway) {
-			if routes, err = listInstanceGatewayRoutes(ctx, q, inst); err != nil {
+		var used []string
+		source := domain.InstanceModelSourceFor(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway)
+		cfg.ModelGatewayOnly = source != domain.ModelSourceProviders
+		cfg.ModelGatewayUnavailable = source == domain.ModelSourceNone
+		if cfg.ModelGatewayOnly {
+			if source == domain.ModelSourceGateway {
+				if routes, err = listInstanceGatewayRoutes(ctx, q, inst); err != nil {
+					return err
+				}
+				cfg.ModelProviders = append(cfg.ModelProviders, routes.entries()...)
+			}
+			routes.applyEnv(cfg.Env)
+			for _, w := range routes.missingBuiltinWarnings(source) {
+				if err := lifecycle.EmitInstanceWarning(ctx, q, inst, w); err != nil {
+					return err
+				}
+			}
+		} else {
+			rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
+			if err != nil {
 				return err
 			}
-			cfg.ModelProviders = append(cfg.ModelProviders, routes.entries()...)
-		}
-		routes.applyEnv(cfg.Env)
-		used := make([]string, 0, len(rows))
-		for _, r := range rows {
-			if !domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) ||
-				!domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) || routes.covers(r.Type) {
-				continue
-			}
-			var models []adapter.Model
-			if err := json.Unmarshal(r.Models, &models); err != nil {
-				return fmt.Errorf("decode models of %s: %w", r.ID, err)
-			}
-			switch domain.ModelProviderDelivery(r.CredentialMode, opts.Substitute, directAllowed) {
-			case domain.DeliverSubstitute:
-				cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: models})
-				continue
-			case domain.DeliverNone:
-				// 不能代换（旧版 Runtime 或平台未配置代换端点）且不允许直接注入：不下发，真实 Key 不进入实例。
-				continue
-			}
-			keyEnc, purpose := r.KeyEnc, secretPurpose(r.TenantID, r.SecretID.String)
-			if !r.SecretID.Valid {
-				keyEnc, purpose = r.ApiKeyEnc, legacyKeyPurpose(r.TenantID, r.ID)
-			}
-			key, err := s.box.Open(keyEnc, purpose)
+			onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 			if err != nil {
-				return fmt.Errorf("decrypt api key of %s: %w", r.ID, err)
+				return err
 			}
-			cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{
-				ID: r.ID, Type: r.Type, BaseURL: r.BaseUrl, APIKey: string(key), Models: models,
-			})
-			used = append(used, r.ID)
+			// 平台资源池的机器由多个租户共享：真实 Key 不进入实例，租户策略中的"直接注入"不生效（M6 R）。
+			directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation && !onPool
+			used = make([]string, 0, len(rows))
+			for _, r := range rows {
+				if !domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) ||
+					!domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) {
+					continue
+				}
+				var models []adapter.Model
+				if err := json.Unmarshal(r.Models, &models); err != nil {
+					return fmt.Errorf("decode models of %s: %w", r.ID, err)
+				}
+				switch domain.ModelProviderDelivery(r.CredentialMode, opts.Substitute, directAllowed) {
+				case domain.DeliverSubstitute:
+					cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: models})
+					continue
+				case domain.DeliverNone:
+					// 不能代换（旧版 Runtime 或平台未配置代换端点）且不允许直接注入：不下发，真实 Key 不进入实例。
+					continue
+				}
+				keyEnc, purpose := r.KeyEnc, secretPurpose(r.TenantID, r.SecretID.String)
+				if !r.SecretID.Valid {
+					keyEnc, purpose = r.ApiKeyEnc, legacyKeyPurpose(r.TenantID, r.ID)
+				}
+				key, err := s.box.Open(keyEnc, purpose)
+				if err != nil {
+					return fmt.Errorf("decrypt api key of %s: %w", r.ID, err)
+				}
+				cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{
+					ID: r.ID, Type: r.Type, BaseURL: r.BaseUrl, APIKey: string(key), Models: models,
+				})
+				used = append(used, r.ID)
+			}
+			if len(used) > 0 {
+				if err := s.audit.Record(ctx, q, audit.Entry{
+					TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelProviderKeys",
+					ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"model_provider_ids": used},
+				}); err != nil {
+					return err
+				}
+			}
 		}
 		secrets, secretIDs, skipped, err := instanceSecrets(ctx, q, s.box, inst)
 		if err != nil {
 			return err
 		}
 		cfg.Secrets = secrets
-		if len(used) > 0 {
-			if err := s.audit.Record(ctx, q, audit.Entry{
-				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelProviderKeys",
-				ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"model_provider_ids": used},
-			}); err != nil {
-				return err
-			}
-		}
 		if len(routes.RouteGroupIDs) > 0 {
 			protocols := make([]string, 0, len(instanceGatewayProtocols))
 			for _, e := range routes.entries() {

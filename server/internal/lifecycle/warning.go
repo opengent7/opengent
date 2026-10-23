@@ -20,7 +20,12 @@ const (
 	WarningACPAgentUnavailable = "acp_agent_unavailable"
 	// WarningACPInstallFailed：ACP Agent 在实例内安装失败，本次没有出现在 T3 中（data.message 为简短原因）。
 	WarningACPInstallFailed = "acp_install_failed"
+	// WarningNoModelRoute：实例经模型网关时，Agent 没有可用的已发布路由组。
+	WarningNoModelRoute = "no_model_route"
 )
+
+// NoModelRouteMessage 是 no_model_route 事件中提示管理员发布路由组的稳定文案。
+const NoModelRouteMessage = "No published model route group is available for this Agent; ask a tenant administrator to publish a route group."
 
 // EmitInstanceWarning 在 q 的事务中发出实例警告事件（实例所有者与可见该实例的管理员收到）。data 不得含密钥。
 func EmitInstanceWarning(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, data map[string]any) error {

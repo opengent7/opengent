@@ -240,7 +240,8 @@ func TestExpandCapabilities(t *testing.T) {
 }
 
 // TestExpandModelGatewayEntries 覆盖模型网关条目（M6 L）：按 T3 Provider 实例取所用协议的来源，网关条目优先于同协议的
-// 模型供应商；没有网关条目的协议仍用模型供应商；同协议的网关条目重复或类型不符时报错。
+// 模型供应商；网关专用模式（model_gateway_only）下忽略模型供应商，没有网关条目的协议没有模型；同协议的网关条目重复或
+// 类型不符时报错。
 func TestExpandModelGatewayEntries(t *testing.T) {
 	const ph = "og-ph-1"
 	gwAnthropic := adapter.ModelProvider{Gateway: adapter.GatewayAnthropic, Type: "anthropic", BaseURL: "http://127.0.0.1:7447/m/anthropic", APIKey: ph, Models: []adapter.Model{{Slug: "claude-route", Name: "Claude route"}}}
@@ -252,6 +253,7 @@ func TestExpandModelGatewayEntries(t *testing.T) {
 	cases := []struct {
 		name                          string
 		providers                     []adapter.ModelProvider
+		gatewayOnly                   bool
 		claudeURL, codexURL, qwenURL  string
 		claudeModel, codexModel, qwen string
 	}{
@@ -261,8 +263,17 @@ func TestExpandModelGatewayEntries(t *testing.T) {
 			claudeModel: "claude-route", codexModel: "codex-route", qwen: "chat-route",
 		},
 		{
-			// 网关只有 responses：Codex 走网关，Qwen Code（chat）仍用 OpenAI 兼容的模型供应商；Claude Code 用 Anthropic 供应商。
-			name: "gateway for one protocol, providers for the rest", providers: []adapter.ModelProvider{legacyAnthropic, legacyOpenAI, gwResponses},
+			// 网关只有 responses：Codex 走网关，Claude Code 与 Qwen Code 没有模型。
+			name: "gateway only for one protocol", providers: []adapter.ModelProvider{legacyAnthropic, legacyOpenAI, gwResponses}, gatewayOnly: true,
+			codexURL: gwResponses.BaseURL, codexModel: "codex-route",
+		},
+		{
+			// 网关专用模式且没有网关条目（无路由组，或部署 / Runtime 不能经网关）：即使请求中带了模型供应商也不使用。
+			name: "gateway only without entries", providers: []adapter.ModelProvider{legacyAnthropic, legacyOpenAI}, gatewayOnly: true,
+		},
+		{
+			// 未标记网关专用（旧版控制面）：没有网关条目的协议仍用模型供应商。
+			name: "mixed sources without gateway-only", providers: []adapter.ModelProvider{legacyAnthropic, legacyOpenAI, gwResponses},
 			claudeURL: legacyAnthropic.BaseURL, codexURL: gwResponses.BaseURL, qwenURL: legacyOpenAI.BaseURL,
 			claudeModel: "claude-legacy", codexModel: "codex-route", qwen: "gpt-legacy",
 		},
@@ -274,7 +285,7 @@ func TestExpandModelGatewayEntries(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ex, err := Expand(ConfigRequest{ModelProviders: tc.providers, ACPAgents: []adapter.ACPAgent{qwenAgent()}})
+			ex, err := Expand(ConfigRequest{ModelProviders: tc.providers, ModelGatewayOnly: tc.gatewayOnly, ACPAgents: []adapter.ACPAgent{qwenAgent()}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -293,18 +304,24 @@ func TestExpandModelGatewayEntries(t *testing.T) {
 				if _, ok := s.ProviderInstances["qwen-code"]; ok {
 					t.Fatal("no chat source, but qwen code configured")
 				}
-				return
+			} else {
+				if ex.Env["OPENGENT_QWEN_BASE_URL"] != tc.qwenURL || ex.Env["OPENGENT_QWEN_MODEL"] != tc.qwen {
+					t.Fatalf("qwen env: %v", ex.Env)
+				}
+				cfg := s.ProviderInstances["qwen-code"]["config"].(map[string]any)
+				if models := cfg["customModels"].([]any); len(models) != 1 || models[0] != tc.qwen {
+					t.Fatalf("qwen models: %v", models)
+				}
 			}
-			if ex.Env["OPENGENT_QWEN_BASE_URL"] != tc.qwenURL || ex.Env["OPENGENT_QWEN_MODEL"] != tc.qwen {
-				t.Fatalf("qwen env: %v", ex.Env)
-			}
-			cfg := s.ProviderInstances["qwen-code"]["config"].(map[string]any)
-			if models := cfg["customModels"].([]any); len(models) != 1 || models[0] != tc.qwen {
-				t.Fatalf("qwen models: %v", models)
-			}
-			claude := s.ProviderInstances["claudeAgent"]["config"].(map[string]any)["customModels"].([]any)
-			if len(claude) != 1 || claude[0].(map[string]any)["slug"] != tc.claudeModel {
-				t.Fatalf("claude models: %v", claude)
+			if tc.claudeModel == "" {
+				if _, ok := s.ProviderInstances["claudeAgent"]; ok {
+					t.Fatalf("no anthropic source, but claude configured")
+				}
+			} else {
+				claude := s.ProviderInstances["claudeAgent"]["config"].(map[string]any)["customModels"].([]any)
+				if len(claude) != 1 || claude[0].(map[string]any)["slug"] != tc.claudeModel {
+					t.Fatalf("claude models: %v", claude)
+				}
 			}
 		})
 	}

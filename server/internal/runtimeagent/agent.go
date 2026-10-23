@@ -278,6 +278,11 @@ func isPlatformClient(cs *tls.ConnectionState) bool {
 type ConfigRequest struct {
 	Env   map[string]string `json:"env"`
 	Files []oginit.File     `json:"files"`
+	// ModelGatewayOnly 表示租户策略开启了“只走模型网关”：Runtime 不得把未下发的旧模型供应商作为回退来源。
+	ModelGatewayOnly bool `json:"model_gateway_only,omitempty"`
+	// ModelGatewayUnavailable 只在控制面内使用（不下发）：网关专用模式下部署或 Runtime 不能经模型网关，所有协议都没有模型，
+	// 供 ACP Agent 的 no_model_route 警告区分原因。
+	ModelGatewayUnavailable bool `json:"-"`
 	// ModelProviders 由适配层转换为各 Agent 的环境变量、配置文件与 T3 模型列表（任务 B6）。
 	ModelProviders []adapter.ModelProvider `json:"model_providers,omitempty"`
 	// Secrets 是实例绑定的密钥（G4）：写入 tmpfs 中的密钥文件，env 类型同时注入环境变量。

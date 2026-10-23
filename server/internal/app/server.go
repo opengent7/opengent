@@ -351,7 +351,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			maps.Copy(cfg.Env, trusted)
 			maps.Copy(cfg.Env, mcpEnv)
 		}
-		cfg.ACPAgents, err = acpAgents.InstanceAgents(ctx, inst, service.TypesOf(cfg.ModelProviders))
+		cfg.ACPAgents, err = acpAgents.InstanceAgentsForConfig(ctx, inst, cfg)
 		if err != nil {
 			return cfg, err
 		}
