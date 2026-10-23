@@ -53,6 +53,15 @@ type EnsureSpec struct {
 	Env            map[string]string
 	// EgressProxy 是出站代理 Service 的地址（实例 Pod 的 DNS 指向它）；为空时实例没有出站。
 	EgressProxy string
+	// Registry 是镜像在平台仓库时的机器人凭据（自定义镜像 CI2）：写入命名空间的 og-registry Secret，Pod 以它拉取。
+	Registry *RegistryCredential
+}
+
+// RegistryCredential 是平台仓库的机器人凭据。
+type RegistryCredential struct {
+	Server   string
+	Username string
+	Password string
 }
 
 // Result 是一次尝试的结果。
@@ -81,10 +90,21 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 	if err != nil {
 		return nil, err
 	}
+	var pullSecret string
+	if r := s.Registry; r != nil {
+		sec, err := RenderRegistrySecret(s.TenantID, s.ProjectID, r.Server, r.Username, r.Password)
+		if err != nil {
+			return nil, err
+		}
+		if err := Apply(ctx, k.c, sec); err != nil {
+			return nil, fmt.Errorf("apply registry secret in %s: %w", ns.Namespace.Name, err)
+		}
+		pullSecret = sec.Name
+	}
 	spec := v1alpha1.AgentInstanceSpec{
 		InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
 		Running: true, AttemptID: s.AttemptID, RuntimeClassName: rc, StopGraceSeconds: DefaultStopGrace, BootstrapEnv: s.Env,
-		EgressProxy: s.EgressProxy,
+		EgressProxy: s.EgressProxy, ImagePullSecret: pullSecret,
 	}
 	ai := &v1alpha1.AgentInstance{
 		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentInstance"},

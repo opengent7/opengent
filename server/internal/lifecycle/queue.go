@@ -160,6 +160,22 @@ func (ModelSyncSweepArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+// ImageGCInterval 是自定义镜像构建产物回收的检查间隔（plan-custom-images 5.3）。
+const ImageGCInterval = time.Hour
+
+// ImageGCArgs 是构建产物回收的周期任务（自定义镜像 CI2；未注入回收器时什么也不做）。
+type ImageGCArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (ImageGCArgs) Kind() string { return "image_gc" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试，下一个周期会再次检查。
+func (ImageGCArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
 // CapabilitySyncInterval 是短暂故障耗尽重试后的全量对账间隔。
 const CapabilitySyncInterval = 15 * time.Minute
 
@@ -325,6 +341,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &usageRollupWorker{c: c})
 	river.AddWorker(ws, &capabilitySyncWorker{c: c})
 	river.AddWorker(ws, &modelSyncSweepWorker{c: c})
+	river.AddWorker(ws, &imageGCWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -374,6 +391,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(ModelSyncSweepInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return ModelSyncSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(ImageGCInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return ImageGCArgs{}, nil },
 			nil,
 		)}
 	}
@@ -519,6 +540,21 @@ func (w *modelSyncSweepWorker) Work(ctx context.Context, _ *river.Job[ModelSyncS
 func (w *modelSyncSweepWorker) Timeout(*river.Job[ModelSyncSweepArgs]) time.Duration {
 	return 15 * time.Minute
 }
+
+type imageGCWorker struct {
+	river.WorkerDefaults[ImageGCArgs]
+	c *Controller
+}
+
+func (w *imageGCWorker) Work(ctx context.Context, _ *river.Job[ImageGCArgs]) error {
+	if w.c.imageGC == nil {
+		return nil
+	}
+	return w.c.imageGC.SweepImageGC(ctx, timeNow())
+}
+
+// Timeout 覆盖一批（最多 100 个构建，每个删除 manifest 最多 30 秒）。
+func (w *imageGCWorker) Timeout(*river.Job[ImageGCArgs]) time.Duration { return 30 * time.Minute }
 
 // NewInsertOnlyQueue 创建只写入任务、不执行任务的队列：供不运行控制器的进程（Gateway 访问唤醒）在事务中放入操作，
 // 由控制面的 worker 执行。

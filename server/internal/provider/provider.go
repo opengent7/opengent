@@ -50,6 +50,30 @@ type EnsureRequest struct {
 	DataGeneration int32
 	// Env 是实例启动时注入的引导变量（平台 CA、实例 ID），不含密钥。
 	Env map[string]string
+	// RegistryAuth 是镜像在平台仓库时的拉取凭据（自定义镜像 CI2）；为 nil 时匿名拉取。
+	RegistryAuth *RegistryAuth
+}
+
+// RegistryAuth 是拉取平台仓库中镜像的凭据（plan-custom-images 5.2）。Docker / SSH 节点每次拉取使用 Token（单个仓库、
+// 短期）；K8s 与沙箱平台使用按"目标 × 租户"签发的机器人凭据 Username / Password（向仓库的 token 接口换取拉取令牌）。
+// 凭据只用于拉取，不写日志（String 不输出秘密部分）。
+type RegistryAuth struct {
+	Server   string
+	Token    string
+	Username string
+	Password string
+}
+
+// String 只输出仓库地址与凭据形式，避免日志中出现令牌或密码。
+func (a *RegistryAuth) String() string {
+	if a == nil {
+		return "<none>"
+	}
+	kind := "token"
+	if a.Token == "" {
+		kind = "robot:" + a.Username
+	}
+	return a.Server + " (" + kind + ")"
 }
 
 // StopRequest 停止实例（休眠与停止共用，区别在控制面），保留持久数据。
@@ -114,6 +138,8 @@ type Capabilities struct {
 	MaxRun      time.Duration
 	Exec        bool
 	PortPreview bool
+	// CustomImage 表示能以平台签发的凭据拉取平台仓库中的租户镜像（自定义镜像，plan 第十节）：节点型目标（Docker、SSH、
+	// K8s）为 true；沙箱平台在核对各平台的私有仓库拉取之前为 false（CI7）。调度侧口径见 domain.TargetSupportsCustomImage。
 	CustomImage bool
 }
 

@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"encoding/base64"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -35,5 +36,20 @@ func TestResolvConfForGVisorInstances(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "resolv", "ins_b.conf")); !os.IsNotExist(err) {
 		t.Fatal("no resolv.conf is written for runc instances")
+	}
+}
+
+// X-Registry-Auth 是 base64url 编码的 {"registrytoken": …}：Docker 以 Bearer 直接发送该令牌。
+func TestRegistryAuthHeader(t *testing.T) {
+	h, err := RegistryAuthHeader("tok-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.URLEncoding.DecodeString(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"registrytoken":"tok-123"}` {
+		t.Fatalf("auth config = %s", raw)
 	}
 }

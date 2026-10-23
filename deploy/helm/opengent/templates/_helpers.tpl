@@ -170,3 +170,28 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- join "," $items }}
 {{- end -}}
+
+{{/* 平台内置镜像仓库的令牌签名 Secret（自定义镜像 CI2）。 */}}
+{{- define "opengent.registrySecretName" -}}
+{{- .Values.registry.existingSecret | default (printf "%s-registry-token" (include "opengent.fullname" .)) -}}
+{{- end }}
+
+{{/* 控制面的平台仓库与构建服务环境变量。 */}}
+{{- define "opengent.registryEnv" -}}
+- name: OPENGENT_IMAGE_BUILD__ENABLED
+  value: {{ .Values.imageBuild.enabled | quote }}
+{{- if .Values.registry.enabled }}
+- name: OPENGENT_REGISTRY__ENABLED
+  value: "true"
+- name: OPENGENT_REGISTRY__HOST
+  value: {{ .Values.registry.host | default (urlParse .Values.publicURL).host | quote }}
+- name: OPENGENT_REGISTRY__NAMESPACE
+  value: {{ .Values.registry.namespace | quote }}
+- name: OPENGENT_REGISTRY__TOKEN_KEY_FILE
+  value: /etc/opengent/registry/token.key
+- name: OPENGENT_REGISTRY__TOKEN_CERT_FILE
+  value: /etc/opengent/registry/token.crt
+- name: OPENGENT_REGISTRY__URL
+  value: {{ printf "http://%s-registry:5000" (include "opengent.fullname" .) | quote }}
+{{- end }}
+{{- end }}

@@ -9,6 +9,7 @@ package docker
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -34,6 +35,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/api/types/registry"
 	"github.com/moby/moby/client"
 	"github.com/moby/moby/client/pkg/versions"
 )
@@ -78,6 +80,9 @@ type Spec struct {
 	Cmd []string
 	// DNS 是实例使用的 DNS 服务器（出站代理模式下为代理地址，由 Provider 填写）。
 	DNS []netip.Addr
+	// RegistryToken 是镜像在平台仓库时控制面签发的短期拉取令牌（单个仓库的 pull，自定义镜像 CI2）；为空时匿名拉取。
+	// 只传给本次 ImagePull，不写日志、不落盘。
+	RegistryToken string
 }
 
 // withEgress 让实例的 DNS 指向本租户网络中的出站代理，并告知代理的 CONNECT 端口（供 SSH 等显式代理使用，D-027）。
@@ -293,7 +298,7 @@ func (p *Provider) Ensure(ctx context.Context, spec Spec) error {
 			return err
 		}
 	}
-	if err := p.ensureImage(ctx, spec.Image); err != nil {
+	if err := p.ensureImage(ctx, spec.Image, spec.RegistryToken); err != nil {
 		return err
 	}
 	if egressIP.IsValid() {
@@ -630,7 +635,7 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 		return err
 	}
 	// 拉取可能失败或耗时；必须在删除仍服务现有实例的旧代理之前完成。
-	if err := p.ensureImage(ctx, e.Image); err != nil {
+	if err := p.ensureImage(ctx, e.Image, ""); err != nil {
 		return err
 	}
 	if containerExists {
@@ -968,13 +973,21 @@ func (p *Provider) ensureVolume(ctx context.Context, name string, spec Spec) err
 	return nil
 }
 
-func (p *Provider) ensureImage(ctx context.Context, ref string) error {
+func (p *Provider) ensureImage(ctx context.Context, ref, registryToken string) error {
 	if _, err := p.cli.ImageInspect(ctx, ref); err == nil {
 		return nil
 	} else if !errdefs.IsNotFound(err) {
 		return fmt.Errorf("inspect image: %w", err)
 	}
-	resp, err := p.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
+	opts := client.ImagePullOptions{}
+	if registryToken != "" {
+		auth, err := RegistryAuthHeader(registryToken)
+		if err != nil {
+			return err
+		}
+		opts.RegistryAuth = auth
+	}
+	resp, err := p.cli.ImagePull(ctx, ref, opts)
 	if err != nil {
 		return fmt.Errorf("pull %s: %w", ref, err)
 	}
@@ -1294,4 +1307,14 @@ func (p *Provider) EgressLogs(ctx context.Context, since time.Time) (io.ReadClos
 		_ = pw.CloseWithError(err)
 	}()
 	return pr, nil
+}
+
+// RegistryAuthHeader 把仓库令牌编码为 ImagePullOptions.RegistryAuth（X-Registry-Auth：base64url 的 AuthConfig JSON）。
+// registrytoken 让 Docker 直接以 Bearer 发送该令牌，不经仓库的 token 接口换取。
+func RegistryAuthHeader(token string) (string, error) {
+	b, err := json.Marshal(registry.AuthConfig{RegistryToken: token}) //nolint:gosec // X-Registry-Auth 本身就是要发给 Docker 的凭据
+	if err != nil {
+		return "", err
+	}
+	return base64.URLEncoding.EncodeToString(b), nil
 }

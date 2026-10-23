@@ -782,6 +782,9 @@ export const operations = {
       operationId: "setProjectQuota",
     },
   },
+  registry: {
+    issueToken: { method: "get", path: "/registry/token", operationId: "issueRegistryToken" },
+  },
   runtimes: {
     block: {
       method: "post",

@@ -190,7 +190,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		spec := docker.Spec{
 			InstanceID: instanceID, TenantID: e.GetTenantId(), Image: e.GetImage(),
 			CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(),
-			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(),
+			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(), RegistryToken: e.GetRegistryAuth().GetToken(),
 		}
 		run = func(ctx context.Context) error {
 			if a.ensureGate != nil {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -60,6 +61,36 @@ type Server struct {
 	ModelGateway ServerModelGateway `koanf:"model_gateway"`
 	// ImageBuild 是自定义镜像构建服务（PRD §9.6，D-081）。
 	ImageBuild ImageBuild `koanf:"image_build"`
+	// Registry 是平台内置镜像仓库（自定义镜像，plan-custom-images 第五节，CI2）。
+	Registry Registry `koanf:"registry"`
+}
+
+// Registry 是平台内置镜像仓库（CNCF Distribution，token 鉴权）在控制面侧的配置。Enabled（OPENGENT_REGISTRY__ENABLED）
+// 默认关闭：关闭时 token 接口返回 503，实例不会得到仓库凭据。
+type Registry struct {
+	Enabled bool `koanf:"enabled"`
+	// Host 是镜像引用中的仓库地址（host[:port]，例如 registry.example.com，或经 Gateway 的 /v2/ 时为平台域名）。
+	// 节点、集群与沙箱平台都用这个地址拉取。
+	Host string `koanf:"host"`
+	// Namespace 是平台仓库的顶层目录：租户镜像在 <namespace>/t-<租户>/<key>，平台镜像在 <namespace>/platform/。
+	Namespace string `koanf:"namespace"`
+	// Service 与 Issuer 必须与仓库的 auth.token.service / auth.token.issuer 一致。
+	Service string `koanf:"service"`
+	Issuer  string `koanf:"issuer"`
+	// TokenKeyFile / TokenCertFile 是令牌签名私钥与自签名证书（PEM；证书即仓库的 rootcertbundle）。
+	TokenKeyFile  string `koanf:"token_key_file"`
+	TokenCertFile string `koanf:"token_cert_file"`
+	// TokenKeyGenerate 为 true 时两个文件都不存在则生成（单机部署，写入与仓库共享的卷）。
+	TokenKeyGenerate bool `koanf:"token_key_generate"`
+	// URL 是控制面访问仓库 API 的内部地址（回收任务删除 manifest）；为空时回收只标记、不删除。
+	URL string `koanf:"url"`
+	// PullTokenTTL 是 Docker / SSH 节点每次拉取使用的令牌有效期，默认 10 分钟。
+	PullTokenTTL time.Duration `koanf:"pull_token_ttl"`
+	// RobotTokenTTL 是机器人凭据换取的拉取令牌有效期，默认 5 分钟。
+	RobotTokenTTL time.Duration `koanf:"robot_token_ttl"`
+	// RobotTTL 是机器人凭据的有效期（默认 60 天）；剩余不足 RobotRotateBefore（默认 30 天）时下次下发前轮换。
+	RobotTTL          time.Duration `koanf:"robot_ttl"`
+	RobotRotateBefore time.Duration `koanf:"robot_rotate_before"`
 }
 
 // ImageBuild 是自定义镜像构建服务的部署配置。Enabled（OPENGENT_IMAGE_BUILD__ENABLED）默认关闭：构建机与平台仓库属于
@@ -367,6 +398,14 @@ var serverDefaults = map[string]any{
 	"agents.npm_registry":                 "https://registry.npmjs.org/",
 	"model_gateway.enabled":               false,
 	"image_build.enabled":                 false,
+	"registry.enabled":                    false,
+	"registry.namespace":                  "opengent",
+	"registry.service":                    "opengent-registry",
+	"registry.issuer":                     "opengent",
+	"registry.pull_token_ttl":             "10m",
+	"registry.robot_token_ttl":            "5m",
+	"registry.robot_ttl":                  "1440h",
+	"registry.robot_rotate_before":        "720h",
 	"model_gateway.attempt_unknown_after": "1h",
 	"model_gateway.model_sync_interval":   "6h",
 	"signup.rate_limit":                   10,
@@ -522,7 +561,10 @@ type GatewayHTTP struct {
 	// PublicScheme 是用户访问 Gateway 的协议，写入转发到实例的 X-Forwarded-Proto，默认 https。
 	PublicScheme string `koanf:"public_scheme"`
 	// EnvPort 是实例地址中的端口（与控制面的 http.env_port 一致）；0 表示协议默认端口。用于用户 Web 的 CSP。
-	EnvPort         int           `koanf:"env_port"`
+	EnvPort int `koanf:"env_port"`
+	// RegistryURL 是平台内置镜像仓库的内部地址（例如 http://image-registry:5000）；非空时平台域名下的 /v2/ 转发到仓库
+	// （自定义镜像，CI2）。仓库自己按控制面签发的令牌鉴权，Gateway 只转发。
+	RegistryURL     string        `koanf:"registry_url"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
 }
 
@@ -572,6 +614,11 @@ func (c *Gateway) Validate() error {
 	}
 	if err := c.Relay.validate(c.Tunnel); err != nil {
 		errs = append(errs, err)
+	}
+	if c.HTTP.RegistryURL != "" {
+		if u, err := url.Parse(c.HTTP.RegistryURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, errors.New("http.registry_url must be an http(s) URL"))
+		}
 	}
 	if c.Database.URL == "" {
 		errs = append(errs, errors.New("database.url is required (OPENGENT_DATABASE__URL)"))
@@ -675,6 +722,9 @@ func (c *Server) Validate() error {
 	}
 	if c.Database.URL == "" {
 		errs = append(errs, errors.New("database.url is required (OPENGENT_DATABASE__URL)"))
+	}
+	if err := c.Registry.validate(); err != nil {
+		errs = append(errs, err)
 	}
 	if c.HTTP.Addr == "" {
 		errs = append(errs, errors.New("http.addr is required"))
@@ -849,3 +899,37 @@ func validatePreviewDomain(preview, env string) error {
 	}
 	return nil
 }
+
+// validate 检查启用仓库时的必需项。
+func (r Registry) validate() error {
+	if !r.Enabled {
+		return nil
+	}
+	var errs []error
+	if r.Host == "" || strings.ContainsAny(r.Host, "/ ") {
+		errs = append(errs, errors.New("registry.host must be host[:port] when the registry is enabled"))
+	}
+	if !registryNamespace.MatchString(r.Namespace) {
+		errs = append(errs, errors.New("registry.namespace must be lowercase path components"))
+	}
+	if r.Service == "" || r.Issuer == "" {
+		errs = append(errs, errors.New("registry.service and registry.issuer are required"))
+	}
+	if r.TokenKeyFile == "" || r.TokenCertFile == "" {
+		errs = append(errs, errors.New("registry.token_key_file and registry.token_cert_file are required"))
+	}
+	if r.URL != "" {
+		if u, err := url.Parse(r.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, errors.New("registry.url must be an http(s) URL"))
+		}
+	}
+	if r.PullTokenTTL < time.Minute || r.PullTokenTTL > time.Hour || r.RobotTokenTTL < time.Minute || r.RobotTokenTTL > time.Hour {
+		errs = append(errs, errors.New("registry.pull_token_ttl and registry.robot_token_ttl must be between 1m and 1h"))
+	}
+	if r.RobotTTL < 24*time.Hour || r.RobotRotateBefore <= 0 || r.RobotRotateBefore >= r.RobotTTL {
+		errs = append(errs, errors.New("registry.robot_ttl must be at least 24h and longer than registry.robot_rotate_before"))
+	}
+	return errors.Join(errs...)
+}
+
+var registryNamespace = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)

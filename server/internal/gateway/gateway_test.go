@@ -541,3 +541,37 @@ func TestDesktopDownloadsFromObjectStorage(t *testing.T) {
 		t.Fatalf("object storage failure must not silently fall back: %d", r.Code)
 	}
 }
+
+// /v2/ 原样转发到平台仓库（含 Authorization 与上传方法，Host 保持平台地址）；未配置仓库时 /v2/ 不存在。
+func TestRegistryProxy(t *testing.T) {
+	var got string
+	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.Path + " " + r.Host + " " + r.Header.Get("Authorization")
+		w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer reg.Close()
+	ru, _ := url.Parse(reg.URL)
+	cp, _ := url.Parse("http://127.0.0.1:1")
+	h, err := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ControlPlane: cp, Registry: ru})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPatch, "http://platform.test/v2/opengent/t-x/a/blobs/uploads/u1", strings.NewReader("layer"))
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted || got != "PATCH /v2/opengent/t-x/a/blobs/uploads/u1 platform.test Bearer tok" ||
+		rec.Header().Get("Docker-Distribution-Api-Version") == "" {
+		t.Fatalf("proxied: %d %q", rec.Code, got)
+	}
+	none, err := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ControlPlane: cp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	none.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://platform.test/v2/", nil))
+	if rec.Code == http.StatusAccepted || got != "PATCH /v2/opengent/t-x/a/blobs/uploads/u1 platform.test Bearer tok" {
+		t.Fatalf("without registry: %d", rec.Code)
+	}
+}

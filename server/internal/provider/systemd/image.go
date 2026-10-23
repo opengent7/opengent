@@ -48,8 +48,17 @@ func insecureRegistry(host string, extra []string) bool {
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
+// pullKeychain 选择拉取凭据：有控制面签发的仓库令牌时只用它（平台仓库中的租户镜像，自定义镜像 CI2），
+// 否则沿用节点的默认凭据（公开仓库中的平台镜像）。
+func pullKeychain(registryToken string) remote.Option {
+	if registryToken != "" {
+		return remote.WithAuth(authn.FromConfig(authn.AuthConfig{RegistryToken: registryToken}))
+	}
+	return remote.WithAuthFromKeychain(authn.DefaultKeychain)
+}
+
 // pullRootfs 拉取镜像并展平到 dir/<digest>/rootfs，返回 rootfs 路径。已展平的直接返回。
-func pullRootfs(ctx context.Context, dir, image string, insecure []string) (string, error) {
+func pullRootfs(ctx context.Context, dir, image, registryToken string, insecure []string) (string, error) {
 	ref, err := name.ParseReference(image)
 	if err != nil {
 		return "", fmt.Errorf("parse image %q: %w", image, err)
@@ -59,7 +68,7 @@ func pullRootfs(ctx context.Context, dir, image string, insecure []string) (stri
 			return "", fmt.Errorf("parse image %q: %w", image, err)
 		}
 	}
-	img, err := remote.Image(ref, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain),
+	img, err := remote.Image(ref, remote.WithContext(ctx), pullKeychain(registryToken),
 		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: runtime.GOARCH}))
 	if err != nil {
 		return "", fmt.Errorf("pull %s: %w", image, err)

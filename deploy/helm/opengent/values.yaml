@@ -179,6 +179,27 @@ mail:
   password: ""
   requireTLS: true
 
+# 平台内置镜像仓库（自定义镜像，plan-custom-images 第五节；CI2）：CNCF Distribution，token 鉴权，控制面是唯一的令牌签发方
+# （GET /api/v1/registry/token），经 Gateway 的 /v2/ 对外提供。租户镜像在 <host>/<namespace>/t-<租户>/<镜像>，按租户隔离。
+registry:
+  enabled: false
+  image: registry:3@sha256:01cd312e67026f06f5d89c3e133a4a9adc7cb9eeb9b1194e0b2954dfd770efd2
+  # 镜像引用中的仓库地址（host[:port]）；为空时为 publicURL 的主机（Gateway 的 /v2/，令牌接口 realm 与仓库同主机）。
+  host: ""
+  namespace: opengent
+  # 存储：s3（复用 objectstore 的连接，桶内前缀 registry/，可多副本）或 filesystem（PVC，只能 1 个副本）。
+  storage: s3
+  storageSize: 50Gi
+  storageClassName: ""
+  replicas: 1
+  # 已有的令牌签名 Secret（键 token.key、token.crt）；为空时 Chart 首次安装时生成（自签名 RSA 证书）并在升级时沿用。
+  existingSecret: ""
+  resources: {}
+
+# 自定义镜像构建服务（D-081，默认关闭）；开启后才运行构建产物回收任务（需要 registry.enabled）。
+imageBuild:
+  enabled: false
+
 # S3 兼容对象存储（快照、桌面安装包；D-047）。可指向任意 S3 服务，或启用自带的 Silo（D-049，AGPL-3.0，独立服务）。
 objectstore:
   endpoint: ""

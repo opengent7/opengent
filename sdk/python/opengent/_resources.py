@@ -195,6 +195,7 @@ from ._gen.models.quota_limits import QuotaLimits
 from ._gen.models.rebuild_instance_request import RebuildInstanceRequest
 from ._gen.models.refresh_request import RefreshRequest
 from ._gen.models.registration_token import RegistrationToken
+from ._gen.models.registry_token import RegistryToken
 from ._gen.models.reject_custom_image_revision_request import RejectCustomImageRevisionRequest
 from ._gen.models.reject_signup_request_body import RejectSignupRequestBody
 from ._gen.models.render_custom_image_spec_request import RenderCustomImageSpecRequest
@@ -1080,6 +1081,10 @@ from ._gen.api.quotas.set_project_quota import (
     sync_detailed as _set_project_quota_sync,
     asyncio_detailed as _set_project_quota_async,
 )
+from ._gen.api.registry.issue_registry_token import (
+    sync_detailed as _issue_registry_token_sync,
+    asyncio_detailed as _issue_registry_token_async,
+)
 from ._gen.api.runtimes.block_runtime import (
     sync_detailed as _block_runtime_sync,
     asyncio_detailed as _block_runtime_async,
@@ -1391,6 +1396,7 @@ class _Resources:
         self.pool_grants = PoolGrantsResource(self)  # type: ignore[arg-type]
         self.projects = ProjectsResource(self)  # type: ignore[arg-type]
         self.quotas = QuotasResource(self)  # type: ignore[arg-type]
+        self.registry = RegistryResource(self)  # type: ignore[arg-type]
         self.runtimes = RuntimesResource(self)  # type: ignore[arg-type]
         self.secrets = SecretsResource(self)  # type: ignore[arg-type]
         self.service_accounts = ServiceAccountsResource(self)  # type: ignore[arg-type]
@@ -3683,6 +3689,34 @@ class QuotasResource:
         )  # type: ignore[return-value]
 
 
+class RegistryResource:
+    """registry 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def issue_token(
+        self,
+        *,
+        service: Union[Unset, str] = UNSET,
+        scope: Union[Unset, list[str]] = UNSET,
+        account: Union[Unset, str] = UNSET,
+        client_id: Union[Unset, str] = UNSET,
+        authorization: Union[Unset, str] = UNSET,
+    ) -> RegistryToken:
+        """issueRegistryToken（GET /registry/token）。"""
+        return _ok(
+            _issue_registry_token_sync(
+                client=self._c._raw,
+                service=service,
+                scope=scope,
+                account=account,
+                client_id=client_id,
+                authorization=authorization,
+            )
+        )  # type: ignore[return-value]
+
+
 class RuntimesResource:
     """runtimes 命名空间。"""
 
@@ -4395,6 +4429,7 @@ class _AsyncResources:
         self.pool_grants = AsyncPoolGrantsResource(self)  # type: ignore[arg-type]
         self.projects = AsyncProjectsResource(self)  # type: ignore[arg-type]
         self.quotas = AsyncQuotasResource(self)  # type: ignore[arg-type]
+        self.registry = AsyncRegistryResource(self)  # type: ignore[arg-type]
         self.runtimes = AsyncRuntimesResource(self)  # type: ignore[arg-type]
         self.secrets = AsyncSecretsResource(self)  # type: ignore[arg-type]
         self.service_accounts = AsyncServiceAccountsResource(self)  # type: ignore[arg-type]
@@ -6789,6 +6824,34 @@ class AsyncQuotasResource:
         )  # type: ignore[return-value]
 
 
+class AsyncRegistryResource:
+    """registry 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def issue_token(
+        self,
+        *,
+        service: Union[Unset, str] = UNSET,
+        scope: Union[Unset, list[str]] = UNSET,
+        account: Union[Unset, str] = UNSET,
+        client_id: Union[Unset, str] = UNSET,
+        authorization: Union[Unset, str] = UNSET,
+    ) -> RegistryToken:
+        """issueRegistryToken（GET /registry/token）。"""
+        return _ok(
+            await _issue_registry_token_async(
+                client=self._c._raw,
+                service=service,
+                scope=scope,
+                account=account,
+                client_id=client_id,
+                authorization=authorization,
+            )
+        )  # type: ignore[return-value]
+
+
 class AsyncRuntimesResource:
     """runtimes 命名空间。"""
 
@@ -7804,6 +7867,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "approveEgressRuleRequest": ("POST", "/egress-rule-requests/{egress_request}:approve"),
     "rejectEgressRuleRequest": ("POST", "/egress-rule-requests/{egress_request}:reject"),
     "listEgressBlocks": ("GET", "/egress-blocks"),
+    "issueRegistryToken": ("GET", "/registry/token"),
     "listCustomImages": ("GET", "/custom-images"),
     "createCustomImage": ("POST", "/custom-images"),
     "renderCustomImageSpec": ("POST", "/custom-images:render"),

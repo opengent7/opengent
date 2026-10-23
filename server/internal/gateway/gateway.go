@@ -50,6 +50,9 @@ type Options struct {
 	EnvPort   int
 	// AllowedOrigins 是允许跨域调用平台 API 的来源（http.allowed_origins，例如桌面端渲染进程的 t3code://app）。
 	AllowedOrigins []string
+	// Registry 是平台内置镜像仓库的内部地址（自定义镜像 CI2）；非空时平台域名下的 /v2/ 原样转发到仓库。仓库按控制面
+	// 签发的令牌自行鉴权，Gateway 不解析也不改写 Authorization。
+	Registry *url.URL
 }
 
 // installFiles 是 /install/ 下允许下载的文件：URL 名 → 目录中的文件名。
@@ -77,6 +80,9 @@ func NewHandler(o Options) (http.Handler, error) {
 	}
 	platform := http.NewServeMux()
 	platform.Handle("/api/v1/", apiCORS(o.AllowedOrigins, apiProxy(o.ControlPlane, o.Logger)))
+	if o.Registry != nil {
+		platform.Handle("/v2/", registryProxy(o.Registry, o.Logger))
+	}
 	platform.HandleFunc("GET /install/{file}", o.install)
 	platform.HandleFunc("GET /downloads/desktop/{channel}/{file}", o.desktopDownload)
 	platform.Handle("/downloads/", readOnly(http.NotFoundHandler()))
@@ -193,6 +199,27 @@ func apiProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte(`{"error":{"code":"UNAVAILABLE","message":"control plane unavailable"}}` + "\n"))
+		},
+	}
+}
+
+// registryProxy 把 /v2/* 转发到平台内置仓库。镜像层可能很大：不限制响应头等待与正文时长，流式转发；Host 保持
+// 客户端看到的平台地址（仓库使用相对 URL，上传地址仍指向 Gateway）。
+func registryProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	return &httputil.ReverseProxy{
+		Transport: transport,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = pr.In.Host
+			pr.SetXForwarded()
+		},
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			logger.WarnContext(r.Context(), "registry unavailable", "path", r.URL.Path, "error", err)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"errors":[{"code":"UNAVAILABLE","message":"registry unavailable"}]}` + "\n"))
 		},
 	}
 }

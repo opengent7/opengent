@@ -46,7 +46,7 @@ type Options struct {
 	// Run 执行主机命令（systemctl、useradd 等），测试中替换。
 	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
 	// Pull 拉取镜像并返回 rootfs 路径，测试中替换。
-	Pull func(ctx context.Context, image string) (string, error)
+	Pull func(ctx context.Context, image, registryToken string) (string, error)
 	// Chown 修改属主，默认 os.Chown（测试中替换：非 root 不能把目录交给其他 UID）。
 	Chown func(name string, uid, gid int) error
 	// NetNS 管理实例的网络命名空间，默认 netns 包（测试中替换）。
@@ -125,8 +125,8 @@ func New(o Options) (*Provider, error) {
 	}
 	p := &Provider{o: o, recs: map[string]record{}, stateFile: filepath.Join(o.DataDir, "systemd-instances.json")}
 	if o.Pull == nil {
-		p.o.Pull = func(ctx context.Context, image string) (string, error) {
-			return pullRootfs(ctx, filepath.Join(o.DataDir, "runtimes"), image, o.InsecureRegistries)
+		p.o.Pull = func(ctx context.Context, image, registryToken string) (string, error) {
+			return pullRootfs(ctx, filepath.Join(o.DataDir, "runtimes"), image, registryToken, o.InsecureRegistries)
 		}
 	}
 	b, err := os.ReadFile(p.stateFile)
@@ -230,7 +230,7 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 	if err != nil {
 		return err
 	}
-	rootfs, err := p.o.Pull(ctx, spec.Image)
+	rootfs, err := p.o.Pull(ctx, spec.Image, spec.RegistryToken)
 	if err != nil {
 		return err
 	}

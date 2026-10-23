@@ -8053,6 +8053,19 @@ type RegistrationToken struct {
 	Token          string `json:"token"`
 }
 
+// RegistryToken defines model for RegistryToken.
+type RegistryToken struct {
+	// AccessToken 与 token 相同（OAuth2 客户端读取此字段）
+	AccessToken string `json:"access_token"`
+
+	// ExpiresIn 有效秒数
+	ExpiresIn int       `json:"expires_in"`
+	IssuedAt  time.Time `json:"issued_at"`
+
+	// Token 仓库令牌（JWT）
+	Token string `json:"token"`
+}
+
 // RejectCustomImageRevisionRequest defines model for RejectCustomImageRevisionRequest.
 type RejectCustomImageRevisionRequest struct {
 	Reason string `json:"reason"`
@@ -11037,6 +11050,24 @@ type SetMemberQuotaDefaultsParams struct {
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// IssueRegistryTokenParams defines parameters for IssueRegistryToken.
+type IssueRegistryTokenParams struct {
+	// Service 仓库的服务名（与仓库配置 `auth.token.service` 一致）
+	Service *string `form:"service,omitempty" json:"service,omitempty"`
+
+	// Scope 请求的权限 `type:name:actions`，可重复或以空格分隔多项
+	Scope *[]string `form:"scope,omitempty" json:"scope,omitempty"`
+
+	// Account 客户端填写的用户名（忽略，以 Authorization 为准）
+	Account *string `form:"account,omitempty" json:"account,omitempty"`
+
+	// ClientId 客户端标识（忽略）
+	ClientId *string `form:"client_id,omitempty" json:"client_id,omitempty"`
+
+	// Authorization `Basic base64(<username>:<password>)`
+	Authorization *string `json:"Authorization,omitempty"`
 }
 
 // ListRuntimeRolloutsParams defines parameters for ListRuntimeRollouts.
@@ -14941,6 +14972,19 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /quotas/member-defaults (the `SetMemberQuotaDefaults` operationId).
 	SetMemberQuotaDefaults(ctx context.Context, params *SetMemberQuotaDefaultsParams, body SetMemberQuotaDefaultsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// IssueRegistryToken 签发平台镜像仓库的访问令牌
+	//
+	// Docker Registry v2 token 协议（https://distribution.github.io/distribution/spec/auth/token/），由平台内置仓库
+	// （`WWW-Authenticate: Bearer realm=…/api/v1/registry/token`）与 kubelet / containerd 调用，不是给用户使用的接口。
+	// 以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
+	// `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
+	// （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
+	// `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+	// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+	//
+	// Corresponds with GET /registry/token (the `IssueRegistryToken` operationId).
+	IssueRegistryToken(ctx context.Context, params *IssueRegistryTokenParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListRuntimeRollouts 列出 Runtime 发布计划
 	//
@@ -21664,6 +21708,29 @@ func (c *Client) SetMemberQuotaDefaultsWithBody(ctx context.Context, params *Set
 // Corresponds with PUT /quotas/member-defaults (the `SetMemberQuotaDefaults` operationId).
 func (c *Client) SetMemberQuotaDefaults(ctx context.Context, params *SetMemberQuotaDefaultsParams, body SetMemberQuotaDefaultsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetMemberQuotaDefaultsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// IssueRegistryToken 签发平台镜像仓库的访问令牌
+//
+// Docker Registry v2 token 协议（https://distribution.github.io/distribution/spec/auth/token/），由平台内置仓库
+// （`WWW-Authenticate: Bearer realm=…/api/v1/registry/token`）与 kubelet / containerd 调用，不是给用户使用的接口。
+// 以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
+// `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
+// （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
+// `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+//
+// Corresponds with GET /registry/token (the `IssueRegistryToken` operationId).
+func (c *Client) IssueRegistryToken(ctx context.Context, params *IssueRegistryTokenParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIssueRegistryTokenRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -36612,6 +36679,111 @@ func NewSetMemberQuotaDefaultsRequestWithBody(server string, params *SetMemberQu
 	return req, nil
 }
 
+// NewIssueRegistryTokenRequest constructs an http.Request for the IssueRegistryToken method
+func NewIssueRegistryTokenRequest(server string, params *IssueRegistryTokenParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/registry/token")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Service != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "service", *params.Service, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Scope != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "scope", *params.Scope, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Account != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "account", *params.Account, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ClientId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "client_id", *params.ClientId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.Authorization != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Authorization", *params.Authorization, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Authorization", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListRuntimeRolloutsRequest constructs an http.Request for the ListRuntimeRollouts method
 func NewListRuntimeRolloutsRequest(server string, params *ListRuntimeRolloutsParams) (*http.Request, error) {
 	var err error
@@ -45870,6 +46042,21 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /quotas/member-defaults (the `SetMemberQuotaDefaults` operationId).
 	SetMemberQuotaDefaultsWithResponse(ctx context.Context, params *SetMemberQuotaDefaultsParams, body SetMemberQuotaDefaultsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMemberQuotaDefaultsResp, error)
+
+	// IssueRegistryTokenWithResponse 签发平台镜像仓库的访问令牌
+	//
+	// Docker Registry v2 token 协议（https://distribution.github.io/distribution/spec/auth/token/），由平台内置仓库
+	// （`WWW-Authenticate: Bearer realm=…/api/v1/registry/token`）与 kubelet / containerd 调用，不是给用户使用的接口。
+	// 以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
+	// `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
+	// （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
+	// `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+	// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /registry/token (the `IssueRegistryToken` operationId).
+	IssueRegistryTokenWithResponse(ctx context.Context, params *IssueRegistryTokenParams, reqEditors ...RequestEditorFn) (*IssueRegistryTokenResp, error)
 
 	// ListRuntimeRolloutsWithResponse 列出 Runtime 发布计划
 	//
@@ -60498,6 +60685,68 @@ func (r SetMemberQuotaDefaultsResp) ContentType() string {
 	return ""
 }
 
+type IssueRegistryTokenResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RegistryToken
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r IssueRegistryTokenResp) GetJSON200() *RegistryToken {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r IssueRegistryTokenResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r IssueRegistryTokenResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r IssueRegistryTokenResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r IssueRegistryTokenResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r IssueRegistryTokenResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r IssueRegistryTokenResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r IssueRegistryTokenResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListRuntimeRolloutsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -72232,6 +72481,27 @@ func (c *ClientWithResponses) SetMemberQuotaDefaultsWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseSetMemberQuotaDefaultsResp(rsp)
+}
+
+// IssueRegistryTokenWithResponse 签发平台镜像仓库的访问令牌
+//
+// Docker Registry v2 token 协议（https://distribution.github.io/distribution/spec/auth/token/），由平台内置仓库
+// （`WWW-Authenticate: Bearer realm=…/api/v1/registry/token`）与 kubelet / containerd 调用，不是给用户使用的接口。
+// 以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
+// `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
+// （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
+// `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /registry/token (the `IssueRegistryToken` operationId).
+func (c *ClientWithResponses) IssueRegistryTokenWithResponse(ctx context.Context, params *IssueRegistryTokenParams, reqEditors ...RequestEditorFn) (*IssueRegistryTokenResp, error) {
+	rsp, err := c.IssueRegistryToken(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseIssueRegistryTokenResp(rsp)
 }
 
 // ListRuntimeRolloutsWithResponse 列出 Runtime 发布计划
@@ -84873,6 +85143,53 @@ func ParseSetMemberQuotaDefaultsResp(rsp *http.Response) (*SetMemberQuotaDefault
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseIssueRegistryTokenResp parses an HTTP response from a IssueRegistryTokenWithResponse call
+func ParseIssueRegistryTokenResp(rsp *http.Response) (*IssueRegistryTokenResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &IssueRegistryTokenResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RegistryToken
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

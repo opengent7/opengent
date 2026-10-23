@@ -1,8 +1,8 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-23（公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
-> 关联代码：deploy/compose/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
+> 最后核对：2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
+> 关联代码：deploy/compose/、server/internal/registry/、server/internal/service/registry.go、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
 
@@ -80,6 +80,39 @@ docker compose --profile objectstore up -d objectstore   # S3 API 127.0.0.1:9100
 ```
 
 凭据取 `OPENGENT_OBJECTSTORE__ACCESS_KEY` / `OPENGENT_OBJECTSTORE__SECRET_KEY`（未设置时为开发默认值，生产必须改掉）。实例按预签名 URL 直接上传 / 下载快照，URL 的主机就是 `ENDPOINT`，所以它必须在实例中也能访问：本地服务在 Compose 网络中的固定地址为 `<网段>.12:9000`（K8s 集群能直接访问 Compose 网络时使用它）。同机的 Docker 机器上，实例经节点出站代理访问对象存储，而出站代理在自己的网桥上、访问不到 Compose 网络（也解析不到 `objectstore`）：把对象存储发布在宿主机默认网桥的网关地址上（`OPENGENT_OBJECTSTORE_BIND=172.17.0.1`），`ENDPOINT` 填 `172.17.0.1:<端口>`。控制面从 S2 起读取 `OPENGENT_OBJECTSTORE__*`（`ENDPOINT` 为空表示未启用，示例见 `.env.example`）；改用外部服务时不启用本 profile，把 `ENDPOINT`、`SECURE`、`BUCKET`、`ADDRESSING_STYLE`（自建服务常用 `path`，云服务常用 `virtual`）指向它即可，桶需预先创建。
+
+## 平台内置镜像仓库（可选，自定义镜像）
+
+自定义镜像（PRD §9.6，D-081）的构建产物存放在平台内置仓库 `image-registry`（CNCF Distribution v3，digest 固定，profile
+`images`）。它与上一节的 `registry` 是两个服务：`registry` 只给本机 Runtime 镜像使用（匿名、只在回环发布）；
+`image-registry` 开启 token 鉴权，控制面是唯一的令牌签发方，租户镜像按租户隔离。
+
+```bash
+# deploy/compose/.env
+COMPOSE_PROFILES=images
+OPENGENT_REGISTRY_ENABLED=true
+OPENGENT_REGISTRY_HOST=localhost:8080          # 镜像引用中的仓库地址：对外部署填平台域名（与 OPENGENT_PUBLIC_URL 同主机）
+OPENGENT_IMAGE_BUILD_ENABLED=false             # 构建服务（CI3 起）；开启后才运行构建产物回收任务
+```
+
+- 访问：仓库不发布端口，经 Gateway 的 `/v2/` 对外提供（`OPENGENT_HTTP__REGISTRY_URL=http://image-registry:5000`），与
+  token 接口 `GET /api/v1/registry/token`（realm）在同一主机上。go-containerregistry（SSH 节点）拒绝私有 IP 字面量上的
+  realm，除非 realm 与仓库同主机，所以不要把仓库单独发布到另一个地址。
+- 签名材料：控制面首次启动时在 `registry-auth` 卷中生成 ECDSA P-256 私钥与自签名证书（`token.key` / `token.crt`），
+  仓库只读挂载证书作为 `rootcertbundle`。它与平台内部 CA 无关，节点或实例的证书不能用来伪造仓库令牌。控制面生成证书
+  之前仓库会重启几次，属正常现象。更换签名材料：停止两个服务、删除卷中的两个文件后重启（已签发的令牌随之失效）。
+- 仓库命名：`<仓库地址>/opengent/t-<租户 ULID>/<镜像 key>@sha256:…`；`opengent/platform/…` 为平台镜像，任何已认证主体只读。
+- 拉取凭据：Docker / SSH 节点每次拉取得到单仓库、10 分钟的令牌（随 Ensure 下发，Node Agent 不落盘）；K8s 目标的
+  实例命名空间中写入 `og-registry`（`kubernetes.io/dockerconfigjson`，按"目标 × 租户"签发的机器人凭据，60 天有效、
+  剩余 30 天时轮换；数据库只保存哈希与 Secret Box 密文）。沙箱平台在 CI7 核对私有仓库拉取之前不调度使用自定义镜像的实例。
+- 回收：构建产物不再被引用 7 天后，回收任务（`image_build.enabled` 时每小时）把构建标记为 `pruned` 并经仓库 API 删除
+  manifest；blob 由仓库自己的垃圾回收释放，定期在维护窗口执行（只读模式下运行，避免与推送并发）：
+
+```bash
+docker compose stop image-registry
+docker compose run --rm --entrypoint registry image-registry garbage-collect --delete-untagged /etc/distribution/config.yml
+docker compose start image-registry
+```
 
 ## Sub2API（可选）
 

@@ -238,6 +238,11 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 		EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.PublicScheme, EnvPort: cfg.HTTP.EnvPort,
 		AllowedOrigins: cfg.HTTP.AllowedOrigins, DownloadsDir: cfg.HTTP.DownloadsDir,
 	}
+	if cfg.HTTP.RegistryURL != "" {
+		if opts.Registry, err = url.Parse(cfg.HTTP.RegistryURL); err != nil {
+			return nil, fmt.Errorf("http.registry_url: %w", err)
+		}
+	}
 	if cfg.HTTP.EnvDomain != "" {
 		if opts.Instances, opts.Previews, err = instanceProxy(cfg, deps, logger); err != nil {
 			return nil, err

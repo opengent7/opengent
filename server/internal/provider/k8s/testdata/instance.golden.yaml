@@ -30,6 +30,20 @@ spec:
 status: {}
 ---
 apiVersion: v1
+data:
+  .dockerconfigjson: eyJhdXRocyI6eyJyZWdpc3RyeS5leGFtcGxlIjp7ImF1dGgiOiJkRzUwWDNndWNuSmpYM2s2Y3pOamNtVjAiLCJwYXNzd29yZCI6InMzY3JldCIsInVzZXJuYW1lIjoidG50X3gucnJjX3kifX19
+kind: Secret
+metadata:
+  labels:
+    app.kubernetes.io/component: registry
+    app.kubernetes.io/managed-by: opengent
+    opengent.io/project-id: prj_01m53qq6ecc85a2rp0000000bb
+    opengent.io/tenant-id: tnt_01m53qq6ecc85a2rp0000000aa
+  name: og-registry
+  namespace: og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb
+type: kubernetes.io/dockerconfigjson
+---
+apiVersion: v1
 kind: Secret
 metadata:
   labels:
@@ -226,6 +240,8 @@ spec:
       dnsPolicy: None
       enableServiceLinks: false
       hostname: ins-01m53qq6ecc85a2rp0000000cc
+      imagePullSecrets:
+      - name: og-registry
       runtimeClassName: gvisor
       securityContext:
         fsGroup: 10001

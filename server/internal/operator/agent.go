@@ -114,6 +114,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			},
 			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(),
 		}
+		if ra := e.GetRegistryAuth(); ra.GetUsername() != "" {
+			spec.Registry = &k8s.RegistryCredential{Server: ra.GetServer(), Username: ra.GetUsername(), Password: ra.GetPassword()}
+		}
 		run = func(ctx context.Context) error {
 			if a.egressProxy != nil {
 				spec.EgressProxy = a.egressProxy(ctx)

@@ -37,6 +37,7 @@ func sample() *v1alpha1.AgentInstance {
 			StopGraceSeconds: 60,
 			BootstrapEnv:     map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_PLATFORM_CA": "-----BEGIN CERTIFICATE-----"},
 			EgressProxy:      "10.43.0.53",
+			ImagePullSecret:  RegistrySecretName,
 		},
 	}
 }
@@ -50,8 +51,12 @@ func TestRenderInstanceGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reg, err := RenderRegistrySecret(tenant, project, "registry.example", "tnt_x.rrc_y", "s3cret")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var buf bytes.Buffer
-	for _, obj := range []any{ns.Namespace, ns.ResourceQuota, out.Secret, out.PVC, out.Service, out.NetworkPolicy, out.StatefulSet} {
+	for _, obj := range []any{ns.Namespace, ns.ResourceQuota, reg, out.Secret, out.PVC, out.Service, out.NetworkPolicy, out.StatefulSet} {
 		b, err := yaml.Marshal(obj)
 		if err != nil {
 			t.Fatal(err)
@@ -137,5 +142,32 @@ func TestNamespaceWithoutQuota(t *testing.T) {
 	}
 	if ns.Namespace.Labels["pod-security.kubernetes.io/enforce"] != "baseline" {
 		t.Fatalf("namespace labels = %v", ns.Namespace.Labels)
+	}
+}
+
+func TestRenderRegistrySecret(t *testing.T) {
+	sec, err := RenderRegistrySecret(tenant, project, "registry.example", "tnt_x.rrc_y", "s3cret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sec.Namespace != "og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb" || sec.Type != "kubernetes.io/dockerconfigjson" {
+		t.Fatalf("secret: %+v", sec.ObjectMeta)
+	}
+	want := `{"auths":{"registry.example":{"auth":"dG50X3gucnJjX3k6czNjcmV0","password":"s3cret","username":"tnt_x.rrc_y"}}}`
+	if got := string(sec.Data[".dockerconfigjson"]); got != want {
+		t.Fatalf("dockerconfigjson = %s", got)
+	}
+	if _, err := RenderRegistrySecret(tenant, project, "registry.example", "", "x"); err == nil {
+		t.Fatal("empty username accepted")
+	}
+	// 镜像不在平台仓库时 Pod 不带 imagePullSecrets。
+	ai := sample()
+	ai.Spec.ImagePullSecret = ""
+	out, err := RenderInstance(ai)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.StatefulSet.Spec.Template.Spec.ImagePullSecrets) != 0 {
+		t.Fatal("unexpected imagePullSecrets")
 	}
 }

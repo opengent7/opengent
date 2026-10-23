@@ -157,6 +157,34 @@ services:
       - sub2api:/app/data
     restart: unless-stopped
 
+  # 平台内置镜像仓库（自定义镜像，plan-custom-images 第五节，默认不启动；profile images）：CNCF Distribution，token 鉴权，
+  # 控制面是唯一的令牌签发方（GET /api/v1/registry/token），签名证书由控制面首次启动时生成在 registry-auth 卷中。
+  # 经 Gateway 的 /v2/ 对外提供，镜像引用为 <平台地址>/opengent/t-<租户>/<镜像>@sha256:…；不发布端口。
+  # 启用：COMPOSE_PROFILES=images 且 OPENGENT_REGISTRY_ENABLED=true（见 ops-deploy-compose.md）。
+  # 与下面的 registry（本机 Runtime 镜像，匿名、只在回环发布）分开：token 鉴权对整个仓库生效，会让匿名推送 Runtime 镜像失效。
+  image-registry:
+    image: registry:3@sha256:01cd312e67026f06f5d89c3e133a4a9adc7cb9eeb9b1194e0b2954dfd770efd2
+    profiles: ["images"]
+    depends_on:
+      - server
+    environment:
+      REGISTRY_AUTH: token
+      # realm 与仓库同一主机（Gateway），go-containerregistry 等客户端才接受私有地址上的 realm。
+      REGISTRY_AUTH_TOKEN_REALM: ${OPENGENT_PUBLIC_URL:-http://localhost:8080}/api/v1/registry/token
+      REGISTRY_AUTH_TOKEN_SERVICE: opengent-registry
+      REGISTRY_AUTH_TOKEN_ISSUER: opengent
+      REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /auth/token.crt
+      # 回收任务经仓库 API 删除 manifest；blob 由 garbage-collect 回收（运维文档）。
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      # 上传地址用相对 URL，经 Gateway 转发后仍指向平台地址。
+      REGISTRY_HTTP_RELATIVEURLS: "true"
+      OTEL_TRACES_EXPORTER: none
+    volumes:
+      - image-registry:/var/lib/registry
+      - registry-auth:/auth:ro
+    # 控制面生成签名证书之前仓库无法启动，自动重试。
+    restart: unless-stopped
+
   # 本地镜像仓库：Runtime 版本必须固定 digest，本机构建的 Runtime 镜像推送到这里后登记（make runtime-image-push）。
   registry:
     image: registry:2
@@ -208,10 +236,20 @@ services:
       OPENGENT_TUNNEL__CONTROL_ADDR: gateway:8445
       # 模型网关连接测试（:test）经 Gateway 代换监听的内部端点执行（只接受控制面证书）。
       OPENGENT_TUNNEL__CREDENTIAL_ADDR: gateway:8446
+      # 平台内置镜像仓库（自定义镜像 CI2，默认关闭）：镜像引用中的仓库地址默认是 Gateway（/v2/ 转发到 image-registry）。
+      OPENGENT_REGISTRY__ENABLED: ${OPENGENT_REGISTRY_ENABLED:-false}
+      OPENGENT_REGISTRY__HOST: ${OPENGENT_REGISTRY_HOST:-localhost:8080}
+      OPENGENT_REGISTRY__TOKEN_KEY_FILE: /var/lib/opengent-registry/token.key
+      OPENGENT_REGISTRY__TOKEN_CERT_FILE: /var/lib/opengent-registry/token.crt
+      OPENGENT_REGISTRY__TOKEN_KEY_GENERATE: "true"
+      OPENGENT_REGISTRY__URL: http://image-registry:5000
+      # 构建服务（D-081，默认关闭）；开启后才运行构建产物回收任务。
+      OPENGENT_IMAGE_BUILD__ENABLED: ${OPENGENT_IMAGE_BUILD_ENABLED:-false}
     ports:
       - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:${OPENGENT_ENROLL_PORT:-8443}:8443"
     volumes:
       - platform:/var/lib/opengent
+      - registry-auth:/var/lib/opengent-registry
     networks:
       default:
         ipv4_address: ${OPENGENT_COMPOSE_SUBNET_PREFIX:-172.30.42}.10
@@ -247,6 +285,8 @@ services:
       OPENGENT_RELAY__ENROLL_UPSTREAM: server:8443
       OPENGENT_RELAY__CONNECTIONS_PER_PEER: ${OPENGENT_RELAY__CONNECTIONS_PER_PEER:-2}
       OPENGENT_RELAY__MAX_STREAMS: ${OPENGENT_RELAY__MAX_STREAMS:-2048}
+      # 平台内置镜像仓库：/v2/ 转发到 image-registry（未启动 profile images 时返回 502）。
+      OPENGENT_HTTP__REGISTRY_URL: http://image-registry:5000
     ports:
       - "${OPENGENT_HTTP_BIND:-127.0.0.1}:${OPENGENT_HTTP_PORT:-8080}:8080"
       - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:${OPENGENT_HUB_PORT:-8444}:8444"
@@ -313,6 +353,8 @@ volumes:
   pgdata:
   platform:
   registry:
+  image-registry:
+  registry-auth:
   node:
   sub2api:
   sub2api-redis:
