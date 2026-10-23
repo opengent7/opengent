@@ -97,7 +97,6 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
       enabled: z.boolean(),
       // 价格（M6 L 阶段 3）：开启时输入与输出必填，缓存读 / 写可留空。
       price_enabled: z.boolean(),
-      currency: z.string().trim(),
       input: z.string().trim(),
       output: z.string().trim(),
       cache_read: z.string().trim(),
@@ -105,13 +104,6 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
     })
     .superRefine((v, ctx) => {
       if (!v.price_enabled) return;
-      if (!/^[A-Za-z]{3}$/.test(v.currency)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["currency"],
-          message: t("modelGateway:validation.currency"),
-        });
-      }
       for (const key of PRICE_FIELDS) {
         const value = v[key];
         if (value === "") {
@@ -143,7 +135,6 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
       context_tokens: initial?.context_tokens ? String(initial.context_tokens) : "",
       enabled: initial?.enabled ?? true,
       price_enabled: initial?.price !== undefined,
-      currency: initial?.price?.currency ?? "USD",
       input: initial?.price?.input_per_mtok ?? "",
       output: initial?.price?.output_per_mtok ?? "",
       cache_read: initial?.price?.cache_read_per_mtok ?? "",
@@ -156,7 +147,7 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
     mutationFn: (v: Values) => {
       const price: ModelPrice | undefined = v.price_enabled
         ? {
-            currency: v.currency.toUpperCase(),
+            currency: "USD",
             input_per_mtok: v.input,
             output_per_mtok: v.output,
             ...(v.cache_read ? { cache_read_per_mtok: v.cache_read } : {}),
@@ -351,18 +342,9 @@ export function CatalogDialog({ tenant, provider, initial, onClose }: CatalogDia
                 </Field>
                 {priceEnabled ? (
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <Field data-invalid={Boolean(errors.currency)} className="sm:col-span-2">
-                      <FieldLabel htmlFor="mgm-currency">
-                        {t("modelGateway:models.currency")}
-                      </FieldLabel>
-                      <Input
-                        id="mgm-currency"
-                        className="w-28 font-mono uppercase"
-                        maxLength={3}
-                        aria-invalid={Boolean(errors.currency)}
-                        {...form.register("currency")}
-                      />
-                      <FieldError errors={[errors.currency]} />
+                    <Field className="sm:col-span-2">
+                      <FieldLabel>{t("modelGateway:models.currency")}</FieldLabel>
+                      <FieldDescription>{t("modelGateway:models.usdCurrency")}</FieldDescription>
                     </Field>
                     {PRICE_FIELDS.map((key) => (
                       <Field key={key} data-invalid={Boolean(errors[key])}>

@@ -13,6 +13,7 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.model_price_currency import ModelPriceCurrency
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ModelPrice")
@@ -25,16 +26,16 @@ class ModelPrice:
     互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
 
         Attributes:
-            currency (str): ISO 4217 币种代码，默认 USD Example: USD.
             input_per_mtok (str):  Example: 3.
             output_per_mtok (str):  Example: 15.
+            currency (Union[Unset, ModelPriceCurrency]): 估算费用统一使用美元；省略时为 USD Default: ModelPriceCurrency.USD. Example: USD.
             cache_read_per_mtok (Union[Unset, str]):  Example: 0.3.
             cache_write_per_mtok (Union[Unset, str]):  Example: 3.75.
      """
 
-    currency: str
     input_per_mtok: str
     output_per_mtok: str
+    currency: Union[Unset, ModelPriceCurrency] = ModelPriceCurrency.USD
     cache_read_per_mtok: Union[Unset, str] = UNSET
     cache_write_per_mtok: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -44,11 +45,14 @@ class ModelPrice:
 
 
     def to_dict(self) -> dict[str, Any]:
-        currency = self.currency
-
         input_per_mtok = self.input_per_mtok
 
         output_per_mtok = self.output_per_mtok
+
+        currency: Union[Unset, str] = UNSET
+        if not isinstance(self.currency, Unset):
+            currency = self.currency.value
+
 
         cache_read_per_mtok = self.cache_read_per_mtok
 
@@ -58,10 +62,11 @@ class ModelPrice:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
-            "currency": currency,
             "input_per_mtok": input_per_mtok,
             "output_per_mtok": output_per_mtok,
         })
+        if currency is not UNSET:
+            field_dict["currency"] = currency
         if cache_read_per_mtok is not UNSET:
             field_dict["cache_read_per_mtok"] = cache_read_per_mtok
         if cache_write_per_mtok is not UNSET:
@@ -74,20 +79,28 @@ class ModelPrice:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        currency = d.pop("currency")
-
         input_per_mtok = d.pop("input_per_mtok")
 
         output_per_mtok = d.pop("output_per_mtok")
+
+        _currency = d.pop("currency", UNSET)
+        currency: Union[Unset, ModelPriceCurrency]
+        if isinstance(_currency,  Unset):
+            currency = UNSET
+        else:
+            currency = ModelPriceCurrency(_currency)
+
+
+
 
         cache_read_per_mtok = d.pop("cache_read_per_mtok", UNSET)
 
         cache_write_per_mtok = d.pop("cache_write_per_mtok", UNSET)
 
         model_price = cls(
-            currency=currency,
             input_per_mtok=input_per_mtok,
             output_per_mtok=output_per_mtok,
+            currency=currency,
             cache_read_per_mtok=cache_read_per_mtok,
             cache_write_per_mtok=cache_write_per_mtok,
         )

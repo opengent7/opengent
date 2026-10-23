@@ -212,7 +212,7 @@ test.describe("model gateway administration", () => {
 test.describe("model usage", () => {
   const URL = "./t/acme/usage?view=llm&from=2026-10-20&to=2026-10-21&tz=Asia%2FShanghai";
 
-  test("tenant admins see estimated cost per currency", async ({ page }) => {
+  test("tenant admins see estimated USD cost", async ({ page }) => {
     await mockApi(page, { persona: "tenantAdmin" });
     const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
     await page.goto(URL);
@@ -227,7 +227,6 @@ test.describe("model usage", () => {
       "请求数",
       "失败数",
       "Token 合计",
-      "估算费用（EUR）内部估算",
       "估算费用（USD）内部估算",
       "未计价请求",
     ]);
@@ -235,15 +234,11 @@ test.describe("model usage", () => {
       "150",
       "5",
       "420,000",
-      /€0\.25/,
       /US\$2\.10?|\$2\.10?/,
       "7",
     ]);
     await expect(page.getByText(/不用于结算/)).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
-    await expect(page.getByRole("columnheader", { name: "估算费用（EUR）" })).toBeVisible();
-    const bob = page.getByRole("row", { name: /Bob Li/ });
-    await expect(bob.getByRole("cell").nth(6)).toHaveText("—"); // Bob 没有 EUR 费用，不按 0 显示
     await expect
       .poll(() => gw.llmRequests.find((r) => r.path === "/usage/llm/report")?.params)
       .toEqual({ from: "2026-10-20", to: "2026-10-21", tz: "Asia/Shanghai", group_by: "member" });

@@ -74,7 +74,7 @@ type LLMCostTotal struct {
 	RequestCount int64
 }
 
-// LLMCosts 是一组请求的费用：按币种分列（不同币种不相加），UnpricedRequestCount 是没有估算费用的请求（没有价格、没有报告
+// LLMCosts 是一组请求的美元费用，UnpricedRequestCount 是没有估算费用的请求（没有价格、没有报告
 // 用量、缺少缓存价格或代换路径），它们的费用未知、不是 0。
 type LLMCosts struct {
 	Estimated            []LLMCostTotal

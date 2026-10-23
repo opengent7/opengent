@@ -188,9 +188,10 @@
       "enabled": "Enabled"
     },
     "priceLegend": "Price (per million tokens)",
-    "priceHelp": "Used to estimate internal model usage cost. It is not a provider bill and is not for settlement. Changes only affect later requests; without a price, requests to this model are unpriced.",
+    "priceHelp": "Used to estimate internal model usage cost in US dollars (USD). It is not a provider bill and is not for settlement. Changes only affect later requests; without a price, requests to this model are unpriced.",
     "setPrice": "Set price",
     "currency": "Currency",
+    "usdCurrency": "US dollars (USD)",
     "priceInput": "Input",
     "priceOutput": "Output",
     "priceCacheRead": "Cache read",

@@ -188,9 +188,10 @@
       "enabled": "启用"
     },
     "priceLegend": "价格（每百万 Token）",
-    "priceHelp": "用于估算模型用量的内部费用，不是供应商账单、不用于结算。修改只影响之后的请求；不设置价格时该模型的请求不计价。",
+    "priceHelp": "用于估算模型用量的内部费用，统一使用美元（USD），不是供应商账单、不用于结算。修改只影响之后的请求；不设置价格时该模型的请求不计价。",
     "setPrice": "设置价格",
     "currency": "币种",
+    "usdCurrency": "美元（USD）",
     "priceInput": "输入",
     "priceOutput": "输出",
     "priceCacheRead": "缓存读",

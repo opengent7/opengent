@@ -81,11 +81,11 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | --- | --- |
 | `dispatching` | 调用上游之前写入 |
 | `succeeded` / `failed` / `aborted` | 尝试结束：首字节之前失败、切换到下一个候选时，在下一条开始前写入；最后一条与请求终态事件在同一事务提交（事件没有写入时单独写）。`error_class` 与请求终态同一套分类（不含 `denied`），`status_code` 是上游状态码（成功时为写给实例的状态码，没有上游响应时为空），`wrote` 表示已向实例写出字节（此后不再切换），`first_byte_ms` 是从发出到写出首字节的耗时，`latency_ms` 是尝试耗时 |
-| `unknown` | 进程崩溃、或终态没有写入：开始早于 1 小时（`service.LLMAttemptUnknownAfter`）仍为 `dispatching` 的记录，由 `usage_rollup` 周期任务（控制面启动时执行一次，之后每 10 分钟）逐租户标为 `unknown`。结果无法确认、待对账，不自动重放，也不能当作未消费；之后若仍拿到结果（实为超过阈值的长请求），终态照常写入。已是终态的记录不再改写 |
+| `unknown` | 进程崩溃、或终态没有写入：开始早于 `model_gateway.attempt_unknown_after`（默认 1 小时，最短 5 分钟）仍为 `dispatching` 的记录，由 `usage_rollup` 周期任务（控制面启动时执行一次，之后每 10 分钟）逐租户标为 `unknown`。结果无法确认、待对账，不自动重放，也不能当作未消费；之后若仍拿到结果（实为超过阈值的长请求），终态照常写入。已是终态的记录不再改写 |
 
 记录只有元数据：归属（租户、项目、成员、实例、`target_scope`）、路由组与发布版本、连接与账户、请求的模型 slug、状态、错误类别、状态码与耗时；不含正文、请求头值与凭据（D-076、D-078）。首字节之后不再写中间状态：进程在流式回答中途崩溃时记录保持 `dispatching`，随后变为 `unknown`。
 
-**费用（M6 L 阶段 3，plan §5.4、§11 第 7 项）。** 模型目录条目可以设置价格（`price`：币种 ISO 4217、默认 `USD`；每百万 Token 的输入、输出、缓存读、缓存写价格，十进制字符串、最多 10 位小数、不超过 1,000,000；输入与输出必填，缓存价格可省略），存于 `model_catalog_entries.price_snapshot`。Gateway 每次请求解析路由时读取目录条目的当前价格，终态事件按最后一条尝试所用条目的价格估算（`domain.EstimateLLMCost`）：
+**费用（M6 L 阶段 3，plan §5.4、§11 第 7 项）。** 模型目录条目可以设置价格（`price`：统一为 `USD`；省略币种字段时按 `USD`；每百万 Token 的输入、输出、缓存读、缓存写价格，十进制字符串、最多 10 位小数、不超过 1,000,000；输入与输出必填，缓存价格可省略），存于 `model_catalog_entries.price_snapshot`。Gateway 每次请求解析路由时读取目录条目的当前价格，终态事件按最后一条尝试所用条目的价格估算（`domain.EstimateLLMCost`）：
 
 | 情形 | `cost_status` | 金额 |
 | --- | --- | --- |
@@ -93,7 +93,7 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | 条目没有价格；用量 `unknown`（失败、流中断未报告用量等）；有缓存读 / 写 Token 但缺少对应价格 | `unpriced` | 空（未知，不是 0），不按输入价格猜测 |
 | 代换路径、没有解析到路由组 | 空 | 空 |
 
-`price_snapshot` 保存当时的价格与目录条目 ID（`catalog_entry_id`），之后修改或删除价格只影响新请求，看板不追溯历史价格。金额是按目录价格的**内部估算**，不是供应商账单、不能用于结算；不处理税费、折扣与汇率，不同币种不相加。`cost_basis` 暂为空（Sub2API 等多口径计价在对账阶段加入）；后端计价（`priced`）、订阅配额（`quota`）、对账更正与失败尝试的费用尚未实现。Anthropic 1 小时缓存写入（2 倍输入价）与 5 分钟写入使用同一缓存写价格。
+`price_snapshot` 保存当时的价格与目录条目 ID（`catalog_entry_id`），之后修改或删除价格只影响新请求，看板不追溯历史价格。金额是按目录价格的**美元（USD）内部估算**，不是供应商账单、不能用于结算；不处理税费、折扣与汇率。历史上若存在非 USD 快照，迁移不改数据，新的价格写入会被拒绝；实际部署库应只有 USD。`cost_basis` 暂为空（Sub2API 等多口径计价在对账阶段加入）；后端计价（`priced`）、订阅配额（`quota`）、对账更正与失败尝试的费用尚未实现。Anthropic 1 小时缓存写入（2 倍输入价）与 5 分钟写入使用同一缓存写价格。
 
 **小时汇总 `llm_usage_hourly`（保留 13 个月）。** 与资源用量共用 River 周期任务 `usage_rollup`，逐租户在租户作用域内汇总已结束的小时：从租户最近已汇总小时的前一小时开始重算（覆盖整点附近才提交的事件），首次从保留期起点开始；只重算有事件的小时，保留期起点所在、事件已部分清理的小时不再重算。每个小时整体重算：在同一事务中删除该小时的全部汇总行，再按维度 `(user_id, project_id, instance_id, provider_id, model, route_group_id, cost_currency, cost_basis, cost_source, cost_status)` 写入新的合计（唯一键带上 `tenant_id` 与 `period_start`，空值视为相同），重跑与重复事件（终态事件按 `(tenant_id, request_id)` 去重）都不放大。一个事件只有一种费用口径，因此请求数与 Token 不会因口径维度重复计数；`cost_amount` 是 `estimated` 事件的金额合计（其余口径为 0）。`request_count` 是全部终态请求，`failed_count`、`denied_count`、`aborted_count` 分别计数、互不包含；`latency_ms`、`bytes_in`、`bytes_out` 为合计（平均耗时 = `latency_ms / request_count`）；`usage_reported_count` 是 `usage_status` 不为 `unknown` 的请求数，`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens` 是这些请求的 Token 合计（覆盖率 = `usage_reported_count / request_count`）；`target_scope` 取该小时最近一条事件的值。模型网关路径的 `provider_id` 是连接（`mgw_`）、`model` 是请求的模型 slug、`route_group_id` 是路由组。升级前已汇总的小时没有路由组与费用维度（为空），重算时整小时替换。
 
@@ -113,4 +113,4 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | 其他成员 | `403` | 无 | 本人（可按自己所属的项目筛选） |
 | 其他租户的成员 | `404` | — | `404` |
 
-费用（`cost`、`total_cost`，`cost_visible = true` 时返回）按币种分列：每个币种的估算金额（十进制字符串）与有估算费用的请求数，另有 `unpriced_request_count`（没有估算费用的请求，费用未知）。CSV 第一行是表头，能看费用时每个出现的币种一列 `estimated_cost_<币种>` 并有 `unpriced_request_count`；显示名做公式注入转义；导出写审计（`exportLlmUsageReport`，参数含日期范围、分组、行数与是否含费用）。
+费用（`cost`、`total_cost`，`cost_visible = true` 时返回）统一为 USD：估算金额（十进制字符串）与有估算费用的请求数，另有 `unpriced_request_count`（没有估算费用的请求，费用未知）。CSV 第一行是表头，能看费用时包含 `estimated_cost_USD` 与 `unpriced_request_count`；显示名做公式注入转义；导出写审计（`exportLlmUsageReport`，参数含日期范围、分组、行数与是否含费用）。

@@ -366,7 +366,7 @@ type Querier interface {
 	IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) (bool, error)
 	// 供应商分组的显示名：模型网关连接或单连接模型供应商（代换路径）的名称，只限本租户。不含外部账户标识。
 	LLMUsageProviderLabels(ctx context.Context, arg LLMUsageProviderLabelsParams) ([]LLMUsageProviderLabelsRow, error)
-	// LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，并按币种与是否估算分列（费用不跨币种相加）。
+	// LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，费用统一为 USD。
 	// project_ids 非空时只统计这些项目（项目管理员）；user_id 非空时只统计该成员（成员本人）。分组为 day 时按 tz 划分日期。
 	// 没有供应商 / 模型 / 路由组的行（例如未路由的拒绝、代换路径没有路由组）的键为空字符串。
 	LLMUsageReport(ctx context.Context, arg LLMUsageReportParams) ([]LLMUsageReportRow, error)
@@ -641,7 +641,7 @@ type Querier interface {
 	// 连接是否被路由组草稿成员或当前发布版本引用（删除连接、修改外部连接身份前检查，§5.2）。
 	ModelGatewayProviderInUse(ctx context.Context, arg ModelGatewayProviderInUseParams) (bool, error)
 	// 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
-	// cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；不同币种不相加。
+	// cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；费用统一为 USD。
 	ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeriodParams) ([]ModelUsageForPeriodRow, error)
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
 	NextCapabilitySyncRevision(ctx context.Context) (int64, error)

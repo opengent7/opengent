@@ -4832,7 +4832,7 @@ export interface paths {
      *     Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
      *     最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
      *     `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
-     *     内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+     *     内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
      */
     get: operations["getLlmUsageOverview"];
@@ -7550,10 +7550,12 @@ export interface components {
      */
     ModelPrice: {
       /**
-       * @description ISO 4217 币种代码，默认 USD
+       * @description 估算费用统一使用美元；省略时为 USD
+       * @default USD
        * @example USD
+       * @enum {string}
        */
-      currency: string;
+      currency: "USD";
       /** @example 3 */
       input_per_mtok: string;
       /** @example 15 */
@@ -7590,7 +7592,11 @@ export interface components {
       avg_latency_ms: number;
     };
     LlmCostTotal: {
-      currency: string;
+      /**
+       * @default USD
+       * @enum {string}
+       */
+      currency: "USD";
       /** @description 估算金额（十进制字符串，最多 12 位小数） */
       amount: string;
       /**
@@ -7599,7 +7605,7 @@ export interface components {
        */
       request_count: number;
     };
-    /** @description 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。 */
+    /** @description 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。 */
     LlmUsageCost: {
       estimated: components["schemas"]["LlmCostTotal"][];
       /**

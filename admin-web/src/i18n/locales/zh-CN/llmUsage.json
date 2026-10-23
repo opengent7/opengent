@@ -1,6 +1,6 @@
 {
   "title": "模型用量",
-  "description": "查看模型网关请求、Token 与按币种分列的内部估算费用。",
+  "description": "查看模型网关请求、Token 与美元（USD）内部估算费用。",
   "filters": {
     "from": "开始日期",
     "to": "结束日期",
@@ -23,9 +23,9 @@
     "outputTokens": "输出 Token"
   },
   "cost": {
-    "estimatedFor": "估算费用（{currency}）",
+    "estimated": "估算费用（USD）",
     "unpriced": "未计价请求",
-    "note": "费用为按模型目录价格的内部估算，不用于结算；不同币种分别显示，不跨币种相加；未计价请求的费用未知。",
+    "note": "费用为按模型目录价格的美元（USD）内部估算，不用于结算；未计价请求的费用未知。",
     "badge": "内部估算"
   },
   "totals": "模型用量合计",

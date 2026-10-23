@@ -23,6 +23,8 @@ x-platform-env: &platform-env
   OPENGENT_OBJECTSTORE__ADDRESSING_STYLE: ${OPENGENT_OBJECTSTORE__ADDRESSING_STYLE:-auto}
   # 模型网关插件（Gateway 代换端点上的 `/m/`，M6 L）：控制面与 Gateway 读取同一个开关，默认关闭。
   OPENGENT_MODEL_GATEWAY__ENABLED: ${OPENGENT_MODEL_GATEWAY__ENABLED:-false}
+  # 控制面把超过该时长仍未结束的模型网关尝目标记为 unknown（默认 1 小时，最短 5 分钟）。
+  OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER: ${OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER:-1h}
 
 services:
   postgres:

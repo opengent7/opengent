@@ -83,15 +83,12 @@ const metrics = (requests: number, failed: number, input: number, output: number
   avg_latency_ms: 850,
 });
 
-const ALICE = { metrics: metrics(120, 4, 300_000, 60_000), usd: "1.8", eur: "0.25", unpriced: 6 };
+const ALICE = { metrics: metrics(120, 4, 300_000, 60_000), usd: "1.8", unpriced: 6 };
 const BOB = { metrics: metrics(30, 1, 50_000, 10_000), usd: "0.3", unpriced: 1 };
 
-function cost(usd: string, eur: string | undefined, unpriced: number): Cost {
+function cost(usd: string, unpriced: number): Cost {
   return {
-    estimated: [
-      ...(eur ? [{ currency: "EUR", amount: eur, request_count: 10 }] : []),
-      { currency: "USD", amount: usd, request_count: 100 },
-    ],
+    estimated: [{ currency: "USD", amount: usd, request_count: 100 }],
     unpriced_request_count: unpriced,
   };
 }
@@ -155,7 +152,7 @@ export async function mockModelGateway(
       const to = url.searchParams.get("to") ?? "2026-10-21";
       const tz = url.searchParams.get("tz") ?? "Asia/Shanghai";
       const totals = sum(ALICE.metrics, BOB.metrics);
-      const totalCost = cost("2.1", "0.25", ALICE.unpriced + BOB.unpriced);
+      const totalCost = cost("2.1", ALICE.unpriced + BOB.unpriced);
       const common = { from, to, tz, cost_visible: costVisible, totals };
       if (path === "/usage/llm") {
         return json(200, {
@@ -176,13 +173,13 @@ export async function mockModelGateway(
             key: "usr_1",
             label: "Alice Zhang",
             metrics: ALICE.metrics,
-            ...(costVisible ? { cost: cost(ALICE.usd, ALICE.eur, ALICE.unpriced) } : {}),
+            ...(costVisible ? { cost: cost(ALICE.usd, ALICE.unpriced) } : {}),
           },
           {
             key: "usr_2",
             label: "Bob Li",
             metrics: BOB.metrics,
-            ...(costVisible ? { cost: cost(BOB.usd, undefined, BOB.unpriced) } : {}),
+            ...(costVisible ? { cost: cost(BOB.usd, BOB.unpriced) } : {}),
           },
         ],
       });

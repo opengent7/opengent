@@ -21,6 +21,18 @@ func TestLoadServerFromEnv(t *testing.T) {
 	if cfg.HTTP.ShutdownTimeout != 20*time.Second || !cfg.Database.MigrateOnStart {
 		t.Fatalf("defaults not applied: %+v", cfg)
 	}
+	if cfg.ModelGateway.AttemptUnknownAfter != time.Hour {
+		t.Fatalf("model gateway defaults not applied: %+v", cfg.ModelGateway)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER", "4m")
+	if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "attempt_unknown_after") {
+		t.Fatalf("short attempt unknown threshold must be rejected: %v", err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER", "15m")
+	cfg, err = LoadServer("")
+	if err != nil || cfg.ModelGateway.AttemptUnknownAfter != 15*time.Minute {
+		t.Fatalf("configured attempt unknown threshold: %+v, %v", cfg.ModelGateway, err)
+	}
 }
 
 func TestGatewayValidateRequiresShutdownTimeout(t *testing.T) {

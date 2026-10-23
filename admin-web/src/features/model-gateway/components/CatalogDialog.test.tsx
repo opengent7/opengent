@@ -39,7 +39,7 @@ const ENTRY: CatalogEntry = {
   protocols: ["anthropic"],
   source: "manual",
   enabled: true,
-  price: { currency: "EUR", input_per_mtok: "3", output_per_mtok: "15" },
+  price: { currency: "USD", input_per_mtok: "3", output_per_mtok: "15" },
   created_at: "2026-10-21T08:00:00Z",
   updated_at: "2026-10-21T08:00:00Z",
 };
@@ -71,7 +71,7 @@ it("requires input and output prices when a price is set and defaults to USD", a
   await user.type(dialog.getByLabelText("后端模型"), "claude-sonnet-4-5");
   await user.type(dialog.getByLabelText("对外模型名"), "sonnet");
   await user.click(dialog.getByRole("switch", { name: "设置价格" }));
-  expect(dialog.getByLabelText("币种")).toHaveValue("USD");
+  expect(dialog.getByText("美元（USD）")).toBeVisible();
   await user.type(dialog.getByLabelText("缓存读"), "0.12345678901");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
@@ -94,18 +94,15 @@ it("requires input and output prices when a price is set and defaults to USD", a
   });
 });
 
-it("rejects prices above 1,000,000 and invalid currencies", async () => {
+it("rejects prices above 1,000,000", async () => {
   const user = userEvent.setup();
   const { update } = setup(ENTRY);
   const dialog = within(await screen.findByRole("dialog"));
 
-  await user.clear(dialog.getByLabelText("币种"));
-  await user.type(dialog.getByLabelText("币种"), "E1");
   await user.clear(dialog.getByLabelText("输出"));
   await user.type(dialog.getByLabelText("输出"), "1000001");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
-  expect(await dialog.findByText("请输入 3 位字母的 ISO 4217 币种代码，例如 USD。")).toBeVisible();
   expect(dialog.getByText("请输入不超过 1000000 的非负数，最多 10 位小数。")).toBeVisible();
   expect(update).not.toHaveBeenCalled();
 });
@@ -115,7 +112,7 @@ it("clears an existing price when the price switch is turned off", async () => {
   const { update } = setup(ENTRY);
   const dialog = within(await screen.findByRole("dialog"));
 
-  expect(dialog.getByLabelText("币种")).toHaveValue("EUR");
+  expect(dialog.getByText("美元（USD）")).toBeVisible();
   await user.click(dialog.getByRole("switch", { name: "设置价格" }));
   await user.click(dialog.getByRole("button", { name: "保存" }));
 

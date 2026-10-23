@@ -58,27 +58,24 @@ export function tokenTotal(m: LlmMetrics): number {
   return m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens;
 }
 
-/** 金额是十进制字符串；按币种格式化，币种代码非法时退回“代码 + 数字”。 */
-export function formatCurrency(amount: string, currency: string, locale: string): string {
+/** 金额是十进制字符串，统一按美元格式化。 */
+export function formatCurrency(amount: string, locale: string): string {
   const value = Number(amount);
-  if (!Number.isFinite(value)) return `${currency} ${amount}`;
+  if (!Number.isFinite(value)) return `USD ${amount}`;
   try {
     return new Intl.NumberFormat(locale, {
       style: "currency",
-      currency,
+      currency: "USD",
       maximumFractionDigits: 6,
     }).format(value);
   } catch {
-    return `${currency} ${new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(value)}`;
+    return `USD ${new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(value)}`;
   }
 }
 
-/** 表格里出现过的币种（按字母序），每个币种一列，不跨币种相加。 */
-function currencies(rows: readonly LlmRow[], total: LlmCost | undefined): string[] {
-  const set = new Set<string>();
-  for (const c of total?.estimated ?? []) set.add(c.currency);
-  for (const row of rows) for (const c of row.cost?.estimated ?? []) set.add(c.currency);
-  return [...set].sort();
+/** 估算费用统一来自 USD；忽略迁移前可能残留的其他币种记录。 */
+function estimatedUSD(cost: LlmCost | undefined) {
+  return cost?.estimated.find((item) => item.currency === "USD");
 }
 
 /**
@@ -130,9 +127,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   const costVisible = overview.data?.cost_visible === true;
   const totalCost = costVisible ? overview.data?.total_cost : undefined;
   const reportCostVisible = report.data?.cost_visible === true;
-  const reportCurrencies = reportCostVisible
-    ? currencies(report.data?.items ?? [], report.data?.total_cost)
-    : [];
   const shortDate = new Intl.DateTimeFormat(locale, {
     month: "numeric",
     day: "numeric",
@@ -173,18 +167,19 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     number(t("metrics.tokens"), tokenTotal, "tokens"),
     number(t("metrics.inputTokens"), (m) => m.input_tokens, "input"),
     number(t("metrics.outputTokens"), (m) => m.output_tokens, "output"),
-    ...reportCurrencies.map((currency): ColumnDef<LlmRow> => ({
-      id: `cost_${currency}`,
-      header: t("cost.estimatedFor", { currency }),
-      meta: {
-        label: t("cost.estimatedFor", { currency }),
-        className: "text-right tabular-nums",
-      },
-      cell: ({ row }) => {
-        const c = row.original.cost?.estimated.find((x) => x.currency === currency);
-        return c ? formatCurrency(c.amount, c.currency, locale) : "—";
-      },
-    })),
+    ...(reportCostVisible
+      ? [
+          {
+            id: "cost_usd",
+            header: t("cost.estimated"),
+            meta: { label: t("cost.estimated"), className: "text-right tabular-nums" },
+            cell: ({ row }) => {
+              const c = estimatedUSD(row.original.cost);
+              return c ? formatCurrency(c.amount, locale) : "—";
+            },
+          } satisfies ColumnDef<LlmRow>,
+        ]
+      : []),
     ...(reportCostVisible
       ? [
           {
@@ -215,12 +210,16 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
           label: t("metrics.tokens"),
           value: formatNumber(tokenTotal(metrics), locale),
         },
-        ...(totalCost?.estimated ?? []).map((c) => ({
-          key: `cost_${c.currency}`,
-          label: t("cost.estimatedFor", { currency: c.currency }),
-          value: formatCurrency(c.amount, c.currency, locale),
-          estimate: true,
-        })),
+        ...(estimatedUSD(totalCost)
+          ? [
+              {
+                key: "cost_usd",
+                label: t("cost.estimated"),
+                value: formatCurrency(estimatedUSD(totalCost)!.amount, locale),
+                estimate: true,
+              },
+            ]
+          : []),
         ...(totalCost
           ? [
               {

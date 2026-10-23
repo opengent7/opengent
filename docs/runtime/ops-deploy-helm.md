@@ -21,7 +21,7 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 - **节点接入**：注册（8443，`<release>-enroll`，指向 server）与隧道（8444，`<release>-hub`，指向 Gateway）是 TCP，默认 `service.tunnel.type=LoadBalancer`；节点访问到的地址写入 `tunnel.enrollPublicAddr` / `tunnel.hubPublicAddr`，`tunnel.serverName` 为节点校验的证书名。
 - **数据库**：默认带一个单实例 PostgreSQL（`postgresql.enabled`）；生产建议外部高可用 PostgreSQL ≥ 15，设置 `database.url`（或放进 `secrets.existingSecret` 的 `database-url`）。server 启动时迁移，迁移由 PostgreSQL advisory lock 串行化，`server.replicas` 可以大于 1；server 与 Gateway 的 initContainer 分别等待数据库可连接、迁移创建应用角色，避免启动顺序导致的重启。
 - **对象存储**：`objectstore.endpoint` 指向任意 S3 兼容服务（D-047），或 `objectstore.silo.enabled` 启用自带的 PGSTY Silo（AGPL-3.0，独立服务，D-049）。控制面（快照）与 Gateway（桌面端更新源）使用同一组配置。
-- **模型网关**（M6 L，[arch-model-gateway.md](arch-model-gateway.md)）：`modelGateway.enabled`（默认 `false`）同时下发给控制面与 Gateway（`OPENGENT_MODEL_GATEWAY__ENABLED`），打开时 Gateway 另得到 `maxRequestBytes`、`requestReadTimeout`、`maxAttempts`、`accountMaxConcurrency`、`accountMaxRPM`、`affinityTTL`（对应 `model_gateway.*`，默认值与校验范围见该文档“运维”）。模型网关挂在代换端点 8446 上，Chart 只在 `tunnel.credentialPublicAddr` 非空时监听 8446，因此打开但该地址为空时 Chart 直接失败。
+- **模型网关**（M6 L，[arch-model-gateway.md](arch-model-gateway.md)）：`modelGateway.enabled`（默认 `false`）同时下发给控制面与 Gateway（`OPENGENT_MODEL_GATEWAY__ENABLED`），`attemptUnknownAfter` 下发给控制面（`OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER`，默认 `1h`，最短 `5m`）；打开时 Gateway 另得到 `maxRequestBytes`、`requestReadTimeout`、`maxAttempts`、`accountMaxConcurrency`、`accountMaxRPM`、`affinityTTL`（对应 `model_gateway.*`，默认值与校验范围见该文档“运维”）。模型网关挂在代换端点 8446 上，Chart 只在 `tunnel.credentialPublicAddr` 非空时监听 8446，因此打开但该地址为空时 Chart 直接失败。
 
 ## 执行目标集群：Operator
 
