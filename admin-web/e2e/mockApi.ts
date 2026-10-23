@@ -292,6 +292,21 @@ function error(route: Route, status: number, code: string) {
   return json(route, status, { error: { code, message: code, request_id: "req_test" } });
 }
 
+/** 沙箱目标与驱动的能力（M7-1）：现有驱动休眠为暂停，没有单实例上限。 */
+function sandboxCapabilities(persistence: "disk" | "pause") {
+  return {
+    persistence,
+    hibernate: "pause",
+    egress: "tunnel",
+    hosting: "self-hosted",
+    user_isolation: true,
+    custom_image: false,
+    max_run_seconds: 0,
+  };
+}
+
+const noLimits = { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 };
+
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
   const state: MockState = {
     signupMode: opts.signupMode ?? "disabled",
@@ -1723,8 +1738,18 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (key === "GET /sandbox-drivers") {
       return json(route, 200, {
         items: [
-          { driver: "e2b", hosting: ["self-hosted"] },
-          { driver: "opensandbox", hosting: ["self-hosted"] },
+          {
+            driver: "e2b",
+            hosting: ["self-hosted"],
+            capabilities: sandboxCapabilities("pause"),
+            limits: noLimits,
+          },
+          {
+            driver: "opensandbox",
+            hosting: ["self-hosted"],
+            capabilities: { ...sandboxCapabilities("disk"), hosting: "self-hosted" },
+            limits: noLimits,
+          },
         ],
         relay_available: true,
       });
@@ -1869,6 +1894,11 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
                 region: "",
                 data_processor: "",
                 platform_entry: "direct",
+                options: {},
+                capabilities: sandboxCapabilities(
+                  body.sandbox.driver === "opensandbox" ? "disk" : "pause",
+                ),
+                limits: noLimits,
                 ...body.sandbox,
                 running_instances: 0,
                 key_last4: "",

@@ -305,6 +305,8 @@ execd_image = "sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/execd
 [egress]
 image = "opensandbox/egress:v1.1.7"
 readiness_timeout_seconds = 60.0
+# 默认 dns 只按 DNS 过滤、不拦截直连 IP（M7-1 出站负向检查发现），必须 dns+nft。
+mode = "dns+nft"
 
 [docker]
 network_mode = "bridge"

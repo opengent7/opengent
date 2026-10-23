@@ -1,13 +1,14 @@
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    Union,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
@@ -19,6 +20,13 @@ from ..models.sandbox_target_input_egress_policy import SandboxTargetInputEgress
 from ..models.sandbox_target_input_hosting import SandboxTargetInputHosting
 from ..types import UNSET, Unset
 
+if TYPE_CHECKING:
+  from ..models.sandbox_target_options import SandboxTargetOptions
+
+
+
+
+
 T = TypeVar("T", bound="SandboxTargetInput")
 
 
@@ -28,8 +36,10 @@ class SandboxTargetInput:
     """ `type=sandbox` 时必填（需求文档 §8.8.3）。创建后驱动与托管方式不能修改；API Key 另行填写（`setTargetSandboxCredential`）。
 
         Attributes:
-            driver (SandboxTargetInputDriver): 只接受已通过一致性测试的驱动（`listSandboxDrivers`）
-            hosting (SandboxTargetInputHosting): `opensandbox` 只支持 `self-hosted`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
+            driver (SandboxTargetInputDriver): 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7
+                预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
+            hosting (SandboxTargetInputHosting): `opensandbox` 只支持 `self-hosted`；`vercel`、`daytona` 只支持 `saas`；`saas`
+                需要套餐开放（`allow_saas_sandbox`）并确认数据处理
             endpoint (str): 平台 API 地址（http(s) URL）
             max_concurrency (int): 平台账号的并发限额（同时占用计算资源的实例数上限，调度按它计算容量）
             region (Union[Unset, str]): 数据驻留地域（`saas` 必填）
@@ -44,6 +54,13 @@ class SandboxTargetInput:
             platform_entry (Union[Unset, SandboxPlatformEntry]): 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-
                 080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如
                 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+            options (Union[Unset, SandboxTargetOptions]): 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential`
+                写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
+                - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+                - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+                - `daytona`：`region` 可选（为空时使用组织默认区域）。
+                其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
+                 Example: {'team_id': 'team_abc123', 'project_id': 'prj_def456'}.
      """
 
     driver: SandboxTargetInputDriver
@@ -56,6 +73,7 @@ class SandboxTargetInput:
     egress_policy: Union[Unset, SandboxTargetInputEgressPolicy] = SandboxTargetInputEgressPolicy.SANDBOX
     sandbox_url: Union[Unset, str] = UNSET
     platform_entry: Union[Unset, SandboxPlatformEntry] = UNSET
+    options: Union[Unset, 'SandboxTargetOptions'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -63,6 +81,7 @@ class SandboxTargetInput:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.sandbox_target_options import SandboxTargetOptions
         driver = self.driver.value
 
         hosting = self.hosting.value
@@ -89,6 +108,10 @@ class SandboxTargetInput:
             platform_entry = self.platform_entry.value
 
 
+        options: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.options, Unset):
+            options = self.options.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -110,6 +133,8 @@ class SandboxTargetInput:
             field_dict["sandbox_url"] = sandbox_url
         if platform_entry is not UNSET:
             field_dict["platform_entry"] = platform_entry
+        if options is not UNSET:
+            field_dict["options"] = options
 
         return field_dict
 
@@ -117,6 +142,7 @@ class SandboxTargetInput:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.sandbox_target_options import SandboxTargetOptions
         d = dict(src_dict)
         driver = SandboxTargetInputDriver(d.pop("driver"))
 
@@ -160,6 +186,16 @@ class SandboxTargetInput:
 
 
 
+        _options = d.pop("options", UNSET)
+        options: Union[Unset, SandboxTargetOptions]
+        if isinstance(_options,  Unset):
+            options = UNSET
+        else:
+            options = SandboxTargetOptions.from_dict(_options)
+
+
+
+
         sandbox_target_input = cls(
             driver=driver,
             hosting=hosting,
@@ -171,6 +207,7 @@ class SandboxTargetInput:
             egress_policy=egress_policy,
             sandbox_url=sandbox_url,
             platform_entry=platform_entry,
+            options=options,
         )
 
 

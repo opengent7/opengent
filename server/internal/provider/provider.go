@@ -141,13 +141,38 @@ type Capabilities struct {
 	UserIsolation bool
 	// Nodes 表示目标有节点概念（容量按节点计算）；沙箱平台为 false。
 	Nodes bool
-	// MaxRun 是单次运行上限，0 表示不限；非 0 时控制器在到期前续期。
+	// MaxRun 是单次运行上限，0 表示不限（展示用；到期前的轮换见 plan-m7-sandbox-drivers.md M7-5）。
 	MaxRun      time.Duration
 	Exec        bool
 	PortPreview bool
 	// CustomImage 表示能以平台签发的凭据拉取平台仓库中的租户镜像（自定义镜像，plan 第十节）：节点型目标（Docker、SSH、
 	// K8s）为 true；沙箱平台在核对各平台的私有仓库拉取之前为 false（CI7）。调度侧口径见 domain.TargetSupportsCustomImage。
 	CustomImage bool
+}
+
+// ResourceLimits 是执行目标能承载的单个实例的资源上限（M7-1）：沙箱平台对单个沙箱的 vCPU、内存与磁盘有上限（例如 Daytona
+// 4 vCPU / 8 GiB / 10 GiB），调度器不把超出上限的规格放到该目标。0 表示不限。
+type ResourceLimits struct {
+	MaxCPUMillis   int64 `json:"max_cpu_millis,omitempty"`
+	MaxMemoryBytes int64 `json:"max_memory_bytes,omitempty"`
+	MaxDiskBytes   int64 `json:"max_disk_bytes,omitempty"`
+}
+
+// Tighter 返回两组上限中逐项较严的一组（0 为不限）。
+func (l ResourceLimits) Tighter(o ResourceLimits) ResourceLimits {
+	pick := func(a, b int64) int64 {
+		switch {
+		case a <= 0:
+			return max(b, 0)
+		case b <= 0:
+			return a
+		}
+		return min(a, b)
+	}
+	return ResourceLimits{
+		MaxCPUMillis: pick(l.MaxCPUMillis, o.MaxCPUMillis), MaxMemoryBytes: pick(l.MaxMemoryBytes, o.MaxMemoryBytes),
+		MaxDiskBytes: pick(l.MaxDiskBytes, o.MaxDiskBytes),
+	}
 }
 
 // SandboxCheck 是沙箱平台凭据的连通性与授权校验结果（M2 U5）。错误写入结果，不返回。
@@ -158,6 +183,9 @@ type SandboxCheck struct {
 	CheckedAt  time.Time `json:"checked_at"`
 	// Warnings 是不影响校验结果的提示（例如 platform_entry_private，D-080）。
 	Warnings []string `json:"warnings,omitempty"`
+	// Limits 是校验时从平台账号读到的单个沙箱的资源上限（M7-1；平台不提供时为空）。调度按它与驱动声明的上限中较严的一组
+	// 过滤规格（sandbox.LimitsFor）。
+	Limits *ResourceLimits `json:"limits,omitempty"`
 }
 
 // OK 报告凭据可以使用。

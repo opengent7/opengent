@@ -58,6 +58,8 @@ execd_image = "sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/execd
 [egress]
 image = "opensandbox/egress:v1.1.7"
 readiness_timeout_seconds = 60.0
+# 默认 mode = "dns" 只按 DNS 过滤，直连 IP 不受限制（M7-1 出站负向检查发现）；必须用 dns+nft。
+mode = "dns+nft"
 
 [docker]
 network_mode = "bridge"
@@ -79,6 +81,17 @@ type openSandboxHarness struct {
 	tenantID        string
 	newEnv          func(t *testing.T, instanceID string) map[string]string
 	operationErrors <-chan error
+	// allowed 是实例必须能连上的平台地址（Tunnel Hub），出站隔离检查的正向对照。
+	allowed string
+}
+
+var _ providertest.EgressHarness = (*openSandboxHarness)(nil)
+
+func (h *openSandboxHarness) AllowedAddr() string { return h.allowed }
+
+// ExecAsAgent 实现 providertest.EgressHarness：以 agent（10001）在沙箱容器内执行；测试镜像带 og-egress-probe（M7-1）。
+func (h *openSandboxHarness) ExecAsAgent(ctx context.Context, inst provider.Instance, script string) (string, error) {
+	return h.exec(ctx, inst, "sh", "-c", script)
 }
 
 func (h *openSandboxHarness) Provider() lifecycle.Provider  { return h.p }
@@ -254,7 +267,8 @@ func (h *openSandboxHarness) VerifyRetainedDelete(ctx context.Context, inst prov
 
 // TestOpenSandboxConformance 对本机 Docker 后端的 OpenSandbox 运行 Provider 一致性测试（M2 U6）：以测试用 Runtime 镜像
 // 创建沙箱，实例中的 Runtime Agent 以实例证书经实例主动隧道连入，Dial 经隧道到达其控制端口；暂停后数据保留、恢复后
-// 家目录与 Workspace 完整；不支持的最终清理明确报错并保留命名卷。需要拉取 OpenSandbox 镜像，设置 OPENGENT_TEST_OPENSANDBOX=1 时运行。
+// 家目录与 Workspace 完整；实例内直连元数据、私有地址、未放行的地址与外部 DNS 都被拦截（M7-1 EgressHarness）；不支持的
+// 最终清理明确报错并保留命名卷。需要拉取 OpenSandbox 镜像，设置 OPENGENT_TEST_OPENSANDBOX=1 时运行。
 func TestOpenSandboxConformance(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_OPENSANDBOX") != "1" {
 		t.Skip("set OPENGENT_TEST_OPENSANDBOX=1 to run against a local OpenSandbox (Docker backend)")
@@ -337,10 +351,12 @@ func TestOpenSandboxConformance(t *testing.T) {
 	// 测试用 Runtime 镜像没有 tini，直接以 og-init 为入口。
 	driver := &opensandbox.Driver{Allow: []string{enrollPublic, hubPublic}, Entrypoint: []string{"/opt/opengent/runtime/og-init"}}
 	target := sandbox.Target{ID: ids.New(ids.Target), TenantID: w.tenantA, Driver: "opensandbox", Endpoint: endpoint, APIKey: openSandboxAPIKey}
-	if c := driver.Check(ctx, endpoint, openSandboxAPIKey); !c.OK() {
+	if c := driver.Check(ctx, target); !c.OK() {
 		t.Fatalf("check: %+v", c)
 	}
-	if c := driver.Check(ctx, endpoint, "wrong-key"); c.OK() || c.Authorized {
+	wrong := target
+	wrong.APIKey = "wrong-key"
+	if c := driver.Check(ctx, wrong); c.OK() || c.Authorized {
 		t.Fatalf("check with a wrong key: %+v", c)
 	}
 	operationErrors := make(chan error, 16)
@@ -363,6 +379,7 @@ func TestOpenSandboxConformance(t *testing.T) {
 	}
 	harness := &openSandboxHarness{
 		p: router, driver: driver, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv, operationErrors: operationErrors,
+		allowed: hubPublic,
 	}
 	t.Run("provider conformance", func(t *testing.T) { providertest.Run(t, harness) })
 	t.Run("repeated compute replacement preserves both volumes", func(t *testing.T) {

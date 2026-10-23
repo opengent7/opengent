@@ -5159,7 +5159,8 @@ paths:
       tags: [targets]
       summary: 可用的沙箱平台驱动
       description: |
-        租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式。
+        租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
+        （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
         错误码：`PERMISSION_DENIED`。
       responses:
         "200":
@@ -5172,6 +5173,19 @@ paths:
                 items:
                   - driver: opensandbox
                     hosting: [self-hosted]
+                    capabilities:
+                      persistence: disk
+                      hibernate: pause
+                      egress: tunnel
+                      hosting: self-hosted
+                      user_isolation: true
+                      custom_image: false
+                      max_run_seconds: 0
+                    limits:
+                      max_cpu_millis: 0
+                      max_memory_bytes: 0
+                      max_disk_bytes: 0
+                relay_available: false
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -16070,12 +16084,12 @@ components:
       properties:
         driver:
           type: string
-          enum: [opensandbox, e2b]
-          description: 只接受已通过一致性测试的驱动（`listSandboxDrivers`）
+          enum: [opensandbox, e2b, vercel, daytona]
+          description: "只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`"
         hosting:
           type: string
           enum: [self-hosted, saas]
-          description: "`opensandbox` 只支持 `self-hosted`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理"
+          description: "`opensandbox` 只支持 `self-hosted`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理"
         endpoint:
           type: string
           maxLength: 500
@@ -16107,6 +16121,82 @@ components:
           description: "只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http"
         platform_entry:
           $ref: "#/components/schemas/SandboxPlatformEntry"
+        options:
+          $ref: "#/components/schemas/SandboxTargetOptions"
+
+    SandboxTargetOptions:
+      type: object
+      additionalProperties: false
+      description: |
+        按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
+        - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+        - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+        - `daytona`：`region` 可选（为空时使用组织默认区域）。
+        其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
+      properties:
+        team_id:
+          type: string
+          maxLength: 100
+          description: "`vercel`：Vercel team ID"
+        project_id:
+          type: string
+          maxLength: 100
+          description: "`vercel`：Vercel project ID"
+        region:
+          type: string
+          maxLength: 100
+          description: "`daytona`：Daytona 区域（例如 `us`、`eu`）"
+      example:
+        team_id: team_abc123
+        project_id: prj_def456
+
+    SandboxCapabilities:
+      type: object
+      description: |
+        沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
+        `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
+      required: [persistence, hibernate, egress, hosting, user_isolation, custom_image, max_run_seconds]
+      properties:
+        persistence:
+          type: string
+          enum: [disk, pause, snapshot]
+          description: 停止后数据保存在哪里：持久卷、平台暂停、平台快照
+        hibernate:
+          type: string
+          enum: [pause, stop]
+          description: 休眠是平台暂停（保留进程与内存）还是停止（唤醒为冷启动）
+        egress:
+          type: string
+          enum: [proxy, tunnel, platform, none]
+          description: 出站方式（沙箱目标目前固定为 `tunnel`：经实例主动隧道交给 Gateway）
+        hosting:
+          type: string
+          description: "`self-hosted` / `saas`；驱动没有默认托管方式时为空"
+        user_isolation:
+          type: boolean
+          description: 能否以 root 启动 og-init 并切换到 og-runtime / agent；为 false 时不能注入租户 / 项目级密钥
+        custom_image:
+          type: boolean
+          description: 能否拉取平台仓库中的租户自定义镜像
+        max_run_seconds:
+          type: integer
+          format: int64
+          description: 平台的单次运行上限（秒），0 表示不限
+
+    SandboxResourceLimits:
+      type: object
+      description: 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
+      required: [max_cpu_millis, max_memory_bytes, max_disk_bytes]
+      properties:
+        max_cpu_millis:
+          type: integer
+          format: int64
+        max_memory_bytes:
+          type: integer
+          format: int64
+        max_disk_bytes:
+          type: integer
+          format: int64
 
     SandboxPlatformEntry:
       type: string
@@ -16116,11 +16206,17 @@ components:
 
     SandboxTargetConfig:
       type: object
-      required: [driver, hosting, endpoint, region, data_processor, max_concurrency, running_instances, key_last4, egress_policy, platform_entry, relay_available, instances_on_other_entry]
+      required: [driver, hosting, endpoint, region, data_processor, max_concurrency, running_instances, key_last4, egress_policy, platform_entry, relay_available, instances_on_other_entry, options, capabilities, limits]
       properties:
         driver:
           type: string
-          enum: [opensandbox, e2b]
+          enum: [opensandbox, e2b, vercel, daytona]
+        options:
+          $ref: "#/components/schemas/SandboxTargetOptions"
+        capabilities:
+          $ref: "#/components/schemas/SandboxCapabilities"
+        limits:
+          $ref: "#/components/schemas/SandboxResourceLimits"
         hosting:
           type: string
           enum: [self-hosted, saas]
@@ -16204,6 +16300,8 @@ components:
         checked_at:
           type: string
           format: date-time
+        limits:
+          $ref: "#/components/schemas/SandboxResourceLimits"
 
     SandboxCredentialInput:
       type: object
@@ -16229,11 +16327,15 @@ components:
 
     SandboxDriver:
       type: object
-      required: [driver, hosting]
+      required: [driver, hosting, capabilities, limits]
       properties:
         driver:
           type: string
-          enum: [opensandbox, e2b]
+          enum: [opensandbox, e2b, vercel, daytona]
+        capabilities:
+          $ref: "#/components/schemas/SandboxCapabilities"
+        limits:
+          $ref: "#/components/schemas/SandboxResourceLimits"
         hosting:
           type: array
           items:

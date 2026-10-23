@@ -175,8 +175,8 @@ ORDER BY t.id;
 
 -- name: InsertTargetSandboxConfig :one
 INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by,
-                                    sandbox_url, egress_policy, platform_entry)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                                    sandbox_url, egress_policy, platform_entry, options)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING *;
 
 -- name: GetTargetSandboxConfig :one
@@ -219,8 +219,9 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = sqlc.arg('target_id') AN
 SELECT p.allow_saas_sandbox FROM tenants t JOIN plans p ON p.id = t.plan_id WHERE t.id = $1;
 
 -- name: ListSchedulableSandboxTargets :many
--- 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）。
-SELECT c.target_id, c.max_concurrency, c.healthy,
+-- 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）；驱动、托管方式、选项与
+-- 最近一次校验结果用于计算单实例资源上限（M7-1）。
+SELECT c.target_id, c.max_concurrency, c.healthy, c.driver, c.hosting, c.options, c.check_result,
        (SELECT count(*) FROM agent_instances i
         WHERE i.tenant_id = c.tenant_id AND i.target_id = c.target_id AND i.state = ANY(sqlc.arg('running_states')::text[]))::bigint AS running
 FROM target_sandbox_configs c

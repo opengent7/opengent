@@ -21,7 +21,10 @@ from ..models.sandbox_target_config_hosting import SandboxTargetConfigHosting
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.sandbox_capabilities import SandboxCapabilities
   from ..models.sandbox_check import SandboxCheck
+  from ..models.sandbox_resource_limits import SandboxResourceLimits
+  from ..models.sandbox_target_options import SandboxTargetOptions
   from ..models.sandbox_template import SandboxTemplate
 
 
@@ -37,6 +40,17 @@ class SandboxTargetConfig:
     """ 
         Attributes:
             driver (SandboxTargetConfigDriver):
+            options (SandboxTargetOptions): 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100
+                个字母、数字、`_`、`.` 或 `-`。
+                - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+                - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+                - `daytona`：`region` 可选（为空时使用组织默认区域）。
+                其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
+                 Example: {'team_id': 'team_abc123', 'project_id': 'prj_def456'}.
+            capabilities (SandboxCapabilities): 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
+                `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
+            limits (SandboxResourceLimits): 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因
+                `NO_CAPACITY`，消息写明超出的项）
             hosting (SandboxTargetConfigHosting):
             endpoint (str):
             region (str):
@@ -57,6 +71,9 @@ class SandboxTargetConfig:
      """
 
     driver: SandboxTargetConfigDriver
+    options: 'SandboxTargetOptions'
+    capabilities: 'SandboxCapabilities'
+    limits: 'SandboxResourceLimits'
     hosting: SandboxTargetConfigHosting
     endpoint: str
     region: str
@@ -78,9 +95,18 @@ class SandboxTargetConfig:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.sandbox_capabilities import SandboxCapabilities
         from ..models.sandbox_check import SandboxCheck
+        from ..models.sandbox_resource_limits import SandboxResourceLimits
+        from ..models.sandbox_target_options import SandboxTargetOptions
         from ..models.sandbox_template import SandboxTemplate
         driver = self.driver.value
+
+        options = self.options.to_dict()
+
+        capabilities = self.capabilities.to_dict()
+
+        limits = self.limits.to_dict()
 
         hosting = self.hosting.value
 
@@ -124,6 +150,9 @@ class SandboxTargetConfig:
         field_dict.update(self.additional_properties)
         field_dict.update({
             "driver": driver,
+            "options": options,
+            "capabilities": capabilities,
+            "limits": limits,
             "hosting": hosting,
             "endpoint": endpoint,
             "region": region,
@@ -149,10 +178,28 @@ class SandboxTargetConfig:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.sandbox_capabilities import SandboxCapabilities
         from ..models.sandbox_check import SandboxCheck
+        from ..models.sandbox_resource_limits import SandboxResourceLimits
+        from ..models.sandbox_target_options import SandboxTargetOptions
         from ..models.sandbox_template import SandboxTemplate
         d = dict(src_dict)
         driver = SandboxTargetConfigDriver(d.pop("driver"))
+
+
+
+
+        options = SandboxTargetOptions.from_dict(d.pop("options"))
+
+
+
+
+        capabilities = SandboxCapabilities.from_dict(d.pop("capabilities"))
+
+
+
+
+        limits = SandboxResourceLimits.from_dict(d.pop("limits"))
 
 
 
@@ -212,6 +259,9 @@ class SandboxTargetConfig:
 
         sandbox_target_config = cls(
             driver=driver,
+            options=options,
+            capabilities=capabilities,
+            limits=limits,
             hosting=hosting,
             endpoint=endpoint,
             region=region,

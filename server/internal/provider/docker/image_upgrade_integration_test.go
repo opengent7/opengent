@@ -52,8 +52,10 @@ func TestCustomImageUpgradeKeepsVolumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := execExitCode(t, p, first.Container.ID, []string{"sh", "-c",
-		"grep -q v1 /image-version && echo keep > /home/agent/data && echo ws > /workspace/data"}); code != 0 {
+	if code := execExitCode(t, p, first.Container.ID, []string{
+		"sh", "-c",
+		"grep -q v1 /image-version && echo keep > /home/agent/data && echo ws > /workspace/data",
+	}); code != 0 {
 		t.Fatalf("write data on v1: exit %d", code)
 	}
 
@@ -68,8 +70,10 @@ func TestCustomImageUpgradeKeepsVolumes(t *testing.T) {
 	if second.Container.ID == first.Container.ID || second.Container.Config.Image != v2 {
 		t.Fatalf("the image change must recreate the container: %s -> %s (%s)", first.Container.ID, second.Container.ID, second.Container.Config.Image)
 	}
-	if code := execExitCode(t, p, second.Container.ID, []string{"sh", "-c",
-		"grep -q v2 /image-version && grep -q keep /home/agent/data && grep -q ws /workspace/data"}); code != 0 {
+	if code := execExitCode(t, p, second.Container.ID, []string{
+		"sh", "-c",
+		"grep -q v2 /image-version && grep -q keep /home/agent/data && grep -q ws /workspace/data",
+	}); code != 0 {
 		t.Fatalf("persistent volumes must survive the image change: exit %d", code)
 	}
 

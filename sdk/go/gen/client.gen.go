@@ -3768,6 +3768,69 @@ func (e SSOProtocol) Valid() bool {
 	}
 }
 
+// Defines values for SandboxCapabilitiesEgress.
+const (
+	SandboxCapabilitiesEgressNone     SandboxCapabilitiesEgress = "none"
+	SandboxCapabilitiesEgressPlatform SandboxCapabilitiesEgress = "platform"
+	SandboxCapabilitiesEgressProxy    SandboxCapabilitiesEgress = "proxy"
+	SandboxCapabilitiesEgressTunnel   SandboxCapabilitiesEgress = "tunnel"
+)
+
+// Valid indicates whether the value is a known member of the SandboxCapabilitiesEgress enum.
+func (e SandboxCapabilitiesEgress) Valid() bool {
+	switch e {
+	case SandboxCapabilitiesEgressNone:
+		return true
+	case SandboxCapabilitiesEgressPlatform:
+		return true
+	case SandboxCapabilitiesEgressProxy:
+		return true
+	case SandboxCapabilitiesEgressTunnel:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SandboxCapabilitiesHibernate.
+const (
+	SandboxCapabilitiesHibernatePause SandboxCapabilitiesHibernate = "pause"
+	SandboxCapabilitiesHibernateStop  SandboxCapabilitiesHibernate = "stop"
+)
+
+// Valid indicates whether the value is a known member of the SandboxCapabilitiesHibernate enum.
+func (e SandboxCapabilitiesHibernate) Valid() bool {
+	switch e {
+	case SandboxCapabilitiesHibernatePause:
+		return true
+	case SandboxCapabilitiesHibernateStop:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SandboxCapabilitiesPersistence.
+const (
+	SandboxCapabilitiesPersistenceDisk     SandboxCapabilitiesPersistence = "disk"
+	SandboxCapabilitiesPersistencePause    SandboxCapabilitiesPersistence = "pause"
+	SandboxCapabilitiesPersistenceSnapshot SandboxCapabilitiesPersistence = "snapshot"
+)
+
+// Valid indicates whether the value is a known member of the SandboxCapabilitiesPersistence enum.
+func (e SandboxCapabilitiesPersistence) Valid() bool {
+	switch e {
+	case SandboxCapabilitiesPersistenceDisk:
+		return true
+	case SandboxCapabilitiesPersistencePause:
+		return true
+	case SandboxCapabilitiesPersistenceSnapshot:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SandboxCheckWarnings.
 const (
 	PlatformEntryPrivate SandboxCheckWarnings = "platform_entry_private"
@@ -3785,16 +3848,22 @@ func (e SandboxCheckWarnings) Valid() bool {
 
 // Defines values for SandboxDriverDriver.
 const (
+	SandboxDriverDriverDaytona     SandboxDriverDriver = "daytona"
 	SandboxDriverDriverE2b         SandboxDriverDriver = "e2b"
 	SandboxDriverDriverOpensandbox SandboxDriverDriver = "opensandbox"
+	SandboxDriverDriverVercel      SandboxDriverDriver = "vercel"
 )
 
 // Valid indicates whether the value is a known member of the SandboxDriverDriver enum.
 func (e SandboxDriverDriver) Valid() bool {
 	switch e {
+	case SandboxDriverDriverDaytona:
+		return true
 	case SandboxDriverDriverE2b:
 		return true
 	case SandboxDriverDriverOpensandbox:
+		return true
+	case SandboxDriverDriverVercel:
 		return true
 	default:
 		return false
@@ -3839,16 +3908,22 @@ func (e SandboxPlatformEntry) Valid() bool {
 
 // Defines values for SandboxTargetConfigDriver.
 const (
+	SandboxTargetConfigDriverDaytona     SandboxTargetConfigDriver = "daytona"
 	SandboxTargetConfigDriverE2b         SandboxTargetConfigDriver = "e2b"
 	SandboxTargetConfigDriverOpensandbox SandboxTargetConfigDriver = "opensandbox"
+	SandboxTargetConfigDriverVercel      SandboxTargetConfigDriver = "vercel"
 )
 
 // Valid indicates whether the value is a known member of the SandboxTargetConfigDriver enum.
 func (e SandboxTargetConfigDriver) Valid() bool {
 	switch e {
+	case SandboxTargetConfigDriverDaytona:
+		return true
 	case SandboxTargetConfigDriverE2b:
 		return true
 	case SandboxTargetConfigDriverOpensandbox:
+		return true
+	case SandboxTargetConfigDriverVercel:
 		return true
 	default:
 		return false
@@ -3893,16 +3968,22 @@ func (e SandboxTargetConfigHosting) Valid() bool {
 
 // Defines values for SandboxTargetInputDriver.
 const (
+	SandboxTargetInputDriverDaytona     SandboxTargetInputDriver = "daytona"
 	SandboxTargetInputDriverE2b         SandboxTargetInputDriver = "e2b"
 	SandboxTargetInputDriverOpensandbox SandboxTargetInputDriver = "opensandbox"
+	SandboxTargetInputDriverVercel      SandboxTargetInputDriver = "vercel"
 )
 
 // Valid indicates whether the value is a known member of the SandboxTargetInputDriver enum.
 func (e SandboxTargetInputDriver) Valid() bool {
 	switch e {
+	case SandboxTargetInputDriverDaytona:
+		return true
 	case SandboxTargetInputDriverE2b:
 		return true
 	case SandboxTargetInputDriverOpensandbox:
+		return true
+	case SandboxTargetInputDriverVercel:
 		return true
 	default:
 		return false
@@ -9643,13 +9724,50 @@ type SSOTestResult struct {
 	Ok                    bool    `json:"ok"`
 }
 
+// SandboxCapabilities 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
+// `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
+type SandboxCapabilities struct {
+	// CustomImage 能否拉取平台仓库中的租户自定义镜像
+	CustomImage bool `json:"custom_image"`
+
+	// Egress 出站方式（沙箱目标目前固定为 `tunnel`：经实例主动隧道交给 Gateway）
+	Egress SandboxCapabilitiesEgress `json:"egress"`
+
+	// Hibernate 休眠是平台暂停（保留进程与内存）还是停止（唤醒为冷启动）
+	Hibernate SandboxCapabilitiesHibernate `json:"hibernate"`
+
+	// Hosting `self-hosted` / `saas`；驱动没有默认托管方式时为空
+	Hosting string `json:"hosting"`
+
+	// MaxRunSeconds 平台的单次运行上限（秒），0 表示不限
+	MaxRunSeconds int64 `json:"max_run_seconds"`
+
+	// Persistence 停止后数据保存在哪里：持久卷、平台暂停、平台快照
+	Persistence SandboxCapabilitiesPersistence `json:"persistence"`
+
+	// UserIsolation 能否以 root 启动 og-init 并切换到 og-runtime / agent；为 false 时不能注入租户 / 项目级密钥
+	UserIsolation bool `json:"user_isolation"`
+}
+
+// SandboxCapabilitiesEgress 出站方式（沙箱目标目前固定为 `tunnel`：经实例主动隧道交给 Gateway）
+type SandboxCapabilitiesEgress string
+
+// SandboxCapabilitiesHibernate 休眠是平台暂停（保留进程与内存）还是停止（唤醒为冷启动）
+type SandboxCapabilitiesHibernate string
+
+// SandboxCapabilitiesPersistence 停止后数据保存在哪里：持久卷、平台暂停、平台快照
+type SandboxCapabilitiesPersistence string
+
 // SandboxCheck defines model for SandboxCheck.
 type SandboxCheck struct {
 	Authorized bool      `json:"authorized"`
 	CheckedAt  time.Time `json:"checked_at"`
 	Error      *string   `json:"error,omitempty"`
-	Ok         bool      `json:"ok"`
-	Reachable  bool      `json:"reachable"`
+
+	// Limits 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
+	Limits    *SandboxResourceLimits `json:"limits,omitempty"`
+	Ok        bool                   `json:"ok"`
+	Reachable bool                   `json:"reachable"`
 
 	// Warnings 不影响 `ok` 的提示。`platform_entry_private`：`e2b` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云会拒绝沙箱访问），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口
 	Warnings *[]SandboxCheckWarnings `json:"warnings,omitempty"`
@@ -9672,10 +9790,16 @@ type SandboxCredentialInput struct {
 
 // SandboxDriver defines model for SandboxDriver.
 type SandboxDriver struct {
-	Driver SandboxDriverDriver `json:"driver"`
+	// Capabilities 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
+	// `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
+	Capabilities SandboxCapabilities `json:"capabilities"`
+	Driver       SandboxDriverDriver `json:"driver"`
 
 	// Hosting 该驱动支持、且当前租户可以使用的托管方式（套餐未开放时不含 saas）
 	Hosting []SandboxDriverHosting `json:"hosting"`
+
+	// Limits 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
+	Limits SandboxResourceLimits `json:"limits"`
 }
 
 // SandboxDriverDriver defines model for SandboxDriver.Driver.
@@ -9695,8 +9819,18 @@ type SandboxDriverList struct {
 // SandboxPlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
 type SandboxPlatformEntry string
 
+// SandboxResourceLimits 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
+type SandboxResourceLimits struct {
+	MaxCpuMillis   int64 `json:"max_cpu_millis"`
+	MaxDiskBytes   int64 `json:"max_disk_bytes"`
+	MaxMemoryBytes int64 `json:"max_memory_bytes"`
+}
+
 // SandboxTargetConfig defines model for SandboxTargetConfig.
 type SandboxTargetConfig struct {
+	// Capabilities 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
+	// `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
+	Capabilities  SandboxCapabilities       `json:"capabilities"`
 	Check         *SandboxCheck             `json:"check,omitempty"`
 	DataProcessor string                    `json:"data_processor"`
 	Driver        SandboxTargetConfigDriver `json:"driver"`
@@ -9710,8 +9844,18 @@ type SandboxTargetConfig struct {
 	InstancesOnOtherEntry int `json:"instances_on_other_entry"`
 
 	// KeyLast4 API Key 末 4 位；空表示尚未填写
-	KeyLast4       string `json:"key_last4"`
-	MaxConcurrency int    `json:"max_concurrency"`
+	KeyLast4 string `json:"key_last4"`
+
+	// Limits 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
+	Limits         SandboxResourceLimits `json:"limits"`
+	MaxConcurrency int                   `json:"max_concurrency"`
+
+	// Options 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
+	// - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+	// - `daytona`：`region` 可选（为空时使用组织默认区域）。
+	// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
+	Options SandboxTargetOptions `json:"options"`
 
 	// PlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
 	PlatformEntry SandboxPlatformEntry `json:"platform_entry"`
@@ -9747,7 +9891,7 @@ type SandboxTargetInput struct {
 	// DataProcessor 数据处理方（`saas` 必填）
 	DataProcessor *string `json:"data_processor,omitempty"`
 
-	// Driver 只接受已通过一致性测试的驱动（`listSandboxDrivers`）
+	// Driver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
 	Driver SandboxTargetInputDriver `json:"driver"`
 
 	// EgressPolicy 实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
@@ -9756,11 +9900,18 @@ type SandboxTargetInput struct {
 	// Endpoint 平台 API 地址（http(s) URL）
 	Endpoint string `json:"endpoint"`
 
-	// Hosting `opensandbox` 只支持 `self-hosted`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
+	// Hosting `opensandbox` 只支持 `self-hosted`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
 	Hosting SandboxTargetInputHosting `json:"hosting"`
 
 	// MaxConcurrency 平台账号的并发限额（同时占用计算资源的实例数上限，调度按它计算容量）
 	MaxConcurrency int `json:"max_concurrency"`
+
+	// Options 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
+	// - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+	// - `daytona`：`region` 可选（为空时使用组织默认区域）。
+	// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
+	Options *SandboxTargetOptions `json:"options,omitempty"`
 
 	// PlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
 	PlatformEntry *SandboxPlatformEntry `json:"platform_entry,omitempty"`
@@ -9772,14 +9923,30 @@ type SandboxTargetInput struct {
 	SandboxUrl *string `json:"sandbox_url,omitempty"`
 }
 
-// SandboxTargetInputDriver 只接受已通过一致性测试的驱动（`listSandboxDrivers`）
+// SandboxTargetInputDriver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
 type SandboxTargetInputDriver string
 
 // SandboxTargetInputEgressPolicy 实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
 type SandboxTargetInputEgressPolicy string
 
-// SandboxTargetInputHosting `opensandbox` 只支持 `self-hosted`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
+// SandboxTargetInputHosting `opensandbox` 只支持 `self-hosted`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
 type SandboxTargetInputHosting string
+
+// SandboxTargetOptions 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
+// - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）。
+// - `daytona`：`region` 可选（为空时使用组织默认区域）。
+// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
+type SandboxTargetOptions struct {
+	// ProjectId `vercel`：Vercel project ID
+	ProjectId *string `json:"project_id,omitempty"`
+
+	// Region `daytona`：Daytona 区域（例如 `us`、`eu`）
+	Region *string `json:"region,omitempty"`
+
+	// TeamId `vercel`：Vercel team ID
+	TeamId *string `json:"team_id,omitempty"`
+}
 
 // SandboxTemplate defines model for SandboxTemplate.
 type SandboxTemplate struct {
@@ -16947,7 +17114,8 @@ type ClientInterface interface {
 
 	// ListSandboxDrivers 可用的沙箱平台驱动
 	//
-	// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式。
+	// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
+	// （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
 	// 错误码：`PERMISSION_DENIED`。
 	//
 	// Corresponds with GET /sandbox-drivers (the `ListSandboxDrivers` operationId).
@@ -24374,7 +24542,8 @@ func (c *Client) VerifyRuntime(ctx context.Context, runtimeVersion string, param
 
 // ListSandboxDrivers 可用的沙箱平台驱动
 //
-// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式。
+// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
+// （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
 // 错误码：`PERMISSION_DENIED`。
 //
 // Corresponds with GET /sandbox-drivers (the `ListSandboxDrivers` operationId).
@@ -49972,7 +50141,8 @@ type ClientWithResponsesInterface interface {
 
 	// ListSandboxDriversWithResponse 可用的沙箱平台驱动
 	//
-	// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式。
+	// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
+	// （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
 	// 错误码：`PERMISSION_DENIED`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -78209,7 +78379,8 @@ func (c *ClientWithResponses) VerifyRuntimeWithResponse(ctx context.Context, run
 
 // ListSandboxDriversWithResponse 可用的沙箱平台驱动
 //
-// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式。
+// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
+// （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
 // 错误码：`PERMISSION_DENIED`。
 //
 // Returns a wrapper object for the known response body format(s).

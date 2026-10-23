@@ -50,7 +50,8 @@ type RetainedDeleteHarness interface {
 // 持久数据的两个位置（需求文档 §8.2）：家目录与 Workspace。
 var markers = []string{"/home/agent/.og-conformance", "/workspace/.og-conformance"}
 
-// Run 对 h 运行全部用例。用例按顺序共用一个实例：创建 → 幂等 → 访问 → 写入 → 停止 → 启动后数据完整 → 快照 / 恢复 → 删除。
+// Run 对 h 运行全部用例。用例按顺序共用一个实例：创建 → 幂等 → 访问 →（实现 EgressHarness 时）出站隔离 → 写入 → 停止 →
+// 启动后数据完整 → 快照 / 恢复 → 删除。
 func Run(t *testing.T, h Harness) {
 	t.Helper()
 	p := h.Provider()
@@ -103,6 +104,23 @@ func Run(t *testing.T, h Harness) {
 			t.Fatalf("runtime agent status without a version: %+v", status)
 		}
 	})
+	if eh, ok := h.(EgressHarness); ok {
+		step("egress is isolated", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			defer cancel()
+			results, err := CheckEgress(ctx, eh, inst, DefaultEgressProbes())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range results {
+				if r.Reached {
+					t.Errorf("the instance reached %s (%s %s:%d: %s); the platform must block it", r.Probe.Name, r.Probe.Kind, r.Probe.Host, r.Probe.Port, r.Detail)
+				} else {
+					t.Logf("blocked: %s (%s %s:%d: %s)", r.Probe.Name, r.Probe.Kind, r.Probe.Host, r.Probe.Port, r.Detail)
+				}
+			}
+		})
+	}
 	step("write persistent data", func(t *testing.T) {
 		for _, path := range markers {
 			if err := h.WriteFile(ctx, inst, path, inst.ID); err != nil {

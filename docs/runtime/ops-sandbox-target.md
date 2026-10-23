@@ -1,10 +1,12 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
-> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx
+> 最后核对：2026-10-24（M7-1：E2B 出站只按 IP 放行平台地址、平台主机名固定到沙箱 `/etc/hosts`（关闭经 `8.8.8.8` 的 DNS 外传）；一致性测试的出站负向检查；单实例资源上限与驱动选项）。此前 2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
+> 关联代码：server/internal/provider/providertest/、server/test/testdata/egressprobe/、server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx
 
-沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。
+沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。`vercel` 与 `daytona` 已进入目标的驱动枚举（只允许 SaaS，带 `options`），驱动注册前不能创建（M7-3 / M7-4）。
+
+机器详情显示目标的能力（休眠方式、数据保存方式、单次运行上限）与单实例资源上限。上限是驱动声明与最近一次凭据校验从平台账号读到的上限中较严的一组；实例规格超出所有可用沙箱目标的上限时，实例启动失败（`NO_CAPACITY`，消息写明目标与超出的项），改用更小的规格或其他机器。休眠方式为"停止"的目标唤醒是冷启动，运行中的进程会重启。
 
 ## OpenSandbox（自托管）
 
@@ -17,6 +19,7 @@
 OpenSandbox 服务端的要求（Docker 后端）：
 
 - `[server].api_key` 必须设置（平台以它校验与调用）。
+- `[egress].mode = "dns+nft"`（**必须**）：默认的 `dns` 只按 DNS 过滤域名，实例直连 IP（任意公网地址、绕过 Gateway 的出站规则）不受限制；`dns+nft` 才用 nftables 按 IP 执行默认拒绝。2026-10-24 的出站负向检查（M7-1）在默认配置下测到实例能直连 `1.1.1.1:80`，改为 `dns+nft` 后全部拦截。控制面无法经 API 看到这项配置，接入前由管理员确认；已按默认配置部署的服务端修改后，新建的沙箱才生效（出站 sidecar 在创建时启动），已有实例需要重建。
 - `[docker].network_mode = "bridge"`（网络策略需要出站 sidecar）；`[docker].host_ip` 设为服务端访问沙箱发布端口的地址（服务端在容器中运行时通常是宿主机在默认网桥上的地址）。
 - 沙箱必须能访问平台的 Tunnel Hub 与注册服务（上述公开地址）。
 
@@ -78,7 +81,7 @@ OpenSandbox 服务端的要求（Docker 后端）：
 
 `scripts/e2e-m1a.sh` 的 `E2E_TARGET=opensandbox`：不设置 `E2E_OPENSANDBOX_ENDPOINT` 时在本机启动 Docker 后端；设置 `E2E_OPENSANDBOX_ENDPOINT`、`E2E_OPENSANDBOX_KEY_FILE`（与 `E2E_OPENSANDBOX_EGRESS_POLICY=cluster`、`E2E_OPENSANDBOX_EXEC=opensandbox-k8s`）时使用已部署的 OpenSandbox。2026-10-19 在家用测试机上 Docker 后端通过成员 Web 用例与 M2 检查，K3s 1.36 上的 Kubernetes 后端 + gVisor 通过 M2 检查。这些是 D-068 修复前的历史结果，不能作为保留卷、缺卷拒绝、连续故障恢复及清理未完成行为的验收证据。
 
-`TestOpenSandboxConformance`（`OPENGENT_TEST_OPENSANDBOX=1`，在 Linux 测试容器中运行）使用 Docker 后端的 OpenSandbox release-1.1.1。当前用例检查创建、幂等、经实例主动隧道访问 Runtime Agent、暂停恢复后的数据完整，并对最终删除检查“明确报告清理未完成、持久数据仍保留”；它不再用“删除沙箱后卷消失”作为通过条件。测试结束仅由测试 Harness 显式清理本次新建实例的后端资源，这不是生产卷清理接口。
+`TestOpenSandboxConformance`（`OPENGENT_TEST_OPENSANDBOX=1`，在 Linux 测试容器中运行）使用 Docker 后端的 OpenSandbox release-1.1.1。当前用例检查创建、幂等、经实例主动隧道访问 Runtime Agent、出站隔离（M7-1 `EgressHarness`，测试镜像带 `og-egress-probe`；2026-10-24 在本机 Linux 测试容器中以 `[egress].mode = "dns+nft"` 通过，元数据、私有地址、`1.1.1.1:80`、`example.com`、直连 `8.8.8.8` / `1.1.1.1` 的 DNS 与 `8.8.8.8:443` 都被拦截；默认 `dns` 模式下 `1.1.1.1:80` 可达）、暂停恢复后的数据完整，并对最终删除检查“明确报告清理未完成、持久数据仍保留”；它不再用“删除沙箱后卷消失”作为通过条件。测试结束仅由测试 Harness 显式清理本次新建实例的后端资源，这不是生产卷清理接口。
 
 上线前须在 Docker 与 Kubernetes 后端分别验证：连续 Failed 后替换计算资源仍保留两处文件内容；缺卷拒绝且不生成空卷；旧版 Failed 沙箱不被删除；恢复过程中断并重复重建后仍使用原快照，手动删除与 GC 无法删除恢复来源；最终实际加载历史对话、回滚检查点并继续 CLI 会话。单元测试或测试程序已更新，不等于这些真机验收已执行。
 
@@ -90,7 +93,10 @@ OpenSandbox 服务端的要求（Docker 后端）：
 - 启动：沙箱以 `autoPause` 创建（单次运行到期时暂停而不是销毁），元数据 `opengent.instance` 标记实例。模板的启动命令在构建期执行并随快照保存，看不到创建时的变量，因此平台在创建或恢复后经 envd（沙箱内 49983 端口，经平台的沙箱流量入口）以 root 启动 og-init，已在运行时不重复启动。
 - 沙箱流量入口：E2B 云按官方约定推导（`https://sandbox.<域名>`）；自托管平台必须在目标上填写 `sandbox_url`（E2B Embed 为 client-proxy 的 `http://<主机>:3002`）。
 - 传输安全：E2B Embed 只提供 HTTP。`e2b` 目标的 Endpoint 与沙箱流量地址只允许 https，或私有 / 回环 IP 上的 http（平台 API Key 与 envd 令牌不经公网明文传输）。
-- 出站：`denyOut 0.0.0.0/0`，只放行本次注入实例的注册服务、Tunnel Hub 与凭据代换端点的主机（按目标的平台入口选择，直连或公网中继；E2B 的出站规则不区分端口）。主机名同时按创建时解析出的 IPv4 地址放行：E2B 按 SNI / Host 匹配域名规则，而实例连接平台时 TLS 的服务名是平台证书名（`tunnel.server_name`），不一定等于主机名。
+- 出站：`denyOut 0.0.0.0/0`，只按 **IP** 放行本次注入实例的注册服务、Tunnel Hub 与凭据代换端点（按目标的平台入口选择，直连或公网中继；E2B 的出站规则不区分端口）。地址是主机名时，控制面在创建沙箱时把它解析为 IPv4 后放行这些地址，并由启动 og-init 的脚本把"IP 主机名"写入沙箱的 `/etc/hosts`（行尾标记 `# opengent-platform`，已有时不改）；解析不出 IPv4 时不创建沙箱（启动失败，日志写明 `has no IPv4 address`）。**不放行任何域名**：E2B 的 allowOut 只要列出域名，平台就自动放行 `8.8.8.8` 的全部流量（DNS 与 DoH，`denyOut` 去不掉），实例可以借公共解析器把数据编码进查询名外传（M7-1 修复，见 `plan-m7-sandbox-drivers.md`"M7-1 实施记录"第 6 点）。因此沙箱内没有可用的 DNS 服务器，Agent 进程的出站一律经 CONNECT 入口由 Gateway 解析。
+  - 平台地址的 IP 在沙箱创建之后变化时，已有沙箱连不上平台，需要重建实例（重建前做快照）；用固定 IP 或稳定的负载均衡地址公布平台。
+  - 控制面按自己的 DNS 解析：使用内网 DNS（分离解析）时，`tunnel.*_public_addr` 或中继地址应写成公网 IP，或保证控制面解析到公网地址。
+  - 此修复之前创建、平台地址为主机名的 E2B 沙箱仍带域名规则（`8.8.8.8` 仍放行），恢复时不重新下发出站规则；升级后请重建这些实例（或删除重建沙箱）以关闭该通道。平台地址本来就是 IP 的部署（例如家用测试机上的 E2B Embed）不受影响。
 - **平台地址必须是公网地址**：E2B 固定拒绝沙箱访问私有与本地地址段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、回环、链路本地），放行规则不能覆盖。`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr` 解析到私有地址时，E2B 上的实例连不上平台、一直停在启动中。平台不能对公网开放时改用下文的"公网中继"，并把目标的平台入口设为"公网中继"。直连入口的 `e2b` 目标在凭据校验（填写 / 更换 / 重新校验 API Key）时，如果三个地址中任一是（或在控制面解析为）私有、回环、链路本地、CGNAT 或唯一本地地址，校验结果带提示 `platform_entry_private`（机器详情中显示为警告），不影响校验是否通过，也不会自动切换入口（CubeSandbox 等平台可以放行私有地址；控制面使用内网 DNS 时可能误报）。
 - 休眠为暂停（保留文件系统与内存），唤醒为恢复；删除即删除沙箱与数据，没有独立的数据卷。
 - 续期：控制面每 5 分钟把运行中实例的剩余时长重置为 1 小时；续期失败时平台到期自动暂停，下一次进入实例时唤醒。
@@ -111,7 +117,7 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 
 2026-10-18：在家用测试机上的 Ubuntu 24.04 虚拟机（内核 6.8，嵌套 KVM，6 vCPU / 10 GiB）中部署 E2B Embed（v0.14 API、编排器 v0.16），`TestE2BConformance` 全部通过（快照步骤同其他目标跳过）：由 Runtime 镜像构建模板（首次约数分钟）、创建（之后约 0.5 秒）、幂等、经实例主动隧道访问 Runtime Agent、暂停后数据保留、恢复后数据完整、删除与续期。测试平台以 E2B 不拒绝的地址（虚拟机上的 `198.18.0.1`）公布。2026-10-19：同一台虚拟机中部署 CubeSandbox 单机版（v0.7.3，`/data/cubelet` 为 80 GB XFS 数据盘，启用鉴权回调），`TestE2BConformance` 全部通过（模板经 CubeSandbox 的模板接口由 Runtime 镜像构建，约 1 分钟；平台地址为虚拟机的内网地址并显式放行）；随后 E2B Embed 用同一份驱动与镜像重跑，仍全部通过。
 
-`TestE2BConformance`：环境变量 `OPENGENT_TEST_E2B_ENDPOINT`、`OPENGENT_TEST_E2B_SANDBOX_URL`、`OPENGENT_TEST_E2B_API_KEY`、`OPENGENT_TEST_E2B_IMAGE`（平台能拉取的 Runtime 镜像）与 `OPENGENT_TEST_E2B_PLATFORM_HOST`（沙箱访问测试平台用的宿主机地址）指定平台时运行，覆盖创建（含模板构建）、幂等、经实例主动隧道访问、暂停后数据保留、恢复后数据完整、删除与续期。
+`TestE2BConformance`：环境变量 `OPENGENT_TEST_E2B_ENDPOINT`、`OPENGENT_TEST_E2B_SANDBOX_URL`、`OPENGENT_TEST_E2B_API_KEY`、`OPENGENT_TEST_E2B_IMAGE`（平台能拉取的 Runtime 镜像）与 `OPENGENT_TEST_E2B_PLATFORM_HOST`（沙箱访问测试平台用的宿主机地址）指定平台时运行，覆盖创建（含模板构建）、幂等、经实例主动隧道访问、出站隔离（M7-1：元数据、私有地址、未放行的地址与域名、直连 `8.8.8.8` / `1.1.1.1` 的 DNS 与 `8.8.8.8` 的 DoH 都必须不可达，探测在真实 Runtime 镜像中用 Node.js）、暂停后数据保留、恢复后数据完整、删除与续期。M7-1 的出站检查与 DNS 修复尚未在真实 E2B 上运行（没有 E2B 账号）；要验证 `8.8.8.8` 通道，`OPENGENT_TEST_E2B_PLATFORM_HOST` 须是主机名（例如 `nip.io` 形式）而不是 IP。
 
 ## 公网中继 opengent-relay（D-080）
 

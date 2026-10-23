@@ -44,9 +44,19 @@ type e2bHarness struct {
 	image    string
 	tenantID string
 	newEnv   func(t *testing.T, instanceID string) map[string]string
+	// allowed 是实例必须能连上的平台地址（Tunnel Hub），出站隔离检查的正向对照。
+	allowed string
 }
 
-func (h *e2bHarness) Provider() lifecycle.Provider  { return h.p }
+var _ providertest.EgressHarness = (*e2bHarness)(nil)
+
+func (h *e2bHarness) Provider() lifecycle.Provider { return h.p }
+func (h *e2bHarness) AllowedAddr() string          { return h.allowed }
+
+// ExecAsAgent 实现 providertest.EgressHarness：经 envd 以 agent 用户执行（M7-1 出站隔离的负向检查，含经 8.8.8.8 的 DNS）。
+func (h *e2bHarness) ExecAsAgent(ctx context.Context, inst provider.Instance, script string) (string, error) {
+	return h.run(ctx, inst, script)
+}
 func (h *e2bHarness) PlatformCert() tls.Certificate { return h.cert }
 
 // Timeout 包括首次由 Runtime 镜像构建模板。
@@ -204,7 +214,8 @@ func (h *e2bHarness) ReadFile(ctx context.Context, inst provider.Instance, path 
 
 // TestE2BConformance 对 E2B 协议的平台（E2B Embed、CubeSandbox）运行 Provider 一致性测试（M2 U7）：由 Runtime 镜像构建
 // 模板，沙箱经 envd 以 root 启动 og-init，Runtime Agent 以实例证书经实例主动隧道连入，Dial 经隧道到达其控制端口；暂停后
-// 数据保留、恢复后家目录与 Workspace 完整；删除后沙箱不存在。需要可用的平台，通过环境变量指定：
+// 数据保留、恢复后家目录与 Workspace 完整；删除后沙箱不存在；实例内直连云元数据、私有地址、未放行的地址与域名、外部
+// DNS 解析器（8.8.8.8、1.1.1.1）与 DoH 都被拦截（M7-1 EgressHarness）。需要可用的平台，通过环境变量指定：
 //
 //	OPENGENT_TEST_E2B_ENDPOINT     平台 API（例如 http://127.0.0.1:3000）
 //	OPENGENT_TEST_E2B_SANDBOX_URL  沙箱流量入口（例如 http://127.0.0.1:3002）
@@ -268,10 +279,12 @@ func TestE2BConformance(t *testing.T) {
 
 	driver := &e2b.Driver{Allow: []string{enrollPublic, hubPublic}, TTL: 20 * time.Minute}
 	target := sandbox.Target{ID: ids.New(ids.Target), TenantID: w.tenantA, Driver: "e2b", Endpoint: endpoint, APIKey: apiKey, SandboxURL: sandboxURL}
-	if c := driver.Check(ctx, endpoint, apiKey); !c.OK() {
+	if c := driver.Check(ctx, target); !c.OK() {
 		t.Fatalf("check: %+v", c)
 	}
-	if c := driver.Check(ctx, endpoint, "wrong-key"); c.OK() || c.Authorized {
+	wrong := target
+	wrong.APIKey = "wrong-key"
+	if c := driver.Check(ctx, wrong); c.OK() || c.Authorized {
 		t.Fatalf("check with a wrong key: %+v", c)
 	}
 	router := &sandbox.Router{
@@ -291,7 +304,7 @@ func TestE2BConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &e2bHarness{p: router, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv}
+	h := &e2bHarness{p: router, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv, allowed: hubPublic}
 	providertest.Run(t, h)
 
 	// 续期：运行中的沙箱剩余时长重置为 TTL（Run 结束时实例已删除，另起一个）。

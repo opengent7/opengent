@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -16,6 +16,7 @@ import {
   SandboxCheckResult,
   SandboxCredentialForm,
 } from "~/features/machines/components/SandboxCredentialForm";
+import { formatLimits, hasLimits } from "~/features/machines/sandboxCapabilities";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -63,6 +64,39 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
           <dd>{t(`machines:sandbox.platformEntries.${sb.platform_entry}`)}</dd>
           <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
           <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
+          {(["team_id", "project_id", "region"] as const).map((k) =>
+            sb.options[k] ? (
+              <Fragment key={k}>
+                <dt className="text-muted-foreground">{t(`machines:sandbox.options.${k}`)}</dt>
+                <dd className="font-mono break-all">{sb.options[k]}</dd>
+              </Fragment>
+            ) : null,
+          )}
+          <dt className="text-muted-foreground">{t("machines:sandbox.hibernate")}</dt>
+          <dd className="flex flex-col gap-1">
+            <span>{t(`machines:sandbox.hibernates.${sb.capabilities.hibernate}`)}</span>
+            {sb.capabilities.hibernate === "stop" ? (
+              <span className="text-muted-foreground">
+                {t("machines:sandbox.hibernateStopHelp")}
+              </span>
+            ) : null}
+          </dd>
+          <dt className="text-muted-foreground">{t("machines:sandbox.persistence")}</dt>
+          <dd>{t(`machines:sandbox.persistences.${sb.capabilities.persistence}`)}</dd>
+          {sb.capabilities.max_run_seconds > 0 ? (
+            <>
+              <dt className="text-muted-foreground">{t("machines:sandbox.maxRun")}</dt>
+              <dd className="tabular-nums">
+                {t("machines:sandbox.maxRunValue", {
+                  hours: Math.round((sb.capabilities.max_run_seconds / 3600) * 10) / 10,
+                })}
+              </dd>
+            </>
+          ) : null}
+          <dt className="text-muted-foreground">{t("machines:sandbox.limits")}</dt>
+          <dd className="tabular-nums">
+            {hasLimits(sb.limits) ? formatLimits(sb.limits) : t("machines:sandbox.noLimits")}
+          </dd>
           {sb.hosting === "saas" ? (
             <>
               <dt className="text-muted-foreground">{t("machines:sandbox.region")}</dt>

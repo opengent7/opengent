@@ -39,7 +39,10 @@ const runtimeTestImage = "opengent-test-runtime:latest"
 func buildRuntimeTestImage(t *testing.T, cli *dockerclient.Client, goarch string) {
 	t.Helper()
 	dir := t.TempDir()
-	for name, pkg := range map[string]string{"og-init": "./cmd/og-init", "runtime-agent": "./cmd/runtime-agent", "t3": "./test/testdata/faket3"} {
+	for name, pkg := range map[string]string{
+		"og-init": "./cmd/og-init", "runtime-agent": "./cmd/runtime-agent", "t3": "./test/testdata/faket3",
+		"og-egress-probe": "./test/testdata/egressprobe",
+	} {
 		cmd := exec.Command("go", "build", "-o", filepath.Join(dir, name), pkg) //nolint:gosec // name and package come from the fixed map above
 		cmd.Dir = ".."
 		cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+goarch, "CGO_ENABLED=0")
@@ -53,6 +56,7 @@ RUN addgroup -g 10001 agent && adduser -D -u 10001 -G agent -h /home/agent agent
  && chmod 0700 /home/agent && mkdir -p /workspace && chown agent:agent /workspace
 COPY og-init runtime-agent /opt/opengent/runtime/
 COPY t3 /usr/local/bin/t3
+COPY og-egress-probe /usr/local/bin/og-egress-probe
 ENTRYPOINT ["/opt/opengent/runtime/og-init"]
 `
 	var buf bytes.Buffer
@@ -62,7 +66,7 @@ ENTRYPOINT ["/opt/opengent/runtime/og-init"]
 		_, _ = tw.Write(data)
 	}
 	add("Dockerfile", []byte(dockerfile), 0o644)
-	for _, name := range []string{"og-init", "runtime-agent", "t3"} {
+	for _, name := range []string{"og-init", "runtime-agent", "t3", "og-egress-probe"} {
 		b, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // name is fixed and dir is test-owned
 		if err != nil {
 			t.Fatal(err)

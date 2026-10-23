@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +53,7 @@ type fakeSandbox struct {
 type fakeStart struct {
 	sandbox, token, auth string
 	script               string
+	args                 []string
 	env                  map[string]string
 }
 
@@ -262,7 +264,7 @@ func (f *fakeE2B) serveStart(w http.ResponseWriter, r *http.Request) {
 	}
 	f.starts = append(f.starts, fakeStart{
 		sandbox: id, token: r.Header.Get("X-Access-Token"), auth: r.Header.Get("Authorization"),
-		script: strings.Join(req.Process.Args, " "), env: req.Process.Envs,
+		script: strings.Join(req.Process.Args, " "), args: req.Process.Args, env: req.Process.Envs,
 	})
 	w.Header().Set("Content-Type", "application/connect+json")
 	w.WriteHeader(http.StatusOK)
@@ -306,7 +308,10 @@ func setup(t *testing.T) (*fakeE2B, *Driver, sandbox.Target, *recorder) {
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	rec := &recorder{}
-	d := &Driver{Allow: []string{"localhost:7443", "localhost:7444", "10.0.0.5:7445"}, PollInterval: time.Millisecond, TTL: 30 * time.Minute, Templates: rec}
+	d := &Driver{
+		Allow: []string{"localhost:7443", "localhost:7444", "10.0.0.5:7445"}, PollInterval: time.Millisecond, TTL: 30 * time.Minute, Templates: rec,
+		Resolve: fakeResolve,
+	}
 	return f, d, sandbox.Target{Driver: "e2b", Endpoint: srv.URL, APIKey: "key", SandboxURL: srv.URL}, rec
 }
 
@@ -331,8 +336,8 @@ func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
 	assert.Equal(t, name, c["templateID"])
 	assert.Equal(t, true, c["autoPause"])
 	assert.EqualValues(t, 1800, c["timeout"])
-	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"localhost", "127.0.0.1", "10.0.0.5"}}, c["network"],
-		"host names are allowed together with their addresses")
+	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"127.0.0.1", "10.0.0.5"}}, c["network"],
+		"host names are allowed by their addresses only")
 	assert.Equal(t, "ins_a", c["metadata"].(map[string]any)[metaInstance])
 	assert.NotContains(t, c, "envVars", "bootstrap variables go to og-init only")
 
@@ -341,6 +346,7 @@ func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
 	assert.Equal(t, "Basic cm9vdDo=", s.auth, "og-init starts as root")
 	assert.Equal(t, "tok-sb2", s.token)
 	assert.Contains(t, s.script, "og-init")
+	assert.Equal(t, []string{"-c", startScript, "og-start", "127.0.0.1 localhost"}, s.args, "the platform host name is pinned in /etc/hosts")
 	assert.Equal(t, "b", s.env["OPENGENT_BOOTSTRAP"])
 
 	require.NotEmpty(t, rec.recs)
@@ -418,12 +424,15 @@ func TestStartInitFailure(t *testing.T) {
 
 func TestCheck(t *testing.T) {
 	_, d, tgt, _ := setup(t)
-	ok := d.Check(context.Background(), tgt.Endpoint, "key")
+	ok := d.Check(context.Background(), tgt)
 	assert.True(t, ok.Reachable && ok.Authorized)
-	bad := d.Check(context.Background(), tgt.Endpoint, "wrong")
+	assert.Nil(t, ok.Limits, "E2B reports no account limits")
+	wrong := tgt
+	wrong.APIKey = "wrong"
+	bad := d.Check(context.Background(), wrong)
 	assert.True(t, bad.Reachable)
 	assert.False(t, bad.Authorized)
-	down := d.Check(context.Background(), "http://127.0.0.1:1", "key")
+	down := d.Check(context.Background(), sandbox.Target{Endpoint: "http://127.0.0.1:1", APIKey: "key"})
 	assert.False(t, down.Reachable)
 }
 
@@ -494,4 +503,83 @@ func TestEnsureAllowsInjectedPlatformAddrs(t *testing.T) {
 		"only the relay addresses are allowed")
 	require.NoError(t, d.Ensure(ctx, tgt, req))
 	assert.Len(t, f.created, 1, "resuming keeps the sandbox and its egress rules")
+}
+
+// fakeResolve 是测试用的解析器：localhost 与 relay.example.com 有 IPv4 地址，v6only.example.com 只有 IPv6。
+func fakeResolve(_ context.Context, host string) ([]netip.Addr, error) {
+	switch host {
+	case "localhost":
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+	case "relay.example.com":
+		return []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("::ffff:203.0.113.8"), netip.MustParseAddr("2001:db8::1")}, nil
+	case "v6only.example.com":
+		return []netip.Addr{netip.MustParseAddr("2001:db8::2")}, nil
+	}
+	return nil, fmt.Errorf("lookup %s: no such host", host)
+}
+
+// TestPlatformEgressNeverListsDomains 覆盖 M7-1 的 E2B DNS 外传修复：E2B 的 allowOut 只要列出域名，平台就自动放行
+// 8.8.8.8 的全部流量（DNS 与 DoH），denyOut 去不掉；所以创建请求只放行 IP，主机名在控制面解析后固定到 /etc/hosts，
+// 解析不出 IPv4 时不创建沙箱。
+func TestPlatformEgressNeverListsDomains(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		addrs     []string
+		wantAllow []string
+		wantPins  []string
+		wantErr   string
+	}{
+		{"ip literals", []string{"203.0.113.7:8443", "203.0.113.7:8444", "[2001:db8::9]:8446"}, []string{"203.0.113.7", "2001:db8::9"}, nil, ""},
+		{
+			"host names become addresses and pins",
+			[]string{"relay.example.com:8443", "relay.example.com:8444", "198.51.100.4:8446"},
+			[]string{"203.0.113.7", "203.0.113.8", "198.51.100.4"},
+			[]string{"203.0.113.7 relay.example.com"},
+			"",
+		},
+		{"unresolvable host fails closed", []string{"missing.example.com:8443"}, nil, nil, "has no IPv4 address"},
+		{"ipv6-only host fails closed", []string{"v6only.example.com:8443"}, nil, nil, "has no IPv4 address"},
+		{"invalid host", []string{"bad host:8443"}, nil, nil, "invalid platform host"},
+		{"no addresses", nil, nil, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &Driver{Resolve: fakeResolve}
+			eg, err := d.platformEgress(context.Background(), tc.addrs)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAllow, eg.allow)
+			assert.Equal(t, tc.wantPins, eg.pins)
+			for _, a := range eg.allow {
+				_, perr := netip.ParseAddr(a)
+				assert.NoError(t, perr, "allowOut must only contain addresses, got %q", a)
+			}
+			net := d.createRequest("tpl", ensureReq("ins_x"), eg.allow)["network"].(map[string]any)
+			assert.Equal(t, []string{"0.0.0.0/0"}, net["denyOut"])
+			assert.NotContains(t, net, "dnsServers", "no domain is listed, so E2B opens no DNS server")
+			assert.NotContains(t, net["allowOut"], "8.8.8.8")
+		})
+	}
+}
+
+// TestEnsureFailsWithoutPlatformAddress：主机名解析不出 IPv4 时不创建沙箱（不能退回到放行域名）。
+func TestEnsureFailsWithoutPlatformAddress(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	req := ensureReq("ins_nodns")
+	req.Env[sandbox.EnrollEnv], req.Env[sandbox.HubEnv] = "missing.example.com:8443", "missing.example.com:8444"
+	require.ErrorContains(t, d.Ensure(context.Background(), tgt, req), "has no IPv4 address")
+	assert.Empty(t, f.created)
+}
+
+// TestResumeKeepsPinsBestEffort：恢复已有沙箱时解析失败不阻止恢复（出站规则与 /etc/hosts 在创建时已确定）。
+func TestResumeKeepsPinsBestEffort(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
+	d.Resolve = func(context.Context, string) ([]netip.Addr, error) { return nil, fmt.Errorf("resolver down") }
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
+	require.Len(t, f.starts, 2)
+	assert.Equal(t, []string{"-c", startScript, "og-start"}, f.starts[1].args)
 }

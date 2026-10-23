@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -272,9 +273,67 @@ func TestPickSandboxTarget(t *testing.T) {
 		}, "a", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := PickSandboxTarget(tc.cands)
+			got, err := PickSandboxTarget(tc.cands, SandboxSpec{})
 			if got != tc.want || !errors.Is(err, tc.err) {
 				t.Fatalf("PickSandboxTarget = %q %v, want %q %v", got, err, tc.want, tc.err)
+			}
+		})
+	}
+}
+
+// TestPickSandboxTargetLimits 覆盖 M7-1：单实例资源上限（0 为不限）过滤规格，超出全部可用目标时返回带原因的
+// SandboxLimitsError（仍是 ErrNoCapacity）；不健康或已满的目标不计入"因上限被排除"。
+func TestPickSandboxTargetLimits(t *testing.T) {
+	const gib = int64(1) << 30
+	daytona := SandboxLimits{MaxCPUMillis: 4000, MaxMemoryBytes: 8 * gib, MaxDiskBytes: 10 * gib}
+	small := SandboxSpec{CPUMillis: 2000, MemoryBytes: 4 * gib, DiskBytes: 10 * gib}
+	bigDisk := SandboxSpec{CPUMillis: 2000, MemoryBytes: 4 * gib, DiskBytes: 20 * gib}
+	huge := SandboxSpec{CPUMillis: 8000, MemoryBytes: 16 * gib, DiskBytes: 50 * gib}
+	for _, tc := range []struct {
+		name     string
+		cands    []SandboxCandidate
+		spec     SandboxSpec
+		want     string
+		exceeded map[string][]string
+		noCap    bool
+	}{
+		{"within limits (equal is allowed)", []SandboxCandidate{{TargetID: "d", Healthy: true, MaxConcurrency: 5, Limits: daytona}}, small, "d", nil, false},
+		{"zero limits do not filter", []SandboxCandidate{{TargetID: "e", Healthy: true, MaxConcurrency: 5}}, huge, "e", nil, false},
+		{
+			"over the limit goes to another target even if busier", []SandboxCandidate{
+				{TargetID: "d", Healthy: true, MaxConcurrency: 10, Limits: daytona},
+				{TargetID: "e", Healthy: true, MaxConcurrency: 2, Running: 1},
+			}, bigDisk, "e", nil, false,
+		},
+		{"disk only", []SandboxCandidate{{TargetID: "d", Healthy: true, MaxConcurrency: 5, Limits: daytona}}, bigDisk, "", map[string][]string{"d": {"disk"}}, true},
+		{"all fields", []SandboxCandidate{{TargetID: "d", Healthy: true, MaxConcurrency: 5, Limits: daytona}}, huge, "", map[string][]string{"d": {"cpu", "memory", "disk"}}, true},
+		{
+			"unhealthy and full targets are plain no capacity", []SandboxCandidate{
+				{TargetID: "d", Healthy: false, MaxConcurrency: 5, Limits: daytona},
+				{TargetID: "f", Healthy: true, MaxConcurrency: 1, Running: 1, Limits: daytona},
+			}, huge, "", nil, true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := PickSandboxTarget(tc.cands, tc.spec)
+			if got != tc.want {
+				t.Fatalf("PickSandboxTarget = %q %v, want %q", got, err, tc.want)
+			}
+			if tc.noCap != errors.Is(err, ErrNoCapacity) {
+				t.Fatalf("ErrNoCapacity = %v, want %v (%v)", !tc.noCap, tc.noCap, err)
+			}
+			var le *SandboxLimitsError
+			if tc.exceeded == nil {
+				if errors.As(err, &le) {
+					t.Fatalf("unexpected limits error %v", err)
+				}
+				return
+			}
+			if !errors.As(err, &le) || !reflect.DeepEqual(le.Exceeded, tc.exceeded) {
+				t.Fatalf("limits error = %v, want %v", err, tc.exceeded)
+			}
+			if !strings.Contains(err.Error(), "resource limits") {
+				t.Fatalf("message without a reason: %v", err)
 			}
 		})
 	}

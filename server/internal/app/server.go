@@ -660,6 +660,7 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 		}
 		return router
 	}
+	opts.SandboxLimits = router.LimitsFor
 	c = lifecycle.NewController(opts)
 	workers := cfg.Lifecycle.Workers
 	if workers <= 0 {

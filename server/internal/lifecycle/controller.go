@@ -23,6 +23,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/node"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -108,6 +109,9 @@ type Options struct {
 	Nodes tunnel.NodeControl
 	// ProviderFor 选择实例所在目标的 Provider（§8.1）；为空时所有实例使用 Nodes 包装的节点型实现。
 	ProviderFor func(context.Context, sqlc.AgentInstance) Provider
+	// SandboxLimits 返回沙箱目标上单个实例的资源上限（M7-1：驱动声明与校验读到的账号上限，sandbox.Router.LimitsFor）；
+	// 为空时不按上限过滤。t 不含 API Key。
+	SandboxLimits func(t sandbox.Target, checked *provider.ResourceLimits) provider.ResourceLimits
 	// TunnelBootstrap 签发实例证书的引导环境变量（一次性令牌与注册服务地址，§8.8.3；M2 V1）；tunnel 为 true 时
 	// （access=instance-tunnel）还包含 Tunnel Hub 地址与建立实例主动隧道的标记。每次下发 Ensure 签发一个新令牌；为空时
 	// 没有节点的目标无法启动，节点型目标没有实例证书。平台未配置注册地址时返回 ErrIdentityUnconfigured。
@@ -844,6 +848,11 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
 		return err
 	})
+	var limitsErr *domain.SandboxLimitsError
+	if errors.As(err, &limitsErr) {
+		// 自有机器没有容量，可用的沙箱目标又都容不下这个规格（M7-1）：原因码不变，消息写明超出的上限。
+		return c.fail(ctx, op, inst, ReasonNoCapacity, "no available node has enough free capacity for this instance, and "+limitsErr.Error())
+	}
 	if errors.Is(err, domain.ErrNoCapacity) {
 		return c.fail(ctx, op, inst, ReasonNoCapacity, "no available node has enough free capacity for this instance")
 	}
@@ -872,9 +881,17 @@ func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc
 		if self && inst.TargetID.Valid && inst.TargetID.String == r.TargetID {
 			cand.Running--
 		}
+		if c.o.SandboxLimits != nil {
+			opts := map[string]string{}
+			_ = json.Unmarshal(r.Options, &opts)
+			var check provider.SandboxCheck
+			_ = json.Unmarshal(r.CheckResult, &check)
+			l := c.o.SandboxLimits(sandbox.Target{ID: r.TargetID, TenantID: inst.TenantID, Driver: r.Driver, Hosting: r.Hosting, Options: opts}, check.Limits)
+			cand.Limits = domain.SandboxLimits{MaxCPUMillis: l.MaxCPUMillis, MaxMemoryBytes: l.MaxMemoryBytes, MaxDiskBytes: l.MaxDiskBytes}
+		}
 		cands = append(cands, cand)
 	}
-	return domain.PickSandboxTarget(cands)
+	return domain.PickSandboxTarget(cands, domain.SandboxSpec{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes})
 }
 
 // nodeOpID 把发送次数编入下发给节点的 operation_id，NodeService 只接受当前这一次发送的结果。
@@ -1293,7 +1310,7 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	if err != nil {
 		return ConfigOptions{}, false, err
 	}
-	isolation := c.providerFor(ctx, inst).Capabilities().UserIsolation
+	isolation := c.capabilitiesFor(ctx, inst).UserIsolation
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
 		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway}, true, nil

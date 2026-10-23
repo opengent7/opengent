@@ -533,6 +533,10 @@ from .runtime_verification_summary_status import RuntimeVerificationSummaryStatu
 from .runtime_version import RuntimeVersion
 from .runtime_version_agent_constraints import RuntimeVersionAgentConstraints
 from .runtime_version_status import RuntimeVersionStatus
+from .sandbox_capabilities import SandboxCapabilities
+from .sandbox_capabilities_egress import SandboxCapabilitiesEgress
+from .sandbox_capabilities_hibernate import SandboxCapabilitiesHibernate
+from .sandbox_capabilities_persistence import SandboxCapabilitiesPersistence
 from .sandbox_check import SandboxCheck
 from .sandbox_check_warnings_item import SandboxCheckWarningsItem
 from .sandbox_credential import SandboxCredential
@@ -542,6 +546,7 @@ from .sandbox_driver_driver import SandboxDriverDriver
 from .sandbox_driver_hosting_item import SandboxDriverHostingItem
 from .sandbox_driver_list import SandboxDriverList
 from .sandbox_platform_entry import SandboxPlatformEntry
+from .sandbox_resource_limits import SandboxResourceLimits
 from .sandbox_target_config import SandboxTargetConfig
 from .sandbox_target_config_driver import SandboxTargetConfigDriver
 from .sandbox_target_config_egress_policy import SandboxTargetConfigEgressPolicy
@@ -550,6 +555,7 @@ from .sandbox_target_input import SandboxTargetInput
 from .sandbox_target_input_driver import SandboxTargetInputDriver
 from .sandbox_target_input_egress_policy import SandboxTargetInputEgressPolicy
 from .sandbox_target_input_hosting import SandboxTargetInputHosting
+from .sandbox_target_options import SandboxTargetOptions
 from .sandbox_template import SandboxTemplate
 from .sandbox_template_status import SandboxTemplateStatus
 from .scan_policy import ScanPolicy
@@ -1196,6 +1202,10 @@ __all__ = (
     "RuntimeVersion",
     "RuntimeVersionAgentConstraints",
     "RuntimeVersionStatus",
+    "SandboxCapabilities",
+    "SandboxCapabilitiesEgress",
+    "SandboxCapabilitiesHibernate",
+    "SandboxCapabilitiesPersistence",
     "SandboxCheck",
     "SandboxCheckWarningsItem",
     "SandboxCredential",
@@ -1205,6 +1215,7 @@ __all__ = (
     "SandboxDriverHostingItem",
     "SandboxDriverList",
     "SandboxPlatformEntry",
+    "SandboxResourceLimits",
     "SandboxTargetConfig",
     "SandboxTargetConfigDriver",
     "SandboxTargetConfigEgressPolicy",
@@ -1213,6 +1224,7 @@ __all__ = (
     "SandboxTargetInputDriver",
     "SandboxTargetInputEgressPolicy",
     "SandboxTargetInputHosting",
+    "SandboxTargetOptions",
     "SandboxTemplate",
     "SandboxTemplateStatus",
     "ScanPolicy",

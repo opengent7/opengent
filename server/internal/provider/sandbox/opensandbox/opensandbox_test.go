@@ -163,13 +163,13 @@ func TestDriverLifecycle(t *testing.T) {
 	tgt := sandbox.Target{Endpoint: srv.URL, APIKey: "key"}
 	ctx := context.Background()
 
-	if c := d.Check(ctx, srv.URL, "key"); !c.OK() {
+	if c := d.Check(ctx, sandbox.Target{Endpoint: srv.URL, APIKey: "key"}); !c.OK() {
 		t.Fatalf("check with the right key: %+v", c)
 	}
-	if c := d.Check(ctx, srv.URL, "wrong"); c.OK() || !c.Reachable || c.Authorized {
+	if c := d.Check(ctx, sandbox.Target{Endpoint: srv.URL, APIKey: "wrong"}); c.OK() || !c.Reachable || c.Authorized {
 		t.Fatalf("check with a wrong key: %+v", c)
 	}
-	if c := d.Check(ctx, "http://127.0.0.1:1", "key"); c.Reachable {
+	if c := d.Check(ctx, sandbox.Target{Endpoint: "http://127.0.0.1:1", APIKey: "key"}); c.Reachable {
 		t.Fatalf("unreachable endpoint: %+v", c)
 	}
 

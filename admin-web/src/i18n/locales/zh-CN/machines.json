@@ -201,7 +201,9 @@
     "driverHelp": "只列出已通过一致性测试的驱动。",
     "drivers": {
       "opensandbox": "OpenSandbox",
-      "e2b": "E2B 兼容"
+      "e2b": "E2B 兼容",
+      "vercel": "Vercel Sandbox",
+      "daytona": "Daytona"
     },
     "hosting": "托管方式",
     "hostings": {
@@ -259,7 +261,31 @@
         "title": "平台地址是私有地址",
         "description": "这个 E2B 目标使用直连入口，但平台公布的地址是私有或保留地址，E2B 云会拒绝访问，实例将无法启动。请把平台入口改为公网中继，或为平台开放公网地址。"
       }
-    }
+    },
+    "hibernateStopHelp": "这个平台的休眠是停止：唤醒为冷启动，正在运行的进程会重启（数据保留）。",
+    "driverLimits": "单个实例最多 {limits}；规格超出的实例不会调度到这里。",
+    "options": {
+      "team_id": "Vercel Team ID",
+      "project_id": "Vercel Project ID",
+      "region": "平台区域",
+      "vercelHelp": "Access Token 覆盖整个 team，建议为 OpenGent 单独建 team 与 project。",
+      "daytonaHelp": "留空时使用组织的默认区域。"
+    },
+    "hibernate": "休眠方式",
+    "hibernates": {
+      "pause": "暂停（保留进程）",
+      "stop": "停止（唤醒为冷启动）"
+    },
+    "persistence": "数据保存",
+    "persistences": {
+      "disk": "持久卷",
+      "pause": "平台暂停",
+      "snapshot": "平台快照"
+    },
+    "maxRun": "单次运行上限",
+    "maxRunValue": "{hours} 小时",
+    "limits": "单实例上限",
+    "noLimits": "不限"
   },
   "sshInstall": {
     "method": "安装方式",

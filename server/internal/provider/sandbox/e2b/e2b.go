@@ -2,7 +2,7 @@
 // 共用，各实现的差异在驱动内处理。实例由 OpenGent Runtime 镜像构建的模板创建（模板按"镜像 × 规格"命名，首次需要时
 // 用目标自己的平台凭据构建）；模板的启动命令在构建期执行并随快照保存，看不到创建时的变量，因此沙箱创建或恢复后经 envd
 // 以 root 启动 og-init（幂等）。休眠映射为平台暂停（保留文件系统与内存）；单次运行有时长上限，控制面定期续期，到期未续
-// 时平台自动暂停而不是销毁。出站只放行 Gateway（实例经实例主动隧道访问与出站）。
+// 时平台自动暂停而不是销毁。出站只按 IP 放行 Gateway（实例经实例主动隧道访问与出站），不放行任何 DNS 服务器。
 package e2b
 
 import (
@@ -19,7 +19,9 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,7 +44,13 @@ const (
 
 // startScript 以 root 在沙箱中启动 og-init：已在运行时不重复启动（恢复的内存快照中进程仍在）；冷启动后 /run 为空，重新启动。
 // og-init 脱离 envd 的会话，tini（镜像中有时）作为子进程回收者。
-const startScript = `p=/run/opengent-init.pid
+//
+// 位置参数是平台主机名的固定解析（"IP 主机名"，见 platformEgress）：沙箱的出站规则只放行 IP、不放行任何 DNS 服务器，
+// 实例靠 /etc/hosts 解析平台地址。只在还没有带标记的行时追加（创建时写入，恢复时保留，内存与文件系统随暂停保存）。
+const startScript = `if [ "$#" -gt 0 ] && ! grep -q ' # opengent-platform$' /etc/hosts 2>/dev/null; then
+  for l in "$@"; do printf '%s # opengent-platform\n' "$l"; done >>/etc/hosts || exit 1
+fi
+p=/run/opengent-init.pid
 if [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null; then exit 0; fi
 init=/opt/opengent/runtime/og-init
 if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- "$init"; fi
@@ -66,6 +74,8 @@ type Driver struct {
 	TTL time.Duration
 	// Templates 记录模板构建状态（展示用，可为空）；模板是否可用以平台为准。
 	Templates sandbox.TemplateRecorder
+	// Resolve 解析平台主机名的 IPv4 地址；为空时使用系统解析器（测试替换）。
+	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 var (
@@ -162,9 +172,9 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 	return nil
 }
 
-// Check 实现 sandbox.Driver：列出沙箱以校验 Endpoint 与 API Key。
-func (d *Driver) Check(ctx context.Context, endpoint, apiKey string) provider.SandboxCheck {
-	err := d.do(ctx, sandbox.Target{Endpoint: endpoint, APIKey: apiKey}, http.MethodGet, "/v2/sandboxes?limit=1", nil, nil)
+// Check 实现 sandbox.Driver：列出沙箱以校验 Endpoint 与 API Key（E2B 没有可读取的账号资源上限）。
+func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
+	err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes?limit=1", nil, nil)
 	var e *apiError
 	switch {
 	case err == nil:
@@ -209,35 +219,54 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	if err != nil {
 		return err
 	}
+	addrs := sandbox.PlatformAddrs(r.Env, d.Allow)
 	var sess session
+	var eg platformEgress
 	if s != nil {
-		// connect 恢复暂停的沙箱并只延长剩余时长；返回 envd 令牌。
+		// connect 恢复暂停的沙箱并只延长剩余时长；返回 envd 令牌。出站规则在创建时确定，恢复不重新下发；/etc/hosts 中已有
+		// 平台固定解析时脚本保留原样，只为没有的旧沙箱补写（解析失败时不补写，不阻止恢复）。
 		if err := d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/connect", map[string]any{"timeout": d.ttlSeconds()}, &sess); err != nil {
 			return err
 		}
+		eg, _ = d.platformEgress(ctx, addrs)
 	} else {
+		if eg, err = d.platformEgress(ctx, addrs); err != nil {
+			return err
+		}
 		tpl, err := d.template(ctx, t, r.Image, r.Resources)
 		if err != nil {
 			return err
 		}
-		if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(tpl, r, d.allowHosts(ctx, sandbox.PlatformAddrs(r.Env, d.Allow))), &sess); err != nil {
+		if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(tpl, r, eg.allow), &sess); err != nil {
 			return err
 		}
 	}
 	if sess.SandboxID == "" && s != nil {
 		sess.SandboxID = s.SandboxID
 	}
-	return d.startInit(ctx, t, sess, r.Env)
+	return d.startInit(ctx, t, sess, r.Env, eg.pins)
 }
 
-// allowHosts 返回放行的主机：平台地址的主机名与其解析出的 IPv4 地址。E2B 按 SNI / Host 匹配域名规则，而实例连接
-// Hub 与注册服务时 TLS 的服务名是平台证书名（不一定等于主机名），所以同时按地址放行。E2B 固定拒绝私有地址段，平台
-// 地址必须解析为公网地址（平台不能对公网开放时改用公网中继，D-080）。
-func (d *Driver) allowHosts(ctx context.Context, addrs []string) []string {
-	var allow []string
-	add := func(h string) {
-		if !slices.Contains(allow, h) {
-			allow = append(allow, h)
+// platformEgress 是放行平台地址的出站规则与实例内的固定解析。
+type platformEgress struct {
+	// allow 只含 IP 地址。E2B 的 allowOut 只要出现域名，平台就自动放行 8.8.8.8 的全部流量（DNS 与 DoH，denyOut 去不掉），
+	// 实例可以经公共解析器把数据编码进查询名外传（plan-m7-sandbox-drivers.md 第九节、M7-1）；因此不放行任何域名。
+	allow []string
+	// pins 是 "IP 主机名"：平台地址是主机名时，沙箱内没有可用的 DNS，由 startScript 写入 /etc/hosts。
+	pins []string
+}
+
+// hostnameRE 是可以写入 /etc/hosts 的主机名（字母、数字、点与连字符）。
+var hostnameRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$`)
+
+// platformEgress 计算平台地址（host:port）的放行规则：IP 地址原样放行；主机名在控制面解析为 IPv4 后按地址放行，并固定到
+// 沙箱的 /etc/hosts。主机名没有 IPv4 地址时返回错误（宁可启动失败也不放行域名）。E2B 的出站规则不区分端口；E2B 固定
+// 拒绝私有地址段，平台地址必须解析为公网地址（平台不能对公网开放时改用公网中继，D-080）。
+func (d *Driver) platformEgress(ctx context.Context, addrs []string) (platformEgress, error) {
+	var eg platformEgress
+	add := func(list *[]string, v string) {
+		if !slices.Contains(*list, v) {
+			*list = append(*list, v)
 		}
 	}
 	for _, a := range addrs {
@@ -245,23 +274,46 @@ func (d *Driver) allowHosts(ctx context.Context, addrs []string) []string {
 		if err != nil {
 			continue
 		}
-		add(host)
-		if net.ParseIP(host) != nil {
+		if ip, err := netip.ParseAddr(host); err == nil {
+			add(&eg.allow, ip.Unmap().String())
 			continue
 		}
-		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		ips, err := net.DefaultResolver.LookupNetIP(rctx, "ip4", host)
-		cancel()
-		if err == nil {
-			for _, ip := range ips {
-				add(ip.String())
-			}
+		if !hostnameRE.MatchString(host) {
+			return platformEgress{}, fmt.Errorf("e2b: invalid platform host %q", host)
 		}
+		ips, err := d.resolve(ctx, host)
+		if err != nil || len(ips) == 0 {
+			return platformEgress{}, fmt.Errorf("e2b: the platform host %s has no IPv4 address; E2B sandboxes only allow platform addresses by IP: %v", host, err)
+		}
+		for _, ip := range ips {
+			add(&eg.allow, ip.String())
+		}
+		add(&eg.pins, ips[0].String()+" "+host)
 	}
-	return allow
+	return eg, nil
 }
 
-// createRequest 组装创建请求：模板、元数据、到期自动暂停（保留内存）与只放行 Gateway 的出站规则。
+func (d *Driver) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var ips []netip.Addr
+	var err error
+	if d.Resolve != nil {
+		ips, err = d.Resolve(rctx, host)
+	} else {
+		ips, err = net.DefaultResolver.LookupNetIP(rctx, "ip4", host)
+	}
+	out := ips[:0:0]
+	for _, ip := range ips {
+		if ip = ip.Unmap(); ip.Is4() {
+			out = append(out, ip)
+		}
+	}
+	return out, err
+}
+
+// createRequest 组装创建请求：模板、元数据、到期自动暂停（保留内存）与只放行 Gateway 的出站规则（只有 IP，见
+// platformEgress；不列出域名，因此 E2B 不会自动放行 8.8.8.8，dnsServers 也就无需设置）。
 func (d *Driver) createRequest(tpl string, r provider.EnsureRequest, allow []string) map[string]any {
 	return map[string]any{
 		"templateID": tpl,
@@ -549,13 +601,14 @@ func envdURL(t sandbox.Target, sess session) (string, error) {
 // startInit 经 envd 的进程接口（Connect 协议的服务端流）以 root 运行 startScript 并等待其退出。沙箱流量入口按
 // E2b-Sandbox-* 请求头路由；入口拒绝请求头路由（CubeProxy 返回 400）且平台给出了沙箱域名时，改按
 // Host <端口>-<沙箱>.<域名> 路由重试一次。
-func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sess session, env map[string]string) error {
+func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sess session, env map[string]string, pins []string) error {
 	base, err := envdURL(t, sess)
 	if err != nil {
 		return err
 	}
+	args := append([]string{"-c", startScript, "og-start"}, pins...)
 	msg, err := json.Marshal(map[string]any{
-		"process": map[string]any{"cmd": "/bin/sh", "args": []string{"-c", startScript}, "envs": maps.Clone(env), "cwd": "/"},
+		"process": map[string]any{"cmd": "/bin/sh", "args": args, "envs": maps.Clone(env), "cwd": "/"},
 	})
 	if err != nil {
 		return err

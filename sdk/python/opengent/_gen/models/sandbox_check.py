@@ -1,15 +1,15 @@
 import datetime
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    Union,
-    cast,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
@@ -18,6 +18,13 @@ from dateutil.parser import isoparse
 
 from ..models.sandbox_check_warnings_item import SandboxCheckWarningsItem
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.sandbox_resource_limits import SandboxResourceLimits
+
+
+
+
 
 T = TypeVar("T", bound="SandboxCheck")
 
@@ -34,6 +41,8 @@ class SandboxCheck:
             error (Union[Unset, str]):
             warnings (Union[Unset, list[SandboxCheckWarningsItem]]): 不影响 `ok` 的提示。`platform_entry_private`：`e2b`
                 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云会拒绝沙箱访问），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口
+            limits (Union[Unset, SandboxResourceLimits]): 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0
+                表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
      """
 
     ok: bool
@@ -42,6 +51,7 @@ class SandboxCheck:
     checked_at: datetime.datetime
     error: Union[Unset, str] = UNSET
     warnings: Union[Unset, list[SandboxCheckWarningsItem]] = UNSET
+    limits: Union[Unset, 'SandboxResourceLimits'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -49,6 +59,7 @@ class SandboxCheck:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.sandbox_resource_limits import SandboxResourceLimits
         ok = self.ok
 
         reachable = self.reachable
@@ -68,6 +79,10 @@ class SandboxCheck:
 
 
 
+        limits: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.limits, Unset):
+            limits = self.limits.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -81,6 +96,8 @@ class SandboxCheck:
             field_dict["error"] = error
         if warnings is not UNSET:
             field_dict["warnings"] = warnings
+        if limits is not UNSET:
+            field_dict["limits"] = limits
 
         return field_dict
 
@@ -88,6 +105,7 @@ class SandboxCheck:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.sandbox_resource_limits import SandboxResourceLimits
         d = dict(src_dict)
         ok = d.pop("ok")
 
@@ -112,6 +130,16 @@ class SandboxCheck:
             warnings.append(warnings_item)
 
 
+        _limits = d.pop("limits", UNSET)
+        limits: Union[Unset, SandboxResourceLimits]
+        if isinstance(_limits,  Unset):
+            limits = UNSET
+        else:
+            limits = SandboxResourceLimits.from_dict(_limits)
+
+
+
+
         sandbox_check = cls(
             ok=ok,
             reachable=reachable,
@@ -119,6 +147,7 @@ class SandboxCheck:
             checked_at=checked_at,
             error=error,
             warnings=warnings,
+            limits=limits,
         )
 
 

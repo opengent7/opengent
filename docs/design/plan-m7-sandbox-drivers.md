@@ -1,7 +1,7 @@
 # M7 执行计划：更多沙箱平台驱动与平台侧出站白名单
 
-> 状态：草稿
-> 最后核对：2026-10-24（基线提交 d7954b22；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）
+> 状态：进行中（M7-1 已完成，见第八节之后的"M7-1 实施记录"）
+> 最后核对：2026-10-24（M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
 > 关联代码：server/internal/provider/sandbox/、server/internal/provider/provider.go、server/internal/provider/providertest/、server/internal/lifecycle/provider.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/egress.go、server/internal/domain/egress.go、server/internal/domain/target.go、server/internal/runtimeagent/、server/cmd/og-init/
 
 本文把 PRD §17.1 的 M7（P2 沙箱平台扩展）拆成可执行的任务：Vercel Sandbox 与 Daytona 专用驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）。完成标准：各驱动通过 Provider 一致性测试；`research-sandbox-providers.md` 平台表复核更新（本 PR 已更新）。需求口径以 PRD §8.1、§8.6.7、§8.8 为准，工程约定以 `AGENTS.md` 为准；不变边界见 PRD §8.8.4。
@@ -160,7 +160,7 @@ M7 的实施顺序：**Vercel → E2B**（两者都能运行时更新，红线�
 | 编号 | 内容 | 依赖 | 需要 |
 | --- | --- | --- | --- |
 | M7-0 | 本方案与调研表复核（本 PR） | — | — |
-| M7-1 | 框架：`Check(ctx, Target)`、`options` 与驱动枚举迁移、`openapi.yaml`、按目标能力 `CapabilitiesFor`、`sandbox.Limits` 与调度过滤、`Hibernate=stop` 的令牌重投与界面标注、`EgressHarness` 并补测存量驱动 | — | 家用测试机（补测存量） |
+| M7-1（已完成） | 框架：`Check(ctx, Target)`、`options` 与驱动枚举迁移、`openapi.yaml`、按目标能力 `CapabilitiesFor`、`sandbox.Limits` 与调度过滤、`Hibernate=stop` 的令牌重投与界面标注、`EgressHarness` 并补测存量驱动；E2B DNS 外传修复（第九节） | — | 家用测试机（补测存量） |
 | M7-2 | SPACE 验证：测试机部署 SPACE，`TestE2BConformance` 与出站负向检查，必要的方言处理，文档 | M7-1 的 `EgressHarness` | 家用测试机（嵌套 KVM） |
 | M7-3 | Daytona 驱动：snapshot 准备、创建 / 停止 / 启动 / 删除、`autoStopInterval=0`、Tier 检查、og-init 启动方式实测、Admin Web 表单（中英文） | M7-1 | Daytona Tier 3 账号 |
 | M7-4 | Vercel 驱动：VCR 镜像同步、持久沙箱与快照保留、og-init 冷启动与 identity tmpfs、续期、清除确认、Admin Web 表单 | M7-1 | Vercel Pro team |
@@ -172,6 +172,19 @@ M7 的实施顺序：**Vercel → E2B**（两者都能运行时更新，红线�
 
 M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间先做。
 
+## M7-1 实施记录（2026-10-24）
+
+按第四节第 1–4、6 点实施；方案未写明处按"更安全 / 更简单"选择，记录如下（需要确认的已同步到 `用户待确认下.md` 第 106–110 项）。
+
+1. **能力**：`sandbox.CapabilitiesFor(driver, target)` 以驱动默认能力为基础、目标的 `hosting` 覆盖托管方式，并固定沙箱家族的不变项（`Access=instance-tunnel`、`Nodes=false`、`Isolation=provider-managed`、`Egress=tunnel`，M7-6 之前），驱动不能改变控制器依赖的这几项。`Router.CapabilitiesFor(ctx, inst)` 实现 `lifecycle.TargetCapabilities`；控制器只有"用户隔离"改用按目标的能力（读取失败时按 `UserIsolation=false` 处理，宁可不注入密钥），`Access` / `Nodes` 仍用家族能力。机器详情与驱动列表返回 `capabilities`。
+2. **资源上限**：可选接口 `sandbox.Limits`；另外驱动的 `Check` 可以在 `SandboxCheck.Limits` 中报告从账号读到的上限（保存在 `check_result`）。目标的有效上限是两者逐项较严的一组（`sandbox.LimitsFor`），调度与机器详情用同一个函数。`domain.PickSandboxTarget(cands, spec)` 过滤超出上限的目标；可用目标全部因上限被排除时返回 `*SandboxLimitsError`（仍是 `ErrNoCapacity`），实例失败原因码保持 `NO_CAPACITY`（不新增原因码，客户端不受影响），消息写明目标与超出的项（cpu / memory / disk）。存量驱动都不声明上限（自托管平台由部署决定，E2B 没有可读的账号上限）。
+3. **选项与驱动枚举**：迁移 `20261024030000_sandbox_driver_options.sql` 增加 `options jsonb`（对象）、`driver` 增加 `vercel` / `daytona`（只允许 `saas`，CHECK 约束）。`openapi.yaml` 的 `options` 用一个带全部可选字段、`additionalProperties: false` 的对象 `SandboxTargetOptions`，而不是按驱动 `oneOf`（生成的 Go / Python / TypeScript 类型更简单，按驱动的必填与互斥在 `domain.ValidateSandboxOptions` 校验，错误字段 `sandbox.options`）；`driver` 仍用内联枚举，三种 SDK 的类型名不变。选项与 Endpoint 一样创建后不能修改。`vercel` / `daytona` 的 Endpoint 只接受 https。驱动未注册前创建这两种目标返回 `INVALID_ARGUMENT`（与现有规则相同）。
+4. **`Check(ctx, Target)`**：`sandbox.Driver` 与 `service.SandboxDriver` 改为接收完整目标（Endpoint、选项、托管方式、API Key）。
+5. **`Hibernate=stop`**：`sandbox.TokenDeliverer`；Router 对目标能力为 `stop` 的驱动在每次 `Ensure` 成功后投递这次启动的引导令牌，`Ensure` 失败不投递；声明 `stop` 却没有实现 `TokenDeliverer` 的驱动启动直接失败（不让实例带着失效令牌冷启动）。Admin Web 的接入向导与机器详情按能力标注"唤醒为冷启动，正在运行的进程会重启"，并显示数据保存方式、单次运行上限与单实例上限。**成员客户端（t3code）的标注推迟到 M7-3 / M7-4**：目前没有 `stop` 驱动，实例接口也还没有目标能力字段，届时随第一个 `stop` 驱动一起加。
+6. **E2B DNS 外传（第十节第 11 项，原定单独 PR，按实施要求在本 PR 修复）**：E2B 文档（`docs.e2b.dev/network/internet-access`，2026-10-24）写明 allowOut 只要有域名，`8.8.8.8` 的**全部流量**（DNS 与 DoH）自动放行、`denyOut` 去不掉，`dnsServers` 只在有域名规则时生效。旧驱动在平台地址是主机名时把主机名本身放进 allowOut，通道成立（只在平台地址为 IP 时不成立，家用测试机上的 E2B Embed 验证即属此类）。修复：allowOut 只放 IP（主机名在控制面解析为 IPv4，解析不出时不创建沙箱），主机名经 og-init 的启动脚本固定到沙箱 `/etc/hosts`（带 `# opengent-platform` 标记，只在没有时写入）；不使用 `dnsServers`（不列域名时不需要，且兼容实现是否支持未核实）。代价：平台地址的 IP 在沙箱创建后变化时需要重建；修复前创建的沙箱仍带域名规则，直到重建（见 `ops-sandbox-target.md`）。真实 E2B 无账号，未实测；负向检查（含 `8.8.8.8:53`、`1.1.1.1:53`、`8.8.8.8:443` DoH）已加入 `TestE2BConformance`。
+7. **`EgressHarness`**：`providertest.EgressHarness`（`ExecAsAgent` 以 agent 身份在实例内执行、`AllowedAddr` 为正向对照），`Run` 在"Dial 到达 Runtime Agent"之后执行 `DefaultEgressProbes`：云元数据 `169.254.169.254:80`、私有地址 `10.0.0.1:80`、未放行的公网地址 `1.1.1.1:80`、未放行的域名 `example.com:443`、直连 `8.8.8.8:53` / `1.1.1.1:53` 的 DNS 递归、`8.8.8.8:443`（DoH）。"到达"只以对端应答判断（HTTP 有应答字节、TLS 握手完成、DNS 返回带答案的 NOERROR），因为 E2B 文档写明被拒绝的连接在沙箱内也可能显示为已连接；正向对照连不上或实例内没有探测工具时测试失败而不是通过。探测工具：测试镜像带 `og-egress-probe`（`server/test/testdata/egressprobe`），真实 Runtime 镜像用等价的 Node.js 脚本。OpenSandbox 与 E2B 的一致性测试都已接入（仍只在设置环境变量时运行）。
+8. **补测存量驱动的结果**：`TestOpenSandboxConformance`（本机 Linux 测试容器，Docker 后端 release-1.1.1）在原测试配置下**未通过**——实例能直连 `1.1.1.1:80`。原因是 OpenSandbox 服务端 `[egress].mode` 默认 `dns`，出站 sidecar 只按 DNS 过滤域名，不拦截直连 IP；改为 `dns+nft` 后全部负向检查通过（DNS 在两种模式下都被 sidecar 截走、对未放行域名返回 NXDOMAIN）。测试配置、`scripts/e2e-m1a.sh` 与 `ops-sandbox-target.md` 已改为要求 `dns+nft`（`用户待确认下.md` 第 110 项）。E2B 无账号未运行；E2B Embed / CubeSandbox 的补测留到 M7-2（家用测试机）。
+
 ## 九、风险
 
 | 风险 | 应对 |
@@ -182,7 +195,7 @@ M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间
 | Vercel 快照过期或丢失导致数据丢失 | 快照永不过期；OpenGent 定时快照（M5 P1）作为兜底；租户策略可要求沙箱目标开启定时快照 |
 | Daytona 10 GiB 磁盘不够 | 按驱动上限过滤规格；接入指南写明 |
 | Daytona Tier 3 成本高（预充值）、Tier 规则变化 | Tier 检查在 `Check` 中，规则变化时目标转为 `not_ready` 而不是静默失效 |
-| E2B 列出域名时自动放行 `8.8.8.8`，现有 `egress=tunnel` 可能存在 DNS 外传通道（未实测） | M7-1 的负向检查核实；成立时 E2B 驱动只按解析出的 IP 放行平台地址或设置 `dnsServers` |
+| E2B 列出域名时自动放行 `8.8.8.8`，现有 `egress=tunnel` 可能存在 DNS 外传通道 | 已在 M7-1 修复（见"M7-1 实施记录"第 6 点）：E2B 文档写明该放行覆盖 8.8.8.8 的全部流量、`denyOut` 去不掉，平台地址为主机名时通道成立；驱动改为只按 IP 放行、平台主机名固定到 `/etc/hosts`。真实 E2B 上的负向检查待 M7-2 / 有账号时运行 |
 | 平台能力与价格变化快 | 驱动只依赖第三节列出的行为；每次驱动升级重跑一致性测试 |
 | 平台条款与数据出境 | §8.8.4 不变：SaaS 默认关闭、显式开启、标注数据处理方与地域、默认不注入密钥 |
 

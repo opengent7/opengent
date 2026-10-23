@@ -201,7 +201,9 @@
     "driverHelp": "Only drivers that passed the conformance tests are listed.",
     "drivers": {
       "opensandbox": "OpenSandbox",
-      "e2b": "E2B-compatible"
+      "e2b": "E2B-compatible",
+      "vercel": "Vercel Sandbox",
+      "daytona": "Daytona"
     },
     "hosting": "Hosting",
     "hostings": {
@@ -259,7 +261,31 @@
         "title": "Platform addresses are private",
         "description": "This E2B target connects directly, but the platform's published addresses are private or reserved. E2B Cloud rejects them, so instances will fail to start. Switch the platform entry to the public relay, or expose the platform on public addresses."
       }
-    }
+    },
+    "hibernateStopHelp": "This platform hibernates by stopping: waking is a cold start and running processes restart (data is kept).",
+    "driverLimits": "Each instance can use at most {limits}; larger instance classes are not scheduled here.",
+    "options": {
+      "team_id": "Vercel team ID",
+      "project_id": "Vercel project ID",
+      "region": "Platform region",
+      "vercelHelp": "The access token covers the whole team; create a dedicated team and project for OpenGent.",
+      "daytonaHelp": "Leave empty to use the organization's default region."
+    },
+    "hibernate": "Hibernation",
+    "hibernates": {
+      "pause": "Pause (processes kept)",
+      "stop": "Stop (wakes with a cold start)"
+    },
+    "persistence": "Data kept by",
+    "persistences": {
+      "disk": "Persistent volumes",
+      "pause": "Platform pause",
+      "snapshot": "Platform snapshot"
+    },
+    "maxRun": "Session limit",
+    "maxRunValue": "{hours} h",
+    "limits": "Per-instance limits",
+    "noLimits": "None"
   },
   "sshInstall": {
     "method": "Installation method",
