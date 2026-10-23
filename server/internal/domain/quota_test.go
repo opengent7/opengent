@@ -14,13 +14,65 @@ func TestParseQuotas(t *testing.T) {
 	if err != nil || *q.MemberInstances != 3 || *q.MemberRunningInstances != 2 || q.Instances != nil {
 		t.Fatalf("got %+v, %v", q, err)
 	}
-	for _, raw := range []string{`{"unknown": 1}`, `{"instances": -1}`, `{"instances": "x"}`, `[1]`} {
+	for _, raw := range []string{`{"instances": -1}`, `{"instances": "x"}`, `[1]`, `{"instances": 1} {}`} {
 		if _, err := ParseQuotas([]byte(raw)); !errors.Is(err, ErrInvalidQuotas) {
 			t.Errorf("%s must be rejected, got %v", raw, err)
 		}
 	}
 	if q, err := ParseQuotas(nil); err != nil || q.Instances != nil {
 		t.Fatalf("empty input: %+v %v", q, err)
+	}
+}
+
+// 已保存的配额中出现较新版本增加的键（滚动升级窗口、回退后）时照常读取，只忽略该键（待确认第 94 项）。
+func TestStoredQuotasIgnoreUnknownKeys(t *testing.T) {
+	const stored = `{"instances": 5, "custom_images": 10, "future_quota": 7, "future_nested": {"a": [1, 2]}}`
+	q, err := ParseQuotas([]byte(stored))
+	if err != nil || *q.Instances != 5 || *q.CustomImages != 10 {
+		t.Fatalf("plan / tenant quotas with a future key: %+v %v", q, err)
+	}
+	if got := string(q.JSON()); got != `{"instances":5,"custom_images":10}` {
+		t.Fatalf("re-encoded quotas keep only known keys: %s", got)
+	}
+	l, err := ParseLimits([]byte(stored))
+	if err != nil || *l.Instances != 5 || *l.CustomImages != 10 {
+		t.Fatalf("project / member limits with a future key: %+v %v", l, err)
+	}
+	if _, err := ParseLimits([]byte(`{"future_quota": -1, "cpu_cores": -1}`)); !errors.Is(err, ErrInvalidQuotas) {
+		t.Fatalf("negative known values must still be rejected: %v", err)
+	}
+}
+
+func TestPlanQuotaColumns(t *testing.T) {
+	q := Quotas{Instances: i64(100), MemberInstances: i64(3), CustomImages: i64(10), ImageStorageGiB: i64(20), ImageBuildMinutes: i64(600)}
+	defaults, images := q.PlanColumns()
+	if string(defaults) != `{"instances":100,"member_instances":3}` {
+		t.Fatalf("default_quotas: %s", defaults)
+	}
+	if string(images) != `{"custom_images":10,"image_storage_gib":20,"image_build_minutes":600}` {
+		t.Fatalf("image_quotas: %s", images)
+	}
+	if *q.CustomImages != 10 {
+		t.Fatal("PlanColumns must not modify the receiver")
+	}
+	back, err := ParsePlanQuotas(defaults, images)
+	if err != nil || string(back.JSON()) != string(q.JSON()) {
+		t.Fatalf("round trip: %s %v", back.JSON(), err)
+	}
+	// 不限制的镜像配额：image_quotas 为空对象。
+	if d, i := (Quotas{Instances: i64(1)}).PlanColumns(); string(d) != `{"instances":1}` || string(i) != `{}` {
+		t.Fatalf("no image quotas: %s %s", d, i)
+	}
+	// image_quotas 中已设置的项优先；只有镜像三项从 image_quotas 读取。
+	got, err := ParsePlanQuotas([]byte(`{"custom_images": 1, "image_storage_gib": 2}`), []byte(`{"custom_images": 5, "instances": 9}`))
+	if err != nil || *got.CustomImages != 5 || *got.ImageStorageGiB != 2 || got.Instances != nil {
+		t.Fatalf("overlay: %s %v", got.JSON(), err)
+	}
+	if got, err := ParsePlanQuotas(nil, nil); err != nil || string(got.JSON()) != `{}` {
+		t.Fatalf("empty: %s %v", got.JSON(), err)
+	}
+	if _, err := ParsePlanQuotas([]byte(`{}`), []byte(`{"custom_images": -1}`)); !errors.Is(err, ErrInvalidQuotas) {
+		t.Fatalf("negative image quota: %v", err)
 	}
 }
 
@@ -190,8 +242,8 @@ func TestCheckInstanceQuotaDoesNotOverflow(t *testing.T) {
 }
 
 func TestLimitsParsingAndOverlay(t *testing.T) {
-	if _, err := ParseLimits([]byte(`{"instances": 1, "member_instances": 2}`)); !errors.Is(err, ErrInvalidQuotas) {
-		t.Fatalf("unknown keys must be rejected: %v", err)
+	if l, err := ParseLimits([]byte(`{"instances": 1, "member_instances": 2}`)); err != nil || *l.Instances != 1 {
+		t.Fatalf("stored limits ignore keys they do not know: %+v %v", l, err)
 	}
 	if _, err := ParseLimits([]byte(`{"cpu_cores": -1}`)); !errors.Is(err, ErrInvalidQuotas) {
 		t.Fatalf("negative values must be rejected: %v", err)

@@ -940,6 +940,7 @@ type Plan struct {
 	UpdatedAt        pgtype.Timestamptz
 	AllowSaasSandbox bool
 	SelfService      bool
+	ImageQuotas      []byte
 }
 
 type PlatformSetting struct {

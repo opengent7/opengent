@@ -68,7 +68,7 @@ type TenantView struct {
 }
 
 func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
-	defaults, err := domain.ParseQuotas(plan.DefaultQuotas)
+	defaults, err := domain.ParsePlanQuotas(plan.DefaultQuotas, plan.ImageQuotas)
 	if err != nil {
 		return nil, fmt.Errorf("plan %s default quotas: %w", plan.ID, err)
 	}

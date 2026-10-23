@@ -12,10 +12,12 @@ RETURNING *;
 UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING *;
 
 -- name: UpdatePlan :one
--- 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。
+-- 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。配额拆成 default_quotas 与 image_quotas 两列
+-- （domain.Quotas.PlanColumns），两者同时写入。
 UPDATE plans
 SET name = coalesce(sqlc.narg('name'), name),
     default_quotas = coalesce(sqlc.narg('default_quotas'), default_quotas),
+    image_quotas = coalesce(sqlc.narg('image_quotas'), image_quotas),
     max_projects = CASE WHEN sqlc.narg('max_projects')::integer IS NULL THEN max_projects
                         WHEN sqlc.narg('max_projects')::integer = 0 THEN NULL
                         ELSE sqlc.narg('max_projects')::integer END,

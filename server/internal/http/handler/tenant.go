@@ -131,7 +131,7 @@ func (a *API) ListPlans(ctx context.Context, _ gen.ListPlansRequestObject) (gen.
 }
 
 func planDTO(p sqlc.Plan) (gen.Plan, error) {
-	q, err := domain.ParseQuotas(p.DefaultQuotas)
+	q, err := domain.ParsePlanQuotas(p.DefaultQuotas, p.ImageQuotas)
 	if err != nil {
 		return gen.Plan{}, err
 	}

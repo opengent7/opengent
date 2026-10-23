@@ -9,7 +9,8 @@ import (
 )
 
 // Quotas 是租户级配额与成员默认配额（需求文档 §6.6）。字段为 nil 表示不限制（或在覆盖中表示不覆盖）。
-// 以 JSON 形式存放在 plans.default_quotas 与 tenants.quota_overrides 中，键名即 JSON 标签。
+// 以 JSON 形式存放在 plans.default_quotas（自定义镜像的三项在 plans.image_quotas，见 PlanColumns）与 tenants.quota_overrides
+// 中，键名即 JSON 标签。
 type Quotas struct {
 	// 租户级上限。
 	Instances        *int64 `json:"instances,omitempty"`
@@ -26,21 +27,58 @@ type Quotas struct {
 	ImageBuildMinutes *int64 `json:"image_build_minutes,omitempty"`
 }
 
-// ErrInvalidQuotas 表示配额 JSON 含未知键或负数。
+// ErrInvalidQuotas 表示配额 JSON 无法解析或含负数。
 var ErrInvalidQuotas = errors.New("invalid quotas")
 
-// ParseQuotas 解析配额 JSON，拒绝未知键与负数；空输入视为空配额。
+// ParseQuotas 解析已保存的配额 JSON（plans.default_quotas、tenants.quota_overrides），拒绝负数；空输入视为空配额。
+// 未知键被忽略：它们是较新版本增加的配额项，滚动升级窗口或回退后本版本仍要能读取（待确认第 94 项）。API 输入由生成的
+// 请求类型解析（OpenAPI 的 additionalProperties: false），不经过这里。
 func ParseQuotas(raw []byte) (Quotas, error) {
 	var q Quotas
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return q, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&q); err != nil {
+	if err := json.Unmarshal(raw, &q); err != nil {
 		return Quotas{}, fmt.Errorf("%w: %w", ErrInvalidQuotas, err)
 	}
 	return q, q.Validate()
+}
+
+// imageQuotaKeys 是存放在 plans.image_quotas 而不是 plans.default_quotas 中的套餐配额项。早于自定义镜像的版本以严格
+// 模式解析 default_quotas，遇到这些键会失败；单独存放使新旧版本可以在滚动升级窗口内共用数据库（迁移
+// 20261024020000_plan_image_quotas.sql）。之后新增的配额项直接放进 default_quotas（读取时忽略未知键）。
+var imageQuotaKeys = []string{"custom_images", "image_storage_gib", "image_build_minutes"}
+
+// ParsePlanQuotas 解析套餐的两列配额：image_quotas 中已设置的项覆盖 default_quotas 中的同名项。
+func ParsePlanQuotas(defaults, images []byte) (Quotas, error) {
+	base, err := ParseQuotas(defaults)
+	if err != nil {
+		return Quotas{}, err
+	}
+	img, err := ParseQuotas(images)
+	if err != nil {
+		return Quotas{}, err
+	}
+	return base.Overlay(img.onlyImageQuotas()), nil
+}
+
+// PlanColumns 返回套餐配额两列的存储 JSON：自定义镜像的三项写入 image_quotas，其余写入 default_quotas。
+func (q Quotas) PlanColumns() (defaults, images []byte) {
+	base, img := q, q.onlyImageQuotas()
+	f := base.fields()
+	for _, k := range imageQuotaKeys {
+		*f[k] = nil
+	}
+	return base.JSON(), img.JSON()
+}
+
+func (q Quotas) onlyImageQuotas() Quotas {
+	var out Quotas
+	src, dst := q.fields(), out.fields()
+	for _, k := range imageQuotaKeys {
+		*dst[k] = *src[k]
+	}
+	return out
 }
 
 // Validate 检查所有已设置的值非负。
@@ -107,15 +145,14 @@ func (l Limits) ValidateMember() error {
 	return nil
 }
 
-// ParseLimits 解析配额 JSON，拒绝未知键与负数；空输入视为不限制。
+// ParseLimits 解析已保存的配额 JSON（projects.quota_overrides、memberships.quota_overrides、
+// tenants.member_quota_defaults），拒绝负数；空输入视为不限制。与 ParseQuotas 相同，忽略较新版本增加的未知键。
 func ParseLimits(raw []byte) (Limits, error) {
 	var l Limits
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return l, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&l); err != nil {
+	if err := json.Unmarshal(raw, &l); err != nil {
 		return Limits{}, fmt.Errorf("%w: %w", ErrInvalidQuotas, err)
 	}
 	return l, l.Validate()
