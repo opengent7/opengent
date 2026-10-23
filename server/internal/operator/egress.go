@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 
 	corev1 "k8s.io/api/core/v1"
@@ -41,6 +43,69 @@ type Egress struct {
 	policy   *tunnelv1.EgressPolicy
 	lastHash string
 	trigger  chan event.GenericEvent
+	// builds 是进行中的自定义镜像构建的规则（CI7a）：构建 Pod 按构建 ID 出现在策略中，地址取构建 Pod 的地址。
+	builds map[string]buildEgress
+}
+
+type buildEgress struct {
+	tenantID string
+	rules    *tunnelv1.EgressRules
+}
+
+// SetBuild 登记构建 Pod 的出站规则并触发重写（Pod 地址出现后生效）。
+func (e *Egress) SetBuild(buildID, tenantID string, rules *tunnelv1.EgressRules) {
+	e.mu.Lock()
+	if e.builds == nil {
+		e.builds = map[string]buildEgress{}
+	}
+	e.builds[buildID] = buildEgress{tenantID: tenantID, rules: rules}
+	e.mu.Unlock()
+	e.kick()
+}
+
+// ClearBuild 删除构建的规则。
+func (e *Egress) ClearBuild(buildID string) {
+	e.mu.Lock()
+	_, ok := e.builds[buildID]
+	delete(e.builds, buildID)
+	e.mu.Unlock()
+	if ok {
+		e.kick()
+	}
+}
+
+func (e *Egress) kick() {
+	select {
+	case e.trigger <- event.GenericEvent{Object: &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: k8s.EgressPolicyConfigMap, Namespace: e.Namespace}}}:
+	default: // 已有待处理的重写
+	}
+}
+
+// buildPolicyKey 是构建在策略文件中的策略名（与 Node Agent 相同）。
+func buildPolicyKey(buildID string) string { return "build:" + buildID }
+
+// withBuilds 返回实例策略加上进行中构建的策略（构建以构建 ID 作为客户端 ID）。
+func withBuilds(p *tunnelv1.EgressPolicy, builds map[string]buildEgress) *tunnelv1.EgressPolicy {
+	if len(builds) == 0 {
+		return p
+	}
+	out := &tunnelv1.EgressPolicy{Version: p.GetVersion(), Policies: map[string]*tunnelv1.EgressRules{}}
+	out.Instances = append(out.Instances, p.GetInstances()...)
+	for k, v := range p.GetPolicies() {
+		out.Policies[k] = v
+	}
+	ids := make([]string, 0, len(builds))
+	for id := range builds {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		b := builds[id]
+		out.Instances = append(out.Instances, &tunnelv1.EgressInstance{InstanceId: id, TenantId: b.tenantID, Policy: buildPolicyKey(id)})
+		out.Policies[buildPolicyKey(id)] = b.rules
+	}
+	out.Version += "+builds:" + strings.Join(ids, ",")
+	return out
 }
 
 // NewEgress 创建 Egress。
@@ -53,10 +118,7 @@ func (e *Egress) SetPolicy(p *tunnelv1.EgressPolicy) {
 	e.mu.Lock()
 	e.policy = p
 	e.mu.Unlock()
-	select {
-	case e.trigger <- event.GenericEvent{Object: &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: k8s.EgressPolicyConfigMap, Namespace: e.Namespace}}}:
-	default: // 已有待处理的重写
-	}
+	e.kick()
 }
 
 // SetupWithManager 注册重写策略的控制器：实例 Pod 变化（地址出现或变化）与新策略都映射到同一个请求。
@@ -69,7 +131,8 @@ func (e *Egress) SetupWithManager(mgr ctrl.Manager) error {
 		WatchesRawSource(source.Channel(e.trigger, handler.EnqueueRequestsFromMapFunc(one))).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(one),
 			builder.WithPredicates(predicate.NewPredicateFuncs(func(o client.Object) bool {
-				return o.GetLabels()[k8s.LabelManagedBy] == k8s.ManagedBy && o.GetLabels()[k8s.LabelInstance] != ""
+				l := o.GetLabels()
+				return l[k8s.LabelManagedBy] == k8s.ManagedBy && (l[k8s.LabelInstance] != "" || l[k8s.LabelBuild] != "")
 			}))).
 		Complete(reconcile.Func(func(ctx context.Context, _ reconcile.Request) (reconcile.Result, error) {
 			return reconcile.Result{}, e.write(ctx)
@@ -80,6 +143,9 @@ func (e *Egress) SetupWithManager(mgr ctrl.Manager) error {
 func (e *Egress) write(ctx context.Context) error {
 	e.mu.Lock()
 	p := e.policy
+	if p != nil {
+		p = withBuilds(p, e.builds)
+	}
 	e.mu.Unlock()
 	if p == nil {
 		return nil
@@ -125,7 +191,7 @@ func (e *Egress) write(ctx context.Context) error {
 	return nil
 }
 
-// instanceAddrs 返回运行中实例 Pod 的地址（实例 ID → Pod IP）。
+// instanceAddrs 返回运行中实例 Pod 与构建 Pod 的地址（实例 ID / 构建 ID → Pod IP）。
 func (e *Egress) instanceAddrs(ctx context.Context) (map[string]netip.Addr, error) {
 	pods := &corev1.PodList{}
 	if err := e.Client.List(ctx, pods, client.MatchingLabels{k8s.LabelManagedBy: k8s.ManagedBy}); err != nil {
@@ -134,6 +200,9 @@ func (e *Egress) instanceAddrs(ctx context.Context) (map[string]netip.Addr, erro
 	out := map[string]netip.Addr{}
 	for _, pod := range pods.Items {
 		id := pod.Labels[k8s.LabelInstance]
+		if id == "" {
+			id = pod.Labels[k8s.LabelBuild]
+		}
 		if id == "" || !pod.DeletionTimestamp.IsZero() || pod.Status.PodIP == "" {
 			continue
 		}

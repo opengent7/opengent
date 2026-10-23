@@ -203,3 +203,67 @@ func TestRBACManifestLetsTheTunnelStopInstances(t *testing.T) {
 	}
 	t.Fatal("no tunnel ClusterRole in the manifest")
 }
+
+// TestRBACManifestGrantsBuildPermissions：构建机（CI7a）在构建命名空间中的权限随清单授予平台与隧道组件，但不计入凭据健康
+// 检查（没有这些权限的已有集群照常运行实例）。
+func TestRBACManifestGrantsBuildPermissions(t *testing.T) {
+	type key struct{ sa, group, resource, verb string }
+	granted := map[key]bool{}
+	manifest := RBACManifest()
+	for _, doc := range strings.Split(manifest, "\n---\n") {
+		var obj struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+			Rules []struct {
+				APIGroups []string `json:"apiGroups"`
+				Resources []string `json:"resources"`
+				Verbs     []string `json:"verbs"`
+			} `json:"rules"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+			t.Fatal(err)
+		}
+		if obj.Kind != "Role" || obj.Metadata.Namespace != BuildNamespace {
+			continue
+		}
+		for _, r := range obj.Rules {
+			for _, g := range r.APIGroups {
+				for _, res := range r.Resources {
+					for _, v := range r.Verbs {
+						granted[key{obj.Metadata.Name, g, res, v}] = true
+					}
+				}
+			}
+		}
+	}
+	for _, k := range []key{
+		{"opengent-platform", "", "pods", "create"},
+		{"opengent-platform", "opengent.io", "imagebuilds/status", "update"},
+		{"opengent-platform", "opengent.io", "imagebuilds", "delete"},
+		{"opengent-platform", "opengent.io", "imagebuilds/finalizers", "update"},
+		{TunnelServiceAccount, "opengent.io", "imagebuilds", "create"},
+		{TunnelServiceAccount, "", "secrets", "create"},
+		{TunnelServiceAccount, "", "secrets", "delete"},
+		{TunnelServiceAccount, "", "pods/log", "get"},
+	} {
+		if !granted[k] {
+			t.Errorf("manifest does not grant %+v in %s", k, BuildNamespace)
+		}
+	}
+	if granted[key{TunnelServiceAccount, "", "pods", "create"}] {
+		t.Error("the tunnel must not create pods: the reconciler does")
+	}
+	for _, want := range []string{"name: imagebuilds.opengent.io", "name: " + BuildNamespace} {
+		if !strings.Contains(manifest, want) {
+			t.Errorf("manifest lacks %q", want)
+		}
+	}
+	for _, p := range RequiredPermissions() {
+		if strings.HasPrefix(p.Resource, "imagebuilds") || p.Namespace == BuildNamespace {
+			t.Errorf("build permissions must not be part of the health check: %s", p)
+		}
+	}
+}

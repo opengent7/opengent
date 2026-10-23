@@ -56,7 +56,8 @@ func TestKubernetesAPIMode(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = exec.Command("kubectl", "--context", kubeContext, "delete", "--ignore-not-found", "--wait=false", //nolint:gosec // test-owned names
 			"clusterrolebinding/opengent-platform", "clusterrole/opengent-platform",
-			"clusterrolebinding/"+k8s.TunnelServiceAccount, "clusterrole/"+k8s.TunnelServiceAccount, "namespace/"+k8s.SystemNamespace).CombinedOutput()
+			"clusterrolebinding/"+k8s.TunnelServiceAccount, "clusterrole/"+k8s.TunnelServiceAccount, "namespace/"+k8s.SystemNamespace,
+			"namespace/"+k8s.BuildNamespace).CombinedOutput()
 	})
 	saToken := func(sa string) string {
 		t.Helper()

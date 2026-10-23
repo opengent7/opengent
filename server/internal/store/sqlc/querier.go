@@ -512,8 +512,8 @@ type Querier interface {
 	// 早于 cutoff 的实例。是否真正空闲由调用方按生效策略与实例内活跃度判定。
 	ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error)
 	ListImageBuildLogs(ctx context.Context, arg ListImageBuildLogsParams) ([]ListImageBuildLogsRow, error)
-	// 平台作用域：可以执行构建的 Docker 节点（构建机角色的目标，或标记了 build_enabled 的目标）及其进行中的构建数。
-	// 是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
+	// 平台作用域：可以执行构建的 Docker 节点与 K8s / K3s 集群（CI7a，集群作为一个节点；构建机角色的目标，或标记了
+	// build_enabled 的目标）及其进行中的构建数。是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
 	ListImageBuilderNodes(ctx context.Context, heartbeatAfter pgtype.Timestamptz) ([]ListImageBuilderNodesRow, error)
 	ListInstanceCapabilityOverrides(ctx context.Context, arg ListInstanceCapabilityOverridesParams) ([]InstanceCapability, error)
 	// 实例规格（M1b 任务 G1）。

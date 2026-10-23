@@ -2,8 +2,10 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
@@ -39,6 +41,19 @@ func RunPlatformReconciler(ctx context.Context, cfg *rest.Config, leaderNamespac
 		leaderNamespace = SystemNamespace
 	}
 	managed := labels.SelectorFromSet(labels.Set{LabelManagedBy: ManagedBy})
+	// 自定义镜像构建（CI7a）：集群安装了 ImageBuild CRD 时调和构建 Pod。
+	builds, err := ImageBuildsInstalled(cfg)
+	if err != nil {
+		return err
+	}
+	byObject := map[client.Object]cache.ByObject{
+		&corev1.Pod{}:         {Label: managed},
+		&appsv1.StatefulSet{}: {Label: managed},
+	}
+	if builds {
+		obj, opts := BuildCacheOptions()
+		byObject[obj] = opts
+	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:                        scheme,
 		Logger:                        logr.FromSlogHandler(logger.Handler()),
@@ -48,11 +63,8 @@ func RunPlatformReconciler(ctx context.Context, cfg *rest.Config, leaderNamespac
 		LeaderElectionReleaseOnCancel: true,
 		HealthProbeBindAddress:        "0",
 		Metrics:                       metricsserver.Options{BindAddress: "0"},
-		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
-			&corev1.Pod{}:         {Label: managed},
-			&appsv1.StatefulSet{}: {Label: managed},
-		}},
-		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
+		Cache:                         cache.Options{ByObject: byObject},
+		Client:                        client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		// 同一进程中为多个集群各运行一个 manager：控制器名称不需要全局唯一。
 		Controller: ctrlconfig.Controller{SkipNameValidation: ptr(true)},
 	})
@@ -62,5 +74,45 @@ func RunPlatformReconciler(ctx context.Context, cfg *rest.Config, leaderNamespac
 	if err := (&Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return err
 	}
-	return mgr.Start(ctx)
+	if builds {
+		if err := SetupBuildReconciler(mgr); err != nil {
+			return err
+		}
+		return mgr.Start(ctx)
+	}
+	logger.Debug("ImageBuild CRD not installed; image builds are not reconciled on this cluster")
+	// 之后安装了 CRD 时返回 ErrBuildCRDInstalled，K8sAPIRunner 随即重新启动调和并注册构建调和器。
+	wctx := WatchForBuildCRD(ctx, cfg, BuildCRDPollInterval)
+	err = mgr.Start(wctx)
+	if errors.Is(context.Cause(wctx), ErrBuildCRDInstalled) {
+		return ErrBuildCRDInstalled
+	}
+	return err
+}
+
+// BuildCRDPollInterval 是没有 ImageBuild CRD 的集群上检查它是否已安装的间隔。
+const BuildCRDPollInterval = 2 * time.Minute
+
+// ErrBuildCRDInstalled 表示启动后集群安装了 ImageBuild CRD：调用方重新启动 manager 以缓存与调和 ImageBuild。
+var ErrBuildCRDInstalled = errors.New("the ImageBuild CRD was installed; restarting to reconcile image builds")
+
+// WatchForBuildCRD 返回一个在集群安装 ImageBuild CRD 后以 ErrBuildCRDInstalled 取消的 ctx（每 interval 经发现接口检查）。
+func WatchForBuildCRD(ctx context.Context, cfg *rest.Config, interval time.Duration) context.Context {
+	wctx, cancel := context.WithCancelCause(ctx)
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-wctx.Done():
+				return
+			case <-t.C:
+				if ok, err := ImageBuildsInstalled(cfg); err == nil && ok {
+					cancel(ErrBuildCRDInstalled)
+					return
+				}
+			}
+		}
+	}()
+	return wctx
 }

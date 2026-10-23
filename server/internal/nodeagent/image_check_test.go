@@ -25,6 +25,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/imagebuild"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -389,7 +390,7 @@ func TestBuildRescan(t *testing.T) {
 
 func TestParseTrivyReportAndSmokeScript(t *testing.T) {
 	var vulns []any
-	for i := range maxReportedVulns + 5 {
+	for i := range imagebuild.MaxReportedVulns + 5 {
 		vulns = append(vulns, map[string]any{"VulnerabilityID": fmt.Sprintf("CVE-%d", i), "PkgName": "p", "Severity": "low", "Layer": map[string]any{"DiffID": "sha256:base"}})
 	}
 	vulns = append(vulns, map[string]any{"VulnerabilityID": "CVE-X", "PkgName": "lodash", "Severity": "CRITICAL", "FixedVersion": "1", "Title": strings.Repeat("é", 300)})
@@ -399,7 +400,7 @@ func TestParseTrivyReportAndSmokeScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := r.GetVulnerabilities()[0]
-	if !r.GetTruncated() || int(r.GetTotal()) != maxReportedVulns+6 || len(r.GetVulnerabilities()) != maxReportedVulns ||
+	if !r.GetTruncated() || int(r.GetTotal()) != imagebuild.MaxReportedVulns+6 || len(r.GetVulnerabilities()) != imagebuild.MaxReportedVulns ||
 		first.GetId() != "CVE-X" || first.GetBase() || len(first.GetTitle()) > 200 || r.GetVulnerabilities()[1].GetSeverity() != "LOW" || !r.GetVulnerabilities()[1].GetBase() {
 		t.Fatalf("parsed: total %d truncated %v first %+v", r.GetTotal(), r.GetTruncated(), first)
 	}

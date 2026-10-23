@@ -45,8 +45,8 @@ function builderErrorMessage(err: unknown): string {
 }
 
 /**
- * 自定义镜像构建机（plan-custom-images.md 4.2，只限超级管理员）：资源池中的 Docker 机器可设为构建机（之后只执行构建、
- * 不再运行实例）；单租户部署可让租户的 Docker 机器兼作本租户的构建机（需要部署允许租户构建机）。
+ * 自定义镜像构建机（plan-custom-images.md 4.2，只限超级管理员）：资源池中的 Docker 机器与 K8s / K3s 集群可设为构建机
+ * （之后只执行构建、不再运行实例）；单租户部署可让租户的这类机器兼作本租户的构建机（需要部署允许租户构建机）。
  */
 export function BuilderCard({ tenant, target, pool }: BuilderCardProps) {
   const { t } = useTranslation(["machines", "common"]);
@@ -78,6 +78,9 @@ export function BuilderCard({ tenant, target, pool }: BuilderCardProps) {
       <CardContent className="pt-4">
         <FieldGroup>
           {error ? <ErrorAlert error={error} message={builderErrorMessage(error)} /> : null}
+          {target.type === "kubernetes" ? (
+            <FieldDescription>{t("machines:builder.kubernetesHelp")}</FieldDescription>
+          ) : null}
           {pool ? (
             <Field>
               <FieldLabel>{t("machines:builder.role")}</FieldLabel>

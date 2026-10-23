@@ -1,10 +1,10 @@
 # 自定义镜像构建机运维
 
 > 状态：有效
-> 最后核对：2026-10-23（CI5：实例使用自定义镜像、Runtime 发布后的自动重建、节点侧镜像回收；CI6b：Admin Web 平台区"镜像构建"页（限额、架构与扫描下限）与漏洞报告中的库过期提示；CI6a：Admin Web 机器详情中的构建机设置；自定义镜像 CI4：结构检查与规范化、冒烟、Trivy 扫描与策略、豁免与重新扫描、在线验证、发布、存储配额与回收；CI3：Docker 构建机、一次性 rootless BuildKit、日志、取消与超时、构建分钟）
-> 关联代码：server/internal/service/custom_image_build.go、server/internal/service/custom_image_gate.go、server/internal/service/runtime_verification.go、server/internal/service/registry.go、server/internal/domain/image_build.go、server/internal/domain/image_scan.go、server/internal/domain/image_check.go、server/internal/nodeagent/build.go、server/internal/nodeagent/image_check.go、server/internal/nodeagent/image_scan.go、server/internal/provider/docker/build.go、server/internal/provider/docker/scan.go、server/internal/store/migrations/20261023180000_custom_image_build_pipeline.sql、server/internal/store/migrations/20261023190000_custom_image_scan_publish.sql、server/internal/lifecycle/queue.go、server/proto/tunnel/v1/tunnel.proto、admin-web/src/features/machines/components/BuilderCard.tsx、server/internal/service/instance_image.go、server/internal/lifecycle/image.go、server/internal/domain/instance_image.go、server/internal/provider/docker/image_cache.go、server/internal/provider/systemd/rootfs_gc.go、server/internal/nodeagent/image_gc.go、server/internal/store/migrations/20261023210000_custom_image_instances.sql
+> 最后核对：2026-10-23（CI7a：K8s / K3s 构建机，含与 CI4 相同的结构检查、冒烟、扫描与存储配额；CI5：实例使用自定义镜像、Runtime 发布后的自动重建、节点侧镜像回收；CI6b：Admin Web 平台区"镜像构建"页（限额、架构与扫描下限）与漏洞报告中的库过期提示；CI6a：Admin Web 机器详情中的构建机设置；自定义镜像 CI4：结构检查与规范化、冒烟、Trivy 扫描与策略、豁免与重新扫描、在线验证、发布、存储配额与回收；CI3：Docker 构建机、一次性 rootless BuildKit、日志、取消与超时、构建分钟）
+> 关联代码：server/internal/service/custom_image_build.go、server/internal/service/custom_image_gate.go、server/internal/service/runtime_verification.go、server/internal/service/registry.go、server/internal/domain/image_build.go、server/internal/domain/image_scan.go、server/internal/domain/image_check.go、server/internal/nodeagent/build.go、server/internal/nodeagent/image_check.go、server/internal/nodeagent/image_scan.go、server/internal/provider/docker/build.go、server/internal/provider/docker/scan.go、server/internal/store/migrations/20261023180000_custom_image_build_pipeline.sql、server/internal/store/migrations/20261023190000_custom_image_scan_publish.sql、server/internal/lifecycle/queue.go、server/proto/tunnel/v1/tunnel.proto、admin-web/src/features/machines/components/BuilderCard.tsx、server/internal/service/instance_image.go、server/internal/lifecycle/image.go、server/internal/domain/instance_image.go、server/internal/provider/docker/image_cache.go、server/internal/provider/systemd/rootfs_gc.go、server/internal/nodeagent/image_gc.go、server/internal/store/migrations/20261023210000_custom_image_instances.sql、server/internal/imagebuild/、server/internal/operator/build.go、server/internal/operator/egress.go、server/internal/provider/k8s/build.go、server/internal/provider/k8s/build_reconcile.go、server/internal/provider/k8s/build_client.go、server/internal/provider/k8s/api/v1alpha1/imagebuild_types.go、deploy/helm/opengent-operator/templates/builds.yaml
 
-自定义镜像（PRD §9.6，D-081）的构建在**构建机**上进行：超级管理员登记的 Docker 机器，运行普通的 Node Agent，不运行实例。方案见 `docs/design/plan-custom-images.md` 第四节；本文是部署与排障。
+自定义镜像（PRD §9.6，D-081）的构建在**构建机**上进行：超级管理员登记的 Docker 机器（运行普通的 Node Agent）或 K8s / K3s 集群（Operator 模式 A 或 API 直连模式 B，见下文"K8s / K3s 构建机"），不运行实例。方案见 `docs/design/plan-custom-images.md` 第四节；本文是部署与排障。
 
 ## 前提
 
@@ -17,10 +17,10 @@
 ## 登记构建机
 
 1. 超级管理员在资源池租户（`X-OpenGent-Tenant: platform-pool`）中创建 Docker 机器并按向导安装 Node Agent（与普通 Docker 机器相同，出站代理模式与宿主机防火墙保持默认）。
-2. Admin Web 平台区"资源池"→ 机器详情 →"设置"中的"自定义镜像构建机"选择"构建机"，或直接调用 `PATCH /targets/{target}`，body `{"role": "builder"}`：只有超级管理员可以设置，只接受资源池中的 Docker 机器，机器上仍有实例时返回 `INVALID_STATE`。构建机不再参与实例调度（调度查询排除 `role = builder`），也不应分配给租户。
+2. Admin Web 平台区"资源池"→ 机器详情 →"设置"中的"自定义镜像构建机"选择"构建机"，或直接调用 `PATCH /targets/{target}`，body `{"role": "builder"}`：只有超级管理员可以设置，只接受资源池中的 Docker 机器与 K8s / K3s 集群（SSH 与沙箱目标返回 `INVALID_ARGUMENT`），机器上仍有实例时返回 `INVALID_STATE`。构建机不再参与实例调度（调度查询排除 `role = builder`），也不应分配给租户。
 3. 多租户部署在构建机上安装 gVisor（`runsc` 注册为 Docker 运行时）；节点上报运行时后才会被选中。单租户部署可以改为在租户机器上设置 `{"build_enabled": true}`（超级管理员在该租户的机器详情"设置"中打开"兼作本租户的构建机"；同样只限超级管理员，并需要 `ALLOW_TENANT_BUILDERS`）。
 
-调度：控制面的 River 周期任务 `image_build_sweep`（15 秒，新构建排队后立即执行一次）按创建顺序派发排队中的构建：每租户不超过并发上限；选择同架构、满足沙箱要求、还有容量（按 CPU / 内存可容纳的构建数）的在线节点，进行中构建最少者优先；没有可用构建机时构建留在 `queued`。
+调度：控制面的 River 周期任务 `image_build_sweep`（15 秒，新构建排队后立即执行一次）按创建顺序派发排队中的构建：每租户不超过并发上限；选择同架构、满足沙箱要求、还有容量（按 CPU / 内存可容纳的构建数）的在线节点，进行中构建最少者优先；没有可用构建机时构建留在 `queued`。K8s 集群作为一个节点参与选择：容量是就绪节点可分配资源之和，沙箱运行时取自 RuntimeClass 的 handler；模式 B 的集群凭据不健康时不派发。
 
 ## 一次构建在构建机上做什么
 
@@ -90,6 +90,40 @@
 - 计量：用量汇总任务每次采样每个镜像的占用（`usage_events.kind = image_storage`，共用的层只计入 ID 最小的镜像），汇总为 `image_storage_gib_hours`（报表与界面在 CI6）。
 - 回收（`image_gc`，每小时，`image_build.enabled` 且仓库启用时）：保留——任一未清除的实例（含验证实例）当前引用的构建、已发布修订在 published / deprecated Runtime 版本上（按架构）的最新成功构建、每个镜像最近 3 次成功构建；其余仍有产物的构建（含被扫描 / 验证拒绝的）不再被引用 7 天后标记 `pruned`，再经仓库 API 删除 manifest（同一产物仍被其他未回收的构建引用时——重新扫描与源构建共用——只标记不删除）。豁免与重新扫描只能在回收前进行。
 - 仓库 blob 回收：删除 manifest 不释放空间，需要在维护窗口以只读模式运行 Distribution 的 `garbage-collect`（Compose 命令见 `ops-deploy-compose.md`"平台内置镜像仓库"；Helm 部署在 registry Deployment 缩容为 0 后用同一镜像运行一次性 Job：`registry garbage-collect --delete-untagged /etc/distribution/config.yml`，S3 后端同样适用）。建议每周一次；外部仓库（Harbor 等）用其自带的 GC 计划。
+## K8s / K3s 构建机（CI7a）
+
+集群作为构建机时，每次构建是命名空间 `opengent-builds` 中的一个一次性 Pod。两种接入模式的分工与实例相同：集群内的隧道组件（模式 A 的 Operator，或模式 B 由平台部署的隧道组件）受理 `RunImageBuild`，写入 `ImageBuild`（CRD `opengent.io/v1alpha1`，`kubectl get ogb -n opengent-builds`）与构建 Secret；调和器（模式 A 为 Operator，模式 B 为控制面）把 `ImageBuild` 渲染为 Pod 并回写阶段；隧道组件跟随各容器的日志、按阶段回报，结束后删除 `ImageBuild`（属主引用级联删除 Pod 与 Secret）。
+
+| 容器 | 镜像 | 受信 | 做什么 |
+| --- | --- | --- | --- |
+| prepare（init，`preparing`） | Operator 镜像（`opengent-operator build-step prepare`） | 是 | 与 Docker 构建机相同的渲染函数写出构建上下文并核对 Dockerfile 摘要；以拉取令牌按 digest 拉取基础镜像为 OCI layout（`base` 卷）；从 `trivy_db_repository` 下载漏洞库到 `trivy-db` 卷（失败只记录，扫描随后以"库不可用"失败）。重新扫描时改为按 digest 拉取已推送的产物 |
+| build（init，`building`） | `moby/buildkit:v0.25.1-rootless`（digest 固定） | **否** | `buildctl-daemonless.sh`，参数与 Docker 构建机相同；`base` 卷只读，不挂载构建 Secret，不带代理变量 |
+| check（init，`scanning`） | Operator 镜像（`build-step check`） | 是 | 在只属于自己的 `scratch` 卷中按白名单解包产物（拒绝链接），执行与 Docker 构建机相同的 plan 2.3 结构检查与规范化（共用 `internal/imagebuild`：基础层前缀、配置、受保护路径、用户条目、`ld.so.preload`，去掉 setuid / setgid 与文件能力并记入 `stripped_files`）与新增层上限，把最终镜像（OCI layout 与 docker-archive）、冒烟上下文与检查结果写到 `checked` 卷 |
+| smoke（init，`scanning`） | 与 build 相同的 BuildKit 镜像 | **否** | K8s 不能直接用本地产物启动容器：在最终镜像上 `RUN --network=none` 以 agent（10001）运行与 Docker 构建机相同的冒烟脚本（不导出产物，3 分钟上限），`checked` 卷只读。失败为 `rejected` / `IMAGE_SMOKE_FAILED` |
+| scan（init，`scanning`） | `aquasec/trivy:0.76.1`（digest 固定，与 Docker 构建机相同） | 受信代码 | 与 Docker 构建机相同的离线参数扫描 `checked` 卷中的 docker-archive，漏洞库只读挂载，报告与退出状态写到 `scan` 卷；总是以 0 退出，扫描失败由 publish 回报 `ok = false`，控制面按扫描失败阻断 |
+| publish（主容器，`publishing`） | Operator 镜像（`build-step publish`） | 是 | 解析扫描报告（与 Docker 构建机相同：按 diff ID 区分基础层 / 新增层，最多 3000 条）；镜像存储配额（新增层中租户尚未存放的部分按 digest 去重，超出 `rejected` / `QUOTA_EXCEEDED`，不推送）；以单仓库推送令牌推送最终镜像到 `staging-<构建 ID>`；把回报状态（层、新增大小、`stripped_files`、扫描结果）写成带随机数的结果行（protojson 经 gzip / base64 分行，随机数只在构建 Secret 中） |
+
+重新扫描（`:rescan`）的 Pod 只有 prepare → scan → publish，不运行不可信容器、不推送，回报的 digest 必须与原产物相同。
+
+卷与令牌：每个 emptyDir 只挂载进需要它的容器，不可信的 build / smoke 对之后受信步骤要读的卷（`base`、`checked`）只读或看不到（`trivy-db`、`scan`、`scratch`），因此 publish 信任 check 的结果、check 信任 prepare 写的基础镜像。令牌（拉取、推送、漏洞库、重新扫描）、规范、请求（限额、存储配额、漏洞库来源）与结果随机数只在构建 Secret 中，按键分别挂载进 prepare、check 与 publish，不写入 `ImageBuild`、Pod 参数与日志（日志再做掩码）。选择这种方式而不是让 Operator 进程执行受信步骤：基础镜像、漏洞库与产物（GB 级）不必经 API Server 复制进出 Pod；代价是 Pod 网络共享，仓库对 build 也可达（仓库拒绝匿名推送，build 拿不到令牌，plan 4.4 已接受），扫描容器不是 Docker 构建机那样的无网络容器（离线参数，只能到出站代理）。各容器按 init 顺序执行，任一时刻只有一个在运行。
+
+漏洞库：K8s 构建 Pod 没有跨构建的持久存储，每次构建由 prepare 经出站代理下载 `trivy_db_repository`（约 1.6 GB 解包）；Java 索引库默认不下载（跳过 jar / war，`java_db = false`），Operator Chart `builds.javaDB=true`（`OPENGENT_OPERATOR_BUILD_JAVA_DB=1`）时每次下载。建议按"漏洞库"一节把库同步到平台仓库的 platform 命名空间（控制面为构建签发只读令牌）。
+
+Pod 加固：`restartPolicy: Never`、`automountServiceAccountToken: false`、`enableServiceLinks: false`，不挂载主机路径（只有带大小上限的 emptyDir 与构建 Secret），全部以 uid 1000 非 root 运行；受信容器与扫描容器只读根文件系统、禁止提权、`drop ALL`；build 与 smoke 容器 `drop ALL` 后只加回 `SETUID` / `SETGID`，seccomp 与 AppArmor 为 Unconfined（与 Docker 构建机相同，rootless BuildKit 需要；AppArmor 用注解以兼容 1.30 之前的集群）；build 容器的 CPU / 内存 requests = limits，临时存储 limit 与各 emptyDir 的 sizeLimit = `disk_gib`（Docker 构建机做不到的临时磁盘上限在 K8s 上由 kubelet 驱逐执行）；`activeDeadlineSeconds` = build 步骤上限 + 45 分钟；`REQUIRE_SANDBOXED_BUILDERS` 时 `runtimeClassName` 为 handler 是 runsc / Kata 的 RuntimeClass；`nodeSelector` 按目标架构。因为 seccomp Unconfined 不满足 Pod Security baseline，`opengent-builds` 的 Pod Security 为 `privileged`，能在其中创建 Pod 的只有 Operator / 平台。
+
+网络：命名空间的 NetworkPolicy 选择全部 Pod，禁止入站，出站只到 `opengent-system` 中的出站代理（DNS、CONNECT、HTTP / HTTPS 透明入口），在创建第一个 Pod 之前应用；Pod 的 DNS 指向代理。隧道组件把"构建 ID → 构建 Pod 地址 → 规则"写入代理的策略 ConfigMap，规则 = 控制面下发的租户规则（与 Docker 构建机相同，不含平台端点）+ 推送仓库（重新扫描时为产物仓库）、基础镜像仓库与漏洞库仓库的地址（域名解析到私有地址时追加该地址的 CIDR 规则）+ 没有平台令牌的仓库在质询中给出的令牌服务地址。受信步骤经代理的 CONNECT 端口访问仓库（`OPENGENT_BUILD_PROXY`），Pod 启动时策略可能还没加载，prepare 最多重试 3 分钟。集群没有出站代理时构建以 `PREPARE_FAILED` 结束。
+
+阶段与超时：调和器按容器状态回写 `preparing` → `building` → `scanning`（check / smoke / scan）→ `publishing` → `built` / `failed` / `rejected`（重新扫描只有 `preparing` → `scanning`）；受信容器的失败原因来自其终止消息（`PREPARE_FAILED`、`IMAGE_BASE_MODIFIED`、`IMAGE_CONFIG_MODIFIED`、`IMAGE_PROTECTED_PATH`、`IMAGE_USERS_MODIFIED`、`IMAGE_TOO_LARGE`、`QUOTA_EXCEEDED`、`PUBLISH_FAILED`），build 与 smoke 只看退出码与 OOM（`BUILD_FAILED`、`IMAGE_SMOKE_FAILED`）。隧道组件把 publish 的结果（含扫描结果）原样回报，控制面的门禁（`custom_image_gate.go`）与 Docker 构建机一样判定扫描、验证与发布。build 容器运行超过 `build_timeout_minutes` 时调和器删除 Pod 并以 `BUILD_TIMEOUT` 结束；`activeDeadlineSeconds` 到期（`DeadlineExceeded`）同样是 `BUILD_TIMEOUT`；被驱逐（超出磁盘或内存）为 `BUILD_FAILED`；镜像拉取失败等不能启动的情况 3 分钟后、无法调度 10 分钟后以 `PREPARE_FAILED` 结束；Pod 被外部删除时不重建（`BUILD_FAILED`）。取消与整次构建的截止时间由控制面发 `CancelImageBuild`，隧道组件删除 `ImageBuild`。隧道组件重启或换主时删除遗留的 `ImageBuild`（日志序号无法续接），控制面按 `BUILDER_LOST` 结束；调和器删除结束超过 1 小时、隧道组件没有回收的 `ImageBuild`。
+
+### 准备 K8s / K3s 构建机
+
+1. 构建 CRD：`deploy/helm/opengent-operator/crds/opengent.io_imagebuilds.yaml`。Helm 只在首次安装时安装 `crds/`，已安装 Operator 的集群升级时先 `kubectl apply -f crds/`。模式 B 重新执行 Admin Web 中的 RBAC 清单（其中包含 CRD、`opengent-builds` 命名空间与两组新权限）。没有 CRD 的集群照常运行实例，只是不能构建（构建以 `PREPARE_FAILED` 结束，消息为 "the ImageBuild CRD is not installed"）；之后安装 CRD 时，Operator 在 2 分钟内自动退出并由 Deployment 重启（模式 B 由控制面自动重启该集群的调和），之后开始调和构建。
+2. 权限：模式 A 以 `--set builds.enabled=true` 安装 / 升级 Operator Chart，创建 `opengent-builds`（Pod Security privileged）与 Operator 在其中的 Role（`imagebuilds`、`pods` create、`pods/log`、`secrets` delete）。模式 B 的权限在 RBAC 清单中：平台 ServiceAccount 在 `opengent-builds` 中创建 Pod、回写 `imagebuilds/status`；隧道组件写入 `imagebuilds` 与构建 Secret、读取 `pods/log`。这些权限不计入凭据健康检查。缺少权限时构建以 `PREPARE_FAILED` 结束并给出被拒绝的操作。
+3. 镜像：构建 Pod 的受信步骤使用 Operator 自身的镜像（Chart 注入 `OPENGENT_OPERATOR_IMAGE`，模式 B 的组件部署同样注入）；BuildKit 与 Trivy 镜像可用 `builds.buildkitImage` / `builds.trivyImage`（`OPENGENT_OPERATOR_BUILDKIT_IMAGE` / `OPENGENT_OPERATOR_TRIVY_IMAGE`）指向内网同步副本，必须以 digest 固定。节点要能拉取这三个镜像。
+4. 沙箱：多租户部署安装 gVisor 或 Kata 并创建 RuntimeClass（handler `runsc` / `kata-*`），集群上报后才会被选中。
+5. 出站代理（`egress.enabled`，默认开启）与平台仓库：仓库地址对构建 Pod 经代理可达（公网域名，或解析到私有地址的域名 / IP）；基础 Runtime 镜像与漏洞库所在仓库同样要可达，并且不能把 blob 重定向到另一个主机（代理只放行登记的仓库主机；平台内置仓库已关闭重定向，`ghcr.io` 会重定向到 `pkg-containers.githubusercontent.com`，K8s 构建机应使用 `mirror.gcr.io` 或平台仓库中的副本）。
+
+已验证（2026-10-23）：OrbStack Kubernetes 1.36（docker 运行时，arm64，NetworkPolicy 生效）上的真实构建 `TestCustomImageBuildOnKubernetesRealBuildKit`（`OPENGENT_TEST_K8S_BUILDKIT=1`，模式 B 拓扑：控制面调和器 + 隧道侧 + 集群内真实出站代理 + registry:2；`OPENGENT_TEST_TRIVY_CACHE` 指向本机 Trivy 缓存时把漏洞库作为制品推送到集群内仓库）：受信步骤经代理 CONNECT 拉取基础镜像与漏洞库并推送，build 容器内绕过代理直连仓库被 NetworkPolicy 拒绝、白名单外域名解析失败，结构检查通过，冒烟在真实 BuildKit 中以 agent 用户、无网络执行全部检查，真实 Trivy 扫描报告 162 个漏洞（全部在基础层），产物以基础层开头，结束后 Pod / Secret / 策略条目清理干净；构建以集群默认运行时运行。控制面门禁（通过、`IMAGE_SCAN_BLOCKED`、`IMAGE_SCAN_FAILED` 后在 K8s 构建机上重新扫描通过）由 `TestCustomImageBuildOnKubernetesBuilder` 覆盖。gVisor / Kata RuntimeClass 下的 rootless BuildKit 与 K3s 测试机验收尚未进行。
 
 ## 日志、取消与超时
 
@@ -113,7 +147,10 @@
 | `IMAGE_SCAN_BLOCKED` | 看扫描报告中新增层的阻断级漏洞：升级规范中的包后重新构建，或由租户管理员豁免 |
 | `IMAGE_VERIFICATION_FAILED` | 看验证记录（`verification_id`）的报告；常见原因：验证项目没有可用机器或配额不足（实例创建失败）、15 分钟未就绪、自检失败 |
 | `QUOTA_EXCEEDED`（构建结束） | 本月构建分钟用尽，或推送会超出镜像存储配额（`error` 区分）；删除不用的镜像或等待回收 |
-| `BUILDER_LOST` | 构建机离线或 Node Agent 重启；构建机恢复后重新发起构建 |
+| `BUILDER_LOST` | 构建机离线或 Node Agent 重启（K8s：隧道组件重启或换主）；构建机恢复后重新发起构建 |
+| K8s 构建 `PREPARE_FAILED`："the ImageBuild CRD is not installed" / "does not allow creating build pods" / "no egress proxy" | 按"准备 K8s / K3s 构建机"安装 CRD、以 `builds.enabled=true` 升级 Chart（模式 B 重新执行 RBAC 清单）、开启出站代理 |
+| K8s 构建 `PREPARE_FAILED`："cannot start the prepare step: ImagePullBackOff" 或 "no node in the cluster can run the build" | 节点拉不到 Operator / BuildKit 镜像，或没有同架构、满足 RuntimeClass 与资源的节点（`kubectl -n opengent-builds describe pod`） |
+| K8s 构建在 prepare 中反复 "registry not reachable yet" | 出站代理策略没有加载（`kubectl -n opengent-system get cm opengent-egress-policy`），或基础镜像仓库把 blob 重定向到其他主机 |
 | 构建容器启动失败（rootless BuildKit 报 `newuidmap` 或 `unshare` 权限错误） | 宿主机需要允许非特权用户命名空间（`kernel.unprivileged_userns_clone=1`，Ubuntu 24.04 还需要 `kernel.apparmor_restrict_unprivileged_userns=0` 或为 BuildKit 加 AppArmor 配置） |
 
 已验证：本机 Docker（runc，arm64）上的真实 rootless BuildKit 构建与真实冒烟（`TestCustomImageBuildRealBuildKit`，`OPENGENT_TEST_BUILDKIT=1`，可加 `OPENGENT_TEST_TRIVY_CACHE=<Trivy 缓存目录>` 同时真实扫描）；真实 Trivy 0.76.1 对含 lodash 4.17.11 的产物重新扫描并按默认策略阻断（`TestCustomImageScanRealTrivy`，`OPENGENT_TEST_TRIVY=1` 与 `OPENGENT_TEST_TRIVY_CACHE`）。gVisor / Kata 下的 rootless BuildKit 尚未在测试机上验证（见 `plan-custom-images.md` CI3 进度说明）。

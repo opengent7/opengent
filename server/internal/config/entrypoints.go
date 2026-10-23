@@ -72,6 +72,15 @@ type OperatorEntrypoint struct {
 	// TunnelOnly 让 Operator 作为模式 B 的集群内隧道组件运行（需求文档 §8.3.1；M2 B2）：写入期望状态、回报结果、连到实例
 	// Pod、维护出站策略，但不调和 AgentInstance（调和在平台控制面进行）。
 	TunnelOnly bool
+	// Image 是 Operator 自身的镜像：K8s 构建机的构建 Pod 用它运行受信的 prepare / publish 步骤（自定义镜像 CI7a）。为空时
+	// 本集群不能执行构建。Helm Chart 与模式 B 的组件部署注入。
+	Image string
+	// BuildKitImage 覆盖构建使用的 rootless BuildKit 镜像（内网同步副本，必须以 digest 固定）；为空时使用内置默认值。
+	BuildKitImage string
+	// TrivyImage 覆盖漏洞扫描使用的 Trivy 镜像（同上）。
+	TrivyImage string
+	// BuildJavaDB 为真时 K8s 构建也下载 Java 索引库（每次构建下载，约数百 MB）；默认不下载，跳过 jar / war。
+	BuildJavaDB bool
 }
 
 // LoadOperatorEnv 读取 Operator 的环境配置。
@@ -90,6 +99,10 @@ func LoadOperatorEnv() OperatorEntrypoint {
 		HealthAddr:     envValue("OPENGENT_OPERATOR_HEALTH_ADDR", ":8081"),
 		MetricsAddr:    envValue("OPENGENT_OPERATOR_METRICS_ADDR", ":8080"),
 		TunnelOnly:     envValue("OPENGENT_OPERATOR_TUNNEL_ONLY", "") == "1",
+		Image:          envValue("OPENGENT_OPERATOR_IMAGE", ""),
+		BuildKitImage:  envValue("OPENGENT_OPERATOR_BUILDKIT_IMAGE", ""),
+		TrivyImage:     envValue("OPENGENT_OPERATOR_TRIVY_IMAGE", ""),
+		BuildJavaDB:    envValue("OPENGENT_OPERATOR_BUILD_JAVA_DB", "") == "1",
 	}
 }
 

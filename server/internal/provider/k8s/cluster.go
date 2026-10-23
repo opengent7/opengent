@@ -119,11 +119,17 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 
 // runtimeClassFor 把沙箱运行时（CRI handler，例如 runsc）映射为集群中的 RuntimeClass；空值与 runc 使用集群默认。
 func (k *Cluster) runtimeClassFor(ctx context.Context, handler string) (string, error) {
+	return RuntimeClassFor(ctx, k.c, handler)
+}
+
+// RuntimeClassFor 把沙箱运行时（CRI handler，例如 runsc）映射为集群中的 RuntimeClass；空值与 runc 使用集群默认
+// （实例与构建 Pod 共用）。
+func RuntimeClassFor(ctx context.Context, c client.Reader, handler string) (string, error) {
 	if handler == "" || handler == "runc" {
 		return "", nil
 	}
 	list := &nodev1.RuntimeClassList{}
-	if err := k.c.List(ctx, list); err != nil {
+	if err := c.List(ctx, list); err != nil {
 		return "", fmt.Errorf("list runtime classes: %w", err)
 	}
 	handlers := make([]string, 0, len(list.Items))
