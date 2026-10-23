@@ -316,6 +316,11 @@ type CustomImageBuild struct {
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
 	UnreferencedSince  pgtype.Timestamptz
+	DeadlineAt         pgtype.Timestamptz
+	CancelRequestedAt  pgtype.Timestamptz
+	LastReportAt       pgtype.Timestamptz
+	BuildSeconds       int32
+	ImageRepository    string
 }
 
 type CustomImageBuildLog struct {

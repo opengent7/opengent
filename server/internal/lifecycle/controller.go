@@ -187,6 +187,7 @@ type Controller struct {
 	usage               UsageRoller
 	modelSync           ModelSyncSweeper
 	imageGC             ImageGCSweeper
+	imageBuild          ImageBuildSweeper
 	registryAuth        func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
 	caps                CapabilitySource
 	hibernateGrace      func(context.Context, sqlc.AgentInstance) (time.Duration, error)
@@ -204,6 +205,14 @@ func (c *Controller) SetModelSyncSweeper(s ModelSyncSweeper) { c.modelSync = s }
 type ImageGCSweeper interface {
 	SweepImageGC(ctx context.Context, now time.Time) error
 }
+
+// ImageBuildSweeper 派发与清扫自定义镜像构建（plan-custom-images 第四节，CI3，由 service 层实现）。
+type ImageBuildSweeper interface {
+	SweepImageBuilds(ctx context.Context, now time.Time) error
+}
+
+// SetImageBuildSweeper 设置构建派发与清扫（只在构建服务开启时注入）。
+func (c *Controller) SetImageBuildSweeper(s ImageBuildSweeper) { c.imageBuild = s }
 
 // SetImageGCSweeper 设置构建产物回收（只在 image_build.enabled 且平台仓库启用时注入）。
 func (c *Controller) SetImageGCSweeper(s ImageGCSweeper) { c.imageGC = s }

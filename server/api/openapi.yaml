@@ -11939,10 +11939,11 @@ paths:
       summary: 构建自定义镜像
       description: |
         为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
-        返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+        返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
+        （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
         `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
         权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-        `BUILD_SERVICE_UNAVAILABLE`。
+        `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -11992,6 +11993,8 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+        "422":
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
@@ -12347,6 +12350,158 @@ paths:
                 created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
                 created_at: "2026-10-23T08:00:00Z"
                 updated_at: "2026-10-23T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /custom-image-builds/{build}:cancel:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: build
+        in: path
+        required: true
+        schema:
+          type: string
+          example: cib_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: cancelCustomImageBuild
+      tags: [custom-images]
+      summary: 取消构建
+      description: |
+        排队中的构建立即变为 `cancelled`；进行中的构建通知构建机终止并清理构建容器，构建机回报后（或 2 分钟宽限期过后）变为
+        `cancelled`，返回的构建此时仍是进行中的状态。已结束的构建返回 `INVALID_STATE`。权限同构建列表。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: 已受理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomImageBuild"
+              example:
+                id: cib_01j9z3k6x8q2w5e7r9t1y3u5i7
+                custom_image_id: cim_01j9z3k6x8q2w5e7r9t1y3u5i7
+                revision: 1
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                base_image_ref: registry.example.com/opengent/runtime@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
+                platform: linux/amd64
+                trigger: manual
+                status: building
+                error_code: ""
+                error: ""
+                image_ref: ""
+                added_bytes: 0
+                scan_status: pending
+                scan_summary: {}
+                verification_status: pending
+                stripped_files: []
+                log_bytes: 20480
+                log_truncated: false
+                build_seconds: 0
+                started_at: "2026-10-23T08:00:05Z"
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-23T08:00:00Z"
+                updated_at: "2026-10-23T08:01:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /custom-image-builds/{build}/logs:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: build
+        in: path
+        required: true
+        schema:
+          type: string
+          example: cib_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getCustomImageBuildLogs
+      tags: [custom-images]
+      summary: 构建日志
+      description: |
+        构建日志按 `seq` 递增的分块保存（每块 ≤ 64 KiB，每次构建最多 `log_mib`，超出截断并标记 `truncated`），保留 30 天
+        （平台设置 `log_retention_days`）。默认返回 JSON 分页：`after_seq` 之后的至多 `limit` 个分块，`next_seq` 作为下一页的
+        `after_seq`；`complete` 表示构建已结束且没有更多日志。`follow=true` 时返回 SSE：每个分块一个 `log` 事件（`id` 为
+        `seq`，可用 `Last-Event-ID` 续传），构建结束且日志读完后发送一个 `end` 事件并关闭；空闲时每 15 秒一行注释心跳。
+        日志属于租户数据，只对能管理该镜像的角色可见，读取写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: after_seq
+          in: query
+          required: false
+          description: 只返回 seq 大于它的分块（-1 表示从头开始）
+          schema:
+            type: integer
+            minimum: -1
+            default: -1
+            example: -1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 64
+            default: 64
+        - name: follow
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: SSE 续传位置（与 `after_seq` 等价，请求头优先）
+          schema:
+            type: string
+            example: "12"
+      responses:
+        "200":
+          description: 日志
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            X-Accel-Buffering:
+              description: 提示反向代理不要缓冲（SSE）
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomImageBuildLogPage"
+              example:
+                items:
+                  - seq: 0
+                    text: "[prepare] pulling base image registry.example.com/opengent/runtime@sha256:7f48…\n"
+                next_seq: 0
+                complete: false
+                truncated: false
+                status: building
+            text/event-stream:
+              schema:
+                type: string
+              example: |
+                id: 0
+                event: log
+                data: {"seq":0,"text":"[prepare] pulling base image\n"}
+
+                event: end
+                data: {"status":"built","truncated":false}
+
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -14918,6 +15073,13 @@ components:
         pool:
           type: boolean
           description: 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换）
+        role:
+          type: string
+          enum: [instances, builder]
+          description: "`builder` 表示自定义镜像构建机（只执行构建，不运行实例）"
+        build_enabled:
+          type: boolean
+          description: 兼作本租户的构建机（单租户部署）
         created_at:
           type: string
           format: date-time
@@ -15271,6 +15433,15 @@ components:
             type: string
         platform_entry:
           $ref: "#/components/schemas/SandboxPlatformEntry"
+        role:
+          type: string
+          enum: [instances, builder]
+          description: |
+            只有超级管理员可以设置（自定义镜像构建机，CI3）：`builder` 只用于平台资源池租户中的 Docker 机器，这台机器之后只执行
+            构建、不再运行实例。
+        build_enabled:
+          type: boolean
+          description: 只有超级管理员可以设置：让这台 Docker 租户机器兼作本租户的构建机（只在部署允许 `image_build.allow_tenant_builders` 时生效）。
 
     SetTargetVisibilityRequest:
       type: object
@@ -18732,9 +18903,15 @@ components:
           enum: [manual, revision, runtime_published, runtime_blocked, rescan]
         status:
           type: string
-          enum: [queued, preparing, building, scanning, publishing, verifying, succeeded, failed, rejected, cancelled, pruned]
+          enum: [queued, preparing, building, scanning, publishing, verifying, built, succeeded, failed, rejected, cancelled, pruned]
+          description: |
+            `built` 表示产物已推送到仓库的 staging 标签（`image_ref` 按 digest），等待扫描与验证后才变为 `succeeded`。
         error_code:
           type: string
+          description: |
+            失败原因：`BUILD_TIMEOUT`、`BUILD_FAILED`（构建命令失败）、`PREPARE_FAILED`、`PUBLISH_FAILED`、`BUILDER_LOST`
+            （构建机失联）、`QUOTA_EXCEEDED`（本月构建分钟用尽）、`IMAGE_BASE_MODIFIED`（产物没有以基础镜像的层开头）、
+            `IMAGE_TOO_LARGE`。
         error:
           type: string
         image_ref:
@@ -18763,6 +18940,9 @@ components:
           format: int64
         log_truncated:
           type: boolean
+        build_seconds:
+          type: integer
+          description: 构建耗时（秒，派发到结束），手动与修订触发的构建计入每月构建分钟配额
         started_at:
           type: string
           format: date-time
@@ -18777,6 +18957,34 @@ components:
         updated_at:
           type: string
           format: date-time
+    CustomImageBuildLogPage:
+      type: object
+      required: [items, next_seq, complete, truncated, status]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomImageBuildLogChunk"
+        next_seq:
+          type: integer
+          description: 下一页的 after_seq
+        complete:
+          type: boolean
+          description: 构建已结束且没有更多日志
+        truncated:
+          type: boolean
+          description: 日志超过上限，之后的输出被丢弃
+        status:
+          type: string
+          description: 构建当前状态
+    CustomImageBuildLogChunk:
+      type: object
+      required: [seq, text]
+      properties:
+        seq:
+          type: integer
+        text:
+          type: string
     CustomImageBuildList:
       type: object
       required: [items]

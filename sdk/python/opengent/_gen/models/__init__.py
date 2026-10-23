@@ -145,6 +145,8 @@ from .created_api_token import CreatedApiToken
 from .custom_image import CustomImage
 from .custom_image_build import CustomImageBuild
 from .custom_image_build_list import CustomImageBuildList
+from .custom_image_build_log_chunk import CustomImageBuildLogChunk
+from .custom_image_build_log_page import CustomImageBuildLogPage
 from .custom_image_build_platform import CustomImageBuildPlatform
 from .custom_image_build_scan_status import CustomImageBuildScanStatus
 from .custom_image_build_scan_summary import CustomImageBuildScanSummary
@@ -533,6 +535,7 @@ from .target import Target
 from .target_access_mode import TargetAccessMode
 from .target_labels import TargetLabels
 from .target_min_sandbox_level import TargetMinSandboxLevel
+from .target_role import TargetRole
 from .target_status import TargetStatus
 from .target_type import TargetType
 from .target_visibility import TargetVisibility
@@ -618,6 +621,7 @@ from .update_skill_request_status import UpdateSkillRequestStatus
 from .update_target_request import UpdateTargetRequest
 from .update_target_request_labels import UpdateTargetRequestLabels
 from .update_target_request_min_sandbox_level import UpdateTargetRequestMinSandboxLevel
+from .update_target_request_role import UpdateTargetRequestRole
 from .update_tenant_agent_request import UpdateTenantAgentRequest
 from .update_tenant_domain_body import UpdateTenantDomainBody
 from .upgrade_instance_request import UpgradeInstanceRequest
@@ -757,6 +761,8 @@ __all__ = (
     "CustomImage",
     "CustomImageBuild",
     "CustomImageBuildList",
+    "CustomImageBuildLogChunk",
+    "CustomImageBuildLogPage",
     "CustomImageBuildPlatform",
     "CustomImageBuildScanStatus",
     "CustomImageBuildScanSummary",
@@ -1127,6 +1133,7 @@ __all__ = (
     "TargetAccessMode",
     "TargetLabels",
     "TargetMinSandboxLevel",
+    "TargetRole",
     "TargetStatus",
     "TargetType",
     "TargetVisibility",
@@ -1192,6 +1199,7 @@ __all__ = (
     "UpdateTargetRequest",
     "UpdateTargetRequestLabels",
     "UpdateTargetRequestMinSandboxLevel",
+    "UpdateTargetRequestRole",
     "UpdateTenantAgentRequest",
     "UpdateTenantDomainBody",
     "UpgradeInstanceRequest",

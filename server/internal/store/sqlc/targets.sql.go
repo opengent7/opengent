@@ -26,6 +26,18 @@ func (q *Queries) AddTargetAssignment(ctx context.Context, arg AddTargetAssignme
 	return err
 }
 
+const countLiveInstancesOnTarget = `-- name: CountLiveInstancesOnTarget :one
+SELECT count(*) FROM agent_instances WHERE target_id = $1 AND state <> 'purged'
+`
+
+// 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
+func (q *Queries) CountLiveInstancesOnTarget(ctx context.Context, targetID pgtype.Text) (int64, error) {
+	row := q.db.QueryRow(ctx, countLiveInstancesOnTarget, targetID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countTargetInstances = `-- name: CountTargetInstances :one
 SELECT count(*) FROM agent_instances
 WHERE tenant_id = $1 AND target_id = $2 AND state = ANY($3::text[])
@@ -1408,6 +1420,48 @@ func (q *Queries) SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingPa
 		&i.FirewallSequence,
 		&i.FirewallStatus,
 		&i.Cluster,
+	)
+	return i, err
+}
+
+const setTargetBuildRole = `-- name: SetTargetBuildRole :one
+UPDATE execution_targets
+SET role = coalesce($1, role), build_enabled = coalesce($2, build_enabled), updated_at = now()
+WHERE tenant_id = $3 AND id = $4
+RETURNING id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode, role, build_enabled
+`
+
+type SetTargetBuildRoleParams struct {
+	Role         pgtype.Text
+	BuildEnabled pgtype.Bool
+	TenantID     string
+	ID           string
+}
+
+// 构建机角色（自定义镜像 CI3，只由超级管理员设置）：role = builder 的目标不运行实例；build_enabled 让租户机器兼作构建机。
+func (q *Queries) SetTargetBuildRole(ctx context.Context, arg SetTargetBuildRoleParams) (ExecutionTarget, error) {
+	row := q.db.QueryRow(ctx, setTargetBuildRole,
+		arg.Role,
+		arg.BuildEnabled,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i ExecutionTarget
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Type,
+		&i.Visibility,
+		&i.MinSandboxLevel,
+		&i.Labels,
+		&i.Config,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AccessMode,
+		&i.Role,
+		&i.BuildEnabled,
 	)
 	return i, err
 }

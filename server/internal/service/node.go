@@ -163,6 +163,16 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 		return s.egressBlocks(ctx, nodeID, m.EgressBlocks)
 	case *tunnelv1.AgentMessage_VolumeUsage:
 		return s.volumeUsage(ctx, nodeID, m.VolumeUsage)
+	case *tunnelv1.AgentMessage_ImageBuildStatus:
+		if err := recordImageBuildStatus(ctx, s.store, s.audit, s.clock.Now(), nodeID, m.ImageBuildStatus); err != nil {
+			return fmt.Errorf("record image build status of %s: %w", m.ImageBuildStatus.GetBuildId(), err)
+		}
+		return nil
+	case *tunnelv1.AgentMessage_ImageBuildLog:
+		if err := appendImageBuildLog(ctx, s.store, nodeID, m.ImageBuildLog); err != nil {
+			return fmt.Errorf("store image build log of %s: %w", m.ImageBuildLog.GetBuildId(), err)
+		}
+		return nil
 	}
 	return nil
 }
@@ -276,6 +286,9 @@ func (s *NodeService) heartbeat(ctx context.Context, nodeID string, hb *tunnelv1
 	}
 	if rows == 0 {
 		return tunnel.ErrNodeRemoved
+	}
+	if err := touchImageBuilds(ctx, s.store, s.clock.Now(), nodeID, hb.GetActiveBuilds()); err != nil {
+		return fmt.Errorf("record active image builds of %s: %w", nodeID, err)
 	}
 	return nil
 }

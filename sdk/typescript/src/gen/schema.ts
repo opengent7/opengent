@@ -5708,10 +5708,11 @@ export interface paths {
     /**
      * 构建自定义镜像
      * @description 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
-     *     返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+     *     返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
+     *     （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
      *     `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
      *     权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-     *     `BUILD_SERVICE_UNAVAILABLE`。
+     *     `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
      */
     post: operations["buildCustomImage"];
     delete?: never;
@@ -5874,6 +5875,62 @@ export interface paths {
      * @description 可见范围同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
      */
     get: operations["getCustomImageBuild"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-image-builds/{build}:cancel": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 取消构建
+     * @description 排队中的构建立即变为 `cancelled`；进行中的构建通知构建机终止并清理构建容器，构建机回报后（或 2 分钟宽限期过后）变为
+     *     `cancelled`，返回的构建此时仍是进行中的状态。已结束的构建返回 `INVALID_STATE`。权限同构建列表。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     */
+    post: operations["cancelCustomImageBuild"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/custom-image-builds/{build}/logs": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 构建日志
+     * @description 构建日志按 `seq` 递增的分块保存（每块 ≤ 64 KiB，每次构建最多 `log_mib`，超出截断并标记 `truncated`），保留 30 天
+     *     （平台设置 `log_retention_days`）。默认返回 JSON 分页：`after_seq` 之后的至多 `limit` 个分块，`next_seq` 作为下一页的
+     *     `after_seq`；`complete` 表示构建已结束且没有更多日志。`follow=true` 时返回 SSE：每个分块一个 `log` 事件（`id` 为
+     *     `seq`，可用 `Last-Event-ID` 续传），构建结束且日志读完后发送一个 `end` 事件并关闭；空闲时每 15 秒一行注释心跳。
+     *     日志属于租户数据，只对能管理该镜像的角色可见，读取写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    get: operations["getCustomImageBuildLogs"];
     put?: never;
     post?: never;
     delete?: never;
@@ -7244,6 +7301,13 @@ export interface components {
       sandbox?: components["schemas"]["SandboxTargetConfig"];
       /** @description 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换） */
       pool: boolean;
+      /**
+       * @description `builder` 表示自定义镜像构建机（只执行构建，不运行实例）
+       * @enum {string}
+       */
+      role?: "instances" | "builder";
+      /** @description 兼作本租户的构建机（单租户部署） */
+      build_enabled?: boolean;
       /** Format: date-time */
       created_at: string;
     };
@@ -7443,6 +7507,14 @@ export interface components {
         [key: string]: string;
       };
       platform_entry?: components["schemas"]["SandboxPlatformEntry"];
+      /**
+       * @description 只有超级管理员可以设置（自定义镜像构建机，CI3）：`builder` 只用于平台资源池租户中的 Docker 机器，这台机器之后只执行
+       *     构建、不再运行实例。
+       * @enum {string}
+       */
+      role?: "instances" | "builder";
+      /** @description 只有超级管理员可以设置：让这台 Docker 租户机器兼作本租户的构建机（只在部署允许 `image_build.allow_tenant_builders` 时生效）。 */
+      build_enabled?: boolean;
     };
     SetTargetVisibilityRequest: {
       /** @enum {string} */
@@ -9510,7 +9582,10 @@ export interface components {
       platform: "linux/amd64" | "linux/arm64";
       /** @enum {string} */
       trigger: "manual" | "revision" | "runtime_published" | "runtime_blocked" | "rescan";
-      /** @enum {string} */
+      /**
+       * @description `built` 表示产物已推送到仓库的 staging 标签（`image_ref` 按 digest），等待扫描与验证后才变为 `succeeded`。
+       * @enum {string}
+       */
       status:
         | "queued"
         | "preparing"
@@ -9518,11 +9593,17 @@ export interface components {
         | "scanning"
         | "publishing"
         | "verifying"
+        | "built"
         | "succeeded"
         | "failed"
         | "rejected"
         | "cancelled"
         | "pruned";
+      /**
+       * @description 失败原因：`BUILD_TIMEOUT`、`BUILD_FAILED`（构建命令失败）、`PREPARE_FAILED`、`PUBLISH_FAILED`、`BUILDER_LOST`
+       *     （构建机失联）、`QUOTA_EXCEEDED`（本月构建分钟用尽）、`IMAGE_BASE_MODIFIED`（产物没有以基础镜像的层开头）、
+       *     `IMAGE_TOO_LARGE`。
+       */
       error_code: string;
       error: string;
       /** @description 产物镜像（按 digest）；未成功时为空 */
@@ -9544,6 +9625,8 @@ export interface components {
       /** Format: int64 */
       log_bytes: number;
       log_truncated: boolean;
+      /** @description 构建耗时（秒，派发到结束），手动与修订触发的构建计入每月构建分钟配额 */
+      build_seconds?: number;
       /** Format: date-time */
       started_at?: string;
       /** Format: date-time */
@@ -9553,6 +9636,21 @@ export interface components {
       created_at: string;
       /** Format: date-time */
       updated_at: string;
+    };
+    CustomImageBuildLogPage: {
+      items: components["schemas"]["CustomImageBuildLogChunk"][];
+      /** @description 下一页的 after_seq */
+      next_seq: number;
+      /** @description 构建已结束且没有更多日志 */
+      complete: boolean;
+      /** @description 日志超过上限，之后的输出被丢弃 */
+      truncated: boolean;
+      /** @description 构建当前状态 */
+      status: string;
+    };
+    CustomImageBuildLogChunk: {
+      seq: number;
+      text: string;
     };
     CustomImageBuildList: {
       items: components["schemas"]["CustomImageBuild"][];
@@ -23220,6 +23318,7 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
       503: components["responses"]["Error"];
     };
   };
@@ -23612,6 +23711,126 @@ export interface operations {
           "application/json": components["schemas"]["CustomImageBuild"];
         };
       };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  cancelCustomImageBuild: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已受理 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "cib_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "custom_image_id": "cim_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision": 1,
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "base_image_ref": "registry.example.com/opengent/runtime@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315",
+           *       "platform": "linux/amd64",
+           *       "trigger": "manual",
+           *       "status": "building",
+           *       "error_code": "",
+           *       "error": "",
+           *       "image_ref": "",
+           *       "added_bytes": 0,
+           *       "scan_status": "pending",
+           *       "scan_summary": {},
+           *       "verification_status": "pending",
+           *       "stripped_files": [],
+           *       "log_bytes": 20480,
+           *       "log_truncated": false,
+           *       "build_seconds": 0,
+           *       "started_at": "2026-10-23T08:00:05Z",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-23T08:00:00Z",
+           *       "updated_at": "2026-10-23T08:01:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageBuild"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  getCustomImageBuildLogs: {
+    parameters: {
+      query?: {
+        /** @description 只返回 seq 大于它的分块（-1 表示从头开始） */
+        after_seq?: number;
+        limit?: number;
+        follow?: boolean;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description SSE 续传位置（与 `after_seq` 等价，请求头优先） */
+        "Last-Event-ID"?: string;
+      };
+      path: {
+        build: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 日志 */
+      200: {
+        headers: {
+          "Cache-Control"?: string;
+          /** @description 提示反向代理不要缓冲（SSE） */
+          "X-Accel-Buffering"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "seq": 0,
+           *           "text": "[prepare] pulling base image registry.example.com/opengent/runtime@sha256:7f48…\n"
+           *         }
+           *       ],
+           *       "next_seq": 0,
+           *       "complete": false,
+           *       "truncated": false,
+           *       "status": "building"
+           *     }
+           */
+          "application/json": components["schemas"]["CustomImageBuildLogPage"];
+          /**
+           * @example id: 0
+           *     event: log
+           *     data: {"seq":0,"text":"[prepare] pulling base image\n"}
+           *
+           *     event: end
+           *     data: {"status":"built","truncated":false}
+           */
+          "text/event-stream": string;
+        };
+      };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];

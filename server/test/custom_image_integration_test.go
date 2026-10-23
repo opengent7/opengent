@@ -192,7 +192,11 @@ func TestCustomImages(t *testing.T) {
 	expect(t, do(http.MethodPost, w.auditorA, "/custom-images/"+tenantImage+":build", nil, hA), http.StatusNotFound, "NOT_FOUND")
 
 	// 开启构建服务：排队一次构建（执行在 CI3）。
-	cb := newClient(t, func(cfg *config.Server) { cfg.ImageBuild.Enabled = true })
+	// 构建服务需要平台仓库（CI3）：只开启构建、没有仓库时仍为 503。
+	cb := newClient(t, func(cfg *config.Server) {
+		cfg.ImageBuild.Enabled = true
+		cfg.Registry = newRegistryEnv(t, "registry.test", "").cfg
+	})
 	runtimeID := useDefaultRuntime(t, cb, w.super, fakeDigestImage())
 	build := func(token, image string, body any, h opt) response {
 		return cb.do(http.MethodPost, "/custom-images/"+image+":build", body, bearer(token), h)

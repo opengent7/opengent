@@ -32,7 +32,15 @@ func (w *EgressWriter) policyFile() string { return filepath.Join(w.Dir, "policy
 
 // Render 生成并原子地写入策略文件；还没有容器（或容器没有地址）的实例跳过，容器创建后再次生成时补上。
 func (w *EgressWriter) Render(ctx context.Context, p *tunnelv1.EgressPolicy) (int, error) {
+	return w.RenderWith(ctx, p, nil)
+}
+
+// RenderWith 与 Render 相同，static 给出已知地址的客户端（自定义镜像构建容器在启动前就固定了地址，CI3）。
+func (w *EgressWriter) RenderWith(ctx context.Context, p *tunnelv1.EgressPolicy, static map[string]netip.Addr) (int, error) {
 	file, err := egress.BuildPolicyFile(p, func(in *tunnelv1.EgressInstance) (netip.Addr, bool, error) {
+		if addr, ok := static[in.GetInstanceId()]; ok {
+			return addr, true, nil
+		}
 		addr, err := w.Addr.InstanceAddr(ctx, in.GetInstanceId(), in.GetTenantId())
 		if errors.Is(err, docker.ErrNotFound) {
 			return netip.Addr{}, false, nil

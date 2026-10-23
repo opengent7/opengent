@@ -381,3 +381,27 @@ func (s *RegistryService) pruneBuild(ctx context.Context, b sqlc.ListPrunableIma
 	// 删除失败时构建已是 pruned，manifest 留在仓库中，需要运维按日志手动删除。
 	return s.client.DeleteManifest(ctx, img.Repository, img.Digest, tok)
 }
+
+// BuildPullToken 为构建的 prepare 步骤签发基础镜像的拉取令牌（单仓库 pull，有效期 ttl）：基础镜像不在平台仓库时返回
+// 空串（匿名拉取，例如公开的 Runtime 镜像仓库）。
+func (s *RegistryService) BuildPullToken(tenantID, imageRef, buildID string, ttl time.Duration) (string, error) {
+	if !s.Enabled() {
+		return "", nil
+	}
+	img, err := domain.ParsePlatformRegistryImage(imageRef, s.cfg.Host, s.cfg.Namespace)
+	if errors.Is(err, domain.ErrNotPlatformRegistryImage) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	access, err := domain.RegistryPullAccessFor(s.cfg.Namespace, tenantID, img)
+	if err != nil {
+		return "", err
+	}
+	tok, _, err := s.signer.Issue("build:"+buildID, []domain.RegistryAccess{access}, ttl)
+	return tok, err
+}
+
+// Host 返回平台仓库地址（host[:port]）。
+func (s *RegistryService) Host() string { return s.cfg.Host }

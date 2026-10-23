@@ -1,0 +1,226 @@
+package domain
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// 自定义镜像的构建流水线（CI3，plan-custom-images.md 第四节）：构建机选择、构建状态机、限额与配额。
+
+// BuildBuilt 表示 publish 已把产物推送到 staging 标签（按 digest 记录），等待扫描与验证（CI4）后才变为 succeeded。
+const BuildBuilt = "built"
+
+// 构建失败的错误码（custom_image_builds.error_code；不是 API 错误码）。
+const (
+	BuildErrTimeout         = "BUILD_TIMEOUT"
+	BuildErrFailed          = "BUILD_FAILED"
+	BuildErrPrepareFailed   = "PREPARE_FAILED"
+	BuildErrPublishFailed   = "PUBLISH_FAILED"
+	BuildErrBuilderLost     = "BUILDER_LOST"
+	BuildErrQuotaExceeded   = "QUOTA_EXCEEDED"
+	BuildErrBaseModified    = "IMAGE_BASE_MODIFIED"
+	BuildErrImageTooLarge   = "IMAGE_TOO_LARGE"
+	BuildErrServiceDisabled = "BUILD_SERVICE_UNAVAILABLE"
+)
+
+// BuildDispatched 报告构建是否已派发到构建机且尚未结束（占用租户并发与构建机容量）。
+func BuildDispatched(status string) bool {
+	switch status {
+	case BuildPreparing, BuildBuilding, BuildPublishing:
+		return true
+	}
+	return false
+}
+
+// BuildFinished 报告构建机回报的阶段是否是结束状态。
+func BuildFinished(phase string) bool {
+	switch phase {
+	case BuildBuilt, BuildFailed, BuildRejected, BuildCancelled:
+		return true
+	}
+	return false
+}
+
+// ErrInvalidBuildTransition 表示构建机回报的阶段不能从当前状态到达（重复、乱序或已结束的构建）。
+var ErrInvalidBuildTransition = errors.New("invalid build status transition")
+
+var buildPhaseOrder = map[string]int{BuildPreparing: 1, BuildBuilding: 2, BuildPublishing: 3}
+
+// NextBuildStatus 判定构建机回报的阶段能否写入：进行中的阶段只能前进（preparing → building → publishing），
+// 结束状态可以从任一进行中阶段到达（排队中的构建只能由控制面取消）；已结束的构建不再变化。
+func NextBuildStatus(current, reported string) (string, error) {
+	if !BuildDispatched(current) {
+		return current, fmt.Errorf("%w: build is %s", ErrInvalidBuildTransition, current)
+	}
+	if BuildFinished(reported) {
+		return reported, nil
+	}
+	next, ok := buildPhaseOrder[reported]
+	if !ok {
+		return current, fmt.Errorf("%w: unknown phase %q", ErrInvalidBuildTransition, reported)
+	}
+	if next <= buildPhaseOrder[current] {
+		return current, fmt.Errorf("%w: %s after %s", ErrInvalidBuildTransition, reported, current)
+	}
+	return reported, nil
+}
+
+// StagingTag 返回构建产物在仓库中的 staging 标签（只为排查；实例与后续步骤按 digest 引用）。
+func StagingTag(buildID string) string { return "staging-" + strings.ToLower(buildID) }
+
+// BuildDeadline 返回整次构建的截止时间。
+func (s ImageBuildSettings) BuildDeadline(dispatched time.Time) time.Time {
+	return dispatched.Add(time.Duration(s.TotalTimeoutMinutes) * time.Minute)
+}
+
+// BuildStepTimeout 返回构建步骤的时长上限。
+func (s ImageBuildSettings) BuildStepTimeout() time.Duration {
+	return time.Duration(s.BuildTimeoutMinutes) * time.Minute
+}
+
+// LogLimitBytes 返回单次构建的日志上限。
+func (s ImageBuildSettings) LogLimitBytes() int64 { return int64(s.LogMiB) << 20 }
+
+// MaxBuildLogChunk 是一个日志分块的上限（与 custom_image_build_logs 的 CHECK 一致）。
+const MaxBuildLogChunk = 64 << 10
+
+// ---------- 构建机选择 ----------
+
+// BuilderNode 是一台候选构建机节点。
+type BuilderNode struct {
+	ID, TenantID, TargetID string
+	Arch                   string
+	SandboxRuntimes        []string
+	CPUMillis, MemoryBytes int64
+	// Role 与 BuildEnabled 来自目标：role = builder 的目标属于平台资源池租户、服务全部租户；build_enabled 的租户机器只
+	// 构建本租户的镜像，并且只在部署允许租户机器兼作构建机时使用（单租户部署）。
+	Role         string
+	BuildEnabled bool
+	ActiveBuilds int
+}
+
+// BuilderRequirements 是一次构建对构建机的要求。
+type BuilderRequirements struct {
+	TenantID string
+	// PoolTenantID 是平台资源池租户（构建机角色的目标登记在它名下）。
+	PoolTenantID string
+	Platform     string
+	CPUMillis    int64
+	MemoryBytes  int64
+	// RequireSandbox 为真时只选择有 gVisor / Kata 运行时的节点（多租户部署的默认，D-081）。
+	RequireSandbox bool
+	// AllowTenantBuilders 为真时 build_enabled 的租户机器可以构建本租户的镜像。
+	AllowTenantBuilders bool
+}
+
+// kataRuntimes 是 Kata Containers 在 Docker 中常见的运行时名称。
+var kataRuntimes = []string{"kata", "kata-runtime", "kata-qemu", "kata-clh", "kata-fc", "io.containerd.kata.v2"}
+
+// BuilderSandboxRuntime 返回构建容器使用的运行时：优先 gVisor（runsc），其次 Kata；都没有时 require 为真则不可用，
+// 否则为空（节点默认 runc）。
+func BuilderSandboxRuntime(runtimes []string, require bool) (string, bool) {
+	if slices.Contains(runtimes, "runsc") {
+		return "runsc", true
+	}
+	for _, k := range kataRuntimes {
+		if slices.Contains(runtimes, k) {
+			return k, true
+		}
+	}
+	if require {
+		return "", false
+	}
+	return "", true
+}
+
+// archOf 把 linux/amd64 转为节点上报的 GOARCH。
+func archOf(platform string) string {
+	_, arch, _ := strings.Cut(platform, "/")
+	return arch
+}
+
+// BuilderSlots 返回节点可以同时执行的构建数：按 CPU 与内存各自能容纳的构建容器数取小，至少 1。
+func BuilderSlots(n BuilderNode, cpuMillis, memoryBytes int64) int {
+	slots := 1 << 20
+	if cpuMillis > 0 && n.CPUMillis > 0 {
+		slots = min(slots, int(n.CPUMillis/cpuMillis))
+	}
+	if memoryBytes > 0 && n.MemoryBytes > 0 {
+		slots = min(slots, int(n.MemoryBytes/memoryBytes))
+	}
+	if slots == 1<<20 {
+		slots = 1
+	}
+	return max(slots, 1)
+}
+
+// SelectBuilder 从候选节点中选择一台：租户可以使用、架构相同、满足沙箱要求、还有空闲容量；按进行中构建最少、
+// 其次按输入顺序（节点创建顺序）。返回选中的节点与构建容器的运行时。
+func SelectBuilder(nodes []BuilderNode, req BuilderRequirements) (BuilderNode, string, bool) {
+	var (
+		best    BuilderNode
+		runtime string
+		found   bool
+	)
+	for _, n := range nodes {
+		switch {
+		case n.Role == "builder" && n.TenantID == req.PoolTenantID:
+		case n.BuildEnabled && req.AllowTenantBuilders && n.TenantID == req.TenantID:
+		default:
+			continue
+		}
+		if a := archOf(req.Platform); a != "" && n.Arch != a {
+			continue
+		}
+		rt, ok := BuilderSandboxRuntime(n.SandboxRuntimes, req.RequireSandbox)
+		if !ok || n.ActiveBuilds >= BuilderSlots(n, req.CPUMillis, req.MemoryBytes) {
+			continue
+		}
+		if !found || n.ActiveBuilds < best.ActiveBuilds {
+			best, runtime, found = n, rt, true
+		}
+	}
+	return best, runtime, found
+}
+
+// ---------- 并发与配额 ----------
+
+// BuildCountsTowardQuota 报告构建耗时是否计入租户的构建分钟配额（第 45 项：Runtime 发布或拉黑触发的自动重建、重扫只计量）。
+func BuildCountsTowardQuota(trigger string) bool {
+	return trigger == BuildTriggerManual || trigger == BuildTriggerRevision
+}
+
+// BuildMinutesExceeded 报告本月已用构建秒数是否已达到配额（limit 为 nil 表示不限）。
+func BuildMinutesExceeded(usedSeconds int64, limitMinutes *int64) bool {
+	return limitMinutes != nil && usedSeconds >= *limitMinutes*60
+}
+
+// QuotaMonthStart 返回构建分钟配额的统计起点（UTC 自然月）。
+func QuotaMonthStart(now time.Time) time.Time {
+	n := now.UTC()
+	return time.Date(n.Year(), n.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
+// LogRetentionCutoff 返回构建日志的保留截止时间：早于它写入的分块被清扫任务删除。
+func (s ImageBuildSettings) LogRetentionCutoff(now time.Time) time.Time {
+	return now.Add(-time.Duration(s.LogRetentionDays) * 24 * time.Hour)
+}
+
+// ErrBaseLayersModified 表示产物的前若干层与基础镜像不同（只允许在基础镜像之上追加层，plan 2.3 第 1 点）。
+var ErrBaseLayersModified = errors.New("image does not start with the base image layers")
+
+// CheckBaseLayers 校验产物的层以基础镜像的层为前缀，返回新增层的下标起点。
+func CheckBaseLayers(base, built []string) (int, error) {
+	if len(built) < len(base) {
+		return 0, ErrBaseLayersModified
+	}
+	for i, d := range base {
+		if built[i] != d {
+			return 0, ErrBaseLayersModified
+		}
+	}
+	return len(base), nil
+}

@@ -16,6 +16,8 @@ type Querier interface {
 	AddInstanceSecretBinding(ctx context.Context, arg AddInstanceSecretBindingParams) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
+	// 进行中的阶段变化（preparing → building → publishing），由 domain.NextBuildStatus 判定合法后写入。
+	AdvanceImageBuild(ctx context.Context, arg AdvanceImageBuildParams) (CustomImageBuild, error)
 	// 重建无法备份当前数据时换用下一组持久卷（D-079）；与操作进入调度阶段在同一事务中提交，重试不会重复递增。
 	AdvanceInstanceDataGeneration(ctx context.Context, arg AdvanceInstanceDataGenerationParams) (AgentInstance, error)
 	// 与恢复操作在同一事务内推进；连续稳定运行后由实际状态上报清零。
@@ -28,6 +30,8 @@ type Querier interface {
 	// 上游已没有该模型时自动停用目录条目（只处理仍启用的条目）。
 	AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisableModelCatalogEntryParams) (ModelCatalogEntry, error)
 	ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRolloutParams) (RuntimeRollout, error)
+	// 派发：排队中的构建进入 preparing 并记录构建机与截止时间；并发派发时后到者得到 no rows。
+	ClaimImageBuild(ctx context.Context, arg ClaimImageBuildParams) (CustomImageBuild, error)
 	// 确定实例沙箱使用的平台入口：已记录时沿用（暂停后恢复、重新拉起同一实例），否则记录给定的入口（目标当前的入口）。
 	ClaimInstancePlatformEntry(ctx context.Context, arg ClaimInstancePlatformEntryParams) (string, error)
 	// 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
@@ -50,6 +54,8 @@ type Querier interface {
 	// 一次性：取出即删除。
 	ConsumeOIDCLoginState(ctx context.Context, arg ConsumeOIDCLoginStateParams) (OidcLoginState, error)
 	ConsumeOIDCVerification(ctx context.Context, arg ConsumeOIDCVerificationParams) (OidcEmailVerification, error)
+	// 平台作用域：各租户进行中（已派发）的构建数。
+	CountActiveImageBuildsByTenant(ctx context.Context) ([]CountActiveImageBuildsByTenantRow, error)
 	// 服务账号不计入（"至少保留一个有效租户管理员"指人类成员）。
 	CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error)
 	// 引用该密钥的 MCP Server 与 Agent 插件数（被引用的密钥不能撤销）。
@@ -58,6 +64,8 @@ type Querier interface {
 	CountCustomImageInstances(ctx context.Context, arg CountCustomImageInstancesParams) (int64, error)
 	CountCustomImages(ctx context.Context, tenantID string) (int64, error)
 	CountInstanceClasses(ctx context.Context, tenantID string) (int64, error)
+	// 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
+	CountLiveInstancesOnTarget(ctx context.Context, targetID pgtype.Text) (int64, error)
 	// 删除项目要求项目内没有实例（已清除的除外，需求文档 §6.8.5）。
 	CountProjectInstances(ctx context.Context, arg CountProjectInstancesParams) (int64, error)
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
@@ -162,6 +170,8 @@ type Querier interface {
 	// 签发新票据时顺带清理本租户一小时前过期的票据。
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
 	DeleteExpiredHTTPIdempotency(ctx context.Context, arg DeleteExpiredHTTPIdempotencyParams) error
+	// 平台作用域的清扫：删除超过保留期的日志分块（每次一批）。
+	DeleteExpiredImageBuildLogs(ctx context.Context, arg DeleteExpiredImageBuildLogsParams) (int64, error)
 	DeleteExpiredOIDCLoginStates(ctx context.Context, arg DeleteExpiredOIDCLoginStatesParams) error
 	DeleteInstanceCapability(ctx context.Context, arg DeleteInstanceCapabilityParams) error
 	DeleteInstanceClass(ctx context.Context, arg DeleteInstanceClassParams) (int64, error)
@@ -211,6 +221,8 @@ type Querier interface {
 	FailStaleSSHInstalls(ctx context.Context, before pgtype.Timestamptz) error
 	// 按 (连接, 后端模型, 后端路由) 查找目录条目（保存路由组成员与发布时校验）。
 	FindModelCatalogEntry(ctx context.Context, arg FindModelCatalogEntryParams) (ModelCatalogEntry, error)
+	// 构建结束（built / failed / rejected / cancelled）：记录结果、结束时间与构建耗时（派发到结束，控制面时钟）。
+	FinishImageBuild(ctx context.Context, arg FinishImageBuildParams) (CustomImageBuild, error)
 	// 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
 	FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptParams) (int64, error)
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
@@ -249,6 +261,8 @@ type Querier interface {
 	GetEgressRequest(ctx context.Context, arg GetEgressRequestParams) (EgressRuleRequest, error)
 	GetEgressRule(ctx context.Context, arg GetEgressRuleParams) (EgressRule, error)
 	GetHTTPIdempotency(ctx context.Context, arg GetHTTPIdempotencyParams) (HttpIdempotencyRecord, error)
+	// 构建机回报时读取（加锁）：只能是派发给该节点的构建。
+	GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error)
 	GetInstance(ctx context.Context, arg GetInstanceParams) (AgentInstance, error)
 	// 包含已清除的实例：查询操作进度时，清除完成后仍能看到结果。
 	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
@@ -375,6 +389,10 @@ type Querier interface {
 	HasNodeFirewallAuditEvent(ctx context.Context, arg HasNodeFirewallAuditEventParams) (bool, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
+	// 日志分块只追加；重复上报（相同 seq）忽略。
+	InsertImageBuildLog(ctx context.Context, arg InsertImageBuildLogParams) (int64, error)
+	// 构建计量（usage_events.kind = image_build，value 为秒）：instance_id 记构建 ID，target_id 记构建机。
+	InsertImageBuildUsage(ctx context.Context, arg InsertImageBuildUsageParams) error
 	// 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
 	// M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
 	// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
@@ -471,6 +489,10 @@ type Querier interface {
 	// 空闲休眠的候选（平台作用域的系统任务，跨租户）：运行中、且最近活跃时间（访问、转为运行、保持唤醒截止中最晚者）
 	// 早于 cutoff 的实例。是否真正空闲由调用方按生效策略与实例内活跃度判定。
 	ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error)
+	ListImageBuildLogs(ctx context.Context, arg ListImageBuildLogsParams) ([]ListImageBuildLogsRow, error)
+	// 平台作用域：可以执行构建的 Docker 节点（构建机角色的目标，或标记了 build_enabled 的目标）及其进行中的构建数。
+	// 是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
+	ListImageBuilderNodes(ctx context.Context, heartbeatAfter pgtype.Timestamptz) ([]ListImageBuilderNodesRow, error)
 	ListInstanceCapabilityOverrides(ctx context.Context, arg ListInstanceCapabilityOverridesParams) ([]InstanceCapability, error)
 	// 实例规格（M1b 任务 G1）。
 	ListInstanceClasses(ctx context.Context, tenantID string) ([]InstanceClass, error)
@@ -557,6 +579,8 @@ type Querier interface {
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
 	// 实例中不再被任何快照引用的 pack（删除快照后回收）。
 	ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSnapshotPacksParams) ([]SnapshotPack, error)
+	// 平台作用域的清扫：超过截止时间、取消请求超过宽限期，或构建机长时间没有回报的进行中构建。
+	ListOverdueImageBuilds(ctx context.Context, arg ListOverdueImageBuildsParams) ([]CustomImageBuild, error)
 	ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]TenantInvitation, error)
 	ListPlans(ctx context.Context) ([]Plan, error)
 	// 跨租户审计日志（超级管理员，平台作用域）；tenant_id 为空表示全部租户（含不属于任何租户的记录）。
@@ -578,6 +602,9 @@ type Querier interface {
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error)
 	ListPrunableImageBuilds(ctx context.Context, arg ListPrunableImageBuildsParams) ([]ListPrunableImageBuildsRow, error)
+	// ---------- 构建流水线（CI3，plan-custom-images.md 第四节） ----------
+	// 平台作用域的派发任务：排队中的构建，按创建顺序（跨租户；每租户并发由调用方按 CountActiveImageBuildsByTenant 限制）。
+	ListQueuedImageBuilds(ctx context.Context, maxRows int32) ([]CustomImageBuild, error)
 	// 长期未用回收的候选（平台作用域的系统任务，跨租户）：休眠或停止、未钉住，最近活跃时间（访问或创建中较晚者）早于
 	// cutoff。是否到期、发哪一次提醒由调用方按生效策略判定。
 	ListReclaimCandidates(ctx context.Context, arg ListReclaimCandidatesParams) ([]AgentInstance, error)
@@ -732,6 +759,7 @@ type Querier interface {
 	// 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
 	PublishModelRouteGroup(ctx context.Context, arg PublishModelRouteGroupParams) (ModelRouteGroup, error)
 	RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBlockedRuntimeNoticeParams) (int64, error)
+	RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error
 	// 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
 	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
@@ -755,6 +783,10 @@ type Querier interface {
 	RenameInstance(ctx context.Context, arg RenameInstanceParams) (AgentInstance, error)
 	// 证书续期：只有当前证书可以换新，且实例未处于删除流程。
 	RenewInstanceTunnelCertSerial(ctx context.Context, arg RenewInstanceTunnelCertSerialParams) (int64, error)
+	// 取消进行中的构建：先记录请求，构建机回报 cancelled 或宽限期过后由清扫任务结束。
+	RequestImageBuildCancel(ctx context.Context, arg RequestImageBuildCancelParams) (CustomImageBuild, error)
+	// 指令没有送达构建机（节点离线）：放回队列，下一次派发重新选择构建机。
+	RequeueImageBuild(ctx context.Context, arg RequeueImageBuildParams) (int64, error)
 	// 修改生命周期策略后，从修改时刻重新计算受影响的运行中实例的空闲时长（需求文档 §5.3.1）。为空的条件不过滤。
 	ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error
 	RestoreDeletingTenant(ctx context.Context, arg RestoreDeletingTenantParams) (Tenant, error)
@@ -813,6 +845,8 @@ type Querier interface {
 	SetSignupRequestStatus(ctx context.Context, arg SetSignupRequestStatusParams) (SignupRequest, error)
 	SetSnapshotFormat(ctx context.Context, arg SetSnapshotFormatParams) error
 	SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusParams) (Snapshot, error)
+	// 构建机角色（自定义镜像 CI3，只由超级管理员设置）：role = builder 的目标不运行实例；build_enabled 让租户机器兼作构建机。
+	SetTargetBuildRole(ctx context.Context, arg SetTargetBuildRoleParams) (ExecutionTarget, error)
 	SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error)
 	SetTargetSandboxCheck(ctx context.Context, arg SetTargetSandboxCheckParams) (TargetSandboxConfig, error)
 	SetTargetSandboxCredential(ctx context.Context, arg SetTargetSandboxCredentialParams) (TargetSandboxConfig, error)
@@ -844,10 +878,14 @@ type Querier interface {
 	SweepImageBuildReferences(ctx context.Context, now pgtype.Timestamptz) (int64, error)
 	// 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。
 	TenantAllowsSaaSSandbox(ctx context.Context, id string) (bool, error)
+	// 租户在 since 之后结束的、计入配额的构建耗时（只计手动与修订触发，第 45 项：Runtime 发布触发的自动重建不占配额）。
+	TenantImageBuildSeconds(ctx context.Context, arg TenantImageBuildSecondsParams) (int64, error)
 	// 租户镜像存储占用：未回收的成功构建的新增层大小之和。
 	// TODO(CI4): 按层 digest 去重（同一镜像的多次构建可能共享新增层），需要 publish 写入 layers 后实现。
 	TenantImageStorageBytes(ctx context.Context, tenantID string) (int64, error)
 	TouchApiToken(ctx context.Context, arg TouchApiTokenParams) error
+	// 平台作用域：构建机心跳中列出的进行中构建（证明构建仍在执行），只更新派发给该节点的构建。
+	TouchImageBuildsOfNode(ctx context.Context, arg TouchImageBuildsOfNodeParams) (int64, error)
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
 	TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRuntimeRolloutInstanceParams) error

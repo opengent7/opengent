@@ -574,3 +574,41 @@ func policyProto(p egress.Policy) *tunnelv1.EgressRules {
 	}
 	return out
 }
+
+// BuildEgressRules 返回自定义镜像构建容器的出站规则（CI3，plan 4.4）：租户级规则、项目自用镜像再加该项目的规则、
+// 租户启用的预设。不含平台为实例隐式放行的端点（注册服务、凭据代换、对象存储）：平台内部服务对构建一律不可达。
+func (s *EgressService) BuildEgressRules(ctx context.Context, tenantID, projectID string, now time.Time) (*tunnelv1.EgressRules, error) {
+	var out *tunnelv1.EgressRules
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		projects := []string{}
+		if projectID != "" {
+			projects = append(projects, projectID)
+		}
+		rows, err := q.ListEgressRulesForProjects(ctx, sqlc.ListEgressRulesForProjectsParams{TenantID: tenantID, ProjectIds: projects})
+		if err != nil {
+			return err
+		}
+		presets, err := s.presetDomains(ctx, q, tenantID)
+		if err != nil {
+			return err
+		}
+		var domains []string
+		for _, p := range presets {
+			if p.Enabled {
+				domains = append(domains, p.Domains...)
+			}
+		}
+		var rules []domain.EgressRule
+		for _, r := range rows {
+			if !r.ProjectID.Valid || r.ProjectID.String == projectID {
+				rules = append(rules, ruleFromRow(r))
+			}
+		}
+		out = policyProto(domain.BuildEgressPolicy(rules, domains, now))
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build egress rules for %s: %w", tenantID, err)
+	}
+	return out, nil
+}

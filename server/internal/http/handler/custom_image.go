@@ -23,6 +23,8 @@ type CustomImageService interface {
 	Build(ctx context.Context, id string, in service.BuildInput) (service.CustomImageBuildView, error)
 	ListBuilds(ctx context.Context, id string, pageSize int, pageToken string) (*service.CustomImageBuildPage, error)
 	GetBuild(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
+	CancelBuild(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
+	OpenBuildLogs(ctx context.Context, buildID string, follow bool) (*service.BuildLogReader, error)
 }
 
 func specFromDTO(s gen.CustomImageSpec) domain.CustomImageSpec {
@@ -101,7 +103,7 @@ func customImageBuildDTO(v service.CustomImageBuildView) gen.CustomImageBuild {
 		ErrorCode: v.ErrorCode, Error: v.Error, ImageRef: v.ImageRef, AddedBytes: v.AddedBytes,
 		ScanStatus: gen.CustomImageBuildScanStatus(v.ScanStatus), ScanSummary: v.Summary,
 		VerificationStatus: gen.CustomImageBuildVerificationStatus(v.VerificationStatus), StrippedFiles: v.Stripped,
-		LogBytes: v.LogBytes, LogTruncated: v.LogTruncated, StartedAt: timePtr(v.StartedAt), FinishedAt: timePtr(v.FinishedAt),
+		LogBytes: v.LogBytes, LogTruncated: v.LogTruncated, BuildSeconds: intPtr(int(v.BuildSeconds)), StartedAt: timePtr(v.StartedAt), FinishedAt: timePtr(v.FinishedAt),
 		CreatedBy: textPtr(v.CreatedBy), CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
 	}
 }

@@ -70,6 +70,11 @@ type Agent struct {
 	egressPolicy   *tunnelv1.EgressPolicy
 	ensureGate     *EnsureGate
 	firewallHealth func() FirewallHealth
+
+	// 自定义镜像构建（CI3）：builder 为空表示本节点不执行构建。buildEgress 是进行中构建的出站规则与固定地址，
+	// 与实例策略合并后写入代理的策略文件（受 egressMu 保护）。
+	builds      *buildRunner
+	buildEgress map[string]buildEgressEntry
 }
 
 // EnsureGate 把防火墙检查、容器启动与故障隔离串行化。镜像拉取和容器创建不持有安全门，
@@ -130,20 +135,29 @@ func (a *Agent) applyEgress(ctx context.Context, p *tunnelv1.EgressPolicy) {
 	if a.egress == nil {
 		return
 	}
+	if err := a.renderEgress(ctx, p, false); err != nil {
+		a.logger.Warn("write egress policy", "error", err)
+	}
+}
+
+// renderEgress 合并实例策略（p 非空时替换保存的策略）与进行中构建的规则，写入策略文件。force 为真时即使没有任何
+// 客户端也写出（移除最后一个构建的规则）。
+func (a *Agent) renderEgress(ctx context.Context, p *tunnelv1.EgressPolicy, force bool) error {
 	a.egressMu.Lock()
 	defer a.egressMu.Unlock()
 	if p != nil {
 		a.egressPolicy = p
 	}
-	if a.egressPolicy == nil {
-		return
+	if a.egressPolicy == nil && len(a.buildEgress) == 0 && !force {
+		return nil
 	}
-	n, err := a.egress.Render(ctx, a.egressPolicy)
+	merged, static := mergeBuildEgress(a.egressPolicy, a.buildEgress)
+	n, err := a.egress.RenderWith(ctx, merged, static)
 	if err != nil {
-		a.logger.Warn("write egress policy", "version", a.egressPolicy.GetVersion(), "error", err)
-		return
+		return fmt.Errorf("version %s: %w", merged.GetVersion(), err)
 	}
-	a.logger.Debug("egress policy written", "version", a.egressPolicy.GetVersion(), "instances", n)
+	a.logger.Debug("egress policy written", "version", merged.GetVersion(), "clients", n)
+	return nil
 }
 
 // New 创建 Agent。
@@ -208,6 +222,12 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		opID, instanceID = m.Delete.GetOperationId(), m.Delete.GetInstanceId()
 		keep := m.Delete.GetKeepVolume()
 		run = func(ctx context.Context) error { return a.prov.Delete(ctx, instanceID, keep) }
+	case *tunnelv1.ControlMessage_RunImageBuild:
+		a.startBuild(sessionCtx, m.RunImageBuild)
+		return
+	case *tunnelv1.ControlMessage_CancelImageBuild:
+		a.cancelBuild(m.CancelImageBuild.GetBuildId(), m.CancelImageBuild.GetReason())
+		return
 	case *tunnelv1.ControlMessage_EgressPolicy:
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), time.Minute)
 		defer cancel()
@@ -286,7 +306,7 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 
 // Heartbeat 返回心跳内容：运行中实例的已分配资源与数量。
 func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
-	hb := &tunnelv1.Heartbeat{}
+	hb := &tunnelv1.Heartbeat{ActiveBuilds: a.activeBuilds()}
 	if a.firewallHealth != nil {
 		health := a.firewallHealth()
 		hb.HostFirewall = &tunnelv1.HostFirewallStatus{

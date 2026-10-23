@@ -359,9 +359,13 @@ type TargetUpdate struct {
 	Labels          map[string]string
 	// PlatformEntry 是沙箱目标的平台入口（direct / relay，D-080）；只用于沙箱平台目标，只影响之后新建的沙箱。
 	PlatformEntry *string
+	// Role 与 BuildEnabled 是自定义镜像构建机的设置（CI3），只有超级管理员可以修改：role = builder 只用于平台资源池租户
+	// 中的 Docker 机器；build_enabled 让租户的 Docker 机器兼作本租户的构建机（部署允许时生效）。
+	Role         *string
+	BuildEnabled *bool
 }
 
-// Update 修改机器（租户管理员）。
+// Update 修改机器（租户管理员；构建机设置只限超级管理员）。
 func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUpdate) (*TargetView, error) {
 	arg := sqlc.UpdateTargetParams{ID: targetID}
 	changed := map[string]any{}
@@ -412,6 +416,11 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 				return err
 			}
 		}
+		if in.Role != nil || in.BuildEnabled != nil {
+			if t, err = s.setBuildRole(ctx, q, t, in.Role, in.BuildEnabled, changed); err != nil {
+				return err
+			}
+		}
 		if err := s.audit.Record(ctx, q, audit.Entry{Action: "updateTarget", ResourceType: "target", ResourceID: t.ID, Params: changed}); err != nil {
 			return err
 		}
@@ -419,6 +428,47 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		return err
 	})
 	return out, err
+}
+
+// setBuildRole 设置构建机角色（超级管理员）。构建机只能是 Docker 机器；role = builder 只用于平台资源池租户（服务全部
+// 租户的构建，不运行实例），仍有实例的机器不能改为构建机。
+func (s *TargetService) setBuildRole(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget, role *string, buildEnabled *bool,
+	changed map[string]any,
+) (sqlc.ExecutionTarget, error) {
+	_, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return t, err
+	}
+	if !p.SuperAdmin {
+		return t, errs.New(errs.CodePermissionDenied, "only a super administrator can change the build machine settings")
+	}
+	if t.Type != "docker" {
+		return t, invalidArgument("role", errors.New("only docker targets can run image builds"))
+	}
+	arg := sqlc.SetTargetBuildRoleParams{TenantID: t.TenantID, ID: t.ID}
+	if role != nil {
+		switch *role {
+		case "instances":
+		case "builder":
+			if t.TenantID != ids.PoolTenant {
+				return t, invalidArgument("role", errors.New("build machines must be registered in the platform pool"))
+			}
+			n, err := q.CountLiveInstancesOnTarget(ctx, text(t.ID))
+			if err != nil {
+				return t, err
+			}
+			if n > 0 {
+				return t, errs.New(errs.CodeInvalidState, "the target still has instances").WithDetails(map[string]any{"instances": n})
+			}
+		default:
+			return t, invalidArgument("role", errors.New("must be instances or builder"))
+		}
+		arg.Role, changed["role"] = text(*role), *role
+	}
+	if buildEnabled != nil {
+		arg.BuildEnabled, changed["build_enabled"] = pgtype.Bool{Bool: *buildEnabled, Valid: true}, *buildEnabled
+	}
+	return q.SetTargetBuildRole(ctx, arg)
 }
 
 // SetVisibility 设置可见范围（租户管理员）。收回项目的使用权后，该项目在这台机器上已有的实例继续运行，

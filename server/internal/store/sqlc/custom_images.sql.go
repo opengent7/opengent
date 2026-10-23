@@ -11,6 +11,168 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const advanceImageBuild = `-- name: AdvanceImageBuild :one
+UPDATE custom_image_builds SET status = $1, last_report_at = now(), updated_at = now()
+WHERE tenant_id = $2 AND id = $3 AND status IN ('preparing', 'building', 'publishing')
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository
+`
+
+type AdvanceImageBuildParams struct {
+	Status   string
+	TenantID string
+	ID       string
+}
+
+// 进行中的阶段变化（preparing → building → publishing），由 domain.NextBuildStatus 判定合法后写入。
+func (q *Queries) AdvanceImageBuild(ctx context.Context, arg AdvanceImageBuildParams) (CustomImageBuild, error) {
+	row := q.db.QueryRow(ctx, advanceImageBuild, arg.Status, arg.TenantID, arg.ID)
+	var i CustomImageBuild
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.CustomImageID,
+		&i.Revision,
+		&i.RuntimeVersionID,
+		&i.BaseImageRef,
+		&i.Platform,
+		&i.Trigger,
+		&i.Status,
+		&i.ErrorCode,
+		&i.Error,
+		&i.ImageRef,
+		&i.Layers,
+		&i.AddedBytes,
+		&i.ScanStatus,
+		&i.ScanSummary,
+		&i.ScanDbVersion,
+		&i.ScanWaiver,
+		&i.VerificationStatus,
+		&i.VerificationID,
+		&i.StrippedFiles,
+		&i.BuilderTargetID,
+		&i.BuilderNodeID,
+		&i.LogBytes,
+		&i.LogTruncated,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnreferencedSince,
+		&i.DeadlineAt,
+		&i.CancelRequestedAt,
+		&i.LastReportAt,
+		&i.BuildSeconds,
+		&i.ImageRepository,
+	)
+	return i, err
+}
+
+const claimImageBuild = `-- name: ClaimImageBuild :one
+UPDATE custom_image_builds
+SET status = 'preparing', builder_target_id = $1, builder_node_id = $2,
+    started_at = $3, deadline_at = $4, last_report_at = $3,
+    image_repository = $5, updated_at = now()
+WHERE tenant_id = $6 AND id = $7 AND status = 'queued'
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository
+`
+
+type ClaimImageBuildParams struct {
+	BuilderTargetID pgtype.Text
+	BuilderNodeID   pgtype.Text
+	Now             pgtype.Timestamptz
+	DeadlineAt      pgtype.Timestamptz
+	ImageRepository string
+	TenantID        string
+	ID              string
+}
+
+// 派发：排队中的构建进入 preparing 并记录构建机与截止时间；并发派发时后到者得到 no rows。
+func (q *Queries) ClaimImageBuild(ctx context.Context, arg ClaimImageBuildParams) (CustomImageBuild, error) {
+	row := q.db.QueryRow(ctx, claimImageBuild,
+		arg.BuilderTargetID,
+		arg.BuilderNodeID,
+		arg.Now,
+		arg.DeadlineAt,
+		arg.ImageRepository,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i CustomImageBuild
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.CustomImageID,
+		&i.Revision,
+		&i.RuntimeVersionID,
+		&i.BaseImageRef,
+		&i.Platform,
+		&i.Trigger,
+		&i.Status,
+		&i.ErrorCode,
+		&i.Error,
+		&i.ImageRef,
+		&i.Layers,
+		&i.AddedBytes,
+		&i.ScanStatus,
+		&i.ScanSummary,
+		&i.ScanDbVersion,
+		&i.ScanWaiver,
+		&i.VerificationStatus,
+		&i.VerificationID,
+		&i.StrippedFiles,
+		&i.BuilderTargetID,
+		&i.BuilderNodeID,
+		&i.LogBytes,
+		&i.LogTruncated,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnreferencedSince,
+		&i.DeadlineAt,
+		&i.CancelRequestedAt,
+		&i.LastReportAt,
+		&i.BuildSeconds,
+		&i.ImageRepository,
+	)
+	return i, err
+}
+
+const countActiveImageBuildsByTenant = `-- name: CountActiveImageBuildsByTenant :many
+SELECT tenant_id, count(*)::integer AS active FROM custom_image_builds
+WHERE status IN ('preparing', 'building', 'publishing') GROUP BY tenant_id
+`
+
+type CountActiveImageBuildsByTenantRow struct {
+	TenantID string
+	Active   int32
+}
+
+// 平台作用域：各租户进行中（已派发）的构建数。
+func (q *Queries) CountActiveImageBuildsByTenant(ctx context.Context) ([]CountActiveImageBuildsByTenantRow, error) {
+	rows, err := q.db.Query(ctx, countActiveImageBuildsByTenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountActiveImageBuildsByTenantRow{}
+	for rows.Next() {
+		var i CountActiveImageBuildsByTenantRow
+		if err := rows.Scan(&i.TenantID, &i.Active); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countCustomImageInstances = `-- name: CountCustomImageInstances :one
 SELECT count(*) FROM agent_instances
 WHERE tenant_id = $1
@@ -114,7 +276,7 @@ const createCustomImageBuild = `-- name: CreateCustomImageBuild :one
 INSERT INTO custom_image_builds (
     id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, created_by
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository
 `
 
 type CreateCustomImageBuildParams struct {
@@ -177,6 +339,11 @@ func (q *Queries) CreateCustomImageBuild(ctx context.Context, arg CreateCustomIm
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.UnreferencedSince,
+		&i.DeadlineAt,
+		&i.CancelRequestedAt,
+		&i.LastReportAt,
+		&i.BuildSeconds,
+		&i.ImageRepository,
 	)
 	return i, err
 }
@@ -287,6 +454,105 @@ func (q *Queries) DeleteCustomImage(ctx context.Context, arg DeleteCustomImagePa
 	return result.RowsAffected(), nil
 }
 
+const deleteExpiredImageBuildLogs = `-- name: DeleteExpiredImageBuildLogs :execrows
+DELETE FROM custom_image_build_logs
+WHERE (build_id, seq) IN (
+    SELECT o.build_id, o.seq FROM custom_image_build_logs o WHERE o.created_at < $1 LIMIT $2)
+`
+
+type DeleteExpiredImageBuildLogsParams struct {
+	Cutoff  pgtype.Timestamptz
+	MaxRows int32
+}
+
+// 平台作用域的清扫：删除超过保留期的日志分块（每次一批）。
+func (q *Queries) DeleteExpiredImageBuildLogs(ctx context.Context, arg DeleteExpiredImageBuildLogsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredImageBuildLogs, arg.Cutoff, arg.MaxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishImageBuild = `-- name: FinishImageBuild :one
+UPDATE custom_image_builds
+SET status = $1, error_code = $2, error = $3,
+    image_ref = $4, added_bytes = $5, layers = $6,
+    finished_at = $7,
+    build_seconds = greatest(0, ceil(extract(epoch FROM $7::timestamptz - coalesce(started_at, $7::timestamptz))))::integer,
+    last_report_at = $7, updated_at = now()
+WHERE tenant_id = $8 AND id = $9 AND status IN ('queued', 'preparing', 'building', 'publishing')
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository
+`
+
+type FinishImageBuildParams struct {
+	Status     string
+	ErrorCode  string
+	Error      string
+	ImageRef   string
+	AddedBytes int64
+	Layers     []byte
+	Now        pgtype.Timestamptz
+	TenantID   string
+	ID         string
+}
+
+// 构建结束（built / failed / rejected / cancelled）：记录结果、结束时间与构建耗时（派发到结束，控制面时钟）。
+func (q *Queries) FinishImageBuild(ctx context.Context, arg FinishImageBuildParams) (CustomImageBuild, error) {
+	row := q.db.QueryRow(ctx, finishImageBuild,
+		arg.Status,
+		arg.ErrorCode,
+		arg.Error,
+		arg.ImageRef,
+		arg.AddedBytes,
+		arg.Layers,
+		arg.Now,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i CustomImageBuild
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.CustomImageID,
+		&i.Revision,
+		&i.RuntimeVersionID,
+		&i.BaseImageRef,
+		&i.Platform,
+		&i.Trigger,
+		&i.Status,
+		&i.ErrorCode,
+		&i.Error,
+		&i.ImageRef,
+		&i.Layers,
+		&i.AddedBytes,
+		&i.ScanStatus,
+		&i.ScanSummary,
+		&i.ScanDbVersion,
+		&i.ScanWaiver,
+		&i.VerificationStatus,
+		&i.VerificationID,
+		&i.StrippedFiles,
+		&i.BuilderTargetID,
+		&i.BuilderNodeID,
+		&i.LogBytes,
+		&i.LogTruncated,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnreferencedSince,
+		&i.DeadlineAt,
+		&i.CancelRequestedAt,
+		&i.LastReportAt,
+		&i.BuildSeconds,
+		&i.ImageRepository,
+	)
+	return i, err
+}
+
 const getCustomImage = `-- name: GetCustomImage :one
 SELECT id, tenant_id, project_id, key, name, description, status, published_revision, auto_rebuild, allowed_project_ids, verification, created_by, created_at, updated_at FROM custom_images WHERE tenant_id = $1 AND id = $2
 `
@@ -319,7 +585,7 @@ func (q *Queries) GetCustomImage(ctx context.Context, arg GetCustomImageParams) 
 }
 
 const getCustomImageBuild = `-- name: GetCustomImageBuild :one
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since FROM custom_image_builds WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository FROM custom_image_builds WHERE tenant_id = $1 AND id = $2
 `
 
 type GetCustomImageBuildParams struct {
@@ -363,6 +629,11 @@ func (q *Queries) GetCustomImageBuild(ctx context.Context, arg GetCustomImageBui
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.UnreferencedSince,
+		&i.DeadlineAt,
+		&i.CancelRequestedAt,
+		&i.LastReportAt,
+		&i.BuildSeconds,
+		&i.ImageRepository,
 	)
 	return i, err
 }
@@ -462,6 +733,64 @@ func (q *Queries) GetCustomImageRevisionForUpdate(ctx context.Context, arg GetCu
 	return i, err
 }
 
+const getImageBuildOfNode = `-- name: GetImageBuildOfNode :one
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository FROM custom_image_builds
+WHERE tenant_id = $1 AND id = $2 AND builder_node_id = $3
+FOR UPDATE
+`
+
+type GetImageBuildOfNodeParams struct {
+	TenantID      string
+	ID            string
+	BuilderNodeID pgtype.Text
+}
+
+// 构建机回报时读取（加锁）：只能是派发给该节点的构建。
+func (q *Queries) GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error) {
+	row := q.db.QueryRow(ctx, getImageBuildOfNode, arg.TenantID, arg.ID, arg.BuilderNodeID)
+	var i CustomImageBuild
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.CustomImageID,
+		&i.Revision,
+		&i.RuntimeVersionID,
+		&i.BaseImageRef,
+		&i.Platform,
+		&i.Trigger,
+		&i.Status,
+		&i.ErrorCode,
+		&i.Error,
+		&i.ImageRef,
+		&i.Layers,
+		&i.AddedBytes,
+		&i.ScanStatus,
+		&i.ScanSummary,
+		&i.ScanDbVersion,
+		&i.ScanWaiver,
+		&i.VerificationStatus,
+		&i.VerificationID,
+		&i.StrippedFiles,
+		&i.BuilderTargetID,
+		&i.BuilderNodeID,
+		&i.LogBytes,
+		&i.LogTruncated,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnreferencedSince,
+		&i.DeadlineAt,
+		&i.CancelRequestedAt,
+		&i.LastReportAt,
+		&i.BuildSeconds,
+		&i.ImageRepository,
+	)
+	return i, err
+}
+
 const getLatestCustomImageRevision = `-- name: GetLatestCustomImageRevision :one
 SELECT tenant_id, project_id, custom_image_id, revision, spec, spec_hash, dockerfile, approval_status, reviewed_by, reviewed_at, reject_reason, created_by, created_at, updated_at FROM custom_image_revisions WHERE tenant_id = $1 AND custom_image_id = $2 ORDER BY revision DESC LIMIT 1
 `
@@ -519,8 +848,68 @@ func (q *Queries) GetPublishedRuntimeVersion(ctx context.Context, id string) (Ru
 	return i, err
 }
 
+const insertImageBuildLog = `-- name: InsertImageBuildLog :execrows
+INSERT INTO custom_image_build_logs (tenant_id, build_id, seq, chunk) VALUES ($1, $2, $3, $4)
+ON CONFLICT (build_id, seq) DO NOTHING
+`
+
+type InsertImageBuildLogParams struct {
+	TenantID string
+	BuildID  string
+	Seq      int32
+	Chunk    []byte
+}
+
+// 日志分块只追加；重复上报（相同 seq）忽略。
+func (q *Queries) InsertImageBuildLog(ctx context.Context, arg InsertImageBuildLogParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertImageBuildLog,
+		arg.TenantID,
+		arg.BuildID,
+		arg.Seq,
+		arg.Chunk,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertImageBuildUsage = `-- name: InsertImageBuildUsage :exec
+INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, kind, started_at, cpu_millis, memory_bytes, value)
+VALUES ($1, $2, $3, $4, $5,
+        'image_build', $6, $7, $8, $9::float8)
+`
+
+type InsertImageBuildUsageParams struct {
+	TenantID    string
+	ProjectID   string
+	UserID      string
+	BuildID     string
+	TargetID    string
+	StartedAt   pgtype.Timestamptz
+	CpuMillis   int64
+	MemoryBytes int64
+	Seconds     float64
+}
+
+// 构建计量（usage_events.kind = image_build，value 为秒）：instance_id 记构建 ID，target_id 记构建机。
+func (q *Queries) InsertImageBuildUsage(ctx context.Context, arg InsertImageBuildUsageParams) error {
+	_, err := q.db.Exec(ctx, insertImageBuildUsage,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.UserID,
+		arg.BuildID,
+		arg.TargetID,
+		arg.StartedAt,
+		arg.CpuMillis,
+		arg.MemoryBytes,
+		arg.Seconds,
+	)
+	return err
+}
+
 const listCustomImageBuildsPage = `-- name: ListCustomImageBuildsPage :many
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since FROM custom_image_builds
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository FROM custom_image_builds
 WHERE tenant_id = $1 AND custom_image_id = $2
   AND ($3::timestamptz IS NULL
        OR (created_at, id) < ($3::timestamptz, $4::text))
@@ -585,6 +974,11 @@ func (q *Queries) ListCustomImageBuildsPage(ctx context.Context, arg ListCustomI
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.UnreferencedSince,
+			&i.DeadlineAt,
+			&i.CancelRequestedAt,
+			&i.LastReportAt,
+			&i.BuildSeconds,
+			&i.ImageRepository,
 		); err != nil {
 			return nil, err
 		}
@@ -680,6 +1074,247 @@ func (q *Queries) ListCustomImages(ctx context.Context, tenantID string) ([]Cust
 	return items, nil
 }
 
+const listImageBuildLogs = `-- name: ListImageBuildLogs :many
+SELECT seq, chunk FROM custom_image_build_logs
+WHERE tenant_id = $1 AND build_id = $2 AND seq > $3
+ORDER BY seq
+LIMIT $4
+`
+
+type ListImageBuildLogsParams struct {
+	TenantID string
+	BuildID  string
+	AfterSeq int32
+	MaxRows  int32
+}
+
+type ListImageBuildLogsRow struct {
+	Seq   int32
+	Chunk []byte
+}
+
+func (q *Queries) ListImageBuildLogs(ctx context.Context, arg ListImageBuildLogsParams) ([]ListImageBuildLogsRow, error) {
+	rows, err := q.db.Query(ctx, listImageBuildLogs,
+		arg.TenantID,
+		arg.BuildID,
+		arg.AfterSeq,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListImageBuildLogsRow{}
+	for rows.Next() {
+		var i ListImageBuildLogsRow
+		if err := rows.Scan(&i.Seq, &i.Chunk); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listImageBuilderNodes = `-- name: ListImageBuilderNodes :many
+SELECT n.id, n.tenant_id, n.target_id, n.arch, n.sandbox_runtimes, n.capacity, n.created_at, t.role, t.build_enabled,
+       (SELECT count(*) FROM custom_image_builds b
+        WHERE b.builder_node_id = n.id AND b.status IN ('preparing', 'building', 'publishing'))::integer AS active_builds
+FROM target_nodes n
+JOIN execution_targets t ON t.tenant_id = n.tenant_id AND t.id = n.target_id
+WHERE t.type = 'docker' AND (t.role = 'builder' OR t.build_enabled)
+  AND n.last_heartbeat_at >= $1 AND NOT n.cordoned AND NOT n.draining
+ORDER BY n.created_at, n.id
+`
+
+type ListImageBuilderNodesRow struct {
+	ID              string
+	TenantID        string
+	TargetID        string
+	Arch            string
+	SandboxRuntimes []string
+	Capacity        []byte
+	CreatedAt       pgtype.Timestamptz
+	Role            string
+	BuildEnabled    bool
+	ActiveBuilds    int32
+}
+
+// 平台作用域：可以执行构建的 Docker 节点（构建机角色的目标，或标记了 build_enabled 的目标）及其进行中的构建数。
+// 是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
+func (q *Queries) ListImageBuilderNodes(ctx context.Context, heartbeatAfter pgtype.Timestamptz) ([]ListImageBuilderNodesRow, error) {
+	rows, err := q.db.Query(ctx, listImageBuilderNodes, heartbeatAfter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListImageBuilderNodesRow{}
+	for rows.Next() {
+		var i ListImageBuilderNodesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.TargetID,
+			&i.Arch,
+			&i.SandboxRuntimes,
+			&i.Capacity,
+			&i.CreatedAt,
+			&i.Role,
+			&i.BuildEnabled,
+			&i.ActiveBuilds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOverdueImageBuilds = `-- name: ListOverdueImageBuilds :many
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository FROM custom_image_builds
+WHERE status IN ('preparing', 'building', 'publishing')
+  AND (deadline_at < $1
+       OR cancel_requested_at < $2
+       OR last_report_at < $3)
+ORDER BY created_at, id
+LIMIT 100
+`
+
+type ListOverdueImageBuildsParams struct {
+	Now          pgtype.Timestamptz
+	CancelBefore pgtype.Timestamptz
+	LostBefore   pgtype.Timestamptz
+}
+
+// 平台作用域的清扫：超过截止时间、取消请求超过宽限期，或构建机长时间没有回报的进行中构建。
+func (q *Queries) ListOverdueImageBuilds(ctx context.Context, arg ListOverdueImageBuildsParams) ([]CustomImageBuild, error) {
+	rows, err := q.db.Query(ctx, listOverdueImageBuilds, arg.Now, arg.CancelBefore, arg.LostBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CustomImageBuild{}
+	for rows.Next() {
+		var i CustomImageBuild
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.CustomImageID,
+			&i.Revision,
+			&i.RuntimeVersionID,
+			&i.BaseImageRef,
+			&i.Platform,
+			&i.Trigger,
+			&i.Status,
+			&i.ErrorCode,
+			&i.Error,
+			&i.ImageRef,
+			&i.Layers,
+			&i.AddedBytes,
+			&i.ScanStatus,
+			&i.ScanSummary,
+			&i.ScanDbVersion,
+			&i.ScanWaiver,
+			&i.VerificationStatus,
+			&i.VerificationID,
+			&i.StrippedFiles,
+			&i.BuilderTargetID,
+			&i.BuilderNodeID,
+			&i.LogBytes,
+			&i.LogTruncated,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.UnreferencedSince,
+			&i.DeadlineAt,
+			&i.CancelRequestedAt,
+			&i.LastReportAt,
+			&i.BuildSeconds,
+			&i.ImageRepository,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQueuedImageBuilds = `-- name: ListQueuedImageBuilds :many
+
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository FROM custom_image_builds WHERE status = 'queued' ORDER BY created_at, id LIMIT $1
+`
+
+// ---------- 构建流水线（CI3，plan-custom-images.md 第四节） ----------
+// 平台作用域的派发任务：排队中的构建，按创建顺序（跨租户；每租户并发由调用方按 CountActiveImageBuildsByTenant 限制）。
+func (q *Queries) ListQueuedImageBuilds(ctx context.Context, maxRows int32) ([]CustomImageBuild, error) {
+	rows, err := q.db.Query(ctx, listQueuedImageBuilds, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CustomImageBuild{}
+	for rows.Next() {
+		var i CustomImageBuild
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.CustomImageID,
+			&i.Revision,
+			&i.RuntimeVersionID,
+			&i.BaseImageRef,
+			&i.Platform,
+			&i.Trigger,
+			&i.Status,
+			&i.ErrorCode,
+			&i.Error,
+			&i.ImageRef,
+			&i.Layers,
+			&i.AddedBytes,
+			&i.ScanStatus,
+			&i.ScanSummary,
+			&i.ScanDbVersion,
+			&i.ScanWaiver,
+			&i.VerificationStatus,
+			&i.VerificationID,
+			&i.StrippedFiles,
+			&i.BuilderTargetID,
+			&i.BuilderNodeID,
+			&i.LogBytes,
+			&i.LogTruncated,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.UnreferencedSince,
+			&i.DeadlineAt,
+			&i.CancelRequestedAt,
+			&i.LastReportAt,
+			&i.BuildSeconds,
+			&i.ImageRepository,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextCustomImageRevision = `-- name: NextCustomImageRevision :one
 SELECT coalesce(max(revision), 0)::integer + 1 FROM custom_image_revisions WHERE tenant_id = $1 AND custom_image_id = $2
 `
@@ -694,6 +1329,111 @@ func (q *Queries) NextCustomImageRevision(ctx context.Context, arg NextCustomIma
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const recordImageBuildLogBytes = `-- name: RecordImageBuildLogBytes :exec
+UPDATE custom_image_builds
+SET log_bytes = log_bytes + $1::bigint, log_truncated = log_truncated OR $2::boolean,
+    last_report_at = now(), updated_at = now()
+WHERE tenant_id = $3 AND id = $4
+`
+
+type RecordImageBuildLogBytesParams struct {
+	Bytes     int64
+	Truncated bool
+	TenantID  string
+	ID        string
+}
+
+func (q *Queries) RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error {
+	_, err := q.db.Exec(ctx, recordImageBuildLogBytes,
+		arg.Bytes,
+		arg.Truncated,
+		arg.TenantID,
+		arg.ID,
+	)
+	return err
+}
+
+const requestImageBuildCancel = `-- name: RequestImageBuildCancel :one
+UPDATE custom_image_builds SET cancel_requested_at = coalesce(cancel_requested_at, $1), updated_at = now()
+WHERE tenant_id = $2 AND id = $3 AND status IN ('preparing', 'building', 'publishing')
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository
+`
+
+type RequestImageBuildCancelParams struct {
+	Now      pgtype.Timestamptz
+	TenantID string
+	ID       string
+}
+
+// 取消进行中的构建：先记录请求，构建机回报 cancelled 或宽限期过后由清扫任务结束。
+func (q *Queries) RequestImageBuildCancel(ctx context.Context, arg RequestImageBuildCancelParams) (CustomImageBuild, error) {
+	row := q.db.QueryRow(ctx, requestImageBuildCancel, arg.Now, arg.TenantID, arg.ID)
+	var i CustomImageBuild
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.CustomImageID,
+		&i.Revision,
+		&i.RuntimeVersionID,
+		&i.BaseImageRef,
+		&i.Platform,
+		&i.Trigger,
+		&i.Status,
+		&i.ErrorCode,
+		&i.Error,
+		&i.ImageRef,
+		&i.Layers,
+		&i.AddedBytes,
+		&i.ScanStatus,
+		&i.ScanSummary,
+		&i.ScanDbVersion,
+		&i.ScanWaiver,
+		&i.VerificationStatus,
+		&i.VerificationID,
+		&i.StrippedFiles,
+		&i.BuilderTargetID,
+		&i.BuilderNodeID,
+		&i.LogBytes,
+		&i.LogTruncated,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnreferencedSince,
+		&i.DeadlineAt,
+		&i.CancelRequestedAt,
+		&i.LastReportAt,
+		&i.BuildSeconds,
+		&i.ImageRepository,
+	)
+	return i, err
+}
+
+const requeueImageBuild = `-- name: RequeueImageBuild :execrows
+UPDATE custom_image_builds
+SET status = 'queued', builder_target_id = NULL, builder_node_id = NULL, started_at = NULL, deadline_at = NULL,
+    last_report_at = NULL, updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND status = 'preparing'
+  AND builder_node_id = $3
+`
+
+type RequeueImageBuildParams struct {
+	TenantID      string
+	ID            string
+	BuilderNodeID pgtype.Text
+}
+
+// 指令没有送达构建机（节点离线）：放回队列，下一次派发重新选择构建机。
+func (q *Queries) RequeueImageBuild(ctx context.Context, arg RequeueImageBuildParams) (int64, error) {
+	result, err := q.db.Exec(ctx, requeueImageBuild, arg.TenantID, arg.ID, arg.BuilderNodeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const reviewCustomImageRevision = `-- name: ReviewCustomImageRevision :one
@@ -742,6 +1482,45 @@ func (q *Queries) ReviewCustomImageRevision(ctx context.Context, arg ReviewCusto
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const tenantImageBuildSeconds = `-- name: TenantImageBuildSeconds :one
+SELECT coalesce(sum(build_seconds), 0)::bigint FROM custom_image_builds
+WHERE tenant_id = $1 AND finished_at >= $2 AND trigger IN ('manual', 'revision')
+`
+
+type TenantImageBuildSecondsParams struct {
+	TenantID string
+	Since    pgtype.Timestamptz
+}
+
+// 租户在 since 之后结束的、计入配额的构建耗时（只计手动与修订触发，第 45 项：Runtime 发布触发的自动重建不占配额）。
+func (q *Queries) TenantImageBuildSeconds(ctx context.Context, arg TenantImageBuildSecondsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, tenantImageBuildSeconds, arg.TenantID, arg.Since)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const touchImageBuildsOfNode = `-- name: TouchImageBuildsOfNode :execrows
+UPDATE custom_image_builds SET last_report_at = $1
+WHERE builder_node_id = $2 AND id = ANY($3::text[])
+  AND status IN ('preparing', 'building', 'publishing')
+`
+
+type TouchImageBuildsOfNodeParams struct {
+	Now           pgtype.Timestamptz
+	BuilderNodeID pgtype.Text
+	Ids           []string
+}
+
+// 平台作用域：构建机心跳中列出的进行中构建（证明构建仍在执行），只更新派发给该节点的构建。
+func (q *Queries) TouchImageBuildsOfNode(ctx context.Context, arg TouchImageBuildsOfNodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, touchImageBuildsOfNode, arg.Now, arg.BuilderNodeID, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateCustomImage = `-- name: UpdateCustomImage :one

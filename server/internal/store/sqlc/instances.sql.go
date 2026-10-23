@@ -1509,6 +1509,8 @@ SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch
 FROM target_nodes n
 WHERE n.tenant_id = $2 AND n.target_id = ANY($3::text[])
   AND n.firewall_healthy
+  -- 构建机（自定义镜像 CI3）不运行实例。
+  AND EXISTS (SELECT 1 FROM execution_targets bt WHERE bt.tenant_id = n.tenant_id AND bt.id = n.target_id AND bt.role = 'instances')
   -- 模式 B 的集群凭据不健康时控制面停止调和，不调度新实例（M2 B3）。
   AND NOT EXISTS (
       SELECT 1 FROM execution_targets t
@@ -1613,6 +1615,7 @@ CROSS JOIN LATERAL app_pool_node_allocated(n.id, $1::text[]) a
 WHERE n.tenant_id = app_pool_tenant() AND $2::text <> app_pool_tenant()
   AND n.target_id = ANY($3::text[])
   AND n.firewall_healthy
+  AND EXISTS (SELECT 1 FROM execution_targets bt WHERE bt.tenant_id = n.tenant_id AND bt.id = n.target_id AND bt.role = 'instances')
 ORDER BY n.created_at, n.id
 `
 
