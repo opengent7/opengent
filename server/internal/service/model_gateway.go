@@ -399,7 +399,8 @@ func (s *ModelGatewayService) GetProvider(ctx context.Context, id string) (*Gate
 	return out, err
 }
 
-// CreateProvider 新建供应商配置或外部连接（租户管理员）。同一插件 / 上游类型可以有多条，名称在租户内唯一。
+// CreateProvider 新建供应商配置或外部连接（租户管理员）。同一插件 / 上游类型可以有多条，名称在租户内唯一。插件必须对租户可用
+// （租户已启用且平台允许，checkGatewayPlugin）。
 func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProviderInput) (*GatewayProvider, error) {
 	if err := validKeys(in); err != nil {
 		return nil, err
@@ -425,6 +426,9 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	autoDisable := in.AutoDisableMissing != nil && *in.AutoDisableMissing
 	var out *GatewayProvider
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+		if err := checkGatewayPlugin(ctx, q, tenantID, spec.PluginKey); err != nil {
+			return err
+		}
 		allowed := []string{}
 		if in.AllowedProjectIDs != nil {
 			if allowed, err = checkAllowedProjects(ctx, q, tenantID, *in.AllowedProjectIDs); err != nil {
@@ -479,7 +483,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	return out, err
 }
 
-// UpdateProvider 修改供应商配置或外部连接（租户管理员）。插件与上游类型不能原地切换；被路由组草稿或当前发布版本引用时，
+// UpdateProvider 修改供应商配置或外部连接（租户管理员）。插件对租户不可用时拒绝修改（连接保留，仍可删除）。插件与上游类型不能原地切换；被路由组草稿或当前发布版本引用时，
 // 不能修改上游 / 推理地址与外部范围（不能用原 ID 静默指向另一个后端，§5.2），应新建连接再调整路由组。
 func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in GatewayProviderInput) (*GatewayProvider, error) {
 	if err := validKeys(in); err != nil {
@@ -489,6 +493,10 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		cur, err := loadGatewayProvider(ctx, q, tenantID, id, true)
 		if err != nil {
+			return err
+		}
+		// the plugin is disabled for the tenant (or denied by the platform): the connection is kept but not changed
+		if err := checkGatewayPlugin(ctx, q, tenantID, cur.PluginKey); err != nil {
 			return err
 		}
 		removeManagement := in.ManagementBaseURL != nil && *in.ManagementBaseURL == "" && in.ManagementAPIKey == nil

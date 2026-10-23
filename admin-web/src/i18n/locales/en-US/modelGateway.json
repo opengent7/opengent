@@ -353,7 +353,9 @@
     "providerSave": {
       "CONFLICT": "The name is taken, or the connection is referenced by a route group and its URL or isolation scope cannot change (create a new connection instead).",
       "INVALID_ARGUMENT": "Invalid input. Loopback, link-local and cloud metadata addresses are not allowed; provide the management URL and credential together.",
-      "UNAVAILABLE": "The platform has no secret master key configured, so credentials cannot be saved right now."
+      "UNAVAILABLE": "The platform has no secret master key configured, so credentials cannot be saved right now.",
+      "MODEL_GATEWAY_PLUGIN_DISABLED": "This plugin is not enabled for this tenant. Enable it under Model gateway plugins before creating or changing its connections.",
+      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The platform denied this plugin; its connections cannot be created or changed."
     },
     "providerDelete": {
       "CONFLICT": "This connection is still referenced by a route group draft or its current revision. Remove those members from the route groups (and publish again) first."
@@ -392,6 +394,90 @@
     },
     "modelSync": {
       "UNAVAILABLE": "The model gateway is not enabled for this deployment or the Gateway is unreachable, so the models cannot be synced."
+    },
+    "pluginToggle": {
+      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The platform denied this plugin, so it cannot be enabled for this tenant. Contact your platform administrator."
+    }
+  },
+  "pluginCatalog": {
+    "title": "Model gateway plugins",
+    "description": "Model gateway plugins registered on the platform: the first-party OpenGent provider and three external service connectors. Enable a plugin before creating its connections; once disabled, new requests no longer go through it, while its connections and history are kept.",
+    "platformDescription": "Model gateway plugins registered on the platform, with their build-time digests and compatibility. Once denied, no tenant can enable a plugin and new requests no longer go through it; tenants' settings and connections are kept.",
+    "kinds": {
+      "native": "First-party",
+      "external_connector": "External service"
+    },
+    "kindHelp": {
+      "native": "Built and released with the platform; no external service to deploy.",
+      "external_connector": "Calls an external service deployed by your operators; OpenGent maintains the integration and compatibility tests."
+    },
+    "fields": {
+      "version": "Version",
+      "contract": "Contract",
+      "digest": "Digest",
+      "protocols": "Protocols",
+      "credentials": "Credential purposes",
+      "lockedVersions": "Locked backend versions",
+      "source": "Source",
+      "verifiedAt": "Verified on",
+      "capabilities": "Capabilities",
+      "knownIssues": "Known issues",
+      "connections": "Connections",
+      "tenants": "Tenants with connections",
+      "platformStatus": "Platform",
+      "status": "This tenant"
+    },
+    "digestHelp": "SHA-256 of the manifest and its compatibility record, generated at build time and verified at startup; services refuse to start on a mismatch.",
+    "noLockedVersions": "Not applicable (released with the platform)",
+    "otherVersions": "Other versions are not verified.",
+    "noKnownIssues": "None",
+    "connectionCount": "{count, plural, =0 {No connections} one {# connection} other {# connections}}",
+    "tenantCount": "{count, plural, =0 {No tenant uses it} one {# tenant has connections} other {# tenants have connections}}",
+    "defaultStatus": "Default",
+    "capability": {
+      "supported": "Supported",
+      "unsupported": "Unsupported",
+      "unsupportedWithReason": "Unsupported: {reason}",
+      "unsupportedList": "Unsupported ({reason}): {list}",
+      "reasons": {
+        "not_verified": "Not verified on the locked version",
+        "tenant_disabled": "Not enabled for this tenant",
+        "platform_denied": "Denied by the platform"
+      }
+    },
+    "unavailable": {
+      "tenant_disabled": "Not enabled for this tenant: its connections cannot be created, and its members in published route groups receive no requests.",
+      "platform_denied": "The platform denied this plugin: it cannot be enabled for this tenant and no new requests go through it. Contact your platform administrator."
+    },
+    "knownIssues": {
+      "upstream_error_text_logged": "On upstream errors the external service writes the upstream error text to its own logs (no setting turns it off); prompts and replies are not written.",
+      "optional_deployment": "Deployed only when the operator enables it (Compose profile sub2api / Helm sub2api.enabled)."
+    },
+    "actions": {
+      "enable": "Enable",
+      "disable": "Disable",
+      "allow": "Allow",
+      "deny": "Deny"
+    },
+    "confirm": {
+      "enableTitle": "Enable {name}?",
+      "enableDescription": "You can then create {name} connections, and its members in published route groups receive requests from the next request on.",
+      "disableTitle": "Disable {name}?",
+      "disableDescription": "New requests no longer go through {name} connections ({connections}), and its connections cannot be created or changed. Requests in progress are not cut off; connections, model catalogs, route groups and usage history are kept, and enabling it again restores them.",
+      "allowTitle": "Allow {name}?",
+      "allowDescription": "Tenant admins can then enable {name}; tenants that had enabled it use it again.",
+      "denyTitle": "Deny {name} on the platform?",
+      "denyDescription": "No tenant can enable {name} and new requests no longer go through it ({tenants}). Tenants' settings, connections and history are kept, and allowing it again restores them. Type the plugin key to confirm."
+    },
+    "toast": {
+      "enabled": "{name} enabled",
+      "disabled": "{name} disabled",
+      "allowed": "{name} allowed on the platform",
+      "denied": "{name} denied on the platform"
+    },
+    "empty": {
+      "title": "No plugins registered",
+      "description": "No model gateway plugin is registered on this platform."
     }
   },
   "compat": {

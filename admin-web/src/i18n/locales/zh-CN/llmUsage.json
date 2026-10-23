@@ -108,7 +108,8 @@
       "upstream_unreachable": "上游不可达",
       "upstream_stream": "流中断",
       "client_aborted": "客户端中止",
-      "internal": "内部错误"
+      "internal": "内部错误",
+      "plugin_disabled": "插件未启用"
     },
     "servedBy": "实际：{model}",
     "empty": {

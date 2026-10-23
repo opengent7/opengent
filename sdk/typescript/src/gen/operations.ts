@@ -664,6 +664,34 @@ export const operations = {
       operationId: "updateModelGatewayProvider",
     },
   },
+  modelGatewayPlugins: {
+    allow: {
+      method: "post",
+      path: "/platform/model-gateway/plugins/{plugin}:allow",
+      operationId: "allowModelGatewayPlugin",
+    },
+    deny: {
+      method: "post",
+      path: "/platform/model-gateway/plugins/{plugin}:deny",
+      operationId: "denyModelGatewayPlugin",
+    },
+    disable: {
+      method: "post",
+      path: "/model-gateway/plugins/{plugin}:disable",
+      operationId: "disableModelGatewayPlugin",
+    },
+    enable: {
+      method: "post",
+      path: "/model-gateway/plugins/{plugin}:enable",
+      operationId: "enableModelGatewayPlugin",
+    },
+    list: { method: "get", path: "/model-gateway/plugins", operationId: "listModelGatewayPlugins" },
+    listPlatform: {
+      method: "get",
+      path: "/platform/model-gateway/plugins",
+      operationId: "listPlatformModelGatewayPlugins",
+    },
+  },
   modelProviders: {
     create: { method: "post", path: "/model-providers", operationId: "createModelProvider" },
     delete: {

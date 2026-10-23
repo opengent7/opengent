@@ -11,6 +11,14 @@ type Member = components["schemas"]["ModelRouteMember"];
 type Revision = components["schemas"]["ModelRouteRevision"];
 type Metrics = components["schemas"]["LlmUsageMetrics"];
 type Cost = components["schemas"]["LlmUsageCost"];
+type TenantPlugin = components["schemas"]["ModelGatewayTenantPlugin"];
+type PlatformPlugin = components["schemas"]["ModelGatewayPlatformPlugin"];
+type PluginKey = Provider["plugin_key"];
+type PluginState = {
+  status: TenantPlugin["status"];
+  status_source: TenantPlugin["status_source"];
+  platform_status: TenantPlugin["platform_status"];
+};
 
 /**
  * 模型网关与模型用量接口的模拟（叠加在 mockApi 之上，后注册的路由先匹配，未处理的请求交回 mockApi）。
@@ -27,7 +35,61 @@ export type GatewayMockState = {
   /** 所有响应正文，用于断言凭据明文从未返回给前端。 */
   responses: string[];
   llmRequests: { path: string; params: Record<string, string> }[];
+  /** 插件目录：与服务端默认值一致，自有内核启用，外部 connector 未启用。 */
+  plugins: Record<PluginKey, PluginState>;
 };
+
+const PLUGIN_IDS: Record<PluginKey, string> = {
+  opengent: "mgp_00000000000000000000000001",
+  cliproxyapi: "mgp_00000000000000000000000002",
+  "new-api": "mgp_00000000000000000000000003",
+  sub2api: "mgp_00000000000000000000000004",
+};
+const LOCKED: Partial<Record<PluginKey, string>> = {
+  cliproxyapi: "v8.0.36",
+  "new-api": "v1.0.0-rc.44",
+  sub2api: "0.2.16",
+};
+const VERIFIED = ["inference", "health", "models"];
+
+function pluginCatalog(key: PluginKey): Pick<TenantPlugin, "manifest" | "compatibility"> {
+  const native = key === "opengent";
+  const locked = LOCKED[key];
+  return {
+    manifest: {
+      plugin_key: key,
+      version: native ? "1.0.0-magpie.48e59c5b8908" : "1.0.0",
+      plugin_kind: native ? "native" : "external_connector",
+      contract_version: "og-model-gateway-plugin-v1",
+      sha256: `sha256:${(native ? "7" : "8").repeat(64)}`,
+      connection_mode: native ? "bundled" : "external_service",
+      capabilities: VERIFIED,
+      optional_capabilities: native ? [] : ["accounts.read", "oauth", "usage.read"],
+      credential_purposes: native
+        ? ["upstream_credential"]
+        : ["backend_inference", "backend_management"],
+      supported_protocols: ["chat", "responses", "anthropic"],
+      backend_compatibility_ref: `compatibility/${key}.json`,
+      backend_versions: locked ? [locked] : [],
+    },
+    compatibility: {
+      source: native
+        ? {
+            upstream: "yetone/magpie",
+            fork: "opengent7/magpie",
+            commit: "48e59c5b8908",
+            license: "MIT",
+          }
+        : { upstream: key, license: "MIT" },
+      locked_versions: locked ? [{ version: locked }] : [],
+      verified_capabilities: VERIFIED,
+      known_issues: native
+        ? []
+        : [{ code: "upstream_error_text_logged", summary: "upstream error text is logged" }],
+      verified_at: "2026-10-22",
+    },
+  };
+}
 
 const NOW = "2026-10-22T08:00:00Z";
 
@@ -166,8 +228,52 @@ export async function mockModelGateway(
     writes: [],
     responses: [],
     llmRequests: [],
+    plugins: {
+      opengent: { status: "enabled", status_source: "default", platform_status: "allowed" },
+      cliproxyapi: { status: "disabled", status_source: "default", platform_status: "allowed" },
+      "new-api": { status: "disabled", status_source: "default", platform_status: "allowed" },
+      sub2api: { status: "disabled", status_source: "default", platform_status: "allowed" },
+    },
   };
   let seq = 0;
+  // 与服务端 domain.EffectiveGatewayCapabilities 一致：声明 ∩ 已验证 ∩ 本租户可用。
+  const tenantPlugin = (key: PluginKey): TenantPlugin => {
+    const st = state.plugins[key];
+    const reason =
+      st.platform_status === "denied"
+        ? ("platform_denied" as const)
+        : st.status !== "enabled"
+          ? ("tenant_disabled" as const)
+          : undefined;
+    const cat = pluginCatalog(key);
+    return {
+      id: PLUGIN_IDS[key],
+      plugin_key: key,
+      ...cat,
+      ...st,
+      available: reason === undefined,
+      ...(reason ? { unavailable_reason: reason } : {}),
+      capabilities: [...cat.manifest.capabilities, ...cat.manifest.optional_capabilities].map(
+        (capability) =>
+          !VERIFIED.includes(capability)
+            ? { capability, status: "unsupported" as const, reason: "not_verified" as const }
+            : reason
+              ? { capability, status: "unsupported" as const, reason }
+              : { capability, status: "supported" as const },
+      ),
+      connection_count: state.providers.filter((p) => p.plugin_key === key).length,
+    };
+  };
+  const platformPlugin = (key: PluginKey): PlatformPlugin => ({
+    id: PLUGIN_IDS[key],
+    plugin_key: key,
+    ...pluginCatalog(key),
+    platform_status: state.plugins[key].platform_status,
+    tenants_with_connections: state.providers.some((p) => p.plugin_key === key) ? 1 : 0,
+    updated_at: NOW,
+  });
+  const pluginByID = (pid: string) =>
+    (Object.keys(PLUGIN_IDS) as PluginKey[]).find((k) => PLUGIN_IDS[k] === pid);
   const id = (prefix: string) => `${prefix}_${++seq}`;
   const last4 = (v: unknown) => (typeof v === "string" ? v.slice(-4) : "");
 
@@ -247,14 +353,55 @@ export async function mockModelGateway(
       });
     }
 
+    // 平台插件目录（超级管理员）。
+    if (key === "GET /platform/model-gateway/plugins") {
+      return list((Object.keys(PLUGIN_IDS) as PluginKey[]).map(platformPlugin));
+    }
+    if ((m = /^POST \/platform\/model-gateway\/plugins\/([^/:]+):(allow|deny)$/.exec(key))) {
+      const k = pluginByID(m[1]!);
+      if (!k) return notFound();
+      body();
+      state.plugins[k].platform_status = m[2] === "allow" ? "allowed" : "denied";
+      return json(200, platformPlugin(k));
+    }
+
     if (!path.startsWith("/model-gateway/") && !path.startsWith("/model-route-groups")) {
       return route.fallback();
+    }
+
+    // 本租户的插件目录与启停。
+    if (key === "GET /model-gateway/plugins") {
+      return list((Object.keys(PLUGIN_IDS) as PluginKey[]).map(tenantPlugin));
+    }
+    if ((m = /^POST \/model-gateway\/plugins\/([^/:]+):(enable|disable)$/.exec(key))) {
+      const k = pluginByID(m[1]!);
+      if (!k) return notFound();
+      body();
+      const st = state.plugins[k];
+      if (m[2] === "enable" && st.platform_status === "denied") {
+        return json(409, {
+          error: { code: "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED", message: "x", request_id: "req_test" },
+        });
+      }
+      Object.assign(st, {
+        status: m[2] === "enable" ? "enabled" : "disabled",
+        status_source: "tenant",
+      });
+      return json(200, tenantPlugin(k));
     }
 
     // 供应商配置与外部连接。
     if (key === "GET /model-gateway/providers") return list(state.providers);
     if (key === "POST /model-gateway/providers") {
       const b = body();
+      const plugin = tenantPlugin(b.plugin_key as PluginKey);
+      if (!plugin.available) {
+        const code =
+          plugin.unavailable_reason === "platform_denied"
+            ? "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED"
+            : "MODEL_GATEWAY_PLUGIN_DISABLED";
+        return json(409, { error: { code, message: "x", request_id: "req_test" } });
+      }
       const native = b.plugin_key === "opengent";
       const p: Provider = nativeProvider({
         id: id("mgw"),

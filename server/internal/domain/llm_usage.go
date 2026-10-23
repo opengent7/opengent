@@ -25,6 +25,9 @@ const (
 	LLMErrorUpstreamStream      = "upstream_stream"
 	LLMErrorClientAborted       = "client_aborted"
 	LLMErrorInternal            = "internal"
+	// LLMErrorPluginDisabled：路由组的成员都因插件对租户不可用（租户未启用或平台禁止）被跳过，请求被拒绝（status=denied），
+	// 不调用上游、没有尝试记录。
+	LLMErrorPluginDisabled = "plugin_disabled"
 )
 
 // 模型请求的协议路径类别：只按路径归类，不记录完整路径（路径中可能带有资源 ID）。
@@ -58,7 +61,7 @@ var (
 	llmStatuses     = []string{LLMStatusSucceeded, LLMStatusFailed, LLMStatusDenied, LLMStatusAborted}
 	llmErrorClasses = []string{
 		LLMErrorNone, LLMErrorDenied, LLMErrorBadRequest, LLMErrorUpstreamHTTP, LLMErrorUpstreamUnreachable,
-		LLMErrorUpstreamStream, LLMErrorClientAborted, LLMErrorInternal,
+		LLMErrorUpstreamStream, LLMErrorClientAborted, LLMErrorInternal, LLMErrorPluginDisabled,
 	}
 	llmMethods = []string{
 		http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions,
@@ -157,12 +160,12 @@ const (
 	LLMAttemptUnknown     = "unknown"
 )
 
-// ValidateLLMAttemptResult 校验尝试的终态：只能是 succeeded / failed / aborted（denied 只出现在请求终态上：被拒绝的请求
-// 不调用上游，没有尝试），成功与错误类别 none 互为充要，状态码为 0（没有上游响应）或 100–599，耗时不能为负。
+// ValidateLLMAttemptResult 校验尝试的终态：只能是 succeeded / failed / aborted（denied 与 plugin_disabled 只出现在请求终态上：
+// 被拒绝的请求不调用上游，没有尝试），成功与错误类别 none 互为充要，状态码为 0（没有上游响应）或 100–599，耗时不能为负。
 func ValidateLLMAttemptResult(status, errorClass string, statusCode int32, latencyMS, firstByteMS int64) error {
 	switch {
 	case status != LLMStatusSucceeded && status != LLMStatusFailed && status != LLMStatusAborted,
-		!slices.Contains(llmErrorClasses, errorClass), errorClass == LLMErrorDenied,
+		!slices.Contains(llmErrorClasses, errorClass), errorClass == LLMErrorDenied, errorClass == LLMErrorPluginDisabled,
 		(status == LLMStatusSucceeded) != (errorClass == LLMErrorNone),
 		statusCode != 0 && (statusCode < 100 || statusCode > 599), latencyMS < 0, firstByteMS < 0:
 		return ErrInvalidLLMRequest

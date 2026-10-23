@@ -1,0 +1,13 @@
+{
+  "plugin_key": "opengent",
+  "source": {
+    "upstream": "yetone/magpie",
+    "fork": "opengent7/magpie",
+    "commit": "48e59c5b8908aac83ac9d3b52e40a6fabe272331",
+    "license": "MIT"
+  },
+  "locked_versions": [],
+  "verified_capabilities": ["inference", "health", "models"],
+  "known_issues": [],
+  "verified_at": "2026-10-22"
+}

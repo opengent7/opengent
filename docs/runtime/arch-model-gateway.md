@@ -1,8 +1,8 @@
 # 模型网关
 
 > 状态：有效
-> 最后核对：2026-10-23（模型目录定期同步与上游下线自动停用；同日外部连接的协议转换位置（`conversion`）；同日成员自定义的 ACCESS_TOKEN 照常注入，只拦截平台下发的同名变量；同日LLM 用量费用对各可见角色返回、报表分页）。此前 2026-10-22（租户策略开启时只走模型网关、无路由组不下发模型与 `no_model_route` 警告；同日三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日模型发现 `…/upstream-models`；同日连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
-> 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/config/config.go、server/internal/service/model_route.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/service/model_gateway_instance.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/domain/model_gateway.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/runtimeagent/model.go、server/api/openapi.yaml、admin-web/src/features/model-gateway/、admin-web/src/features/usage/、deploy/helm/opengent/、deploy/compose/docker-compose.yml、server/internal/gateway/modelgateway_probe.go、server/internal/gateway/modelgateway_probe_client.go、server/internal/store/migrations/20261023110000_model_gateway_conversion.sql、server/internal/service/model_gateway_sync.go、server/internal/domain/model_sync.go、server/internal/lifecycle/queue.go、server/internal/store/migrations/20261023130000_model_gateway_model_sync.sql
+> 最后核对：2026-10-24（插件目录：manifest 摘要构建期生成、启动校验，平台允许 / 禁止与租户启用，停用插件的成员被路由跳过（`plugin_disabled`），迁移 `20261024010000_model_gateway_plugins.sql`）。此前 2026-10-23（模型目录定期同步与上游下线自动停用；同日外部连接的协议转换位置（`conversion`）；同日成员自定义的 ACCESS_TOKEN 照常注入，只拦截平台下发的同名变量；同日LLM 用量费用对各可见角色返回、报表分页）。此前 2026-10-22（租户策略开启时只走模型网关、无路由组不下发模型与 `no_model_route` 警告；同日三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日模型发现 `…/upstream-models`；同日连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
+> 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/config/config.go、server/internal/service/model_route.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/service/model_gateway_instance.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/domain/model_gateway.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/runtimeagent/model.go、server/api/openapi.yaml、admin-web/src/features/model-gateway/、admin-web/src/features/usage/、deploy/helm/opengent/、deploy/compose/docker-compose.yml、server/internal/gateway/modelgateway_probe.go、server/internal/gateway/modelgateway_probe_client.go、server/internal/store/migrations/20261023110000_model_gateway_conversion.sql、server/internal/service/model_gateway_sync.go、server/internal/domain/model_sync.go、server/internal/lifecycle/queue.go、server/internal/store/migrations/20261023130000_model_gateway_model_sync.sql、server/internal/modelgateway/catalog/、server/internal/tools/mgdigest/、server/internal/service/model_gateway_plugin.go、server/internal/domain/model_gateway_plugin.go、server/internal/http/handler/model_gateway_plugin.go、server/internal/store/queries/model_gateway_plugin.sql、server/internal/store/migrations/20261024010000_model_gateway_plugins.sql、admin-web/src/features/model-gateway/components/PluginsPage.tsx、admin-web/src/features/platform/components/ModelGatewayPluginsPage.tsx
 
 模型网关让实例内的 Agent 经租户发布的**路由组**使用模型：成员不持有任何上游 Key，Gateway 按对外模型名解析路由、在自有内核与外部后端之间失败切换，并按请求记账。实施方案与剩余工作见 [plan-model-gateway-plugins.md](../design/plan-model-gateway-plugins.md)；决策见 D-057、D-059、D-076、D-077、D-078。单连接的凭据代换（`/p/`）见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)，账本口径见 [spec-usage-metering.md](spec-usage-metering.md#模型请求)，管理员操作见 [guide-admin-tenant.md](guide-admin-tenant.md#模型网关与模型路由组)。
 
@@ -13,7 +13,7 @@
 - **正文边界（D-076、D-078）。** 只在 `/m/` 路径、只在本请求的内存中读取与改写正文：`modelgateway/meter` 提取白名单元数据（请求的 `model`、`stream`；响应的 `id`、`model`、`usage`、终止原因），`modelgateway/translate` 做跨协议转换，会话粘连只保存会话前缀的 SHA-256 摘要。正文与由正文派生的内容不进入日志、事件、错误、审计与账本。
 
 - **调用方身份。** 实例流量的身份是实例证书（D-077），实例内只有占位凭据，不签发虚拟 Key；虚拟 Key 留给实例外调用方（P1，未实现）。
-- **插件。** `modelgateway.Plugin` 按连接的 `plugin_key` 注册（`app/gateway.go`）：自有内核 `opengent`（`modelgateway/native`，基于 Magpie fork，来源与同步记录见 `server/internal/modelgateway/UPSTREAM.md`）与三个外部 connector `cliproxyapi`、`new-api`、`sub2api`（`modelgateway/connector/*`，进程内实现，不另起 worker）。插件目录、签名校验与按租户启停尚未实现，连接直接以 `plugin_key` 选择插件。
+- **插件。** `modelgateway.Plugin` 由插件目录（`modelgateway/catalog`）按 `plugin_key` 注册：自有内核 `opengent`（`modelgateway/native`，基于 Magpie fork，来源与同步记录见 `server/internal/modelgateway/UPSTREAM.md`）与三个外部 connector `cliproxyapi`、`new-api`、`sub2api`（`modelgateway/connector/*`，进程内实现，不另起 worker）。manifest 摘要、平台允许 / 禁止与租户启用见“插件目录”；签名尚未实现。
 
 ```mermaid
 flowchart LR
@@ -24,6 +24,18 @@ flowchart LR
   R --> C[外部 connector] --> X[CLIProxyAPI / New API / Sub2API]
   GW --> L[(llm_attempts / llm_usage_events)]
 ```
+
+## 插件目录
+
+插件只能是编译进 Gateway 的四个插件（D-082），不加载外部代码；目录描述它们并决定每个租户能用哪些。
+
+- **manifest 与兼容性记录。** 每个插件的 manifest（`plugin_key`、版本、`plugin_kind`、契约 `og-model-gateway-plugin-v1`、`connection_mode`、能力与可选能力、凭据用途、协议、`backend_compatibility_ref`、锁定的后端版本）由插件代码给出；它引用的兼容性记录 `server/internal/modelgateway/catalog/compatibility/<plugin_key>.json` 记录来源与许可证（自有内核为 Magpie 上游、fork 与提交）、锁定的后端版本（tag、提交、带摘要的镜像）、已验证能力、已知情况（稳定的 `code` + 英文摘要，界面按 `code` 本地化）与验收日期。
+- **摘要。** `sha256` 是 manifest（该字段置空）与兼容性记录组成的规范 JSON（对象键排序、无多余空白）的 SHA-256。构建期由 `go run ./internal/tools/mgdigest`（`make gen` 的一步）写入 `catalog/digests_gen.go` 并提交；控制面（`catalog.Load`）与 Gateway（`catalog.New`）启动时重新计算并比对，任一插件不一致、缺少摘要、多出摘要、兼容性记录缺失或与 manifest 矛盾（插件不同、锁定版本与 manifest 的 `backend_versions` 不一致、验证了未声明的能力、契约版本不同）时拒绝启动（fail closed）。改动 manifest 或兼容性记录而没有 `make gen` 时，CI 的生成代码一致性检查与单元测试都会失败。
+- **平台登记与允许 / 禁止。** `model_gateway_plugins`（平台表，不属于租户、不启用 RLS，应用账号不能删除）为四个插件各一行，资源 ID 固定（`mgp_00000000000000000000000001` 起，依次为 `opengent`、`cliproxyapi`、`new-api`、`sub2api`），`platform_status` 默认 `allowed`。超级管理员经 `POST /platform/model-gateway/plugins/{id}:allow|:deny` 修改（`PlatformManageCatalog`，跨租户审计 `allowModelGatewayPlugin` / `denyModelGatewayPlugin`，参数带 `changed`）。
+- **租户启用。** `tenant_model_gateway_plugins`（`tenant_id` + `plugin_id`，FORCE RLS）保存租户的设置；没有记录时取默认值：`opengent` 启用，外部 connector 停用（产品负责人待确认，`用户待确认下.md`）。迁移为已有某插件连接的租户写入该插件 `enabled`，升级后原有连接照常工作。租户管理员经 `POST /model-gateway/plugins/{id}:enable|:disable` 修改（同步 200，幂等，审计 `enableModelGatewayPlugin` / `disableModelGatewayPlugin`，参数带 `previous_status` 与 `changed`）；启用与平台的允许 / 禁止在同一插件行上串行（`FOR SHARE`），平台禁止时启用返回 `409 MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`，停用总是允许。
+- **可用与有效能力。** 插件对租户可用 = 平台允许且租户启用（平台禁止优先作为原因）。`GET /model-gateway/plugins`（租户管理员）返回每个插件的 manifest、兼容性记录、平台状态、租户状态与来源（`default` / `tenant`）、是否可用及原因（`tenant_disabled` / `platform_denied`）、本租户该插件的连接数与有效能力：有效能力 = manifest 声明（`capabilities` ∪ `optional_capabilities`）∩ 兼容性记录的已验证能力 ∩ 租户可用，逐项给出 `supported` 或 `unsupported` 与原因（`not_verified` / `tenant_disabled` / `platform_denied`），不以空列表表示不支持（`domain.EffectiveGatewayCapabilities`）。超级管理员的 `GET /platform/model-gateway/plugins` 另带有该插件连接的租户数。
+- **不可用的效果。** 不能新建或修改该插件的连接（`409 MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），删除不受限制；连接测试、模型发现与模型同步按连接停用处理（`disabled`）；`/m/` 解析路由时跳过该插件连接的成员（每个被跳过的成员记一条 Info 日志 `model gateway route member skipped`，带连接、插件与原因），还有其他候选时照常路由，没有时请求以 `403 MODEL_GATEWAY_PLUGIN_DISABLED` 结束，账本记 `denied` / `plugin_disabled`，不调用上游、没有尝试记录。每次请求查库，启停在提交后的下一个请求生效，已开始的流不切断；连接、账户、目录、路由组、发布版本与账本都保留，重新启用即恢复。
+- **Admin Web。** 租户区“配置 → 模型网关插件”（`/t/{tenant}/config/model-gateway-plugins`，`model_gateway.manage`）以卡片列出插件：一方内置 / 外部服务、启用状态（默认值另标“默认”）、版本、契约、摘要、协议、凭据用途、锁定版本与镜像、来源、能力（不支持的划线并列出原因）、已知情况；启用与停用都要二次确认，停用的确认文案说明保留的内容与受影响的连接数；平台禁止的插件不能启用。平台区“模型网关插件”（`/platform/model-gateway-plugins`）显示同样的目录、平台状态与有连接的租户数，禁止要求输入插件标识确认。外部连接对话框的锁定版本与已知情况仍来自静态表 `connectorCompat.ts`。
 
 ## 协议转换
 
@@ -93,10 +105,10 @@ flowchart LR
 
 1. **鉴权**：与 `/p/` 的第一段相同——证书序列号是实例当前的序列号、实例占用计算资源、实例所有者仍能访问实例（账号、租户成员、项目成员、项目与租户状态），不满足 `403`。客户端不能经请求头或正文指定租户、项目或路由版本。
 2. **读取请求体**：上限 `model_gateway.max_request_bytes`（默认 128 MiB，解压后计），读取空闲时限 `model_gateway.request_read_timeout`（默认 60 秒），超限 `413`；只经 `meter.ReadRequestMeta` 取 `model` 与 `stream`，不是 JSON 对象或没有 `model` 时 `400`。
-3. **解析路由组**：在实例租户的作用域内按 `model` 读取 `model_slug` 相同、`published` 的路由组及其当前发布版本；`allowed_project_ids` 不含实例项目时与不存在相同，都是 `404 NOT_FOUND`（其他租户的路由组同样看不到）。成员按连接、目录条目与账户的当前状态过滤（每次请求查库）：连接启用且允许该项目、目录条目启用且支持成员协议、自有账户启用且有凭据；客户端协议与成员协议不同时必须能转换：`backend` 连接在 manifest 支持客户端协议时直通，否则与 `opengent` 一样要求 `translate.Supported`（见“协议转换”）；`plugin_key` 必须有已注册的插件。外部连接展开为一个不带账户的候选，地址取推理地址，管理地址从不用于推理。没有候选时 `503 UNAVAILABLE`。自有连接未填上游地址时用官方地址（Anthropic `https://api.anthropic.com`、OpenAI `https://api.openai.com`，路径带 `v1/`；上游地址以 `/v1` 结尾时不重复）。
+3. **解析路由组**：在实例租户的作用域内按 `model` 读取 `model_slug` 相同、`published` 的路由组及其当前发布版本；`allowed_project_ids` 不含实例项目时与不存在相同，都是 `404 NOT_FOUND`（其他租户的路由组同样看不到）。成员按连接、目录条目与账户的当前状态过滤（每次请求查库）：连接启用且允许该项目、目录条目启用且支持成员协议、自有账户启用且有凭据；客户端协议与成员协议不同时必须能转换：`backend` 连接在 manifest 支持客户端协议时直通，否则与 `opengent` 一样要求 `translate.Supported`（见“协议转换”）；`plugin_key` 必须有已注册的插件。连接的插件必须对租户可用（见“插件目录”），否则跳过该成员并记日志。外部连接展开为一个不带账户的候选，地址取推理地址，管理地址从不用于推理。成员都因插件不可用被跳过时 `403 MODEL_GATEWAY_PLUGIN_DISABLED`（`denied` / `plugin_disabled`），其他原因没有候选时 `503 UNAVAILABLE`。自有连接未填上游地址时用官方地址（Anthropic `https://api.anthropic.com`、OpenAI `https://api.openai.com`，路径带 `v1/`；上游地址以 `/v1` 结尾时不重复）。
 4. **排序与尝试**：见下节；每次尝试前在租户作用域内解密本次所需的凭据（账户密钥用途必须是 `upstream_credential`，外部连接的推理密钥必须是 `backend_inference`，且账户与连接仍须启用），只在本次尝试的内存中使用，不缓存（D-059）。随后写一条 `dispatching` 尝试记录，写不进去就不调用上游，请求以 `503 UNAVAILABLE` 结束（调用前持久）。
 5. **调用**：自有内核只发一个认证头（Anthropic `x-api-key`，OpenAI 兼容 `Authorization: Bearer`），把 `model` 改写为成员的后端模型，必要时在内存中转换协议（D-078）。外部 connector 按连接的 `conversion` 调用后端的推理 API：`opengent` 按成员协议（与客户端不同时经 `translate` 转换），`backend` 按客户端协议直通、由后端转换（见“协议转换”）；推理凭据只以 `Authorization: Bearer` 发出，另带不透明的关联头 `X-OpenGent-Request-Id` / `X-OpenGent-Attempt-Id`。实例发来的占位凭据与其他请求头不转发。
-6. **记账**：写一条请求终态事件（`protocol_path = model_gateway`），归属最终尝试的连接与账户、路由组与发布版本、请求的模型 slug、上游回答的模型与响应 ID、meter 提取的 Token 与估算费用；最后一条尝试的终态与事件同一事务提交。`404` 记 `denied`，`400` 记 `failed` / `bad_request`。日志只有实例、租户、协议、状态码、终态、路由组、版本、连接、账户、尝试次数、用量状态与耗时。
+6. **记账**：写一条请求终态事件（`protocol_path = model_gateway`），归属最终尝试的连接与账户、路由组与发布版本、请求的模型 slug、上游回答的模型与响应 ID、meter 提取的 Token 与估算费用；最后一条尝试的终态与事件同一事务提交。`404` 记 `denied`，插件不可用记 `denied` / `plugin_disabled`，`400` 记 `failed` / `bad_request`。日志只有实例、租户、协议、状态码、终态、路由组、版本、连接、账户、尝试次数、用量状态与耗时。
 
 全部失败时按客户端协议写 OpenGent 的固定错误（Anthropic：`{"type":"error","error":{"type","message","code"}}`；OpenAI：`{"error":{"message","type","code","param"}}`），如 `429 RATE_LIMITED`（带 `Retry-After`）、`502` / `504 UNAVAILABLE`、`400 INVALID_ARGUMENT`；上游错误正文只在内存中按类型分类，不回显。
 
@@ -138,7 +150,7 @@ Sub2API 由运维方按需部署：平台的 Compose（profile `sub2api`）与 H
 
 ## 撤销与生效
 
-Gateway 不缓存鉴权与路由结果：实例停止 / 休眠 / 删除、证书取代、成员或项目被停用 / 移出、路由组停用或项目移出、连接 / 目录条目 / 账户停用，都在提交后的下一个请求生效（实例进入 `stopping` 排空后也拒绝新模型请求，已开始的流不切断），矩阵见 [arch-gateway-auth.md](arch-gateway-auth.md#撤销与生效时机)。实例配置（模型列表、协议走网关还是供应商、Codex 托管供应商）只在下一次启动类操作（start、wake、restart、rebuild、restore）的 configure 阶段更新；运行中实例的模型列表热更新尚未接入。
+Gateway 不缓存鉴权与路由结果：实例停止 / 休眠 / 删除、证书取代、成员或项目被停用 / 移出、路由组停用或项目移出、连接 / 目录条目 / 账户停用、插件被租户停用或被平台禁止，都在提交后的下一个请求生效（实例进入 `stopping` 排空后也拒绝新模型请求，已开始的流不切断），矩阵见 [arch-gateway-auth.md](arch-gateway-auth.md#撤销与生效时机)。实例配置（模型列表、协议走网关还是供应商、Codex 托管供应商）只在下一次启动类操作（start、wake、restart、rebuild、restore）的 configure 阶段更新；运行中实例的模型列表热更新尚未接入。
 
 ## 账本、尝试与费用
 
@@ -170,4 +182,4 @@ Gateway 配置（`OPENGENT_` 前缀、`__` 表示层级，启动时校验）：
 - 自有内核随 Gateway 镜像发布，不需要部署原版 Magpie；上游同步与本地补丁记录在 `server/internal/modelgateway/UPSTREAM.md`。
 - 外部后端由服务运维方独立部署与升级（New API 为 AGPL-3.0、Sub2API 为 LGPL-3.0，OpenGent 只经 HTTP 调用、不分发其镜像；平台 Compose / Helm 中可选的 Sub2API 只引用其官方仓库的锁定镜像，不转存、不修改），必须满足上表的部署条件；Gateway 到外部后端与上游供应商的出站由部署网络控制，不经实例的 `opengent-egress`。
 - 多副本时路由、冷却、粘连与账户限额按副本各自计算（不共享），限额实际是“每副本”上限。
-- 排障：`/m/` 全部 `404` 时先确认 `model_gateway.enabled`；模型不可用 `404` 查路由组是否发布且允许实例项目；`503` 查连接 / 目录条目 / 账户是否启用、插件是否注册；外部连接 `401` / `403` 先查推理凭据与外部平台中该令牌的分组与额度。连接测试或模型发现返回 `UNAVAILABLE` 时查控制面的 `model_gateway.enabled` 与 `tunnel.credential_addr`、Gateway 的 8446 是否可从控制面访问。
+- 排障：`/m/` 全部 `404` 时先确认 `model_gateway.enabled`；模型不可用 `404` 查路由组是否发布且允许实例项目；`503` 查连接 / 目录条目 / 账户是否启用、插件是否注册；`403 MODEL_GATEWAY_PLUGIN_DISABLED` 查“模型网关插件”中该插件是否对租户启用、是否被平台禁止；Gateway 或控制面启动时报 `model gateway plugin catalog … digest mismatch` 说明构建没有重新生成摘要（`make gen`）；外部连接 `401` / `403` 先查推理凭据与外部平台中该令牌的分组与额度。连接测试或模型发现返回 `UNAVAILABLE` 时查控制面的 `model_gateway.enabled` 与 `tunnel.credential_addr`、Gateway 的 8446 是否可从控制面访问。

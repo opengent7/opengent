@@ -126,8 +126,11 @@ def sync_detailed(
     可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-    地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-    `UNAVAILABLE`（未配置密钥主密钥）。
+    地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+    `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时
+    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+    `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未
+    配置密钥主密钥）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -170,8 +173,11 @@ def sync(
     可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-    地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-    `UNAVAILABLE`（未配置密钥主密钥）。
+    地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+    `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时
+    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+    `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未
+    配置密钥主密钥）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -209,8 +215,11 @@ async def asyncio_detailed(
     可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-    地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-    `UNAVAILABLE`（未配置密钥主密钥）。
+    地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+    `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时
+    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+    `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未
+    配置密钥主密钥）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -253,8 +262,11 @@ async def asyncio(
     可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-    地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-    `UNAVAILABLE`（未配置密钥主密钥）。
+    地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+    `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时
+    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+    `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未
+    配置密钥主密钥）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.

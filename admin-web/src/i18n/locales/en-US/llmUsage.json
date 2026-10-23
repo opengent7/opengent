@@ -108,7 +108,8 @@
       "upstream_unreachable": "Upstream unreachable",
       "upstream_stream": "Stream interrupted",
       "client_aborted": "Client aborted",
-      "internal": "Internal error"
+      "internal": "Internal error",
+      "plugin_disabled": "Plugin disabled"
     },
     "servedBy": "Served: {model}",
     "empty": {

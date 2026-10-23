@@ -25,6 +25,7 @@ import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/ind
 import { Route as AppPlatformAgentsRouteImport } from './routes/_app/platform/agents'
 import { Route as AppPlatformAuditRouteImport } from './routes/_app/platform/audit'
 import { Route as AppPlatformImageBuildRouteImport } from './routes/_app/platform/image-build'
+import { Route as AppPlatformModelGatewayPluginsRouteImport } from './routes/_app/platform/model-gateway-plugins'
 import { Route as AppPlatformPlansRouteImport } from './routes/_app/platform/plans'
 import { Route as AppPlatformPoolRouteImport } from './routes/_app/platform/pool'
 import { Route as AppPlatformProjectsRouteImport } from './routes/_app/platform/projects'
@@ -52,6 +53,7 @@ import { Route as AppTTenantSlugConfigEgressRouteImport } from './routes/_app/t/
 import { Route as AppTTenantSlugConfigInstanceClassesRouteImport } from './routes/_app/t/$tenantSlug/config/instance-classes'
 import { Route as AppTTenantSlugConfigLifecycleRouteImport } from './routes/_app/t/$tenantSlug/config/lifecycle'
 import { Route as AppTTenantSlugConfigModelGatewayRouteImport } from './routes/_app/t/$tenantSlug/config/model-gateway'
+import { Route as AppTTenantSlugConfigModelGatewayPluginsRouteImport } from './routes/_app/t/$tenantSlug/config/model-gateway-plugins'
 import { Route as AppTTenantSlugConfigModelProvidersRouteImport } from './routes/_app/t/$tenantSlug/config/model-providers'
 import { Route as AppTTenantSlugConfigQuotasRouteImport } from './routes/_app/t/$tenantSlug/config/quotas'
 import { Route as AppTTenantSlugConfigRouteGroupsRouteImport } from './routes/_app/t/$tenantSlug/config/route-groups'
@@ -150,6 +152,12 @@ const AppPlatformImageBuildRoute = AppPlatformImageBuildRouteImport.update({
   path: '/image-build',
   getParentRoute: () => AppPlatformRoute,
 } as any)
+const AppPlatformModelGatewayPluginsRoute =
+  AppPlatformModelGatewayPluginsRouteImport.update({
+    id: '/model-gateway-plugins',
+    path: '/model-gateway-plugins',
+    getParentRoute: () => AppPlatformRoute,
+  } as any)
 const AppPlatformPlansRoute = AppPlatformPlansRouteImport.update({
   id: '/plans',
   path: '/plans',
@@ -293,6 +301,12 @@ const AppTTenantSlugConfigModelGatewayRoute =
     path: '/config/model-gateway',
     getParentRoute: () => AppTTenantSlugRoute,
   } as any)
+const AppTTenantSlugConfigModelGatewayPluginsRoute =
+  AppTTenantSlugConfigModelGatewayPluginsRouteImport.update({
+    id: '/config/model-gateway-plugins',
+    path: '/config/model-gateway-plugins',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
 const AppTTenantSlugConfigModelProvidersRoute =
   AppTTenantSlugConfigModelProvidersRouteImport.update({
     id: '/config/model-providers',
@@ -417,6 +431,7 @@ export interface FileRoutesByFullPath {
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/image-build': typeof AppPlatformImageBuildRoute
+  '/platform/model-gateway-plugins': typeof AppPlatformModelGatewayPluginsRoute
   '/platform/plans': typeof AppPlatformPlansRoute
   '/platform/pool': typeof AppPlatformPoolRouteWithChildren
   '/platform/projects': typeof AppPlatformProjectsRoute
@@ -445,6 +460,7 @@ export interface FileRoutesByFullPath {
   '/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
   '/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
   '/t/$tenantSlug/config/model-gateway': typeof AppTTenantSlugConfigModelGatewayRouteWithChildren
+  '/t/$tenantSlug/config/model-gateway-plugins': typeof AppTTenantSlugConfigModelGatewayPluginsRoute
   '/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
   '/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
   '/t/$tenantSlug/config/route-groups': typeof AppTTenantSlugConfigRouteGroupsRouteWithChildren
@@ -478,6 +494,7 @@ export interface FileRoutesByTo {
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/image-build': typeof AppPlatformImageBuildRoute
+  '/platform/model-gateway-plugins': typeof AppPlatformModelGatewayPluginsRoute
   '/platform/plans': typeof AppPlatformPlansRoute
   '/platform/projects': typeof AppPlatformProjectsRoute
   '/platform/runtimes': typeof AppPlatformRuntimesRoute
@@ -500,6 +517,7 @@ export interface FileRoutesByTo {
   '/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
   '/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
   '/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
+  '/t/$tenantSlug/config/model-gateway-plugins': typeof AppTTenantSlugConfigModelGatewayPluginsRoute
   '/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
   '/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
   '/t/$tenantSlug/instances/$instanceId': typeof AppTTenantSlugInstancesInstanceIdRoute
@@ -535,6 +553,7 @@ export interface FileRoutesById {
   '/_app/platform/agents': typeof AppPlatformAgentsRoute
   '/_app/platform/audit': typeof AppPlatformAuditRoute
   '/_app/platform/image-build': typeof AppPlatformImageBuildRoute
+  '/_app/platform/model-gateway-plugins': typeof AppPlatformModelGatewayPluginsRoute
   '/_app/platform/plans': typeof AppPlatformPlansRoute
   '/_app/platform/pool': typeof AppPlatformPoolRouteWithChildren
   '/_app/platform/projects': typeof AppPlatformProjectsRoute
@@ -563,6 +582,7 @@ export interface FileRoutesById {
   '/_app/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
   '/_app/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
   '/_app/t/$tenantSlug/config/model-gateway': typeof AppTTenantSlugConfigModelGatewayRouteWithChildren
+  '/_app/t/$tenantSlug/config/model-gateway-plugins': typeof AppTTenantSlugConfigModelGatewayPluginsRoute
   '/_app/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
   '/_app/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
   '/_app/t/$tenantSlug/config/route-groups': typeof AppTTenantSlugConfigRouteGroupsRouteWithChildren
@@ -599,6 +619,7 @@ export interface FileRouteTypes {
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/image-build'
+    | '/platform/model-gateway-plugins'
     | '/platform/plans'
     | '/platform/pool'
     | '/platform/projects'
@@ -627,6 +648,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/config/instance-classes'
     | '/t/$tenantSlug/config/lifecycle'
     | '/t/$tenantSlug/config/model-gateway'
+    | '/t/$tenantSlug/config/model-gateway-plugins'
     | '/t/$tenantSlug/config/model-providers'
     | '/t/$tenantSlug/config/quotas'
     | '/t/$tenantSlug/config/route-groups'
@@ -660,6 +682,7 @@ export interface FileRouteTypes {
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/image-build'
+    | '/platform/model-gateway-plugins'
     | '/platform/plans'
     | '/platform/projects'
     | '/platform/runtimes'
@@ -682,6 +705,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/config/egress'
     | '/t/$tenantSlug/config/instance-classes'
     | '/t/$tenantSlug/config/lifecycle'
+    | '/t/$tenantSlug/config/model-gateway-plugins'
     | '/t/$tenantSlug/config/model-providers'
     | '/t/$tenantSlug/config/quotas'
     | '/t/$tenantSlug/instances/$instanceId'
@@ -716,6 +740,7 @@ export interface FileRouteTypes {
     | '/_app/platform/agents'
     | '/_app/platform/audit'
     | '/_app/platform/image-build'
+    | '/_app/platform/model-gateway-plugins'
     | '/_app/platform/plans'
     | '/_app/platform/pool'
     | '/_app/platform/projects'
@@ -744,6 +769,7 @@ export interface FileRouteTypes {
     | '/_app/t/$tenantSlug/config/instance-classes'
     | '/_app/t/$tenantSlug/config/lifecycle'
     | '/_app/t/$tenantSlug/config/model-gateway'
+    | '/_app/t/$tenantSlug/config/model-gateway-plugins'
     | '/_app/t/$tenantSlug/config/model-providers'
     | '/_app/t/$tenantSlug/config/quotas'
     | '/_app/t/$tenantSlug/config/route-groups'
@@ -888,6 +914,13 @@ declare module '@tanstack/react-router' {
       path: '/image-build'
       fullPath: '/platform/image-build'
       preLoaderRoute: typeof AppPlatformImageBuildRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/model-gateway-plugins': {
+      id: '/_app/platform/model-gateway-plugins'
+      path: '/model-gateway-plugins'
+      fullPath: '/platform/model-gateway-plugins'
+      preLoaderRoute: typeof AppPlatformModelGatewayPluginsRouteImport
       parentRoute: typeof AppPlatformRoute
     }
     '/_app/platform/plans': {
@@ -1079,6 +1112,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTTenantSlugConfigModelGatewayRouteImport
       parentRoute: typeof AppTTenantSlugRoute
     }
+    '/_app/t/$tenantSlug/config/model-gateway-plugins': {
+      id: '/_app/t/$tenantSlug/config/model-gateway-plugins'
+      path: '/config/model-gateway-plugins'
+      fullPath: '/t/$tenantSlug/config/model-gateway-plugins'
+      preLoaderRoute: typeof AppTTenantSlugConfigModelGatewayPluginsRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
     '/_app/t/$tenantSlug/config/model-providers': {
       id: '/_app/t/$tenantSlug/config/model-providers'
       path: '/config/model-providers'
@@ -1226,6 +1266,7 @@ interface AppPlatformRouteChildren {
   AppPlatformAgentsRoute: typeof AppPlatformAgentsRoute
   AppPlatformAuditRoute: typeof AppPlatformAuditRoute
   AppPlatformImageBuildRoute: typeof AppPlatformImageBuildRoute
+  AppPlatformModelGatewayPluginsRoute: typeof AppPlatformModelGatewayPluginsRoute
   AppPlatformPlansRoute: typeof AppPlatformPlansRoute
   AppPlatformPoolRoute: typeof AppPlatformPoolRouteWithChildren
   AppPlatformProjectsRoute: typeof AppPlatformProjectsRoute
@@ -1241,6 +1282,7 @@ const AppPlatformRouteChildren: AppPlatformRouteChildren = {
   AppPlatformAgentsRoute: AppPlatformAgentsRoute,
   AppPlatformAuditRoute: AppPlatformAuditRoute,
   AppPlatformImageBuildRoute: AppPlatformImageBuildRoute,
+  AppPlatformModelGatewayPluginsRoute: AppPlatformModelGatewayPluginsRoute,
   AppPlatformPlansRoute: AppPlatformPlansRoute,
   AppPlatformPoolRoute: AppPlatformPoolRouteWithChildren,
   AppPlatformProjectsRoute: AppPlatformProjectsRoute,
@@ -1365,6 +1407,7 @@ interface AppTTenantSlugRouteChildren {
   AppTTenantSlugConfigInstanceClassesRoute: typeof AppTTenantSlugConfigInstanceClassesRoute
   AppTTenantSlugConfigLifecycleRoute: typeof AppTTenantSlugConfigLifecycleRoute
   AppTTenantSlugConfigModelGatewayRoute: typeof AppTTenantSlugConfigModelGatewayRouteWithChildren
+  AppTTenantSlugConfigModelGatewayPluginsRoute: typeof AppTTenantSlugConfigModelGatewayPluginsRoute
   AppTTenantSlugConfigModelProvidersRoute: typeof AppTTenantSlugConfigModelProvidersRoute
   AppTTenantSlugConfigQuotasRoute: typeof AppTTenantSlugConfigQuotasRoute
   AppTTenantSlugConfigRouteGroupsRoute: typeof AppTTenantSlugConfigRouteGroupsRouteWithChildren
@@ -1393,6 +1436,8 @@ const AppTTenantSlugRouteChildren: AppTTenantSlugRouteChildren = {
   AppTTenantSlugConfigLifecycleRoute: AppTTenantSlugConfigLifecycleRoute,
   AppTTenantSlugConfigModelGatewayRoute:
     AppTTenantSlugConfigModelGatewayRouteWithChildren,
+  AppTTenantSlugConfigModelGatewayPluginsRoute:
+    AppTTenantSlugConfigModelGatewayPluginsRoute,
   AppTTenantSlugConfigModelProvidersRoute:
     AppTTenantSlugConfigModelProvidersRoute,
   AppTTenantSlugConfigQuotasRoute: AppTTenantSlugConfigQuotasRoute,

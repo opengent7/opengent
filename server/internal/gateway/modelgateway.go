@@ -121,6 +121,16 @@ type ModelRoute struct {
 	AccountLimits map[string]domain.AccountLimits
 	// Prices 与 Members 一一对应：成员所用目录条目在本次请求时的价格快照（没有价格时为 nil），写入用量事件估算费用（阶段 3）。
 	Prices []*ModelPriceSnapshot
+	// Skipped 是因插件对租户不可用（租户停用或平台禁止）被跳过的成员（不在 Members 中）。没有其他候选时请求以
+	// denied / plugin_disabled 结束。
+	Skipped []SkippedMember
+}
+
+// SkippedMember 是路由时被跳过的成员：连接、插件与原因（domain.GatewayPluginReason*）。
+type SkippedMember struct {
+	ProviderID string
+	PluginKey  string
+	Reason     string
 }
 
 // ModelPriceSnapshot 是请求时目录条目的价格（随用量事件保存，看板不追溯修改历史价格）。
@@ -171,7 +181,8 @@ func candidateProtocol(plugin modelgateway.Plugin, conversion string, client, fa
 //     资源），不满足 403。
 //  2. 读取请求体（大小与读取时限受 Limits 约束），只经 meter.ReadRequestMeta 取 model 与 stream（D-076）。
 //  3. 按 model 解析租户已发布的路由组版本（不在允许的项目内同样 404），展开为"成员 × 账户"候选，排除客户端协议无法转换到的
-//     上游协议与未注册插件的连接；按租户路由状态排序（冷却、沉底、会话粘连）。
+//     上游协议与未注册插件的连接；插件对租户不可用的成员已被跳过（ModelRoute.Skipped，逐个记 Info 日志），没有其他候选时
+//     403 + denied / plugin_disabled。按租户路由状态排序（冷却、沉底、会话粘连）。
 //  4. 依次尝试：每次尝试前才解密该账户的上游凭据（只在内存中），在租户作用域写入一条 dispatching 尝试记录（写不进去就
 //     不调用上游，请求以 503 结束），调用插件；首字节之前的可切换失败按顺序有界切换（route.Dispatch），每次切换是同一
 //     request_id 下的一条新尝试，上一条在下一条开始前写为终态。全部失败时按客户端协议写 OpenGent 的固定错误（上游错误正文
@@ -268,6 +279,10 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	rec.gateway.RouteGroupID, rec.gateway.RevisionID = rt.RouteGroupID, rt.RevisionID
+	for _, skip := range rt.Skipped {
+		p.Logger.InfoContext(r.Context(), "model gateway route member skipped", "instance_id", instanceID, "tenant_id", caller.TenantID,
+			"route_group_id", rt.RouteGroupID, "provider_id", skip.ProviderID, "plugin_key", skip.PluginKey, "reason", skip.Reason)
+	}
 
 	members := make([]route.Member, len(rt.Members))
 	for i, m := range rt.Members {
@@ -281,6 +296,12 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		up, _ := candidateProtocol(plugin, m.Conversion, proto, m.Protocol)
 		return up == proto || translate.Supported(proto, up)
 	})
+	if len(cands) == 0 && len(rt.Skipped) > 0 {
+		// every usable member was skipped because its plugin is disabled for the tenant (or denied by the platform)
+		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorPluginDisabled, errs.CodeModelGatewayPluginDisabled,
+			"the model gateway plugin serving this model is disabled for this tenant")
+		return
+	}
 	if len(cands) == 0 {
 		fail(http.StatusServiceUnavailable, domain.LLMStatusFailed, domain.LLMErrorUpstreamUnreachable, errs.CodeUnavailable,
 			"no upstream is available for this model")

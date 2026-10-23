@@ -170,6 +170,10 @@ other = "This allow rule goes beyond the tenant allowlist and needs approval fro
 other = "The instance could not be woken up"
 [error.IMAGE_SPEC_INVALID]
 other = "The custom image spec is invalid"
+[error.MODEL_GATEWAY_PLUGIN_DISABLED]
+other = "The model gateway plugin is not enabled for this tenant; enable it under Model gateway plugins first"
+[error.MODEL_GATEWAY_PLUGIN_NOT_ALLOWED]
+other = "The model gateway plugin is denied by the platform"
 [error.IMAGE_IN_USE]
 other = "The custom image is still used by instances"
 [error.BUILD_SERVICE_UNAVAILABLE]

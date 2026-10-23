@@ -82,6 +82,8 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nativeID+"/models", map[string]any{
 		"backend_model": "claude-backend-5", "model_slug": "ext-slug", "protocols": []string{"anthropic"},
 	}, bearer(w.adminA), h), http.StatusCreated, "")
+	// 外部 connector 默认不对租户启用（插件目录），先由租户管理员启用。
+	enableGatewayPlugin(t, c, w.adminA, h, "cliproxyapi")
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "cliproxyapi", "name": "cpa", "backend_version": "v8.0.36", "inference_base_url": "https://cpa.example.com",
 		"inference_api_key": inferenceKey, "management_base_url": "https://cpa.example.com", "management_api_key": managementKey,

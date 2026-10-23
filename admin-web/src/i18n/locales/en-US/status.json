@@ -117,6 +117,14 @@
     "published": "Published",
     "disabled": "Disabled"
   },
+  "gatewayPlugin": {
+    "enabled": "Enabled",
+    "disabled": "Not enabled"
+  },
+  "gatewayPluginPlatform": {
+    "allowed": "Allowed",
+    "denied": "Denied"
+  },
   "llmRequest": {
     "succeeded": "Succeeded",
     "failed": "Failed",

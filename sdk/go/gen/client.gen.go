@@ -1918,6 +1918,7 @@ const (
 	LlmUsageRequestErrorClassDenied              LlmUsageRequestErrorClass = "denied"
 	LlmUsageRequestErrorClassInternal            LlmUsageRequestErrorClass = "internal"
 	LlmUsageRequestErrorClassNone                LlmUsageRequestErrorClass = "none"
+	LlmUsageRequestErrorClassPluginDisabled      LlmUsageRequestErrorClass = "plugin_disabled"
 	LlmUsageRequestErrorClassUpstreamHttp        LlmUsageRequestErrorClass = "upstream_http"
 	LlmUsageRequestErrorClassUpstreamStream      LlmUsageRequestErrorClass = "upstream_stream"
 	LlmUsageRequestErrorClassUpstreamUnreachable LlmUsageRequestErrorClass = "upstream_unreachable"
@@ -1935,6 +1936,8 @@ func (e LlmUsageRequestErrorClass) Valid() bool {
 	case LlmUsageRequestErrorClassInternal:
 		return true
 	case LlmUsageRequestErrorClassNone:
+		return true
+	case LlmUsageRequestErrorClassPluginDisabled:
 		return true
 	case LlmUsageRequestErrorClassUpstreamHttp:
 		return true
@@ -2346,6 +2349,168 @@ func (e ModelGatewayModelSyncModelSync) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayPlatformPluginPlatformStatus.
+const (
+	ModelGatewayPlatformPluginPlatformStatusAllowed ModelGatewayPlatformPluginPlatformStatus = "allowed"
+	ModelGatewayPlatformPluginPlatformStatusDenied  ModelGatewayPlatformPluginPlatformStatus = "denied"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPlatformPluginPlatformStatus enum.
+func (e ModelGatewayPlatformPluginPlatformStatus) Valid() bool {
+	switch e {
+	case ModelGatewayPlatformPluginPlatformStatusAllowed:
+		return true
+	case ModelGatewayPlatformPluginPlatformStatusDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPlatformPluginPluginKey.
+const (
+	ModelGatewayPlatformPluginPluginKeyCliproxyapi ModelGatewayPlatformPluginPluginKey = "cliproxyapi"
+	ModelGatewayPlatformPluginPluginKeyNewApi      ModelGatewayPlatformPluginPluginKey = "new-api"
+	ModelGatewayPlatformPluginPluginKeyOpengent    ModelGatewayPlatformPluginPluginKey = "opengent"
+	ModelGatewayPlatformPluginPluginKeySub2api     ModelGatewayPlatformPluginPluginKey = "sub2api"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPlatformPluginPluginKey enum.
+func (e ModelGatewayPlatformPluginPluginKey) Valid() bool {
+	switch e {
+	case ModelGatewayPlatformPluginPluginKeyCliproxyapi:
+		return true
+	case ModelGatewayPlatformPluginPluginKeyNewApi:
+		return true
+	case ModelGatewayPlatformPluginPluginKeyOpengent:
+		return true
+	case ModelGatewayPlatformPluginPluginKeySub2api:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPluginCapabilityReason.
+const (
+	ModelGatewayPluginCapabilityReasonNotVerified    ModelGatewayPluginCapabilityReason = "not_verified"
+	ModelGatewayPluginCapabilityReasonPlatformDenied ModelGatewayPluginCapabilityReason = "platform_denied"
+	ModelGatewayPluginCapabilityReasonTenantDisabled ModelGatewayPluginCapabilityReason = "tenant_disabled"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPluginCapabilityReason enum.
+func (e ModelGatewayPluginCapabilityReason) Valid() bool {
+	switch e {
+	case ModelGatewayPluginCapabilityReasonNotVerified:
+		return true
+	case ModelGatewayPluginCapabilityReasonPlatformDenied:
+		return true
+	case ModelGatewayPluginCapabilityReasonTenantDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPluginCapabilityStatus.
+const (
+	ModelGatewayPluginCapabilityStatusSupported   ModelGatewayPluginCapabilityStatus = "supported"
+	ModelGatewayPluginCapabilityStatusUnsupported ModelGatewayPluginCapabilityStatus = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPluginCapabilityStatus enum.
+func (e ModelGatewayPluginCapabilityStatus) Valid() bool {
+	switch e {
+	case ModelGatewayPluginCapabilityStatusSupported:
+		return true
+	case ModelGatewayPluginCapabilityStatusUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPluginManifestConnectionMode.
+const (
+	Bundled         ModelGatewayPluginManifestConnectionMode = "bundled"
+	ExternalService ModelGatewayPluginManifestConnectionMode = "external_service"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPluginManifestConnectionMode enum.
+func (e ModelGatewayPluginManifestConnectionMode) Valid() bool {
+	switch e {
+	case Bundled:
+		return true
+	case ExternalService:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPluginManifestPluginKey.
+const (
+	ModelGatewayPluginManifestPluginKeyCliproxyapi ModelGatewayPluginManifestPluginKey = "cliproxyapi"
+	ModelGatewayPluginManifestPluginKeyNewApi      ModelGatewayPluginManifestPluginKey = "new-api"
+	ModelGatewayPluginManifestPluginKeyOpengent    ModelGatewayPluginManifestPluginKey = "opengent"
+	ModelGatewayPluginManifestPluginKeySub2api     ModelGatewayPluginManifestPluginKey = "sub2api"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPluginManifestPluginKey enum.
+func (e ModelGatewayPluginManifestPluginKey) Valid() bool {
+	switch e {
+	case ModelGatewayPluginManifestPluginKeyCliproxyapi:
+		return true
+	case ModelGatewayPluginManifestPluginKeyNewApi:
+		return true
+	case ModelGatewayPluginManifestPluginKeyOpengent:
+		return true
+	case ModelGatewayPluginManifestPluginKeySub2api:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPluginManifestPluginKind.
+const (
+	ModelGatewayPluginManifestPluginKindExternalConnector ModelGatewayPluginManifestPluginKind = "external_connector"
+	ModelGatewayPluginManifestPluginKindNative            ModelGatewayPluginManifestPluginKind = "native"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPluginManifestPluginKind enum.
+func (e ModelGatewayPluginManifestPluginKind) Valid() bool {
+	switch e {
+	case ModelGatewayPluginManifestPluginKindExternalConnector:
+		return true
+	case ModelGatewayPluginManifestPluginKindNative:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPluginManifestSupportedProtocols.
+const (
+	ModelGatewayPluginManifestSupportedProtocolsAnthropic ModelGatewayPluginManifestSupportedProtocols = "anthropic"
+	ModelGatewayPluginManifestSupportedProtocolsChat      ModelGatewayPluginManifestSupportedProtocols = "chat"
+	ModelGatewayPluginManifestSupportedProtocolsResponses ModelGatewayPluginManifestSupportedProtocols = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPluginManifestSupportedProtocols enum.
+func (e ModelGatewayPluginManifestSupportedProtocols) Valid() bool {
+	switch e {
+	case ModelGatewayPluginManifestSupportedProtocolsAnthropic:
+		return true
+	case ModelGatewayPluginManifestSupportedProtocolsChat:
+		return true
+	case ModelGatewayPluginManifestSupportedProtocolsResponses:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayProviderConversion.
 const (
 	ModelGatewayProviderConversionBackend  ModelGatewayProviderConversion = "backend"
@@ -2408,16 +2573,16 @@ func (e ModelGatewayProviderPluginKey) Valid() bool {
 
 // Defines values for ModelGatewayProviderProviderKind.
 const (
-	ExternalConnector ModelGatewayProviderProviderKind = "external_connector"
-	Native            ModelGatewayProviderProviderKind = "native"
+	ModelGatewayProviderProviderKindExternalConnector ModelGatewayProviderProviderKind = "external_connector"
+	ModelGatewayProviderProviderKindNative            ModelGatewayProviderProviderKind = "native"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayProviderProviderKind enum.
 func (e ModelGatewayProviderProviderKind) Valid() bool {
 	switch e {
-	case ExternalConnector:
+	case ModelGatewayProviderProviderKindExternalConnector:
 		return true
-	case Native:
+	case ModelGatewayProviderProviderKindNative:
 		return true
 	default:
 		return false
@@ -2520,6 +2685,102 @@ func (e ModelGatewaySyncResult) Valid() bool {
 	case ModelGatewaySyncResultUpstreamHttp:
 		return true
 	case ModelGatewaySyncResultUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayTenantPluginPlatformStatus.
+const (
+	ModelGatewayTenantPluginPlatformStatusAllowed ModelGatewayTenantPluginPlatformStatus = "allowed"
+	ModelGatewayTenantPluginPlatformStatusDenied  ModelGatewayTenantPluginPlatformStatus = "denied"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayTenantPluginPlatformStatus enum.
+func (e ModelGatewayTenantPluginPlatformStatus) Valid() bool {
+	switch e {
+	case ModelGatewayTenantPluginPlatformStatusAllowed:
+		return true
+	case ModelGatewayTenantPluginPlatformStatusDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayTenantPluginPluginKey.
+const (
+	ModelGatewayTenantPluginPluginKeyCliproxyapi ModelGatewayTenantPluginPluginKey = "cliproxyapi"
+	ModelGatewayTenantPluginPluginKeyNewApi      ModelGatewayTenantPluginPluginKey = "new-api"
+	ModelGatewayTenantPluginPluginKeyOpengent    ModelGatewayTenantPluginPluginKey = "opengent"
+	ModelGatewayTenantPluginPluginKeySub2api     ModelGatewayTenantPluginPluginKey = "sub2api"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayTenantPluginPluginKey enum.
+func (e ModelGatewayTenantPluginPluginKey) Valid() bool {
+	switch e {
+	case ModelGatewayTenantPluginPluginKeyCliproxyapi:
+		return true
+	case ModelGatewayTenantPluginPluginKeyNewApi:
+		return true
+	case ModelGatewayTenantPluginPluginKeyOpengent:
+		return true
+	case ModelGatewayTenantPluginPluginKeySub2api:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayTenantPluginStatus.
+const (
+	ModelGatewayTenantPluginStatusDisabled ModelGatewayTenantPluginStatus = "disabled"
+	ModelGatewayTenantPluginStatusEnabled  ModelGatewayTenantPluginStatus = "enabled"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayTenantPluginStatus enum.
+func (e ModelGatewayTenantPluginStatus) Valid() bool {
+	switch e {
+	case ModelGatewayTenantPluginStatusDisabled:
+		return true
+	case ModelGatewayTenantPluginStatusEnabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayTenantPluginStatusSource.
+const (
+	ModelGatewayTenantPluginStatusSourceDefault ModelGatewayTenantPluginStatusSource = "default"
+	ModelGatewayTenantPluginStatusSourceTenant  ModelGatewayTenantPluginStatusSource = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayTenantPluginStatusSource enum.
+func (e ModelGatewayTenantPluginStatusSource) Valid() bool {
+	switch e {
+	case ModelGatewayTenantPluginStatusSourceDefault:
+		return true
+	case ModelGatewayTenantPluginStatusSourceTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayTenantPluginUnavailableReason.
+const (
+	ModelGatewayTenantPluginUnavailableReasonPlatformDenied ModelGatewayTenantPluginUnavailableReason = "platform_denied"
+	ModelGatewayTenantPluginUnavailableReasonTenantDisabled ModelGatewayTenantPluginUnavailableReason = "tenant_disabled"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayTenantPluginUnavailableReason enum.
+func (e ModelGatewayTenantPluginUnavailableReason) Valid() bool {
+	switch e {
+	case ModelGatewayTenantPluginUnavailableReasonPlatformDenied:
+		return true
+	case ModelGatewayTenantPluginUnavailableReasonTenantDisabled:
 		return true
 	default:
 		return false
@@ -8030,6 +8291,125 @@ type ModelGatewayModelSyncAutoDisableSkipped string
 // ModelGatewayModelSyncModelSync defines model for ModelGatewayModelSync.ModelSync.
 type ModelGatewayModelSyncModelSync string
 
+// ModelGatewayPlatformPlugin 插件的平台视图（超级管理员）。
+type ModelGatewayPlatformPlugin struct {
+	// Compatibility 插件的兼容性记录（manifest 的 `backend_compatibility_ref`）：来源、锁定的后端版本、已验证能力与已知情况。
+	Compatibility ModelGatewayPluginCompatibility `json:"compatibility"`
+	Id            string                          `json:"id"`
+
+	// Manifest 插件 manifest（plan-model-gateway-plugins.md §6.1）。`sha256` 是 manifest（该字段置空）与兼容性记录的规范 JSON 的 SHA-256，构建期生成、启动时校验。
+	Manifest       ModelGatewayPluginManifest               `json:"manifest"`
+	PlatformStatus ModelGatewayPlatformPluginPlatformStatus `json:"platform_status"`
+	PluginKey      ModelGatewayPlatformPluginPluginKey      `json:"plugin_key"`
+
+	// TenantsWithConnections 有该插件连接的租户数
+	TenantsWithConnections int64     `json:"tenants_with_connections"`
+	UpdatedAt              time.Time `json:"updated_at"`
+}
+
+// ModelGatewayPlatformPluginPlatformStatus defines model for ModelGatewayPlatformPlugin.PlatformStatus.
+type ModelGatewayPlatformPluginPlatformStatus string
+
+// ModelGatewayPlatformPluginPluginKey defines model for ModelGatewayPlatformPlugin.PluginKey.
+type ModelGatewayPlatformPluginPluginKey string
+
+// ModelGatewayPlatformPluginList defines model for ModelGatewayPlatformPluginList.
+type ModelGatewayPlatformPluginList struct {
+	Items []ModelGatewayPlatformPlugin `json:"items"`
+}
+
+// ModelGatewayPluginCapability 一项能力对本租户的有效状态。
+type ModelGatewayPluginCapability struct {
+	Capability string `json:"capability"`
+
+	// Reason `unsupported` 的原因：锁定版本上未验证、本租户未启用、平台禁止
+	Reason *ModelGatewayPluginCapabilityReason `json:"reason,omitempty"`
+	Status ModelGatewayPluginCapabilityStatus  `json:"status"`
+}
+
+// ModelGatewayPluginCapabilityReason `unsupported` 的原因：锁定版本上未验证、本租户未启用、平台禁止
+type ModelGatewayPluginCapabilityReason string
+
+// ModelGatewayPluginCapabilityStatus defines model for ModelGatewayPluginCapability.Status.
+type ModelGatewayPluginCapabilityStatus string
+
+// ModelGatewayPluginCompatibility 插件的兼容性记录（manifest 的 `backend_compatibility_ref`）：来源、锁定的后端版本、已验证能力与已知情况。
+type ModelGatewayPluginCompatibility struct {
+	KnownIssues []ModelGatewayPluginKnownIssue `json:"known_issues"`
+
+	// LockedVersions 外部 connector 已验证的后端版本（其他版本未经验证）；自有内核为空
+	LockedVersions []ModelGatewayPluginLockedVersion `json:"locked_versions"`
+
+	// Source 插件代码（自有内核为 Magpie 上游与 fork 的提交）或外部后端的来源与许可证。
+	Source ModelGatewayPluginSource `json:"source"`
+
+	// VerifiedAt 最近一次验收的日期（YYYY-MM-DD）
+	VerifiedAt           string   `json:"verified_at"`
+	VerifiedCapabilities []string `json:"verified_capabilities"`
+}
+
+// ModelGatewayPluginKnownIssue defines model for ModelGatewayPluginKnownIssue.
+type ModelGatewayPluginKnownIssue struct {
+	// Code 稳定的已知情况代码，界面按插件与代码本地化
+	Code string `json:"code"`
+
+	// Summary 英文摘要
+	Summary string `json:"summary"`
+}
+
+// ModelGatewayPluginLockedVersion defines model for ModelGatewayPluginLockedVersion.
+type ModelGatewayPluginLockedVersion struct {
+	Commit *string `json:"commit,omitempty"`
+
+	// Image 锁定的镜像（带摘要）
+	Image   *string `json:"image,omitempty"`
+	Version string  `json:"version"`
+}
+
+// ModelGatewayPluginManifest 插件 manifest（plan-model-gateway-plugins.md §6.1）。`sha256` 是 manifest（该字段置空）与兼容性记录的规范 JSON 的 SHA-256，构建期生成、启动时校验。
+type ModelGatewayPluginManifest struct {
+	BackendCompatibilityRef string `json:"backend_compatibility_ref"`
+
+	// BackendVersions 外部 connector 锁定的后端版本；自有内核为空
+	BackendVersions []string `json:"backend_versions"`
+
+	// Capabilities 声明并在当前版本可用的能力
+	Capabilities       []string                                 `json:"capabilities"`
+	ConnectionMode     ModelGatewayPluginManifestConnectionMode `json:"connection_mode"`
+	ContractVersion    string                                   `json:"contract_version"`
+	CredentialPurposes []string                                 `json:"credential_purposes"`
+
+	// OptionalCapabilities 声明但尚未实现或验收的能力（unsupported）
+	OptionalCapabilities []string                            `json:"optional_capabilities"`
+	PluginKey            ModelGatewayPluginManifestPluginKey `json:"plugin_key"`
+
+	// PluginKind `native` 为一方内置（随平台编译发布），`external_connector` 为外部服务（由运维方部署）
+	PluginKind         ModelGatewayPluginManifestPluginKind           `json:"plugin_kind"`
+	Sha256             string                                         `json:"sha256"`
+	SupportedProtocols []ModelGatewayPluginManifestSupportedProtocols `json:"supported_protocols"`
+	Version            string                                         `json:"version"`
+}
+
+// ModelGatewayPluginManifestConnectionMode defines model for ModelGatewayPluginManifest.ConnectionMode.
+type ModelGatewayPluginManifestConnectionMode string
+
+// ModelGatewayPluginManifestPluginKey defines model for ModelGatewayPluginManifest.PluginKey.
+type ModelGatewayPluginManifestPluginKey string
+
+// ModelGatewayPluginManifestPluginKind `native` 为一方内置（随平台编译发布），`external_connector` 为外部服务（由运维方部署）
+type ModelGatewayPluginManifestPluginKind string
+
+// ModelGatewayPluginManifestSupportedProtocols defines model for ModelGatewayPluginManifest.SupportedProtocols.
+type ModelGatewayPluginManifestSupportedProtocols string
+
+// ModelGatewayPluginSource 插件代码（自有内核为 Magpie 上游与 fork 的提交）或外部后端的来源与许可证。
+type ModelGatewayPluginSource struct {
+	Commit   *string `json:"commit,omitempty"`
+	Fork     *string `json:"fork,omitempty"`
+	License  string  `json:"license"`
+	Upstream string  `json:"upstream"`
+}
+
 // ModelGatewayProvider 模型网关的自有供应商配置或外部模型网关连接（plan-model-gateway-plugins.md §5.1）。凭据只返回末 4 位。
 type ModelGatewayProvider struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
@@ -8120,6 +8500,55 @@ type ModelGatewaySyncDisabledEntry struct {
 // ModelGatewaySyncResult 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway 不可达；其余为读取上游模型列表失败的分类，取值与含义同
 // `ModelGatewayConnectionTestResult.error_class`。只有类别，不含上游正文。
 type ModelGatewaySyncResult string
+
+// ModelGatewayTenantPlugin 插件的租户视图。
+type ModelGatewayTenantPlugin struct {
+	// Available 平台允许且本租户启用：新请求可以经过该插件、可以新建 / 修改它的连接
+	Available    bool                           `json:"available"`
+	Capabilities []ModelGatewayPluginCapability `json:"capabilities"`
+
+	// Compatibility 插件的兼容性记录（manifest 的 `backend_compatibility_ref`）：来源、锁定的后端版本、已验证能力与已知情况。
+	Compatibility ModelGatewayPluginCompatibility `json:"compatibility"`
+
+	// ConnectionCount 本租户该插件的连接数（停用时保留）
+	ConnectionCount int64  `json:"connection_count"`
+	Id              string `json:"id"`
+
+	// Manifest 插件 manifest（plan-model-gateway-plugins.md §6.1）。`sha256` 是 manifest（该字段置空）与兼容性记录的规范 JSON 的 SHA-256，构建期生成、启动时校验。
+	Manifest       ModelGatewayPluginManifest             `json:"manifest"`
+	PlatformStatus ModelGatewayTenantPluginPlatformStatus `json:"platform_status"`
+	PluginKey      ModelGatewayTenantPluginPluginKey      `json:"plugin_key"`
+
+	// Status 本租户的启用状态（没有设置过时为默认值）
+	Status ModelGatewayTenantPluginStatus `json:"status"`
+
+	// StatusSource `default` 表示租户没有设置过（自有内核默认启用，外部 connector 默认停用）
+	StatusSource      ModelGatewayTenantPluginStatusSource       `json:"status_source"`
+	UnavailableReason *ModelGatewayTenantPluginUnavailableReason `json:"unavailable_reason,omitempty"`
+
+	// UpdatedAt 本租户最近一次设置的时间；没有设置过时省略
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
+
+// ModelGatewayTenantPluginPlatformStatus defines model for ModelGatewayTenantPlugin.PlatformStatus.
+type ModelGatewayTenantPluginPlatformStatus string
+
+// ModelGatewayTenantPluginPluginKey defines model for ModelGatewayTenantPlugin.PluginKey.
+type ModelGatewayTenantPluginPluginKey string
+
+// ModelGatewayTenantPluginStatus 本租户的启用状态（没有设置过时为默认值）
+type ModelGatewayTenantPluginStatus string
+
+// ModelGatewayTenantPluginStatusSource `default` 表示租户没有设置过（自有内核默认启用，外部 connector 默认停用）
+type ModelGatewayTenantPluginStatusSource string
+
+// ModelGatewayTenantPluginUnavailableReason defines model for ModelGatewayTenantPlugin.UnavailableReason.
+type ModelGatewayTenantPluginUnavailableReason string
+
+// ModelGatewayTenantPluginList defines model for ModelGatewayTenantPluginList.
+type ModelGatewayTenantPluginList struct {
+	Items []ModelGatewayTenantPlugin `json:"items"`
+}
 
 // ModelGatewayUpstreamModel defines model for ModelGatewayUpstreamModel.
 type ModelGatewayUpstreamModel struct {
@@ -10430,6 +10859,9 @@ type LlmUsageTo = openapi_types.Date
 // LlmUsageTz defines model for LlmUsageTz.
 type LlmUsageTz = string
 
+// ModelGatewayPluginPath defines model for ModelGatewayPluginPath.
+type ModelGatewayPluginPath = string
+
 // ModelGatewayProviderPath defines model for ModelGatewayProviderPath.
 type ModelGatewayProviderPath = string
 
@@ -11616,6 +12048,30 @@ type RevokeMySessionParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// ListModelGatewayPluginsParams defines parameters for ListModelGatewayPlugins.
+type ListModelGatewayPluginsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DisableModelGatewayPluginParams defines parameters for DisableModelGatewayPlugin.
+type DisableModelGatewayPluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// EnableModelGatewayPluginParams defines parameters for EnableModelGatewayPlugin.
+type EnableModelGatewayPluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelGatewayProvidersParams defines parameters for ListModelGatewayProviders.
 type ListModelGatewayProvidersParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -11954,6 +12410,18 @@ type ListPlatformImageBuildsParams struct {
 
 // ListPlatformImageBuildsParamsStatus defines parameters for ListPlatformImageBuilds.
 type ListPlatformImageBuildsParamsStatus string
+
+// AllowModelGatewayPluginParams defines parameters for AllowModelGatewayPlugin.
+type AllowModelGatewayPluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DenyModelGatewayPluginParams defines parameters for DenyModelGatewayPlugin.
+type DenyModelGatewayPluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
 
 // ListPlatformProjectsParams defines parameters for ListPlatformProjects.
 type ListPlatformProjectsParams struct {
@@ -15482,6 +15950,36 @@ type ClientInterface interface {
 	// Corresponds with DELETE /me/sessions/{session} (the `RevokeMySession` operationId).
 	RevokeMySession(ctx context.Context, session string, params *RevokeMySessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListModelGatewayPlugins 本租户的模型网关插件目录
+	//
+	// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+	// manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
+	// 启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
+	// 租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
+	// 错误码：`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /model-gateway/plugins (the `ListModelGatewayPlugins` operationId).
+	ListModelGatewayPlugins(ctx context.Context, params *ListModelGatewayPluginsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DisableModelGatewayPlugin 为本租户停用模型网关插件
+	//
+	// 租户管理员，同步 200。停用后新请求不再经过该插件的连接（路由组跳过这些成员；都被跳过时请求以 `denied` / `plugin_disabled`
+	// 结束），不能新建 / 修改该插件的连接（`MODEL_GATEWAY_PLUGIN_DISABLED`），连接测试与模型同步返回 `disabled`；连接、账户、模型目录、
+	// 路由组与用量历史都保留，重新启用即恢复。已开始的流不切断。幂等，写审计 `disableModelGatewayPlugin`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Corresponds with POST /model-gateway/plugins/{plugin}:disable (the `DisableModelGatewayPlugin` operationId).
+	DisableModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *DisableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EnableModelGatewayPlugin 为本租户启用模型网关插件
+	//
+	// 租户管理员，同步 200，返回插件的租户视图。只有平台允许的插件可以启用（否则 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`）。幂等：已启用时
+	// 不改变状态，仍写审计 `enableModelGatewayPlugin`（参数带 `changed`）。启用后可以新建 / 修改该插件的连接，已发布路由组中该插件的成员
+	// 在下一个请求起参与路由。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。
+	//
+	// Corresponds with POST /model-gateway/plugins/{plugin}:enable (the `EnableModelGatewayPlugin` operationId).
+	EnableModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *EnableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListModelGatewayProviders 模型网关供应商配置与外部连接列表
 	//
 	// 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
@@ -15497,8 +15995,9 @@ type ClientInterface interface {
 	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-	// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-	// `UNAVAILABLE`（未配置密钥主密钥）。
+	// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -15511,8 +16010,9 @@ type ClientInterface interface {
 	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-	// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-	// `UNAVAILABLE`（未配置密钥主密钥）。
+	// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -15538,7 +16038,9 @@ type ClientInterface interface {
 	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-	// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+	// `CONFLICT`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -15550,7 +16052,9 @@ type ClientInterface interface {
 	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-	// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+	// `CONFLICT`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -15997,6 +16501,31 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
 	ListPlatformImageBuilds(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListPlatformModelGatewayPlugins 平台模型网关插件目录
+	//
+	// 超级管理员。平台注册的全部插件：manifest 与构建期摘要（进程启动时已校验，不一致时控制面与 Gateway 拒绝启动）、兼容性记录、
+	// 平台状态与有该插件连接的租户数。错误码：`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /platform/model-gateway/plugins (the `ListPlatformModelGatewayPlugins` operationId).
+	ListPlatformModelGatewayPlugins(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AllowModelGatewayPlugin 平台允许模型网关插件
+	//
+	// 超级管理员，同步 200。允许后租户管理员可以启用该插件；之前已启用的租户恢复使用。幂等，写跨租户审计 `allowModelGatewayPlugin`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:allow (the `AllowModelGatewayPlugin` operationId).
+	AllowModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *AllowModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DenyModelGatewayPlugin 平台禁止模型网关插件
+	//
+	// 超级管理员，同步 200。禁止后所有租户都不能启用该插件、不能新建 / 修改它的连接，新请求不再经过它（与租户停用相同，原因为
+	// `platform_denied`）；租户的启用设置、连接与历史保留，重新允许即恢复。幂等，写跨租户审计 `denyModelGatewayPlugin`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:deny (the `DenyModelGatewayPlugin` operationId).
+	DenyModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlatformProjects 全部项目
 	//
@@ -21758,6 +22287,66 @@ func (c *Client) RevokeMySession(ctx context.Context, session string, params *Re
 	return c.Client.Do(req)
 }
 
+// ListModelGatewayPlugins 本租户的模型网关插件目录
+//
+// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+// manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
+// 启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
+// 租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /model-gateway/plugins (the `ListModelGatewayPlugins` operationId).
+func (c *Client) ListModelGatewayPlugins(ctx context.Context, params *ListModelGatewayPluginsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelGatewayPluginsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DisableModelGatewayPlugin 为本租户停用模型网关插件
+//
+// 租户管理员，同步 200。停用后新请求不再经过该插件的连接（路由组跳过这些成员；都被跳过时请求以 `denied` / `plugin_disabled`
+// 结束），不能新建 / 修改该插件的连接（`MODEL_GATEWAY_PLUGIN_DISABLED`），连接测试与模型同步返回 `disabled`；连接、账户、模型目录、
+// 路由组与用量历史都保留，重新启用即恢复。已开始的流不切断。幂等，写审计 `disableModelGatewayPlugin`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with POST /model-gateway/plugins/{plugin}:disable (the `DisableModelGatewayPlugin` operationId).
+func (c *Client) DisableModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *DisableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDisableModelGatewayPluginRequest(c.Server, plugin, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EnableModelGatewayPlugin 为本租户启用模型网关插件
+//
+// 租户管理员，同步 200，返回插件的租户视图。只有平台允许的插件可以启用（否则 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`）。幂等：已启用时
+// 不改变状态，仍写审计 `enableModelGatewayPlugin`（参数带 `changed`）。启用后可以新建 / 修改该插件的连接，已发布路由组中该插件的成员
+// 在下一个请求起参与路由。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。
+//
+// Corresponds with POST /model-gateway/plugins/{plugin}:enable (the `EnableModelGatewayPlugin` operationId).
+func (c *Client) EnableModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *EnableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEnableModelGatewayPluginRequest(c.Server, plugin, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListModelGatewayProviders 模型网关供应商配置与外部连接列表
 //
 // 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
@@ -21783,8 +22372,9 @@ func (c *Client) ListModelGatewayProviders(ctx context.Context, params *ListMode
 // 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-// `UNAVAILABLE`（未配置密钥主密钥）。
+// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -21807,8 +22397,9 @@ func (c *Client) CreateModelGatewayProviderWithBody(ctx context.Context, params 
 // 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-// `UNAVAILABLE`（未配置密钥主密钥）。
+// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21864,7 +22455,9 @@ func (c *Client) GetModelGatewayProvider(ctx context.Context, provider ModelGate
 // 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+// `CONFLICT`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -21886,7 +22479,9 @@ func (c *Client) UpdateModelGatewayProviderWithBody(ctx context.Context, provide
 // 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+// `CONFLICT`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -22804,6 +23399,61 @@ func (c *Client) UpdateImageBuildSettings(ctx context.Context, params *UpdateIma
 // Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
 func (c *Client) ListPlatformImageBuilds(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListPlatformImageBuildsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListPlatformModelGatewayPlugins 平台模型网关插件目录
+//
+// 超级管理员。平台注册的全部插件：manifest 与构建期摘要（进程启动时已校验，不一致时控制面与 Gateway 拒绝启动）、兼容性记录、
+// 平台状态与有该插件连接的租户数。错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/model-gateway/plugins (the `ListPlatformModelGatewayPlugins` operationId).
+func (c *Client) ListPlatformModelGatewayPlugins(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPlatformModelGatewayPluginsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AllowModelGatewayPlugin 平台允许模型网关插件
+//
+// 超级管理员，同步 200。允许后租户管理员可以启用该插件；之前已启用的租户恢复使用。幂等，写跨租户审计 `allowModelGatewayPlugin`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:allow (the `AllowModelGatewayPlugin` operationId).
+func (c *Client) AllowModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *AllowModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAllowModelGatewayPluginRequest(c.Server, plugin, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DenyModelGatewayPlugin 平台禁止模型网关插件
+//
+// 超级管理员，同步 200。禁止后所有租户都不能启用该插件、不能新建 / 修改它的连接，新请求不再经过它（与租户停用相同，原因为
+// `platform_denied`）；租户的启用设置、连接与历史保留，重新允许即恢复。幂等，写跨租户审计 `denyModelGatewayPlugin`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:deny (the `DenyModelGatewayPlugin` operationId).
+func (c *Client) DenyModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDenyModelGatewayPluginRequest(c.Server, plugin, params)
 	if err != nil {
 		return nil, err
 	}
@@ -35242,6 +35892,162 @@ func NewRevokeMySessionRequest(server string, session string, params *RevokeMySe
 	return req, nil
 }
 
+// NewListModelGatewayPluginsRequest constructs an http.Request for the ListModelGatewayPlugins method
+func NewListModelGatewayPluginsRequest(server string, params *ListModelGatewayPluginsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/plugins")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewDisableModelGatewayPluginRequest constructs an http.Request for the DisableModelGatewayPlugin method
+func NewDisableModelGatewayPluginRequest(server string, plugin ModelGatewayPluginPath, params *DisableModelGatewayPluginParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "plugin", plugin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/plugins/%s:disable", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewEnableModelGatewayPluginRequest constructs an http.Request for the EnableModelGatewayPlugin method
+func NewEnableModelGatewayPluginRequest(server string, plugin ModelGatewayPluginPath, params *EnableModelGatewayPluginParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "plugin", plugin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/plugins/%s:enable", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelGatewayProvidersRequest constructs an http.Request for the ListModelGatewayProviders method
 func NewListModelGatewayProvidersRequest(server string, params *ListModelGatewayProvidersParams) (*http.Request, error) {
 	var err error
@@ -37821,6 +38627,131 @@ func NewListPlatformImageBuildsRequest(server string, params *ListPlatformImageB
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListPlatformModelGatewayPluginsRequest constructs an http.Request for the ListPlatformModelGatewayPlugins method
+func NewListPlatformModelGatewayPluginsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/model-gateway/plugins")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAllowModelGatewayPluginRequest constructs an http.Request for the AllowModelGatewayPlugin method
+func NewAllowModelGatewayPluginRequest(server string, plugin ModelGatewayPluginPath, params *AllowModelGatewayPluginParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "plugin", plugin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/model-gateway/plugins/%s:allow", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDenyModelGatewayPluginRequest constructs an http.Request for the DenyModelGatewayPlugin method
+func NewDenyModelGatewayPluginRequest(server string, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "plugin", plugin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/model-gateway/plugins/%s:deny", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -47930,6 +48861,42 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /me/sessions/{session} (the `RevokeMySession` operationId).
 	RevokeMySessionWithResponse(ctx context.Context, session string, params *RevokeMySessionParams, reqEditors ...RequestEditorFn) (*RevokeMySessionResp, error)
 
+	// ListModelGatewayPluginsWithResponse 本租户的模型网关插件目录
+	//
+	// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+	// manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
+	// 启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
+	// 租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
+	// 错误码：`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/plugins (the `ListModelGatewayPlugins` operationId).
+	ListModelGatewayPluginsWithResponse(ctx context.Context, params *ListModelGatewayPluginsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayPluginsResp, error)
+
+	// DisableModelGatewayPluginWithResponse 为本租户停用模型网关插件
+	//
+	// 租户管理员，同步 200。停用后新请求不再经过该插件的连接（路由组跳过这些成员；都被跳过时请求以 `denied` / `plugin_disabled`
+	// 结束），不能新建 / 修改该插件的连接（`MODEL_GATEWAY_PLUGIN_DISABLED`），连接测试与模型同步返回 `disabled`；连接、账户、模型目录、
+	// 路由组与用量历史都保留，重新启用即恢复。已开始的流不切断。幂等，写审计 `disableModelGatewayPlugin`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/plugins/{plugin}:disable (the `DisableModelGatewayPlugin` operationId).
+	DisableModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *DisableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*DisableModelGatewayPluginResp, error)
+
+	// EnableModelGatewayPluginWithResponse 为本租户启用模型网关插件
+	//
+	// 租户管理员，同步 200，返回插件的租户视图。只有平台允许的插件可以启用（否则 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`）。幂等：已启用时
+	// 不改变状态，仍写审计 `enableModelGatewayPlugin`（参数带 `changed`）。启用后可以新建 / 修改该插件的连接，已发布路由组中该插件的成员
+	// 在下一个请求起参与路由。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/plugins/{plugin}:enable (the `EnableModelGatewayPlugin` operationId).
+	EnableModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *EnableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*EnableModelGatewayPluginResp, error)
+
 	// ListModelGatewayProvidersWithResponse 模型网关供应商配置与外部连接列表
 	//
 	// 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
@@ -47947,8 +48914,9 @@ type ClientWithResponsesInterface interface {
 	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-	// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-	// `UNAVAILABLE`（未配置密钥主密钥）。
+	// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -47961,8 +48929,9 @@ type ClientWithResponsesInterface interface {
 	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-	// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-	// `UNAVAILABLE`（未配置密钥主密钥）。
+	// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -47992,7 +48961,9 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-	// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+	// `CONFLICT`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -48004,7 +48975,9 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-	// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+	// `CONFLICT`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -48497,6 +49470,37 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
 	ListPlatformImageBuildsWithResponse(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*ListPlatformImageBuildsResp, error)
+
+	// ListPlatformModelGatewayPluginsWithResponse 平台模型网关插件目录
+	//
+	// 超级管理员。平台注册的全部插件：manifest 与构建期摘要（进程启动时已校验，不一致时控制面与 Gateway 拒绝启动）、兼容性记录、
+	// 平台状态与有该插件连接的租户数。错误码：`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/model-gateway/plugins (the `ListPlatformModelGatewayPlugins` operationId).
+	ListPlatformModelGatewayPluginsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListPlatformModelGatewayPluginsResp, error)
+
+	// AllowModelGatewayPluginWithResponse 平台允许模型网关插件
+	//
+	// 超级管理员，同步 200。允许后租户管理员可以启用该插件；之前已启用的租户恢复使用。幂等，写跨租户审计 `allowModelGatewayPlugin`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:allow (the `AllowModelGatewayPlugin` operationId).
+	AllowModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *AllowModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*AllowModelGatewayPluginResp, error)
+
+	// DenyModelGatewayPluginWithResponse 平台禁止模型网关插件
+	//
+	// 超级管理员，同步 200。禁止后所有租户都不能启用该插件、不能新建 / 修改它的连接，新请求不再经过它（与租户停用相同，原因为
+	// `platform_denied`）；租户的启用设置、连接与历史保留，重新允许即恢复。幂等，写跨租户审计 `denyModelGatewayPlugin`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:deny (the `DenyModelGatewayPlugin` operationId).
+	DenyModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*DenyModelGatewayPluginResp, error)
 
 	// ListPlatformProjectsWithResponse 全部项目
 	//
@@ -60075,6 +61079,192 @@ func (r RevokeMySessionResp) ContentType() string {
 	return ""
 }
 
+type ListModelGatewayPluginsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayTenantPluginList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelGatewayPluginsResp) GetJSON200() *ModelGatewayTenantPluginList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelGatewayPluginsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelGatewayPluginsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelGatewayPluginsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelGatewayPluginsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelGatewayPluginsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelGatewayPluginsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DisableModelGatewayPluginResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayTenantPlugin
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DisableModelGatewayPluginResp) GetJSON200() *ModelGatewayTenantPlugin {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DisableModelGatewayPluginResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DisableModelGatewayPluginResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DisableModelGatewayPluginResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r DisableModelGatewayPluginResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DisableModelGatewayPluginResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DisableModelGatewayPluginResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DisableModelGatewayPluginResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type EnableModelGatewayPluginResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayTenantPlugin
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EnableModelGatewayPluginResp) GetJSON200() *ModelGatewayTenantPlugin {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r EnableModelGatewayPluginResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r EnableModelGatewayPluginResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r EnableModelGatewayPluginResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r EnableModelGatewayPluginResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r EnableModelGatewayPluginResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EnableModelGatewayPluginResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EnableModelGatewayPluginResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EnableModelGatewayPluginResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListModelGatewayProvidersResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -62798,6 +63988,185 @@ func (r ListPlatformImageBuildsResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListPlatformImageBuildsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListPlatformModelGatewayPluginsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayPlatformPluginList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListPlatformModelGatewayPluginsResp) GetJSON200() *ModelGatewayPlatformPluginList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListPlatformModelGatewayPluginsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListPlatformModelGatewayPluginsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListPlatformModelGatewayPluginsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListPlatformModelGatewayPluginsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListPlatformModelGatewayPluginsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListPlatformModelGatewayPluginsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AllowModelGatewayPluginResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayPlatformPlugin
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r AllowModelGatewayPluginResp) GetJSON200() *ModelGatewayPlatformPlugin {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r AllowModelGatewayPluginResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r AllowModelGatewayPluginResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r AllowModelGatewayPluginResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r AllowModelGatewayPluginResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AllowModelGatewayPluginResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AllowModelGatewayPluginResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AllowModelGatewayPluginResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DenyModelGatewayPluginResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayPlatformPlugin
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DenyModelGatewayPluginResp) GetJSON200() *ModelGatewayPlatformPlugin {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DenyModelGatewayPluginResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DenyModelGatewayPluginResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DenyModelGatewayPluginResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r DenyModelGatewayPluginResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DenyModelGatewayPluginResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DenyModelGatewayPluginResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DenyModelGatewayPluginResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -75075,6 +76444,60 @@ func (c *ClientWithResponses) RevokeMySessionWithResponse(ctx context.Context, s
 	return ParseRevokeMySessionResp(rsp)
 }
 
+// ListModelGatewayPluginsWithResponse 本租户的模型网关插件目录
+//
+// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+// manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
+// 启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
+// 租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/plugins (the `ListModelGatewayPlugins` operationId).
+func (c *ClientWithResponses) ListModelGatewayPluginsWithResponse(ctx context.Context, params *ListModelGatewayPluginsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayPluginsResp, error) {
+	rsp, err := c.ListModelGatewayPlugins(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelGatewayPluginsResp(rsp)
+}
+
+// DisableModelGatewayPluginWithResponse 为本租户停用模型网关插件
+//
+// 租户管理员，同步 200。停用后新请求不再经过该插件的连接（路由组跳过这些成员；都被跳过时请求以 `denied` / `plugin_disabled`
+// 结束），不能新建 / 修改该插件的连接（`MODEL_GATEWAY_PLUGIN_DISABLED`），连接测试与模型同步返回 `disabled`；连接、账户、模型目录、
+// 路由组与用量历史都保留，重新启用即恢复。已开始的流不切断。幂等，写审计 `disableModelGatewayPlugin`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/plugins/{plugin}:disable (the `DisableModelGatewayPlugin` operationId).
+func (c *ClientWithResponses) DisableModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *DisableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*DisableModelGatewayPluginResp, error) {
+	rsp, err := c.DisableModelGatewayPlugin(ctx, plugin, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDisableModelGatewayPluginResp(rsp)
+}
+
+// EnableModelGatewayPluginWithResponse 为本租户启用模型网关插件
+//
+// 租户管理员，同步 200，返回插件的租户视图。只有平台允许的插件可以启用（否则 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`）。幂等：已启用时
+// 不改变状态，仍写审计 `enableModelGatewayPlugin`（参数带 `changed`）。启用后可以新建 / 修改该插件的连接，已发布路由组中该插件的成员
+// 在下一个请求起参与路由。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/plugins/{plugin}:enable (the `EnableModelGatewayPlugin` operationId).
+func (c *ClientWithResponses) EnableModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *EnableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*EnableModelGatewayPluginResp, error) {
+	rsp, err := c.EnableModelGatewayPlugin(ctx, plugin, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEnableModelGatewayPluginResp(rsp)
+}
+
 // ListModelGatewayProvidersWithResponse 模型网关供应商配置与外部连接列表
 //
 // 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
@@ -75098,8 +76521,9 @@ func (c *ClientWithResponses) ListModelGatewayProvidersWithResponse(ctx context.
 // 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-// `UNAVAILABLE`（未配置密钥主密钥）。
+// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -75118,8 +76542,9 @@ func (c *ClientWithResponses) CreateModelGatewayProviderWithBodyWithResponse(ctx
 // 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-// `UNAVAILABLE`（未配置密钥主密钥）。
+// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -75167,7 +76592,9 @@ func (c *ClientWithResponses) GetModelGatewayProviderWithResponse(ctx context.Co
 // 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+// `CONFLICT`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -75185,7 +76612,9 @@ func (c *ClientWithResponses) UpdateModelGatewayProviderWithBodyWithResponse(ctx
 // 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+// `CONFLICT`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -75965,6 +77394,55 @@ func (c *ClientWithResponses) ListPlatformImageBuildsWithResponse(ctx context.Co
 		return nil, err
 	}
 	return ParseListPlatformImageBuildsResp(rsp)
+}
+
+// ListPlatformModelGatewayPluginsWithResponse 平台模型网关插件目录
+//
+// 超级管理员。平台注册的全部插件：manifest 与构建期摘要（进程启动时已校验，不一致时控制面与 Gateway 拒绝启动）、兼容性记录、
+// 平台状态与有该插件连接的租户数。错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/model-gateway/plugins (the `ListPlatformModelGatewayPlugins` operationId).
+func (c *ClientWithResponses) ListPlatformModelGatewayPluginsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListPlatformModelGatewayPluginsResp, error) {
+	rsp, err := c.ListPlatformModelGatewayPlugins(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListPlatformModelGatewayPluginsResp(rsp)
+}
+
+// AllowModelGatewayPluginWithResponse 平台允许模型网关插件
+//
+// 超级管理员，同步 200。允许后租户管理员可以启用该插件；之前已启用的租户恢复使用。幂等，写跨租户审计 `allowModelGatewayPlugin`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:allow (the `AllowModelGatewayPlugin` operationId).
+func (c *ClientWithResponses) AllowModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *AllowModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*AllowModelGatewayPluginResp, error) {
+	rsp, err := c.AllowModelGatewayPlugin(ctx, plugin, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAllowModelGatewayPluginResp(rsp)
+}
+
+// DenyModelGatewayPluginWithResponse 平台禁止模型网关插件
+//
+// 超级管理员，同步 200。禁止后所有租户都不能启用该插件、不能新建 / 修改它的连接，新请求不再经过它（与租户停用相同，原因为
+// `platform_denied`）；租户的启用设置、连接与历史保留，重新允许即恢复。幂等，写跨租户审计 `denyModelGatewayPlugin`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:deny (the `DenyModelGatewayPlugin` operationId).
+func (c *ClientWithResponses) DenyModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*DenyModelGatewayPluginResp, error) {
+	rsp, err := c.DenyModelGatewayPlugin(ctx, plugin, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDenyModelGatewayPluginResp(rsp)
 }
 
 // ListPlatformProjectsWithResponse 全部项目
@@ -86496,6 +87974,147 @@ func ParseRevokeMySessionResp(rsp *http.Response) (*RevokeMySessionResp, error) 
 	return response, nil
 }
 
+// ParseListModelGatewayPluginsResp parses an HTTP response from a ListModelGatewayPluginsWithResponse call
+func ParseListModelGatewayPluginsResp(rsp *http.Response) (*ListModelGatewayPluginsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelGatewayPluginsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayTenantPluginList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDisableModelGatewayPluginResp parses an HTTP response from a DisableModelGatewayPluginWithResponse call
+func ParseDisableModelGatewayPluginResp(rsp *http.Response) (*DisableModelGatewayPluginResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DisableModelGatewayPluginResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayTenantPlugin
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseEnableModelGatewayPluginResp parses an HTTP response from a EnableModelGatewayPluginWithResponse call
+func ParseEnableModelGatewayPluginResp(rsp *http.Response) (*EnableModelGatewayPluginResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EnableModelGatewayPluginResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayTenantPlugin
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListModelGatewayProvidersResp parses an HTTP response from a ListModelGatewayProvidersWithResponse call
 func ParseListModelGatewayProvidersResp(rsp *http.Response) (*ListModelGatewayProvidersResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -88632,6 +90251,140 @@ func ParseListPlatformImageBuildsResp(rsp *http.Response) (*ListPlatformImageBui
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListPlatformModelGatewayPluginsResp parses an HTTP response from a ListPlatformModelGatewayPluginsWithResponse call
+func ParseListPlatformModelGatewayPluginsResp(rsp *http.Response) (*ListPlatformModelGatewayPluginsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListPlatformModelGatewayPluginsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayPlatformPluginList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAllowModelGatewayPluginResp parses an HTTP response from a AllowModelGatewayPluginWithResponse call
+func ParseAllowModelGatewayPluginResp(rsp *http.Response) (*AllowModelGatewayPluginResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AllowModelGatewayPluginResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayPlatformPlugin
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDenyModelGatewayPluginResp parses an HTTP response from a DenyModelGatewayPluginWithResponse call
+func ParseDenyModelGatewayPluginResp(rsp *http.Response) (*DenyModelGatewayPluginResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DenyModelGatewayPluginResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayPlatformPlugin
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

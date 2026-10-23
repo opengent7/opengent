@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
+	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	"github.com/opengent7/opengent/server/internal/version"
@@ -374,6 +375,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, err
 	}
+	// 模型网关插件目录（plan-model-gateway-plugins.md §6.2）：manifest 与兼容性记录按构建期摘要校验，不一致时拒绝启动（fail closed）。
+	pluginCatalog, err := catalog.Load()
+	if err != nil {
+		return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
+	}
 	lc, err := buildLifecycle(cfg, db, ca, rec, instanceConfig, instanceTunnels.BootstrapEnv, logger)
 	if err != nil {
 		return nil, err
@@ -501,6 +507,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		BrandAssets:       service.NewBrandAssetService(db),
 		Events:            service.NewEventService(db, bus, logger),
 		LifecyclePolicies: policies,
+
+		ModelGatewayPlugins: service.NewModelGatewayPluginService(db, rec, pluginCatalog),
 		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
 			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain,
 		}),

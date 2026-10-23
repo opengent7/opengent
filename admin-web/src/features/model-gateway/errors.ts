@@ -14,7 +14,8 @@ export type GatewayErrorContext =
   | "routeGroupSave"
   | "routeGroupDraft"
   | "routeGroupDelete"
-  | "publish";
+  | "publish"
+  | "pluginToggle";
 
 /**
  * 模型网关页面的错误文案：按操作与错误码取 modelGateway:errors.<context>.<CODE>，没有专门文案时用通用的错误码文案

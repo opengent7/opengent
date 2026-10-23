@@ -71,11 +71,12 @@ describe("model gateway role gating", () => {
     expect(can(ACCESS[role]!, "model_gateway.manage")).toBe(allowed);
   });
 
-  it("puts both pages in the config group behind the tenant admin action", () => {
+  it("puts the model gateway pages in the config group behind the tenant admin action", () => {
     const items = TENANT_NAV.find((g) => g.key === "config")!.items;
     expect(items.filter((i) => i.action === "model_gateway.manage").map((i) => i.to)).toEqual([
       "/t/$tenantSlug/config/model-gateway",
       "/t/$tenantSlug/config/route-groups",
+      "/t/$tenantSlug/config/model-gateway-plugins",
     ]);
   });
 

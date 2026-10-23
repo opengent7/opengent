@@ -134,6 +134,15 @@ export const STATUS_STYLES = {
     published: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CirclePauseIcon },
   },
+  // 模型网关插件：本租户的启用状态与平台的允许 / 禁止。
+  gatewayPlugin: {
+    enabled: { tone: "success", icon: CircleCheckIcon },
+    disabled: { tone: "neutral", icon: CircleMinusIcon },
+  },
+  gatewayPluginPlatform: {
+    allowed: { tone: "success", icon: CircleCheckIcon },
+    denied: { tone: "error", icon: CircleXIcon },
+  },
   llmRequest: {
     succeeded: { tone: "success", icon: CircleCheckIcon },
     failed: { tone: "error", icon: CircleXIcon },

@@ -81,6 +81,8 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nativeID+"/models", map[string]any{
 		"backend_model": "claude-backend-5", "model_slug": "nap-slug", "protocols": []string{"anthropic"},
 	}, bearer(w.adminA), h), http.StatusCreated, "")
+	// 外部 connector 默认不对租户启用（插件目录），先由租户管理员启用。
+	enableGatewayPlugin(t, c, w.adminA, h, "new-api")
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "new-api", "name": "nap", "backend_version": "v1.0.0-rc.44", "inference_base_url": "https://newapi.example.com",
 		"inference_api_key": inferenceKey, "management_base_url": "https://newapi.example.com", "management_api_key": managementKey,

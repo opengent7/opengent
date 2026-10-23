@@ -3758,8 +3758,9 @@ export interface paths {
      *     可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
      *     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
      *     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-     *     地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
-     *     `UNAVAILABLE`（未配置密钥主密钥）。
+     *     地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+     *     `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+     *     `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
      */
     post: operations["createModelGatewayProvider"];
     delete?: never;
@@ -3800,7 +3801,9 @@ export interface paths {
      * @description 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
      *     （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
      *     被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-     *     指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+     *     指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+     *     `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+     *     `CONFLICT`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
      */
     patch: operations["updateModelGatewayProvider"];
     trace?: never;
@@ -4062,6 +4065,160 @@ export interface paths {
      * @description 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     patch: operations["updateModelCatalogEntry"];
+    trace?: never;
+  };
+  "/model-gateway/plugins": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 本租户的模型网关插件目录
+     * @description 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+     *     manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
+     *     启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
+     *     租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["listModelGatewayPlugins"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/plugins/{plugin}:enable": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 为本租户启用模型网关插件
+     * @description 租户管理员，同步 200，返回插件的租户视图。只有平台允许的插件可以启用（否则 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`）。幂等：已启用时
+     *     不改变状态，仍写审计 `enableModelGatewayPlugin`（参数带 `changed`）。启用后可以新建 / 修改该插件的连接，已发布路由组中该插件的成员
+     *     在下一个请求起参与路由。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。
+     */
+    post: operations["enableModelGatewayPlugin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/plugins/{plugin}:disable": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 为本租户停用模型网关插件
+     * @description 租户管理员，同步 200。停用后新请求不再经过该插件的连接（路由组跳过这些成员；都被跳过时请求以 `denied` / `plugin_disabled`
+     *     结束），不能新建 / 修改该插件的连接（`MODEL_GATEWAY_PLUGIN_DISABLED`），连接测试与模型同步返回 `disabled`；连接、账户、模型目录、
+     *     路由组与用量历史都保留，重新启用即恢复。已开始的流不切断。幂等，写审计 `disableModelGatewayPlugin`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    post: operations["disableModelGatewayPlugin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/model-gateway/plugins": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 平台模型网关插件目录
+     * @description 超级管理员。平台注册的全部插件：manifest 与构建期摘要（进程启动时已校验，不一致时控制面与 Gateway 拒绝启动）、兼容性记录、
+     *     平台状态与有该插件连接的租户数。错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["listPlatformModelGatewayPlugins"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/model-gateway/plugins/{plugin}:allow": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 平台允许模型网关插件
+     * @description 超级管理员，同步 200。允许后租户管理员可以启用该插件；之前已启用的租户恢复使用。幂等，写跨租户审计 `allowModelGatewayPlugin`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    post: operations["allowModelGatewayPlugin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/model-gateway/plugins/{plugin}:deny": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 平台禁止模型网关插件
+     * @description 超级管理员，同步 200。禁止后所有租户都不能启用该插件、不能新建 / 修改它的连接，新请求不再经过它（与租户停用相同，原因为
+     *     `platform_denied`）；租户的启用设置、连接与历史保留，重新允许即恢复。幂等，写跨租户审计 `denyModelGatewayPlugin`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    post: operations["denyModelGatewayPlugin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   "/model-route-groups": {
@@ -6316,6 +6473,8 @@ export interface components {
       | "INSTANCE_UNAVAILABLE"
       | "INSTANCE_WAKE_FAILED"
       | "EGRESS_APPROVAL_REQUIRED"
+      | "MODEL_GATEWAY_PLUGIN_DISABLED"
+      | "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED"
       | "IMAGE_SPEC_INVALID"
       | "IMAGE_IN_USE"
       | "BUILD_SERVICE_UNAVAILABLE"
@@ -8628,7 +8787,8 @@ export interface components {
         | "upstream_unreachable"
         | "upstream_stream"
         | "client_aborted"
-        | "internal";
+        | "internal"
+        | "plugin_disabled";
       /**
        * Format: int32
        * @description 写给实例的 HTTP 状态码
@@ -8865,6 +9025,129 @@ export interface components {
       created_at: string;
       /** Format: date-time */
       updated_at: string;
+    };
+    /** @description 插件 manifest（plan-model-gateway-plugins.md §6.1）。`sha256` 是 manifest（该字段置空）与兼容性记录的规范 JSON 的 SHA-256，构建期生成、启动时校验。 */
+    ModelGatewayPluginManifest: {
+      /** @enum {string} */
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      version: string;
+      /**
+       * @description `native` 为一方内置（随平台编译发布），`external_connector` 为外部服务（由运维方部署）
+       * @enum {string}
+       */
+      plugin_kind: "native" | "external_connector";
+      contract_version: string;
+      sha256: string;
+      /** @enum {string} */
+      connection_mode: "bundled" | "external_service";
+      /** @description 声明并在当前版本可用的能力 */
+      capabilities: string[];
+      /** @description 声明但尚未实现或验收的能力（unsupported） */
+      optional_capabilities: string[];
+      credential_purposes: string[];
+      supported_protocols: ("anthropic" | "chat" | "responses")[];
+      backend_compatibility_ref: string;
+      /** @description 外部 connector 锁定的后端版本；自有内核为空 */
+      backend_versions: string[];
+    };
+    /** @description 插件的兼容性记录（manifest 的 `backend_compatibility_ref`）：来源、锁定的后端版本、已验证能力与已知情况。 */
+    ModelGatewayPluginCompatibility: {
+      source: components["schemas"]["ModelGatewayPluginSource"];
+      /** @description 外部 connector 已验证的后端版本（其他版本未经验证）；自有内核为空 */
+      locked_versions: components["schemas"]["ModelGatewayPluginLockedVersion"][];
+      verified_capabilities: string[];
+      known_issues: components["schemas"]["ModelGatewayPluginKnownIssue"][];
+      /** @description 最近一次验收的日期（YYYY-MM-DD） */
+      verified_at: string;
+    };
+    /** @description 插件代码（自有内核为 Magpie 上游与 fork 的提交）或外部后端的来源与许可证。 */
+    ModelGatewayPluginSource: {
+      upstream: string;
+      fork?: string;
+      commit?: string;
+      license: string;
+    };
+    ModelGatewayPluginLockedVersion: {
+      version: string;
+      commit?: string;
+      /** @description 锁定的镜像（带摘要） */
+      image?: string;
+    };
+    ModelGatewayPluginKnownIssue: {
+      /** @description 稳定的已知情况代码，界面按插件与代码本地化 */
+      code: string;
+      /** @description 英文摘要 */
+      summary: string;
+    };
+    /** @description 一项能力对本租户的有效状态。 */
+    ModelGatewayPluginCapability: {
+      capability: string;
+      /** @enum {string} */
+      status: "supported" | "unsupported";
+      /**
+       * @description `unsupported` 的原因：锁定版本上未验证、本租户未启用、平台禁止
+       * @enum {string}
+       */
+      reason?: "not_verified" | "tenant_disabled" | "platform_denied";
+    };
+    /** @description 插件的租户视图。 */
+    ModelGatewayTenantPlugin: {
+      /** @example mgp_00000000000000000000000002 */
+      id: string;
+      /** @enum {string} */
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      manifest: components["schemas"]["ModelGatewayPluginManifest"];
+      compatibility: components["schemas"]["ModelGatewayPluginCompatibility"];
+      /** @enum {string} */
+      platform_status: "allowed" | "denied";
+      /**
+       * @description 本租户的启用状态（没有设置过时为默认值）
+       * @enum {string}
+       */
+      status: "enabled" | "disabled";
+      /**
+       * @description `default` 表示租户没有设置过（自有内核默认启用，外部 connector 默认停用）
+       * @enum {string}
+       */
+      status_source: "default" | "tenant";
+      /** @description 平台允许且本租户启用：新请求可以经过该插件、可以新建 / 修改它的连接 */
+      available: boolean;
+      /** @enum {string} */
+      unavailable_reason?: "tenant_disabled" | "platform_denied";
+      capabilities: components["schemas"]["ModelGatewayPluginCapability"][];
+      /**
+       * Format: int64
+       * @description 本租户该插件的连接数（停用时保留）
+       */
+      connection_count: number;
+      /**
+       * Format: date-time
+       * @description 本租户最近一次设置的时间；没有设置过时省略
+       */
+      updated_at?: string;
+    };
+    ModelGatewayTenantPluginList: {
+      items: components["schemas"]["ModelGatewayTenantPlugin"][];
+    };
+    /** @description 插件的平台视图（超级管理员）。 */
+    ModelGatewayPlatformPlugin: {
+      id: string;
+      /** @enum {string} */
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      manifest: components["schemas"]["ModelGatewayPluginManifest"];
+      compatibility: components["schemas"]["ModelGatewayPluginCompatibility"];
+      /** @enum {string} */
+      platform_status: "allowed" | "denied";
+      /**
+       * Format: int64
+       * @description 有该插件连接的租户数
+       */
+      tenants_with_connections: number;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    ModelGatewayPlatformPluginList: {
+      items: components["schemas"]["ModelGatewayPlatformPlugin"][];
     };
     /** @description 连接测试结果（只有分类与耗时，不含上游正文、地址与凭据）。 */
     ModelGatewayConnectionTestResult: {
@@ -10384,6 +10667,8 @@ export interface components {
     PageToken: string;
     /** @description 供应商配置或外部连接 ID */
     ModelGatewayProviderPath: string;
+    /** @description 模型网关插件 ID（`mgp_`） */
+    ModelGatewayPluginPath: string;
     ModelRouteGroupPath: string;
     InstancePath: string;
     /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
@@ -19073,6 +19358,310 @@ export interface operations {
         };
       };
       400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listModelGatewayPlugins: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 插件目录 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mgp_00000000000000000000000002",
+           *           "plugin_key": "cliproxyapi",
+           *           "manifest": {
+           *             "plugin_key": "cliproxyapi",
+           *             "version": "1.0.0",
+           *             "plugin_kind": "external_connector",
+           *             "contract_version": "og-model-gateway-plugin-v1",
+           *             "sha256": "sha256:84c9494a2afabece1d959ee24ec6e45422d0866ef35eccfedf53c37028c01c43",
+           *             "connection_mode": "external_service",
+           *             "capabilities": [
+           *               "inference",
+           *               "health",
+           *               "models"
+           *             ],
+           *             "optional_capabilities": [
+           *               "accounts.read",
+           *               "oauth",
+           *               "usage.read"
+           *             ],
+           *             "credential_purposes": [
+           *               "backend_inference",
+           *               "backend_management"
+           *             ],
+           *             "supported_protocols": [
+           *               "chat",
+           *               "responses",
+           *               "anthropic"
+           *             ],
+           *             "backend_compatibility_ref": "compatibility/cliproxyapi.json",
+           *             "backend_versions": [
+           *               "v8.0.36"
+           *             ]
+           *           },
+           *           "compatibility": {
+           *             "source": {
+           *               "upstream": "router-for-me/CLIProxyAPI",
+           *               "license": "MIT"
+           *             },
+           *             "locked_versions": [
+           *               {
+           *                 "version": "v8.0.36",
+           *                 "commit": "20c9095cac08",
+           *                 "image": "eceasy/cli-proxy-api:v8.0.36@sha256:bc25ea627f675e4e3714f48d3b1dd22643e45464dcc1c3c7c5688f51bc6b49fb"
+           *               }
+           *             ],
+           *             "verified_capabilities": [
+           *               "inference",
+           *               "health",
+           *               "models"
+           *             ],
+           *             "known_issues": [
+           *               {
+           *                 "code": "upstream_error_text_logged",
+           *                 "summary": "On upstream 4xx/5xx errors CLIProxyAPI writes the upstream error text to its own stdout; no setting turns it off."
+           *               }
+           *             ],
+           *             "verified_at": "2026-10-22"
+           *           },
+           *           "platform_status": "allowed",
+           *           "status": "enabled",
+           *           "status_source": "tenant",
+           *           "available": true,
+           *           "capabilities": [
+           *             {
+           *               "capability": "inference",
+           *               "status": "supported"
+           *             },
+           *             {
+           *               "capability": "accounts.read",
+           *               "status": "unsupported",
+           *               "reason": "not_verified"
+           *             }
+           *           ],
+           *           "connection_count": 1,
+           *           "updated_at": "2026-10-24T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayTenantPluginList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  enableModelGatewayPlugin: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 插件的租户视图 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelGatewayTenantPlugin"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  disableModelGatewayPlugin: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 插件的租户视图 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelGatewayTenantPlugin"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listPlatformModelGatewayPlugins: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 插件目录 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mgp_00000000000000000000000001",
+           *           "plugin_key": "opengent",
+           *           "manifest": {
+           *             "plugin_key": "opengent",
+           *             "version": "1.0.0-magpie.48e59c5b8908",
+           *             "plugin_kind": "native",
+           *             "contract_version": "og-model-gateway-plugin-v1",
+           *             "sha256": "sha256:7238361f7674167e60a285a018431b8b136860720f8b86e76943b33ea21a42bb",
+           *             "connection_mode": "bundled",
+           *             "capabilities": [
+           *               "inference",
+           *               "health",
+           *               "models"
+           *             ],
+           *             "optional_capabilities": [],
+           *             "credential_purposes": [
+           *               "upstream_credential"
+           *             ],
+           *             "supported_protocols": [
+           *               "chat",
+           *               "responses",
+           *               "anthropic"
+           *             ],
+           *             "backend_compatibility_ref": "compatibility/opengent.json",
+           *             "backend_versions": []
+           *           },
+           *           "compatibility": {
+           *             "source": {
+           *               "upstream": "yetone/magpie",
+           *               "fork": "opengent7/magpie",
+           *               "commit": "48e59c5b8908aac83ac9d3b52e40a6fabe272331",
+           *               "license": "MIT"
+           *             },
+           *             "locked_versions": [],
+           *             "verified_capabilities": [
+           *               "inference",
+           *               "health",
+           *               "models"
+           *             ],
+           *             "known_issues": [],
+           *             "verified_at": "2026-10-22"
+           *           },
+           *           "platform_status": "allowed",
+           *           "tenants_with_connections": 3,
+           *           "updated_at": "2026-10-24T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayPlatformPluginList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  allowModelGatewayPlugin: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 插件的平台视图 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelGatewayPlatformPlugin"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  denyModelGatewayPlugin: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 插件的平台视图 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelGatewayPlatformPlugin"];
+        };
+      };
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];

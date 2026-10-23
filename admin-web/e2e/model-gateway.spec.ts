@@ -15,6 +15,23 @@ async function expectNoPlaintext(page: Page, secret: string) {
   expect(values).not.toContain(secret);
 }
 
+/** 在"模型网关插件"页面确认启用一个插件。 */
+async function enablePlugin(page: Page, name: string) {
+  await page.goto("./t/acme/config/model-gateway-plugins");
+  const card = page.getByTestId(`plugin-${PLUGIN_KEYS[name]}`);
+  await card.getByRole("button", { name: "启用" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText(`启用 ${name}？`);
+  await confirm.getByRole("button", { name: "启用" }).click();
+  await expect(card.getByText("已启用", { exact: true })).toBeVisible();
+}
+
+const PLUGIN_KEYS: Record<string, string> = {
+  CLIProxyAPI: "cliproxyapi",
+  "New API": "new-api",
+  Sub2API: "sub2api",
+};
+
 test.describe("model gateway administration", () => {
   test("creates a native provider, an API-key account that is never shown again, and a priced catalog entry", async ({
     page,
@@ -102,6 +119,10 @@ test.describe("model gateway administration", () => {
     gw.providers.push(nativeProvider());
     gw.models.mgw_native = [catalogEntry({ provider_id: "mgw_native" })];
 
+    // 外部 connector 默认不对租户启用：先在"模型网关插件"中确认启用 CLIProxyAPI。
+    await enablePlugin(page, "CLIProxyAPI");
+    expect(gw.plugins.cliproxyapi.status).toBe("enabled");
+
     // 外部连接（CLIProxyAPI）：推理凭据同样只显示末 4 位，账户由外部平台管理。
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
@@ -186,6 +207,105 @@ test.describe("model gateway administration", () => {
     await expect(sheet).toContainText("CLIProxy 备用");
   });
 
+  test("shows the plugin catalog and disables a plugin while keeping its connections", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/config/model-gateway-plugins");
+    await expect(page.getByRole("heading", { name: "模型网关插件" })).toBeVisible();
+    const native = page.getByTestId("plugin-opengent");
+    const cpa = page.getByTestId("plugin-cliproxyapi");
+    await expect(native).toContainText("一方内置");
+    await expect(native).toContainText("已启用");
+    await expect(cpa).toContainText("外部服务");
+    await expect(cpa).toContainText("未启用");
+    await expect(cpa).toContainText("v8.0.36");
+    await expect(cpa.getByTestId("plugin-digest-cliproxyapi")).toHaveText(/^sha256:[0-9a-f]{64}$/);
+    await expect(cpa.getByLabel("oauth: 不支持：锁定版本上未验证")).toBeVisible();
+    await expect(cpa.getByLabel("inference: 不支持：本租户未启用")).toBeVisible();
+    await expect(cpa).toContainText(/外部服务会把上游错误文本写到它自己的日志/);
+
+    // 未启用时新建该插件的连接被拒绝，并提示先启用。
+    await page.goto("./t/acme/config/model-gateway");
+    await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "类型" }).click();
+    await page.getByRole("option", { name: "New API" }).click();
+    await dialog.getByLabel("名称").fill("New API 研发");
+    await dialog.getByLabel("推理地址").fill("https://newapi.example.com");
+    await dialog.getByLabel("推理凭据").fill("sk-newapi-PLAINTEXT-x1y2");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(
+      dialog.getByRole("paragraph").filter({ hasText: /该插件没有在本租户启用/ }),
+    ).toBeVisible();
+    expect(gw.providers).toHaveLength(0);
+    await dialog.getByRole("button", { name: "取消" }).click();
+
+    // 启用后可以新建；停用需要二次确认，连接保留。
+    await enablePlugin(page, "New API");
+    await page.goto("./t/acme/config/model-gateway");
+    await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    const again = page.getByRole("dialog");
+    await again.getByRole("combobox", { name: "类型" }).click();
+    await page.getByRole("option", { name: "New API" }).click();
+    await again.getByLabel("名称").fill("New API 研发");
+    await again.getByLabel("推理地址").fill("https://newapi.example.com");
+    await again.getByLabel("推理凭据").fill("sk-newapi-PLAINTEXT-x1y2");
+    await again.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByRole("heading", { name: "New API 研发" })).toBeVisible();
+
+    await page.goto("./t/acme/config/model-gateway-plugins");
+    const nap = page.getByTestId("plugin-new-api");
+    await expect(nap).toContainText("1 个连接");
+    await nap.getByRole("button", { name: "停用" }).click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm).toContainText("停用后新请求不再经过 New API 的连接（1 个连接）");
+    await expect(confirm).toContainText("连接、模型目录、路由组与用量历史都保留");
+    await confirm.getByRole("button", { name: "停用" }).click();
+    await expect(nap.getByText("未启用", { exact: true })).toBeVisible();
+    await expect(nap).toContainText("1 个连接");
+    expect(gw.plugins["new-api"]).toMatchObject({ status: "disabled", status_source: "tenant" });
+    expect(gw.providers).toHaveLength(1);
+    expect(gw.writes.map((w) => w.key)).toEqual(
+      expect.arrayContaining([
+        "POST /model-gateway/plugins/mgp_00000000000000000000000003:enable",
+        "POST /model-gateway/plugins/mgp_00000000000000000000000003:disable",
+      ]),
+    );
+  });
+
+  test("super admins deny a plugin on the platform after typing its key", async ({ page }) => {
+    await mockApi(page, { persona: "superAdmin" });
+    const gw = await mockModelGateway(page, { persona: "superAdmin" });
+    await page.goto("./platform/model-gateway-plugins");
+    await expect(page.getByRole("heading", { name: "模型网关插件" })).toBeVisible();
+    const sub = page.getByTestId("plugin-sub2api");
+    await expect(sub).toContainText("平台允许");
+    await expect(sub).toContainText("0.2.16");
+    await sub.getByRole("button", { name: "禁止" }).click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm.getByRole("button", { name: "禁止" })).toBeDisabled();
+    await confirm.getByRole("textbox").fill("sub2api");
+    await confirm.getByRole("button", { name: "禁止" }).click();
+    await expect(sub.getByText("平台禁止", { exact: true })).toBeVisible();
+    expect(gw.plugins.sub2api.platform_status).toBe("denied");
+    await sub.getByRole("button", { name: "允许" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "允许" }).click();
+    await expect(sub.getByText("平台允许", { exact: true })).toBeVisible();
+  });
+
+  test("tenants cannot enable a plugin denied by the platform", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+    gw.plugins.sub2api.platform_status = "denied";
+    await page.goto("./t/acme/config/model-gateway-plugins");
+    const sub = page.getByTestId("plugin-sub2api");
+    await expect(sub).toContainText("平台禁止");
+    await expect(sub.getByRole("button", { name: "启用" })).toBeDisabled();
+    await expect(sub).toContainText(/平台禁止了该插件：本租户不能启用/);
+  });
+
   test("enables the instance_model_gateway tenant policy", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/settings?tab=security");
@@ -205,6 +325,8 @@ test.describe("model gateway administration", () => {
     const gw = await mockModelGateway(page, { persona: "auditor" });
     await page.goto("./t/acme/config/model-gateway");
     await expect(page).not.toHaveURL(/model-gateway/);
+    await page.goto("./t/acme/config/model-gateway-plugins");
+    await expect(page).not.toHaveURL(/model-gateway-plugins/);
     expect(gw.writes).toEqual([]);
   });
 });

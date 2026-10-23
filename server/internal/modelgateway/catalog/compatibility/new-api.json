@@ -1,0 +1,22 @@
+{
+  "plugin_key": "new-api",
+  "source": {
+    "upstream": "QuantumNous/new-api",
+    "license": "AGPL-3.0"
+  },
+  "locked_versions": [
+    {
+      "version": "v1.0.0-rc.44",
+      "commit": "633b4c5b190d",
+      "image": "calciumion/new-api:v1.0.0-rc.44@sha256:67bf271602177ff31bbb4b34f20d5f33003d3108514bd23412cff66498c05a84"
+    }
+  ],
+  "verified_capabilities": ["inference", "health", "models"],
+  "known_issues": [
+    {
+      "code": "upstream_error_text_logged",
+      "summary": "On upstream errors New API writes the upstream error message and non-JSON error bodies to its own stdout; no setting turns it off. Prompts and replies are not written."
+    }
+  ],
+  "verified_at": "2026-10-22"
+}

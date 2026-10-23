@@ -43,6 +43,8 @@
       "NOT_FOUND": "资源不存在或无权访问。",
       "PASSWORD_CHANGE_REQUIRED": "请先修改初始密码。",
       "EGRESS_APPROVAL_REQUIRED": "超出租户白名单，请改为提交放行申请。",
+      "MODEL_GATEWAY_PLUGIN_DISABLED": "该模型网关插件没有在本租户启用。",
+      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "平台禁止了该模型网关插件。",
       "INVALID_ARGUMENT": "输入不符合要求，请检查后重试。",
       "CONFLICT": "与已有资源冲突（例如名称已被占用）。",
       "INVALID_STATE": "当前状态不允许这个操作。",

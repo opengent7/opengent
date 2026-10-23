@@ -1,0 +1,198 @@
+import { CircleCheckIcon, CircleMinusIcon, TriangleAlertIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { Badge } from "~/components/ui/badge";
+import type {
+  PluginCapability,
+  PluginCompatibility,
+  PluginKey,
+  PluginManifest,
+} from "~/features/model-gateway/api";
+import { cn } from "~/lib/utils";
+
+type PluginKindBadgeProps = { kind: PluginManifest["plugin_kind"] };
+
+/** 一方内置与外部服务：样式不同，文案同时说明（不只靠样式区分）。 */
+export function PluginKindBadge({ kind }: PluginKindBadgeProps) {
+  const { t } = useTranslation("modelGateway");
+  return (
+    <Badge variant={kind === "native" ? "secondary" : "outline"}>
+      {t(`pluginCatalog.kinds.${kind}`)}
+    </Badge>
+  );
+}
+
+/**
+ * 平台视图没有租户状态：能力按 manifest 声明与锁定版本已验证的交集计算（未验证的为 unsupported / not_verified），
+ * 与服务端 domain.EffectiveGatewayCapabilities 在"插件可用"时的结果一致。
+ */
+export function declaredCapabilities(
+  manifest: PluginManifest,
+  compatibility: PluginCompatibility,
+): PluginCapability[] {
+  const declared = [...new Set([...manifest.capabilities, ...manifest.optional_capabilities])];
+  return declared.map((capability) =>
+    compatibility.verified_capabilities.includes(capability)
+      ? { capability, status: "supported" }
+      : { capability, status: "unsupported", reason: "not_verified" },
+  );
+}
+
+type PluginDetailsProps = {
+  pluginKey: PluginKey;
+  manifest: PluginManifest;
+  compatibility: PluginCompatibility;
+  capabilities: PluginCapability[];
+};
+
+/**
+ * 插件的 manifest 与兼容性记录（plan-model-gateway-plugins.md §6.1）：版本、契约、构建期摘要、协议、凭据用途、锁定的后端版本、
+ * 来源、能力（不支持的项及原因明确列出，不显示为可用）与已知情况。
+ */
+export function PluginDetails({
+  pluginKey,
+  manifest,
+  compatibility,
+  capabilities,
+}: PluginDetailsProps) {
+  const { t, i18n } = useTranslation("modelGateway");
+  const sep = t("listSeparator");
+  const source = compatibility.source;
+  const issueText = (code: string, summary: string) => {
+    const key = `modelGateway:pluginCatalog.knownIssues.${code}`;
+    return i18n.exists(key) ? t(key as never) : summary;
+  };
+  return (
+    <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-[10rem_1fr]">
+      <Row label={t("pluginCatalog.fields.version")}>
+        <span className="font-mono">{manifest.version}</span>
+      </Row>
+      <Row label={t("pluginCatalog.fields.contract")}>
+        <span className="font-mono">{manifest.contract_version}</span>
+      </Row>
+      <Row label={t("pluginCatalog.fields.digest")}>
+        <span className="flex flex-col gap-0.5">
+          <span className="font-mono text-xs break-all" data-testid={`plugin-digest-${pluginKey}`}>
+            {manifest.sha256}
+          </span>
+          <span className="text-xs text-muted-foreground">{t("pluginCatalog.digestHelp")}</span>
+        </span>
+      </Row>
+      <Row label={t("pluginCatalog.fields.protocols")}>
+        {manifest.supported_protocols.map((p) => t(`protocols.${p}`)).join(sep)}
+      </Row>
+      <Row label={t("pluginCatalog.fields.credentials")}>
+        <span className="font-mono text-xs">{manifest.credential_purposes.join(", ")}</span>
+      </Row>
+      <Row label={t("pluginCatalog.fields.lockedVersions")}>
+        {compatibility.locked_versions.length === 0 ? (
+          <span className="text-muted-foreground">{t("pluginCatalog.noLockedVersions")}</span>
+        ) : (
+          <span className="flex flex-col gap-0.5">
+            {compatibility.locked_versions.map((v) => (
+              <span key={v.version} className="flex flex-col">
+                <span className="font-mono">{v.version}</span>
+                {v.image ? (
+                  <span className="font-mono text-xs break-all text-muted-foreground">
+                    {v.image}
+                  </span>
+                ) : null}
+              </span>
+            ))}
+            <span className="text-xs text-muted-foreground">
+              {t("pluginCatalog.otherVersions")}
+            </span>
+          </span>
+        )}
+      </Row>
+      <Row label={t("pluginCatalog.fields.source")}>
+        <span className="font-mono text-xs break-all">
+          {[source.fork ?? source.upstream, source.commit ? `@${source.commit.slice(0, 12)}` : ""]
+            .filter(Boolean)
+            .join("")}
+          {` (${source.license})`}
+        </span>
+      </Row>
+      <Row label={t("pluginCatalog.fields.verifiedAt")}>
+        <span className="tabular-nums">{compatibility.verified_at}</span>
+      </Row>
+      <Row label={t("pluginCatalog.fields.capabilities")}>
+        <ul className="flex flex-wrap gap-1.5" aria-label={t("pluginCatalog.fields.capabilities")}>
+          {capabilities.map((c) => {
+            const ok = c.status === "supported";
+            const label = ok
+              ? t("pluginCatalog.capability.supported")
+              : c.reason
+                ? t("pluginCatalog.capability.unsupportedWithReason", {
+                    reason: t(`pluginCatalog.capability.reasons.${c.reason}`),
+                  })
+                : t("pluginCatalog.capability.unsupported");
+            return (
+              <li key={c.capability}>
+                <Badge
+                  variant="outline"
+                  className={cn(!ok && "text-muted-foreground line-through decoration-1")}
+                  title={label}
+                  aria-label={`${c.capability}: ${label}`}
+                  data-capability={c.capability}
+                  data-status={c.status}
+                >
+                  {ok ? (
+                    <CircleCheckIcon data-icon="inline-start" className="text-success-foreground" />
+                  ) : (
+                    <CircleMinusIcon data-icon="inline-start" />
+                  )}
+                  <span className="font-mono">{c.capability}</span>
+                </Badge>
+              </li>
+            );
+          })}
+        </ul>
+        {capabilities.some((c) => c.status === "unsupported") ? (
+          <ul className="mt-1.5 flex flex-col gap-0.5 text-xs text-muted-foreground">
+            {[...new Set(capabilities.filter((c) => c.reason).map((c) => c.reason as string))].map(
+              (reason) => (
+                <li key={reason}>
+                  {t("pluginCatalog.capability.unsupportedList", {
+                    reason: t(`pluginCatalog.capability.reasons.${reason}` as never),
+                    list: capabilities
+                      .filter((c) => c.reason === reason)
+                      .map((c) => c.capability)
+                      .join(sep),
+                  })}
+                </li>
+              ),
+            )}
+          </ul>
+        ) : null}
+      </Row>
+      <Row label={t("pluginCatalog.fields.knownIssues")}>
+        {compatibility.known_issues.length === 0 ? (
+          <span className="text-muted-foreground">{t("pluginCatalog.noKnownIssues")}</span>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {compatibility.known_issues.map((k) => (
+              <li key={k.code} className="flex items-start gap-1.5">
+                <TriangleAlertIcon
+                  className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
+                  aria-hidden
+                />
+                <span>{issueText(k.code, k.summary)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Row>
+    </dl>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </>
+  );
+}

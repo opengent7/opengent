@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
+> 最后核对：2026-10-24（模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -47,6 +47,8 @@
 | `INSTANCE_WAKING` | 503 | 实例正在启动或唤醒，带 `Retry-After: 3`，客户端稍后重试 | `instance_id`、`state` |
 | `INSTANCE_STOPPED` | 409 | 实例已停止，需要手动启动（不会自动唤醒） | `instance_id`、`state` |
 | `EGRESS_APPROVAL_REQUIRED` | 403 | 项目管理员添加的放行规则超出租户白名单，需要提交申请（`POST /egress-rule-requests`）由租户管理员审批 | `private`（是否为私有地址段） |
+| `MODEL_GATEWAY_PLUGIN_DISABLED` | 409 | 模型网关插件没有对本租户启用：不能新建或修改它的连接（连接保留，可以删除）。模型网关路径 `/m/` 上路由组的成员都因插件不可用被跳过时，按客户端协议返回 `403` 与同一错误码 | `plugin_key` |
+| `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED` | 409 | 平台禁止了该模型网关插件：租户不能启用，也不能新建或修改它的连接 | `plugin_key` |
 | `INSTANCE_WAKE_FAILED` | 409 | 访问触发的唤醒没有成功：被拒绝（配额不足、项目已归档、节点正在排空），或唤醒操作在节点上失败 | `instance_id`、`state`、`reason`（`QUOTA_EXCEEDED`、`INVALID_STATE` 或失败原因码）、`message` |
 | `INSTANCE_UNAVAILABLE` | 409 | 实例处于其他不可访问的状态（失败、删除中），或未能响应 | `instance_id`、`state` |
 | `IMAGE_SPEC_INVALID` | 400 | 自定义镜像的结构化规范没有通过校验（D-081） | `violations`（`[{field, message}]`，`field` 如 `apt[2]`、`env.FOO`、`files[0].path`） |

@@ -117,6 +117,14 @@
     "published": "已发布",
     "disabled": "已停用"
   },
+  "gatewayPlugin": {
+    "enabled": "已启用",
+    "disabled": "未启用"
+  },
+  "gatewayPluginPlatform": {
+    "allowed": "平台允许",
+    "denied": "平台禁止"
+  },
   "llmRequest": {
     "succeeded": "成功",
     "failed": "失败",

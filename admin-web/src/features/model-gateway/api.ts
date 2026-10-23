@@ -19,6 +19,11 @@ export type RouteRevision = components["schemas"]["ModelRouteRevision"];
 export type GatewayAccountLimits = components["schemas"]["ModelGatewayAccountLimits"];
 export type RouteStrategy = RouteGroup["strategy"];
 export type PluginKey = GatewayProvider["plugin_key"];
+export type TenantPlugin = components["schemas"]["ModelGatewayTenantPlugin"];
+export type PlatformPlugin = components["schemas"]["ModelGatewayPlatformPlugin"];
+export type PluginManifest = components["schemas"]["ModelGatewayPluginManifest"];
+export type PluginCompatibility = components["schemas"]["ModelGatewayPluginCompatibility"];
+export type PluginCapability = components["schemas"]["ModelGatewayPluginCapability"];
 export type Protocol = CatalogEntry["protocols"][number];
 
 export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
@@ -66,7 +71,16 @@ export const modelGatewayKeys = {
     [...modelGatewayKeys.all(tenant), "route-group", id] as const,
   revisions: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "revisions", id] as const,
+  /** 插件目录（平台允许 / 禁止与本租户的启用状态）。 */
+  plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
 };
+
+/** 本租户的模型网关插件目录（很小，不分页）。 */
+export const gatewayPluginsQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.plugins(tenant),
+    queryFn: () => api.modelGatewayPlugins.list(),
+  });
 
 export const gatewayProvidersPageQuery = (tenant: string, cursor?: string) =>
   queryOptions({

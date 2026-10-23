@@ -170,6 +170,10 @@ other = "该放行规则超出租户白名单，需要提交申请由租户管�
 other = "实例唤醒失败"
 [error.IMAGE_SPEC_INVALID]
 other = "自定义镜像规范没有通过校验"
+[error.MODEL_GATEWAY_PLUGIN_DISABLED]
+other = "该模型网关插件没有在本租户启用，请先在“模型网关插件”中启用"
+[error.MODEL_GATEWAY_PLUGIN_NOT_ALLOWED]
+other = "平台禁止了该模型网关插件"
 [error.IMAGE_IN_USE]
 other = "该自定义镜像仍被实例使用"
 [error.BUILD_SERVICE_UNAVAILABLE]

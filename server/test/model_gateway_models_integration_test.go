@@ -72,6 +72,8 @@ func TestModelGatewayUpstreamModels(t *testing.T) {
 		map[string]any{"account_label": "a", "auth_kind": "api_key", "api_key": nativeKey}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusCreated, "")
 	accountID := r.str("id")
+	// 外部 connector 默认不对租户启用（插件目录），先由租户管理员启用。
+	enableGatewayPlugin(t, c, w.adminA, hA, "cliproxyapi")
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "cliproxyapi", "name": "cpa-models", "backend_version": "v8.0.36", "inference_base_url": "https://cpa.example.com",
 		"inference_api_key": cpaKey,

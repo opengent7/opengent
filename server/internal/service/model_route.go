@@ -30,7 +30,8 @@ var _ gateway.ModelRouteResolver = (*CredentialService)(nil)
 
 // ResolveModelRoute 实现 gateway.ModelRouteResolver（M6 L 阶段 1，plan §4.1 第 3–4 步）：在 caller 租户的作用域内按模型 slug
 // 读取已发布路由组的当前发布版本（不可变快照）；路由组不允许 caller 的项目时与不存在相同（ErrModelRouteNotFound）。成员按
-// 连接、目录条目与账户的当前状态过滤（每次请求查库，停用立即生效），并带上账户设置的调度限制；不返回任何凭据。
+// 连接、目录条目与账户的当前状态过滤（每次请求查库，停用立即生效），并带上账户设置的调度限制；连接的插件对租户不可用（租户
+// 停用或平台禁止）的成员记入 Skipped（带原因）。不返回任何凭据。
 func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gateway.Upstream, model string) (gateway.ModelRoute, error) {
 	var out gateway.ModelRoute
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
@@ -81,9 +82,19 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		if err != nil {
 			return err
 		}
+		plugins, err := gatewayPluginStates(ctx, q, tid)
+		if err != nil {
+			return err
+		}
 		usable := map[string]sqlc.ListModelRouteProvidersRow{}
+		skipped := map[string]gateway.SkippedMember{}
 		for _, p := range providers {
 			if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, caller.ProjectID) {
+				continue
+			}
+			// the plugin is disabled for the tenant or denied by the platform: no new requests through its connections
+			if reason := gatewayPluginReason(plugins, p.PluginKey); reason != "" {
+				skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: reason}
 				continue
 			}
 			usable[p.ID] = p
@@ -99,6 +110,10 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 			}
 		}
 		for _, m := range members {
+			if skip, ok := skipped[m.ProviderID]; ok {
+				out.Skipped = append(out.Skipped, skip)
+				continue
+			}
 			p, ok := usable[m.ProviderID]
 			entry, served := catalogServes(entries, m)
 			if !ok || !served {
@@ -216,6 +231,7 @@ var _ gateway.ModelConnectionResolver = (*CredentialService)(nil)
 
 // ModelConnectionProbe 实现 gateway.ModelConnectionResolver（连接测试 `:test`）：在租户作用域内读取连接的当前配置，与 `/m/` 使用
 // 同一组查询（ListModelRouteProviders / ListModelRouteAccounts）与同一个推理地址规则；自有供应商取第一个启用且有凭据的账户。
+// 插件对租户不可用时与连接停用相同（Active 为 false）。
 // 不返回凭据（由 Gateway 随后经 ModelCredential 解密）。
 func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, providerID string) (gateway.ModelConnectionProbe, error) {
 	var out gateway.ModelConnectionProbe
@@ -231,9 +247,15 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 			return gateway.ErrModelConnectionNotFound
 		}
 		p := rows[0]
+		plugins, err := gatewayPluginStates(ctx, q, tenantID)
+		if err != nil {
+			return err
+		}
 		out = gateway.ModelConnectionProbe{
 			PluginKey: p.PluginKey, External: p.ProviderKind == domain.GatewayKindExternal,
-			Active: p.Status == domain.GatewayStatusActive, Protocol: probeProtocol(p),
+			// a connection whose plugin is disabled for the tenant is not tested (as a disabled connection)
+			Active:   p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == "",
+			Protocol: probeProtocol(p),
 		}
 		if base, ok := gatewayBaseURL(p); ok {
 			out.BaseURL = base
