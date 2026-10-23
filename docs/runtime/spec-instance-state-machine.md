@@ -1,8 +1,8 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-22（D-079：重建数据保护的实例警告与 DATA_NOT_PROTECTED；同日M6 L：`instance.warning` 的 `no_model_route`）。此前 2026-10-21（M6 A2：实例事件 instance.warning）
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/service/instance_offboarding.go、server/internal/service/instance_upgrade.go、server/internal/service/runtime_rollout.go、server/internal/service/runtime_rollout_notify.go、server/internal/domain/runtime_rollout.go、server/internal/service/reclaim.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/lifecycle/warning.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql、server/internal/lifecycle/rebuild_protection.go
+> 最后核对：2026-10-23（自定义镜像 CI5：创建实例的镜像解析、`:upgrade` 换镜像与 `pending_image`、发布计划 `waiting_image`、拉黑回退标准镜像与 `custom_image_unavailable` 警告）。此前 2026-10-22（D-079：重建数据保护的实例警告与 DATA_NOT_PROTECTED；同日M6 L：`instance.warning` 的 `no_model_route`）。此前 2026-10-21（M6 A2：实例事件 instance.warning）
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/service/instance_offboarding.go、server/internal/service/instance_upgrade.go、server/internal/service/runtime_rollout.go、server/internal/service/runtime_rollout_notify.go、server/internal/domain/runtime_rollout.go、server/internal/service/reclaim.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/lifecycle/warning.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql、server/internal/lifecycle/rebuild_protection.go、server/internal/lifecycle/image.go、server/internal/service/instance_image.go、server/internal/domain/instance_image.go、server/internal/store/migrations/20261023210000_custom_image_instances.sql
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -44,16 +44,19 @@
 
 租户管理员通过现有租户 PATCH 接口设置维护窗口，按租户 `default_timezone` 解释。days 是窗口开始日（0 为星期日），start 为本地 HH:MM，duration_minutes 为 30–720 分钟的实际经过时长；开始时刻包含、结束时刻不包含，允许跨午夜和周边界，时区规则包含夏令时。省略字段保留配置，null 清除窗口。
 
-进度按实例记录 pending / upgrading / applied / failed。自动重启以记录的 operation_id 为准：操作成功且实例版本等于目标才记 applied，失败记 failed；等待下次启动的 pending 行在版本应用后记 applied。完成尝试不少于 3 次且 `failed / (applied + failed)` 达到阈值时，canary 自动暂停并通知超级管理员。暂停保留已登记版本和正在执行的操作；恢复后继续按累计失败率检查。promote 只允许增加灰度比例。cancel 停止继续调度，保留平台默认版本、已登记的待升级版本和已开始的操作。目标版本被拉黑时发布计划自动暂停。所有状态变化写审计。
+进度按实例记录 pending / waiting_image / upgrading / applied / failed。使用自定义镜像的实例（CI5）在目标版本上还没有该镜像已发布修订的可用构建时记为 waiting_image：不登记待升级版本、不计入失败率，并按需排队一次构建（`trigger = runtime_published`；构建服务关闭时只等待，最近一次构建失败时不重复排队，租户管理员已收到失败通知）；之后的检查发现构建成功时回到 pending 并照常登记、重启。自动重启以记录的 operation_id 为准：操作成功且实例版本等于目标才记 applied，失败记 failed；等待下次启动的 pending 行在版本应用后记 applied。完成尝试不少于 3 次且 `failed / (applied + failed)` 达到阈值时，canary 自动暂停并通知超级管理员。暂停保留已登记版本和正在执行的操作；恢复后继续按累计失败率检查。promote 只允许增加灰度比例。cancel 停止继续调度，保留平台默认版本、已登记的待升级版本和已开始的操作。目标版本被拉黑时发布计划自动暂停。所有状态变化写审计。
 
-非 canary 计划或灰度已达到 100% 的计划，在没有候选实例、没有 pending / upgrading 行时完成；未满 100% 的灰度保持开放，等待 promote。
+非 canary 计划或灰度已达到 100% 的计划，在没有候选实例、没有 pending / upgrading 行时完成（waiting_image 的实例仍是候选实例，计划等待它们）；未满 100% 的灰度保持开放，等待 promote。
 
-拉黑版本的修复独立于发布计划：稳定状态实例使用被拉黑的当前版本时，将待升级版本强制替换为可用的平台默认版本；运行实例满足同样的空闲、未钉住、无操作条件时自动重启，休眠或停止实例等下次启动。通知所有者（站内信，以及已配置 SMTP 时的邮件），按实例和被拉黑版本持久化去重。未配置可用默认版本时仍通知，不发起升级。
+拉黑版本的修复独立于发布计划：稳定状态实例使用被拉黑的当前版本时，将待升级版本强制替换为可用的平台默认版本；运行实例满足同样的空闲、未钉住、无操作条件时自动重启，休眠或停止实例等下次启动。通知所有者（站内信，以及已配置 SMTP 时的邮件），按实例和被拉黑版本持久化去重。未配置可用默认版本时仍通知，不发起升级。使用自定义镜像的实例（CI5，第 41 项）先等镜像在推荐版本上重建（`trigger = runtime_blocked`），期间不登记待升级版本；重建失败或被拒绝、构建服务不可用，或自第一次发现起 24 小时仍未就绪时，回退到推荐版本的**标准镜像**：`pending_image` 记为 `{"custom_image_id": null}` 并登记待升级版本，发出实例警告 `custom_image_unavailable`（`data.custom_image_id`、`runtime_version_id`、`reason` 为 `build_failed` / `build_timeout` / `build_service_unavailable`），给所有者发站内信并写审计 `fallbackCustomImage`，之后按上面的空闲条件重启。已回退的实例不再重复判断。
+
+Runtime 发布或拉黑触发的自动重建失败或被拒绝时，同一个周期任务给租户管理员发站内信（`custom_image.build_failed`，每个构建一次）。Runtime 版本 `:publish` 时，为所有 `auto_rebuild` 且已发布的自定义镜像在平台设置的每个架构上排队构建（已有成功或进行中构建的跳过；构建服务开启时）。
 
 ## 异步操作
 
 - `POST /instances`、`:start`、`:stop`、`:hibernate`、`:wake`、`:restart`、`:keep-awake`、`:retry`、`:snapshot`、`:rebuild`、`DELETE /instances/{id}` 返回 `202` 与 `{instance, operation}`；`:undelete`、对休眠实例的 `:stop`、对运行中实例或 `hours=0` 的 `:keep-awake` 同步完成，操作状态直接为 `succeeded`。进度用 `GET /operations/{id}` 查询或订阅事件流（`pending → running → succeeded | failed`）。
 - `:upgrade`（M5 V1）把实例换到已发布的 Runtime 版本（默认为平台默认版本），先写入 `pending_runtime_version_id`：运行中的实例以重启操作立即生效（`202`），休眠或停止的实例返回 `200`、没有操作，下次启动时生效。控制器在下发 Ensure 前把待生效版本写入 `runtime_version_id` 与镜像，Provider 发现镜像变化后重建容器、Pod 或单元，持久卷不变；待生效版本此时已被拉黑时保留原版本。
+- `:upgrade` 可以同时换镜像（自定义镜像 CI5）：`custom_image_id` 为镜像 ID 或 null（换回平台标准镜像），写入 `pending_image`；项目不允许成员选择时只有项目管理员与租户管理员能换到其他镜像。使用自定义镜像时（换镜像或保持当前镜像），镜像已发布修订在目标版本与实例架构上必须有成功的构建，否则 `409 IMAGE_NOT_READY`（`details.build_status`）。控制器下发 Ensure 前（`lifecycle.ApplyPending`）合并待生效的版本与镜像：自定义镜像解析为"已发布修订 × 目标版本 × 架构"的最近成功构建，写入 `image`、`custom_image_id`、`custom_image_build_id`；还没有可用构建时（例如构建被回收）保留当前版本与镜像，待生效标记不清除。镜像发布新修订时，使用该镜像的实例（镜像验证实例除外）被记上 `pending_image`，下次启动换到新修订的构建（on-next-start；when-idle 未实现）。归档实例恢复时同样重新解析。指定版本的 `:rebuild` 对自定义镜像实例同样要求该版本上有构建。
 - 同一实例同时只有一个进行中的操作（`operations` 的部分唯一索引）；冲突返回 `OPERATION_IN_PROGRESS`。
 - 除返回一次性凭据的创建租户、节点注册令牌、实例 `:connect` 与 Gateway 票据接口外，认证写操作支持 24 小时 `Idempotency-Key`，键绑定调用者、租户、方法、路径与请求体。完全相同的请求返回已保存的响应；实例生命周期操作返回第一次创建的 Operation，并对重放写审计。不同请求复用同一键返回 `409`；通用写请求重放时若调用者角色快照已变化，也返回 `409`（`authorization_changed`），不重放旧权限下的响应。通用写请求在处理崩溃或响应保存失败后保留 pending 预约，后续重试返回 `409`，调用方应查询资源的实际结果；预约在 24 小时后过期。实例生命周期的 Operation 与请求指纹在同一业务事务中保存。
 - 一次性凭据接口不缓存响应；即使带相同 `Idempotency-Key` 也重新执行，仍按业务规则检查冲突，不能靠重试找回初始密码或已签发令牌。
@@ -77,7 +80,7 @@
 ## 事件流（D-026）
 
 - `GET /events/stream`（SSE）推送当前租户中调用者可见实例的变化：`scope=mine`（默认）只有自己的实例，`scope=tenant` 与实例列表的可见范围一致。事件类型 `instance.updated`（状态、期望状态、节点、失败原因、钉住、保持唤醒、删除期限、名称变化时）与 `operation.updated`（操作创建、阶段或状态变化时），`data` 为摘要 JSON。
-- `instance.warning`（M6 A2）：实例照常启动但有需要注意的情况，由控制面在配置阶段经 `og_emit_event` 写入（`lifecycle.EmitInstanceWarning`）。`data` 为 `{code, agent, protocol?, reason?, version?, message?}`：`acp_agent_unavailable`（租户启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing` / `not_configured`）、`acp_install_failed`（实例内安装失败，`message` 为简短原因）、`no_model_route`（M6 L：租户策略 `instance_model_gateway` 开启时该 Agent 没有模型；`protocol` 为 `anthropic` / `responses` / `chat`，`reason` 为 `no_route_group`（项目没有该协议可用的已发布路由组）或 `gateway_unavailable`（部署未开启模型网关或 Runtime 不支持），`message` 为提示管理员发布路由组的固定英文文案；内置的 Claude Code、Codex 每次生成实例配置时判断，ACP Agent 在租户启用且 Runtime 支持时判断）。重建的数据保护（D-079）另有 `rebuild_from_earlier_snapshot`（无法读取当前数据，从更早快照恢复到新卷，原卷保留待人工找回）与 `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷不动），字段见 `spec-snapshots.md`。不含密钥与会话内容。
+- `instance.warning`（M6 A2）：实例照常启动但有需要注意的情况，由控制面在配置阶段经 `og_emit_event` 写入（`lifecycle.EmitInstanceWarning`）。`data` 为 `{code, agent, protocol?, reason?, version?, message?}`：`acp_agent_unavailable`（租户启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing` / `not_configured`）、`acp_install_failed`（实例内安装失败，`message` 为简短原因）、`custom_image_unavailable`（CI5：见上文"拉黑版本的修复"）、`no_model_route`（M6 L：租户策略 `instance_model_gateway` 开启时该 Agent 没有模型；`protocol` 为 `anthropic` / `responses` / `chat`，`reason` 为 `no_route_group`（项目没有该协议可用的已发布路由组）或 `gateway_unavailable`（部署未开启模型网关或 Runtime 不支持），`message` 为提示管理员发布路由组的固定英文文案；内置的 Claude Code、Codex 每次生成实例配置时判断，ACP Agent 在租户启用且 Runtime 支持时判断）。重建的数据保护（D-079）另有 `rebuild_from_earlier_snapshot`（无法读取当前数据，从更早快照恢复到新卷，原卷保留待人工找回）与 `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷不动），字段见 `spec-snapshots.md`。不含密钥与会话内容。
 - 事件由数据库触发器在实例与操作变化时写入 `instance_events` 并在提交时 `pg_notify('og_events')`，控制面经 LISTEN 分发；只有提交的变化才会推送，任何代码路径都不会漏发。
 - 事件 `id` 单调递增；断线后用 `Last-Event-ID`（或 `last_event_id`）续传。保留 24 小时；续传位置已被清理或积压超过 1000 条时先发送 `resync`，客户端应重新拉取列表。空闲时每 15 秒发送心跳注释。
 - 订阅者处理过慢或与数据库的监听连接中断时，服务端结束该连接，客户端重连续传。

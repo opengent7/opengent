@@ -325,6 +325,7 @@ type CustomImageBuild struct {
 	ScannedAt          pgtype.Timestamptz
 	SourceBuildID      pgtype.Text
 	ImageTag           string
+	FailureNotifiedAt  pgtype.Timestamptz
 }
 
 type CustomImageBuildLog struct {

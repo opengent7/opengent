@@ -2633,6 +2633,18 @@ func (r *ProjectsResource) List(ctx context.Context, params *gen.ListProjectsPar
 	return resp.JSON200, nil
 }
 
+// ListImages 调用 listProjectImages（GET /projects/{project}/images）。
+func (r *ProjectsResource) ListImages(ctx context.Context, project string, reqEditors ...gen.RequestEditorFn) (*gen.ProjectImageList, error) {
+	resp, err := r.c.raw.ListProjectImagesWithResponse(ctx, project, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListMembers 调用 listProjectMembers（GET /projects/{project}/members）。
 func (r *ProjectsResource) ListMembers(ctx context.Context, project gen.ProjectPath, reqEditors ...gen.RequestEditorFn) (*struct {
 	Items []gen.ProjectMember `json:"items"`
@@ -3987,6 +3999,7 @@ var operationTable = map[string]struct {
 	"listPlatformProjects":                   {"GET", "/platform/projects", false},
 	"listPlatformUsers":                      {"GET", "/platform/users", false},
 	"listPoolGrants":                         {"GET", "/pool-grants", false},
+	"listProjectImages":                      {"GET", "/projects/{project}/images", false},
 	"listProjectMembers":                     {"GET", "/projects/{project}/members", false},
 	"listProjects":                           {"GET", "/projects", false},
 	"listRuntimeRollouts":                    {"GET", "/runtime-rollouts", false},

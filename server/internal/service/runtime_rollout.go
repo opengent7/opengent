@@ -30,6 +30,15 @@ type RuntimeRolloutService struct {
 	notifier *notify.Notifier
 	audit    *audit.Recorder
 	logger   *slog.Logger
+	// buildEnabled 与 enqueueBuild 由 SetImageBuilds 注入（构建服务开启时）：使用自定义镜像的实例在目标版本上没有构建时
+	// 排队构建（CI5）。
+	buildEnabled bool
+	enqueueBuild func(context.Context) error
+}
+
+// SetImageBuilds 开启系统触发的自定义镜像构建（Runtime 发布后的自动重建、发布计划与拉黑升级时按需构建）。
+func (s *RuntimeRolloutService) SetImageBuilds(enabled bool, enqueue func(context.Context) error) {
+	s.buildEnabled, s.enqueueBuild = enabled, enqueue
 }
 
 // NewRuntimeRolloutService creates the rollout service; no provider-specific upgrade path is needed.
@@ -273,6 +282,9 @@ func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error 
 	if err := s.sweepBlocked(ctx, now); err != nil {
 		return err
 	}
+	if err := s.notifyFailedAutoBuilds(ctx, now); err != nil {
+		return err
+	}
 	var r sqlc.RuntimeRollout
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
@@ -389,11 +401,36 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rolloutID string, c
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err == nil && tracked.Status != "pending" {
+		untracked := errors.Is(err, pgx.ErrNoRows)
+		if !untracked && tracked.Status != "pending" && tracked.Status != "waiting_image" {
 			return nil
 		}
-		if inst.PendingRuntimeVersionID.Valid && (inst.PendingRuntimeVersionID.String != r.RuntimeVersionID || errors.Is(err, pgx.ErrNoRows)) {
+		if inst.PendingRuntimeVersionID.Valid && (inst.PendingRuntimeVersionID.String != r.RuntimeVersionID || untracked) {
 			return nil
+		}
+		if !inst.PendingRuntimeVersionID.Valid && inst.CustomImageID.Valid {
+			// 自定义镜像在目标版本上还没有可用构建：记为 waiting_image 并按需排队构建，不设置待生效版本；构建成功后继续（CI5）。
+			ready, err := s.imageReady(ctx, q, inst, r.RuntimeVersionID, false, time.Time{}, now)
+			if err != nil {
+				return err
+			}
+			if !ready {
+				if untracked {
+					if err := q.TrackWaitingRuntimeRolloutInstance(ctx, sqlc.TrackWaitingRuntimeRolloutInstanceParams{TenantID: inst.TenantID, RolloutID: r.ID, InstanceID: inst.ID}); err != nil {
+						return err
+					}
+					return s.audit.Record(ctx, q, audit.Entry{
+						TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "waitRuntimeRolloutImage", ResourceType: "instance", ResourceID: inst.ID,
+						Params: map[string]any{"rollout_id": r.ID, "runtime_version_id": r.RuntimeVersionID, "custom_image_id": inst.CustomImageID.String},
+					})
+				}
+				return nil
+			}
+			if !untracked && tracked.Status == "waiting_image" {
+				if _, err := q.ResumeWaitingRuntimeRolloutInstance(ctx, sqlc.ResumeWaitingRuntimeRolloutInstanceParams{TenantID: inst.TenantID, RolloutID: r.ID, InstanceID: inst.ID}); err != nil {
+					return err
+				}
+			}
 		}
 		if !inst.PendingRuntimeVersionID.Valid {
 			if _, err := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: text(r.RuntimeVersionID)}); err != nil {

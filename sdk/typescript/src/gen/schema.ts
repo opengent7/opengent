@@ -1280,6 +1280,34 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{project}/images": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        project: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 项目可选的镜像
+     * @description 项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
+     *     本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
+     *     （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+     *     错误码：`NOT_FOUND`（项目不可见）。
+     */
+    get: operations["listProjectImages"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{project}/members": {
     parameters: {
       query?: never;
@@ -2941,6 +2969,11 @@ export interface paths {
      *     错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
      *     `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
      *     以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
+     *     自定义镜像（plan-custom-images.md 3.2、3.3）：按 `custom_image_id` → 项目默认 → 租户默认 → 平台标准镜像选择；使用自定义
+     *     镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
+     *     都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
+     *     （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
+     *     运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
      */
     post: operations["createInstance"];
     delete?: never;
@@ -3146,8 +3179,11 @@ export interface paths {
      * @description 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
      *     运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
      *     （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
-     *     错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
-     *     当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+     *     可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
+     *     目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
+     *     `PERMISSION_DENIED`。
+     *     错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
+     *     （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
      */
     post: operations["upgradeInstance"];
     delete?: never;
@@ -6408,6 +6444,8 @@ export interface components {
        * @description 处于 `deleting` 时，删除宽限期到期的时间（之后清除全部租户数据）
        */
       delete_after?: string;
+      /** @description 租户默认镜像（自定义镜像，plan-custom-images.md 3.2）；未设置时省略，实例在没有项目默认镜像时使用平台标准镜像 */
+      default_custom_image_id?: string;
       plan_id: string;
       /** @enum {string} */
       default_locale: "zh-CN" | "en-US";
@@ -6751,6 +6789,11 @@ export interface components {
       default_timezone?: string;
       /** @description 省略时不修改，null 清除窗口 */
       maintenance_window?: components["schemas"]["MaintenanceWindow"] | null;
+      /**
+       * @description 租户默认镜像：已发布、未弃用的租户公用镜像（租户管理员）。省略时不修改，null 清除。项目自用镜像、未发布或已弃用的
+       *     镜像返回 `INVALID_ARGUMENT`（`details.reason`），不存在的镜像返回 `NOT_FOUND`。
+       */
+      default_custom_image_id?: string | null;
     };
     Project: {
       id: string;
@@ -6776,10 +6819,21 @@ export interface components {
        * @enum {string}
        */
       my_role?: "project_admin" | "project_member";
+      /** @description 项目默认镜像（自定义镜像，plan-custom-images.md 3.2）；未设置时省略 */
+      default_custom_image_id?: string;
+      /** @description 项目成员能否在创建实例与 `:upgrade` 时选择镜像（项目管理员与租户管理员总是可以） */
+      member_image_choice?: boolean;
     };
     ProjectUpdate: {
       name?: string;
       description?: string;
+      /**
+       * @description 项目默认镜像：对本项目可用、已发布且未弃用的自定义镜像。省略时不修改，null 清除。不可选时 `INVALID_ARGUMENT`
+       *     （`details.reason`：`not_published`、`deprecated`、`not_available_to_project`），不存在时 `NOT_FOUND`。
+       */
+      default_custom_image_id?: string | null;
+      /** @description 是否允许项目成员选择镜像 */
+      member_image_choice?: boolean;
     };
     ProjectList: {
       items: components["schemas"]["Project"][];
@@ -7251,6 +7305,11 @@ export interface components {
     RuntimeRolloutProgress: {
       /** Format: int64 */
       pending: number;
+      /**
+       * Format: int64
+       * @description 使用自定义镜像、等待镜像在目标版本上构建完成的实例数（不计入失败率，构建成功后继续）
+       */
+      waiting_image?: number;
       /** Format: int64 */
       upgrading: number;
       /** Format: int64 */
@@ -7892,6 +7951,11 @@ export interface components {
       runtime_version_id: string;
       /** @description 待生效的 Runtime 版本（`:upgrade` 后，休眠或停止的实例下次启动时生效） */
       pending_runtime_version_id?: string;
+      /** @description 实例使用的自定义镜像；使用平台标准镜像时省略 */
+      custom_image_id?: string;
+      /** @description 实例使用的自定义镜像构建（按 digest 固定的产物）；使用平台标准镜像时省略 */
+      custom_image_build_id?: string;
+      pending_image?: components["schemas"]["PendingInstanceImage"];
       /** @description 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY` */
       status_reason: string;
       status_message: string;
@@ -7931,6 +7995,14 @@ export interface components {
       created_at: string;
       /** Format: date-time */
       updated_at: string;
+    };
+    /**
+     * @description 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
+     *     自定义镜像在目标 Runtime 版本上还没有可用构建时保留当前版本与镜像，变更继续待生效。
+     */
+    PendingInstanceImage: {
+      /** @description 目标自定义镜像；null 表示换回平台标准镜像 */
+      custom_image_id: string | null;
     };
     KeepAwakeRequest: {
       /** @description 保持唤醒的小时数；0 表示取消 */
@@ -8058,6 +8130,11 @@ export interface components {
       instance_class?: string;
       /** @description 指定机器（必须是项目可用的机器）；省略时由调度器选择 */
       target_id?: string;
+      /**
+       * @description 选择自定义镜像（项目允许成员选择时；项目管理员与租户管理员总是可以）。省略时依次使用项目默认镜像、租户默认镜像，
+       *     都没有（或已不可选）时使用平台标准镜像（plan-custom-images.md 3.2）。
+       */
+      custom_image_id?: string;
       /** @description 绑定的密钥（规则同 `setInstanceSecretBindings`） */
       secret_ids?: string[];
     };
@@ -8524,6 +8601,11 @@ export interface components {
     UpgradeInstanceRequest: {
       /** @description 目标版本的 ID 或版本号；省略时为平台默认版本 */
       runtime_version_id?: string;
+      /**
+       * @description 换镜像（自定义镜像 CI5）：自定义镜像 ID，null 表示换回平台标准镜像，省略表示不换。与 Runtime 版本一起记为待生效，
+       *     持久卷不变。
+       */
+      custom_image_id?: string | null;
     };
     UpgradeInstanceResponse: {
       instance: components["schemas"]["Instance"];
@@ -9783,6 +9865,30 @@ export interface components {
       expires_in: number;
       /** Format: date-time */
       issued_at: string;
+    };
+    ProjectImage: {
+      id: string;
+      key: string;
+      name: string;
+      description: string;
+      /** @enum {string} */
+      scope: "tenant" | "project";
+      published_revision: number;
+    };
+    ProjectImageList: {
+      items: components["schemas"]["ProjectImage"][];
+      /** @description 配置的项目默认镜像（可能已不可选）；未设置时省略 */
+      project_default_custom_image_id?: string;
+      /** @description 配置的租户默认镜像（可能已不可选或对本项目不可用）；未设置时省略 */
+      tenant_default_custom_image_id?: string;
+      effective_default: {
+        /** @description 省略表示平台标准镜像 */
+        custom_image_id?: string;
+        /** @enum {string} */
+        source: "project_default" | "tenant_default" | "standard";
+      };
+      member_image_choice: boolean;
+      can_choose: boolean;
     };
     CustomImage: {
       id: string;
@@ -12638,6 +12744,54 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  listProjectImages: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        project: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 可选的镜像 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "cim_01jb0000000000000000000000",
+           *           "key": "java-21",
+           *           "name": "Java 21",
+           *           "description": "JDK 21 与 Maven",
+           *           "scope": "tenant",
+           *           "published_revision": 3
+           *         }
+           *       ],
+           *       "project_default_custom_image_id": "cim_01jb0000000000000000000000",
+           *       "effective_default": {
+           *         "custom_image_id": "cim_01jb0000000000000000000000",
+           *         "source": "project_default"
+           *       },
+           *       "member_image_choice": true,
+           *       "can_choose": true
+           *     }
+           */
+          "application/json": components["schemas"]["ProjectImageList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   listProjectMembers: {

@@ -160,3 +160,23 @@ func TestCanInstance(t *testing.T) {
 		}
 	}
 }
+
+func TestCanChooseCustomImage(t *testing.T) {
+	tests := []struct {
+		principal, role string
+		choice          bool
+		want            outcome
+	}{
+		{"member", ProjectMember, true, allow},
+		{"member", ProjectMember, false, forbid},
+		{"member", ProjectAdmin, false, allow},
+		{"tenant_admin", "", false, allow},
+		{"member", "", true, notFound},
+		{"outsider", "", true, notFound},
+	}
+	for _, tc := range tests {
+		if got := outcomeOf(CanChooseCustomImage(principals[tc.principal], tc.role, tc.choice)); got != tc.want {
+			t.Errorf("%s+%q choice=%v: got %s, want %s", tc.principal, tc.role, tc.choice, got, tc.want)
+		}
+	}
+}

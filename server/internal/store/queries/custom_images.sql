@@ -297,3 +297,82 @@ LIMIT sqlc.arg('max_rows');
 -- name: SetImageBuildTag :exec
 UPDATE custom_image_builds SET image_tag = sqlc.arg('image_tag'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- ---------- 实例接入与 Runtime 升级（CI5，plan-custom-images.md 3.2、3.3） ----------
+
+-- name: ListResolvableImageBuilds :many
+-- 修订的成功构建及其 Runtime 版本（实例解析镜像）：只含 published / deprecated 的 Runtime，由 domain.PickImageBuild 选择。
+SELECT b.id, b.runtime_version_id, b.platform, b.image_ref, b.finished_at,
+       rv.status AS runtime_status, rv.created_at AS runtime_created_at
+FROM custom_image_builds b
+JOIN runtime_versions rv ON rv.id = b.runtime_version_id
+WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.custom_image_id = sqlc.arg('custom_image_id') AND b.revision = sqlc.arg('revision')
+  AND b.status = 'succeeded' AND b.image_ref <> '' AND rv.status IN ('published', 'deprecated')
+ORDER BY b.finished_at DESC NULLS LAST, b.id DESC;
+
+-- name: GetLatestImageBuildFor :one
+-- 修订在某个 Runtime 版本与架构上最近一次构建（判断是否在进行、是否失败）。
+SELECT * FROM custom_image_builds
+WHERE tenant_id = sqlc.arg('tenant_id') AND custom_image_id = sqlc.arg('custom_image_id') AND revision = sqlc.arg('revision')
+  AND runtime_version_id = sqlc.arg('runtime_version_id') AND platform = sqlc.arg('platform')
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: QueueImageBuild :one
+-- 系统触发的构建（Runtime 发布、发布计划等待、Runtime 拉黑）：同一（镜像、修订、Runtime、架构）已有进行中的构建时不重复
+-- 排队（得到 no rows）。
+INSERT INTO custom_image_builds (
+    id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, created_by
+) VALUES (
+    sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.narg('project_id'), sqlc.arg('custom_image_id'), sqlc.arg('revision'),
+    sqlc.arg('runtime_version_id'), sqlc.arg('base_image_ref'), sqlc.arg('platform'), sqlc.arg('trigger'), sqlc.narg('created_by')
+)
+ON CONFLICT (custom_image_id, revision, runtime_version_id, platform)
+    WHERE status IN ('queued', 'preparing', 'building', 'scanning', 'publishing', 'verifying') DO NOTHING
+RETURNING *;
+
+-- name: ListAutoRebuildImages :many
+-- 平台作用域：随 Runtime 发布自动重建的镜像（有已发布修订；弃用的镜像仍被已有实例使用，同样重建）。
+SELECT * FROM custom_images WHERE auto_rebuild AND published_revision IS NOT NULL ORDER BY tenant_id, id;
+
+-- name: MarkImageInstancesForRevision :execrows
+-- 修订发布后，使用该镜像的实例在下次启动时换到新修订的构建（plan 3.3"修订变更"，on-next-start）。已有待生效镜像变更的
+-- 实例与镜像验证实例不变。
+UPDATE agent_instances i SET pending_image = jsonb_build_object('custom_image_id', i.custom_image_id), updated_at = now()
+WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.custom_image_id = sqlc.arg('custom_image_id') AND i.pending_image IS NULL
+  AND i.state <> 'purged'
+  AND NOT EXISTS (SELECT 1 FROM runtime_verifications v WHERE v.tenant_id = i.tenant_id AND v.instance_id = i.id);
+
+-- name: ListTenantImageDefaults :one
+-- 租户默认镜像与项目的默认镜像、成员是否可选（创建实例时解析）。
+SELECT t.default_custom_image_id AS tenant_default, p.default_custom_image_id AS project_default, p.member_image_choice
+FROM tenants t JOIN projects p ON p.tenant_id = t.id
+WHERE t.id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('project_id');
+
+-- name: SetProjectImageSettings :one
+-- 项目默认镜像与是否允许成员选择（set_default 为假时不改默认镜像）。
+UPDATE projects
+SET default_custom_image_id = CASE WHEN sqlc.arg('set_default')::boolean THEN sqlc.narg('default_custom_image_id')::text
+                                   ELSE default_custom_image_id END,
+    member_image_choice = coalesce(sqlc.narg('member_image_choice'), member_image_choice),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: SetTenantDefaultCustomImage :exec
+UPDATE tenants SET default_custom_image_id = sqlc.narg('custom_image_id'), updated_at = now() WHERE id = sqlc.arg('id');
+
+-- name: ListUnnotifiedFailedAutoBuilds :many
+-- 平台作用域：失败或被拒绝、还没有通知租户管理员的自动重建（Runtime 发布或拉黑触发）。
+SELECT b.id, b.tenant_id, b.custom_image_id, b.revision, b.runtime_version_id, b.platform, b.status, b.error_code,
+       i.name AS image_name, rv.version AS runtime_version
+FROM custom_image_builds b
+JOIN custom_images i ON i.id = b.custom_image_id
+JOIN runtime_versions rv ON rv.id = b.runtime_version_id
+WHERE b.failure_notified_at IS NULL AND b.trigger IN ('runtime_published', 'runtime_blocked') AND b.status IN ('failed', 'rejected')
+ORDER BY b.finished_at, b.id
+LIMIT 100;
+
+-- name: MarkImageBuildFailureNotified :execrows
+UPDATE custom_image_builds SET failure_notified_at = now()
+WHERE tenant_id = $1 AND id = $2 AND failure_notified_at IS NULL;

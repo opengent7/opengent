@@ -27,6 +27,10 @@ func (a *API) UpdateTenant(ctx context.Context, req gen.UpdateTenantRequestObjec
 		return nil, errInvalidBody
 	}
 	in := service.TenantUpdate{Name: req.Body.Name, DefaultTimezone: req.Body.DefaultTimezone, MaintenanceWindow: req.Body.MaintenanceWindow}
+	var err error
+	if in.DefaultCustomImageID, err = nullableID(req.Body.DefaultCustomImageId, "default_custom_image_id"); err != nil {
+		return nil, err
+	}
 	if req.Body.DefaultLocale != nil {
 		l := string(*req.Body.DefaultLocale)
 		in.DefaultLocale = &l
@@ -166,7 +170,7 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 			AllowMcpEndpoint:        &v.SecurityPolicy.AllowMCPEndpoint,
 			InstanceModelGateway:    &v.SecurityPolicy.InstanceModelGateway,
 		},
-		DeleteAfter: timePtr(t.DeleteAfter),
+		DeleteAfter: timePtr(t.DeleteAfter), DefaultCustomImageId: optString(t.DefaultCustomImageID.String),
 	}
 }
 

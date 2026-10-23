@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -22,8 +23,10 @@ type UpgradeResult struct {
 	Operation *sqlc.Operation
 }
 
-// Upgrade 把实例升级到指定的已发布 Runtime 版本（为空时为平台默认版本）（需求文档 §5.2.1 `:upgrade`、§9.6，M5 V1）。
-func (s *InstanceService) Upgrade(ctx context.Context, instanceID, runtimeVersionID, idempotencyKey string) (*UpgradeResult, error) {
+// Upgrade 把实例升级到指定的已发布 Runtime 版本（为空时为平台默认版本）（需求文档 §5.2.1 `:upgrade`、§9.6，M5 V1），
+// 并可同时换镜像（自定义镜像 CI5，plan 3.2）：in.SetImage 时换到 in.CustomImageID（空串为平台标准镜像）。自定义镜像必须在
+// 目标版本上有可用构建（否则 IMAGE_NOT_READY）。版本与镜像都记为待生效，下次启动（运行中的实例立即重启）时生效，持久卷不变。
+func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in UpgradeInput, idempotencyKey string) (*UpgradeResult, error) {
 	if err := validIdempotencyKey(idempotencyKey); err != nil {
 		return nil, err
 	}
@@ -38,13 +41,13 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID, runtimeVersio
 			return err
 		}
 		var rv sqlc.RuntimeVersion
-		if runtimeVersionID == "" {
+		if in.RuntimeVersionID == "" {
 			rv, err = q.GetDefaultRuntimeVersion(ctx)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNoDefaultRuntime
 			}
 		} else {
-			rv, err = q.GetRuntimeVersion(ctx, runtimeVersionID)
+			rv, err = q.GetRuntimeVersion(ctx, in.RuntimeVersionID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errs.NotFound("runtime version")
 			}
@@ -55,17 +58,37 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID, runtimeVersio
 		if rv.Status != domain.RuntimePublished {
 			return invalidArgument("runtime_version_id", fmt.Errorf("runtime version %s is %s, not published", rv.Version, rv.Status))
 		}
-		if rv.ID == inst.RuntimeVersionID {
+		if !in.SetImage && rv.ID == inst.RuntimeVersionID {
 			return errs.New(errs.CodeInvalidState, "the instance already runs this runtime version").
 				WithDetails(map[string]any{"runtime_version_id": rv.ID})
 		}
+		target, same, err := upgradeImage(ctx, q, p, inst, in, rv)
+		if err != nil {
+			return err
+		}
+		if same {
+			return errs.New(errs.CodeInvalidState, "the instance already runs this runtime version and image").
+				WithDetails(map[string]any{"runtime_version_id": rv.ID, "custom_image_id": target})
+		}
+		pendingRuntime := pgtype.Text{}
+		if rv.ID != inst.RuntimeVersionID {
+			pendingRuntime = text(rv.ID)
+		}
 		if inst, err = q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{
-			RuntimeVersionID: text(rv.ID), TenantID: inst.TenantID, ID: inst.ID,
+			RuntimeVersionID: pendingRuntime, TenantID: inst.TenantID, ID: inst.ID,
 		}); err != nil {
 			return err
 		}
-		out = &UpgradeResult{Instance: inst}
 		params := map[string]any{"from": inst.RuntimeVersionID, "to": rv.ID, "version": rv.Version}
+		if in.SetImage {
+			if inst, err = q.SetPendingImage(ctx, sqlc.SetPendingImageParams{
+				TenantID: inst.TenantID, ID: inst.ID, PendingImage: domain.MarshalPendingImage(target),
+			}); err != nil {
+				return err
+			}
+			params["from_custom_image_id"], params["custom_image_id"] = inst.CustomImageID.String, target
+		}
+		out = &UpgradeResult{Instance: inst}
 		if inst.State == string(domain.StateRunning) {
 			op, cur, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestart, domain.StateRestarting,
 				lifecycle.Actor{UserID: p.UserID}, idempotencyKey)

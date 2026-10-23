@@ -245,7 +245,9 @@ type CreateInstanceInput struct {
 	SecretIDs []string
 	// OwnerID 是实例的归属成员：服务账号调用时必填（M5 A2），用户调用时只能为空或本人。
 	OwnerID string
-	// customImage 让实例使用自定义镜像的构建产物（只供镜像验证使用，CI4；成员的选择在 CI5）。
+	// CustomImageID 是成员显式选择的自定义镜像（CI5）；为空时按项目默认 → 租户默认 → 平台标准镜像解析。
+	CustomImageID string
+	// customImage 让实例直接使用指定的构建产物（镜像验证，CI4），跳过解析。
 	customImage *instanceCustomImage
 }
 
@@ -281,7 +283,8 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 	fingerprint := idempotencyFingerprint(struct {
 		Name, ProjectID, InstanceClass, TargetID, OwnerID string
 		SecretIDs                                         []string
-	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs})
+		CustomImageID                                     string `json:",omitempty"`
+	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		return s.createInTx(ctx, q, tx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, p, in, ownerID, "", lifecycle.Actor{UserID: p.UserID}, name, fingerprint, &out)
@@ -905,6 +908,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 	}
 	class := classResources(cls)
 	var targetID pgtype.Text
+	targetType := ""
 	if in.TargetID != "" {
 		targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
 			TenantID: sc.TenantID, ProjectIds: []string{project.ID}, TargetID: text(in.TargetID),
@@ -918,7 +922,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 		if !domain.TargetTypeAllowed(cls.AllowedTargetTypes, targets[0].Type) {
 			return invalidArgument("target_id", domain.ErrTargetTypeNotAllowed)
 		}
-		targetID = text(in.TargetID)
+		targetID, targetType = text(in.TargetID), targets[0].Type
 	}
 	var rv sqlc.RuntimeVersion
 	if runtimeID == "" {
@@ -935,6 +939,18 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 	if err != nil {
 		return err
 	}
+	// 自定义镜像（CI5）：成员选择 → 项目默认 → 租户默认 → 标准镜像；构建决定实例的 Runtime 版本。平台验证指定了
+	// Runtime 版本（runtimeID）与构建，不参与解析。
+	var resolved createImageResult
+	if in.customImage == nil && runtimeID == "" {
+		if resolved, err = resolveCreateImage(ctx, q, p, role, project, in.CustomImageID, in.TargetID, rv); err != nil {
+			return err
+		}
+		if resolved.image != nil && targetType != "" && !domain.TargetSupportsCustomImage(targetType) {
+			return errs.New(errs.CodeInvalidArgument, "the target cannot run custom images").
+				WithDetails(map[string]any{"field": "target_id", "reason": "custom_image_unsupported"})
+		}
+	}
 	if err := s.checkQuota(ctx, q, project, ownerID, class, true); err != nil {
 		return err
 	}
@@ -950,6 +966,9 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 	}
 	if ci := in.customImage; ci != nil {
 		create.Image, create.CustomImageID, create.CustomImageBuildID = ci.ImageRef, text(ci.CustomImageID), text(ci.BuildID)
+	} else if ci := resolved.image; ci != nil {
+		create.Image, create.CustomImageID, create.CustomImageBuildID = ci.ImageRef, text(ci.CustomImageID), text(ci.BuildID)
+		create.RuntimeVersionID = resolved.runtimeID
 	}
 	inst, err := q.CreateInstance(ctx, create)
 	if isUniqueViolation(err) {
@@ -976,8 +995,17 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 		TenantID: sc.TenantID, Action: "createInstance", ResourceType: "instance", ResourceID: inst.ID,
 		Params: map[string]any{
 			"name": name, "project_id": project.ID, "instance_class": class.Key, "target_id": in.TargetID,
-			"runtime_version_id": rv.ID, "operation_id": op.ID, "secret_ids": in.SecretIDs, "owner_id": ownerID,
+			"runtime_version_id": inst.RuntimeVersionID, "operation_id": op.ID, "secret_ids": in.SecretIDs, "owner_id": ownerID,
 		},
+	}
+	if inst.CustomImageID.Valid {
+		entry.Params["custom_image_id"], entry.Params["custom_image_build_id"] = inst.CustomImageID.String, inst.CustomImageBuildID.String
+	}
+	if resolved.selection.Source != "" {
+		entry.Params["image_source"] = resolved.selection.Source
+		if len(resolved.selection.Skipped) > 0 {
+			entry.Params["skipped_default_images"] = skippedParams(resolved.selection.Skipped)
+		}
 	}
 	if actor.System {
 		entry.ActorType, entry.ActorID = audit.ActorSystem, "runtime-verification"

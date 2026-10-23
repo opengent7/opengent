@@ -328,6 +328,18 @@ other = "实例 Runtime 版本已被拉黑"
 [mail.runtime_blocked.body]
 other = "实例 {{.Instance}} 使用的 Runtime {{.Version}} 已被拉黑。平台将在实例空闲时升级；停止或休眠的实例在下次启动时生效。 {{.URL}}"
 
+[notification.custom_image_unavailable.title]
+other = "实例将改用标准镜像"
+
+[notification.custom_image_unavailable.body]
+other = "实例 {{.Instance}} 使用的 Runtime 已被拉黑，自定义镜像 {{.Image}} 未能在推荐版本 {{.Version}} 上及时构建。实例将在下次启动时改用该版本的平台标准镜像，镜像中额外安装的工具不再可用；持久卷中的数据不受影响。镜像重新构建并发布后，可通过升级换回自定义镜像。"
+
+[notification.custom_image_build_failed.title]
+other = "自定义镜像自动重建失败"
+
+[notification.custom_image_build_failed.body]
+other = "自定义镜像 {{.Image}}（修订 {{.Revision}}）在 Runtime {{.Version}} 上的自动重建失败。使用该镜像的实例会继续使用当前版本，Runtime 发布计划等待重建成功；请查看构建日志并修正后重新构建。"
+
 [notification.runtime_rollout_paused.title]
 other = "Runtime 发布计划已自动暂停"
 

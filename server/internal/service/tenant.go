@@ -195,6 +195,8 @@ type TenantUpdate struct {
 	DefaultLocale     *string
 	DefaultTimezone   *string
 	MaintenanceWindow []byte
+	// DefaultCustomImageID 是租户默认镜像（自定义镜像 CI5，只能是已发布的租户公用镜像）：nil 不修改，指向空串表示清除。
+	DefaultCustomImageID *string
 }
 
 // Update 修改当前租户（租户管理员）。
@@ -247,6 +249,18 @@ func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (*TenantVie
 		}
 		if _, err := q.UpdateTenant(ctx, arg); err != nil {
 			return err
+		}
+		if in.DefaultCustomImageID != nil {
+			id := *in.DefaultCustomImageID
+			if id != "" {
+				if err := checkDefaultImage(ctx, q, sc.TenantID, "", id, "default_custom_image_id"); err != nil {
+					return err
+				}
+			}
+			if err := q.SetTenantDefaultCustomImage(ctx, sqlc.SetTenantDefaultCustomImageParams{ID: sc.TenantID, CustomImageID: optText(id)}); err != nil {
+				return err
+			}
+			changed["default_custom_image_id"] = id
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateTenant", ResourceType: "tenant", ResourceID: sc.TenantID, Params: changed,

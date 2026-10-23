@@ -328,6 +328,18 @@ other = "Instance Runtime version blocked"
 [mail.runtime_blocked.body]
 other = "Runtime {{.Version}} used by instance {{.Instance}} has been blocked. The platform will upgrade the instance when idle; stopped or hibernated instances upgrade on their next start. {{.URL}}"
 
+[notification.custom_image_unavailable.title]
+other = "Instance will switch to the standard image"
+
+[notification.custom_image_unavailable.body]
+other = "The Runtime used by instance {{.Instance}} has been blocked, and custom image {{.Image}} could not be built in time for the recommended version {{.Version}}. On its next start the instance switches to the platform standard image of that version, so tools added by the custom image are no longer available; data on persistent volumes is not affected. After the image is rebuilt and published, you can switch back with an upgrade."
+
+[notification.custom_image_build_failed.title]
+other = "Automatic custom image rebuild failed"
+
+[notification.custom_image_build_failed.body]
+other = "The automatic rebuild of custom image {{.Image}} (revision {{.Revision}}) on Runtime {{.Version}} failed. Instances using the image keep their current version and Runtime rollouts wait until a rebuild succeeds; check the build log, fix the image and build it again."
+
 [notification.runtime_rollout_paused.title]
 other = "Runtime rollout automatically paused"
 

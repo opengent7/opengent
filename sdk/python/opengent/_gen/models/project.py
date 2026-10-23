@@ -38,6 +38,8 @@ class Project:
             instance_count (int): 项目实例数，不含已清除的实例
             my_role (Union[Unset, ProjectMyRole]): 调用者在该项目中的角色（项目列表与详情返回）；不是项目成员（例如只以租户管理员身份可见）时缺省。Admin Web
                 据此决定项目管理员可见的项目（需求文档 §10.1）。
+            default_custom_image_id (Union[Unset, str]): 项目默认镜像（自定义镜像，plan-custom-images.md 3.2）；未设置时省略
+            member_image_choice (Union[Unset, bool]): 项目成员能否在创建实例与 `:upgrade` 时选择镜像（项目管理员与租户管理员总是可以）
      """
 
     id: str
@@ -49,6 +51,8 @@ class Project:
     member_count: int
     instance_count: int
     my_role: Union[Unset, ProjectMyRole] = UNSET
+    default_custom_image_id: Union[Unset, str] = UNSET
+    member_image_choice: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -77,6 +81,10 @@ class Project:
             my_role = self.my_role.value
 
 
+        default_custom_image_id = self.default_custom_image_id
+
+        member_image_choice = self.member_image_choice
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -92,6 +100,10 @@ class Project:
         })
         if my_role is not UNSET:
             field_dict["my_role"] = my_role
+        if default_custom_image_id is not UNSET:
+            field_dict["default_custom_image_id"] = default_custom_image_id
+        if member_image_choice is not UNSET:
+            field_dict["member_image_choice"] = member_image_choice
 
         return field_dict
 
@@ -132,6 +144,10 @@ class Project:
 
 
 
+        default_custom_image_id = d.pop("default_custom_image_id", UNSET)
+
+        member_image_choice = d.pop("member_image_choice", UNSET)
+
         project = cls(
             id=id,
             slug=slug,
@@ -142,6 +158,8 @@ class Project:
             member_count=member_count,
             instance_count=instance_count,
             my_role=my_role,
+            default_custom_image_id=default_custom_image_id,
+            member_image_choice=member_image_choice,
         )
 
 

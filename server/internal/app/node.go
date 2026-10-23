@@ -258,6 +258,9 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	}
 	usage := &nodeagent.UsageReporter{Source: prov, Send: tun.Send, Logger: logger.With("component", "volume-usage")}
 	go usage.Run(ctx)
+	// 不再使用的租户镜像（自定义镜像构建产物）按 LRU 回收（CI5）。
+	images := &nodeagent.ImageReclaimer{Source: prov, Logger: logger.With("component", "image-gc")}
+	go images.Run(ctx)
 	logger.Info("node agent started", "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
 	err = tun.Run(ctx)
 	agent.Wait()
@@ -318,6 +321,9 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 	go collector.Run(ctx)
 	usage := &nodeagent.UsageReporter{Source: prov, Send: tun.Send, Logger: logger.With("component", "volume-usage")}
 	go usage.Run(ctx)
+	// 不再被实例单元引用的展平 rootfs 满 24 小时后删除（CI5）。
+	images := &nodeagent.ImageReclaimer{Source: prov, Logger: logger.With("component", "image-gc")}
+	go images.Run(ctx)
 	logger.Info("node agent started", "mode", ModeSSH, "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
 	err = tun.Run(ctx)
 	agent.Wait()

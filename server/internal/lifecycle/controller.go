@@ -760,6 +760,15 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			pool[n.ID] = true
 			nodes = append(nodes, sqlc.ListSchedulableNodesRow(n))
 		}
+		// 使用自定义镜像的实例只调度到与构建架构相同的节点（构建按架构分别产出，CI5 架构过滤）。
+		imageArch := ""
+		if inst.CustomImageBuildID.Valid {
+			platform, err := q.GetImageBuildPlatform(ctx, sqlc.GetImageBuildPlatformParams{TenantID: inst.TenantID, ID: inst.CustomImageBuildID.String})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			imageArch = domain.PlatformArch(platform)
+		}
 		cands := make([]domain.NodeCandidate, 0, len(nodes))
 		now := timeNow()
 		for _, n := range nodes {
@@ -781,6 +790,9 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 				cand.AllocatedMemory -= inst.MemoryBytes
 			}
 			if rt := runtimes[n.TargetID]; rt != "" && !slices.Contains(n.SandboxRuntimes, rt) {
+				cand.Ready = false
+			}
+			if imageArch != "" && n.Arch != "" && n.Arch != imageArch {
 				cand.Ready = false
 			}
 			cands = append(cands, cand)
@@ -902,15 +914,17 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 		}
 		allowCreateData = true
 	}
-	// 待生效的 Runtime 版本（:upgrade，M5 V1）在正常启动前写入实例；Provider 发现镜像变化后重建，持久卷不变。
+	// 待生效的 Runtime 版本（:upgrade，M5 V1）与镜像变更（自定义镜像 CI5）在正常启动前写入实例；Provider 发现镜像变化
+	// 后重建，持久卷不变。自定义镜像在目标版本上还没有可用构建时保留当前版本与镜像（待生效标记不清除）。
 	// 快照前的临时启动不换版本。
-	if sendPhase == phaseEnsure && inst.PendingRuntimeVersionID.Valid {
+	if sendPhase == phaseEnsure && (inst.PendingRuntimeVersionID.Valid || len(inst.PendingImage) > 0) {
+		var res PendingResult
 		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-			cur, err := q.ApplyPendingRuntime(ctx, sqlc.ApplyPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
+			cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 			if err != nil {
+				return err
+			}
+			if cur, res, err = ApplyPending(ctx, q, cur); err != nil {
 				return err
 			}
 			inst = cur
@@ -918,7 +932,13 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 		}); err != nil {
 			return next{}, fmt.Errorf("apply pending runtime of %s: %w", inst.ID, err)
 		}
-		c.o.Logger.InfoContext(ctx, "instance runtime upgraded", "instance_id", inst.ID, "runtime_version_id", inst.RuntimeVersionID)
+		if res.Waiting {
+			c.o.Logger.InfoContext(ctx, "custom image not ready for the pending change; keeping the current image", "instance_id", inst.ID,
+				"runtime_version_id", inst.RuntimeVersionID, "pending_runtime_version_id", inst.PendingRuntimeVersionID.String)
+		} else {
+			c.o.Logger.InfoContext(ctx, "instance runtime upgraded", "instance_id", inst.ID, "runtime_version_id", inst.RuntimeVersionID,
+				"custom_image_id", inst.CustomImageID.String, "custom_image_build_id", inst.CustomImageBuildID.String)
+		}
 	}
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		env := map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID}

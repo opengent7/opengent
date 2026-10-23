@@ -51,6 +51,7 @@ class Tenant:
             security_policy (TenantSecurityPolicy):
             created_at (datetime.datetime):
             delete_after (Union[Unset, datetime.datetime]): 处于 `deleting` 时，删除宽限期到期的时间（之后清除全部租户数据）
+            default_custom_image_id (Union[Unset, str]): 租户默认镜像（自定义镜像，plan-custom-images.md 3.2）；未设置时省略，实例在没有项目默认镜像时使用平台标准镜像
             maintenance_window (Union['MaintenanceWindow', None, Unset]): null 表示未配置维护窗口
      """
 
@@ -67,6 +68,7 @@ class Tenant:
     security_policy: 'TenantSecurityPolicy'
     created_at: datetime.datetime
     delete_after: Union[Unset, datetime.datetime] = UNSET
+    default_custom_image_id: Union[Unset, str] = UNSET
     maintenance_window: Union['MaintenanceWindow', None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -107,6 +109,8 @@ class Tenant:
         if not isinstance(self.delete_after, Unset):
             delete_after = self.delete_after.isoformat()
 
+        default_custom_image_id = self.default_custom_image_id
+
         maintenance_window: Union[None, Unset, dict[str, Any]]
         if isinstance(self.maintenance_window, Unset):
             maintenance_window = UNSET
@@ -134,6 +138,8 @@ class Tenant:
         })
         if delete_after is not UNSET:
             field_dict["delete_after"] = delete_after
+        if default_custom_image_id is not UNSET:
+            field_dict["default_custom_image_id"] = default_custom_image_id
         if maintenance_window is not UNSET:
             field_dict["maintenance_window"] = maintenance_window
 
@@ -203,6 +209,8 @@ class Tenant:
 
 
 
+        default_custom_image_id = d.pop("default_custom_image_id", UNSET)
+
         def _parse_maintenance_window(data: object) -> Union['MaintenanceWindow', None, Unset]:
             if data is None:
                 return data
@@ -237,6 +245,7 @@ class Tenant:
             security_policy=security_policy,
             created_at=created_at,
             delete_after=delete_after,
+            default_custom_image_id=default_custom_image_id,
             maintenance_window=maintenance_window,
         )
 

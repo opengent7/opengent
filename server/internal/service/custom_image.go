@@ -102,16 +102,25 @@ func (s *CustomImageService) withAccess(ctx context.Context, fn func(q *sqlc.Que
 		return err
 	}
 	return s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		a := imageAccess{tenantID: sc.TenantID, p: p, tenantAdmin: authz.CanTenant(p, authz.CustomImageManage) == nil, roles: map[string]string{}}
-		rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: p.UserID})
+		a, err := newImageAccess(ctx, q, sc.TenantID, p)
 		if err != nil {
 			return err
 		}
-		for _, r := range rows {
-			a.roles[r.ProjectID] = r.Role
-		}
 		return fn(q, a)
 	})
+}
+
+// newImageAccess 读取调用者的项目角色。
+func newImageAccess(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (imageAccess, error) {
+	a := imageAccess{tenantID: tenantID, p: p, tenantAdmin: authz.CanTenant(p, authz.CustomImageManage) == nil, roles: map[string]string{}}
+	rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: tenantID, UserID: p.UserID})
+	if err != nil {
+		return a, err
+	}
+	for _, r := range rows {
+		a.roles[r.ProjectID] = r.Role
+	}
+	return a, nil
 }
 
 // availableTo 报告镜像能否被项目使用：项目自用镜像只属于自己的项目；租户公用镜像按可用项目（空表示全部）。

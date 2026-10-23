@@ -96,6 +96,6 @@ func runtimeRolloutDTO(v service.RuntimeRolloutView) gen.RuntimeRollout {
 	r, p := v.Rollout, v.Progress
 	return gen.RuntimeRollout{
 		Id: r.ID, RuntimeVersionId: r.RuntimeVersionID, Strategy: gen.RuntimeRolloutStrategy(r.Strategy), CanaryPercent: int(r.CanaryPercent), FailureThresholdPercent: int(r.FailureThresholdPercent), Status: gen.RuntimeRolloutStatus(r.Status), PauseReason: r.PauseReason, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
-		Progress: gen.RuntimeRolloutProgress{Pending: p.Pending, Upgrading: p.Upgrading, Applied: p.Applied, Failed: p.Failed, RemainingEligible: v.RemainingEligible},
+		Progress: gen.RuntimeRolloutProgress{Pending: p.Pending, WaitingImage: &p.WaitingImage, Upgrading: p.Upgrading, Applied: p.Applied, Failed: p.Failed, RemainingEligible: v.RemainingEligible},
 	}
 }

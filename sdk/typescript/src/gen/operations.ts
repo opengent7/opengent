@@ -777,6 +777,11 @@ export const operations = {
     delete: { method: "delete", path: "/projects/{project}", operationId: "deleteProject" },
     get: { method: "get", path: "/projects/{project}", operationId: "getProject" },
     list: { method: "get", path: "/projects", operationId: "listProjects" },
+    listImages: {
+      method: "get",
+      path: "/projects/{project}/images",
+      operationId: "listProjectImages",
+    },
     listMembers: {
       method: "get",
       path: "/projects/{project}/members",

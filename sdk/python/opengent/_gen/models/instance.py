@@ -22,6 +22,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
   from ..models.instance_resources import InstanceResources
+  from ..models.pending_instance_image import PendingInstanceImage
 
 
 
@@ -52,6 +53,11 @@ class Instance:
             target_id (Union[Unset, str]):
             node_id (Union[Unset, str]):
             pending_runtime_version_id (Union[Unset, str]): 待生效的 Runtime 版本（`:upgrade` 后，休眠或停止的实例下次启动时生效）
+            custom_image_id (Union[Unset, str]): 实例使用的自定义镜像；使用平台标准镜像时省略
+            custom_image_build_id (Union[Unset, str]): 实例使用的自定义镜像构建（按 digest 固定的产物）；使用平台标准镜像时省略
+            pending_image (Union[Unset, PendingInstanceImage]): 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime
+                被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
+                自定义镜像在目标 Runtime 版本上还没有可用构建时保留当前版本与镜像，变更继续待生效。
             delete_after (Union[Unset, datetime.datetime]): 处于 `delete_pending` 时，宽限期到期的时间
             keep_awake_until (Union[Unset, datetime.datetime]): 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
             last_active_at (Union[Unset, datetime.datetime]): 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
@@ -78,6 +84,9 @@ class Instance:
     target_id: Union[Unset, str] = UNSET
     node_id: Union[Unset, str] = UNSET
     pending_runtime_version_id: Union[Unset, str] = UNSET
+    custom_image_id: Union[Unset, str] = UNSET
+    custom_image_build_id: Union[Unset, str] = UNSET
+    pending_image: Union[Unset, 'PendingInstanceImage'] = UNSET
     delete_after: Union[Unset, datetime.datetime] = UNSET
     keep_awake_until: Union[Unset, datetime.datetime] = UNSET
     last_active_at: Union[Unset, datetime.datetime] = UNSET
@@ -92,6 +101,7 @@ class Instance:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.instance_resources import InstanceResources
+        from ..models.pending_instance_image import PendingInstanceImage
         id = self.id
 
         project_id = self.project_id
@@ -125,6 +135,14 @@ class Instance:
         node_id = self.node_id
 
         pending_runtime_version_id = self.pending_runtime_version_id
+
+        custom_image_id = self.custom_image_id
+
+        custom_image_build_id = self.custom_image_build_id
+
+        pending_image: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.pending_image, Unset):
+            pending_image = self.pending_image.to_dict()
 
         delete_after: Union[Unset, str] = UNSET
         if not isinstance(self.delete_after, Unset):
@@ -175,6 +193,12 @@ class Instance:
             field_dict["node_id"] = node_id
         if pending_runtime_version_id is not UNSET:
             field_dict["pending_runtime_version_id"] = pending_runtime_version_id
+        if custom_image_id is not UNSET:
+            field_dict["custom_image_id"] = custom_image_id
+        if custom_image_build_id is not UNSET:
+            field_dict["custom_image_build_id"] = custom_image_build_id
+        if pending_image is not UNSET:
+            field_dict["pending_image"] = pending_image
         if delete_after is not UNSET:
             field_dict["delete_after"] = delete_after
         if keep_awake_until is not UNSET:
@@ -195,6 +219,7 @@ class Instance:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.instance_resources import InstanceResources
+        from ..models.pending_instance_image import PendingInstanceImage
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -244,6 +269,20 @@ class Instance:
         node_id = d.pop("node_id", UNSET)
 
         pending_runtime_version_id = d.pop("pending_runtime_version_id", UNSET)
+
+        custom_image_id = d.pop("custom_image_id", UNSET)
+
+        custom_image_build_id = d.pop("custom_image_build_id", UNSET)
+
+        _pending_image = d.pop("pending_image", UNSET)
+        pending_image: Union[Unset, PendingInstanceImage]
+        if isinstance(_pending_image,  Unset):
+            pending_image = UNSET
+        else:
+            pending_image = PendingInstanceImage.from_dict(_pending_image)
+
+
+
 
         _delete_after = d.pop("delete_after", UNSET)
         delete_after: Union[Unset, datetime.datetime]
@@ -323,6 +362,9 @@ class Instance:
             target_id=target_id,
             node_id=node_id,
             pending_runtime_version_id=pending_runtime_version_id,
+            custom_image_id=custom_image_id,
+            custom_image_build_id=custom_image_build_id,
+            pending_image=pending_image,
             delete_after=delete_after,
             keep_awake_until=keep_awake_until,
             last_active_at=last_active_at,
