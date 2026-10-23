@@ -12,6 +12,11 @@ import (
 // 权限问题，重试不会成功，只影响使用自定义镜像的实例（自定义镜像 CI2）。
 const CodeRegistrySecretForbidden = "REGISTRY_SECRET_FORBIDDEN"
 
+// CodeImagePrepareFailed 是沙箱平台为自定义镜像准备镜像 / snapshot / 模板失败时回报的错误前缀（M7-8：Vercel 的 VCR 同步、
+// Daytona 的镜像仓库登记与 snapshot、E2B / CubeSandbox 的模板构建）：控制器按次数重试，用完后以同名原因使实例失败，
+// 消息带平台给出的原因（例如平台仓库不可达、凭据被拒绝）。
+const CodeImagePrepareFailed = "IMAGE_PREPARE_FAILED"
+
 // CodeDataNotProtected 是 Provider 拒绝删除未备份的持久数据时的错误前缀（经异步回报的错误文本以它开头）。
 const CodeDataNotProtected = "DATA_NOT_PROTECTED"
 
@@ -72,7 +77,13 @@ type RegistryAuth struct {
 	Token    string
 	Username string
 	Password string
+	// Scope 是机器人凭据能拉取的租户仓库前缀 <server>/<namespace>/t-<租户>（不带末尾斜杠；只在机器人凭据上填写）。沙箱
+	// 驱动据此把平台仓库登记到平台账号中（Daytona 按镜像名前缀匹配仓库条目，M7-8），只对该租户的镜像生效。
+	Scope string
 }
+
+// Robot 报告凭据是否为机器人凭据（用户名 + 密码）。沙箱驱动只把机器人凭据交给平台（短期令牌只给节点）。
+func (a *RegistryAuth) Robot() bool { return a != nil && a.Username != "" && a.Password != "" }
 
 // String 只输出仓库地址与凭据形式，避免日志中出现令牌或密码。
 func (a *RegistryAuth) String() string {
@@ -149,7 +160,8 @@ type Capabilities struct {
 	Exec        bool
 	PortPreview bool
 	// CustomImage 表示能以平台签发的凭据拉取平台仓库中的租户镜像（自定义镜像，plan 第十节）：节点型目标（Docker、SSH、
-	// K8s）为 true；沙箱平台在核对各平台的私有仓库拉取之前为 false（CI7）。调度侧口径见 domain.TargetSupportsCustomImage。
+	// K8s）为 true（调度侧口径见 domain.TargetSupportsCustomImage）；沙箱目标按驱动声明（M7-8：vercel、daytona、e2b、
+	// opensandbox 为 true），调度器按目标的能力（sandbox.CapabilitiesFor）过滤。
 	CustomImage bool
 }
 

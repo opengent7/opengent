@@ -127,7 +127,8 @@ def sync_detailed(
     （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
     可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
     目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-    `PERMISSION_DENIED`。
+    `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+    沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
     错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
     （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 
@@ -176,7 +177,8 @@ def sync(
     （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
     可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
     目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-    `PERMISSION_DENIED`。
+    `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+    沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
     错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
     （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 
@@ -220,7 +222,8 @@ async def asyncio_detailed(
     （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
     可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
     目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-    `PERMISSION_DENIED`。
+    `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+    沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
     错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
     （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 
@@ -269,7 +272,8 @@ async def asyncio(
     （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
     可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
     目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-    `PERMISSION_DENIED`。
+    `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+    沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
     错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
     （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 

@@ -57,6 +57,13 @@ type RegistryService struct {
 	signer *registry.Signer
 	client *registry.Client
 	logger *slog.Logger
+	// templates 删除已回收构建在沙箱目标上留下的模板（M7-8，TargetService.SweepSandboxTemplates）；为空时不清理。
+	templates func(ctx context.Context, now time.Time) error
+}
+
+// SetSandboxTemplateCleaner 设置回收后清理沙箱目标上模板的函数（应用组装时注入）。
+func (s *RegistryService) SetSandboxTemplateCleaner(fn func(ctx context.Context, now time.Time) error) {
+	s.templates = fn
 }
 
 // NewRegistryService 创建 RegistryService。cfg.Enabled 为 false 时 signer 可以为 nil（token 接口返回 503，实例不带
@@ -169,7 +176,9 @@ func parseBasic(h string) (user, pass string, ok bool) {
 }
 
 // PullAuthForInstance 返回实例镜像的拉取凭据（生命周期控制器每次下发 Ensure 前调用）：镜像不在平台仓库时返回 nil；
-// 镜像在其他租户的仓库时返回错误。凭据形式按目标类型：Docker / SSH 为单仓库短期令牌，K8s 与沙箱平台为机器人凭据。
+// 镜像在其他租户的仓库时返回错误。凭据形式按目标类型：Docker / SSH 为单仓库短期令牌，K8s 与沙箱平台为机器人凭据（沙箱
+// 平台的用法见各驱动：Vercel 只在控制面使用，Daytona 登记为组织的镜像仓库，E2B / CubeSandbox 随模板构建请求，OpenSandbox
+// 随创建请求的 image.auth；M7-8）。
 func (s *RegistryService) PullAuthForInstance(ctx context.Context, inst sqlc.AgentInstance) (*provider.RegistryAuth, error) {
 	if !s.Enabled() {
 		return nil, nil
@@ -210,7 +219,14 @@ func (s *RegistryService) PullAuthForInstance(ctx context.Context, inst sqlc.Age
 		if err != nil {
 			return nil, err
 		}
-		return &provider.RegistryAuth{Server: s.cfg.Host, Username: user, Password: pass}, nil
+		prefix, err := domain.RegistryTenantPrefix(s.cfg.Namespace, inst.TenantID)
+		if err != nil {
+			return nil, err
+		}
+		// Scope：沙箱平台按前缀把凭据关联到该租户的镜像（Daytona 的组织镜像仓库条目，M7-8）。
+		return &provider.RegistryAuth{
+			Server: s.cfg.Host, Username: user, Password: pass, Scope: s.cfg.Host + "/" + strings.TrimSuffix(prefix, "/"),
+		}, nil
 	}
 }
 
@@ -417,6 +433,12 @@ func (s *RegistryService) SweepImageGC(ctx context.Context, now time.Time) error
 	for _, b := range due {
 		if err := s.pruneBuild(ctx, b, cutoff); err != nil {
 			s.logger.WarnContext(ctx, "prune custom image build", "tenant_id", b.TenantID, "build_id", b.ID, "error", err)
+		}
+	}
+	if s.templates != nil {
+		// 已回收构建在沙箱目标上的模板 / snapshot / 镜像副本（M7-8）：失败只记录，下一次回收任务重试。
+		if err := s.templates(ctx, now); err != nil {
+			s.logger.WarnContext(ctx, "clean up sandbox templates of pruned builds", "error", err)
 		}
 	}
 	return nil

@@ -204,6 +204,7 @@ type Querier interface {
 	DeleteOIDCVerificationsForSubject(ctx context.Context, arg DeleteOIDCVerificationsForSubjectParams) error
 	DeletePoolGrant(ctx context.Context, id string) (TargetPoolGrant, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
+	DeleteSandboxTemplate(ctx context.Context, arg DeleteSandboxTemplateParams) (int64, error)
 	DeleteSecret(ctx context.Context, arg DeleteSecretParams) (int64, error)
 	DeleteSkill(ctx context.Context, arg DeleteSkillParams) (int64, error)
 	DeleteSnapshot(ctx context.Context, arg DeleteSnapshotParams) error
@@ -647,6 +648,9 @@ type Querier interface {
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error)
 	ListPrunableImageBuilds(ctx context.Context, arg ListPrunableImageBuildsParams) ([]ListPrunableImageBuildsRow, error)
+	// 自定义镜像的构建被回收后仍留在沙箱目标上的模板（M7-8，plan-custom-images 5.3）：镜像引用只属于已回收（pruned）的构建。
+	// 上一次删除失败（error 以 cleanup: 开头）的记录在 retry_before 之后才再次尝试。跨租户，只在平台作用域中调用。
+	ListPrunedSandboxTemplates(ctx context.Context, arg ListPrunedSandboxTemplatesParams) ([]ListPrunedSandboxTemplatesRow, error)
 	// ---------- 构建流水线（CI3，plan-custom-images.md 第四节） ----------
 	// 平台作用域的派发任务：排队中的构建，按创建顺序（跨租户；每租户并发由调用方按 CountActiveImageBuildsByTenant 限制）。
 	ListQueuedImageBuilds(ctx context.Context, maxRows int32) ([]CustomImageBuild, error)
@@ -789,6 +793,8 @@ type Querier interface {
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
 	MarkRuntimeRolloutUpgrading(ctx context.Context, arg MarkRuntimeRolloutUpgradingParams) error
+	// 删除平台上的模板失败或模板仍被使用（M7-8）：记录原因（机器详情显示），之后按 retry_before 重试。
+	MarkSandboxTemplateCleanupFailed(ctx context.Context, arg MarkSandboxTemplateCleanupFailedParams) error
 	MarkTenantDeleting(ctx context.Context, arg MarkTenantDeletingParams) (Tenant, error)
 	// 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error

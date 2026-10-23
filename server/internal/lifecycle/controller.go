@@ -66,9 +66,14 @@ const (
 	ReasonInstanceClassDeleted  = "INSTANCE_CLASS_DELETED"
 	// ReasonRegistrySecretForbidden：K8s 集群内组件不能写入实例命名空间的 og-registry 拉取 Secret（见 provider.CodeRegistrySecretForbidden）。
 	ReasonRegistrySecretForbidden = provider.CodeRegistrySecretForbidden
+	// ReasonImagePrepareFailed：沙箱平台为实例镜像准备镜像副本 / snapshot / 模板失败（见 provider.CodeImagePrepareFailed）。
+	ReasonImagePrepareFailed = provider.CodeImagePrepareFailed
 )
 
 var errInstanceClassDeleted = errors.New("instance class deleted")
+
+// errNoCustomImageSandbox 表示自有机器没有容量，而可用的沙箱目标都不能运行实例的自定义镜像（驱动不支持或架构不同，M7-8）。
+var errNoCustomImageSandbox = fmt.Errorf("%w: no sandbox target can run this custom image", domain.ErrNoCapacity)
 
 // ErrIdentityUnconfigured 表示平台没有配置实例注册所需的地址与 CA，无法签发实例证书的引导令牌。
 var ErrIdentityUnconfigured = errors.New("instance identity bootstrap is not configured")
@@ -112,6 +117,9 @@ type Options struct {
 	// SandboxLimits 返回沙箱目标上单个实例的资源上限（M7-1：驱动声明与校验读到的账号上限，sandbox.Router.LimitsFor）；
 	// 为空时不按上限过滤。t 不含 API Key。
 	SandboxLimits func(t sandbox.Target, checked *provider.ResourceLimits) provider.ResourceLimits
+	// SandboxCapabilities 返回沙箱目标的能力（M7-8：sandbox.Router.CapabilitiesOf）：使用自定义镜像的实例只调度到
+	// CustomImage 为 true 的沙箱目标。为空时自定义镜像不调度到沙箱目标。t 不含 API Key。
+	SandboxCapabilities func(t sandbox.Target) provider.Capabilities
 	// TunnelBootstrap 签发实例证书的引导环境变量（一次性令牌与注册服务地址，§8.8.3；M2 V1）；tunnel 为 true 时
 	// （access=instance-tunnel）还包含 Tunnel Hub 地址与建立实例主动隧道的标记。每次下发 Ensure 签发一个新令牌；为空时
 	// 没有节点的目标无法启动，节点型目标没有实例证书。平台未配置注册地址时返回 ErrIdentityUnconfigured。
@@ -737,8 +745,9 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if !classDeleted && !domain.TargetTypeAllowed(class.AllowedTargetTypes, t.Type) {
 				continue
 			}
-			// 使用自定义镜像的实例只调度到能以平台凭据拉取租户镜像的目标（Capabilities.CustomImage，CI2）。
-			if inst.CustomImageID.Valid && !domain.TargetSupportsCustomImage(t.Type) {
+			// 使用自定义镜像的实例只调度到能以平台凭据拉取租户镜像的目标（Capabilities.CustomImage，CI2）；沙箱目标按驱动的
+			// 能力与架构在 pickSandbox 中过滤（M7-8）。
+			if inst.CustomImageID.Valid && t.Type != "sandbox" && !domain.TargetSupportsCustomImage(t.Type) {
 				continue
 			}
 			level := domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel)
@@ -836,7 +845,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if !errors.Is(err, domain.ErrNoCapacity) || len(sandboxIDs) == 0 {
 				return err
 			}
-			if chosen.TargetID, err = c.pickSandbox(ctx, q, inst, sandboxIDs); err != nil {
+			if chosen.TargetID, err = c.pickSandbox(ctx, q, inst, sandboxIDs, imageArch); err != nil {
 				return err
 			}
 		}
@@ -863,6 +872,10 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
 		return err
 	})
+	if errors.Is(err, errNoCustomImageSandbox) {
+		return c.fail(ctx, op, inst, ReasonNoCapacity,
+			"no available node has enough free capacity for this instance, and no available sandbox target can run its custom image (the driver does not support custom images or the image architecture differs)")
+	}
 	var limitsErr *domain.SandboxLimitsError
 	if errors.As(err, &limitsErr) {
 		// 自有机器没有容量，可用的沙箱目标又都容不下这个规格（M7-1）：原因码不变，消息写明超出的上限。
@@ -881,8 +894,9 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 	return proceed, nil
 }
 
-// pickSandbox 在沙箱目标中选择凭据健康、未达并发限额的一个（M2 U5）。实例自身已占用的名额不计入。
-func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetIDs []string) (string, error) {
+// pickSandbox 在沙箱目标中选择凭据健康、未达并发限额的一个（M2 U5）。实例自身已占用的名额不计入。使用自定义镜像的实例
+// 只考虑能运行自定义镜像、且架构与构建相同的目标（M7-8，imageArch 为构建的架构，标准镜像为空）。
+func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetIDs []string, imageArch string) (string, error) {
 	rows, err := q.ListSchedulableSandboxTargets(ctx, sqlc.ListSchedulableSandboxTargetsParams{
 		RunningStates: domain.RunningStates(), TenantID: inst.TenantID, TargetIds: targetIDs,
 	})
@@ -892,19 +906,31 @@ func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc
 	self := slices.Contains(domain.RunningStates(), inst.State)
 	cands := make([]domain.SandboxCandidate, 0, len(rows))
 	for _, r := range rows {
+		opts := map[string]string{}
+		_ = json.Unmarshal(r.Options, &opts)
+		st := sandbox.Target{ID: r.TargetID, TenantID: inst.TenantID, Driver: r.Driver, Hosting: r.Hosting, Options: opts}
+		if inst.CustomImageID.Valid {
+			if c.o.SandboxCapabilities == nil || !c.o.SandboxCapabilities(st).CustomImage {
+				continue
+			}
+			if imageArch != "" && imageArch != sandbox.ImageArch {
+				continue
+			}
+		}
 		cand := domain.SandboxCandidate{TargetID: r.TargetID, Healthy: r.Healthy, MaxConcurrency: int64(r.MaxConcurrency), Running: r.Running}
 		if self && inst.TargetID.Valid && inst.TargetID.String == r.TargetID {
 			cand.Running--
 		}
 		if c.o.SandboxLimits != nil {
-			opts := map[string]string{}
-			_ = json.Unmarshal(r.Options, &opts)
 			var check provider.SandboxCheck
 			_ = json.Unmarshal(r.CheckResult, &check)
-			l := c.o.SandboxLimits(sandbox.Target{ID: r.TargetID, TenantID: inst.TenantID, Driver: r.Driver, Hosting: r.Hosting, Options: opts}, check.Limits)
+			l := c.o.SandboxLimits(st, check.Limits)
 			cand.Limits = domain.SandboxLimits{MaxCPUMillis: l.MaxCPUMillis, MaxMemoryBytes: l.MaxMemoryBytes, MaxDiskBytes: l.MaxDiskBytes}
 		}
 		cands = append(cands, cand)
+	}
+	if len(cands) == 0 && len(rows) > 0 && inst.CustomImageID.Valid {
+		return "", errNoCustomImageSandbox
 	}
 	return domain.PickSandboxTarget(cands, domain.SandboxSpec{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes})
 }
@@ -1115,6 +1141,11 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		// 消息中带有修复方法（重新执行 RBAC 清单）。只发生在使用自定义镜像的实例上。
 		if (retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure) && nodeErrorCode(op.NodeError) == provider.CodeRegistrySecretForbidden {
 			return c.fail(ctx, op, inst, ReasonRegistrySecretForbidden, op.NodeError)
+		}
+		// 沙箱平台准备镜像失败（M7-8：VCR 同步、镜像仓库登记、snapshot / 模板构建）：可能是暂时的，按次数重试，用完后以
+		// 明确的原因失败。
+		if nodeErrorCode(op.NodeError) == provider.CodeImagePrepareFailed {
+			return c.retryOrFail(ctx, op, inst, retryPhase, ReasonImagePrepareFailed, op.NodeError)
 		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, op.NodeError)
 	}

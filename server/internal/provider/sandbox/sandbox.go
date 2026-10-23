@@ -176,6 +176,29 @@ type TemplatePreparer interface {
 	Prepare(ctx context.Context, t Target, image string, res provider.Resources) error
 }
 
+// TemplateRemover 由为镜像在平台上留下模板 / snapshot / 镜像副本的驱动实现（M7-8）：自定义镜像的构建被回收（pruned）后，
+// 控制面删除它在各沙箱目标上的模板（plan-custom-images 5.3"E2B 模板随构建回收删除"）。仍有沙箱依赖该模板时返回
+// ErrTemplateInUse（不删除，之后重试）；模板已不存在时视为成功。
+type TemplateRemover interface {
+	RemoveTemplate(ctx context.Context, t Target, tpl Template) error
+}
+
+// ErrTemplateInUse 表示模板仍被平台上的沙箱使用（例如由旧构建创建、尚未重建的暂停沙箱），暂不删除。
+var ErrTemplateInUse = errors.New("the template is still used by sandboxes on the platform")
+
+// ImageArch 是沙箱平台运行的镜像架构（M7-8）：Vercel、Daytona、E2B 只运行 linux/amd64，OpenSandbox 与 CubeSandbox 的
+// 部署也按 amd64 处理。使用按单一架构构建的自定义镜像的实例只调度到架构相同的沙箱目标（与节点的架构过滤相同）。
+const ImageArch = "amd64"
+
+// ImagePrepareError 把驱动准备镜像（VCR 同步、镜像仓库登记、snapshot / 模板构建）的失败标记为
+// provider.CodeImagePrepareFailed：控制器按次数重试，用完后以该原因使实例失败，消息带平台给出的原因。
+func ImagePrepareError(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", provider.CodeImagePrepareFailed, err)
+}
+
 // Renewer 由单次运行时长有上限的平台实现（E2B）：控制面在到期前定期续期运行中的沙箱。
 type Renewer interface {
 	Renew(ctx context.Context, t Target, inst provider.Instance) error
@@ -222,9 +245,18 @@ func (r *Router) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, UserIsolation: true, Nodes: false,
-		// 私有仓库拉取在 CI7 核对各平台后再开放（plan-custom-images 第十节）。
+		// 能否运行自定义镜像因驱动而异（M7-8），按目标判断（CapabilitiesOf / CapabilitiesFor）。
 		CustomImage: false,
 	}
+}
+
+// CapabilitiesOf 返回目标的能力（调度过滤用；t 不需要 API Key）。驱动未注册时为零值（不支持自定义镜像等）。
+func (r *Router) CapabilitiesOf(t Target) provider.Capabilities {
+	d, ok := r.Drivers[t.Driver]
+	if !ok {
+		return provider.Capabilities{}
+	}
+	return CapabilitiesFor(d, t)
 }
 
 // CapabilitiesFor 返回实例所在目标的能力（M7-1；lifecycle.TargetCapabilities）：读取目标后按驱动与目标配置计算。

@@ -92,6 +92,7 @@ var (
 	_ sandbox.TemplatePreparer = (*Driver)(nil)
 	_ sandbox.EgressApplier    = (*Driver)(nil)
 	_ sandbox.SessionLimiter   = (*Driver)(nil)
+	_ sandbox.TemplateRemover  = (*Driver)(nil)
 )
 
 // PlatformEgressEnabled 实现 sandbox.EgressApplier：按部署开关。
@@ -161,7 +162,9 @@ func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSelfHosted,
-		UserIsolation: true, CustomImage: false, // 私有仓库模板构建在 CI7 核对后开放
+		// 自定义镜像（M7-8）：模板构建请求带上平台仓库的机器人凭据（E2B fromImageRegistry、CubeSandbox registryUsername /
+		// registryPassword），按"构建 × 规格"一个模板，构建被回收后删除模板（RemoveTemplate）。
+		UserIsolation: true, CustomImage: true,
 		MaxRun: max(d.SessionCap, 0),
 	}
 }
@@ -210,19 +213,25 @@ func (d *Driver) interval() time.Duration {
 }
 
 func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, body, out any) error {
+	_, err := d.doHeader(ctx, t, method, path, body, out)
+	return err
+}
+
+// doHeader 与 do 相同，另外返回应答头（列表的分页令牌在 x-next-token 中）。
+func (d *Driver) doHeader(ctx context.Context, t sandbox.Target, method, path string, body, out any) (http.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rd = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(t.Endpoint, "/")+path, rd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set(apiKeyHeader, t.APIKey)
 	if body != nil {
@@ -230,19 +239,19 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 	}
 	resp, err := d.client().Do(req)
 	if err != nil {
-		return fmt.Errorf("e2b: %w", err)
+		return nil, fmt.Errorf("e2b: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode >= 300 {
 		e := &apiError{Status: resp.StatusCode}
 		_ = json.Unmarshal(raw, e)
-		return e
+		return resp.Header, e
 	}
 	if out != nil && len(raw) > 0 {
-		return json.Unmarshal(raw, out)
+		return resp.Header, json.Unmarshal(raw, out)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 // Check 实现 sandbox.Driver：列出沙箱以校验 Endpoint 与 API Key（E2B 没有可读取的账号资源上限）。
@@ -319,9 +328,9 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 		if eg, err = d.platformEgress(ctx, addrs); err != nil {
 			return err
 		}
-		tpl, err := d.template(ctx, t, r.Image, r.Resources)
+		tpl, err := d.template(ctx, t, r.Image, r.Resources, r.RegistryAuth)
 		if err != nil {
-			return err
+			return sandbox.ImagePrepareError(err)
 		}
 		if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(tpl, r, eg.allow, r.Egress), &sess); err != nil {
 			return err
@@ -504,12 +513,14 @@ type templateBuild struct {
 
 // Prepare 确保目标上存在镜像与规格对应的模板（接入目标或 Runtime 版本变更后预先构建）。
 func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, res provider.Resources) error {
-	_, err := d.template(ctx, t, image, res)
+	_, err := d.template(ctx, t, image, res, nil)
 	return err
 }
 
-// template 返回可用的模板名：已有就绪的构建时直接使用，构建中时等待，没有或最近一次构建失败时构建。
-func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, res provider.Resources) (string, error) {
+// template 返回可用的模板名：已有就绪的构建时直接使用，构建中时等待，没有或最近一次构建失败时构建。auth 为平台仓库的
+// 机器人凭据时（自定义镜像，M7-8）随构建请求交给平台拉取镜像：E2B 为 fromImageRegistry（type registry），CubeSandbox 为
+// registryUsername / registryPassword。凭据只能换取该租户仓库的拉取令牌，60 天内有效。
+func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, res provider.Resources, auth *provider.RegistryAuth) (string, error) {
 	name, cpus, memMB := TemplateName(image, res)
 	rec := sandbox.Template{Name: name, Image: image, CPUCount: cpus, MemoryMB: memMB}
 	var alias struct {
@@ -554,7 +565,7 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 	err = d.do(ctx, t, http.MethodPost, "/v3/templates", map[string]any{"name": name, "cpuCount": cpus, "memoryMB": memMB}, &created)
 	if notFound(err) || methodNotAllowed(err) {
 		// CubeSandbox：没有 E2B 的模板构建接口，用它自己的 POST /templates。
-		return name, d.buildCubeTemplate(ctx, t, image, res, rec)
+		return name, d.buildCubeTemplate(ctx, t, image, res, rec, auth)
 	}
 	if err != nil {
 		return "", d.recordFailure(ctx, t, rec, err)
@@ -562,6 +573,9 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 	rec.Status = "building"
 	d.record(ctx, t, rec)
 	start := map[string]any{"fromImage": image}
+	if auth.Robot() {
+		start["fromImageRegistry"] = map[string]any{"type": "registry", "username": auth.Username, "password": auth.Password}
+	}
 	if err := d.do(ctx, t, http.MethodPost, "/v2/templates/"+url.PathEscape(created.TemplateID)+"/builds/"+url.PathEscape(created.BuildID), start, nil); err != nil {
 		return "", d.recordFailure(ctx, t, rec, err)
 	}
@@ -573,7 +587,7 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 var cubeEnvdCommand = []string{"/usr/bin/envd"}
 
 // buildCubeTemplate 以 CubeSandbox 的模板接口构建模板（CPU 为毫核，内存为 MiB，可写层按磁盘规格）。
-func (d *Driver) buildCubeTemplate(ctx context.Context, t sandbox.Target, image string, res provider.Resources, rec sandbox.Template) error {
+func (d *Driver) buildCubeTemplate(ctx context.Context, t sandbox.Target, image string, res provider.Resources, rec sandbox.Template, auth *provider.RegistryAuth) error {
 	disk := max((res.DiskBytes+(1<<30)-1)>>30, 1)
 	var job struct {
 		JobID      string `json:"jobID"`
@@ -583,6 +597,9 @@ func (d *Driver) buildCubeTemplate(ctx context.Context, t sandbox.Target, image 
 		"name": rec.Name, "image": cubeImageRef(image), "cpu": rec.CPUCount * 1000, "memory": rec.MemoryMB,
 		"writableLayerSize": fmt.Sprintf("%dG", disk), "command": cubeEnvdCommand,
 		"exposedPorts": []int{envdPort}, "probePort": envdPort, "probePath": "/health",
+	}
+	if auth.Robot() {
+		body["registryUsername"], body["registryPassword"] = auth.Username, auth.Password
 	}
 	if err := d.do(ctx, t, http.MethodPost, "/templates", body, &job); err != nil {
 		return d.recordFailure(ctx, t, rec, err)
@@ -813,4 +830,61 @@ func readStartStream(r io.Reader) error {
 			return nil
 		}
 	}
+}
+
+// RemoveTemplate 实现 sandbox.TemplateRemover（M7-8）：自定义镜像的构建被回收后删除它的模板（plan-custom-images 5.3）。
+// 仍有运行中或暂停的沙箱由该模板创建时不删除（ErrTemplateInUse）：暂停的沙箱恢复时依赖模板的构建产物，由旧构建创建、
+// 尚未重建的实例仍会用到它。模板已不存在时视为成功。
+func (d *Driver) RemoveTemplate(ctx context.Context, t sandbox.Target, tpl sandbox.Template) error {
+	var alias struct {
+		TemplateID string `json:"templateID"`
+	}
+	err := d.do(ctx, t, http.MethodGet, "/templates/aliases/"+url.PathEscape(tpl.Name), nil, &alias)
+	if notFound(err) || (err == nil && alias.TemplateID == "") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	inUse, err := d.templateInUse(ctx, t, alias.TemplateID, tpl.Name)
+	if err != nil {
+		return err
+	}
+	if inUse {
+		return sandbox.ErrTemplateInUse
+	}
+	if err := d.do(ctx, t, http.MethodDelete, "/templates/"+url.PathEscape(alias.TemplateID), nil, nil); err != nil && !notFound(err) {
+		return err
+	}
+	return nil
+}
+
+// templateInUse 报告是否有运行中或暂停的沙箱由该模板创建（按页读取团队的全部沙箱）。
+func (d *Driver) templateInUse(ctx context.Context, t sandbox.Target, templateID, name string) (bool, error) {
+	token := ""
+	for range 1000 {
+		q := url.Values{"state": {"running,paused"}, "limit": {"100"}}
+		if token != "" {
+			q.Set("nextToken", token)
+		}
+		var items []struct {
+			TemplateID string `json:"templateID"`
+			Alias      string `json:"alias"`
+		}
+		h, err := d.doHeader(ctx, t, http.MethodGet, "/v2/sandboxes?"+q.Encode(), nil, &items)
+		if err != nil {
+			return false, err
+		}
+		for _, it := range items {
+			if it.TemplateID == templateID || it.Alias == name {
+				return true, nil
+			}
+		}
+		next := h.Get("X-Next-Token")
+		if next == "" || next == token || len(items) == 0 {
+			return false, nil
+		}
+		token = next
+	}
+	return true, nil
 }

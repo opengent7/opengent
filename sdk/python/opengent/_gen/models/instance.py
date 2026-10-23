@@ -46,7 +46,8 @@ class Instance:
             instance_class (str):
             resources (InstanceResources):
             runtime_version_id (str):
-            status_reason (str): 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`
+            status_reason (str): 最近一次失败的原因码，例如
+                `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`、`IMAGE_PREPARE_FAILED`（沙箱平台准备镜像失败）
             status_message (str):
             pinned (bool): 是否已钉住（豁免长期未用回收）
             created_at (datetime.datetime):

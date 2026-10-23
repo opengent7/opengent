@@ -63,6 +63,12 @@ type Snapshot struct {
 	Entrypoint                                        []string
 	CPU, Memory, Disk                                 int
 	Pending                                           int
+	pullDenied                                        bool
+}
+
+// Registry 是组织中登记的镜像仓库（M7-8；密码只保存在替身中，接口不返回）。
+type Registry struct {
+	ID, Name, URL, Username, Password string
 }
 
 // Exec 是一次 Toolbox 执行请求。
@@ -76,8 +82,15 @@ type Server struct {
 	Mu sync.Mutex
 	*httptest.Server
 
-	Sandboxes       map[string]*Sandbox // 按 ID
-	Snapshots       map[string]*Snapshot
+	Sandboxes map[string]*Sandbox // 按 ID
+	Snapshots map[string]*Snapshot
+	// Registries 是组织中登记的镜像仓库（M7-8，POST / PATCH / GET /docker-registry）。
+	Registries []*Registry
+	// PrivatePrefix 非空时，以它开头的镜像是私有的：构建 snapshot 时按 Daytona 的规则（仓库 URL 去掉协议后是镜像名的前缀，
+	// 且后接 / 或 :）找登记的仓库，用其凭据经 PullAuth 判断能否拉取，不能时 snapshot 构建失败（模拟 runner 拉取被拒绝）。
+	PrivatePrefix string
+	// PullAuth 判断一组凭据能否拉取镜像（为空时不能拉取任何私有镜像）。
+	PullAuth        func(image, username, password string) bool
 	Creates         []map[string]any
 	SnapshotCreates []map[string]any
 	Execs           []Exec
@@ -223,6 +236,10 @@ func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 	case parts[0] == "snapshots":
 		f.serveSnapshots(w, r, parts, body)
+	case parts[0] == "docker-registry":
+		f.serveRegistries(w, r, parts, body)
+	case len(parts) == 1 && parts[0] == "sandbox" && r.Method == http.MethodGet:
+		f.listSandboxes(w, r)
 	case parts[0] == "sandbox":
 		f.serveSandbox(w, r, parts, body)
 	default:
@@ -283,6 +300,9 @@ func (f *Server) serveSnapshots(w http.ResponseWriter, r *http.Request, parts []
 			ID: fmt.Sprintf("snap-%d", f.seq), Name: name, ImageName: image, State: "pending", RegionID: region, Pending: f.TransitionPolls + 1,
 			CPU: intOf(body["cpu"], 1), Memory: intOf(body["memory"], 1), Disk: intOf(body["disk"], 3),
 		}
+		if f.PrivatePrefix != "" && strings.HasPrefix(image, f.PrivatePrefix) && !f.canPull(image) {
+			s.pullDenied = true
+		}
 		for _, e := range anyList(body["entrypoint"]) {
 			s.Entrypoint = append(s.Entrypoint, fmt.Sprint(e))
 		}
@@ -334,7 +354,93 @@ func (f *Server) advanceSnapshot(s *Snapshot) {
 		s.State, s.ErrorReason, f.SnapshotFails = "error", f.SnapshotFails, ""
 		return
 	}
+	if s.pullDenied {
+		s.State, s.ErrorReason = "error", "Failed to pull image "+s.ImageName+": unauthorized: authentication required"
+		return
+	}
 	s.State = "active"
+}
+
+// canPull 按 Daytona 的匹配规则找登记的仓库并核对凭据（docker-registry.service.ts findRegistryByUrlMatch）。
+func (f *Server) canPull(image string) bool {
+	for _, reg := range f.Registries {
+		u := strings.TrimPrefix(strings.TrimPrefix(reg.URL, "https://"), "http://")
+		if !strings.HasPrefix(image, u) {
+			continue
+		}
+		if next := image[len(u):]; next != "" && next[0] != '/' && next[0] != ':' {
+			continue
+		}
+		return f.PullAuth != nil && f.PullAuth(image, reg.Username, reg.Password)
+	}
+	return false
+}
+
+func (f *Server) serveRegistries(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
+	if !slices.Contains(f.Permissions, "write:registries") && r.Method != http.MethodGet {
+		fail(w, http.StatusForbidden, "Forbidden resource")
+		return
+	}
+	dto := func(reg *Registry) map[string]any {
+		return map[string]any{
+			"id": reg.ID, "name": reg.Name, "url": reg.URL, "username": reg.Username, "project": "", "registryType": "organization",
+			"createdAt": "", "updatedAt": "",
+		}
+	}
+	str := func(k string) string { v, _ := body[k].(string); return v }
+	switch {
+	case len(parts) == 1 && r.Method == http.MethodGet:
+		out := []map[string]any{}
+		for _, reg := range f.Registries {
+			out = append(out, dto(reg))
+		}
+		writeJSON(w, http.StatusOK, out)
+	case len(parts) == 1 && r.Method == http.MethodPost:
+		if str("name") == "" || str("url") == "" || str("username") == "" || str("password") == "" {
+			fail(w, http.StatusBadRequest, "name, url, username and password are required")
+			return
+		}
+		f.seq++
+		reg := &Registry{ID: fmt.Sprintf("reg-%d", f.seq), Name: str("name"), URL: strings.TrimRight(str("url"), "/"), Username: str("username"), Password: str("password")}
+		f.Registries = append(f.Registries, reg)
+		writeJSON(w, http.StatusCreated, dto(reg))
+	case len(parts) == 2 && r.Method == http.MethodPatch:
+		for _, reg := range f.Registries {
+			if reg.ID == parts[1] {
+				reg.Name, reg.URL, reg.Username = str("name"), strings.TrimRight(str("url"), "/"), str("username")
+				if pw := str("password"); pw != "" {
+					reg.Password = pw
+				}
+				writeJSON(w, http.StatusOK, dto(reg))
+				return
+			}
+		}
+		fail(w, http.StatusNotFound, "Docker registry not found")
+	case len(parts) == 2 && r.Method == http.MethodDelete:
+		for i, reg := range f.Registries {
+			if reg.ID == parts[1] {
+				f.Registries = slices.Delete(f.Registries, i, i+1)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		fail(w, http.StatusNotFound, "Docker registry not found")
+	default:
+		fail(w, http.StatusNotFound, "not found")
+	}
+}
+
+// listSandboxes 是 GET /sandbox（按 snapshots 筛选；一页返回全部，nextCursor 为 null；不含已销毁的沙箱）。
+func (f *Server) listSandboxes(w http.ResponseWriter, r *http.Request) {
+	snaps := r.URL.Query()["snapshots"]
+	items := []map[string]any{}
+	for _, sb := range f.Sandboxes {
+		if sb.State == "destroyed" || (len(snaps) > 0 && !slices.Contains(snaps, sb.Snapshot)) {
+			continue
+		}
+		items = append(items, f.dto(sb))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "nextCursor": nil})
 }
 
 func nullable(s string) any {

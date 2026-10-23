@@ -309,6 +309,24 @@ func (q *Queries) DeletePoolGrant(ctx context.Context, id string) (TargetPoolGra
 	return i, err
 }
 
+const deleteSandboxTemplate = `-- name: DeleteSandboxTemplate :execrows
+DELETE FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2 AND name = $3
+`
+
+type DeleteSandboxTemplateParams struct {
+	TenantID string
+	TargetID string
+	Name     string
+}
+
+func (q *Queries) DeleteSandboxTemplate(ctx context.Context, arg DeleteSandboxTemplateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSandboxTemplate, arg.TenantID, arg.TargetID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteTarget = `-- name: DeleteTarget :execrows
 DELETE FROM execution_targets WHERE tenant_id = $1 AND id = $2
 `
@@ -1011,6 +1029,59 @@ func (q *Queries) ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]L
 	return items, nil
 }
 
+const listPrunedSandboxTemplates = `-- name: ListPrunedSandboxTemplates :many
+SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb
+FROM sandbox_templates t
+WHERE EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status = 'pruned')
+  AND NOT EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status <> 'pruned')
+  AND (t.error NOT LIKE 'cleanup:%' OR t.updated_at < $1::timestamptz)
+ORDER BY t.updated_at, t.target_id, t.name
+LIMIT $2
+`
+
+type ListPrunedSandboxTemplatesParams struct {
+	RetryBefore pgtype.Timestamptz
+	MaxRows     int32
+}
+
+type ListPrunedSandboxTemplatesRow struct {
+	TargetID string
+	TenantID string
+	Name     string
+	Image    string
+	CpuCount int32
+	MemoryMb int32
+}
+
+// 自定义镜像的构建被回收后仍留在沙箱目标上的模板（M7-8，plan-custom-images 5.3）：镜像引用只属于已回收（pruned）的构建。
+// 上一次删除失败（error 以 cleanup: 开头）的记录在 retry_before 之后才再次尝试。跨租户，只在平台作用域中调用。
+func (q *Queries) ListPrunedSandboxTemplates(ctx context.Context, arg ListPrunedSandboxTemplatesParams) ([]ListPrunedSandboxTemplatesRow, error) {
+	rows, err := q.db.Query(ctx, listPrunedSandboxTemplates, arg.RetryBefore, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPrunedSandboxTemplatesRow{}
+	for rows.Next() {
+		var i ListPrunedSandboxTemplatesRow
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.TenantID,
+			&i.Name,
+			&i.Image,
+			&i.CpuCount,
+			&i.MemoryMb,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRenewableSandboxInstances = `-- name: ListRenewableSandboxInstances :many
 SELECT i.id, i.tenant_id, i.target_id::text AS target_id
 FROM agent_instances i
@@ -1479,6 +1550,29 @@ type MarkRegistrationTokenUsedParams struct {
 
 func (q *Queries) MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error {
 	_, err := q.db.Exec(ctx, markRegistrationTokenUsed, arg.ID, arg.UsedAt, arg.NodeID)
+	return err
+}
+
+const markSandboxTemplateCleanupFailed = `-- name: MarkSandboxTemplateCleanupFailed :exec
+UPDATE sandbox_templates SET status = 'failed', error = $1::text, updated_at = now()
+WHERE tenant_id = $2 AND target_id = $3 AND name = $4
+`
+
+type MarkSandboxTemplateCleanupFailedParams struct {
+	Error    string
+	TenantID string
+	TargetID string
+	Name     string
+}
+
+// 删除平台上的模板失败或模板仍被使用（M7-8）：记录原因（机器详情显示），之后按 retry_before 重试。
+func (q *Queries) MarkSandboxTemplateCleanupFailed(ctx context.Context, arg MarkSandboxTemplateCleanupFailedParams) error {
+	_, err := q.db.Exec(ctx, markSandboxTemplateCleanupFailed,
+		arg.Error,
+		arg.TenantID,
+		arg.TargetID,
+		arg.Name,
+	)
 	return err
 }
 

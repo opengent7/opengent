@@ -328,3 +328,22 @@ SELECT target_id::text AS target_id, count(*)::int AS restarting
 FROM agent_instances
 WHERE state = 'restarting' AND target_id = ANY(sqlc.arg('target_ids')::text[])
 GROUP BY target_id;
+
+-- name: ListPrunedSandboxTemplates :many
+-- 自定义镜像的构建被回收后仍留在沙箱目标上的模板（M7-8，plan-custom-images 5.3）：镜像引用只属于已回收（pruned）的构建。
+-- 上一次删除失败（error 以 cleanup: 开头）的记录在 retry_before 之后才再次尝试。跨租户，只在平台作用域中调用。
+SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb
+FROM sandbox_templates t
+WHERE EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status = 'pruned')
+  AND NOT EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status <> 'pruned')
+  AND (t.error NOT LIKE 'cleanup:%' OR t.updated_at < @retry_before::timestamptz)
+ORDER BY t.updated_at, t.target_id, t.name
+LIMIT @max_rows;
+
+-- name: DeleteSandboxTemplate :execrows
+DELETE FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2 AND name = $3;
+
+-- name: MarkSandboxTemplateCleanupFailed :exec
+-- 删除平台上的模板失败或模板仍被使用（M7-8）：记录原因（机器详情显示），之后按 retry_before 重试。
+UPDATE sandbox_templates SET status = 'failed', error = @error::text, updated_at = now()
+WHERE tenant_id = @tenant_id AND target_id = @target_id AND name = @name;

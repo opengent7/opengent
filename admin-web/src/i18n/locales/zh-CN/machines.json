@@ -269,6 +269,10 @@
         "title": "API Key 即将到期",
         "description": "这个 Daytona API Key 将在 30 天内到期，到期后实例无法启动或休眠。请及时更换。"
       },
+      "daytona_registry_permission": {
+        "title": "API Key 不能登记镜像仓库",
+        "description": "这个 Daytona API Key 没有 write:registries 权限，平台无法把镜像仓库登记到组织中：使用自定义镜像的实例在这台机器上会启动失败（IMAGE_PREPARE_FAILED），标准镜像的实例不受影响。需要自定义镜像时，请换用带该权限的 API Key。"
+      },
       "vercel_plan_unknown": {
         "title": "无法确认 Vercel team 的套餐",
         "description": "Access Token 读不到 team 的套餐信息，单实例上限按 Pro（8 vCPU / 16 GB）处理。Hobby team 不能承载常驻实例，请在 Vercel 控制台确认为 Pro 或 Enterprise。"
@@ -290,7 +294,7 @@
       "region": "平台区域",
       "vercelHelp": "Access Token 覆盖整个 team，建议为 OpenGent 单独建 team 与 project。",
       "daytonaHelp": "留空时使用组织的默认区域。",
-      "daytonaRequirements": "Daytona 组织须为 Tier 3 及以上（Tier 1 / 2 的网络限制让沙箱连不上平台）；API Key 需要 write / delete:sandboxes 与 write / delete:snapshots 权限。单个实例最多 4 vCPU / 8 GiB / 10 GiB 磁盘，磁盘更大的规格（例如默认的 standard-2c4g，20 GiB）不会调度到这里。Runtime 镜像须能被 Daytona 公开拉取（linux/amd64）。"
+      "daytonaRequirements": "Daytona 组织须为 Tier 3 及以上（Tier 1 / 2 的网络限制让沙箱连不上平台）；API Key 需要 write / delete:sandboxes 与 write / delete:snapshots 权限，使用自定义镜像另需 write:registries。单个实例最多 4 vCPU / 8 GiB / 10 GiB 磁盘，磁盘更大的规格（例如默认的 standard-2c4g，20 GiB）不会调度到这里。Runtime 镜像须能被 Daytona 公开拉取（linux/amd64）。"
     },
     "hibernate": "休眠方式",
     "hibernates": {
@@ -307,6 +311,18 @@
     "maxRunValue": "{hours} 小时",
     "limits": "单实例上限",
     "noLimits": "不限",
+    "customImage": "自定义镜像",
+    "customImages": {
+      "supported": "支持",
+      "unsupported": "不支持"
+    },
+    "customImageHelp": {
+      "vercel": "控制面从平台镜像仓库拉取构建，用这台机器的 Access Token 推送到租户的 Vercel Container Registry（opengent-images）；平台仓库的凭据不发给 Vercel。",
+      "daytona": "平台镜像仓库以只能拉取本租户镜像的凭据登记到 Daytona 组织（需要 write:registries），凭据每 60 天轮换并随之更新；Daytona 须能访问平台镜像仓库。",
+      "e2b": "模板构建请求带只能拉取本租户镜像的仓库凭据（E2B fromImageRegistry、CubeSandbox registryUsername）；沙箱平台须能访问平台镜像仓库。",
+      "opensandbox": "创建请求的 image.auth 带只能拉取本租户镜像的仓库凭据；OpenSandbox 所在的主机或集群须能访问平台镜像仓库。",
+      "unsupported": "这台机器不能运行自定义镜像：使用自定义镜像的实例不会调度到这里。"
+    },
     "egressMode": {
       "label": "出站方式",
       "modes": {

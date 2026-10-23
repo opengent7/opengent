@@ -44,6 +44,9 @@ type fakeE2B struct {
 	events       []string
 	// now 是替身的时钟（startedAt）；为空时用系统时钟。
 	now func() time.Time
+	// buildStarts 是模板构建的启动请求（M7-8：fromImageRegistry）；deleted 是删除的模板 ID。
+	buildStarts []map[string]any
+	deleted     []string
 }
 
 func (f *fakeE2B) clock() time.Time {
@@ -65,7 +68,7 @@ type fakeTemplate struct {
 }
 
 type fakeSandbox struct {
-	id, instance, state string
+	id, instance, state, template string
 	// started 是这次运行的开始时间（创建或恢复时设为 now）。
 	started time.Time
 }
@@ -126,7 +129,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		items := []any{}
 		for _, s := range f.sandboxes {
 			if (want == "" || s.instance == want) && (len(states) == 0 || contains(states, s.state)) {
-				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano)})
+				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
 			}
 		}
 		writeJSON(http.StatusOK, items)
@@ -138,7 +141,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.created = append(f.created, body)
 		f.seq++
-		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[metaInstance].(string), state: "running", started: f.clock()}
+		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[metaInstance].(string), state: "running", started: f.clock(), template: f.templates[tpl].id}
 		f.sandboxes[s.id] = s
 		writeJSON(http.StatusCreated, session(s))
 	case len(parts) == 3 && parts[0] == "sandboxes" && r.Method == http.MethodPost:
@@ -221,6 +224,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			notFound()
 			return
 		}
+		f.buildStarts = append(f.buildStarts, body)
 		t.status = "building"
 		w.WriteHeader(http.StatusAccepted)
 	case len(parts) == 5 && parts[0] == "templates" && parts[2] == "builds" && parts[4] == "status":
@@ -241,6 +245,16 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			res["reason"] = map[string]any{"message": "image pull failed"}
 		}
 		writeJSON(http.StatusOK, res)
+	case len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodDelete:
+		for name, t := range f.templates {
+			if t.id == parts[1] {
+				delete(f.templates, name)
+				f.deleted = append(f.deleted, t.id)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		notFound()
 	case len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodGet:
 		t := f.byID(parts[1])
 		if t == nil {

@@ -98,6 +98,17 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
           <dd className="tabular-nums">
             {hasLimits(sb.limits) ? formatLimits(sb.limits) : t("machines:sandbox.noLimits")}
           </dd>
+          <dt className="text-muted-foreground">{t("machines:sandbox.customImage")}</dt>
+          <dd className="flex flex-col gap-1">
+            <span>
+              {t(
+                `machines:sandbox.customImages.${sb.capabilities.custom_image ? "supported" : "unsupported"}`,
+              )}
+            </span>
+            <span className="text-muted-foreground">
+              {t(customImageHelpKey(sb.driver, sb.capabilities.custom_image))}
+            </span>
+          </dd>
           {sb.hosting === "saas" ? (
             <>
               <dt className="text-muted-foreground">{t("machines:sandbox.region")}</dt>
@@ -266,4 +277,14 @@ function SandboxTemplates({ templates }: SandboxTemplatesProps) {
       </ul>
     </div>
   );
+}
+
+const CUSTOM_IMAGE_DRIVERS = ["vercel", "daytona", "e2b", "opensandbox"] as const;
+
+// customImageHelpKey 返回机器详情中"自定义镜像"的说明：支持时按驱动说明镜像如何到达平台（M7-8），否则说明不会调度到这里。
+function customImageHelpKey(driver: string, supported: boolean) {
+  const known = CUSTOM_IMAGE_DRIVERS.find((d) => d === driver);
+  return supported && known
+    ? (`machines:sandbox.customImageHelp.${known}` as const)
+    : ("machines:sandbox.customImageHelp.unsupported" as const);
 }

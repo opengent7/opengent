@@ -424,3 +424,35 @@ func TestRouterSessionDeadline(t *testing.T) {
 		t.Fatal("an instance without a target must fail")
 	}
 }
+
+type customImageDriver struct{ plainDriver }
+
+func (customImageDriver) Capabilities() provider.Capabilities {
+	return provider.Capabilities{CustomImage: true}
+}
+
+// TestCapabilitiesOf（M7-8）：调度按目标的驱动判断能否运行自定义镜像；驱动未注册时不能。
+func TestCapabilitiesOf(t *testing.T) {
+	r := &Router{Drivers: map[string]Driver{"yes": &customImageDriver{}, "no": &plainDriver{}}}
+	if !r.CapabilitiesOf(Target{Driver: "yes"}).CustomImage || r.CapabilitiesOf(Target{Driver: "no"}).CustomImage ||
+		r.CapabilitiesOf(Target{Driver: "missing"}).CustomImage {
+		t.Fatal("custom image capability per driver")
+	}
+	if r.Capabilities().CustomImage {
+		t.Fatal("the family capability does not claim custom images")
+	}
+}
+
+func TestImagePrepareError(t *testing.T) {
+	if ImagePrepareError(nil) != nil {
+		t.Fatal("nil stays nil")
+	}
+	base := errors.New("pull denied")
+	err := ImagePrepareError(base)
+	if !errors.Is(err, base) || err.Error() != provider.CodeImagePrepareFailed+": pull denied" {
+		t.Fatalf("wrapped: %v", err)
+	}
+	if !errors.Is(ImagePrepareError(context.Canceled), context.Canceled) || ImagePrepareError(context.Canceled).Error() != context.Canceled.Error() {
+		t.Fatal("cancellation is not an image failure")
+	}
+}

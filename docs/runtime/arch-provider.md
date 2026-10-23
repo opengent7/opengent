@@ -1,8 +1,8 @@
 # 执行目标与 Provider
 
 > 状态：有效
-> 最后核对：2026-10-24（M7-5：`sandbox.SessionLimiter` 与单次运行上限前的计划内重启，E2B 的 `SessionCap` / `MaxRun`；同日 M7-4：Vercel 驱动注册、`stop` / `snapshot` 能力、24 小时会话上限与续期（`SessionDeadline` 供 M7-5）、VCR 镜像同步、清除确认快照、`EgressApplier`（部署开关，默认关闭）；同日 M7-3：Daytona 驱动注册、`stop` / `disk` 能力与 4 vCPU / 8 GiB / 10 GiB 上限、一致性测试的 `EnvRefresher`；同日 M7-6 `egress=platform` 核心：目标的出站方式 `egress_mode`、`sandbox.EgressApplier` 与 `EnsureRequest.Egress`、一致性测试的 `PlatformEgressHarness`；同日 M7-1 驱动框架：按目标的能力 `CapabilitiesFor`、单实例资源上限 `sandbox.Limits` 与调度过滤、`Check(ctx, Target)` 与驱动选项、`Hibernate=stop` 的令牌重投、一致性测试的 `EgressHarness`）。此前 2026-10-23（`EnsureRequest.Arch`：K8s 的 `kubernetes.io/arch` 选择器；自定义镜像 CI2：`CustomImage` 能力语义与 `EnsureRequest.RegistryAuth`；同日 D-080：沙箱目标的平台入口）。此前 2026-10-19（基线提交 36da987；D-068：数据保留与清理语义）
-> 关联代码：server/internal/provider/sandbox/vercel/、server/internal/domain/instance.go（PickSandboxTarget）、server/internal/store/migrations/20261024030000_sandbox_driver_options.sql、server/test/sandbox_driver_framework_integration_test.go、server/test/testdata/egressprobe/、server/internal/lifecycle/provider.go、server/internal/provider/、server/internal/provider/node/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/provider/providertest/、server/internal/app/server.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/instance_tunnel.go、server/test/provider_conformance_*_integration_test.go、server/internal/provider/egress.go、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/test/sandbox_egress_platform_integration_test.go、server/internal/service/sandbox_session.go、server/internal/domain/sandbox_session.go、server/test/sandbox_session_restart_integration_test.go
+> 最后核对：2026-10-24（M7-8：沙箱目标的自定义镜像——按目标驱动的 `CustomImage` 与 linux/amd64 调度过滤、`IMAGE_PREPARE_FAILED`、`sandbox.TemplateRemover` 与构建回收后的模板清理；同日 M7-5：`sandbox.SessionLimiter` 与单次运行上限前的计划内重启，E2B 的 `SessionCap` / `MaxRun`；同日 M7-4：Vercel 驱动注册、`stop` / `snapshot` 能力、24 小时会话上限与续期（`SessionDeadline` 供 M7-5）、VCR 镜像同步、清除确认快照、`EgressApplier`（部署开关，默认关闭）；同日 M7-3：Daytona 驱动注册、`stop` / `disk` 能力与 4 vCPU / 8 GiB / 10 GiB 上限、一致性测试的 `EnvRefresher`；同日 M7-6 `egress=platform` 核心：目标的出站方式 `egress_mode`、`sandbox.EgressApplier` 与 `EnsureRequest.Egress`、一致性测试的 `PlatformEgressHarness`；同日 M7-1 驱动框架：按目标的能力 `CapabilitiesFor`、单实例资源上限 `sandbox.Limits` 与调度过滤、`Check(ctx, Target)` 与驱动选项、`Hibernate=stop` 的令牌重投、一致性测试的 `EgressHarness`）。此前 2026-10-23（`EnsureRequest.Arch`：K8s 的 `kubernetes.io/arch` 选择器；自定义镜像 CI2：`CustomImage` 能力语义与 `EnsureRequest.RegistryAuth`；同日 D-080：沙箱目标的平台入口）。此前 2026-10-19（基线提交 36da987；D-068：数据保留与清理语义）
+> 关联代码：server/internal/provider/sandbox/vercel/、server/internal/domain/instance.go（PickSandboxTarget）、server/internal/store/migrations/20261024030000_sandbox_driver_options.sql、server/test/sandbox_driver_framework_integration_test.go、server/test/testdata/egressprobe/、server/internal/lifecycle/provider.go、server/internal/provider/、server/internal/provider/node/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/provider/providertest/、server/internal/app/server.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/instance_tunnel.go、server/test/provider_conformance_*_integration_test.go、server/internal/provider/egress.go、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/test/sandbox_egress_platform_integration_test.go、server/internal/service/sandbox_session.go、server/internal/domain/sandbox_session.go、server/test/sandbox_session_restart_integration_test.go、server/internal/provider/sandbox/daytona/registry.go、server/test/sandbox_custom_image_integration_test.go
 
 需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
 
@@ -45,11 +45,11 @@
 | `Nodes` | 布尔 | 目标有没有节点（容量按节点计算）；沙箱平台为 false，容量是并发限额 |
 | `MaxRun` | 时长 | 单次运行上限的声明（展示用；续期由驱动的 `Renewer` 完成，上限前的计划内重启依据驱动的 `SessionLimiter`，见下文） |
 | `Exec` / `PortPreview` | 布尔 | 预留：执行命令、端口预览 |
-| `CustomImage` | 布尔 | 能以平台签发的凭据拉取平台仓库中的租户镜像（自定义镜像 CI2）：节点型目标（Docker、SSH、K8s）为 true，沙箱平台在 CI7 核对私有仓库拉取前为 false；调度器对使用自定义镜像的实例按 `domain.TargetSupportsCustomImage` 过滤目标。拉取凭据经 `EnsureRequest.RegistryAuth` 下发：Docker / SSH 为单仓库短期令牌，K8s 为写入命名空间 `og-registry` Secret 的机器人凭据（集群内组件不能写入时回报 `REGISTRY_SECRET_FORBIDDEN`，控制面不重试）。自定义镜像按单一架构构建，`EnsureRequest.Arch`（EnsureInstance `arch`）带上构建的架构：K8s 设置 Pod 的 `kubernetes.io/arch` 选择器，其他目标由调度器按节点架构放置、忽略该字段 |
+| `CustomImage` | 布尔 | 能以平台签发的凭据拉取平台仓库中的租户镜像（自定义镜像 CI2）：节点型目标（Docker、SSH、K8s）为 true（`domain.TargetSupportsCustomImage`）；沙箱目标按驱动声明（M7-8，见下文"沙箱目标上的自定义镜像"），目前四个驱动都为 true。调度器对使用自定义镜像的实例过滤不支持的目标。拉取凭据经 `EnsureRequest.RegistryAuth` 下发：Docker / SSH 为单仓库短期令牌，K8s 与沙箱平台为按"目标 × 租户"签发的机器人凭据（`Scope` 为该租户的仓库前缀），K8s 写入命名空间 `og-registry` Secret（集群内组件不能写入时回报 `REGISTRY_SECRET_FORBIDDEN`，控制面不重试）。自定义镜像按单一架构构建，`EnsureRequest.Arch`（EnsureInstance `arch`）带上构建的架构：K8s 设置 Pod 的 `kubernetes.io/arch` 选择器，其他目标由调度器按节点架构放置、忽略该字段 |
 
 当前实现：Docker 与 K8s 的节点型实现为 `disk` / `stop` / `node-tunnel` / `proxy` / `l1`、`Nodes=true`、`Exec=true`（沙箱等级由实例规格映射为运行时，见 `arch-k8s.md`）。
 
-沙箱平台的能力按目标计算（M7-1）：`Provider.Capabilities()`（`sandbox.Router`）只是家族的共同能力（`instance-tunnel` / `tunnel` / `provider-managed`、`Nodes=false`），控制器只用其中的 `Access` 与 `Nodes`；`sandbox.CapabilitiesFor(驱动, 目标)` 以驱动声明的默认能力为基础、目标的托管方式覆盖 `Hosting`，并固定家族不变项（驱动不能改变 `Access`、`Nodes`、`Isolation`；`Egress` 为 `tunnel`，目标选择 `egress_mode=platform` 且驱动实现 `sandbox.EgressApplier` 时为 `platform`，M7-6）。`Router.CapabilitiesFor(ctx, inst)` 实现 `lifecycle.TargetCapabilities`：控制器判断用户隔离（是否允许注入租户 / 项目级密钥）时用目标的能力，读取目标失败按 `UserIsolation=false` 处理。机器详情（`sandbox.capabilities`）与驱动列表返回同一结果。现有驱动：OpenSandbox `disk` / `pause`，E2B `pause` / `pause`（`MaxRun` 为部署配置的 `sandbox.e2b_session_cap`，默认 24 小时，M7-5），Daytona `disk` / `stop`（`Hosting=saas`，单实例上限 4 vCPU / 8 GiB / 10 GiB），Vercel `snapshot` / `stop`（`MaxRun` 24 小时），都是 `UserIsolation=true`、`CustomImage=false`；OpenSandbox 与 Daytona 的 `MaxRun=0`。
+沙箱平台的能力按目标计算（M7-1）：`Provider.Capabilities()`（`sandbox.Router`）只是家族的共同能力（`instance-tunnel` / `tunnel` / `provider-managed`、`Nodes=false`），控制器只用其中的 `Access` 与 `Nodes`；`sandbox.CapabilitiesFor(驱动, 目标)` 以驱动声明的默认能力为基础、目标的托管方式覆盖 `Hosting`，并固定家族不变项（驱动不能改变 `Access`、`Nodes`、`Isolation`；`Egress` 为 `tunnel`，目标选择 `egress_mode=platform` 且驱动实现 `sandbox.EgressApplier` 时为 `platform`，M7-6）。`Router.CapabilitiesFor(ctx, inst)` 实现 `lifecycle.TargetCapabilities`：控制器判断用户隔离（是否允许注入租户 / 项目级密钥）时用目标的能力，读取目标失败按 `UserIsolation=false` 处理。机器详情（`sandbox.capabilities`）与驱动列表返回同一结果。现有驱动：OpenSandbox `disk` / `pause`，E2B `pause` / `pause`（`MaxRun` 为部署配置的 `sandbox.e2b_session_cap`，默认 24 小时，M7-5），Daytona `disk` / `stop`（`Hosting=saas`，单实例上限 4 vCPU / 8 GiB / 10 GiB），Vercel `snapshot` / `stop`（`Hosting=saas`，`MaxRun` 24 小时），都是 `UserIsolation=true`、`CustomImage=true`（M7-8）；OpenSandbox 与 Daytona 的 `MaxRun=0`。
 
 ## SSH 主机目标（PRD §8.5；M4，D-065）
 
@@ -72,6 +72,26 @@
 - `sandbox.Renewer`：单次运行有时长上限的平台（E2B、Vercel）。`service.SandboxRenewer` 每 5 分钟跨租户列出运行中、位于这些驱动目标上的实例（只取实例与目标 ID），逐个续期；失败只记录，平台到期自动暂停（E2B）或停止并快照（Vercel），下一次进入实例时唤醒。Vercel 的续期不超过会话开始后 24 小时（`Capabilities.MaxRun`）。
 - `sandbox.SessionLimiter`（M7-5）：会话有硬上限的平台（E2B 按列表接口的 `startedAt` + `SessionCap`，Vercel 按会话开始 + 24 小时）报告运行中会话的上限（只读，不唤醒）。`service.SandboxSessionService`（River 周期任务 `sandbox_session_sweep`，每分钟）记录上限并在上限前计划内重启运行中的实例（空闲时，或上限前 5 分钟强制），规则见 `spec-instance-state-machine.md`"沙箱单次运行上限前的计划内重启"。重启复用控制器的 `restart` 操作（排空 → `Stop` → `Ensure`，`AllowCreateData=false`）。
 - `sandbox.TemplatePreparer` 与 `sandbox.TemplateRecorder`：需要模板的平台（E2B 的模板、Daytona 的 snapshot、Vercel 的 VCR 镜像同步：Runtime 镜像的 linux/amd64 清单按 digest 复制到租户 project 的 VCR，记录的 CPU / 内存为 0）。凭据校验通过后，目标服务在后台为默认 Runtime 版本 × 租户默认规格构建模板；构建状态写入 `sandbox_templates`（RLS），机器详情展示。模板是否可用以平台为准。
+- `sandbox.TemplateRemover`（M7-8）：自定义镜像的构建被回收（`pruned`）后删除它在平台上留下的模板 / snapshot / 镜像副本。仍有沙箱依赖时返回 `sandbox.ErrTemplateInUse`，不删除。
+
+### 沙箱目标上的自定义镜像（M7-8）
+
+调度：使用自定义镜像的实例只放到 `sandbox.CapabilitiesFor(驱动, 目标).CustomImage` 为 true（`Router.CapabilitiesOf`，控制器选项 `SandboxCapabilities`）且构建架构为 linux/amd64（`sandbox.ImageArch`；沙箱平台只运行 amd64，与节点的架构过滤相同）的沙箱目标；可用的沙箱目标都被这两项排除时实例失败（`NO_CAPACITY`，消息写明不能运行自定义镜像）。指定机器创建实例或 `:upgrade` 换到自定义镜像时，实例所在 / 指定的沙箱目标不支持则 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`，`TargetService.SandboxSupportsCustomImage`）。
+
+准备：Router 照常把 `EnsureRequest.Image`（构建产物，按 digest）与 `RegistryAuth`（机器人凭据）交给驱动，驱动在创建沙箱之前准备镜像：
+
+| 驱动 | 做法 | 机器人凭据去向 |
+| --- | --- | --- |
+| `vercel` | 控制面以机器人凭据从平台仓库拉取构建（经仓库 token 接口换取只能拉取该租户仓库的令牌），用目标的 Token 推送到租户 VCR 的 `opengent-images`（tag `ci-<digest 前 12 位>`，按 digest 幂等），校验配置的架构为 amd64 | 只在控制面内存中，不发给 Vercel |
+| `daytona` | 平台仓库登记为组织的镜像仓库（`POST /docker-registry`，URL 为该租户的仓库前缀，条目名 `opengent-t-<租户>`），每次准备时核对用户名，轮换后 `PATCH`；再按"构建 × 规格 × 区域"准备 snapshot | 保存在 Daytona 的组织中（需要 `write:registries`，缺少时 `Check` 提示 `daytona_registry_permission`） |
+| `e2b` | 模板构建请求带 `fromImageRegistry`（`type: registry`）；CubeSandbox 方言为 `registryUsername` / `registryPassword` | 只在构建请求中（E2B 不保存在构建记录里，CubeSandbox 的请求快照去掉密码） |
+| `opensandbox` | 创建请求的 `image.auth`（`ImageSpec.auth`，release-1.1.1 起） | Docker 后端只用于拉取；Kubernetes 后端写成随沙箱删除的 imagePullSecret |
+
+准备失败时驱动返回以 `IMAGE_PREPARE_FAILED:` 开头的错误（`sandbox.ImagePrepareError`）：控制器按次数重试，用完后实例以 `IMAGE_PREPARE_FAILED` 失败，消息带平台给出的原因。机器人凭据 60 天有效、剩余 30 天时签发新的一份（CI2），旧凭据保留到自身过期；Daytona 条目在下一次准备时更新。
+
+回收：构建产物回收任务（`image_gc`）在每次回收后调用 `TargetService.SweepSandboxTemplates`：列出镜像引用只属于已回收构建的 `sandbox_templates` 记录，经驱动的 `TemplateRemover` 删除（Vercel 删除 VCR 中的副本；Daytona 与 E2B 在没有沙箱由该 snapshot / 模板创建时删除），成功后删除记录并写审计 `removeSandboxTemplate`；失败或仍被使用时记录为 `failed`（`error` 以 `cleanup:` 开头），24 小时后重试。驱动不支持删除或目标已没有凭据时只删除记录。
+
+已有沙箱不随镜像变更重建：沙箱目标上的驱动在沙箱已存在时只恢复它（与 Runtime 版本升级相同），`:upgrade` 换的镜像在沙箱重新创建（`:rebuild`）之后才实际运行。
 
 ## 实例证书与实例主动隧道（PRD §8.8.3、§6.5）
 

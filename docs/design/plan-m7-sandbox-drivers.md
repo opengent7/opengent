@@ -1,8 +1,8 @@
 # M7 执行计划：更多沙箱平台驱动与平台侧出站白名单
 
-> 状态：进行中（M7-1、M7-6 已完成；M7-3、M7-4、M7-5 离线完成、待真实账号验收，见第八节之后的"M7-1 实施记录""M7-6 实施记录""M7-3 实施记录""M7-4 实施记录""M7-5 实施记录"）
-> 最后核对：2026-10-24（M7-5 单次运行上限前的计划内重启：驱动 `SessionLimiter`、`domain.DecideSessionRestart`、每分钟的 `sandbox_session_sweep`、实例的 `session_deadline` / `planned_restart_at`；同日 M7-4 Vercel 驱动：按 Vercel 的 OpenAPI 与 `@vercel/sandbox` 3.9.0 实现，替身上通过一致性测试；同日 M7-3 Daytona 驱动：按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 实现，替身上通过一致性测试；同日 M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
-> 关联代码：server/internal/provider/sandbox/、server/internal/provider/provider.go、server/internal/provider/providertest/、server/internal/lifecycle/provider.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/egress.go、server/internal/domain/egress.go、server/internal/domain/target.go、server/internal/runtimeagent/、server/cmd/og-init/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/provider/providertest/egress_platform.go、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/domain/sandbox_session.go、server/internal/service/sandbox_session.go、server/internal/store/migrations/20261024070000_instance_sandbox_session.sql、server/test/sandbox_session_restart_integration_test.go、admin-web/src/features/instances/components/InstanceDetailPage.tsx
+> 状态：进行中（M7-1、M7-6 已完成；M7-3、M7-4、M7-5、M7-8 离线完成、待真实账号验收，见第八节之后的"M7-1 实施记录""M7-6 实施记录""M7-3 实施记录""M7-4 实施记录""M7-5 实施记录""M7-8 实施记录"）
+> 最后核对：2026-10-24（M7-8 沙箱目标的自定义镜像：Vercel VCR 推送、Daytona 组织镜像仓库、E2B / CubeSandbox 模板构建凭据、OpenSandbox `image.auth`，按目标能力调度，替身上验证；同日 M7-5 单次运行上限前的计划内重启：驱动 `SessionLimiter`、`domain.DecideSessionRestart`、每分钟的 `sandbox_session_sweep`、实例的 `session_deadline` / `planned_restart_at`；同日 M7-4 Vercel 驱动：按 Vercel 的 OpenAPI 与 `@vercel/sandbox` 3.9.0 实现，替身上通过一致性测试；同日 M7-3 Daytona 驱动：按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 实现，替身上通过一致性测试；同日 M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
+> 关联代码：server/internal/provider/sandbox/、server/internal/provider/provider.go、server/internal/provider/providertest/、server/internal/lifecycle/provider.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/egress.go、server/internal/domain/egress.go、server/internal/domain/target.go、server/internal/runtimeagent/、server/cmd/og-init/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/provider/providertest/egress_platform.go、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/domain/sandbox_session.go、server/internal/service/sandbox_session.go、server/internal/store/migrations/20261024070000_instance_sandbox_session.sql、server/test/sandbox_session_restart_integration_test.go、admin-web/src/features/instances/components/InstanceDetailPage.tsx、server/internal/provider/sandbox/daytona/registry.go、server/test/sandbox_custom_image_integration_test.go
 
 本文把 PRD §17.1 的 M7（P2 沙箱平台扩展）拆成可执行的任务：Vercel Sandbox 与 Daytona 专用驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）。完成标准：各驱动通过 Provider 一致性测试；`research-sandbox-providers.md` 平台表复核更新（本 PR 已更新）。需求口径以 PRD §8.1、§8.6.7、§8.8 为准，工程约定以 `AGENTS.md` 为准；不变边界见 PRD §8.8.4。
 
@@ -43,7 +43,7 @@
 | `UserIsolation` | true（`sudo` 可得 root，待 M7-4 实测 og-init 切换用户） | true（文档称容器内以 root 运行，默认用户 `daytona`，待实测） | true（与 E2B 相同经 envd 以 root 启动） |
 | `Egress` | `tunnel`；`platform` 可选（第五节） | `tunnel`（须 Tier 3+，见下）；`platform` 视红线测试结果 | `tunnel` |
 | `Hosting` | `saas` | `saas`（BYOC 自定义区域也是 Daytona 托管） | `self-hosted` |
-| `CustomImage` | false → M7-8 经 VCR 镜像同步后 true | false → M7-8 核对私有仓库后 true | false（模板私有仓库认证未核实） |
+| `CustomImage` | true（M7-8：控制面拉取后推送到租户 VCR） | true（M7-8：组织镜像仓库条目） | true（M7-8：模板构建的 `fromImageRegistry`；SPACE ECW 是否支持待 M7-2 核实） |
 | 资源上限 | Pro 8 vCPU / 16 GB / 64 GB 盘 | 单沙箱 4 vCPU / 8 GiB / 10 GiB 盘；组织总量按 Tier | 自托管自定 |
 
 ### 3.2 Vercel Sandbox
@@ -167,7 +167,7 @@ M7 的实施顺序：**Vercel → E2B**（两者都能运行时更新，红线�
 | M7-5（离线完成，待真实验收） | 单次运行上限轮换（控制器，E2B 与 Vercel 共用） | M7-4（真实验证） | Vercel Pro team |
 | M7-6（已完成） | `egress=platform` 核心：`TranslatePlatformEgress` 与表驱动测试、`egress_mode` 迁移与接口、同步与失败收紧、Runtime Agent `OPENGENT_EGRESS_MODE`、Admin Web 选择与损失展示 | M7-1 | — |
 | M7-7 | `egress=platform` 平台适配：Vercel、E2B；OpenSandbox / Daytona 评估；红线一致性测试 | M7-3、M7-4、M7-6 | 测试域名（解析到元数据 / 私有地址） |
-| M7-8 | 新驱动的自定义镜像（Vercel VCR 同步租户镜像、Daytona 登记仓库），`CustomImage=true`；与 CI7 剩余项一起收尾 | M7-3、M7-4、CI7 | — |
+| M7-8（离线完成，待真实验收） | 新驱动的自定义镜像（Vercel VCR 同步租户镜像、Daytona 登记仓库），`CustomImage=true`；与 CI7 剩余项（OpenSandbox `image.auth`、E2B / CubeSandbox 模板）一起收尾 | M7-3、M7-4、CI7 | 各平台账号（真实拉取） |
 | M7-9 | 收尾：有效内容沉淀到 `arch-provider.md`、`ops-sandbox-target.md`、`arch-egress.md`、`guide-admin-tenant.md`；`decisions.md` 记录驱动与 `egress=platform` 决策；PRD §8.8.2 更新；调研文档状态改为有效；删除本方案 | 全部 | — |
 
 M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间先做。
@@ -296,6 +296,38 @@ M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间
 5. **接口与界面**：`Instance.session_deadline` / `planned_restart_at`（只对运行中、记录属于当前运行的实例给出，按同一组参数计算；`make gen` 更新三种 SDK）；事件流说明增加警告代码。Admin Web 实例详情的"规格与位置"显示会话上限与计划内重启时间及说明（中英文）。**成员客户端（t3code）的展示本 PR 未做**（与第 133 项"实例接口加能力字段 + t3code 标注"一起做）。
 6. **续期**：`SandboxRenewer` 不变（每 5 分钟续期到会话上限为止），与计划内重启互不依赖；控制面停止工作时平台仍在 TTL 后停止沙箱。
 7. **测试**：单元 `TestDecideSessionRestart`、`TestSessionRestartFollowsTheClock`、`TestSessionRestartPlanJitter`、`TestSessionRestartPolicyValidate`、`TestSessionDeadline`（E2B 替身）、`TestRouterSessionDeadline`、`TestSessionTimes`、`TestSandboxSessionRestartConfig`；集成（`integration`）`TestSandboxSessionIdleRestart`（E2B 驱动名的替身：记录与展示、跨租户 404、忙时不重启、空闲时排空后重启、数据保留且不删除、重启后显示新会话的上限）、`TestSandboxSessionForcedRestart`（Vercel 驱动名的替身：冲突时推迟、操作结束后强制重启、警告 / 审计 / 所有者通知）、`TestSandboxSessionRestartConcurrency`（目标并发上限只限制空闲重启）。真实平台上待验收：Vercel 以缩短的会话上限模拟 24 小时（第七节验收清单），E2B 恢复后 `startedAt` 的语义。
+
+## M7-8 实施记录（2026-10-24）
+
+与 plan-custom-images 的 CI7 剩余项（沙箱目标的私有仓库拉取）合并实施。没有任何沙箱平台账号：按各平台的接口文档与源码实现，"已在替身上验证"指单元测试与集成测试在替身上通过。需要确认的决定已同步到 `用户待确认下.md`（第 140–147 项）。来源访问日期均为 2026-10-24。
+
+### 核对结论（私有仓库拉取）
+
+| 驱动 | 平台接口 | 结论 |
+| --- | --- | --- |
+| `vercel` | 只能从 VCR 拉取（M7-4） | 控制面以机器人凭据从平台仓库拉取构建（经 token 接口换取只能拉取该租户仓库的令牌），用目标的 Token 推送到租户 VCR 的 `opengent-images`；机器人凭据不离开控制面 |
+| `daytona` | `POST /docker-registry {name, url, username, password}`（权限 `write:registries`）、`PATCH /docker-registry/{id}`（密码可选）；snapshot 构建按镜像名前缀匹配组织的仓库条目（开源实现 `docker-registry.service.ts` `findRegistryByUrlMatch`：URL 去掉协议后是镜像名前缀，且后接 `/`、`:` 或结尾），runner 以条目的用户名 / 密码拉取 | 条目 URL 为该租户的仓库前缀 `<仓库>/<namespace>/t-<租户>`，只匹配该租户的镜像 |
+| `opensandbox` | 生命周期规范 `ImageSpec.auth {username, password}`（release-1.1.1 与 main 相同）；Docker 后端作为 `docker pull` 的 `auth_config`，Kubernetes 后端写成以 CR 为属主的 imagePullSecret | 支持；只接受登录凭据，下发机器人凭据（不是短期令牌，第 141 项） |
+| `e2b` | E2B infra OpenAPI `TemplateBuildStartV2.fromImageRegistry`（`oneOf` aws / gcp / `registry {username, password}`）；API 只把凭据交给模板管理器，构建记录（`dockerfileStore`）不含它 | 支持 |
+| CubeSandbox（`e2b` 方言） | CubeAPI `POST /templates` 的 `registryUsername` / `registryPassword`（v0.7.3 与 master）；CubeMaster 保存请求快照时去掉密码（`marshalTemplateImageJobRequest`） | 支持 |
+
+### 实施
+
+1. **能力与调度**：四个驱动 `CustomImage=true`。`sandbox.Router.CapabilitiesOf(Target)` 供控制器（`Options.SandboxCapabilities`）在 `pickSandbox` 中过滤：实例使用自定义镜像时只考虑驱动支持、且构建架构为 `sandbox.ImageArch`（amd64）的目标；全部被排除时 `NO_CAPACITY`（消息写明自定义镜像）。原来按类型排除全部沙箱目标的判断只保留给节点型目标。创建实例指定机器、`:upgrade` 换到自定义镜像时，沙箱目标按驱动能力判断（`TargetService.SandboxSupportsCustomImage`），不支持为 `custom_image_unsupported`。
+2. **凭据**：沙箱目标沿用 CI2 的"目标 × 租户"机器人凭据（`RegistryService.PullAuthForInstance` 的默认分支），`provider.RegistryAuth` 增加 `Scope`（该租户的仓库前缀，Daytona 登记用）与 `Robot()`。轮换沿用 CI2（60 天有效、剩余 30 天时签发新凭据、旧的保留到过期）：Daytona 每次为自定义镜像准备 snapshot 时列出组织的仓库条目，名称 `opengent-t-<租户>` 或 URL 相同的条目用户名不同即 `PATCH`（Daytona 不返回密码，同一用户名视为同一凭据），没有则 `POST`。
+3. **准备**：Vercel 推送到 `opengent-images`（tag `ci-<digest 前 12 位>`，按 digest 幂等，校验镜像配置为 amd64）；Daytona 先登记仓库再按"构建 × 规格 × 区域"准备 snapshot（命名规则不变，镜像引用即构建）；E2B 构建模板时带 `fromImageRegistry`，CubeSandbox 带 `registryUsername` / `registryPassword`；OpenSandbox 创建请求带 `image.auth`。准备失败的错误以 `IMAGE_PREPARE_FAILED:` 开头（`sandbox.ImagePrepareError`），控制器重试后以同名原因失败（第 144 项）。
+4. **回收**：`sandbox.TemplateRemover`（Vercel 删除 VCR 清单；Daytona / E2B 在没有沙箱由它创建时删除 snapshot / 模板，否则 `ErrTemplateInUse`）。构建产物回收任务在每次回收后调用 `TargetService.SweepSandboxTemplates`：镜像引用只属于已回收构建的 `sandbox_templates` 记录逐个删除，成功删除记录并审计 `removeSandboxTemplate`，失败或仍被使用时记为 `failed`（`error` 以 `cleanup:` 开头），24 小时后重试（第 146 项）。没有新迁移。
+5. **接口与界面**：`SandboxCheck.warnings` 增加 `daytona_registry_permission`；`custom_image` 能力、`createInstance` / `upgradeInstance` 与 `status_reason` 的说明更新（`make gen` 更新三种 SDK）。Admin Web 机器详情增加"自定义镜像：支持 / 不支持"与按驱动的说明，Daytona 接入要求写明 `write:registries`，中英文案。
+6. **与方案的差别**：OpenSandbox 用机器人凭据而不是方案 5.2 写的"短期 registry token"（第 141 项）；`write:registries` 不是 Daytona 接入的必要条件（第 143 项）；Daytona 组织中的仓库条目不随目标删除（删除目标后平台没有 API Key）。
+
+### 验证
+
+| 项 | 已在替身上验证 | 待真实验证 |
+| --- | --- | --- |
+| Vercel：机器人凭据拉取、推送到 VCR、按 digest 幂等、架构检查、凭据不进入发给 Vercel 的请求、回收删除 VCR 清单 | `TestEnsurePushesTheCustomImageBuildToTheTeamVCR`、`TestCustomImageMustBeAMD64`；集成 `TestSandboxCustomImageOnVercel`（真实 token 接口 + 按令牌放行的仓库替身，经调度器放到 Vercel 目标） | VCR 是否支持 OCI 删除 |
+| Daytona：登记、只匹配本租户前缀、凭据范围（其他租户的镜像拉不到）、轮换后 PATCH、`write:registries` 提示、snapshot 按构建 × 规格、回收时仍被使用则保留 | `TestCustomImageRegistersTheTenantRegistryAndBuildsASnapshotPerBuild`、`TestCustomImageRegistryFollowsRobotRotation`、`TestCustomImageNeedsTheRegistryPermission`、`TestRemoveTemplateKeepsSnapshotsInUse`；集成 `TestSandboxCustomImageOnDaytona`（runner 拉取经真实 token 接口；驱动不支持时 `custom_image_unsupported` 与 `NO_CAPACITY`） | 真实 runner 对 URL 带路径的条目的匹配、`IsUrl` 对仓库地址的校验 |
+| E2B / CubeSandbox：构建请求带凭据、标准镜像不带、回收与仍被使用 | `TestCustomImageTemplateCarriesRegistryCredentials`、`TestCubeSandboxCustomImageTemplateCarriesRegistryCredentials` | E2B 云 / Embed、CubeSandbox 上的真实拉取 |
+| OpenSandbox：`image.auth` 只放机器人凭据 | `TestCustomImageUsesImageAuth` | Docker / Kubernetes 后端的真实拉取 |
 
 ## 九、风险
 

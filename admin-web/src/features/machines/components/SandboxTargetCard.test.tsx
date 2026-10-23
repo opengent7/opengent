@@ -127,7 +127,7 @@ it("labels a stop-hibernating target with its cold start, limits and driver opti
         egress: "tunnel",
         hosting: "saas",
         user_isolation: true,
-        custom_image: false,
+        custom_image: true,
         max_run_seconds: 86400,
       },
       limits: {
@@ -145,6 +145,10 @@ it("labels a stop-hibernating target with its cold start, limits and driver opti
   expect(screen.getByText("8 vCPU · 16 GiB · 64 GiB")).toBeVisible();
   expect(screen.getByText("team_abc")).toBeVisible();
   expect(screen.getByText("prj_def")).toBeVisible();
+  // M7-8：自定义镜像经 VCR 同步。
+  expect(screen.getByText(i18n.t("machines:sandbox.customImage"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.customImages.supported"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.vercel"))).toBeVisible();
 });
 
 it("shows no limits and the pause label for existing drivers", () => {
@@ -196,6 +200,8 @@ it("shows no limits and the pause label for existing drivers", () => {
   expect(screen.queryByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeNull();
   expect(screen.getByText(i18n.t("machines:sandbox.noLimits"))).toBeVisible();
   expect(screen.queryByText(i18n.t("machines:sandbox.maxRun"))).toBeNull();
+  expect(screen.getByText(i18n.t("machines:sandbox.customImages.unsupported"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.unsupported"))).toBeVisible();
 });
 
 it("explains Daytona check failures and warnings by their codes (M7-3)", () => {
@@ -223,11 +229,14 @@ it("explains Daytona check failures and warnings by their codes (M7-3)", () => {
         reachable: true,
         authorized: true,
         checked_at: "2026-10-24T08:00:00Z",
-        warnings: ["daytona_network_tier_unknown"],
+        warnings: ["daytona_network_tier_unknown", "daytona_registry_permission"],
       }}
     />,
   );
   expect(
     screen.getByText(i18n.t("machines:sandbox.checkWarnings.daytona_network_tier_unknown.title")),
+  ).toBeVisible();
+  expect(
+    screen.getByText(i18n.t("machines:sandbox.checkWarnings.daytona_registry_permission.title")),
   ).toBeVisible();
 });

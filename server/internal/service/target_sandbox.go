@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -103,6 +104,19 @@ func (c capsOnly) Limits(t sandbox.Target) provider.ResourceLimits {
 		return l.Limits(t)
 	}
 	return provider.ResourceLimits{}
+}
+
+// SandboxSupportsCustomImage 报告沙箱目标能否运行自定义镜像（M7-8：目标驱动的 Capabilities.CustomImage；驱动未注册时为
+// false）。q 在调用方的租户作用域中；目标不是本租户的沙箱目标时返回 false。
+func (s *TargetService) SandboxSupportsCustomImage(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (bool, error) {
+	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: tenantID, TargetID: targetID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return sandbox.CapabilitiesFor(s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")).CustomImage, nil
 }
 
 // sandboxConfigTarget 把目标配置转换为驱动使用的 sandbox.Target（apiKey 可为空：只计算能力与上限时不需要）。
@@ -499,4 +513,72 @@ func (s *TargetService) SandboxTarget(ctx context.Context, tenantID, targetID st
 		return sandbox.Target{}, fmt.Errorf("decrypt sandbox credential of %s: %w", targetID, err)
 	}
 	return sandboxConfigTarget(cfg, string(key)), nil
+}
+
+// sandboxTemplateCleanupRetry 是删除沙箱平台上的模板失败（或模板仍被使用）后再次尝试的间隔。
+const sandboxTemplateCleanupRetry = 24 * time.Hour
+
+// sandboxTemplateCleanupBatch 是一次清理处理的模板数上限。
+const sandboxTemplateCleanupBatch = 50
+
+// SweepSandboxTemplates 删除自定义镜像的构建被回收（pruned）后仍留在沙箱目标上的模板 / snapshot / 镜像副本（M7-8，
+// plan-custom-images 5.3"E2B 模板随构建回收删除"），由构建产物回收任务在每次回收后调用。驱动实现 sandbox.TemplateRemover
+// 时经平台删除，成功后删除记录并写审计；驱动没有该能力、目标已没有凭据时只删除记录（平台上的副本由租户自行清理）。删除失败
+// 或模板仍被沙箱使用时记录原因（机器详情显示），24 小时后重试。
+func (s *TargetService) SweepSandboxTemplates(ctx context.Context, now time.Time) error {
+	var rows []sqlc.ListPrunedSandboxTemplatesRow
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		rows, err = q.ListPrunedSandboxTemplates(ctx, sqlc.ListPrunedSandboxTemplatesParams{
+			RetryBefore: pgtype.Timestamptz{Time: now.Add(-sandboxTemplateCleanupRetry), Valid: true}, MaxRows: sandboxTemplateCleanupBatch,
+		})
+		return err
+	}); err != nil {
+		return fmt.Errorf("list sandbox templates of pruned builds: %w", err)
+	}
+	for _, row := range rows {
+		if err := s.removeSandboxTemplate(ctx, row); err != nil {
+			s.log().WarnContext(ctx, "remove sandbox template", "tenant_id", row.TenantID, "target_id", row.TargetID, "template", row.Name, "error", err)
+		}
+	}
+	return nil
+}
+
+func (s *TargetService) removeSandboxTemplate(ctx context.Context, row sqlc.ListPrunedSandboxTemplatesRow) error {
+	tpl := sandbox.Template{Name: row.Name, Image: row.Image, CPUCount: int64(row.CpuCount), MemoryMB: int64(row.MemoryMb)}
+	removed := false
+	var cause error
+	t, err := s.SandboxTarget(ctx, row.TenantID, row.TargetID)
+	if err == nil {
+		if rm, ok := s.sandboxDrivers[t.Driver].(sandbox.TemplateRemover); ok {
+			cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			cause = rm.RemoveTemplate(cctx, t, tpl)
+			cancel()
+			removed = cause == nil
+		}
+	}
+	if cause != nil {
+		msg := "cleanup: " + cause.Error()
+		if errors.Is(cause, sandbox.ErrTemplateInUse) {
+			msg = "cleanup: still used by sandboxes on the platform; retrying later"
+		}
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: row.TenantID}, func(q *sqlc.Queries) error {
+			return q.MarkSandboxTemplateCleanupFailed(ctx, sqlc.MarkSandboxTemplateCleanupFailedParams{
+				TenantID: row.TenantID, TargetID: row.TargetID, Name: row.Name, Error: truncate(msg, 2000),
+			})
+		}); err != nil {
+			return errors.Join(cause, err)
+		}
+		return cause
+	}
+	return s.store.WithScope(ctx, store.Scope{TenantID: row.TenantID}, func(q *sqlc.Queries) error {
+		n, err := q.DeleteSandboxTemplate(ctx, sqlc.DeleteSandboxTemplateParams{TenantID: row.TenantID, TargetID: row.TargetID, Name: row.Name})
+		if err != nil || n == 0 {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID: row.TenantID, Action: "removeSandboxTemplate", ResourceType: "target", ResourceID: row.TargetID,
+			Params: map[string]any{"template": row.Name, "image": row.Image, "removed_on_platform": removed},
+		})
+	})
 }
