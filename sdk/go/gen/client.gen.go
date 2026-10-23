@@ -3904,6 +3904,7 @@ func (e SandboxCapabilitiesPersistence) Valid() bool {
 const (
 	DaytonaApiKeyExpiring     SandboxCheckWarnings = "daytona_api_key_expiring"
 	DaytonaNetworkTierUnknown SandboxCheckWarnings = "daytona_network_tier_unknown"
+	DaytonaRegistryPermission SandboxCheckWarnings = "daytona_registry_permission"
 	PlatformEntryPrivate      SandboxCheckWarnings = "platform_entry_private"
 	VercelPlanUnknown         SandboxCheckWarnings = "vercel_plan_unknown"
 	VercelPlatformIp          SandboxCheckWarnings = "vercel_platform_ip"
@@ -3916,6 +3917,8 @@ func (e SandboxCheckWarnings) Valid() bool {
 	case DaytonaApiKeyExpiring:
 		return true
 	case DaytonaNetworkTierUnknown:
+		return true
+	case DaytonaRegistryPermission:
 		return true
 	case PlatformEntryPrivate:
 		return true
@@ -7730,7 +7733,7 @@ type Instance struct {
 	State         InstanceState `json:"state"`
 	StatusMessage string        `json:"status_message"`
 
-	// StatusReason 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`
+	// StatusReason 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`、`IMAGE_PREPARE_FAILED`（沙箱平台准备镜像失败）
 	StatusReason string    `json:"status_reason"`
 	TargetId     *string   `json:"target_id,omitempty"`
 	UpdatedAt    time.Time `json:"updated_at"`
@@ -9891,7 +9894,7 @@ type SSOTestResult struct {
 // SandboxCapabilities 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
 // `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
 type SandboxCapabilities struct {
-	// CustomImage 能否拉取平台仓库中的租户自定义镜像
+	// CustomImage 能否运行租户的自定义镜像（以平台签发的凭据拉取平台仓库中的镜像）。沙箱驱动（M7-8）：`vercel`（控制面拉取后推送到租户的 Vercel Container Registry）、`daytona`（平台仓库登记为组织的镜像仓库）、`e2b`（模板构建请求带仓库凭据，CubeSandbox 同）、`opensandbox`（创建请求的 `image.auth`）为 true；使用自定义镜像的实例只调度到为 true 且架构相同（linux/amd64）的目标
 	CustomImage bool `json:"custom_image"`
 
 	// Egress 出站方式（沙箱目标为目标的 `egress_mode`：`tunnel` 经实例主动隧道交给 Gateway，`platform` 由沙箱平台的原生策略执行；驱动的默认能力为 `tunnel`）
@@ -9935,7 +9938,7 @@ type SandboxCheck struct {
 	Ok        bool                   `json:"ok"`
 	Reachable bool                   `json:"reachable"`
 
-	// Warnings 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona 的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期；`vercel_plan_unknown`：读不到 Vercel team 的套餐，按 Pro 的单实例上限处理；`vercel_token_no_expiry`：Vercel Access Token 没有设置过期时间（Token 覆盖整个 team）；`vercel_platform_ip`：平台公布的地址是 IP，Vercel 只能按域名（SNI）放行平台地址，直连入口的实例无法启动
+	// Warnings 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona 的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期；`daytona_registry_permission`：Daytona API Key 没有 `write:registries`，不能把平台镜像仓库登记到组织中，使用自定义镜像的实例在该目标上启动失败（`IMAGE_PREPARE_FAILED`），标准镜像不受影响；`vercel_plan_unknown`：读不到 Vercel team 的套餐，按 Pro 的单实例上限处理；`vercel_token_no_expiry`：Vercel Access Token 没有设置过期时间（Token 覆盖整个 team）；`vercel_platform_ip`：平台公布的地址是 IP，Vercel 只能按域名（SNI）放行平台地址，直连入口的实例无法启动
 	Warnings *[]SandboxCheckWarnings `json:"warnings,omitempty"`
 }
 
@@ -15444,7 +15447,8 @@ type ClientInterface interface {
 	// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
 	// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
 	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
+	// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -15463,7 +15467,8 @@ type ClientInterface interface {
 	// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
 	// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
 	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
+	// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -15962,7 +15967,8 @@ type ClientInterface interface {
 	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
 	// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
 	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-	// `PERMISSION_DENIED`。
+	// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+	// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
 	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
@@ -15978,7 +15984,8 @@ type ClientInterface interface {
 	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
 	// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
 	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-	// `PERMISSION_DENIED`。
+	// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+	// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
 	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
@@ -20958,7 +20965,8 @@ func (c *Client) ListInstances(ctx context.Context, params *ListInstancesParams,
 // 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
 // 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
 // （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
+// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -20987,7 +20995,8 @@ func (c *Client) CreateInstanceWithBody(ctx context.Context, params *CreateInsta
 // 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
 // 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
 // （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
+// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21926,7 +21935,8 @@ func (c *Client) UnpinInstance(ctx context.Context, instance InstancePath, param
 // （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
 // 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
 // 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-// `PERMISSION_DENIED`。
+// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
 // 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 // （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
@@ -21952,7 +21962,8 @@ func (c *Client) UpgradeInstanceWithBody(ctx context.Context, instance InstanceP
 // （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
 // 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
 // 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-// `PERMISSION_DENIED`。
+// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
 // 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 // （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
@@ -48397,7 +48408,8 @@ type ClientWithResponsesInterface interface {
 	// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
 	// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
 	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
+	// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -48416,7 +48428,8 @@ type ClientWithResponsesInterface interface {
 	// 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
 	// 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
 	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
+	// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -48953,7 +48966,8 @@ type ClientWithResponsesInterface interface {
 	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
 	// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
 	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-	// `PERMISSION_DENIED`。
+	// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+	// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
 	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
@@ -48969,7 +48983,8 @@ type ClientWithResponsesInterface interface {
 	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
 	// 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
 	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-	// `PERMISSION_DENIED`。
+	// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+	// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
 	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
@@ -75564,7 +75579,8 @@ func (c *ClientWithResponses) ListInstancesWithResponse(ctx context.Context, par
 // 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
 // 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
 // （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
+// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -75589,7 +75605,8 @@ func (c *ClientWithResponses) CreateInstanceWithBodyWithResponse(ctx context.Con
 // 镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
 // 都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
 // （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
+// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -76390,7 +76407,8 @@ func (c *ClientWithResponses) UnpinInstanceWithResponse(ctx context.Context, ins
 // （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
 // 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
 // 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-// `PERMISSION_DENIED`。
+// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
 // 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 // （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
@@ -76412,7 +76430,8 @@ func (c *ClientWithResponses) UpgradeInstanceWithBodyWithResponse(ctx context.Co
 // （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
 // 可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
 // 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-// `PERMISSION_DENIED`。
+// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
 // 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 // （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //

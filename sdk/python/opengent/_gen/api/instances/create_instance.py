@@ -130,7 +130,9 @@ def sync_detailed(
     镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
     都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
     （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的
+    `capabilities.custom_image`）。
+    沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -179,7 +181,9 @@ def sync(
     镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
     都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
     （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的
+    `capabilities.custom_image`）。
+    沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -223,7 +227,9 @@ async def asyncio_detailed(
     镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
     都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
     （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的
+    `capabilities.custom_image`）。
+    沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -272,7 +278,9 @@ async def asyncio(
     镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
     都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
     （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+    运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的
+    `capabilities.custom_image`）。
+    沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.

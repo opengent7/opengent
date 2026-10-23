@@ -69,7 +69,9 @@ func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistenceDisk, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSelfHosted,
-		UserIsolation: true, CustomImage: false, // 私有仓库拉取（image.auth）在 CI7 核对后开放
+		// 自定义镜像（M7-8）：创建请求的 image.auth 带平台仓库的机器人凭据（OpenSandbox 规范 ImageSpec.auth，release-1.1.1
+		// 起；Docker 后端用于 docker pull，Kubernetes 后端写成随沙箱删除的 imagePullSecret）。
+		UserIsolation: true, CustomImage: true,
 	}
 }
 
@@ -370,8 +372,13 @@ func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[s
 	if len(entry) == 0 {
 		entry = defaultEntrypoint
 	}
+	image := map[string]any{"uri": r.Image}
+	if r.RegistryAuth.Robot() {
+		// 只有机器人凭据（用户名 + 密码）能经仓库的 token 接口换取拉取令牌；短期令牌只给节点使用。
+		image["auth"] = map[string]any{"username": r.RegistryAuth.Username, "password": r.RegistryAuth.Password}
+	}
 	req := map[string]any{
-		"image":      map[string]any{"uri": r.Image},
+		"image":      image,
 		"entrypoint": entry,
 		"env":        r.Env,
 		"resourceLimits": map[string]any{

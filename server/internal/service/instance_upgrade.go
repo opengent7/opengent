@@ -12,6 +12,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -65,6 +66,24 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 		target, same, err := upgradeImage(ctx, q, p, inst, in, rv)
 		if err != nil {
 			return err
+		}
+		if in.SetImage && target != "" && inst.TargetID.Valid {
+			// 已放置的实例只回到原目标：换到自定义镜像前确认该目标能运行自定义镜像（沙箱目标按驱动，M7-8）。
+			typ, err := q.GetRegistryTargetType(ctx, sqlc.GetRegistryTargetTypeParams{
+				ID: inst.TargetID.String, TenantID: inst.TenantID, PoolTenantID: ids.PoolTenant,
+			})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				ok, err := s.targetRunsCustomImages(ctx, q, inst.TenantID, inst.TargetID.String, typ)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return errCustomImageUnsupported("custom_image_id")
+				}
+			}
 		}
 		if same {
 			return errs.New(errs.CodeInvalidState, "the instance already runs this runtime version and image").

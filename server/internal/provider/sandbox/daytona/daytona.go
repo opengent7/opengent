@@ -35,6 +35,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
@@ -67,7 +69,13 @@ const (
 	WarningNetworkTierUnknown = "daytona_network_tier_unknown"
 	// WarningAPIKeyExpiring：API Key 将在 30 天内到期。
 	WarningAPIKeyExpiring = "daytona_api_key_expiring"
+	// WarningRegistryPermission：API Key 没有 write:registries，不能把平台仓库登记到组织中，使用自定义镜像的实例在该目标上
+	// 启动失败（IMAGE_PREPARE_FAILED，M7-8）；标准镜像不受影响。
+	WarningRegistryPermission = "daytona_registry_permission"
 )
+
+// RegistryPermission 是登记 / 更新平台仓库所需的 API Key 权限（只用于自定义镜像，不是接入的必要条件）。
+const RegistryPermission = "write:registries"
 
 // 凭据校验失败的原因（写在 SandboxCheck.Error 的开头，目标为 not_ready）。
 const (
@@ -98,7 +106,7 @@ var ErrSandboxMissing = errors.New("daytona: the instance's sandbox no longer ex
 // 创建的沙箱并报错，不让实例在不受限的网络中运行。
 var ErrNetworkNotApplied = errors.New("daytona: the sandbox did not keep the network allow list (Tier 3 or above is required)")
 
-// Driver 实现 sandbox.Driver、sandbox.Limits、sandbox.TokenDeliverer 与 sandbox.TemplatePreparer。
+// Driver 实现 sandbox.Driver、sandbox.Limits、sandbox.TokenDeliverer、sandbox.TemplatePreparer 与 sandbox.TemplateRemover。
 type Driver struct {
 	// Allow 是实例可以访问的平台地址（host:port），只在启动环境中没有平台地址时使用（sandbox.PlatformAddrs）。
 	Allow []string
@@ -112,6 +120,8 @@ type Driver struct {
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	// Clock 为空时使用系统时钟（API Key 到期提示）。
 	Clock clock.Clock
+
+	registries singleflight.Group
 }
 
 var (
@@ -119,6 +129,7 @@ var (
 	_ sandbox.Limits           = (*Driver)(nil)
 	_ sandbox.TokenDeliverer   = (*Driver)(nil)
 	_ sandbox.TemplatePreparer = (*Driver)(nil)
+	_ sandbox.TemplateRemover  = (*Driver)(nil)
 )
 
 // Capabilities 实现 sandbox.Driver：停止后文件系统保留（disk），休眠为停止；Daytona 文档写明容器内以 root 运行，驱动以
@@ -127,7 +138,8 @@ func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistenceDisk, Hibernate: provider.HibernateStop, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSaaS,
-		UserIsolation: true, CustomImage: false, // 私有仓库（POST /docker-registry）在 M7-8 开放
+		// 自定义镜像（M7-8）：平台仓库以按"目标 × 租户"的机器人凭据登记为组织的镜像仓库（registry.go），snapshot 按构建准备。
+		UserIsolation: true, CustomImage: true,
 	}
 }
 
@@ -294,6 +306,9 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 	if key.ExpiresAt != nil && key.ExpiresAt.Sub(d.now()) < keyExpiryWarning {
 		res.Warnings = append(res.Warnings, WarningAPIKeyExpiring)
 	}
+	if !slices.Contains(key.Permissions, RegistryPermission) {
+		res.Warnings = append(res.Warnings, WarningRegistryPermission)
+	}
 	var org organization
 	err = errors.New("the API key has no organization")
 	if key.OrganizationID != "" {
@@ -359,6 +374,7 @@ func orgLimits(o organization) provider.ResourceLimits {
 type sandboxInfo struct {
 	ID               string            `json:"id"`
 	Name             string            `json:"name"`
+	Snapshot         string            `json:"snapshot"`
 	State            string            `json:"state"`
 	ErrorReason      string            `json:"errorReason"`
 	Recoverable      bool              `json:"recoverable"`
@@ -462,9 +478,15 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 
 // create 创建沙箱并等待运行；平台没有保留网络限制或强制了 TTL 时删除这个刚创建（没有数据）的沙箱并报错。
 func (d *Driver) create(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, eg platformEgress) (*sandboxInfo, error) {
+	if r.RegistryAuth.Robot() {
+		// 自定义镜像（M7-8）：snapshot 从平台仓库拉取租户的构建，先让组织中的仓库条目带上当前的机器人凭据。
+		if err := d.ensureRegistry(ctx, t, r.RegistryAuth); err != nil {
+			return nil, sandbox.ImagePrepareError(err)
+		}
+	}
 	snap, err := d.snapshot(ctx, t, r.Image, r.Resources)
 	if err != nil {
-		return nil, err
+		return nil, sandbox.ImagePrepareError(err)
 	}
 	var created sandboxInfo
 	err = d.do(ctx, t, http.MethodPost, "/sandbox", d.createRequest(t, r, snap, eg), &created)

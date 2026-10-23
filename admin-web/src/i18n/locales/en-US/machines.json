@@ -269,6 +269,10 @@
         "title": "The API key expires soon",
         "description": "This Daytona API key expires within 30 days; after that instances cannot start or hibernate. Replace it in time."
       },
+      "daytona_registry_permission": {
+        "title": "The API key cannot register registries",
+        "description": "This Daytona API key lacks the write:registries permission, so the platform cannot register its image registry in the organization: instances using custom images fail to start on this machine (IMAGE_PREPARE_FAILED). Standard instances are not affected. Use an API key with this permission if you need custom images."
+      },
       "vercel_plan_unknown": {
         "title": "The Vercel team's plan is unknown",
         "description": "The access token cannot read the team's plan, so per-instance limits follow Pro (8 vCPU / 16 GB). Hobby teams cannot host persistent instances; confirm in the Vercel dashboard that the team is on Pro or Enterprise."
@@ -290,7 +294,7 @@
       "region": "Platform region",
       "vercelHelp": "The access token covers the whole team; create a dedicated team and project for OpenGent.",
       "daytonaHelp": "Leave empty to use the organization's default region.",
-      "daytonaRequirements": "The Daytona organization must be Tier 3 or above (Tier 1 / 2 network restrictions keep sandboxes from reaching the platform); the API key needs write / delete:sandboxes and write / delete:snapshots. Each instance can use at most 4 vCPU / 8 GiB / 10 GiB disk; classes with larger disks (such as the default standard-2c4g, 20 GiB) are not scheduled here. Daytona must be able to pull the Runtime image publicly (linux/amd64)."
+      "daytonaRequirements": "The Daytona organization must be Tier 3 or above (Tier 1 / 2 network restrictions keep sandboxes from reaching the platform); the API key needs write / delete:sandboxes and write / delete:snapshots, plus write:registries for custom images. Each instance can use at most 4 vCPU / 8 GiB / 10 GiB disk; classes with larger disks (such as the default standard-2c4g, 20 GiB) are not scheduled here. Daytona must be able to pull the Runtime image publicly (linux/amd64)."
     },
     "hibernate": "Hibernation",
     "hibernates": {
@@ -307,6 +311,18 @@
     "maxRunValue": "{hours} h",
     "limits": "Per-instance limits",
     "noLimits": "None",
+    "customImage": "Custom images",
+    "customImages": {
+      "supported": "Supported",
+      "unsupported": "Not supported"
+    },
+    "customImageHelp": {
+      "vercel": "The control plane pulls the build from the platform registry and pushes it to the tenant's Vercel Container Registry (opengent-images) with this machine's access token; platform registry credentials never go to Vercel.",
+      "daytona": "The platform registry is registered in the Daytona organization with a credential that can only pull this tenant's images (requires write:registries); the credential rotates every 60 days and the entry is updated. Daytona must be able to reach the platform registry.",
+      "e2b": "Template builds carry a registry credential that can only pull this tenant's images (E2B fromImageRegistry, CubeSandbox registryUsername); the sandbox platform must be able to reach the platform registry.",
+      "opensandbox": "The create request carries a registry credential in image.auth that can only pull this tenant's images; the OpenSandbox hosts or cluster must be able to reach the platform registry.",
+      "unsupported": "This machine cannot run custom images; instances using custom images are not scheduled here."
+    },
     "egressMode": {
       "label": "Egress mode",
       "modes": {

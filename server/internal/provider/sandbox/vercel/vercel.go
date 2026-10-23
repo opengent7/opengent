@@ -124,6 +124,7 @@ var (
 	_ sandbox.Limits           = (*Driver)(nil)
 	_ sandbox.EgressApplier    = (*Driver)(nil)
 	_ sandbox.SessionLimiter   = (*Driver)(nil)
+	_ sandbox.TemplateRemover  = (*Driver)(nil)
 )
 
 // Capabilities 实现 sandbox.Driver：持久化为平台快照、休眠为停止（唤醒为冷启动）、每次会话最长 24 小时。
@@ -133,7 +134,8 @@ func (d *Driver) Capabilities() provider.Capabilities {
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSaaS,
 		// 命令接口的 sudo 以 root 运行 og-init，og-init 再切换到 og-runtime / agent（真实平台待一致性测试核实）。
 		UserIsolation: true, MaxRun: SessionCap,
-		CustomImage: false, // 租户镜像经 VCR 同步在 M7-8
+		// 自定义镜像（M7-8）：控制面以平台仓库的机器人凭据拉取构建，再用目标的 Token 推送到租户的 VCR（image.go）。
+		CustomImage: true,
 	}
 }
 
@@ -318,9 +320,9 @@ func vcpus(res provider.Resources) (cpus, memMB int64) {
 // 环境变量（恢复时会重放，令牌只经 og-init 的启动命令传入）。名称已存在时读取已有的沙箱（并发或上次回报丢失）；镜像
 // 尚未就绪（image_not_ready）时等待后重试。
 func (d *Driver) create(ctx context.Context, t sandbox.Target, name string, r provider.EnsureRequest, pol networkPolicy) (*sandboxResponse, error) {
-	image, err := d.syncImage(ctx, t, r.Image)
+	image, err := d.syncImage(ctx, t, r.Image, r.RegistryAuth)
 	if err != nil {
-		return nil, err
+		return nil, sandbox.ImagePrepareError(err)
 	}
 	cpus, mem := vcpus(r.Resources)
 	body := map[string]any{

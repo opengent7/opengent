@@ -6045,7 +6045,8 @@ paths:
         镜像时取平台默认 Runtime 版本上的构建，没有时取最新一个仍为 published、且有可用构建的版本（实例的 Runtime 版本随之确定），
         都没有时 `IMAGE_NOT_READY`（`details.build_status`）。项目不允许成员选择时 `PERMISSION_DENIED`
         （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
-        运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+        运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
+        沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
       parameters:
         - $ref: "#/components/parameters/TenantHeader"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -6336,7 +6337,8 @@ paths:
         （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
         可同时换镜像（`custom_image_id`，null 换回平台标准镜像），与版本一起待生效（`pending_image`）。使用自定义镜像时，镜像在
         目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
-        `PERMISSION_DENIED`。
+        `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
+        沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
         错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
         （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
       requestBody:
@@ -16239,7 +16241,7 @@ components:
           description: 能否以 root 启动 og-init 并切换到 og-runtime / agent；为 false 时不能注入租户 / 项目级密钥
         custom_image:
           type: boolean
-          description: 能否拉取平台仓库中的租户自定义镜像
+          description: 能否运行租户的自定义镜像（以平台签发的凭据拉取平台仓库中的镜像）。沙箱驱动（M7-8）：`vercel`（控制面拉取后推送到租户的 Vercel Container Registry）、`daytona`（平台仓库登记为组织的镜像仓库）、`e2b`（模板构建请求带仓库凭据，CubeSandbox 同）、`opensandbox`（创建请求的 `image.auth`）为 true；使用自定义镜像的实例只调度到为 true 且架构相同（linux/amd64）的目标
         max_run_seconds:
           type: integer
           format: int64
@@ -16366,10 +16368,10 @@ components:
           description: "校验失败的原因。Daytona 驱动（M7-3）以原因代码开头：`daytona_network_tier`（组织为 Tier 1 / 2，网络限制让沙箱连不上平台）、`daytona_api_key_permissions`、`daytona_organization_suspended`、`daytona_region`。Vercel 驱动（M7-4）：`vercel_plan_hobby`（Hobby 每次会话最长 45 分钟，只支持 Pro / Enterprise）、`vercel_project_not_found`"
         warnings:
           type: array
-          description: "不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona 的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期；`vercel_plan_unknown`：读不到 Vercel team 的套餐，按 Pro 的单实例上限处理；`vercel_token_no_expiry`：Vercel Access Token 没有设置过期时间（Token 覆盖整个 team）；`vercel_platform_ip`：平台公布的地址是 IP，Vercel 只能按域名（SNI）放行平台地址，直连入口的实例无法启动"
+          description: "不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona 的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期；`daytona_registry_permission`：Daytona API Key 没有 `write:registries`，不能把平台镜像仓库登记到组织中，使用自定义镜像的实例在该目标上启动失败（`IMAGE_PREPARE_FAILED`），标准镜像不受影响；`vercel_plan_unknown`：读不到 Vercel team 的套餐，按 Pro 的单实例上限处理；`vercel_token_no_expiry`：Vercel Access Token 没有设置过期时间（Token 覆盖整个 team）；`vercel_platform_ip`：平台公布的地址是 IP，Vercel 只能按域名（SNI）放行平台地址，直连入口的实例无法启动"
           items:
             type: string
-            enum: [platform_entry_private, daytona_network_tier_unknown, daytona_api_key_expiring, vercel_plan_unknown, vercel_token_no_expiry, vercel_platform_ip]
+            enum: [platform_entry_private, daytona_network_tier_unknown, daytona_api_key_expiring, daytona_registry_permission, vercel_plan_unknown, vercel_token_no_expiry, vercel_platform_ip]
         checked_at:
           type: string
           format: date-time
@@ -16936,7 +16938,7 @@ components:
           $ref: "#/components/schemas/InstanceImageWarning"
         status_reason:
           type: string
-          description: 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`
+          description: 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`、`IMAGE_PREPARE_FAILED`（沙箱平台准备镜像失败）
         status_message:
           type: string
         delete_after:

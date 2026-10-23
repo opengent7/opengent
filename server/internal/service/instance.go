@@ -40,6 +40,31 @@ type InstanceService struct {
 	snapshots bool
 	// sessionPolicy 计算实例响应中的 planned_restart_at（M7-5；与 SandboxSessionService 使用同一组参数）。
 	sessionPolicy domain.SessionRestartPolicy
+	// sandboxCustomImage 报告沙箱目标能否运行自定义镜像（M7-8，按驱动的能力）；为空时沙箱目标都不能。
+	sandboxCustomImage func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (bool, error)
+}
+
+// SetSandboxCustomImage 设置沙箱目标能否运行自定义镜像的判断（TargetService.SandboxSupportsCustomImage，应用组装时注入）。
+func (s *InstanceService) SetSandboxCustomImage(fn func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (bool, error)) {
+	s.sandboxCustomImage = fn
+}
+
+// targetRunsCustomImages 报告目标能否运行自定义镜像：节点型目标按类型（domain.TargetSupportsCustomImage），沙箱目标按驱动
+// 的能力（M7-8）。
+func (s *InstanceService) targetRunsCustomImages(ctx context.Context, q *sqlc.Queries, tenantID, targetID, targetType string) (bool, error) {
+	if targetType != "sandbox" {
+		return domain.TargetSupportsCustomImage(targetType), nil
+	}
+	if s.sandboxCustomImage == nil {
+		return false, nil
+	}
+	return s.sandboxCustomImage(ctx, q, tenantID, targetID)
+}
+
+// errCustomImageUnsupported 是指定的机器不能运行自定义镜像时的错误。
+func errCustomImageUnsupported(field string) error {
+	return errs.New(errs.CodeInvalidArgument, "the target cannot run custom images").
+		WithDetails(map[string]any{"field": field, "reason": "custom_image_unsupported"})
 }
 
 // SetSessionRestartPolicy 设置沙箱会话上限前计划内重启的参数（应用组装时注入，默认 domain.DefaultSessionRestartPolicy）。
@@ -975,9 +1000,14 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 		if resolved, err = resolveCreateImage(ctx, q, p, role, project, in.CustomImageID, in.TargetID, rv); err != nil {
 			return err
 		}
-		if resolved.image != nil && targetType != "" && !domain.TargetSupportsCustomImage(targetType) {
-			return errs.New(errs.CodeInvalidArgument, "the target cannot run custom images").
-				WithDetails(map[string]any{"field": "target_id", "reason": "custom_image_unsupported"})
+		if resolved.image != nil && targetType != "" {
+			ok, err := s.targetRunsCustomImages(ctx, q, sc.TenantID, in.TargetID, targetType)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errCustomImageUnsupported("target_id")
+			}
 		}
 	}
 	if err := s.checkQuota(ctx, q, project, ownerID, class, true); err != nil {

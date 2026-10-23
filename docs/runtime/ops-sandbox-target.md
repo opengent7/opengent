@@ -1,12 +1,23 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-24（M7-5：E2B 与 Vercel 单次运行上限前的计划内重启及其部署配置；同日 M7-4：Vercel Sandbox 驱动——接入要求、VCR 镜像同步、持久沙箱与快照保留、冷启动、出站只按域名放行平台地址、清除确认与验证状态；同日 M7-3：Daytona Cloud 驱动——接入要求、snapshot、生命周期、出站与验证状态；同日 M7-6：E2B 目标可选 `egress=platform`，`PUT /sandboxes/{id}/network` 下发原生策略、回退前改回 tunnel；同日 M7-1：E2B 出站只按 IP 放行平台地址、平台主机名固定到沙箱 `/etc/hosts`（关闭经 `8.8.8.8` 的 DNS 外传）；一致性测试的出站负向检查；单实例资源上限与驱动选项）。此前 2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
-> 关联代码：server/internal/provider/sandbox/vercel/、server/test/provider_conformance_vercel_integration_test.go、server/test/sandbox_vercel_target_integration_test.go、admin-web/src/features/machines/components/VercelTargetOptions.tsx、server/internal/provider/providertest/server/test/testdata/egressprobe/、server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/service/egress_platform.go、server/internal/provider/sandbox/daytona/、server/test/provider_conformance_daytona_integration_test.go、server/test/sandbox_daytona_target_integration_test.go、server/internal/service/sandbox_session.go、server/test/sandbox_session_restart_integration_test.go
+> 最后核对：2026-10-24（M7-8：四个驱动都能运行自定义镜像——平台仓库可达性、Vercel 推送到 `opengent-images`、Daytona 登记组织镜像仓库与 `write:registries`、E2B / CubeSandbox 模板构建带仓库凭据、OpenSandbox `image.auth`、`IMAGE_PREPARE_FAILED`、构建回收后的模板清理；同日 M7-5：E2B 与 Vercel 单次运行上限前的计划内重启及其部署配置；同日 M7-4：Vercel Sandbox 驱动——接入要求、VCR 镜像同步、持久沙箱与快照保留、冷启动、出站只按域名放行平台地址、清除确认与验证状态；同日 M7-3：Daytona Cloud 驱动——接入要求、snapshot、生命周期、出站与验证状态；同日 M7-6：E2B 目标可选 `egress=platform`，`PUT /sandboxes/{id}/network` 下发原生策略、回退前改回 tunnel；同日 M7-1：E2B 出站只按 IP 放行平台地址、平台主机名固定到沙箱 `/etc/hosts`（关闭经 `8.8.8.8` 的 DNS 外传）；一致性测试的出站负向检查；单实例资源上限与驱动选项）。此前 2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
+> 关联代码：server/internal/provider/sandbox/vercel/、server/test/provider_conformance_vercel_integration_test.go、server/test/sandbox_vercel_target_integration_test.go、admin-web/src/features/machines/components/VercelTargetOptions.tsx、server/internal/provider/providertest/server/test/testdata/egressprobe/、server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/service/egress_platform.go、server/internal/provider/sandbox/daytona/、server/test/provider_conformance_daytona_integration_test.go、server/test/sandbox_daytona_target_integration_test.go、server/internal/service/sandbox_session.go、server/test/sandbox_session_restart_integration_test.go、server/test/sandbox_custom_image_integration_test.go
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。已注册的驱动：`opensandbox`（自托管）、`e2b`（E2B Embed 与 CubeSandbox 上通过一致性测试）与 `daytona`（Daytona Cloud，只允许 SaaS；M7-3 在替身上通过一致性测试，真实账号验收待运行，见下文"Daytona Cloud"）。`vercel` 已进入目标的驱动枚举（只允许 SaaS，带 `options`），驱动注册前不能创建（M7-4）。
 
 机器详情显示目标的能力（休眠方式、数据保存方式、单次运行上限）与单实例资源上限。上限是驱动声明与最近一次凭据校验从平台账号读到的上限中较严的一组；实例规格超出所有可用沙箱目标的上限时，实例启动失败（`NO_CAPACITY`，消息写明目标与超出的项），改用更小的规格或其他机器。休眠方式为"停止"的目标唤醒是冷启动，运行中的进程会重启。
+
+## 自定义镜像（M7-8）
+
+四个驱动都能运行租户的自定义镜像（机器详情"自定义镜像：支持"，各驱动的做法见 `arch-provider.md`"沙箱目标上的自定义镜像"）。使用自定义镜像的实例只调度到支持它、且构建为 linux/amd64 的沙箱目标。部署与接入时注意：
+
+- **平台镜像仓库须对沙箱平台可达**（Vercel 除外：由控制面拉取）：Daytona 的 runner、E2B / CubeSandbox 的模板构建器、OpenSandbox 的 Docker 主机或集群节点直接从平台仓库（`registry.host`）拉取，仓库的 token 接口（`/api/v1/registry/token`）也必须可达。E2B 云与 Daytona 在公网上，需要公网可达的仓库地址与有效证书；控制面拉取（Vercel）时 token 接口应与仓库同一主机（Compose 与 Helm 都经 Gateway 发布 `/v2/` 与 `/api/v1/`），或是公网地址——go-containerregistry 拒绝指向私有地址的其他 realm。
+- **凭据**：按"目标 × 租户"签发的机器人凭据（只能换取该租户仓库与平台目录的拉取令牌，60 天有效，剩余 30 天时签发新的一份，旧的保留到过期）。Daytona 把它保存在组织的镜像仓库条目中（`opengent-t-<租户>`，URL 为该租户的仓库前缀；API Key 需要 `write:registries`，缺少时校验提示 `daytona_registry_permission`，使用自定义镜像的实例失败），每次为自定义镜像准备 snapshot 时核对并在轮换后更新；E2B / CubeSandbox 只在模板构建请求中带上；OpenSandbox 放在创建请求的 `image.auth`（Kubernetes 后端写成随沙箱删除的 imagePullSecret，Pod 被重新调度到其他节点时用它重新拉取，凭据过期后会失败）；Vercel 的机器人凭据不离开控制面。
+- **准备与失败**：Vercel 把构建推送到租户 VCR 的 `opengent-images`（tag `ci-<digest 前 12 位>`）；Daytona 与 E2B 按"构建 × 规格（× 区域）"各准备一个 snapshot / 模板，记录在机器详情的模板列表中。准备失败时实例以 `IMAGE_PREPARE_FAILED` 失败，消息带平台给出的原因（例如仓库拉取被拒绝、仓库不可达、架构不是 amd64）。
+- **换镜像与升级**：沙箱已存在时驱动只恢复它，`:upgrade` 换的镜像（与新的 Runtime 版本）在沙箱重新创建（`:rebuild`）之后才实际运行。
+- **回收**：构建被回收（`pruned`，见 `ops-image-build.md`）后，回收任务删除它在沙箱目标上的副本：Vercel 删除 VCR 中的清单（VCR 是否支持 OCI 删除未在真实账号上核实，失败时记录在模板列表中，24 小时后重试，可在 Vercel 控制台手动删除）；Daytona 与 E2B 只在没有沙箱由该 snapshot / 模板创建时删除，否则记为"仍被使用"并在 24 小时后重试。Daytona 组织中的镜像仓库条目不随构建或目标删除，删除目标后请在 Daytona 控制台删除 `opengent-t-<租户>` 条目（其中的凭据会在 60 天内过期）。
+- **验证状态**：以上只在替身上验证（`TestSandboxCustomImageOnVercel`、`TestSandboxCustomImageOnDaytona` 与各驱动的单元测试）；真实 Vercel / Daytona / E2B 云 / CubeSandbox / OpenSandbox 上的私有仓库拉取待有账号或测试环境时验证。
 
 ## OpenSandbox（自托管）
 
@@ -130,12 +141,12 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 
 - **组织为 Tier 3 及以上**：Tier 1 / 2 的组织级网络限制优先于沙箱设置，沙箱只能访问 Daytona 列出的基础服务，连不上平台。凭据校验读组织的 `sandboxLimitedNetworkEgress`：为 true 时校验不通过（错误 `daytona_network_tier: …`，目标 `not_ready`）；API Key 读不到组织时只提示 `daytona_network_tier_unknown`，请在 Daytona 控制台确认分级。
 - **单独的组织**：Daytona 的 Toolbox 不受 API Key 权限限制，组织内任何有效 Key 都能在运行中的沙箱里执行命令、读写文件。为 OpenGent 单独建一个组织，不与其他用途共用。
-- **API Key 权限**：`write:sandboxes`、`delete:sandboxes`、`write:snapshots`、`delete:snapshots`（缺任一项时校验不通过，错误 `daytona_api_key_permissions`）；建议设置到期时间，30 天内到期时校验结果提示 `daytona_api_key_expiring`。
+- **API Key 权限**：`write:sandboxes`、`delete:sandboxes`、`write:snapshots`、`delete:snapshots`（缺任一项时校验不通过，错误 `daytona_api_key_permissions`）；运行自定义镜像另需 `write:registries`（缺少时只提示 `daytona_registry_permission`）；建议设置到期时间，30 天内到期时校验结果提示 `daytona_api_key_expiring`。
 - **区域**：目标选项 `region` 为 Daytona 的区域 ID（例如 `us`、`eu`；留空用组织默认区域），校验时核对组织可用的区域（`daytona_region`）。选项创建后不能修改；snapshot 与沙箱都在这个区域。
 - **不能有最长存活时间**：组织区域若配置了最长存活时间（Daytona 的 `maxSandboxLifespan`），沙箱到期即销毁、数据丢失；驱动发现新沙箱带销毁时间时删除它，实例启动失败（`maximum sandbox lifespan`）。
 - **平台地址必须是公网 IPv4**：沙箱在 Daytona 的云上，只按 IPv4 放行平台的注册服务、Tunnel Hub 与凭据代换端点（见下文"出站"）。平台不能对公网开放时使用"公网中继"，并把目标的平台入口设为中继；直连入口而平台地址是私有地址时，校验结果带提示 `platform_entry_private`。
 - **实例规格**：单个沙箱最多 4 vCPU / 8 GiB 内存 / 10 GiB 磁盘（组织上限更低时以组织为准，校验时读取）。**默认规格 `standard-2c4g` 的磁盘为 20 GiB，不会调度到 Daytona**（`NO_CAPACITY`，消息写明 disk）；为 Daytona 目标使用 `small-1c2g` 或自建磁盘不超过 10 GiB 的规格。10 GiB 要容纳 Runtime 镜像增量、家目录与 Workspace。
-- **Runtime 镜像**：Daytona 须能公开拉取（阿里云的公开仓库即可），linux/amd64，带版本标签或摘要（拒绝 `latest` / `lts` / `stable`）。私有仓库登记（`POST /docker-registry`）在 M7-8。
+- **Runtime 镜像**：Daytona 须能公开拉取（阿里云的公开仓库即可），linux/amd64，带版本标签或摘要（拒绝 `latest` / `lts` / `stable`）。自定义镜像在平台仓库中，经组织的镜像仓库条目拉取（上文"自定义镜像"）。
 - 套餐须开放 SaaS 沙箱（`allow_saas_sandbox`），租户管理员创建时确认数据处理（数据处理方默认填 `Daytona Platforms Inc.`），Endpoint 只接受 https。
 
 ### 平台侧的行为
@@ -167,7 +178,7 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 - **Pro 或 Enterprise team**：Hobby 每次会话最长 45 分钟，校验不通过（错误 `vercel_plan_hobby`）。凭据校验读 team 的 `billing.plan`，读不到时提示 `vercel_plan_unknown` 并按 Pro 的单实例上限（8 vCPU / 16 GB）调度；Enterprise 为 32 vCPU / 64 GB；磁盘都是 64 GB。
 - **单独的 team 与 project**：Access Token 覆盖整个 team，不能限定到项目。为 OpenGent 建一个 team（或至少一个 project），Token 设置过期时间（没有过期时间时提示 `vercel_token_no_expiry`），到期前在机器详情中更换。目标选项 `team_id`、`project_id` 必填，`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用 project 的默认区域，再其次 `iad1`）。选项创建后不能修改：快照只在所在区域，换区域只能经 OpenGent 快照重建。
 - **平台地址必须以公网可达的主机名公布**：Vercel 只能按域名（TLS SNI）放行平台的注册服务、Tunnel Hub 与凭据代换端点；按 IP 放行要用 CIDR 规则，会放开沙箱内全部 DNS 解析（DNS 外传通道），平台拒绝这样做。`tunnel.*_public_addr`（或中继地址）是 IP 时实例启动失败（`the platform address … is an IP address`），凭据校验提示 `vercel_platform_ip`。实例 TLS 的 SNI（`tunnel.server_name`）也一并放行，因此它应当是平台自己控制的域名。
-- **Runtime 镜像**：控制面能匿名拉取、含 `linux/amd64`（多架构镜像中只复制 amd64）。镜像同步到租户的 Vercel Container Registry（下一节），租户的 Vercel 账号因此会保存 Runtime 镜像。
+- **Runtime 镜像**：控制面能匿名拉取、含 `linux/amd64`（多架构镜像中只复制 amd64）。镜像同步到租户的 Vercel Container Registry（下一节），租户的 Vercel 账号因此会保存 Runtime 镜像；使用自定义镜像时还会保存租户的自定义镜像构建（`opengent-images`）。
 - 套餐须开放 SaaS 沙箱（`allow_saas_sandbox`），租户管理员创建时确认数据处理（接入向导默认填 `https://api.vercel.com` 与数据处理方 `Vercel Inc.`），Endpoint 只接受 https。
 
 ### 平台侧的行为

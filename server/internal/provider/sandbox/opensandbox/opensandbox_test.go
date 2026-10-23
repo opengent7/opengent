@@ -510,3 +510,26 @@ func TestNetworkPolicyAllowsInjectedPlatformAddrs(t *testing.T) {
 		t.Fatalf("without injected addresses the configured ones are used: %v", fallback)
 	}
 }
+
+// TestCustomImageUsesImageAuth（M7-8）：平台仓库的机器人凭据放在 image.auth（OpenSandbox ImageSpec.auth）；短期令牌
+// （节点用）与没有凭据时不带 auth。
+func TestCustomImageUsesImageAuth(t *testing.T) {
+	d := &Driver{Allow: []string{"10.0.0.1:8444"}}
+	req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1"}, Image: "registry.example/opengent/t-tnt1/img@sha256:abc"}
+	if img := d.createRequest(sandbox.Target{}, req)["image"].(map[string]any); img["auth"] != nil {
+		t.Fatalf("no credential, no auth: %v", img)
+	}
+	req.RegistryAuth = &provider.RegistryAuth{Server: "registry.example", Token: "short-lived"}
+	if img := d.createRequest(sandbox.Target{}, req)["image"].(map[string]any); img["auth"] != nil {
+		t.Fatalf("a short-lived token is not a registry login: %v", img)
+	}
+	req.RegistryAuth = &provider.RegistryAuth{Server: "registry.example", Username: "tnt_1.rrc_a", Password: "ogr_a"}
+	img := d.createRequest(sandbox.Target{}, req)["image"].(map[string]any)
+	want := map[string]any{"username": "tnt_1.rrc_a", "password": "ogr_a"}
+	if img["uri"] != req.Image || !reflect.DeepEqual(img["auth"], want) {
+		t.Fatalf("image spec: %v", img)
+	}
+	if !sandbox.CapabilitiesFor(d, sandbox.Target{}).CustomImage {
+		t.Fatal("opensandbox targets run custom images")
+	}
+}

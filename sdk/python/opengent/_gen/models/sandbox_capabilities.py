@@ -25,7 +25,9 @@ class SandboxCapabilities:
                 由沙箱平台的原生策略执行；驱动的默认能力为 `tunnel`）
             hosting (str): `self-hosted` / `saas`；驱动没有默认托管方式时为空
             user_isolation (bool): 能否以 root 启动 og-init 并切换到 og-runtime / agent；为 false 时不能注入租户 / 项目级密钥
-            custom_image (bool): 能否拉取平台仓库中的租户自定义镜像
+            custom_image (bool): 能否运行租户的自定义镜像（以平台签发的凭据拉取平台仓库中的镜像）。沙箱驱动（M7-8）：`vercel`（控制面拉取后推送到租户的 Vercel Container
+                Registry）、`daytona`（平台仓库登记为组织的镜像仓库）、`e2b`（模板构建请求带仓库凭据，CubeSandbox 同）、`opensandbox`（创建请求的 `image.auth`）为
+                true；使用自定义镜像的实例只调度到为 true 且架构相同（linux/amd64）的目标
             max_run_seconds (int): 平台的单次运行上限（秒），0 表示不限
      """
 
