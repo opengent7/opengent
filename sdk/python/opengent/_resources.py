@@ -114,7 +114,9 @@ from ._gen.models.list_egress_rule_requests_status import ListEgressRuleRequests
 from ._gen.models.list_instances_scope import ListInstancesScope
 from ._gen.models.list_instances_state_item import ListInstancesStateItem
 from ._gen.models.list_invitations_response_200 import ListInvitationsResponse200
+from ._gen.models.list_llm_usage_requests_status import ListLlmUsageRequestsStatus
 from ._gen.models.list_my_api_tokens_response_200 import ListMyAPITokensResponse200
+from ._gen.models.list_my_llm_usage_requests_status import ListMyLlmUsageRequestsStatus
 from ._gen.models.list_my_sessions_response_200 import ListMySessionsResponse200
 from ._gen.models.list_plans_response_200 import ListPlansResponse200
 from ._gen.models.list_platform_audit_logs_result import ListPlatformAuditLogsResult
@@ -132,6 +134,7 @@ from ._gen.models.list_tenant_agents_response_200 import ListTenantAgentsRespons
 from ._gen.models.list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from ._gen.models.llm_usage_overview import LlmUsageOverview
 from ._gen.models.llm_usage_report import LlmUsageReport
+from ._gen.models.llm_usage_request_list import LlmUsageRequestList
 from ._gen.models.login_request import LoginRequest
 from ._gen.models.mcp_connection import McpConnection
 from ._gen.models.mcp_server import McpServer
@@ -667,6 +670,14 @@ from ._gen.api.llm_usage.get_llm_usage_report import (
 from ._gen.api.llm_usage.get_my_llm_usage import (
     sync_detailed as _get_my_llm_usage_sync,
     asyncio_detailed as _get_my_llm_usage_async,
+)
+from ._gen.api.llm_usage.list_llm_usage_requests import (
+    sync_detailed as _list_llm_usage_requests_sync,
+    asyncio_detailed as _list_llm_usage_requests_async,
+)
+from ._gen.api.llm_usage.list_my_llm_usage_requests import (
+    sync_detailed as _list_my_llm_usage_requests_sync,
+    asyncio_detailed as _list_my_llm_usage_requests_async,
 )
 from ._gen.api.mcp_servers.allow_mcp_server_egress import (
     sync_detailed as _allow_mcp_server_egress_sync,
@@ -2528,6 +2539,64 @@ class LlmUsageResource:
                 to=to,
                 tz=tz,
                 project_id=project_id,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_my_requests(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        model: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListMyLlmUsageRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> LlmUsageRequestList:
+        """listMyLlmUsageRequests（GET /me/llm-usage/requests）。"""
+        return _ok(
+            _list_my_llm_usage_requests_sync(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
+                model=model,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_requests(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        user_id: Union[Unset, str] = UNSET,
+        model: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListLlmUsageRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> LlmUsageRequestList:
+        """listLlmUsageRequests（GET /usage/llm/requests）。"""
+        return _ok(
+            _list_llm_usage_requests_sync(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
+                user_id=user_id,
+                model=model,
+                status=status,
                 page_size=page_size,
                 page_token=page_token,
                 x_open_gent_tenant=self._c._tenant_value(),
@@ -5361,6 +5430,64 @@ class AsyncLlmUsageResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_my_requests(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        model: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListMyLlmUsageRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> LlmUsageRequestList:
+        """listMyLlmUsageRequests（GET /me/llm-usage/requests）。"""
+        return _ok(
+            await _list_my_llm_usage_requests_async(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
+                model=model,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def list_requests(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        user_id: Union[Unset, str] = UNSET,
+        model: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListLlmUsageRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> LlmUsageRequestList:
+        """listLlmUsageRequests（GET /usage/llm/requests）。"""
+        return _ok(
+            await _list_llm_usage_requests_async(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
+                user_id=user_id,
+                model=model,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
 
 class AsyncMcpServersResource:
     """mcpServers 命名空间。"""
@@ -7004,6 +7131,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listMySessions": ("GET", "/me/sessions"),
     "revokeMySession": ("DELETE", "/me/sessions/{session}"),
     "getMyLlmUsage": ("GET", "/me/llm-usage"),
+    "listMyLlmUsageRequests": ("GET", "/me/llm-usage/requests"),
     "listMyAPITokens": ("GET", "/me/api-tokens"),
     "createMyAPIToken": ("POST", "/me/api-tokens"),
     "revokeMyAPIToken": ("DELETE", "/me/api-tokens/{token}"),
@@ -7238,6 +7366,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getLlmUsageOverview": ("GET", "/usage/llm"),
     "getLlmUsageReport": ("GET", "/usage/llm/report"),
     "exportLlmUsageReport": ("GET", "/usage/llm/report/export"),
+    "listLlmUsageRequests": ("GET", "/usage/llm/requests"),
     "getDailyUsage": ("GET", "/usage/daily"),
     "listAuditLogs": ("GET", "/audit-logs"),
     "listPlatformAuditLogs": ("GET", "/platform/audit-logs"),

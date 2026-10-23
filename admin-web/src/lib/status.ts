@@ -130,6 +130,12 @@ export const STATUS_STYLES = {
     published: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CirclePauseIcon },
   },
+  llmRequest: {
+    succeeded: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+    denied: { tone: "warning", icon: CircleMinusIcon },
+    aborted: { tone: "neutral", icon: CirclePauseIcon },
+  },
   operation: {
     pending: { tone: "progress", icon: LoaderCircleIcon },
     running: { tone: "progress", icon: LoaderCircleIcon },

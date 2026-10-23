@@ -1,0 +1,62 @@
+package service
+
+import (
+	"math/big"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+func TestLLMUsageRequestRow(t *testing.T) {
+	at := time.Date(2026, 10, 23, 2, 15, 4, 0, time.UTC)
+	cost := pgtype.Numeric{Int: big.NewInt(276000), Exp: -7, Valid: true} // 0.0276000
+	base := sqlc.ListLLMUsageRequestsRow{
+		EventID: "lrq_1", OccurredAt: pgtype.Timestamptz{Time: at, Valid: true}, ProjectID: "prj_1", UserID: "usr_1",
+		RequestedModel: text("claude-slug"), ServedModel: text("claude-sonnet-4-5"),
+		InputTokens: pgtype.Int8{Int64: 1200, Valid: true}, OutputTokens: pgtype.Int8{Int64: 640, Valid: true},
+		CacheReadTokens: pgtype.Int8{Int64: 48000, Valid: true}, UsageStatus: "complete", Status: "succeeded",
+		ErrorClass: "none", StatusCode: 200, ProtocolPath: "model_gateway", ClientProtocol: text("anthropic"),
+		LatencyMs: 9820, FirstByteMs: pgtype.Int8{Int64: 820, Valid: true}, CostAmount: cost, CostCurrency: text("USD"),
+		CostStatus: text("estimated"),
+	}
+	got, err := llmUsageRequest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.App != "claude_code" || got.ClientProtocol != "anthropic" || got.CostUSD != "0.0276" || got.TokensPerSecond == nil ||
+		*got.TokensPerSecond != 640*1000.0/9000 || got.FirstByteMS == nil || *got.FirstByteMS != 820 || *got.InputTokens != 1200 ||
+		*got.CacheReadTokens != 48000 || !got.OccurredAt.Equal(at) {
+		t.Fatalf("row %+v", got)
+	}
+
+	// 代换路径的旧事件：没有协议列、没有 Token 与费用、没有首字节；models 请求按 anthropic 供应商推断为 Claude Code。
+	subst := base
+	subst.ProtocolPath, subst.ClientProtocol, subst.ProviderType = "models", pgtype.Text{}, text("anthropic")
+	subst.InputTokens, subst.OutputTokens, subst.CacheReadTokens, subst.UsageStatus = pgtype.Int8{}, pgtype.Int8{}, pgtype.Int8{}, "unknown"
+	subst.CostAmount, subst.CostCurrency, subst.CostStatus, subst.FirstByteMs = pgtype.Numeric{}, pgtype.Text{}, pgtype.Text{}, pgtype.Int8{}
+	got, err = llmUsageRequest(subst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.App != "claude_code" || got.ClientProtocol != "" || got.CostUSD != "" || got.TokensPerSecond != nil || got.FirstByteMS != nil ||
+		got.InputTokens != nil || got.OutputTokens != nil {
+		t.Fatalf("substitution row %+v", got)
+	}
+	subst.ProviderType = text("openai")
+	if got, _ := llmUsageRequest(subst); got.App != "" {
+		t.Fatalf("an openai provider cannot tell Codex from Qwen Code: %+v", got)
+	}
+
+	// 未计价：没有金额。
+	unpriced := base
+	unpriced.CostStatus, unpriced.CostAmount, unpriced.CostCurrency = text("unpriced"), pgtype.Numeric{}, pgtype.Text{}
+	if got, _ := llmUsageRequest(unpriced); got.CostUSD != "" {
+		t.Fatalf("unpriced row %+v", got)
+	}
+	if r, err := numericRat(pgtype.Numeric{Int: big.NewInt(3), Exp: 2, Valid: true}); err != nil || r.Cmp(big.NewRat(300, 1)) != 0 {
+		t.Fatalf("numericRat: %v %v", r, err)
+	}
+}

@@ -8,7 +8,8 @@ INSERT INTO llm_usage_events (
     provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
     usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
-    bytes_in, bytes_out, client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at
+    bytes_in, bytes_out, client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
+    first_byte_ms, client_protocol
 ) VALUES (
     sqlc.arg('request_id'), 'request_terminal', sqlc.arg('request_id'), sqlc.narg('attempt_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'),
     sqlc.arg('user_id'), sqlc.arg('instance_id'), 'instance', sqlc.arg('target_scope'), sqlc.narg('provider_id'),
@@ -18,7 +19,8 @@ INSERT INTO llm_usage_events (
     sqlc.arg('usage_status'), sqlc.arg('status'), sqlc.arg('error_class'), sqlc.arg('method'), sqlc.arg('protocol_path'),
     sqlc.arg('status_code'), sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'),
     sqlc.arg('client_aborted'), sqlc.narg('price_snapshot'), sqlc.narg('cost_amount'), sqlc.narg('cost_currency'),
-    sqlc.narg('cost_status'), sqlc.narg('cost_source'), sqlc.arg('occurred_at')
+    sqlc.narg('cost_status'), sqlc.narg('cost_source'), sqlc.arg('occurred_at'), sqlc.narg('first_byte_ms'),
+    sqlc.narg('client_protocol')
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING;
 
 -- name: LatestModelUsageHour :one
@@ -99,6 +101,29 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND period_start >= sqlc.arg('since') AN
   AND (sqlc.narg('project_ids')::text[] IS NULL OR project_id = ANY(sqlc.narg('project_ids')::text[]))
   AND (sqlc.narg('user_id')::text IS NULL OR user_id = sqlc.narg('user_id'))
 GROUP BY 1, 2, 3, 4, 5;
+
+-- name: ListLLMUsageRequests :many
+-- LLM 请求明细（M6 L，2026-10-23）：[since, until) 内的终态事件，按 (occurred_at, event_id) 倒序游标分页。只有元数据：
+-- 不返回账户、上游响应 ID、价格快照与任何正文。project_ids 非空时只看这些项目（项目管理员），user_id 非空时只看该成员。
+-- 首字节耗时优先取事件本身（与 latency_ms 同一起点），旧事件回退到最后一条尝试；provider_type 是代换路径（没有路由组）的
+-- 单连接模型供应商类型，用于协议无法判断时推断应用。model 同时匹配请求模型与服务模型。
+SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
+       e.input_tokens, e.output_tokens, e.cache_read_tokens, e.usage_status, e.status, e.error_class, e.status_code,
+       e.protocol_path, e.client_protocol, e.latency_ms, coalesce(e.first_byte_ms, a.first_byte_ms) AS first_byte_ms,
+       e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type
+FROM llm_usage_events e
+LEFT JOIN llm_attempts a ON a.tenant_id = e.tenant_id AND a.request_id = e.request_id AND a.attempt_id = e.attempt_id
+LEFT JOIN model_providers mp ON mp.tenant_id = e.tenant_id AND mp.id = e.provider_id AND e.route_group_id IS NULL
+WHERE e.tenant_id = sqlc.arg('tenant_id') AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
+  AND (sqlc.narg('project_id')::text IS NULL OR e.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
+  AND (sqlc.narg('user_id')::text IS NULL OR e.user_id = sqlc.narg('user_id'))
+  AND (sqlc.narg('model')::text IS NULL OR e.requested_model = sqlc.narg('model') OR e.served_model = sqlc.narg('model'))
+  AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
+  AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
+       OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
+ORDER BY e.occurred_at DESC, e.event_id DESC
+LIMIT sqlc.arg('page_limit');
 
 -- name: LLMUsageProviderLabels :many
 -- 供应商分组的显示名：模型网关连接或单连接模型供应商（代换路径）的名称，只限本租户。不含外部账户标识。

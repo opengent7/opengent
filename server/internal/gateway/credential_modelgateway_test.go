@@ -222,7 +222,9 @@ func TestCredentialProxyModelGatewayPath(t *testing.T) {
 			}
 			ev := nextEvent(t, sink)
 			if ev.ProtocolPath != "model_gateway" || ev.Status != tc.event || int(ev.StatusCode) != tc.status || ev.ProviderID != "" ||
-				ev.TenantID != "tnt_x" || ev.InstanceID != e.instance || ev.AccountID != "" {
+				ev.TenantID != "tnt_x" || ev.InstanceID != e.instance || ev.AccountID != "" ||
+				// OpenGent's own error is not an upstream first byte; the protocol comes from /m/{protocol}
+				ev.HasFirstByte || ev.FirstByteMS != 0 || !strings.HasPrefix(tc.path, "/m/"+ev.ClientProtocol+"/") {
 				t.Fatalf("event %+v", ev)
 			}
 			select {
@@ -273,7 +275,9 @@ func TestModelGatewayRoutesAndMeters(t *testing.T) {
 				UsageStatus: ev.UsageStatus, InputTokens: ev.InputTokens, OutputTokens: ev.OutputTokens,
 				CacheReadTokens: ev.CacheReadTokens, CacheWriteTokens: ev.CacheWriteTokens, Status: ev.Status,
 			}
-			if got != want || ev.ProtocolPath != "model_gateway" || ev.BytesIn != int64(len(tc.body)) || ev.BytesOut == 0 {
+			if got != want || ev.ProtocolPath != "model_gateway" || ev.BytesIn != int64(len(tc.body)) || ev.BytesOut == 0 ||
+				!strings.HasPrefix(tc.path, "/m/"+ev.ClientProtocol+"/") || ev.ClientProtocol == "" || !ev.HasFirstByte ||
+				ev.FirstByteMS > ev.LatencyMS {
 				t.Fatalf("event %+v\nwant %+v", ev, want)
 			}
 			// the answer's own content reaches the client, but never the logs or the event
@@ -324,7 +328,8 @@ func TestModelGatewayFailsOverBeforeTheFirstByte(t *testing.T) {
 	<-seen2
 	<-seen2
 	ev := nextEvent(t, sink2)
-	if ev.Status != "failed" || ev.ErrorClass != "upstream_http" || ev.AccountID != "mga_b" || ev.UsageStatus != "unknown" || ev.InputTokens != 0 {
+	if ev.Status != "failed" || ev.ErrorClass != "upstream_http" || ev.AccountID != "mga_b" || ev.UsageStatus != "unknown" || ev.InputTokens != 0 ||
+		ev.HasFirstByte || ev.ClientProtocol != "anthropic" {
 		t.Fatalf("failed event %+v", ev)
 	}
 	assertNoLeak(t, e2, string(b), ev)

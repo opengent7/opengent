@@ -1,0 +1,265 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { ListIcon, SearchIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { DataTable } from "~/components/DataTable";
+import { StatusBadge } from "~/components/StatusBadge";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { allTenantMembersQuery } from "~/features/projects/api";
+import { llmUsageRequestsQuery } from "~/features/usage/api";
+import {
+  formatCurrency,
+  formatDuration,
+  formatRequestTime,
+  formatSpeed,
+} from "~/features/usage/format";
+import {
+  LLM_REQUEST_STATUSES,
+  type LlmRequestFilters,
+  type LlmUsageFilters,
+  type UsageSearch,
+} from "~/features/usage/search";
+import { useCursorPage } from "~/hooks/useCursorPage";
+import { formatNumber } from "~/lib/format";
+
+type LlmRequest = components["schemas"]["LlmUsageRequest"];
+
+const ALL = "__all__";
+
+type LlmRequestsTableProps = {
+  access: TenantAccess;
+  /** 与汇总报表共用的日期、时区与项目筛选。 */
+  filters: LlmUsageFilters;
+  search: UsageSearch;
+  onSearch: (search: UsageSearch) => void;
+};
+
+/**
+ * LLM 请求明细（每个终态请求一行，按时间倒序）：成员 / 模型 / 状态筛选与游标都在 URL 中，筛选变化时回到第一页。
+ * 只有元数据；Token、费用、速度与首字未知时显示"—"，不当作 0。
+ */
+export function LlmRequestsTable({ access, filters, search, onSearch }: LlmRequestsTableProps) {
+  const { t, i18n } = useTranslation(["llmUsage", "status"]);
+  const locale = i18n.language;
+  const requestFilters: LlmRequestFilters = {
+    ...filters,
+    ...(search.llm_user ? { user_id: search.llm_user } : {}),
+    ...(search.llm_model ? { model: search.llm_model } : {}),
+    ...(search.llm_status ? { status: search.llm_status } : {}),
+  };
+  const set = (patch: Partial<UsageSearch>) =>
+    onSearch({
+      ...search,
+      ...filters,
+      view: "llm",
+      llm_view: "requests",
+      req_cursor: undefined,
+      ...patch,
+    });
+  // 租户管理员与审计员能列出租户成员；项目管理员按项目筛选。
+  const memberFilter = isTenantAdmin(access) || access.tenantRole === "auditor";
+  const members = useQuery({ ...allTenantMembersQuery(access.tenant.slug), enabled: memberFilter });
+  const requests = useQuery(
+    llmUsageRequestsQuery(access.tenant.id, requestFilters, search.req_cursor),
+  );
+  const pagination = useCursorPage(
+    search.req_cursor,
+    (cursor) =>
+      onSearch({ ...search, ...filters, view: "llm", llm_view: "requests", req_cursor: cursor }),
+    requests.data?.next_page_token,
+  );
+
+  const dash = "—";
+  const num = (v: number | undefined) => (v === undefined ? dash : formatNumber(v, locale));
+  const right = (label: string) => ({ label, className: "text-right tabular-nums" });
+  const app = (r: LlmRequest) => {
+    if (r.app) return t(`requests.apps.${r.app}`);
+    if (r.client_protocol) return t(`requests.protocols.${r.client_protocol}`);
+    return t(`requests.paths.${r.protocol_path}`);
+  };
+  const columns: ColumnDef<LlmRequest>[] = [
+    {
+      id: "tenant",
+      header: t("requests.columns.tenant"),
+      meta: { label: t("requests.columns.tenant") },
+      cell: () => access.tenant.name,
+    },
+    {
+      id: "project",
+      header: t("requests.columns.project"),
+      meta: { label: t("requests.columns.project") },
+      cell: ({ row }) => row.original.project_label,
+    },
+    {
+      id: "member",
+      header: t("requests.columns.member"),
+      meta: { label: t("requests.columns.member") },
+      cell: ({ row }) => <span className="break-all">{row.original.member_label}</span>,
+    },
+    {
+      id: "time",
+      header: t("requests.columns.time"),
+      meta: { label: t("requests.columns.time"), className: "tabular-nums whitespace-nowrap" },
+      cell: ({ row }) => formatRequestTime(row.original.occurred_at, locale, filters.tz),
+    },
+    {
+      id: "app",
+      header: t("requests.columns.app"),
+      meta: { label: t("requests.columns.app") },
+      cell: ({ row }) => app(row.original),
+    },
+    {
+      id: "model",
+      header: t("requests.columns.model"),
+      meta: { label: t("requests.columns.model") },
+      cell: ({ row: { original: r } }) => {
+        const model = r.requested_model ?? r.served_model;
+        return (
+          <div className="flex flex-col gap-0.5">
+            <span className="font-mono text-xs">{model ?? dash}</span>
+            {r.requested_model && r.served_model && r.served_model !== r.requested_model ? (
+              <span className="font-mono text-xs text-muted-foreground">
+                {t("requests.servedBy", { model: r.served_model })}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
+    },
+    {
+      id: "input",
+      header: t("requests.columns.input"),
+      meta: right(t("requests.columns.input")),
+      cell: ({ row }) => num(row.original.input_tokens),
+    },
+    {
+      id: "output",
+      header: t("requests.columns.output"),
+      meta: right(t("requests.columns.output")),
+      cell: ({ row }) => num(row.original.output_tokens),
+    },
+    {
+      id: "cache_read",
+      header: t("requests.columns.cacheRead"),
+      meta: right(t("requests.columns.cacheRead")),
+      cell: ({ row }) => num(row.original.cache_read_tokens),
+    },
+    {
+      id: "cost",
+      header: t("requests.columns.cost"),
+      meta: right(t("requests.columns.cost")),
+      cell: ({ row }) =>
+        row.original.cost_usd ? formatCurrency(row.original.cost_usd, locale) : dash,
+    },
+    {
+      id: "speed",
+      header: t("requests.columns.speed"),
+      meta: right(t("requests.columns.speed")),
+      cell: ({ row }) =>
+        row.original.tokens_per_second === undefined
+          ? dash
+          : formatSpeed(row.original.tokens_per_second, locale),
+    },
+    {
+      id: "first_byte",
+      header: t("requests.columns.firstByte"),
+      meta: right(t("requests.columns.firstByte")),
+      cell: ({ row }) =>
+        row.original.first_byte_ms === undefined
+          ? dash
+          : formatDuration(row.original.first_byte_ms, locale),
+    },
+    {
+      id: "latency",
+      header: t("requests.columns.latency"),
+      meta: right(t("requests.columns.latency")),
+      cell: ({ row }) => formatDuration(row.original.latency_ms, locale),
+    },
+    {
+      id: "status",
+      header: t("requests.columns.status"),
+      meta: { label: t("requests.columns.status") },
+      cell: ({ row: { original: r } }) => (
+        <div className="flex flex-col items-start gap-0.5">
+          <StatusBadge kind="llmRequest" status={r.status} />
+          {r.error_class !== "none" ? (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {t(`requests.errorClasses.${r.error_class}`)} · {r.status_code}
+            </span>
+          ) : null}
+        </div>
+      ),
+    },
+  ];
+
+  const toolbar = (
+    <div className="flex flex-wrap items-center gap-2">
+      {memberFilter ? (
+        <OptionSelect
+          className="w-48"
+          label={t("requests.filters.member")}
+          value={search.llm_user ?? ALL}
+          disabled={members.isPending || members.isError}
+          options={[
+            { value: ALL, label: t("requests.filters.allMembers") },
+            ...(members.data ?? []).map((m) => ({ value: m.user_id, label: m.name || m.email })),
+          ]}
+          onChange={(value) => set({ llm_user: value === ALL ? undefined : value })}
+        />
+      ) : null}
+      <InputGroup className="w-56">
+        <InputGroupInput
+          aria-label={t("requests.filters.model")}
+          placeholder={t("requests.filters.modelPlaceholder")}
+          value={search.llm_model ?? ""}
+          onChange={(event) => set({ llm_model: event.target.value.trim() || undefined })}
+        />
+        <InputGroupAddon>
+          <SearchIcon />
+        </InputGroupAddon>
+      </InputGroup>
+      <OptionSelect
+        className="w-40"
+        label={t("requests.filters.status")}
+        value={search.llm_status ?? ALL}
+        options={[
+          { value: ALL, label: t("requests.filters.allStatuses") },
+          ...LLM_REQUEST_STATUSES.map((value) => ({
+            value,
+            label: t(`status:llmRequest.${value}`),
+          })),
+        ]}
+        onChange={(value) => {
+          const status = LLM_REQUEST_STATUSES.find((s) => s === value);
+          set({ llm_status: status });
+        }}
+      />
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-xs text-muted-foreground">{t("requests.description")}</p>
+      <DataTable
+        columns={columns}
+        data={requests.data?.items}
+        isPending={requests.isPending}
+        error={requests.error}
+        onRetry={() => void requests.refetch()}
+        getRowId={(row) => row.request_id}
+        pagination={pagination}
+        toolbar={toolbar}
+        defaultHidden={["tenant"]}
+        empty={{
+          icon: ListIcon,
+          title: t("requests.empty.title"),
+          description: t("requests.empty.description"),
+        }}
+      />
+    </div>
+  );
+}

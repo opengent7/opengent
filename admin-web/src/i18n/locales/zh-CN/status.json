@@ -116,5 +116,11 @@
     "draft": "草稿",
     "published": "已发布",
     "disabled": "已停用"
+  },
+  "llmRequest": {
+    "succeeded": "成功",
+    "failed": "失败",
+    "denied": "已拒绝",
+    "aborted": "已中止"
   }
 }

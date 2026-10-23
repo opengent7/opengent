@@ -182,7 +182,7 @@ it("shows only model usage to an auditor, without the resource tab", async () =>
   // 即使 URL 是资源用量，审计员也只能看到模型用量。
   const { getOverview } = setup(ROLES.auditor!, true, { ...SEARCH, view: "resources" });
   expect(await screen.findByRole("heading", { name: "模型用量" })).toBeVisible();
-  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(screen.queryByRole("tablist", { name: "用量类型" })).toBeNull();
   await waitFor(() => expect(getOverview).toHaveBeenCalled());
 });
 

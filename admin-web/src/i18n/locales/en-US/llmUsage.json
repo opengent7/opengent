@@ -49,5 +49,71 @@
   "empty": {
     "title": "No model usage records",
     "description": "No model usage matches this date range and project filter. Try changing the filters."
+  },
+  "views": {
+    "label": "Model usage view",
+    "report": "Summary",
+    "requests": "Request log"
+  },
+  "requests": {
+    "description": "One row per request, newest first, shown in the report time zone; raw request records are kept for 30 days. Metadata only — no prompts, replies, or keys; the app is inferred from the client protocol. Speed = output tokens ÷ time after the first byte.",
+    "columns": {
+      "tenant": "Tenant",
+      "project": "Project",
+      "member": "Member",
+      "time": "Time",
+      "app": "App",
+      "model": "Model",
+      "input": "New input",
+      "output": "Output",
+      "cacheRead": "Cache hits",
+      "cost": "Cost (USD)",
+      "speed": "Speed",
+      "firstByte": "First byte",
+      "latency": "Duration",
+      "status": "Status"
+    },
+    "filters": {
+      "member": "Member filter",
+      "allMembers": "All members",
+      "model": "Model filter",
+      "modelPlaceholder": "Filter by model name",
+      "status": "Status filter",
+      "allStatuses": "All statuses"
+    },
+    "apps": {
+      "claude_code": "Claude Code",
+      "codex": "Codex",
+      "qwen_code": "Qwen Code etc."
+    },
+    "protocols": {
+      "anthropic": "Anthropic Messages",
+      "responses": "OpenAI Responses",
+      "chat": "OpenAI Chat"
+    },
+    "paths": {
+      "messages": "Messages",
+      "chat_completions": "Chat Completions",
+      "responses": "Responses",
+      "models": "Model list",
+      "embeddings": "Embeddings",
+      "other": "Other endpoint",
+      "model_gateway": "Model gateway"
+    },
+    "errorClasses": {
+      "none": "None",
+      "denied": "Denied",
+      "bad_request": "Bad request",
+      "upstream_http": "Upstream error",
+      "upstream_unreachable": "Upstream unreachable",
+      "upstream_stream": "Stream interrupted",
+      "client_aborted": "Client aborted",
+      "internal": "Internal error"
+    },
+    "servedBy": "Served: {model}",
+    "empty": {
+      "title": "No requests yet",
+      "description": "No requests match the current filters; raw request records are kept for 30 days."
+    }
   }
 }

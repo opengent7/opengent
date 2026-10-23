@@ -109,6 +109,50 @@ const sum = (a: Metrics, b: Metrics): Metrics => ({
   avg_latency_ms: 850,
 });
 
+const REQUESTS: components["schemas"]["LlmUsageRequest"][] = [
+  {
+    request_id: "lrq_1",
+    occurred_at: "2026-10-23T02:15:04Z",
+    project_id: "prj_web",
+    project_label: "Web",
+    user_id: "usr_1",
+    member_label: "Alice Zhang <alice@example.com>",
+    app: "claude_code",
+    client_protocol: "anthropic",
+    protocol_path: "model_gateway",
+    requested_model: "sonnet",
+    served_model: "claude-sonnet-4-5",
+    input_tokens: 1200,
+    output_tokens: 640,
+    cache_read_tokens: 48000,
+    usage_status: "complete",
+    cost_usd: "0.0276",
+    tokens_per_second: 71.1,
+    first_byte_ms: 820,
+    latency_ms: 9820,
+    status: "succeeded",
+    error_class: "none",
+    status_code: 200,
+  },
+  {
+    request_id: "lrq_2",
+    occurred_at: "2026-10-23T01:00:00Z",
+    project_id: "prj_web",
+    project_label: "Web",
+    user_id: "usr_2",
+    member_label: "Bob Li <bob@example.com>",
+    app: "codex",
+    client_protocol: "responses",
+    protocol_path: "model_gateway",
+    requested_model: "gpt-5-codex",
+    usage_status: "unknown",
+    latency_ms: 430,
+    status: "failed",
+    error_class: "upstream_http",
+    status_code: 502,
+  },
+];
+
 export async function mockModelGateway(
   page: Page,
   _opts: { persona: Persona },
@@ -184,6 +228,22 @@ export async function mockModelGateway(
             cost: cost(BOB.usd, BOB.unpriced),
           },
         ],
+      });
+    }
+
+    // LLM 请求明细：两页（第一页带 next_page_token），按状态筛选；只有元数据。
+    if (key === "GET /usage/llm/requests") {
+      state.llmRequests.push({ path, params: Object.fromEntries(url.searchParams) });
+      const status = url.searchParams.get("status");
+      const second = url.searchParams.get("page_token") === "req_p2";
+      const rows = status ? REQUESTS.filter((r) => r.status === status) : REQUESTS;
+      const items = status ? rows : second ? rows.slice(1) : rows.slice(0, 1);
+      return json(200, {
+        from: url.searchParams.get("from") ?? "2026-10-22",
+        to: url.searchParams.get("to") ?? "2026-10-23",
+        tz: url.searchParams.get("tz") ?? "Asia/Shanghai",
+        items,
+        ...(!status && !second ? { next_page_token: "req_p2" } : {}),
       });
     }
 

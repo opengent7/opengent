@@ -240,7 +240,9 @@ from .list_egress_rule_requests_status import ListEgressRuleRequestsStatus
 from .list_instances_scope import ListInstancesScope
 from .list_instances_state_item import ListInstancesStateItem
 from .list_invitations_response_200 import ListInvitationsResponse200
+from .list_llm_usage_requests_status import ListLlmUsageRequestsStatus
 from .list_my_api_tokens_response_200 import ListMyAPITokensResponse200
+from .list_my_llm_usage_requests_status import ListMyLlmUsageRequestsStatus
 from .list_my_sessions_response_200 import ListMySessionsResponse200
 from .list_plans_response_200 import ListPlansResponse200
 from .list_platform_audit_logs_result import ListPlatformAuditLogsResult
@@ -265,6 +267,14 @@ from .llm_usage_overview import LlmUsageOverview
 from .llm_usage_report import LlmUsageReport
 from .llm_usage_report_group_by import LlmUsageReportGroupBy
 from .llm_usage_report_row import LlmUsageReportRow
+from .llm_usage_request import LlmUsageRequest
+from .llm_usage_request_app import LlmUsageRequestApp
+from .llm_usage_request_client_protocol import LlmUsageRequestClientProtocol
+from .llm_usage_request_error_class import LlmUsageRequestErrorClass
+from .llm_usage_request_list import LlmUsageRequestList
+from .llm_usage_request_protocol_path import LlmUsageRequestProtocolPath
+from .llm_usage_request_status import LlmUsageRequestStatus
+from .llm_usage_request_usage_status import LlmUsageRequestUsageStatus
 from .login_request import LoginRequest
 from .login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
 from .maintenance_window import MaintenanceWindow
@@ -806,7 +816,9 @@ __all__ = (
     "ListInstancesScope",
     "ListInstancesStateItem",
     "ListInvitationsResponse200",
+    "ListLlmUsageRequestsStatus",
     "ListMyAPITokensResponse200",
+    "ListMyLlmUsageRequestsStatus",
     "ListMySessionsResponse200",
     "ListPlansResponse200",
     "ListPlatformAuditLogsResult",
@@ -831,6 +843,14 @@ __all__ = (
     "LlmUsageReport",
     "LlmUsageReportGroupBy",
     "LlmUsageReportRow",
+    "LlmUsageRequest",
+    "LlmUsageRequestApp",
+    "LlmUsageRequestClientProtocol",
+    "LlmUsageRequestErrorClass",
+    "LlmUsageRequestList",
+    "LlmUsageRequestProtocolPath",
+    "LlmUsageRequestStatus",
+    "LlmUsageRequestUsageStatus",
     "LoginRequest",
     "LoginRequestRefreshTokenDelivery",
     "MaintenanceWindow",

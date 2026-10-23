@@ -2,7 +2,12 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { api, ApiError } from "~/api/client";
 import { downloadFilename, saveDownload } from "~/features/usage/download";
-import type { LlmUsageFilters, LlmUsageGroupBy, UsageFilters } from "~/features/usage/search";
+import type {
+  LlmRequestFilters,
+  LlmUsageFilters,
+  LlmUsageGroupBy,
+  UsageFilters,
+} from "~/features/usage/search";
 
 export const usageKeys = {
   all: (tenantId: string) => [tenantId, "usage"] as const,
@@ -30,6 +35,8 @@ export const llmUsageKeys = {
     [...llmUsageKeys.all(tenantId), "overview", filters] as const,
   report: (tenantId: string, filters: LlmUsageFilters, groupBy: LlmUsageGroupBy, cursor?: string) =>
     [...llmUsageKeys.all(tenantId), "report", groupBy, filters, cursor] as const,
+  requests: (tenantId: string, filters: LlmRequestFilters, cursor?: string) =>
+    [...llmUsageKeys.all(tenantId), "requests", filters, cursor] as const,
 };
 
 export const llmUsageOverviewQuery = (tenantId: string, filters: LlmUsageFilters) =>
@@ -54,6 +61,22 @@ export const llmUsageReportQuery = (
     queryFn: ({ signal }) =>
       api.llmUsage.getReport({
         query: { ...filters, group_by: groupBy, page_size: USAGE_PAGE_SIZE, page_token: cursor },
+        headers: { "X-OpenGent-Tenant": tenantId },
+        signal,
+      }),
+  });
+
+/** 请求明细（原始事件，保留 30 天），按时间倒序游标分页。 */
+export const llmUsageRequestsQuery = (
+  tenantId: string,
+  filters: LlmRequestFilters,
+  cursor?: string,
+) =>
+  queryOptions({
+    queryKey: llmUsageKeys.requests(tenantId, filters, cursor),
+    queryFn: ({ signal }) =>
+      api.llmUsage.listRequests({
+        query: { ...filters, page_size: USAGE_PAGE_SIZE, page_token: cursor },
         headers: { "X-OpenGent-Tenant": tenantId },
         signal,
       }),

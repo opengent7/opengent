@@ -77,7 +77,8 @@ INSERT INTO llm_usage_events (
     provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
     usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
-    bytes_in, bytes_out, client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at
+    bytes_in, bytes_out, client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
+    first_byte_ms, client_protocol
 ) VALUES (
     $1, 'request_terminal', $1, $2, $3, $4,
     $5, $6, 'instance', $7, $8,
@@ -87,7 +88,8 @@ INSERT INTO llm_usage_events (
     $19, $20, $21, $22, $23,
     $24, $25, $26, $27,
     $28, $29, $30, $31,
-    $32, $33, $34
+    $32, $33, $34, $35,
+    $36
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING
 `
 
@@ -126,6 +128,8 @@ type InsertModelRequestParams struct {
 	CostStatus       pgtype.Text
 	CostSource       pgtype.Text
 	OccurredAt       pgtype.Timestamptz
+	FirstByteMs      pgtype.Int8
+	ClientProtocol   pgtype.Text
 }
 
 // 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
@@ -168,6 +172,8 @@ func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequest
 		arg.CostStatus,
 		arg.CostSource,
 		arg.OccurredAt,
+		arg.FirstByteMs,
+		arg.ClientProtocol,
 	)
 	return err
 }
@@ -440,6 +446,122 @@ func (q *Queries) LatestModelUsageHour(ctx context.Context, tenantID string) (pg
 	var period_start pgtype.Timestamptz
 	err := row.Scan(&period_start)
 	return period_start, err
+}
+
+const listLLMUsageRequests = `-- name: ListLLMUsageRequests :many
+SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
+       e.input_tokens, e.output_tokens, e.cache_read_tokens, e.usage_status, e.status, e.error_class, e.status_code,
+       e.protocol_path, e.client_protocol, e.latency_ms, coalesce(e.first_byte_ms, a.first_byte_ms) AS first_byte_ms,
+       e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type
+FROM llm_usage_events e
+LEFT JOIN llm_attempts a ON a.tenant_id = e.tenant_id AND a.request_id = e.request_id AND a.attempt_id = e.attempt_id
+LEFT JOIN model_providers mp ON mp.tenant_id = e.tenant_id AND mp.id = e.provider_id AND e.route_group_id IS NULL
+WHERE e.tenant_id = $1 AND e.occurred_at >= $2 AND e.occurred_at < $3
+  AND ($4::text IS NULL OR e.project_id = $4)
+  AND ($5::text[] IS NULL OR e.project_id = ANY($5::text[]))
+  AND ($6::text IS NULL OR e.user_id = $6)
+  AND ($7::text IS NULL OR e.requested_model = $7 OR e.served_model = $7)
+  AND ($8::text IS NULL OR e.status = $8)
+  AND ($9::timestamptz IS NULL
+       OR (e.occurred_at, e.event_id) < ($9::timestamptz, $10::text))
+ORDER BY e.occurred_at DESC, e.event_id DESC
+LIMIT $11
+`
+
+type ListLLMUsageRequestsParams struct {
+	TenantID         string
+	Since            pgtype.Timestamptz
+	Until            pgtype.Timestamptz
+	ProjectID        pgtype.Text
+	ProjectIds       []string
+	UserID           pgtype.Text
+	Model            pgtype.Text
+	Status           pgtype.Text
+	BeforeOccurredAt pgtype.Timestamptz
+	BeforeID         pgtype.Text
+	PageLimit        int32
+}
+
+type ListLLMUsageRequestsRow struct {
+	EventID         string
+	OccurredAt      pgtype.Timestamptz
+	ProjectID       string
+	UserID          string
+	RequestedModel  pgtype.Text
+	ServedModel     pgtype.Text
+	InputTokens     pgtype.Int8
+	OutputTokens    pgtype.Int8
+	CacheReadTokens pgtype.Int8
+	UsageStatus     string
+	Status          string
+	ErrorClass      string
+	StatusCode      int32
+	ProtocolPath    string
+	ClientProtocol  pgtype.Text
+	LatencyMs       int64
+	FirstByteMs     pgtype.Int8
+	CostAmount      pgtype.Numeric
+	CostCurrency    pgtype.Text
+	CostStatus      pgtype.Text
+	ProviderType    pgtype.Text
+}
+
+// LLM 请求明细（M6 L，2026-10-23）：[since, until) 内的终态事件，按 (occurred_at, event_id) 倒序游标分页。只有元数据：
+// 不返回账户、上游响应 ID、价格快照与任何正文。project_ids 非空时只看这些项目（项目管理员），user_id 非空时只看该成员。
+// 首字节耗时优先取事件本身（与 latency_ms 同一起点），旧事件回退到最后一条尝试；provider_type 是代换路径（没有路由组）的
+// 单连接模型供应商类型，用于协议无法判断时推断应用。model 同时匹配请求模型与服务模型。
+func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listLLMUsageRequests,
+		arg.TenantID,
+		arg.Since,
+		arg.Until,
+		arg.ProjectID,
+		arg.ProjectIds,
+		arg.UserID,
+		arg.Model,
+		arg.Status,
+		arg.BeforeOccurredAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLLMUsageRequestsRow{}
+	for rows.Next() {
+		var i ListLLMUsageRequestsRow
+		if err := rows.Scan(
+			&i.EventID,
+			&i.OccurredAt,
+			&i.ProjectID,
+			&i.UserID,
+			&i.RequestedModel,
+			&i.ServedModel,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.UsageStatus,
+			&i.Status,
+			&i.ErrorClass,
+			&i.StatusCode,
+			&i.ProtocolPath,
+			&i.ClientProtocol,
+			&i.LatencyMs,
+			&i.FirstByteMs,
+			&i.CostAmount,
+			&i.CostCurrency,
+			&i.CostStatus,
+			&i.ProviderType,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listModelUsagePeriods = `-- name: ListModelUsagePeriods :many
