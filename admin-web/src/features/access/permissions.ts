@@ -69,7 +69,7 @@ export function can(a: TenantAccess, action: Action, resource?: { projectId?: st
   switch (action) {
     case "projects.view":
       return a.managedProjectIds.length > 0;
-    // 用量菜单：项目管理员看所管理项目的资源与模型用量；审计员只读全租户模型用量（不含费用，以接口返回为准）。
+    // 用量菜单：项目管理员看所管理项目的资源与模型用量；审计员只读全租户模型用量，费用由接口按可见范围返回。
     case "usage.view":
       return a.tenantRole === "auditor" || can(a, "resource_usage.view", resource);
     case "resource_usage.view":

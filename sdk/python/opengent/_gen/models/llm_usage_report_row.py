@@ -35,12 +35,16 @@ class LlmUsageReportRow:
             key (str):
             label (str):
             metrics (LlmUsageMetrics): 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
-            cost (Union[Unset, LlmUsageCost]): 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
+            requested_model (Union[Unset, str]): 请求方选择的模型名；按其他维度分组时为空
+            served_model (Union[Unset, str]): 上游响应报告的实际模型名；按其他维度分组时为空
+            cost (Union[Unset, LlmUsageCost]): 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
      """
 
     key: str
     label: str
     metrics: 'LlmUsageMetrics'
+    requested_model: Union[Unset, str] = UNSET
+    served_model: Union[Unset, str] = UNSET
     cost: Union[Unset, 'LlmUsageCost'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -57,6 +61,10 @@ class LlmUsageReportRow:
 
         metrics = self.metrics.to_dict()
 
+        requested_model = self.requested_model
+
+        served_model = self.served_model
+
         cost: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.cost, Unset):
             cost = self.cost.to_dict()
@@ -69,6 +77,10 @@ class LlmUsageReportRow:
             "label": label,
             "metrics": metrics,
         })
+        if requested_model is not UNSET:
+            field_dict["requested_model"] = requested_model
+        if served_model is not UNSET:
+            field_dict["served_model"] = served_model
         if cost is not UNSET:
             field_dict["cost"] = cost
 
@@ -90,6 +102,10 @@ class LlmUsageReportRow:
 
 
 
+        requested_model = d.pop("requested_model", UNSET)
+
+        served_model = d.pop("served_model", UNSET)
+
         _cost = d.pop("cost", UNSET)
         cost: Union[Unset, LlmUsageCost]
         if isinstance(_cost,  Unset):
@@ -104,6 +120,8 @@ class LlmUsageReportRow:
             key=key,
             label=label,
             metrics=metrics,
+            requested_model=requested_model,
+            served_model=served_model,
             cost=cost,
         )
 

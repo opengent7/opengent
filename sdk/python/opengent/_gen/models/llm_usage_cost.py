@@ -28,7 +28,7 @@ T = TypeVar("T", bound="LlmUsageCost")
 
 @_attrs_define
 class LlmUsageCost:
-    """ 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。
+    """ 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 
         Attributes:
             estimated (list['LlmCostTotal']):

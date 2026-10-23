@@ -2507,6 +2507,8 @@ class LlmUsageResource:
         to: Union[Unset, datetime.date] = UNSET,
         tz: Union[Unset, str] = UNSET,
         project_id: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
     ) -> LlmUsageReport:
         """getLlmUsageReport（GET /usage/llm/report）。"""
         return _ok(
@@ -2517,6 +2519,8 @@ class LlmUsageResource:
                 to=to,
                 tz=tz,
                 project_id=project_id,
+                page_size=page_size,
+                page_token=page_token,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
@@ -4002,6 +4006,8 @@ class UsageResource:
         self,
         *,
         group_by: GetUsageReportGroupBy,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
         from_: Union[Unset, datetime.date] = UNSET,
         to: Union[Unset, datetime.date] = UNSET,
         tz: Union[Unset, str] = UNSET,
@@ -4011,6 +4017,8 @@ class UsageResource:
         return _ok(
             _get_usage_report_sync(
                 client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
                 group_by=group_by,
                 from_=from_,
                 to=to,
@@ -5305,6 +5313,8 @@ class AsyncLlmUsageResource:
         to: Union[Unset, datetime.date] = UNSET,
         tz: Union[Unset, str] = UNSET,
         project_id: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
     ) -> LlmUsageReport:
         """getLlmUsageReport（GET /usage/llm/report）。"""
         return _ok(
@@ -5315,6 +5325,8 @@ class AsyncLlmUsageResource:
                 to=to,
                 tz=tz,
                 project_id=project_id,
+                page_size=page_size,
+                page_token=page_token,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
@@ -6898,6 +6910,8 @@ class AsyncUsageResource:
         self,
         *,
         group_by: GetUsageReportGroupBy,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
         from_: Union[Unset, datetime.date] = UNSET,
         to: Union[Unset, datetime.date] = UNSET,
         tz: Union[Unset, str] = UNSET,
@@ -6907,6 +6921,8 @@ class AsyncUsageResource:
         return _ok(
             await _get_usage_report_async(
                 client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
                 group_by=group_by,
                 from_=from_,
                 to=to,

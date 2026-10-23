@@ -15,6 +15,8 @@ from ...types import UNSET, Response, Unset
 
 def _get_kwargs(
     *,
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     group_by: GetUsageReportGroupBy,
     from_: Union[Unset, datetime.date] = UNSET,
     to: Union[Unset, datetime.date] = UNSET,
@@ -31,6 +33,10 @@ def _get_kwargs(
     
 
     params: dict[str, Any] = {}
+
+    params["page_size"] = page_size
+
+    params["page_token"] = page_token
 
     json_group_by = group_by.value
     params["group_by"] = json_group_by
@@ -119,6 +125,8 @@ def _build_response(*, client: Union[AuthenticatedClient, Client], response: htt
 def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     group_by: GetUsageReportGroupBy,
     from_: Union[Unset, datetime.date] = UNSET,
     to: Union[Unset, datetime.date] = UNSET,
@@ -130,10 +138,13 @@ def sync_detailed(
     """ 用量报表
 
      按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
-    用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+    用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。结果使用
+    `page_size` / `page_token` / `next_page_token` 游标分页，`totals` 按筛选范围全量计算。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
     Args:
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
             为平台资源池
         from_ (Union[Unset, datetime.date]):
@@ -152,7 +163,9 @@ def sync_detailed(
 
 
     kwargs = _get_kwargs(
-        group_by=group_by,
+        page_size=page_size,
+page_token=page_token,
+group_by=group_by,
 from_=from_,
 to=to,
 tz=tz,
@@ -170,6 +183,8 @@ x_open_gent_tenant=x_open_gent_tenant,
 def sync(
     *,
     client: Union[AuthenticatedClient, Client],
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     group_by: GetUsageReportGroupBy,
     from_: Union[Unset, datetime.date] = UNSET,
     to: Union[Unset, datetime.date] = UNSET,
@@ -181,10 +196,13 @@ def sync(
     """ 用量报表
 
      按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
-    用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+    用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。结果使用
+    `page_size` / `page_token` / `next_page_token` 游标分页，`totals` 按筛选范围全量计算。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
     Args:
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
             为平台资源池
         from_ (Union[Unset, datetime.date]):
@@ -204,6 +222,8 @@ def sync(
 
     return sync_detailed(
         client=client,
+page_size=page_size,
+page_token=page_token,
 group_by=group_by,
 from_=from_,
 to=to,
@@ -216,6 +236,8 @@ x_open_gent_tenant=x_open_gent_tenant,
 async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     group_by: GetUsageReportGroupBy,
     from_: Union[Unset, datetime.date] = UNSET,
     to: Union[Unset, datetime.date] = UNSET,
@@ -227,10 +249,13 @@ async def asyncio_detailed(
     """ 用量报表
 
      按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
-    用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+    用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。结果使用
+    `page_size` / `page_token` / `next_page_token` 游标分页，`totals` 按筛选范围全量计算。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
     Args:
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
             为平台资源池
         from_ (Union[Unset, datetime.date]):
@@ -249,7 +274,9 @@ async def asyncio_detailed(
 
 
     kwargs = _get_kwargs(
-        group_by=group_by,
+        page_size=page_size,
+page_token=page_token,
+group_by=group_by,
 from_=from_,
 to=to,
 tz=tz,
@@ -267,6 +294,8 @@ x_open_gent_tenant=x_open_gent_tenant,
 async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
+    page_size: Union[Unset, int] = 50,
+    page_token: Union[Unset, str] = UNSET,
     group_by: GetUsageReportGroupBy,
     from_: Union[Unset, datetime.date] = UNSET,
     to: Union[Unset, datetime.date] = UNSET,
@@ -278,10 +307,13 @@ async def asyncio(
     """ 用量报表
 
      按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
-    用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+    用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。结果使用
+    `page_size` / `page_token` / `next_page_token` 游标分页，`totals` 按筛选范围全量计算。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
     Args:
+        page_size (Union[Unset, int]):  Default: 50.
+        page_token (Union[Unset, str]):
         group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
             为平台资源池
         from_ (Union[Unset, datetime.date]):
@@ -301,6 +333,8 @@ async def asyncio(
 
     return (await asyncio_detailed(
         client=client,
+page_size=page_size,
+page_token=page_token,
 group_by=group_by,
 from_=from_,
 to=to,

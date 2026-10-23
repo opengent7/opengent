@@ -332,7 +332,7 @@ export interface paths {
     };
     /**
      * 我的 LLM 用量
-     * @description 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+     * @description 调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token、平均耗时与内部估算费用。
      *     任何租户成员都可以查看；可按自己所属的项目筛选。
      *     错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
      */
@@ -4791,7 +4791,8 @@ export interface paths {
     /**
      * 用量报表
      * @description 按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
-     *     用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+     *     用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。结果使用
+     *     `page_size` / `page_token` / `next_page_token` 游标分页，`totals` 按筛选范围全量计算。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
      */
     get: operations["getUsageReport"];
@@ -4836,7 +4837,7 @@ export interface paths {
      * @description 当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
      *     Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
      *     最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
-     *     `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+     *     `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）对所有可见范围的角色返回，是按模型目录价格的
      *     内部估算为美元（USD），不是供应商账单、不能用于结算；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
      */
@@ -4881,7 +4882,7 @@ export interface paths {
     };
     /**
      * 导出 LLM 用量报表（CSV）
-     * @description 与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+     * @description 与 `getLlmUsageReport` 相同的筛选参数与权限，返回 UTF-8 CSV（第一行是表头），导出始终为全量结果，不分页。不导出账户维度与外部账户标识；能看费用时每个
      *     出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
      */
@@ -7613,7 +7614,7 @@ export interface components {
        */
       request_count: number;
     };
-    /** @description 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：统一为美元（USD）。 */
+    /** @description 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。 */
     LlmUsageCost: {
       estimated: components["schemas"]["LlmCostTotal"][];
       /**
@@ -7625,6 +7626,10 @@ export interface components {
     LlmUsageReportRow: {
       key: string;
       label: string;
+      /** @description 请求方选择的模型名；按其他维度分组时为空 */
+      requested_model?: string;
+      /** @description 上游响应报告的实际模型名；按其他维度分组时为空 */
+      served_model?: string;
       metrics: components["schemas"]["LlmUsageMetrics"];
       cost?: components["schemas"]["LlmUsageCost"];
     };
@@ -7641,6 +7646,8 @@ export interface components {
       items: components["schemas"]["LlmUsageReportRow"][];
       totals: components["schemas"]["LlmUsageMetrics"];
       total_cost?: components["schemas"]["LlmUsageCost"];
+      /** @description 下一页游标；没有下一页时省略 */
+      next_page_token?: string;
     };
     LlmUsageDay: {
       /** Format: date */
@@ -7676,6 +7683,8 @@ export interface components {
       tz: string;
       items: components["schemas"]["UsageReportRow"][];
       totals: components["schemas"]["UsageMetrics"];
+      /** @description 下一页游标；没有下一页时省略 */
+      next_page_token?: string;
     };
     UpgradeInstanceRequest: {
       /** @description 目标版本的 ID 或版本号；省略时为平台默认版本 */
@@ -9475,7 +9484,7 @@ export interface operations {
            *       "from": "2026-10-16",
            *       "to": "2026-10-22",
            *       "tz": "Asia/Shanghai",
-           *       "cost_visible": false,
+           *       "cost_visible": true,
            *       "totals": {
            *         "request_count": 12,
            *         "failed_count": 1,
@@ -19942,6 +19951,9 @@ export interface operations {
   getUsageReport: {
     parameters: {
       query: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
         group_by: "project" | "member" | "instance" | "target" | "instance_class" | "target_scope";
         /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
         from?: string;
@@ -20089,6 +20101,9 @@ export interface operations {
         /** @description IANA 时区名，默认 UTC */
         tz?: components["parameters"]["LlmUsageTz"];
         project_id?: components["parameters"]["LlmUsageProject"];
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
       };
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
@@ -20111,7 +20126,7 @@ export interface operations {
            *       "from": "2026-10-01",
            *       "to": "2026-10-22",
            *       "tz": "UTC",
-           *       "cost_visible": false,
+           *       "cost_visible": true,
            *       "items": [
            *         {
            *           "key": "usr_01JABCDEF",

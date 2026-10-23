@@ -2,7 +2,7 @@
 
 // LLM 用量与估算费用报表（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§8、§11 第 5、7 项）：按目录价格快照估算的费用
 // 随事件写入、按 USD 汇总（未计价不当 0）；小时汇总重跑与重复事件不放大；总览与成员聚合一致；租户管理员看
-// 全部与费用、审计员只读全租户聚合（无费用）、项目管理员只看所管理的项目（无费用）、成员只经 /me 看自己（无费用）、
+// 全部与费用、审计员只读全租户聚合（费用可见）、项目管理员只看所管理的项目（费用可见）、成员只经 /me 看自己（费用可见）、
 // 跨租户 404；CSV 导出写审计、不含账户标识。
 package test
 
@@ -85,9 +85,10 @@ func TestLLMUsageCostReport(t *testing.T) {
 			TargetScope: "tenant", ProviderID: provider, Status: "succeeded", ErrorClass: "none", Method: "POST",
 			ProtocolPath: "model_gateway", StatusCode: 200, LatencyMS: 100, OccurredAt: at, RouteGroupID: group, RevisionID: "mrr_x",
 			AccountID: account, RequestedModel: "slug-" + provider[len(provider)-4:], UsageStatus: usage, Price: price,
+			ServedModel: "served-" + provider[len(provider)-4:],
 		}
 		if group == "" {
-			e.ProtocolPath, e.RevisionID, e.AccountID, e.RequestedModel = "messages", "", "", ""
+			e.ProtocolPath, e.RevisionID, e.AccountID, e.RequestedModel, e.ServedModel = "messages", "", "", "", ""
 		}
 		if usage != domain.LLMUsageUnknown {
 			e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheWriteTokens = tok[0], tok[1], tok[2], tok[3]
@@ -183,6 +184,38 @@ func TestLLMUsageCostReport(t *testing.T) {
 	if sum != num(totals(overview), "request_count") || costOf(byMember.body["total_cost"]) != wantTotal {
 		t.Fatalf("member aggregates %d do not add up to the overview", sum)
 	}
+	// 游标分页只截取分组行，按页翻完与不分页的结果一致；totals 与费用合计仍按全量范围计算。
+	var paged []string
+	token := ""
+	for page := 0; ; page++ {
+		if page > 3 {
+			t.Fatal("llm pagination did not terminate")
+		}
+		q := "group_by=member&page_size=1&" + rng
+		if token != "" {
+			q += "&page_token=" + token
+		}
+		r := report(w.adminA, q)
+		expect(t, r, http.StatusOK, "")
+		its := r.body["items"].([]any)
+		if len(its) != 1 || num(totals(r), "request_count") != 7 || costOf(r.body["total_cost"]) != wantTotal {
+			t.Fatalf("llm page %d: %v", page, r.body)
+		}
+		paged = append(paged, its[0].(map[string]any)["key"].(string))
+		next, _ := r.body["next_page_token"].(string)
+		if next == "" {
+			break
+		}
+		token = next
+	}
+	var unpaged []string
+	for _, it := range byMember.body["items"].([]any) {
+		unpaged = append(unpaged, it.(map[string]any)["key"].(string))
+	}
+	if strings.Join(paged, ",") != strings.Join(unpaged, ",") || len(paged) != 3 {
+		t.Fatalf("paged members %v, unpaged %v", paged, unpaged)
+	}
+	expect(t, report(w.adminA, "group_by=member&page_token=not-a-token&"+rng), http.StatusBadRequest, "INVALID_ARGUMENT")
 	// 按供应商、路由组、模型、项目：显示名；代换路径没有路由组（空键）。
 	if p := rows(report(w.adminA, "group_by=provider&"+rng)); p[provA]["label"] != "prov-a" || p[provB]["label"] != "prov-b" || p["mdp_subst"] == nil {
 		t.Fatalf("by provider: %v", p)
@@ -191,7 +224,10 @@ func TestLLMUsageCostReport(t *testing.T) {
 		num(g[groupB]["metrics"].(map[string]any), "request_count") != 2 || num(g[""]["metrics"].(map[string]any), "request_count") != 1 {
 		t.Fatalf("by route group: %v", g)
 	}
-	if md := rows(report(w.adminA, "group_by=model&"+rng)); len(md) != 3 {
+	// 按模型：请求模型与上游实际服务模型都可见；代换路径没有模型（空键，不返回模型字段）。
+	slugA := provA[len(provA)-4:]
+	if md := rows(report(w.adminA, "group_by=model&"+rng)); len(md) != 3 || md["slug-"+slugA]["requested_model"] != "slug-"+slugA ||
+		md["slug-"+slugA]["served_model"] != "served-"+slugA || md[""]["requested_model"] != nil || md[""]["served_model"] != nil {
 		t.Fatalf("by model: %v", md)
 	}
 	if pr := rows(report(w.adminA, "group_by=project&"+rng)); pr[w.p1]["label"] != "p1" || num(pr[w.p2]["metrics"].(map[string]any), "request_count") != 2 {
@@ -222,38 +258,33 @@ func TestLLMUsageCostReport(t *testing.T) {
 		t.Fatalf("hourly rows after reruns: %d", hourlyRows)
 	}
 
-	// 审计员：只读全租户聚合（可按成员），不含费用。
+	// 审计员：只读全租户聚合（可按成员），费用可见。
 	aud := report(w.auditorA, "group_by=member&"+rng)
 	expect(t, aud, http.StatusOK, "")
-	if aud.body["cost_visible"] != false || aud.body["total_cost"] != nil || len(rows(aud)) != 3 {
+	if aud.body["cost_visible"] != true || aud.body["total_cost"] == nil || len(rows(aud)) != 3 {
 		t.Fatalf("auditor: %v", aud.body)
-	}
-	for _, row := range rows(aud) {
-		if row["cost"] != nil {
-			t.Fatalf("auditor saw a cost: %v", row)
-		}
 	}
 	expect(t, report(w.auditorA, "group_by=project&project_id="+w.p3+"&"+rng), http.StatusOK, "")
 
-	// 项目管理员（memberA 管理 p2）：只看 p2，不含费用；指定不管理的项目 403、看不到的项目 404。
+	// 项目管理员（memberA 管理 p2）：只看 p2，费用可见；指定不管理的项目 403、看不到的项目 404。
 	pa := report(w.memberA, "group_by=project&"+rng)
 	expect(t, pa, http.StatusOK, "")
-	if p := rows(pa); len(p) != 1 || num(p[w.p2]["metrics"].(map[string]any), "request_count") != 2 || pa.body["total_cost"] != nil || p[w.p2]["cost"] != nil {
+	if p := rows(pa); len(p) != 1 || num(p[w.p2]["metrics"].(map[string]any), "request_count") != 2 || pa.body["cost_visible"] != true || pa.body["total_cost"] == nil || p[w.p2]["cost"] == nil {
 		t.Fatalf("project admin: %v", pa.body)
 	}
 	expect(t, report(w.memberA, "group_by=project&project_id="+w.p1), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, report(w.memberA, "group_by=project&project_id="+w.p3), http.StatusNotFound, "NOT_FOUND")
 
-	// 普通成员：没有租户报表；/me 只有自己的请求、Token 与失败数，不含费用。
+	// 普通成员：没有租户报表；/me 返回自己的请求、Token、失败数与费用。
 	expect(t, get(plain, "/usage/llm?"+rng), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, report(plain, "group_by=member"), http.StatusForbidden, "PERMISSION_DENIED")
 	mine := get(plain, "/me/llm-usage?"+rng)
 	expect(t, mine, http.StatusOK, "")
-	if tot := totals(mine); num(tot, "request_count") != 2 || num(tot, "output_tokens") != 1_001_000 || mine.body["cost_visible"] != false ||
-		mine.body["total_cost"] != nil {
+	if tot := totals(mine); num(tot, "request_count") != 2 || num(tot, "output_tokens") != 1_001_000 || mine.body["cost_visible"] != true ||
+		mine.body["total_cost"] == nil {
 		t.Fatalf("my usage: %v", mine.body)
 	}
-	if mineSH := get(w.memberA, "/me/llm-usage?tz=Asia/Shanghai&"+rng); num(totals(mineSH), "request_count") != 4 || mineSH.body["total_cost"] != nil {
+	if mineSH := get(w.memberA, "/me/llm-usage?tz=Asia/Shanghai&"+rng); num(totals(mineSH), "request_count") != 4 || mineSH.body["total_cost"] == nil {
 		t.Fatalf("project admin's own usage: %v", mineSH.body)
 	}
 	expect(t, get(plain, "/me/llm-usage?project_id="+w.p3), http.StatusNotFound, "NOT_FOUND")
@@ -267,7 +298,7 @@ func TestLLMUsageCostReport(t *testing.T) {
 	expect(t, report(w.adminA, "group_by=member&from=2026-10-19&to=2026-10-18"), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, report(w.adminA, "group_by=member&tz=Mars/Base"), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// CSV 导出：管理员包含美元费用列；审计员没有费用列；都不含账户标识；导出写审计。
+	// CSV 导出：各角色都包含美元费用列；都不含账户标识；导出写审计。
 	before := auditCountAction(t, "exportLlmUsageReport")
 	raw := c.raw(http.MethodGet, "/usage/llm/report/export?group_by=member&"+rng, bearer(w.adminA), h)
 	if raw.status != http.StatusOK || !strings.HasPrefix(raw.header.Get("Content-Type"), "text/csv") ||
@@ -280,10 +311,14 @@ func TestLLMUsageCostReport(t *testing.T) {
 		t.Fatalf("csv:\n%s", raw.text)
 	}
 	audRaw := c.raw(http.MethodGet, "/usage/llm/report/export?group_by=provider&"+rng, bearer(w.auditorA), h)
-	if audRaw.status != http.StatusOK || strings.Contains(audRaw.text, "estimated_cost") || strings.Contains(audRaw.text, "unpriced") {
+	if audRaw.status != http.StatusOK || !strings.Contains(audRaw.text, "estimated_cost") || !strings.Contains(audRaw.text, "unpriced") {
 		t.Fatalf("auditor csv: %d\n%s", audRaw.status, audRaw.text)
 	}
-	if n := auditCountAction(t, "exportLlmUsageReport"); n != before+2 {
+	modelRaw := c.raw(http.MethodGet, "/usage/llm/report/export?group_by=model&"+rng, bearer(w.adminA), h)
+	if modelRaw.status != http.StatusOK || !strings.Contains(modelRaw.text, ",requested_model,served_model,request_count,") {
+		t.Fatalf("model csv must expose requested and served models: %d\n%s", modelRaw.status, modelRaw.text)
+	}
+	if n := auditCountAction(t, "exportLlmUsageReport"); n != before+3 {
 		t.Fatalf("exports must be audited: %d → %d", before, n)
 	}
 	for _, body := range []string{raw.text, audRaw.text, fmt.Sprint(byMember.body), fmt.Sprint(overview.body)} {

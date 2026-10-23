@@ -26,6 +26,7 @@ import {
 } from "~/features/usage/search";
 import { LlmUsagePage } from "~/features/usage/components/LlmUsagePage";
 import { UsageTabs } from "~/features/usage/components/UsageTabs";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
@@ -81,13 +82,23 @@ function ResourceUsagePage({
     }
   }, [search, from, to, tz, onSearch]);
 
-  const set = (patch: Partial<UsageSearch>) => onSearch({ ...search, ...filters, ...patch });
+  // 筛选条件变化时回到第一页。
+  const set = (patch: Partial<UsageSearch>) =>
+    onSearch({ ...search, ...filters, cursor: undefined, ...patch });
   const valid = validUsageRange(from, to);
   const projects = useQuery(tenantProjectsQuery(access.tenant.slug));
   const visibleProjects = (projects.data ?? []).filter(
     (p) => isTenantAdmin(access) || access.managedProjectIds.includes(p.id),
   );
-  const report = useQuery({ ...usageReportQuery(access.tenant.id, filters), enabled: valid });
+  const report = useQuery({
+    ...usageReportQuery(access.tenant.id, filters, search.cursor),
+    enabled: valid,
+  });
+  const pagination = useCursorPage(
+    search.cursor,
+    (cursor) => onSearch({ ...search, ...filters, cursor }),
+    report.data?.next_page_token,
+  );
   const download = useMutation({
     mutationFn: (current: UsageFilters) => exportUsageReport(access.tenant.id, current),
   });
@@ -209,6 +220,7 @@ function ResourceUsagePage({
             error={report.error}
             onRetry={() => void report.refetch()}
             getRowId={(row) => row.key}
+            pagination={pagination}
             empty={{
               icon: ChartNoAxesCombinedIcon,
               title: t("empty.title"),

@@ -1,7 +1,7 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-10-22（与 arch-model-gateway.md 互链、Admin Web 模型用量看板已上线；同日 M6 L 阶段 3：模型网关请求按目录价格估算费用、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出；同日模型网关路径 Anthropic / Responses 的流缺终止事件记为 `failed` / `upstream_stream`、用量 `partial`，Chat 缺 `[DONE]` 维持 `succeeded` + `partial`；同日外部 connector 连接的尝试与事件没有账户：`account_id` 分别为空字符串与空）。此前 2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
+> 最后核对：2026-10-23（LLM 用量费用对各可见角色返回、请求 / 服务模型、小时汇总的 `served_model` 维度（迁移 `20261023100000_llm_usage_served_model.sql`）；资源用量与 LLM 用量报表游标分页）。此前 2026-10-22（与 arch-model-gateway.md 互链、Admin Web 模型用量看板已上线；同日 M6 L 阶段 3：模型网关请求按目录价格估算费用、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出；同日模型网关路径 Anthropic / Responses 的流缺终止事件记为 `failed` / `upstream_stream`、用量 `partial`，Chat 缺 `[DONE]` 维持 `succeeded` + `partial`；同日外部 connector 连接的尝试与事件没有账户：`account_id` 分别为空字符串与空）。此前 2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
 > 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/migrations/20261021150000_llm_usage_model_gateway_path.sql、server/internal/store/migrations/20261021200000_llm_usage_tokens.sql、server/internal/store/migrations/20261021220000_llm_attempts.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go、server/internal/gateway/modelgateway.go、server/internal/store/migrations/20261022090000_llm_usage_cost.sql、server/internal/service/llm_usage_report.go、server/internal/domain/llm_cost.go
 
 需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
@@ -45,11 +45,11 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 `GET /usage/report?group_by=…&from=…&to=…&tz=…&project_id=…` 汇总一段日期内的小时记录：
 
 - **分组：** `project`（项目）、`member`（实例所有者）、`instance`、`target`、`instance_class`、`target_scope`（租户自有机器 / 平台资源池）。每行带显示名，对象已删除时显示 ID。
-- **排序与合计：** 按运行时长降序，另附合计。
+- **排序、分页与合计：** 按运行时长降序（相同时按分组键）；`page_size`（默认 50，最大 200）/ `page_token` 游标分页，有下一页时返回 `next_page_token`；`totals` 按筛选范围全量计算，不随分页变化。
 - **日期：** `from` / `to` 是按 `tz` 划分的日期（含两端），默认最近 30 天，最长 366 天。
 - **权限：** 租户管理员看全部；项目管理员只看所管理的项目，指定其他项目返回 `403`；其他角色 `403`。
 
-`GET /usage/report/export` 参数相同，返回 CSV：第一行是表头，指标单位与 JSON 一致；以 `= + - @` 等开头的显示名加 `'` 前缀，防止电子表格执行公式。导出写审计 `exportUsageReport`。
+`GET /usage/report/export` 筛选参数相同、不分页（全量），返回 CSV：第一行是表头，指标单位与 JSON 一致；以 `= + - @` 等开头的显示名加 `'` 前缀，防止电子表格执行公式。导出写审计 `exportUsageReport`。
 
 ## 模型请求
 
@@ -95,22 +95,22 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 
 `price_snapshot` 保存当时的价格与目录条目 ID（`catalog_entry_id`），之后修改或删除价格只影响新请求，看板不追溯历史价格。金额是按目录价格的**美元（USD）内部估算**，不是供应商账单、不能用于结算；不处理税费、折扣与汇率。历史上若存在非 USD 快照，迁移不改数据，新的价格写入会被拒绝；实际部署库应只有 USD。`cost_basis` 暂为空（Sub2API 等多口径计价在对账阶段加入）；后端计价（`priced`）、订阅配额（`quota`）、对账更正与失败尝试的费用尚未实现。Anthropic 1 小时缓存写入（2 倍输入价）与 5 分钟写入使用同一缓存写价格。
 
-**小时汇总 `llm_usage_hourly`（保留 13 个月）。** 与资源用量共用 River 周期任务 `usage_rollup`，逐租户在租户作用域内汇总已结束的小时：从租户最近已汇总小时的前一小时开始重算（覆盖整点附近才提交的事件），首次从保留期起点开始；只重算有事件的小时，保留期起点所在、事件已部分清理的小时不再重算。每个小时整体重算：在同一事务中删除该小时的全部汇总行，再按维度 `(user_id, project_id, instance_id, provider_id, model, route_group_id, cost_currency, cost_basis, cost_source, cost_status)` 写入新的合计（唯一键带上 `tenant_id` 与 `period_start`，空值视为相同），重跑与重复事件（终态事件按 `(tenant_id, request_id)` 去重）都不放大。一个事件只有一种费用口径，因此请求数与 Token 不会因口径维度重复计数；`cost_amount` 是 `estimated` 事件的金额合计（其余口径为 0）。`request_count` 是全部终态请求，`failed_count`、`denied_count`、`aborted_count` 分别计数、互不包含；`latency_ms`、`bytes_in`、`bytes_out` 为合计（平均耗时 = `latency_ms / request_count`）；`usage_reported_count` 是 `usage_status` 不为 `unknown` 的请求数，`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens` 是这些请求的 Token 合计（覆盖率 = `usage_reported_count / request_count`）；`target_scope` 取该小时最近一条事件的值。模型网关路径的 `provider_id` 是连接（`mgw_`）、`model` 是请求的模型 slug、`route_group_id` 是路由组。升级前已汇总的小时没有路由组与费用维度（为空），重算时整小时替换。
+**小时汇总 `llm_usage_hourly`（保留 13 个月）。** 与资源用量共用 River 周期任务 `usage_rollup`，逐租户在租户作用域内汇总已结束的小时：从租户最近已汇总小时的前一小时开始重算（覆盖整点附近才提交的事件），首次从保留期起点开始；只重算有事件的小时，保留期起点所在、事件已部分清理的小时不再重算。每个小时整体重算：在同一事务中删除该小时的全部汇总行，再按维度 `(user_id, project_id, instance_id, provider_id, requested_model, served_model, route_group_id, cost_currency, cost_basis, cost_source, cost_status)` 写入新的合计（唯一键带上 `tenant_id` 与 `period_start`，空值视为相同），重跑与重复事件（终态事件按 `(tenant_id, request_id)` 去重）都不放大。一个事件只有一种费用口径，因此请求数与 Token 不会因口径维度重复计数；`cost_amount` 是 `estimated` 事件的金额合计（其余口径为 0）。`request_count` 是全部终态请求，`failed_count`、`denied_count`、`aborted_count` 分别计数、互不包含；`latency_ms`、`bytes_in`、`bytes_out` 为合计（平均耗时 = `latency_ms / request_count`）；`usage_reported_count` 是 `usage_status` 不为 `unknown` 的请求数，`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens` 是这些请求的 Token 合计（覆盖率 = `usage_reported_count / request_count`）；`target_scope` 取该小时最近一条事件的值。模型网关路径的 `provider_id` 是连接（`mgw_`）、`model`（即 `requested_model`）是请求的模型 slug、`served_model` 是上游报告的实际模型、`route_group_id` 是路由组。升级前已汇总的小时没有路由组、费用口径与 `served_model` 维度（为空），重算时整小时替换。
 
 **清理与权限。** 控制面每 10 分钟逐租户删除早于 30 天的事件与尝试记录（尝试按 `started_at`）、早于 13 个月的小时汇总。三张表都开启 `FORCE` RLS（策略同 `usage_events`），写入、汇总、标记 `unknown` 与清理都在所属租户的作用域内执行，只有列出租户使用平台作用域；应用角色不能 `UPDATE` 事件（尝试记录需要改状态，可以 `UPDATE`）。租户删除时级联删除。
 
 ## LLM 用量报表（M6 L 阶段 3）
 
-接口（tag `llm-usage`）：`getLlmUsageOverview`（`GET /usage/llm`，合计与按天，没有请求的日期为 0）、`getLlmUsageReport`（`GET /usage/llm/report?group_by=member|project|provider|model|route_group|day`）、`exportLlmUsageReport`（`…/report/export`，CSV）、`getMyLlmUsage`（`GET /me/llm-usage`，本人的合计与按天）。参数 `from`、`to`、`tz`、`project_id` 与资源用量报表相同（默认最近 30 天、最长 366 天、按 `tz` 划分日期；`service.newReportWindow` 共用），数据来自小时汇总，最近一小时可能尚未汇总。指标为请求数、失败 / 拒绝 / 中止数、报告了用量的请求数、四类 Token 与平均耗时；`provider` 的显示名是连接或单连接模型供应商的名称，`route_group` 为“名称 (slug)”，`model` 是请求的模型名；没有供应商 / 模型 / 路由组的请求（未路由的拒绝、代换路径没有路由组）键为空字符串。报表不含账户维度，不返回账户或外部账户标识。
+接口（tag `llm-usage`）：`getLlmUsageOverview`（`GET /usage/llm`，合计与按天，没有请求的日期为 0）、`getLlmUsageReport`（`GET /usage/llm/report?group_by=member|project|provider|model|route_group|day`，游标分页）、`exportLlmUsageReport`（`…/report/export`，全量 CSV）、`getMyLlmUsage`（`GET /me/llm-usage`，本人的合计与按天）。参数 `from`、`to`、`tz`、`project_id` 与资源用量报表相同（默认最近 30 天、最长 366 天、按 `tz` 划分日期；`service.newReportWindow` 共用），数据来自小时汇总，最近一小时可能尚未汇总。指标为请求数、失败 / 拒绝 / 中止数、报告了用量的请求数、四类 Token 与平均耗时；`provider` 的显示名是连接或单连接模型供应商的名称，`route_group` 为“名称 (slug)”，`model` 按请求模型分组，行中返回 `requested_model` 与 `served_model`（同一请求模型对应多个服务模型时 `served_model` 为空，按其他维度分组时两者都不返回）；没有供应商 / 模型 / 路由组的请求（未路由的拒绝、代换路径没有路由组）键为空字符串。报表不含账户维度，不返回账户或外部账户标识。所有可见角色（租户管理员、超级管理员、审计员、项目管理员及成员自己的 `/me`）都返回费用；`cost_visible` 为兼容旧客户端保留且恒为 `true`。
 
-可见范围（plan §11 第 5、7 项，`authz.ModelUsageRead`、`ModelUsageCostRead`、`ProjectReadModelUsage`）：
+可见范围（plan §11 第 5、7 项，`authz.ModelUsageRead`、`ProjectReadModelUsage`；费用随可见范围返回，不单独授权）：
 
 | 调用者 | 租户报表与导出 | 费用 | `/me/llm-usage` |
 | --- | --- | --- | --- |
-| 租户管理员、超级管理员 | 全租户 | 有 | 本人，无费用 |
-| 审计员 | 全租户（只读，可按成员） | 无 | 本人 |
-| 项目管理员 | 只限所管理的项目；指定不管理的项目 `403`，看不到的项目 `404` | 无 | 本人 |
-| 其他成员 | `403` | 无 | 本人（可按自己所属的项目筛选） |
+| 租户管理员、超级管理员 | 全租户 | 有 | 本人，有费用 |
+| 审计员 | 全租户（只读，可按成员） | 有 | 本人，有费用 |
+| 项目管理员 | 只限所管理的项目；指定不管理的项目 `403`，看不到的项目 `404` | 有 | 本人，有费用 |
+| 其他成员 | `403` | — | 本人（可按自己所属的项目筛选），有费用 |
 | 其他租户的成员 | `404` | — | `404` |
 
-费用（`cost`、`total_cost`，`cost_visible = true` 时返回）统一为 USD：估算金额（十进制字符串）与有估算费用的请求数，另有 `unpriced_request_count`（没有估算费用的请求，费用未知）。CSV 第一行是表头，能看费用时包含 `estimated_cost_USD` 与 `unpriced_request_count`；显示名做公式注入转义；导出写审计（`exportLlmUsageReport`，参数含日期范围、分组、行数与是否含费用）。
+费用（`cost`、`total_cost`）统一为 USD：估算金额（十进制字符串）与有估算费用的请求数，另有 `unpriced_request_count`（没有估算费用的请求，费用未知）。`getLlmUsageReport` 与资源 `GET /usage/report` 使用 `page_size`（默认 50，最大 200）、`page_token` 和 `next_page_token` 游标分页（排序同上：按日期分组时按日期升序，其余按请求数降序、相同时按分组键），`totals` 与 `total_cost` 始终按筛选范围全量计算；CSV 第一行是表头并始终全量导出，包含 `estimated_cost_USD` 与 `unpriced_request_count`，模型分组另外包含 `requested_model` 与 `served_model`；显示名做公式注入转义；导出写审计（`exportLlmUsageReport`，参数含日期范围、分组、行数与费用可见性）。

@@ -70,7 +70,7 @@ test.describe("model gateway administration", () => {
     await model.getByLabel("对外模型名").fill("sonnet");
     await expect(model.getByRole("checkbox", { name: "Anthropic Messages" })).toBeChecked();
     await model.getByRole("switch", { name: "设置价格" }).click();
-    await expect(model.getByLabel("币种")).toHaveValue("USD");
+    await expect(model.getByText("美元（USD）", { exact: true })).toBeVisible();
     await model.getByLabel("输入", { exact: true }).fill("3");
     await model.getByLabel("输出", { exact: true }).fill("15");
     await model.getByLabel("缓存读").fill("0.3");
@@ -241,10 +241,16 @@ test.describe("model usage", () => {
     await expect(page.getByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
     await expect
       .poll(() => gw.llmRequests.find((r) => r.path === "/usage/llm/report")?.params)
-      .toEqual({ from: "2026-10-20", to: "2026-10-21", tz: "Asia/Shanghai", group_by: "member" });
+      .toEqual({
+        from: "2026-10-20",
+        to: "2026-10-21",
+        tz: "Asia/Shanghai",
+        group_by: "member",
+        page_size: "50",
+      });
   });
 
-  test("auditors see model usage without cost and without the resource tab", async ({ page }) => {
+  test("auditors see model usage with cost and without the resource tab", async ({ page }) => {
     const state = await mockApi(page, { persona: "auditor" });
     const gw = await mockModelGateway(page, { persona: "auditor" });
     await page.goto("./t/acme/usage");
@@ -256,10 +262,12 @@ test.describe("model usage", () => {
       "请求数",
       "失败数",
       "Token 合计",
+      "估算费用（USD）内部估算",
+      "未计价请求",
     ]);
-    await expect(page.getByRole("columnheader", { name: /估算费用/ })).toHaveCount(0);
-    await expect(page.getByText("未计价请求")).toHaveCount(0);
-    await expect(page.getByText("内部估算", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("columnheader", { name: /估算费用/ })).toBeVisible();
+    await expect(totals.getByText("未计价请求", { exact: true })).toBeVisible();
+    await expect(page.getByText("内部估算", { exact: true })).toBeVisible();
     expect(gw.llmRequests.length).toBeGreaterThan(0);
     expect(state.usageRequests).toEqual([]);
   });

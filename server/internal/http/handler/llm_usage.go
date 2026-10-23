@@ -9,6 +9,7 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -19,8 +20,8 @@ type LLMUsageService interface {
 	ExportCSV(ctx context.Context, in service.LLMUsageReportInput, now time.Time) ([]byte, *service.LLMUsageReport, error)
 }
 
-func llmUsageInput(groupBy string, from, to *openapi_types.Date, tz, projectID *string) service.LLMUsageReportInput {
-	in := service.LLMUsageReportInput{GroupBy: groupBy, TZ: deref(tz), ProjectID: deref(projectID)}
+func llmUsageInput(groupBy string, from, to *openapi_types.Date, tz, projectID *string, pageSize *int, pageToken *string) service.LLMUsageReportInput {
+	in := service.LLMUsageReportInput{GroupBy: groupBy, TZ: deref(tz), ProjectID: deref(projectID), PageSize: deref(pageSize), PageToken: deref(pageToken)}
 	if from != nil {
 		in.From = from.Time
 	}
@@ -69,17 +70,17 @@ func llmOverviewDTO(r *service.LLMUsageReport) gen.LlmUsageOverview {
 // GetLlmUsageOverview 返回 LLM 用量总览（合计与按天）。
 func (a *API) GetLlmUsageOverview(ctx context.Context, req gen.GetLlmUsageOverviewRequestObject) (gen.GetLlmUsageOverviewResponseObject, error) {
 	p := req.Params
-	r, err := a.LLMUsage.Report(ctx, llmUsageInput(service.LLMGroupDay, p.From, p.To, p.Tz, p.ProjectId), a.Clock.Now())
+	r, err := a.LLMUsage.Report(ctx, llmUsageInput(service.LLMGroupDay, p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
 	return gen.GetLlmUsageOverview200JSONResponse(llmOverviewDTO(r)), nil
 }
 
-// GetMyLlmUsage 返回调用者本人的 LLM 用量（不含费用）。
+// GetMyLlmUsage 返回调用者本人的 LLM 用量（包含内部估算费用）。
 func (a *API) GetMyLlmUsage(ctx context.Context, req gen.GetMyLlmUsageRequestObject) (gen.GetMyLlmUsageResponseObject, error) {
 	p := req.Params
-	r, err := a.LLMUsage.MyUsage(ctx, llmUsageInput(service.LLMGroupDay, p.From, p.To, p.Tz, p.ProjectId), a.Clock.Now())
+	r, err := a.LLMUsage.MyUsage(ctx, llmUsageInput(service.LLMGroupDay, p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -89,24 +90,35 @@ func (a *API) GetMyLlmUsage(ctx context.Context, req gen.GetMyLlmUsageRequestObj
 // GetLlmUsageReport 返回分组的 LLM 用量报表。
 func (a *API) GetLlmUsageReport(ctx context.Context, req gen.GetLlmUsageReportRequestObject) (gen.GetLlmUsageReportResponseObject, error) {
 	p := req.Params
-	r, err := a.LLMUsage.Report(ctx, llmUsageInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId), a.Clock.Now())
+	pageSize := pagination.DefaultPageSize
+	if p.PageSize != nil {
+		pageSize = *p.PageSize
+	}
+	r, err := a.LLMUsage.Report(ctx, llmUsageInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId, &pageSize, p.PageToken), a.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
 	items := make([]gen.LlmUsageReportRow, 0, len(r.Items))
 	for _, row := range r.Items {
-		items = append(items, gen.LlmUsageReportRow{Key: row.Key, Label: row.Label, Metrics: llmMetricsDTO(row.Metrics), Cost: llmCostDTO(row.Cost)})
+		var requestedModel, servedModel *string
+		if row.RequestedModel != "" {
+			requestedModel = &row.RequestedModel
+		}
+		if row.ServedModel != "" {
+			servedModel = &row.ServedModel
+		}
+		items = append(items, gen.LlmUsageReportRow{Key: row.Key, Label: row.Label, RequestedModel: requestedModel, ServedModel: servedModel, Metrics: llmMetricsDTO(row.Metrics), Cost: llmCostDTO(row.Cost)})
 	}
 	return gen.GetLlmUsageReport200JSONResponse{
 		GroupBy: gen.LlmUsageReportGroupBy(r.GroupBy), From: openapi_types.Date{Time: r.From}, To: openapi_types.Date{Time: r.To},
-		Tz: r.TZ, CostVisible: r.CostVisible, Items: items, Totals: llmMetricsDTO(r.Totals), TotalCost: llmCostDTO(r.TotalCost),
+		Tz: r.TZ, CostVisible: r.CostVisible, Items: items, Totals: llmMetricsDTO(r.Totals), TotalCost: llmCostDTO(r.TotalCost), NextPageToken: pageToken(&r.NextPageToken),
 	}, nil
 }
 
 // ExportLlmUsageReport 以 CSV 导出 LLM 用量报表。
 func (a *API) ExportLlmUsageReport(ctx context.Context, req gen.ExportLlmUsageReportRequestObject) (gen.ExportLlmUsageReportResponseObject, error) {
 	p := req.Params
-	body, r, err := a.LLMUsage.ExportCSV(ctx, llmUsageInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId), a.Clock.Now())
+	body, r, err := a.LLMUsage.ExportCSV(ctx, llmUsageInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
 	if err != nil {
 		return nil, err
 	}

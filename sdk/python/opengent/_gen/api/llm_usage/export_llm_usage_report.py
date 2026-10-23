@@ -125,7 +125,7 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, str]]:
     """ 导出 LLM 用量报表（CSV）
 
-     与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+     与 `getLlmUsageReport` 相同的筛选参数与权限，返回 UTF-8 CSV（第一行是表头），导出始终为全量结果，不分页。不导出账户维度与外部账户标识；能看费用时每个
     出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
@@ -176,7 +176,7 @@ def sync(
 ) -> Optional[Union[ErrorBody, str]]:
     """ 导出 LLM 用量报表（CSV）
 
-     与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+     与 `getLlmUsageReport` 相同的筛选参数与权限，返回 UTF-8 CSV（第一行是表头），导出始终为全量结果，不分页。不导出账户维度与外部账户标识；能看费用时每个
     出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
@@ -222,7 +222,7 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, str]]:
     """ 导出 LLM 用量报表（CSV）
 
-     与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+     与 `getLlmUsageReport` 相同的筛选参数与权限，返回 UTF-8 CSV（第一行是表头），导出始终为全量结果，不分页。不导出账户维度与外部账户标识；能看费用时每个
     出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
@@ -273,7 +273,7 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, str]]:
     """ 导出 LLM 用量报表（CSV）
 
-     与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+     与 `getLlmUsageReport` 相同的筛选参数与权限，返回 UTF-8 CSV（第一行是表头），导出始终为全量结果，不分页。不导出账户维度与外部账户标识；能看费用时每个
     出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
