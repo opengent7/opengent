@@ -3,7 +3,17 @@
 // 经隧道向 Node Agent / Operator 下发期望状态），以及后续的 API 型实现（K8s 模式 B、沙箱平台）。
 package provider
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// CodeDataNotProtected 是 Provider 拒绝删除未备份的持久数据时的错误前缀（经异步回报的错误文本以它开头）。
+const CodeDataNotProtected = "DATA_NOT_PROTECTED"
+
+// ErrDataNotProtected means the provider refused to remove compute because doing so would also delete persistent
+// data that was neither captured in a snapshot nor retained independently. Nothing was changed.
+var ErrDataNotProtected = errors.New(CodeDataNotProtected + ": deleting this sandbox would delete its uncaptured persistent data")
 
 // Instance 标识一个实例及其所在位置。NodeID 只对有节点的目标有意义（见 Capabilities.Nodes）。
 type Instance struct {
@@ -34,6 +44,10 @@ type EnsureRequest struct {
 	// restore whose complete source is protected. Ordinary recovery must fail on missing data.
 	// Currently enforced by the OpenSandbox driver; node protocols retain their own storage handling.
 	AllowCreateData bool
+	// DataGeneration selects the set of persistent volumes. A rebuild that cannot capture the current data increments
+	// it so the restore writes into fresh volumes and the previous ones stay untouched (D-079). 0 is the original set.
+	// Only drivers that keep data (sandbox.DataKeeper) use it.
+	DataGeneration int32
 	// Env 是实例启动时注入的引导变量（平台 CA、实例 ID），不含密钥。
 	Env map[string]string
 }
@@ -53,6 +67,9 @@ type DeleteRequest struct {
 	// Rebuild distinguishes compute replacement backed by a protected snapshot from final data
 	// cleanup. Drivers with independent retained volumes may leave those volumes for restoration.
 	Rebuild bool
+	// KeepData means the current persistent data has not been captured: the provider may delete compute only while
+	// the volumes survive untouched, and must otherwise return ErrDataNotProtected without changing anything.
+	KeepData bool
 }
 
 // 能力声明的取值（plan-execution-runtime.md 第 1 节的 Capabilities 表）。

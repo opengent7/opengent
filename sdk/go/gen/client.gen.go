@@ -11673,7 +11673,9 @@ type ClientInterface interface {
 	// 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
 	// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
 	// `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
-	// `acp_install_failed`（实例内安装失败，`message` 为简短原因））、
+	// `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
+	// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）或
+	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -12121,10 +12123,14 @@ type ClientInterface interface {
 	// 期间为 `rebuilding`，完成后为 `running`。
 	// `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
 	// 快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+	// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+	// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+	// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
 	// `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 	// 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 	// `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-	// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+	// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+	// `details.reason` 为 `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12137,10 +12143,14 @@ type ClientInterface interface {
 	// 期间为 `rebuilding`，完成后为 `running`。
 	// `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
 	// 快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+	// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+	// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+	// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
 	// `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 	// 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 	// `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-	// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+	// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+	// `details.reason` 为 `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -16248,7 +16258,9 @@ func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *Dele
 // 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
 // `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
 // `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
-// `acp_install_failed`（实例内安装失败，`message` 为简短原因））、
+// `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
+// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）或
+// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -17106,10 +17118,14 @@ func (c *Client) PinInstance(ctx context.Context, instance InstancePath, params 
 // 期间为 `rebuilding`，完成后为 `running`。
 // `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
 // 快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
 // `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 // 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 // `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+// `details.reason` 为 `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -17132,10 +17148,14 @@ func (c *Client) RebuildInstanceWithBody(ctx context.Context, instance InstanceP
 // 期间为 `rebuilding`，完成后为 `running`。
 // `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
 // 快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
 // `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 // 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 // `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+// `details.reason` 为 `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -40315,7 +40335,9 @@ type ClientWithResponsesInterface interface {
 	// 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
 	// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
 	// `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
-	// `acp_install_failed`（实例内安装失败，`message` 为简短原因））、
+	// `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
+	// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）或
+	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -40797,10 +40819,14 @@ type ClientWithResponsesInterface interface {
 	// 期间为 `rebuilding`，完成后为 `running`。
 	// `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
 	// 快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+	// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+	// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+	// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
 	// `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 	// 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 	// `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-	// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+	// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+	// `details.reason` 为 `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -40813,10 +40839,14 @@ type ClientWithResponsesInterface interface {
 	// 期间为 `rebuilding`，完成后为 `running`。
 	// `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
 	// 快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+	// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+	// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+	// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
 	// `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 	// 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 	// `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-	// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+	// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+	// `details.reason` 为 `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -64043,7 +64073,9 @@ func (c *ClientWithResponses) DeleteEgressRuleWithResponse(ctx context.Context, 
 // 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
 // `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
 // `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
-// `acp_install_failed`（实例内安装失败，`message` 为简短原因））、
+// `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
+// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）或
+// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -64771,10 +64803,14 @@ func (c *ClientWithResponses) PinInstanceWithResponse(ctx context.Context, insta
 // 期间为 `rebuilding`，完成后为 `running`。
 // `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
 // 快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
 // `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 // 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 // `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+// `details.reason` 为 `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -64793,10 +64829,14 @@ func (c *ClientWithResponses) RebuildInstanceWithBodyWithResponse(ctx context.Co
 // 期间为 `rebuilding`，完成后为 `running`。
 // `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
 // 快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
+// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
+// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
 // `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 // 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 // `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
-// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+// 错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档；无法保全当前数据时
+// `details.reason` 为 `data_not_protected`）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

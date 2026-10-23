@@ -42,6 +42,10 @@ func (p *Provider) Stop(ctx context.Context, r provider.StopRequest) error {
 
 // Delete 下发 DeleteInstance。
 func (p *Provider) Delete(ctx context.Context, r provider.DeleteRequest) error {
+	if r.KeepData {
+		// 节点协议的删除总是连同卷一起删除。
+		return provider.ErrDataNotProtected
+	}
 	return p.send(ctx, r.Instance, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
 		OperationId: r.AttemptID, InstanceId: r.Instance.ID,
 	}}})

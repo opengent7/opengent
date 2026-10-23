@@ -70,6 +70,12 @@ type Renewer interface {
 	Renew(ctx context.Context, t Target, inst provider.Instance) error
 }
 
+// DataKeeper 由持久卷独立于计算资源保留的驱动实现（OpenSandbox）：Delete 带 KeepData 时只删除计算资源、保留卷
+// （做不到时返回 provider.ErrDataNotProtected 且不做任何改动），Ensure 按 DataGeneration 选择卷。
+type DataKeeper interface {
+	KeepsData() bool
+}
+
 // Router 把 lifecycle 的 Provider 调用路由到目标的驱动。
 type Router struct {
 	Drivers map[string]Driver
@@ -113,6 +119,9 @@ func (r *Router) Stop(ctx context.Context, req provider.StopRequest) error {
 // Delete 实现 lifecycle.Provider：异步删除沙箱。
 func (r *Router) Delete(ctx context.Context, req provider.DeleteRequest) error {
 	return r.dispatch(ctx, req.Instance, req.AttemptID, "delete", func(ctx context.Context, d Driver, t Target) error {
+		if k, ok := d.(DataKeeper); req.KeepData && (!ok || !k.KeepsData()) {
+			return provider.ErrDataNotProtected
+		}
 		return d.Delete(ctx, t, req)
 	})
 }
@@ -128,6 +137,20 @@ func (r *Router) Renew(ctx context.Context, inst provider.Instance) error {
 		return nil
 	}
 	return rn.Renew(ctx, t, inst)
+}
+
+// KeepsData 报告实例所在目标的驱动能否在删除计算资源时保留持久卷（sandbox.DataKeeper）。读取目标失败时为 false。
+func (r *Router) KeepsData(ctx context.Context, inst provider.Instance) bool {
+	if inst.TargetID == "" {
+		return false
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		r.Logger.WarnContext(ctx, "load sandbox target", "target_id", inst.TargetID, "error", err)
+		return false
+	}
+	k, ok := r.Drivers[t.Driver].(DataKeeper)
+	return ok && k.KeepsData()
 }
 
 // Dial 实现 lifecycle.Provider：经实例主动隧道。

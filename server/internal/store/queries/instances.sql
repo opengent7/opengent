@@ -478,3 +478,9 @@ SELECT tenant_id, id FROM agent_instances
 WHERE state = 'hibernated' AND next_scheduled_run_at IS NOT NULL AND next_scheduled_run_at <= sqlc.arg('before')
 ORDER BY next_scheduled_run_at, id
 LIMIT 100;
+
+-- name: AdvanceInstanceDataGeneration :one
+-- 重建无法备份当前数据时换用下一组持久卷（D-079）；与操作进入调度阶段在同一事务中提交，重试不会重复递增。
+UPDATE agent_instances SET data_generation = data_generation + 1, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
