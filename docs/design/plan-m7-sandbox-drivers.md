@@ -1,0 +1,203 @@
+# M7 执行计划：更多沙箱平台驱动与平台侧出站白名单
+
+> 状态：草稿
+> 最后核对：2026-10-24（基线提交 d7954b22；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）
+> 关联代码：server/internal/provider/sandbox/、server/internal/provider/provider.go、server/internal/provider/providertest/、server/internal/lifecycle/provider.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/egress.go、server/internal/domain/egress.go、server/internal/domain/target.go、server/internal/runtimeagent/、server/cmd/og-init/
+
+本文把 PRD §17.1 的 M7（P2 沙箱平台扩展）拆成可执行的任务：Vercel Sandbox 与 Daytona 专用驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）。完成标准：各驱动通过 Provider 一致性测试；`research-sandbox-providers.md` 平台表复核更新（本 PR 已更新）。需求口径以 PRD §8.1、§8.6.7、§8.8 为准，工程约定以 `AGENTS.md` 为准；不变边界见 PRD §8.8.4。
+
+## 一、前置与范围
+
+前置阶段 M2 的相关部分已完成：统一 Provider 接口与一致性测试（U1–U2）、实例主动隧道（U3）、`egress=tunnel`（U4，D-061）、OpenSandbox 与 E2B 驱动（U6–U7，D-062 / D-063）、公网中继（D-080）、重建不丢数据（D-068 / D-079）。自定义镜像（D-081）的沙箱部分仍在 CI7"剩余"中，本计划的 M7-8 与它合并推进。
+
+不做：
+
+- Daytona 自托管（开源仓库已于 2026-10-03 归档、不再维护，见第三节）。
+- 平台公开端口方案（PRD §8.8.3 第 3 点，继续只用实例主动隧道）。
+- Azure 动态会话（P3，结论不变）。
+- 用 Vercel Drives（公测）或 Daytona Volumes（FUSE / S3）承载家目录与 Workspace（性能与成熟度不够，见第三节）。
+
+## 二、现状基线（代码）
+
+| 项 | 现状 | M7 影响 |
+| --- | --- | --- |
+| `sandbox.Driver` | `Check(ctx, endpoint, apiKey)`、`Ensure`、`Stop`、`Delete`；可选 `Renewer`、`TemplatePreparer` / `TemplateRecorder`、`DataKeeper` | `Check` 只拿到 Endpoint 与 Key，Vercel 还需要 team / project，要改为接收 `Target` |
+| `sandbox.Router.Capabilities()` | 所有沙箱目标共用一份静态能力（`pause` / `pause` / `tunnel`，`CustomImage=false`） | Vercel、Daytona 的休眠是停止，必须能按目标声明 |
+| 控制器读取的能力 | 只用 `Access`、`UserIsolation`、`Nodes`；`Hibernate`、`Persistence`、`MaxRun`、`Egress` 目前没有消费方 | 唤醒预期展示、单次运行上限轮换、`egress=platform` 都要新增消费方 |
+| 目标配置 `target_sandbox_configs` | `driver` CHECK 为 `opensandbox` / `e2b`；单个凭据密文；`egress_policy`（`sandbox` / `cluster`）；`platform_entry`（D-080） | 新增驱动枚举、非机密选项、出站方式 |
+| 续期 | `service.SandboxRenewer` 每 5 分钟把 E2B 沙箱剩余时长重置为 1 小时 | E2B Pro 连续运行上限 24 小时仍会到期暂停，与 Vercel 一样需要"到期前轮换" |
+| 一致性测试 | `providertest.Run`：能力完整 → 创建 → 幂等 → Dial → 写入 → 停止 → 启动后数据完整 → 删除（快照跳过） | 没有出站隔离的负向检查，平台静默忽略网络配置时测试仍会通过 |
+| 出站 | 沙箱只放行平台三个地址，其余经实例隧道交给持有会话的 Gateway 判定（D-061） | `egress=platform` 是新增的第二种方式，默认仍为 `tunnel` |
+
+## 三、各平台映射到 Provider
+
+核心要求是"常驻实例"：私有、关掉浏览器任务继续跑、停止后数据保留、按空闲策略休眠与访问唤醒。下表只列与 Provider 相关的事实，完整评估与来源见调研文档。
+
+### 3.1 能力声明
+
+| 字段 | Vercel Sandbox | Daytona（Cloud） | SPACE（经 `e2b` 驱动） |
+| --- | --- | --- | --- |
+| `Persistence` | `snapshot`：持久沙箱停止时平台自动快照文件系统，恢复时重建 | `disk`：停止后文件系统保留在 runner 上（停止 7 天后自动归档到对象存储，启动时取回） | `pause`：suspend 持久保存内存与 rootfs |
+| `Hibernate` | `stop`（进程丢失，唤醒为冷启动） | `stop`（容器类沙箱没有暂停，暂停只对 VM 类） | `pause` |
+| `MaxRun` | 24 小时 / 会话（Pro、Enterprise；Hobby 45 分钟，不支持）；停止再恢复即重置 | 0（`autoStopInterval=0` 时不限） | 0（空闲 6 小时自动 suspend，需核对隧道流量是否计为活动） |
+| `UserIsolation` | true（`sudo` 可得 root，待 M7-4 实测 og-init 切换用户） | true（文档称容器内以 root 运行，默认用户 `daytona`，待实测） | true（与 E2B 相同经 envd 以 root 启动） |
+| `Egress` | `tunnel`；`platform` 可选（第五节） | `tunnel`（须 Tier 3+，见下）；`platform` 视红线测试结果 | `tunnel` |
+| `Hosting` | `saas` | `saas`（BYOC 自定义区域也是 Daytona 托管） | `self-hosted` |
+| `CustomImage` | false → M7-8 经 VCR 镜像同步后 true | false → M7-8 核对私有仓库后 true | false（模板私有仓库认证未核实） |
+| 资源上限 | Pro 8 vCPU / 16 GB / 64 GB 盘 | 单沙箱 4 vCPU / 8 GiB / 10 GiB 盘；组织总量按 Tier | 自托管自定 |
+
+### 3.2 Vercel Sandbox
+
+- **接口**：REST v2（`/v2/sandboxes`，按 `name` 寻址，名称在项目内唯一）。凭据为 Vercel Access Token + `teamId` + `projectId`；OIDC 令牌只在 Vercel 部署内签发，控制面不能使用。沙箱名用 `og-<实例 ULID>`，标签 `opengent.instance`。
+- **镜像**：只能从 Vercel Container Registry（VCR）拉取，`linux/amd64`，**不执行 ENTRYPOINT / CMD**，不能直接拉取平台仓库或阿里云仓库。做法：驱动实现 `TemplatePreparer` 的"镜像同步"——用目标自己的 Token 把 Runtime 镜像（按 digest）复制到该租户 Vercel 项目的 VCR 仓库 `opengent-runtime`，状态写 `sandbox_templates`，与 E2B 的模板构建同一套展示；VCR 就绪（`Ready`）后才能创建。平台仍不持有各沙箱平台凭据（D-046 第 6 点）。
+- **启动 og-init**：创建或恢复后经 `runCommand`（`sudo`、detached）以 root 启动 og-init，已运行时不重复（与 E2B 的 `startScript` 同一脚本）。本次启动签发的引导令牌在该命令的环境中传入，不依赖创建时环境变量（恢复时创建参数会被重放，旧令牌已失效）。
+- **证书与快照**：停止时平台快照整个文件系统，`/var/lib/opengent-runtime/identity` 若在 rootfs 上，实例证书私钥会进入 Vercel 的快照。og-init 在 Vercel 上必须把该目录挂为 tmpfs（有 root 可以做到），每次冷启动重新注册。
+- **持久化**：`persistent=true`、`snapshotExpiration=0`（永不过期，默认 30 天会让长期休眠的实例丢数据）、`keepLastSnapshots=1`。快照只存在于创建时的区域，目标的 `region` 即 Vercel 区域，改区域只能经 OpenGent 快照重建。没有独立卷，`DataKeeper=false`：Failed 重建无法备份当前数据时返回 `DATA_NOT_PROTECTED`（与 E2B 相同）。
+- **单次运行上限**：每次续期把超时延长到会话上限；接近 24 小时由控制器轮换（M7-5）。
+- **最终清除**：删除沙箱后还要确认其快照都已删除（核对 `DELETE` 是否级联，不级联则按沙箱名列出快照逐个删除）；确认不了时报告 `DATA_CLEANUP_REQUIRED`（D-068）。
+- **需要注意**：文档称"任何 SDK 调用都会自动恢复已停止的沙箱"，驱动的观察与校验只能用不触发恢复的元数据接口（M7-4 首先核对），否则休眠中的实例会被意外唤醒并计费。
+
+### 3.3 Daytona
+
+- **接口**：REST（`https://app.daytona.io/api`，Bearer API Key，资源归属组织），沙箱状态 Started / Stopped / Archived；区域 `us` / `eu`。
+- **自托管不再可行**：`daytonaio/daytona` 已归档（最后版本 v0.190.0，AGPL-3.0，核心开发自 2026-06 转为私有）。只接 Daytona Cloud（`hosting=saas`），PRD §8.8.2 中"两者"需要改为 SaaS（待确认）。
+- **网络分级是硬门槛**：Tier 1 / 2 的组织级网络限制优先于沙箱设置，只能访问平台列出的"基础服务"（含 Anthropic、OpenAI、npm、GitHub），**连不上我们的 Gateway**，实例主动隧道无法建立；运行时修改网络设置也只对 Tier 3 / 4 开放。因此 Daytona 目标要求 Tier 3 及以上：`Check` 用一次最小沙箱或组织接口判断，不满足时目标 `not_ready`（原因 `daytona_network_tier`）。
+- **自动停止**：默认空闲 15 分钟自动停止，只有 Toolbox API、预览流量、SSH 计为活动，**后台进程与我们的隧道流量都不算**。创建时设 `autoStopInterval=0`，空闲休眠由 OpenGent 的生命周期策略负责；`autoDeleteInterval` 保持关闭；`autoArchiveInterval` 用默认 7 天（归档后唤醒变慢，界面标注）。
+- **镜像**：Daytona 的 "snapshot" 是镜像模板。驱动实现 `TemplatePreparer`：用 Runtime 镜像（版本标签或 digest，Daytona 拒绝 `latest`）创建 snapshot。镜像在私有仓库时用 `POST /docker-registry` 登记通用的 `{url, username, password}`（M7-8，机器人凭据按"目标 × 租户"）。og-init 的启动方式（镜像 ENTRYPOINT 是否被执行、Daytona 是否注入自己的守护进程）文档未写明，M7-3 第一步实测；不执行时与 E2B 相同经进程接口以 root 启动。
+- **资源**：单沙箱最多 4 vCPU / 8 GiB / 10 GiB 磁盘。10 GiB 要容纳 Runtime 镜像增量、家目录与 Workspace，偏小；调度按驱动声明的上限过滤规格（M7-1），磁盘规格超过上限的实例不调度到 Daytona。
+- **持久化**：停止保留文件系统；删除即删除数据，`DataKeeper=false`。
+
+### 3.4 Perplexity SPACE
+
+- 开源（Apache-2.0，Rust，`perplexityai/SPACE` 0.8.0），没有公开的托管服务（报道称 CoreWeave、Akamai、Crusoe 将提供，未核实）。只按自托管验证。
+- 部署要求：Linux x86_64、`/dev/kvm`、`/dev/net/tun`、loop 设备、btrfs、可运行特权容器的 Docker；本地 Kind 或参考 EKS。家用测试机上沿用 E2B Embed 的嵌套 KVM 虚拟机。
+- E2B 兼容包装（ECW）：支持创建、列出、连接、超时、刷新、pause（= SPACE suspend）/ resume、模板构建与 envd 兼容的命令 / 文件接口；只对 Python SDK 测试过；拒绝 `volumeMounts`、`allowPublicTraffic=true`、不保存内存的暂停。OCI 的 CMD / ENTRYPOINT 被忽略（不影响：我们经 envd 启动 og-init）。
+- 未核实、需在 M7-2 实测：ECW 是否实现我们用的 `/v3/templates` 构建流程（不实现时作为第三种方言）；`network.allowOut` / `denyOut` 是否生效（**静默忽略即出站不受限**，必须由一致性测试的负向检查发现）；空闲 6 小时 suspend 是否把隧道流量计为活动；模板的私有仓库认证。
+
+## 四、框架改动（所有驱动共用）
+
+1. **按目标的能力**：`sandbox.Driver.Capabilities()` 已存在，Router 新增 `CapabilitiesFor(ctx, inst)`（读目标 → 驱动能力 → 叠加目标配置的出站方式），lifecycle 增加可选接口供控制器、调度与机器详情使用；`Capabilities()` 保留为"沙箱家族共同能力"，控制器现有三处判断不变。
+2. **驱动资源上限**：可选接口 `sandbox.Limits`（vCPU、内存、磁盘上限），`domain.PickSandboxTarget` 过滤超出上限的规格（不满足时与现在一样回到"无可用目标"）。
+3. **目标配置**：`target_sandbox_configs` 增加 `options jsonb`（非机密、按驱动校验：Vercel `team_id`、`project_id`；Daytona `region`），`driver` 增加 `vercel`、`daytona`（两者只允许 `saas`），`Check` 改为接收 `sandbox.Target`。凭据仍为单个密文（Vercel Token / Daytona API Key），只写不读、只显示末 4 位。`openapi.yaml` 的 `driver` 枚举与 `options`（按驱动 `oneOf`）先改，再 `make gen`。
+4. **休眠为停止的唤醒路径**：Router 对 `Hibernate=stop` 的驱动每次 Ensure 都重新投递引导令牌（与 OpenSandbox K8s 后端的 `deliverToken` 同一语义）；成员客户端与 Admin Web 按能力显示"唤醒为冷启动，正在运行的进程会重启"。
+5. **单次运行上限轮换（M7-5）**：`Capabilities.MaxRun` 非 0 的目标，控制器在到期前 30 分钟起，实例空闲（D-044 的排空条件）时做一次计划内的"停止 + 启动"（E2B 为暂停 + 恢复，进程保留；Vercel 为停止 + 恢复，进程重启）；到期前 5 分钟仍不空闲则排空后强制轮换，并发实例警告 `platform_session_limit` 给所有者。轮换是内部操作，不改变实例的对外状态（期间界面显示"重启中"），写审计。
+6. **一致性测试扩展**：`providertest` 增加可选 `EgressHarness`，所有沙箱驱动都要实现（包括已注册的 OpenSandbox、E2B，补测存量）：以 agent 身份直连一个未放行的公网地址、`169.254.169.254:80`、一个私有地址（如 `10.0.0.1:80`）都必须失败；`egress=platform` 另测放行域名可达、删除规则后 60 秒内不可达、放行域名解析到元数据地址时不可达（第五节第 4 点）。可选 `LifetimeHarness`：以很短的会话上限创建，确认到期后实例停止且数据完整、再次 Ensure 能恢复。
+
+## 五、`egress=platform` 设计
+
+### 5.1 定位
+
+`egress=tunnel`（D-061）仍是所有沙箱目标的默认：规则、审批、拦截记录全部复用，代价是出站流量经过 Gateway。`egress=platform` 把实例的出站规则翻译成沙箱平台的原生策略，出站直连互联网，不占 Gateway 带宽。由租户管理员按目标显式选择（`target_sandbox_configs.egress_mode`：`tunnel` 默认 / `platform`），只对声明支持的驱动开放，选择时界面展示翻译结果与损失。
+
+### 5.2 各平台原生能力
+
+| 能力 | Vercel | E2B（云 / Embed） | Daytona | OpenSandbox | SPACE |
+| --- | --- | --- | --- | --- | --- |
+| 域名放行 | 按 TLS SNI；通配替换整段标签，`*.x.com` **不含**顶级 `x.com`（与 OpenGent 一致） | 只在 80（Host）/ 443（SNI）上按域名；支持 `*.` | 最多 100 条；`*.x.com` **含** `x.com`；匹配机制未写明 | 有域名 + 端口规则（已用于只放行平台） | 精确域名；通配未核实 |
+| CIDR | `subnets.allow` / `subnets.deny` | `allowOut` / `denyOut` | 最多 10 条 IPv4 | 有 | 有 |
+| 端口 | 不支持（域名规则按 SNI，CIDR 不分端口） | 不支持（域名只在 80 / 443） | 不支持 | 支持 | 未核实 |
+| 拒绝规则 | 只有 CIDR 拒绝，**优先于**所有放行 | 放行优先于拒绝（拒绝不能从放行中挖洞） | 无 | 有（`action: deny`） | 有，拒绝优先 |
+| 运行时更新 | 支持（不重启） | `updateNetwork` 整体替换 | 支持，仅 Tier 3 / 4 | 待核对 | 字段未公开 |
+| DNS | 域名策略同时限制 DNS 解析；`subnets.allow` 会放开 DNS | 列出域名时自动放行 `8.8.8.8` | 未写明 | 出站组件截走 DNS | 网关在 VM 外 |
+| 元数据 / 私有段 | 未写明 → 我们显式 `subnets.deny` | 平台固定拒绝私有与链路本地段（D-062） | 未写明 | 未写明 | 参考部署的 NetworkPolicy 排除私有、CGNAT、链路本地 |
+| 拦截记录 | 无 | 无 | 无 | 无 | 未核实 |
+
+M7 的实施顺序：**Vercel → E2B**（两者都能运行时更新，红线可以显式保证）；OpenSandbox 在核对运行时更新接口后评估；Daytona 只在 Tier 3+ 账号上红线测试通过后开放；SPACE 等网络策略字段公开后再做。
+
+### 5.3 规则翻译
+
+新增纯函数 `domain.TranslatePlatformEgress(policy, spec) (native, losses)`，表驱动测试覆盖 §8.6.7 的全部规则形态与上表每种平台。输入是现有 `BuildEgressPolicy` 的结果（预设 + 租户级 + 项目级，拒绝优先，已去掉过期规则）加平台隐式放行（注册服务、Hub、凭据代换端点、对象存储）；`spec` 描述平台能表达什么（域名 / 通配语义 / CIDR / 端口 / 拒绝 / 条数上限 / DNS 行为）。
+
+**失败即收紧**：任何不能精确表达的规则，只能翻译成"更窄"，不能翻译成"更宽"；损失逐条返回，机器详情与选择出站方式时展示。
+
+| 情况 | 处理 |
+| --- | --- |
+| 域名放行规则指定了非 80 / 443 端口，或平台不分端口 | 域名规则按 SNI / Host 匹配，只有带该 SNI 的 TLS 连接能通过：接受，记损失 `port_not_enforced`（与现有代理对 TLS 的判定等价） |
+| CIDR 放行规则带端口而平台不分端口 | 丢弃该规则（否则放开该网段全部端口），记 `rule_dropped:cidr_ports` |
+| 拒绝规则落在某条通配放行之内，平台没有能挖洞的拒绝（E2B、Daytona；Vercel 的域名拒绝） | 丢弃覆盖它的通配放行（实例失去该通配下的全部访问），记 `rule_dropped:deny_not_expressible`；界面提示改用 `tunnel` 或拆细放行规则 |
+| 拒绝规则与任何放行都不相交 | 无需表达 |
+| Daytona 的 `*.x.com` 同时放行 `x.com` | 若 `x.com` 本身未被放行，属于放宽：默认接受并记损失 `wildcard_includes_apex`（待确认第 2 项），否则丢弃该通配 |
+| 明文 HTTP 的域名规则（Vercel 只能按 CIDR 放行明文） | 不翻译成 CIDR（IP 会变、会放开 DNS）；记 `plain_http_unsupported` |
+| 条数超过平台上限 | 整个策略不下发，实例不能以 `platform` 启动（`EGRESS_POLICY_TOO_LARGE`），已运行的实例按下文"更新失败"处理 |
+| 放行私有地址段的规则（项目申请经审批） | 平台对私有段的处理不一，一律丢弃，记 `private_not_supported`（沙箱平台本来就到不了租户内网） |
+
+### 5.4 红线（AGENTS.md §3.6、PRD §8.6.7）
+
+1. 云元数据地址任何情况下不放行：翻译结果不含覆盖 `169.254.0.0/16`、`fd00:ec2::254` 与元数据主机名的放行；支持 CIDR 拒绝且拒绝优先的平台（Vercel）**总是**追加 `subnets.deny`：`169.254.0.0/16`、RFC 1918、`100.64.0.0/10`、`127.0.0.0/8`、`fc00::/7`、`fe80::/10`。
+2. 平台不能保证"放行域名解析到元数据 / 私有地址时仍被拦截"的，不开放 `platform`：一致性测试用一个解析到 `169.254.169.254` 与 `10.0.0.1` 的测试域名（自有测试域名，放进放行列表）验证连接失败，失败即该驱动不注册 `platform` 能力。
+3. 不用宽 CIDR 或 `*` 表达域名（Vercel 的 `0.0.0.0/0` / `*` 会覆盖全部域名规则）；平台地址优先用域名规则放行（Vercel 上 `subnets.allow` 会放开 DNS，形成 DNS 外传通道）。
+4. 不使用平台的 TLS 终止 / 凭据代换（Vercel `transform`、E2B 头注入）：模型 Key 仍只在 Gateway 内存中代换（D-057），租户密钥不进入第三方平台配置。
+
+### 5.5 下发与失败处理
+
+- 控制面的出站同步（规则变更时立即、每 30 秒周期）对 `egress_mode=platform` 的运行中实例计算原生策略，摘要与上次成功下发的不同才调用平台更新接口；新建与唤醒时随创建 / 恢复请求一起下发，创建时就带策略，不存在"先放开再收紧"的窗口。
+- 规则收紧（删除、到期、拒绝）必须在 60 秒内生效：更新失败按 10 秒间隔重试，60 秒仍失败则下发"只放行平台地址"的最小策略；最小策略也失败则停止实例（写实例警告 `egress_policy_unenforced`、审计并通知租户管理员）。放宽类变更失败只重试与告警。
+- 实例环境增加 `OPENGENT_EGRESS_MODE=platform`：Runtime Agent 不再给 Agent 进程写 `HTTPS_PROXY` / `HTTP_PROXY`，也不启用回环 DNS 与透明入口。Gateway 的隧道出站判定保持开启（规则相同），旧版 Runtime 仍经隧道出站时行为正确，不需要 Runtime 版本门禁。
+- 损失：拦截记录与"从拦截记录一键申请放行"在 `platform` 目标上不可用（平台不报告），出站页面与机器详情明确说明；这是租户管理员选择 `platform` 时必须确认的取舍。
+
+## 六、凭据与密钥
+
+- 平台账号凭据（Vercel Token、Daytona API Key）信封加密、只写不读；`options` 中只有非机密标识。凭据只在每次调用时解密，不缓存（沿用 Router 的做法）。
+- Vercel Token 不能限定到单个项目（权限覆盖整个 team），接入指南要求租户为 OpenGent 单独建 team 与 project，并设置 Token 过期时间；Daytona API Key 只授予沙箱、snapshot、镜像仓库所需的权限（M7-3 核对权限名）。
+- 自定义镜像的机器人凭据（M7-8）：Daytona 登记为组织内的镜像仓库（凭据存放在 Daytona，只能拉取该租户镜像，按 CI2 的 60 天轮换同步更新）；Vercel 由控制面拉取后推送到租户的 VCR，机器人凭据不离开控制面。
+- 两个平台都是境外 SaaS：沿用 §8.8.4，套餐开放、租户显式开启并标注数据处理方与地域，默认禁止注入租户 / 项目级密钥；平台模式的 Agent 订阅登录限制不变。
+
+## 七、一致性测试与真实验收
+
+| 驱动 | 离线测试 | 一致性测试 | 运行条件 |
+| --- | --- | --- | --- |
+| `vercel` | httptest 模拟 REST v2（创建、恢复、停止、删除与快照清理、网络策略更新、VCR 同步） | `TestVercelConformance`（含 `EgressHarness`、`LifetimeHarness`） | `OPENGENT_TEST_VERCEL_TOKEN`、`_TEAM_ID`、`_PROJECT_ID`、`_REGION`、`_PLATFORM_HOST` |
+| `daytona` | httptest 模拟 REST | `TestDaytonaConformance`（含 `EgressHarness`） | `OPENGENT_TEST_DAYTONA_API_KEY`、`_ENDPOINT`、`_REGION`、`_PLATFORM_HOST` |
+| `e2b`（SPACE） | 补方言单元测试（若有） | `TestE2BConformance` 指向 SPACE ECW | 沿用 `OPENGENT_TEST_E2B_*` |
+| 存量 `opensandbox` / `e2b` | — | 补 `EgressHarness` 负向检查 | 现有环境（家用测试机） |
+
+- 真实测试不进 CI（需要付费账号），手动运行，结果写入 `ops-sandbox-target.md`"验证"。驱动只在真实一致性测试通过后注册（`GET /sandbox-drivers` 才列出）。
+- Vercel 与 Daytona 在境外云上运行，沙箱必须能访问平台的公网入口：测试时用公网中继（D-080），中继放在一台公网主机上，平台留在测试机。
+- 验收（每个驱动）：Admin Web 接入目标 → 成员创建实例并完成一次 Claude Code 回合 → 关掉浏览器后任务继续 → 空闲休眠与访问唤醒（记录唤醒耗时）→ 快照与重建 → 删除后平台侧无残留；Vercel 另验证 24 小时轮换（以缩短的上限模拟）；`egress=platform` 验证放行、收紧 60 秒内生效、红线。
+
+## 八、PR 拆分
+
+| 编号 | 内容 | 依赖 | 需要 |
+| --- | --- | --- | --- |
+| M7-0 | 本方案与调研表复核（本 PR） | — | — |
+| M7-1 | 框架：`Check(ctx, Target)`、`options` 与驱动枚举迁移、`openapi.yaml`、按目标能力 `CapabilitiesFor`、`sandbox.Limits` 与调度过滤、`Hibernate=stop` 的令牌重投与界面标注、`EgressHarness` 并补测存量驱动 | — | 家用测试机（补测存量） |
+| M7-2 | SPACE 验证：测试机部署 SPACE，`TestE2BConformance` 与出站负向检查，必要的方言处理，文档 | M7-1 的 `EgressHarness` | 家用测试机（嵌套 KVM） |
+| M7-3 | Daytona 驱动：snapshot 准备、创建 / 停止 / 启动 / 删除、`autoStopInterval=0`、Tier 检查、og-init 启动方式实测、Admin Web 表单（中英文） | M7-1 | Daytona Tier 3 账号 |
+| M7-4 | Vercel 驱动：VCR 镜像同步、持久沙箱与快照保留、og-init 冷启动与 identity tmpfs、续期、清除确认、Admin Web 表单 | M7-1 | Vercel Pro team |
+| M7-5 | 单次运行上限轮换（控制器，E2B 与 Vercel 共用） | M7-4（真实验证） | Vercel Pro team |
+| M7-6 | `egress=platform` 核心：`TranslatePlatformEgress` 与表驱动测试、`egress_mode` 迁移与接口、同步与失败收紧、Runtime Agent `OPENGENT_EGRESS_MODE`、Admin Web 选择与损失展示 | M7-1 | — |
+| M7-7 | `egress=platform` 平台适配：Vercel、E2B；OpenSandbox / Daytona 评估；红线一致性测试 | M7-3、M7-4、M7-6 | 测试域名（解析到元数据 / 私有地址） |
+| M7-8 | 新驱动的自定义镜像（Vercel VCR 同步租户镜像、Daytona 登记仓库），`CustomImage=true`；与 CI7 剩余项一起收尾 | M7-3、M7-4、CI7 | — |
+| M7-9 | 收尾：有效内容沉淀到 `arch-provider.md`、`ops-sandbox-target.md`、`arch-egress.md`、`guide-admin-tenant.md`；`decisions.md` 记录驱动与 `egress=platform` 决策；PRD §8.8.2 更新；调研文档状态改为有效；删除本方案 | 全部 | — |
+
+M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间先做。
+
+## 九、风险
+
+| 风险 | 应对 |
+| --- | --- |
+| 平台静默忽略网络配置（SPACE ECW 未核实、Daytona Tier 差异） | `EgressHarness` 负向检查是注册驱动的前提；驱动创建后读回策略核对 |
+| Vercel 的观察调用意外唤醒休眠沙箱 | M7-4 先核对哪些接口触发恢复；离线测试断言观察路径只用元数据接口 |
+| 24 小时轮换打断长任务 | 只在空闲时轮换，到期前才强制，并通知所有者；大多数实例在此之前已因空闲休眠 |
+| Vercel 快照过期或丢失导致数据丢失 | 快照永不过期；OpenGent 定时快照（M5 P1）作为兜底；租户策略可要求沙箱目标开启定时快照 |
+| Daytona 10 GiB 磁盘不够 | 按驱动上限过滤规格；接入指南写明 |
+| Daytona Tier 3 成本高（预充值）、Tier 规则变化 | Tier 检查在 `Check` 中，规则变化时目标转为 `not_ready` 而不是静默失效 |
+| E2B 列出域名时自动放行 `8.8.8.8`，现有 `egress=tunnel` 可能存在 DNS 外传通道（未实测） | M7-1 的负向检查核实；成立时 E2B 驱动只按解析出的 IP 放行平台地址或设置 `dnsServers` |
+| 平台能力与价格变化快 | 驱动只依赖第三节列出的行为；每次驱动升级重跑一致性测试 |
+| 平台条款与数据出境 | §8.8.4 不变：SaaS 默认关闭、显式开启、标注数据处理方与地域、默认不注入密钥 |
+
+## 十、需要产品负责人确认
+
+已同步到 `用户待确认下.md`（第 95–105 项）；不回复则按推荐默认值推进。
+
+1. Daytona 只接 Daytona Cloud，不支持自托管（开源仓库已归档）；PRD §8.8.2 的托管方式改为 SaaS。（默认：是。）
+2. Daytona 目标要求组织为 Tier 3 及以上（Tier 1 / 2 无法连到 Gateway）；`*.x.com` 含顶级域的放宽在 `egress=platform` 下接受并展示。（默认：是。）
+3. Vercel 只支持 Pro / Enterprise（Hobby 45 分钟会话不满足常驻）。（默认：是。）
+4. Vercel 镜像经控制面用租户 Token 同步到租户自己的 VCR（Runtime 镜像与之后的自定义镜像会存放在租户的 Vercel 账号中）。（默认：是。）
+5. Vercel 持久沙箱的快照永不过期、只保留最近 1 份，恢复兜底依赖 OpenGent 快照。（默认：是。）
+6. 单次运行上限轮换：到期前 30 分钟起空闲时轮换，到期前 5 分钟强制并通知所有者；E2B 一并适用。（默认：是。）
+7. `egress=platform` 的翻译规则按"失败即收紧"（第五节 5.3），丢弃的规则在界面展示，不自动改回 `tunnel`。（默认：是。）
+8. `egress=platform` 没有拦截记录与一键申请，只由租户管理员按目标显式开启，默认仍为 `tunnel`。（默认：是。）
+9. M7 的 `egress=platform` 先做 Vercel 与 E2B，OpenSandbox、Daytona、SPACE 视核对结果。（默认：是。）
+10. SPACE 只做自托管验证（无公开托管服务），通过后在 `e2b` 驱动的覆盖列表中写明。（默认：是。）
+11. E2B 现有 `egress=tunnel` 可能存在经 `8.8.8.8` 的 DNS 外传通道（文档推断）：M7-1 的负向检查先核实，成立时单独 PR 修复。（默认：是。）
