@@ -1,10 +1,10 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-24（M7-6：E2B 目标可选 `egress=platform`，`PUT /sandboxes/{id}/network` 下发原生策略、回退前改回 tunnel；同日 M7-1：E2B 出站只按 IP 放行平台地址、平台主机名固定到沙箱 `/etc/hosts`（关闭经 `8.8.8.8` 的 DNS 外传）；一致性测试的出站负向检查；单实例资源上限与驱动选项）。此前 2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
-> 关联代码：server/internal/provider/providertest/、server/test/testdata/egressprobe/、server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/service/egress_platform.go
+> 最后核对：2026-10-24（M7-3：Daytona Cloud 驱动——接入要求、snapshot、生命周期、出站与验证状态；同日 M7-6：E2B 目标可选 `egress=platform`，`PUT /sandboxes/{id}/network` 下发原生策略、回退前改回 tunnel；同日 M7-1：E2B 出站只按 IP 放行平台地址、平台主机名固定到沙箱 `/etc/hosts`（关闭经 `8.8.8.8` 的 DNS 外传）；一致性测试的出站负向检查；单实例资源上限与驱动选项）。此前 2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
+> 关联代码：server/internal/provider/providertest/、server/test/testdata/egressprobe/、server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/service/egress_platform.go、server/internal/provider/sandbox/daytona/、server/test/provider_conformance_daytona_integration_test.go、server/test/sandbox_daytona_target_integration_test.go
 
-沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。`vercel` 与 `daytona` 已进入目标的驱动枚举（只允许 SaaS，带 `options`），驱动注册前不能创建（M7-3 / M7-4）。
+沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。已注册的驱动：`opensandbox`（自托管）、`e2b`（E2B Embed 与 CubeSandbox 上通过一致性测试）与 `daytona`（Daytona Cloud，只允许 SaaS；M7-3 在替身上通过一致性测试，真实账号验收待运行，见下文"Daytona Cloud"）。`vercel` 已进入目标的驱动枚举（只允许 SaaS，带 `options`），驱动注册前不能创建（M7-4）。
 
 机器详情显示目标的能力（休眠方式、数据保存方式、单次运行上限）与单实例资源上限。上限是驱动声明与最近一次凭据校验从平台账号读到的上限中较严的一组；实例规格超出所有可用沙箱目标的上限时，实例启动失败（`NO_CAPACITY`，消息写明目标与超出的项），改用更小的规格或其他机器。休眠方式为"停止"的目标唤醒是冷启动，运行中的进程会重启。
 
@@ -120,6 +120,42 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 2026-10-18：在家用测试机上的 Ubuntu 24.04 虚拟机（内核 6.8，嵌套 KVM，6 vCPU / 10 GiB）中部署 E2B Embed（v0.14 API、编排器 v0.16），`TestE2BConformance` 全部通过（快照步骤同其他目标跳过）：由 Runtime 镜像构建模板（首次约数分钟）、创建（之后约 0.5 秒）、幂等、经实例主动隧道访问 Runtime Agent、暂停后数据保留、恢复后数据完整、删除与续期。测试平台以 E2B 不拒绝的地址（虚拟机上的 `198.18.0.1`）公布。2026-10-19：同一台虚拟机中部署 CubeSandbox 单机版（v0.7.3，`/data/cubelet` 为 80 GB XFS 数据盘，启用鉴权回调），`TestE2BConformance` 全部通过（模板经 CubeSandbox 的模板接口由 Runtime 镜像构建，约 1 分钟；平台地址为虚拟机的内网地址并显式放行）；随后 E2B Embed 用同一份驱动与镜像重跑，仍全部通过。
 
 `TestE2BConformance`：环境变量 `OPENGENT_TEST_E2B_ENDPOINT`、`OPENGENT_TEST_E2B_SANDBOX_URL`、`OPENGENT_TEST_E2B_API_KEY`、`OPENGENT_TEST_E2B_IMAGE`（平台能拉取的 Runtime 镜像）与 `OPENGENT_TEST_E2B_PLATFORM_HOST`（沙箱访问测试平台用的宿主机地址）指定平台时运行，覆盖创建（含模板构建）、幂等、经实例主动隧道访问、出站隔离（M7-1：元数据、私有地址、未放行的地址与域名、直连 `8.8.8.8` / `1.1.1.1` 的 DNS 与 `8.8.8.8` 的 DoH 都必须不可达，探测在真实 Runtime 镜像中用 Node.js）、暂停后数据保留、恢复后数据完整、删除与续期。M7-1 的出站检查与 DNS 修复尚未在真实 E2B 上运行（没有 E2B 账号）；要验证 `8.8.8.8` 通道，`OPENGENT_TEST_E2B_PLATFORM_HOST` 须是主机名（例如 `nip.io` 形式）而不是 IP。另设置 `OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN`（放行后必须可达的公网域名）与自有测试域名 `OPENGENT_TEST_EGRESS_METADATA_DOMAIN`（解析到 `169.254.169.254`）、`OPENGENT_TEST_EGRESS_PRIVATE_DOMAIN`（解析到私有地址）时，同一测试另外检查 `egress=platform`（M7-6）：放行可达、红线域名不可达、删除规则后 60 秒内不可达；尚未在真实 E2B 上运行。
+
+## Daytona Cloud（SaaS）
+
+平台以 Daytona REST API（`https://app.daytona.io/api`，`Authorization: Bearer <API Key>`，资源归属 Key 所在的组织）管理沙箱，经沙箱的 Toolbox（`toolboxProxyUrl`，同一个 Key）在沙箱内执行命令。只接 Daytona Cloud：开源仓库已归档，不支持自托管。
+
+### 接入要求
+
+- **组织为 Tier 3 及以上**：Tier 1 / 2 的组织级网络限制优先于沙箱设置，沙箱只能访问 Daytona 列出的基础服务，连不上平台。凭据校验读组织的 `sandboxLimitedNetworkEgress`：为 true 时校验不通过（错误 `daytona_network_tier: …`，目标 `not_ready`）；API Key 读不到组织时只提示 `daytona_network_tier_unknown`，请在 Daytona 控制台确认分级。
+- **单独的组织**：Daytona 的 Toolbox 不受 API Key 权限限制，组织内任何有效 Key 都能在运行中的沙箱里执行命令、读写文件。为 OpenGent 单独建一个组织，不与其他用途共用。
+- **API Key 权限**：`write:sandboxes`、`delete:sandboxes`、`write:snapshots`、`delete:snapshots`（缺任一项时校验不通过，错误 `daytona_api_key_permissions`）；建议设置到期时间，30 天内到期时校验结果提示 `daytona_api_key_expiring`。
+- **区域**：目标选项 `region` 为 Daytona 的区域 ID（例如 `us`、`eu`；留空用组织默认区域），校验时核对组织可用的区域（`daytona_region`）。选项创建后不能修改；snapshot 与沙箱都在这个区域。
+- **不能有最长存活时间**：组织区域若配置了最长存活时间（Daytona 的 `maxSandboxLifespan`），沙箱到期即销毁、数据丢失；驱动发现新沙箱带销毁时间时删除它，实例启动失败（`maximum sandbox lifespan`）。
+- **平台地址必须是公网 IPv4**：沙箱在 Daytona 的云上，只按 IPv4 放行平台的注册服务、Tunnel Hub 与凭据代换端点（见下文"出站"）。平台不能对公网开放时使用"公网中继"，并把目标的平台入口设为中继；直连入口而平台地址是私有地址时，校验结果带提示 `platform_entry_private`。
+- **实例规格**：单个沙箱最多 4 vCPU / 8 GiB 内存 / 10 GiB 磁盘（组织上限更低时以组织为准，校验时读取）。**默认规格 `standard-2c4g` 的磁盘为 20 GiB，不会调度到 Daytona**（`NO_CAPACITY`，消息写明 disk）；为 Daytona 目标使用 `small-1c2g` 或自建磁盘不超过 10 GiB 的规格。10 GiB 要容纳 Runtime 镜像增量、家目录与 Workspace。
+- **Runtime 镜像**：Daytona 须能公开拉取（阿里云的公开仓库即可），linux/amd64，带版本标签或摘要（拒绝 `latest` / `lts` / `stable`）。私有仓库登记（`POST /docker-registry`）在 M7-8。
+- 套餐须开放 SaaS 沙箱（`allow_saas_sandbox`），租户管理员创建时确认数据处理（数据处理方默认填 `Daytona Platforms Inc.`），Endpoint 只接受 https。
+
+### 平台侧的行为
+
+- **snapshot**：Daytona 的沙箱由 snapshot（镜像模板）创建，CPU / 内存 / 磁盘由 snapshot 决定。平台按"Runtime 镜像 × 规格 × 区域"命名 snapshot（`opengent-<摘要>-c<vCPU>-m<GiB>-d<GiB>`），凭据校验通过后为默认 Runtime 版本 × 默认规格准备（默认规格超出上限时跳过），其他组合在实例首次启动时准备；状态显示在机器详情的模板列表中。snapshot 长期不用被 Daytona 停用时自动激活，构建失败的 snapshot 删除后重建。snapshot 的入口为 `sleep infinity`：Daytona 的守护进程是容器的 PID 1，在内部会话中执行入口，og-init 改由平台启动（下一条）。
+- **启动**：沙箱名 `og-<实例 ULID>`，标签 `opengent.instance` / `opengent.tenant`，`autoStopInterval=0`（Daytona 只把 Toolbox、预览与 SSH 计为活动，实例隧道与后台进程不算，空闲休眠由 OpenGent 的生命周期策略负责）、`autoDeleteInterval=-1`、`autoArchiveInterval=10080`、预览不公开。创建或启动后，平台经 Toolbox 以 root 执行启动脚本：刷新 `/etc/hosts` 中的平台固定解析、把 `/var/lib/opengent-runtime` 挂为 tmpfs、以 `setsid` 启动 og-init（已在运行时不重复）。这次启动的引导令牌只在该命令的环境中传入，并写入 `/var/lib/opengent-runtime/identity/bootstrap-token`；不写进沙箱的创建参数（Daytona 会保存并在接口中返回创建时的环境变量）。
+- **休眠为停止**：容器沙箱没有暂停。休眠停止沙箱（进程结束，文件系统保留在 runner 上），唤醒是冷启动：运行中的进程会重启，实例证书在 tmpfs 中随之消失，Runtime Agent 用这次投递的令牌重新注册。停止满 7 天后 Daytona 把文件系统归档到对象存储，之后唤醒需要先取回，明显更慢。停止的容器沙箱仍占用组织的磁盘配额，归档后释放。
+- **恢复与删除**：可恢复的错误状态经 Daytona 的 recover 恢复，不可恢复时启动失败；实例应有沙箱而平台上已没有（例如在 Daytona 控制台删除）时启动失败（`no longer exists`），不会创建空沙箱冒充原实例，从快照重建。删除即删除数据（没有独立卷，`KeepData` 的重建返回 `DATA_NOT_PROTECTED`），平台等到 Daytona 报告已销毁。同名而标签不属于该实例的沙箱，驱动不做任何改动。
+
+### 出站
+
+- 创建时 `networkAllowList` 只含平台地址的 IPv4 `/32`（主机名在控制面解析为 IPv4，取第一个地址，并写入沙箱 `/etc/hosts`），没有平台地址时 `networkBlockAll=true`（空的放行列表等于不限制）。云元数据、回环、链路本地与 IPv6 地址不放行（启动失败），Daytona 的放行列表最多 10 条。
+- **不使用 `domainAllowList`**：按域名放行要求沙箱内能解析域名，会给实例留下 DNS 通道（E2B 的教训，第 105 项）；Agent 进程的出站一律经 CONNECT 入口由 Gateway 判定（D-061）。
+- 每次启动核对沙箱的网络设置：平台地址的 IP 变化或有人在 Daytona 中改动时原地更新（Daytona 只对 Tier 3 / 4 开放运行时修改）；新建沙箱读回的设置与下发不一致时删除该沙箱并报错。
+- 平台地址的 IP 变化后，已停止的沙箱在下一次启动时更新；运行中的沙箱要等下一次启动（或休眠 / 唤醒）。
+
+### 验证
+
+2026-10-24（M7-3）：没有 Daytona 账号，驱动按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 编写；`TestDaytonaConformanceFake`（替身 `daytonatest`，经真实的实例注册与实例主动隧道）与 `TestDaytonaSandboxTarget`（接入、Tier 判定、默认规格超限、休眠 / 唤醒以新令牌重新注册、清除）通过。以下**尚未在真实 Daytona 上验证**：og-init 的启动与用户切换、tmpfs 挂载、出站隔离与沙箱自身解析器的 DNS 递归、Tier 判定字段对 API Key 是否可读、唤醒（尤其归档后）耗时。
+
+`TestDaytonaConformance`：设置 `OPENGENT_TEST_DAYTONA_API_KEY`、`OPENGENT_TEST_DAYTONA_IMAGE`（Daytona 能拉取的 Runtime 镜像）、`OPENGENT_TEST_DAYTONA_PLATFORM_HOST`（沙箱访问测试平台的公网 IPv4 或主机名，一般是公网中继或带公网地址的主机）时运行，可选 `OPENGENT_TEST_DAYTONA_ENDPOINT`（默认 `https://app.daytona.io/api`）与 `OPENGENT_TEST_DAYTONA_REGION`。覆盖凭据校验（含错误 Key）、snapshot 准备、创建、幂等、经实例主动隧道访问、出站隔离（M7-1 的全部负向检查）、停止后数据保留、以新令牌冷启动后数据完整、删除，另外检查沙箱 `/etc/resolv.conf` 中的解析器不能递归解析未放行的域名。
 
 ## 公网中继 opengent-relay（D-080）
 

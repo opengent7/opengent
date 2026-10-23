@@ -112,11 +112,16 @@ export function SandboxCheckResult({ check }: SandboxCheckResultProps) {
       </>
     );
   }
+  const reason = checkReason(check.error);
   return (
     <Alert variant="destructive">
       <CircleAlertIcon />
       <AlertTitle>
-        {check.reachable ? t("sandbox.checkUnauthorized") : t("sandbox.checkUnreachable")}
+        {reason
+          ? t(`sandbox.checkReasons.${reason}`)
+          : check.reachable
+            ? t("sandbox.checkUnauthorized")
+            : t("sandbox.checkUnreachable")}
       </AlertTitle>
       {check.error ? (
         <AlertDescription>
@@ -125,4 +130,17 @@ export function SandboxCheckResult({ check }: SandboxCheckResultProps) {
       ) : null}
     </Alert>
   );
+}
+
+/** 驱动在校验错误开头写明的原因代码（Daytona，M7-3）；界面按代码显示说明，原文照常展示。 */
+const checkReasons = [
+  "daytona_network_tier",
+  "daytona_api_key_permissions",
+  "daytona_organization_suspended",
+  "daytona_region",
+] as const;
+
+function checkReason(error: string | undefined): (typeof checkReasons)[number] | null {
+  if (!error) return null;
+  return checkReasons.find((r) => error.startsWith(`${r}:`)) ?? null;
 }

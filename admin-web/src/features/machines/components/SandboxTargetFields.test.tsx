@@ -1,5 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, it } from "vite-plus/test";
 
 import {
@@ -90,4 +91,49 @@ it("labels drivers that hibernate by stopping and shows their limits", () => {
   );
   expect(screen.queryByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeNull();
   expect(screen.queryByLabelText(i18n.t("machines:sandbox.options.team_id"))).toBeNull();
+});
+
+it("fills the Daytona endpoint and data processor and lists its requirements (M7-3)", async () => {
+  const user = userEvent.setup();
+  const daytonaDriver: Driver = {
+    driver: "daytona",
+    hosting: ["saas"],
+    egress_modes: ["tunnel"],
+    capabilities: { ...caps("stop"), persistence: "disk" },
+    limits: { max_cpu_millis: 4000, max_memory_bytes: 8 * 2 ** 30, max_disk_bytes: 10 * 2 ** 30 },
+  };
+  let value = emptySandboxInput;
+  const { rerender } = render(
+    <SandboxTargetFields
+      drivers={[daytonaDriver]}
+      relayAvailable={false}
+      value={value}
+      onChange={(v) => (value = v)}
+    />,
+  );
+  await user.click(
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.drivers.daytona") }),
+  );
+  expect(value).toMatchObject({
+    driver: "daytona",
+    hosting: "saas",
+    endpoint: "https://app.daytona.io/api",
+    dataProcessor: "Daytona Platforms Inc.",
+  });
+  rerender(
+    <SandboxTargetFields
+      drivers={[daytonaDriver]}
+      relayAvailable={false}
+      value={value}
+      onChange={() => {}}
+    />,
+  );
+  expect(screen.getByText(i18n.t("machines:sandbox.options.daytonaRequirements"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeVisible();
+  expect(
+    screen.getByText(
+      i18n.t("machines:sandbox.driverLimits", { limits: "4 vCPU · 8 GiB · 10 GiB" }),
+    ),
+  ).toBeVisible();
+  expect(sandboxInputValid({ ...value, region: "us", acknowledged: true })).toBe(true);
 });
