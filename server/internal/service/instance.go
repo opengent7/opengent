@@ -20,6 +20,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -40,13 +41,17 @@ type InstanceService struct {
 	snapshots bool
 	// sessionPolicy 计算实例响应中的 planned_restart_at（M7-5；与 SandboxSessionService 使用同一组参数）。
 	sessionPolicy domain.SessionRestartPolicy
-	// sandboxCustomImage 报告沙箱目标能否运行自定义镜像（M7-8，按驱动的能力）；为空时沙箱目标都不能。
-	sandboxCustomImage func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (bool, error)
+	// sandboxCaps 返回沙箱目标的能力（按驱动）：判断能否运行自定义镜像（M7-8）与实例响应的唤醒方式（sandbox.wake）。
+	// 为空时沙箱目标都不能运行自定义镜像，实例响应不带 sandbox。
+	sandboxCaps SandboxCapabilities
 }
 
-// SetSandboxCustomImage 设置沙箱目标能否运行自定义镜像的判断（TargetService.SandboxSupportsCustomImage，应用组装时注入）。
-func (s *InstanceService) SetSandboxCustomImage(fn func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (bool, error)) {
-	s.sandboxCustomImage = fn
+// SandboxCapabilities 返回沙箱目标的能力；目标不是 tenantID 的沙箱目标时 ok 为 false（TargetService.SandboxCapabilities）。
+type SandboxCapabilities func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (caps provider.Capabilities, ok bool, err error)
+
+// SetSandboxCapabilities 设置沙箱目标能力的读取（TargetService.SandboxCapabilities，应用组装时注入）。
+func (s *InstanceService) SetSandboxCapabilities(fn SandboxCapabilities) {
+	s.sandboxCaps = fn
 }
 
 // targetRunsCustomImages 报告目标能否运行自定义镜像：节点型目标按类型（domain.TargetSupportsCustomImage），沙箱目标按驱动
@@ -55,10 +60,11 @@ func (s *InstanceService) targetRunsCustomImages(ctx context.Context, q *sqlc.Qu
 	if targetType != "sandbox" {
 		return domain.TargetSupportsCustomImage(targetType), nil
 	}
-	if s.sandboxCustomImage == nil {
+	if s.sandboxCaps == nil {
 		return false, nil
 	}
-	return s.sandboxCustomImage(ctx, q, tenantID, targetID)
+	caps, _, err := s.sandboxCaps(ctx, q, tenantID, targetID)
+	return caps.CustomImage, err
 }
 
 // errCustomImageUnsupported 是指定的机器不能运行自定义镜像时的错误。
@@ -849,25 +855,30 @@ func instanceErr(err error) error {
 	return err
 }
 
-// InstanceTimes 是实例响应中按生效策略预计的时间。
+// InstanceTimes 是实例响应中按生效策略预计的时间，以及沙箱目标对成员可见的提示。
 type InstanceTimes struct {
 	// Hibernate 是运行中实例预计自动休眠的时间（hibernate_at，需求文档 §11.4.2）。
 	Hibernate *time.Time
 	// Reclaim 是休眠或停止、未钉住的实例预计长期未用回收的时间（reclaim_at，§5.3.4）。
 	Reclaim *time.Time
 	// SessionDeadline 是运行中实例在沙箱平台上当前会话的硬上限（session_deadline，M7-5）；PlannedRestart 是从何时起在
-	// 空闲时计划内重启（planned_restart_at；最迟在上限前强制余量处强制重启）。没有会话上限时为 nil。
+	// 空闲时计划内重启（planned_restart_at）；ForcedRestart 是最迟强制重启的时间（forced_restart_at，上限减去强制余量）。
+	// 没有会话上限时都为 nil。
 	SessionDeadline *time.Time
 	PlannedRestart  *time.Time
+	ForcedRestart   *time.Time
+	// SandboxWake 是沙箱目标上实例的唤醒方式（sandbox.wake：domain.SandboxWakeWarm / SandboxWakeCold）；不在沙箱目标上
+	// 时为空。只依据目标能力计算，成员无权查看目标时也给出。
+	SandboxWake string
 }
 
-// LifecycleTimes 返回实例按生效策略预计的休眠与回收时间，以及沙箱会话上限与计划内重启时间。休眠与回收只对运行中、休眠或
-// 停止的实例计算；同一请求内缓存规格查找。
+// LifecycleTimes 返回实例按生效策略预计的休眠与回收时间、沙箱会话上限与计划内重启时间，以及沙箱目标上的唤醒方式。休眠与
+// 回收只对运行中、休眠或停止的实例计算；同一请求内缓存规格与目标能力的查找。
 func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]InstanceTimes, error) {
 	out := map[string]InstanceTimes{}
 	for _, inst := range insts {
-		if d, p := SessionTimes(inst, s.sessionPolicy); d != nil {
-			out[inst.ID] = InstanceTimes{SessionDeadline: d, PlannedRestart: p}
+		if d, p, f := SessionTimes(inst, s.sessionPolicy); d != nil {
+			out[inst.ID] = InstanceTimes{SessionDeadline: d, PlannedRestart: p, ForcedRestart: f}
 		}
 	}
 	relevant := func(inst sqlc.AgentInstance) bool {
@@ -879,9 +890,10 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.Agent
 		}
 		return false
 	}
+	placed := func(inst sqlc.AgentInstance) bool { return s.sandboxCaps != nil && inst.TargetID.Valid }
 	need := false
 	for _, inst := range insts {
-		need = need || relevant(inst)
+		need = need || relevant(inst) || placed(inst)
 	}
 	if !need {
 		return out, nil
@@ -892,7 +904,27 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.Agent
 	}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		classIDs := map[string]string{}
+		// wakes 缓存目标的唤醒方式（空串表示不是本租户的沙箱目标）。
+		wakes := map[string]string{}
 		for _, inst := range insts {
+			if placed(inst) {
+				wake, ok := wakes[inst.TargetID.String]
+				if !ok {
+					caps, sandboxTarget, err := s.sandboxCaps(ctx, q, inst.TenantID, inst.TargetID.String)
+					if err != nil {
+						return err
+					}
+					if sandboxTarget {
+						wake = domain.SandboxWake(caps)
+					}
+					wakes[inst.TargetID.String] = wake
+				}
+				if wake != "" {
+					t := out[inst.ID]
+					t.SandboxWake = wake
+					out[inst.ID] = t
+				}
+			}
 			if !relevant(inst) {
 				continue
 			}

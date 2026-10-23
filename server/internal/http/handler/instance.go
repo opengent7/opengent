@@ -213,7 +213,8 @@ func (a *API) GetOperation(ctx context.Context, req gen.GetOperationRequestObjec
 	return gen.GetOperation200JSONResponse(operationDTO(op)), nil
 }
 
-// withLifecycleTimes 填入预计休眠与回收时间、沙箱会话上限与计划内重启时间（由 InstanceService.LifecycleTimes 计算）。
+// withLifecycleTimes 填入预计休眠与回收时间、沙箱会话上限与计划内 / 强制重启时间，以及沙箱目标上的唤醒方式（由
+// InstanceService.LifecycleTimes 计算）。
 func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes) gen.Instance {
 	t := times[out.Id]
 	if t.Hibernate != nil {
@@ -224,9 +225,12 @@ func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes
 		at := t.Reclaim.UTC()
 		out.ReclaimAt = &at
 	}
-	if t.SessionDeadline != nil && t.PlannedRestart != nil {
-		d, p := t.SessionDeadline.UTC(), t.PlannedRestart.UTC()
-		out.SessionDeadline, out.PlannedRestartAt = &d, &p
+	if t.SessionDeadline != nil && t.PlannedRestart != nil && t.ForcedRestart != nil {
+		d, p, f := t.SessionDeadline.UTC(), t.PlannedRestart.UTC(), t.ForcedRestart.UTC()
+		out.SessionDeadline, out.PlannedRestartAt, out.ForcedRestartAt = &d, &p, &f
+	}
+	if t.SandboxWake != "" {
+		out.Sandbox = &gen.InstanceSandbox{Wake: gen.InstanceSandboxWake(t.SandboxWake)}
 	}
 	return out
 }

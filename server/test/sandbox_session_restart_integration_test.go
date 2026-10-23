@@ -381,3 +381,129 @@ func TestSandboxSessionRestartConcurrency(t *testing.T) {
 	assertCount(t, `SELECT count(*) FROM audit_logs WHERE action = 'restartInstance' AND resource_id = $1 AND params_digest->>'mode' = 'forced'`, b, 1)
 	eventually(t, "forced restart completes", func() bool { return lp.instance(w.adminA, b).str("state") == "running" })
 }
+
+// stopCaps 让目标服务看到休眠为停止（Hibernate=stop，例如 Daytona、Vercel）的驱动能力；生命周期仍用被包装的替身。
+type stopCaps struct{ *fakeSessionPlatform }
+
+func (stopCaps) Capabilities() provider.Capabilities {
+	return provider.Capabilities{Hibernate: provider.HibernateStop}
+}
+
+// insertHibernatedInstance 直接写入成员 A 在 p1 中、放在 target 上的休眠实例（不经调度；用于资源池与 Docker 目标）。
+func insertHibernatedInstance(t *testing.T, lp *lifecyclePlatform, target string) string {
+	t.Helper()
+	id := ids.New(ids.Instance)
+	if _, err := platformExec(`
+		INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, instance_class, cpu_millis, memory_bytes, disk_bytes,
+		    runtime_version_id, image, sandbox_level, target_id, state, desired_state, actual_state)
+		SELECT $1, $2, $3, $4, $1, 'standard-2c4g', 2000, 4294967296, 21474836480, id, image_ref, 'standard', $5,
+		    'hibernated', 'hibernated', 'hibernated'
+		FROM runtime_versions WHERE is_default LIMIT 1`, id, lp.w.tenantA, lp.w.p1, mustUserID(t, lp.c, lp.w.memberA), target); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// TestSandboxInstanceWakeHints 覆盖实例响应中沙箱目标对成员的提示（t3code#48 的缺口）：sandbox.wake 按目标驱动的能力给出
+// （pause → warm，stop → cold），目标不再分配给实例所在项目、成员看不到目标时仍给出，且只有 wake 一项；forced_restart_at
+// 为 session_deadline 减去部署配置的强制余量；休眠的实例只有 wake。资源池（只有 Docker / K8s）与租户自有 Docker 目标上的
+// 实例不带这些字段；其他租户读取为 404。
+func TestSandboxInstanceWakeHints(t *testing.T) {
+	const margin = 12 * time.Minute
+	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
+		// 测试配置不经默认值：整组设置（窗口与错开取默认，强制余量改为 12 分钟）。
+		cfg.Sandbox.SessionRestartWindow, cfg.Sandbox.SessionForceMargin = 30*time.Minute, margin
+		cfg.Sandbox.SessionIdleQuiet, cfg.Sandbox.SessionRestartJitter = 10*time.Minute, 10*time.Minute
+	})
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	ctx := context.Background()
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	runtimeAddr, _ := startFakeRuntimeAgent(t, lp.nodePlatform)
+	f := newFakeSessionPlatform(t, lp, runtimeAddr)
+	target := sessionTarget(t, lp, f, "e2b", map[string]any{"name": "e2b", "type": "sandbox", "sandbox": map[string]any{
+		"driver": "e2b", "hosting": "self-hosted", "endpoint": "http://10.20.0.7:3000", "max_concurrency": 2,
+	}})
+	id := sessionInstance(t, lp, "hints")
+
+	sandboxOf := func(r response) map[string]any {
+		t.Helper()
+		expect(t, r, http.StatusOK, "")
+		m, _ := r.body["sandbox"].(map[string]any)
+		return m
+	}
+	// 暂停型驱动：热唤醒；会话上限读到之前没有 forced_restart_at。
+	r := lp.instance(w.memberA, id)
+	if s := sandboxOf(r); s["wake"] != "warm" || len(s) != 1 || r.body["forced_restart_at"] != nil {
+		t.Fatalf("pause target: %v", r.body)
+	}
+
+	// 会话上限：forced_restart_at = session_deadline − 强制余量（部署配置），晚于 planned_restart_at；列表中相同。
+	if err := lp.built.SandboxSessions.SweepSessions(ctx, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	r = lp.instance(w.memberA, id)
+	deadline, _ := time.Parse(time.RFC3339Nano, r.str("session_deadline"))
+	planned, _ := time.Parse(time.RFC3339Nano, r.str("planned_restart_at"))
+	forced, err := time.Parse(time.RFC3339Nano, r.str("forced_restart_at"))
+	if err != nil || deadline.IsZero() || !forced.Equal(deadline.Add(-margin)) || !planned.Before(forced) {
+		t.Fatalf("forced restart: deadline %v, planned %v, forced %v (%v)", deadline, planned, forced, err)
+	}
+	listed := func(token string, hdr opt) map[string]any {
+		t.Helper()
+		l := c.do(http.MethodGet, "/instances", nil, bearer(token), hdr)
+		expect(t, l, http.StatusOK, "")
+		for _, it := range l.body["items"].([]any) {
+			if m := it.(map[string]any); m["id"] == id {
+				return m
+			}
+		}
+		return nil
+	}
+	if m := listed(w.memberA, h); m == nil || m["forced_restart_at"] != r.body["forced_restart_at"] || m["sandbox"].(map[string]any)["wake"] != "warm" {
+		t.Fatalf("list: %v", m)
+	}
+
+	// 驱动的休眠为停止：冷启动。
+	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"e2b": stopCaps{f}})
+	if s := sandboxOf(lp.instance(w.memberA, id)); s["wake"] != "cold" {
+		t.Fatalf("stop target: %v", s)
+	}
+
+	// 目标只指定给 p3（成员不在其中）：成员读不到目标，实例仍带唤醒方式，且不带目标的其他信息。
+	expect(t, c.do(http.MethodPut, "/targets/"+target+"/visibility", map[string]any{"mode": "projects", "project_ids": []string{w.p3}}, bearer(w.adminA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
+	if s := sandboxOf(lp.instance(w.memberA, id)); s["wake"] != "cold" || len(s) != 1 {
+		t.Fatalf("an unassigned target still gives the wake hint, and nothing else: %v", s)
+	}
+
+	// 休眠：只有唤醒方式，没有会话时间。
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "hibernated")
+	r = lp.instance(w.memberA, id)
+	if s := sandboxOf(r); s["wake"] != "cold" || r.body["forced_restart_at"] != nil || r.body["session_deadline"] != nil {
+		t.Fatalf("hibernated: %v", r.body)
+	}
+
+	// 其他租户：404。
+	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
+	if m := listed(w.memberB, tenantHeader(w.slugB)); m != nil {
+		t.Fatalf("another tenant lists the instance: %v", m)
+	}
+
+	// 资源池目标（只能是 Docker / K8s）与租户自有的 Docker 目标：不带 sandbox 与 forced_restart_at。
+	pool := c.do(http.MethodPost, "/targets", map[string]any{"name": "pool-" + ids.New(ids.Target)[4:12], "type": "docker"}, bearer(w.super), tenantHeader("platform-pool"))
+	expect(t, pool, http.StatusCreated, "")
+	expect(t, c.do(http.MethodPost, "/pool-grants", map[string]any{"target_id": pool.str("id"), "tenant_id": w.tenantA}, bearer(w.super)), http.StatusCreated, "")
+	docker := c.do(http.MethodPost, "/targets", map[string]any{"name": "docker", "type": "docker"}, bearer(w.adminA), h)
+	expect(t, docker, http.StatusCreated, "")
+	for _, tgt := range []string{pool.str("id"), docker.str("id")} {
+		other := insertHibernatedInstance(t, lp, tgt)
+		r := lp.instance(w.memberA, other)
+		expect(t, r, http.StatusOK, "")
+		if _, ok := r.body["sandbox"]; ok || r.body["forced_restart_at"] != nil || r.str("target_id") != tgt {
+			t.Fatalf("instance on non-sandbox target %s: %v", tgt, r.body)
+		}
+	}
+}

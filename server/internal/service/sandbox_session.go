@@ -348,14 +348,14 @@ func (s *SandboxSessionService) notifyOwner(ctx context.Context, q *sqlc.Queries
 	})
 }
 
-// SessionTimes 返回运行中实例当前会话的上限与计划内重启时间（实例接口的 session_deadline / planned_restart_at）：只对记录
-// 属于当前这次运行的实例给出。
-func SessionTimes(inst sqlc.AgentInstance, p domain.SessionRestartPolicy) (deadline, planned *time.Time) {
+// SessionTimes 返回运行中实例当前会话的上限、计划内重启时间与最迟强制重启时间（实例接口的 session_deadline /
+// planned_restart_at / forced_restart_at）：只对记录属于当前这次运行的实例给出。
+func SessionTimes(inst sqlc.AgentInstance, p domain.SessionRestartPolicy) (deadline, planned, forced *time.Time) {
 	if inst.State != string(domain.StateRunning) || !sessionCurrent(inst) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	d := inst.SessionDeadline.Time.UTC()
-	at, _ := p.Plan(d, inst.ID)
-	at = at.UTC()
-	return &d, &at
+	at, force := p.Plan(d, inst.ID)
+	at, force = at.UTC(), force.UTC()
+	return &d, &at, &force
 }

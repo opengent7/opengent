@@ -1,12 +1,12 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-24（M7-8：四个驱动都能运行自定义镜像——平台仓库可达性、Vercel 推送到 `opengent-images`、Daytona 登记组织镜像仓库与 `write:registries`、E2B / CubeSandbox 模板构建带仓库凭据、OpenSandbox `image.auth`、`IMAGE_PREPARE_FAILED`、构建回收后的模板清理；同日 M7-5：E2B 与 Vercel 单次运行上限前的计划内重启及其部署配置；同日 M7-4：Vercel Sandbox 驱动——接入要求、VCR 镜像同步、持久沙箱与快照保留、冷启动、出站只按域名放行平台地址、清除确认与验证状态；同日 M7-3：Daytona Cloud 驱动——接入要求、snapshot、生命周期、出站与验证状态；同日 M7-6：E2B 目标可选 `egress=platform`，`PUT /sandboxes/{id}/network` 下发原生策略、回退前改回 tunnel；同日 M7-1：E2B 出站只按 IP 放行平台地址、平台主机名固定到沙箱 `/etc/hosts`（关闭经 `8.8.8.8` 的 DNS 外传）；一致性测试的出站负向检查；单实例资源上限与驱动选项）。此前 2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
+> 最后核对：2026-10-24（实例响应的 `sandbox.wake` 与 `forced_restart_at`，强制余量随 `session_force_margin` 生效；同日 M7-8：四个驱动都能运行自定义镜像——平台仓库可达性、Vercel 推送到 `opengent-images`、Daytona 登记组织镜像仓库与 `write:registries`、E2B / CubeSandbox 模板构建带仓库凭据、OpenSandbox `image.auth`、`IMAGE_PREPARE_FAILED`、构建回收后的模板清理；同日 M7-5：E2B 与 Vercel 单次运行上限前的计划内重启及其部署配置；同日 M7-4：Vercel Sandbox 驱动——接入要求、VCR 镜像同步、持久沙箱与快照保留、冷启动、出站只按域名放行平台地址、清除确认与验证状态；同日 M7-3：Daytona Cloud 驱动——接入要求、snapshot、生命周期、出站与验证状态；同日 M7-6：E2B 目标可选 `egress=platform`，`PUT /sandboxes/{id}/network` 下发原生策略、回退前改回 tunnel；同日 M7-1：E2B 出站只按 IP 放行平台地址、平台主机名固定到沙箱 `/etc/hosts`（关闭经 `8.8.8.8` 的 DNS 外传）；一致性测试的出站负向检查；单实例资源上限与驱动选项）。此前 2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
 > 关联代码：server/internal/provider/sandbox/vercel/、server/test/provider_conformance_vercel_integration_test.go、server/test/sandbox_vercel_target_integration_test.go、admin-web/src/features/machines/components/VercelTargetOptions.tsx、server/internal/provider/providertest/server/test/testdata/egressprobe/、server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/service/egress_platform.go、server/internal/provider/sandbox/daytona/、server/test/provider_conformance_daytona_integration_test.go、server/test/sandbox_daytona_target_integration_test.go、server/internal/service/sandbox_session.go、server/test/sandbox_session_restart_integration_test.go、server/test/sandbox_custom_image_integration_test.go
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。已注册的驱动：`opensandbox`（自托管）、`e2b`（E2B Embed 与 CubeSandbox 上通过一致性测试）与 `daytona`（Daytona Cloud，只允许 SaaS；M7-3 在替身上通过一致性测试，真实账号验收待运行，见下文"Daytona Cloud"）。`vercel` 已进入目标的驱动枚举（只允许 SaaS，带 `options`），驱动注册前不能创建（M7-4）。
 
-机器详情显示目标的能力（休眠方式、数据保存方式、单次运行上限）与单实例资源上限。上限是驱动声明与最近一次凭据校验从平台账号读到的上限中较严的一组；实例规格超出所有可用沙箱目标的上限时，实例启动失败（`NO_CAPACITY`，消息写明目标与超出的项），改用更小的规格或其他机器。休眠方式为"停止"的目标唤醒是冷启动，运行中的进程会重启。
+机器详情显示目标的能力（休眠方式、数据保存方式、单次运行上限）与单实例资源上限。上限是驱动声明与最近一次凭据校验从平台账号读到的上限中较严的一组；实例规格超出所有可用沙箱目标的上限时，实例启动失败（`NO_CAPACITY`，消息写明目标与超出的项），改用更小的规格或其他机器。休眠方式为"停止"的目标唤醒是冷启动，运行中的进程会重启；实例响应以 `sandbox.wake=cold` 告知成员（成员看不到目标时也给出，见 `spec-instance-state-machine.md`"沙箱目标的唤醒方式"）。
 
 ## 自定义镜像（M7-8）
 
@@ -210,12 +210,12 @@ E2B 与 Vercel 目标上的运行中实例在会话上限前计划内重启（�
 | --- | --- | --- |
 | `sandbox.e2b_session_cap`（`OPENGENT_SANDBOX__E2B_SESSION_CAP`） | `24h` | E2B 一次运行的上限；`0` 表示平台不限，否则必须长于重启窗口 |
 | `sandbox.session_restart_window`（`OPENGENT_SANDBOX__SESSION_RESTART_WINDOW`） | `30m` | 上限前多久开始寻找空闲时机；必须长于强制余量 + 错开 |
-| `sandbox.session_force_margin`（`OPENGENT_SANDBOX__SESSION_FORCE_MARGIN`） | `5m` | 上限前多久强制重启（至少 `1m`，留给排空、停止与平台快照） |
+| `sandbox.session_force_margin`（`OPENGENT_SANDBOX__SESSION_FORCE_MARGIN`） | `5m` | 上限前多久强制重启（至少 `1m`，留给排空、停止与平台快照）；实例响应的 `forced_restart_at` 按它计算 |
 | `sandbox.session_idle_quiet`（`OPENGENT_SANDBOX__SESSION_IDLE_QUIET`） | `10m` | 判定空闲所需的无访问时长 |
 | `sandbox.session_restart_jitter`（`OPENGENT_SANDBOX__SESSION_RESTART_JITTER`） | `10m` | 窗口起点按实例错开的最大时长，避免同时启动的实例一起重启 |
 | `sandbox.session_max_restarts`（`OPENGENT_SANDBOX__SESSION_MAX_RESTARTS`） | `5` | 同一目标上同时进行的重启数上限（只限制空闲重启，强制重启不受限） |
 
-排查：审计 `restartInstance`（`actor_id=sandbox-session`，`mode=idle|forced`）；日志组件 `sandbox-session`（`session restart waits for an idle moment` 为 Debug，`session restart postponed: another operation is in progress` 为 Info）。实例详情显示会话上限与计划内重启时间。
+排查：审计 `restartInstance`（`actor_id=sandbox-session`，`mode=idle|forced`）；日志组件 `sandbox-session`（`session restart waits for an idle moment` 为 Debug，`session restart postponed: another operation is in progress` 为 Info）。实例详情显示会话上限、计划内重启与最迟强制重启时间（`session_deadline`、`planned_restart_at`、`forced_restart_at`）。
 
 ## 公网中继 opengent-relay（D-080）
 

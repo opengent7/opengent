@@ -8394,9 +8394,16 @@ export interface components {
        * @description 会话上限前的计划内重启（M7-5）从这一时刻起、在实例空闲时进行（`session_deadline` 前 30 分钟起，按实例错开最多
        *     10 分钟，部署可配置）；一直不空闲时在上限前 5 分钟（部署可配置）排空后强制重启，并给所有者发实例警告
        *     `platform_session_limit`。重启期间实例为 `restarting`，数据保留（E2B 为暂停 + 恢复，Vercel 为停止快照 + 冷启动，
-       *     运行中的进程会重启）。与 `session_deadline` 同时给出。
+       *     运行中的进程会重启）。与 `session_deadline` 同时给出；最迟的强制重启时间见 `forced_restart_at`。
        */
       planned_restart_at?: string;
+      /**
+       * Format: date-time
+       * @description 实例一直不空闲时，计划内重启最迟在这一时刻排空后强制进行（M7-5）：`session_deadline` 减去部署配置的强制余量
+       *     （`sandbox.session_force_margin`，默认 5 分钟）。与 `session_deadline`、`planned_restart_at` 同时给出。
+       */
+      forced_restart_at?: string;
+      sandbox?: components["schemas"]["InstanceSandbox"];
       /**
        * Format: date-time
        * @description 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
@@ -8406,6 +8413,19 @@ export interface components {
       created_at: string;
       /** Format: date-time */
       updated_at: string;
+    };
+    /**
+     * @description 实例所在沙箱平台目标对成员可见的提示（只对位于沙箱目标（`type=sandbox`）上的实例给出，其他实例省略）。按目标驱动的能力
+     *     计算，不暴露目标的其他配置：目标未分配给实例所在项目、成员无权查看目标时也给出。实例可见的角色（含所有者）都能读取。
+     */
+    InstanceSandbox: {
+      /**
+       * @description 唤醒方式：`cold` 表示目标休眠时停止沙箱（能力 `hibernate=stop`，例如 Daytona、Vercel），唤醒是冷启动——文件保留，
+       *     运行中的进程与终端会重启；`warm` 表示休眠为平台暂停（`hibernate=pause`），唤醒后进程保留。
+       * @example cold
+       * @enum {string}
+       */
+      wake: "warm" | "cold";
     };
     /**
      * @description 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
