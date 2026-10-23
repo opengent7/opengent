@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { tenantQuotaQuery } from "~/features/config/api";
 import { QuotaUsageCell } from "~/features/config/components/QuotaUsageCell";
 import { QUOTA_KEYS, usageOf } from "~/features/config/quota";
+import { ImagePolicyCard } from "~/features/custom-images/components/ImagePolicyCard";
 import { BrandingCard } from "~/features/settings/components/BrandingCard";
 import { EmailDomainsCard } from "~/features/settings/components/EmailDomainsCard";
 import { MaintenanceWindowCard } from "~/features/settings/components/MaintenanceWindowCard";
@@ -21,7 +22,7 @@ import { SSOCard } from "~/features/settings/components/SSOCard";
 import { tenantQuery } from "~/features/tenants/api";
 import { SelfServicePlansCard } from "~/features/settings/components/SelfServicePlansCard";
 
-export const SETTINGS_TABS = ["general", "branding", "sso", "security", "plan"] as const;
+export const SETTINGS_TABS = ["general", "branding", "sso", "security", "images", "plan"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 type TenantSettingsPageProps = { tenant: string; tab: SettingsTab };
 type PlanCardProps = { tenant: string; planId: string };
@@ -68,6 +69,10 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
           </TabsContent>
           <TabsContent value="security" className="pt-4">
             <SecurityCard tenant={query.data} />
+          </TabsContent>
+          {/* 自定义镜像策略（plan-custom-images.md 3.1、6.1）；租户默认镜像随实例接入（CI5 / CI6c）放在这里。 */}
+          <TabsContent value="images" className="flex flex-col gap-6 pt-4">
+            <ImagePolicyCard tenant={tenant} />
           </TabsContent>
           <TabsContent value="plan" className="flex flex-col gap-6 pt-4">
             <PlanCard tenant={tenant} planId={query.data.plan_id} />

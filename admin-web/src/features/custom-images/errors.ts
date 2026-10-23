@@ -12,7 +12,12 @@ export type ImageErrorContext =
   | "cancel"
   | "review"
   | "render"
-  | "logs";
+  | "logs"
+  | "publish"
+  | "deprecate"
+  | "waive"
+  | "rescan"
+  | "policy";
 
 /**
  * 自定义镜像页面的错误文案：按操作与错误码取 customImages:errors.<context>.<CODE>，没有专门文案时用通用的错误码文案
@@ -46,4 +51,11 @@ export function conflictingBuildId(err: unknown): string | undefined {
   if (!isApiError(err, "CONFLICT")) return undefined;
   const id = err.details.build_id;
   return typeof id === "string" ? id : undefined;
+}
+
+/** 发布被扫描阻断时最近一次构建（IMAGE_SCAN_BLOCKED / IMAGE_NOT_READY 的 details.build_id），用于跳转到构建详情。 */
+export function blockingBuildId(err: unknown): string | undefined {
+  if (!isApiError(err, "IMAGE_SCAN_BLOCKED", "IMAGE_NOT_READY")) return undefined;
+  const id = err.details.build_id;
+  return typeof id === "string" && id !== "" ? id : undefined;
 }

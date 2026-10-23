@@ -10,6 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
   buildQuery,
   buildRuntimesQuery,
@@ -18,17 +19,32 @@ import {
   customImageQuery,
 } from "~/features/custom-images/api";
 import { BuildLogViewer } from "~/features/custom-images/components/BuildLogViewer";
+import { BuildScanTab } from "~/features/custom-images/components/BuildScanTab";
 import { CancelBuildButton } from "~/features/custom-images/components/CancelBuildButton";
 import { formatDuration } from "~/features/custom-images/format";
+import {
+  BUILD_TABS,
+  type BuildSearch,
+  type BuildTab,
+  type FindingSearch,
+} from "~/features/custom-images/search";
 import { useCanManageImage } from "~/features/custom-images/useImageAccess";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { i18n } from "~/i18n";
 import { formatBytes } from "~/lib/format";
 
-type BuildDetailPageProps = { tenant: string; buildId: string };
+type BuildDetailPageProps = {
+  tenant: string;
+  buildId: string;
+  search: BuildSearch;
+  onSearchChange: (next: BuildSearch) => void;
+};
 
-/** 构建详情（plan-custom-images.md 4.6、4.8）：状态、修订与 Runtime、产物与失败原因、实时日志；进行中可以取消。 */
-export function BuildDetailPage({ tenant, buildId }: BuildDetailPageProps) {
+/**
+ * 构建详情（plan-custom-images.md 4.6、4.8、第六节）：概览（状态、修订与 Runtime、产物与失败原因、在线验证、去除的 setuid
+ * 文件、实时日志；进行中可以取消）与漏洞（扫描报告、豁免、重新扫描）两个标签页。
+ */
+export function BuildDetailPage({ tenant, buildId, search, onSearchChange }: BuildDetailPageProps) {
   const { t } = useTranslation(["customImages", "nav"]);
   const query = useQuery(buildQuery(tenant, buildId));
   const image = useQuery({
@@ -63,13 +79,23 @@ export function BuildDetailPage({ tenant, buildId }: BuildDetailPageProps) {
       ) : query.isError ? (
         <ErrorAlert error={query.error} />
       ) : (
-        <BuildView tenant={tenant} build={query.data} />
+        <BuildView
+          tenant={tenant}
+          build={query.data}
+          search={search}
+          onSearchChange={onSearchChange}
+        />
       )}
     </div>
   );
 }
 
-function BuildView({ tenant, build: b }: { tenant: string; build: CustomImageBuild }) {
+/** 由扫描判定的失败：在错误提示中给出到漏洞标签页的入口。 */
+const SCAN_ERRORS: ReadonlySet<string> = new Set(["IMAGE_SCAN_BLOCKED", "IMAGE_SCAN_FAILED"]);
+
+type BuildViewProps = Omit<BuildDetailPageProps, "buildId"> & { build: CustomImageBuild };
+
+function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps) {
   const { t } = useTranslation("customImages");
   const queryClient = useQueryClient();
   const { formatDateTime } = useTimeZoneFormats();
@@ -87,7 +113,28 @@ function BuildView({ tenant, build: b }: { tenant: string; build: CustomImageBui
       value: <span className="font-mono">{runtime ?? b.runtime_version_id}</span>,
     },
     { label: t("fields.platform"), value: <span className="font-mono">{b.platform}</span> },
-    { label: t("fields.trigger"), value: t(`triggers.${b.trigger}`) },
+    {
+      label: t("fields.trigger"),
+      value: b.source_build_id ? (
+        <span>
+          {t(`triggers.${b.trigger}`)}
+          {" · "}
+          <Link
+            to="/t/$tenantSlug/config/custom-images/builds/$buildId"
+            params={{ tenantSlug: tenant, buildId: b.source_build_id }}
+            className="font-mono hover:underline"
+          >
+            {t("sourceBuild", { id: b.source_build_id })}
+          </Link>
+        </span>
+      ) : (
+        t(`triggers.${b.trigger}`)
+      ),
+    },
+    {
+      label: t("fields.scan"),
+      value: <StatusBadge kind="imageScan" status={b.scan_status} />,
+    },
     {
       label: t("fields.baseImage"),
       value: <span className="font-mono text-xs break-all">{b.base_image_ref}</span>,
@@ -95,6 +142,10 @@ function BuildView({ tenant, build: b }: { tenant: string; build: CustomImageBui
     {
       label: t("fields.imageRef"),
       value: b.image_ref ? <span className="font-mono text-xs break-all">{b.image_ref}</span> : "—",
+    },
+    {
+      label: t("fields.imageTag"),
+      value: b.image_tag ? <span className="font-mono text-xs break-all">{b.image_tag}</span> : "—",
     },
     {
       label: t("fields.addedBytes"),
@@ -147,56 +198,131 @@ function BuildView({ tenant, build: b }: { tenant: string; build: CustomImageBui
           <AlertDescription>
             {b.error_code ? <p className="font-mono text-xs">{b.error_code}</p> : null}
             {b.error ? <p>{b.error}</p> : null}
+            {SCAN_ERRORS.has(b.error_code) && search.tab !== "scan" ? (
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto px-0"
+                onClick={() => onSearchChange({ ...search, tab: "scan" })}
+              >
+                {t("scan.viewReport")}
+              </Button>
+            ) : null}
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>{t("buildInfo")}</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
-                {rows.map((r) => (
-                  <div key={r.label} className="contents">
-                    <dt className="text-muted-foreground">{r.label}</dt>
-                    <dd className="min-w-0">{r.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </CardContent>
-          </Card>
-          {b.stripped_files.length > 0 ? (
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("strippedFiles")}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <ul className="flex flex-col gap-1 font-mono text-xs">
-                  {b.stripped_files.map((f) => (
-                    <li key={f} className="break-all">
-                      {f}
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
-          ) : null}
-        </div>
-        <div className="min-w-0">
-          <BuildLogViewer
+      <Tabs
+        value={search.tab}
+        onValueChange={(v) => onSearchChange({ ...search, tab: v as BuildTab })}
+      >
+        <TabsList>
+          {BUILD_TABS.map((x) => (
+            <TabsTrigger key={x} value={x}>
+              {t(`buildTabs.${x}`)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="overview" className="pt-4">
+          <div className="grid gap-6 xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+            <div className="flex flex-col gap-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t("buildInfo")}</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
+                    {rows.map((r) => (
+                      <div key={r.label} className="contents">
+                        <dt className="text-muted-foreground">{r.label}</dt>
+                        <dd className="min-w-0">{r.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </CardContent>
+              </Card>
+              <VerificationCard build={b} />
+              <StrippedFilesCard files={b.stripped_files} />
+            </div>
+            <div className="min-w-0">
+              <BuildLogViewer
+                tenant={tenant}
+                buildId={b.id}
+                onEnded={() => {
+                  void queryClient.invalidateQueries({
+                    queryKey: customImageKeys.build(tenant, b.id),
+                  });
+                  void queryClient.invalidateQueries({
+                    queryKey: customImageKeys.builds(tenant, b.custom_image_id),
+                  });
+                }}
+              />
+            </div>
+          </div>
+        </TabsContent>
+        <TabsContent value="scan" className="pt-4">
+          <BuildScanTab
             tenant={tenant}
-            buildId={b.id}
-            onEnded={() => {
-              void queryClient.invalidateQueries({ queryKey: customImageKeys.build(tenant, b.id) });
-              void queryClient.invalidateQueries({
-                queryKey: customImageKeys.builds(tenant, b.custom_image_id),
-              });
-            }}
+            build={b}
+            canManage={canManage}
+            filters={findingFilters(search)}
+            onFiltersChange={(next) => onSearchChange({ ...next, tab: "scan" })}
           />
-        </div>
-      </div>
+        </TabsContent>
+      </Tabs>
     </>
+  );
+}
+
+function findingFilters({ tab: _tab, ...rest }: BuildSearch): FindingSearch {
+  return rest;
+}
+
+/**
+ * 在线验证（plan-custom-images.md 6.3，D-070 泛化）：用产物建验证实例、自检、清理。skipped 表示不需要（自动重建、修订已
+ * 验证过，或租户公用镜像没有设置验证项目）。
+ */
+function VerificationCard({ build: b }: { build: CustomImageBuild }) {
+  const { t } = useTranslation("customImages");
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between gap-3">
+        <CardTitle>{t("verification.title")}</CardTitle>
+        <StatusBadge kind="imageVerification" status={b.verification_status} />
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2 text-sm">
+        <p className="text-muted-foreground">{t(`verification.help.${b.verification_status}`)}</p>
+        {b.verification_id ? (
+          <p className="text-xs">
+            <span className="text-muted-foreground">{t("verification.record")}</span>{" "}
+            <span className="font-mono">{b.verification_id}</span>
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** 规范化时去掉 setuid / setgid 位或文件能力的文件（plan-custom-images.md 2.3）。 */
+function StrippedFilesCard({ files }: { files: string[] }) {
+  const { t } = useTranslation("customImages");
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("strippedFiles")}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {files.length > 0 ? (
+          <ul className="flex flex-col gap-1 font-mono text-xs" aria-label={t("strippedFiles")}>
+            {files.map((f) => (
+              <li key={f} className="break-all">
+                {f}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">{t("strippedFilesNone")}</p>
+        )}
+      </CardContent>
+    </Card>
   );
 }

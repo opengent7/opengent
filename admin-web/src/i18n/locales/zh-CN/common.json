@@ -51,7 +51,10 @@
       "UNAVAILABLE": "服务暂时不可用，请稍后重试。",
       "IMAGE_SPEC_INVALID": "镜像规范不符合要求。",
       "IMAGE_IN_USE": "镜像仍被实例使用。",
-      "BUILD_SERVICE_UNAVAILABLE": "镜像构建服务未开启。"
+      "BUILD_SERVICE_UNAVAILABLE": "镜像构建服务未开启。",
+      "IMAGE_NOT_READY": "镜像还没有可用的构建。",
+      "IMAGE_SCAN_BLOCKED": "镜像被漏洞扫描阻断。",
+      "IMAGE_APPROVAL_REQUIRED": "镜像修订需要租户管理员批准。"
     },
     "unexpected": "页面出错了",
     "network": "无法连接到服务器，请检查网络后重试。"

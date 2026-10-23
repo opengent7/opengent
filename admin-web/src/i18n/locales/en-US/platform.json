@@ -374,5 +374,37 @@
       "empty": "No grants yet",
       "emptyDescription": "Once granted, the pool machine appears (read-only) in the tenant's machine list."
     }
+  },
+  "imageBuild": {
+    "deploymentTitle": "Deployment configuration",
+    "deployment": "The build service switch (image_build.enabled), the registry, sandboxed-builder requirement and the vulnerability database source (image_build.trivy_db_repository) are deployment settings; change them and restart the control plane, see ops-image-build.md. Builders are set in the pool machine details.",
+    "limits": "Limits",
+    "limitsHelp": "Resource and time limits per build; tenants cannot raise them. The total timeout covers every step after dispatch and cannot be shorter than the build step timeout.",
+    "fields": {
+      "max_concurrent_per_tenant": "Concurrent builds per tenant",
+      "build_timeout_minutes": "Build step timeout (minutes)",
+      "total_timeout_minutes": "Total timeout (minutes)",
+      "cpu_cores": "CPU (cores)",
+      "memory_gib": "Memory (GiB)",
+      "disk_gib": "Scratch disk (GiB)",
+      "max_added_gib": "Added layers limit (GiB)",
+      "log_mib": "Log limit (MiB)",
+      "log_retention_days": "Log retention (days)"
+    },
+    "platforms": "Architectures",
+    "platformsHelp": "Each architecture is built separately and needs a builder of that architecture.",
+    "floor": "Vulnerability scan floor",
+    "floorHelp": "No tenant image policy can be looser than the floor; looser existing tenant settings are enforced at the floor.",
+    "minSeverity": "Loosest blocking threshold",
+    "minSeverityHelp": "Tenants can only choose the same or a stricter threshold; \"Never block\" lets tenants turn blocking off.",
+    "blockUnfixed": "Block vulnerabilities without a fix for all tenants",
+    "blockUnfixedHelp": "When on, tenants cannot limit blocking to vulnerabilities with a fix.",
+    "allowWaiver": "Allow tenants to waive scan blocks",
+    "allowWaiverHelp": "When off, no tenant can waive a blocked build.",
+    "errors": {
+      "positive": "Must be a positive integer",
+      "totalShorter": "Cannot be shorter than the build step timeout",
+      "platforms": "Choose at least one architecture"
+    }
   }
 }

@@ -1,7 +1,7 @@
 # 自定义镜像构建机运维
 
 > 状态：有效
-> 最后核对：2026-10-23（CI6a：Admin Web 机器详情中的构建机设置；自定义镜像 CI4：结构检查与规范化、冒烟、Trivy 扫描与策略、豁免与重新扫描、在线验证、发布、存储配额与回收；CI3：Docker 构建机、一次性 rootless BuildKit、日志、取消与超时、构建分钟）
+> 最后核对：2026-10-23（CI6b：Admin Web 平台区"镜像构建"页（限额、架构与扫描下限）与漏洞报告中的库过期提示；CI6a：Admin Web 机器详情中的构建机设置；自定义镜像 CI4：结构检查与规范化、冒烟、Trivy 扫描与策略、豁免与重新扫描、在线验证、发布、存储配额与回收；CI3：Docker 构建机、一次性 rootless BuildKit、日志、取消与超时、构建分钟）
 > 关联代码：server/internal/service/custom_image_build.go、server/internal/service/custom_image_gate.go、server/internal/service/runtime_verification.go、server/internal/service/registry.go、server/internal/domain/image_build.go、server/internal/domain/image_scan.go、server/internal/domain/image_check.go、server/internal/nodeagent/build.go、server/internal/nodeagent/image_check.go、server/internal/nodeagent/image_scan.go、server/internal/provider/docker/build.go、server/internal/provider/docker/scan.go、server/internal/store/migrations/20261023180000_custom_image_build_pipeline.sql、server/internal/store/migrations/20261023190000_custom_image_scan_publish.sql、server/internal/lifecycle/queue.go、server/proto/tunnel/v1/tunnel.proto、admin-web/src/features/machines/components/BuilderCard.tsx
 
 自定义镜像（PRD §9.6，D-081）的构建在**构建机**上进行：超级管理员登记的 Docker 机器，运行普通的 Node Agent，不运行实例。方案见 `docs/design/plan-custom-images.md` 第四节；本文是部署与排障。
@@ -12,7 +12,7 @@
 - `OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS`（默认 `true`）：构建容器只在上报了 gVisor（`runsc`）或 Kata 运行时的构建机上运行，并以该运行时启动。多租户部署必须保持开启；单租户部署或本地开发可以关闭，此时构建容器以 runc 运行（L1）。
 - `OPENGENT_IMAGE_BUILD__ALLOW_TENANT_BUILDERS`（默认 `false`）：允许 `build_enabled` 的租户机器构建本租户的镜像（单租户部署，同一主机不能运行两套 Node Agent）。
 - 构建机能访问：平台仓库（推送产物；基础 Runtime 镜像在平台仓库时还要拉取）、基础 Runtime 镜像所在仓库、Docker Hub 或其镜像（拉取 `moby/buildkit:v0.25.1-rootless` 与 `aquasec/trivy:0.76.1`，都按 digest 固定；内网用 Node Agent 参数 `--buildkit-image` / `OPENGENT_NODE_BUILDKIT_IMAGE` 与 `--trivy-image` / `OPENGENT_NODE_TRIVY_IMAGE` 指向同步副本）、漏洞库仓库（见下文"漏洞库"）。构建容器本身只经出站代理访问外网；冒烟与扫描容器没有网络。
-- 限额在平台设置 `platform_settings.image_build`（默认 2 vCPU / 4 GiB、构建步骤 30 分钟、整次构建 45 分钟、日志 10 MiB、保留 30 天、每租户同时 1 个构建）；配额 `image_build_minutes` 默认每月 600 分钟（只计手动与修订触发的构建）。
+- 限额在平台设置 `platform_settings.image_build`（Admin Web 平台区"镜像构建"，或 `PUT /platform/image-build-settings`；默认 2 vCPU / 4 GiB、构建步骤 30 分钟、整次构建 45 分钟、日志 10 MiB、保留 30 天、每租户同时 1 个构建）；配额 `image_build_minutes` 默认每月 600 分钟（只计手动与修订触发的构建）。
 
 ## 登记构建机
 
@@ -43,7 +43,7 @@
 
 ## 漏洞库
 
-- Node Agent 把 Trivy 漏洞库（OCI 制品）缓存在 `<state-dir>/image-builds/trivy/db/`（Java 索引库在 `java-db/`），`metadata.json` 的 `NextUpdate` 过期后在下一次扫描前重新下载（失败后至少隔 1 小时再试）；下载失败时继续用已有的库，扫描报告中带着库的更新时间，超过 7 天时 `scan_summary.db_stale = true`（界面提示，CI6）。没有可用的漏洞库时扫描失败、构建被阻断。
+- Node Agent 把 Trivy 漏洞库（OCI 制品）缓存在 `<state-dir>/image-builds/trivy/db/`（Java 索引库在 `java-db/`），`metadata.json` 的 `NextUpdate` 过期后在下一次扫描前重新下载（失败后至少隔 1 小时再试）；下载失败时继续用已有的库，扫描报告中带着库的更新时间，超过 7 天时 `scan_summary.db_stale = true`（构建详情的"漏洞"标签页提示库已过期）。没有可用的漏洞库时扫描失败、构建被阻断。
 - 库按内容复制进只读 Docker 卷 `opengent-trivy-db-<摘要>` / `opengent-trivy-java-db-<摘要>`（带 `opengent.trivy_db` 标签），库更新后换新卷并删除旧卷。
 - 来源是控制面配置 `OPENGENT_IMAGE_BUILD__TRIVY_DB_REPOSITORY` 与 `OPENGENT_IMAGE_BUILD__TRIVY_JAVA_DB_REPOSITORY`（逗号分隔、按顺序尝试，默认与 Trivy 相同：`mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2` 与对应的 `trivy-java-db:1`），随每次构建下发；构建机按 Node Agent 进程的 `HTTPS_PROXY` 访问。漏洞库约 1.6 GB、Java 索引库约 1.5 GB（解包后），首次下载较慢。
 - 内网 / 离线部署：
@@ -55,7 +55,7 @@
 
 - 判定（控制面，构建回报 `built` 的同一事务）：先按层 digest 去重确认镜像存储配额（`image_storage_gib`，超出为 `rejected` / `QUOTA_EXCEEDED`）；再按"租户策略叠加平台下限"判定扫描：扫描失败为 `rejected` / `IMAGE_SCAN_FAILED`（`scan_status = failed`）；新增层中有达到阈值的漏洞为 `rejected` / `IMAGE_SCAN_BLOCKED`（`scan_status = blocked`）；否则进入在线验证或直接 `succeeded`。基础层（Runtime）的漏洞只展示、从不阻断。
 - 租户策略 `PUT /tenants/{tenant}/image-policy`（租户管理员）：`scan_block_severity`（默认 `CRITICAL`；`HIGH` / `MEDIUM` / `LOW` 更严格，`NONE` 不阻断）、`scan_block_unfixed`（默认 false：只阻断有修复版本的）、`allow_scan_waiver`（默认 true）、`require_project_approval`。
-- 平台下限 `PUT /platform/image-build-settings`（超级管理员，与限额在同一份设置中）：`scan_min_block_severity`（默认 `CRITICAL`，租户阈值不能比它宽松；设为 `NONE` 才允许租户不阻断）、`scan_block_unfixed`（为 true 时所有租户都阻断无修复版本的漏洞）、`allow_scan_waiver`（为 false 时任何租户都不能豁免）。比下限宽松的租户设置被拒绝（`INVALID_ARGUMENT`，`details.field` / `floor`）；下限之后被提高时执行时取更严格的一方。策略只对之后完成的扫描生效，已判定的构建可以重新扫描。
+- 平台下限 `PUT /platform/image-build-settings`（超级管理员，与限额在同一份设置中，Admin Web 平台区"镜像构建"）：`scan_min_block_severity`（默认 `CRITICAL`，租户阈值不能比它宽松；设为 `NONE` 才允许租户不阻断）、`scan_block_unfixed`（为 true 时所有租户都阻断无修复版本的漏洞）、`allow_scan_waiver`（为 false 时任何租户都不能豁免）。比下限宽松的租户设置被拒绝（`INVALID_ARGUMENT`，`details.field` / `floor`）；下限之后被提高时执行时取更严格的一方。策略只对之后完成的扫描生效，已判定的构建可以重新扫描。
 - 豁免 `POST /custom-image-builds/{build}:waive-scan`（租户管理员，必须填写原因，只对该构建有效，写审计）：只适用于 `IMAGE_SCAN_BLOCKED` 的构建；扫描失败不能豁免。豁免后进入在线验证或直接成功。
 - 重新扫描 `POST /custom-image-builds/{build}:rescan`：新建 `trigger = rescan` 的构建记录（`source_build_id` 指向源构建，产物相同），用构建机当前的漏洞库扫描，不重建、不计构建分钟。适用于扫描失败、被阻断或已成功的构建。
 - 扫描报告 `GET /custom-image-builds/{build}/scan`（可按 `severity`、`layer` 筛选），读取写审计。

@@ -1,0 +1,284 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import type { CustomImageBuild, Vulnerability } from "~/features/custom-images/api";
+import { revisionTargets } from "~/features/custom-images/publish";
+import {
+  BLOCK_THRESHOLDS,
+  clampToFloor,
+  dbAgeDays,
+  filterFindings,
+  findingBlocks,
+  parseScanSummary,
+  rescanAllowed,
+  sortFindings,
+  thresholdAllowed,
+  vulnerabilityURL,
+  waiveState,
+} from "~/features/custom-images/scan";
+
+const vuln = (over: Partial<Vulnerability>): Vulnerability => ({
+  id: "CVE-2024-0001",
+  pkg: "openssl",
+  installed: "3.0.0",
+  fixed: "3.0.1",
+  severity: "HIGH",
+  status: "fixed",
+  layer: "added",
+  target: "debian",
+  type: "debian",
+  title: "a bug",
+  ...over,
+});
+
+describe("thresholdAllowed", () => {
+  // 下限 → 允许的租户阈值（越往左越严格）。
+  it.each([
+    ["CRITICAL", ["LOW", "MEDIUM", "HIGH", "CRITICAL"]],
+    ["HIGH", ["LOW", "MEDIUM", "HIGH"]],
+    ["LOW", ["LOW"]],
+    ["NONE", ["LOW", "MEDIUM", "HIGH", "CRITICAL", "NONE"]],
+  ] as const)("floor %s", (floor, allowed) => {
+    expect(BLOCK_THRESHOLDS.filter((t) => thresholdAllowed(t, floor))).toEqual(allowed);
+  });
+});
+
+describe("clampToFloor", () => {
+  const policy = {
+    require_project_approval: false,
+    scan_block_severity: "NONE",
+    scan_block_unfixed: false,
+    allow_scan_waiver: true,
+  } as const;
+
+  it("tightens every looser item to the floor", () => {
+    expect(
+      clampToFloor(policy, { block_severity: "HIGH", block_unfixed: true, allow_waiver: false }),
+    ).toEqual({
+      require_project_approval: false,
+      scan_block_severity: "HIGH",
+      scan_block_unfixed: true,
+      allow_scan_waiver: false,
+    });
+  });
+
+  it("keeps a policy that is already stricter", () => {
+    const strict = { ...policy, scan_block_severity: "LOW", scan_block_unfixed: true } as const;
+    expect(
+      clampToFloor(strict, {
+        block_severity: "CRITICAL",
+        block_unfixed: false,
+        allow_waiver: true,
+      }),
+    ).toEqual(strict);
+  });
+});
+
+describe("waiveState", () => {
+  const blocked = {
+    status: "rejected",
+    scan_status: "blocked",
+    error_code: "IMAGE_SCAN_BLOCKED",
+  } as const;
+  const failed = {
+    status: "rejected",
+    scan_status: "failed",
+    error_code: "IMAGE_SCAN_FAILED",
+  } as const;
+  const passed = { status: "succeeded", scan_status: "passed", error_code: "" } as const;
+  const waived = { status: "succeeded", scan_status: "waived", error_code: "" } as const;
+  const allow = { block_severity: "CRITICAL", block_unfixed: false, allow_waiver: true } as const;
+  const deny = { ...allow, allow_waiver: false } as const;
+
+  it.each([
+    ["blocked, tenant admin, allowed", blocked, true, allow, allow, "available"],
+    ["scan failed", failed, true, allow, allow, "scan_failed"],
+    ["passed", passed, true, allow, allow, "not_blocked"],
+    ["already waived", waived, true, allow, allow, "not_blocked"],
+    ["project admin", blocked, false, allow, allow, "not_admin"],
+    ["platform floor forbids", blocked, true, deny, deny, "disabled"],
+    ["tenant policy forbids", blocked, true, deny, allow, "disabled"],
+  ] as const)("%s", (_name, build, isTenantAdmin, effective, platformFloor, want) => {
+    expect(waiveState(build, { isTenantAdmin, effective, platformFloor }).kind).toBe(want);
+  });
+
+  it("names who forbids the waiver", () => {
+    expect(
+      waiveState(blocked, { isTenantAdmin: true, effective: deny, platformFloor: deny }),
+    ).toEqual({ kind: "disabled", by: "platform" });
+    expect(
+      waiveState(blocked, { isTenantAdmin: true, effective: deny, platformFloor: allow }),
+    ).toEqual({ kind: "disabled", by: "tenant" });
+  });
+});
+
+describe("rescanAllowed", () => {
+  it.each([
+    ["succeeded", "passed", "img", true],
+    ["built", "pending", "img", true],
+    ["rejected", "blocked", "img", true],
+    ["rejected", "failed", "img", true],
+    // 结构检查拒绝的构建没有可扫描的产物。
+    ["rejected", "pending", "img", false],
+    ["succeeded", "passed", "", false],
+    ["pruned", "passed", "img", false],
+    ["scanning", "pending", "", false],
+  ] as const)("%s / %s", (status, scan_status, image_ref, want) => {
+    expect(rescanAllowed({ status, scan_status, image_ref })).toBe(want);
+  });
+});
+
+describe("findings", () => {
+  const items = [
+    vuln({ id: "CVE-1", pkg: "zlib", severity: "LOW", layer: "base" }),
+    vuln({ id: "CVE-2", pkg: "lodash", severity: "CRITICAL", fixed: "" }),
+    vuln({ id: "GHSA-3", pkg: "axios", severity: "CRITICAL", layer: "base" }),
+    vuln({ id: "CVE-4", pkg: "lodash", severity: "CRITICAL", title: "Prototype pollution" }),
+  ];
+
+  it("sorts by severity with added layers first, or by package / ID", () => {
+    expect(sortFindings(items, "severity").map((v) => v.id)).toEqual([
+      "CVE-2",
+      "CVE-4",
+      "GHSA-3",
+      "CVE-1",
+    ]);
+    expect(sortFindings(items, "package").map((v) => v.id)).toEqual([
+      "GHSA-3",
+      "CVE-2",
+      "CVE-4",
+      "CVE-1",
+    ]);
+    expect(sortFindings(items, "id").map((v) => v.id)).toEqual([
+      "CVE-1",
+      "CVE-2",
+      "CVE-4",
+      "GHSA-3",
+    ]);
+  });
+
+  it("filters by severity, layer, fix and text", () => {
+    expect(filterFindings(items, { severity: "CRITICAL" }).map((v) => v.id)).toEqual([
+      "CVE-2",
+      "GHSA-3",
+      "CVE-4",
+    ]);
+    expect(filterFindings(items, { layer: "base" }).map((v) => v.id)).toEqual(["CVE-1", "GHSA-3"]);
+    expect(filterFindings(items, { fixable: true }).map((v) => v.id)).not.toContain("CVE-2");
+    expect(filterFindings(items, { q: "prototype" }).map((v) => v.id)).toEqual(["CVE-4"]);
+    expect(filterFindings(items, { q: "LODASH", layer: "added" })).toHaveLength(2);
+  });
+
+  it("marks only added-layer findings at the threshold as blocking", () => {
+    const p = { block_severity: "HIGH", block_unfixed: false, allow_waiver: true } as const;
+    const unfixed = vuln({ severity: "CRITICAL", fixed: "" });
+    expect(findingBlocks(vuln({ severity: "CRITICAL" }), p)).toBe(true);
+    expect(findingBlocks(vuln({ severity: "MEDIUM" }), p)).toBe(false);
+    expect(findingBlocks(vuln({ severity: "CRITICAL", layer: "base" }), p)).toBe(false);
+    expect(findingBlocks(unfixed, p)).toBe(false);
+    expect(findingBlocks(unfixed, { ...p, block_unfixed: true })).toBe(true);
+    expect(findingBlocks(vuln({ severity: "UNKNOWN" }), { ...p, block_severity: "LOW" })).toBe(
+      false,
+    );
+    expect(findingBlocks(vuln({ severity: "CRITICAL" }), { ...p, block_severity: "NONE" })).toBe(
+      false,
+    );
+  });
+
+  it("links advisories to their databases", () => {
+    expect(vulnerabilityURL("CVE-2019-10744")).toBe(
+      "https://nvd.nist.gov/vuln/detail/CVE-2019-10744",
+    );
+    expect(vulnerabilityURL("GHSA-jf85-cpcp-j695")).toBe(
+      "https://github.com/advisories/GHSA-jf85-cpcp-j695",
+    );
+    expect(vulnerabilityURL("DLA-3000-1")).toBe("https://avd.aquasec.com/nvd/dla-3000-1");
+  });
+});
+
+describe("parseScanSummary", () => {
+  it("tolerates missing fields", () => {
+    expect(parseScanSummary({})).toMatchObject({
+      added: { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, UNKNOWN: 0 },
+      blocking: 0,
+      dbStale: false,
+      policy: undefined,
+    });
+  });
+
+  it("reads counts, policy and database freshness", () => {
+    const s = parseScanSummary({
+      added: { CRITICAL: 1 },
+      base: { HIGH: 3, MEDIUM: "x" },
+      blocking: 1,
+      policy: { block_severity: "CRITICAL", block_unfixed: false, allow_waiver: false },
+      db_stale: true,
+      java_db: false,
+      error: "",
+    });
+    expect(s.added.CRITICAL).toBe(1);
+    expect(s.base).toMatchObject({ HIGH: 3, MEDIUM: 0 });
+    expect(s.policy?.allow_waiver).toBe(false);
+    expect(s).toMatchObject({ dbStale: true, javaDB: false, error: undefined });
+  });
+
+  it("computes the database age in days", () => {
+    expect(dbAgeDays(new Date("2026-10-01T00:00:00Z"), new Date("2026-10-09T12:00:00Z"))).toBe(8);
+    expect(dbAgeDays(new Date("2026-10-10T00:00:00Z"), new Date("2026-10-09T12:00:00Z"))).toBe(0);
+  });
+});
+
+describe("revisionTargets", () => {
+  const b = (over: Partial<CustomImageBuild>): CustomImageBuild => ({
+    id: "cib",
+    custom_image_id: "cim",
+    revision: 1,
+    runtime_version_id: "rtv_1",
+    base_image_ref: "",
+    platform: "linux/amd64",
+    trigger: "manual",
+    status: "succeeded",
+    error_code: "",
+    error: "",
+    image_ref: "",
+    added_bytes: 0,
+    scan_status: "passed",
+    scan_summary: {},
+    verification_status: "skipped",
+    stripped_files: [],
+    log_bytes: 0,
+    log_truncated: false,
+    created_at: "",
+    updated_at: "",
+    ...over,
+  });
+  const runtimes = [
+    { id: "rtv_1", version: "rt-1.9.0", is_default: false },
+    { id: "rtv_2", version: "rt-1.10.0", is_default: true },
+    { id: "rtv_3", version: "rt-1.10.1", is_default: false },
+  ];
+
+  it("groups the newest builds per Runtime version and architecture, default first", () => {
+    const targets = revisionTargets(
+      [
+        b({ id: "b5", runtime_version_id: "rtv_2", status: "building", scan_status: "pending" }),
+        b({ id: "b4", runtime_version_id: "rtv_2" }),
+        b({ id: "b3", runtime_version_id: "rtv_1", platform: "linux/arm64", status: "failed" }),
+        b({ id: "b2", runtime_version_id: "rtv_1" }),
+        // 不是已发布的 Runtime 版本，或不是该修订。
+        b({ id: "b1", runtime_version_id: "rtv_9" }),
+        b({ id: "b0", revision: 2, runtime_version_id: "rtv_3" }),
+      ],
+      1,
+      runtimes,
+    );
+    expect(
+      targets.map((x) => [x.runtime, x.platform, x.latest?.id, x.succeeded?.id, x.isDefault]),
+    ).toEqual([
+      ["rt-1.10.0", "linux/amd64", "b5", "b4", true],
+      // 版本号按数字比较：1.10.1 在 1.9.0 之前。
+      ["rt-1.10.1", undefined, undefined, undefined, false],
+      ["rt-1.9.0", "linux/amd64", "b2", "b2", false],
+      ["rt-1.9.0", "linux/arm64", "b3", undefined, false],
+    ]);
+  });
+});

@@ -12,6 +12,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -30,6 +31,11 @@ import {
   customImageKeys,
   revisionsQuery,
 } from "~/features/custom-images/api";
+import {
+  PublishRevisionDialog,
+  revisionPublishable,
+} from "~/features/custom-images/components/PublishActions";
+import { PublishedBuildsCard } from "~/features/custom-images/components/PublishedBuildsCard";
 import { SpecSummary } from "~/features/custom-images/components/SpecSummary";
 import { imageErrorMessage } from "~/features/custom-images/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -45,8 +51,9 @@ type RevisionsTabProps = {
 };
 
 /**
- * 修订列表（plan-custom-images.md 3.1、第 37 项）：项目自用镜像的修订由租户管理员批准或驳回（驳回必须填写原因），
- * 被驳回的修订不能构建。批准只表示可以发布，发布在扫描与验证（CI4）之后。
+ * 修订列表（plan-custom-images.md 3.1、3.2、第 37 项）：项目自用镜像的修订由租户管理员批准或驳回（驳回必须填写原因），
+ * 被驳回的修订不能构建。批准只表示可以发布；发布要求修订在已发布的 Runtime 版本上有通过扫描与验证的构建。能管理镜像的
+ * 角色在列表上方看到已发布修订在各 Runtime 版本与架构上的构建。
  */
 export function RevisionsTab({ tenant, image, canManage, canApprove, onBuild }: RevisionsTabProps) {
   const { t } = useTranslation(["customImages", "common"]);
@@ -55,6 +62,7 @@ export function RevisionsTab({ tenant, image, canManage, canApprove, onBuild }: 
   const [viewing, setViewing] = useState<CustomImageRevision | null>(null);
   const [approving, setApproving] = useState<CustomImageRevision | null>(null);
   const [rejecting, setRejecting] = useState<CustomImageRevision | null>(null);
+  const [publishing, setPublishing] = useState<number | null>(null);
   const rows = query.data?.items.toSorted((a, b) => b.revision - a.revision);
   const approve = useApiMutation({
     mutationFn: (r: CustomImageRevision) =>
@@ -74,7 +82,7 @@ export function RevisionsTab({ tenant, image, canManage, canApprove, onBuild }: 
             {t("customImages:revisionN", { n: row.original.revision })}
           </span>
           {image.published_revision === row.original.revision ? (
-            <span className="text-xs text-muted-foreground">{t("customImages:published")}</span>
+            <Badge variant="outline">{t("customImages:published")}</Badge>
           ) : null}
         </div>
       ),
@@ -148,6 +156,13 @@ export function RevisionsTab({ tenant, image, canManage, canApprove, onBuild }: 
                 {t("customImages:build.action")}
               </Button>
             ) : null}
+            {canManage &&
+            revisionPublishable(r) &&
+            (image.published_revision !== r.revision || image.status === "deprecated") ? (
+              <Button variant="outline" size="sm" onClick={() => setPublishing(r.revision)}>
+                {t("customImages:publish.action")}
+              </Button>
+            ) : null}
           </div>
         );
       },
@@ -155,7 +170,8 @@ export function RevisionsTab({ tenant, image, canManage, canApprove, onBuild }: 
   ];
 
   return (
-    <>
+    <div className="flex flex-col gap-6">
+      {canManage ? <PublishedBuildsCard tenant={tenant} image={image} /> : null}
       <DataTable
         columns={columns}
         data={rows}
@@ -183,7 +199,13 @@ export function RevisionsTab({ tenant, image, canManage, canApprove, onBuild }: 
           onClose={() => setRejecting(null)}
         />
       ) : null}
-    </>
+      <PublishRevisionDialog
+        tenant={tenant}
+        image={image}
+        revision={publishing}
+        onClose={() => setPublishing(null)}
+      />
+    </div>
   );
 }
 

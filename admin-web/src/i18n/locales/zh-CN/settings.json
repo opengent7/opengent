@@ -5,7 +5,8 @@
     "branding": "品牌",
     "sso": "单点登录",
     "security": "安全策略",
-    "plan": "套餐与用量"
+    "plan": "套餐与用量",
+    "images": "镜像"
   },
   "general": {
     "title": "基本信息",

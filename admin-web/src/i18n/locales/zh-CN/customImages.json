@@ -37,8 +37,8 @@
   "buildInfo": "构建信息",
   "strippedFiles": "已去除 setuid / setgid 或文件能力的文件",
   "builtNotice": {
-    "title": "产物已推送，等待扫描与验证",
-    "description": "镜像已构建并按 digest 推送到平台仓库的临时标签。漏洞扫描、验证与发布上线后才会出现在这里。"
+    "title": "产物已推送，尚未判定",
+    "description": "产物已按 digest 推送，扫描判定尚未完成。早于扫描功能的构建会停在这一步，可以在“漏洞”标签页重新扫描。"
   },
   "emptyRevisions": "还没有修订",
   "emptyBuilds": {
@@ -69,7 +69,9 @@
     "baseImage": "基础镜像",
     "imageRef": "产物镜像",
     "startedAt": "开始时间",
-    "finishedAt": "结束时间"
+    "finishedAt": "结束时间",
+    "scan": "漏洞扫描",
+    "imageTag": "排查标签"
   },
   "scope": {
     "tenant": "租户公用",
@@ -222,10 +224,17 @@
     "PREPARE_FAILED": "准备构建上下文或拉取基础镜像失败",
     "PUBLISH_FAILED": "推送产物失败",
     "BUILDER_LOST": "构建机失联",
-    "QUOTA_EXCEEDED": "本月构建分钟已用尽",
+    "QUOTA_EXCEEDED": "本月构建分钟已用尽，或推送会超出镜像存储配额",
     "IMAGE_BASE_MODIFIED": "产物改动了基础镜像的层",
     "IMAGE_TOO_LARGE": "新增层超过大小上限",
-    "BUILD_SERVICE_UNAVAILABLE": "构建服务未开启"
+    "BUILD_SERVICE_UNAVAILABLE": "构建服务未开启",
+    "IMAGE_CONFIG_MODIFIED": "产物改动了入口、用户或环境变量等镜像配置",
+    "IMAGE_PROTECTED_PATH": "产物修改了平台组件或受保护的路径",
+    "IMAGE_USERS_MODIFIED": "产物修改了平台用户条目",
+    "IMAGE_SMOKE_FAILED": "冒烟检查失败",
+    "IMAGE_SCAN_BLOCKED": "漏洞扫描阻断",
+    "IMAGE_SCAN_FAILED": "漏洞扫描失败",
+    "IMAGE_VERIFICATION_FAILED": "在线验证失败"
   },
   "errors": {
     "save": {
@@ -257,6 +266,194 @@
     },
     "logs": {
       "NOT_FOUND": "构建不存在，或日志已过保留期。"
+    },
+    "publish": {
+      "IMAGE_APPROVAL_REQUIRED": "该修订还没有被租户管理员批准，不能发布。",
+      "IMAGE_NOT_READY": "该修订在已发布的 Runtime 版本上还没有通过扫描与验证的成功构建。",
+      "IMAGE_SCAN_BLOCKED": "该修订最近一次构建被漏洞扫描阻断。豁免或修复后重新构建再发布。"
+    },
+    "deprecate": {
+      "INVALID_STATE": "镜像已经是弃用状态。"
+    },
+    "waive": {
+      "PERMISSION_DENIED": "租户镜像策略或平台下限禁止豁免，或你不是租户管理员。",
+      "INVALID_STATE": "只有被扫描策略阻断的构建可以豁免，请刷新后查看。"
+    },
+    "rescan": {
+      "INVALID_STATE": "该构建没有可重新扫描的产物（尚未推送或已回收）。",
+      "CONFLICT": "该修订在此 Runtime 版本上已有进行中的构建。",
+      "BUILD_SERVICE_UNAVAILABLE": "部署未开启镜像构建服务，请联系平台管理员。"
+    },
+    "policy": {
+      "INVALID_ARGUMENT": "镜像策略比平台下限宽松，请按下限调整后保存。"
+    },
+    "update": {
+      "INVALID_ARGUMENT": "设置无效：验证项目必须可以使用该镜像，所有者必须是该项目的成员。"
     }
+  },
+  "sourceBuild": "源构建 {id}",
+  "strippedFilesNone": "没有需要去除权限位的文件。",
+  "buildTabs": {
+    "overview": "概览",
+    "scan": "漏洞"
+  },
+  "scan": {
+    "title": "漏洞扫描",
+    "none": "暂无扫描结果",
+    "noneRunning": "构建在推送前的扫描阶段运行 Trivy，完成后在这里显示报告。",
+    "noneEnded": "这个构建没有扫描结果（在扫描之前结束，或早于扫描功能）。产物已推送时可以重新扫描。",
+    "scannedAt": "扫描时间",
+    "db": "漏洞库",
+    "dbAge": "{count, plural, =0 {扫描时为当天的库} other {扫描时已有 # 天未更新}}",
+    "dbStaleBadge": "库已过期",
+    "dbStaleTitle": "漏洞库超过 7 天没有更新",
+    "dbStale": "扫描使用的漏洞库可能漏掉新公布的漏洞。请平台管理员检查构建机的漏洞库来源，更新后重新扫描。",
+    "noJavaDB": "构建机没有 Java 索引库，jar / war 等归档中的依赖没有扫描。",
+    "policy": "判定策略",
+    "summary": "按层与严重级别汇总",
+    "layer": "层",
+    "layers": {
+      "added": "新增层",
+      "base": "基础层"
+    },
+    "layerHelp": {
+      "added": "按策略判定",
+      "base": "Runtime 镜像，只展示不阻断"
+    },
+    "blockedTitle": "{count, plural, other {新增层有 # 个达到阈值的漏洞，构建被阻断}}",
+    "blockedHelp": "升级或移除相关的包后重新构建；确认风险可接受时，租户管理员可以填写原因豁免这个构建。",
+    "failedTitle": "扫描失败",
+    "failedHelp": "扫描失败（漏洞库不可用或扫描器出错）不能豁免。修复后重新扫描，不需要重建。",
+    "viewReport": "查看漏洞报告",
+    "openReport": "查看构建 {id} 的漏洞报告"
+  },
+  "findings": {
+    "title": "漏洞明细",
+    "count": "{count, plural, other {# 条}}",
+    "truncated": "报告只保存了 {total} 条中的 {shown} 条（严重级别高与新增层的在前）",
+    "severity": "严重级别",
+    "blocking": "触发阻断",
+    "id": "漏洞编号",
+    "package": "包",
+    "installed": "已安装版本",
+    "fixed": "修复版本",
+    "noFix": "无修复版本",
+    "layer": "所在层",
+    "target": "来源",
+    "search": "搜索编号、包名或标题",
+    "allSeverities": "全部级别",
+    "allLayers": "全部层",
+    "fix": "修复版本筛选",
+    "allFixes": "全部漏洞",
+    "fixable": "有修复版本",
+    "sort": "排序",
+    "sorts": {
+      "severity": "按严重级别",
+      "package": "按包名",
+      "id": "按编号"
+    },
+    "empty": "没有发现漏洞",
+    "emptyFiltered": "没有符合筛选条件的漏洞",
+    "page": "第 {page} / {pages} 页"
+  },
+  "waive": {
+    "action": "豁免",
+    "title": "豁免扫描阻断",
+    "description": "{count, plural, other {构建 {id} 的新增层有 # 个达到阈值的漏洞。}}豁免只对这个构建有效并写入审计，之后构建继续在线验证或直接成功。",
+    "reasonLabel": "豁免原因",
+    "reasonHelp": "说明为什么可以接受这些漏洞，例如受影响的组件不会在实例中运行。",
+    "submit": "确认豁免",
+    "done": "已豁免扫描阻断",
+    "waivedTitle": "已豁免扫描阻断",
+    "waivedBy": "{by} 于 {at} 豁免",
+    "disabledPlatform": "平台下限禁止豁免扫描阻断。请升级或移除相关的包后重新构建。",
+    "disabledTenant": "租户镜像策略禁止豁免扫描阻断。请升级或移除相关的包后重新构建，或在租户设置中调整镜像策略。",
+    "adminOnly": "升级或移除相关的包后重新构建；只有租户管理员可以豁免。"
+  },
+  "rescan": {
+    "action": "重新扫描",
+    "title": "重新扫描？",
+    "description": "用构建机当前的漏洞库重新扫描构建 {id} 已推送的产物，不重建，不计入构建分钟。会生成一条新的构建记录，按当前策略判定。",
+    "queued": "已排队重新扫描"
+  },
+  "publish": {
+    "action": "发布",
+    "title": "发布修订 {n}",
+    "description": "发布后 {name} 的成员可以选择该镜像，实例按修订 r{n} 在各 Runtime 版本上的成功构建创建。",
+    "replaceDescription": "{name} 的已发布修订将从 r{current} 换为 r{n}。已有实例在下次启动或重建时切换（随实例接入提供）。",
+    "done": "已发布修订 {n}",
+    "openBuild": "查看构建 {id}"
+  },
+  "deprecate": {
+    "action": "弃用",
+    "title": "弃用镜像？",
+    "description": "{name} 将不能再被选择，已在使用的实例不受影响。再次发布修订会恢复为可用。",
+    "done": "已弃用镜像"
+  },
+  "targets": {
+    "titlePublished": "已发布修订 r{n} 的构建",
+    "titleLatest": "最新修订 r{n} 的构建",
+    "help": "已发布修订在各已发布 Runtime 版本与架构上的构建。实例只使用通过扫描与验证的成功构建。",
+    "helpUnpublished": "镜像尚未发布。最新修订在各已发布 Runtime 版本上有成功构建后才能发布。",
+    "noRuntimes": "平台还没有已发布的 Runtime 版本。",
+    "table": "各 Runtime 版本上的构建",
+    "latest": "最近一次构建",
+    "usable": "可用构建",
+    "default": "默认",
+    "notBuilt": "未构建"
+  },
+  "verification": {
+    "title": "在线验证",
+    "record": "验证记录",
+    "help": {
+      "pending": "通过扫描后用产物创建验证实例，自检后清理。",
+      "skipped": "不需要在线验证：自动重建、修订已验证过，或租户公用镜像没有设置验证项目。",
+      "running": "验证实例正在运行自检。",
+      "passed": "验证实例自检通过并已清理。",
+      "failed": "验证实例自检未通过，详情见验证记录与构建日志。"
+    },
+    "settingsTitle": "在线验证",
+    "settingsHelpTenant": "每个修订的首个构建用该项目、所有者与规格创建一个验证实例（计入配额），自检后清理。不设置时租户公用镜像跳过在线验证。",
+    "settingsHelpProject": "每个修订的首个构建在本项目中创建一个验证实例（计入配额），自检后清理。不指定所有者时使用构建的发起人。",
+    "project": "验证项目",
+    "notSet": "不设置",
+    "owner": "实例所有者",
+    "ownerDefault": "构建的发起人",
+    "ownerHelp": "必须是该项目的成员，例如管理员本人。",
+    "instanceClass": "实例规格",
+    "defaultClass": "项目默认规格",
+    "clear": "清除"
+  },
+  "imagePolicy": {
+    "title": "自定义镜像策略",
+    "description": "项目自用镜像的审批与漏洞扫描的阻断规则。只对之后完成的扫描生效，已判定的构建可以重新扫描。",
+    "requireApproval": "项目自用镜像的修订需要审批",
+    "requireApprovalHelp": "项目管理员提交的修订由租户管理员批准后才能发布。",
+    "threshold": "阻断阈值",
+    "thresholdHelp": "新增层中达到该严重级别的漏洞阻断构建；基础层（Runtime 镜像）的漏洞只展示不阻断。",
+    "thresholds": {
+      "LOW": "低危及以上",
+      "MEDIUM": "中危及以上",
+      "HIGH": "高危及以上",
+      "CRITICAL": "仅严重",
+      "NONE": "不阻断"
+    },
+    "unfixed": "没有修复版本的漏洞也阻断",
+    "unfixedHelp": "关闭时只阻断有修复版本的漏洞（可以通过升级解决）。",
+    "waiver": "允许豁免",
+    "waiverHelp": "租户管理员可以填写原因豁免单个被阻断的构建。扫描失败不能豁免。",
+    "floorTitle": "平台下限",
+    "floorHelp": "超级管理员设置的下限，租户策略不能比它宽松：",
+    "lockedByFloor": "平台下限要求",
+    "belowFloor": "比平台下限宽松",
+    "effective": "实际执行："
+  },
+  "policy": {
+    "thresholdNone": "不阻断",
+    "thresholdAt": "{severity}及以上阻断",
+    "unfixedBlocked": "含无修复版本",
+    "unfixedAllowed": "只阻断有修复版本的",
+    "waiverAllowed": "允许豁免",
+    "waiverForbidden": "禁止豁免"
   }
 }

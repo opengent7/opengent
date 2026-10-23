@@ -152,6 +152,7 @@ test.describe("menus by role", () => {
         "注册申请",
         "Agent 目录",
         "Runtime 版本",
+        "镜像构建",
         "跨租户审计",
         "系统设置",
       ]);

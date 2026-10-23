@@ -22,7 +22,9 @@ import { formatBytes } from "~/lib/format";
 
 type BuildsTabProps = { tenant: string; image: CustomImage; onBuild: () => void };
 
-/** 构建列表（新的在前，游标分页）：状态、修订、Runtime 版本、触发方式、新增大小与耗时；进行中的构建可以取消。 */
+/**
+ * 构建列表（新的在前，游标分页）：状态、扫描结果、修订、Runtime 版本、触发方式、新增大小与耗时；进行中的构建可以取消。
+ */
 export function BuildsTab({ tenant, image, onBuild }: BuildsTabProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -50,6 +52,24 @@ export function BuildsTab({ tenant, image, onBuild }: BuildsTabProps) {
       id: "status",
       header: t("customImages:fields.status"),
       cell: ({ row }) => <StatusBadge kind="imageBuild" status={row.original.status} />,
+    },
+    {
+      id: "scan",
+      header: t("customImages:fields.scan"),
+      meta: { label: t("customImages:fields.scan") },
+      cell: ({ row }) =>
+        row.original.scan_status === "pending" ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <Link
+            to="/t/$tenantSlug/config/custom-images/builds/$buildId"
+            params={{ tenantSlug: tenant, buildId: row.original.id }}
+            search={{ tab: "scan" }}
+            aria-label={t("customImages:scan.openReport", { id: row.original.id })}
+          >
+            <StatusBadge kind="imageScan" status={row.original.scan_status} />
+          </Link>
+        ),
     },
     {
       id: "revision",

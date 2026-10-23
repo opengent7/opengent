@@ -146,5 +146,26 @@
     "rejected": "Rejected by checks",
     "cancelled": "Cancelled",
     "pruned": "Pruned"
+  },
+  "imageScan": {
+    "pending": "Pending",
+    "passed": "Passed",
+    "blocked": "Blocked",
+    "waived": "Waived",
+    "failed": "Scan failed"
+  },
+  "imageVerification": {
+    "pending": "Pending",
+    "skipped": "Not required",
+    "running": "Running",
+    "passed": "Passed",
+    "failed": "Failed"
+  },
+  "vulnSeverity": {
+    "CRITICAL": "Critical",
+    "HIGH": "High",
+    "MEDIUM": "Medium",
+    "LOW": "Low",
+    "UNKNOWN": "Unknown"
   }
 }
