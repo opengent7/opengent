@@ -24,6 +24,7 @@ import { Route as AppAccountApiTokensRouteImport } from './routes/_app/account/a
 import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/index'
 import { Route as AppPlatformAgentsRouteImport } from './routes/_app/platform/agents'
 import { Route as AppPlatformAuditRouteImport } from './routes/_app/platform/audit'
+import { Route as AppPlatformImageBuildRouteImport } from './routes/_app/platform/image-build'
 import { Route as AppPlatformPlansRouteImport } from './routes/_app/platform/plans'
 import { Route as AppPlatformPoolRouteImport } from './routes/_app/platform/pool'
 import { Route as AppPlatformProjectsRouteImport } from './routes/_app/platform/projects'
@@ -142,6 +143,11 @@ const AppPlatformAgentsRoute = AppPlatformAgentsRouteImport.update({
 const AppPlatformAuditRoute = AppPlatformAuditRouteImport.update({
   id: '/audit',
   path: '/audit',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformImageBuildRoute = AppPlatformImageBuildRouteImport.update({
+  id: '/image-build',
+  path: '/image-build',
   getParentRoute: () => AppPlatformRoute,
 } as any)
 const AppPlatformPlansRoute = AppPlatformPlansRouteImport.update({
@@ -410,6 +416,7 @@ export interface FileRoutesByFullPath {
   '/account/api-tokens': typeof AppAccountApiTokensRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
+  '/platform/image-build': typeof AppPlatformImageBuildRoute
   '/platform/plans': typeof AppPlatformPlansRoute
   '/platform/pool': typeof AppPlatformPoolRouteWithChildren
   '/platform/projects': typeof AppPlatformProjectsRoute
@@ -470,6 +477,7 @@ export interface FileRoutesByTo {
   '/account/api-tokens': typeof AppAccountApiTokensRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
+  '/platform/image-build': typeof AppPlatformImageBuildRoute
   '/platform/plans': typeof AppPlatformPlansRoute
   '/platform/projects': typeof AppPlatformProjectsRoute
   '/platform/runtimes': typeof AppPlatformRuntimesRoute
@@ -526,6 +534,7 @@ export interface FileRoutesById {
   '/_app/account/api-tokens': typeof AppAccountApiTokensRoute
   '/_app/platform/agents': typeof AppPlatformAgentsRoute
   '/_app/platform/audit': typeof AppPlatformAuditRoute
+  '/_app/platform/image-build': typeof AppPlatformImageBuildRoute
   '/_app/platform/plans': typeof AppPlatformPlansRoute
   '/_app/platform/pool': typeof AppPlatformPoolRouteWithChildren
   '/_app/platform/projects': typeof AppPlatformProjectsRoute
@@ -589,6 +598,7 @@ export interface FileRouteTypes {
     | '/account/api-tokens'
     | '/platform/agents'
     | '/platform/audit'
+    | '/platform/image-build'
     | '/platform/plans'
     | '/platform/pool'
     | '/platform/projects'
@@ -649,6 +659,7 @@ export interface FileRouteTypes {
     | '/account/api-tokens'
     | '/platform/agents'
     | '/platform/audit'
+    | '/platform/image-build'
     | '/platform/plans'
     | '/platform/projects'
     | '/platform/runtimes'
@@ -704,6 +715,7 @@ export interface FileRouteTypes {
     | '/_app/account/api-tokens'
     | '/_app/platform/agents'
     | '/_app/platform/audit'
+    | '/_app/platform/image-build'
     | '/_app/platform/plans'
     | '/_app/platform/pool'
     | '/_app/platform/projects'
@@ -869,6 +881,13 @@ declare module '@tanstack/react-router' {
       path: '/audit'
       fullPath: '/platform/audit'
       preLoaderRoute: typeof AppPlatformAuditRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/image-build': {
+      id: '/_app/platform/image-build'
+      path: '/image-build'
+      fullPath: '/platform/image-build'
+      preLoaderRoute: typeof AppPlatformImageBuildRouteImport
       parentRoute: typeof AppPlatformRoute
     }
     '/_app/platform/plans': {
@@ -1206,6 +1225,7 @@ const AppPlatformPoolRouteWithChildren = AppPlatformPoolRoute._addFileChildren(
 interface AppPlatformRouteChildren {
   AppPlatformAgentsRoute: typeof AppPlatformAgentsRoute
   AppPlatformAuditRoute: typeof AppPlatformAuditRoute
+  AppPlatformImageBuildRoute: typeof AppPlatformImageBuildRoute
   AppPlatformPlansRoute: typeof AppPlatformPlansRoute
   AppPlatformPoolRoute: typeof AppPlatformPoolRouteWithChildren
   AppPlatformProjectsRoute: typeof AppPlatformProjectsRoute
@@ -1220,6 +1240,7 @@ interface AppPlatformRouteChildren {
 const AppPlatformRouteChildren: AppPlatformRouteChildren = {
   AppPlatformAgentsRoute: AppPlatformAgentsRoute,
   AppPlatformAuditRoute: AppPlatformAuditRoute,
+  AppPlatformImageBuildRoute: AppPlatformImageBuildRoute,
   AppPlatformPlansRoute: AppPlatformPlansRoute,
   AppPlatformPoolRoute: AppPlatformPoolRouteWithChildren,
   AppPlatformProjectsRoute: AppPlatformProjectsRoute,

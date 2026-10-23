@@ -19,6 +19,7 @@ export const platformKeys = {
   rollouts: () => [...platformKeys.all, "runtime-rollouts"] as const,
   runtimes: () => [...platformKeys.all, "runtimes"] as const,
   settings: () => [...platformKeys.all, "settings"] as const,
+  imageBuild: () => [...platformKeys.all, "image-build-settings"] as const,
   signupRequests: () => [...platformKeys.all, "signup-requests"] as const,
   verifications: (version: string) =>
     [...platformKeys.runtimes(), version, "verifications"] as const,
@@ -51,6 +52,13 @@ export const plansQuery = () =>
 /** 平台资源池的分配（机器 → 租户或套餐，需求文档 §6.8.7）。 */
 export const poolGrantsQuery = () =>
   queryOptions({ queryKey: platformKeys.poolGrants(), queryFn: () => api.poolGrants.list() });
+
+/** 自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1）。 */
+export const imageBuildSettingsQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.imageBuild(),
+    queryFn: () => api.platform.getImageBuildSettings(),
+  });
 
 export const runtimesQuery = () =>
   queryOptions({

@@ -5,10 +5,15 @@ type Image = components["schemas"]["CustomImage"];
 type Revision = components["schemas"]["CustomImageRevision"];
 type Build = components["schemas"]["CustomImageBuild"];
 type Spec = components["schemas"]["CustomImageSpec"];
+type Vulnerability = components["schemas"]["CustomImageVulnerability"];
+type PolicyView = components["schemas"]["TenantImagePolicyView"];
+type BuildSettings = components["schemas"]["ImageBuildSettings"];
 
 /**
  * 自定义镜像接口的模拟（叠加在 mockApi 之上，后注册的路由先匹配，未处理的请求交回 mockApi）。渲染与服务端的
- * domain.RenderCustomImage 形状一致但只覆盖用例用到的部分；构建排队后日志经 SSE 回放并以 built 结束。
+ * domain.RenderCustomImage 形状一致但只覆盖用例用到的部分；构建排队后日志经 SSE 回放并以 built 结束。扫描、豁免、发布、
+ * 弃用、租户镜像策略与平台构建设置按服务端规则的简化版本处理（发布要求修订有成功的构建，否则按最近一次构建返回
+ * IMAGE_SCAN_BLOCKED 或 IMAGE_NOT_READY）。
  */
 export type ImageMockState = {
   images: Image[];
@@ -17,7 +22,112 @@ export type ImageMockState = {
   writes: { key: string; body: Record<string, unknown> }[];
   /** :build 返回的错误（例如构建服务未开启），清除前一直返回（SDK 会对 503 重试）。 */
   buildError?: { status: number; code: string };
+  /** 构建的漏洞明细（扫描报告）。 */
+  findings: Record<string, Vulnerability[]>;
+  policy: PolicyView;
+  buildSettings: BuildSettings;
 };
+
+const FLOOR = { block_severity: "CRITICAL", block_unfixed: false, allow_waiver: true } as const;
+
+/** 已有一个镜像（r1），其构建被扫描阻断：新增层的 lodash 4.17.11 有修复版本的 CRITICAL 漏洞。 */
+export function seedBlockedImage(state: ImageMockState): { image: Image; build: Build } {
+  const spec: Spec = { version: 1, npm: ["lodash@4.17.11"] };
+  const image: Image = {
+    id: "cim_seed",
+    key: "web-tools",
+    name: "Web tools",
+    description: "",
+    scope: "tenant",
+    status: "active",
+    latest_revision: 1,
+    pending_revisions: 0,
+    auto_rebuild: true,
+    allowed_project_ids: [],
+    verification: {},
+    created_by: "usr_1",
+    created_at: NOW,
+    updated_at: NOW,
+  };
+  const build: Build = {
+    id: "cib_seed",
+    custom_image_id: image.id,
+    revision: 1,
+    runtime_version_id: "rtv_1",
+    base_image_ref: BASE,
+    platform: "linux/amd64",
+    trigger: "revision",
+    status: "rejected",
+    error_code: "IMAGE_SCAN_BLOCKED",
+    error: "",
+    image_ref: `${BASE.replace("runtime", "t-acme/web-tools")}`,
+    added_bytes: 12 * 1024 * 1024,
+    scan_status: "blocked",
+    scan_summary: {
+      added: { CRITICAL: 1, HIGH: 0, MEDIUM: 0, LOW: 0, UNKNOWN: 0 },
+      base: { CRITICAL: 0, HIGH: 2, MEDIUM: 5, LOW: 9, UNKNOWN: 0 },
+      blocking: 1,
+      policy: FLOOR,
+      db_updated_at: "2026-10-23T07:12:39Z",
+      db_stale: false,
+      java_db: true,
+    },
+    scan_db_version: "2026-10-23T07:12:39Z",
+    scanned_at: NOW,
+    verification_status: "pending",
+    stripped_files: ["/usr/bin/newgrp"],
+    log_bytes: 0,
+    log_truncated: false,
+    build_seconds: 140,
+    started_at: NOW,
+    finished_at: NOW,
+    created_by: "usr_1",
+    created_at: NOW,
+    updated_at: NOW,
+  };
+  state.images.push(image);
+  state.revisions[image.id] = [
+    {
+      custom_image_id: image.id,
+      revision: 1,
+      spec,
+      spec_hash: "9f1c",
+      dockerfile: render(spec),
+      approval_status: "not_required",
+      reject_reason: "",
+      created_by: "usr_1",
+      created_at: NOW,
+    },
+  ];
+  state.builds.unshift(build);
+  state.findings[build.id] = [
+    {
+      id: "CVE-2019-10744",
+      pkg: "lodash",
+      installed: "4.17.11",
+      fixed: "4.17.12",
+      severity: "CRITICAL",
+      status: "fixed",
+      layer: "added",
+      target: "Node.js",
+      type: "node-pkg",
+      title: "nodejs-lodash: prototype pollution in defaultsDeep function",
+    },
+    {
+      id: "CVE-2023-4911",
+      pkg: "libc6",
+      installed: "2.36-9",
+      fixed: "",
+      severity: "HIGH",
+      status: "affected",
+      layer: "base",
+      target: "debian 12",
+      type: "debian",
+      title: "glibc: buffer overflow in ld.so",
+    },
+  ];
+  return { image, build };
+}
 
 const NOW = "2026-10-23T08:00:00Z";
 const BASE = "registry.example.com/opengent/runtime@sha256:7f48";
@@ -46,7 +156,36 @@ function render(spec: Spec): string {
 }
 
 export async function mockCustomImages(page: Page): Promise<ImageMockState> {
-  const state: ImageMockState = { images: [], revisions: {}, builds: [], writes: [] };
+  const state: ImageMockState = {
+    images: [],
+    revisions: {},
+    builds: [],
+    writes: [],
+    findings: {},
+    policy: {
+      require_project_approval: true,
+      scan_block_severity: "CRITICAL",
+      scan_block_unfixed: false,
+      allow_scan_waiver: true,
+      effective: FLOOR,
+      platform_floor: FLOOR,
+    },
+    buildSettings: {
+      max_concurrent_per_tenant: 1,
+      build_timeout_minutes: 30,
+      total_timeout_minutes: 45,
+      cpu_cores: 2,
+      memory_gib: 4,
+      disk_gib: 20,
+      max_added_gib: 4,
+      log_mib: 10,
+      log_retention_days: 30,
+      platforms: ["linux/amd64"],
+      allow_scan_waiver: true,
+      scan_min_block_severity: "CRITICAL",
+      scan_block_unfixed: false,
+    },
+  };
   let seq = 0;
   const id = (prefix: string) => `${prefix}_${++seq}`;
 
@@ -89,6 +228,25 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
           },
         ],
       });
+    }
+    if (/^\/tenants\/[^/]+\/image-policy$/.test(path)) {
+      if (req.method() === "PUT") {
+        const b = body() as Omit<PolicyView, "effective" | "platform_floor">;
+        state.policy = {
+          ...state.policy,
+          ...b,
+          effective: {
+            block_severity: b.scan_block_severity,
+            block_unfixed: b.scan_block_unfixed,
+            allow_waiver: b.allow_scan_waiver,
+          },
+        };
+      }
+      return json(200, state.policy);
+    }
+    if (path === "/platform/image-build-settings") {
+      if (req.method() === "PUT") state.buildSettings = body() as BuildSettings;
+      return json(200, state.buildSettings);
     }
     if (!path.startsWith("/custom-image")) return route.fallback();
 
@@ -169,6 +327,79 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
       };
       state.builds.unshift(build);
       return json(202, build);
+    }
+    if ((m = /^POST \/custom-images\/([^/:]+):publish$/.exec(key))) {
+      const img = state.images.find((x) => x.id === m![1]);
+      if (!img) return error(404, "NOT_FOUND");
+      const revision = Number(body().revision);
+      const builds = state.builds.filter(
+        (x) => x.custom_image_id === img.id && x.revision === revision,
+      );
+      if (!builds.some((x) => x.status === "succeeded")) {
+        const latest = builds[0];
+        if (latest?.status === "rejected" && latest.error_code === "IMAGE_SCAN_BLOCKED") {
+          return json(409, {
+            error: {
+              code: "IMAGE_SCAN_BLOCKED",
+              message: "blocked",
+              details: { revision, build_id: latest.id },
+              request_id: "req_test",
+            },
+          });
+        }
+        return json(409, {
+          error: {
+            code: "IMAGE_NOT_READY",
+            message: "not ready",
+            details: { revision, build_status: latest?.status ?? "" },
+            request_id: "req_test",
+          },
+        });
+      }
+      Object.assign(img, { published_revision: revision, status: "active", updated_at: NOW });
+      return json(200, img);
+    }
+    if ((m = /^POST \/custom-images\/([^/:]+):deprecate$/.exec(key))) {
+      const img = state.images.find((x) => x.id === m![1]);
+      if (!img) return error(404, "NOT_FOUND");
+      if (img.status === "deprecated") return error(409, "INVALID_STATE");
+      img.status = "deprecated";
+      return json(200, img);
+    }
+    if ((m = /^GET \/custom-image-builds\/([^/:]+)\/scan$/.exec(key))) {
+      const build = state.builds.find((x) => x.id === m![1]);
+      if (!build) return error(404, "NOT_FOUND");
+      const items = state.findings[build.id] ?? [];
+      return json(200, {
+        build_id: build.id,
+        scan_status: build.scan_status,
+        scan_db_version: build.scan_db_version ?? "",
+        scanned_at: build.scanned_at,
+        summary: build.scan_summary,
+        ...(build.scan_waiver ? { waiver: build.scan_waiver } : {}),
+        total: items.length,
+        truncated: false,
+        vulnerabilities: items,
+      });
+    }
+    if ((m = /^POST \/custom-image-builds\/([^/:]+):waive-scan$/.exec(key))) {
+      const build = state.builds.find((x) => x.id === m![1]);
+      if (!build) return error(404, "NOT_FOUND");
+      const reason = String(body().reason ?? "");
+      if (!state.policy.effective.allow_waiver) return error(403, "PERMISSION_DENIED");
+      if (build.status !== "rejected" || build.scan_status !== "blocked") {
+        return error(409, "INVALID_STATE");
+      }
+      Object.assign(build, {
+        status: "succeeded",
+        error_code: "",
+        scan_status: "waived",
+        scan_waiver: { by: "usr_admin", reason, at: NOW },
+        verification_status: "skipped",
+        image_tag: "r1-rt-1.4.0-amd64",
+        updated_at: "2026-10-23T09:00:00Z",
+      });
+      return json(200, build);
     }
     if ((m = /^GET \/custom-images\/([^/:]+)\/revisions$/.exec(key))) {
       return json(200, { items: state.revisions[m[1]!] ?? [] });

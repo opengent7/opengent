@@ -6,9 +6,13 @@ import {
   CircleMinusIcon,
   CirclePauseIcon,
   CircleXIcon,
+  InfoIcon,
   LoaderCircleIcon,
   type LucideIcon,
   MoonIcon,
+  OctagonAlertIcon,
+  ShieldCheckIcon,
+  TriangleAlertIcon,
 } from "lucide-react";
 
 /** 状态的语气：决定颜色（语义令牌）；图标与文案另外表达，不只靠颜色（AGENTS.md §4.3）。 */
@@ -146,7 +150,7 @@ export const STATUS_STYLES = {
     approved: { tone: "success", icon: CircleCheckIcon },
     rejected: { tone: "error", icon: CircleXIcon },
   },
-  // 自定义镜像构建（plan-custom-images.md 4.8）：built 表示产物已推送到 staging 标签，等待扫描与验证（CI4）。
+  // 自定义镜像构建（plan-custom-images.md 4.8）：built 是推送后、扫描判定前的瞬时状态（CI3 遗留的构建可能停在这里）。
   imageBuild: {
     queued: { tone: "info", icon: CircleDashedIcon },
     preparing: { tone: "progress", icon: LoaderCircleIcon },
@@ -160,6 +164,30 @@ export const STATUS_STYLES = {
     rejected: { tone: "error", icon: CircleAlertIcon },
     cancelled: { tone: "neutral", icon: CircleMinusIcon },
     pruned: { tone: "neutral", icon: ArchiveIcon },
+  },
+  // 构建的漏洞扫描状态（plan-custom-images.md 6.1）：blocked 可豁免或重新扫描，failed 只能重新扫描。
+  imageScan: {
+    pending: { tone: "info", icon: CircleDashedIcon },
+    passed: { tone: "success", icon: CircleCheckIcon },
+    blocked: { tone: "error", icon: CircleAlertIcon },
+    waived: { tone: "warning", icon: ShieldCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+  },
+  // 构建的在线验证（plan-custom-images.md 6.3）：skipped 表示不需要验证。
+  imageVerification: {
+    pending: { tone: "info", icon: CircleDashedIcon },
+    skipped: { tone: "neutral", icon: CircleMinusIcon },
+    running: { tone: "progress", icon: LoaderCircleIcon },
+    passed: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+  },
+  // 漏洞严重级别（Trivy）：图标随级别不同，不只靠颜色区分。
+  vulnSeverity: {
+    CRITICAL: { tone: "error", icon: OctagonAlertIcon },
+    HIGH: { tone: "error", icon: TriangleAlertIcon },
+    MEDIUM: { tone: "warning", icon: TriangleAlertIcon },
+    LOW: { tone: "info", icon: InfoIcon },
+    UNKNOWN: { tone: "neutral", icon: CircleDashedIcon },
   },
   operation: {
     pending: { tone: "progress", icon: LoaderCircleIcon },

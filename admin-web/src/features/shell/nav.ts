@@ -9,6 +9,7 @@ import {
   CpuIcon,
   FolderKanbanIcon,
   GaugeIcon,
+  HammerIcon,
   KeyRoundIcon,
   LayersIcon,
   type LucideIcon,
@@ -63,6 +64,7 @@ export type PlatformRoute =
   | "/platform/pool"
   | "/platform/agents"
   | "/platform/runtimes"
+  | "/platform/image-build"
   | "/platform/audit"
   | "/platform/settings";
 
@@ -198,6 +200,7 @@ export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
       { key: "signupRequests", to: "/platform/signup-requests", icon: UsersIcon },
       { key: "agentCatalog", to: "/platform/agents", icon: BotIcon },
       { key: "runtimes", to: "/platform/runtimes", icon: PackageIcon },
+      { key: "imageBuild", to: "/platform/image-build", icon: HammerIcon },
       { key: "platformAudit", to: "/platform/audit", icon: ShieldHalfIcon },
       { key: "systemSettings", to: "/platform/settings", icon: SettingsIcon },
     ],

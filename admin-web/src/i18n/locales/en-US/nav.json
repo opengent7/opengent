@@ -36,7 +36,8 @@
     "pool": "Resource pool",
     "modelGateway": "Model gateway",
     "routeGroups": "Model route groups",
-    "customImages": "Custom images"
+    "customImages": "Custom images",
+    "imageBuild": "Image builds"
   },
   "descriptions": {
     "usage": "Resource usage reports and CSV export.",
@@ -69,6 +70,7 @@
     "pool": "Platform-hosted Docker / K8s machines, granted to tenants or plans.",
     "modelGateway": "Native provider configs, external gateway connections, accounts and the model catalog.",
     "routeGroups": "Public model names, ordered members and published revisions.",
-    "customImages": "Platform Runtime images extended with system and language packages, files and build commands, built for member instances."
+    "customImages": "Platform Runtime images extended with system and language packages, files and build commands, built for member instances.",
+    "imageBuild": "Limits, architectures and the vulnerability scan floor for custom image builds."
   }
 }

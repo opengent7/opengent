@@ -146,5 +146,26 @@
     "rejected": "未通过检查",
     "cancelled": "已取消",
     "pruned": "已回收"
+  },
+  "imageScan": {
+    "pending": "待扫描",
+    "passed": "通过",
+    "blocked": "被阻断",
+    "waived": "已豁免",
+    "failed": "扫描失败"
+  },
+  "imageVerification": {
+    "pending": "待验证",
+    "skipped": "无需验证",
+    "running": "验证中",
+    "passed": "通过",
+    "failed": "未通过"
+  },
+  "vulnSeverity": {
+    "CRITICAL": "严重",
+    "HIGH": "高危",
+    "MEDIUM": "中危",
+    "LOW": "低危",
+    "UNKNOWN": "未知"
   }
 }

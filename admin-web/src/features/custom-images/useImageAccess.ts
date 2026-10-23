@@ -21,6 +21,11 @@ export function useCanApproveImages(): boolean {
   return access !== null && can(access, "custom_image.approve");
 }
 
+/** 豁免扫描阻断只限租户管理员（与审批相同的角色，plan-custom-images.md 6.1）。 */
+export function useCanWaiveScan(): boolean {
+  return useCanApproveImages();
+}
+
 /** 是否可以新建镜像：租户管理员（租户公用或任意项目），或至少管理一个项目的项目管理员（项目自用）。 */
 export function useCanCreateImage(): boolean {
   const access = useCurrentAccess();

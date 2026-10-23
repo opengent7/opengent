@@ -37,8 +37,8 @@
   "buildInfo": "Build details",
   "strippedFiles": "Files with setuid / setgid bits or file capabilities removed",
   "builtNotice": {
-    "title": "Pushed, waiting for scan and verification",
-    "description": "The image was built and pushed to a staging tag in the platform registry by digest. Vulnerability scanning, verification and publishing will appear here once available."
+    "title": "Pushed, not yet evaluated",
+    "description": "The image was pushed by digest but the scan has not been evaluated yet. Builds made before scanning was available stop here; rescan them on the Vulnerabilities tab."
   },
   "emptyRevisions": "No revisions yet",
   "emptyBuilds": {
@@ -69,7 +69,9 @@
     "baseImage": "Base image",
     "imageRef": "Image",
     "startedAt": "Started",
-    "finishedAt": "Finished"
+    "finishedAt": "Finished",
+    "scan": "Vulnerability scan",
+    "imageTag": "Debug tag"
   },
   "scope": {
     "tenant": "Tenant-wide",
@@ -222,10 +224,17 @@
     "PREPARE_FAILED": "Preparing the build context or pulling the base image failed",
     "PUBLISH_FAILED": "Pushing the image failed",
     "BUILDER_LOST": "The builder stopped responding",
-    "QUOTA_EXCEEDED": "This month's build minutes are used up",
+    "QUOTA_EXCEEDED": "Build minutes for this month are used up, or the push would exceed the image storage quota",
     "IMAGE_BASE_MODIFIED": "The result modified the base image layers",
     "IMAGE_TOO_LARGE": "The added layers exceed the size limit",
-    "BUILD_SERVICE_UNAVAILABLE": "The build service is not enabled"
+    "BUILD_SERVICE_UNAVAILABLE": "The build service is not enabled",
+    "IMAGE_CONFIG_MODIFIED": "The image changed its entrypoint, user, environment or other configuration",
+    "IMAGE_PROTECTED_PATH": "The image modified platform components or protected paths",
+    "IMAGE_USERS_MODIFIED": "The image modified platform user entries",
+    "IMAGE_SMOKE_FAILED": "Smoke check failed",
+    "IMAGE_SCAN_BLOCKED": "Blocked by the vulnerability scan",
+    "IMAGE_SCAN_FAILED": "Vulnerability scan failed",
+    "IMAGE_VERIFICATION_FAILED": "Online verification failed"
   },
   "errors": {
     "save": {
@@ -257,6 +266,194 @@
     },
     "logs": {
       "NOT_FOUND": "The build does not exist, or its log is past retention."
+    },
+    "publish": {
+      "IMAGE_APPROVAL_REQUIRED": "The revision has not been approved by a tenant admin and cannot be published.",
+      "IMAGE_NOT_READY": "The revision has no successful build that passed scanning and verification on a published Runtime version.",
+      "IMAGE_SCAN_BLOCKED": "The latest build of this revision is blocked by the vulnerability scan. Waive it, or fix and rebuild before publishing."
+    },
+    "deprecate": {
+      "INVALID_STATE": "The image is already deprecated."
+    },
+    "waive": {
+      "PERMISSION_DENIED": "The tenant image policy or the platform floor forbids waivers, or you are not a tenant admin.",
+      "INVALID_STATE": "Only builds blocked by the scan policy can be waived. Refresh to see the current state."
+    },
+    "rescan": {
+      "INVALID_STATE": "The build has no image to rescan (not pushed yet, or pruned).",
+      "CONFLICT": "A build of this revision on this Runtime version is already in progress.",
+      "BUILD_SERVICE_UNAVAILABLE": "This deployment has not enabled the image build service. Contact your platform admin."
+    },
+    "policy": {
+      "INVALID_ARGUMENT": "The image policy is looser than the platform floor. Adjust it to the floor and save again."
+    },
+    "update": {
+      "INVALID_ARGUMENT": "Invalid settings: the verification project must be able to use the image and the owner must be a member of it."
     }
+  },
+  "sourceBuild": "source {id}",
+  "strippedFilesNone": "No files needed their permission bits removed.",
+  "buildTabs": {
+    "overview": "Overview",
+    "scan": "Vulnerabilities"
+  },
+  "scan": {
+    "title": "Vulnerability scan",
+    "none": "No scan results",
+    "noneRunning": "Trivy runs in the scanning phase before the image is pushed; the report appears here when it finishes.",
+    "noneEnded": "This build has no scan results (it ended before scanning, or predates scanning). If the image was pushed you can rescan it.",
+    "scannedAt": "Scanned",
+    "db": "Vulnerability database",
+    "dbAge": "{count, plural, =0 {current on the scan day} one {# day old at scan time} other {# days old at scan time}}",
+    "dbStaleBadge": "Outdated",
+    "dbStaleTitle": "The vulnerability database is more than 7 days old",
+    "dbStale": "The scan may miss recently published vulnerabilities. Ask a platform admin to check the builders' database source, then rescan.",
+    "noJavaDB": "The builder has no Java index database; dependencies inside jar / war archives were not scanned.",
+    "policy": "Policy applied",
+    "summary": "Summary by layer and severity",
+    "layer": "Layer",
+    "layers": {
+      "added": "Added layers",
+      "base": "Base layers"
+    },
+    "layerHelp": {
+      "added": "Evaluated by policy",
+      "base": "Runtime image, shown but never blocks"
+    },
+    "blockedTitle": "{count, plural, one {# vulnerability in the added layers reaches the threshold; the build is blocked} other {# vulnerabilities in the added layers reach the threshold; the build is blocked}}",
+    "blockedHelp": "Upgrade or remove the affected packages and rebuild. If the risk is acceptable, a tenant admin can waive this build with a reason.",
+    "failedTitle": "Scan failed",
+    "failedHelp": "Scan failures (database unavailable or scanner error) cannot be waived. Fix the cause and rescan; no rebuild is needed.",
+    "viewReport": "View vulnerability report",
+    "openReport": "View the vulnerability report of build {id}"
+  },
+  "findings": {
+    "title": "Findings",
+    "count": "{count, plural, one {# finding} other {# findings}}",
+    "truncated": "The report keeps {shown} of {total} findings (highest severity and added layers first)",
+    "severity": "Severity",
+    "blocking": "Blocking",
+    "id": "ID",
+    "package": "Package",
+    "installed": "Installed",
+    "fixed": "Fixed in",
+    "noFix": "No fix",
+    "layer": "Layer",
+    "target": "Source",
+    "search": "Search ID, package or title",
+    "allSeverities": "All severities",
+    "allLayers": "All layers",
+    "fix": "Fix availability",
+    "allFixes": "All findings",
+    "fixable": "Fix available",
+    "sort": "Sort",
+    "sorts": {
+      "severity": "By severity",
+      "package": "By package",
+      "id": "By ID"
+    },
+    "empty": "No vulnerabilities found",
+    "emptyFiltered": "No findings match the filters",
+    "page": "Page {page} of {pages}"
+  },
+  "waive": {
+    "action": "Waive",
+    "title": "Waive scan block",
+    "description": "{count, plural, one {Build {id} has # vulnerability at or above the threshold in its added layers.} other {Build {id} has # vulnerabilities at or above the threshold in its added layers.}} The waiver applies to this build only and is audited; the build then continues to verification or succeeds.",
+    "reasonLabel": "Reason",
+    "reasonHelp": "Explain why these vulnerabilities are acceptable, for example the affected component never runs in instances.",
+    "submit": "Waive",
+    "done": "Scan block waived",
+    "waivedTitle": "Scan block waived",
+    "waivedBy": "Waived by {by} at {at}",
+    "disabledPlatform": "The platform floor forbids waiving scan blocks. Upgrade or remove the affected packages and rebuild.",
+    "disabledTenant": "The tenant image policy forbids waiving scan blocks. Upgrade or remove the affected packages and rebuild, or change the image policy in tenant settings.",
+    "adminOnly": "Upgrade or remove the affected packages and rebuild. Only tenant admins can waive."
+  },
+  "rescan": {
+    "action": "Rescan",
+    "title": "Rescan?",
+    "description": "Scan the pushed image of build {id} again with the builder's current vulnerability database. Nothing is rebuilt and no build minutes are used. A new build record is created and evaluated with the current policy.",
+    "queued": "Rescan queued"
+  },
+  "publish": {
+    "action": "Publish",
+    "title": "Publish revision {n}",
+    "description": "Members can then choose {name}; instances use the successful builds of revision r{n} on each Runtime version.",
+    "replaceDescription": "The published revision of {name} changes from r{current} to r{n}. Existing instances switch on their next start or rebuild (with instance support).",
+    "done": "Revision {n} published",
+    "openBuild": "Open build {id}"
+  },
+  "deprecate": {
+    "action": "Deprecate",
+    "title": "Deprecate image?",
+    "description": "{name} can no longer be chosen; instances already using it are not affected. Publishing a revision makes it available again.",
+    "done": "Image deprecated"
+  },
+  "targets": {
+    "titlePublished": "Builds of published revision r{n}",
+    "titleLatest": "Builds of latest revision r{n}",
+    "help": "Builds of the published revision on each published Runtime version and architecture. Instances only use successful builds that passed scanning and verification.",
+    "helpUnpublished": "The image is not published yet. Publish the latest revision once it has a successful build on a published Runtime version.",
+    "noRuntimes": "The platform has no published Runtime versions yet.",
+    "table": "Builds per Runtime version",
+    "latest": "Latest build",
+    "usable": "Usable build",
+    "default": "Default",
+    "notBuilt": "Not built"
+  },
+  "verification": {
+    "title": "Online verification",
+    "record": "Verification record",
+    "help": {
+      "pending": "After the scan passes, a verification instance is created from the image, self-checked and cleaned up.",
+      "skipped": "Not required: automatic rebuild, the revision was already verified, or the tenant-wide image has no verification project.",
+      "running": "The verification instance is running its self-check.",
+      "passed": "The verification instance passed its self-check and was cleaned up.",
+      "failed": "The verification instance failed its self-check; see the verification record and the build log."
+    },
+    "settingsTitle": "Online verification",
+    "settingsHelpTenant": "The first build of each revision creates a verification instance (counted against quota) with this project, owner and class, then cleans it up. Without settings, tenant-wide images skip online verification.",
+    "settingsHelpProject": "The first build of each revision creates a verification instance (counted against quota) in this project, then cleans it up. Without an owner, the user who started the build is used.",
+    "project": "Verification project",
+    "notSet": "Not set",
+    "owner": "Instance owner",
+    "ownerDefault": "User who started the build",
+    "ownerHelp": "Must be a member of the project, for example yourself.",
+    "instanceClass": "Instance class",
+    "defaultClass": "Project default class",
+    "clear": "Clear"
+  },
+  "imagePolicy": {
+    "title": "Custom image policy",
+    "description": "Approval of project images and the blocking rules of vulnerability scans. Applies to scans that finish afterwards; builds already evaluated can be rescanned.",
+    "requireApproval": "Project image revisions require approval",
+    "requireApprovalHelp": "Revisions submitted by project admins can be published only after a tenant admin approves them.",
+    "threshold": "Blocking threshold",
+    "thresholdHelp": "Vulnerabilities at or above this severity in the added layers block the build; base layer (Runtime image) findings are shown but never block.",
+    "thresholds": {
+      "LOW": "Low and above",
+      "MEDIUM": "Medium and above",
+      "HIGH": "High and above",
+      "CRITICAL": "Critical only",
+      "NONE": "Never block"
+    },
+    "unfixed": "Also block vulnerabilities without a fix",
+    "unfixedHelp": "When off, only vulnerabilities with a fixed version (solvable by upgrading) block.",
+    "waiver": "Allow waivers",
+    "waiverHelp": "Tenant admins can waive a single blocked build with a reason. Scan failures cannot be waived.",
+    "floorTitle": "Platform floor",
+    "floorHelp": "Set by super admins; the tenant policy cannot be looser:",
+    "lockedByFloor": "Required by the platform floor",
+    "belowFloor": "looser than the platform floor",
+    "effective": "Enforced:"
+  },
+  "policy": {
+    "thresholdNone": "Never block",
+    "thresholdAt": "Block {severity} and above",
+    "unfixedBlocked": "including unfixed",
+    "unfixedAllowed": "fixable only",
+    "waiverAllowed": "waivers allowed",
+    "waiverForbidden": "waivers forbidden"
   }
 }

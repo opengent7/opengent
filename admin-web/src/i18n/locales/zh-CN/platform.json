@@ -374,5 +374,37 @@
       "empty": "还没有分配",
       "emptyDescription": "分配后，租户的机器列表中会出现这台资源池机器（只读）。"
     }
+  },
+  "imageBuild": {
+    "deploymentTitle": "部署配置",
+    "deployment": "构建服务的总开关（image_build.enabled）、镜像仓库、是否只用沙箱构建机与漏洞库来源（image_build.trivy_db_repository）是部署配置，修改后重启控制面生效，见运维文档 ops-image-build.md。构建机在资源池的机器详情中设置。",
+    "limits": "限额",
+    "limitsHelp": "每次构建的资源与时间上限，租户不能提高。整次构建超时含排队后的全部步骤，不能短于构建步骤超时。",
+    "fields": {
+      "max_concurrent_per_tenant": "每租户并发构建",
+      "build_timeout_minutes": "构建步骤超时（分钟）",
+      "total_timeout_minutes": "整次构建超时（分钟）",
+      "cpu_cores": "CPU（核）",
+      "memory_gib": "内存（GiB）",
+      "disk_gib": "临时磁盘（GiB）",
+      "max_added_gib": "新增层上限（GiB）",
+      "log_mib": "日志上限（MiB）",
+      "log_retention_days": "日志保留（天）"
+    },
+    "platforms": "可构建的架构",
+    "platformsHelp": "构建按架构分别进行；需要有对应架构的构建机。",
+    "floor": "漏洞扫描的平台下限",
+    "floorHelp": "所有租户的镜像策略都不能比下限宽松；租户已有的更宽松设置在执行时按下限处理。",
+    "minSeverity": "最宽松的阻断阈值",
+    "minSeverityHelp": "租户只能选择相同或更严格的阈值；“不阻断”表示允许租户关闭阻断。",
+    "blockUnfixed": "所有租户都阻断没有修复版本的漏洞",
+    "blockUnfixedHelp": "开启后租户不能只阻断有修复版本的漏洞。",
+    "allowWaiver": "允许租户豁免扫描阻断",
+    "allowWaiverHelp": "关闭后任何租户都不能豁免被阻断的构建。",
+    "errors": {
+      "positive": "必须是正整数",
+      "totalShorter": "不能短于构建步骤超时",
+      "platforms": "至少选择一个架构"
+    }
   }
 }

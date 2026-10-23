@@ -1,11 +1,34 @@
+import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type { CustomImage, CustomImageRevision } from "~/features/custom-images/api";
+import type {
+  CustomImage,
+  CustomImageBuild,
+  CustomImageRevision,
+} from "~/features/custom-images/api";
+import { DeprecateImageButton } from "~/features/custom-images/components/PublishActions";
 import { RevisionsTab } from "~/features/custom-images/components/RevisionsTab";
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({
+    children,
+    params,
+    search,
+  }: {
+    children?: ReactNode;
+    params?: { buildId?: string };
+    search?: { tab?: string };
+  }) => (
+    <a href={`/builds/${params?.buildId ?? ""}${search?.tab ? `?tab=${search.tab}` : ""}`}>
+      {children}
+    </a>
+  ),
+}));
 
 const NOW = "2026-10-23T08:00:00Z";
 
@@ -37,31 +60,66 @@ const rev = (n: number, approval: CustomImageRevision["approval_status"]): Custo
   created_at: NOW,
 });
 
+const build = (over: Partial<CustomImageBuild>): CustomImageBuild => ({
+  id: "cib_1",
+  custom_image_id: "cim_p",
+  revision: 1,
+  runtime_version_id: "rtv_1",
+  base_image_ref: "registry.example.com/opengent/runtime@sha256:aa",
+  platform: "linux/amd64",
+  trigger: "manual",
+  status: "succeeded",
+  error_code: "",
+  error: "",
+  image_ref: "registry.example.com/t/web-tools@sha256:bb",
+  added_bytes: 1024,
+  scan_status: "passed",
+  scan_summary: {},
+  verification_status: "skipped",
+  stripped_files: [],
+  log_bytes: 0,
+  log_truncated: false,
+  created_at: NOW,
+  updated_at: NOW,
+  ...over,
+});
+
 let revisions: CustomImageRevision[];
+let builds: CustomImageBuild[];
 
 beforeEach(() => {
   revisions = [rev(1, "approved"), rev(2, "pending")];
+  builds = [];
   vi.spyOn(api.customImages, "listRevisions").mockImplementation(async () => ({
     items: revisions,
   }));
+  vi.spyOn(api.customImages, "listBuilds").mockImplementation(async () => ({ items: builds }));
+  vi.spyOn(api.runtimes, "list").mockResolvedValue({
+    items: [
+      { id: "rtv_1", version: "rt-1.4.0", status: "published", is_default: true },
+      { id: "rtv_2", version: "rt-1.5.0", status: "published", is_default: false },
+    ],
+  } as never);
 });
 
 afterEach(() => vi.restoreAllMocks());
 
-function setup(opts: { canApprove: boolean; canManage: boolean }) {
+function setup(opts: { canApprove: boolean; canManage: boolean; image?: CustomImage }) {
   const onBuild = vi.fn();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
     <QueryClientProvider client={client}>
-      <RevisionsTab tenant="acme" image={IMAGE} onBuild={onBuild} {...opts} />
+      <RevisionsTab tenant="acme" image={opts.image ?? IMAGE} onBuild={onBuild} {...opts} />
     </QueryClientProvider>,
   );
   return { onBuild };
 }
 
-const row = (n: number) => screen.getByRole("row", { name: new RegExp(`^r${n}\\b`) });
+const revisionTable = () => screen.getAllByRole("table").at(-1)!;
+const row = (n: number) =>
+  within(revisionTable()).getByRole("row", { name: new RegExp(`^r${n}\\b`) });
 
 it("lets a tenant admin approve a pending revision after confirming", async () => {
   const user = userEvent.setup();
@@ -125,4 +183,167 @@ it("is read-only for viewers who cannot manage the image", async () => {
   setup({ canApprove: false, canManage: false });
   await screen.findByText("待审批");
   expect(screen.queryByRole("button", { name: "构建" })).not.toBeInTheDocument();
+});
+
+describe("publishing", () => {
+  const apiError = (status: number, code: string, details: Record<string, unknown> = {}) =>
+    new OpenGentApiError(status, code, code, details, "req_1");
+
+  it("publishes an approved revision after confirming; pending revisions cannot be published", async () => {
+    const user = userEvent.setup();
+    const publish = vi
+      .spyOn(api.customImages, "publish")
+      .mockResolvedValue({ ...IMAGE, published_revision: 1 });
+    setup({ canApprove: true, canManage: true });
+    await screen.findByText("待审批");
+    expect(within(row(2)).queryByRole("button", { name: "发布" })).not.toBeInTheDocument();
+    await user.click(within(row(1)).getByRole("button", { name: "发布" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("发布修订 1");
+    await user.click(within(dialog).getByRole("button", { name: "发布" }));
+    await waitFor(() =>
+      expect(publish).toHaveBeenCalledWith({
+        path: { custom_image: "cim_p" },
+        body: { revision: 1 },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ["IMAGE_APPROVAL_REQUIRED", {}, "该修订还没有被租户管理员批准，不能发布。"],
+    [
+      "IMAGE_NOT_READY",
+      { build_status: "" },
+      "该修订在已发布的 Runtime 版本上还没有通过扫描与验证的成功构建。",
+    ],
+  ])("explains %s", async (code, details, message) => {
+    const user = userEvent.setup();
+    vi.spyOn(api.customImages, "publish").mockRejectedValue(apiError(409, code, details));
+    setup({ canApprove: true, canManage: true });
+    await screen.findByText("待审批");
+    await user.click(within(row(1)).getByRole("button", { name: "发布" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "发布" }));
+    expect(await within(dialog).findByText(message)).toBeVisible();
+    expect(within(dialog).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("links a scan-blocked publish to the blocking build's vulnerability tab", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.customImages, "publish").mockRejectedValue(
+      apiError(409, "IMAGE_SCAN_BLOCKED", { build_id: "cib_9", revision: 1 }),
+    );
+    setup({ canApprove: true, canManage: true });
+    await screen.findByText("待审批");
+    await user.click(within(row(1)).getByRole("button", { name: "发布" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "发布" }));
+    expect(
+      await within(dialog).findByText(
+        "该修订最近一次构建被漏洞扫描阻断。豁免或修复后重新构建再发布。",
+      ),
+    ).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "查看构建 cib_9" })).toHaveAttribute(
+      "href",
+      "/builds/cib_9?tab=scan",
+    );
+  });
+
+  it("shows the published revision's builds per Runtime version and architecture", async () => {
+    builds = [
+      build({
+        id: "cib_3",
+        status: "rejected",
+        scan_status: "blocked",
+        error_code: "IMAGE_SCAN_BLOCKED",
+      }),
+      build({ id: "cib_2" }),
+      build({ id: "cib_1", platform: "linux/arm64" }),
+      build({ id: "cib_0", revision: 2, runtime_version_id: "rtv_2" }),
+    ];
+    setup({
+      canApprove: true,
+      canManage: true,
+      image: { ...IMAGE, published_revision: 1 },
+    });
+    const table = await screen.findByRole("table", { name: "各 Runtime 版本上的构建" });
+    expect(screen.getByText("已发布修订 r1 的构建")).toBeVisible();
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringMatching(/^rt-1\.4\.0默认linux\/amd64.*未通过检查.*被阻断cib_2$/),
+      expect.stringMatching(/^rt-1\.4\.0默认linux\/arm64.*成功cib_1$/),
+      // r2 在 rt-1.5.0 上的构建不属于已发布修订。
+      "rt-1.5.0—未构建—",
+    ]);
+    // 已发布修订不再显示发布按钮。
+    expect(within(row(1)).queryByRole("button", { name: "发布" })).not.toBeInTheDocument();
+  });
+
+  it("hides publishing from viewers who cannot manage the image", async () => {
+    setup({ canApprove: false, canManage: false });
+    await screen.findByText("待审批");
+    expect(screen.queryByRole("button", { name: "发布" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("table", { name: "各 Runtime 版本上的构建" }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("deprecating", () => {
+  function renderButton(image: CustomImage) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return render(
+      <QueryClientProvider client={client}>
+        <DeprecateImageButton tenant="acme" image={image} />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("deprecates a published image after a destructive confirmation", async () => {
+    const user = userEvent.setup();
+    const deprecate = vi
+      .spyOn(api.customImages, "deprecate")
+      .mockResolvedValue({ ...IMAGE, published_revision: 1, status: "deprecated" });
+    renderButton({ ...IMAGE, published_revision: 1 });
+    await user.click(screen.getByRole("button", { name: "弃用" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("已在使用的实例不受影响");
+    await user.click(within(dialog).getByRole("button", { name: "弃用" }));
+    await waitFor(() =>
+      expect(deprecate).toHaveBeenCalledWith({ path: { custom_image: "cim_p" } }),
+    );
+  });
+
+  it("explains INVALID_STATE", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.customImages, "deprecate").mockRejectedValue(
+      new OpenGentApiError(409, "INVALID_STATE", "x"),
+    );
+    renderButton({ ...IMAGE, published_revision: 1 });
+    await user.click(screen.getByRole("button", { name: "弃用" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "弃用" }));
+    expect(await within(dialog).findByText("镜像已经是弃用状态。")).toBeVisible();
+  });
+
+  it("is hidden for unpublished or already deprecated images", () => {
+    const { unmount } = renderButton(IMAGE);
+    expect(screen.queryByRole("button", { name: "弃用" })).not.toBeInTheDocument();
+    unmount();
+    renderButton({ ...IMAGE, published_revision: 1, status: "deprecated" });
+    expect(screen.queryByRole("button", { name: "弃用" })).not.toBeInTheDocument();
+  });
+
+  it("lets a deprecated image be published again", async () => {
+    setup({
+      canApprove: true,
+      canManage: true,
+      image: { ...IMAGE, published_revision: 1, status: "deprecated" },
+    });
+    await screen.findByText("待审批");
+    expect(within(row(1)).getByRole("button", { name: "发布" })).toBeVisible();
+  });
 });

@@ -12,6 +12,12 @@ export type RenderResult = components["schemas"]["RenderCustomImageSpecResult"];
 export type SpecViolation = components["schemas"]["CustomImageSpecViolation"];
 export type BuildStatus = CustomImageBuild["status"];
 export type RuntimeVersion = components["schemas"]["RuntimeVersion"];
+export type ScanReport = components["schemas"]["CustomImageScanReport"];
+export type Vulnerability = components["schemas"]["CustomImageVulnerability"];
+export type ScanPolicy = components["schemas"]["ScanPolicy"];
+export type TenantImagePolicy = components["schemas"]["TenantImagePolicy"];
+export type TenantImagePolicyView = components["schemas"]["TenantImagePolicyView"];
+export type ImageVerification = components["schemas"]["CustomImageVerification"];
 
 export const IMAGE_SCOPES = [
   "tenant",
@@ -58,6 +64,11 @@ export const customImageKeys = {
   render: (tenant: string, specJSON: string) =>
     [...customImageKeys.all(tenant), "render", specJSON] as const,
   runtimes: (tenant: string) => [...customImageKeys.all(tenant), "runtimes"] as const,
+  scan: (tenant: string, buildId: string) =>
+    [...customImageKeys.build(tenant, buildId), "scan"] as const,
+  recentBuilds: (tenant: string, id: string) =>
+    [...customImageKeys.builds(tenant, id), "recent"] as const,
+  policy: (tenant: string) => [...customImageKeys.all(tenant), "policy"] as const,
 };
 
 /** 可见的镜像（接口不分页，按可见范围返回全部；范围与状态筛选在页面完成）。 */
@@ -116,4 +127,42 @@ export const buildRuntimesQuery = (tenant: string) =>
     queryKey: customImageKeys.runtimes(tenant),
     queryFn: async () => (await api.runtimes.list()).items.filter((r) => r.status === "published"),
     staleTime: 60_000,
+  });
+
+/**
+ * 扫描报告（全部明细，最多 3000 条）：严重级别与层的筛选、排序与分页都在页面完成，因为报告有上限且 summary 与筛选无关。
+ * 读取报告写审计，所以不轮询、不在聚焦时刷新；`version`（构建的 updated_at）变化时才重新读取。
+ */
+export const scanQuery = (tenant: string, buildId: string, version: string) =>
+  queryOptions({
+    queryKey: [...customImageKeys.scan(tenant, buildId), version],
+    queryFn: () => api.customImages.getBuildScan({ path: { build: buildId } }),
+    staleTime: Infinity,
+  });
+
+const RECENT_BUILDS = 200;
+
+/**
+ * 最近的构建（一页 200 条，新的在前），用于"已发布修订在各 Runtime 版本 / 架构上的构建"。接口没有按修订或 Runtime 筛选，
+ * 也没有各 Runtime 上的构建状态汇总，所以在页面里从最近的构建中计算。
+ */
+export const recentBuildsQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: customImageKeys.recentBuilds(tenant, id),
+    queryFn: async () =>
+      (
+        await api.customImages.listBuilds({
+          path: { custom_image: id },
+          query: { page_size: RECENT_BUILDS },
+        })
+      ).items,
+    refetchInterval: (q) =>
+      q.state.data?.some((b) => buildInProgress(b.status)) ? POLL_MS : false,
+  });
+
+/** 租户镜像策略（租户管理员可读写，项目管理员可读），含平台下限与叠加后的有效策略。 */
+export const imagePolicyQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: customImageKeys.policy(tenant),
+    queryFn: () => api.tenants.getImagePolicy({ path: { tenant } }),
   });
