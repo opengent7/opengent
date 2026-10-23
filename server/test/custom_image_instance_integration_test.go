@@ -26,6 +26,8 @@ import (
 type imageFixture struct {
 	t  *testing.T
 	lp *lifecyclePlatform
+	// discarded 记录 discard 删除的实例（非空时），waitDiscarded 等它们清除完成。
+	discarded *[]string
 }
 
 func (f imageFixture) exec(sql string, args ...any) {
@@ -73,12 +75,38 @@ func (f imageFixture) create(token, project string, body map[string]any) respons
 	return f.lp.c.do(http.MethodPost, "/instances", b, bearer(token), tenantHeader(f.lp.w.slugA))
 }
 
-// discard 等实例运行后立即删除，释放模拟节点的容量（只检查解析结果的实例）。
+// discard 等实例运行后立即删除，释放模拟节点的容量（只检查解析结果的实例）。立即删除是异步的：计算资源释放后实例为
+// delete_pending，清除任务随后转为 deleting → purged，此前实例仍出现在列表中（spec-instance-state-machine.md"删除"）；
+// 依赖列表结果的断言之前用 waitDiscarded 等清除完成。
 func (f imageFixture) discard(r response) {
 	f.t.Helper()
 	id := instOf(r)["id"].(string)
 	f.lp.waitState(f.t, id, "running")
 	expect(f.t, f.lp.c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(f.lp.w.adminA), tenantHeader(f.lp.w.slugA)), http.StatusAccepted, "")
+	if f.discarded != nil {
+		*f.discarded = append(*f.discarded, id)
+	}
+}
+
+// waitDiscarded 等 discard 删除的实例全部清除（详情返回 404）。清除任务在释放计算资源的操作结束前会推迟（River snooze
+// 10 秒），所以立即删除通常要十几秒才完成。
+func (f imageFixture) waitDiscarded() {
+	f.t.Helper()
+	for _, id := range *f.discarded {
+		var last response
+		deadline := time.Now().Add(90 * time.Second)
+		for {
+			last = f.lp.instance(f.lp.w.adminA, id)
+			if last.status == http.StatusNotFound {
+				break
+			}
+			if time.Now().After(deadline) {
+				f.t.Fatalf("discarded instance %s was not purged: %d %v", id, last.status, last.body)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	*f.discarded = nil
 }
 
 func (f imageFixture) lastEnsureImage(node *fakeNode) string {
@@ -114,7 +142,7 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	hA := tenantHeader(w.slugA)
-	f := imageFixture{t: t, lp: lp}
+	f := imageFixture{t: t, lp: lp, discarded: new([]string)}
 	rtA := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	node, target, _ := lp.setupFakeNode(t)
 	raiseQuota(t, lp)
@@ -276,6 +304,8 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 	require.Equal(t, ref3, f.lastEnsureImage(node))
 
 	// --- 实例列表按镜像筛选（第 81 项）：当前使用该镜像或有换到该镜像的待生效变更；范围与实例列表相同；其他租户的镜像 404。
+	// 立即删除的实例在清除完成前仍在列表中（delete_pending / deleting），先等它们清除。
+	f.waitDiscarded()
 	f.exec(`UPDATE agent_instances SET pending_image = jsonb_build_object('custom_image_id', $2::text) WHERE id = $1`, id, img2)
 	byImage := func(token, image, scope string, h opt) response {
 		t.Helper()

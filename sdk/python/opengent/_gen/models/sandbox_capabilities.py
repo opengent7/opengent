@@ -28,7 +28,8 @@ class SandboxCapabilities:
             custom_image (bool): 能否运行租户的自定义镜像（以平台签发的凭据拉取平台仓库中的镜像）。沙箱驱动（M7-8）：`vercel`（控制面拉取后推送到租户的 Vercel Container
                 Registry）、`daytona`（平台仓库登记为组织的镜像仓库）、`e2b`（模板构建请求带仓库凭据，CubeSandbox 同）、`opensandbox`（创建请求的 `image.auth`）为
                 true；使用自定义镜像的实例只调度到为 true 且架构相同（linux/amd64）的目标
-            max_run_seconds (int): 平台的单次运行上限（秒），0 表示不限
+            max_run_seconds (int): 平台的单次运行上限（秒），0 表示不限。`e2b` 按目标计算：`options.session_cap`，省略时 `saas` 为部署配置
+                `sandbox.e2b_session_cap`（默认 24 小时）、`self-hosted` 为 0；驱动列表中的默认能力按自托管计算（0）。`vercel` 为 24 小时
      """
 
     persistence: SandboxCapabilitiesPersistence

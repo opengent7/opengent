@@ -294,7 +294,13 @@
       "region": "Platform region",
       "vercelHelp": "The access token covers the whole team; create a dedicated team and project for OpenGent.",
       "daytonaHelp": "Leave empty to use the organization's default region.",
-      "daytonaRequirements": "The Daytona organization must be Tier 3 or above (Tier 1 / 2 network restrictions keep sandboxes from reaching the platform); the API key needs write / delete:sandboxes and write / delete:snapshots, plus write:registries for custom images. Each instance can use at most 4 vCPU / 8 GiB / 10 GiB disk; classes with larger disks (such as the default standard-2c4g, 20 GiB) are not scheduled here. Daytona must be able to pull the Runtime image publicly (linux/amd64)."
+      "daytonaRequirements": "The Daytona organization must be Tier 3 or above (Tier 1 / 2 network restrictions keep sandboxes from reaching the platform); the API key needs write / delete:sandboxes and write / delete:snapshots, plus write:registries for custom images. Each instance can use at most 4 vCPU / 8 GiB / 10 GiB disk; classes with larger disks (such as the default standard-2c4g, 20 GiB) are not scheduled here. Daytona must be able to pull the Runtime image publicly (linux/amd64).",
+      "session_cap": "Session limit",
+      "sessionCapHelp": {
+        "saas": "Optional. E2B Cloud limits how long a sandbox runs depending on the plan (leave empty for the deployment default, usually 24h for Pro; enter 1h for Base). Instances are restarted while idle before the limit. 0 means no limit. Cannot be changed after creation.",
+        "selfHosted": "Optional. Self-hosted E2B Embed and CubeSandbox have no run limit by default, so no planned restarts happen; set one (for example 6h) only if your platform enforces it. Cannot be changed after creation."
+      },
+      "sessionCapInvalid": "Enter 0, or hours / minutes such as 24h, 90m or 1h30m."
     },
     "hibernate": "Hibernation",
     "hibernates": {
@@ -309,6 +315,7 @@
     },
     "maxRun": "Session limit",
     "maxRunValue": "{hours} h",
+    "maxRunNone": "No limit (no planned restarts)",
     "limits": "Per-instance limits",
     "noLimits": "None",
     "customImage": "Custom images",

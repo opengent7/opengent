@@ -428,7 +428,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	osb := &opensandbox.Driver{Allow: allow}
 	// E2B 协议（M2 U7，E2B Embed 上通过一致性测试）：模板构建状态记录到目标上。
-	// SessionCap：E2B Pro 的连续运行上限（默认 24 小时，0 表示平台不限），上限前由控制器计划内重启（M7-5）。
+	// SessionCap：E2B 云（hosting=saas）目标的连续运行上限（默认 24 小时 = Pro，0 表示不限），上限前由控制器计划内重启
+	// （M7-5）。自托管目标默认不限，目标的 session_cap 选项覆盖两者（用户待确认第 136 项）。
 	e2bd := &e2b.Driver{Allow: allow, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress, SessionCap: cfg.Sandbox.E2BSessionCap}
 	// Daytona Cloud（M7-3）：snapshot 准备状态记录到目标上；只允许 SaaS，套餐开放 SaaS 沙箱后才能接入。真实账号上的一致性
 	// 测试待运行（plan-m7-sandbox-drivers.md "M7-3 实施记录"）。
@@ -593,6 +594,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		IdleWindow: cfg.Sandbox.SessionRestartWindow, ForceMargin: cfg.Sandbox.SessionForceMargin,
 		IdleQuiet: cfg.Sandbox.SessionIdleQuiet, Jitter: cfg.Sandbox.SessionRestartJitter,
 	}
+	// e2b 目标的 session_cap 必须长于重启窗口（与部署配置 sandbox.e2b_session_cap 的校验相同）。
+	targets.SetSessionRestartWindow(sessionPolicy.IdleWindow)
 	sandboxSessions := service.NewSandboxSessionService(db, lc.Queue, lc.Sandboxes, lc.Controller, rec, notifier,
 		service.SandboxSessionOptions{Policy: sessionPolicy, MaxRestarts: cfg.Sandbox.SessionMaxRestarts}, logger.With("component", "sandbox-session"))
 	lc.Controller.SetSandboxSessionSweeper(sandboxSessions)

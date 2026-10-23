@@ -9944,7 +9944,7 @@ type SandboxCapabilities struct {
 	// Hosting `self-hosted` / `saas`；驱动没有默认托管方式时为空
 	Hosting string `json:"hosting"`
 
-	// MaxRunSeconds 平台的单次运行上限（秒），0 表示不限
+	// MaxRunSeconds 平台的单次运行上限（秒），0 表示不限。`e2b` 按目标计算：`options.session_cap`，省略时 `saas` 为部署配置 `sandbox.e2b_session_cap`（默认 24 小时）、`self-hosted` 为 0；驱动列表中的默认能力按自托管计算（0）。`vercel` 为 24 小时
 	MaxRunSeconds int64 `json:"max_run_seconds"`
 
 	// Persistence 停止后数据保存在哪里：持久卷、平台暂停、平台快照
@@ -10081,7 +10081,8 @@ type SandboxTargetConfig struct {
 	MaxConcurrency int                   `json:"max_concurrency"`
 
 	// Options 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
-	// - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+	// - `opensandbox`：没有选项（省略或空对象）。
+	// - `e2b`：`session_cap` 可选（单次运行上限，见该字段）。
 	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
 	// - `daytona`：`region` 可选（为空时使用组织默认区域）。
 	// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
@@ -10137,7 +10138,8 @@ type SandboxTargetInput struct {
 	MaxConcurrency int `json:"max_concurrency"`
 
 	// Options 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
-	// - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+	// - `opensandbox`：没有选项（省略或空对象）。
+	// - `e2b`：`session_cap` 可选（单次运行上限，见该字段）。
 	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
 	// - `daytona`：`region` 可选（为空时使用组织默认区域）。
 	// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
@@ -10163,7 +10165,8 @@ type SandboxTargetInputEgressPolicy string
 type SandboxTargetInputHosting string
 
 // SandboxTargetOptions 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
-// - `opensandbox`、`e2b`：没有选项（省略或空对象）。
+// - `opensandbox`：没有选项（省略或空对象）。
+// - `e2b`：`session_cap` 可选（单次运行上限，见该字段）。
 // - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
 // - `daytona`：`region` 可选（为空时使用组织默认区域）。
 // 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
@@ -10173,6 +10176,9 @@ type SandboxTargetOptions struct {
 
 	// Region `daytona`：Daytona 区域（例如 `us`、`eu`）；`vercel`：Vercel 区域（例如 `iad1`、`fra1`）
 	Region *string `json:"region,omitempty"`
+
+	// SessionCap `e2b`：一次运行（从创建或恢复起）的上限，Go 时长（例如 `24h`、`90m`、`1h30m`），`0` 表示不限；非 0 时在 1 分钟到 720 小时之间，且必须长于部署的计划内重启窗口（`sandbox.session_restart_window`，默认 30 分钟），否则返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。省略时按托管方式：`saas`（E2B 云）为部署配置 `sandbox.e2b_session_cap`（默认 24 小时，E2B Pro），`self-hosted`（E2B Embed、CubeSandbox 等）不限。有上限的目标在上限前计划内重启运行中的实例；生效值见 `capabilities.max_run_seconds`
+	SessionCap *string `json:"session_cap,omitempty"`
 
 	// TeamId `vercel`：Vercel team ID
 	TeamId *string `json:"team_id,omitempty"`

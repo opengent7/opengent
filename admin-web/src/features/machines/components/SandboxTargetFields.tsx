@@ -34,6 +34,8 @@ export type SandboxInput = {
   projectId: string;
   /** 平台区域（可选）：Daytona 区域、Vercel 区域。 */
   platformRegion: string;
+  /** E2B 的单次运行上限（可选，Go 时长如 24h / 90m，0 为不限；为空时按托管方式，第 136 项）。 */
+  sessionCap: string;
 };
 
 export const emptySandboxInput: SandboxInput = {
@@ -50,10 +52,14 @@ export const emptySandboxInput: SandboxInput = {
   teamId: "",
   projectId: "",
   platformRegion: "",
+  sessionCap: "",
 };
 
 /** 驱动选项值允许的字符（与服务端一致：1–100 个字母、数字、_ . -）。 */
 const optionPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+
+/** E2B 单次运行上限的写法：0，或小时 / 分钟（24h、90m、1h30m）。范围与"长于重启窗口"由服务端校验。 */
+const sessionCapPattern = /^(0|\d+h(\d+m)?|\d+m)$/;
 
 /** SaaS 驱动的平台 API 默认地址与数据处理方（选择驱动时只填入空字段，管理员可以修改）。 */
 const saasDefaults: Partial<Record<Driver["driver"], { endpoint: string; dataProcessor: string }>> =
@@ -103,6 +109,9 @@ export function sandboxInputValid(v: SandboxInput): boolean {
   if (v.driver === "daytona" && v.platformRegion !== "" && !optionPattern.test(v.platformRegion)) {
     return false;
   }
+  if (v.driver === "e2b" && v.sessionCap !== "" && !sessionCapPattern.test(v.sessionCap)) {
+    return false;
+  }
   return (
     v.hosting !== "saas" ||
     (v.region.trim() !== "" && v.dataProcessor.trim() !== "" && v.acknowledged)
@@ -122,6 +131,9 @@ export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTarg
     ...(v.driver === "vercel" ? { options: vercelOptions(v) } : {}),
     ...(v.driver === "daytona" && v.platformRegion !== ""
       ? { options: { region: v.platformRegion } }
+      : {}),
+    ...(v.driver === "e2b" && v.sessionCap !== ""
+      ? { options: { session_cap: v.sessionCap } }
       : {}),
     ...(v.hosting === "saas"
       ? {
@@ -243,6 +255,28 @@ export function SandboxTargetFields({
             onChange={(e) => set({ sandboxUrl: e.target.value.trim() })}
           />
           <FieldDescription>{t("sandbox.sandboxUrlHelp")}</FieldDescription>
+        </Field>
+      ) : null}
+      {value.driver === "e2b" ? (
+        <Field>
+          <FieldLabel htmlFor="sandbox-session-cap">{t("sandbox.options.session_cap")}</FieldLabel>
+          <Input
+            id="sandbox-session-cap"
+            className="w-32 font-mono"
+            placeholder={value.hosting === "saas" ? "24h" : "0"}
+            value={value.sessionCap}
+            onChange={(e) => set({ sessionCap: e.target.value.trim() })}
+          />
+          <FieldDescription>
+            {t(
+              value.hosting === "saas"
+                ? "sandbox.options.sessionCapHelp.saas"
+                : "sandbox.options.sessionCapHelp.selfHosted",
+            )}
+          </FieldDescription>
+          {value.sessionCap !== "" && !sessionCapPattern.test(value.sessionCap) ? (
+            <FieldError>{t("sandbox.options.sessionCapInvalid")}</FieldError>
+          ) : null}
         </Field>
       ) : null}
       {value.driver === "vercel" ? <VercelTargetOptions value={value} onChange={set} /> : null}

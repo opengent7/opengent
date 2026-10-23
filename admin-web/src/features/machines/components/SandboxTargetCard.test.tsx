@@ -204,6 +204,66 @@ it("shows no limits and the pause label for existing drivers", () => {
   expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.unsupported"))).toBeVisible();
 });
 
+it("shows that a self-hosted E2B target has no session limit (item 136)", () => {
+  const target = {
+    id: "tgt_embed",
+    name: "embed",
+    type: "sandbox",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-10-24T00:00:00Z",
+    sandbox: {
+      driver: "e2b",
+      hosting: "self-hosted",
+      endpoint: "http://10.0.0.5:3000",
+      region: "",
+      data_processor: "",
+      max_concurrency: 5,
+      running_instances: 0,
+      key_last4: "abcd",
+      egress_policy: "sandbox",
+      platform_entry: "direct",
+      relay_available: false,
+      instances_on_other_entry: 0,
+      options: {},
+      egress_mode: "tunnel",
+      egress_modes: ["tunnel"],
+      egress_pending: 0,
+      capabilities: {
+        persistence: "pause",
+        hibernate: "pause",
+        egress: "tunnel",
+        hosting: "self-hosted",
+        user_isolation: true,
+        custom_image: true,
+        max_run_seconds: 0,
+      },
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+    },
+  } as Target;
+  const { unmount } = wrap(<SandboxTargetCard tenant="acme" target={target} />);
+  expect(screen.getByText(i18n.t("machines:sandbox.maxRun"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.maxRunNone"))).toBeVisible();
+  unmount();
+  const capped = {
+    ...target,
+    sandbox: {
+      ...target.sandbox!,
+      options: { session_cap: "6h" },
+      capabilities: { ...target.sandbox!.capabilities, max_run_seconds: 6 * 3600 },
+    },
+  } as Target;
+  wrap(<SandboxTargetCard tenant="acme" target={capped} />);
+  expect(screen.getByText(i18n.t("machines:sandbox.maxRunValue", { hours: 6 }))).toBeVisible();
+});
+
 it("explains Daytona check failures and warnings by their codes (M7-3)", () => {
   const { unmount } = wrap(
     <SandboxCheckResult

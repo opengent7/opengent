@@ -219,6 +219,10 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 	return err
 }
 
+// SetSessionRestartWindow 设置计划内重启的窗口（部署配置 sandbox.session_restart_window，M7-5）：e2b 目标的 session_cap
+// 非 0 时必须长于它，否则实例每次运行一开始就进入重启窗口。未设置时只做 domain 的格式校验。
+func (s *TargetService) SetSessionRestartWindow(d time.Duration) { s.sessionWindow = d }
+
 // validateSandboxInput 校验沙箱目标配置并确认驱动可用。
 func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
 	if in == nil {
@@ -229,6 +233,12 @@ func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
 			return invalidArgument("sandbox.options", err)
 		}
 		return invalidArgument("sandbox", err)
+	}
+	if v := in.Options[domain.SandboxOptionSessionCap]; v != "" {
+		if c, _ := domain.ParseSandboxSessionCap(v); c > 0 && c <= s.sessionWindow {
+			return invalidArgument("sandbox.options", fmt.Errorf("%w: option %s must be 0 (no cap) or longer than the planned restart window %s",
+				domain.ErrInvalidSandboxOptions, domain.SandboxOptionSessionCap, s.sessionWindow))
+		}
 	}
 	if _, ok := s.sandboxDrivers[in.Driver]; !ok {
 		return invalidArgument("sandbox.driver", fmt.Errorf("driver %s is not available on this platform", in.Driver))

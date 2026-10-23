@@ -47,6 +47,8 @@ type fakeE2B struct {
 	// buildStarts 是模板构建的启动请求（M7-8：fromImageRegistry）；deleted 是删除的模板 ID。
 	buildStarts []map[string]any
 	deleted     []string
+	// lists 是列表接口（GET /v2/sandboxes）的调用次数。
+	lists int
 }
 
 func (f *fakeE2B) clock() time.Time {
@@ -117,6 +119,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case p == "/v2/sandboxes" && r.Method == http.MethodGet:
+		f.lists++
 		want := strings.TrimPrefix(r.URL.Query().Get("metadata"), metaInstance+"=")
 		var states []string
 		for _, v := range r.URL.Query()["state"] {
@@ -440,21 +443,22 @@ func TestRenewOnlyRunning(t *testing.T) {
 	assert.Len(t, f.renewed, 1, "a paused sandbox is not renewed")
 }
 
-// TestSessionDeadline 覆盖 M7-5 的会话上限：运行中的沙箱为 startedAt + SessionCap，恢复后从恢复时间重新计算；暂停、
-// 不存在或没有配置上限时不报告。
+// TestSessionDeadline 覆盖 M7-5 的会话上限：运行中的沙箱为 startedAt + 目标的上限，恢复后从恢复时间重新计算；暂停、
+// 不存在或没有上限时不报告。
 func TestSessionDeadline(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()
 	now := time.Date(2026, 10, 24, 8, 0, 0, 0, time.UTC)
 	f.now = func() time.Time { return now }
 	inst := provider.Instance{ID: "ins_a"}
+	tgt.Hosting = provider.HostingSaaS
 	_, ok, err := d.SessionDeadline(ctx, tgt, inst)
 	require.NoError(t, err)
 	assert.False(t, ok, "no cap configured")
-	assert.Zero(t, d.Capabilities().MaxRun)
+	assert.Zero(t, sandbox.CapabilitiesFor(d, tgt).MaxRun)
 
 	d.SessionCap = 24 * time.Hour
-	assert.Equal(t, 24*time.Hour, d.Capabilities().MaxRun)
+	assert.Equal(t, 24*time.Hour, sandbox.CapabilitiesFor(d, tgt).MaxRun)
 	_, ok, err = d.SessionDeadline(ctx, tgt, inst)
 	require.NoError(t, err)
 	assert.False(t, ok, "no sandbox")
@@ -475,6 +479,56 @@ func TestSessionDeadline(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, now.Add(24*time.Hour), deadline, "resuming starts a new session")
 	assert.Len(t, f.created, 1, "reading the deadline never creates or resumes a sandbox")
+
+	// 同一沙箱：目标选项覆盖部署默认值；自托管目标默认不限，也不访问平台。
+	tgt.Options = map[string]string{OptionSessionCap: "1h"}
+	deadline, ok, err = d.SessionDeadline(ctx, tgt, inst)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, now.Add(time.Hour), deadline, "the target's session_cap overrides the deployment default")
+	tgt.Options = nil
+	tgt.Hosting = provider.HostingSelfHosted
+	f.mu.Lock()
+	lists := f.lists
+	f.mu.Unlock()
+	_, ok, err = d.SessionDeadline(ctx, tgt, inst)
+	require.NoError(t, err)
+	assert.False(t, ok, "self-hosted E2B has no session cap by default")
+	f.mu.Lock()
+	assert.Equal(t, lists, f.lists, "an uncapped target is not read from the platform")
+	f.mu.Unlock()
+	tgt.Options = map[string]string{OptionSessionCap: "6h"}
+	deadline, ok, err = d.SessionDeadline(ctx, tgt, inst)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, now.Add(6*time.Hour), deadline, "a self-hosted target can set its own cap")
+}
+
+// TestMaxRunFor 覆盖第 136 项：单次运行上限只默认用于 E2B 云（部署配置 sandbox.e2b_session_cap）；自托管（E2B Embed、
+// CubeSandbox）默认不限；目标的 session_cap 选项覆盖两者（0 为不限）。机器详情的能力与驱动的默认能力随之计算。
+func TestMaxRunFor(t *testing.T) {
+	d := &Driver{SessionCap: 24 * time.Hour}
+	for _, tc := range []struct {
+		name    string
+		hosting string
+		opts    map[string]string
+		want    time.Duration
+	}{
+		{"saas uses the deployment default", provider.HostingSaaS, nil, 24 * time.Hour},
+		{"self-hosted has no cap by default", provider.HostingSelfHosted, nil, 0},
+		{"no hosting is the driver default (self-hosted)", "", nil, 0},
+		{"saas override", provider.HostingSaaS, map[string]string{OptionSessionCap: "1h"}, time.Hour},
+		{"saas override to no cap", provider.HostingSaaS, map[string]string{OptionSessionCap: "0"}, 0},
+		{"self-hosted override", provider.HostingSelfHosted, map[string]string{OptionSessionCap: "90m"}, 90 * time.Minute},
+		{"invalid stored value falls back to the hosting default", provider.HostingSaaS, map[string]string{OptionSessionCap: "x"}, 24 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tgt := sandbox.Target{Driver: "e2b", Hosting: tc.hosting, Options: tc.opts}
+			assert.Equal(t, tc.want, sandbox.CapabilitiesFor(d, tgt).MaxRun)
+		})
+	}
+	assert.Zero(t, d.Capabilities().MaxRun, "the driver default hosting is self-hosted")
+	assert.Zero(t, sandbox.CapabilitiesFor(&Driver{}, sandbox.Target{Hosting: provider.HostingSaaS}).MaxRun, "e2b_session_cap=0 disables the saas default")
 }
 
 func TestDelete(t *testing.T) {

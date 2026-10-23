@@ -76,6 +76,8 @@ type TargetService struct {
 	lookupHost func(ctx context.Context, host string) ([]netip.Addr, error)
 	// egress 翻译沙箱目标的原生出站策略（M7-6；为空时不能选择 egress_mode=platform）。
 	egress EgressTranslator
+	// sessionWindow 是计划内重启的窗口（sandbox.session_restart_window）：目标的 session_cap 非 0 时必须长于它。
+	sessionWindow time.Duration
 }
 
 // NewTargetService 创建 TargetService。

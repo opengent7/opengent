@@ -116,6 +116,20 @@ func (stopNoDeliver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{Hibernate: provider.HibernateStop}
 }
 
+// runLimitDriver 的单次运行上限随目标的托管方式变化（RunLimiter，第 136 项）：只有 SaaS 有上限。
+type runLimitDriver struct{ plainDriver }
+
+func (runLimitDriver) Capabilities() provider.Capabilities {
+	return provider.Capabilities{Hosting: provider.HostingSelfHosted, MaxRun: time.Hour}
+}
+
+func (runLimitDriver) MaxRunFor(t Target) time.Duration {
+	if t.Hosting == provider.HostingSaaS {
+		return 24 * time.Hour
+	}
+	return 0
+}
+
 func TestCapabilitiesFor(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -147,6 +161,22 @@ func TestCapabilitiesFor(t *testing.T) {
 				Persistence: provider.PersistenceSnapshot, Hibernate: provider.HibernateStop, Access: provider.AccessInstanceTunnel,
 				Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSaaS, MaxRun: 24 * time.Hour,
 				UserIsolation: true,
+			},
+		},
+		{
+			"a run limiter sets the target's cap: saas", &runLimitDriver{},
+			Target{Hosting: provider.HostingSaaS},
+			provider.Capabilities{
+				Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
+				Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSaaS, MaxRun: 24 * time.Hour,
+			},
+		},
+		{
+			"a run limiter sees the driver's default hosting", &runLimitDriver{},
+			Target{},
+			provider.Capabilities{
+				Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
+				Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSelfHosted,
 			},
 		},
 	} {
