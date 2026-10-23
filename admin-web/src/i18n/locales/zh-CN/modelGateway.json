@@ -23,6 +23,11 @@
     "gemini": "Gemini",
     "openai_compatible": "OpenAI 兼容"
   },
+  "conversion": {
+    "opengent": "由 OpenGent 转换",
+    "backend": "由后端转换",
+    "help": "Agent 使用的协议与路由成员登记的协议不同时，由 OpenGent 在内存中转换（默认），或把 Agent 的请求原样发给外部后端、由后端转换；后端未声明支持 Agent 的协议时回退为 OpenGent 转换。用量按后端实际返回的协议读取。"
+  },
   "protocols": {
     "anthropic": "Anthropic Messages",
     "chat": "Chat Completions",
@@ -92,7 +97,8 @@
       "managementUrl": "管理地址",
       "managementKey": "管理凭据",
       "scopeRef": "隔离范围",
-      "backendVersion": "后端版本"
+      "backendVersion": "后端版本",
+      "conversion": "协议转换由谁执行"
     }
   },
   "connectionTest": {

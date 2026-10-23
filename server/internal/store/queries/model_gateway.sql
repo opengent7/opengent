@@ -17,14 +17,15 @@ SELECT * FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDAT
 INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider,
                                      upstream_base_url, backend_version, inference_base_url, inference_secret_id,
                                      management_base_url, management_secret_id, external_scope_ref, status,
-                                     allowed_project_ids, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                                     allowed_project_ids, created_by, conversion)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 RETURNING *;
 
 -- name: UpdateModelGatewayProvider :one
 -- 整体写入合并后的可变字段（service 先合并再校验字段组合）。plugin_key、provider_kind、upstream_provider 不可修改。
 UPDATE model_gateway_providers
 SET name = sqlc.arg('name'),
+    conversion = sqlc.arg('conversion'),
     upstream_base_url = sqlc.arg('upstream_base_url'),
     backend_version = sqlc.arg('backend_version'),
     inference_base_url = sqlc.arg('inference_base_url'),

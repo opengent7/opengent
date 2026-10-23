@@ -1,8 +1,8 @@
 # 模型网关
 
 > 状态：有效
-> 最后核对：2026-10-23（成员自定义的 ACCESS_TOKEN 照常注入，只拦截平台下发的同名变量；同日LLM 用量费用对各可见角色返回、报表分页）。此前 2026-10-22（租户策略开启时只走模型网关、无路由组不下发模型与 `no_model_route` 警告；同日三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日模型发现 `…/upstream-models`；同日连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
-> 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/config/config.go、server/internal/service/model_route.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/service/model_gateway_instance.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/domain/model_gateway.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/runtimeagent/model.go、server/api/openapi.yaml、admin-web/src/features/model-gateway/、admin-web/src/features/usage/、deploy/helm/opengent/、deploy/compose/docker-compose.yml、server/internal/gateway/modelgateway_probe.go、server/internal/gateway/modelgateway_probe_client.go
+> 最后核对：2026-10-23（外部连接的协议转换位置（`conversion`）；同日成员自定义的 ACCESS_TOKEN 照常注入，只拦截平台下发的同名变量；同日LLM 用量费用对各可见角色返回、报表分页）。此前 2026-10-22（租户策略开启时只走模型网关、无路由组不下发模型与 `no_model_route` 警告；同日三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日模型发现 `…/upstream-models`；同日连接测试 `:test`；同日T3 模型网关能力变量与标题生成模型归一化；同日基线提交 8a6a8a8；M6 L 阶段 0–4 与阶段 5 的 Admin Web、Helm 配置项与发布检查）
+> 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/config/config.go、server/internal/service/model_route.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/service/model_gateway_instance.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/domain/model_gateway.go、server/internal/domain/llm_cost.go、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/runtimeagent/model.go、server/api/openapi.yaml、admin-web/src/features/model-gateway/、admin-web/src/features/usage/、deploy/helm/opengent/、deploy/compose/docker-compose.yml、server/internal/gateway/modelgateway_probe.go、server/internal/gateway/modelgateway_probe_client.go、server/internal/store/migrations/20261023110000_model_gateway_conversion.sql
 
 模型网关让实例内的 Agent 经租户发布的**路由组**使用模型：成员不持有任何上游 Key，Gateway 按对外模型名解析路由、在自有内核与外部后端之间失败切换，并按请求记账。实施方案与剩余工作见 [plan-model-gateway-plugins.md](../design/plan-model-gateway-plugins.md)；决策见 D-057、D-059、D-076、D-077、D-078。单连接的凭据代换（`/p/`）见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)，账本口径见 [spec-usage-metering.md](spec-usage-metering.md#模型请求)，管理员操作见 [guide-admin-tenant.md](guide-admin-tenant.md#模型网关与模型路由组)。
 
@@ -11,6 +11,7 @@
 - **插件挂在代换监听上（D-077）。** 模型网关编入 `cmd/gateway`，与 `/p/` 共用代换端点的监听（`tunnel.credential_listen_addr`，Helm / Compose 端口 8446）、mTLS（只接受实例证书）、`secrets.master_key` 与按实例限流（两者合计每分钟 600 次）。不新增进程。部署开关 `model_gateway.enabled` 默认关闭：关闭时 `/m/` 下任何路径都返回与未知路径相同的 `404`，不鉴权、不记账。
 - **`/p/` 与 `/m/`。** `/p/{供应商 ID}/…` 是单连接代换：按供应商 ID 写入真实 Key 后直通，不读正文、无路由与 Token。`/m/{protocol}/…` 是模型网关：`protocol` 为 `anthropic`（Anthropic Messages，`v1/messages`）、`chat`（Chat Completions，`v1/chat/completions`）或 `responses`（OpenAI Responses，`v1/responses`），其他取值 `404`。
 - **正文边界（D-076、D-078）。** 只在 `/m/` 路径、只在本请求的内存中读取与改写正文：`modelgateway/meter` 提取白名单元数据（请求的 `model`、`stream`；响应的 `id`、`model`、`usage`、终止原因），`modelgateway/translate` 做跨协议转换，会话粘连只保存会话前缀的 SHA-256 摘要。正文与由正文派生的内容不进入日志、事件、错误、审计与账本。
+
 - **调用方身份。** 实例流量的身份是实例证书（D-077），实例内只有占位凭据，不签发虚拟 Key；虚拟 Key 留给实例外调用方（P1，未实现）。
 - **插件。** `modelgateway.Plugin` 按连接的 `plugin_key` 注册（`app/gateway.go`）：自有内核 `opengent`（`modelgateway/native`，基于 Magpie fork，来源与同步记录见 `server/internal/modelgateway/UPSTREAM.md`）与三个外部 connector `cliproxyapi`、`new-api`、`sub2api`（`modelgateway/connector/*`，进程内实现，不另起 worker）。插件目录、签名校验与按租户启停尚未实现，连接直接以 `plugin_key` 选择插件。
 
@@ -24,13 +25,27 @@ flowchart LR
   GW --> L[(llm_attempts / llm_usage_events)]
 ```
 
+## 协议转换
+
+客户端协议（`/m/{protocol}/` 的协议段，即 Agent 使用的协议）与路由成员登记的协议不同时需要转换。由谁转换按连接的 `conversion` 决定（产品决策 2026-10-22）：
+
+| `conversion` | 适用连接 | 行为 |
+| --- | --- | --- |
+| `opengent`（默认） | 自有内核（固定）与外部连接 | 按成员协议调用上游，`modelgateway/translate` 在本次请求的内存中转换请求与回复（D-078），转换时总是向上游请求流式 |
+| `backend` | 只限外部连接（`cliproxyapi` / `new-api` / `sub2api`） | connector manifest 的 `supported_protocols` 含客户端协议时，把客户端协议的请求原样（只改写 `model` 为后端模型）发到后端对应的推理路径，由后端转换；不经 `translate`，流式与否按客户端请求 |
+
+- 三个 connector 当前都声明 Chat Completions、Responses 与 Anthropic Messages，因此 `backend` 时三种客户端协议都直通。manifest 不含客户端协议时不跳过该候选：回退为 `opengent`（按成员协议转换），并记一条 Debug 日志（连接、插件、客户端协议与成员协议，不含正文）。
+- 用量按实际上游协议读取：`meter` 以发给后端的协议（直通时即客户端协议）解析回复，只取 D-076 白名单字段；账本、尝试、失败切换与粘连规则不变。
+- 自有内核不能设为 `backend`（API 返回 `400 INVALID_ARGUMENT`，数据库 CHECK 约束兜底）。修改 `conversion` 写审计，下一次请求即生效（每次请求查库），不需要重新发布路由组。
+- 实例可用的模型列表仍按"成员协议与客户端协议相同或可转换"计算；三种协议两两可转换，两种设置下结果相同。
+
 ## 数据模型
 
 表结构以迁移 `20261021180000_model_gateway.sql` 及其后续迁移为准；全部带 `tenant_id`、FORCE RLS，子表以 `(tenant_id, …)` 复合外键引用父表，写操作写审计。
 
 | 实体 | 要点 |
 | --- | --- |
-| 连接 `model_gateway_providers`（`mgw_`） | 自有供应商配置（`provider_kind = native`：上游供应商 Anthropic / OpenAI / Gemini / OpenAI 兼容，上游地址为空即官方地址）或外部连接（`external_connector`：推理地址 + 推理凭据，可选管理地址 + 管理凭据，隔离范围引用）。`plugin_key` 与上游供应商创建后不可改；被路由组草稿或当前发布版本引用时不能删除，也不能改地址与隔离范围。可限定项目 |
+| 连接 `model_gateway_providers`（`mgw_`） | 自有供应商配置（`provider_kind = native`：上游供应商 Anthropic / OpenAI / Gemini / OpenAI 兼容，上游地址为空即官方地址）或外部连接（`external_connector`：推理地址 + 推理凭据，可选管理地址 + 管理凭据，隔离范围引用）。`conversion` 为 `opengent` 或外部连接可选的 `backend`，自有内核固定 `opengent`；`plugin_key` 与上游供应商创建后不可改；被路由组草稿或当前发布版本引用时不能删除，也不能改地址与隔离范围。可限定项目 |
 | 账户 `model_gateway_accounts`（`mga_`） | 自有连接的上游 API Key（只开放 `api_key`；OAuth / 设备码未实现），可设 `max_concurrency`（0–1000）/ `max_rpm`（0–10000），为空用 Gateway 默认、0 为不限。外部连接的账户在外部平台，这里没有可写账户 |
 | 目录 `model_catalog_entries`（`mce_`） | 把后端模型（外部连接可带分组 / 通道引用）发布为目录条目：支持的协议、上下文长度、可选价格（`price`，每百万 Token，固定 USD） |
 | 路由组 `model_route_groups`（`mrg_`）、成员 `model_route_members` | 对外模型名（租户内唯一）、策略 `order` / `weighted`、有序成员（连接 + 后端模型 + 协议 + 权重 1–100）、`allowed_project_ids`（空为全部项目）、状态 `draft` / `published` / `disabled`。修改与发布按 `draft_version` 校验（冲突 `409`） |
@@ -66,9 +81,9 @@ flowchart LR
 
 1. **鉴权**：与 `/p/` 的第一段相同——证书序列号是实例当前的序列号、实例占用计算资源、实例所有者仍能访问实例（账号、租户成员、项目成员、项目与租户状态），不满足 `403`。客户端不能经请求头或正文指定租户、项目或路由版本。
 2. **读取请求体**：上限 `model_gateway.max_request_bytes`（默认 128 MiB，解压后计），读取空闲时限 `model_gateway.request_read_timeout`（默认 60 秒），超限 `413`；只经 `meter.ReadRequestMeta` 取 `model` 与 `stream`，不是 JSON 对象或没有 `model` 时 `400`。
-3. **解析路由组**：在实例租户的作用域内按 `model` 读取 `model_slug` 相同、`published` 的路由组及其当前发布版本；`allowed_project_ids` 不含实例项目时与不存在相同，都是 `404 NOT_FOUND`（其他租户的路由组同样看不到）。成员按连接、目录条目与账户的当前状态过滤（每次请求查库）：连接启用且允许该项目、目录条目启用且支持成员协议、自有账户启用且有凭据；客户端协议与成员协议不同时必须能转换（`translate.Supported`）；`plugin_key` 必须有已注册的插件。外部连接展开为一个不带账户的候选，地址取推理地址，管理地址从不用于推理。没有候选时 `503 UNAVAILABLE`。自有连接未填上游地址时用官方地址（Anthropic `https://api.anthropic.com`、OpenAI `https://api.openai.com`，路径带 `v1/`；上游地址以 `/v1` 结尾时不重复）。
+3. **解析路由组**：在实例租户的作用域内按 `model` 读取 `model_slug` 相同、`published` 的路由组及其当前发布版本；`allowed_project_ids` 不含实例项目时与不存在相同，都是 `404 NOT_FOUND`（其他租户的路由组同样看不到）。成员按连接、目录条目与账户的当前状态过滤（每次请求查库）：连接启用且允许该项目、目录条目启用且支持成员协议、自有账户启用且有凭据；客户端协议与成员协议不同时必须能转换：`backend` 连接在 manifest 支持客户端协议时直通，否则与 `opengent` 一样要求 `translate.Supported`（见“协议转换”）；`plugin_key` 必须有已注册的插件。外部连接展开为一个不带账户的候选，地址取推理地址，管理地址从不用于推理。没有候选时 `503 UNAVAILABLE`。自有连接未填上游地址时用官方地址（Anthropic `https://api.anthropic.com`、OpenAI `https://api.openai.com`，路径带 `v1/`；上游地址以 `/v1` 结尾时不重复）。
 4. **排序与尝试**：见下节；每次尝试前在租户作用域内解密本次所需的凭据（账户密钥用途必须是 `upstream_credential`，外部连接的推理密钥必须是 `backend_inference`，且账户与连接仍须启用），只在本次尝试的内存中使用，不缓存（D-059）。随后写一条 `dispatching` 尝试记录，写不进去就不调用上游，请求以 `503 UNAVAILABLE` 结束（调用前持久）。
-5. **调用**：自有内核只发一个认证头（Anthropic `x-api-key`，OpenAI 兼容 `Authorization: Bearer`），把 `model` 改写为成员的后端模型，必要时在内存中转换协议（D-078）。外部 connector 按成员协议调用后端的推理 API（成员协议与客户端不同时同样经 `translate` 转换），推理凭据只以 `Authorization: Bearer` 发出，另带不透明的关联头 `X-OpenGent-Request-Id` / `X-OpenGent-Attempt-Id`。实例发来的占位凭据与其他请求头不转发。
+5. **调用**：自有内核只发一个认证头（Anthropic `x-api-key`，OpenAI 兼容 `Authorization: Bearer`），把 `model` 改写为成员的后端模型，必要时在内存中转换协议（D-078）。外部 connector 按连接的 `conversion` 调用后端的推理 API：`opengent` 按成员协议（与客户端不同时经 `translate` 转换），`backend` 按客户端协议直通、由后端转换（见“协议转换”）；推理凭据只以 `Authorization: Bearer` 发出，另带不透明的关联头 `X-OpenGent-Request-Id` / `X-OpenGent-Attempt-Id`。实例发来的占位凭据与其他请求头不转发。
 6. **记账**：写一条请求终态事件（`protocol_path = model_gateway`），归属最终尝试的连接与账户、路由组与发布版本、请求的模型 slug、上游回答的模型与响应 ID、meter 提取的 Token 与估算费用；最后一条尝试的终态与事件同一事务提交。`404` 记 `denied`，`400` 记 `failed` / `bad_request`。日志只有实例、租户、协议、状态码、终态、路由组、版本、连接、账户、尝试次数、用量状态与耗时。
 
 全部失败时按客户端协议写 OpenGent 的固定错误（Anthropic：`{"type":"error","error":{"type","message","code"}}`；OpenAI：`{"error":{"message","type","code","param"}}`），如 `429 RATE_LIMITED`（带 `Retry-After`）、`502` / `504 UNAVAILABLE`、`400 INVALID_ARGUMENT`；上游错误正文只在内存中按类型分类，不回显。

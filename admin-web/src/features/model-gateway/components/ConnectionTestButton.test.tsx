@@ -14,6 +14,7 @@ afterEach(() => vi.restoreAllMocks());
 const CPA: GatewayProvider = {
   id: "mgw_cpa",
   plugin_key: "cliproxyapi",
+  conversion: "opengent",
   provider_kind: "external_connector",
   plugin_version: "",
   name: "CLIProxy 研发",

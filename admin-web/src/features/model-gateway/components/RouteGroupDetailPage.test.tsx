@@ -30,6 +30,7 @@ const PROVIDERS: GatewayProvider[] = [
   {
     id: "mgw_a",
     plugin_key: "opengent",
+    conversion: "opengent",
     provider_kind: "native",
     plugin_version: "",
     name: "Anthropic 直连",
@@ -49,6 +50,7 @@ const PROVIDERS: GatewayProvider[] = [
   {
     id: "mgw_b",
     plugin_key: "cliproxyapi",
+    conversion: "opengent",
     provider_kind: "external_connector",
     plugin_version: "",
     name: "CLIProxy 备用",

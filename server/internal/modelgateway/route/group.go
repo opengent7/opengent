@@ -15,8 +15,10 @@ import (
 
 // Member 是已发布版本中的一个成员，带上它的连接当前可用的账户（Host 解析）。
 type Member struct {
-	ProviderID   string
-	PluginKey    string
+	ProviderID string
+	PluginKey  string
+	// Conversion is the connection's conversion location: opengent or backend.
+	Conversion   string
 	Protocol     wire.Protocol
 	BackendModel string
 	Priority     int32
@@ -56,7 +58,7 @@ func Candidates(members []Member, usable func(Member) bool) []Candidate {
 				lim = l
 			}
 			out = append(out, Candidate{
-				Member: i, ProviderID: m.ProviderID, AccountID: acct, PluginKey: m.PluginKey, Protocol: m.Protocol,
+				Member: i, ProviderID: m.ProviderID, AccountID: acct, PluginKey: m.PluginKey, Conversion: m.Conversion, Protocol: m.Protocol,
 				BackendModel: m.BackendModel, Priority: m.Priority, Weight: m.Weight, Rank: rank, Limits: lim,
 			})
 		}

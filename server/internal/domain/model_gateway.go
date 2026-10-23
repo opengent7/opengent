@@ -25,6 +25,11 @@ const (
 
 	GatewayStatusActive   = "active"
 	GatewayStatusDisabled = "disabled"
+
+	// GatewayConversionOpenGent executes protocol conversion in the OpenGent Gateway.
+	GatewayConversionOpenGent = "opengent"
+	// GatewayConversionBackend lets an external connector execute conversion when its manifest supports the client protocol.
+	GatewayConversionBackend = "backend"
 )
 
 // 自有供应商的上游类型：openai_compatible 指经 OpenAI 兼容接口接入的 DeepSeek、通义等。
@@ -135,7 +140,7 @@ func GatewayPluginKind(pluginKey string) (string, error) {
 // GatewayProviderSpec 是供应商配置或外部连接的全部可校验字段。修改时由调用方先合并当前值与修改，再整体校验。
 // HasInferenceKey / HasManagementKey 表示对应凭据已存在或本次提供。
 type GatewayProviderSpec struct {
-	PluginKey, Name                     string
+	PluginKey, Name, Conversion         string
 	UpstreamProvider, UpstreamBaseURL   string
 	BackendVersion, ExternalScopeRef    string
 	InferenceBaseURL, ManagementBaseURL string
@@ -151,6 +156,12 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 	}
 	if s.Name, err = NormalizeName(s.Name); err != nil {
 		return s, "", gatewayErr("name", "must be 1-100 characters")
+	}
+	if s.Conversion == "" {
+		s.Conversion = GatewayConversionOpenGent
+	}
+	if s.Conversion != GatewayConversionOpenGent && s.Conversion != GatewayConversionBackend {
+		return s, "", gatewayErr("conversion", "must be opengent or backend")
 	}
 	if s.UpstreamBaseURL, err = NormalizeGatewayURL(s.UpstreamBaseURL); err != nil {
 		return s, "", gatewayErr("upstream_base_url", err.Error())
@@ -168,6 +179,9 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 		return s, "", gatewayErr("external_scope_ref", err.Error())
 	}
 	if kind == GatewayKindNative {
+		if s.Conversion != GatewayConversionOpenGent {
+			return s, "", gatewayErr("conversion", "must be opengent for the native provider")
+		}
 		switch s.UpstreamProvider {
 		case UpstreamAnthropic, UpstreamOpenAI, UpstreamGemini, UpstreamOpenAICompatible:
 		default:

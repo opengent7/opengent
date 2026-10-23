@@ -14,6 +14,9 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.create_model_gateway_provider_request_conversion import (
+    CreateModelGatewayProviderRequestConversion,
+)
 from ..models.create_model_gateway_provider_request_plugin_key import (
     CreateModelGatewayProviderRequestPluginKey,
 )
@@ -35,6 +38,8 @@ class CreateModelGatewayProviderRequest:
         Attributes:
             plugin_key (CreateModelGatewayProviderRequestPluginKey):
             name (str):
+            conversion (Union[Unset, CreateModelGatewayProviderRequestConversion]): 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为
+                `opengent` Default: CreateModelGatewayProviderRequestConversion.OPENGENT.
             upstream_provider (Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider]): 自有类型必填
             upstream_base_url (Union[Unset, str]):
             backend_version (Union[Unset, str]):
@@ -49,6 +54,7 @@ class CreateModelGatewayProviderRequest:
 
     plugin_key: CreateModelGatewayProviderRequestPluginKey
     name: str
+    conversion: Union[Unset, CreateModelGatewayProviderRequestConversion] = CreateModelGatewayProviderRequestConversion.OPENGENT
     upstream_provider: Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider] = UNSET
     upstream_base_url: Union[Unset, str] = UNSET
     backend_version: Union[Unset, str] = UNSET
@@ -69,6 +75,11 @@ class CreateModelGatewayProviderRequest:
         plugin_key = self.plugin_key.value
 
         name = self.name
+
+        conversion: Union[Unset, str] = UNSET
+        if not isinstance(self.conversion, Unset):
+            conversion = self.conversion.value
+
 
         upstream_provider: Union[Unset, str] = UNSET
         if not isinstance(self.upstream_provider, Unset):
@@ -107,6 +118,8 @@ class CreateModelGatewayProviderRequest:
             "plugin_key": plugin_key,
             "name": name,
         })
+        if conversion is not UNSET:
+            field_dict["conversion"] = conversion
         if upstream_provider is not UNSET:
             field_dict["upstream_provider"] = upstream_provider
         if upstream_base_url is not UNSET:
@@ -141,6 +154,16 @@ class CreateModelGatewayProviderRequest:
 
 
         name = d.pop("name")
+
+        _conversion = d.pop("conversion", UNSET)
+        conversion: Union[Unset, CreateModelGatewayProviderRequestConversion]
+        if isinstance(_conversion,  Unset):
+            conversion = UNSET
+        else:
+            conversion = CreateModelGatewayProviderRequestConversion(_conversion)
+
+
+
 
         _upstream_provider = d.pop("upstream_provider", UNSET)
         upstream_provider: Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider]
@@ -182,6 +205,7 @@ class CreateModelGatewayProviderRequest:
         create_model_gateway_provider_request = cls(
             plugin_key=plugin_key,
             name=name,
+            conversion=conversion,
             upstream_provider=upstream_provider,
             upstream_base_url=upstream_base_url,
             backend_version=backend_version,

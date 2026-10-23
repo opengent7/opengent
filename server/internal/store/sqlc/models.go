@@ -661,6 +661,7 @@ type ModelGatewayProvider struct {
 	CreatedBy          pgtype.Text
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	Conversion         string
 }
 
 type ModelProvider struct {

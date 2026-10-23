@@ -15,6 +15,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.model_gateway_provider_conversion import ModelGatewayProviderConversion
 from ..models.model_gateway_provider_plugin_key import ModelGatewayProviderPluginKey
 from ..models.model_gateway_provider_provider_kind import (
     ModelGatewayProviderProviderKind,
@@ -36,6 +37,8 @@ class ModelGatewayProvider:
         Attributes:
             id (str):
             plugin_key (ModelGatewayProviderPluginKey): `opengent` 为自有内核（一方插件），其余为外部 connector
+            conversion (ModelGatewayProviderConversion): 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent` Default:
+                ModelGatewayProviderConversion.OPENGENT.
             provider_kind (ModelGatewayProviderProviderKind):
             plugin_version (str): 插件版本；插件目录接入前为空
             name (str):
@@ -70,6 +73,7 @@ class ModelGatewayProvider:
     allowed_project_ids: list[str]
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    conversion: ModelGatewayProviderConversion = ModelGatewayProviderConversion.OPENGENT
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -80,6 +84,8 @@ class ModelGatewayProvider:
         id = self.id
 
         plugin_key = self.plugin_key.value
+
+        conversion = self.conversion.value
 
         provider_kind = self.provider_kind.value
 
@@ -119,6 +125,7 @@ class ModelGatewayProvider:
         field_dict.update({
             "id": id,
             "plugin_key": plugin_key,
+            "conversion": conversion,
             "provider_kind": provider_kind,
             "plugin_version": plugin_version,
             "name": name,
@@ -146,6 +153,11 @@ class ModelGatewayProvider:
         id = d.pop("id")
 
         plugin_key = ModelGatewayProviderPluginKey(d.pop("plugin_key"))
+
+
+
+
+        conversion = ModelGatewayProviderConversion(d.pop("conversion"))
 
 
 
@@ -199,6 +211,7 @@ class ModelGatewayProvider:
         model_gateway_provider = cls(
             id=id,
             plugin_key=plugin_key,
+            conversion=conversion,
             provider_kind=provider_kind,
             plugin_version=plugin_version,
             name=name,

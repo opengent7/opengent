@@ -3,7 +3,8 @@
 // 模型网关的外部 connector（M6 L 阶段 2 第 1 步，plan-model-gateway-plugins.md §6.4）：租户管理员登记 CLIProxyAPI 外部连接
 // （推理与管理两套凭据）与自有供应商，把两者放进同一个路由组。实例经 `/m/` 调用时，CLIProxyAPI 成员以连接的推理 Key 调用
 // 假 CLIProxyAPI（cliproxyapitest），自有成员失败时在首字节之前切换到它，反之亦然；尝试与账本记录外部连接（没有账户）。
-// 管理凭据从不用于推理，正文与 Key 不进入日志、账本与错误。
+// 管理凭据从不用于推理，正文与 Key 不进入日志、账本与错误。连接改为由后端执行协议转换（conversion=backend）后，Chat 客户端
+// 的请求以 Chat 原样发给 CLIProxyAPI（不经 translate），账本按 Chat 回复的用量记账。
 package test
 
 import (
@@ -87,6 +88,12 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 	}, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	cpaID := r.str("id")
+	if r.str("conversion") != "opengent" {
+		t.Fatalf("default conversion %v", r.body)
+	}
+	// 自有内核只能由 OpenGent 转换。
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+nativeID, map[string]any{"conversion": "backend"}, bearer(w.adminA), h),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+cpaID+"/models", map[string]any{
 		"backend_model": cpaModel, "model_slug": "ext-slug", "protocols": []string{"anthropic", "chat"},
 	}, bearer(w.adminA), h), http.StatusCreated, "")
@@ -252,6 +259,45 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 	if strings.Join(ledger, "\n") != strings.Join(wantLedger, "\n") || strings.Join(attempts, "\n") != strings.Join(wantAttempts, "\n") {
 		t.Fatalf("ledger:\n%s\nwant:\n%s\nattempts:\n%s\nwant:\n%s", strings.Join(ledger, "\n"), strings.Join(wantLedger, "\n"),
 			strings.Join(attempts, "\n"), strings.Join(wantAttempts, "\n"))
+	}
+
+	// 5. 连接改为由后端转换：Chat 客户端的请求以 Chat 原样发给 CLIProxyAPI（不强制流式），账本按 Chat 回复的用量记账
+	// （自有成员仍返回 503，无论冷却顺序如何都由 CLIProxyAPI 回答）。
+	// 修改时整体校验，回环地址会被拒绝：先恢复公开地址，修改后再指回假服务。
+	setCPAURL := func(u string) {
+		t.Helper()
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET inference_base_url = $2, management_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
+				w.tenantA, u, cpaID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setCPAURL("https://cpa.example.com")
+	r = c.do(http.MethodPatch, "/model-gateway/providers/"+cpaID, map[string]any{"conversion": "backend"}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if r.str("conversion") != "backend" {
+		t.Fatalf("conversion %v", r.body)
+	}
+	setCPAURL(cpa.URL)
+	call("/m/chat/v1/chat/completions", `{"model":"ext-slug","messages":[{"role":"user","content":"SECRET_PROMPT"}]}`, `"chat.completion"`)
+	reqs = cpa.Requests()
+	if last := reqs[len(reqs)-1]; len(reqs) != 5 || last.Path != "/v1/chat/completions" || last.Stream || last.Model != cpaModel ||
+		last.Authorization != "Bearer "+inferenceKey || !strings.Contains(string(last.Body), `"messages"`) {
+		t.Fatalf("CLIProxyAPI saw %d requests, last %+v", len(reqs), last)
+	}
+	var lastEvent string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT concat_ws('|', status, coalesce(provider_id, '-'), coalesce(served_model, '-'), usage_status,
+			coalesce(input_tokens::text, '-'), coalesce(output_tokens::text, '-'))
+			FROM llm_usage_events WHERE tenant_id = $1 AND instance_id = $2 ORDER BY occurred_at DESC, event_id DESC LIMIT 1`,
+			w.tenantA, inst).Scan(&lastEvent)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "succeeded|" + cpaID + "|" + cpaModel + "|complete|11|3"; lastEvent != want {
+		t.Fatalf("backend conversion event %q, want %q", lastEvent, want)
 	}
 
 	// 正文、推理与管理 Key 不进入日志与账本；答复只到达实例。

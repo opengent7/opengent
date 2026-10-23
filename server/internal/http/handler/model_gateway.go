@@ -75,7 +75,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 	}
 	b := req.Body
 	p, err := a.ModelGateway.CreateProvider(ctx, service.GatewayProviderInput{
-		PluginKey: string(b.PluginKey), UpstreamProvider: deref(strPtr(b.UpstreamProvider)), Name: &b.Name,
+		PluginKey: string(b.PluginKey), Conversion: strPtr(b.Conversion), UpstreamProvider: deref(strPtr(b.UpstreamProvider)), Name: &b.Name,
 		UpstreamBaseURL: b.UpstreamBaseUrl, BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
 		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
@@ -102,7 +102,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 	}
 	b := req.Body
 	p, err := a.ModelGateway.UpdateProvider(ctx, req.Provider, service.GatewayProviderInput{
-		Name: b.Name, UpstreamBaseURL: b.UpstreamBaseUrl, BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
+		Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl, BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
 		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 	})
@@ -303,7 +303,7 @@ func (a *API) DeleteModelCatalogEntry(ctx context.Context, req gen.DeleteModelCa
 func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 	return gen.ModelGatewayProvider{
 		Id: p.ID, PluginKey: gen.ModelGatewayProviderPluginKey(p.PluginKey), ProviderKind: gen.ModelGatewayProviderProviderKind(p.ProviderKind),
-		PluginVersion: p.PluginVersion, Name: p.Name, UpstreamProvider: gen.ModelGatewayProviderUpstreamProvider(p.UpstreamProvider),
+		PluginVersion: p.PluginVersion, Name: p.Name, Conversion: gen.ModelGatewayProviderConversion(p.Conversion), UpstreamProvider: gen.ModelGatewayProviderUpstreamProvider(p.UpstreamProvider),
 		UpstreamBaseUrl: p.UpstreamBaseUrl, BackendVersion: p.BackendVersion, InferenceBaseUrl: p.InferenceBaseUrl,
 		InferenceKeyLast4: p.InferenceKeyLast4, ManagementBaseUrl: p.ManagementBaseUrl, ManagementKeyLast4: p.ManagementKeyLast4,
 		ExternalScopeRef: p.ExternalScopeRef, Status: gen.ModelGatewayProviderStatus(p.Status),

@@ -23,6 +23,11 @@
     "gemini": "Gemini",
     "openai_compatible": "OpenAI compatible"
   },
+  "conversion": {
+    "opengent": "OpenGent converts",
+    "backend": "Backend converts",
+    "help": "When the agent's protocol differs from the protocol registered on the route member, OpenGent converts it in memory (default), or the agent's request is sent to the external backend as is and the backend converts it. If the backend does not declare the agent's protocol, OpenGent conversion is used instead. Usage is read in the protocol the backend actually returns."
+  },
   "protocols": {
     "anthropic": "Anthropic Messages",
     "chat": "Chat Completions",
@@ -92,7 +97,8 @@
       "managementUrl": "Management URL",
       "managementKey": "Management credential",
       "scopeRef": "Isolation scope",
-      "backendVersion": "Backend version"
+      "backendVersion": "Backend version",
+      "conversion": "Protocol conversion by"
     }
   },
   "connectionTest": {

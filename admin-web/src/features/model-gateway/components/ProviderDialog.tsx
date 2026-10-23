@@ -67,6 +67,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
   const schema = z
     .object({
       plugin_key: z.enum(PLUGIN_KEYS),
+      conversion: z.enum(["opengent", "backend"]),
       name: z
         .string()
         .trim()
@@ -113,6 +114,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
     resolver: zodResolver(schema),
     defaultValues: {
       plugin_key: initial?.plugin_key ?? "opengent",
+      conversion: initial?.conversion ?? "opengent",
       name: initial?.name ?? "",
       status: initial?.status ?? "active",
       upstream_provider: initial?.upstream_provider ?? "anthropic",
@@ -146,6 +148,9 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
           path: { provider: initial.id },
           body: {
             name: v.name,
+            ...(native
+              ? {}
+              : { conversion: v.conversion !== initial.conversion ? v.conversion : undefined }),
             status: v.status,
             allowed_project_ids: v.allowed_project_ids,
             ...(native
@@ -167,6 +172,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       return api.modelGateway.createProvider({
         body: {
           plugin_key: v.plugin_key,
+          // 自有内核只能由 OpenGent 转换（切换类型后不带上外部连接的选择）
+          conversion: native ? "opengent" : v.conversion,
           name: v.name,
           status: v.status,
           allowed_project_ids: v.allowed_project_ids,
@@ -302,6 +309,25 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                 </>
               ) : (
                 <>
+                  <Field>
+                    <FieldLabel>{t("modelGateway:providers.fields.conversion")}</FieldLabel>
+                    <Controller
+                      control={form.control}
+                      name="conversion"
+                      render={({ field }) => (
+                        <OptionSelect
+                          label={t("modelGateway:providers.fields.conversion")}
+                          value={field.value}
+                          options={[
+                            { value: "opengent", label: t("modelGateway:conversion.opengent") },
+                            { value: "backend", label: t("modelGateway:conversion.backend") },
+                          ]}
+                          onChange={(v) => field.onChange(v)}
+                        />
+                      )}
+                    />
+                    <FieldDescription>{t("modelGateway:conversion.help")}</FieldDescription>
+                  </Field>
                   <Field data-invalid={Boolean(errors.inference_base_url)}>
                     <FieldLabel htmlFor="mgw-inference-url">
                       {t("modelGateway:providers.fields.inferenceUrl")}

@@ -540,7 +540,7 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 }
 
 const listModelRouteProviders = `-- name: ListModelRouteProviders :many
-SELECT id, plugin_key, provider_kind, upstream_provider, upstream_base_url, inference_base_url, status, allowed_project_ids
+SELECT id, plugin_key, provider_kind, conversion, upstream_provider, upstream_base_url, inference_base_url, status, allowed_project_ids
 FROM model_gateway_providers
 WHERE tenant_id = $1 AND id = ANY($2::text[])
 `
@@ -554,6 +554,7 @@ type ListModelRouteProvidersRow struct {
 	ID                string
 	PluginKey         string
 	ProviderKind      string
+	Conversion        string
 	UpstreamProvider  string
 	UpstreamBaseUrl   string
 	InferenceBaseUrl  string
@@ -575,6 +576,7 @@ func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRout
 			&i.ID,
 			&i.PluginKey,
 			&i.ProviderKind,
+			&i.Conversion,
 			&i.UpstreamProvider,
 			&i.UpstreamBaseUrl,
 			&i.InferenceBaseUrl,
