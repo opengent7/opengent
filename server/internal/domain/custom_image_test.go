@@ -378,8 +378,17 @@ func TestParseImagePolicy(t *testing.T) {
 			t.Errorf("%q: %+v %v", raw, p, err)
 		}
 	}
-	if _, err := ParseImagePolicy([]byte(`{"unknown": 1}`)); !errors.Is(err, ErrInvalidImagePolicy) {
-		t.Fatalf("unknown key: %v", err)
+	// 已保存的策略中出现较新版本增加的键（滚动升级或回退）：忽略未知键，已知字段照常解析并校验。
+	p, err := ParseImagePolicy([]byte(`{"require_project_approval": false, "scan_block_severity": "HIGH", "future_policy_key": {"x": 1}}`))
+	if err != nil || p.RequireProjectApproval || p.ScanBlockSeverity != SeverityHigh || !p.AllowScanWaiver {
+		t.Fatalf("unknown key: %+v %v", p, err)
+	}
+	for _, raw := range []string{
+		`{"future_policy_key": 1, "scan_block_severity": "SEVERE"}`, `{"require_project_approval": "yes"}`, `[]`, `{"a": 1} {}`,
+	} {
+		if _, err := ParseImagePolicy([]byte(raw)); !errors.Is(err, ErrInvalidImagePolicy) {
+			t.Errorf("%s: want ErrInvalidImagePolicy, got %v", raw, err)
+		}
 	}
 }
 
@@ -396,11 +405,16 @@ func TestParseImageBuildSettings(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"cpu_cores": 0}`, `{"build_timeout_minutes": 50}`, `{"platforms": []}`, `{"platforms": ["linux/s390x"]}`,
-		`{"platforms": ["linux/amd64", "linux/amd64"]}`, `{"enabled": true}`,
+		`{"platforms": ["linux/amd64", "linux/amd64"]}`, `{"future_setting": true, "cpu_cores": -1}`, `{"log_mib": "10"}`,
 	} {
 		if _, err := ParseImageBuildSettings([]byte(raw)); !errors.Is(err, ErrInvalidImageBuildSettings) {
 			t.Errorf("%s: want ErrInvalidImageBuildSettings, got %v", raw, err)
 		}
+	}
+	// 已保存的设置中出现较新版本增加的键（滚动升级或回退）：忽略未知键，已知字段叠加在默认值上。
+	s, err = ParseImageBuildSettings([]byte(`{"max_concurrent_per_tenant": 3, "future_setting": {"gpu": true}, "enabled": true}`))
+	if err != nil || s.MaxConcurrentPerTenant != 3 || s.CPUCores != 2 || len(s.Platforms) != 1 {
+		t.Fatalf("unknown key: %+v %v", s, err)
 	}
 }
 

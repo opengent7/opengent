@@ -145,15 +145,15 @@ func DefaultImagePolicy() ImagePolicy {
 // ErrInvalidImagePolicy 表示镜像策略 JSON 无效。
 var ErrInvalidImagePolicy = errors.New("invalid image policy")
 
-// ParseImagePolicy 解析租户镜像策略，拒绝未知键；空输入取默认值。
+// ParseImagePolicy 解析已保存的租户镜像策略（tenants.image_policy），校验已知字段；空输入取默认值。
+// 未知键被忽略：它们是较新版本增加的策略项，滚动升级窗口或回退后本版本仍要能读取（与 ParseQuotas 相同）。API 输入由
+// 生成的请求类型解析，不经过这里。
 func ParseImagePolicy(raw []byte) (ImagePolicy, error) {
 	p := DefaultImagePolicy()
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return p, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
+	if err := json.Unmarshal(raw, &p); err != nil {
 		return ImagePolicy{}, fmt.Errorf("%w: %w", ErrInvalidImagePolicy, err)
 	}
 	if !ValidBlockSeverity(p.ScanBlockSeverity) {
@@ -201,13 +201,13 @@ func DefaultImageBuildSettings() ImageBuildSettings {
 // ErrInvalidImageBuildSettings 表示构建设置无效。
 var ErrInvalidImageBuildSettings = errors.New("invalid image build settings")
 
-// ParseImageBuildSettings 在默认值上叠加已保存的设置，拒绝未知键与不合法的值。
+// ParseImageBuildSettings 在默认值上叠加已保存的设置（platform_settings.image_build），拒绝不合法的值。
+// 未知键被忽略：它们是较新版本增加的设置项，滚动升级窗口或回退后本版本仍要能读取（与 ParseQuotas 相同）。API 输入由
+// 生成的请求类型解析，不经过这里。
 func ParseImageBuildSettings(raw []byte) (ImageBuildSettings, error) {
 	s := DefaultImageBuildSettings()
 	if len(bytes.TrimSpace(raw)) > 0 {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&s); err != nil {
+		if err := json.Unmarshal(raw, &s); err != nil {
 			return ImageBuildSettings{}, fmt.Errorf("%w: %w", ErrInvalidImageBuildSettings, err)
 		}
 	}
@@ -370,6 +370,8 @@ type SpecViolation struct {
 var ErrInvalidCustomImageSpec = errors.New("invalid custom image spec")
 
 // ParseCustomImageSpec 严格解析规范 JSON（拒绝未知键与尾随内容）。解析只检查结构，规则校验见 Validate。
+// 与已保存的策略、设置不同，读取已保存的修订时也保持严格：规范决定镜像内容，忽略不认识的指令会构建出缺少内容的镜像，
+// 或让审批人看不到完整内容；规范格式的演进靠 version 字段。
 func ParseCustomImageSpec(raw []byte) (CustomImageSpec, error) {
 	var s CustomImageSpec
 	dec := json.NewDecoder(bytes.NewReader(raw))
