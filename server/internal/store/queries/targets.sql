@@ -47,6 +47,13 @@ SET name = coalesce(sqlc.narg('name'), name),
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetTargetBuildRole :one
+-- 构建机角色（自定义镜像 CI3，只由超级管理员设置）：role = builder 的目标不运行实例；build_enabled 让租户机器兼作构建机。
+UPDATE execution_targets
+SET role = coalesce(sqlc.narg('role'), role), build_enabled = coalesce(sqlc.narg('build_enabled'), build_enabled), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
 -- name: SetTargetVisibility :exec
 UPDATE execution_targets SET visibility = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2;
 
@@ -282,3 +289,7 @@ SELECT EXISTS (
     SELECT 1 FROM agent_instances i JOIN execution_targets t ON t.id = i.target_id
     WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id') AND t.tenant_id = app_pool_tenant()
 )::boolean;
+
+-- name: CountLiveInstancesOnTarget :one
+-- 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
+SELECT count(*) FROM agent_instances WHERE target_id = sqlc.arg('target_id') AND state <> 'purged';

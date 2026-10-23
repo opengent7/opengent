@@ -375,6 +375,15 @@ WITH running AS (
     SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
            'wake_count', 1 FROM usage_events
     WHERE kind = 'wake' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
+    UNION ALL
+    -- 自定义镜像构建（CI3）：instance_id 是构建 ID，value 是秒。
+    SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
+           'image_build_seconds', value FROM usage_events
+    WHERE kind = 'image_build' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
+    UNION ALL
+    SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
+           'image_build_vcpu_seconds', value * cpu_millis / 1000.0 FROM usage_events
+    WHERE kind = 'image_build' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
 )
 SELECT tenant_id, instance_id,
        (array_agg(project_id ORDER BY started_at DESC))[1]::text AS project_id,

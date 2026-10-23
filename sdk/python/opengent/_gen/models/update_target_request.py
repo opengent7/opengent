@@ -18,6 +18,7 @@ from ..models.sandbox_platform_entry import SandboxPlatformEntry
 from ..models.update_target_request_min_sandbox_level import (
   UpdateTargetRequestMinSandboxLevel,
 )
+from ..models.update_target_request_role import UpdateTargetRequestRole
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -41,12 +42,19 @@ class UpdateTargetRequest:
             platform_entry (Union[Unset, SandboxPlatformEntry]): 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-
                 080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如
                 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+            role (Union[Unset, UpdateTargetRequestRole]): 只有超级管理员可以设置（自定义镜像构建机，CI3）：`builder` 只用于平台资源池租户中的 Docker
+                机器，这台机器之后只执行
+                构建、不再运行实例。
+            build_enabled (Union[Unset, bool]): 只有超级管理员可以设置：让这台 Docker 租户机器兼作本租户的构建机（只在部署允许
+                `image_build.allow_tenant_builders` 时生效）。
      """
 
     name: Union[Unset, str] = UNSET
     min_sandbox_level: Union[Unset, UpdateTargetRequestMinSandboxLevel] = UNSET
     labels: Union[Unset, 'UpdateTargetRequestLabels'] = UNSET
     platform_entry: Union[Unset, SandboxPlatformEntry] = UNSET
+    role: Union[Unset, UpdateTargetRequestRole] = UNSET
+    build_enabled: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -71,6 +79,13 @@ class UpdateTargetRequest:
             platform_entry = self.platform_entry.value
 
 
+        role: Union[Unset, str] = UNSET
+        if not isinstance(self.role, Unset):
+            role = self.role.value
+
+
+        build_enabled = self.build_enabled
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -84,6 +99,10 @@ class UpdateTargetRequest:
             field_dict["labels"] = labels
         if platform_entry is not UNSET:
             field_dict["platform_entry"] = platform_entry
+        if role is not UNSET:
+            field_dict["role"] = role
+        if build_enabled is not UNSET:
+            field_dict["build_enabled"] = build_enabled
 
         return field_dict
 
@@ -125,11 +144,25 @@ class UpdateTargetRequest:
 
 
 
+        _role = d.pop("role", UNSET)
+        role: Union[Unset, UpdateTargetRequestRole]
+        if isinstance(_role,  Unset):
+            role = UNSET
+        else:
+            role = UpdateTargetRequestRole(_role)
+
+
+
+
+        build_enabled = d.pop("build_enabled", UNSET)
+
         update_target_request = cls(
             name=name,
             min_sandbox_level=min_sandbox_level,
             labels=labels,
             platform_entry=platform_entry,
+            role=role,
+            build_enabled=build_enabled,
         )
 
 

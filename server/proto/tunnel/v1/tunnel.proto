@@ -146,7 +146,42 @@ message AgentMessage {
     ReconcileReport reconcile = 5;
     EgressBlocks egress_blocks = 6;
     VolumeUsage volume_usage = 7;
+    ImageBuildLog image_build_log = 8;
+    ImageBuildStatus image_build_status = 9;
   }
+}
+
+// ImageBuildLog 是一次自定义镜像构建的日志分块（自定义镜像 CI3）：seq 从 0 递增，每块不超过 64 KiB。节点对日志做掩码，
+// 构建步骤本身不持有任何令牌。truncated 表示节点已达到日志上限，之后的输出被丢弃。
+message ImageBuildLog {
+  string build_id = 1;
+  string tenant_id = 2;
+  int32 seq = 3;
+  bytes data = 4;
+  bool truncated = 5;
+}
+
+// ImageBuildStatus 是构建阶段的变化或结果：phase 为 preparing / building / publishing（进行中），或 built / failed /
+// rejected / cancelled（结束）。built 时带推送到 staging 标签的产物 digest 与层信息。
+message ImageBuildStatus {
+  string build_id = 1;
+  string tenant_id = 2;
+  string phase = 3;
+  string error_code = 4;
+  // 固定文案，不含构建输出。
+  string message = 5;
+  // 产物 manifest digest（sha256:…）。
+  string image_digest = 6;
+  // 新增层（压缩后）合计字节数与全部层的 digest / 大小。
+  int64 added_bytes = 7;
+  repeated ImageLayer layers = 8;
+}
+
+message ImageLayer {
+  string digest = 1;
+  int64 size = 2;
+  // 是否为基础镜像（Runtime）中的层。
+  bool base = 3;
 }
 
 // VolumeUsage 是节点上各实例的卷用量采样（用量计量 storage_gib_hours，需求文档 §6.9；M1b G7），约每 30 分钟一次。
@@ -190,6 +225,8 @@ message Heartbeat {
   int32 running_instances = 2;
   // 未启用宿主防火墙或旧版 Node Agent 不发送本字段。
   HostFirewallStatus host_firewall = 3;
+  // 节点上正在执行的自定义镜像构建（CI3）；控制面据此判断构建机仍在执行，长时间不出现的构建按构建机失联结束。
+  repeated string active_builds = 4;
 }
 
 // HostFirewallStatus 表示节点能否保证路由实例的出站隔离。
@@ -229,7 +266,50 @@ message ControlMessage {
     DeleteInstance delete = 4;
     OpenStream open_stream = 5;
     EgressPolicy egress_policy = 6;
+    RunImageBuild run_image_build = 7;
+    CancelImageBuild cancel_image_build = 8;
   }
+}
+
+// RunImageBuild 让构建机执行一次自定义镜像构建（自定义镜像 CI3，plan-custom-images.md 4.3）。同一 build_id 重复下发时忽略。
+// 节点依次执行：prepare（受信：按 spec 渲染构建上下文并核对 Dockerfile 摘要，按 digest 拉取基础镜像为 OCI layout）、
+// build（不可信：一次性 rootless BuildKit 容器，不持有任何凭据，出站只经出站代理并按 egress 规则）、publish（受信：在
+// 节点进程内以 push_token 把产物推送到 push_repository:push_tag）。进度与结果经 ImageBuildStatus / ImageBuildLog 回报。
+message RunImageBuild {
+  string build_id = 1;
+  string tenant_id = 2;
+  // 规范 JSON（domain.CustomImageSpec），节点用同一个渲染函数生成 Dockerfile 与上下文。
+  bytes spec = 3;
+  // 控制面保存的 Dockerfile 的 SHA-256（十六进制）；渲染结果不一致时拒绝构建。
+  string dockerfile_sha256 = 4;
+  // 基础镜像（Runtime 版本的 image_ref，按 digest 固定）与拉取凭据（在平台仓库时）。
+  string base_image = 5;
+  RegistryAuth base_auth = 6;
+  // 目标架构，例如 linux/amd64。
+  string platform = 7;
+  // 构建容器的资源上限。
+  Resources limits = 8;
+  // 构建步骤的时长上限（秒）；整次构建的截止由控制面执行。
+  int32 timeout_seconds = 9;
+  // 日志上限（字节），超出截断。
+  int64 log_limit_bytes = 10;
+  // 构建容器的运行时：runsc（gVisor）、kata 等；空表示节点默认（runc，只允许单租户部署）。
+  string sandbox_runtime = 11;
+  // 构建容器的出站规则（租户级 + 项目自用镜像的项目级 + 启用的预设；不含平台端点）。
+  EgressRules egress = 12;
+  // publish：推送目标 host/repo、标签与单仓库推送令牌（只在节点进程内使用，不进入任何容器，不写日志）。
+  string push_repository = 13;
+  string push_tag = 14;
+  string push_token = 15;
+  // 新增层（压缩后）合计上限（字节）；超过时以 IMAGE_TOO_LARGE 拒绝，不推送。
+  int64 max_added_bytes = 16;
+}
+
+// CancelImageBuild 取消进行中的构建：节点终止并清理构建容器与网络，回报 cancelled（或 failed，reason 为 timeout 时）。
+message CancelImageBuild {
+  string build_id = 1;
+  // cancelled（用户取消）或 timeout（超过整次构建的截止时间）。
+  string reason = 2;
 }
 
 // EgressPolicy 是节点上全部实例的出站规则（需求文档 §8.6.7；M1b N2 / N3）。整体替换：节点把实例 ID 换成

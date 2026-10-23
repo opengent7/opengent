@@ -176,6 +176,29 @@ func (ImageGCArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+// ImageBuildSweepInterval 是自定义镜像构建的派发与清扫间隔（CI3）；新构建排队后另有立即执行的任务。
+const ImageBuildSweepInterval = 15 * time.Second
+
+// ImageBuildSweepArgs 派发排队中的构建，结束超时、取消与失联的构建，删除过期日志（未注入时什么也不做）。
+type ImageBuildSweepArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (ImageBuildSweepArgs) Kind() string { return "image_build_sweep" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试、不重叠，下一个周期会再次检查。
+func (ImageBuildSweepArgs) InsertOpts() river.InsertOpts { return ImageGCArgs{}.InsertOpts() }
+
+// EnqueueImageBuildSweepNow 立即放入一次构建派发（新构建排队后调用；已有等待中的任务时去重）。
+func (q *Queue) EnqueueImageBuildSweepNow(ctx context.Context) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.Insert(ctx, ImageBuildSweepArgs{}, nil); err != nil {
+		return fmt.Errorf("enqueue image build sweep: %w", err)
+	}
+	return nil
+}
+
 // CapabilitySyncInterval 是短暂故障耗尽重试后的全量对账间隔。
 const CapabilitySyncInterval = 15 * time.Minute
 
@@ -342,6 +365,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &capabilitySyncWorker{c: c})
 	river.AddWorker(ws, &modelSyncSweepWorker{c: c})
 	river.AddWorker(ws, &imageGCWorker{c: c})
+	river.AddWorker(ws, &imageBuildSweepWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -395,6 +419,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(ImageGCInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return ImageGCArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(ImageBuildSweepInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return ImageBuildSweepArgs{}, nil },
 			nil,
 		)}
 	}
@@ -555,6 +583,23 @@ func (w *imageGCWorker) Work(ctx context.Context, _ *river.Job[ImageGCArgs]) err
 
 // Timeout 覆盖一批（最多 100 个构建，每个删除 manifest 最多 30 秒）。
 func (w *imageGCWorker) Timeout(*river.Job[ImageGCArgs]) time.Duration { return 30 * time.Minute }
+
+type imageBuildSweepWorker struct {
+	river.WorkerDefaults[ImageBuildSweepArgs]
+	c *Controller
+}
+
+func (w *imageBuildSweepWorker) Work(ctx context.Context, _ *river.Job[ImageBuildSweepArgs]) error {
+	if w.c.imageBuild == nil {
+		return nil
+	}
+	return w.c.imageBuild.SweepImageBuilds(ctx, timeNow())
+}
+
+// Timeout 覆盖一批派发（每个构建下发指令最多 15 秒）与日志清扫。
+func (w *imageBuildSweepWorker) Timeout(*river.Job[ImageBuildSweepArgs]) time.Duration {
+	return 10 * time.Minute
+}
 
 // NewInsertOnlyQueue 创建只写入任务、不执行任务的队列：供不运行控制器的进程（Gateway 访问唤醒）在事务中放入操作，
 // 由控制面的 worker 执行。

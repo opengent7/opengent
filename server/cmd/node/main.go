@@ -76,13 +76,14 @@ func main() {
 		egressVolume := fs.String("egress-volume", cfg.EgressVolume, "Docker volume mounted at --egress-dir and shared with the egress proxy (when the node agent runs in a container)")
 		mode := fs.String("mode", cfg.Mode, "instance implementation: docker or ssh (systemd units on hosts without Docker)")
 		dataDir := fs.String("data-dir", cfg.DataDir, "ssh mode: directory for runtime images and instance data")
+		buildkit := fs.String("buildkit-image", cfg.BuildKitImage, "build machines: rootless BuildKit image for custom image builds (default: the pinned release)")
 		insecure := fs.String("insecure-registries", cfg.InsecureRegistries, "ssh mode: comma-separated registries pulled over plain HTTP (loopback and private addresses always are)")
 		_ = fs.Parse(os.Args[2:])
 		opts := app.NodeOptions{
 			StateDir: *stateDir, Egress: *egress, EgressImage: *egressImage, EgressDir: *egressDir, EgressVolume: *egressVolume,
 			HostFirewall: *hostFirewall,
 			Development:  cfg.Development,
-			Mode:         *mode, DataDir: *dataDir,
+			Mode:         *mode, DataDir: *dataDir, BuildKitImage: *buildkit,
 		}
 		for _, r := range strings.Split(*insecure, ",") {
 			if r = strings.TrimSpace(r); r != "" {

@@ -18,6 +18,7 @@ from dateutil.parser import isoparse
 
 from ..models.target_access_mode import TargetAccessMode
 from ..models.target_min_sandbox_level import TargetMinSandboxLevel
+from ..models.target_role import TargetRole
 from ..models.target_status import TargetStatus
 from ..models.target_type import TargetType
 from ..models.target_visibility import TargetVisibility
@@ -54,6 +55,8 @@ class Target:
             pool (bool): 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换）
             created_at (datetime.datetime):
             sandbox (Union[Unset, SandboxTargetConfig]):
+            role (Union[Unset, TargetRole]): `builder` 表示自定义镜像构建机（只执行构建，不运行实例）
+            build_enabled (Union[Unset, bool]): 兼作本租户的构建机（单租户部署）
      """
 
     id: str
@@ -70,6 +73,8 @@ class Target:
     pool: bool
     created_at: datetime.datetime
     sandbox: Union[Unset, 'SandboxTargetConfig'] = UNSET
+    role: Union[Unset, TargetRole] = UNSET
+    build_enabled: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -111,6 +116,13 @@ class Target:
         if not isinstance(self.sandbox, Unset):
             sandbox = self.sandbox.to_dict()
 
+        role: Union[Unset, str] = UNSET
+        if not isinstance(self.role, Unset):
+            role = self.role.value
+
+
+        build_enabled = self.build_enabled
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -131,6 +143,10 @@ class Target:
         })
         if sandbox is not UNSET:
             field_dict["sandbox"] = sandbox
+        if role is not UNSET:
+            field_dict["role"] = role
+        if build_enabled is not UNSET:
+            field_dict["build_enabled"] = build_enabled
 
         return field_dict
 
@@ -199,6 +215,18 @@ class Target:
 
 
 
+        _role = d.pop("role", UNSET)
+        role: Union[Unset, TargetRole]
+        if isinstance(_role,  Unset):
+            role = UNSET
+        else:
+            role = TargetRole(_role)
+
+
+
+
+        build_enabled = d.pop("build_enabled", UNSET)
+
         target = cls(
             id=id,
             name=name,
@@ -214,6 +242,8 @@ class Target:
             pool=pool,
             created_at=created_at,
             sandbox=sandbox,
+            role=role,
+            build_enabled=build_enabled,
         )
 
 

@@ -729,6 +729,18 @@ func (r *CustomImagesResource) Build(ctx context.Context, customImage string, bo
 	return resp.JSON202, nil
 }
 
+// CancelBuild 调用 cancelCustomImageBuild（POST /custom-image-builds/{build}:cancel）。
+func (r *CustomImagesResource) CancelBuild(ctx context.Context, build string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
+	resp, err := r.c.raw.CancelCustomImageBuildWithResponse(ctx, build, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON202, nil
+}
+
 // Create 调用 createCustomImage（POST /custom-images）。
 func (r *CustomImagesResource) Create(ctx context.Context, body gen.CreateCustomImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
 	resp, err := r.c.raw.CreateCustomImageWithResponse(ctx, nil, body, reqEditors...)
@@ -777,6 +789,18 @@ func (r *CustomImagesResource) Get(ctx context.Context, customImage string, reqE
 // GetBuild 调用 getCustomImageBuild（GET /custom-image-builds/{build}）。
 func (r *CustomImagesResource) GetBuild(ctx context.Context, build string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
 	resp, err := r.c.raw.GetCustomImageBuildWithResponse(ctx, build, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetBuildLogs 调用 getCustomImageBuildLogs（GET /custom-image-builds/{build}/logs）。
+func (r *CustomImagesResource) GetBuildLogs(ctx context.Context, build string, params *gen.GetCustomImageBuildLogsParams, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuildLogPage, error) {
+	resp, err := r.c.raw.GetCustomImageBuildLogsWithResponse(ctx, build, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3679,6 +3703,7 @@ var operationTable = map[string]struct {
 	"blockAgentVersion":                      {"POST", "/agents/{agent}/versions/{version}:block", true},
 	"blockRuntime":                           {"POST", "/runtimes/{runtime_version}:block", true},
 	"buildCustomImage":                       {"POST", "/custom-images/{custom_image}:build", true},
+	"cancelCustomImageBuild":                 {"POST", "/custom-image-builds/{build}:cancel", true},
 	"cancelRuntimeRollout":                   {"POST", "/runtime-rollouts/{rollout}:cancel", true},
 	"changeMyPassword":                       {"PUT", "/me/password", true},
 	"changeTenantPlan":                       {"POST", "/tenants/{tenant}:change-plan", true},
@@ -3761,6 +3786,7 @@ var operationTable = map[string]struct {
 	"getBreakGlassGrant":                     {"GET", "/break-glass-grants/{grant}", false},
 	"getCustomImage":                         {"GET", "/custom-images/{custom_image}", false},
 	"getCustomImageBuild":                    {"GET", "/custom-image-builds/{build}", false},
+	"getCustomImageBuildLogs":                {"GET", "/custom-image-builds/{build}/logs", false},
 	"getCustomImageRevision":                 {"GET", "/custom-images/{custom_image}/revisions/{revision}", false},
 	"getDailyUsage":                          {"GET", "/usage/daily", false},
 	"getDesktopReleasePolicy":                {"GET", "/desktop-releases/policy", false},

@@ -62,6 +62,7 @@ from ._gen.models.created_api_token import CreatedApiToken
 from ._gen.models.custom_image import CustomImage
 from ._gen.models.custom_image_build import CustomImageBuild
 from ._gen.models.custom_image_build_list import CustomImageBuildList
+from ._gen.models.custom_image_build_log_page import CustomImageBuildLogPage
 from ._gen.models.custom_image_list import CustomImageList
 from ._gen.models.custom_image_revision import CustomImageRevision
 from ._gen.models.custom_image_revision_list import CustomImageRevisionList
@@ -453,6 +454,10 @@ from ._gen.api.custom_images.build_custom_image import (
     sync_detailed as _build_custom_image_sync,
     asyncio_detailed as _build_custom_image_async,
 )
+from ._gen.api.custom_images.cancel_custom_image_build import (
+    sync_detailed as _cancel_custom_image_build_sync,
+    asyncio_detailed as _cancel_custom_image_build_async,
+)
 from ._gen.api.custom_images.create_custom_image import (
     sync_detailed as _create_custom_image_sync,
     asyncio_detailed as _create_custom_image_async,
@@ -472,6 +477,10 @@ from ._gen.api.custom_images.get_custom_image import (
 from ._gen.api.custom_images.get_custom_image_build import (
     sync_detailed as _get_custom_image_build_sync,
     asyncio_detailed as _get_custom_image_build_async,
+)
+from ._gen.api.custom_images.get_custom_image_build_logs import (
+    sync_detailed as _get_custom_image_build_logs_sync,
+    asyncio_detailed as _get_custom_image_build_logs_async,
 )
 from ._gen.api.custom_images.get_custom_image_revision import (
     sync_detailed as _get_custom_image_revision_sync,
@@ -1912,6 +1921,14 @@ class CustomImagesResource:
             )
         )  # type: ignore[return-value]
 
+    def cancel_build(self, build: str, *, idempotency_key: Union[Unset, str] = UNSET) -> CustomImageBuild:
+        """cancelCustomImageBuild（POST /custom-image-builds/{build}:cancel）。"""
+        return _ok(
+            _cancel_custom_image_build_sync(
+                build, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def create(self, *, body: CreateCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET) -> CustomImage:
         """createCustomImage（POST /custom-images）。"""
         return _ok(
@@ -1957,6 +1974,28 @@ class CustomImagesResource:
     def get_build(self, build: str) -> CustomImageBuild:
         """getCustomImageBuild（GET /custom-image-builds/{build}）。"""
         return _ok(_get_custom_image_build_sync(build, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
+    def get_build_logs(
+        self,
+        build: str,
+        *,
+        after_seq: Union[Unset, int] = -1,
+        limit: Union[Unset, int] = 64,
+        follow: Union[Unset, bool] = False,
+        last_event_id: Union[Unset, str] = UNSET,
+    ) -> CustomImageBuildLogPage:
+        """getCustomImageBuildLogs（GET /custom-image-builds/{build}/logs）。"""
+        return _ok(
+            _get_custom_image_build_logs_sync(
+                build,
+                client=self._c._raw,
+                after_seq=after_seq,
+                limit=limit,
+                follow=follow,
+                last_event_id=last_event_id,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
 
     def get_revision(self, custom_image: str, revision: int) -> CustomImageRevision:
         """getCustomImageRevision（GET /custom-images/{custom_image}/revisions/{revision}）。"""
@@ -4977,6 +5016,14 @@ class AsyncCustomImagesResource:
             )
         )  # type: ignore[return-value]
 
+    async def cancel_build(self, build: str, *, idempotency_key: Union[Unset, str] = UNSET) -> CustomImageBuild:
+        """cancelCustomImageBuild（POST /custom-image-builds/{build}:cancel）。"""
+        return _ok(
+            await _cancel_custom_image_build_async(
+                build, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def create(
         self, *, body: CreateCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> CustomImage:
@@ -5025,6 +5072,28 @@ class AsyncCustomImagesResource:
         """getCustomImageBuild（GET /custom-image-builds/{build}）。"""
         return _ok(
             await _get_custom_image_build_async(build, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    async def get_build_logs(
+        self,
+        build: str,
+        *,
+        after_seq: Union[Unset, int] = -1,
+        limit: Union[Unset, int] = 64,
+        follow: Union[Unset, bool] = False,
+        last_event_id: Union[Unset, str] = UNSET,
+    ) -> CustomImageBuildLogPage:
+        """getCustomImageBuildLogs（GET /custom-image-builds/{build}/logs）。"""
+        return _ok(
+            await _get_custom_image_build_logs_async(
+                build,
+                client=self._c._raw,
+                after_seq=after_seq,
+                limit=limit,
+                follow=follow,
+                last_event_id=last_event_id,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
         )  # type: ignore[return-value]
 
     async def get_revision(self, custom_image: str, revision: int) -> CustomImageRevision:
@@ -7882,4 +7951,6 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "rejectCustomImageRevision": ("POST", "/custom-images/{custom_image}/revisions/{revision}:reject"),
     "listCustomImageBuilds": ("GET", "/custom-images/{custom_image}/builds"),
     "getCustomImageBuild": ("GET", "/custom-image-builds/{build}"),
+    "cancelCustomImageBuild": ("POST", "/custom-image-builds/{build}:cancel"),
+    "getCustomImageBuildLogs": ("GET", "/custom-image-builds/{build}/logs"),
 }

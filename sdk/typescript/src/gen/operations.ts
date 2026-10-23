@@ -195,6 +195,11 @@ export const operations = {
       path: "/custom-images/{custom_image}:build",
       operationId: "buildCustomImage",
     },
+    cancelBuild: {
+      method: "post",
+      path: "/custom-image-builds/{build}:cancel",
+      operationId: "cancelCustomImageBuild",
+    },
     create: { method: "post", path: "/custom-images", operationId: "createCustomImage" },
     createRevision: {
       method: "post",
@@ -211,6 +216,11 @@ export const operations = {
       method: "get",
       path: "/custom-image-builds/{build}",
       operationId: "getCustomImageBuild",
+    },
+    getBuildLogs: {
+      method: "get",
+      path: "/custom-image-builds/{build}/logs",
+      operationId: "getCustomImageBuildLogs",
     },
     getRevision: {
       method: "get",

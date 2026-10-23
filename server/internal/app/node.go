@@ -82,6 +82,8 @@ type NodeOptions struct {
 	Mode               string
 	DataDir            string
 	InsecureRegistries []string
+	// BuildKitImage 覆盖构建机使用的 rootless BuildKit 镜像（自定义镜像 CI3）。
+	BuildKitImage string
 }
 
 // Node Agent 的实例实现。
@@ -236,6 +238,11 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 		// is satisfied; this does not claim that nftables is installed.
 		agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
 	}
+	// Docker 节点都能执行自定义镜像构建（CI3）；控制面只把构建派发给构建机角色（或兼作构建机）的目标上的节点。
+	agent.SetBuilder(nodeagent.BuildOptions{
+		Builder: prov, WorkDir: filepath.Join(opts.StateDir, "image-builds"), BuildKitImage: opts.BuildKitImage,
+	})
+	agent.CleanupOrphanBuilds(ctx)
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,
 		Node: agent.NodeInfo, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,

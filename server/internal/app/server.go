@@ -390,6 +390,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			lc.Controller.SetImageGCSweeper(registrySvc)
 		}
 	}
+	// 构建服务（CI3）需要平台仓库：产物推送到仓库，没有仓库时视为未开启（:build 返回 503）。
+	buildOn := cfg.ImageBuild.Enabled && registrySvc.Enabled()
+	if cfg.ImageBuild.Enabled && !buildOn {
+		logger.WarnContext(ctx, "image_build.enabled requires the platform registry (registry.enabled); the build service is off")
+	}
+	customImages := service.NewCustomImageService(db, rec, buildOn)
 	nodes := service.NewNodeService(db, rec, clk, lc.Queue, tr, logger)
 	targets := service.NewTargetService(db, rec, clk, install, lc.Queue)
 	targets.SetK8sCredentials(box)
@@ -468,7 +474,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Secrets:           service.NewSecretService(db, rec, box),
 		Snapshots:         snapshots,
 		Capabilities:      caps,
-		CustomImages:      service.NewCustomImageService(db, rec, cfg.ImageBuild.Enabled),
+		CustomImages:      customImages,
 		Registry:          registrySvc,
 		InstanceClasses:   service.NewInstanceClassService(db, rec),
 		Quotas:            service.NewQuotaService(db, rec),
@@ -502,6 +508,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	egressSvc.SetCredentialSubstitution(cfg.Tunnel.CredentialPublicAddr != "")
 	egressSvc.SetAgentPackageRegistry(acpAgents.Registry())
 	lc.Controller.SetEgressSyncer(egressSvc)
+	if buildOn {
+		builds := service.NewImageBuildService(db, rec, clk, service.ImageBuildConfig{
+			RequireSandbox: cfg.ImageBuild.RequireSandboxedBuilders, AllowTenantBuilders: cfg.ImageBuild.AllowTenantBuilders,
+		}, lc.Nodes, registrySvc, egressSvc, logger.With("component", "image-build"))
+		customImages.SetBuilds(builds, lc.Queue.EnqueueImageBuildSweepNow)
+		lc.Controller.SetImageBuildSweeper(builds)
+	}
 	lc.Controller.SetCapabilitySource(caps.InstancePayload)
 	caps.SetSyncer(lc.Queue)
 	tenants.SetCapabilitySyncer(lc.Queue)

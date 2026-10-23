@@ -3,6 +3,7 @@ from enum import Enum
 
 class CustomImageBuildStatus(str, Enum):
     BUILDING = "building"
+    BUILT = "built"
     CANCELLED = "cancelled"
     FAILED = "failed"
     PREPARING = "preparing"

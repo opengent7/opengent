@@ -25,6 +25,8 @@ type NodeEntrypoint struct {
 	DataDir string
 	// InsecureRegistries 是 ssh 模式下经明文 HTTP 拉取镜像的仓库（逗号分隔；回环与私有地址总是明文）。
 	InsecureRegistries string
+	// BuildKitImage 是构建机运行自定义镜像构建的 rootless BuildKit 镜像（CI3）；为空时使用内置的 digest 固定版本。
+	BuildKitImage string
 }
 
 // LoadNodeEnv 读取 Node Agent 环境配置。defaultEgressImage 随构建版本变化，由入口传入。
@@ -42,6 +44,7 @@ func LoadNodeEnv(defaultEgressImage string) NodeEntrypoint {
 		DataDir:      envValue("OPENGENT_NODE_DATA_DIR", "/var/lib/opengent"),
 
 		InsecureRegistries: envValue("OPENGENT_NODE_INSECURE_REGISTRIES", ""),
+		BuildKitImage:      envValue("OPENGENT_NODE_BUILDKIT_IMAGE", ""),
 	}
 }
 

@@ -95,6 +95,11 @@ func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObjec
 		e := string(*req.Body.PlatformEntry)
 		in.PlatformEntry = &e
 	}
+	if req.Body.Role != nil {
+		r := string(*req.Body.Role)
+		in.Role = &r
+	}
+	in.BuildEnabled = req.Body.BuildEnabled
 	v, err := a.Targets.Update(ctx, req.Target, in)
 	if err != nil {
 		return nil, err
@@ -253,10 +258,12 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			ready++
 		}
 	}
+	role := gen.TargetRole(v.Role)
 	out := gen.Target{
 		Id: v.ID, Name: v.Name, Type: gen.TargetType(v.Type), AccessMode: gen.TargetAccessMode(v.AccessMode), Visibility: gen.TargetVisibility(v.Visibility),
 		ProjectIds: v.ProjectIDs, MinSandboxLevel: gen.TargetMinSandboxLevel(v.MinSandboxLevel), Labels: labels,
 		Status: gen.TargetStatus(v.Status), NodesTotal: len(v.Nodes), NodesReady: ready, Pool: v.Pool, CreatedAt: v.CreatedAt.Time,
+		Role: &role, BuildEnabled: &v.BuildEnabled,
 	}
 	if sb := v.Sandbox; sb != nil {
 		cfg := &gen.SandboxTargetConfig{

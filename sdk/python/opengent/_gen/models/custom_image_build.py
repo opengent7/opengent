@@ -47,8 +47,10 @@ class CustomImageBuild:
             base_image_ref (str): 构建所基于的 Runtime 镜像（按 digest 固定）
             platform (CustomImageBuildPlatform):
             trigger (CustomImageBuildTrigger):
-            status (CustomImageBuildStatus):
-            error_code (str):
+            status (CustomImageBuildStatus): `built` 表示产物已推送到仓库的 staging 标签（`image_ref` 按 digest），等待扫描与验证后才变为 `succeeded`。
+            error_code (str): 失败原因：`BUILD_TIMEOUT`、`BUILD_FAILED`（构建命令失败）、`PREPARE_FAILED`、`PUBLISH_FAILED`、`BUILDER_LOST`
+                （构建机失联）、`QUOTA_EXCEEDED`（本月构建分钟用尽）、`IMAGE_BASE_MODIFIED`（产物没有以基础镜像的层开头）、
+                `IMAGE_TOO_LARGE`。
             error (str):
             image_ref (str): 产物镜像（按 digest）；未成功时为空
             added_bytes (int): 新增层合计（压缩后）
@@ -61,6 +63,7 @@ class CustomImageBuild:
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
             project_id (Union[Unset, str]):
+            build_seconds (Union[Unset, int]): 构建耗时（秒，派发到结束），手动与修订触发的构建计入每月构建分钟配额
             started_at (Union[Unset, datetime.datetime]):
             finished_at (Union[Unset, datetime.datetime]):
             created_by (Union[Unset, str]):
@@ -87,6 +90,7 @@ class CustomImageBuild:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     project_id: Union[Unset, str] = UNSET
+    build_seconds: Union[Unset, int] = UNSET
     started_at: Union[Unset, datetime.datetime] = UNSET
     finished_at: Union[Unset, datetime.datetime] = UNSET
     created_by: Union[Unset, str] = UNSET
@@ -142,6 +146,8 @@ class CustomImageBuild:
 
         project_id = self.project_id
 
+        build_seconds = self.build_seconds
+
         started_at: Union[Unset, str] = UNSET
         if not isinstance(self.started_at, Unset):
             started_at = self.started_at.isoformat()
@@ -179,6 +185,8 @@ class CustomImageBuild:
         })
         if project_id is not UNSET:
             field_dict["project_id"] = project_id
+        if build_seconds is not UNSET:
+            field_dict["build_seconds"] = build_seconds
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
         if finished_at is not UNSET:
@@ -261,6 +269,8 @@ class CustomImageBuild:
 
         project_id = d.pop("project_id", UNSET)
 
+        build_seconds = d.pop("build_seconds", UNSET)
+
         _started_at = d.pop("started_at", UNSET)
         started_at: Union[Unset, datetime.datetime]
         if isinstance(_started_at,  Unset):
@@ -305,6 +315,7 @@ class CustomImageBuild:
             created_at=created_at,
             updated_at=updated_at,
             project_id=project_id,
+            build_seconds=build_seconds,
             started_at=started_at,
             finished_at=finished_at,
             created_by=created_by,

@@ -31,6 +31,9 @@ type CustomImageService struct {
 	store        Store
 	audit        *audit.Recorder
 	buildEnabled bool
+	// builds 与 enqueueBuild 由 SetBuilds 注入（构建服务开启时）：取消时通知构建机、新构建立即触发派发。
+	builds       *ImageBuildService
+	enqueueBuild func(context.Context) error
 }
 
 // NewCustomImageService 创建 CustomImageService。buildEnabled 是部署配置 image_build.enabled。
@@ -803,13 +806,19 @@ func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput
 		if err != nil {
 			return err
 		}
-		ps, err := q.GetPlatformSettings(ctx)
+		settings, err := imageBuildSettings(ctx, q)
 		if err != nil {
 			return err
 		}
-		settings, err := domain.ParseImageBuildSettings(ps.ImageBuild)
+		// 构建分钟配额（第 45 项）：本月计入配额的构建耗时已达上限时拒绝排队。
+		used, limit, err := buildMinutesUsed(ctx, q, a.tenantID, s.now())
 		if err != nil {
 			return err
+		}
+		if domain.BuildMinutesExceeded(used, limit) {
+			return errs.New(errs.CodeQuotaExceeded, "the monthly image build minutes quota is used up").WithDetails(map[string]any{
+				"scope": "tenant", "quota": "image_build_minutes", "limit": *limit, "used_seconds": used,
+			})
 		}
 		b, err := q.CreateCustomImageBuild(ctx, sqlc.CreateCustomImageBuildParams{
 			ID: ids.New(ids.CustomImageBuild), TenantID: a.tenantID, ProjectID: img.ProjectID, CustomImageID: id,
@@ -833,6 +842,10 @@ func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput
 	})
 	if err != nil {
 		return CustomImageBuildView{}, fmt.Errorf("build custom image %s: %w", id, err)
+	}
+	if s.enqueueBuild != nil {
+		// 派发失败不影响已排队的构建：周期清扫任务会再次派发。
+		_ = s.enqueueBuild(ctx)
 	}
 	return out, nil
 }

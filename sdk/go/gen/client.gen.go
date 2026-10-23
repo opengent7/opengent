@@ -1065,6 +1065,7 @@ func (e CustomImageBuildScanStatus) Valid() bool {
 // Defines values for CustomImageBuildStatus.
 const (
 	CustomImageBuildStatusBuilding   CustomImageBuildStatus = "building"
+	CustomImageBuildStatusBuilt      CustomImageBuildStatus = "built"
 	CustomImageBuildStatusCancelled  CustomImageBuildStatus = "cancelled"
 	CustomImageBuildStatusFailed     CustomImageBuildStatus = "failed"
 	CustomImageBuildStatusPreparing  CustomImageBuildStatus = "preparing"
@@ -1081,6 +1082,8 @@ const (
 func (e CustomImageBuildStatus) Valid() bool {
 	switch e {
 	case CustomImageBuildStatusBuilding:
+		return true
+	case CustomImageBuildStatusBuilt:
 		return true
 	case CustomImageBuildStatusCancelled:
 		return true
@@ -3792,6 +3795,24 @@ func (e TargetMinSandboxLevel) Valid() bool {
 	}
 }
 
+// Defines values for TargetRole.
+const (
+	TargetRoleBuilder   TargetRole = "builder"
+	TargetRoleInstances TargetRole = "instances"
+)
+
+// Valid indicates whether the value is a known member of the TargetRole enum.
+func (e TargetRole) Valid() bool {
+	switch e {
+	case TargetRoleBuilder:
+		return true
+	case TargetRoleInstances:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TargetStatus.
 const (
 	TargetStatusNotReady TargetStatus = "not_ready"
@@ -4446,6 +4467,24 @@ func (e UpdateTargetRequestMinSandboxLevel) Valid() bool {
 	case UpdateTargetRequestMinSandboxLevelKata:
 		return true
 	case UpdateTargetRequestMinSandboxLevelStandard:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateTargetRequestRole.
+const (
+	UpdateTargetRequestRoleBuilder   UpdateTargetRequestRole = "builder"
+	UpdateTargetRequestRoleInstances UpdateTargetRequestRole = "instances"
+)
+
+// Valid indicates whether the value is a known member of the UpdateTargetRequestRole enum.
+func (e UpdateTargetRequestRole) Valid() bool {
+	switch e {
+	case UpdateTargetRequestRoleBuilder:
+		return true
+	case UpdateTargetRequestRoleInstances:
 		return true
 	default:
 		return false
@@ -6055,14 +6094,21 @@ type CustomImageBuild struct {
 	AddedBytes int64 `json:"added_bytes"`
 
 	// BaseImageRef 构建所基于的 Runtime 镜像（按 digest 固定）
-	BaseImageRef  string     `json:"base_image_ref"`
-	CreatedAt     time.Time  `json:"created_at"`
-	CreatedBy     *string    `json:"created_by,omitempty"`
-	CustomImageId string     `json:"custom_image_id"`
-	Error         string     `json:"error"`
-	ErrorCode     string     `json:"error_code"`
-	FinishedAt    *time.Time `json:"finished_at,omitempty"`
-	Id            string     `json:"id"`
+	BaseImageRef string `json:"base_image_ref"`
+
+	// BuildSeconds 构建耗时（秒，派发到结束），手动与修订触发的构建计入每月构建分钟配额
+	BuildSeconds  *int      `json:"build_seconds,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	CreatedBy     *string   `json:"created_by,omitempty"`
+	CustomImageId string    `json:"custom_image_id"`
+	Error         string    `json:"error"`
+
+	// ErrorCode 失败原因：`BUILD_TIMEOUT`、`BUILD_FAILED`（构建命令失败）、`PREPARE_FAILED`、`PUBLISH_FAILED`、`BUILDER_LOST`
+	// （构建机失联）、`QUOTA_EXCEEDED`（本月构建分钟用尽）、`IMAGE_BASE_MODIFIED`（产物没有以基础镜像的层开头）、
+	// `IMAGE_TOO_LARGE`。
+	ErrorCode  string     `json:"error_code"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Id         string     `json:"id"`
 
 	// ImageRef 产物镜像（按 digest）；未成功时为空
 	ImageRef         string                     `json:"image_ref"`
@@ -6075,7 +6121,9 @@ type CustomImageBuild struct {
 	ScanStatus       CustomImageBuildScanStatus `json:"scan_status"`
 	ScanSummary      map[string]interface{}     `json:"scan_summary"`
 	StartedAt        *time.Time                 `json:"started_at,omitempty"`
-	Status           CustomImageBuildStatus     `json:"status"`
+
+	// Status `built` 表示产物已推送到仓库的 staging 标签（`image_ref` 按 digest），等待扫描与验证后才变为 `succeeded`。
+	Status CustomImageBuildStatus `json:"status"`
 
 	// StrippedFiles 规范化时去掉 setuid / setgid 位或文件能力的文件
 	StrippedFiles      []string                           `json:"stripped_files"`
@@ -6090,7 +6138,7 @@ type CustomImageBuildPlatform string
 // CustomImageBuildScanStatus defines model for CustomImageBuild.ScanStatus.
 type CustomImageBuildScanStatus string
 
-// CustomImageBuildStatus defines model for CustomImageBuild.Status.
+// CustomImageBuildStatus `built` 表示产物已推送到仓库的 staging 标签（`image_ref` 按 digest），等待扫描与验证后才变为 `succeeded`。
 type CustomImageBuildStatus string
 
 // CustomImageBuildTrigger defines model for CustomImageBuild.Trigger.
@@ -6103,6 +6151,28 @@ type CustomImageBuildVerificationStatus string
 type CustomImageBuildList struct {
 	Items         []CustomImageBuild `json:"items"`
 	NextPageToken *string            `json:"next_page_token,omitempty"`
+}
+
+// CustomImageBuildLogChunk defines model for CustomImageBuildLogChunk.
+type CustomImageBuildLogChunk struct {
+	Seq  int    `json:"seq"`
+	Text string `json:"text"`
+}
+
+// CustomImageBuildLogPage defines model for CustomImageBuildLogPage.
+type CustomImageBuildLogPage struct {
+	// Complete 构建已结束且没有更多日志
+	Complete bool                       `json:"complete"`
+	Items    []CustomImageBuildLogChunk `json:"items"`
+
+	// NextSeq 下一页的 after_seq
+	NextSeq int `json:"next_seq"`
+
+	// Status 构建当前状态
+	Status string `json:"status"`
+
+	// Truncated 日志超过上限，之后的输出被丢弃
+	Truncated bool `json:"truncated"`
 }
 
 // CustomImageFile defines model for CustomImageFile.
@@ -8838,7 +8908,10 @@ type SystemSettingsUpdateDefaultLocale string
 // Target defines model for Target.
 type Target struct {
 	// AccessMode `agent`：在机器 / 集群上运行的 Node Agent 或 Operator 经出站隧道接入（注册令牌）；`api`：K8s API 直连（模式 B），平台以受限 ServiceAccount 管理集群
-	AccessMode      TargetAccessMode      `json:"access_mode"`
+	AccessMode TargetAccessMode `json:"access_mode"`
+
+	// BuildEnabled 兼作本租户的构建机（单租户部署）
+	BuildEnabled    *bool                 `json:"build_enabled,omitempty"`
 	CreatedAt       time.Time             `json:"created_at"`
 	Id              string                `json:"id"`
 	Labels          map[string]string     `json:"labels"`
@@ -8851,8 +8924,11 @@ type Target struct {
 	Pool bool `json:"pool"`
 
 	// ProjectIds `visibility` 为 `projects` 时可用的项目
-	ProjectIds []string             `json:"project_ids"`
-	Sandbox    *SandboxTargetConfig `json:"sandbox,omitempty"`
+	ProjectIds []string `json:"project_ids"`
+
+	// Role `builder` 表示自定义镜像构建机（只执行构建，不运行实例）
+	Role    *TargetRole          `json:"role,omitempty"`
+	Sandbox *SandboxTargetConfig `json:"sandbox,omitempty"`
 
 	// Status pending 表示还没有节点；ready 表示至少一个 Ready 且未封锁的节点
 	Status     TargetStatus     `json:"status"`
@@ -8865,6 +8941,9 @@ type TargetAccessMode string
 
 // TargetMinSandboxLevel defines model for Target.MinSandboxLevel.
 type TargetMinSandboxLevel string
+
+// TargetRole `builder` 表示自定义镜像构建机（只执行构建，不运行实例）
+type TargetRole string
 
 // TargetStatus pending 表示还没有节点；ready 表示至少一个 Ready 且未封锁的节点
 type TargetStatus string
@@ -9312,16 +9391,26 @@ type UpdateSkillRequestStatus string
 
 // UpdateTargetRequest defines model for UpdateTargetRequest.
 type UpdateTargetRequest struct {
+	// BuildEnabled 只有超级管理员可以设置：让这台 Docker 租户机器兼作本租户的构建机（只在部署允许 `image_build.allow_tenant_builders` 时生效）。
+	BuildEnabled    *bool                               `json:"build_enabled,omitempty"`
 	Labels          *map[string]string                  `json:"labels,omitempty"`
 	MinSandboxLevel *UpdateTargetRequestMinSandboxLevel `json:"min_sandbox_level,omitempty"`
 	Name            *string                             `json:"name,omitempty"`
 
 	// PlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
 	PlatformEntry *SandboxPlatformEntry `json:"platform_entry,omitempty"`
+
+	// Role 只有超级管理员可以设置（自定义镜像构建机，CI3）：`builder` 只用于平台资源池租户中的 Docker 机器，这台机器之后只执行
+	// 构建、不再运行实例。
+	Role *UpdateTargetRequestRole `json:"role,omitempty"`
 }
 
 // UpdateTargetRequestMinSandboxLevel defines model for UpdateTargetRequest.MinSandboxLevel.
 type UpdateTargetRequestMinSandboxLevel string
+
+// UpdateTargetRequestRole 只有超级管理员可以设置（自定义镜像构建机，CI3）：`builder` 只用于平台资源池租户中的 Docker 机器，这台机器之后只执行
+// 构建、不再运行实例。
+type UpdateTargetRequestRole string
 
 // UpdateTenantAgentRequest 省略的字段不修改。
 type UpdateTenantAgentRequest struct {
@@ -9772,6 +9861,29 @@ type SetCapabilityAssignmentParams struct {
 
 // GetCustomImageBuildParams defines parameters for GetCustomImageBuild.
 type GetCustomImageBuildParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetCustomImageBuildLogsParams defines parameters for GetCustomImageBuildLogs.
+type GetCustomImageBuildLogsParams struct {
+	// AfterSeq 只返回 seq 大于它的分块（-1 表示从头开始）
+	AfterSeq *int  `form:"after_seq,omitempty" json:"after_seq,omitempty"`
+	Limit    *int  `form:"limit,omitempty" json:"limit,omitempty"`
+	Follow   *bool `form:"follow,omitempty" json:"follow,omitempty"`
+
+	// LastEventID SSE 续传位置（与 `after_seq` 等价，请求头优先）
+	LastEventID *string `json:"Last-Event-ID,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CancelCustomImageBuildParams defines parameters for CancelCustomImageBuild.
+type CancelCustomImageBuildParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -12903,6 +13015,26 @@ type ClientInterface interface {
 	// Corresponds with GET /custom-image-builds/{build} (the `GetCustomImageBuild` operationId).
 	GetCustomImageBuild(ctx context.Context, build string, params *GetCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetCustomImageBuildLogs 构建日志
+	//
+	// 构建日志按 `seq` 递增的分块保存（每块 ≤ 64 KiB，每次构建最多 `log_mib`，超出截断并标记 `truncated`），保留 30 天
+	// （平台设置 `log_retention_days`）。默认返回 JSON 分页：`after_seq` 之后的至多 `limit` 个分块，`next_seq` 作为下一页的
+	// `after_seq`；`complete` 表示构建已结束且没有更多日志。`follow=true` 时返回 SSE：每个分块一个 `log` 事件（`id` 为
+	// `seq`，可用 `Last-Event-ID` 续传），构建结束且日志读完后发送一个 `end` 事件并关闭；空闲时每 15 秒一行注释心跳。
+	// 日志属于租户数据，只对能管理该镜像的角色可见，读取写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /custom-image-builds/{build}/logs (the `GetCustomImageBuildLogs` operationId).
+	GetCustomImageBuildLogs(ctx context.Context, build string, params *GetCustomImageBuildLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CancelCustomImageBuild 取消构建
+	//
+	// 排队中的构建立即变为 `cancelled`；进行中的构建通知构建机终止并清理构建容器，构建机回报后（或 2 分钟宽限期过后）变为
+	// `cancelled`，返回的构建此时仍是进行中的状态。已结束的构建返回 `INVALID_STATE`。权限同构建列表。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+	//
+	// Corresponds with POST /custom-image-builds/{build}:cancel (the `CancelCustomImageBuild` operationId).
+	CancelCustomImageBuild(ctx context.Context, build string, params *CancelCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListCustomImages 自定义镜像列表
 	//
 	// 自定义镜像（PRD §9.6，D-081）。租户管理员看到全部镜像；项目管理员看到对其项目可用的租户公用镜像（只读）与所管理项目的
@@ -13050,10 +13182,11 @@ type ClientInterface interface {
 	// BuildCustomImageWithBody 构建自定义镜像
 	//
 	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
-	// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
+	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-	// `BUILD_SERVICE_UNAVAILABLE`。
+	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -13063,10 +13196,11 @@ type ClientInterface interface {
 	// BuildCustomImage 构建自定义镜像
 	//
 	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
-	// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
+	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-	// `BUILD_SERVICE_UNAVAILABLE`。
+	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -17548,6 +17682,46 @@ func (c *Client) GetCustomImageBuild(ctx context.Context, build string, params *
 	return c.Client.Do(req)
 }
 
+// GetCustomImageBuildLogs 构建日志
+//
+// 构建日志按 `seq` 递增的分块保存（每块 ≤ 64 KiB，每次构建最多 `log_mib`，超出截断并标记 `truncated`），保留 30 天
+// （平台设置 `log_retention_days`）。默认返回 JSON 分页：`after_seq` 之后的至多 `limit` 个分块，`next_seq` 作为下一页的
+// `after_seq`；`complete` 表示构建已结束且没有更多日志。`follow=true` 时返回 SSE：每个分块一个 `log` 事件（`id` 为
+// `seq`，可用 `Last-Event-ID` 续传），构建结束且日志读完后发送一个 `end` 事件并关闭；空闲时每 15 秒一行注释心跳。
+// 日志属于租户数据，只对能管理该镜像的角色可见，读取写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /custom-image-builds/{build}/logs (the `GetCustomImageBuildLogs` operationId).
+func (c *Client) GetCustomImageBuildLogs(ctx context.Context, build string, params *GetCustomImageBuildLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCustomImageBuildLogsRequest(c.Server, build, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CancelCustomImageBuild 取消构建
+//
+// 排队中的构建立即变为 `cancelled`；进行中的构建通知构建机终止并清理构建容器，构建机回报后（或 2 分钟宽限期过后）变为
+// `cancelled`，返回的构建此时仍是进行中的状态。已结束的构建返回 `INVALID_STATE`。权限同构建列表。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+//
+// Corresponds with POST /custom-image-builds/{build}:cancel (the `CancelCustomImageBuild` operationId).
+func (c *Client) CancelCustomImageBuild(ctx context.Context, build string, params *CancelCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelCustomImageBuildRequest(c.Server, build, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListCustomImages 自定义镜像列表
 //
 // 自定义镜像（PRD §9.6，D-081）。租户管理员看到全部镜像；项目管理员看到对其项目可用的租户公用镜像（只读）与所管理项目的
@@ -17845,10 +18019,11 @@ func (c *Client) RejectCustomImageRevision(ctx context.Context, customImage stri
 // BuildCustomImageWithBody 构建自定义镜像
 //
 // 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
-// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
+// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 // `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 // 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-// `BUILD_SERVICE_UNAVAILABLE`。
+// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -17868,10 +18043,11 @@ func (c *Client) BuildCustomImageWithBody(ctx context.Context, customImage strin
 // BuildCustomImage 构建自定义镜像
 //
 // 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
-// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
+// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 // `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 // 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-// `BUILD_SERVICE_UNAVAILABLE`。
+// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -26983,6 +27159,173 @@ func NewGetCustomImageBuildRequest(server string, build string, params *GetCusto
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetCustomImageBuildLogsRequest constructs an http.Request for the GetCustomImageBuildLogs method
+func NewGetCustomImageBuildLogsRequest(server string, build string, params *GetCustomImageBuildLogsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "build", build, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-image-builds/%s/logs", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.AfterSeq != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after_seq", *params.AfterSeq, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Follow != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "follow", *params.Follow, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.LastEventID != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Last-Event-ID", *params.LastEventID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Last-Event-ID", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewCancelCustomImageBuildRequest constructs an http.Request for the CancelCustomImageBuild method
+func NewCancelCustomImageBuildRequest(server string, build string, params *CancelCustomImageBuildParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "build", build, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/custom-image-builds/%s:cancel", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
 
 	}
 
@@ -43785,6 +44128,30 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /custom-image-builds/{build} (the `GetCustomImageBuild` operationId).
 	GetCustomImageBuildWithResponse(ctx context.Context, build string, params *GetCustomImageBuildParams, reqEditors ...RequestEditorFn) (*GetCustomImageBuildResp, error)
 
+	// GetCustomImageBuildLogsWithResponse 构建日志
+	//
+	// 构建日志按 `seq` 递增的分块保存（每块 ≤ 64 KiB，每次构建最多 `log_mib`，超出截断并标记 `truncated`），保留 30 天
+	// （平台设置 `log_retention_days`）。默认返回 JSON 分页：`after_seq` 之后的至多 `limit` 个分块，`next_seq` 作为下一页的
+	// `after_seq`；`complete` 表示构建已结束且没有更多日志。`follow=true` 时返回 SSE：每个分块一个 `log` 事件（`id` 为
+	// `seq`，可用 `Last-Event-ID` 续传），构建结束且日志读完后发送一个 `end` 事件并关闭；空闲时每 15 秒一行注释心跳。
+	// 日志属于租户数据，只对能管理该镜像的角色可见，读取写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /custom-image-builds/{build}/logs (the `GetCustomImageBuildLogs` operationId).
+	GetCustomImageBuildLogsWithResponse(ctx context.Context, build string, params *GetCustomImageBuildLogsParams, reqEditors ...RequestEditorFn) (*GetCustomImageBuildLogsResp, error)
+
+	// CancelCustomImageBuildWithResponse 取消构建
+	//
+	// 排队中的构建立即变为 `cancelled`；进行中的构建通知构建机终止并清理构建容器，构建机回报后（或 2 分钟宽限期过后）变为
+	// `cancelled`，返回的构建此时仍是进行中的状态。已结束的构建返回 `INVALID_STATE`。权限同构建列表。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /custom-image-builds/{build}:cancel (the `CancelCustomImageBuild` operationId).
+	CancelCustomImageBuildWithResponse(ctx context.Context, build string, params *CancelCustomImageBuildParams, reqEditors ...RequestEditorFn) (*CancelCustomImageBuildResp, error)
+
 	// ListCustomImagesWithResponse 自定义镜像列表
 	//
 	// 自定义镜像（PRD §9.6，D-081）。租户管理员看到全部镜像；项目管理员看到对其项目可用的租户公用镜像（只读）与所管理项目的
@@ -43946,10 +44313,11 @@ type ClientWithResponsesInterface interface {
 	// BuildCustomImageWithBodyWithResponse 构建自定义镜像
 	//
 	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
-	// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
+	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-	// `BUILD_SERVICE_UNAVAILABLE`。
+	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -43959,10 +44327,11 @@ type ClientWithResponsesInterface interface {
 	// BuildCustomImageWithResponse 构建自定义镜像
 	//
 	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
-	// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
+	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-	// `BUILD_SERVICE_UNAVAILABLE`。
+	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -50373,6 +50742,152 @@ func (r GetCustomImageBuildResp) ContentType() string {
 	return ""
 }
 
+// GetCustomImageBuildLogsResp200Headers the declared response headers of an HTTP 200 response for GetCustomImageBuildLogs
+type GetCustomImageBuildLogsResp200Headers struct {
+	CacheControl    *string
+	XAccelBuffering *string
+}
+
+type GetCustomImageBuildLogsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CustomImageBuildLogPage
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetCustomImageBuildLogsResp200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetCustomImageBuildLogsResp) GetJSON200() *CustomImageBuildLogPage {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetCustomImageBuildLogsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetCustomImageBuildLogsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetCustomImageBuildLogsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetCustomImageBuildLogsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetCustomImageBuildLogsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetCustomImageBuildLogsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCustomImageBuildLogsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetCustomImageBuildLogsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CancelCustomImageBuildResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *CustomImageBuild
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r CancelCustomImageBuildResp) GetJSON202() *CustomImageBuild {
+	return r.JSON202
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CancelCustomImageBuildResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CancelCustomImageBuildResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CancelCustomImageBuildResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CancelCustomImageBuildResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CancelCustomImageBuildResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CancelCustomImageBuildResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CancelCustomImageBuildResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CancelCustomImageBuildResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListCustomImagesResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -51126,6 +51641,8 @@ type BuildCustomImageResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
 	// JSON503 the response for an HTTP 503 `application/json` response
 	JSON503 *Error
 }
@@ -51158,6 +51675,11 @@ func (r BuildCustomImageResp) GetJSON404() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r BuildCustomImageResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r BuildCustomImageResp) GetJSON422() *Error {
+	return r.JSON422
 }
 
 // GetJSON503 returns the response for an HTTP 503 `application/json` response
@@ -68965,6 +69487,42 @@ func (c *ClientWithResponses) GetCustomImageBuildWithResponse(ctx context.Contex
 	return ParseGetCustomImageBuildResp(rsp)
 }
 
+// GetCustomImageBuildLogsWithResponse 构建日志
+//
+// 构建日志按 `seq` 递增的分块保存（每块 ≤ 64 KiB，每次构建最多 `log_mib`，超出截断并标记 `truncated`），保留 30 天
+// （平台设置 `log_retention_days`）。默认返回 JSON 分页：`after_seq` 之后的至多 `limit` 个分块，`next_seq` 作为下一页的
+// `after_seq`；`complete` 表示构建已结束且没有更多日志。`follow=true` 时返回 SSE：每个分块一个 `log` 事件（`id` 为
+// `seq`，可用 `Last-Event-ID` 续传），构建结束且日志读完后发送一个 `end` 事件并关闭；空闲时每 15 秒一行注释心跳。
+// 日志属于租户数据，只对能管理该镜像的角色可见，读取写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /custom-image-builds/{build}/logs (the `GetCustomImageBuildLogs` operationId).
+func (c *ClientWithResponses) GetCustomImageBuildLogsWithResponse(ctx context.Context, build string, params *GetCustomImageBuildLogsParams, reqEditors ...RequestEditorFn) (*GetCustomImageBuildLogsResp, error) {
+	rsp, err := c.GetCustomImageBuildLogs(ctx, build, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCustomImageBuildLogsResp(rsp)
+}
+
+// CancelCustomImageBuildWithResponse 取消构建
+//
+// 排队中的构建立即变为 `cancelled`；进行中的构建通知构建机终止并清理构建容器，构建机回报后（或 2 分钟宽限期过后）变为
+// `cancelled`，返回的构建此时仍是进行中的状态。已结束的构建返回 `INVALID_STATE`。权限同构建列表。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /custom-image-builds/{build}:cancel (the `CancelCustomImageBuild` operationId).
+func (c *ClientWithResponses) CancelCustomImageBuildWithResponse(ctx context.Context, build string, params *CancelCustomImageBuildParams, reqEditors ...RequestEditorFn) (*CancelCustomImageBuildResp, error) {
+	rsp, err := c.CancelCustomImageBuild(ctx, build, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCancelCustomImageBuildResp(rsp)
+}
+
 // ListCustomImagesWithResponse 自定义镜像列表
 //
 // 自定义镜像（PRD §9.6，D-081）。租户管理员看到全部镜像；项目管理员看到对其项目可用的租户公用镜像（只读）与所管理项目的
@@ -69216,10 +69774,11 @@ func (c *ClientWithResponses) RejectCustomImageRevisionWithResponse(ctx context.
 // BuildCustomImageWithBodyWithResponse 构建自定义镜像
 //
 // 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
-// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
+// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 // `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 // 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-// `BUILD_SERVICE_UNAVAILABLE`。
+// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -69235,10 +69794,11 @@ func (c *ClientWithResponses) BuildCustomImageWithBodyWithResponse(ctx context.C
 // BuildCustomImageWithResponse 构建自定义镜像
 //
 // 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
-// 返回 `202` 与排队中的构建。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
+// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 // `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 // 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-// `BUILD_SERVICE_UNAVAILABLE`。
+// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -77058,6 +77618,137 @@ func ParseGetCustomImageBuildResp(rsp *http.Response) (*GetCustomImageBuildResp,
 	return response, nil
 }
 
+// ParseGetCustomImageBuildLogsResp parses an HTTP response from a GetCustomImageBuildLogsWithResponse call
+func ParseGetCustomImageBuildLogsResp(rsp *http.Response) (*GetCustomImageBuildLogsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetCustomImageBuildLogsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CustomImageBuildLogPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case rsp.StatusCode == 200:
+		// Content-type (text/event-stream) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers GetCustomImageBuildLogsResp200Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		if values := rsp.Header.Values("X-Accel-Buffering"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "X-Accel-Buffering", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.XAccelBuffering = &value
+		}
+		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseCancelCustomImageBuildResp parses an HTTP response from a CancelCustomImageBuildWithResponse call
+func ParseCancelCustomImageBuildResp(rsp *http.Response) (*CancelCustomImageBuildResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CancelCustomImageBuildResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest CustomImageBuild
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListCustomImagesResp parses an HTTP response from a ListCustomImagesWithResponse call
 func ParseListCustomImagesResp(rsp *http.Response) (*ListCustomImagesResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -77689,6 +78380,13 @@ func ParseBuildCustomImageResp(rsp *http.Response) (*BuildCustomImageResp, error
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error
