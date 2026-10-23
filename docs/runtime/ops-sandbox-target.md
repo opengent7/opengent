@@ -1,8 +1,8 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-23（D-080：目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
-> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx
+> 最后核对：2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
+> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。
 
@@ -117,7 +117,7 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 
 平台不能对公网开放时，E2B 上的实例可以经公网中继访问平台（方案见 `plan-e2b-public-relay.md`）。组成：中继本体（`server/cmd/relay`）、签发命令 `opengent-server relay sign`、Gateway 内的连接器，以及按执行目标选择的"平台入口"。启用步骤：
 
-1. 部署中继并签发证书（下文）；
+1. 部署中继并签发证书（下文"中继主机部署"）；
 2. Gateway 配置 `relay.peers`（下文"Gateway 连接器"）；
 3. 控制面配置中继公布给沙箱的地址 `tunnel.relay_entry`（下文"按目标启用"）；
 4. 租户管理员在机器详情（或接入向导）中把沙箱目标的平台入口改为"公网中继"。
@@ -157,6 +157,25 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 - 连接器端口只接受平台 CA 签发、名称为 `relay-connector` 的平台组件证书（`opengent://platform/relay-connector`），其他证书在 TLS 握手阶段被拒绝。
 - 在线续期：中继证书剩余不到三分之一有效期时，中继在控制流上用同一把私钥请求续期。Gateway 只在以下条件都满足时签发：CSR 公钥的 SPKI 等于 `relay.peers[].spki_sha256`；名称取配置（不看 CSR）；当前证书剩余不到一半有效期；距该中继上次签发超过 10 分钟。签发写平台范围审计（`renewRelayCertificate`，`actor_id=gateway:<副本>`），审计写不进去就不交付证书（中继一小时后重试）。新证书原地写回 `cert_file`，私钥与指纹不变，Gateway 配置不用改。换私钥或吊销中继：重新 `init` / `sign`，更新 `relay.peers` 的指纹并重启 Gateway，旧中继随即被所有连接器拒绝。
 - 指标：`opengent_relay_connector_sessions{peer}`、`opengent_relay_connections_total{service,result}`（`forwarded`、`sni_mismatch`、`bad_hello`、`rate_limited`、`cidr_denied`、`no_connector`、`open_timeout`、`rejected_by_connector`）、`opengent_relay_active_connections{service}`、`opengent_relay_bytes_total{service,direction}`（`upstream` 为沙箱到平台）、`opengent_relay_open_seconds`、`opengent_relay_cert_expiry_seconds`。日志只有连接元数据：会话上下线为 `Info`，逐连接为 `Debug`，拒绝按服务与原因每分钟汇总一条 `Warn`。
+
+### 中继主机部署（`deploy/relay/`）
+
+`deploy/relay/` 提供两种运行方式，共用配置模板 `relay.env.example`（只有 `OPENGENT_RELAY_SERVER_NAME`、`OPENGENT_RELAY_PLATFORM_CA_FINGERPRINT` 必须填写，其余为默认值）：
+
+- `docker-compose.yml`：镜像 `registry.cn-hangzhou.aliyuncs.com/opengent/relay:${OPENGENT_RELAY_IMAGE_TAG:-latest}`（生产环境固定版本），发布 8443 / 8444 / 8446 / 7443，指标与 `/healthz` 只发布到主机 `127.0.0.1:9464`；`./data` 挂载为 `/var/lib/opengent-relay`；只读根文件系统、`cap_drop: ALL`、`restart: unless-stopped`、2 CPU / 1 GiB、`nofile` 65536。健康检查运行 `opengent-relay health`（请求本机 `/healthz`），没有 Gateway 连接器会话时为 unhealthy，只作提示，不会触发重启。沙箱经 IPv6 访问而容器没有 IPv6 时，Docker 用户态代理会改写来源地址（每 IP 限额与 `allow_cidrs` 失效），改用 `network_mode: host`。
+- `opengent-relay.service`：systemd 单元，直接运行静态二进制 `/usr/local/bin/opengent-relay`（`make build` 的 `bin/relay`，或从镜像取出：`docker create` 后 `docker cp <容器>:/usr/local/bin/opengent-relay .`），用户 `opengent-relay`，配置 `/etc/opengent-relay/relay.env`，状态目录 `/var/lib/opengent-relay`（0700）；配置无效（退出码 2）时不重启。
+
+端到端步骤（以 Compose、中继名 `hk-1` 为例；systemd 方式把 `docker compose run --rm -T relay` 换成 `sudo -u opengent-relay opengent-relay`）：
+
+1. 中继主机：`cp relay.env.example relay.env`，`install -d -m 0700 -o 65532 -g 65532 data`（镜像以 65532 运行），然后 `docker compose run --rm -T relay init --name hk-1 > hk-1.csr`，记下 stderr 的 `spki_sha256`。
+2. 控制面：按上文"首次签发"运行 `opengent-server relay sign --name hk-1`，得到 `hk-1.pem`、平台 CA 证书（`--ca-out`）与 stderr 中的 `spki_sha256`、`platform_ca_fingerprint`；核对 `spki_sha256` 与第 1 步相同。
+3. 中继主机：`install -m 0644 -o 65532 -g 65532 hk-1.pem data/relay.pem`、`install -m 0644 platform-ca.pem data/platform-ca.pem`；在 `relay.env` 中填写 `OPENGENT_RELAY_SERVER_NAME`（平台的 `tunnel.server_name`）与 `OPENGENT_RELAY_PLATFORM_CA_FINGERPRINT`。
+4. 启动：`docker compose up -d`；日志出现 `relay started`（带证书到期时间）。防火墙对公网开放 8443 / 8444 / 8446，7443 只放行平台出口地址。
+5. Gateway：按下文"Gateway 连接器"配置 `relay.peers`（`hk-1@<中继主机>:7443#<spki_sha256>`；Helm 见 [ops-deploy-helm.md](ops-deploy-helm.md)"公网中继连接器"，Compose 见 `deploy/compose/.env.example` 的 `OPENGENT_RELAY__PEERS`）与 `relay.enroll_upstream`，重启 Gateway；`curl -s 127.0.0.1:9464/healthz` 返回 `ok`，容器变为 healthy。
+6. 控制面：按上文"按目标启用"配置 `tunnel.relay_entry`（中继的 8443 / 8444 / 8446 地址），重启控制面。
+7. 租户管理员把沙箱目标的平台入口改为"公网中继"；之后新建的沙箱经中继连接平台。
+
+证书续期在线完成（写回 `data/relay.pem`），不需要人工操作；换私钥或吊销见上文"在线续期"。
 
 ### Gateway 连接器
 

@@ -2,6 +2,7 @@
 //
 //	opengent-relay init --name hk-1      生成私钥（不离开本机）与 CSR；CSR 交给控制面签发证书
 //	opengent-relay serve [--config FILE] 运行中继（配置也可用环境变量 OPENGENT_RELAY_* 提供）
+//	opengent-relay health [--addr ADDR]  请求本机 /healthz（容器健康检查用），有连接器会话时退出码 0
 //	opengent-relay version
 package main
 
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
@@ -53,6 +55,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, "init:", err)
 			os.Exit(1)
 		}
+	case "health":
+		fs := flag.NewFlagSet("health", flag.ExitOnError)
+		addr := fs.String("addr", "127.0.0.1:9464", "listen.metrics address reachable from this host")
+		timeout := fs.Duration("timeout", 3*time.Second, "request timeout")
+		_ = fs.Parse(os.Args[2:])
+		if err := runHealth(context.Background(), *addr, *timeout); err != nil {
+			fmt.Fprintln(os.Stderr, "health:", err)
+			os.Exit(1)
+		}
 	case "version":
 		fmt.Println(version.Version, version.Commit)
 	default:
@@ -61,7 +72,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: opengent-relay serve [--config FILE] | init --name NAME [--key-file FILE] [--csr-file FILE|-] | version")
+	fmt.Fprintln(os.Stderr, "usage: opengent-relay serve [--config FILE] | init --name NAME [--key-file FILE] [--csr-file FILE|-] | health [--addr ADDR] | version")
 	os.Exit(2)
 }
 
