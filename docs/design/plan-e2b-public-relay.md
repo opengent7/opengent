@@ -1,7 +1,7 @@
 # 沙箱目标的公网中继（E2B 兼容回退）
 
 > 状态：进行中（PR1、PR2、PR3 已实现，待真实环境验收）
-> 最后核对：2026-10-23（PR3：目标级平台入口、控制面 relay_entry、Helm / Compose、Admin Web；同日 PR2：Gateway 连接器、relay sign 与在线续期；PR1：中继本体与协议）
+> 最后核对：2026-10-23（PR3 补充：`deploy/relay/`；PR3：目标级平台入口、控制面 relay_entry、Helm / Compose、Admin Web；同日 PR2：Gateway 连接器、relay sign 与在线续期；PR1：中继本体与协议）
 > 关联代码：server/internal/tunnel/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/service/instance_tunnel.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/app/server.go、server/internal/pki/、server/internal/config/config.go、server/proto/tunnel/v1/、server/cmd/runtime-agent/main.go、server/proto/relay/v1/、server/internal/relay/、server/internal/tunnel/stream/、server/cmd/relay/、server/internal/config/relay.go、server/internal/relay/connector.go、server/internal/relay/listener.go、server/internal/app/relay_connector.go、server/cmd/server/relay.go
 
 ## 一、背景与目标
@@ -279,10 +279,11 @@ PR3 实现说明（2026-10-23）：
 
 - 数据：迁移 `20261023160000_sandbox_platform_entry.sql`：`target_sandbox_configs.platform_entry`（`direct` 默认 / `relay`）；另加 `agent_instances.platform_entry`（可空），记录实例的沙箱创建时使用的入口。控制面配置 `tunnel.relay_entry.{enroll_addr,hub_addr,credential_addr}`（注册与 Hub 必须同时填写；启用了 `credential_public_addr` 时代换地址必填，未启用时不能填写），`service.InstallInfo.PlatformEntry(entry)` 返回三个地址。
 - 地址选择：`BootstrapEnv` 在签发令牌的同一事务中确定入口——实例已记录时沿用，否则取目标当前的入口并记录（`ClaimInstancePlatformEntry`）；`ClearInstancePlacement`（重建、恢复归档）清空记录。这样暂停后恢复（E2B 冷启动时 og-init 会以新的环境变量重启）也不会拿到与出站规则不一致的地址。
-- 与上文的差异：驱动不读 `sandbox.Target.PlatformAddrs`，而是从本次注入的环境变量取地址（`sandbox.PlatformAddrs(env, fallback)`），放行与实例实际拨号的地址必然一致；驱动的 `Allow` 只在环境中没有地址时作为回退。参数错误码：部署未配置中继时为 `INVALID_STATE`（`details.reason=relay_not_configured`），非沙箱目标为 `INVALID_ARGUMENT`。`deploy/relay/` 未在本 PR 提供（中继主机的部署见 ops-sandbox-target.md 的镜像与命令）。
+- 与上文的差异：驱动不读 `sandbox.Target.PlatformAddrs`，而是从本次注入的环境变量取地址（`sandbox.PlatformAddrs(env, fallback)`），放行与实例实际拨号的地址必然一致；驱动的 `Allow` 只在环境中没有地址时作为回退。参数错误码：部署未配置中继时为 `INVALID_STATE`（`details.reason=relay_not_configured`），非沙箱目标为 `INVALID_ARGUMENT`。`deploy/relay/` 在后续小 PR 中补齐（见下）。
 - 接口：`SandboxTargetInput.platform_entry`、`UpdateTargetRequest.platform_entry`、`SandboxTargetConfig.{platform_entry,relay_available,instances_on_other_entry}`、`SandboxDriverList.relay_available`、`SandboxCheck.warnings`（`platform_entry_private`：`e2b`、直连、平台地址是或解析为私有 / 回环 / 链路本地 / CGNAT / ULA 地址；只提示，改用中继后不再显示）。修改入口写审计 `updateTarget`。
 - Admin Web：接入向导与机器详情的"平台入口"选项（部署没有中继时不可选并说明），保存前提示只影响新建沙箱，显示仍使用原入口的实例数，凭据校验结果显示提示。
 - 测试：domain（取值与非公网地址判断）、service（入口解析、提示、显示过滤）、驱动（E2B `allowOut` 与 OpenSandbox 网络策略使用注入的中继地址）、config；集成 `TestSandboxPlatformEntry`（未配置中继时创建 / 修改被拒、配置后租户管理员修改并写审计、成员 403、跨租户 404、非沙箱目标 400、私有地址提示）与 `TestSandboxPlatformEntryLifecycle`（修改入口后新实例拿到中继地址、已有实例暂停恢复仍为直连、清除放置清空记录）；Vitest 覆盖平台入口控件与提示。Playwright 与 `TestE2BConformance` 的中继变量留给验收。
+- 中继主机部署（PR3 补充，`chore(deploy): …`）：`deploy/relay/docker-compose.yml`（发布 4 个服务 / 连接器端口，指标只发布到主机回环；`./data` 保存私钥与证书；只读根文件系统、`cap_drop: ALL`、资源与 `nofile` 限制）、`opengent-relay.service`（systemd，静态二进制，加固选项）与共用的 `relay.env.example`。distroless 镜像没有 shell 与 curl，因此中继新增子命令 `opengent-relay health [--addr]` 供容器健康检查请求本机 `/healthz`。操作步骤写在 ops-sandbox-target.md"中继主机部署"。
 
 真实环境验收（需要 E2B 环境时进行）：
 
