@@ -1,8 +1,8 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-22（M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
-> 关联代码：deploy/compose/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
+> 最后核对：2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
+> 关联代码：deploy/compose/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
 
@@ -80,6 +80,21 @@ docker compose --profile objectstore up -d objectstore   # S3 API 127.0.0.1:9100
 ```
 
 凭据取 `OPENGENT_OBJECTSTORE__ACCESS_KEY` / `OPENGENT_OBJECTSTORE__SECRET_KEY`（未设置时为开发默认值，生产必须改掉）。实例按预签名 URL 直接上传 / 下载快照，URL 的主机就是 `ENDPOINT`，所以它必须在实例中也能访问：本地服务在 Compose 网络中的固定地址为 `<网段>.12:9000`（K8s 集群能直接访问 Compose 网络时使用它）。同机的 Docker 机器上，实例经节点出站代理访问对象存储，而出站代理在自己的网桥上、访问不到 Compose 网络（也解析不到 `objectstore`）：把对象存储发布在宿主机默认网桥的网关地址上（`OPENGENT_OBJECTSTORE_BIND=172.17.0.1`），`ENDPOINT` 填 `172.17.0.1:<端口>`。控制面从 S2 起读取 `OPENGENT_OBJECTSTORE__*`（`ENDPOINT` 为空表示未启用，示例见 `.env.example`）；改用外部服务时不启用本 profile，把 `ENDPOINT`、`SECURE`、`BUCKET`、`ADDRESSING_STYLE`（自建服务常用 `path`，云服务常用 `virtual`）指向它即可，桶需预先创建。
+
+## Sub2API（可选）
+
+模型网关的外部后端 Sub2API（`plugin_key=sub2api`，LGPL-3.0，作为独立服务运行、不修改，[arch-model-gateway.md](arch-model-gateway.md#外部-connector-与发布状态)）默认不启动；运维方选择接入时在 `.env` 中设置 `OPENGENT_SUB2API_DB_PASSWORD`、`OPENGENT_SUB2API_REDIS_PASSWORD`、`OPENGENT_SUB2API_ADMIN_PASSWORD`、`OPENGENT_SUB2API_JWT_SECRET`（可选 `OPENGENT_SUB2API_ADMIN_EMAIL`、`OPENGENT_SUB2API_PORT`，见 `.env.example`），再以 profile 启动：
+
+```bash
+docker compose --profile sub2api up -d sub2api   # 控制台与推理 API 127.0.0.1:18080；Gateway 经 http://sub2api:8080 访问
+```
+
+- **数据库**：一次性服务 `sub2api-db-init` 以平台库所有者（`OPENGENT_DB_USER`）连接平台 PostgreSQL，执行 `deploy/helm/opengent/files/sub2api-init-db.sh`（与 Helm 同一脚本，幂等）：建立专用登录角色 `sub2api`（不是超级用户，不能建库、建角色，不继承其他角色、不能 `SET ROLE opengent_app`）与它拥有的独立数据库 `sub2api`，Sub2API 的迁移只在这个库里建表。不放进平台库的独立 schema，是因为 Sub2API 0.2.16 的迁移写死 `public`（`table_schema = 'public'`、`to_regclass('public.…')`、`CREATE FUNCTION public.…`）。平台库、RLS 与 `opengent_app` 不变；`sub2api` 角色连上平台库也读不到任何表（`permission denied`），不能建表。上面四个变量缺任何一个时 `sub2api-db-init` 失败，`sub2api` 不启动。
+- **Redis**：专用的 `sub2api-redis`（Valkey，AOF 持久化到卷 `sub2api-redis`）。
+- **部署条件**：Compose 设置 `GATEWAY_LOG_UPSTREAM_ERROR_BODY=false`、`OPS_ENABLED=false`、`LOG_OUTPUT_TO_FILE=false`、`GATEWAY_MAX_ACCOUNT_SWITCHES=1`；Prompt Audit 在 Sub2API 控制台中，默认关闭，保持关闭。已知情况：上游出错时 Sub2API 仍把上游错误文本写到标准输出与其 `ops_system_logs` 表（无配置可关），产品负责人 2026-10-22 接受，不阻塞成员流量。
+- **接入**：打开 `http://127.0.0.1:18080`，以 `OPENGENT_SUB2API_ADMIN_EMAIL` / `OPENGENT_SUB2API_ADMIN_PASSWORD` 登录，先完成"部署与运营合规承诺"的确认（运营方自己的确认；也可以管理员令牌 `POST /api/v1/admin/compliance/accept`，正文为确认语句与语言），再建 group、上游账户与推理 Key；推理 Key 按所属用户的余额计费，余额为 0 时返回 403 `INSUFFICIENT_BALANCE`。在 Admin Web 新建 Sub2API 连接，地址填 `http://sub2api:8080`，推理凭据填该 Key。
+- **冒烟**：`TestRealSub2APISmoke`（`server/internal/modelgateway/connector/sub2api/smoke_integration_test.go`，`OPENGENT_SUB2API_SMOKE_URL=http://127.0.0.1:18080` 与管理员账号，完成合规确认后运行）经管理接口建 group / 假上游账户 / 推理 Key，再跑三种协议 × 流式 / 非流式与上游 400 / 429。2026-10-22 在本 profile 上通过，正文日志核对见 arch-model-gateway.md。
+- **停用**：`docker compose --profile sub2api rm -sf sub2api sub2api-redis sub2api-db-init`；需要连数据一起删除时再删卷 `sub2api`、`sub2api-redis`，并在平台 PostgreSQL 中 `DROP DATABASE sub2api; DROP ROLE sub2api;`。
 
 ## 使用实例
 

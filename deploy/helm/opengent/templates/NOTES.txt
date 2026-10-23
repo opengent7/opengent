@@ -15,3 +15,10 @@ OpenGent {{ .Chart.AppVersion }} 已部署到命名空间 {{ .Release.Namespace 
 
 Gateway {{ .Values.gateway.replicas }} 个副本：隧道归属记录在 Redis 中，节点连在任一副本上，请求落到其他副本时会转发过去。
 {{- end }}
+{{- if .Values.sub2api.enabled }}
+
+Sub2API（模型网关外部后端）：模型网关连接的地址填 http://{{ include "opengent.fullname" . }}-sub2api:8080。
+  控制台：kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "opengent.fullname" . }}-sub2api 18080:8080
+  管理员 {{ .Values.sub2api.adminEmail }}，密码：kubectl -n {{ .Release.Namespace }} get secret {{ .Values.sub2api.existingSecret | default (printf "%s-sub2api" (include "opengent.fullname" .)) }} -o jsonpath='{.data.admin-password}' | base64 -d
+  首次登录须完成 Sub2API 的部署与运营合规确认；已知：上游返回错误时 Sub2API 会把上游错误正文写入其标准输出与 ops_system_logs 表。
+{{- end }}

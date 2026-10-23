@@ -1,8 +1,8 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-10-22（M6 L：模型网关配置项与发布检查）
-> 关联代码：deploy/helm/opengent/、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go、server/internal/config/config.go、server/internal/store/migrations/、server/internal/modelgateway/UPSTREAM.md
+> 最后核对：2026-10-22（可选的 Sub2API：`sub2api.enabled`；外部 connector 放行；M6 L：模型网关配置项与发布检查）
+> 关联代码：deploy/helm/opengent/、deploy/helm/opengent/templates/sub2api.yaml、deploy/helm/opengent/files/sub2api-init-db.sh、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go、server/internal/config/config.go、server/internal/store/migrations/、server/internal/modelgateway/UPSTREAM.md
 
 平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 是 `deploy/helm/opengent-operator`（见下文"执行目标集群：Operator"）；Gateway 可以多副本（见下文"Gateway 多副本"）。
 
@@ -62,7 +62,31 @@ CI 工作流 `images` 在 main 与 `v*` 标签上把多架构镜像 `{server,gat
 4. **回滚**：
    - 首选关闭开关：`modelGateway.enabled=false` 后 `helm upgrade`，Gateway 的 `/m/` 回到 `404`，不需要回退数据库；实例在下一次启动类操作（start、wake、restart、rebuild、restore）时改回模型供应商（代换 / 直接注入），运行中的实例在重启前调用 `/m/` 会失败。
    - 回退二进制到不含这些迁移的版本时，先用当前版本的迁移文件以表所有者身份执行 `goose -dir server/internal/store/migrations postgres "$DATABASE_URL" down-to <目标版本的最后一个迁移>`（每个迁移都有 down），再部署旧镜像；旧二进制不认识新迁移，不能自己回退。回退 `20261022090000` 会把只在路由组 / 费用维度上不同的小时汇总合并回旧键（费用合计丢失，事件表的费用列保留）；回退 `20261021180000_model_gateway` 会删除模型网关的连接、账户（含密文）、目录、路由组与发布版本，执行前先导出或确认不再需要。
-5. **外部 connector 兼容性**：三个 connector 锁定外部后端版本——CLIProxyAPI `v8.0.36`、New API `v1.0.0-rc.44`、Sub2API `0.2.16`（版本、错误分类与部署条件见 arch-model-gateway.md“外部 connector 与发布状态”，fixture 在 `server/internal/modelgateway/connector/`）。三者当前都是 **BLOCKED**（外部后端把上游错误正文写日志，未放行成员流量），Admin Web 在连接的新建 / 编辑对话框与详情页显示锁定版本与该提示（`admin-web/src/features/model-gateway/connectorCompat.ts`）。升级 connector 的锁定版本或解除 BLOCKED 时，同时修改该表、arch-model-gateway.md 与本清单；外部后端镜像由服务运维方按锁定版本（建议用摘要固定）自行部署，OpenGent 不分发。
+5. **外部 connector 兼容性**：三个 connector 锁定外部后端版本——CLIProxyAPI `v8.0.36`、New API `v1.0.0-rc.44`、Sub2API `0.2.16`（版本、错误分类与部署条件见 arch-model-gateway.md“外部 connector 与发布状态”，fixture 在 `server/internal/modelgateway/connector/`）。三者都已放行成员流量（产品负责人 2026-10-22）；已知情况是外部后端在上游出错时把上游错误文本写进它自己的日志，Admin Web 在连接的新建 / 编辑对话框与详情页显示锁定版本与该说明（`admin-web/src/features/model-gateway/connectorCompat.ts`）。升级 connector 的锁定版本时，同时修改该表、arch-model-gateway.md 与本清单。CLIProxyAPI、New API 的镜像由服务运维方按锁定版本（建议用摘要固定）自行部署；Sub2API 可由本 Chart 按需部署（见下节），只引用其官方仓库的锁定镜像，不转存。
+
+## Sub2API（可选）
+
+Sub2API（模型网关的外部后端 `plugin_key=sub2api`，LGPL-3.0，作为独立服务运行、不修改）默认不部署。运维方选择接入时：
+
+```bash
+helm upgrade --install opengent deploy/helm/opengent -n opengent --reuse-values --set sub2api.enabled=true
+```
+
+- **组成**：StatefulSet `<release>-sub2api`（1 副本）运行锁定镜像 `sub2api.image`（`weishaw/sub2api:0.2.16@sha256:799e9b4e…`）与 Valkey 边车（只监听 Pod 回环，AOF 持久化到 PVC `redis-data`，`sub2api.storage` 默认 1Gi）；Service `<release>-sub2api:8080`。Sub2API 以 `AUTO_SETUP` 启动，每次启动按环境变量写配置并执行自己的迁移（幂等），`/app/data` 不持久化。
+- **数据库**：Sub2API 0.2.16 的迁移写死 `public` schema，不能放进平台库的 schema，因此使用同一 PostgreSQL 实例上的独立数据库 `sub2api`（`sub2api.database.name`）与专用登录角色 `sub2api`（`sub2api.database.user`：不是超级用户，不能建库、建角色，不继承其他角色、不能 `SET ROLE opengent_app`，对平台库的表没有任何权限）。平台库、RLS 与 `opengent_app` 不变。
+  - 自带 PostgreSQL（`postgresql.enabled`，`sub2api.database.host` 为空）：Pod 的 init 容器以平台库所有者 `opengent` 执行 `files/sub2api-init-db.sh`（与 Compose 同一脚本），幂等建立角色与数据库并同步密码。
+  - 外部 PostgreSQL：必须设置 `sub2api.database.host`（未设置时 Chart 渲染失败），并由 DBA 预先执行一次（密码与 Secret 的 `db-password` 一致）：
+    ```sql
+    CREATE ROLE sub2api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD '<db-password>';
+    CREATE DATABASE sub2api OWNER sub2api;
+    REVOKE ALL ON DATABASE sub2api FROM PUBLIC;
+    GRANT CONNECT, TEMPORARY ON DATABASE sub2api TO sub2api;
+    ```
+    迁移需要 `CREATE EXTENSION pg_trgm`（受信任扩展，数据库所有者即可创建；托管数据库需允许该扩展）。
+- **密钥**：Secret `<release>-sub2api`（`db-password`、`redis-password`、`admin-password`、`jwt-secret`）首次安装时生成、升级时沿用；也可用 `sub2api.existingSecret` 提供。
+- **部署条件**（plan-model-gateway-plugins.md §2.4）：Chart 设置 `GATEWAY_LOG_UPSTREAM_ERROR_BODY=false`、`OPS_ENABLED=false`、`LOG_OUTPUT_TO_FILE=false`、`GATEWAY_MAX_ACCOUNT_SWITCHES=1`；Prompt Audit 是 Sub2API 控制台中的设置，默认关闭，保持关闭。已知情况：上游出错时 Sub2API 仍把上游错误文本写到标准输出与其 `ops_system_logs` 表（无配置可关，默认保留 30 天），产品负责人 2026-10-22 接受，不阻塞成员流量。
+- **接入**：`kubectl -n opengent port-forward svc/<release>-sub2api 18080:8080` 打开控制台，以 `sub2api.adminEmail` 与 Secret 中的 `admin-password` 登录；首次须完成 Sub2API 的"部署与运营合规承诺"确认（运营方自己的确认），再建 group、上游账户与推理 Key（推理 Key 按所属用户的余额计费，余额为 0 时返回 403）。在 Admin Web 新建 Sub2API 连接，地址填 `http://<release>-sub2api:8080`，推理凭据填该 Key。Gateway 到 Sub2API 与 Sub2API 到上游供应商的出站由集群网络控制。
+- **本地验证**（2026-10-22，OrbStack Kubernetes）：只应用 Chart 渲染出的 PostgreSQL 与 Sub2API 资源，init 容器建库后 Sub2API 两个容器就绪，`/health` 正常、管理员可登录，删除 Pod 后重建正常（迁移与管理员初始化幂等）。三种协议的 connector 冒烟在 Compose 上运行（ops-deploy-compose.md）。
 
 ## 密钥与 CA
 

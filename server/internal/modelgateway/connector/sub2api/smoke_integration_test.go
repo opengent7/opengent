@@ -29,25 +29,20 @@ import (
 // connector 经 Sub2API 0.2.16 的推理 API 调用三种协议（Chat / Responses 由 Sub2API 转换为上游的 Messages）。管理接口只在
 // 测试的准备步骤中使用，connector 本身只用推理 Key。
 //
-// 前提：Sub2API 0.2.16 的管理接口要求管理员先在控制台完成"部署与运营合规承诺"的电子确认
-// （ADMIN_COMPLIANCE_ACK_REQUIRED，423），这是运营方自己的法律确认，测试不代为确认。启动方式（只有假凭据）：
+// 前提：Sub2API 0.2.16 的管理接口要求管理员先完成"部署与运营合规承诺"的电子确认（ADMIN_COMPLIANCE_ACK_REQUIRED，423），
+// 这是运营方自己的确认，测试不代为确认。用平台 Compose 的 sub2api profile 启动（只有假凭据，见
+// docs/runtime/ops-deploy-compose.md"Sub2API（可选）"）：
 //
-//	docker network create og-s2a-smoke
-//	docker run -d --name og-s2a-pg --network og-s2a-smoke -e POSTGRES_USER=sub2api -e POSTGRES_PASSWORD=smokepass \
-//	  -e POSTGRES_DB=sub2api postgres:16-alpine
-//	docker run -d --name og-s2a-redis --network og-s2a-smoke redis:7-alpine
-//	docker run -d --name og-s2a --network og-s2a-smoke -p 18080:8080 --add-host host.docker.internal:host-gateway \
-//	  -e AUTO_SETUP=true -e DATABASE_HOST=og-s2a-pg -e DATABASE_USER=sub2api -e DATABASE_PASSWORD=smokepass \
-//	  -e DATABASE_DBNAME=sub2api -e REDIS_HOST=og-s2a-redis -e ADMIN_EMAIL=smoke@example.com \
-//	  -e ADMIN_PASSWORD=<假密码> -e JWT_SECRET=<随机串> -e SECURITY_URL_ALLOWLIST_ENABLED=false \
-//	  weishaw/sub2api:0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c
-//	（运营方在 http://127.0.0.1:18080 的控制台完成合规确认）
-//	OPENGENT_SUB2API_SMOKE_URL=http://127.0.0.1:18080 OPENGENT_SUB2API_SMOKE_ADMIN_EMAIL=smoke@example.com \
-//	  OPENGENT_SUB2API_SMOKE_ADMIN_PASSWORD=<假密码> \
+//	docker compose --profile sub2api up -d sub2api   # OPENGENT_SUB2API_* 写在 deploy/compose/.env 中
+//	（运营方在 http://127.0.0.1:18080 的控制台完成合规确认，或以管理员令牌 POST /api/v1/admin/compliance/accept）
+//	OPENGENT_SUB2API_SMOKE_URL=http://127.0.0.1:18080 OPENGENT_SUB2API_SMOKE_ADMIN_EMAIL=<OPENGENT_SUB2API_ADMIN_EMAIL> \
+//	  OPENGENT_SUB2API_SMOKE_ADMIN_PASSWORD=<OPENGENT_SUB2API_ADMIN_PASSWORD> \
 //	  go test -tags=integration -run RealSub2API -v ./internal/modelgateway/connector/sub2api/
 //
+// 推理 Key 按管理员自己的余额计费（余额为 0 时 403 INSUFFICIENT_BALANCE），准备步骤会给管理员加 100 的测试额度。
 // 容器经 host.docker.internal:18432 访问假上游（OPENGENT_SUB2API_SMOKE_UPSTREAM 改监听地址，
-// OPENGENT_SUB2API_SMOKE_UPSTREAM_URL 改容器看到的地址）。
+// OPENGENT_SUB2API_SMOKE_UPSTREAM_URL 改容器看到的地址；Linux 上 Compose 容器没有 host.docker.internal，改用 Compose
+// 网络的网关地址，例如 http://172.30.42.1:18432）。
 func TestRealSub2APISmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_SUB2API_SMOKE_URL")
 	if raw == "" {
@@ -129,7 +124,7 @@ func envOr(name, def string) string {
 	return def
 }
 
-// smokeSetup logs in as the Sub2API admin and creates an anthropic group, an apikey account on the fake upstream
+// smokeSetup logs in as the Sub2API admin, tops up the admin's balance and creates an anthropic group, an apikey account on the fake upstream
 // and an inference key bound to the group (test preparation only: the connector never uses the admin API).
 func smokeSetup(ctx context.Context, t *testing.T, base, upstreamURL, upstreamKey string) string {
 	t.Helper()
@@ -162,6 +157,11 @@ func smokeSetup(ctx context.Context, t *testing.T, base, upstreamURL, upstreamKe
 		"email": os.Getenv("OPENGENT_SUB2API_SMOKE_ADMIN_EMAIL"), "password": os.Getenv("OPENGENT_SUB2API_SMOKE_ADMIN_PASSWORD"),
 	})
 	token, _ = login["access_token"].(string)
+	// the inference key bills the admin's own balance (403 INSUFFICIENT_BALANCE at 0): top it up with test credit
+	user, _ := login["user"].(map[string]any)
+	api(http.MethodPost, fmt.Sprintf("/api/v1/admin/users/%v/balance", user["id"]), map[string]any{
+		"balance": 100, "operation": "add", "notes": "opengent smoke",
+	})
 	suffix := fmt.Sprint(time.Now().UnixNano())
 	group := api(http.MethodPost, "/api/v1/admin/groups", map[string]any{"name": "og-smoke-" + suffix, "platform": "anthropic", "rate_multiplier": 1})
 	gid := group["id"]
