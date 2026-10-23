@@ -113,6 +113,12 @@ tunnel:
   # 实例访问模型凭据代换端点（8446，Gateway，mTLS 只接受实例证书；D-057）的地址；留空则实例不使用代换。
   credentialPublicAddr: tunnel.example.com:8446
   serverName: tunnel.example.com
+  # 公网中继公布给沙箱的地址（D-080；docs/runtime/ops-sandbox-target.md"公网中继"）。默认不启用；填写后沙箱目标可以把
+  # 平台入口设为 relay。enrollAddr 与 hubAddr 必须同时填写；启用了 credentialPublicAddr 时 credentialAddr 也必须填写。
+  relayEntry:
+    enrollAddr: ""
+    hubAddr: ""
+    credentialAddr: ""
 
 # 模型网关插件（M6 L，D-077；docs/runtime/arch-model-gateway.md）：挂在 Gateway 的模型凭据代换端点（8446）上，随 Gateway
 # 镜像发布，不新增进程。默认关闭：关闭时 `/m/` 一律 404，实例只用模型供应商。打开时要求 tunnel.credentialPublicAddr

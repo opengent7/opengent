@@ -17,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
@@ -31,13 +32,13 @@ var tunnelClosedStates = []string{string(domain.StateDeletePending), string(doma
 
 // 实例 Runtime Agent 的引导环境变量（实例主动隧道）。
 const (
-	EnvTunnelEnroll        = "OPENGENT_TUNNEL_ENROLL"
-	EnvTunnelHub           = "OPENGENT_TUNNEL_HUB"
+	EnvTunnelEnroll        = sandbox.EnrollEnv
+	EnvTunnelHub           = sandbox.HubEnv
 	EnvTunnelServerName    = "OPENGENT_TUNNEL_SERVER_NAME"
 	EnvTunnelCAFingerprint = "OPENGENT_TUNNEL_CA_FINGERPRINT"
 	EnvTunnelToken         = "OPENGENT_TUNNEL_TOKEN" //nolint:gosec // 环境变量名，不是凭据
 	// EnvCredentialEndpoint 是模型凭据代换端点的 host:port（D-057，M2 V2）。
-	EnvCredentialEndpoint = "OPENGENT_CREDENTIAL_ENDPOINT" //nolint:gosec // 环境变量名，不是凭据
+	EnvCredentialEndpoint = sandbox.CredentialEnv
 	// EnvInstanceTunnel 为 "1" 时 Runtime Agent 以实例证书建立实例主动隧道（没有节点的目标）。
 	EnvInstanceTunnel = "OPENGENT_INSTANCE_TUNNEL"
 )
@@ -82,20 +83,31 @@ var (
 // BootstrapEnv 为一次启动签发引导令牌，返回注入实例的环境变量（生命周期控制器每次下发 Ensure 时调用；M2 U3、V1）。
 // tunneled 为 true（access=instance-tunnel）时还要求 Tunnel Hub 地址，并让 Runtime Agent 建立实例主动隧道。令牌只保存
 // 哈希。
+//
+// 沙箱目标上的实例按平台入口（D-080）选择地址：实例记录了沙箱创建时的入口时沿用（沙箱的出站放行在创建时确定，暂停后
+// 恢复不变），否则取目标当前的入口并记录；重建与恢复归档清除放置时一并清除记录，新沙箱按目标当前的入口创建。
 func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.AgentInstance, tunneled bool) (map[string]string, error) {
 	i := s.install
 	if i.EnrollAddr == "" || i.ServerName == "" || i.CAFingerprint == "" {
 		return nil, fmt.Errorf("%w: set tunnel.enroll_public_addr, tunnel.server_name and the platform CA", lifecycle.ErrIdentityUnconfigured)
 	}
-	if tunneled && i.HubAddr == "" {
-		return nil, errors.New("instance tunnels need tunnel.hub_public_addr")
-	}
 	raw, hash, err := auth.NewOpaqueToken(tunnel.InstanceTokenPrefix)
 	if err != nil {
 		return nil, err
 	}
+	var addrs PlatformAddrs
 	err = s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		_, err := q.CreateInstanceTunnelToken(ctx, sqlc.CreateInstanceTunnelTokenParams{
+		entry, err := instancePlatformEntry(ctx, q, inst)
+		if err != nil {
+			return err
+		}
+		if addrs, err = i.PlatformEntry(entry); err != nil {
+			return fmt.Errorf("%w: instance %s uses the public relay but tunnel.relay_entry is not set", lifecycle.ErrIdentityUnconfigured, inst.ID)
+		}
+		if tunneled && addrs.Hub == "" {
+			return errors.New("instance tunnels need tunnel.hub_public_addr")
+		}
+		_, err = q.CreateInstanceTunnelToken(ctx, sqlc.CreateInstanceTunnelTokenParams{
 			ID: ids.New(ids.InstanceTunnelToken), TenantID: inst.TenantID, InstanceID: inst.ID, TokenHash: hash,
 			ExpiresAt: ts(s.clock.Now().Add(InstanceTunnelTokenTTL)),
 		})
@@ -105,15 +117,35 @@ func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.Agen
 		return nil, fmt.Errorf("issue instance tunnel token for %s: %w", inst.ID, err)
 	}
 	env := map[string]string{
-		EnvTunnelEnroll: i.EnrollAddr, EnvTunnelServerName: i.ServerName, EnvTunnelCAFingerprint: i.CAFingerprint, EnvTunnelToken: raw,
+		EnvTunnelEnroll: addrs.Enroll, EnvTunnelServerName: i.ServerName, EnvTunnelCAFingerprint: i.CAFingerprint, EnvTunnelToken: raw,
 	}
 	if tunneled {
-		env[EnvTunnelHub], env[EnvInstanceTunnel] = i.HubAddr, "1"
+		env[EnvTunnelHub], env[EnvInstanceTunnel] = addrs.Hub, "1"
 	}
-	if i.CredentialAddr != "" {
-		env[EnvCredentialEndpoint] = i.CredentialAddr
+	if addrs.Credential != "" {
+		env[EnvCredentialEndpoint] = addrs.Credential
 	}
 	return env, nil
+}
+
+// instancePlatformEntry 返回实例本次启动使用的平台入口（D-080）：不在沙箱目标上时为 direct（不记录）；否则沿用实例记录的
+// 入口，没有记录时取目标当前的入口并记录。
+func instancePlatformEntry(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (string, error) {
+	if !inst.TargetID.Valid {
+		return domain.PlatformEntryDirect, nil
+	}
+	current, err := q.GetSandboxTargetPlatformEntry(ctx, sqlc.GetSandboxTargetPlatformEntryParams{TenantID: inst.TenantID, TargetID: inst.TargetID.String})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PlatformEntryDirect, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("load platform entry of target %s: %w", inst.TargetID.String, err)
+	}
+	entry, err := q.ClaimInstancePlatformEntry(ctx, sqlc.ClaimInstancePlatformEntryParams{TenantID: inst.TenantID, ID: inst.ID, PlatformEntry: current})
+	if err != nil {
+		return "", fmt.Errorf("record platform entry of %s: %w", inst.ID, err)
+	}
+	return entry, nil
 }
 
 // RedeemInstance 实现 tunnel.InstanceRedeemer：令牌必须存在、未过期、未使用，实例不在删除流程中；在同一事务中签发证书、

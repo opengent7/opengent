@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-23（公网中继连接器：`OPENGENT_RELAY__*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
+> 最后核对：2026-10-23（公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
 > 关联代码：deploy/compose/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -104,7 +104,9 @@ docker compose --profile sub2api up -d sub2api   # 控制台与推理 API 127.0.
 2. 签发：`docker compose exec -T server opengent-server relay sign --name hk-1 --ca-out /tmp/platform-ca.pem < hk-1.csr > hk-1.pem`（再用 `docker compose cp server:/tmp/platform-ca.pem .` 取出 CA 证书），把证书与 CA 证书拷回中继。
 3. 在 `deploy/compose/.env` 中设置 `OPENGENT_RELAY__PEERS=hk-1@relay.example.com:7443#<spki_sha256>`（多个中继用逗号分隔），可选 `OPENGENT_RELAY__CONNECTIONS_PER_PEER`（默认 2）、`OPENGENT_RELAY__MAX_STREAMS`（默认 2048），然后 `docker compose up -d gateway`。注册流量透传到 `server:8443`（`OPENGENT_RELAY__ENROLL_UPSTREAM`，Compose 已设置）。
 
-Gateway 只需要出站访问中继的 7443 端口，不新增对外端口。执行目标选择"经中继"（`platform_entry`）尚未提供。
+4. 在 `.env` 中设置中继公布给沙箱的地址 `OPENGENT_RELAY_ENTRY_ENROLL_ADDR` / `OPENGENT_RELAY_ENTRY_HUB_ADDR`（必须同时填写），设置了 `OPENGENT_CREDENTIAL_PUBLIC_ADDR` 时还要填 `OPENGENT_RELAY_ENTRY_CREDENTIAL_ADDR`，然后 `docker compose up -d server`。租户管理员随后在机器详情中把沙箱目标的平台入口改为"公网中继"（ops-sandbox-target.md"按目标启用"）。
+
+Gateway 只需要出站访问中继的 7443 端口，不新增对外端口。
 
 ## 使用实例
 

@@ -198,9 +198,51 @@ type Tunnel struct {
 	// （`:test`）经其内部端点 `/internal/model-gateway/test` 执行，以控制面的平台组件证书认证。只在控制面使用；为空或部署
 	// 未开启 model_gateway.enabled 时连接测试返回 UNAVAILABLE。
 	CredentialAddr string `koanf:"credential_addr"`
+	// RelayEntry 是公网中继公布给沙箱的地址（D-080）：只在控制面使用，沙箱目标选择 platform_entry=relay 时代替上面的
+	// 公布地址注入实例并放行出站。为空表示部署没有中继，目标不能选择 relay。
+	RelayEntry RelayEntry `koanf:"relay_entry"`
 	// K8sOperatorImage / K8sEgressImage 覆盖模式 B 集群内组件的镜像（默认为与平台同版本的公开镜像，D-052）。
 	K8sOperatorImage string `koanf:"k8s_operator_image"`
 	K8sEgressImage   string `koanf:"k8s_egress_image"`
+}
+
+// RelayEntry 是沙箱经公网中继（或托管的 TCP 透传服务）访问平台三个服务的 host:port（D-080）。只描述"沙箱从哪里进来"，
+// 与中继的实现无关。注册与 Hub 地址要么都填、要么都不填；平台启用了凭据代换（credential_public_addr）时代换地址也必须填。
+type RelayEntry struct {
+	EnrollAddr     string `koanf:"enroll_addr"`
+	HubAddr        string `koanf:"hub_addr"`
+	CredentialAddr string `koanf:"credential_addr"`
+}
+
+// Enabled 报告部署是否配置了中继地址。
+func (r RelayEntry) Enabled() bool {
+	return r.EnrollAddr != "" || r.HubAddr != "" || r.CredentialAddr != ""
+}
+
+// validate 校验中继地址；credentialPublic 为平台的代换端点公布地址。
+func (r RelayEntry) validate(credentialPublic string) error {
+	if !r.Enabled() {
+		return nil
+	}
+	var errs []error
+	for name, v := range map[string]string{"enroll_addr": r.EnrollAddr, "hub_addr": r.HubAddr, "credential_addr": r.CredentialAddr} {
+		if v == "" {
+			continue
+		}
+		if host, port, err := net.SplitHostPort(v); err != nil || host == "" || port == "" {
+			errs = append(errs, fmt.Errorf("tunnel.relay_entry.%s must be host:port", name))
+		}
+	}
+	if r.EnrollAddr == "" || r.HubAddr == "" {
+		errs = append(errs, errors.New("tunnel.relay_entry: enroll_addr and hub_addr must both be set"))
+	}
+	switch {
+	case credentialPublic != "" && r.CredentialAddr == "":
+		errs = append(errs, errors.New("tunnel.relay_entry.credential_addr is required when tunnel.credential_public_addr is set"))
+	case credentialPublic == "" && r.CredentialAddr != "":
+		errs = append(errs, errors.New("tunnel.relay_entry.credential_addr requires tunnel.credential_public_addr (the credential endpoint is not enabled)"))
+	}
+	return errors.Join(errs...)
 }
 
 // Secrets 是密钥加密配置。MasterKey 是 32 字节主密钥（标准 Base64），用于信封加密（internal/secret）；
@@ -682,6 +724,9 @@ func (c *Server) Validate() error {
 	}
 	if (c.Tunnel.EnrollListenAddr != "" || c.Tunnel.ControlAddr != "") && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
 		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.enroll_listen_addr or tunnel.control_addr is set"))
+	}
+	if err := c.Tunnel.RelayEntry.validate(c.Tunnel.CredentialPublicAddr); err != nil {
+		errs = append(errs, err)
 	}
 	if c.Lifecycle.Workers <= 0 || c.Lifecycle.EnsureTimeout <= 0 || c.Lifecycle.ReadyTimeout <= 0 || c.Lifecycle.StopGrace <= 0 {
 		errs = append(errs, errors.New("lifecycle: workers and timeouts must be positive"))

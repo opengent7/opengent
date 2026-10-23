@@ -1,11 +1,13 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -46,6 +48,9 @@ type InstallInfo struct {
 	OperatorChartVersion string
 	// CredentialAddr 是实例访问模型凭据代换端点的 host:port（D-057）；为空表示未启用。
 	CredentialAddr string
+	// Relay 是部署配置的公网中继地址（tunnel.relay_entry，D-080）；Enroll 为空表示部署没有中继。沙箱目标选择
+	// platform_entry=relay 时代替上面三个地址。
+	Relay PlatformAddrs
 }
 
 // TargetService 管理执行目标（机器）与节点（需求文档 §6.8.7、§8；M1a 任务 B2）。
@@ -65,6 +70,8 @@ type TargetService struct {
 	logger   *slog.Logger
 	// sshDial 建立 SSH 连接（为空时直接连接；测试中替换），用于经 SSH 代为安装（M4 S4）。
 	sshDial SSHDialer
+	// lookupHost 解析平台地址的主机名（凭据校验的入口提示；为空时用系统解析器，测试中替换）。
+	lookupHost func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // NewTargetService 创建 TargetService。
@@ -332,6 +339,7 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 			}
 			params["driver"], params["hosting"], params["endpoint"] = in.Sandbox.Driver, in.Sandbox.Hosting, in.Sandbox.Endpoint
 			params["region"], params["data_processor"] = in.Sandbox.Region, in.Sandbox.DataProcessor
+			params["platform_entry"] = cmp.Or(in.Sandbox.PlatformEntry, domain.PlatformEntryDirect)
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createTarget", ResourceType: "target", ResourceID: t.ID, Params: params,
@@ -349,6 +357,8 @@ type TargetUpdate struct {
 	Name            *string
 	MinSandboxLevel *string
 	Labels          map[string]string
+	// PlatformEntry 是沙箱目标的平台入口（direct / relay，D-080）；只用于沙箱平台目标，只影响之后新建的沙箱。
+	PlatformEntry *string
 }
 
 // Update 修改机器（租户管理员）。
@@ -378,6 +388,12 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		}
 		arg.Labels, changed["labels"] = labels, in.Labels
 	}
+	if in.PlatformEntry != nil {
+		if *in.PlatformEntry == "" || domain.ValidatePlatformEntry(*in.PlatformEntry) != nil {
+			return nil, invalidArgument("platform_entry", domain.ErrInvalidPlatformEntry)
+		}
+		changed["platform_entry"] = *in.PlatformEntry
+	}
 	var out *TargetView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		arg.TenantID = sc.tenantID
@@ -390,6 +406,11 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		}
 		if err != nil {
 			return err
+		}
+		if in.PlatformEntry != nil {
+			if err := s.setSandboxPlatformEntry(ctx, q, t, *in.PlatformEntry); err != nil {
+				return err
+			}
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{Action: "updateTarget", ResourceType: "target", ResourceID: t.ID, Params: changed}); err != nil {
 			return err

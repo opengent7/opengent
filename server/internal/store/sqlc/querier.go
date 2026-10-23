@@ -28,13 +28,16 @@ type Querier interface {
 	// 上游已没有该模型时自动停用目录条目（只处理仍启用的条目）。
 	AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisableModelCatalogEntryParams) (ModelCatalogEntry, error)
 	ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRolloutParams) (RuntimeRollout, error)
+	// 确定实例沙箱使用的平台入口：已记录时沿用（暂停后恢复、重新拉起同一实例），否则记录给定的入口（目标当前的入口）。
+	ClaimInstancePlatformEntry(ctx context.Context, arg ClaimInstancePlatformEntryParams) (string, error)
 	// 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
 	ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error)
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
 	// 开始恢复归档的实例：不再适用保留期（回收快照保留为普通快照）。
 	ClearInstanceArchive(ctx context.Context, arg ClearInstanceArchiveParams) error
-	// 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。
+	// 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。新沙箱按目标当前的平台入口
+	// 创建（platform_entry 清空，D-080）。
 	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
 	CompleteHTTPIdempotency(ctx context.Context, arg CompleteHTTPIdempotencyParams) (int64, error)
@@ -65,6 +68,8 @@ type Querier interface {
 	CountSuperAdmins(ctx context.Context) (int64, error)
 	// 沙箱目标上占用计算资源的实例数（并发限额，M2 U5）。
 	CountTargetInstances(ctx context.Context, arg CountTargetInstancesParams) (int64, error)
+	// 目标上仍使用另一个平台入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口；已归档与清除的实例没有沙箱）。
+	CountTargetInstancesOnOtherEntry(ctx context.Context, arg CountTargetInstancesOnOtherEntryParams) (int64, error)
 	CountTargetNodes(ctx context.Context, arg CountTargetNodesParams) (int64, error)
 	// 校验项目 ID 都属于本租户。
 	CountTenantProjects(ctx context.Context, arg CountTenantProjectsParams) (int64, error)
@@ -323,6 +328,8 @@ type Querier interface {
 	// Anonymous login discovery needs an explicit platform scope, like GetTenantBySlug in SSO.loadEnabled.
 	// The domain is globally unique once verified; return no private tenant configuration.
 	GetSSORoute(ctx context.Context, arg GetSSORouteParams) (GetSSORouteRow, error)
+	// 实例所在沙箱目标当前的平台入口（D-080）；不是沙箱目标时没有行。
+	GetSandboxTargetPlatformEntry(ctx context.Context, arg GetSandboxTargetPlatformEntryParams) (string, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
 	GetSecret(ctx context.Context, arg GetSecretParams) (Secret, error)
 	GetSecretForUpdate(ctx context.Context, arg GetSecretForUpdateParams) (Secret, error)
@@ -796,6 +803,8 @@ type Querier interface {
 	SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error)
 	SetTargetSandboxCheck(ctx context.Context, arg SetTargetSandboxCheckParams) (TargetSandboxConfig, error)
 	SetTargetSandboxCredential(ctx context.Context, arg SetTargetSandboxCredentialParams) (TargetSandboxConfig, error)
+	// 修改沙箱目标的平台入口（D-080）：只影响之后新建的沙箱。
+	SetTargetSandboxPlatformEntry(ctx context.Context, arg SetTargetSandboxPlatformEntryParams) (TargetSandboxConfig, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
 	SetTenantMaintenanceWindow(ctx context.Context, arg SetTenantMaintenanceWindowParams) error

@@ -50,6 +50,9 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 		if sb.EgressPolicy != nil {
 			in.Sandbox.EgressPolicy = string(*sb.EgressPolicy)
 		}
+		if sb.PlatformEntry != nil {
+			in.Sandbox.PlatformEntry = string(*sb.PlatformEntry)
+		}
 	}
 	v, err := a.Targets.Create(ctx, in)
 	if err != nil {
@@ -87,6 +90,10 @@ func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObjec
 	}
 	if req.Body.Labels != nil {
 		in.Labels = *req.Body.Labels
+	}
+	if req.Body.PlatformEntry != nil {
+		e := string(*req.Body.PlatformEntry)
+		in.PlatformEntry = &e
 	}
 	v, err := a.Targets.Update(ctx, req.Target, in)
 	if err != nil {
@@ -256,6 +263,8 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			Driver: gen.SandboxTargetConfigDriver(sb.Driver), Hosting: gen.SandboxTargetConfigHosting(sb.Hosting), Endpoint: sb.Endpoint,
 			Region: sb.Region, DataProcessor: sb.DataProcessor, MaxConcurrency: int(sb.MaxConcurrency),
 			RunningInstances: int(sb.RunningInstances), KeyLast4: sb.KeyLast4, EgressPolicy: gen.SandboxTargetConfigEgressPolicy(sb.EgressPolicy),
+			PlatformEntry: gen.SandboxPlatformEntry(sb.PlatformEntry), RelayAvailable: sb.RelayAvailable,
+			InstancesOnOtherEntry: int(sb.InstancesOnOtherEntry),
 		}
 		if sb.Check != nil {
 			c := sandboxCheckDTO(*sb.Check)
@@ -284,6 +293,13 @@ func sandboxCheckDTO(c provider.SandboxCheck) gen.SandboxCheck {
 	if c.Error != "" {
 		out.Error = &c.Error
 	}
+	if len(c.Warnings) > 0 {
+		ws := make([]gen.SandboxCheckWarnings, 0, len(c.Warnings))
+		for _, w := range c.Warnings {
+			ws = append(ws, gen.SandboxCheckWarnings(w))
+		}
+		out.Warnings = &ws
+	}
 	return out
 }
 
@@ -297,7 +313,7 @@ func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRe
 	if err != nil {
 		return nil, err
 	}
-	out := gen.SandboxDriverList{Items: []gen.SandboxDriver{}}
+	out := gen.SandboxDriverList{Items: []gen.SandboxDriver{}, RelayAvailable: a.Targets.RelayAvailable()}
 	for _, d := range drivers {
 		item := gen.SandboxDriver{Driver: gen.SandboxDriverDriver(d.Driver), Hosting: []gen.SandboxDriverHosting{}}
 		for _, h := range d.Hosting {

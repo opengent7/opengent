@@ -3186,6 +3186,21 @@ func (e SSOProtocol) Valid() bool {
 	}
 }
 
+// Defines values for SandboxCheckWarnings.
+const (
+	PlatformEntryPrivate SandboxCheckWarnings = "platform_entry_private"
+)
+
+// Valid indicates whether the value is a known member of the SandboxCheckWarnings enum.
+func (e SandboxCheckWarnings) Valid() bool {
+	switch e {
+	case PlatformEntryPrivate:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SandboxDriverDriver.
 const (
 	SandboxDriverDriverE2b         SandboxDriverDriver = "e2b"
@@ -3216,6 +3231,24 @@ func (e SandboxDriverHosting) Valid() bool {
 	case SandboxDriverHostingSaas:
 		return true
 	case SandboxDriverHostingSelfHosted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SandboxPlatformEntry.
+const (
+	SandboxPlatformEntryDirect SandboxPlatformEntry = "direct"
+	SandboxPlatformEntryRelay  SandboxPlatformEntry = "relay"
+)
+
+// Valid indicates whether the value is a known member of the SandboxPlatformEntry enum.
+func (e SandboxPlatformEntry) Valid() bool {
+	switch e {
+	case SandboxPlatformEntryDirect:
+		return true
+	case SandboxPlatformEntryRelay:
 		return true
 	default:
 		return false
@@ -8315,7 +8348,13 @@ type SandboxCheck struct {
 	Error      *string   `json:"error,omitempty"`
 	Ok         bool      `json:"ok"`
 	Reachable  bool      `json:"reachable"`
+
+	// Warnings 不影响 `ok` 的提示。`platform_entry_private`：`e2b` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云会拒绝沙箱访问），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口
+	Warnings *[]SandboxCheckWarnings `json:"warnings,omitempty"`
 }
+
+// SandboxCheckWarnings defines model for SandboxCheck.Warnings.
+type SandboxCheckWarnings string
 
 // SandboxCredential defines model for SandboxCredential.
 type SandboxCredential struct {
@@ -8346,7 +8385,13 @@ type SandboxDriverHosting string
 // SandboxDriverList defines model for SandboxDriverList.
 type SandboxDriverList struct {
 	Items []SandboxDriver `json:"items"`
+
+	// RelayAvailable 部署是否配置了公网中继地址（`tunnel.relay_entry`），即沙箱目标能否选择 `platform_entry=relay`
+	RelayAvailable bool `json:"relay_available"`
 }
+
+// SandboxPlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+type SandboxPlatformEntry string
 
 // SandboxTargetConfig defines model for SandboxTargetConfig.
 type SandboxTargetConfig struct {
@@ -8359,10 +8404,19 @@ type SandboxTargetConfig struct {
 	Endpoint     string                          `json:"endpoint"`
 	Hosting      SandboxTargetConfigHosting      `json:"hosting"`
 
+	// InstancesOnOtherEntry 仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）
+	InstancesOnOtherEntry int `json:"instances_on_other_entry"`
+
 	// KeyLast4 API Key 末 4 位；空表示尚未填写
 	KeyLast4       string `json:"key_last4"`
 	MaxConcurrency int    `json:"max_concurrency"`
-	Region         string `json:"region"`
+
+	// PlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+	PlatformEntry SandboxPlatformEntry `json:"platform_entry"`
+	Region        string               `json:"region"`
+
+	// RelayAvailable 部署是否配置了公网中继地址（`tunnel.relay_entry`）；为 false 时不能选择 `relay`
+	RelayAvailable bool `json:"relay_available"`
 
 	// RunningInstances 当前占用计算资源的实例数
 	RunningInstances int `json:"running_instances"`
@@ -8405,6 +8459,9 @@ type SandboxTargetInput struct {
 
 	// MaxConcurrency 平台账号的并发限额（同时占用计算资源的实例数上限，调度按它计算容量）
 	MaxConcurrency int `json:"max_concurrency"`
+
+	// PlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+	PlatformEntry *SandboxPlatformEntry `json:"platform_entry,omitempty"`
 
 	// Region 数据驻留地域（`saas` 必填）
 	Region *string `json:"region,omitempty"`
@@ -9245,6 +9302,9 @@ type UpdateTargetRequest struct {
 	Labels          *map[string]string                  `json:"labels,omitempty"`
 	MinSandboxLevel *UpdateTargetRequestMinSandboxLevel `json:"min_sandbox_level,omitempty"`
 	Name            *string                             `json:"name,omitempty"`
+
+	// PlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+	PlatformEntry *SandboxPlatformEntry `json:"platform_entry,omitempty"`
 }
 
 // UpdateTargetRequestMinSandboxLevel defines model for UpdateTargetRequest.MinSandboxLevel.
@@ -15431,7 +15491,7 @@ type ClientInterface interface {
 
 	// UpdateTargetWithBody 修改机器
 	//
-	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -15440,7 +15500,7 @@ type ClientInterface interface {
 
 	// UpdateTarget 修改机器
 	//
-	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -22763,7 +22823,7 @@ func (c *Client) GetTarget(ctx context.Context, target string, params *GetTarget
 
 // UpdateTargetWithBody 修改机器
 //
-// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -22782,7 +22842,7 @@ func (c *Client) UpdateTargetWithBody(ctx context.Context, target string, params
 
 // UpdateTarget 修改机器
 //
-// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -46416,7 +46476,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithBodyWithResponse 修改机器
 	//
-	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -46425,7 +46485,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithResponse 修改机器
 	//
-	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -73139,7 +73199,7 @@ func (c *ClientWithResponses) GetTargetWithResponse(ctx context.Context, target 
 
 // UpdateTargetWithBodyWithResponse 修改机器
 //
-// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -73154,7 +73214,7 @@ func (c *ClientWithResponses) UpdateTargetWithBodyWithResponse(ctx context.Conte
 
 // UpdateTargetWithResponse 修改机器
 //
-// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

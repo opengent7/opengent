@@ -1,8 +1,8 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-23（D-080：公网中继的签发、Gateway 连接器与在线续期；同日中继本体与运行方式）
-> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go
+> 最后核对：2026-10-23（D-080：目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
+> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/relay_connector.go、server/internal/app/gateway.go、server/internal/service/platform_entry.go、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。
 
@@ -90,8 +90,8 @@ OpenSandbox 服务端的要求（Docker 后端）：
 - 启动：沙箱以 `autoPause` 创建（单次运行到期时暂停而不是销毁），元数据 `opengent.instance` 标记实例。模板的启动命令在构建期执行并随快照保存，看不到创建时的变量，因此平台在创建或恢复后经 envd（沙箱内 49983 端口，经平台的沙箱流量入口）以 root 启动 og-init，已在运行时不重复启动。
 - 沙箱流量入口：E2B 云按官方约定推导（`https://sandbox.<域名>`）；自托管平台必须在目标上填写 `sandbox_url`（E2B Embed 为 client-proxy 的 `http://<主机>:3002`）。
 - 传输安全：E2B Embed 只提供 HTTP。`e2b` 目标的 Endpoint 与沙箱流量地址只允许 https，或私有 / 回环 IP 上的 http（平台 API Key 与 envd 令牌不经公网明文传输）。
-- 出站：`denyOut 0.0.0.0/0`，只放行平台的注册服务、Tunnel Hub 与凭据代换端点的主机（E2B 的出站规则不区分端口）。主机名同时按创建时解析出的 IPv4 地址放行：E2B 按 SNI / Host 匹配域名规则，而实例连接平台时 TLS 的服务名是平台证书名（`tunnel.server_name`），不一定等于主机名。
-- **平台地址必须是公网地址**：E2B 固定拒绝沙箱访问私有与本地地址段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、回环、链路本地），放行规则不能覆盖。`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr` 解析到私有地址时，E2B 上的实例连不上平台、一直停在启动中。平台不能对公网开放时改用下文的"公网中继"。
+- 出站：`denyOut 0.0.0.0/0`，只放行本次注入实例的注册服务、Tunnel Hub 与凭据代换端点的主机（按目标的平台入口选择，直连或公网中继；E2B 的出站规则不区分端口）。主机名同时按创建时解析出的 IPv4 地址放行：E2B 按 SNI / Host 匹配域名规则，而实例连接平台时 TLS 的服务名是平台证书名（`tunnel.server_name`），不一定等于主机名。
+- **平台地址必须是公网地址**：E2B 固定拒绝沙箱访问私有与本地地址段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、回环、链路本地），放行规则不能覆盖。`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr` 解析到私有地址时，E2B 上的实例连不上平台、一直停在启动中。平台不能对公网开放时改用下文的"公网中继"，并把目标的平台入口设为"公网中继"。直连入口的 `e2b` 目标在凭据校验（填写 / 更换 / 重新校验 API Key）时，如果三个地址中任一是（或在控制面解析为）私有、回环、链路本地、CGNAT 或唯一本地地址，校验结果带提示 `platform_entry_private`（机器详情中显示为警告），不影响校验是否通过，也不会自动切换入口（CubeSandbox 等平台可以放行私有地址；控制面使用内网 DNS 时可能误报）。
 - 休眠为暂停（保留文件系统与内存），唤醒为恢复；删除即删除沙箱与数据，没有独立的数据卷。
 - 续期：控制面每 5 分钟把运行中实例的剩余时长重置为 1 小时；续期失败时平台到期自动暂停，下一次进入实例时唤醒。
 
@@ -115,7 +115,29 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 
 ## 公网中继 opengent-relay（D-080）
 
-平台不能对公网开放时，E2B 上的实例可以经公网中继访问平台（方案见 `plan-e2b-public-relay.md`）。已提供中继本体（`server/cmd/relay`）、签发命令 `opengent-server relay sign` 与 Gateway 内的连接器。**执行目标的"平台入口"选项（`platform_entry`）尚未提供**：在它上线之前，实例拿到的仍是 `tunnel.*_public_addr`，只有把这三个地址整体改成中继地址才会经中继接入，这会影响所有目标（包括节点），只适合测试环境。
+平台不能对公网开放时，E2B 上的实例可以经公网中继访问平台（方案见 `plan-e2b-public-relay.md`）。组成：中继本体（`server/cmd/relay`）、签发命令 `opengent-server relay sign`、Gateway 内的连接器，以及按执行目标选择的"平台入口"。启用步骤：
+
+1. 部署中继并签发证书（下文）；
+2. Gateway 配置 `relay.peers`（下文"Gateway 连接器"）；
+3. 控制面配置中继公布给沙箱的地址 `tunnel.relay_entry`（下文"按目标启用"）；
+4. 租户管理员在机器详情（或接入向导）中把沙箱目标的平台入口改为"公网中继"。
+
+### 按目标启用（`platform_entry`）
+
+控制面配置（默认不启用；只描述"沙箱从哪里进来"，托管的 TCP 透传服务也填在这里）：
+
+| 配置（环境变量） | 说明 |
+| --- | --- |
+| `tunnel.relay_entry.enroll_addr`（`OPENGENT_TUNNEL__RELAY_ENTRY__ENROLL_ADDR`） | 中继的注册端口，例如 `relay.example.com:8443` |
+| `tunnel.relay_entry.hub_addr`（`OPENGENT_TUNNEL__RELAY_ENTRY__HUB_ADDR`） | 中继的 Hub 端口，例如 `relay.example.com:8444`；与注册地址必须同时填写 |
+| `tunnel.relay_entry.credential_addr`（`OPENGENT_TUNNEL__RELAY_ENTRY__CREDENTIAL_ADDR`） | 中继的代换端口，例如 `relay.example.com:8446`；平台启用了 `tunnel.credential_public_addr` 时必填，没有启用时不能填写 |
+
+Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `.env` 的 `OPENGENT_RELAY_ENTRY_{ENROLL,HUB,CREDENTIAL}_ADDR`。
+
+- 目标的平台入口（`platform_entry`，`direct` 默认 / `relay`）在创建沙箱目标时或之后由租户管理员修改（`PATCH /targets/{id}`，写审计 `updateTarget`）。只用于沙箱平台目标（其他类型 `INVALID_ARGUMENT`）；部署没有配置 `tunnel.relay_entry` 时选择 `relay` 返回 `INVALID_STATE`（`details.reason=relay_not_configured`），界面上该选项不可选。
+- 选择 `relay` 后，之后新建的沙箱得到中继的三个地址（`OPENGENT_TUNNEL_ENROLL` / `OPENGENT_TUNNEL_HUB` / `OPENGENT_CREDENTIAL_ENDPOINT`），驱动的出站放行也只放行这些地址（E2B 仍同时放行主机名与创建时解析出的 IPv4）。`tunnel.server_name`、CA 指纹与实例侧代码都不变。
+- 生效时机：实例记录沙箱创建时使用的入口（`agent_instances.platform_entry`），暂停后恢复、重新拉起同一实例都沿用它；重建与恢复归档清除放置时一并清除，新沙箱按目标当前的入口创建。所以修改入口不影响已有实例，机器详情显示"N 个实例在重建前仍使用原入口"。迁移期间两种入口都要保持可用；E2B 没有独立数据卷，重建前提醒成员。
+- 已记录 `relay` 的实例在部署删除 `tunnel.relay_entry` 后无法启动（启动日志写明 `tunnel.relay_entry is not set`），恢复配置或把目标改回 `direct` 后重建。
 
 中继运行在平台集群之外的公网主机上，监听三个服务端口与一个连接器端口，只透传 TCP，不终止平台 TLS，也不主动向外连接：
 

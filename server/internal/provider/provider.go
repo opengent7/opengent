@@ -123,6 +123,8 @@ type SandboxCheck struct {
 	Authorized bool      `json:"authorized"`
 	Error      string    `json:"error,omitempty"`
 	CheckedAt  time.Time `json:"checked_at"`
+	// Warnings 是不影响校验结果的提示（例如 platform_entry_private，D-080）。
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // OK 报告凭据可以使用。

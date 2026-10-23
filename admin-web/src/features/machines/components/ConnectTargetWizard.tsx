@@ -305,7 +305,12 @@ export function ConnectTargetWizard({
         ) : null}
 
         {step === "type" && type === "sandbox" ? (
-          <SandboxTargetFields drivers={driverList} value={sandbox} onChange={setSandbox} />
+          <SandboxTargetFields
+            drivers={driverList}
+            relayAvailable={drivers.data?.relay_available ?? false}
+            value={sandbox}
+            onChange={setSandbox}
+          />
         ) : null}
 
         {step === "basics" ? (

@@ -1,7 +1,7 @@
 # 沙箱目标的公网中继（E2B 兼容回退）
 
-> 状态：进行中（PR1、PR2 已实现）
-> 最后核对：2026-10-23（PR2：Gateway 连接器、relay sign 与在线续期；同日 PR1：中继本体与协议）
+> 状态：进行中（PR1、PR2、PR3 已实现，待真实环境验收）
+> 最后核对：2026-10-23（PR3：目标级平台入口、控制面 relay_entry、Helm / Compose、Admin Web；同日 PR2：Gateway 连接器、relay sign 与在线续期；PR1：中继本体与协议）
 > 关联代码：server/internal/tunnel/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/service/instance_tunnel.go、server/internal/gateway/credential.go、server/internal/app/gateway.go、server/internal/app/server.go、server/internal/pki/、server/internal/config/config.go、server/proto/tunnel/v1/、server/cmd/runtime-agent/main.go、server/proto/relay/v1/、server/internal/relay/、server/internal/tunnel/stream/、server/cmd/relay/、server/internal/config/relay.go、server/internal/relay/connector.go、server/internal/relay/listener.go、server/internal/app/relay_connector.go、server/cmd/server/relay.go
 
 ## 一、背景与目标
@@ -257,7 +257,7 @@ tunnel:
 | --- | --- | --- |
 | **PR1 中继本体与协议**（`feat(relay): …`，**已实现**，见下方说明） | `proto/relay/v1` 与生成代码；`internal/tunnel/stream` 抽取（无行为变化）；`pki.SignRelay` 等；`internal/relay` 服务端；`cmd/relay serve / init`；配置与校验；`relay` 镜像目标；D-080 定稿 | 单元：ClientHello 检查（合法 TLS 1.3 放行且回放字节无损；SNI 不符、非 TLS、超时、缺 `h2` 时拒绝）；每 IP 与全局限额、`allow_cidrs`；会话选择与排空；`Open` 超时。反向：中继证书过不了 `server_name` 主机名校验，被 Hub `peerIdentity`、`PlatformNameFromCertificate`、`InstanceIDFromCertificate`、代换端点拒绝；没有 ClientAuth 时 mTLS 握手失败 |
 | **PR2 Gateway 连接器与签发**（`feat(gateway): …`，**已实现**，见下方说明） | 连接器（多 peer、多连接、退避、keepalive、`Drain`、`max_streams`）；内存 listener 接入 Hub 与代换端点；`enroll_upstream` 透传；`opengent-server relay sign` 与审计；在线续期；Gateway 指标 | 进程内端到端（`server/test`，`integration` 标签）：真实 Hub + EnrollmentServer + 代换端点 + 中继 + 连接器，以实例主动隧道客户端经中继完成注册、`Connect`、平台 `OpenStream` 到实例端口、`Egress`、代换请求（含 SSE）；中继重启后自动恢复；两个连接器副本的负载分布与单副本退出；指纹不符、名称不符、非 `relay-connector` 客户端都被拒绝；中继无法请求枚举以外的上游；抓取中继两侧字节，断言没有出现测试用的令牌与正文标记 |
-| **PR3 目标级入口、部署与文档**（`feat(server): …` + `feat(admin-web): …`，可拆两个） | 迁移 `platform_entry`（含 down）与 sqlc；OpenAPI 字段与 `make gen`；`PlatformEntry` 解析、`BootstrapEnv` 与驱动放行按目标；`platform_entry_private` 警告；Admin Web 选项与 i18n；`deploy/relay/`、Helm 与 Compose 配置；上述运行时文档 | 集成：创建与修改带 `platform_entry` 的目标（未配置中继时拒绝、成员 403、跨租户 404、RLS）；`BootstrapEnv` 与 E2B `createRequest` 的放行使用中继地址；已有实例不受修改影响。Playwright：向导选择平台入口 |
+| **PR3 目标级入口、部署与文档**（`feat(server): …` + `feat(admin-web): …`，**已实现**，见下方说明） | 迁移 `platform_entry`（含 down）与 sqlc；OpenAPI 字段与 `make gen`；`PlatformEntry` 解析、`BootstrapEnv` 与驱动放行按目标；`platform_entry_private` 警告；Admin Web 选项与 i18n；`deploy/relay/`、Helm 与 Compose 配置；上述运行时文档 | 集成：创建与修改带 `platform_entry` 的目标（未配置中继时拒绝、成员 403、跨租户 404、RLS）；`BootstrapEnv` 与 E2B `createRequest` 的放行使用中继地址；已有实例不受修改影响。Playwright：向导选择平台入口 |
 | **验收（随 PR3 或单独的小 PR，只改测试脚本）** | `TestE2BConformance` 增加 `OPENGENT_TEST_E2B_RELAY_*`（经中继公布平台）；`scripts/e2e-m1a.sh` 的 E2B 场景支持中继 | 见下文 |
 
 PR1 实现说明（2026-10-23）：
@@ -274,6 +274,15 @@ PR2 实现说明（2026-10-23）：
 - 配置 `relay.*`（`config.GatewayRelay`）：`peers`（环境变量 `OPENGENT_RELAY__PEERS=名称@host:port#指纹,…`）、`connections_per_peer`、`max_streams`、`enroll_upstream`（启用时必填）、`cert_ttl`、`replica`、`metrics_listen_addr`（Gateway 没有现成的 `/metrics`，连接器指标在单独的内部端口提供）。Helm `gateway.relay.*`、Compose `OPENGENT_RELAY__*`，默认不启用；`scripts/package-charts.sh` 检查启用时能渲染、缺指纹时失败。
 - 测试（`internal/relay/connector_test.go`，进程内，不需要数据库）：真实中继 + 真实连接器 + 真实 Hub、`EnrollmentServer` 与 `CredentialProxy`，实例经中继完成注册、实例隧道（平台 `OpenStream` 到实例端口）与 SSE 模型请求，中继两侧字节中没有令牌、正文与真实 Key；连接器端口重启后自动重连；指纹或名称不符时握手失败且日志写明原因；续期（同一私钥、审计、拒绝换钥 / 未到期 / 过频 / 审计失败）；枚举以外的服务、未启用的服务、超出 `max_streams` 都回连 error 帧；退出时发 `Drain`。`relay sign` 的签发逻辑与 Gateway 配置解析有单元测试。
 - 与上文的差异：端到端测试放在 `internal/relay`（不是 `server/test` 的 integration 测试），没有覆盖 `Egress`、两个副本的负载分布与单副本退出、中继进程重启；这些留到 PR3 之后的真实环境验收。
+
+PR3 实现说明（2026-10-23）：
+
+- 数据：迁移 `20261023160000_sandbox_platform_entry.sql`：`target_sandbox_configs.platform_entry`（`direct` 默认 / `relay`）；另加 `agent_instances.platform_entry`（可空），记录实例的沙箱创建时使用的入口。控制面配置 `tunnel.relay_entry.{enroll_addr,hub_addr,credential_addr}`（注册与 Hub 必须同时填写；启用了 `credential_public_addr` 时代换地址必填，未启用时不能填写），`service.InstallInfo.PlatformEntry(entry)` 返回三个地址。
+- 地址选择：`BootstrapEnv` 在签发令牌的同一事务中确定入口——实例已记录时沿用，否则取目标当前的入口并记录（`ClaimInstancePlatformEntry`）；`ClearInstancePlacement`（重建、恢复归档）清空记录。这样暂停后恢复（E2B 冷启动时 og-init 会以新的环境变量重启）也不会拿到与出站规则不一致的地址。
+- 与上文的差异：驱动不读 `sandbox.Target.PlatformAddrs`，而是从本次注入的环境变量取地址（`sandbox.PlatformAddrs(env, fallback)`），放行与实例实际拨号的地址必然一致；驱动的 `Allow` 只在环境中没有地址时作为回退。参数错误码：部署未配置中继时为 `INVALID_STATE`（`details.reason=relay_not_configured`），非沙箱目标为 `INVALID_ARGUMENT`。`deploy/relay/` 未在本 PR 提供（中继主机的部署见 ops-sandbox-target.md 的镜像与命令）。
+- 接口：`SandboxTargetInput.platform_entry`、`UpdateTargetRequest.platform_entry`、`SandboxTargetConfig.{platform_entry,relay_available,instances_on_other_entry}`、`SandboxDriverList.relay_available`、`SandboxCheck.warnings`（`platform_entry_private`：`e2b`、直连、平台地址是或解析为私有 / 回环 / 链路本地 / CGNAT / ULA 地址；只提示，改用中继后不再显示）。修改入口写审计 `updateTarget`。
+- Admin Web：接入向导与机器详情的"平台入口"选项（部署没有中继时不可选并说明），保存前提示只影响新建沙箱，显示仍使用原入口的实例数，凭据校验结果显示提示。
+- 测试：domain（取值与非公网地址判断）、service（入口解析、提示、显示过滤）、驱动（E2B `allowOut` 与 OpenSandbox 网络策略使用注入的中继地址）、config；集成 `TestSandboxPlatformEntry`（未配置中继时创建 / 修改被拒、配置后租户管理员修改并写审计、成员 403、跨租户 404、非沙箱目标 400、私有地址提示）与 `TestSandboxPlatformEntryLifecycle`（修改入口后新实例拿到中继地址、已有实例暂停恢复仍为直连、清除放置清空记录）；Vitest 覆盖平台入口控件与提示。Playwright 与 `TestE2BConformance` 的中继变量留给验收。
 
 真实环境验收（需要 E2B 环境时进行）：
 

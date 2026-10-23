@@ -14,6 +14,7 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.sandbox_platform_entry import SandboxPlatformEntry
 from ..models.sandbox_target_config_driver import SandboxTargetConfigDriver
 from ..models.sandbox_target_config_egress_policy import SandboxTargetConfigEgressPolicy
 from ..models.sandbox_target_config_hosting import SandboxTargetConfigHosting
@@ -44,6 +45,11 @@ class SandboxTargetConfig:
             running_instances (int): 当前占用计算资源的实例数
             key_last4 (str): API Key 末 4 位；空表示尚未填写
             egress_policy (SandboxTargetConfigEgressPolicy): 实例出站的网络层限制由谁执行（见 `SandboxTargetInput.egress_policy`）
+            platform_entry (SandboxPlatformEntry): 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-
+                080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如
+                E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+            relay_available (bool): 部署是否配置了公网中继地址（`tunnel.relay_entry`）；为 false 时不能选择 `relay`
+            instances_on_other_entry (int): 仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）
             check (Union[Unset, SandboxCheck]):
             sandbox_url (Union[Unset, str]): 沙箱流量入口（`e2b`）；空表示按平台约定推导
             templates (Union[Unset, list['SandboxTemplate']]): 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本
@@ -59,6 +65,9 @@ class SandboxTargetConfig:
     running_instances: int
     key_last4: str
     egress_policy: SandboxTargetConfigEgressPolicy
+    platform_entry: SandboxPlatformEntry
+    relay_available: bool
+    instances_on_other_entry: int
     check: Union[Unset, 'SandboxCheck'] = UNSET
     sandbox_url: Union[Unset, str] = UNSET
     templates: Union[Unset, list['SandboxTemplate']] = UNSET
@@ -89,6 +98,12 @@ class SandboxTargetConfig:
 
         egress_policy = self.egress_policy.value
 
+        platform_entry = self.platform_entry.value
+
+        relay_available = self.relay_available
+
+        instances_on_other_entry = self.instances_on_other_entry
+
         check: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.check, Unset):
             check = self.check.to_dict()
@@ -117,6 +132,9 @@ class SandboxTargetConfig:
             "running_instances": running_instances,
             "key_last4": key_last4,
             "egress_policy": egress_policy,
+            "platform_entry": platform_entry,
+            "relay_available": relay_available,
+            "instances_on_other_entry": instances_on_other_entry,
         })
         if check is not UNSET:
             field_dict["check"] = check
@@ -161,6 +179,15 @@ class SandboxTargetConfig:
 
 
 
+        platform_entry = SandboxPlatformEntry(d.pop("platform_entry"))
+
+
+
+
+        relay_available = d.pop("relay_available")
+
+        instances_on_other_entry = d.pop("instances_on_other_entry")
+
         _check = d.pop("check", UNSET)
         check: Union[Unset, SandboxCheck]
         if isinstance(_check,  Unset):
@@ -193,6 +220,9 @@ class SandboxTargetConfig:
             running_instances=running_instances,
             key_last4=key_last4,
             egress_policy=egress_policy,
+            platform_entry=platform_entry,
+            relay_available=relay_available,
+            instances_on_other_entry=instances_on_other_entry,
             check=check,
             sandbox_url=sandbox_url,
             templates=templates,

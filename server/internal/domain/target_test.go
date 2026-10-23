@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"net/netip"
 	"testing"
 	"time"
 )
@@ -108,6 +109,10 @@ func TestSandboxTargetValidation(t *testing.T) {
 		{"sandbox egress for e2b", func(s *SandboxTarget) { s.EgressPolicy = SandboxEgressSandbox }, saas, nil},
 		{"cluster egress for e2b", func(s *SandboxTarget) { s.EgressPolicy = SandboxEgressCluster }, saas, ErrInvalidEgressPolicy},
 		{"unknown egress policy", func(s *SandboxTarget) { s.EgressPolicy = "none" }, ok, ErrInvalidEgressPolicy},
+		{"relay entry for e2b", func(s *SandboxTarget) { s.PlatformEntry = PlatformEntryRelay }, saas, nil},
+		{"relay entry for opensandbox", func(s *SandboxTarget) { s.PlatformEntry = PlatformEntryRelay }, ok, nil},
+		{"direct entry", func(s *SandboxTarget) { s.PlatformEntry = PlatformEntryDirect }, ok, nil},
+		{"unknown entry", func(s *SandboxTarget) { s.PlatformEntry = "sni" }, saas, ErrInvalidPlatformEntry},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := tc.base
@@ -126,5 +131,28 @@ func TestSandboxTargetValidation(t *testing.T) {
 		if got := SandboxTargetStatus(tc.cred, tc.healthy); got != tc.want {
 			t.Errorf("SandboxTargetStatus(%v, %v) = %s", tc.cred, tc.healthy, got)
 		}
+	}
+}
+
+func TestNonPublicIP(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"10.1.7.232": true, "192.168.31.234": true, "172.16.0.1": true, "127.0.0.1": true, "169.254.169.254": true,
+		"100.64.0.1": true, "0.0.0.0": true, "::1": true, "fd00::1": true, "fe80::1": true, "::ffff:10.0.0.1": true,
+		"8.8.8.8": false, "203.0.113.10": false, "100.128.0.1": false, "2001:4860:4860::8888": false,
+	} {
+		if got := NonPublicIP(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("NonPublicIP(%s) = %v, want %v", addr, got, want)
+		}
+	}
+	if !NonPublicIP(netip.Addr{}) {
+		t.Error("the zero address must not be public")
+	}
+	for _, e := range []string{"", PlatformEntryDirect, PlatformEntryRelay} {
+		if err := ValidatePlatformEntry(e); err != nil {
+			t.Errorf("ValidatePlatformEntry(%q) = %v", e, err)
+		}
+	}
+	if !errors.Is(ValidatePlatformEntry("Relay"), ErrInvalidPlatformEntry) {
+		t.Error("platform entries are case sensitive")
 	}
 }

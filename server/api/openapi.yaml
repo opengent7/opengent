@@ -4798,7 +4798,7 @@ paths:
       operationId: updateTarget
       tags: [targets]
       summary: 修改机器
-      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      description: "租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。"
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -14959,10 +14959,18 @@ components:
           type: string
           maxLength: 500
           description: "只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http"
+        platform_entry:
+          $ref: "#/components/schemas/SandboxPlatformEntry"
+
+    SandboxPlatformEntry:
+      type: string
+      enum: [direct, relay]
+      default: direct
+      description: "实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口"
 
     SandboxTargetConfig:
       type: object
-      required: [driver, hosting, endpoint, region, data_processor, max_concurrency, running_instances, key_last4, egress_policy]
+      required: [driver, hosting, endpoint, region, data_processor, max_concurrency, running_instances, key_last4, egress_policy, platform_entry, relay_available, instances_on_other_entry]
       properties:
         driver:
           type: string
@@ -14993,6 +15001,14 @@ components:
           type: string
           enum: [sandbox, cluster]
           description: 实例出站的网络层限制由谁执行（见 `SandboxTargetInput.egress_policy`）
+        platform_entry:
+          $ref: "#/components/schemas/SandboxPlatformEntry"
+        relay_available:
+          type: boolean
+          description: 部署是否配置了公网中继地址（`tunnel.relay_entry`）；为 false 时不能选择 `relay`
+        instances_on_other_entry:
+          type: integer
+          description: 仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）
         templates:
           type: array
           description: 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建
@@ -15033,6 +15049,12 @@ components:
           type: boolean
         error:
           type: string
+        warnings:
+          type: array
+          description: "不影响 `ok` 的提示。`platform_entry_private`：`e2b` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云会拒绝沙箱访问），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口"
+          items:
+            type: string
+            enum: [platform_entry_private]
         checked_at:
           type: string
           format: date-time
@@ -15075,12 +15097,15 @@ components:
 
     SandboxDriverList:
       type: object
-      required: [items]
+      required: [items, relay_available]
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/SandboxDriver"
+        relay_available:
+          type: boolean
+          description: 部署是否配置了公网中继地址（`tunnel.relay_entry`），即沙箱目标能否选择 `platform_entry=relay`
 
     K8sCredentialInput:
       type: object
@@ -15168,6 +15193,8 @@ components:
           type: object
           additionalProperties:
             type: string
+        platform_entry:
+          $ref: "#/components/schemas/SandboxPlatformEntry"
 
     SetTargetVisibilityRequest:
       type: object

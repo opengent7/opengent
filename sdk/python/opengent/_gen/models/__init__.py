@@ -454,12 +454,14 @@ from .runtime_version import RuntimeVersion
 from .runtime_version_agent_constraints import RuntimeVersionAgentConstraints
 from .runtime_version_status import RuntimeVersionStatus
 from .sandbox_check import SandboxCheck
+from .sandbox_check_warnings_item import SandboxCheckWarningsItem
 from .sandbox_credential import SandboxCredential
 from .sandbox_credential_input import SandboxCredentialInput
 from .sandbox_driver import SandboxDriver
 from .sandbox_driver_driver import SandboxDriverDriver
 from .sandbox_driver_hosting_item import SandboxDriverHostingItem
 from .sandbox_driver_list import SandboxDriverList
+from .sandbox_platform_entry import SandboxPlatformEntry
 from .sandbox_target_config import SandboxTargetConfig
 from .sandbox_target_config_driver import SandboxTargetConfigDriver
 from .sandbox_target_config_egress_policy import SandboxTargetConfigEgressPolicy
@@ -1047,12 +1049,14 @@ __all__ = (
     "RuntimeVersionAgentConstraints",
     "RuntimeVersionStatus",
     "SandboxCheck",
+    "SandboxCheckWarningsItem",
     "SandboxCredential",
     "SandboxCredentialInput",
     "SandboxDriver",
     "SandboxDriverDriver",
     "SandboxDriverHostingItem",
     "SandboxDriverList",
+    "SandboxPlatformEntry",
     "SandboxTargetConfig",
     "SandboxTargetConfigDriver",
     "SandboxTargetConfigEgressPolicy",

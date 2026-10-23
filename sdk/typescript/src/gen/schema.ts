@@ -2409,7 +2409,7 @@ export interface paths {
     head?: never;
     /**
      * 修改机器
-     * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     * @description 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
      */
     patch: operations["updateTarget"];
     trace?: never;
@@ -7292,7 +7292,14 @@ export interface components {
       egress_policy: "sandbox" | "cluster";
       /** @description 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http */
       sandbox_url?: string;
+      platform_entry?: components["schemas"]["SandboxPlatformEntry"];
     };
+    /**
+     * @description 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+     * @default direct
+     * @enum {string}
+     */
+    SandboxPlatformEntry: "direct" | "relay";
     SandboxTargetConfig: {
       /** @enum {string} */
       driver: "opensandbox" | "e2b";
@@ -7314,6 +7321,11 @@ export interface components {
        * @enum {string}
        */
       egress_policy: "sandbox" | "cluster";
+      platform_entry: components["schemas"]["SandboxPlatformEntry"];
+      /** @description 部署是否配置了公网中继地址（`tunnel.relay_entry`）；为 false 时不能选择 `relay` */
+      relay_available: boolean;
+      /** @description 仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口） */
+      instances_on_other_entry: number;
       /** @description 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建 */
       templates?: components["schemas"]["SandboxTemplate"][];
     };
@@ -7334,6 +7346,8 @@ export interface components {
       reachable: boolean;
       authorized: boolean;
       error?: string;
+      /** @description 不影响 `ok` 的提示。`platform_entry_private`：`e2b` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云会拒绝沙箱访问），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口 */
+      warnings?: "platform_entry_private"[];
       /** Format: date-time */
       checked_at: string;
     };
@@ -7354,6 +7368,8 @@ export interface components {
     };
     SandboxDriverList: {
       items: components["schemas"]["SandboxDriver"][];
+      /** @description 部署是否配置了公网中继地址（`tunnel.relay_entry`），即沙箱目标能否选择 `platform_entry=relay` */
+      relay_available: boolean;
     };
     K8sCredentialInput: {
       /** @enum {string} */
@@ -7400,6 +7416,7 @@ export interface components {
       labels?: {
         [key: string]: string;
       };
+      platform_entry?: components["schemas"]["SandboxPlatformEntry"];
     };
     SetTargetVisibilityRequest: {
       /** @enum {string} */

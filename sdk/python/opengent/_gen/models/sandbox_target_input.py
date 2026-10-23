@@ -13,6 +13,7 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.sandbox_platform_entry import SandboxPlatformEntry
 from ..models.sandbox_target_input_driver import SandboxTargetInputDriver
 from ..models.sandbox_target_input_egress_policy import SandboxTargetInputEgressPolicy
 from ..models.sandbox_target_input_hosting import SandboxTargetInputHosting
@@ -40,6 +41,9 @@ class SandboxTargetInput:
                 Gateway 执行 Default: SandboxTargetInputEgressPolicy.SANDBOX.
             sandbox_url (Union[Unset, str]): 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的
                 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http
+            platform_entry (Union[Unset, SandboxPlatformEntry]): 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-
+                080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如
+                E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
      """
 
     driver: SandboxTargetInputDriver
@@ -51,6 +55,7 @@ class SandboxTargetInput:
     acknowledge_data_processing: Union[Unset, bool] = UNSET
     egress_policy: Union[Unset, SandboxTargetInputEgressPolicy] = SandboxTargetInputEgressPolicy.SANDBOX
     sandbox_url: Union[Unset, str] = UNSET
+    platform_entry: Union[Unset, SandboxPlatformEntry] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -79,6 +84,11 @@ class SandboxTargetInput:
 
         sandbox_url = self.sandbox_url
 
+        platform_entry: Union[Unset, str] = UNSET
+        if not isinstance(self.platform_entry, Unset):
+            platform_entry = self.platform_entry.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -98,6 +108,8 @@ class SandboxTargetInput:
             field_dict["egress_policy"] = egress_policy
         if sandbox_url is not UNSET:
             field_dict["sandbox_url"] = sandbox_url
+        if platform_entry is not UNSET:
+            field_dict["platform_entry"] = platform_entry
 
         return field_dict
 
@@ -138,6 +150,16 @@ class SandboxTargetInput:
 
         sandbox_url = d.pop("sandbox_url", UNSET)
 
+        _platform_entry = d.pop("platform_entry", UNSET)
+        platform_entry: Union[Unset, SandboxPlatformEntry]
+        if isinstance(_platform_entry,  Unset):
+            platform_entry = UNSET
+        else:
+            platform_entry = SandboxPlatformEntry(_platform_entry)
+
+
+
+
         sandbox_target_input = cls(
             driver=driver,
             hosting=hosting,
@@ -148,6 +170,7 @@ class SandboxTargetInput:
             acknowledge_data_processing=acknowledge_data_processing,
             egress_policy=egress_policy,
             sandbox_url=sandbox_url,
+            platform_entry=platform_entry,
         )
 
 
