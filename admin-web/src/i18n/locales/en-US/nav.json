@@ -39,7 +39,8 @@
     "modelGatewayPlugins": "Model gateway plugins",
     "platformModelGatewayPlugins": "Model gateway plugins",
     "customImages": "Custom images",
-    "imageBuild": "Image builds"
+    "imageBuild": "Image builds",
+    "modelVirtualKeys": "Model API keys"
   },
   "descriptions": {
     "usage": "Resource usage reports and CSV export.",
@@ -75,6 +76,7 @@
     "modelGatewayPlugins": "First-party and external service plugins, compatible versions and this tenant's enablement.",
     "platformModelGatewayPlugins": "Model gateway plugin digests, compatibility and platform allow / deny.",
     "customImages": "Platform Runtime images extended with system and language packages, files and build commands, built for member instances.",
-    "imageBuild": "Limits, architectures and the vulnerability scan floor for custom image builds."
+    "imageBuild": "Limits, architectures and the vulnerability scan floor for custom image builds.",
+    "modelVirtualKeys": "Model API keys issued by members and service accounts for calls from outside instances."
   }
 }

@@ -54,6 +54,8 @@ type Querier interface {
 	ConsumeOIDCVerification(ctx context.Context, arg ConsumeOIDCVerificationParams) (OidcEmailVerification, error)
 	// 平台作用域：各租户进行中（已派发）的构建数。
 	CountActiveImageBuildsByTenant(ctx context.Context) ([]CountActiveImageBuildsByTenantRow, error)
+	// 成员在租户内未吊销、未过期的 Key 数（签发上限）。
+	CountActiveModelVirtualKeys(ctx context.Context, arg CountActiveModelVirtualKeysParams) (int64, error)
 	// 服务账号不计入（"至少保留一个有效租户管理员"指人类成员）。
 	CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error)
 	// 引用该密钥的 MCP Server 与 Agent 插件数（被引用的密钥不能撤销）。
@@ -87,6 +89,8 @@ type Querier interface {
 	CountTargetPlatformEgressPending(ctx context.Context, arg CountTargetPlatformEgressPendingParams) (int64, error)
 	// 校验项目 ID 都属于本租户。
 	CountTenantProjects(ctx context.Context, arg CountTenantProjectsParams) (int64, error)
+	// 给定 ID 中属于本租户的路由组数（签发时校验路由组限制）。
+	CountTenantRouteGroups(ctx context.Context, arg CountTenantRouteGroupsParams) (int64, error)
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
 	CountUserApiTokens(ctx context.Context, arg CountUserApiTokensParams) (int64, error)
 	CreateAgentPlugin(ctx context.Context, arg CreateAgentPluginParams) (AgentPlugin, error)
@@ -128,6 +132,7 @@ type Querier interface {
 	CreateModelRouteGroup(ctx context.Context, arg CreateModelRouteGroupParams) (ModelRouteGroup, error)
 	CreateModelRouteMember(ctx context.Context, arg CreateModelRouteMemberParams) error
 	CreateModelRouteRevision(ctx context.Context, arg CreateModelRouteRevisionParams) (ModelRouteRevision, error)
+	CreateModelVirtualKey(ctx context.Context, arg CreateModelVirtualKeyParams) (ModelVirtualKey, error)
 	CreateNativeAuthCode(ctx context.Context, arg CreateNativeAuthCodeParams) error
 	// 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
 	CreateNotification(ctx context.Context, arg CreateNotificationParams) error
@@ -333,6 +338,13 @@ type Querier interface {
 	GetModelRouteGroup(ctx context.Context, arg GetModelRouteGroupParams) (ModelRouteGroup, error)
 	GetModelRouteGroupForUpdate(ctx context.Context, arg GetModelRouteGroupForUpdateParams) (ModelRouteGroup, error)
 	GetModelRouteRevision(ctx context.Context, arg GetModelRouteRevisionParams) (ModelRouteRevision, error)
+	// 鉴权第二段（plan §5.3）：在定位到的租户作用域内重读 Key，以及校验所需的全部状态：租户状态与安全策略、项目状态、成员的账号
+	// 与租户成员关系、是否仍是项目成员；绑定实例时实例是否仍存在及其所有者、项目与状态。定位与本次读取之间被吊销或删除时
+	// 由本次读取拒绝。
+	GetModelVirtualKeyAuth(ctx context.Context, arg GetModelVirtualKeyAuthParams) (GetModelVirtualKeyAuthRow, error)
+	GetModelVirtualKeyForUpdate(ctx context.Context, arg GetModelVirtualKeyForUpdateParams) (ModelVirtualKey, error)
+	// 单个 Key 的视图（与 ListModelVirtualKeys 的列相同），不返回哈希。
+	GetModelVirtualKeyView(ctx context.Context, arg GetModelVirtualKeyViewParams) (GetModelVirtualKeyViewRow, error)
 	GetNativeAuthCodeForUpdate(ctx context.Context, codeHash string) (NativeAuthCode, error)
 	GetNodeArch(ctx context.Context, arg GetNodeArchParams) (string, error)
 	// 平台作用域内调用（隧道连接只知道节点 ID）。
@@ -430,9 +442,12 @@ type Querier interface {
 	// M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
 	// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
 	// 费用（M6 L 阶段 3）：模型网关路径按最终尝试所用目录条目的价格快照估算（cost_status = estimated / unpriced），代换路径为空。
+	// 调用方（P1）：caller_kind = instance（实例证书）或 virtual_key（实例外的虚拟 Key，virtual_key_id 指向 Key；没有绑定实例时
+	// instance_id 为空字符串）。
 	InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) error
 	// Token 是报告了用量的请求之和（usage_reported_count 条）；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
 	InsertModelUsageHourly(ctx context.Context, arg InsertModelUsageHourlyParams) error
+	InsertModelVirtualKeyEvent(ctx context.Context, arg InsertModelVirtualKeyEventParams) error
 	// 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
 	// pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
 	InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error)
@@ -601,6 +616,9 @@ type Querier interface {
 	ListModelUsagePeriods(ctx context.Context, arg ListModelUsagePeriodsParams) ([]pgtype.Timestamptz, error)
 	// 汇总与清理任务逐租户执行（平台作用域只用于列出租户；账本查询都在租户作用域内）。
 	ListModelUsageTenants(ctx context.Context) ([]string, error)
+	// 租户内的 Key（新的在前，游标分页）。user_id 非空时只列该成员（成员本人的列表）；project_id 非空时只列该项目。
+	// 带成员与项目的显示名；不返回哈希。
+	ListModelVirtualKeys(ctx context.Context, arg ListModelVirtualKeysParams) ([]ListModelVirtualKeysRow, error)
 	// 用户在租户内各项目中的角色（项目列表的 my_role）。
 	ListMyProjectRoles(ctx context.Context, arg ListMyProjectRolesParams) ([]ListMyProjectRolesRow, error)
 	// 节点上需要出站策略的实例（占用或即将占用计算资源的状态），生成该节点的策略文件（平台作用域的系统任务）。
@@ -737,6 +755,10 @@ type Querier interface {
 	// 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
 	// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目；再加上分配给该租户（或其套餐）的平台资源池机器（M6 R）。
 	ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error)
+	// 模型网关虚拟 Key（P1，plan-model-gateway-plugins.md §5.3）。除 LocateModelVirtualKey 外都在租户作用域内执行，WHERE 带 tenant_id。
+	// 鉴权第一段（plan §5.3）：Gateway 在一次只读的平台作用域短事务中按 Key ID 等值定位所属租户。只返回 id 与 tenant_id，
+	// 不读取哈希、限制或任何其他租户资源；不提供列表、模糊或可选过滤。定位命中不代表认证成功。
+	LocateModelVirtualKey(ctx context.Context, id string) (LocateModelVirtualKeyRow, error)
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
@@ -744,6 +766,13 @@ type Querier interface {
 	LockInstanceTunnelTokenByHash(ctx context.Context, tokenHash string) (InstanceTunnelToken, error)
 	// 启停时锁住平台行，与超级管理员的允许 / 禁止串行（禁止之后不会再有租户启用成功）。
 	LockModelGatewayPlugin(ctx context.Context, id string) (LockModelGatewayPluginRow, error)
+	// 签发 / 轮换前锁定签发方的成员关系、账号与项目（FOR SHARE）：与成员停用（UPDATE memberships）、项目归档（UPDATE projects）
+	// 串行，后提交的一方能看到先提交的结果——吊销在锁之后才执行，不会漏掉并发签发的 Key。
+	LockModelKeyIssuer(ctx context.Context, arg LockModelKeyIssuerParams) (LockModelKeyIssuerRow, error)
+	// 签发方的项目成员关系（FOR SHARE，与移出项目的 DELETE 串行）。
+	LockModelKeyProjectMember(ctx context.Context, arg LockModelKeyProjectMemberParams) (string, error)
+	// 服务账号签发方的当前状态与 scope（FOR SHARE，与修改服务账号的 FOR UPDATE 串行）。
+	LockModelKeyServiceAccount(ctx context.Context, arg LockModelKeyServiceAccountParams) (LockModelKeyServiceAccountRow, error)
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
@@ -889,12 +918,17 @@ type Querier interface {
 	RevokeAuthSessionFamily(ctx context.Context, arg RevokeAuthSessionFamilyParams) (int64, error)
 	RevokeBreakGlassGrant(ctx context.Context, arg RevokeBreakGlassGrantParams) (BreakGlassGrant, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
+	RevokeModelVirtualKey(ctx context.Context, arg RevokeModelVirtualKeyParams) (ModelVirtualKey, error)
+	// 成员停用（user_id）、移出项目（project_id + user_id）、项目归档（project_id）时吊销其全部有效 Key。
+	RevokeModelVirtualKeysFor(ctx context.Context, arg RevokeModelVirtualKeysForParams) ([]string, error)
 	RevokeOtherAuthSessionFamilies(ctx context.Context, arg RevokeOtherAuthSessionFamiliesParams) error
 	RevokePendingInvitationsForEmail(ctx context.Context, arg RevokePendingInvitationsForEmailParams) error
 	RevokeTenantRegistryRobots(ctx context.Context, tenantID string) (int64, error)
 	// 账号停用时吊销该用户的全部 API Token。
 	RevokeUserApiTokens(ctx context.Context, userID string) error
 	RotateModelGatewaySecret(ctx context.Context, arg RotateModelGatewaySecretParams) (Secret, error)
+	// 轮换：换成新的 secret（旧令牌立即失效），重设过期时间。只能轮换未吊销的 Key。
+	RotateModelVirtualKey(ctx context.Context, arg RotateModelVirtualKeyParams) (ModelVirtualKey, error)
 	SecretHasBindings(ctx context.Context, arg SecretHasBindingsParams) (bool, error)
 	SecretUsedByAgentPlugin(ctx context.Context, arg SecretUsedByAgentPluginParams) (bool, error)
 	// 补齐默认规格：已存在同名规格时跳过（幂等，可并发调用）。
@@ -1006,6 +1040,8 @@ type Querier interface {
 	TouchImageBuildsOfNode(ctx context.Context, arg TouchImageBuildsOfNodeParams) (int64, error)
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
+	// 最近使用时间（异步、节流）：只在比已记录的值晚至少 interval 秒时写入。
+	TouchModelVirtualKey(ctx context.Context, arg TouchModelVirtualKeyParams) error
 	TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRuntimeRolloutInstanceParams) error
 	// 自定义镜像在目标 Runtime 上还没有可用构建：记为 waiting_image（不设置待生效版本，不计入失败率）。
 	TrackWaitingRuntimeRolloutInstance(ctx context.Context, arg TrackWaitingRuntimeRolloutInstanceParams) error

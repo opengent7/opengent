@@ -138,6 +138,15 @@ modelGateway:
   accountMaxRPM: 0
   # 会话粘连的保持时间（Go duration）。
   affinityTTL: 1h
+  # 实例外调用方（模型 API Key / 虚拟 Key，P1）的推理入口，例如 https://models.example.com：Gateway HTTP 上 Host 为该主机的
+  # 请求只提供 `/m/{protocol}/…`。为空（默认）时不提供，成员也不能签发模型 API Key。需要 enabled，并把该主机加入
+  # ingress.hosts（与平台域名一样指向 Gateway）；主机不能落在实例泛域名或预览域名之下。下发给控制面与 Gateway。
+  publicURL: ""
+  # 推理入口在鉴权之前的防护：每个客户端 IP 每分钟的请求上限与鉴权失败上限（用完后该 IP 本分钟内一律 429，不再查库），0 为不限。
+  publicIPRateLimit: 1200
+  publicAuthFailureLimit: 30
+  # 推理入口前的可信反向代理（Ingress 控制器 Pod 网段等，IP 或 CIDR）：只采信它们追加的 X-Forwarded-For 作为客户端 IP。
+  trustedProxies: []
 
 # 可选的 Sub2API（模型网关的外部后端，plugin_key=sub2api；LGPL-3.0，作为独立服务运行、不修改，镜像取自其官方仓库；
 # docs/runtime/ops-deploy-helm.md"Sub2API（可选）"）。默认关闭。打开后 Gateway 以 http://<fullname>-sub2api:8080

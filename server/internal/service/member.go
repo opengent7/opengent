@@ -348,10 +348,14 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 		}
 		out = &TenantMember{UserID: userID, Email: m.Email, Name: m.Name, Role: role, Status: status, JoinedAt: m.CreatedAt.Time}
 		// 停用成员时其实例转 Stopped，由管理员决定后续处理（需求文档 §5.3.5）。
-		stopped := 0
+		stopped, keys := 0, 0
 		if status == "disabled" && m.Status != "disabled" {
 			if stopped, err = s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: sc.TenantID, OwnerID: userID},
 				lifecycle.Actor{UserID: p.UserID}); err != nil {
+				return err
+			}
+			// 停用的成员在本租户的模型网关虚拟 Key 全部吊销（重新启用不恢复）。
+			if keys, err = RevokeModelVirtualKeysFor(ctx, q, sc.TenantID, "", userID, domain.VirtualKeyRevokedMemberDisabled, p.UserID); err != nil {
 				return err
 			}
 		}
@@ -359,6 +363,7 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 			Action: actionForMemberUpdate(ctx), ResourceType: "user", ResourceID: userID,
 			Params: map[string]any{
 				"from_role": m.Role, "to_role": role, "from_status": m.Status, "to_status": status, "instances_stopping": stopped,
+				"model_keys_revoked": keys,
 			},
 		})
 	})

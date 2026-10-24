@@ -42,11 +42,14 @@ type ModelAttempt struct {
 	AttemptID string
 	RequestID string
 	// AttemptNo 是同一请求中真正发往上游的第几次尝试（从 1 开始）。
-	AttemptNo      int
-	TenantID       string
-	ProjectID      string
-	UserID         string
+	AttemptNo int
+	TenantID  string
+	ProjectID string
+	UserID    string
+	// InstanceID 是实例证书的实例；虚拟 Key 没有绑定实例时为空（CallerKind = virtual_key）。
 	InstanceID     string
+	CallerKind     string
+	VirtualKeyID   string
 	TargetScope    string
 	RouteGroupID   string
 	RevisionID     string
@@ -198,14 +201,59 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		http.NotFound(w, r)
 		return
 	}
+	if !wire.AllowedEndpoint(proto, r.Method, path) {
+		// only the inference endpoints: batches, files, fine-tuning… would reach other members' data in the
+		// tenant's shared upstream account. Refused before authentication and any upstream call.
+		writeEndpointNotFound(w, proto)
+		return
+	}
 	if !p.allow(w, instanceID, proto) {
 		return
 	}
-	g := p.ModelGateway
 	start := time.Now()
 	caller, err := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
+	p.dispatchModel(w, r, proto, path, ModelCaller{Upstream: caller, InstanceID: instanceID}, err, start)
+}
+
+// ModelCaller 是模型网关请求的调用方：账本归属（租户、项目、成员、target_scope）与身份来源。实例流量以实例证书鉴权
+// （InstanceID）；实例外的调用方以虚拟 Key 鉴权（VirtualKeyID，可选绑定实例），并可带 Key 的路由组与模型名限制。
+type ModelCaller struct {
+	Upstream
+	// InstanceID 是实例证书中的实例，或虚拟 Key 绑定的实例（没有绑定时为空）。
+	InstanceID string
+	// VirtualKeyID 不为空时调用方是虚拟 Key（账本 caller_kind = virtual_key）。
+	VirtualKeyID string
+	// RouteGroupIDs 与 ModelPatterns 是虚拟 Key 的限制（空为不限制）：不允许的模型与不存在的模型一样 404。
+	RouteGroupIDs []string
+	ModelPatterns []string
+}
+
+// callerKind 是账本的 caller_kind。
+func (c ModelCaller) callerKind() string {
+	if c.VirtualKeyID != "" {
+		return domain.LLMCallerVirtualKey
+	}
+	return domain.LLMCallerInstance
+}
+
+// stickyScope 是会话粘连键的调用方部分（同一实例或同一虚拟 Key 的会话才粘连）。
+func (c ModelCaller) stickyScope() string {
+	if c.VirtualKeyID != "" {
+		return "vk:" + c.VirtualKeyID
+	}
+	return c.InstanceID
+}
+
+// dispatchModel 是 `/m/` 鉴权之后的公共部分（实例证书与虚拟 Key 两个入口共用）：authErr 是调用方鉴权的结果
+// （ErrCredentialDenied 时 403，其他错误 503）。之后的路由、凭据与账本都只在调用方租户的作用域内进行。
+func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, proto wire.Protocol, path string, mc ModelCaller,
+	authErr error, start time.Time,
+) {
+	g := p.ModelGateway
+	caller, instanceID, err := mc.Upstream, mc.InstanceID, authErr
 	rec := modelRequest{proxy: p, r: r, up: caller, instanceID: instanceID, path: domain.LLMPathModelGateway, start: start}
 	rec.gateway.RequestID = ids.New(ids.ModelRequest)
+	rec.gateway.CallerKind, rec.gateway.VirtualKeyID = mc.callerKind(), mc.VirtualKeyID
 	rec.gateway.ClientProtocol = string(proto)
 	cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
 	var (
@@ -225,7 +273,7 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 			g.finishAttempt(r.Context(), p, rec.gateway.FinalAttempt)
 		}
 		p.Logger.InfoContext(r.Context(), "model gateway request",
-			"instance_id", instanceID, "tenant_id", caller.TenantID, "protocol", string(proto), "method", r.Method,
+			"instance_id", instanceID, "virtual_key_id", mc.VirtualKeyID, "tenant_id", caller.TenantID, "protocol", string(proto), "method", r.Method,
 			"status", status, "outcome", outcome, "error_class", errorClass, "route_group_id", rec.gateway.RouteGroupID,
 			"revision_id", rec.gateway.RevisionID, "provider_id", rec.gateway.ProviderID, "account_id", rec.gateway.AccountID,
 			"attempts", attempts, "usage_status", rec.gateway.UsageStatus, "duration_ms", time.Since(start).Milliseconds())
@@ -264,14 +312,19 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	rec.gateway.RequestedModel = meta.Model
 
 	var rt ModelRoute
-	if g.Routes == nil {
+	switch {
+	case g.Routes == nil || !domain.VirtualKeyAllowsModel(mc.ModelPatterns, meta.Model):
+		// a model outside the virtual key's patterns is as unavailable as an unknown one
 		err = ErrModelRouteNotFound
-	} else {
+	default:
 		rt, err = g.Routes.ResolveModelRoute(r.Context(), caller, meta.Model)
+		if err == nil && !domain.VirtualKeyAllowsRouteGroup(mc.RouteGroupIDs, rt.RouteGroupID) {
+			rt, err = ModelRoute{}, ErrModelRouteNotFound
+		}
 	}
 	switch {
 	case errors.Is(err, ErrModelRouteNotFound):
-		fail(http.StatusNotFound, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeNotFound, "the model is not available to this instance")
+		fail(http.StatusNotFound, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeNotFound, "the model is not available to this caller")
 		return
 	case err != nil:
 		p.Logger.ErrorContext(r.Context(), "resolve model route", "instance_id", instanceID, "tenant_id", caller.TenantID, "error", err)
@@ -310,7 +363,7 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	state := p.routeState(caller.TenantID)
 	sticky := ""
 	if len(cands) > 1 {
-		sticky = route.SessionKey(instanceID+"|"+rt.RevisionID, r.Header, translate.PrefixHash(proto, body))
+		sticky = route.SessionKey(mc.stickyScope()+"|"+rt.RevisionID, r.Header, translate.PrefixHash(proto, body))
 	}
 	ordered := state.Order(rt.Strategy, rt.RevisionID, cands, sticky)
 
@@ -342,7 +395,7 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		attempt := ModelAttempt{
 			AttemptID: ids.New(ids.LLMAttempt), RequestID: rec.gateway.RequestID, AttemptNo: called + 1,
 			TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, InstanceID: instanceID,
-			TargetScope: targetScope(caller), RouteGroupID: rt.RouteGroupID, RevisionID: rt.RevisionID,
+			CallerKind: mc.callerKind(), VirtualKeyID: mc.VirtualKeyID, TargetScope: targetScope(caller), RouteGroupID: rt.RouteGroupID, RevisionID: rt.RevisionID,
 			ProviderID: c.ProviderID, AccountID: c.AccountID, RequestedModel: meta.Model, StartedAt: p.now().UTC(),
 		}
 		if err := g.startAttempt(ctx, p, attempt); err != nil {
@@ -400,6 +453,11 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	if out.Err == nil && sticky != "" {
 		state.Stick(sticky, out.Last)
 	}
+}
+
+// writeEndpointNotFound 拒绝不在允许列表中的模型网关端点（wire.AllowedEndpoint）：404，按协议的错误格式，不鉴权、不记账。
+func writeEndpointNotFound(w http.ResponseWriter, proto wire.Protocol) {
+	wire.WriteError(w, proto, http.StatusNotFound, errs.CodeNotFound, "this endpoint is not available through the model gateway")
 }
 
 // startAttempt 在调用上游之前写入尝试记录（带超时；客户端断开时随请求取消，此时不再调用上游）。Attempts 为 nil 时不记录。

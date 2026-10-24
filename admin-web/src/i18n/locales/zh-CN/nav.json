@@ -39,7 +39,8 @@
     "modelGatewayPlugins": "模型网关插件",
     "platformModelGatewayPlugins": "模型网关插件",
     "customImages": "自定义镜像",
-    "imageBuild": "镜像构建"
+    "imageBuild": "镜像构建",
+    "modelVirtualKeys": "模型 API Key"
   },
   "descriptions": {
     "usage": "资源用量报表与 CSV 导出。",
@@ -75,6 +76,7 @@
     "modelGatewayPlugins": "一方内置与外部服务插件、兼容版本与本租户的启用状态。",
     "platformModelGatewayPlugins": "模型网关插件的摘要、兼容性与平台允许 / 禁止。",
     "customImages": "基于平台 Runtime 镜像追加系统包、语言包、文件与构建命令，构建后供成员实例使用。",
-    "imageBuild": "自定义镜像构建的限额、架构与漏洞扫描的平台下限。"
+    "imageBuild": "自定义镜像构建的限额、架构与漏洞扫描的平台下限。",
+    "modelVirtualKeys": "成员与服务账号为实例外调用签发的模型 API Key 与吊销。"
   }
 }

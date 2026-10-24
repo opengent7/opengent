@@ -1,0 +1,174 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { InfoIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { PageHeader } from "~/components/PageHeader";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import { Field, FieldLabel } from "~/components/ui/field";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import {
+  type CreatedModelVirtualKey,
+  type ModelVirtualKey,
+  modelKeyKeys,
+  myModelKeysQuery,
+} from "~/features/model-keys/api";
+import { CreateModelKeyDialog } from "~/features/model-keys/components/CreateModelKeyDialog";
+import { ModelKeyOnceDialog } from "~/features/model-keys/components/ModelKeyOnceDialog";
+import { ModelKeysTable } from "~/features/model-keys/components/ModelKeysTable";
+import { useMe } from "~/features/shell/context";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
+
+/**
+ * 我的模型 API Key（虚拟 Key，P1）：在实例之外（本地客户端、脚本、CI）经模型网关调用所选租户已发布的路由组。按租户
+ * 签发、只显示一次，可轮换（旧 Key 立即失效）与吊销。
+ */
+export function MyModelKeysPage() {
+  const { t } = useTranslation(["modelKeys", "common"]);
+  const me = useMe();
+  const queryClient = useQueryClient();
+  const tenants = me.tenants.filter((m) => m.status === "active");
+  const [tenant, setTenant] = useState<string | undefined>(
+    tenants.find((m) => m.id === me.last_tenant_id)?.slug ?? tenants[0]?.slug,
+  );
+  const [cursor, setCursor] = useState<string | undefined>();
+  const query = useQuery({
+    ...myModelKeysQuery(me.user.id, tenant ?? ""),
+    enabled: tenant !== undefined,
+  });
+  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const [creating, setCreating] = useState(false);
+  const [rotating, setRotating] = useState<ModelVirtualKey | null>(null);
+  const [revoking, setRevoking] = useState<ModelVirtualKey | null>(null);
+  const [issued, setIssued] = useState<CreatedModelVirtualKey | null>(null);
+  const invalidate = tenant ? [modelKeyKeys.mineAll(me.user.id, tenant)] : [];
+  const headers = { "X-OpenGent-Tenant": tenant ?? "" };
+  const revoke = useApiMutation({
+    mutationFn: (key: string) => api.modelVirtualKeys.revokeMyModelKey({ path: { key }, headers }),
+    invalidate,
+    success: t("modelKeys:revoked"),
+  });
+  const rotate = useApiMutation({
+    mutationFn: (key: string) =>
+      api.modelVirtualKeys.rotateMyModelKey({ path: { key }, headers, body: {} }),
+    invalidate,
+    onSuccess: (result) => setIssued(result),
+  });
+  const policy = query.data?.policy;
+  const canIssue = Boolean(policy?.enabled && policy.gateway_available);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={t("modelKeys:title")}
+        description={t("modelKeys:description")}
+        actions={
+          <Button disabled={!canIssue} onClick={() => setCreating(true)}>
+            <PlusIcon data-icon="inline-start" />
+            {t("modelKeys:create")}
+          </Button>
+        }
+      />
+      {tenants.length > 1 ? (
+        <Field className="max-w-xs">
+          <FieldLabel>{t("modelKeys:fields.tenant")}</FieldLabel>
+          <OptionSelect
+            label={t("modelKeys:fields.tenant")}
+            value={tenant}
+            options={tenants.map((m) => ({ value: m.slug, label: m.name }))}
+            onChange={(v) => {
+              setTenant(v);
+              setCursor(undefined);
+            }}
+          />
+        </Field>
+      ) : null}
+      {policy && !policy.gateway_available ? (
+        <Alert>
+          <InfoIcon />
+          <AlertTitle>{t("modelKeys:unavailable.title")}</AlertTitle>
+          <AlertDescription>{t("modelKeys:unavailable.gateway")}</AlertDescription>
+        </Alert>
+      ) : policy && !policy.enabled ? (
+        <Alert>
+          <InfoIcon />
+          <AlertTitle>{t("modelKeys:unavailable.title")}</AlertTitle>
+          <AlertDescription>{t("modelKeys:unavailable.policy")}</AlertDescription>
+        </Alert>
+      ) : null}
+      <ModelKeysTable
+        data={tenant ? query.data?.items : []}
+        isPending={tenant !== undefined && query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        pagination={pagination}
+        onRotate={setRotating}
+        onRevoke={setRevoking}
+        empty={{
+          title: t("modelKeys:empty.title"),
+          description: t("modelKeys:empty.description"),
+          action: canIssue ? (
+            <Button onClick={() => setCreating(true)}>{t("modelKeys:create")}</Button>
+          ) : undefined,
+        }}
+      />
+      {creating && tenant && policy ? (
+        <CreateModelKeyDialog
+          tenant={tenant}
+          maxTTLDays={policy.max_ttl_days}
+          defaultTTLDays={policy.default_ttl_days}
+          onClose={() => setCreating(false)}
+          onCreate={async (input) => {
+            const result = await api.modelVirtualKeys.createMyModelKey({
+              headers,
+              body: {
+                project_id: input.project_id,
+                name: input.name || undefined,
+                ttl_days: input.ttl_days,
+                model_patterns: input.model_patterns.length > 0 ? input.model_patterns : undefined,
+              },
+            });
+            void queryClient.invalidateQueries({ queryKey: invalidate[0] });
+            return result;
+          }}
+        />
+      ) : null}
+      {issued ? (
+        <ModelKeyOnceDialog
+          token={issued.token}
+          endpoints={issued.endpoints}
+          onClose={() => setIssued(null)}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={rotating !== null}
+        onOpenChange={(open) => !open && setRotating(null)}
+        title={t("modelKeys:rotate.title")}
+        description={t("modelKeys:rotate.description", {
+          name: rotating?.name || `ogvk.…${rotating?.last4 ?? ""}`,
+        })}
+        confirmLabel={t("modelKeys:rotate.action")}
+        onConfirm={async () => {
+          if (rotating) await rotate.mutateAsync(rotating.id);
+        }}
+      />
+      <ConfirmDialog
+        open={revoking !== null}
+        onOpenChange={(open) => !open && setRevoking(null)}
+        title={t("modelKeys:revoke.title")}
+        description={t("modelKeys:revoke.description", {
+          name: revoking?.name || `ogvk.…${revoking?.last4 ?? ""}`,
+        })}
+        confirmLabel={t("modelKeys:revoke.action")}
+        destructive
+        onConfirm={async () => {
+          if (revoking) await revoke.mutateAsync(revoking.id);
+        }}
+      />
+    </div>
+  );
+}

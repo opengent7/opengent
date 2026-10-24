@@ -21,6 +21,7 @@ import { Route as SignupIndexRouteImport } from './routes/signup/index'
 import { Route as SignupVerifyRouteImport } from './routes/signup/verify'
 import { Route as SsoVerifyRouteImport } from './routes/sso/verify'
 import { Route as AppAccountApiTokensRouteImport } from './routes/_app/account/api-tokens'
+import { Route as AppAccountModelKeysRouteImport } from './routes/_app/account/model-keys'
 import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/index'
 import { Route as AppPlatformAgentsRouteImport } from './routes/_app/platform/agents'
 import { Route as AppPlatformAuditRouteImport } from './routes/_app/platform/audit'
@@ -55,6 +56,7 @@ import { Route as AppTTenantSlugConfigLifecycleRouteImport } from './routes/_app
 import { Route as AppTTenantSlugConfigModelGatewayRouteImport } from './routes/_app/t/$tenantSlug/config/model-gateway'
 import { Route as AppTTenantSlugConfigModelGatewayPluginsRouteImport } from './routes/_app/t/$tenantSlug/config/model-gateway-plugins'
 import { Route as AppTTenantSlugConfigModelProvidersRouteImport } from './routes/_app/t/$tenantSlug/config/model-providers'
+import { Route as AppTTenantSlugConfigModelVirtualKeysRouteImport } from './routes/_app/t/$tenantSlug/config/model-virtual-keys'
 import { Route as AppTTenantSlugConfigQuotasRouteImport } from './routes/_app/t/$tenantSlug/config/quotas'
 import { Route as AppTTenantSlugConfigRouteGroupsRouteImport } from './routes/_app/t/$tenantSlug/config/route-groups'
 import { Route as AppTTenantSlugInstancesIndexRouteImport } from './routes/_app/t/$tenantSlug/instances/index'
@@ -130,6 +132,11 @@ const SsoVerifyRoute = SsoVerifyRouteImport.update({
 const AppAccountApiTokensRoute = AppAccountApiTokensRouteImport.update({
   id: '/account/api-tokens',
   path: '/account/api-tokens',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountModelKeysRoute = AppAccountModelKeysRouteImport.update({
+  id: '/account/model-keys',
+  path: '/account/model-keys',
   getParentRoute: () => AppRoute,
 } as any)
 const AppPlatformIndexRoute = AppPlatformIndexRouteImport.update({
@@ -313,6 +320,12 @@ const AppTTenantSlugConfigModelProvidersRoute =
     path: '/config/model-providers',
     getParentRoute: () => AppTTenantSlugRoute,
   } as any)
+const AppTTenantSlugConfigModelVirtualKeysRoute =
+  AppTTenantSlugConfigModelVirtualKeysRouteImport.update({
+    id: '/config/model-virtual-keys',
+    path: '/config/model-virtual-keys',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
 const AppTTenantSlugConfigQuotasRoute =
   AppTTenantSlugConfigQuotasRouteImport.update({
     id: '/config/quotas',
@@ -428,6 +441,7 @@ export interface FileRoutesByFullPath {
   '/sso/verify': typeof SsoVerifyRoute
   '/signup/': typeof SignupIndexRoute
   '/account/api-tokens': typeof AppAccountApiTokensRoute
+  '/account/model-keys': typeof AppAccountModelKeysRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/image-build': typeof AppPlatformImageBuildRoute
@@ -462,6 +476,7 @@ export interface FileRoutesByFullPath {
   '/t/$tenantSlug/config/model-gateway': typeof AppTTenantSlugConfigModelGatewayRouteWithChildren
   '/t/$tenantSlug/config/model-gateway-plugins': typeof AppTTenantSlugConfigModelGatewayPluginsRoute
   '/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
+  '/t/$tenantSlug/config/model-virtual-keys': typeof AppTTenantSlugConfigModelVirtualKeysRoute
   '/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
   '/t/$tenantSlug/config/route-groups': typeof AppTTenantSlugConfigRouteGroupsRouteWithChildren
   '/t/$tenantSlug/instances/$instanceId': typeof AppTTenantSlugInstancesInstanceIdRoute
@@ -491,6 +506,7 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/signup': typeof SignupIndexRoute
   '/account/api-tokens': typeof AppAccountApiTokensRoute
+  '/account/model-keys': typeof AppAccountModelKeysRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/image-build': typeof AppPlatformImageBuildRoute
@@ -519,6 +535,7 @@ export interface FileRoutesByTo {
   '/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
   '/t/$tenantSlug/config/model-gateway-plugins': typeof AppTTenantSlugConfigModelGatewayPluginsRoute
   '/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
+  '/t/$tenantSlug/config/model-virtual-keys': typeof AppTTenantSlugConfigModelVirtualKeysRoute
   '/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
   '/t/$tenantSlug/instances/$instanceId': typeof AppTTenantSlugInstancesInstanceIdRoute
   '/t/$tenantSlug/operations/$operationId': typeof AppTTenantSlugOperationsOperationIdRoute
@@ -550,6 +567,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/signup/': typeof SignupIndexRoute
   '/_app/account/api-tokens': typeof AppAccountApiTokensRoute
+  '/_app/account/model-keys': typeof AppAccountModelKeysRoute
   '/_app/platform/agents': typeof AppPlatformAgentsRoute
   '/_app/platform/audit': typeof AppPlatformAuditRoute
   '/_app/platform/image-build': typeof AppPlatformImageBuildRoute
@@ -584,6 +602,7 @@ export interface FileRoutesById {
   '/_app/t/$tenantSlug/config/model-gateway': typeof AppTTenantSlugConfigModelGatewayRouteWithChildren
   '/_app/t/$tenantSlug/config/model-gateway-plugins': typeof AppTTenantSlugConfigModelGatewayPluginsRoute
   '/_app/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
+  '/_app/t/$tenantSlug/config/model-virtual-keys': typeof AppTTenantSlugConfigModelVirtualKeysRoute
   '/_app/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
   '/_app/t/$tenantSlug/config/route-groups': typeof AppTTenantSlugConfigRouteGroupsRouteWithChildren
   '/_app/t/$tenantSlug/instances/$instanceId': typeof AppTTenantSlugInstancesInstanceIdRoute
@@ -616,6 +635,7 @@ export interface FileRouteTypes {
     | '/sso/verify'
     | '/signup/'
     | '/account/api-tokens'
+    | '/account/model-keys'
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/image-build'
@@ -650,6 +670,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/config/model-gateway'
     | '/t/$tenantSlug/config/model-gateway-plugins'
     | '/t/$tenantSlug/config/model-providers'
+    | '/t/$tenantSlug/config/model-virtual-keys'
     | '/t/$tenantSlug/config/quotas'
     | '/t/$tenantSlug/config/route-groups'
     | '/t/$tenantSlug/instances/$instanceId'
@@ -679,6 +700,7 @@ export interface FileRouteTypes {
     | '/'
     | '/signup'
     | '/account/api-tokens'
+    | '/account/model-keys'
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/image-build'
@@ -707,6 +729,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/config/lifecycle'
     | '/t/$tenantSlug/config/model-gateway-plugins'
     | '/t/$tenantSlug/config/model-providers'
+    | '/t/$tenantSlug/config/model-virtual-keys'
     | '/t/$tenantSlug/config/quotas'
     | '/t/$tenantSlug/instances/$instanceId'
     | '/t/$tenantSlug/operations/$operationId'
@@ -737,6 +760,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/signup/'
     | '/_app/account/api-tokens'
+    | '/_app/account/model-keys'
     | '/_app/platform/agents'
     | '/_app/platform/audit'
     | '/_app/platform/image-build'
@@ -771,6 +795,7 @@ export interface FileRouteTypes {
     | '/_app/t/$tenantSlug/config/model-gateway'
     | '/_app/t/$tenantSlug/config/model-gateway-plugins'
     | '/_app/t/$tenantSlug/config/model-providers'
+    | '/_app/t/$tenantSlug/config/model-virtual-keys'
     | '/_app/t/$tenantSlug/config/quotas'
     | '/_app/t/$tenantSlug/config/route-groups'
     | '/_app/t/$tenantSlug/instances/$instanceId'
@@ -886,6 +911,13 @@ declare module '@tanstack/react-router' {
       path: '/account/api-tokens'
       fullPath: '/account/api-tokens'
       preLoaderRoute: typeof AppAccountApiTokensRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account/model-keys': {
+      id: '/_app/account/model-keys'
+      path: '/account/model-keys'
+      fullPath: '/account/model-keys'
+      preLoaderRoute: typeof AppAccountModelKeysRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/platform/': {
@@ -1124,6 +1156,13 @@ declare module '@tanstack/react-router' {
       path: '/config/model-providers'
       fullPath: '/t/$tenantSlug/config/model-providers'
       preLoaderRoute: typeof AppTTenantSlugConfigModelProvidersRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/config/model-virtual-keys': {
+      id: '/_app/t/$tenantSlug/config/model-virtual-keys'
+      path: '/config/model-virtual-keys'
+      fullPath: '/t/$tenantSlug/config/model-virtual-keys'
+      preLoaderRoute: typeof AppTTenantSlugConfigModelVirtualKeysRouteImport
       parentRoute: typeof AppTTenantSlugRoute
     }
     '/_app/t/$tenantSlug/config/quotas': {
@@ -1409,6 +1448,7 @@ interface AppTTenantSlugRouteChildren {
   AppTTenantSlugConfigModelGatewayRoute: typeof AppTTenantSlugConfigModelGatewayRouteWithChildren
   AppTTenantSlugConfigModelGatewayPluginsRoute: typeof AppTTenantSlugConfigModelGatewayPluginsRoute
   AppTTenantSlugConfigModelProvidersRoute: typeof AppTTenantSlugConfigModelProvidersRoute
+  AppTTenantSlugConfigModelVirtualKeysRoute: typeof AppTTenantSlugConfigModelVirtualKeysRoute
   AppTTenantSlugConfigQuotasRoute: typeof AppTTenantSlugConfigQuotasRoute
   AppTTenantSlugConfigRouteGroupsRoute: typeof AppTTenantSlugConfigRouteGroupsRouteWithChildren
   AppTTenantSlugOperationsOperationIdRoute: typeof AppTTenantSlugOperationsOperationIdRoute
@@ -1440,6 +1480,8 @@ const AppTTenantSlugRouteChildren: AppTTenantSlugRouteChildren = {
     AppTTenantSlugConfigModelGatewayPluginsRoute,
   AppTTenantSlugConfigModelProvidersRoute:
     AppTTenantSlugConfigModelProvidersRoute,
+  AppTTenantSlugConfigModelVirtualKeysRoute:
+    AppTTenantSlugConfigModelVirtualKeysRoute,
   AppTTenantSlugConfigQuotasRoute: AppTTenantSlugConfigQuotasRoute,
   AppTTenantSlugConfigRouteGroupsRoute:
     AppTTenantSlugConfigRouteGroupsRouteWithChildren,
@@ -1457,6 +1499,7 @@ interface AppRouteChildren {
   AppPlatformRoute: typeof AppPlatformRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
   AppAccountApiTokensRoute: typeof AppAccountApiTokensRoute
+  AppAccountModelKeysRoute: typeof AppAccountModelKeysRoute
   AppTTenantSlugRoute: typeof AppTTenantSlugRouteWithChildren
 }
 
@@ -1464,6 +1507,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppPlatformRoute: AppPlatformRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
   AppAccountApiTokensRoute: AppAccountApiTokensRoute,
+  AppAccountModelKeysRoute: AppAccountModelKeysRoute,
   AppTTenantSlugRoute: AppTTenantSlugRouteWithChildren,
 }
 

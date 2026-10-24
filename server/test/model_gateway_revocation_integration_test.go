@@ -234,6 +234,35 @@ func TestModelGatewayRevocation(t *testing.T) {
 	// 0. 基线。
 	inst, identity := newInstance(memberID)
 	expectBoth("baseline", identity, ok, ok)
+	// 只开放推理端点：Batches、Files、Fine-tuning、已存 Responses 等即使带着合法的 model 也在调用上游之前 404。
+	client, err := identity.CredentialClient("localhost", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []struct{ method, path string }{
+		{http.MethodGet, "/m/anthropic/v1/messages/batches"},
+		{http.MethodPost, "/m/anthropic/v1/messages/batches"},
+		{http.MethodGet, "/m/anthropic/v1/messages/batches/msgbatch_1/results"},
+		{http.MethodGet, "/m/chat/v1/files"},
+		{http.MethodDelete, "/m/chat/v1/files/file_1"},
+		{http.MethodPost, "/m/chat/v1/fine_tuning/jobs"},
+		{http.MethodGet, "/m/responses/v1/responses/resp_1"},
+	} {
+		req, _ := http.NewRequest(d.method, "https://"+addr+d.path, strings.NewReader(gatewayBody))
+		req.Header.Set("Authorization", "Bearer og-ph-placeholder")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s %s: %d", d.method, d.path, resp.StatusCode)
+		}
+	}
+	if n := drainUpstream(); n != 0 {
+		t.Fatalf("non-inference endpoints reached the upstream %d times", n)
+	}
 
 	// 1. 实例停止：排空中（stopping）也立即拒绝模型请求，停止后保持拒绝。
 	setState(inst, "stopping")

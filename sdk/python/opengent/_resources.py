@@ -46,6 +46,7 @@ from ._gen.models.create_model_gateway_account_request import CreateModelGateway
 from ._gen.models.create_model_gateway_provider_request import CreateModelGatewayProviderRequest
 from ._gen.models.create_model_provider_request import CreateModelProviderRequest
 from ._gen.models.create_model_route_group_request import CreateModelRouteGroupRequest
+from ._gen.models.create_model_virtual_key_request import CreateModelVirtualKeyRequest
 from ._gen.models.create_pool_grant_request import CreatePoolGrantRequest
 from ._gen.models.create_project_request import CreateProjectRequest
 from ._gen.models.create_runtime_request import CreateRuntimeRequest
@@ -59,6 +60,7 @@ from ._gen.models.create_tenant_domain_body import CreateTenantDomainBody
 from ._gen.models.create_tenant_request import CreateTenantRequest
 from ._gen.models.create_tenant_response import CreateTenantResponse
 from ._gen.models.created_api_token import CreatedApiToken
+from ._gen.models.created_model_virtual_key import CreatedModelVirtualKey
 from ._gen.models.custom_image import CustomImage
 from ._gen.models.custom_image_build import CustomImageBuild
 from ._gen.models.custom_image_build_list import CustomImageBuildList
@@ -176,6 +178,8 @@ from ._gen.models.model_route_group import ModelRouteGroup
 from ._gen.models.model_route_group_list import ModelRouteGroupList
 from ._gen.models.model_route_revision import ModelRouteRevision
 from ._gen.models.model_route_revision_list import ModelRouteRevisionList
+from ._gen.models.model_virtual_key import ModelVirtualKey
+from ._gen.models.model_virtual_key_list import ModelVirtualKeyList
 from ._gen.models.native_authorization import NativeAuthorization
 from ._gen.models.native_authorization_request import NativeAuthorizationRequest
 from ._gen.models.native_token_request import NativeTokenRequest
@@ -215,6 +219,7 @@ from ._gen.models.reject_signup_request_body import RejectSignupRequestBody
 from ._gen.models.render_custom_image_spec_request import RenderCustomImageSpecRequest
 from ._gen.models.render_custom_image_spec_result import RenderCustomImageSpecResult
 from ._gen.models.restore_instance_request import RestoreInstanceRequest
+from ._gen.models.rotate_model_virtual_key_request import RotateModelVirtualKeyRequest
 from ._gen.models.runtime_rollout import RuntimeRollout
 from ._gen.models.runtime_rollout_list import RuntimeRolloutList
 from ._gen.models.runtime_verification import RuntimeVerification
@@ -1036,6 +1041,30 @@ from ._gen.api.model_route_groups.update_model_route_group import (
     sync_detailed as _update_model_route_group_sync,
     asyncio_detailed as _update_model_route_group_async,
 )
+from ._gen.api.model_virtual_keys.create_my_model_key import (
+    sync_detailed as _create_my_model_key_sync,
+    asyncio_detailed as _create_my_model_key_async,
+)
+from ._gen.api.model_virtual_keys.list_model_virtual_keys import (
+    sync_detailed as _list_model_virtual_keys_sync,
+    asyncio_detailed as _list_model_virtual_keys_async,
+)
+from ._gen.api.model_virtual_keys.list_my_model_keys import (
+    sync_detailed as _list_my_model_keys_sync,
+    asyncio_detailed as _list_my_model_keys_async,
+)
+from ._gen.api.model_virtual_keys.revoke_model_virtual_key import (
+    sync_detailed as _revoke_model_virtual_key_sync,
+    asyncio_detailed as _revoke_model_virtual_key_async,
+)
+from ._gen.api.model_virtual_keys.revoke_my_model_key import (
+    sync_detailed as _revoke_my_model_key_sync,
+    asyncio_detailed as _revoke_my_model_key_async,
+)
+from ._gen.api.model_virtual_keys.rotate_my_model_key import (
+    sync_detailed as _rotate_my_model_key_sync,
+    asyncio_detailed as _rotate_my_model_key_async,
+)
 from ._gen.api.plans.list_plans import sync_detailed as _list_plans_sync, asyncio_detailed as _list_plans_async
 from ._gen.api.platform.approve_signup_request import (
     sync_detailed as _approve_signup_request_sync,
@@ -1489,6 +1518,7 @@ class _Resources:
         self.model_gateway_plugins = ModelGatewayPluginsResource(self)  # type: ignore[arg-type]
         self.model_providers = ModelProvidersResource(self)  # type: ignore[arg-type]
         self.model_route_groups = ModelRouteGroupsResource(self)  # type: ignore[arg-type]
+        self.model_virtual_keys = ModelVirtualKeysResource(self)  # type: ignore[arg-type]
         self.plans = PlansResource(self)  # type: ignore[arg-type]
         self.platform = PlatformResource(self)  # type: ignore[arg-type]
         self.pool_grants = PoolGrantsResource(self)  # type: ignore[arg-type]
@@ -3644,6 +3674,74 @@ class ModelRouteGroupsResource:
         )  # type: ignore[return-value]
 
 
+class ModelVirtualKeysResource:
+    """modelVirtualKeys 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def create_my_model_key(self, *, body: CreateModelVirtualKeyRequest) -> CreatedModelVirtualKey:
+        """createMyModelKey（POST /me/model-keys）。"""
+        return _ok(
+            _create_my_model_key_sync(client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    def list(
+        self,
+        *,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        user_id: Union[Unset, str] = UNSET,
+    ) -> ModelVirtualKeyList:
+        """listModelVirtualKeys（GET /model-gateway/virtual-keys）。"""
+        return _ok(
+            _list_model_virtual_keys_sync(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                project_id=project_id,
+                user_id=user_id,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_my_model_keys(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelVirtualKeyList:
+        """listMyModelKeys（GET /me/model-keys）。"""
+        return _ok(
+            _list_my_model_keys_sync(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def revoke(self, key: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelVirtualKey:
+        """revokeModelVirtualKey（POST /model-gateway/virtual-keys/{key}:revoke）。"""
+        return _ok(
+            _revoke_model_virtual_key_sync(
+                key, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def revoke_my_model_key(self, key: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelVirtualKey:
+        """revokeMyModelKey（POST /me/model-keys/{key}:revoke）。"""
+        return _ok(
+            _revoke_my_model_key_sync(
+                key, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def rotate_my_model_key(self, key: str, *, body: RotateModelVirtualKeyRequest) -> CreatedModelVirtualKey:
+        """rotateMyModelKey（POST /me/model-keys/{key}:rotate）。"""
+        return _ok(
+            _rotate_my_model_key_sync(key, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+
 class PlansResource:
     """plans 命名空间。"""
 
@@ -4710,6 +4808,7 @@ class _AsyncResources:
         self.model_gateway_plugins = AsyncModelGatewayPluginsResource(self)  # type: ignore[arg-type]
         self.model_providers = AsyncModelProvidersResource(self)  # type: ignore[arg-type]
         self.model_route_groups = AsyncModelRouteGroupsResource(self)  # type: ignore[arg-type]
+        self.model_virtual_keys = AsyncModelVirtualKeysResource(self)  # type: ignore[arg-type]
         self.plans = AsyncPlansResource(self)  # type: ignore[arg-type]
         self.platform = AsyncPlatformResource(self)  # type: ignore[arg-type]
         self.pool_grants = AsyncPoolGrantsResource(self)  # type: ignore[arg-type]
@@ -6951,6 +7050,76 @@ class AsyncModelRouteGroupsResource:
         )  # type: ignore[return-value]
 
 
+class AsyncModelVirtualKeysResource:
+    """modelVirtualKeys 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def create_my_model_key(self, *, body: CreateModelVirtualKeyRequest) -> CreatedModelVirtualKey:
+        """createMyModelKey（POST /me/model-keys）。"""
+        return _ok(
+            await _create_my_model_key_async(client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    async def list(
+        self,
+        *,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        user_id: Union[Unset, str] = UNSET,
+    ) -> ModelVirtualKeyList:
+        """listModelVirtualKeys（GET /model-gateway/virtual-keys）。"""
+        return _ok(
+            await _list_model_virtual_keys_async(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                project_id=project_id,
+                user_id=user_id,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def list_my_model_keys(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelVirtualKeyList:
+        """listMyModelKeys（GET /me/model-keys）。"""
+        return _ok(
+            await _list_my_model_keys_async(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def revoke(self, key: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelVirtualKey:
+        """revokeModelVirtualKey（POST /model-gateway/virtual-keys/{key}:revoke）。"""
+        return _ok(
+            await _revoke_model_virtual_key_async(
+                key, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def revoke_my_model_key(self, key: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelVirtualKey:
+        """revokeMyModelKey（POST /me/model-keys/{key}:revoke）。"""
+        return _ok(
+            await _revoke_my_model_key_async(
+                key, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def rotate_my_model_key(self, key: str, *, body: RotateModelVirtualKeyRequest) -> CreatedModelVirtualKey:
+        """rotateMyModelKey（POST /me/model-keys/{key}:rotate）。"""
+        return _ok(
+            await _rotate_my_model_key_async(
+                key, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+
 class AsyncPlansResource:
     """plans 命名空间。"""
 
@@ -8088,6 +8257,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listMyAPITokens": ("GET", "/me/api-tokens"),
     "createMyAPIToken": ("POST", "/me/api-tokens"),
     "revokeMyAPIToken": ("DELETE", "/me/api-tokens/{token}"),
+    "listMyModelKeys": ("GET", "/me/model-keys"),
+    "createMyModelKey": ("POST", "/me/model-keys"),
+    "rotateMyModelKey": ("POST", "/me/model-keys/{key}:rotate"),
+    "revokeMyModelKey": ("POST", "/me/model-keys/{key}:revoke"),
     "listServiceAccounts": ("GET", "/service-accounts"),
     "createServiceAccount": ("POST", "/service-accounts"),
     "getServiceAccount": ("GET", "/service-accounts/{service_account}"),
@@ -8269,6 +8442,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listModelGatewayPlugins": ("GET", "/model-gateway/plugins"),
     "enableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:enable"),
     "disableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:disable"),
+    "listModelVirtualKeys": ("GET", "/model-gateway/virtual-keys"),
+    "revokeModelVirtualKey": ("POST", "/model-gateway/virtual-keys/{key}:revoke"),
     "listPlatformModelGatewayPlugins": ("GET", "/platform/model-gateway/plugins"),
     "allowModelGatewayPlugin": ("POST", "/platform/model-gateway/plugins/{plugin}:allow"),
     "denyModelGatewayPlugin": ("POST", "/platform/model-gateway/plugins/{plugin}:deny"),

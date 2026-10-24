@@ -50,6 +50,10 @@ type Options struct {
 	EnvPort   int
 	// AllowedOrigins 是允许跨域调用平台 API 的来源（http.allowed_origins，例如桌面端渲染进程的 t3code://app）。
 	AllowedOrigins []string
+	// ModelKeyHost 是实例外推理入口（model_gateway.public_url，虚拟 Key，P1）的主机名；Host 为它的请求只交给 ModelKeys，
+	// 不经过平台 API、实例代理与静态资源。为空时不提供。
+	ModelKeyHost string
+	ModelKeys    http.Handler
 	// Registry 是平台内置镜像仓库的内部地址（自定义镜像 CI2）；非空时平台域名下的 /v2/ 原样转发到仓库。仓库按控制面
 	// 签发的令牌自行鉴权，Gateway 不解析也不改写 Authorization。
 	Registry *url.URL
@@ -112,6 +116,10 @@ func NewHandler(o Options) (http.Handler, error) {
 	platform.Handle("/", readOnly(static))
 
 	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o.ModelKeyHost != "" && o.ModelKeys != nil && sameHost(r.Host, o.ModelKeyHost) {
+			o.ModelKeys.ServeHTTP(w, r)
+			return
+		}
 		if o.PreviewDomain != "" && isEnvHost(r.Host, o.PreviewDomain) {
 			if o.Previews == nil {
 				http.NotFound(w, r)
@@ -137,6 +145,14 @@ func NewHandler(o Options) (http.Handler, error) {
 		platform.ServeHTTP(w, r)
 	})
 	return accessLog(o.Logger, h), nil
+}
+
+// sameHost 报告请求的 Host（去掉端口）是否就是 host（不区分大小写）。
+func sameHost(reqHost, host string) bool {
+	if h, _, err := net.SplitHostPort(reqHost); err == nil {
+		reqHost = h
+	}
+	return strings.EqualFold(reqHost, host)
 }
 
 // isEnvHost 报告 host 是否是实例域名（去掉端口后以 env_domain 结尾）。

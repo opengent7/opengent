@@ -50,7 +50,8 @@
     "appearance": "外观设置",
     "timeZone": "时区",
     "changePassword": "修改密码",
-    "apiTokens": "API Token"
+    "apiTokens": "API Token",
+    "modelKeys": "模型 API Key"
   },
   "timeZone": {
     "title": "个人时区",

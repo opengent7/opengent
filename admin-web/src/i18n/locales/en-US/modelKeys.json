@@ -1,0 +1,81 @@
+{
+  "title": "Model API keys",
+  "description": "Call the tenant's published models through the model gateway from outside instances (local clients, scripts, CI). Usage is attributed to you and the selected project; a key is shown only once when created.",
+  "tenantTitle": "Model API keys",
+  "tenantDescription": "Model API keys that members and service accounts issued for calls from outside instances. You can revoke them but never see the keys themselves.",
+  "tenantPolicyOff": "Model API keys are currently off for this tenant (Tenant settings → Security policy); all issued keys are rejected.",
+  "create": "Create model API key",
+  "createDescription": "The key is shown only once. Copy it before closing.",
+  "revoked": "Key revoked",
+  "rotated": "Key rotated",
+  "neverUsed": "Never used",
+  "unnamed": "Unnamed",
+  "allModels": "All models",
+  "allProjects": "All projects",
+  "selectProject": "Select a project",
+  "noProjects": "No projects available",
+  "projectsLoading": "Loading projects…",
+  "projectHelp": "Only active projects you belong to; requests resolve against the route groups available to that project.",
+  "ttlHelp": "1 to {max} days; the key stops working when it expires.",
+  "patternsHelp": "Optional. Only model names matching these patterns (for example claude-*), separated by commas or spaces. Leave empty for every model the project can use.",
+  "fields": {
+    "tenant": "Tenant",
+    "name": "Name",
+    "project": "Project",
+    "member": "Member",
+    "token": "Key",
+    "modelPatterns": "Model restriction",
+    "status": "Status",
+    "ttlDays": "Lifetime (days)",
+    "expiresAt": "Expires",
+    "lastUsed": "Last used"
+  },
+  "endpoints": {
+    "anthropic": "Anthropic Messages URL",
+    "anthropicHelp": "For example Claude Code's ANTHROPIC_BASE_URL (put the key in ANTHROPIC_AUTH_TOKEN).",
+    "responses": "OpenAI Responses URL",
+    "responsesHelp": "For example Codex's base_url (put the key in OPENAI_API_KEY).",
+    "chat": "OpenAI Chat Completions URL",
+    "chatHelp": "Base URL for OpenAI-compatible clients."
+  },
+  "once": {
+    "title": "Save your model API key",
+    "warning": "Copy this key now; you won't be able to see it again. Clients send it as Authorization: Bearer or x-api-key.",
+    "copyFailed": "Copy failed. Select the value and copy it manually."
+  },
+  "unavailable": {
+    "title": "Can't create keys right now",
+    "policy": "Model API keys are off for this tenant. Ask a tenant admin to turn them on in the security policy.",
+    "gateway": "This platform doesn't expose the model gateway outside instances. Contact the platform admin."
+  },
+  "validation": {
+    "project": "Select a project.",
+    "name": "Use at most 100 characters.",
+    "ttl": "Enter a whole number of days between 1 and {max}."
+  },
+  "empty": {
+    "title": "No model API keys",
+    "description": "Create a key for local clients or scripts to call the tenant's models.",
+    "tenantTitle": "No model API keys",
+    "tenantDescription": "Keys issued by members and service accounts appear here."
+  },
+  "rotate": {
+    "action": "Rotate",
+    "title": "Rotate model API key",
+    "description": "Rotate {name}? A new key is generated and the old one stops working immediately; clients using it must be updated."
+  },
+  "revoke": {
+    "action": "Revoke",
+    "title": "Revoke model API key",
+    "description": "Revoke {name}? Clients using this key immediately lose access to models.",
+    "adminDescription": "Revoke {name} of {member}? Clients using this key immediately lose access to models."
+  },
+  "revokedReasons": {
+    "owner": "Revoked by owner",
+    "tenant_admin": "Revoked by an admin",
+    "project_member_removed": "Removed from the project",
+    "member_disabled": "Member disabled",
+    "project_archived": "Project archived",
+    "scope_reduced": "Service account scope reduced"
+  }
+}

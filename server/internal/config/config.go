@@ -178,6 +178,9 @@ type ServerModelGateway struct {
 	AttemptUnknownAfter time.Duration `koanf:"attempt_unknown_after"`
 	// ModelSyncInterval 是开启了定期同步的连接读取上游模型列表的间隔，默认 6 小时，最短 1 小时。
 	ModelSyncInterval time.Duration `koanf:"model_sync_interval"`
+	// PublicURL 是 Gateway 上实例外调用方的推理入口（虚拟 Key，P1；与 Gateway 读取同一个变量
+	// OPENGENT_MODEL_GATEWAY__PUBLIC_URL）。控制面只用它返回各协议的 Base URL；为空时不能签发虚拟 Key。
+	PublicURL string `koanf:"public_url"`
 }
 
 // Agents 是经审核的 ACP Agent 的制品来源（D-074）。
@@ -483,6 +486,7 @@ var serverDefaults = map[string]any{
 	"registry.robot_rotate_before":           "720h",
 	"model_gateway.attempt_unknown_after":    "1h",
 	"model_gateway.model_sync_interval":      "6h",
+	"model_gateway.public_url":               "",
 	"signup.rate_limit":                      10,
 	"auth.native_redirect_uris":              []string{"opengent://auth/callback"},
 	"http.public_url":                        "http://localhost:8080",
@@ -528,7 +532,8 @@ func LoadServer(configFile string) (*Server, error) {
 // load 按"默认值 < 配置文件 < 环境变量"的顺序读取配置到 out。
 func load(defaults map[string]any, configFile string, out any) error {
 	return loadPrefixed(defaults, configFile, "OPENGENT_", func(key, value string) (string, any) {
-		if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" {
+		if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" ||
+			key == "model_gateway.trusted_proxies" {
 			return key, splitList(value)
 		}
 		if key == "relay.peers" {
@@ -603,6 +608,18 @@ type ModelGateway struct {
 	AccountMaxRPM int `koanf:"account_max_rpm"`
 	// AffinityTTL 是会话粘连（同一会话固定到上次回答的账户，只在内存中保存会话键的哈希，D-078）的有效期，默认 1 小时。
 	AffinityTTL time.Duration `koanf:"affinity_ttl"`
+	// PublicURL 是实例外调用方（虚拟 Key，P1）的推理入口，例如 https://models.example.com：Gateway HTTP 监听上 Host 为该主机
+	// 的请求只提供 `/m/{protocol}/…`，以虚拟 Key 鉴权。为空（默认）时不提供。需要 model_gateway.enabled 与 http.addr，
+	// 主机不能与 http.env_domain / http.preview_domain 重叠。
+	PublicURL string `koanf:"public_url"`
+	// PublicIPRateLimit 是推理入口每个客户端 IP 每分钟的请求上限（在鉴权之前计数），默认 1200，0 为不限。
+	PublicIPRateLimit int `koanf:"public_ip_rate_limit"`
+	// PublicAuthFailureLimit 是每个客户端 IP 每分钟允许的鉴权失败次数，默认 30；用完后该 IP 在本分钟内的请求不再查库，
+	// 一律 429。0 为不限。
+	PublicAuthFailureLimit int `koanf:"public_auth_failure_limit"`
+	// TrustedProxies 是推理入口前的可信反向代理（Ingress / 负载均衡）的 IP 或 CIDR：只有来自它们的请求才采信
+	// X-Forwarded-For（取最右侧的非可信地址）作为客户端 IP。为空时客户端 IP 是连接的对端地址。
+	TrustedProxies []string `koanf:"trusted_proxies"`
 }
 
 // Cache 是缓存配置（AGENTS.md §3.4）。
@@ -650,32 +667,35 @@ type GatewayHTTP struct {
 }
 
 var gatewayDefaults = map[string]any{
-	"mode":                                  ModeProduction,
-	"database.max_conns":                    10,
-	"database.app_role":                     "opengent_app",
-	"log.level":                             "info",
-	"log.format":                            "json",
-	"http.env_domain":                       defaultEnvDomain,
-	"http.public_scheme":                    defaultEnvScheme,
-	"http.shutdown_timeout":                 "20s",
-	"tunnel.hub_listen_addr":                ":8444",
-	"tunnel.control_listen_addr":            "127.0.0.1:8445",
-	"tunnel.server_name":                    "localhost",
-	"tunnel.node_cert_ttl":                  "720h",
-	"objectstore.secure":                    true,
-	"objectstore.region":                    "us-east-1",
-	"objectstore.addressing_style":          AddressingAuto,
-	"objectstore.presign_ttl":               "15m",
-	"model_gateway.enabled":                 false,
-	"model_gateway.max_request_bytes":       128 << 20,
-	"model_gateway.request_read_timeout":    "60s",
-	"model_gateway.max_attempts":            3,
-	"model_gateway.account_max_concurrency": 0,
-	"model_gateway.account_max_rpm":         0,
-	"model_gateway.affinity_ttl":            "1h",
-	"relay.connections_per_peer":            2,
-	"relay.max_streams":                     2048,
-	"relay.cert_ttl":                        "2160h",
+	"mode":                                    ModeProduction,
+	"database.max_conns":                      10,
+	"database.app_role":                       "opengent_app",
+	"log.level":                               "info",
+	"log.format":                              "json",
+	"http.env_domain":                         defaultEnvDomain,
+	"http.public_scheme":                      defaultEnvScheme,
+	"http.shutdown_timeout":                   "20s",
+	"tunnel.hub_listen_addr":                  ":8444",
+	"tunnel.control_listen_addr":              "127.0.0.1:8445",
+	"tunnel.server_name":                      "localhost",
+	"tunnel.node_cert_ttl":                    "720h",
+	"objectstore.secure":                      true,
+	"objectstore.region":                      "us-east-1",
+	"objectstore.addressing_style":            AddressingAuto,
+	"objectstore.presign_ttl":                 "15m",
+	"model_gateway.enabled":                   false,
+	"model_gateway.max_request_bytes":         128 << 20,
+	"model_gateway.request_read_timeout":      "60s",
+	"model_gateway.max_attempts":              3,
+	"model_gateway.account_max_concurrency":   0,
+	"model_gateway.account_max_rpm":           0,
+	"model_gateway.affinity_ttl":              "1h",
+	"model_gateway.public_url":                "",
+	"model_gateway.public_ip_rate_limit":      1200,
+	"model_gateway.public_auth_failure_limit": 30,
+	"relay.connections_per_peer":              2,
+	"relay.max_streams":                       2048,
+	"relay.cert_ttl":                          "2160h",
 }
 
 // LoadGateway 读取 Gateway 配置。
@@ -765,6 +785,23 @@ func (c *Gateway) Validate() error {
 			c.ModelGateway.AccountMaxConcurrency < 0 || c.ModelGateway.AccountMaxConcurrency > 1000 ||
 			c.ModelGateway.AccountMaxRPM < 0 || c.ModelGateway.AccountMaxRPM > 10000 {
 			errs = append(errs, errors.New("model_gateway.max_attempts must be 1-10, affinity_ttl positive, account_max_concurrency 0-1000 and account_max_rpm 0-10000"))
+		}
+	}
+	if c.ModelGateway.PublicURL != "" {
+		if err := validateModelPublicURL(c.ModelGateway.PublicURL, c.Mode == ModeDevelopment, c.HTTP.EnvDomain, c.HTTP.PreviewDomain,
+			c.HTTP.AllowedOrigins); err != nil {
+			errs = append(errs, err)
+		}
+		if !c.ModelGateway.Enabled || c.HTTP.Addr == "" {
+			errs = append(errs, errors.New("model_gateway.public_url requires model_gateway.enabled and http.addr"))
+		}
+	}
+	if c.ModelGateway.PublicIPRateLimit < 0 || c.ModelGateway.PublicAuthFailureLimit < 0 {
+		errs = append(errs, errors.New("model_gateway.public_ip_rate_limit and model_gateway.public_auth_failure_limit must not be negative"))
+	}
+	for _, p := range c.ModelGateway.TrustedProxies {
+		if _, err := ParseIPOrCIDR(p); err != nil {
+			errs = append(errs, fmt.Errorf("model_gateway.trusted_proxies: %w", err))
 		}
 	}
 	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
@@ -874,6 +911,12 @@ func (c *Server) Validate() error {
 	if c.ModelGateway.AttemptUnknownAfter < 5*time.Minute {
 		errs = append(errs, errors.New("model_gateway.attempt_unknown_after must be at least 5m"))
 	}
+	if c.ModelGateway.PublicURL != "" {
+		if err := validateModelPublicURL(c.ModelGateway.PublicURL, c.Mode == ModeDevelopment, c.HTTP.EnvDomain, c.HTTP.PreviewDomain,
+			[]string{c.HTTP.PublicURL}); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if c.ModelGateway.ModelSyncInterval < time.Hour {
 		errs = append(errs, errors.New("model_gateway.model_sync_interval must be at least 1h"))
 	}
@@ -969,6 +1012,36 @@ func (o ObjectStore) validate() error {
 	return errors.Join(errs...)
 }
 
+// validateModelPublicURL 校验实例外推理入口：https 地址（开发模式也可以是 http），只有主机（与可选端口），没有路径、查询与
+// 凭据；主机不能落在实例域名或预览域名之下（这两类主机的请求由实例代理与预览处理），也不能是平台 / 控制台的主机（reserved：
+// 平台地址、允许跨域的控制台来源）——Gateway 按 Host 先把它交给推理入口，与平台主机相同会让平台 API 与界面不可用。
+func validateModelPublicURL(raw string, dev bool, env, preview string, reserved []string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && (u.Scheme != "http" || !dev)) || u.Hostname() == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("model_gateway.public_url must be an https URL with only a host, such as https://models.example.com (http only in development mode)")
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, d := range []string{env, preview} {
+		d = strings.ToLower(strings.TrimPrefix(d, "."))
+		if d != "" && (host == d || strings.HasSuffix(host, "."+d)) {
+			return errors.New("model_gateway.public_url must not be under http.env_domain or http.preview_domain")
+		}
+	}
+	for _, r := range reserved {
+		ru, err := url.Parse(r)
+		if err == nil && ru.Hostname() != "" && strings.EqualFold(ru.Hostname(), host) {
+			return errors.New("model_gateway.public_url must use its own host, not the platform or console host")
+		}
+	}
+	return nil
+}
+
+// ModelGatewayEndpoint 返回实例外推理入口下某一协议路径的地址（public_url 去掉末尾的斜杠后接 path）。
+func ModelGatewayEndpoint(publicURL, path string) string {
+	return strings.TrimSuffix(publicURL, "/") + path
+}
+
 // validatePreviewDomain 校验端口预览域名（M6 P）：合法的 DNS 名，且与实例域名互不包含（Cookie 与路由都按后缀区分）。
 func validatePreviewDomain(preview, env string) error {
 	if preview == "" {
@@ -1017,3 +1090,19 @@ func (r Registry) validate() error {
 }
 
 var registryNamespace = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
+
+// ParseIPOrCIDR 把单个 IP（视为 /32 或 /128）或 CIDR 解析为网段。
+func ParseIPOrCIDR(s string) (*net.IPNet, error) {
+	if ip := net.ParseIP(s); ip != nil {
+		bits := 128
+		if ip.To4() != nil {
+			ip, bits = ip.To4(), 32
+		}
+		return &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)}, nil
+	}
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		return nil, fmt.Errorf("%q is not an IP or CIDR", s)
+	}
+	return n, nil
+}

@@ -10,6 +10,7 @@ import {
   FolderKanbanIcon,
   GaugeIcon,
   HammerIcon,
+  KeyIcon,
   KeyRoundIcon,
   LayersIcon,
   type LucideIcon,
@@ -52,6 +53,7 @@ export type TenantRoute =
   | "/t/$tenantSlug/config/model-gateway"
   | "/t/$tenantSlug/config/route-groups"
   | "/t/$tenantSlug/config/model-gateway-plugins"
+  | "/t/$tenantSlug/config/model-virtual-keys"
   | "/t/$tenantSlug/config/egress"
   | "/t/$tenantSlug/audit"
   | "/t/$tenantSlug/usage"
@@ -166,6 +168,12 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         key: "modelGatewayPlugins",
         to: "/t/$tenantSlug/config/model-gateway-plugins",
         icon: PlugIcon,
+        action: "model_gateway.manage",
+      },
+      {
+        key: "modelVirtualKeys",
+        to: "/t/$tenantSlug/config/model-virtual-keys",
+        icon: KeyIcon,
         action: "model_gateway.manage",
       },
       {

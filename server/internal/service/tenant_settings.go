@@ -21,6 +21,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
+// SecurityPolicyOptions 是安全策略中可以省略（保持当前值）的项。
+type SecurityPolicyOptions struct {
+	AllowMCP, InstanceGateway, AllowModelVirtualKeys *bool
+	ModelVirtualKeyMaxTTLDays                        *int
+}
+
 // SetBranding 整体替换当前租户的品牌（租户管理员，需求文档 §6.8.5）。Logo 必须是本租户上传的素材。
 func (s *TenantService) SetBranding(ctx context.Context, b domain.Branding) (*TenantView, error) {
 	b, err := b.Normalize()
@@ -44,7 +50,15 @@ func (s *TenantService) SetBranding(ctx context.Context, b domain.Branding) (*Te
 // SetSecurityPolicy 替换当前租户的安全策略（租户管理员）。提高最低沙箱等级时，本租户不能存在低于该等级的实例规格。
 // BreakGlassApproval 为空时保持当前值；它变化时通知租户全体成员（站内信与邮件，需求文档 §7.3）。allowMCP 为 nil 时保持
 // 当前值（旧客户端不知道这一项）；它变化时同样通知全体成员（M6 M，D-073）。instanceGateway 为 nil 时同样保持当前值（M6 L）。
-func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, allowMCP, instanceGateway *bool) (*TenantView, error) {
+// opt 中为 nil 的字段保持当前值（旧客户端不知道这些项）：模型网关虚拟 Key 的开关与有效期上限（P1）同样如此。
+func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, opt SecurityPolicyOptions) (*TenantView, error) {
+	allowMCP, instanceGateway := opt.AllowMCP, opt.InstanceGateway
+	if opt.ModelVirtualKeyMaxTTLDays != nil {
+		p.ModelVirtualKeyMaxTTLDays = *opt.ModelVirtualKeyMaxTTLDays
+		if p.ModelVirtualKeyMaxTTLDays < 1 || p.ModelVirtualKeyMaxTTLDays > domain.VirtualKeyTTLLimitDays {
+			return nil, invalidArgument("model_virtual_key_max_ttl_days", domain.ErrVirtualKeyMaxTTL)
+		}
+	}
 	if p.BreakGlassApproval != "" {
 		if err := p.Validate(); err != nil {
 			field := "min_sandbox_level"
@@ -68,6 +82,9 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		p.InstanceModelGateway = *instanceGateway
 	}
 	params["instance_model_gateway"] = p.InstanceModelGateway
+	if opt.AllowModelVirtualKeys != nil {
+		p.AllowModelVirtualKeys = *opt.AllowModelVirtualKeys
+	}
 	var mails []pendingNotice
 	v, err := s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error {
 		raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
@@ -90,6 +107,14 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			p.InstanceModelGateway = cur.InstanceModelGateway
 			params["instance_model_gateway"] = p.InstanceModelGateway
 		}
+		if opt.AllowModelVirtualKeys == nil {
+			p.AllowModelVirtualKeys = cur.AllowModelVirtualKeys
+		}
+		if opt.ModelVirtualKeyMaxTTLDays == nil {
+			p.ModelVirtualKeyMaxTTLDays = cur.ModelVirtualKeyMaxTTLDays
+		}
+		params["allow_model_virtual_keys"] = p.AllowModelVirtualKeys
+		params["model_virtual_key_max_ttl_days"] = p.ModelVirtualKeyMaxTTLDays
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
 			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",
 				map[string]any{"OwnerApproval": p.BreakGlassApproval == domain.BreakGlassOwnerApproval}); err != nil {

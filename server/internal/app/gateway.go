@@ -101,13 +101,19 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		controlErr = errc
 	}
 	var credErr <-chan error
+	var modelProxy *gateway.CredentialProxy
 	if cfg.Tunnel.CredentialListenAddr != "" {
-		stopCred, errc, err := ServeCredentials(cfg, db, ca, clk, logger.With("component", "credential-proxy"), extra(relayLn.credential)...)
+		proxy, err := NewCredentialProxy(cfg, db, ca, clk, logger.With("component", "credential-proxy"))
+		if err != nil {
+			return err
+		}
+		stopCred, errc, err := serveCredentialProxy(proxy, cfg, ca, logger.With("component", "credential-proxy"), extra(relayLn.credential)...)
 		if err != nil {
 			return err
 		}
 		defer stopCred()
 		credErr = errc
+		modelProxy = proxy
 	}
 	if cfg.Relay.Enabled() {
 		// 先于 Hub 与代换端点停止（defer 后进先出）：退出时先排空中继会话，再关闭本地服务。
@@ -119,7 +125,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	}
 	var httpErr <-chan error
 	if cfg.HTTP.Addr != "" {
-		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: nodes, CA: ca}, logger)
+		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: nodes, CA: ca, ModelProxy: modelProxy}, logger)
 		if err != nil {
 			return err
 		}
@@ -209,6 +215,9 @@ type GatewayDeps struct {
 	Hub                          gateway.StreamOpener
 	CA                           *pki.CA
 	WebSocketReauthorizeInterval time.Duration
+	// ModelProxy 是代换监听上的模型网关（与实例的 `/m/` 共用路由状态）；model_gateway.public_url 非空时实例外推理入口
+	// 经它路由与记账。
+	ModelProxy *gateway.CredentialProxy
 }
 
 // GatewayHandler 组装 Gateway 的 HTTP 入口：平台域名（C1）与实例域名（C2、C3）。
@@ -232,6 +241,16 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 		Logger: logger, ControlPlane: cp, DesktopObjects: desktop, InstallDir: cfg.HTTP.InstallDir, WebRoot: cfg.HTTP.WebRoot, AdminRoot: cfg.HTTP.AdminRoot,
 		EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.PublicScheme, EnvPort: cfg.HTTP.EnvPort,
 		AllowedOrigins: cfg.HTTP.AllowedOrigins, DownloadsDir: cfg.HTTP.DownloadsDir,
+	}
+	if cfg.ModelGateway.PublicURL != "" && deps.ModelProxy != nil && deps.DB != nil {
+		u, err := url.Parse(cfg.ModelGateway.PublicURL)
+		if err != nil {
+			return nil, fmt.Errorf("model_gateway.public_url: %w", err)
+		}
+		opts.ModelKeyHost = u.Hostname()
+		if opts.ModelKeys, err = NewModelKeyEntry(cfg.ModelGateway, deps.ModelProxy, deps.DB, clock.Real{}, logger.With("component", "model-key-entry")); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.HTTP.RegistryURL != "" {
 		if opts.Registry, err = url.Parse(cfg.HTTP.RegistryURL); err != nil {
@@ -374,23 +393,55 @@ const credentialRateLimit = 600
 // ServeCredentials 启动模型凭据代换端点（D-057，M2 V2）：HTTPS + mTLS，只接受平台 CA 签发的客户端证书，处理方再要求是
 // 实例证书。extra 是附加 listener（中继连接器的进程内 listener，D-080），停止时一并关闭。
 func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, logger *slog.Logger, extra ...net.Listener) (func(), <-chan error, error) {
+	proxy, err := NewCredentialProxy(cfg, db, ca, clk, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	return serveCredentialProxy(proxy, cfg, ca, logger, extra...)
+}
+
+// NewModelKeyEntry 组装实例外推理入口（虚拟 Key，P1）：以 proxy 的模型网关路由与记账，虚拟 Key 由 service 层两段鉴权。
+// 鉴权之前按客户端 IP 限流（model_gateway.public_ip_rate_limit）并限制每个 IP 的鉴权失败次数（public_auth_failure_limit）。
+func NewModelKeyEntry(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, logger *slog.Logger) (http.Handler, error) {
+	if proxy == nil || proxy.ModelGateway == nil {
+		return http.NotFoundHandler(), nil
+	}
+	keyProxy := *proxy
+	// 按 Key 限流（与实例的限流分开计数，同样每分钟 600 次）。
+	keyProxy.Limiter = ratelimit.NewMemory(credentialRateLimit, time.Minute, clk)
+	keyProxy.Logger = logger
+	entry := &gateway.ModelKeyEntry{Proxy: &keyProxy, Keys: service.NewModelVirtualKeyAuthService(db, clk, logger)}
+	if mg.PublicIPRateLimit > 0 {
+		entry.IPLimiter = ratelimit.NewMemory(mg.PublicIPRateLimit, time.Minute, clk)
+	}
+	if mg.PublicAuthFailureLimit > 0 {
+		entry.Failures = ratelimit.NewMemory(mg.PublicAuthFailureLimit, time.Minute, clk)
+	}
+	for _, p := range mg.TrustedProxies {
+		n, err := config.ParseIPOrCIDR(p)
+		if err != nil {
+			return nil, fmt.Errorf("model_gateway.trusted_proxies: %w", err)
+		}
+		entry.TrustedProxies = append(entry.TrustedProxies, n)
+	}
+	return entry, nil
+}
+
+// NewCredentialProxy 组装代换端点与（开启时）模型网关。
+func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, logger *slog.Logger) (*gateway.CredentialProxy, error) {
 	if ca == nil {
-		return nil, nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
+		return nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
 	masterKey, err := secret.ParseMasterKey(cfg.Secrets.MasterKey)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	box, err := secret.New(masterKey)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !box.Configured() {
-		return nil, nil, errors.New("the credential proxy requires secrets.master_key")
-	}
-	cert, err := ca.IssueServer([]string{cfg.Tunnel.ServerName}, 90*24*time.Hour)
-	if err != nil {
-		return nil, nil, err
+		return nil, errors.New("the credential proxy requires secrets.master_key")
 	}
 	creds := service.NewCredentialService(db, box)
 	llmUsage := service.NewLLMUsageService(db, logger.With("component", "llm-usage"))
@@ -414,7 +465,7 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 		// 摘要校验，不一致时拒绝启动（plan-model-gateway-plugins.md §6.2，fail closed）。
 		plugins, err := catalog.New(catalog.Options{Clock: clk, Logger: logger})
 		if err != nil {
-			return nil, nil, fmt.Errorf("model gateway plugin catalog: %w", err)
+			return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 		}
 		proxy.ModelGateway = &gateway.ModelGateway{
 			Limits: wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
@@ -431,6 +482,15 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 			Connections: creds, TestTimeout: gateway.DefaultConnectionTestTimeout,
 		}
 		logger.Info("model gateway enabled on the credential proxy")
+	}
+	return proxy, nil
+}
+
+// serveCredentialProxy 在 tunnel.credential_listen_addr 上以 mTLS 提供 proxy。
+func serveCredentialProxy(proxy *gateway.CredentialProxy, cfg *config.Gateway, ca *pki.CA, logger *slog.Logger, extra ...net.Listener) (func(), <-chan error, error) {
+	cert, err := ca.IssueServer([]string{cfg.Tunnel.ServerName}, 90*24*time.Hour)
+	if err != nil {
+		return nil, nil, err
 	}
 	lis, err := net.Listen("tcp", cfg.Tunnel.CredentialListenAddr)
 	if err != nil {

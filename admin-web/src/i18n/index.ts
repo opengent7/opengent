@@ -11,6 +11,7 @@ import zhBreakGlass from "./locales/zh-CN/breakGlass.json";
 
 import enAuth from "./locales/en-US/auth.json";
 import enApiTokens from "./locales/en-US/apiTokens.json";
+import enModelKeys from "./locales/en-US/modelKeys.json";
 import enServiceAccounts from "./locales/en-US/serviceAccounts.json";
 import enCommon from "./locales/en-US/common.json";
 import enNav from "./locales/en-US/nav.json";
@@ -31,6 +32,7 @@ import enUsers from "./locales/en-US/users.json";
 import enPlatform from "./locales/en-US/platform.json";
 import zhAuth from "./locales/zh-CN/auth.json";
 import zhApiTokens from "./locales/zh-CN/apiTokens.json";
+import zhModelKeys from "./locales/zh-CN/modelKeys.json";
 import zhServiceAccounts from "./locales/zh-CN/serviceAccounts.json";
 import zhCommon from "./locales/zh-CN/common.json";
 import zhNav from "./locales/zh-CN/nav.json";
@@ -65,6 +67,7 @@ export const resources = {
     breakGlass: zhBreakGlass,
     auth: zhAuth,
     apiTokens: zhApiTokens,
+    modelKeys: zhModelKeys,
     serviceAccounts: zhServiceAccounts,
     nav: zhNav,
     shell: zhShell,
@@ -90,6 +93,7 @@ export const resources = {
     breakGlass: enBreakGlass,
     auth: enAuth,
     apiTokens: enApiTokens,
+    modelKeys: enModelKeys,
     serviceAccounts: enServiceAccounts,
     nav: enNav,
     shell: enShell,
@@ -183,6 +187,7 @@ export function initI18n(locale: Locale = detectLocale()) {
         "breakGlass",
         "auth",
         "apiTokens",
+        "modelKeys",
         "serviceAccounts",
         "nav",
         "shell",

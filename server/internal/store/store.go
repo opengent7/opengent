@@ -114,6 +114,8 @@ type Scope struct {
 	UserID   string
 	// Platform 表示超级管理员的跨租户操作，必须显式使用并写审计（AGENTS.md §3.5）。
 	Platform bool
+	// ReadOnly 以只读事务执行（BEGIN READ ONLY）：任何写入都会失败。用于只需要读取的平台作用域查询，例如虚拟 Key 的定位。
+	ReadOnly bool
 }
 
 // WithTx 在无租户作用域的事务中执行 fn，用于用户、会话等非租户表。
@@ -138,7 +140,11 @@ func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Quer
 
 // WithScopeTx 同 WithScope，同时把事务交给 fn，用于在同一事务中写入任务队列（River 的 InsertTx）。
 func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	opts := pgx.TxOptions{}
+	if scope.ReadOnly {
+		opts.AccessMode = pgx.ReadOnly
+	}
+	tx, err := s.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}

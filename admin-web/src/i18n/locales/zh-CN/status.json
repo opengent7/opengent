@@ -175,5 +175,10 @@
     "MEDIUM": "中危",
     "LOW": "低危",
     "UNKNOWN": "未知"
+  },
+  "modelVirtualKey": {
+    "active": "有效",
+    "expired": "已过期",
+    "revoked": "已吊销"
   }
 }

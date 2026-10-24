@@ -215,7 +215,9 @@ func (p *customImagePlatform) allowSaaS(t *testing.T) {
 		return tx.QueryRow(ctx, `SELECT plan_id FROM tenants WHERE id = $1`, p.w.tenantA).Scan(&planID)
 	}))
 	expect(t, p.c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": true}, bearer(p.w.super)), http.StatusOK, "")
-	t.Cleanup(func() { p.c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": false}, bearer(p.w.super)) })
+	t.Cleanup(func() {
+		p.c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": false}, bearer(p.w.super))
+	})
 	expect(t, p.c.do(http.MethodGet, "/instance-classes", nil, bearer(p.w.adminA), tenantHeader(p.w.slugA)), http.StatusOK, "")
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: p.w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, p.w.tenantA)

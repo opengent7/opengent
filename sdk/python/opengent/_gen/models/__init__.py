@@ -111,6 +111,7 @@ from .create_model_route_group_request import CreateModelRouteGroupRequest
 from .create_model_route_group_request_strategy import (
     CreateModelRouteGroupRequestStrategy,
 )
+from .create_model_virtual_key_request import CreateModelVirtualKeyRequest
 from .create_pool_grant_request import CreatePoolGrantRequest
 from .create_project_request import CreateProjectRequest
 from .create_runtime_request import CreateRuntimeRequest
@@ -142,6 +143,7 @@ from .create_tenant_request_default_locale import CreateTenantRequestDefaultLoca
 from .create_tenant_response import CreateTenantResponse
 from .create_tenant_response_admin import CreateTenantResponseAdmin
 from .created_api_token import CreatedApiToken
+from .created_model_virtual_key import CreatedModelVirtualKey
 from .custom_image import CustomImage
 from .custom_image_build import CustomImageBuild
 from .custom_image_build_list import CustomImageBuildList
@@ -355,6 +357,7 @@ from .model_gateway_connection_test_result import ModelGatewayConnectionTestResu
 from .model_gateway_connection_test_result_error_class import (
     ModelGatewayConnectionTestResultErrorClass,
 )
+from .model_gateway_endpoints import ModelGatewayEndpoints
 from .model_gateway_model_sync import ModelGatewayModelSync
 from .model_gateway_model_sync_auto_disable_skipped import (
     ModelGatewayModelSyncAutoDisableSkipped,
@@ -435,6 +438,11 @@ from .model_route_member_protocol import ModelRouteMemberProtocol
 from .model_route_revision import ModelRouteRevision
 from .model_route_revision_list import ModelRouteRevisionList
 from .model_route_revision_strategy import ModelRouteRevisionStrategy
+from .model_virtual_key import ModelVirtualKey
+from .model_virtual_key_list import ModelVirtualKeyList
+from .model_virtual_key_policy import ModelVirtualKeyPolicy
+from .model_virtual_key_revoked_reason import ModelVirtualKeyRevokedReason
+from .model_virtual_key_status import ModelVirtualKeyStatus
 from .native_authorization import NativeAuthorization
 from .native_authorization_request import NativeAuthorizationRequest
 from .native_authorization_request_code_challenge_method import (
@@ -521,6 +529,7 @@ from .render_custom_image_spec_result import RenderCustomImageSpecResult
 from .restore_instance_request import RestoreInstanceRequest
 from .role_mapping import RoleMapping
 from .role_mapping_role import RoleMappingRole
+from .rotate_model_virtual_key_request import RotateModelVirtualKeyRequest
 from .runtime_feature import RuntimeFeature
 from .runtime_rollout import RuntimeRollout
 from .runtime_rollout_list import RuntimeRolloutList
@@ -809,6 +818,7 @@ __all__ = (
     "CreatedApiToken",
     "CreateDesktopReleaseRequest",
     "CreateDesktopReleaseRequestPlatform",
+    "CreatedModelVirtualKey",
     "CreateInstanceRequest",
     "CreateInstanceShareRequest",
     "CreateMcpConnectionRequest",
@@ -832,6 +842,7 @@ __all__ = (
     "CreateModelProviderRequestType",
     "CreateModelRouteGroupRequest",
     "CreateModelRouteGroupRequestStrategy",
+    "CreateModelVirtualKeyRequest",
     "CreatePoolGrantRequest",
     "CreateProjectRequest",
     "CreateRuntimeRequest",
@@ -1061,6 +1072,7 @@ __all__ = (
     "ModelGatewayAccountStatus",
     "ModelGatewayConnectionTestResult",
     "ModelGatewayConnectionTestResultErrorClass",
+    "ModelGatewayEndpoints",
     "ModelGatewayModelSync",
     "ModelGatewayModelSyncAutoDisableSkipped",
     "ModelGatewayModelSyncModelSync",
@@ -1117,6 +1129,11 @@ __all__ = (
     "ModelRouteRevision",
     "ModelRouteRevisionList",
     "ModelRouteRevisionStrategy",
+    "ModelVirtualKey",
+    "ModelVirtualKeyList",
+    "ModelVirtualKeyPolicy",
+    "ModelVirtualKeyRevokedReason",
+    "ModelVirtualKeyStatus",
     "NativeAuthorization",
     "NativeAuthorizationRequest",
     "NativeAuthorizationRequestCodeChallengeMethod",
@@ -1197,6 +1214,7 @@ __all__ = (
     "RestoreInstanceRequest",
     "RoleMapping",
     "RoleMappingRole",
+    "RotateModelVirtualKeyRequest",
     "RuntimeFeature",
     "RuntimeRollout",
     "RuntimeRolloutList",

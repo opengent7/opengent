@@ -158,7 +158,9 @@ func TestE2BSessionCapByHosting(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": true}, bearer(w.super)), http.StatusOK, "")
-	t.Cleanup(func() { c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": false}, bearer(w.super)) })
+	t.Cleanup(func() {
+		c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": false}, bearer(w.super))
+	})
 
 	// 驱动列表中的默认能力按自托管计算：不限。
 	r := c.do(http.MethodGet, "/sandbox-drivers", nil, bearer(w.adminA), h)

@@ -33,7 +33,10 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 	v, err := a.Tenants.SetSecurityPolicy(ctx, domain.SecurityPolicy{
 		MinSandboxLevel: string(req.Body.MinSandboxLevel), AllowMemberCapabilities: req.Body.AllowMemberCapabilities,
 		AllowDirectModelKeys: allowDirect, BreakGlassApproval: string(deref(req.Body.BreakGlassApproval)),
-	}, req.Body.AllowMcpEndpoint, req.Body.InstanceModelGateway)
+	}, service.SecurityPolicyOptions{
+		AllowMCP: req.Body.AllowMcpEndpoint, InstanceGateway: req.Body.InstanceModelGateway,
+		AllowModelVirtualKeys: req.Body.AllowModelVirtualKeys, ModelVirtualKeyMaxTTLDays: req.Body.ModelVirtualKeyMaxTtlDays,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -741,6 +741,30 @@ export const operations = {
       operationId: "updateModelRouteGroup",
     },
   },
+  modelVirtualKeys: {
+    createMyModelKey: { method: "post", path: "/me/model-keys", operationId: "createMyModelKey" },
+    list: {
+      method: "get",
+      path: "/model-gateway/virtual-keys",
+      operationId: "listModelVirtualKeys",
+    },
+    listMyModelKeys: { method: "get", path: "/me/model-keys", operationId: "listMyModelKeys" },
+    revoke: {
+      method: "post",
+      path: "/model-gateway/virtual-keys/{key}:revoke",
+      operationId: "revokeModelVirtualKey",
+    },
+    revokeMyModelKey: {
+      method: "post",
+      path: "/me/model-keys/{key}:revoke",
+      operationId: "revokeMyModelKey",
+    },
+    rotateMyModelKey: {
+      method: "post",
+      path: "/me/model-keys/{key}:rotate",
+      operationId: "rotateMyModelKey",
+    },
+  },
   plans: {
     list: { method: "get", path: "/plans", operationId: "listPlans" },
   },

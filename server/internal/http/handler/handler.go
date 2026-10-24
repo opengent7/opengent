@@ -77,7 +77,7 @@ type TenantService interface {
 	SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*service.TenantView, error)
 	ListPlans(ctx context.Context) ([]sqlc.Plan, error)
 	SetBranding(ctx context.Context, b domain.Branding) (*service.TenantView, error)
-	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, allowMCP, instanceGateway *bool) (*service.TenantView, error)
+	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, opt service.SecurityPolicyOptions) (*service.TenantView, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
 	SelfServicePlans(ctx context.Context) ([]sqlc.Plan, error)
 	ChangePlan(ctx context.Context, planID string) (*service.TenantView, error)
@@ -268,6 +268,8 @@ type API struct {
 	ModelRouteGroups ModelRouteGroupService
 	// ModelGatewayPlugins 是模型网关插件目录（平台允许 / 禁止与租户启用，M6 L 阶段 5）。
 	ModelGatewayPlugins ModelGatewayPluginService
+	// ModelVirtualKeys 是模型网关虚拟 Key（实例外调用方，P1）。
+	ModelVirtualKeys ModelVirtualKeyService
 	// Secrets 是三作用域密钥与实例绑定。
 	Secrets SecretService
 	// Snapshots 是实例快照（M2 S2）。

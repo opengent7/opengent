@@ -56,11 +56,16 @@ func TestSecurityPolicy(t *testing.T) {
 	for raw, want := range map[string]SecurityPolicy{
 		"":                                    DefaultSecurityPolicy(),
 		"{}":                                  DefaultSecurityPolicy(),
-		`{"min_sandbox_level":"gvisor"}`:      {MinSandboxLevel: "gvisor", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify},
-		`{"allow_member_capabilities":false}`: {MinSandboxLevel: "standard", AllowMemberCapabilities: false, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify},
-		`{"allow_direct_model_keys":false}`:   {MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: false, BreakGlassApproval: BreakGlassNotify},
+		`{"min_sandbox_level":"gvisor"}`:      {MinSandboxLevel: "gvisor", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify, ModelVirtualKeyMaxTTLDays: 90},
+		`{"allow_member_capabilities":false}`: {MinSandboxLevel: "standard", AllowMemberCapabilities: false, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify, ModelVirtualKeyMaxTTLDays: 90},
+		`{"allow_direct_model_keys":false}`:   {MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: false, BreakGlassApproval: BreakGlassNotify, ModelVirtualKeyMaxTTLDays: 90},
 		`{"break_glass_approval":"owner_approval"}`: {
 			MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassOwnerApproval,
+			ModelVirtualKeyMaxTTLDays: 90,
+		},
+		`{"allow_model_virtual_keys":true,"model_virtual_key_max_ttl_days":30}`: {
+			MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
+			AllowModelVirtualKeys: true, ModelVirtualKeyMaxTTLDays: 30,
 		},
 	} {
 		got, err := ParseSecurityPolicy([]byte(raw))
