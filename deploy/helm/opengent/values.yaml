@@ -141,6 +141,8 @@ modelGateway:
   accountMaxRPM: 0
   # 会话粘连的保持时间（Go duration）。
   affinityTTL: 1h
+  # 有状态 continuation 绑定（Responses 的 previous_response_id → 产生回复的连接与发布版本，保存在数据库中）的有效期（Go duration，1h–720h）。
+  continuationTTL: 168h
   # 实例外调用方（模型 API Key / 虚拟 Key，P1）的推理入口，例如 https://models.example.com：Gateway HTTP 上 Host 为该主机的
   # 请求只提供 `/m/{protocol}/…`。为空（默认）时不提供，成员也不能签发模型 API Key。需要 enabled，并把该主机加入
   # ingress.hosts（与平台域名一样指向 Gateway）；主机不能落在实例泛域名或预览域名之下。下发给控制面与 Gateway。

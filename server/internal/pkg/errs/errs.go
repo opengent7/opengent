@@ -63,6 +63,13 @@ const (
 	// CodeModelGatewayCapabilityUnavailable 表示连接当前不具备操作需要的管理能力（PR E.7 托管轮换推理 Key：tokens.issue）；
 	// details.capability 为能力，details.reason 为原因（not_offered、tier_unavailable、credential_scope_missing、shared_backend…）。
 	CodeModelGatewayCapabilityUnavailable Code = "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE"
+	// 模型网关的有状态 continuation（plan-model-gateway-plugins.md §5.2，只出现在 `/m/` 的协议错误中）：previous_response_id 没有
+	// 本调用方可用的绑定（未知、已过期、属于其他调用方，或回复没有被上游保存 / 经协议转换产生），需要新建会话；绑定的连接、账户、
+	// 路由组或发布版本已不可用（撤销优先于旧快照，不回退到其他连接或最新版本）；请求使用了模型网关不支持的有状态方式
+	// （Responses 的 conversation 对象）。
+	CodeContinuationExpired     Code = "CONTINUATION_EXPIRED"
+	CodeContinuationRevoked     Code = "CONTINUATION_REVOKED"
+	CodeContinuationUnsupported Code = "CONTINUATION_UNSUPPORTED"
 
 	// CodeInstanceWakeFailed 表示访问触发的唤醒没有成功（配额不足、项目已归档、节点离线、拉取镜像失败等，需求文档 §7.4）。
 	CodeInstanceWakeFailed Code = "INSTANCE_WAKE_FAILED"
@@ -99,6 +106,9 @@ var statusByCode = map[Code]int{
 	CodeModelGatewayDedicatedNotAllowed:   http.StatusConflict,
 	CodeModelGatewayBackendShared:         http.StatusConflict,
 	CodeModelGatewayCapabilityUnavailable: http.StatusConflict,
+	CodeContinuationExpired:               http.StatusBadRequest,
+	CodeContinuationRevoked:               http.StatusForbidden,
+	CodeContinuationUnsupported:           http.StatusBadRequest,
 
 	// 修改密码时当前密码错误用 400 而不是 401，避免客户端误以为令牌过期而反复刷新。
 	CodeInvalidCredentials:      http.StatusUnauthorized,

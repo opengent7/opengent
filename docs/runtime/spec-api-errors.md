@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-24（模型网关开关：模型 API Key 的 `PERMISSION_DENIED` 原因 `personal_token` / `project_admins_only` / `tenant_admin_required`，插件 `digest_mismatch` 时为 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`；同日自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
+> 最后核对：2026-10-25（模型网关有状态 continuation：`CONTINUATION_EXPIRED`、`CONTINUATION_REVOKED`、`CONTINUATION_UNSUPPORTED`，只出现在 `/m/responses/` 的协议错误中）。此前 2026-10-24（模型网关开关：模型 API Key 的 `PERMISSION_DENIED` 原因 `personal_token` / `project_admins_only` / `tenant_admin_required`，插件 `digest_mismatch` 时为 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`；同日自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -49,6 +49,9 @@
 | `EGRESS_APPROVAL_REQUIRED` | 403 | 项目管理员添加的放行规则超出租户白名单，需要提交申请（`POST /egress-rule-requests`）由租户管理员审批 | `private`（是否为私有地址段） |
 | `MODEL_GATEWAY_PLUGIN_DISABLED` | 409 | 模型网关插件没有对本租户启用：不能新建或修改它的连接（连接保留，可以删除）。模型网关路径 `/m/` 上路由组的成员都因插件不可用被跳过时，按客户端协议返回 `403` 与同一错误码 | `plugin_key` |
 | `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED` | 409 | 平台禁止了该模型网关插件（或部署以 `plugin_digest_mismatch=disable_plugin` 运行且该插件摘要校验失败）：租户不能启用，也不能新建或修改它的连接 | `plugin_key` |
+| `CONTINUATION_EXPIRED` | 400 | 只出现在模型网关 `/m/responses/` 的协议错误中：`previous_response_id` 没有本调用方可用的 continuation 绑定——未知、已过期、属于其他实例 / 虚拟 Key / 成员 / 项目 / 租户（不区分原因，不泄露是否存在），回复没有被上游保存（`store: false`）或经协议转换产生，或连接已改指向另一个后端。客户端需要新建会话，Gateway 不回退到其他连接或最新发布版本 | — |
+| `CONTINUATION_REVOKED` | 403 | 只出现在 `/m/responses/`：绑定的路由组已停用或不再允许实例项目、连接 / 账户 / 目录条目停用、插件对租户不可用，或绑定的成员现在需要协议转换。撤销优先于旧发布版本，不改发到其他连接；恢复后同一 continuation 可以继续 | — |
+| `CONTINUATION_UNSUPPORTED` | 400 | 只出现在 `/m/responses/`：请求带有 `conversation`（上游会话对象），模型网关不支持；改用 `previous_response_id` 或发送完整输入 | — |
 | `INSTANCE_WAKE_FAILED` | 409 | 访问触发的唤醒没有成功：被拒绝（配额不足、项目已归档、节点正在排空），或唤醒操作在节点上失败 | `instance_id`、`state`、`reason`（`QUOTA_EXCEEDED`、`INVALID_STATE` 或失败原因码）、`message` |
 | `INSTANCE_UNAVAILABLE` | 409 | 实例处于其他不可访问的状态（失败、删除中），或未能响应 | `instance_id`、`state` |
 | `IMAGE_SPEC_INVALID` | 400 | 自定义镜像的结构化规范没有通过校验（D-081） | `violations`（`[{field, message}]`，`field` 如 `apt[2]`、`env.FOO`、`files[0].path`） |

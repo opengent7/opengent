@@ -272,3 +272,10 @@ func (s *Sniffer) Usage() Usage {
 	u.Served = s.served
 	return u
 }
+
+// Ended reports, without draining what is still buffered, whether the stream's last event has gone by
+// without an error event and the response ID it named (Host: a continuation binding is recorded before the
+// last event reaches the client). Only meaningful for an SSE reply; call it between writes.
+func (s *Sniffer) Ended() (responseID string, ok bool) {
+	return s.u.ResponseID, s.sse && s.ended && !s.failed
+}

@@ -628,6 +628,10 @@ type ModelGateway struct {
 	AccountMaxRPM int `koanf:"account_max_rpm"`
 	// AffinityTTL 是会话粘连（同一会话固定到上次回答的账户，只在内存中保存会话键的哈希，D-078）的有效期，默认 1 小时。
 	AffinityTTL time.Duration `koanf:"affinity_ttl"`
+	// ContinuationTTL 是有状态 continuation 绑定（Responses 的回复被上游保存后，previous_response_id → 产生它的连接、账户与路由组发布版本，
+	// 保存在数据库中、只存响应 ID 的哈希）的有效期，默认 168h（7 天），取值 1h–720h（上游保存回复 30 天）。过期后继续该回复的请求
+	// 返回 CONTINUATION_EXPIRED，需要新建会话。
+	ContinuationTTL time.Duration `koanf:"continuation_ttl"`
 	// PublicURL 是实例外调用方（虚拟 Key，P1）的推理入口，例如 https://models.example.com：Gateway HTTP 监听上 Host 为该主机
 	// 的请求只提供 `/m/{protocol}/…`，以虚拟 Key 鉴权。为空（默认）时不提供。需要 model_gateway.enabled 与 http.addr，
 	// 主机不能与 http.env_domain / http.preview_domain 重叠。
@@ -717,6 +721,7 @@ var gatewayDefaults = map[string]any{
 	"model_gateway.account_max_concurrency":   0,
 	"model_gateway.account_max_rpm":           0,
 	"model_gateway.affinity_ttl":              "1h",
+	"model_gateway.continuation_ttl":          "168h",
 	"model_gateway.public_url":                "",
 	"model_gateway.public_ip_rate_limit":      1200,
 	"model_gateway.public_auth_failure_limit": 30,
@@ -814,6 +819,10 @@ func (c *Gateway) Validate() error {
 			c.ModelGateway.AccountMaxConcurrency < 0 || c.ModelGateway.AccountMaxConcurrency > 1000 ||
 			c.ModelGateway.AccountMaxRPM < 0 || c.ModelGateway.AccountMaxRPM > 10000 {
 			errs = append(errs, errors.New("model_gateway.max_attempts must be 1-10, affinity_ttl positive, account_max_concurrency 0-1000 and account_max_rpm 0-10000"))
+		}
+		// 与 domain.MinContinuationTTL / MaxContinuationTTL 相同（上限是上游保存回复的 30 天）
+		if ttl := c.ModelGateway.ContinuationTTL; ttl < time.Hour || ttl > 720*time.Hour {
+			errs = append(errs, errors.New("model_gateway.continuation_ttl must be 1h-720h"))
 		}
 	}
 	if c.ModelGateway.PublicURL != "" {

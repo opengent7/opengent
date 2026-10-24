@@ -1,4 +1,5 @@
-// Package meter 是模型网关中唯一读取正文元数据的地方（D-076）：在内存中读取固定白名单——请求的 `model`、`stream`；
+// Package meter 是模型网关中唯一读取正文元数据的地方（D-076）：在内存中读取固定白名单——请求的 `model`、`stream`
+// （Responses 请求另有 `previous_response_id`、`store` 与 `conversation` 是否存在，D-085）；
 // 响应（含流式事件）的 `id`、`model`、`usage` 中的各 Token 计数、`stop_reason` / `finish_reason`——只用于路由与用量
 // 统计。其余请求与响应内容不进入任何返回值、日志或错误；白名单的增减需要追加决策。
 //

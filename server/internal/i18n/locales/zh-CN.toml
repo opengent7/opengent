@@ -180,6 +180,12 @@ other = "平台没有允许该插件使用专属后端级别的管理，或连�
 other = "其他租户的连接指向同一个后端，不能使用专属后端级别的管理"
 [error.MODEL_GATEWAY_CAPABILITY_UNAVAILABLE]
 other = "连接当前不具备该操作需要的管理能力"
+[error.CONTINUATION_EXPIRED]
+other = "无法经模型网关继续这次回复（未知、已过期或没有被保存），请新建会话"
+[error.CONTINUATION_REVOKED]
+other = "这个会话所用的连接或路由已不再对你可用，请新建会话"
+[error.CONTINUATION_UNSUPPORTED]
+other = "模型网关不支持这种有状态请求"
 [error.IMAGE_IN_USE]
 other = "该自定义镜像仍被实例使用"
 [error.BUILD_SERVICE_UNAVAILABLE]
