@@ -175,11 +175,24 @@ async function ensureTerminalOpen(page: Page): Promise<Locator> {
   // A matching element can be visible before the drawer is open; only a focused terminal counts.
   // Otherwise keystrokes fall through to the chat composer and send the command as a message.
   if (surface && (await focusSurface(page, surface))) return surface;
-  await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
+  const toggle = page.getByRole("button", { name: "Toggle terminal drawer" });
+  await toggle.click();
   terminalsOpened.add(page);
   // Over a slow link the terminal renders after other canvases: prefer its own surface.
+  // T3 ignores the toggle until the environment session (terminal scopes) has loaded. A thread
+  // shown from cache, for example right after a rebuild, can render before that, so press the
+  // toggle again while it still reports the drawer as closed.
   await expect
-    .poll(async () => Boolean(await terminalSurface(page)), { timeout: 30_000 })
+    .poll(
+      async () => {
+        if (await terminalSurface(page)) return true;
+        if ((await toggle.getAttribute("aria-pressed")) === "false") {
+          await toggle.click({ timeout: 2_000 }).catch(() => undefined);
+        }
+        return false;
+      },
+      { timeout: 30_000 },
+    )
     .toBe(true)
     .catch(() => undefined);
   surface = (await terminalSurface(page)) ?? (await terminalSurface(page, true));
