@@ -7619,8 +7619,10 @@ type CreateDesktopReleaseRequest struct {
 	Platform CreateDesktopReleaseRequestPlatform `json:"platform"`
 
 	// Sha256 主安装包的 SHA-256 十六进制值。
-	Sha256            string `json:"sha256"`
-	StagingPercentage *int   `json:"staging_percentage,omitempty"`
+	Sha256 string `json:"sha256"`
+
+	// StagingPercentage 省略时为 100。
+	StagingPercentage *int `json:"staging_percentage,omitempty"`
 
 	// Version 严格 SemVer，不带 v 前缀。
 	Version string `json:"version"`
@@ -7747,7 +7749,7 @@ type CreateModelGatewayProviderRequest struct {
 	AutoDisableMissing *bool   `json:"auto_disable_missing,omitempty"`
 	BackendVersion     *string `json:"backend_version,omitempty"`
 
-	// Conversion 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
+	// Conversion 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent 执行），自有内核只能为 `opengent`
 	Conversion *CreateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
 
 	// DisableOnEmptyList 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
@@ -7781,7 +7783,7 @@ type CreateModelGatewayProviderRequest struct {
 	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
 
-// CreateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
+// CreateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent 执行），自有内核只能为 `opengent`
 type CreateModelGatewayProviderRequestConversion string
 
 // CreateModelGatewayProviderRequestEffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
@@ -7879,10 +7881,14 @@ type CreateRuntimeRequest struct {
 
 // CreateRuntimeRolloutRequest defines model for CreateRuntimeRolloutRequest.
 type CreateRuntimeRolloutRequest struct {
-	// CanaryPercent 仅 canary 使用；其他策略为 100
-	CanaryPercent           *int  `json:"canary_percent,omitempty"`
-	FailureThresholdPercent *int  `json:"failure_threshold_percent,omitempty"`
-	Force                   *bool `json:"force,omitempty"`
+	// CanaryPercent 省略时为 100。仅 canary 使用；其他策略为 100
+	CanaryPercent *int `json:"canary_percent,omitempty"`
+
+	// FailureThresholdPercent 省略时为 20。
+	FailureThresholdPercent *int `json:"failure_threshold_percent,omitempty"`
+
+	// Force 省略时为 `false`。
+	Force *bool `json:"force,omitempty"`
 
 	// Reason force=true 时必填；绕过验证门禁并审计
 	Reason           *string                             `json:"reason,omitempty"`
@@ -7962,9 +7968,11 @@ type CreateSkillRequestScope string
 
 // CreateTargetRequest defines model for CreateTargetRequest.
 type CreateTargetRequest struct {
-	// AccessMode `api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
-	AccessMode      *CreateTargetRequestAccessMode      `json:"access_mode,omitempty"`
-	Labels          *map[string]string                  `json:"labels,omitempty"`
+	// AccessMode 省略时为 `agent`。`api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
+	AccessMode *CreateTargetRequestAccessMode `json:"access_mode,omitempty"`
+	Labels     *map[string]string             `json:"labels,omitempty"`
+
+	// MinSandboxLevel 省略时为 `standard`。
 	MinSandboxLevel *CreateTargetRequestMinSandboxLevel `json:"min_sandbox_level,omitempty"`
 	Name            string                              `json:"name"`
 
@@ -7973,10 +7981,10 @@ type CreateTargetRequest struct {
 	Type    CreateTargetRequestType `json:"type"`
 }
 
-// CreateTargetRequestAccessMode `api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
+// CreateTargetRequestAccessMode 省略时为 `agent`。`api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
 type CreateTargetRequestAccessMode string
 
-// CreateTargetRequestMinSandboxLevel defines model for CreateTargetRequest.MinSandboxLevel.
+// CreateTargetRequestMinSandboxLevel 省略时为 `standard`。
 type CreateTargetRequestMinSandboxLevel string
 
 // CreateTargetRequestType defines model for CreateTargetRequest.Type.
@@ -7988,9 +7996,13 @@ type CreateTenantRequest struct {
 		Email string  `json:"email"`
 		Name  *string `json:"name,omitempty"`
 	} `json:"admin"`
-	DefaultLocale   *CreateTenantRequestDefaultLocale `json:"default_locale,omitempty"`
-	DefaultTimezone *string                           `json:"default_timezone,omitempty"`
-	Name            string                            `json:"name"`
+
+	// DefaultLocale 省略时为 `zh-CN`。
+	DefaultLocale *CreateTenantRequestDefaultLocale `json:"default_locale,omitempty"`
+
+	// DefaultTimezone 省略时为 `Asia/Shanghai`。
+	DefaultTimezone *string `json:"default_timezone,omitempty"`
+	Name            string  `json:"name"`
 
 	// PlanId 缺省使用默认套餐
 	PlanId *string `json:"plan_id,omitempty"`
@@ -7999,7 +8011,7 @@ type CreateTenantRequest struct {
 	Slug string `json:"slug"`
 }
 
-// CreateTenantRequestDefaultLocale defines model for CreateTenantRequest.DefaultLocale.
+// CreateTenantRequestDefaultLocale 省略时为 `zh-CN`。
 type CreateTenantRequestDefaultLocale string
 
 // CreateTenantResponse defines model for CreateTenantResponse.
@@ -8996,20 +9008,24 @@ type InstanceClassInput struct {
 	AllowedProjectIds  *[]string                               `json:"allowed_project_ids,omitempty"`
 	AllowedTargetTypes *[]InstanceClassInputAllowedTargetTypes `json:"allowed_target_types,omitempty"`
 	CpuMillis          int64                                   `json:"cpu_millis"`
-	Default            *bool                                   `json:"default,omitempty"`
-	DiskBytes          int64                                   `json:"disk_bytes"`
+
+	// Default 省略时为 `false`。
+	Default   *bool `json:"default,omitempty"`
+	DiskBytes int64 `json:"disk_bytes"`
 
 	// Key 小写字母、数字与连字符，租户内唯一；修改时忽略
-	Key          string                          `json:"key"`
-	MemoryBytes  int64                           `json:"memory_bytes"`
-	Name         string                          `json:"name"`
+	Key         string `json:"key"`
+	MemoryBytes int64  `json:"memory_bytes"`
+	Name        string `json:"name"`
+
+	// SandboxLevel 省略时为 `standard`。
 	SandboxLevel *InstanceClassInputSandboxLevel `json:"sandbox_level,omitempty"`
 }
 
 // InstanceClassInputAllowedTargetTypes defines model for InstanceClassInput.AllowedTargetTypes.
 type InstanceClassInputAllowedTargetTypes string
 
-// InstanceClassInputSandboxLevel defines model for InstanceClassInput.SandboxLevel.
+// InstanceClassInputSandboxLevel 省略时为 `standard`。
 type InstanceClassInputSandboxLevel string
 
 // InstanceClassList defines model for InstanceClassList.
@@ -9262,7 +9278,7 @@ type K8sCredentialInput struct {
 	ApiServer *string `json:"api_server,omitempty"`
 	CaPem     *string `json:"ca_pem,omitempty"`
 
-	// InsecureSkipTlsVerify 只在平台以开发模式运行时允许
+	// InsecureSkipTlsVerify 省略时为 `false`。只在平台以开发模式运行时允许
 	InsecureSkipTlsVerify *bool                  `json:"insecure_skip_tls_verify,omitempty"`
 	Kind                  K8sCredentialInputKind `json:"kind"`
 
@@ -10215,13 +10231,13 @@ type ModelPrice struct {
 	CacheReadPerMtok  *string `json:"cache_read_per_mtok,omitempty"`
 	CacheWritePerMtok *string `json:"cache_write_per_mtok,omitempty"`
 
-	// Currency 估算费用统一使用美元；省略时为 USD
+	// Currency 估算费用统一使用美元；省略时为 `USD`
 	Currency      *ModelPriceCurrency `json:"currency,omitempty"`
 	InputPerMtok  string              `json:"input_per_mtok"`
 	OutputPerMtok string              `json:"output_per_mtok"`
 }
 
-// ModelPriceCurrency 估算费用统一使用美元；省略时为 USD
+// ModelPriceCurrency 估算费用统一使用美元；省略时为 `USD`
 type ModelPriceCurrency string
 
 // ModelProvider defines model for ModelProvider.
@@ -11293,6 +11309,7 @@ type RuntimeVerificationCheckStatus string
 
 // RuntimeVerificationOverride defines model for RuntimeVerificationOverride.
 type RuntimeVerificationOverride struct {
+	// Force 省略时为 `false`。
 	Force *bool `json:"force,omitempty"`
 
 	// Reason force=true 时必须非空，记入审计
@@ -11382,12 +11399,14 @@ type SSHInstallRequest struct {
 	// HostKeyFingerprint 主机密钥指纹（`SHA256:...`）；省略时信任首次连接并记录
 	HostKeyFingerprint *string `json:"host_key_fingerprint,omitempty"`
 
-	// KeepCredential 安装完成后保留加密的凭据（重装与升级时使用）
+	// KeepCredential 省略时为 `false`。安装完成后保留加密的凭据（重装与升级时使用）
 	KeepCredential *bool `json:"keep_credential,omitempty"`
 
 	// Password 登录密码（与 private_key 二选一）；只写不读
 	Password *string `json:"password,omitempty"`
-	Port     *int    `json:"port,omitempty"`
+
+	// Port 省略时为 22。
+	Port *int `json:"port,omitempty"`
 
 	// PrivateKey PEM / OpenSSH 格式私钥（与 password 二选一）；只写不读
 	PrivateKey *string `json:"private_key,omitempty"`
@@ -11436,13 +11455,17 @@ type SSOConfigInput struct {
 	ClientSecret *string                    `json:"client_secret,omitempty"`
 	DefaultRole  *SSOConfigInputDefaultRole `json:"default_role,omitempty"`
 	Enabled      bool                       `json:"enabled"`
-	GroupsClaim  *string                    `json:"groups_claim,omitempty"`
+
+	// GroupsClaim 省略或为空时为 `groups`。
+	GroupsClaim *string `json:"groups_claim,omitempty"`
 
 	// Issuer OIDC 必填；国内协议忽略
 	Issuer *string `json:"issuer,omitempty"`
 
 	// OrgId 飞书 / 钉钉可选，只允许该组织（tenant_key / corpId）的用户登录
-	OrgId        *string       `json:"org_id,omitempty"`
+	OrgId *string `json:"org_id,omitempty"`
+
+	// Protocol 省略时为 `oidc`。
 	Protocol     *SSOProtocol  `json:"protocol,omitempty"`
 	RoleMappings []RoleMapping `json:"role_mappings"`
 }
@@ -11721,7 +11744,7 @@ type SandboxTargetInput struct {
 	// Driver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
 	Driver SandboxTargetInputDriver `json:"driver"`
 
-	// EgressPolicy 实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
+	// EgressPolicy 省略时为 `sandbox`。实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
 	EgressPolicy *SandboxTargetInputEgressPolicy `json:"egress_policy,omitempty"`
 
 	// Endpoint 平台 API 地址（http(s) URL）
@@ -11763,7 +11786,7 @@ type SandboxTargetInput struct {
 // SandboxTargetInputDriver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
 type SandboxTargetInputDriver string
 
-// SandboxTargetInputEgressPolicy 实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
+// SandboxTargetInputEgressPolicy 省略时为 `sandbox`。实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
 type SandboxTargetInputEgressPolicy string
 
 // SandboxTargetInputHosting `opensandbox` 只支持 `self-hosted`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理

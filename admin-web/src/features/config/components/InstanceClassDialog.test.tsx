@@ -14,6 +14,8 @@ function setup() {
   const create = vi.spyOn(api.instanceClasses, "create").mockImplementation(async ({ body }) => ({
     id: "icl_ssh",
     ...body,
+    sandbox_level: body.sandbox_level ?? "standard",
+    default: body.default ?? false,
     allowed_target_types: body.allowed_target_types ?? [],
     allowed_project_ids: body.allowed_project_ids ?? [],
   }));

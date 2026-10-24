@@ -33,10 +33,10 @@ class InstanceClassInput:
             cpu_millis (int):
             memory_bytes (int):
             disk_bytes (int):
-            sandbox_level (Union[Unset, InstanceClassInputSandboxLevel]):  Default: InstanceClassInputSandboxLevel.STANDARD.
+            sandbox_level (Union[Unset, InstanceClassInputSandboxLevel]): 省略时为 `standard`。
             allowed_target_types (Union[Unset, list[InstanceClassInputAllowedTargetTypesItem]]):
             allowed_project_ids (Union[Unset, list[str]]):
-            default (Union[Unset, bool]):  Default: False.
+            default (Union[Unset, bool]): 省略时为 `false`。
      """
 
     key: str
@@ -44,10 +44,10 @@ class InstanceClassInput:
     cpu_millis: int
     memory_bytes: int
     disk_bytes: int
-    sandbox_level: Union[Unset, InstanceClassInputSandboxLevel] = InstanceClassInputSandboxLevel.STANDARD
+    sandbox_level: Union[Unset, InstanceClassInputSandboxLevel] = UNSET
     allowed_target_types: Union[Unset, list[InstanceClassInputAllowedTargetTypesItem]] = UNSET
     allowed_project_ids: Union[Unset, list[str]] = UNSET
-    default: Union[Unset, bool] = False
+    default: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 

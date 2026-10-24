@@ -34,7 +34,8 @@ import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Tenant = components["schemas"]["Tenant"];
-type Input_ = components["schemas"]["SSOConfigInput"];
+// 表单总是带上协议（请求中可省略，省略时为 `oidc`）。
+type Input_ = components["schemas"]["SSOConfigInput"] & { protocol: Protocol };
 type Mapping = components["schemas"]["RoleMapping"];
 type Role = Mapping["role"];
 type Protocol = components["schemas"]["SSOProtocol"];

@@ -39,24 +39,23 @@ class SSOConfigInput:
             protocol (Union[Unset, SSOProtocol]): `oidc` 为标准 OIDC（授权码 + PKCE）；`feishu`、`dingtalk`、`wecom`
                 为飞书、钉钉、企业微信的网页登录（M5 T5）。
                 国内协议没有组声明，登录时使用 `default_role`（必填），`role_mappings` 不生效。
-                 Default: SSOProtocol.OIDC.
             issuer (Union[Unset, str]): OIDC 必填；国内协议忽略
             org_id (Union[Unset, str]): 飞书 / 钉钉可选，只允许该组织（tenant_key / corpId）的用户登录
             agent_id (Union[Unset, str]): 企业微信必填，自建应用的 AgentId
             client_secret (Union[Unset, str]):
-            groups_claim (Union[Unset, str]):  Default: 'groups'.
+            groups_claim (Union[Unset, str]): 省略或为空时为 `groups`。
             default_role (Union[Unset, SSOConfigInputDefaultRole]):
      """
 
     client_id: str
     role_mappings: list['RoleMapping']
     enabled: bool
-    protocol: Union[Unset, SSOProtocol] = SSOProtocol.OIDC
+    protocol: Union[Unset, SSOProtocol] = UNSET
     issuer: Union[Unset, str] = UNSET
     org_id: Union[Unset, str] = UNSET
     agent_id: Union[Unset, str] = UNSET
     client_secret: Union[Unset, str] = UNSET
-    groups_claim: Union[Unset, str] = 'groups'
+    groups_claim: Union[Unset, str] = UNSET
     default_role: Union[Unset, SSOConfigInputDefaultRole] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
