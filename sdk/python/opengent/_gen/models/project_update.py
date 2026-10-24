@@ -30,12 +30,14 @@ class ProjectUpdate:
                 `INVALID_ARGUMENT`
                 （`details.reason`：`not_published`、`deprecated`、`not_available_to_project`），不存在时 `NOT_FOUND`。
             member_image_choice (Union[Unset, bool]): 是否允许项目成员选择镜像
+            standard_image_choice (Union[Unset, bool]): 是否允许项目成员在创建实例时显式选择平台标准镜像（第 77 项）
      """
 
     name: Union[Unset, str] = UNSET
     description: Union[Unset, str] = UNSET
     default_custom_image_id: Union[None, Unset, str] = UNSET
     member_image_choice: Union[Unset, bool] = UNSET
+    standard_image_choice: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -55,6 +57,8 @@ class ProjectUpdate:
 
         member_image_choice = self.member_image_choice
 
+        standard_image_choice = self.standard_image_choice
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -68,6 +72,8 @@ class ProjectUpdate:
             field_dict["default_custom_image_id"] = default_custom_image_id
         if member_image_choice is not UNSET:
             field_dict["member_image_choice"] = member_image_choice
+        if standard_image_choice is not UNSET:
+            field_dict["standard_image_choice"] = standard_image_choice
 
         return field_dict
 
@@ -92,11 +98,14 @@ class ProjectUpdate:
 
         member_image_choice = d.pop("member_image_choice", UNSET)
 
+        standard_image_choice = d.pop("standard_image_choice", UNSET)
+
         project_update = cls(
             name=name,
             description=description,
             default_custom_image_id=default_custom_image_id,
             member_image_choice=member_image_choice,
+            standard_image_choice=standard_image_choice,
         )
 
 

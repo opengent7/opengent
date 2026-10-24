@@ -1572,6 +1572,105 @@ func (e ImageBuildSettingsScanMinBlockSeverity) Valid() bool {
 	}
 }
 
+// Defines values for ImageBuildSettingsSuperAdminTenantImageAccess.
+const (
+	ImageBuildSettingsSuperAdminTenantImageAccessFull     ImageBuildSettingsSuperAdminTenantImageAccess = "full"
+	ImageBuildSettingsSuperAdminTenantImageAccessReadOnly ImageBuildSettingsSuperAdminTenantImageAccess = "read_only"
+)
+
+// Valid indicates whether the value is a known member of the ImageBuildSettingsSuperAdminTenantImageAccess enum.
+func (e ImageBuildSettingsSuperAdminTenantImageAccess) Valid() bool {
+	switch e {
+	case ImageBuildSettingsSuperAdminTenantImageAccessFull:
+		return true
+	case ImageBuildSettingsSuperAdminTenantImageAccessReadOnly:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImageBuildSettingsVerificationMinMode.
+const (
+	ImageBuildSettingsVerificationMinModeEveryBuild            ImageBuildSettingsVerificationMinMode = "every_build"
+	ImageBuildSettingsVerificationMinModeFirstBuildPerRevision ImageBuildSettingsVerificationMinMode = "first_build_per_revision"
+	ImageBuildSettingsVerificationMinModeNever                 ImageBuildSettingsVerificationMinMode = "never"
+)
+
+// Valid indicates whether the value is a known member of the ImageBuildSettingsVerificationMinMode enum.
+func (e ImageBuildSettingsVerificationMinMode) Valid() bool {
+	switch e {
+	case ImageBuildSettingsVerificationMinModeEveryBuild:
+		return true
+	case ImageBuildSettingsVerificationMinModeFirstBuildPerRevision:
+		return true
+	case ImageBuildSettingsVerificationMinModeNever:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImagePolicySwitchFloorVerificationMinMode.
+const (
+	ImagePolicySwitchFloorVerificationMinModeEveryBuild            ImagePolicySwitchFloorVerificationMinMode = "every_build"
+	ImagePolicySwitchFloorVerificationMinModeFirstBuildPerRevision ImagePolicySwitchFloorVerificationMinMode = "first_build_per_revision"
+	ImagePolicySwitchFloorVerificationMinModeNever                 ImagePolicySwitchFloorVerificationMinMode = "never"
+)
+
+// Valid indicates whether the value is a known member of the ImagePolicySwitchFloorVerificationMinMode enum.
+func (e ImagePolicySwitchFloorVerificationMinMode) Valid() bool {
+	switch e {
+	case ImagePolicySwitchFloorVerificationMinModeEveryBuild:
+		return true
+	case ImagePolicySwitchFloorVerificationMinModeFirstBuildPerRevision:
+		return true
+	case ImagePolicySwitchFloorVerificationMinModeNever:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImagePolicySwitchesBlockedRuntimeAction.
+const (
+	ImagePolicySwitchesBlockedRuntimeActionFallback ImagePolicySwitchesBlockedRuntimeAction = "fallback"
+	ImagePolicySwitchesBlockedRuntimeActionStay     ImagePolicySwitchesBlockedRuntimeAction = "stay"
+)
+
+// Valid indicates whether the value is a known member of the ImagePolicySwitchesBlockedRuntimeAction enum.
+func (e ImagePolicySwitchesBlockedRuntimeAction) Valid() bool {
+	switch e {
+	case ImagePolicySwitchesBlockedRuntimeActionFallback:
+		return true
+	case ImagePolicySwitchesBlockedRuntimeActionStay:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImagePolicySwitchesVerificationMode.
+const (
+	ImagePolicySwitchesVerificationModeEveryBuild            ImagePolicySwitchesVerificationMode = "every_build"
+	ImagePolicySwitchesVerificationModeFirstBuildPerRevision ImagePolicySwitchesVerificationMode = "first_build_per_revision"
+	ImagePolicySwitchesVerificationModeNever                 ImagePolicySwitchesVerificationMode = "never"
+)
+
+// Valid indicates whether the value is a known member of the ImagePolicySwitchesVerificationMode enum.
+func (e ImagePolicySwitchesVerificationMode) Valid() bool {
+	switch e {
+	case ImagePolicySwitchesVerificationModeEveryBuild:
+		return true
+	case ImagePolicySwitchesVerificationModeFirstBuildPerRevision:
+		return true
+	case ImagePolicySwitchesVerificationModeNever:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceDesiredState.
 const (
 	InstanceDesiredStateHibernated InstanceDesiredState = "hibernated"
@@ -3681,6 +3780,24 @@ func (e PublishAgentVersionRequestChannel) Valid() bool {
 	}
 }
 
+// Defines values for PublishCustomImageRequestRollout.
+const (
+	PublishCustomImageRequestRolloutOnNextStart PublishCustomImageRequestRollout = "on_next_start"
+	PublishCustomImageRequestRolloutWhenIdle    PublishCustomImageRequestRollout = "when_idle"
+)
+
+// Valid indicates whether the value is a known member of the PublishCustomImageRequestRollout enum.
+func (e PublishCustomImageRequestRollout) Valid() bool {
+	switch e {
+	case PublishCustomImageRequestRolloutOnNextStart:
+		return true
+	case PublishCustomImageRequestRolloutWhenIdle:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RelayCertRenewalStatus.
 const (
 	RelayCertRenewalStatusApproved RelayCertRenewalStatus = "approved"
@@ -4944,6 +5061,42 @@ func (e TenantDomainStatus) Valid() bool {
 	}
 }
 
+// Defines values for TenantImagePolicyBlockedRuntimeAction.
+const (
+	TenantImagePolicyBlockedRuntimeActionFallback TenantImagePolicyBlockedRuntimeAction = "fallback"
+	TenantImagePolicyBlockedRuntimeActionStay     TenantImagePolicyBlockedRuntimeAction = "stay"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyBlockedRuntimeAction enum.
+func (e TenantImagePolicyBlockedRuntimeAction) Valid() bool {
+	switch e {
+	case TenantImagePolicyBlockedRuntimeActionFallback:
+		return true
+	case TenantImagePolicyBlockedRuntimeActionStay:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantImagePolicyRevisionRollout.
+const (
+	TenantImagePolicyRevisionRolloutOnNextStart TenantImagePolicyRevisionRollout = "on_next_start"
+	TenantImagePolicyRevisionRolloutWhenIdle    TenantImagePolicyRevisionRollout = "when_idle"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyRevisionRollout enum.
+func (e TenantImagePolicyRevisionRollout) Valid() bool {
+	switch e {
+	case TenantImagePolicyRevisionRolloutOnNextStart:
+		return true
+	case TenantImagePolicyRevisionRolloutWhenIdle:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantImagePolicyScanBlockSeverity.
 const (
 	TenantImagePolicyScanBlockSeverityCRITICAL TenantImagePolicyScanBlockSeverity = "CRITICAL"
@@ -4971,6 +5124,99 @@ func (e TenantImagePolicyScanBlockSeverity) Valid() bool {
 	}
 }
 
+// Defines values for TenantImagePolicySecretScanScope.
+const (
+	TenantImagePolicySecretScanScopeFilesEnvRun TenantImagePolicySecretScanScope = "files_env_run"
+	TenantImagePolicySecretScanScopeFilesOnly   TenantImagePolicySecretScanScope = "files_only"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicySecretScanScope enum.
+func (e TenantImagePolicySecretScanScope) Valid() bool {
+	switch e {
+	case TenantImagePolicySecretScanScopeFilesEnvRun:
+		return true
+	case TenantImagePolicySecretScanScopeFilesOnly:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantImagePolicyUpgradeWhenImageNotReady.
+const (
+	TenantImagePolicyUpgradeWhenImageNotReadyError TenantImagePolicyUpgradeWhenImageNotReady = "error"
+	TenantImagePolicyUpgradeWhenImageNotReadyWait  TenantImagePolicyUpgradeWhenImageNotReady = "wait"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyUpgradeWhenImageNotReady enum.
+func (e TenantImagePolicyUpgradeWhenImageNotReady) Valid() bool {
+	switch e {
+	case TenantImagePolicyUpgradeWhenImageNotReadyError:
+		return true
+	case TenantImagePolicyUpgradeWhenImageNotReadyWait:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantImagePolicyVerificationMode.
+const (
+	TenantImagePolicyVerificationModeEveryBuild            TenantImagePolicyVerificationMode = "every_build"
+	TenantImagePolicyVerificationModeFirstBuildPerRevision TenantImagePolicyVerificationMode = "first_build_per_revision"
+	TenantImagePolicyVerificationModeNever                 TenantImagePolicyVerificationMode = "never"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyVerificationMode enum.
+func (e TenantImagePolicyVerificationMode) Valid() bool {
+	switch e {
+	case TenantImagePolicyVerificationModeEveryBuild:
+		return true
+	case TenantImagePolicyVerificationModeFirstBuildPerRevision:
+		return true
+	case TenantImagePolicyVerificationModeNever:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantImagePolicyViewBlockedRuntimeAction.
+const (
+	TenantImagePolicyViewBlockedRuntimeActionFallback TenantImagePolicyViewBlockedRuntimeAction = "fallback"
+	TenantImagePolicyViewBlockedRuntimeActionStay     TenantImagePolicyViewBlockedRuntimeAction = "stay"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyViewBlockedRuntimeAction enum.
+func (e TenantImagePolicyViewBlockedRuntimeAction) Valid() bool {
+	switch e {
+	case TenantImagePolicyViewBlockedRuntimeActionFallback:
+		return true
+	case TenantImagePolicyViewBlockedRuntimeActionStay:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantImagePolicyViewRevisionRollout.
+const (
+	TenantImagePolicyViewRevisionRolloutOnNextStart TenantImagePolicyViewRevisionRollout = "on_next_start"
+	TenantImagePolicyViewRevisionRolloutWhenIdle    TenantImagePolicyViewRevisionRollout = "when_idle"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyViewRevisionRollout enum.
+func (e TenantImagePolicyViewRevisionRollout) Valid() bool {
+	switch e {
+	case TenantImagePolicyViewRevisionRolloutOnNextStart:
+		return true
+	case TenantImagePolicyViewRevisionRolloutWhenIdle:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantImagePolicyViewScanBlockSeverity.
 const (
 	TenantImagePolicyViewScanBlockSeverityCRITICAL TenantImagePolicyViewScanBlockSeverity = "CRITICAL"
@@ -4992,6 +5238,63 @@ func (e TenantImagePolicyViewScanBlockSeverity) Valid() bool {
 	case TenantImagePolicyViewScanBlockSeverityMEDIUM:
 		return true
 	case TenantImagePolicyViewScanBlockSeverityNONE:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantImagePolicyViewSecretScanScope.
+const (
+	TenantImagePolicyViewSecretScanScopeFilesEnvRun TenantImagePolicyViewSecretScanScope = "files_env_run"
+	TenantImagePolicyViewSecretScanScopeFilesOnly   TenantImagePolicyViewSecretScanScope = "files_only"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyViewSecretScanScope enum.
+func (e TenantImagePolicyViewSecretScanScope) Valid() bool {
+	switch e {
+	case TenantImagePolicyViewSecretScanScopeFilesEnvRun:
+		return true
+	case TenantImagePolicyViewSecretScanScopeFilesOnly:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantImagePolicyViewUpgradeWhenImageNotReady.
+const (
+	TenantImagePolicyViewUpgradeWhenImageNotReadyError TenantImagePolicyViewUpgradeWhenImageNotReady = "error"
+	TenantImagePolicyViewUpgradeWhenImageNotReadyWait  TenantImagePolicyViewUpgradeWhenImageNotReady = "wait"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyViewUpgradeWhenImageNotReady enum.
+func (e TenantImagePolicyViewUpgradeWhenImageNotReady) Valid() bool {
+	switch e {
+	case TenantImagePolicyViewUpgradeWhenImageNotReadyError:
+		return true
+	case TenantImagePolicyViewUpgradeWhenImageNotReadyWait:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantImagePolicyViewVerificationMode.
+const (
+	TenantImagePolicyViewVerificationModeEveryBuild            TenantImagePolicyViewVerificationMode = "every_build"
+	TenantImagePolicyViewVerificationModeFirstBuildPerRevision TenantImagePolicyViewVerificationMode = "first_build_per_revision"
+	TenantImagePolicyViewVerificationModeNever                 TenantImagePolicyViewVerificationMode = "never"
+)
+
+// Valid indicates whether the value is a known member of the TenantImagePolicyViewVerificationMode enum.
+func (e TenantImagePolicyViewVerificationMode) Valid() bool {
+	switch e {
+	case TenantImagePolicyViewVerificationModeEveryBuild:
+		return true
+	case TenantImagePolicyViewVerificationModeFirstBuildPerRevision:
+		return true
+	case TenantImagePolicyViewVerificationModeNever:
 		return true
 	default:
 		return false
@@ -6908,6 +7211,10 @@ type CreateInstanceRequest struct {
 
 	// TargetId 指定机器（必须是项目可用的机器）；省略时由调度器选择
 	TargetId *string `json:"target_id,omitempty"`
+
+	// UseStandardImage 显式选择平台标准镜像、不使用项目 / 租户默认镜像（第 77 项）：项目成员要求项目开启 `standard_image_choice`（与
+	// `member_image_choice`）；不能与 `custom_image_id` 同时给出
+	UseStandardImage *bool `json:"use_standard_image,omitempty"`
 }
 
 // CreateInstanceShareRequest defines model for CreateInstanceShareRequest.
@@ -7983,24 +8290,46 @@ type GitPackageSource struct {
 
 // ImageBuildSettings defines model for ImageBuildSettings.
 type ImageBuildSettings struct {
+	// AllowBlockedRuntimeStay 平台下限：是否允许租户选择 Runtime 被拉黑时保留原版本（`stay`，默认 false）
+	AllowBlockedRuntimeStay *bool `json:"allow_blocked_runtime_stay,omitempty"`
+
 	// AllowScanWaiver 平台下限：为 false 时任何租户都不能豁免扫描阻断
-	AllowScanWaiver        bool                          `json:"allow_scan_waiver"`
-	BuildTimeoutMinutes    int                           `json:"build_timeout_minutes"`
-	CpuCores               int                           `json:"cpu_cores"`
-	DiskGib                int                           `json:"disk_gib"`
-	LogMib                 int                           `json:"log_mib"`
-	LogRetentionDays       int                           `json:"log_retention_days"`
-	MaxAddedGib            int                           `json:"max_added_gib"`
-	MaxConcurrentPerTenant int                           `json:"max_concurrent_per_tenant"`
-	MemoryGib              int                           `json:"memory_gib"`
-	Platforms              []ImageBuildSettingsPlatforms `json:"platforms"`
+	AllowScanWaiver bool `json:"allow_scan_waiver"`
+
+	// AuditRegistryTokens 是否逐次审计平台仓库令牌的签发（默认 false：只写 Debug 日志，第 57 项）
+	AuditRegistryTokens *bool `json:"audit_registry_tokens,omitempty"`
+
+	// BlockedRuntimeMaxGraceHours 平台下限：租户回退等待时长的上限（小时，默认 24）
+	BlockedRuntimeMaxGraceHours *int `json:"blocked_runtime_max_grace_hours,omitempty"`
+	BuildTimeoutMinutes         int  `json:"build_timeout_minutes"`
+	CpuCores                    int  `json:"cpu_cores"`
+	DiskGib                     int  `json:"disk_gib"`
+	LogMib                      int  `json:"log_mib"`
+	LogRetentionDays            int  `json:"log_retention_days"`
+	MaxAddedGib                 int  `json:"max_added_gib"`
+	MaxConcurrentPerTenant      int  `json:"max_concurrent_per_tenant"`
+	MemoryGib                   int  `json:"memory_gib"`
+
+	// NodeImageGc 节点侧镜像回收阈值（第 78 项），经隧道下发到 Docker / SSH 节点，下一轮回收（每小时）生效
+	NodeImageGc *NodeImageGCSettings `json:"node_image_gc,omitempty"`
+
+	// NotifyExistingK8sWarnings 构建服务从关闭变为开启时，对已存在的 K8s 凭据告警 `custom_image_pull_secret` 补发一次通知（默认 false，第 88 项）
+	NotifyExistingK8sWarnings *bool                         `json:"notify_existing_k8s_warnings,omitempty"`
+	Platforms                 []ImageBuildSettingsPlatforms `json:"platforms"`
 
 	// ScanBlockUnfixed 平台下限：为 true 时所有租户都阻断没有修复版本的漏洞
 	ScanBlockUnfixed bool `json:"scan_block_unfixed"`
 
 	// ScanMinBlockSeverity 平台下限：租户的阻断阈值不能高于它（NONE 表示允许租户不阻断）
 	ScanMinBlockSeverity ImageBuildSettingsScanMinBlockSeverity `json:"scan_min_block_severity"`
-	TotalTimeoutMinutes  int                                    `json:"total_timeout_minutes"`
+
+	// SuperAdminTenantImageAccess 超级管理员在租户视图中对自定义镜像的权限（默认 `full`：与租户管理员相同；`read_only` 时服务端拒绝其自定义镜像与租户镜像
+	// 策略的写操作，本身是该租户管理员的超级管理员不受影响，第 64 项）
+	SuperAdminTenantImageAccess *ImageBuildSettingsSuperAdminTenantImageAccess `json:"super_admin_tenant_image_access,omitempty"`
+	TotalTimeoutMinutes         int                                            `json:"total_timeout_minutes"`
+
+	// VerificationMinMode 平台下限：租户在线验证频率不能比它宽松（默认 `first_build_per_revision`；`never` 允许租户关闭在线验证）
+	VerificationMinMode *ImageBuildSettingsVerificationMinMode `json:"verification_min_mode,omitempty"`
 }
 
 // ImageBuildSettingsPlatforms defines model for ImageBuildSettings.Platforms.
@@ -8008,6 +8337,36 @@ type ImageBuildSettingsPlatforms string
 
 // ImageBuildSettingsScanMinBlockSeverity 平台下限：租户的阻断阈值不能高于它（NONE 表示允许租户不阻断）
 type ImageBuildSettingsScanMinBlockSeverity string
+
+// ImageBuildSettingsSuperAdminTenantImageAccess 超级管理员在租户视图中对自定义镜像的权限（默认 `full`：与租户管理员相同；`read_only` 时服务端拒绝其自定义镜像与租户镜像
+// 策略的写操作，本身是该租户管理员的超级管理员不受影响，第 64 项）
+type ImageBuildSettingsSuperAdminTenantImageAccess string
+
+// ImageBuildSettingsVerificationMinMode 平台下限：租户在线验证频率不能比它宽松（默认 `first_build_per_revision`；`never` 允许租户关闭在线验证）
+type ImageBuildSettingsVerificationMinMode string
+
+// ImagePolicySwitchFloor 平台对租户镜像开关的限制（超级管理员在镜像构建设置中设置）
+type ImagePolicySwitchFloor struct {
+	AllowBlockedRuntimeStay     bool                                      `json:"allow_blocked_runtime_stay"`
+	BlockedRuntimeMaxGraceHours int                                       `json:"blocked_runtime_max_grace_hours"`
+	VerificationMinMode         ImagePolicySwitchFloorVerificationMinMode `json:"verification_min_mode"`
+}
+
+// ImagePolicySwitchFloorVerificationMinMode defines model for ImagePolicySwitchFloor.VerificationMinMode.
+type ImagePolicySwitchFloorVerificationMinMode string
+
+// ImagePolicySwitches 叠加平台下限后实际执行的在线验证频率与拉黑处理
+type ImagePolicySwitches struct {
+	BlockedRuntimeAction     ImagePolicySwitchesBlockedRuntimeAction `json:"blocked_runtime_action"`
+	BlockedRuntimeGraceHours int                                     `json:"blocked_runtime_grace_hours"`
+	VerificationMode         ImagePolicySwitchesVerificationMode     `json:"verification_mode"`
+}
+
+// ImagePolicySwitchesBlockedRuntimeAction defines model for ImagePolicySwitches.BlockedRuntimeAction.
+type ImagePolicySwitchesBlockedRuntimeAction string
+
+// ImagePolicySwitchesVerificationMode defines model for ImagePolicySwitches.VerificationMode.
+type ImagePolicySwitchesVerificationMode string
 
 // Instance defines model for Instance.
 type Instance struct {
@@ -9488,6 +9847,21 @@ type NodeFirewallStatus string
 // NodeStatus defines model for Node.Status.
 type NodeStatus string
 
+// NodeImageGCSettings 节点侧镜像回收阈值（第 78 项），经隧道下发到 Docker / SSH 节点，下一轮回收（每小时）生效
+type NodeImageGCSettings struct {
+	// MaxCacheGib Docker 节点：未使用的租户镜像合计上限（GiB，默认 20；超过时按最近使用时间从旧到新删除）
+	MaxCacheGib int `json:"max_cache_gib"`
+
+	// MaxIdleHours Docker 节点：未使用超过该小时数的租户镜像删除（默认 168）
+	MaxIdleHours int `json:"max_idle_hours"`
+
+	// MinIdleMinutes Docker 节点：最近使用后至少保留的分钟数（默认 60）
+	MinIdleMinutes int `json:"min_idle_minutes"`
+
+	// RootfsUnreferencedHours SSH 节点：展平 rootfs 不再被任何实例引用后保留的小时数（默认 24）
+	RootfsUnreferencedHours int `json:"rootfs_unreferenced_hours"`
+}
+
 // NodeResources defines model for NodeResources.
 type NodeResources struct {
 	CpuMillis   int64 `json:"cpu_millis"`
@@ -9591,6 +9965,9 @@ type PackageSourceType string
 type PendingInstanceImage struct {
 	// CustomImageId 目标自定义镜像；null 表示换回平台标准镜像
 	CustomImageId json.RawMessage `json:"custom_image_id"`
+
+	// WhenIdle 修订以 `when_idle` 发布（第 78 项）：运行中的实例在构建就绪且空闲时由平台重启生效；省略表示下次启动时生效
+	WhenIdle *bool `json:"when_idle,omitempty"`
 }
 
 // Plan defines model for Plan.
@@ -9825,7 +10202,10 @@ type Project struct {
 	MyRole *ProjectMyRole `json:"my_role,omitempty"`
 	Name   string         `json:"name"`
 	Slug   string         `json:"slug"`
-	Status ProjectStatus  `json:"status"`
+
+	// StandardImageChoice 项目或租户设置了默认镜像时，项目成员能否在创建实例时显式选择平台标准镜像（默认 false，第 77 项）
+	StandardImageChoice *bool         `json:"standard_image_choice,omitempty"`
+	Status              ProjectStatus `json:"status"`
 }
 
 // ProjectMyRole 调用者在该项目中的角色（项目列表与详情返回）；不是项目成员（例如只以租户管理员身份可见）时缺省。Admin Web 据此决定项目管理员可见的项目（需求文档 §10.1）。
@@ -9849,8 +10229,11 @@ type ProjectImageScope string
 
 // ProjectImageList defines model for ProjectImageList.
 type ProjectImageList struct {
-	CanChoose        bool `json:"can_choose"`
-	EffectiveDefault struct {
+	CanChoose bool `json:"can_choose"`
+
+	// CanChooseStandard 调用者能否在创建实例时显式选择平台标准镜像（`use_standard_image`）
+	CanChooseStandard bool `json:"can_choose_standard"`
+	EffectiveDefault  struct {
 		// CustomImageId 省略表示平台标准镜像
 		CustomImageId *string                                `json:"custom_image_id,omitempty"`
 		Source        ProjectImageListEffectiveDefaultSource `json:"source"`
@@ -9860,6 +10243,9 @@ type ProjectImageList struct {
 
 	// ProjectDefaultCustomImageId 配置的项目默认镜像（可能已不可选）；未设置时省略
 	ProjectDefaultCustomImageId *string `json:"project_default_custom_image_id,omitempty"`
+
+	// StandardImageChoice 项目是否允许成员显式选择平台标准镜像（第 77 项）
+	StandardImageChoice bool `json:"standard_image_choice"`
 
 	// TenantDefaultCustomImageId 配置的租户默认镜像（可能已不可选或对本项目不可用）；未设置时省略
 	TenantDefaultCustomImageId *string `json:"tenant_default_custom_image_id,omitempty"`
@@ -9896,6 +10282,9 @@ type ProjectUpdate struct {
 	// MemberImageChoice 是否允许项目成员选择镜像
 	MemberImageChoice *bool   `json:"member_image_choice,omitempty"`
 	Name              *string `json:"name,omitempty"`
+
+	// StandardImageChoice 是否允许项目成员在创建实例时显式选择平台标准镜像（第 77 项）
+	StandardImageChoice *bool `json:"standard_image_choice,omitempty"`
 }
 
 // PromoteRuntimeRolloutRequest defines model for PromoteRuntimeRolloutRequest.
@@ -9932,7 +10321,13 @@ type PublishAgentVersionRequestChannel string
 // PublishCustomImageRequest defines model for PublishCustomImageRequest.
 type PublishCustomImageRequest struct {
 	Revision int `json:"revision"`
+
+	// Rollout 使用该镜像的实例换到新构建的方式（省略时取租户镜像策略 `revision_rollout`，第 78 项）
+	Rollout *PublishCustomImageRequestRollout `json:"rollout,omitempty"`
 }
+
+// PublishCustomImageRequestRollout 使用该镜像的实例换到新构建的方式（省略时取租户镜像策略 `revision_rollout`，第 78 项）
+type PublishCustomImageRequestRollout string
 
 // PublishModelRouteGroupRequest defines model for PublishModelRouteGroupRequest.
 type PublishModelRouteGroupRequest struct {
@@ -11185,31 +11580,106 @@ type TenantImagePolicy struct {
 	// AllowScanWaiver 允许租户管理员带原因豁免扫描阻断（默认 true）
 	AllowScanWaiver bool `json:"allow_scan_waiver"`
 
+	// BlockedRuntimeAction Runtime 被拉黑而自定义镜像在推荐版本上没有可用构建时（默认 `fallback`：回退到推荐版本的标准镜像；`stay` 保留在被拉黑
+	// 的版本上直到镜像修好，只有平台允许时可选，第 41 项）
+	BlockedRuntimeAction *TenantImagePolicyBlockedRuntimeAction `json:"blocked_runtime_action,omitempty"`
+
+	// BlockedRuntimeGraceHours 回退前等待推荐版本构建就绪的小时数（默认 24，不超过平台上限 `blocked_runtime_max_grace_hours`；构建失败时立即回退）
+	BlockedRuntimeGraceHours *int `json:"blocked_runtime_grace_hours,omitempty"`
+
+	// BuildBeforeApproval 待审批的项目自用镜像修订能否先构建（默认 true，供审批人查看构建与扫描结果；false 时批准后才能构建，第 50 项）
+	BuildBeforeApproval *bool `json:"build_before_approval,omitempty"`
+
 	// RequireProjectApproval 项目自用镜像的修订需要租户管理员审批（默认 true）
 	RequireProjectApproval bool `json:"require_project_approval"`
+
+	// RequireTenantImageVerification 租户公用镜像没有设置验证项目时是否拒绝需要在线验证的构建（默认 false：跳过在线验证；true 时构建以
+	// `VERIFICATION_NOT_CONFIGURED` 被拒绝，修订不能发布，第 65 项）
+	RequireTenantImageVerification *bool `json:"require_tenant_image_verification,omitempty"`
+
+	// RevisionRollout 发布新修订后使用该镜像的实例何时换到新构建（默认 `on_next_start`；`when_idle` 运行中的实例空闲时重启生效，第 78 项）
+	RevisionRollout *TenantImagePolicyRevisionRollout `json:"revision_rollout,omitempty"`
 
 	// ScanBlockSeverity 新增层中达到该严重级别的漏洞阻断（默认 CRITICAL）
 	ScanBlockSeverity TenantImagePolicyScanBlockSeverity `json:"scan_block_severity"`
 
 	// ScanBlockUnfixed 没有修复版本的漏洞也阻断（默认 false：只阻断有修复版本的）
 	ScanBlockUnfixed bool `json:"scan_block_unfixed"`
+
+	// SecretScanScope 规范中疑似密钥检测的范围（默认 `files_env_run`：文件内容、环境变量值与构建命令；`files_only` 只检测文件内容，第 52 项）
+	SecretScanScope *TenantImagePolicySecretScanScope `json:"secret_scan_scope,omitempty"`
+
+	// UpgradeWhenImageNotReady `:upgrade` 时镜像在目标版本上没有可用构建（默认 `error`：返回 `IMAGE_NOT_READY`；`wait` 记为待生效并排队构建，构建就绪
+	// 后在下次启动时生效，第 76 项）
+	UpgradeWhenImageNotReady *TenantImagePolicyUpgradeWhenImageNotReady `json:"upgrade_when_image_not_ready,omitempty"`
+
+	// VerificationMode 在线验证的频率（默认 `first_build_per_revision`：每个修订的首个构建；`every_build` 包括自动重建与重新扫描；`never`
+	// 不做在线验证，第 42 项）。不能比平台下限 `verification_min_mode` 宽松。
+	VerificationMode *TenantImagePolicyVerificationMode `json:"verification_mode,omitempty"`
 }
+
+// TenantImagePolicyBlockedRuntimeAction Runtime 被拉黑而自定义镜像在推荐版本上没有可用构建时（默认 `fallback`：回退到推荐版本的标准镜像；`stay` 保留在被拉黑
+// 的版本上直到镜像修好，只有平台允许时可选，第 41 项）
+type TenantImagePolicyBlockedRuntimeAction string
+
+// TenantImagePolicyRevisionRollout 发布新修订后使用该镜像的实例何时换到新构建（默认 `on_next_start`；`when_idle` 运行中的实例空闲时重启生效，第 78 项）
+type TenantImagePolicyRevisionRollout string
 
 // TenantImagePolicyScanBlockSeverity 新增层中达到该严重级别的漏洞阻断（默认 CRITICAL）
 type TenantImagePolicyScanBlockSeverity string
 
+// TenantImagePolicySecretScanScope 规范中疑似密钥检测的范围（默认 `files_env_run`：文件内容、环境变量值与构建命令；`files_only` 只检测文件内容，第 52 项）
+type TenantImagePolicySecretScanScope string
+
+// TenantImagePolicyUpgradeWhenImageNotReady `:upgrade` 时镜像在目标版本上没有可用构建（默认 `error`：返回 `IMAGE_NOT_READY`；`wait` 记为待生效并排队构建，构建就绪
+// 后在下次启动时生效，第 76 项）
+type TenantImagePolicyUpgradeWhenImageNotReady string
+
+// TenantImagePolicyVerificationMode 在线验证的频率（默认 `first_build_per_revision`：每个修订的首个构建；`every_build` 包括自动重建与重新扫描；`never`
+// 不做在线验证，第 42 项）。不能比平台下限 `verification_min_mode` 宽松。
+type TenantImagePolicyVerificationMode string
+
 // TenantImagePolicyView defines model for TenantImagePolicyView.
 type TenantImagePolicyView struct {
-	AllowScanWaiver        bool                                   `json:"allow_scan_waiver"`
-	Effective              ScanPolicy                             `json:"effective"`
-	PlatformFloor          ScanPolicy                             `json:"platform_floor"`
-	RequireProjectApproval bool                                   `json:"require_project_approval"`
-	ScanBlockSeverity      TenantImagePolicyViewScanBlockSeverity `json:"scan_block_severity"`
-	ScanBlockUnfixed       bool                                   `json:"scan_block_unfixed"`
+	AllowScanWaiver          bool                                      `json:"allow_scan_waiver"`
+	BlockedRuntimeAction     TenantImagePolicyViewBlockedRuntimeAction `json:"blocked_runtime_action"`
+	BlockedRuntimeGraceHours int                                       `json:"blocked_runtime_grace_hours"`
+	BuildBeforeApproval      bool                                      `json:"build_before_approval"`
+	Effective                ScanPolicy                                `json:"effective"`
+
+	// EffectiveSwitches 叠加平台下限后实际执行的在线验证频率与拉黑处理
+	EffectiveSwitches              ImagePolicySwitches                    `json:"effective_switches"`
+	PlatformFloor                  ScanPolicy                             `json:"platform_floor"`
+	RequireProjectApproval         bool                                   `json:"require_project_approval"`
+	RequireTenantImageVerification bool                                   `json:"require_tenant_image_verification"`
+	RevisionRollout                TenantImagePolicyViewRevisionRollout   `json:"revision_rollout"`
+	ScanBlockSeverity              TenantImagePolicyViewScanBlockSeverity `json:"scan_block_severity"`
+	ScanBlockUnfixed               bool                                   `json:"scan_block_unfixed"`
+	SecretScanScope                TenantImagePolicyViewSecretScanScope   `json:"secret_scan_scope"`
+
+	// SwitchFloor 平台对租户镜像开关的限制（超级管理员在镜像构建设置中设置）
+	SwitchFloor              ImagePolicySwitchFloor                        `json:"switch_floor"`
+	UpgradeWhenImageNotReady TenantImagePolicyViewUpgradeWhenImageNotReady `json:"upgrade_when_image_not_ready"`
+	VerificationMode         TenantImagePolicyViewVerificationMode         `json:"verification_mode"`
 }
+
+// TenantImagePolicyViewBlockedRuntimeAction defines model for TenantImagePolicyView.BlockedRuntimeAction.
+type TenantImagePolicyViewBlockedRuntimeAction string
+
+// TenantImagePolicyViewRevisionRollout defines model for TenantImagePolicyView.RevisionRollout.
+type TenantImagePolicyViewRevisionRollout string
 
 // TenantImagePolicyViewScanBlockSeverity defines model for TenantImagePolicyView.ScanBlockSeverity.
 type TenantImagePolicyViewScanBlockSeverity string
+
+// TenantImagePolicyViewSecretScanScope defines model for TenantImagePolicyView.SecretScanScope.
+type TenantImagePolicyViewSecretScanScope string
+
+// TenantImagePolicyViewUpgradeWhenImageNotReady defines model for TenantImagePolicyView.UpgradeWhenImageNotReady.
+type TenantImagePolicyViewUpgradeWhenImageNotReady string
+
+// TenantImagePolicyViewVerificationMode defines model for TenantImagePolicyView.VerificationMode.
+type TenantImagePolicyViewVerificationMode string
 
 // TenantImageQuota 自定义镜像的租户配额与当前用量（plan-custom-images 5.3）。上限来自套餐与超级管理员的覆盖，省略表示不限制。
 type TenantImageQuota struct {
@@ -11723,6 +12193,9 @@ type UpgradeInstanceRequest struct {
 type UpgradeInstanceResponse struct {
 	Instance  Instance   `json:"instance"`
 	Operation *Operation `json:"operation,omitempty"`
+
+	// WaitingImage 镜像在目标版本上的构建尚未就绪，变更已记为待生效（租户策略 `upgrade_when_image_not_ready=wait`）
+	WaitingImage *bool `json:"waiting_image,omitempty"`
 }
 
 // UsageMetrics defines model for UsageMetrics.
@@ -15607,8 +16080,9 @@ type ClientInterface interface {
 	// 用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
 	// 源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
 	// 或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
-	// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
-	// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+	// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。租户策略 `build_before_approval=false` 时待审批修订的构建
+	// 不能重新扫描（`IMAGE_APPROVAL_REQUIRED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+	// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 	//
 	// Corresponds with POST /custom-image-builds/{build}:rescan (the `RescanCustomImageBuild` operationId).
 	RescanCustomImageBuild(ctx context.Context, build string, params *RescanCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -15787,10 +16261,11 @@ type ClientInterface interface {
 	//
 	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
 	// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+	// `build_before_approval=false` 时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -15801,10 +16276,11 @@ type ClientInterface interface {
 	//
 	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
 	// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+	// `build_before_approval=false` 时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -15826,7 +16302,8 @@ type ClientInterface interface {
 	// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
 	// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
 	// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+	// `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -15840,7 +16317,8 @@ type ClientInterface interface {
 	// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
 	// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
 	// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+	// `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -16179,6 +16657,9 @@ type ClientInterface interface {
 	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
 	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
 	// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+	// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+	// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+	// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -16199,6 +16680,9 @@ type ClientInterface interface {
 	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
 	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
 	// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+	// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+	// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+	// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -16707,6 +17191,9 @@ type ClientInterface interface {
 	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
 	// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 	// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
+	// 租户镜像策略 `upgrade_when_image_not_ready=wait`（第 76 项）时，镜像在目标版本上没有可用构建不返回 `IMAGE_NOT_READY`：版本与
+	// 镜像记为待生效、按需排队构建（不计构建分钟），返回 `200` 且 `waiting_image=true`（运行中的实例不重启）；构建就绪后在下次
+	// 启动时生效。
 	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
@@ -16724,6 +17211,9 @@ type ClientInterface interface {
 	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
 	// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 	// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
+	// 租户镜像策略 `upgrade_when_image_not_ready=wait`（第 76 项）时，镜像在目标版本上没有可用构建不返回 `IMAGE_NOT_READY`：版本与
+	// 镜像记为待生效、按需排队构建（不计构建分钟），返回 `200` 且 `waiting_image=true`（运行中的实例不重启）；构建就绪后在下次
+	// 启动时生效。
 	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
@@ -17700,6 +18190,8 @@ type ClientInterface interface {
 	// 超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
 	// 是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
 	// 阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+	// 镜像开关（2026-10-24）：在线验证频率下限、租户能否在 Runtime 被拉黑时保留原版本及等待上限、超级管理员在租户视图中的
+	// 权限、仓库令牌的逐次审计、构建服务开启后补发 K8s 凭据告警通知、节点侧镜像回收阈值；旧数据中没有的项取默认值。
 	// 错误码：`PERMISSION_DENIED`。
 	//
 	// Corresponds with GET /platform/image-build-settings (the `GetImageBuildSettings` operationId).
@@ -17707,7 +18199,9 @@ type ClientInterface interface {
 
 	// UpdateImageBuildSettingsWithBody 修改镜像构建设置
 	//
-	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+	// 省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+	// 更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -17716,7 +18210,9 @@ type ClientInterface interface {
 
 	// UpdateImageBuildSettings 修改镜像构建设置
 	//
-	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+	// 省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+	// 更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -17961,7 +18457,8 @@ type ClientInterface interface {
 	//
 	// 项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
 	// 本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
-	// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+	// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择；`can_choose_standard`
+	// 表示能否显式选择平台标准镜像（`createInstance` 的 `use_standard_image`）。
 	// 错误码：`NOT_FOUND`（项目不可见）。
 	//
 	// Corresponds with GET /projects/{project}/images (the `ListProjectImages` operationId).
@@ -19089,7 +19586,9 @@ type ClientInterface interface {
 	// 自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
 	// （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
 	// `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
-	// 项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	// 项目管理员可读。镜像开关（2026-10-24）：待审批修订能否先构建、疑似密钥检测范围、在线验证频率、租户公用镜像是否必须
+	// 验证、Runtime 被拉黑时的处理与等待时长、`:upgrade` 时镜像未就绪的处理、修订发布的生效方式；`effective_switches` 是叠加
+	// 平台限制（`switch_floor`）后实际执行的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 	//
 	// Corresponds with GET /tenants/{tenant}/image-policy (the `GetTenantImagePolicy` operationId).
 	GetTenantImagePolicy(ctx context.Context, tenant TenantPath, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -19098,7 +19597,10 @@ type ClientInterface interface {
 	//
 	// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
 	// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-	// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	// 完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+	// 平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+	// 在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -19109,7 +19611,10 @@ type ClientInterface interface {
 	//
 	// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
 	// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-	// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	// 完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+	// 平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+	// 在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -20782,8 +21287,9 @@ func (c *Client) CancelCustomImageBuild(ctx context.Context, build string, param
 // 用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
 // 源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
 // 或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
-// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
-// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。租户策略 `build_before_approval=false` 时待审批修订的构建
+// 不能重新扫描（`IMAGE_APPROVAL_REQUIRED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 //
 // Corresponds with POST /custom-image-builds/{build}:rescan (the `RescanCustomImageBuild` operationId).
 func (c *Client) RescanCustomImageBuild(ctx context.Context, build string, params *RescanCustomImageBuildParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -21142,10 +21648,11 @@ func (c *Client) RejectCustomImageRevision(ctx context.Context, customImage stri
 //
 // 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
 // 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+// `build_before_approval=false` 时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 // `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 // 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -21166,10 +21673,11 @@ func (c *Client) BuildCustomImageWithBody(ctx context.Context, customImage strin
 //
 // 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
 // 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+// `build_before_approval=false` 时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 // `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 // 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21211,7 +21719,8 @@ func (c *Client) DeprecateCustomImage(ctx context.Context, customImage string, p
 // （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
 // 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
 // 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+// `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -21235,7 +21744,8 @@ func (c *Client) PublishCustomImageWithBody(ctx context.Context, customImage str
 // （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
 // 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
 // 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+// `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21904,6 +22414,9 @@ func (c *Client) ListInstances(ctx context.Context, params *ListInstancesParams,
 // （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
 // 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
 // 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -21934,6 +22447,9 @@ func (c *Client) CreateInstanceWithBody(ctx context.Context, params *CreateInsta
 // （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
 // 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
 // 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -22882,6 +23398,9 @@ func (c *Client) UnpinInstance(ctx context.Context, instance InstancePath, param
 // 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
 // `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 // 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
+// 租户镜像策略 `upgrade_when_image_not_ready=wait`（第 76 项）时，镜像在目标版本上没有可用构建不返回 `IMAGE_NOT_READY`：版本与
+// 镜像记为待生效、按需排队构建（不计构建分钟），返回 `200` 且 `waiting_image=true`（运行中的实例不重启）；构建就绪后在下次
+// 启动时生效。
 // 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 // （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
@@ -22909,6 +23428,9 @@ func (c *Client) UpgradeInstanceWithBody(ctx context.Context, instance InstanceP
 // 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
 // `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 // 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
+// 租户镜像策略 `upgrade_when_image_not_ready=wait`（第 76 项）时，镜像在目标版本上没有可用构建不返回 `IMAGE_NOT_READY`：版本与
+// 镜像记为待生效、按需排队构建（不计构建分钟），返回 `200` 且 `waiting_image=true`（运行中的实例不重启）；构建就绪后在下次
+// 启动时生效。
 // 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 // （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
@@ -24875,6 +25397,8 @@ func (c *Client) CreatePlatformBrandAsset(ctx context.Context, params *CreatePla
 // 超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
 // 是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
 // 阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+// 镜像开关（2026-10-24）：在线验证频率下限、租户能否在 Runtime 被拉黑时保留原版本及等待上限、超级管理员在租户视图中的
+// 权限、仓库令牌的逐次审计、构建服务开启后补发 K8s 凭据告警通知、节点侧镜像回收阈值；旧数据中没有的项取默认值。
 // 错误码：`PERMISSION_DENIED`。
 //
 // Corresponds with GET /platform/image-build-settings (the `GetImageBuildSettings` operationId).
@@ -24892,7 +25416,9 @@ func (c *Client) GetImageBuildSettings(ctx context.Context, reqEditors ...Reques
 
 // UpdateImageBuildSettingsWithBody 修改镜像构建设置
 //
-// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+// 省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+// 更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -24911,7 +25437,9 @@ func (c *Client) UpdateImageBuildSettingsWithBody(ctx context.Context, params *U
 
 // UpdateImageBuildSettings 修改镜像构建设置
 //
-// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+// 省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+// 更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -25426,7 +25954,8 @@ func (c *Client) UpdateProject(ctx context.Context, project string, params *Upda
 //
 // 项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
 // 本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
-// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择；`can_choose_standard`
+// 表示能否显式选择平台标准镜像（`createInstance` 的 `use_standard_image`）。
 // 错误码：`NOT_FOUND`（项目不可见）。
 //
 // Corresponds with GET /projects/{project}/images (the `ListProjectImages` operationId).
@@ -27764,7 +28293,9 @@ func (c *Client) ExportTenantData(ctx context.Context, tenant TenantPath, params
 // 自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
 // （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
 // `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
-// 项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+// 项目管理员可读。镜像开关（2026-10-24）：待审批修订能否先构建、疑似密钥检测范围、在线验证频率、租户公用镜像是否必须
+// 验证、Runtime 被拉黑时的处理与等待时长、`:upgrade` 时镜像未就绪的处理、修订发布的生效方式；`effective_switches` 是叠加
+// 平台限制（`switch_floor`）后实际执行的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 //
 // Corresponds with GET /tenants/{tenant}/image-policy (the `GetTenantImagePolicy` operationId).
 func (c *Client) GetTenantImagePolicy(ctx context.Context, tenant TenantPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -27783,7 +28314,10 @@ func (c *Client) GetTenantImagePolicy(ctx context.Context, tenant TenantPath, re
 //
 // 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
 // `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+// 完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+// 平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+// 在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -27804,7 +28338,10 @@ func (c *Client) SetTenantImagePolicyWithBody(ctx context.Context, tenant Tenant
 //
 // 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
 // `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+// 完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+// 平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+// 在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -49861,8 +50398,9 @@ type ClientWithResponsesInterface interface {
 	// 用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
 	// 源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
 	// 或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
-	// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
-	// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+	// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。租户策略 `build_before_approval=false` 时待审批修订的构建
+	// 不能重新扫描（`IMAGE_APPROVAL_REQUIRED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+	// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -50057,10 +50595,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
 	// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+	// `build_before_approval=false` 时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -50071,10 +50610,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
 	// 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+	// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+	// `build_before_approval=false` 时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 	// `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 	// 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+	// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -50098,7 +50638,8 @@ type ClientWithResponsesInterface interface {
 	// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
 	// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
 	// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+	// `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -50112,7 +50653,8 @@ type ClientWithResponsesInterface interface {
 	// （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
 	// 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
 	// 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+	// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+	// `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -50475,6 +51017,9 @@ type ClientWithResponsesInterface interface {
 	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
 	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
 	// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+	// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+	// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+	// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -50495,6 +51040,9 @@ type ClientWithResponsesInterface interface {
 	// （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
 	// 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
 	// 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+	// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+	// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+	// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -51041,6 +51589,9 @@ type ClientWithResponsesInterface interface {
 	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
 	// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 	// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
+	// 租户镜像策略 `upgrade_when_image_not_ready=wait`（第 76 项）时，镜像在目标版本上没有可用构建不返回 `IMAGE_NOT_READY`：版本与
+	// 镜像记为待生效、按需排队构建（不计构建分钟），返回 `200` 且 `waiting_image=true`（运行中的实例不重启）；构建就绪后在下次
+	// 启动时生效。
 	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
@@ -51058,6 +51609,9 @@ type ClientWithResponsesInterface interface {
 	// 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
 	// `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 	// 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
+	// 租户镜像策略 `upgrade_when_image_not_ready=wait`（第 76 项）时，镜像在目标版本上没有可用构建不返回 `IMAGE_NOT_READY`：版本与
+	// 镜像记为待生效、按需排队构建（不计构建分钟），返回 `200` 且 `waiting_image=true`（运行中的实例不重启）；构建就绪后在下次
+	// 启动时生效。
 	// 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 	// （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 	//
@@ -52134,6 +52688,8 @@ type ClientWithResponsesInterface interface {
 	// 超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
 	// 是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
 	// 阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+	// 镜像开关（2026-10-24）：在线验证频率下限、租户能否在 Runtime 被拉黑时保留原版本及等待上限、超级管理员在租户视图中的
+	// 权限、仓库令牌的逐次审计、构建服务开启后补发 K8s 凭据告警通知、节点侧镜像回收阈值；旧数据中没有的项取默认值。
 	// 错误码：`PERMISSION_DENIED`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -52143,7 +52699,9 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateImageBuildSettingsWithBodyWithResponse 修改镜像构建设置
 	//
-	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+	// 省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+	// 更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -52152,7 +52710,9 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateImageBuildSettingsWithResponse 修改镜像构建设置
 	//
-	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+	// 省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+	// 更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -52429,7 +52989,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// 项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
 	// 本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
-	// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+	// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择；`can_choose_standard`
+	// 表示能否显式选择平台标准镜像（`createInstance` 的 `use_standard_image`）。
 	// 错误码：`NOT_FOUND`（项目不可见）。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -53671,7 +54232,9 @@ type ClientWithResponsesInterface interface {
 	// 自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
 	// （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
 	// `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
-	// 项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	// 项目管理员可读。镜像开关（2026-10-24）：待审批修订能否先构建、疑似密钥检测范围、在线验证频率、租户公用镜像是否必须
+	// 验证、Runtime 被拉黑时的处理与等待时长、`:upgrade` 时镜像未就绪的处理、修订发布的生效方式；`effective_switches` 是叠加
+	// 平台限制（`switch_floor`）后实际执行的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -53682,7 +54245,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
 	// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-	// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	// 完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+	// 平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+	// 在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -53693,7 +54259,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
 	// `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-	// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	// 完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+	// 平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+	// 在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -77775,8 +78344,9 @@ func (c *ClientWithResponses) CancelCustomImageBuildWithResponse(ctx context.Con
 // 用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
 // 源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
 // 或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
-// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
-// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+// 构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。租户策略 `build_before_approval=false` 时待审批修订的构建
+// 不能重新扫描（`IMAGE_APPROVAL_REQUIRED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+// `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -78079,10 +78649,11 @@ func (c *ClientWithResponses) RejectCustomImageRevisionWithResponse(ctx context.
 //
 // 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
 // 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+// `build_before_approval=false` 时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 // `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 // 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -78099,10 +78670,11 @@ func (c *ClientWithResponses) BuildCustomImageWithBodyWithResponse(ctx context.C
 //
 // 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
 // 返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+// （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+// `build_before_approval=false` 时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
 // `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
 // 权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+// `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -78138,7 +78710,8 @@ func (c *ClientWithResponses) DeprecateCustomImageWithResponse(ctx context.Conte
 // （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
 // 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
 // 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+// `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -78158,7 +78731,8 @@ func (c *ClientWithResponses) PublishCustomImageWithBodyWithResponse(ctx context
 // （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
 // 否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
 // 项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+// `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+// `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -78719,6 +79293,9 @@ func (c *ClientWithResponses) ListInstancesWithResponse(ctx context.Context, par
 // （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
 // 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
 // 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -78745,6 +79322,9 @@ func (c *ClientWithResponses) CreateInstanceWithBodyWithResponse(ctx context.Con
 // （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
 // 运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
 // 沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -79555,6 +80135,9 @@ func (c *ClientWithResponses) UnpinInstanceWithResponse(ctx context.Context, ins
 // 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
 // `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 // 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
+// 租户镜像策略 `upgrade_when_image_not_ready=wait`（第 76 项）时，镜像在目标版本上没有可用构建不返回 `IMAGE_NOT_READY`：版本与
+// 镜像记为待生效、按需排队构建（不计构建分钟），返回 `200` 且 `waiting_image=true`（运行中的实例不重启）；构建就绪后在下次
+// 启动时生效。
 // 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 // （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
@@ -79578,6 +80161,9 @@ func (c *ClientWithResponses) UpgradeInstanceWithBodyWithResponse(ctx context.Co
 // 目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
 // `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
 // 沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
+// 租户镜像策略 `upgrade_when_image_not_ready=wait`（第 76 项）时，镜像在目标版本上没有可用构建不返回 `IMAGE_NOT_READY`：版本与
+// 镜像记为待生效、按需排队构建（不计构建分钟），返回 `200` 且 `waiting_image=true`（运行中的实例不重启）；构建就绪后在下次
+// 启动时生效。
 // 错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
 // （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
 //
@@ -81248,6 +81834,8 @@ func (c *ClientWithResponses) CreatePlatformBrandAssetWithResponse(ctx context.C
 // 超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
 // 是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
 // 阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+// 镜像开关（2026-10-24）：在线验证频率下限、租户能否在 Runtime 被拉黑时保留原版本及等待上限、超级管理员在租户视图中的
+// 权限、仓库令牌的逐次审计、构建服务开启后补发 K8s 凭据告警通知、节点侧镜像回收阈值；旧数据中没有的项取默认值。
 // 错误码：`PERMISSION_DENIED`。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -81263,7 +81851,9 @@ func (c *ClientWithResponses) GetImageBuildSettingsWithResponse(ctx context.Cont
 
 // UpdateImageBuildSettingsWithBodyWithResponse 修改镜像构建设置
 //
-// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+// 省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+// 更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -81278,7 +81868,9 @@ func (c *ClientWithResponses) UpdateImageBuildSettingsWithBodyWithResponse(ctx c
 
 // UpdateImageBuildSettingsWithResponse 修改镜像构建设置
 //
-// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+// 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+// 省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+// 更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -81717,7 +82309,8 @@ func (c *ClientWithResponses) UpdateProjectWithResponse(ctx context.Context, pro
 //
 // 项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
 // 本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
-// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+// （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择；`can_choose_standard`
+// 表示能否显式选择平台标准镜像（`createInstance` 的 `use_standard_image`）。
 // 错误码：`NOT_FOUND`（项目不可见）。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -83685,7 +84278,9 @@ func (c *ClientWithResponses) ExportTenantDataWithResponse(ctx context.Context, 
 // 自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
 // （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
 // `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
-// 项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+// 项目管理员可读。镜像开关（2026-10-24）：待审批修订能否先构建、疑似密钥检测范围、在线验证频率、租户公用镜像是否必须
+// 验证、Runtime 被拉黑时的处理与等待时长、`:upgrade` 时镜像未就绪的处理、修订发布的生效方式；`effective_switches` 是叠加
+// 平台限制（`switch_floor`）后实际执行的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -83702,7 +84297,10 @@ func (c *ClientWithResponses) GetTenantImagePolicyWithResponse(ctx context.Conte
 //
 // 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
 // `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+// 完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+// 平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+// 在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -83719,7 +84317,10 @@ func (c *ClientWithResponses) SetTenantImagePolicyWithBodyWithResponse(ctx conte
 //
 // 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
 // `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-// 完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+// 完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+// 平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+// 在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

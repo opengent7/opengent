@@ -7,6 +7,7 @@ type Build = components["schemas"]["CustomImageBuild"];
 type Spec = components["schemas"]["CustomImageSpec"];
 type Vulnerability = components["schemas"]["CustomImageVulnerability"];
 type PolicyView = components["schemas"]["TenantImagePolicyView"];
+type TenantPolicy = components["schemas"]["TenantImagePolicy"];
 type BuildSettings = components["schemas"]["ImageBuildSettings"];
 type ProjectImage = components["schemas"]["ProjectImage"];
 type PlatformBuild = components["schemas"]["PlatformImageBuild"];
@@ -32,6 +33,7 @@ export type ImageMockState = {
   /** 项目默认镜像（`updateProject`，项目详情的"镜像"标签）。 */
   projectDefaults: Record<string, string | undefined>;
   memberImageChoice: Record<string, boolean>;
+  standardImageChoice: Record<string, boolean>;
   tenantDefault?: string;
 };
 
@@ -176,6 +178,24 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
       allow_scan_waiver: true,
       effective: FLOOR,
       platform_floor: FLOOR,
+      build_before_approval: true,
+      secret_scan_scope: "files_env_run",
+      verification_mode: "first_build_per_revision",
+      require_tenant_image_verification: false,
+      blocked_runtime_action: "fallback",
+      blocked_runtime_grace_hours: 24,
+      upgrade_when_image_not_ready: "error",
+      revision_rollout: "on_next_start",
+      effective_switches: {
+        verification_mode: "first_build_per_revision",
+        blocked_runtime_action: "fallback",
+        blocked_runtime_grace_hours: 24,
+      },
+      switch_floor: {
+        verification_min_mode: "first_build_per_revision",
+        allow_blocked_runtime_stay: false,
+        blocked_runtime_max_grace_hours: 24,
+      },
     },
     buildSettings: {
       max_concurrent_per_tenant: 1,
@@ -191,9 +211,22 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
       allow_scan_waiver: true,
       scan_min_block_severity: "CRITICAL",
       scan_block_unfixed: false,
+      verification_min_mode: "first_build_per_revision",
+      allow_blocked_runtime_stay: false,
+      blocked_runtime_max_grace_hours: 24,
+      super_admin_tenant_image_access: "full",
+      audit_registry_tokens: false,
+      notify_existing_k8s_warnings: false,
+      node_image_gc: {
+        min_idle_minutes: 60,
+        max_idle_hours: 168,
+        max_cache_gib: 20,
+        rootfs_unreferenced_hours: 24,
+      },
     },
     projectDefaults: {},
     memberImageChoice: {},
+    standardImageChoice: {},
   };
   let seq = 0;
   /** 对项目可选的镜像（与服务端 domain.ImageOption 一致）。 */
@@ -259,21 +292,39 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
     }
     if (/^\/tenants\/[^/]+\/image-policy$/.test(path)) {
       if (req.method() === "PUT") {
-        const b = body() as Omit<PolicyView, "effective" | "platform_floor">;
+        const b = body() as TenantPolicy;
+        // 镜像开关可以省略（保持当前值）；实际执行的开关按平台限制收紧（与服务端 EffectiveImageSwitches 一致的简化版）。
+        const next = { ...state.policy, ...b };
+        const floor = next.switch_floor;
+        const rank = ["never", "first_build_per_revision", "every_build"];
         state.policy = {
-          ...state.policy,
-          ...b,
+          ...next,
           effective: {
             block_severity: b.scan_block_severity,
             block_unfixed: b.scan_block_unfixed,
             allow_waiver: b.allow_scan_waiver,
+          },
+          effective_switches: {
+            verification_mode:
+              rank.indexOf(next.verification_mode) < rank.indexOf(floor.verification_min_mode)
+                ? floor.verification_min_mode
+                : next.verification_mode,
+            blocked_runtime_action:
+              next.blocked_runtime_action === "stay" && floor.allow_blocked_runtime_stay
+                ? "stay"
+                : "fallback",
+            blocked_runtime_grace_hours: Math.min(
+              next.blocked_runtime_grace_hours,
+              floor.blocked_runtime_max_grace_hours,
+            ),
           },
         };
       }
       return json(200, state.policy);
     }
     if (path === "/platform/image-build-settings") {
-      if (req.method() === "PUT") state.buildSettings = body() as BuildSettings;
+      if (req.method() === "PUT")
+        state.buildSettings = { ...state.buildSettings, ...(body() as BuildSettings) };
       return json(200, state.buildSettings);
     }
     if ((m = /^GET \/projects\/([^/:]+)\/images$/.exec(key))) {
@@ -293,6 +344,8 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
             : { source: "standard" },
         member_image_choice: state.memberImageChoice[project] ?? true,
         can_choose: true,
+        standard_image_choice: state.standardImageChoice[project] ?? false,
+        can_choose_standard: true,
       });
     }
     if ((m = /^PATCH \/projects\/([^/:]+)$/.exec(key))) {
@@ -314,6 +367,9 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
       }
       if (typeof b.member_image_choice === "boolean") {
         state.memberImageChoice[project] = b.member_image_choice;
+      }
+      if (typeof b.standard_image_choice === "boolean") {
+        state.standardImageChoice[project] = b.standard_image_choice;
       }
       return route.fallback();
     }

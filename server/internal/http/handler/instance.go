@@ -137,6 +137,7 @@ func (a *API) CreateInstance(ctx context.Context, req gen.CreateInstanceRequestO
 		Name: req.Body.Name, ProjectID: req.Body.ProjectId, InstanceClass: deref(req.Body.InstanceClass),
 		TargetID: deref(req.Body.TargetId), IdempotencyKey: deref(req.Params.IdempotencyKey),
 		SecretIDs: deref(req.Body.SecretIds), OwnerID: deref(req.Body.OwnerId), CustomImageID: deref(req.Body.CustomImageId),
+		UseStandardImage: deref(req.Body.UseStandardImage),
 	})
 	if err != nil {
 		return nil, err
@@ -256,6 +257,9 @@ func instanceDTO(i sqlc.AgentInstance) gen.Instance {
 	if p, err := domain.ParsePendingImage(i.PendingImage); err == nil && p != nil {
 		raw, _ := json.Marshal(p.CustomImageID)
 		out.PendingImage = &gen.PendingInstanceImage{CustomImageId: raw}
+		if p.WhenIdle {
+			out.PendingImage.WhenIdle = &p.WhenIdle
+		}
 	}
 	if w, err := domain.ParseImageWarning(i.ImageWarning); err == nil && w != nil {
 		out.ImageWarning = &gen.InstanceImageWarning{
@@ -466,6 +470,9 @@ func (a *API) UpgradeInstance(ctx context.Context, req gen.UpgradeInstanceReques
 		return nil, err
 	}
 	resp := gen.UpgradeInstanceResponse{Instance: instanceDTO(out.Instance)}
+	if out.WaitingImage {
+		resp.WaitingImage = &out.WaitingImage
+	}
 	if out.Operation == nil {
 		return gen.UpgradeInstance200JSONResponse(resp), nil
 	}

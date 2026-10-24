@@ -62,6 +62,8 @@ function list(over: Partial<ProjectImageList> = {}): ProjectImageList {
     effective_default: { custom_image_id: "cim_java", source: "tenant_default" },
     member_image_choice: true,
     can_choose: true,
+    standard_image_choice: false,
+    can_choose_standard: true,
     ...over,
   };
 }
@@ -157,6 +159,37 @@ it("only sends member choice when the configured default is no longer selectable
   );
 });
 
+it("only sends the standard image choice when it changes", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.projects, "listImages").mockResolvedValue(list());
+  const update = vi
+    .spyOn(api.projects, "update")
+    .mockResolvedValue({ ...PROJECT, standard_image_choice: true });
+  setup();
+  const standard = await screen.findByRole("switch", { name: "允许成员选择平台标准镜像" });
+  expect(standard).not.toBeChecked();
+  expect(screen.queryByText(/需要同时允许成员选择镜像才生效/)).not.toBeInTheDocument();
+  await user.click(standard);
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      path: { project: "prj_web" },
+      body: { standard_image_choice: true },
+    }),
+  );
+});
+
+it("explains that the standard image choice needs member choice", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.projects, "listImages").mockResolvedValue(
+    list({ member_image_choice: false, standard_image_choice: true }),
+  );
+  setup({ ...PROJECT, member_image_choice: false, standard_image_choice: true });
+  expect(await screen.findByText(/需要同时允许成员选择镜像才生效/)).toBeVisible();
+  await user.click(screen.getByRole("switch", { name: "允许成员选择镜像" }));
+  expect(screen.queryByText(/需要同时允许成员选择镜像才生效/)).not.toBeInTheDocument();
+});
+
 it("clears the default and explains why an image cannot be chosen", async () => {
   const user = userEvent.setup();
   vi.spyOn(api.projects, "listImages").mockResolvedValue(
@@ -192,8 +225,7 @@ it("is read-only for callers who cannot manage the project", async () => {
   expect(await screen.findByText("本项目还没有可选的自定义镜像")).toBeVisible();
   expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "新建项目自用镜像" })).not.toBeInTheDocument();
-  expect(screen.getByRole("switch", { name: "允许成员选择镜像" })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  for (const name of ["允许成员选择镜像", "允许成员选择平台标准镜像"]) {
+    expect(screen.getByRole("switch", { name })).toHaveAttribute("aria-disabled", "true");
+  }
 });

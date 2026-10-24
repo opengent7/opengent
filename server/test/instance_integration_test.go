@@ -124,12 +124,14 @@ type fakeNode struct {
 	ensureErrorCode string
 	stopGrace       atomic.Int32
 	// egress 是最近收到的出站策略。
-	egress     atomic.Pointer[tunnelv1.EgressPolicy]
-	mu         sync.Mutex
-	state      map[string]string
-	ensures    map[string]int
-	deletes    map[string]int
-	lastEnsure *tunnelv1.EnsureInstance
+	egress atomic.Pointer[tunnelv1.EgressPolicy]
+	// nodeSettings 是最近收到的节点设置（镜像回收阈值，自定义镜像开关第 78 项）。
+	nodeSettings atomic.Pointer[tunnelv1.NodeSettings]
+	mu           sync.Mutex
+	state        map[string]string
+	ensures      map[string]int
+	deletes      map[string]int
+	lastEnsure   *tunnelv1.EnsureInstance
 	// sandboxRuntimes 非空时覆盖节点上报的沙箱运行时（默认只有 runc）。
 	sandboxRuntimes []string
 }
@@ -141,6 +143,10 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 	)
 	if p := msg.GetEgressPolicy(); p != nil {
 		f.egress.Store(p)
+		return
+	}
+	if ns := msg.GetNodeSettings(); ns != nil {
+		f.nodeSettings.Store(ns)
 		return
 	}
 	f.mu.Lock()

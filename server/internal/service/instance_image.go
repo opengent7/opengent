@@ -105,14 +105,17 @@ type createImageResult struct {
 // resolveCreateImage 按 plan 3.2 的顺序选择镜像，并按 3.3"新建实例"选择构建：平台默认 Runtime 版本上的构建优先，否则取
 // 最新一个仍为 published 且有构建的版本；都没有时 409 IMAGE_NOT_READY。架构按指定机器的节点或平台设置。
 func resolveCreateImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, role string, project sqlc.Project,
-	requested, targetID string, defaultRuntime sqlc.RuntimeVersion,
+	requested string, standard bool, targetID string, defaultRuntime sqlc.RuntimeVersion,
 ) (createImageResult, error) {
 	out := createImageResult{runtimeID: defaultRuntime.ID}
 	defaults, err := q.ListTenantImageDefaults(ctx, sqlc.ListTenantImageDefaultsParams{TenantID: project.TenantID, ProjectID: project.ID})
 	if err != nil {
 		return out, err
 	}
-	req := domain.ImageRequest{ChoiceAllowed: true}
+	req := domain.ImageRequest{ChoiceAllowed: true, Standard: standard}
+	if standard {
+		req.StandardAllowed = authz.CanChooseStandardImage(p, role, defaults.MemberImageChoice, defaults.StandardImageChoice) == nil
+	}
 	if requested != "" {
 		if err := authz.CanChooseCustomImage(p, role, defaults.MemberImageChoice); err != nil {
 			return out, err
@@ -137,6 +140,8 @@ func resolveCreateImage(ctx context.Context, q *sqlc.Queries, p authz.Principal,
 		return out, imageNotSelectable("custom_image_id", nse.ImageID, nse.Reason)
 	case errors.Is(err, domain.ErrImageChoiceDisabled):
 		return out, authz.CanChooseCustomImage(p, role, false)
+	case errors.Is(err, domain.ErrStandardImageChoiceDisabled):
+		return out, authz.CanChooseStandardImage(p, role, defaults.MemberImageChoice, defaults.StandardImageChoice)
 	case err != nil:
 		return out, err
 	}
@@ -284,50 +289,61 @@ type UpgradeInput struct {
 	CustomImageID    string
 }
 
-// upgradeImage 校验 :upgrade 的目标镜像并解析构建：自定义镜像必须在目标 Runtime 版本上有可用构建（否则 409
-// IMAGE_NOT_READY）。返回目标镜像 ID（空为标准镜像）与是否与当前完全相同（同一构建）。
-func upgradeImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, inst sqlc.AgentInstance, in UpgradeInput, rv sqlc.RuntimeVersion) (string, bool, error) {
+// upgradeTarget 是 :upgrade 解析出的目标镜像。
+type upgradeTarget struct {
+	// imageID 是目标镜像（空为标准镜像）；same 表示与当前完全相同（同一 Runtime 与构建）。
+	imageID string
+	same    bool
+	// ready 为假表示自定义镜像在目标 Runtime 版本上还没有可用构建（img 与 platform 用于报错或排队构建）。
+	ready    bool
+	img      sqlc.CustomImage
+	platform string
+}
+
+// upgradeImage 校验 :upgrade 的目标镜像并解析构建。自定义镜像在目标 Runtime 版本上没有可用构建时 ready 为假，由调用方按
+// 租户策略 upgrade_when_image_not_ready（第 76 项）返回 IMAGE_NOT_READY 或记为待生效并排队构建。
+func upgradeImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, inst sqlc.AgentInstance, in UpgradeInput, rv sqlc.RuntimeVersion) (upgradeTarget, error) {
 	target := inst.CustomImageID.String
 	if in.SetImage {
 		target = in.CustomImageID
 		if target != "" && target != inst.CustomImageID.String {
 			role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: p.UserID})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return "", false, err
+				return upgradeTarget{}, err
 			}
 			project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
 			if err != nil {
-				return "", false, err
+				return upgradeTarget{}, err
 			}
 			if err := authz.CanChooseCustomImage(p, role, project.MemberImageChoice); err != nil {
 				// 所有者能操作自己的实例，但项目不允许成员选择时只有管理员能换到其他镜像。
 				if errs.From(err).Code == errs.CodeNotFound {
-					return "", false, errs.New(errs.CodePermissionDenied, "the project does not allow members to choose an image").
+					return upgradeTarget{}, errs.New(errs.CodePermissionDenied, "the project does not allow members to choose an image").
 						WithDetails(map[string]any{"field": "custom_image_id", "reason": domain.ImageChoiceBlocked})
 				}
-				return "", false, err
+				return upgradeTarget{}, err
 			}
 			if _, err := loadSelectableImage(ctx, q, p, inst.TenantID, inst.ProjectID, target, "custom_image_id"); err != nil {
-				return "", false, err
+				return upgradeTarget{}, err
 			}
 		}
 	}
 	if target == "" {
-		return "", !inst.CustomImageID.Valid && rv.ID == inst.RuntimeVersionID, nil
+		return upgradeTarget{same: !inst.CustomImageID.Valid && rv.ID == inst.RuntimeVersionID, ready: true}, nil
 	}
 	img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: inst.TenantID, ID: target})
 	if err != nil {
-		return "", false, err
+		return upgradeTarget{}, err
 	}
 	build, platform, ok, err := lifecycle.ImageBuildFor(ctx, q, inst, img, rv.ID)
 	if err != nil {
-		return "", false, err
+		return upgradeTarget{}, err
 	}
-	if !ok {
-		return "", false, imageNotReady(ctx, q, img, rv.ID, platform)
+	out := upgradeTarget{imageID: target, ready: ok, img: img, platform: platform}
+	if ok {
+		out.same = rv.ID == inst.RuntimeVersionID && inst.CustomImageBuildID.Valid && inst.CustomImageBuildID.String == build.BuildID
 	}
-	same := rv.ID == inst.RuntimeVersionID && inst.CustomImageBuildID.Valid && inst.CustomImageBuildID.String == build.BuildID
-	return target, same, nil
+	return out, nil
 }
 
 // ---------- 成员可选的镜像 ----------
@@ -342,6 +358,8 @@ type ProjectImages struct {
 	MemberImageChoice                 bool
 	// CanChoose 表示调用者能在创建实例时显式选择镜像。
 	CanChoose bool
+	// StandardImageChoice 是项目是否允许成员显式选择平台标准镜像；CanChooseStandard 表示调用者能否这样选择（第 77 项）。
+	StandardImageChoice, CanChooseStandard bool
 }
 
 // ListProjectImages 返回项目中可选的镜像（已发布、未弃用、对项目可用）与默认镜像（plan 第八节 listProjectImages）。
@@ -387,6 +405,8 @@ func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID st
 		}
 		out.EffectiveDefault, out.EffectiveSource = sel.ImageID, sel.Source
 		out.CanChoose = authz.CanChooseCustomImage(a.p, a.roles[project.ID], defaults.MemberImageChoice) == nil
+		out.StandardImageChoice = defaults.StandardImageChoice
+		out.CanChooseStandard = authz.CanChooseStandardImage(a.p, a.roles[project.ID], defaults.MemberImageChoice, defaults.StandardImageChoice) == nil
 		return nil
 	})
 	if err != nil {
@@ -450,7 +470,16 @@ func (s *RuntimeRolloutService) imageDecision(ctx context.Context, q *sqlc.Queri
 		// 没有已发布修订的镜像（例如镜像验证实例）不能重建：只能等待（拉黑时回退）。
 		st.LatestStatus = domain.BuildFailed
 	}
-	action, reason = domain.DecideImageUpgrade(st, s.buildEnabled, blocked, waitingSince, now)
+	var policy domain.BlockedImagePolicy
+	if blocked {
+		// Runtime 被拉黑时的处理与等待时长是租户开关（第 41 项，叠加平台限制）。
+		_, switches, err := tenantImageSwitches(ctx, q, inst.TenantID)
+		if err != nil {
+			return "", "", err
+		}
+		policy = switches.BlockedPolicy()
+	}
+	action, reason = domain.DecideImageUpgrade(st, s.buildEnabled, blocked, policy, waitingSince, now)
 	if action == domain.ImageActionQueue {
 		rv, err := q.GetRuntimeVersion(ctx, runtimeID)
 		if err != nil {

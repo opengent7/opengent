@@ -95,7 +95,7 @@ func CheckImagePolicyFloor(platform ImageBuildSettings, tenant ImagePolicy) []Po
 	if !floor.AllowWaiver && tenant.AllowScanWaiver {
 		out = append(out, PolicyFloorViolation{Field: "allow_scan_waiver", Floor: false})
 	}
-	return out
+	return append(out, checkSwitchFloor(platform, tenant)...)
 }
 
 // Vulnerability 是扫描报告中的一条漏洞（构建机解析 Trivy 报告后上报的固定字段）。
@@ -239,9 +239,18 @@ const (
 	VerificationFailed  = "failed"
 )
 
-// VerificationRequired 报告扫描通过（或已豁免）的构建是否需要在线验证（第 42 项）：Runtime 发布或拉黑触发的自动重建只做
-// 结构检查与冒烟；修订已有通过验证的构建时不再验证；其余（修订的首个手动、修订触发或重新扫描的构建）需要验证。
-func VerificationRequired(trigger string, revisionVerified bool) bool {
+// VerificationRequired 报告扫描通过（或已豁免）的构建是否需要在线验证（第 42 项，mode 是叠加平台下限后的频率）：
+//   - first_build_per_revision（默认）：Runtime 发布或拉黑触发的自动重建只做结构检查与冒烟；修订已有通过验证的构建时不再
+//     验证；其余（修订的首个手动、修订触发或重新扫描的构建）需要验证；
+//   - every_build：每个构建都验证（包括自动重建与重新扫描）；
+//   - never：都不做在线验证（结构检查、冒烟与扫描照常）。
+func VerificationRequired(mode, trigger string, revisionVerified bool) bool {
+	switch mode {
+	case VerificationModeNever:
+		return false
+	case VerificationModeEveryBuild:
+		return true
+	}
 	if trigger == BuildTriggerRuntimePublished || trigger == BuildTriggerRuntimeBlocked {
 		return false
 	}

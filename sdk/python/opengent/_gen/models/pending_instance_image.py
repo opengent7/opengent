@@ -27,9 +27,11 @@ class PendingInstanceImage:
 
         Attributes:
             custom_image_id (Union[None, str]): 目标自定义镜像；null 表示换回平台标准镜像
+            when_idle (Union[Unset, bool]): 修订以 `when_idle` 发布（第 78 项）：运行中的实例在构建就绪且空闲时由平台重启生效；省略表示下次启动时生效
      """
 
     custom_image_id: Union[None, str]
+    when_idle: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -40,12 +42,16 @@ class PendingInstanceImage:
         custom_image_id: Union[None, str]
         custom_image_id = self.custom_image_id
 
+        when_idle = self.when_idle
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
             "custom_image_id": custom_image_id,
         })
+        if when_idle is not UNSET:
+            field_dict["when_idle"] = when_idle
 
         return field_dict
 
@@ -62,8 +68,11 @@ class PendingInstanceImage:
         custom_image_id = _parse_custom_image_id(d.pop("custom_image_id"))
 
 
+        when_idle = d.pop("when_idle", UNSET)
+
         pending_instance_image = cls(
             custom_image_id=custom_image_id,
+            when_idle=when_idle,
         )
 
 

@@ -94,7 +94,9 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, ImageBuildSettings]]:
     """ 修改镜像构建设置
 
-     超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+    省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+    更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -130,7 +132,9 @@ def sync(
 ) -> Optional[Union[ErrorBody, ImageBuildSettings]]:
     """ 修改镜像构建设置
 
-     超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+    省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+    更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -161,7 +165,9 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, ImageBuildSettings]]:
     """ 修改镜像构建设置
 
-     超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+    省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+    更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -197,7 +203,9 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, ImageBuildSettings]]:
     """ 修改镜像构建设置
 
-     超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+    省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+    更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.

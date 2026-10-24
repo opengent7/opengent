@@ -158,6 +158,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	case *tunnelv1.ControlMessage_CancelImageBuild:
 		a.cancelBuild(m.CancelImageBuild.GetBuildId(), m.CancelImageBuild.GetReason())
 		return
+	case *tunnelv1.ControlMessage_NodeSettings:
+		// 节点设置（镜像回收阈值）只用于 Docker / SSH 节点：K8s 节点的镜像由 kubelet 回收。
+		a.logger.Debug("node settings ignored on kubernetes", "version", m.NodeSettings.GetVersion())
+		return
 	case *tunnelv1.ControlMessage_EgressPolicy:
 		if a.egressPolicy == nil {
 			a.logger.Debug("egress policy ignored: the egress proxy is not enabled", "version", m.EgressPolicy.GetVersion())

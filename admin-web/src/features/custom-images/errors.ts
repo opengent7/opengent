@@ -20,11 +20,26 @@ export type ImageErrorContext =
   | "policy";
 
 /**
- * 自定义镜像页面的错误文案：按操作与错误码取 customImages:errors.<context>.<CODE>，没有专门文案时用通用的错误码文案
- * （AGENTS.md §4.6，只按 code 与 details 判断，不解析 message）。
+ * 带 `details.reason` 的拒绝原因（与操作无关）：审批前不能构建（第 50 项）、成员不能选择标准镜像（第 77 项）、超级管理员只读
+ * （第 64 项）。没有登记的原因返回 undefined。
+ */
+export function imageReasonMessage(err: unknown): string | undefined {
+  if (!isApiError(err)) return undefined;
+  const reason = err.details.reason;
+  if (typeof reason !== "string" || reason === "") return undefined;
+  const key = `customImages:errors.reasons.${reason}`;
+  return i18n.exists(key) ? String(i18n.t(key as never)) : undefined;
+}
+
+/**
+ * 自定义镜像页面的错误文案：先按 `details.reason`（imageReasonMessage），再按操作与错误码取
+ * customImages:errors.<context>.<CODE>，没有专门文案时用通用的错误码文案（AGENTS.md §4.6，只按 code 与 details 判断，
+ * 不解析 message）。
  */
 export function imageErrorMessage(err: unknown, context: ImageErrorContext): string {
   if (!isApiError(err)) return errorMessage(err);
+  const reason = imageReasonMessage(err);
+  if (reason) return reason;
   const key = `customImages:errors.${context}.${err.code}`;
   if (!i18n.exists(key)) return errorMessage(err);
   const instances = err.details.instances;
@@ -67,6 +82,8 @@ const UNSELECTABLE_REASONS = ["not_published", "deprecated", "not_available_to_p
  * 其余按错误码的通用文案。
  */
 export function defaultImageErrorMessage(err: unknown): string {
+  const reason = imageReasonMessage(err);
+  if (reason) return reason;
   if (isApiError(err, "INVALID_ARGUMENT")) {
     const reason = err.details.reason;
     if ((UNSELECTABLE_REASONS as readonly unknown[]).includes(reason)) {

@@ -66,6 +66,26 @@ func TestSelectInstanceImage(t *testing.T) {
 			req:  ImageRequest{Explicit: ok("cim_a"), ChoiceAllowed: true},
 			want: ImageSelection{ImageID: "cim_a", Source: ImageSourceMember},
 		},
+		// 显式选择平台标准镜像（第 77 项）。
+		{
+			name: "standard image when a default exists and the choice is not allowed", wantErr: ErrStandardImageChoiceDisabled,
+			req: ImageRequest{Standard: true, ProjectDefault: ok("cim_p")},
+		},
+		{
+			name: "standard image when a default exists and the choice is allowed",
+			req:  ImageRequest{Standard: true, StandardAllowed: true, ProjectDefault: ok("cim_p"), TenantDefault: ok("cim_t")},
+			want: ImageSelection{Source: ImageSourceMemberStandard},
+		},
+		{
+			name: "standard image without any default is always allowed",
+			req:  ImageRequest{Standard: true},
+			want: ImageSelection{Source: ImageSourceStandard},
+		},
+		{
+			name: "standard image when the only default is unusable is always allowed",
+			req:  ImageRequest{Standard: true, TenantDefault: deprecated},
+			want: ImageSelection{Source: ImageSourceStandard, Skipped: []SkippedImage{{ImageSourceTenant, "cim_dep", ImageIsDeprecated}}},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -260,7 +280,44 @@ func TestDecideImageUpgrade(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			action, reason := DecideImageUpgrade(tc.st, tc.service, tc.block, tc.since, now)
+			action, reason := DecideImageUpgrade(tc.st, tc.service, tc.block, BlockedImagePolicy{}, tc.since, now)
+			if action != tc.action || reason != tc.reason {
+				t.Fatalf("got %s/%s, want %s/%s", action, reason, tc.action, tc.reason)
+			}
+		})
+	}
+}
+
+// TestDecideImageUpgradeBlockedPolicy 覆盖第 41 项开关的两个取值与等待时长：fallback（默认）按等待时长回退，stay 一律等待
+// 到构建就绪；非拉黑的发布计划不受影响。
+func TestDecideImageUpgradeBlockedPolicy(t *testing.T) {
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+	stay := BlockedImagePolicy{Stay: true, Grace: 24 * time.Hour}
+	short := BlockedImagePolicy{Grace: 2 * time.Hour}
+	long := BlockedImagePolicy{Grace: 72 * time.Hour}
+	tests := []struct {
+		name           string
+		st             ImageBuildState
+		service, block bool
+		policy         BlockedImagePolicy
+		since          time.Time
+		action, reason string
+	}{
+		{name: "fallback: 3h with 2h grace times out", service: true, block: true, policy: short, since: now.Add(-3 * time.Hour), action: ImageActionFallback, reason: FallbackBuildTimeout},
+		{name: "fallback: 1h with 2h grace queues", service: true, block: true, policy: short, since: now.Add(-time.Hour), action: ImageActionQueue},
+		{name: "fallback: 30h with 72h grace still waits", st: ImageBuildState{LatestStatus: BuildBuilding}, service: true, block: true, policy: long, since: now.Add(-30 * time.Hour), action: ImageActionWait},
+		{name: "fallback: 73h with 72h grace times out", st: ImageBuildState{LatestStatus: BuildBuilding}, service: true, block: true, policy: long, since: now.Add(-73 * time.Hour), action: ImageActionFallback, reason: FallbackBuildTimeout},
+		{name: "fallback: failed build falls back at once", st: ImageBuildState{LatestStatus: BuildFailed}, service: true, block: true, policy: long, since: now, action: ImageActionFallback, reason: FallbackBuildFailed},
+		{name: "stay: failed build waits", st: ImageBuildState{LatestStatus: BuildFailed}, service: true, block: true, policy: stay, since: now.Add(-100 * time.Hour), action: ImageActionWait},
+		{name: "stay: timeout waits", st: ImageBuildState{LatestStatus: BuildBuilding}, service: true, block: true, policy: stay, since: now.Add(-100 * time.Hour), action: ImageActionWait},
+		{name: "stay: no build service waits", block: true, policy: stay, since: now, action: ImageActionWait},
+		{name: "stay: no build queues", service: true, block: true, policy: stay, since: now, action: ImageActionQueue},
+		{name: "stay: ready continues", st: ImageBuildState{Ready: true}, block: true, policy: stay, since: now, action: ImageActionReady},
+		{name: "not blocked: stay irrelevant", st: ImageBuildState{LatestStatus: BuildFailed}, service: true, policy: stay, action: ImageActionWait},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			action, reason := DecideImageUpgrade(tc.st, tc.service, tc.block, tc.policy, tc.since, now)
 			if action != tc.action || reason != tc.reason {
 				t.Fatalf("got %s/%s, want %s/%s", action, reason, tc.action, tc.reason)
 			}

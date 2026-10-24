@@ -343,25 +343,31 @@ RETURNING *;
 SELECT * FROM custom_images WHERE auto_rebuild AND published_revision IS NOT NULL ORDER BY tenant_id, id;
 
 -- name: MarkImageInstancesForRevision :execrows
--- 修订发布后，使用该镜像的实例在下次启动时换到新修订的构建（plan 3.3"修订变更"，on-next-start）。已有待生效镜像变更的
--- 实例与镜像验证实例不变。
-UPDATE agent_instances i SET pending_image = jsonb_build_object('custom_image_id', i.custom_image_id), updated_at = now()
+-- 修订发布后，使用该镜像的实例在下次启动时换到新修订的构建（plan 3.3"修订变更"，on-next-start）；when_idle 为真时（第 78 项）
+-- 待生效标记带 when_idle，运行中的实例在构建就绪且空闲时由发布计划的周期任务重启生效。已有待生效镜像变更的实例与镜像验证
+-- 实例不变。
+UPDATE agent_instances i
+SET pending_image = jsonb_build_object('custom_image_id', i.custom_image_id)
+                    || CASE WHEN sqlc.arg('when_idle')::boolean THEN '{"when_idle": true}'::jsonb ELSE '{}'::jsonb END,
+    updated_at = now()
 WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.custom_image_id = sqlc.arg('custom_image_id') AND i.pending_image IS NULL
   AND i.state <> 'purged'
   AND NOT EXISTS (SELECT 1 FROM runtime_verifications v WHERE v.tenant_id = i.tenant_id AND v.instance_id = i.id);
 
 -- name: ListTenantImageDefaults :one
--- 租户默认镜像与项目的默认镜像、成员是否可选（创建实例时解析）。
-SELECT t.default_custom_image_id AS tenant_default, p.default_custom_image_id AS project_default, p.member_image_choice
+-- 租户默认镜像与项目的默认镜像、成员是否可选、成员能否显式选择标准镜像（创建实例时解析）。
+SELECT t.default_custom_image_id AS tenant_default, p.default_custom_image_id AS project_default, p.member_image_choice,
+       p.standard_image_choice
 FROM tenants t JOIN projects p ON p.tenant_id = t.id
 WHERE t.id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('project_id');
 
 -- name: SetProjectImageSettings :one
--- 项目默认镜像与是否允许成员选择（set_default 为假时不改默认镜像）。
+-- 项目默认镜像、是否允许成员选择与选择标准镜像（set_default 为假时不改默认镜像）。
 UPDATE projects
 SET default_custom_image_id = CASE WHEN sqlc.arg('set_default')::boolean THEN sqlc.narg('default_custom_image_id')::text
                                    ELSE default_custom_image_id END,
     member_image_choice = coalesce(sqlc.narg('member_image_choice'), member_image_choice),
+    standard_image_choice = coalesce(sqlc.narg('standard_image_choice'), standard_image_choice),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
@@ -404,3 +410,10 @@ WHERE (sqlc.narg('statuses')::text[] IS NULL OR b.status = ANY(sqlc.narg('status
        OR (b.created_at, b.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
 ORDER BY b.created_at DESC, b.id DESC
 LIMIT sqlc.arg('page_limit');
+
+-- name: ListWhenIdleImageInstances :many
+-- 平台作用域：带 when_idle 待生效镜像变更的运行中实例（修订发布的 when_idle，第 78 项），按 ID 分页。
+SELECT i.* FROM agent_instances i
+WHERE (i.tenant_id = sqlc.arg('tenant_id') OR app_platform_scope()) AND i.state = 'running'
+  AND i.pending_image IS NOT NULL AND (i.pending_image ->> 'when_idle')::boolean IS TRUE
+  AND i.id > sqlc.arg('after_id') ORDER BY i.id LIMIT sqlc.arg('max_rows');

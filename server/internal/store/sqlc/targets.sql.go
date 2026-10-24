@@ -383,7 +383,7 @@ func (q *Queries) DeleteTargetNode(ctx context.Context, arg DeleteTargetNodePara
 }
 
 const getInstanceNode = `-- name: GetInstanceNode :one
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster FROM target_nodes n
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash FROM target_nodes n
 JOIN agent_instances i ON i.node_id = n.id AND i.target_id = n.target_id
 WHERE i.tenant_id = $1 AND i.id = $2
 `
@@ -425,12 +425,13 @@ func (q *Queries) GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams
 		&i.FirewallSequence,
 		&i.FirewallStatus,
 		&i.Cluster,
+		&i.NodeSettingsHash,
 	)
 	return i, err
 }
 
 const getNodeByID = `-- name: GetNodeByID :one
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster FROM target_nodes WHERE id = $1
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash FROM target_nodes WHERE id = $1
 `
 
 // 平台作用域内调用（隧道连接只知道节点 ID）。
@@ -465,6 +466,7 @@ func (q *Queries) GetNodeByID(ctx context.Context, id string) (TargetNode, error
 		&i.FirewallSequence,
 		&i.FirewallStatus,
 		&i.Cluster,
+		&i.NodeSettingsHash,
 	)
 	return i, err
 }
@@ -584,7 +586,7 @@ func (q *Queries) GetTargetK8sCredentialForUpdate(ctx context.Context, arg GetTa
 }
 
 const getTargetNode = `-- name: GetTargetNode :one
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3 FOR UPDATE
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3 FOR UPDATE
 `
 
 type GetTargetNodeParams struct {
@@ -624,6 +626,7 @@ func (q *Queries) GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (T
 		&i.FirewallSequence,
 		&i.FirewallStatus,
 		&i.Cluster,
+		&i.NodeSettingsHash,
 	)
 	return i, err
 }
@@ -920,8 +923,39 @@ func (q *Queries) ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow
 	return items, nil
 }
 
+const listNodeSettingsNodes = `-- name: ListNodeSettingsNodes :many
+SELECT id, tenant_id, node_settings_hash FROM target_nodes WHERE last_heartbeat_at > $1
+`
+
+type ListNodeSettingsNodesRow struct {
+	ID               string
+	TenantID         string
+	NodeSettingsHash string
+}
+
+// 需要下发节点设置（镜像回收阈值，第 78 项）的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
+func (q *Queries) ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error) {
+	rows, err := q.db.Query(ctx, listNodeSettingsNodes, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNodeSettingsNodesRow{}
+	for rows.Next() {
+		var i ListNodeSettingsNodesRow
+		if err := rows.Scan(&i.ID, &i.TenantID, &i.NodeSettingsHash); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNodesForTargets = `-- name: ListNodesForTargets :many
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster FROM target_nodes WHERE tenant_id = $1 AND target_id = ANY($2::text[])
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash FROM target_nodes WHERE tenant_id = $1 AND target_id = ANY($2::text[])
 `
 
 type ListNodesForTargetsParams struct {
@@ -966,6 +1000,7 @@ func (q *Queries) ListNodesForTargets(ctx context.Context, arg ListNodesForTarge
 			&i.FirewallSequence,
 			&i.FirewallStatus,
 			&i.Cluster,
+			&i.NodeSettingsHash,
 		); err != nil {
 			return nil, err
 		}
@@ -1332,7 +1367,7 @@ func (q *Queries) ListTargetAssignments(ctx context.Context, arg ListTargetAssig
 }
 
 const listTargetNodes = `-- name: ListTargetNodes :many
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id
 `
 
 type ListTargetNodesParams struct {
@@ -1377,6 +1412,7 @@ func (q *Queries) ListTargetNodes(ctx context.Context, arg ListTargetNodesParams
 			&i.FirewallSequence,
 			&i.FirewallStatus,
 			&i.Cluster,
+			&i.NodeSettingsHash,
 		); err != nil {
 			return nil, err
 		}
@@ -1647,7 +1683,7 @@ func (q *Queries) RecordTargetK8sCredentialCheck(ctx context.Context, arg Record
 const setNodeScheduling = `-- name: SetNodeScheduling :one
 UPDATE target_nodes SET cordoned = $4, draining = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2 AND id = $3
-RETURNING id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster
+RETURNING id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash
 `
 
 type SetNodeSchedulingParams struct {
@@ -1695,8 +1731,24 @@ func (q *Queries) SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingPa
 		&i.FirewallSequence,
 		&i.FirewallStatus,
 		&i.Cluster,
+		&i.NodeSettingsHash,
 	)
 	return i, err
+}
+
+const setNodeSettingsHash = `-- name: SetNodeSettingsHash :exec
+UPDATE target_nodes SET node_settings_hash = $3 WHERE tenant_id = $1 AND id = $2
+`
+
+type SetNodeSettingsHashParams struct {
+	TenantID         string
+	ID               string
+	NodeSettingsHash string
+}
+
+func (q *Queries) SetNodeSettingsHash(ctx context.Context, arg SetNodeSettingsHashParams) error {
+	_, err := q.db.Exec(ctx, setNodeSettingsHash, arg.TenantID, arg.ID, arg.NodeSettingsHash)
+	return err
 }
 
 const setTargetBuildRole = `-- name: SetTargetBuildRole :one
@@ -2072,7 +2124,7 @@ UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12,
     cluster = $13,
-    egress_policy_hash = '', firewall_healthy = false, firewall_status = 'unknown', firewall_sequence = 0,
+    egress_policy_hash = '', node_settings_hash = '', firewall_healthy = false, firewall_status = 'unknown', firewall_sequence = 0,
     updated_at = now()
 WHERE id = $1
 `

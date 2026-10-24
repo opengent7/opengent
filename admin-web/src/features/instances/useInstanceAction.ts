@@ -115,7 +115,19 @@ export function useInstanceAction(tenant: string) {
     } finally {
       void refresh();
     }
-    const op = (result as { operation?: { id: string; status: string } } | undefined)?.operation;
+    const res = result as
+      | { operation?: { id: string; status: string }; waiting_image?: boolean }
+      | undefined;
+    const op = res?.operation;
+    // 租户镜像策略 upgrade_when_image_not_ready=wait（第 76 项）：镜像在目标版本上的构建就绪后，变更在下次启动时生效。
+    if (action === "upgrade" && res?.waiting_image) {
+      toast.add({
+        type: "info",
+        title: t("upgrade.waitingImage"),
+        description: t("upgrade.waitingImageHelp"),
+      });
+      return;
+    }
     if (!op || op.status === "succeeded") {
       toast.add({
         type: "success",

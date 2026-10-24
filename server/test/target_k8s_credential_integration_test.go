@@ -288,6 +288,30 @@ func TestTargetK8sCredentialWarnings(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.super), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	// 第 88 项：构建服务由关闭变为开启时，对已存在的告警补发一次通知。默认不补发；平台设置开启后补发一次，同一状态重复启动
+	// 不再补发。
+	preserveImageBuildSettings(t)
+	record := func(on bool) int {
+		t.Helper()
+		n, err := built.Targets.RecordImageBuildService(context.Background(), on)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	record(false)
+	if n := record(true); n != 0 || notified() != 1 {
+		t.Fatalf("default must not notify existing warnings: %d, notifications %d", n, notified())
+	}
+	record(false)
+	expect(t, setImageBuildSwitches(t, c, w.super, map[string]any{"notify_existing_k8s_warnings": true}), http.StatusOK, "")
+	if n := record(true); n < 1 || notified() != 2 || auditCount(t, "notifyExistingK8sCredentialWarning", target, "success") != 1 {
+		t.Fatalf("existing warning not notified once: %d, notifications %d", n, notified())
+	}
+	if n := record(true); n != 0 || notified() != 2 {
+		t.Fatalf("an unchanged build service state must not notify again: %d", n)
+	}
+
 	// 补齐权限后重新校验：告警消失。
 	tunnelSecret.Store(true)
 	v = c.do(http.MethodPost, "/targets/"+target+"/k8s-credential:verify", nil, bearer(w.adminA), h)

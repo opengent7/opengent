@@ -88,7 +88,7 @@ type PlatformService interface {
 	Settings(ctx context.Context) (*service.SystemSettings, error)
 	UpdateSettings(ctx context.Context, in service.SystemSettingsUpdate) (*service.SystemSettings, error)
 	GetImageBuildSettings(ctx context.Context) (domain.ImageBuildSettings, error)
-	UpdateImageBuildSettings(ctx context.Context, in domain.ImageBuildSettings) (domain.ImageBuildSettings, error)
+	UpdateImageBuildSettings(ctx context.Context, apply func(*domain.ImageBuildSettings)) (domain.ImageBuildSettings, error)
 	GetRelaySettings(ctx context.Context) (service.RelaySettingsView, error)
 	UpdateRelaySettings(ctx context.Context, in domain.RelaySettings) (service.RelaySettingsView, error)
 	ListRelayCertRenewals(ctx context.Context, openOnly bool, pageSize int, pageToken string) (*service.RelayCertRenewalPage, error)

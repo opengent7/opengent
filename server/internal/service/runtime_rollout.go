@@ -285,6 +285,10 @@ func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error 
 	if err := s.notifyFailedAutoBuilds(ctx, now); err != nil {
 		return err
 	}
+	// 修订发布的 when_idle（第 78 项）与发布计划共用空闲判断与重启路径。
+	if err := s.sweepWhenIdleImages(ctx, now); err != nil {
+		return err
+	}
 	var r sqlc.RuntimeRollout
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error

@@ -257,6 +257,8 @@
     "empty": "暂无已发布的 Runtime 版本",
     "pending": "待生效：{version}",
     "nextStart": "将在下次启动时生效",
+    "waitingImage": "镜像就绪后生效",
+    "waitingImageHelp": "镜像在目标版本上的构建尚未就绪，已排队构建；就绪后在下次启动时生效，运行中的实例不会重启。",
     "confirmRunning": "将 {name} 升级到 Runtime {version} 并立即重启？",
     "confirmNextStart": "将 {name} 升级到 Runtime {version}？将在下次启动时生效。"
   },

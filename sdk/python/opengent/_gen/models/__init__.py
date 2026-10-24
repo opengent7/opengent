@@ -232,6 +232,21 @@ from .image_build_settings_platforms_item import ImageBuildSettingsPlatformsItem
 from .image_build_settings_scan_min_block_severity import (
     ImageBuildSettingsScanMinBlockSeverity,
 )
+from .image_build_settings_super_admin_tenant_image_access import (
+    ImageBuildSettingsSuperAdminTenantImageAccess,
+)
+from .image_build_settings_verification_min_mode import (
+    ImageBuildSettingsVerificationMinMode,
+)
+from .image_policy_switch_floor import ImagePolicySwitchFloor
+from .image_policy_switch_floor_verification_min_mode import (
+    ImagePolicySwitchFloorVerificationMinMode,
+)
+from .image_policy_switches import ImagePolicySwitches
+from .image_policy_switches_blocked_runtime_action import (
+    ImagePolicySwitchesBlockedRuntimeAction,
+)
+from .image_policy_switches_verification_mode import ImagePolicySwitchesVerificationMode
 from .instance import Instance
 from .instance_capability import InstanceCapability
 from .instance_capability_list import InstanceCapabilityList
@@ -451,6 +466,7 @@ from .native_authorization_request_code_challenge_method import (
 from .native_token_request import NativeTokenRequest
 from .node import Node
 from .node_firewall_status import NodeFirewallStatus
+from .node_image_gc_settings import NodeImageGCSettings
 from .node_resources import NodeResources
 from .node_status import NodeStatus
 from .notification import Notification
@@ -513,6 +529,7 @@ from .public_branding_default_locale import PublicBrandingDefaultLocale
 from .publish_agent_version_request import PublishAgentVersionRequest
 from .publish_agent_version_request_channel import PublishAgentVersionRequestChannel
 from .publish_custom_image_request import PublishCustomImageRequest
+from .publish_custom_image_request_rollout import PublishCustomImageRequestRollout
 from .publish_model_route_group_request import PublishModelRouteGroupRequest
 from .publish_model_route_group_response import PublishModelRouteGroupResponse
 from .quota_limits import QuotaLimits
@@ -656,10 +673,34 @@ from .tenant_default_locale import TenantDefaultLocale
 from .tenant_domain import TenantDomain
 from .tenant_domain_status import TenantDomainStatus
 from .tenant_image_policy import TenantImagePolicy
+from .tenant_image_policy_blocked_runtime_action import (
+    TenantImagePolicyBlockedRuntimeAction,
+)
+from .tenant_image_policy_revision_rollout import TenantImagePolicyRevisionRollout
 from .tenant_image_policy_scan_block_severity import TenantImagePolicyScanBlockSeverity
+from .tenant_image_policy_secret_scan_scope import TenantImagePolicySecretScanScope
+from .tenant_image_policy_upgrade_when_image_not_ready import (
+    TenantImagePolicyUpgradeWhenImageNotReady,
+)
+from .tenant_image_policy_verification_mode import TenantImagePolicyVerificationMode
 from .tenant_image_policy_view import TenantImagePolicyView
+from .tenant_image_policy_view_blocked_runtime_action import (
+    TenantImagePolicyViewBlockedRuntimeAction,
+)
+from .tenant_image_policy_view_revision_rollout import (
+    TenantImagePolicyViewRevisionRollout,
+)
 from .tenant_image_policy_view_scan_block_severity import (
     TenantImagePolicyViewScanBlockSeverity,
+)
+from .tenant_image_policy_view_secret_scan_scope import (
+    TenantImagePolicyViewSecretScanScope,
+)
+from .tenant_image_policy_view_upgrade_when_image_not_ready import (
+    TenantImagePolicyViewUpgradeWhenImageNotReady,
+)
+from .tenant_image_policy_view_verification_mode import (
+    TenantImagePolicyViewVerificationMode,
 )
 from .tenant_image_quota import TenantImageQuota
 from .tenant_list import TenantList
@@ -970,6 +1011,13 @@ __all__ = (
     "ImageBuildSettings",
     "ImageBuildSettingsPlatformsItem",
     "ImageBuildSettingsScanMinBlockSeverity",
+    "ImageBuildSettingsSuperAdminTenantImageAccess",
+    "ImageBuildSettingsVerificationMinMode",
+    "ImagePolicySwitches",
+    "ImagePolicySwitchesBlockedRuntimeAction",
+    "ImagePolicySwitchesVerificationMode",
+    "ImagePolicySwitchFloor",
+    "ImagePolicySwitchFloorVerificationMinMode",
     "Instance",
     "InstanceCapability",
     "InstanceCapabilityList",
@@ -1159,6 +1207,7 @@ __all__ = (
     "NativeTokenRequest",
     "Node",
     "NodeFirewallStatus",
+    "NodeImageGCSettings",
     "NodeResources",
     "NodeStatus",
     "Notification",
@@ -1217,6 +1266,7 @@ __all__ = (
     "PublishAgentVersionRequest",
     "PublishAgentVersionRequestChannel",
     "PublishCustomImageRequest",
+    "PublishCustomImageRequestRollout",
     "PublishModelRouteGroupRequest",
     "PublishModelRouteGroupResponse",
     "QuotaLimits",
@@ -1358,9 +1408,19 @@ __all__ = (
     "TenantDomain",
     "TenantDomainStatus",
     "TenantImagePolicy",
+    "TenantImagePolicyBlockedRuntimeAction",
+    "TenantImagePolicyRevisionRollout",
     "TenantImagePolicyScanBlockSeverity",
+    "TenantImagePolicySecretScanScope",
+    "TenantImagePolicyUpgradeWhenImageNotReady",
+    "TenantImagePolicyVerificationMode",
     "TenantImagePolicyView",
+    "TenantImagePolicyViewBlockedRuntimeAction",
+    "TenantImagePolicyViewRevisionRollout",
     "TenantImagePolicyViewScanBlockSeverity",
+    "TenantImagePolicyViewSecretScanScope",
+    "TenantImagePolicyViewUpgradeWhenImageNotReady",
+    "TenantImagePolicyViewVerificationMode",
     "TenantImageQuota",
     "TenantList",
     "TenantMember",

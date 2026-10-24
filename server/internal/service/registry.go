@@ -126,6 +126,10 @@ func (s *RegistryService) IssueToken(ctx context.Context, in RegistryTokenReques
 		return nil, errRegistryAuth
 	}
 	now := s.clk.Now()
+	var (
+		auditIssue bool
+		targetID   string
+	)
 	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		robot, err := q.GetRegistryRobot(ctx, sqlc.GetRegistryRobotParams{TenantID: tenantID, ID: robotID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -146,6 +150,12 @@ func (s *RegistryService) IssueToken(ctx context.Context, in RegistryTokenReques
 			// 租户停用后机器人凭据不再能换取令牌（凭据随租户删除级联删除）。
 			return errRegistryAuth
 		}
+		settings, err := imageBuildSettings(ctx, q)
+		if err != nil {
+			return err
+		}
+		auditIssue = settings.AuditRegistryTokens
+		targetID = robot.TargetID
 		return nil
 	})
 	if err != nil {
@@ -156,10 +166,31 @@ func (s *RegistryService) IssueToken(ctx context.Context, in RegistryTokenReques
 	if err != nil {
 		return nil, err
 	}
+	if auditIssue {
+		// 平台设置要求逐次审计令牌签发（第 57 项，默认关闭：kubelet 每次拉取都会签发）。审计写不进去时不返回令牌。
+		if err := s.auditTokenIssue(ctx, tenantID, robotID, targetID, granted); err != nil {
+			return nil, err
+		}
+	}
 	s.logger.DebugContext(ctx, "registry token issued", "tenant_id", tenantID, "robot_id", robotID,
 		"requested", len(requested), "granted", len(granted))
 	ttl := s.cfg.RobotTokenTTL
 	return &RegistryToken{Token: tok, ExpiresIn: int(ttl.Seconds()), IssuedAt: exp.Add(-ttl), Access: granted}, nil
+}
+
+// auditTokenIssue 写一条令牌签发审计（issueRegistryToken）：主体是机器人凭据，参数只有授予的仓库与动作，不含令牌。
+func (s *RegistryService) auditTokenIssue(ctx context.Context, tenantID, robotID, targetID string, granted []domain.RegistryAccess) error {
+	access := make([]string, 0, len(granted))
+	for _, g := range granted {
+		access = append(access, g.Type+":"+g.Name+":"+strings.Join(g.Actions, ","))
+	}
+	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "registry-robot:" + robotID, Action: "issueRegistryToken",
+			ResourceType: "registry_robot_credential", ResourceID: robotID,
+			Params: map[string]any{"target_id": targetID, "access": access, "ttl_seconds": int(s.cfg.RobotTokenTTL.Seconds())},
+		})
+	})
 }
 
 func parseBasic(h string) (user, pass string, ok bool) {

@@ -116,6 +116,25 @@ func TestPruneRootfs(t *testing.T) {
 	if !slices.Equal(removed, []string{"sha256-old"}) {
 		t.Fatalf("unreferenced old rootfs: removed %v", removed)
 	}
+	// 控制面下发的保留时间（第 78 项）：改为 2 小时后，新出现的未引用目录满 2 小时即删除；不大于 0 时恢复默认值。
+	p.SetRootfsUnreferencedTTL(2 * time.Hour)
+	if err := os.MkdirAll(filepath.Join(p.runtimesDir(), "sha256-short", "rootfs"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	t0 := later.Add(100 * time.Hour)
+	if removed, _ = p.PruneImages(ctx, t0); len(removed) != 0 {
+		t.Fatalf("first sighting removed %v", removed)
+	}
+	if removed, _ = p.PruneImages(ctx, t0.Add(time.Hour)); len(removed) != 0 {
+		t.Fatalf("removed before the configured TTL: %v", removed)
+	}
+	if removed, _ = p.PruneImages(ctx, t0.Add(2*time.Hour)); !slices.Equal(removed, []string{"sha256-short"}) {
+		t.Fatalf("configured TTL: removed %v", removed)
+	}
+	p.SetRootfsUnreferencedTTL(0)
+	if p.rootfsUnreferencedTTL() != RootfsUnreferencedTTL {
+		t.Fatalf("reset TTL = %v", p.rootfsUnreferencedTTL())
+	}
 	if _, err := os.Stat(newRootfs); err != nil {
 		t.Fatal("rootfs of the running instance removed")
 	}

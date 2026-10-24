@@ -619,6 +619,12 @@ type egressSyncWorker struct {
 }
 
 func (w *egressSyncWorker) Work(ctx context.Context, _ *river.Job[EgressSyncArgs]) error {
+	if w.c.nodeSettings != nil {
+		// 节点设置与出站策略相互独立：下发失败只记日志，不影响出站策略（下一轮重试）。
+		if err := w.c.nodeSettings.SyncNodeSettings(ctx, timeNow()); err != nil && ctx.Err() == nil {
+			w.c.o.Logger.WarnContext(ctx, "sync node settings", "error", err)
+		}
+	}
 	if w.c.egress == nil {
 		return nil
 	}

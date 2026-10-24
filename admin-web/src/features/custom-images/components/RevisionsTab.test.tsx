@@ -13,6 +13,7 @@ import type {
 } from "~/features/custom-images/api";
 import { DeprecateImageButton } from "~/features/custom-images/components/PublishActions";
 import { RevisionsTab } from "~/features/custom-images/components/RevisionsTab";
+import { DEFAULT_IMAGE_SWITCHES } from "~/test/imagePolicy";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
@@ -84,6 +85,17 @@ const build = (over: Partial<CustomImageBuild>): CustomImageBuild => ({
   ...over,
 });
 
+const policyView = (rollout: "on_next_start" | "when_idle") => ({
+  require_project_approval: true,
+  scan_block_severity: "CRITICAL" as const,
+  scan_block_unfixed: false,
+  allow_scan_waiver: true,
+  effective: { block_severity: "CRITICAL" as const, block_unfixed: false, allow_waiver: true },
+  platform_floor: { block_severity: "CRITICAL" as const, block_unfixed: false, allow_waiver: true },
+  ...DEFAULT_IMAGE_SWITCHES,
+  revision_rollout: rollout,
+});
+
 let revisions: CustomImageRevision[];
 let builds: CustomImageBuild[];
 
@@ -94,6 +106,7 @@ beforeEach(() => {
     items: revisions,
   }));
   vi.spyOn(api.customImages, "listBuilds").mockImplementation(async () => ({ items: builds }));
+  vi.spyOn(api.tenants, "getImagePolicy").mockResolvedValue(policyView("on_next_start"));
   vi.spyOn(api.runtimes, "list").mockResolvedValue({
     items: [
       { id: "rtv_1", version: "rt-1.4.0", status: "published", is_default: true },
@@ -208,6 +221,57 @@ describe("publishing", () => {
       }),
     );
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  });
+
+  it("defaults the rollout to the tenant policy and sends an explicit choice", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "getImagePolicy").mockResolvedValue(policyView("when_idle"));
+    const publish = vi
+      .spyOn(api.customImages, "publish")
+      .mockResolvedValue({ ...IMAGE, published_revision: 1 });
+    setup({ canApprove: true, canManage: true });
+    await screen.findByText("待审批");
+    await user.click(within(row(1)).getByRole("button", { name: "发布" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const group = within(dialog).getByRole("group", { name: "使用该镜像的实例何时换到新修订" });
+    await waitFor(() =>
+      expect(within(group).getByRole("button", { name: "空闲时重启切换" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+    expect(dialog).toHaveTextContent("默认取租户镜像策略（空闲时重启切换）");
+    await user.click(within(group).getByRole("button", { name: "下次启动时切换" }));
+    await user.click(within(dialog).getByRole("button", { name: "发布" }));
+    await waitFor(() =>
+      expect(publish).toHaveBeenCalledWith({
+        path: { custom_image: "cim_p" },
+        body: { revision: 1, rollout: "on_next_start" },
+      }),
+    );
+  });
+
+  it("follows the tenant policy when it cannot be read", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "getImagePolicy").mockRejectedValue(apiError(403, "PERMISSION_DENIED"));
+    const publish = vi
+      .spyOn(api.customImages, "publish")
+      .mockResolvedValue({ ...IMAGE, published_revision: 1 });
+    setup({ canApprove: true, canManage: true });
+    await screen.findByText("待审批");
+    await user.click(within(row(1)).getByRole("button", { name: "发布" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(await within(dialog).findByText(/不选择时按租户镜像策略处理/)).toBeVisible();
+    for (const name of ["下次启动时切换", "空闲时重启切换"]) {
+      expect(within(dialog).getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
+    }
+    await user.click(within(dialog).getByRole("button", { name: "发布" }));
+    await waitFor(() =>
+      expect(publish).toHaveBeenCalledWith({
+        path: { custom_image: "cim_p" },
+        body: { revision: 1 },
+      }),
+    );
   });
 
   it.each([

@@ -25,10 +25,14 @@ import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { BLOCK_THRESHOLDS, type BlockThreshold } from "~/features/custom-images/scan";
 import { imageBuildSettingsQuery, platformKeys } from "~/features/platform/api";
+import { ImageBuildSwitchCards } from "~/features/platform/components/ImageBuildSwitchCards";
 import {
   IMAGE_BUILD_LIMITS,
   IMAGE_BUILD_PLATFORMS,
+  type ImageBuildSettingsForm,
   imageBuildSettingsErrors,
+  switchRangeErrors,
+  withSwitchDefaults,
 } from "~/features/platform/imageBuild";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -36,7 +40,7 @@ type Settings = components["schemas"]["ImageBuildSettings"];
 
 /**
  * 镜像构建（plan-custom-images.md 4.5、6.1、第九节平台区）：每租户并发、超时、构建资源与产物上限、日志、可构建的架构与
- * 漏洞扫描的平台下限。总开关 `image_build.enabled`、仓库与漏洞库来源是部署配置，接口不返回，这里只说明。平台区"镜像构建"
+ * 漏洞扫描的平台下限，以及镜像开关（ImageBuildSwitchCards）。总开关 `image_build.enabled`、仓库与漏洞库来源是部署配置，接口不返回，这里只说明。平台区"镜像构建"
  * 页的"设置"标签（ImageBuildPage）。
  */
 export function ImageBuildSettings() {
@@ -62,9 +66,12 @@ export function ImageBuildSettings() {
 
 function SettingsForm({ settings }: { settings: Settings }) {
   const { t } = useTranslation(["platform", "settings", "common", "customImages"]);
-  const [v, setV] = useState<Settings>(settings);
+  const saved = withSwitchDefaults(settings);
+  const [v, setV] = useState<ImageBuildSettingsForm>(saved);
   const errors = imageBuildSettingsErrors(v);
-  const dirty = JSON.stringify(v) !== JSON.stringify(settings);
+  const rangeErrors = switchRangeErrors(v);
+  const invalid = Object.keys(errors).length > 0 || Object.keys(rangeErrors).length > 0;
+  const dirty = JSON.stringify(v) !== JSON.stringify(saved);
   const save = useApiMutation({
     mutationFn: () => api.platform.updateImageBuildSettings({ body: v }),
     invalidate: [platformKeys.imageBuild()],
@@ -188,11 +195,9 @@ function SettingsForm({ settings }: { settings: Settings }) {
           </FieldGroup>
         </CardContent>
       </Card>
+      <ImageBuildSwitchCards value={v} errors={rangeErrors} onChange={setV} />
       <div className="flex justify-end">
-        <Button
-          disabled={!dirty || Object.keys(errors).length > 0 || save.isPending}
-          onClick={() => save.mutate()}
-        >
+        <Button disabled={!dirty || invalid || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}
         </Button>

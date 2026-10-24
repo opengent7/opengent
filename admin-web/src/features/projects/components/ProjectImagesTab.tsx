@@ -42,6 +42,7 @@ import {
   projectImagesQuery,
 } from "~/features/custom-images/api";
 import { defaultImageErrorMessage } from "~/features/custom-images/errors";
+import { useImageReadOnly } from "~/features/custom-images/useImageAccess";
 import { projectKeys } from "~/features/projects/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -76,7 +77,12 @@ export function ProjectImagesTab({ tenant, project }: ProjectImagesTabProps) {
           </CardContent>
         ) : (
           <DefaultImageForm
-            key={JSON.stringify([project.default_custom_image_id, project.member_image_choice])}
+            // 表单的初值来自镜像列表，保存后以重新读取的列表为准。
+            key={JSON.stringify([
+              query.data.project_default_custom_image_id,
+              query.data.member_image_choice,
+              query.data.standard_image_choice,
+            ])}
             tenant={tenant}
             project={project}
             list={query.data}
@@ -101,8 +107,10 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
   const { t } = useTranslation(["customImages", "common", "projects"]);
   const savedDefault = list.project_default_custom_image_id ?? NO_DEFAULT;
   const savedChoice = list.member_image_choice;
+  const savedStandard = list.standard_image_choice;
   const [defaultId, setDefaultId] = useState(savedDefault);
   const [choice, setChoice] = useState(savedChoice);
+  const [standard, setStandard] = useState(savedStandard);
   const [error, setError] = useState<unknown>(null);
   const configuredUnavailable =
     list.project_default_custom_image_id !== undefined &&
@@ -125,7 +133,7 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
         ]
       : []),
   ];
-  const dirty = defaultId !== savedDefault || choice !== savedChoice;
+  const dirty = defaultId !== savedDefault || choice !== savedChoice || standard !== savedStandard;
   const save = useApiMutation({
     // 只提交改动的字段：配置的默认镜像已不可选时，只改"成员可选"不会因为原默认镜像被拒绝。
     mutationFn: () =>
@@ -136,6 +144,7 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
             ? { default_custom_image_id: defaultId === NO_DEFAULT ? null : defaultId }
             : {}),
           ...(choice !== savedChoice ? { member_image_choice: choice } : {}),
+          ...(standard !== savedStandard ? { standard_image_choice: standard } : {}),
         },
       }),
     invalidate: [
@@ -191,6 +200,23 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
               </FieldLabel>
               <FieldDescription>
                 {t("customImages:projectImages.memberChoiceHelp")}
+              </FieldDescription>
+            </FieldContent>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="project-standard-image-choice"
+              checked={standard}
+              disabled={!canEdit}
+              onCheckedChange={setStandard}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="project-standard-image-choice">
+                {t("customImages:projectImages.standardChoice")}
+              </FieldLabel>
+              <FieldDescription>
+                {t("customImages:projectImages.standardChoiceHelp")}
+                {choice ? null : ` ${t("customImages:projectImages.standardChoiceNeedsMember")}`}
               </FieldDescription>
             </FieldContent>
           </Field>
@@ -295,6 +321,7 @@ function ProjectOwnImages({ tenant, project }: ProjectOwnImagesProps) {
   const { t } = useTranslation("customImages");
   const query = useQuery(customImagesQuery(tenant, project.id));
   const canManage = useCan("custom_image.manage", { projectId: project.id });
+  const readOnly = useImageReadOnly();
   const rows = query.data?.items.filter(
     (x) => x.scope === "project" && x.project_id === project.id,
   );
@@ -348,7 +375,7 @@ function ProjectOwnImages({ tenant, project }: ProjectOwnImagesProps) {
           <h2 className="text-sm font-semibold">{t("projectImages.ownTitle")}</h2>
           <p className="text-xs text-muted-foreground">{t("projectImages.ownDescription")}</p>
         </div>
-        {canManage ? (
+        {canManage && !readOnly ? (
           <Button
             size="sm"
             variant="outline"

@@ -237,9 +237,10 @@ func imageBuildView(b sqlc.CustomImageBuild) (CustomImageBuildView, error) {
 	return v, nil
 }
 
-// renderSpec 校验并渲染规范；违规时返回 IMAGE_SPEC_INVALID（details.violations）。
-func renderSpec(spec domain.CustomImageSpec) (domain.RenderedImage, error) {
-	r, violations, err := domain.RenderCustomImage(spec)
+// renderSpec 校验并渲染规范；违规时返回 IMAGE_SPEC_INVALID（details.violations）。secretScope 是租户的疑似密钥检测范围
+// （第 52 项）。
+func renderSpec(spec domain.CustomImageSpec, secretScope string) (domain.RenderedImage, error) {
+	r, violations, err := domain.RenderCustomImageWith(spec, secretScope)
 	if errors.Is(err, domain.ErrSpecViolations) {
 		return r, errs.New(errs.CodeImageSpecInvalid, "custom image spec is invalid").WithDetails(map[string]any{"violations": violations})
 	}
@@ -249,12 +250,16 @@ func renderSpec(spec domain.CustomImageSpec) (domain.RenderedImage, error) {
 // Render 校验规范并返回渲染结果（不保存）。只有租户管理员与项目管理员可以调用（编辑镜像的人）。
 func (s *CustomImageService) Render(ctx context.Context, spec domain.CustomImageSpec) (RenderResult, error) {
 	var out RenderResult
-	err := s.withAccess(ctx, func(_ *sqlc.Queries, a imageAccess) error {
+	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		if !a.tenantAdmin && !slices.Contains(mapValues(a.roles), authz.ProjectAdmin) {
 			return authz.CanTenant(a.p, authz.CustomImageManage)
 		}
+		scope, err := tenantSecretScanScope(ctx, q, a.tenantID)
+		if err != nil {
+			return err
+		}
 		out.SpecHash = spec.Hash()
-		r, violations, err := domain.RenderCustomImage(spec)
+		r, violations, err := domain.RenderCustomImageWith(spec, scope)
 		switch {
 		case errors.Is(err, domain.ErrSpecViolations):
 			out.Violations = violations
@@ -399,12 +404,16 @@ func (s *CustomImageService) Create(ctx context.Context, in CreateCustomImageInp
 	if in.ProjectID != "" && len(in.AllowedProjectIDs) > 0 {
 		return CustomImageView{}, invalidArgument("allowed_project_ids", errors.New("only tenant-wide images have allowed projects"))
 	}
-	rendered, err := renderSpec(in.Spec)
-	if err != nil {
-		return CustomImageView{}, err
-	}
 	var out CustomImageView
-	err = s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
+	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
+		scope, err := tenantSecretScanScope(ctx, q, a.tenantID)
+		if err != nil {
+			return err
+		}
+		rendered, err := renderSpec(in.Spec, scope)
+		if err != nil {
+			return err
+		}
 		if in.ProjectID == "" {
 			if err := authz.CanTenant(a.p, authz.CustomImageManage); err != nil {
 				return err
@@ -481,7 +490,7 @@ func (s *CustomImageService) Update(ctx context.Context, id string, in UpdateCus
 		return CustomImageView{}, err
 	}
 	var out CustomImageView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
+	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		img, err := s.loadImage(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -566,7 +575,7 @@ func checkVerification(ctx context.Context, q *sqlc.Queries, tenantID string, im
 
 // Delete 删除镜像；仍被实例使用或待切换时返回 IMAGE_IN_USE。
 func (s *CustomImageService) Delete(ctx context.Context, id string) error {
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
+	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		img, err := s.loadImage(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -670,17 +679,21 @@ func (s *CustomImageService) GetRevision(ctx context.Context, id string, revisio
 
 // CreateRevision 以新规范创建修订；与最新修订的规范相同时返回 CONFLICT。
 func (s *CustomImageService) CreateRevision(ctx context.Context, id string, spec domain.CustomImageSpec) (CustomImageRevisionView, error) {
-	rendered, err := renderSpec(spec)
-	if err != nil {
-		return CustomImageRevisionView{}, err
-	}
 	var out CustomImageRevisionView
-	err = s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
+	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		img, err := s.loadImage(ctx, q, a, id, true)
 		if err != nil {
 			return err
 		}
 		if err := a.canManage(img); err != nil {
+			return err
+		}
+		scope, err := tenantSecretScanScope(ctx, q, a.tenantID)
+		if err != nil {
+			return err
+		}
+		rendered, err := renderSpec(spec, scope)
+		if err != nil {
 			return err
 		}
 		latest, err := q.GetLatestCustomImageRevision(ctx, sqlc.GetLatestCustomImageRevisionParams{TenantID: a.tenantID, CustomImageID: id})
@@ -723,7 +736,7 @@ func (s *CustomImageService) ReviewRevision(ctx context.Context, id string, revi
 		action = "rejectCustomImageRevision"
 	}
 	var out CustomImageRevisionView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
+	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		if _, err := s.loadImage(ctx, q, a, id, true); err != nil {
 			return err
 		}
@@ -776,7 +789,7 @@ type BuildInput struct {
 // Build 为修订与 Runtime 版本排队一次构建（CI3 执行）。部署没有开启构建服务时返回 BUILD_SERVICE_UNAVAILABLE。
 func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput) (CustomImageBuildView, error) {
 	var out CustomImageBuildView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
+	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		img, err := s.loadImage(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -801,6 +814,9 @@ func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput
 		}
 		if !domain.RevisionBuildable(rev.ApprovalStatus) {
 			return errs.New(errs.CodeInvalidState, "a rejected revision cannot be built").WithDetails(map[string]any{"revision": rev.Revision})
+		}
+		if err := checkBuildBeforeApproval(ctx, q, a.tenantID, rev); err != nil {
+			return err
 		}
 		var rv sqlc.RuntimeVersion
 		if in.RuntimeVersionID != "" {

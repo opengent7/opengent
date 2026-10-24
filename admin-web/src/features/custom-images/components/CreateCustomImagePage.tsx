@@ -26,6 +26,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { customImageKeys } from "~/features/custom-images/api";
+import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import { SpecErrorAlert } from "~/features/custom-images/components/SpecErrorAlert";
 import { SpecFields } from "~/features/custom-images/components/SpecFields";
 import { SpecPreview } from "~/features/custom-images/components/SpecPreview";
@@ -148,6 +149,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
           })}
         >
           <div className="flex min-w-0 flex-col gap-6">
+            <ImageReadOnlyNote />
             {error ? <SpecErrorAlert error={error} context="save" /> : null}
             <Card>
               <CardHeader>

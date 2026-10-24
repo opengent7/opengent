@@ -38,6 +38,8 @@ class ProjectImageList:
             effective_default (ProjectImageListEffectiveDefault):
             member_image_choice (bool):
             can_choose (bool):
+            standard_image_choice (bool): 项目是否允许成员显式选择平台标准镜像（第 77 项）
+            can_choose_standard (bool): 调用者能否在创建实例时显式选择平台标准镜像（`use_standard_image`）
             project_default_custom_image_id (Union[Unset, str]): 配置的项目默认镜像（可能已不可选）；未设置时省略
             tenant_default_custom_image_id (Union[Unset, str]): 配置的租户默认镜像（可能已不可选或对本项目不可用）；未设置时省略
      """
@@ -46,6 +48,8 @@ class ProjectImageList:
     effective_default: 'ProjectImageListEffectiveDefault'
     member_image_choice: bool
     can_choose: bool
+    standard_image_choice: bool
+    can_choose_standard: bool
     project_default_custom_image_id: Union[Unset, str] = UNSET
     tenant_default_custom_image_id: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -72,6 +76,10 @@ class ProjectImageList:
 
         can_choose = self.can_choose
 
+        standard_image_choice = self.standard_image_choice
+
+        can_choose_standard = self.can_choose_standard
+
         project_default_custom_image_id = self.project_default_custom_image_id
 
         tenant_default_custom_image_id = self.tenant_default_custom_image_id
@@ -84,6 +92,8 @@ class ProjectImageList:
             "effective_default": effective_default,
             "member_image_choice": member_image_choice,
             "can_choose": can_choose,
+            "standard_image_choice": standard_image_choice,
+            "can_choose_standard": can_choose_standard,
         })
         if project_default_custom_image_id is not UNSET:
             field_dict["project_default_custom_image_id"] = project_default_custom_image_id
@@ -120,6 +130,10 @@ class ProjectImageList:
 
         can_choose = d.pop("can_choose")
 
+        standard_image_choice = d.pop("standard_image_choice")
+
+        can_choose_standard = d.pop("can_choose_standard")
+
         project_default_custom_image_id = d.pop("project_default_custom_image_id", UNSET)
 
         tenant_default_custom_image_id = d.pop("tenant_default_custom_image_id", UNSET)
@@ -129,6 +143,8 @@ class ProjectImageList:
             effective_default=effective_default,
             member_image_choice=member_image_choice,
             can_choose=can_choose,
+            standard_image_choice=standard_image_choice,
+            can_choose_standard=can_choose_standard,
             project_default_custom_image_id=project_default_custom_image_id,
             tenant_default_custom_image_id=tenant_default_custom_image_id,
         )

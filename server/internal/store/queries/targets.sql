@@ -124,7 +124,7 @@ UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12,
     cluster = sqlc.arg('cluster'),
-    egress_policy_hash = '', firewall_healthy = false, firewall_status = 'unknown', firewall_sequence = 0,
+    egress_policy_hash = '', node_settings_hash = '', firewall_healthy = false, firewall_status = 'unknown', firewall_sequence = 0,
     updated_at = now()
 WHERE id = $1;
 
@@ -353,3 +353,10 @@ DELETE FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2 AND name =
 -- 删除平台上的模板失败或模板仍被使用（M7-8）：记录原因（机器详情显示），之后按 retry_before 重试。
 UPDATE sandbox_templates SET status = 'failed', error = @error::text, updated_at = now()
 WHERE tenant_id = @tenant_id AND target_id = @target_id AND name = @name;
+
+-- name: ListNodeSettingsNodes :many
+-- 需要下发节点设置（镜像回收阈值，第 78 项）的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
+SELECT id, tenant_id, node_settings_hash FROM target_nodes WHERE last_heartbeat_at > sqlc.arg('cutoff');
+
+-- name: SetNodeSettingsHash :exec
+UPDATE target_nodes SET node_settings_hash = $3 WHERE tenant_id = $1 AND id = $2;

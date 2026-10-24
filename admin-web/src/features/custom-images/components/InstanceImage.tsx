@@ -68,6 +68,9 @@ export function InstanceImage({ tenant, instance, imageName, showBuild }: Instan
             : t("instanceImage.pendingImage", { name: imageName(pending) })}
         </Badge>
       ) : null}
+      {pending !== undefined && instance.pending_image?.when_idle ? (
+        <span className="text-muted-foreground">{t("instanceImage.pendingWhenIdle")}</span>
+      ) : null}
     </span>
   );
 }

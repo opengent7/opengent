@@ -20,12 +20,18 @@ import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
 
-type BuildsTabProps = { tenant: string; image: CustomImage; onBuild: () => void };
+type BuildsTabProps = {
+  tenant: string;
+  image: CustomImage;
+  /** 能否构建与取消（超级管理员只读时为 false，第 64 项）。 */
+  canManage?: boolean;
+  onBuild: () => void;
+};
 
 /**
  * 构建列表（新的在前，游标分页）：状态、扫描结果、修订、Runtime 版本、触发方式、新增大小与耗时；进行中的构建可以取消。
  */
-export function BuildsTab({ tenant, image, onBuild }: BuildsTabProps) {
+export function BuildsTab({ tenant, image, canManage = true, onBuild }: BuildsTabProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const [cursor, setCursor] = useState<string | undefined>();
@@ -132,11 +138,12 @@ export function BuildsTab({ tenant, image, onBuild }: BuildsTabProps) {
     {
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
-      cell: ({ row }) => (
-        <div className="flex justify-end">
-          <CancelBuildButton tenant={tenant} build={row.original} variant="ghost" />
-        </div>
-      ),
+      cell: ({ row }) =>
+        canManage ? (
+          <div className="flex justify-end">
+            <CancelBuildButton tenant={tenant} build={row.original} variant="ghost" />
+          </div>
+        ) : null,
     },
   ];
 
@@ -150,10 +157,12 @@ export function BuildsTab({ tenant, image, onBuild }: BuildsTabProps) {
       getRowId={(b) => b.id}
       pagination={pagination}
       toolbar={
-        <Button size="sm" onClick={onBuild}>
-          <PlayIcon data-icon="inline-start" />
-          {t("customImages:build.action")}
-        </Button>
+        canManage ? (
+          <Button size="sm" onClick={onBuild}>
+            <PlayIcon data-icon="inline-start" />
+            {t("customImages:build.action")}
+          </Button>
+        ) : undefined
       }
       empty={{
         icon: HammerIcon,

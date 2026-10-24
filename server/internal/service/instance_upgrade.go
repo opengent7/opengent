@@ -18,10 +18,31 @@ import (
 )
 
 // UpgradeResult 是 :upgrade 的结果：运行中的实例以重启立即生效（Operation 非 nil）；休眠或停止的实例只记录待生效版本，
-// 下次启动时生效（Operation 为 nil）。
+// 下次启动时生效（Operation 为 nil）。WaitingImage 表示镜像在目标版本上的构建尚未就绪，变更已记为待生效（第 76 项）。
 type UpgradeResult struct {
-	Instance  sqlc.AgentInstance
-	Operation *sqlc.Operation
+	Instance     sqlc.AgentInstance
+	Operation    *sqlc.Operation
+	WaitingImage bool
+}
+
+// SetImageBuilds 开启 :upgrade 的"等待镜像构建"（租户策略 upgrade_when_image_not_ready = wait，第 76 项）：构建服务开启时
+// 才能排队构建；enqueue 立即触发派发。
+func (s *InstanceService) SetImageBuilds(enabled bool, enqueue func(context.Context) error) {
+	s.buildEnabled, s.enqueueBuild = enabled, enqueue
+}
+
+// upgradeWaitForImage 判断镜像未就绪时能否改为等待（租户策略 wait 且构建服务开启），并按需排队一次构建（与系统发起的升级
+// 相同，trigger = runtime_published，不计构建分钟）。不能等待时返回 IMAGE_NOT_READY。
+func (s *InstanceService) upgradeWaitForImage(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, t upgradeTarget, rv sqlc.RuntimeVersion) (bool, error) {
+	policy, _, err := tenantImageSwitches(ctx, q, t.img.TenantID)
+	if err != nil {
+		return false, err
+	}
+	if policy.UpgradeWhenImageNotReady != domain.UpgradeImageNotReadyWait || !s.buildEnabled {
+		return false, imageNotReady(ctx, q, t.img, rv.ID, t.platform)
+	}
+	b, err := queueSystemBuild(ctx, q, rec, t.img, rv, t.platform, domain.BuildTriggerRuntimePublished)
+	return b != nil, err
 }
 
 // Upgrade 把实例升级到指定的已发布 Runtime 版本（为空时为平台默认版本）（需求文档 §5.2.1 `:upgrade`、§9.6，M5 V1），
@@ -35,7 +56,10 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 	if err != nil {
 		return nil, err
 	}
-	var out *UpgradeResult
+	var (
+		out    *UpgradeResult
+		queued bool
+	)
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		inst, err := s.lockForAction(ctx, q, sc.TenantID, instanceID, domain.ActionUpgrade)
 		if err != nil {
@@ -63,9 +87,17 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 			return errs.New(errs.CodeInvalidState, "the instance already runs this runtime version").
 				WithDetails(map[string]any{"runtime_version_id": rv.ID})
 		}
-		target, same, err := upgradeImage(ctx, q, p, inst, in, rv)
+		t, err := upgradeImage(ctx, q, p, inst, in, rv)
 		if err != nil {
 			return err
+		}
+		target, same := t.imageID, t.same
+		waiting := false
+		if !t.ready {
+			if queued, err = s.upgradeWaitForImage(ctx, q, s.audit, t, rv); err != nil {
+				return err
+			}
+			waiting = true
 		}
 		if in.SetImage && target != "" && inst.TargetID.Valid {
 			// 已放置的实例只回到原目标：换到自定义镜像前确认该目标能运行自定义镜像（沙箱目标按驱动，M7-8）。
@@ -99,6 +131,9 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 			return err
 		}
 		params := map[string]any{"from": inst.RuntimeVersionID, "to": rv.ID, "version": rv.Version}
+		if waiting {
+			params["waiting_image"] = true
+		}
 		if in.SetImage {
 			if inst, err = q.SetPendingImage(ctx, sqlc.SetPendingImageParams{
 				TenantID: inst.TenantID, ID: inst.ID, PendingImage: domain.MarshalPendingImage(target),
@@ -107,8 +142,8 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 			}
 			params["from_custom_image_id"], params["custom_image_id"] = inst.CustomImageID.String, target
 		}
-		out = &UpgradeResult{Instance: inst}
-		if inst.State == string(domain.StateRunning) {
+		out = &UpgradeResult{Instance: inst, WaitingImage: waiting}
+		if inst.State == string(domain.StateRunning) && !waiting {
 			op, cur, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestart, domain.StateRestarting,
 				lifecycle.Actor{UserID: p.UserID}, idempotencyKey)
 			if err != nil {
@@ -123,6 +158,9 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 	})
 	if err != nil {
 		return nil, fmt.Errorf("upgrade instance %s: %w", instanceID, instanceErr(err))
+	}
+	if queued && s.enqueueBuild != nil {
+		_ = s.enqueueBuild(ctx) // 派发失败不影响已排队的构建：周期清扫任务会再次派发
 	}
 	return out, nil
 }

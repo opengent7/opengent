@@ -34,10 +34,12 @@ class UpgradeInstanceResponse:
         Attributes:
             instance (Instance):
             operation (Union[Unset, Operation]):
+            waiting_image (Union[Unset, bool]): 镜像在目标版本上的构建尚未就绪，变更已记为待生效（租户策略 `upgrade_when_image_not_ready=wait`）
      """
 
     instance: 'Instance'
     operation: Union[Unset, 'Operation'] = UNSET
+    waiting_image: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -53,6 +55,8 @@ class UpgradeInstanceResponse:
         if not isinstance(self.operation, Unset):
             operation = self.operation.to_dict()
 
+        waiting_image = self.waiting_image
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -61,6 +65,8 @@ class UpgradeInstanceResponse:
         })
         if operation is not UNSET:
             field_dict["operation"] = operation
+        if waiting_image is not UNSET:
+            field_dict["waiting_image"] = waiting_image
 
         return field_dict
 
@@ -86,9 +92,12 @@ class UpgradeInstanceResponse:
 
 
 
+        waiting_image = d.pop("waiting_image", UNSET)
+
         upgrade_instance_response = cls(
             instance=instance,
             operation=operation,
+            waiting_image=waiting_image,
         )
 
 

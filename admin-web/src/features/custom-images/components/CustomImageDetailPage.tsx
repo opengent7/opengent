@@ -17,13 +17,18 @@ import { BuildImageDialog } from "~/features/custom-images/components/BuildImage
 import { BuildsTab } from "~/features/custom-images/components/BuildsTab";
 import { DeprecateImageButton } from "~/features/custom-images/components/PublishActions";
 import { ImageInstancesTab } from "~/features/custom-images/components/ImageInstancesTab";
+import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import { ImageSettingsCard } from "~/features/custom-images/components/ImageSettingsCard";
 import { ImageVerificationCard } from "~/features/custom-images/components/ImageVerificationCard";
 import { RevisionsTab } from "~/features/custom-images/components/RevisionsTab";
 import { SpecTab } from "~/features/custom-images/components/SpecTab";
 import { imageErrorMessage } from "~/features/custom-images/errors";
 import { IMAGE_TABS, type ImageTab } from "~/features/custom-images/search";
-import { useCanApproveImages, useCanManageImage } from "~/features/custom-images/useImageAccess";
+import {
+  useCanApproveImages,
+  useCanManageImage,
+  useCanViewImageBuilds,
+} from "~/features/custom-images/useImageAccess";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -75,9 +80,13 @@ function ImageView({
 }: CustomImageDetailPageProps & { image: CustomImage }) {
   const { t } = useTranslation(["customImages", "common"]);
   const canManage = useCanManageImage(image);
+  const canViewBuilds = useCanViewImageBuilds(image);
   const canApprove = useCanApproveImages();
   const [building, setBuilding] = useState<{ revision?: number } | null>(null);
-  const tabs = IMAGE_TABS.filter((x) => canManage || (x !== "builds" && x !== "settings"));
+  // 超级管理员只读时（第 64 项）仍可查看构建，但不显示只有写操作的设置标签。
+  const tabs = IMAGE_TABS.filter(
+    (x) => (x !== "builds" || canViewBuilds) && (x !== "settings" || canManage),
+  );
   const current = tabs.includes(tab) ? tab : "spec";
   return (
     <>
@@ -87,6 +96,7 @@ function ImageView({
         canManage={canManage}
         onBuild={() => setBuilding({})}
       />
+      <ImageReadOnlyNote />
       <Tabs value={current} onValueChange={(v) => onTabChange(v as ImageTab)}>
         <TabsList>
           {tabs.map((x) => (
@@ -110,11 +120,18 @@ function ImageView({
             onBuild={(revision) => setBuilding({ revision })}
           />
         </TabsContent>
+        {canViewBuilds ? (
+          <TabsContent value="builds" className="pt-4">
+            <BuildsTab
+              tenant={tenant}
+              image={image}
+              canManage={canManage}
+              onBuild={() => setBuilding({})}
+            />
+          </TabsContent>
+        ) : null}
         {canManage ? (
           <>
-            <TabsContent value="builds" className="pt-4">
-              <BuildsTab tenant={tenant} image={image} onBuild={() => setBuilding({})} />
-            </TabsContent>
             <TabsContent value="settings" className="flex flex-col gap-6 pt-4">
               <ImageSettingsCard key={image.updated_at} tenant={tenant} image={image} />
               <ImageVerificationCard

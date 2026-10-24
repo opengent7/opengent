@@ -404,10 +404,39 @@
     "blockUnfixedHelp": "开启后租户不能只阻断有修复版本的漏洞。",
     "allowWaiver": "允许租户豁免扫描阻断",
     "allowWaiverHelp": "关闭后任何租户都不能豁免被阻断的构建。",
+    "switchFloor": "租户开关的平台限制",
+    "switchFloorHelp": "租户镜像策略中的开关不能比这里宽松；平台限制收紧后，租户已有的更宽松设置在执行时按限制处理。",
+    "verificationMinMode": "在线验证频率下限",
+    "verificationMinModeHelp": "租户只能选择相同或更频繁的验证；“不验证”表示允许租户关闭在线验证。",
+    "allowBlockedStay": "允许租户在 Runtime 被拉黑时保留原版本",
+    "allowBlockedStayHelp": "关闭时自定义镜像没有及时重建，实例总是回退到推荐版本的标准镜像。",
+    "maxGraceHours": "回退等待上限（小时）",
+    "maxGraceHoursHelp": "租户设置的回退前等待时长不能超过该值。",
+    "accessAudit": "权限与审计",
+    "accessAuditHelp": "超级管理员在租户视图中的权限、仓库令牌审计与通知。",
+    "superAdminAccess": "超级管理员在租户视图中的镜像权限",
+    "superAdminAccessOptions": {
+      "full": "与租户管理员相同",
+      "read_only": "只读"
+    },
+    "superAdminAccessHelp": "只读时超级管理员不能修改租户的自定义镜像与镜像策略；本身是该租户管理员的超级管理员不受影响。",
+    "auditRegistryTokens": "逐次审计仓库令牌的签发",
+    "auditRegistryTokensHelp": "关闭时只记录调试日志。开启后每次签发都写审计，审计量较大。",
+    "notifyK8sWarnings": "开启构建服务时补发 K8s 凭据告警",
+    "notifyK8sWarningsHelp": "构建服务从关闭变为开启时，对已存在的 K8s 拉取凭据告警补发一次通知。",
+    "nodeGC": "节点镜像回收",
+    "nodeGCHelp": "下发到 Docker 与 SSH 节点的回收阈值，下一轮回收（每小时）生效。",
+    "nodeGCFields": {
+      "min_idle_minutes": "Docker：最近使用后至少保留（分钟）",
+      "max_idle_hours": "Docker：未使用超过后删除（小时）",
+      "max_cache_gib": "Docker：未使用镜像合计上限（GiB）",
+      "rootfs_unreferenced_hours": "SSH：rootfs 不再被引用后保留（小时）"
+    },
     "errors": {
       "positive": "必须是正整数",
       "totalShorter": "不能短于构建步骤超时",
-      "platforms": "至少选择一个架构"
+      "platforms": "至少选择一个架构",
+      "range": "必须是 {min}–{max} 之间的整数"
     }
   },
   "imageBuildQueue": {

@@ -304,7 +304,27 @@ message ControlMessage {
     EgressPolicy egress_policy = 6;
     RunImageBuild run_image_build = 7;
     CancelImageBuild cancel_image_build = 8;
+    // 字段号从 20 起留给节点设置类消息，避免与并行开发中的新消息冲突。
+    NodeSettings node_settings = 20;
   }
+}
+
+// NodeSettings 是平台下发给节点的设置（整体替换，自定义镜像开关第 78 项）。控制面在节点连上后与设置变化时下发（按 version
+// 去重）；节点只在内存中保存，重连后由控制面重新下发。未下发前节点使用内置默认值。
+message NodeSettings {
+  // 内容摘要。
+  string version = 1;
+  NodeImageGC image_gc = 2;
+}
+
+// NodeImageGC 是节点侧镜像回收的阈值（平台设置 image_build.node_image_gc）。0 表示使用节点的默认值。
+message NodeImageGC {
+  // Docker 节点：租户镜像最近使用后至少保留的时间、未使用超过该时间即删除、未使用镜像的合计上限。
+  int64 min_idle_seconds = 1;
+  int64 max_idle_seconds = 2;
+  int64 max_cache_bytes = 3;
+  // SSH 节点：展平 rootfs 不再被引用后保留的时间。
+  int64 rootfs_unreferenced_seconds = 4;
 }
 
 // RunImageBuild 让构建机执行一次自定义镜像构建（自定义镜像 CI3，plan-custom-images.md 4.3）。同一 build_id 重复下发时忽略。

@@ -17,8 +17,23 @@ import (
 // 的实例）；没有任何单元引用的目录记下开始时间，超过 RootfsUnreferencedTTL 才删除。绝不删除被单元引用的 rootfs：回收与
 // Ensure（拉取 → 记录引用）以读写锁互斥。
 
-// RootfsUnreferencedTTL 是 rootfs 不再被引用后保留的时间。
+// RootfsUnreferencedTTL 是 rootfs 不再被引用后保留的默认时间（平台设置 node_image_gc.rootfs_unreferenced_hours 可修改）。
 const RootfsUnreferencedTTL = 24 * time.Hour
+
+// SetRootfsUnreferencedTTL 设置 rootfs 不再被引用后保留的时间（控制面下发的节点设置，第 78 项）；不大于 0 时恢复默认值。
+func (p *Provider) SetRootfsUnreferencedTTL(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	p.rootfsTTL.Store(int64(d))
+}
+
+func (p *Provider) rootfsUnreferencedTTL() time.Duration {
+	if d := time.Duration(p.rootfsTTL.Load()); d > 0 {
+		return d
+	}
+	return RootfsUnreferencedTTL
+}
 
 // unreferencedFile 记录各 rootfs 目录开始不被引用的时间（DataDir 下）。
 const unreferencedFile = "runtimes-unreferenced.json"
@@ -30,6 +45,7 @@ func (p *Provider) runtimesDir() string { return filepath.Join(p.o.DataDir, "run
 func (p *Provider) PruneImages(_ context.Context, now time.Time) ([]string, error) {
 	p.pullMu.Lock()
 	defer p.pullMu.Unlock()
+	ttl := p.rootfsUnreferencedTTL()
 	referenced := map[string]bool{}
 	p.mu.Lock()
 	for _, r := range p.recs {
@@ -83,7 +99,7 @@ func (p *Provider) PruneImages(_ context.Context, now time.Time) ([]string, erro
 			since[name] = now
 			continue
 		}
-		if now.Sub(start) < RootfsUnreferencedTTL {
+		if now.Sub(start) < ttl {
 			continue
 		}
 		if err := removeTree(dir); err != nil {

@@ -206,7 +206,7 @@ export function rescanAllowed(
  * 把租户策略收紧到平台下限（与服务端 CheckImagePolicyFloor 对应）：平台下限在租户设置之后提高时，表单以收紧后的值为起点，
  * 否则保存会被拒绝（INVALID_ARGUMENT）。
  */
-export function clampToFloor(p: TenantImagePolicy, floor: ScanPolicy): TenantImagePolicy {
+export function clampToFloor<T extends TenantImagePolicy>(p: T, floor: ScanPolicy): T {
   return {
     ...p,
     scan_block_severity: thresholdAllowed(p.scan_block_severity, floor.block_severity)
