@@ -585,6 +585,8 @@ from .scan_policy import ScanPolicy
 from .scan_policy_block_severity import ScanPolicyBlockSeverity
 from .scope_quota import ScopeQuota
 from .secret import Secret
+from .secret_env_settings import SecretEnvSettings
+from .secret_env_settings_update import SecretEnvSettingsUpdate
 from .secret_list import SecretList
 from .secret_scope import SecretScope
 from .secret_type import SecretType
@@ -673,8 +675,18 @@ from .tenant_security_policy import TenantSecurityPolicy
 from .tenant_security_policy_break_glass_approval import (
     TenantSecurityPolicyBreakGlassApproval,
 )
+from .tenant_security_policy_ide_extension_marketplace import (
+    TenantSecurityPolicyIdeExtensionMarketplace,
+)
+from .tenant_security_policy_ide_terminal_env import TenantSecurityPolicyIdeTerminalEnv
 from .tenant_security_policy_min_sandbox_level import (
     TenantSecurityPolicyMinSandboxLevel,
+)
+from .tenant_security_policy_model_gateway_unrouted_keys import (
+    TenantSecurityPolicyModelGatewayUnroutedKeys,
+)
+from .tenant_security_policy_rebuild_snapshot_fallback import (
+    TenantSecurityPolicyRebuildSnapshotFallback,
 )
 from .tenant_status import TenantStatus
 from .tenant_status_change import TenantStatusChange
@@ -1277,6 +1289,8 @@ __all__ = (
     "ScanPolicyBlockSeverity",
     "ScopeQuota",
     "Secret",
+    "SecretEnvSettings",
+    "SecretEnvSettingsUpdate",
     "SecretList",
     "SecretScope",
     "SecretType",
@@ -1359,7 +1373,11 @@ __all__ = (
     "TenantQuota",
     "TenantSecurityPolicy",
     "TenantSecurityPolicyBreakGlassApproval",
+    "TenantSecurityPolicyIdeExtensionMarketplace",
+    "TenantSecurityPolicyIdeTerminalEnv",
     "TenantSecurityPolicyMinSandboxLevel",
+    "TenantSecurityPolicyModelGatewayUnroutedKeys",
+    "TenantSecurityPolicyRebuildSnapshotFallback",
     "TenantStatus",
     "TenantStatusChange",
     "TenantUpdate",

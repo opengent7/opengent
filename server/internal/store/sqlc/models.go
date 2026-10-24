@@ -979,6 +979,7 @@ type Operation struct {
 	RestoreSnapshotID      pgtype.Text
 	ResumeState            string
 	RebuildTargetID        pgtype.Text
+	RebuildFallbackAllowed bool
 }
 
 type Plan struct {
@@ -1007,6 +1008,7 @@ type PlatformSetting struct {
 	Verification    []byte
 	ImageBuild      []byte
 	Relay           []byte
+	SecretEnv       []byte
 }
 
 type Project struct {

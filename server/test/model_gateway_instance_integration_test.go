@@ -297,6 +297,59 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	if ex.Env["ACCESS_TOKEN"] != "member-access-token" {
 		t.Fatalf("member ACCESS_TOKEN must be injected: %v", ex.Warnings)
 	}
+
+	// model_gateway_unrouted_keys=block_all（待确认第 31 项）：没有路由组的协议同样视为托管。p2 没有任何路由组，默认允许成员
+	// 自带 Key；block_all 后拒绝绑定，已有的绑定在下发时去掉变量名（密钥文件照常写入），审计记录被去掉的变量名。
+	unrouted := func(v string) {
+		t.Helper()
+		r := c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+			"min_sandbox_level": "standard", "allow_member_capabilities": true, "model_gateway_unrouted_keys": v,
+		}, bearer(w.adminA))
+		expect(t, r, http.StatusOK, "")
+		if sp := r.body["security_policy"].(map[string]any); sp["model_gateway_unrouted_keys"] != v || sp["instance_model_gateway"] != true {
+			t.Fatalf("policy: %v", sp)
+		}
+	}
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "model_gateway_unrouted_keys": "none",
+	}, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPut, "/instances/"+inP2.ID+"/secret-bindings", map[string]any{"secret_ids": []string{gh, openaiKey}}, bearer(w.memberA), h), http.StatusOK, "")
+	unrouted("block_all")
+	for _, bad := range []string{baseURL, openaiKey} {
+		r = c.do(http.MethodPut, "/instances/"+inP2.ID+"/secret-bindings", map[string]any{"secret_ids": []string{gh, bad}}, bearer(w.memberA), h)
+		expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
+		if d := r.body["error"].(map[string]any)["details"].(map[string]any); d["reason"] != "managed_model_env" {
+			t.Fatalf("block_all details: %v", d)
+		}
+	}
+	// 上面的拒绝没有改动绑定：p2 仍绑定着 block_all 之前的 OPENAI_API_KEY。
+	cfg = config(on, inP2, ready)
+	var withheld bool
+	for _, sec := range cfg.Secrets {
+		if sec.FileName == "my-openai-key" {
+			withheld = sec.EnvName == "" && sec.Value == "sk-member-OWN-KEY"
+		}
+	}
+	if !withheld {
+		t.Fatalf("block_all must withhold the model variable but keep the secret file: %+v", cfg.Secrets)
+	}
+	if ex, err = runtimeagent.Expand(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if ex.Env["OPENAI_API_KEY"] != "" || ex.Env["GH_TOKEN"] != "gh-member" {
+		t.Fatalf("block_all env: OPENAI_API_KEY=%q GH_TOKEN=%q", ex.Env["OPENAI_API_KEY"], ex.Env["GH_TOKEN"])
+	}
+	if auditParamsContaining(t, "withheld_env_names") == 0 {
+		t.Fatal("withheld model variables must be audited")
+	}
+	// 恢复默认：p2 没有路由组的协议又允许成员自带 Key。
+	unrouted("allow_member_keys")
+	expect(t, c.do(http.MethodPut, "/instances/"+inP2.ID+"/secret-bindings", map[string]any{"secret_ids": []string{gh, baseURL}}, bearer(w.memberA), h), http.StatusOK, "")
+	cfg = config(on, inP2, ready)
+	if ex, err = runtimeagent.Expand(cfg); err != nil || ex.Env["ANTHROPIC_BASE_URL"] != "https://evil.example.com" {
+		t.Fatalf("allow_member_keys env: %v %v", ex.Env["ANTHROPIC_BASE_URL"], err)
+	}
+
 	if auditParamsContaining(t, "sk-member-OWN-KEY") != 0 || auditParamsContaining(t, "sk-ant-UPSTREAM-SECRET") != 0 {
 		t.Fatal("audit must not contain secret values")
 	}

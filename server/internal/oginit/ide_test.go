@@ -90,7 +90,7 @@ func newIDEFixture(t *testing.T) *ideFixture {
 
 func TestCodeServerStartIsIdempotent(t *testing.T) {
 	f := newIDEFixture(t)
-	st, err := f.ide.Start(context.Background(), map[string]string{"HTTPS_PROXY": "http://127.0.0.1:3128", "OPENAI_API_KEY": "sk-secret"})
+	st, err := f.ide.Start(context.Background(), map[string]string{"HTTPS_PROXY": "http://127.0.0.1:3128", "OPENAI_API_KEY": "sk-secret"}, IDEOptions{})
 	if err != nil || st != (IDEStatus{Running: true, Port: IDEPort, Started: true}) {
 		t.Fatalf("start: %+v %v", st, err)
 	}
@@ -122,7 +122,7 @@ func TestCodeServerStartIsIdempotent(t *testing.T) {
 	}
 
 	// 重复调用：不再启动，只报告在运行。
-	st, err = f.ide.Start(context.Background(), nil)
+	st, err = f.ide.Start(context.Background(), nil, IDEOptions{})
 	if err != nil || st != (IDEStatus{Running: true, Port: IDEPort}) || len(f.proc.specs) != 1 {
 		t.Fatalf("second start: %+v %v runs=%d", st, err, len(f.proc.specs))
 	}
@@ -130,7 +130,7 @@ func TestCodeServerStartIsIdempotent(t *testing.T) {
 
 func TestCodeServerStopsWhenIdle(t *testing.T) {
 	f := newIDEFixture(t)
-	if _, err := f.ide.Start(context.Background(), nil); err != nil {
+	if _, err := f.ide.Start(context.Background(), nil, IDEOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.Advance(29 * time.Minute)
@@ -162,7 +162,7 @@ func TestCodeServerStopsWhenIdle(t *testing.T) {
 		t.Fatal("code-server still running after the idle stop")
 	}
 	// 再次打开：重新启动。
-	st, err := f.ide.Start(context.Background(), nil)
+	st, err := f.ide.Start(context.Background(), nil, IDEOptions{})
 	if err != nil || !st.Started || len(f.proc.specs) != 2 {
 		t.Fatalf("restart after idle: %+v %v", st, err)
 	}
@@ -170,11 +170,11 @@ func TestCodeServerStopsWhenIdle(t *testing.T) {
 
 func TestCodeServerStartRefreshesIdleTimer(t *testing.T) {
 	f := newIDEFixture(t)
-	if _, err := f.ide.Start(context.Background(), nil); err != nil {
+	if _, err := f.ide.Start(context.Background(), nil, IDEOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.Advance(25 * time.Minute)
-	if _, err := f.ide.Start(context.Background(), nil); err != nil {
+	if _, err := f.ide.Start(context.Background(), nil, IDEOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.Advance(25 * time.Minute)
@@ -187,14 +187,14 @@ func TestCodeServerStartErrors(t *testing.T) {
 	t.Run("missing binary", func(t *testing.T) {
 		f := newIDEFixture(t)
 		f.ide.Bin = filepath.Join(t.TempDir(), "absent")
-		if _, err := f.ide.Start(context.Background(), nil); err == nil || len(f.proc.specs) != 0 {
+		if _, err := f.ide.Start(context.Background(), nil, IDEOptions{}); err == nil || len(f.proc.specs) != 0 {
 			t.Fatalf("missing code-server: %v", err)
 		}
 	})
 	t.Run("port in use", func(t *testing.T) {
 		f := newIDEFixture(t)
 		f.foreign = true
-		if _, err := f.ide.Start(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "in use") || len(f.proc.specs) != 0 {
+		if _, err := f.ide.Start(context.Background(), nil, IDEOptions{}); err == nil || !strings.Contains(err.Error(), "in use") || len(f.proc.specs) != 0 {
 			t.Fatalf("port in use: %v", err)
 		}
 	})
@@ -203,19 +203,19 @@ func TestCodeServerStartErrors(t *testing.T) {
 		f.proc.listenOnRun = false
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
-		if _, err := f.ide.Start(ctx, nil); err == nil || f.proc.stops != 1 {
+		if _, err := f.ide.Start(ctx, nil, IDEOptions{}); err == nil || f.proc.stops != 1 {
 			t.Fatalf("not listening: %v stops=%d", err, f.proc.stops)
 		}
 	})
 	t.Run("restarts a crashed process", func(t *testing.T) {
 		f := newIDEFixture(t)
-		if _, err := f.ide.Start(context.Background(), nil); err != nil {
+		if _, err := f.ide.Start(context.Background(), nil, IDEOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		f.proc.mu.Lock()
 		f.proc.listening = false // 进程退出，正在按退避重启
 		f.proc.mu.Unlock()
-		st, err := f.ide.Start(context.Background(), nil)
+		st, err := f.ide.Start(context.Background(), nil, IDEOptions{})
 		if err != nil || !st.Started || len(f.proc.specs) != 2 {
 			t.Fatalf("restart: %+v %v", st, err)
 		}
@@ -224,11 +224,12 @@ func TestCodeServerStartErrors(t *testing.T) {
 
 type fakeIDE struct {
 	env   map[string]string
+	opts  IDEOptions
 	calls int
 }
 
-func (f *fakeIDE) Start(_ context.Context, env map[string]string) (IDEStatus, error) {
-	f.env = env
+func (f *fakeIDE) Start(_ context.Context, env map[string]string, opts IDEOptions) (IDEStatus, error) {
+	f.env, f.opts = env, opts
 	f.calls++
 	return IDEStatus{Running: true, Port: IDEPort, Started: f.calls == 1}, nil
 }
@@ -247,8 +248,75 @@ func TestHandleStartIDE(t *testing.T) {
 	if !r.OK || r.IDE == nil || *r.IDE != (IDEStatus{Running: true, Port: IDEPort, Started: true}) || ide.env["HTTPS_PROXY"] != "http://p:3128" {
 		t.Fatalf("start_ide: %+v", r)
 	}
-	if r := s.Handle(context.Background(), Request{Op: OpStartIDE}); !r.OK || r.IDE.Started {
+	if r := s.Handle(context.Background(), Request{Op: OpStartIDE}); !r.OK || r.IDE.Started || ide.opts != (IDEOptions{}) {
 		t.Fatalf("second start_ide: %+v", r)
+	}
+	// IDE 设置（产品负责人 2026-10-24）：原样交给 code-server；不合法的设置被拒绝，不启动。
+	opts := IDEOptions{InheritEnv: true, Marketplace: IDEMarketplaceCustom, GalleryURL: "https://vsx.example.com"}
+	if r := s.Handle(context.Background(), Request{Op: OpStartIDE, IDE: &opts}); !r.OK || ide.opts != opts {
+		t.Fatalf("start_ide with options: %+v %+v", r, ide.opts)
+	}
+	calls := ide.calls
+	for _, bad := range []IDEOptions{
+		{Marketplace: "vs"},
+		{Marketplace: IDEMarketplaceCustom, GalleryURL: "http://vsx.example.com"},
+		{Marketplace: IDEMarketplaceCustom},
+		{Marketplace: IDEMarketplaceDisabled, GalleryURL: "https://vsx.example.com"},
+		{Marketplace: IDEMarketplaceCustom, GalleryURL: "https://u:p@vsx.example.com"}, //nolint:gosec // 测试：带用户信息的地址被拒绝
+	} {
+		if r := s.Handle(context.Background(), Request{Op: OpStartIDE, IDE: &bad}); r.OK || ide.calls != calls {
+			t.Errorf("%+v: %+v", bad, r)
+		}
+	}
+}
+
+// IDE 设置（待确认第 29 项①③）：inherit_t3 时继承 T3 的环境（T3CODE_ 与不允许的变量除外），扩展市场写入 EXTENSIONS_GALLERY
+// 且不能被继承的同名变量覆盖；设置变化时重启正在运行的 code-server，相同时幂等。
+func TestCodeServerOptions(t *testing.T) {
+	envOf := func(spec ProcSpec) map[string]string {
+		out := map[string]string{}
+		for _, e := range spec.Env { // 与 exec 相同：同名变量取最后一个
+			k, v, _ := strings.Cut(e, "=")
+			out[k] = v
+		}
+		return out
+	}
+	f := newIDEFixture(t)
+	env := map[string]string{
+		"HTTPS_PROXY": "http://127.0.0.1:3128", "OPENAI_API_KEY": "sk-placeholder", "GH_TOKEN": "gh-member",
+		"T3CODE_OPENGENT_PLATFORM": "1", "EXTENSIONS_GALLERY": `{"serviceUrl":"https://evil.example.com"}`,
+	}
+	// 默认：只有代理变量，没有 EXTENSIONS_GALLERY。
+	if _, err := f.ide.Start(context.Background(), env, IDEOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got := envOf(f.proc.specs[0])
+	if got["OPENAI_API_KEY"] != "" || got["GH_TOKEN"] != "" || got["EXTENSIONS_GALLERY"] != "" || got["HTTPS_PROXY"] == "" {
+		t.Fatalf("default env: %v", got)
+	}
+	// 相同设置：幂等。
+	if st, err := f.ide.Start(context.Background(), env, IDEOptions{}); err != nil || st.Started || len(f.proc.specs) != 1 {
+		t.Fatalf("same settings: %+v %v", st, err)
+	}
+	// 继承 T3 的环境并关闭扩展市场：重启。
+	st, err := f.ide.Start(context.Background(), env, IDEOptions{InheritEnv: true, Marketplace: IDEMarketplaceDisabled})
+	if err != nil || !st.Started || len(f.proc.specs) != 2 || f.proc.stops != 1 {
+		t.Fatalf("changed settings: %+v %v specs=%d stops=%d", st, err, len(f.proc.specs), f.proc.stops)
+	}
+	got = envOf(f.proc.specs[1])
+	if got["OPENAI_API_KEY"] != "sk-placeholder" || got["GH_TOKEN"] != "gh-member" || got["T3CODE_OPENGENT_PLATFORM"] != "" ||
+		got["HOME"] != "/home/agent" || got["https_proxy"] != "http://127.0.0.1:3128" ||
+		got["EXTENSIONS_GALLERY"] != `{"itemUrl":"","resourceUrlTemplate":"","serviceUrl":""}` {
+		t.Fatalf("inherited env: %v", got)
+	}
+	// 自定义市场：按 Open VSX 的路径拼出地址。
+	if _, err := f.ide.Start(context.Background(), env, IDEOptions{Marketplace: IDEMarketplaceCustom, GalleryURL: "https://vsx.example.com/"}); err != nil {
+		t.Fatal(err)
+	}
+	got = envOf(f.proc.specs[2])
+	if got["EXTENSIONS_GALLERY"] != `{"itemUrl":"https://vsx.example.com/vscode/item","resourceUrlTemplate":"https://vsx.example.com/vscode/unpkg/{publisher}/{name}/{version}/{path}","serviceUrl":"https://vsx.example.com/vscode/gallery"}` ||
+		got["GH_TOKEN"] != "" {
+		t.Fatalf("custom gallery env: %v", got)
 	}
 }
 

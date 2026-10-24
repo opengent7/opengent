@@ -18,7 +18,12 @@ export type RunOptions = {
   snapshotId?: string;
   reason?: string;
   ownerId?: string;
+  /** 重建：确认做不出重建前快照时可以从更早的快照恢复（租户要求确认时，待确认第 30 项）。 */
+  confirmSnapshotFallback?: boolean;
 };
+
+/** 租户要求确认后才从更早的快照恢复时，重建操作的失败原因。 */
+export const SNAPSHOT_FALLBACK_NOT_CONFIRMED = "SNAPSHOT_FALLBACK_NOT_CONFIRMED";
 
 /** 实例状态同时出现在实例页与概览卡片；操作后精确失效这两组缓存。 */
 export async function invalidateInstanceViews(
@@ -67,7 +72,12 @@ export function useInstanceAction(tenant: string) {
         return api.instances.rebuild({
           path,
           headers,
-          body: { skip_snapshot: false, snapshot_id: opts.snapshotId },
+          body: {
+            skip_snapshot: false,
+            snapshot_id: opts.snapshotId,
+            // 只在确认时携带，其余请求与之前相同。
+            ...(opts.confirmSnapshotFallback ? { confirm_snapshot_fallback: true } : {}),
+          },
         });
       case "restore":
         return api.instances.restore({ path, headers });
@@ -137,6 +147,27 @@ export function useInstanceAction(tenant: string) {
         timeout: 5000,
       });
     } catch (err) {
+      if (
+        action === "rebuild" &&
+        err instanceof OpenGentOperationError &&
+        err.code === SNAPSHOT_FALLBACK_NOT_CONFIRMED
+      ) {
+        // 没有删除任何数据：说明情况，并让管理员确认后再次重建（从更早的快照恢复到新卷）。
+        toast.update(progress, {
+          type: "warning",
+          title: t("rebuildFallback.failed", { name: inst.name }),
+          description: t("rebuildFallback.description", { name: inst.name }),
+          timeout: 0,
+          actionProps: {
+            children: t("rebuildFallback.confirm"),
+            onClick: () =>
+              void run("rebuild", inst, { ...opts, confirmSnapshotFallback: true }).catch(
+                () => undefined,
+              ),
+          },
+        });
+        return;
+      }
       const detail = err instanceof OpenGentOperationError ? err.message : errorMessage(err);
       toast.update(progress, {
         type: "error",

@@ -31,7 +31,8 @@ class CreateSecretRequest:
             type_ (CreateSecretRequestType):
             value (str):
             project_id (Union[Unset, str]): `scope=project` 时必填
-            env_name (Union[Unset, str]): `env` 类型必填，形如 `GH_TOKEN`；不能使用 `OPENGENT_`、`T3CODE_` 前缀与 `PATH`、`HOME` 等保留名
+            env_name (Union[Unset, str]): `env` 类型必填，形如 `GH_TOKEN`；不能使用 `OPENGENT_`、`T3CODE_` 前缀与 `PATH`、`HOME` 等保留名（超级管理员在
+                `/platform/secret-env-settings` 放行的 `T3CODE_` 变量名除外）
             file_name (Union[Unset, str]): 缺省为 `name`
             description (Union[Unset, str]):
             allowed_project_ids (Union[Unset, list[str]]):

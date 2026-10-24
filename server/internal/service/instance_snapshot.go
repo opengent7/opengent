@@ -182,6 +182,9 @@ type RebuildInput struct {
 	RuntimeVersionID string
 	SkipSnapshot     bool
 	IdempotencyKey   string
+	// ConfirmSnapshotFallback 确认做不出重建前快照时可以从历史快照恢复（租户策略 rebuild_snapshot_fallback=require_confirmation
+	// 时需要，待确认第 30 项）。omitempty：不确认的请求与之前的幂等指纹相同。
+	ConfirmSnapshotFallback bool `json:",omitempty"`
 }
 
 // Rebuild 重建实例（需求文档 §5.3.7）：先创建重建前快照（节点可达且未跳过时），再销毁计算资源与卷、按当前规格重新创建
@@ -198,7 +201,10 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		InstanceID string
 		Action     domain.InstanceAction
 		Input      RebuildInput
-	}{instanceID, domain.ActionRebuild, RebuildInput{SnapshotID: in.SnapshotID, TargetID: in.TargetID, RuntimeVersionID: in.RuntimeVersionID, SkipSnapshot: in.SkipSnapshot}})
+	}{instanceID, domain.ActionRebuild, RebuildInput{
+		SnapshotID: in.SnapshotID, TargetID: in.TargetID, RuntimeVersionID: in.RuntimeVersionID, SkipSnapshot: in.SkipSnapshot,
+		ConfirmSnapshotFallback: in.ConfirmSnapshotFallback,
+	}})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, in.IdempotencyKey, fingerprint); out != nil || err != nil {
@@ -369,6 +375,18 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		}); err != nil {
 			return err
 		}
+		fallbackAllowed, err := rebuildFallbackAllowed(ctx, q, inst.TenantID, in.ConfirmSnapshotFallback)
+		if err != nil {
+			return err
+		}
+		if !fallbackAllowed {
+			if err := q.SetOperationRebuildFallbackAllowed(ctx, sqlc.SetOperationRebuildFallbackAllowedParams{
+				TenantID: op.TenantID, ID: op.ID, Allowed: false,
+			}); err != nil {
+				return err
+			}
+			op.RebuildFallbackAllowed = false
+		}
 		if !takeSnapshot {
 			if err := lifecycle.PinRecovery(ctx, q, inst, restore.String, pgtype.Text{}); err != nil {
 				return err
@@ -384,6 +402,7 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 				"operation_id": op.ID, "snapshot_id": pre.String, "restore_snapshot_id": restore.String,
 				"target_id": in.TargetID, "skip_snapshot": in.SkipSnapshot, "from_state": resume,
 				"from_runtime_version_id": previousRuntime, "runtime_version_id": inst.RuntimeVersionID,
+				"confirm_snapshot_fallback": in.ConfirmSnapshotFallback, "snapshot_fallback_allowed": fallbackAllowed,
 			},
 		})
 	})
@@ -391,6 +410,20 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		return nil, fmt.Errorf("rebuild instance %s: %w", instanceID, instanceErr(err))
 	}
 	return out, nil
+}
+
+// rebuildFallbackAllowed 决定这次重建在做不出重建前快照时能否从历史快照恢复（D-079）：租户策略 rebuild_snapshot_fallback
+// 为 auto_restore_latest（默认）或请求显式确认时可以。结果在发起时固定在操作上，之后修改策略不影响进行中的重建。
+func rebuildFallbackAllowed(ctx context.Context, q *sqlc.Queries, tenantID string, confirmed bool) (bool, error) {
+	raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+	if err != nil {
+		return false, err
+	}
+	policy, err := domain.ParseSecurityPolicy(raw)
+	if err != nil {
+		return false, err
+	}
+	return policy.SnapshotFallbackAllowed(confirmed), nil
 }
 
 // rebuildTarget 校验重建到的执行目标：所属项目可用，且实例规格允许该目标类型。

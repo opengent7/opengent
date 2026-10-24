@@ -468,5 +468,12 @@
     "approveHelp": "批准后，中继 {relay} 下一次请求续期时由 Gateway 用平台 CA 签发新证书（私钥不变）。",
     "rejectHelp": "驳回后中继 {relay} 继续使用当前证书，并会在下一次请求时登记新的申请。要停用中继，请从 Gateway 的 relay.peers 中移除它。",
     "decided": "已处理续期申请"
+  },
+  "secretEnv": {
+    "title": "密钥环境变量",
+    "description": "T3CODE_ 变量会改变 T3 自身的行为，env 密钥默认不能使用。在这里放行评估过的变量名后，成员、项目与租户的密钥可以设置它。",
+    "codexLaunchArgsHelp": "由成员的密钥追加 Codex 启动参数（实例重启后生效）。启用 ChatGPT Token Sharing 或个人订阅的参数仍会被丢弃。关闭后已有的密钥不再注入。",
+    "genericHelp": "成员可以新建并绑定该变量名的 env 密钥。",
+    "empty": "没有可以放行的变量名。"
   }
 }

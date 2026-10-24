@@ -334,7 +334,14 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateEnv(req.Env); err != nil {
 			return fail(err)
 		}
-		st, err := s.IDE.Start(ctx, req.Env)
+		var opts IDEOptions
+		if req.IDE != nil {
+			opts = *req.IDE
+		}
+		if err := opts.Validate(); err != nil {
+			return fail(err)
+		}
+		st, err := s.IDE.Start(ctx, req.Env, opts)
 		if err != nil {
 			return fail(err)
 		}

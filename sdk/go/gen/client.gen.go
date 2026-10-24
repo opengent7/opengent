@@ -5097,6 +5097,45 @@ func (e TenantSecurityPolicyBreakGlassApproval) Valid() bool {
 	}
 }
 
+// Defines values for TenantSecurityPolicyIdeExtensionMarketplace.
+const (
+	TenantSecurityPolicyIdeExtensionMarketplaceCustom   TenantSecurityPolicyIdeExtensionMarketplace = "custom"
+	TenantSecurityPolicyIdeExtensionMarketplaceDefault  TenantSecurityPolicyIdeExtensionMarketplace = "default"
+	TenantSecurityPolicyIdeExtensionMarketplaceDisabled TenantSecurityPolicyIdeExtensionMarketplace = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicyIdeExtensionMarketplace enum.
+func (e TenantSecurityPolicyIdeExtensionMarketplace) Valid() bool {
+	switch e {
+	case TenantSecurityPolicyIdeExtensionMarketplaceCustom:
+		return true
+	case TenantSecurityPolicyIdeExtensionMarketplaceDefault:
+		return true
+	case TenantSecurityPolicyIdeExtensionMarketplaceDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantSecurityPolicyIdeTerminalEnv.
+const (
+	InheritT3 TenantSecurityPolicyIdeTerminalEnv = "inherit_t3"
+	ProxyOnly TenantSecurityPolicyIdeTerminalEnv = "proxy_only"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicyIdeTerminalEnv enum.
+func (e TenantSecurityPolicyIdeTerminalEnv) Valid() bool {
+	switch e {
+	case InheritT3:
+		return true
+	case ProxyOnly:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantSecurityPolicyMinSandboxLevel.
 const (
 	TenantSecurityPolicyMinSandboxLevelGvisor   TenantSecurityPolicyMinSandboxLevel = "gvisor"
@@ -5112,6 +5151,42 @@ func (e TenantSecurityPolicyMinSandboxLevel) Valid() bool {
 	case TenantSecurityPolicyMinSandboxLevelKata:
 		return true
 	case TenantSecurityPolicyMinSandboxLevelStandard:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantSecurityPolicyModelGatewayUnroutedKeys.
+const (
+	AllowMemberKeys TenantSecurityPolicyModelGatewayUnroutedKeys = "allow_member_keys"
+	BlockAll        TenantSecurityPolicyModelGatewayUnroutedKeys = "block_all"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicyModelGatewayUnroutedKeys enum.
+func (e TenantSecurityPolicyModelGatewayUnroutedKeys) Valid() bool {
+	switch e {
+	case AllowMemberKeys:
+		return true
+	case BlockAll:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantSecurityPolicyRebuildSnapshotFallback.
+const (
+	AutoRestoreLatest   TenantSecurityPolicyRebuildSnapshotFallback = "auto_restore_latest"
+	RequireConfirmation TenantSecurityPolicyRebuildSnapshotFallback = "require_confirmation"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicyRebuildSnapshotFallback enum.
+func (e TenantSecurityPolicyRebuildSnapshotFallback) Valid() bool {
+	switch e {
+	case AutoRestoreLatest:
+		return true
+	case RequireConfirmation:
 		return true
 	default:
 		return false
@@ -7072,7 +7147,7 @@ type CreateSecretRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
 	Description       *string   `json:"description,omitempty"`
 
-	// EnvName `env` 类型必填，形如 `GH_TOKEN`；不能使用 `OPENGENT_`、`T3CODE_` 前缀与 `PATH`、`HOME` 等保留名
+	// EnvName `env` 类型必填，形如 `GH_TOKEN`；不能使用 `OPENGENT_`、`T3CODE_` 前缀与 `PATH`、`HOME` 等保留名（超级管理员在 `/platform/secret-env-settings` 放行的 `T3CODE_` 变量名除外）
 	EnvName *string `json:"env_name,omitempty"`
 
 	// FileName 缺省为 `name`
@@ -9934,6 +10009,11 @@ type Quotas struct {
 
 // RebuildInstanceRequest defines model for RebuildInstanceRequest.
 type RebuildInstanceRequest struct {
+	// ConfirmSnapshotFallback 省略时为 false。确认：原为 `failed` 的沙箱做不出重建前快照时，可以从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（快照之后的写入
+	// 留在原卷中）。租户策略 `rebuild_snapshot_fallback=require_confirmation` 时必须带上它才会回退，否则操作以
+	// `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败；`auto_restore_latest`（默认）时不需要。仍会先尝试创建重建前快照。
+	ConfirmSnapshotFallback *bool `json:"confirm_snapshot_fallback,omitempty"`
+
 	// RuntimeVersionId 仅用于继续已有受保护来源的未完成恢复，显式选择已发布的 Runtime 版本（rtv_ ID）；省略时保持原版本。可用于旧 Runtime 不支持安全恢复时升级恢复环境，原恢复快照和备份保护保持不变；显式选择时清除先前待生效的 Runtime 升级，避免恢复版本被覆盖。
 	RuntimeVersionId *string `json:"runtime_version_id,omitempty"`
 
@@ -10666,6 +10746,21 @@ type SecretScope string
 // SecretType defines model for Secret.Type.
 type SecretType string
 
+// SecretEnvSettings defines model for SecretEnvSettings.
+type SecretEnvSettings struct {
+	// BindableT3codeEnvNames 已放行、env 密钥可以使用的 `T3CODE_` 变量名（默认空）
+	BindableT3codeEnvNames []string `json:"bindable_t3code_env_names"`
+
+	// Candidates 可以放行的 `T3CODE_` 变量名（平台评估过的固定列表）
+	Candidates []string `json:"candidates"`
+}
+
+// SecretEnvSettingsUpdate defines model for SecretEnvSettingsUpdate.
+type SecretEnvSettingsUpdate struct {
+	// BindableT3codeEnvNames 放行的 `T3CODE_` 变量名，只能取 `candidates` 中的值
+	BindableT3codeEnvNames []string `json:"bindable_t3code_env_names"`
+}
+
 // SecretList defines model for SecretList.
 type SecretList struct {
 	Items []Secret `json:"items"`
@@ -11220,6 +11315,22 @@ type TenantSecurityPolicy struct {
 	// 30 分钟内批准，超时自动拒绝。
 	BreakGlassApproval *TenantSecurityPolicyBreakGlassApproval `json:"break_glass_approval,omitempty"`
 
+	// IdeExtensionGalleryUrl `ide_extension_marketplace=custom` 时必填：Open VSX 兼容市场的根地址（如 `https://open-vsx.example.com`），必须为
+	// `https`，不能带用户信息、查询参数或片段；平台据此拼出 `/vscode/gallery`、`/vscode/item` 与 `/vscode/unpkg/…`。
+	// 省略时保持当前值；传空字符串清除。
+	IdeExtensionGalleryUrl *string `json:"ide_extension_gallery_url,omitempty"`
+
+	// IdeExtensionMarketplace code-server 的扩展市场（待确认第 29 项③）：`default`（默认，Open VSX）、`disabled`（扩展视图中不能搜索与安装市场扩展；
+	// 仍可安装本地 VSIX 文件，不是安全边界）、`custom`（`ide_extension_gallery_url` 指定的 Open VSX 兼容市场）。扩展下载照常
+	// 按实例的出站规则访问，自定义市场的域名需要在出站规则中放行。省略时保持当前值；生效方式与 `ide_terminal_env` 相同。
+	IdeExtensionMarketplace *TenantSecurityPolicyIdeExtensionMarketplace `json:"ide_extension_marketplace,omitempty"`
+
+	// IdeTerminalEnv 浏览器 IDE（code-server，M6 C17）终端的环境变量（待确认第 29 项①）：`proxy_only`（默认）只带出站代理变量，终端里的
+	// `claude` / `codex` 不能使用平台模型；`inherit_t3` 让 IDE 继承 T3 的环境（平台下发的模型配置、绑定的 env 密钥等，
+	// 终端里能直接使用平台模型，但这些变量多一个进程可见）。省略时保持当前值。在下一次打开 IDE 时生效（设置变化时正在运行的
+	// code-server 会重启）；Runtime 不支持时打开 IDE 返回 `INVALID_STATE`（`details.reason=runtime_upgrade_required`）。
+	IdeTerminalEnv *TenantSecurityPolicyIdeTerminalEnv `json:"ide_terminal_env,omitempty"`
+
 	// InstanceModelGateway 是否让实例内的 Agent 经模型网关使用本租户已发布的路由组（M6 L），默认 false；省略时保持当前值。部署也要开启模型网关
 	// （`model_gateway.enabled`）才生效。开启后实例启动时按 Agent 的协议（Claude Code 为 Anthropic Messages，Codex 为
 	// OpenAI Responses，Qwen Code 为 OpenAI Chat）判断：实例所在项目有可用的已发布路由组时，该 Agent 改走模型网关（模型
@@ -11228,16 +11339,55 @@ type TenantSecurityPolicy struct {
 	InstanceModelGateway *bool                               `json:"instance_model_gateway,omitempty"`
 	MinSandboxLevel      TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
 
+	// ModelGatewayUnroutedKeys `instance_model_gateway` 开启后，没有可用路由组的协议（待确认第 31 项）：`allow_member_keys`（默认）不算平台托管，成员
+	// 仍可绑定该协议的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 等 env 密钥自行使用；`block_all` 把全部模型变量
+	// （`ANTHROPIC_*`、`OPENAI_*`）都视为托管：绑定时拒绝（`INVALID_ARGUMENT`，`details.reason=managed_model_env`），已有的
+	// 绑定在实例启动时不注入这些变量（密钥文件照常写入）。成员在实例内仍能自行修改 Agent 的配置文件，要真正限制模型访问还需
+	// 出站规则。省略时保持当前值；实例重启后生效。
+	ModelGatewayUnroutedKeys *TenantSecurityPolicyModelGatewayUnroutedKeys `json:"model_gateway_unrouted_keys,omitempty"`
+
 	// ModelVirtualKeyMaxTtlDays 虚拟 Key 有效期的上限（天），默认 90；省略时保持当前值。只约束之后的签发与轮换。
 	ModelVirtualKeyMaxTtlDays *int `json:"model_virtual_key_max_ttl_days,omitempty"`
+
+	// RebuildSnapshotFallback 原为 `failed` 的 OpenSandbox 沙箱重建、重建前快照做不出来时（待确认第 30 项，D-079）：`auto_restore_latest`（默认）自动
+	// 从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（`rebuild_from_earlier_snapshot`）；`require_confirmation` 时操作
+	// 以 `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败、不删除任何数据（实例警告 `rebuild_data_not_protected`，`reason=confirmation_required`，
+	// 附将要使用的 `snapshot_id`），成员需再次发起 `:rebuild` 并带 `confirm_snapshot_fallback=true` 才从历史快照恢复。
+	// 省略时保持当前值；在之后发起的重建中生效。
+	RebuildSnapshotFallback *TenantSecurityPolicyRebuildSnapshotFallback `json:"rebuild_snapshot_fallback,omitempty"`
 }
 
 // TenantSecurityPolicyBreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
 // 30 分钟内批准，超时自动拒绝。
 type TenantSecurityPolicyBreakGlassApproval string
 
+// TenantSecurityPolicyIdeExtensionMarketplace code-server 的扩展市场（待确认第 29 项③）：`default`（默认，Open VSX）、`disabled`（扩展视图中不能搜索与安装市场扩展；
+// 仍可安装本地 VSIX 文件，不是安全边界）、`custom`（`ide_extension_gallery_url` 指定的 Open VSX 兼容市场）。扩展下载照常
+// 按实例的出站规则访问，自定义市场的域名需要在出站规则中放行。省略时保持当前值；生效方式与 `ide_terminal_env` 相同。
+type TenantSecurityPolicyIdeExtensionMarketplace string
+
+// TenantSecurityPolicyIdeTerminalEnv 浏览器 IDE（code-server，M6 C17）终端的环境变量（待确认第 29 项①）：`proxy_only`（默认）只带出站代理变量，终端里的
+// `claude` / `codex` 不能使用平台模型；`inherit_t3` 让 IDE 继承 T3 的环境（平台下发的模型配置、绑定的 env 密钥等，
+// 终端里能直接使用平台模型，但这些变量多一个进程可见）。省略时保持当前值。在下一次打开 IDE 时生效（设置变化时正在运行的
+// code-server 会重启）；Runtime 不支持时打开 IDE 返回 `INVALID_STATE`（`details.reason=runtime_upgrade_required`）。
+type TenantSecurityPolicyIdeTerminalEnv string
+
 // TenantSecurityPolicyMinSandboxLevel defines model for TenantSecurityPolicy.MinSandboxLevel.
 type TenantSecurityPolicyMinSandboxLevel string
+
+// TenantSecurityPolicyModelGatewayUnroutedKeys `instance_model_gateway` 开启后，没有可用路由组的协议（待确认第 31 项）：`allow_member_keys`（默认）不算平台托管，成员
+// 仍可绑定该协议的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 等 env 密钥自行使用；`block_all` 把全部模型变量
+// （`ANTHROPIC_*`、`OPENAI_*`）都视为托管：绑定时拒绝（`INVALID_ARGUMENT`，`details.reason=managed_model_env`），已有的
+// 绑定在实例启动时不注入这些变量（密钥文件照常写入）。成员在实例内仍能自行修改 Agent 的配置文件，要真正限制模型访问还需
+// 出站规则。省略时保持当前值；实例重启后生效。
+type TenantSecurityPolicyModelGatewayUnroutedKeys string
+
+// TenantSecurityPolicyRebuildSnapshotFallback 原为 `failed` 的 OpenSandbox 沙箱重建、重建前快照做不出来时（待确认第 30 项，D-079）：`auto_restore_latest`（默认）自动
+// 从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（`rebuild_from_earlier_snapshot`）；`require_confirmation` 时操作
+// 以 `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败、不删除任何数据（实例警告 `rebuild_data_not_protected`，`reason=confirmation_required`，
+// 附将要使用的 `snapshot_id`），成员需再次发起 `:rebuild` 并带 `confirm_snapshot_fallback=true` 才从历史快照恢复。
+// 省略时保持当前值；在之后发起的重建中生效。
+type TenantSecurityPolicyRebuildSnapshotFallback string
 
 // TenantStatusChange defines model for TenantStatusChange.
 type TenantStatusChange struct {
@@ -13367,6 +13517,12 @@ type UpdateRelaySettingsParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdateSecretEnvSettingsParams defines parameters for UpdateSecretEnvSettings.
+type UpdateSecretEnvSettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListPlatformUsersParams defines parameters for ListPlatformUsers.
 type ListPlatformUsersParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
@@ -14586,6 +14742,9 @@ type UpdateImageBuildSettingsJSONRequestBody = ImageBuildSettings
 
 // UpdateRelaySettingsJSONRequestBody defines body for UpdateRelaySettings for application/json ContentType.
 type UpdateRelaySettingsJSONRequestBody = RelaySettings
+
+// UpdateSecretEnvSettingsJSONRequestBody defines body for UpdateSecretEnvSettings for application/json ContentType.
+type UpdateSecretEnvSettingsJSONRequestBody = SecretEnvSettingsUpdate
 
 // CreatePoolGrantJSONRequestBody defines body for CreatePoolGrant for application/json ContentType.
 type CreatePoolGrantJSONRequestBody = CreatePoolGrantRequest
@@ -15918,7 +16077,8 @@ type ClientInterface interface {
 	// `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
 	// `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
 	// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
-	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
+	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
+	// `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`））、
 	// `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
 	// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
 	// `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
@@ -16365,6 +16525,8 @@ type ClientInterface interface {
 	// （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
 	// （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
 	// 平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+	// 租户安全策略的 `ide_terminal_env` / `ide_extension_marketplace` 不是默认值而实例的 Runtime Agent 不支持这些设置时返回
+	// `INVALID_STATE`（`details.reason=runtime_upgrade_required`，升级实例的 Runtime 后可用），不启动 code-server。
 	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_UNAVAILABLE`、`UNAVAILABLE`。
 	//
 	// Corresponds with POST /instances/{instance}:open-ide (the `OpenInstanceIde` operationId).
@@ -16387,6 +16549,9 @@ type ClientInterface interface {
 	// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
 	// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
 	// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+	// 租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true` 时操作与
+	// 实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_required`，
+	// `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
 	// `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 	// 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 	// `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -16407,6 +16572,9 @@ type ClientInterface interface {
 	// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
 	// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
 	// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+	// 租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true` 时操作与
+	// 实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_required`，
+	// `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
 	// `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 	// 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 	// `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -17654,6 +17822,40 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
 	UpdateRelaySettings(ctx context.Context, params *UpdateRelaySettingsParams, body UpdateRelaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSecretEnvSettings 密钥环境变量设置
+	//
+	// 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
+	// T3 自身的行为），这里只能从 `candidates` 中放行；`candidates` 是平台评估过、不涉及 T3 鉴权、监听地址、遥测与平台托管配置的
+	// 变量名（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`），平台下发的 `T3CODE_` 变量永远不能放行。默认不放行任何变量名。
+	// 错误码：`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /platform/secret-env-settings (the `GetSecretEnvSettings` operationId).
+	GetSecretEnvSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSecretEnvSettingsWithBody 修改密钥环境变量设置
+	//
+	// 超级管理员，整体替换放行的 `T3CODE_` 变量名（只能取 `candidates` 中的值，写审计）。放行后成员可以新建该变量名的 env 密钥并
+	// 绑定到实例，实例重启后注入 T3 进程环境；撤销放行后已有的密钥不能再绑定，已绑定的在实例启动时跳过（`useInstanceSecrets` 审计的
+	// `skipped_secret_ids`）。Runtime Agent 仍会丢弃启用 ChatGPT Token Sharing（个人订阅）的 Codex 启动参数。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=bindable_t3code_env_names`）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /platform/secret-env-settings (the `UpdateSecretEnvSettings` operationId).
+	UpdateSecretEnvSettingsWithBody(ctx context.Context, params *UpdateSecretEnvSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSecretEnvSettings 修改密钥环境变量设置
+	//
+	// 超级管理员，整体替换放行的 `T3CODE_` 变量名（只能取 `candidates` 中的值，写审计）。放行后成员可以新建该变量名的 env 密钥并
+	// 绑定到实例，实例重启后注入 T3 进程环境；撤销放行后已有的密钥不能再绑定，已绑定的在实例启动时跳过（`useInstanceSecrets` 审计的
+	// `skipped_secret_ids`）。Runtime Agent 仍会丢弃启用 ChatGPT Token Sharing（个人订阅）的 Codex 启动参数。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=bindable_t3code_env_names`）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /platform/secret-env-settings (the `UpdateSecretEnvSettings` operationId).
+	UpdateSecretEnvSettings(ctx context.Context, params *UpdateSecretEnvSettingsParams, body UpdateSecretEnvSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlatformUsers 全部用户
 	//
@@ -21510,7 +21712,8 @@ func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *Dele
 // `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
 // `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
 // `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
-// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
+// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
+// `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`））、
 // `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
 // `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
 // `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
@@ -22347,6 +22550,8 @@ func (c *Client) CreateMcpConnection(ctx context.Context, instance InstancePath,
 // （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
 // （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
 // 平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+// 租户安全策略的 `ide_terminal_env` / `ide_extension_marketplace` 不是默认值而实例的 Runtime Agent 不支持这些设置时返回
+// `INVALID_STATE`（`details.reason=runtime_upgrade_required`，升级实例的 Runtime 后可用），不启动 code-server。
 // 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_UNAVAILABLE`、`UNAVAILABLE`。
 //
 // Corresponds with POST /instances/{instance}:open-ide (the `OpenInstanceIde` operationId).
@@ -22389,6 +22594,9 @@ func (c *Client) PinInstance(ctx context.Context, instance InstancePath, params 
 // 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
 // 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
 // 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+// 租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true` 时操作与
+// 实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_required`，
+// `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
 // `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 // 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 // `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -22419,6 +22627,9 @@ func (c *Client) RebuildInstanceWithBody(ctx context.Context, instance InstanceP
 // 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
 // 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
 // 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+// 租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true` 时操作与
+// 实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_required`，
+// `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
 // `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 // 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 // `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -24917,6 +25128,70 @@ func (c *Client) UpdateRelaySettingsWithBody(ctx context.Context, params *Update
 // Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
 func (c *Client) UpdateRelaySettings(ctx context.Context, params *UpdateRelaySettingsParams, body UpdateRelaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateRelaySettingsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSecretEnvSettings 密钥环境变量设置
+//
+// 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
+// T3 自身的行为），这里只能从 `candidates` 中放行；`candidates` 是平台评估过、不涉及 T3 鉴权、监听地址、遥测与平台托管配置的
+// 变量名（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`），平台下发的 `T3CODE_` 变量永远不能放行。默认不放行任何变量名。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/secret-env-settings (the `GetSecretEnvSettings` operationId).
+func (c *Client) GetSecretEnvSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSecretEnvSettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateSecretEnvSettingsWithBody 修改密钥环境变量设置
+//
+// 超级管理员，整体替换放行的 `T3CODE_` 变量名（只能取 `candidates` 中的值，写审计）。放行后成员可以新建该变量名的 env 密钥并
+// 绑定到实例，实例重启后注入 T3 进程环境；撤销放行后已有的密钥不能再绑定，已绑定的在实例启动时跳过（`useInstanceSecrets` 审计的
+// `skipped_secret_ids`）。Runtime Agent 仍会丢弃启用 ChatGPT Token Sharing（个人订阅）的 Codex 启动参数。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=bindable_t3code_env_names`）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /platform/secret-env-settings (the `UpdateSecretEnvSettings` operationId).
+func (c *Client) UpdateSecretEnvSettingsWithBody(ctx context.Context, params *UpdateSecretEnvSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecretEnvSettingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateSecretEnvSettings 修改密钥环境变量设置
+//
+// 超级管理员，整体替换放行的 `T3CODE_` 变量名（只能取 `candidates` 中的值，写审计）。放行后成员可以新建该变量名的 env 密钥并
+// 绑定到实例，实例重启后注入 T3 进程环境；撤销放行后已有的密钥不能再绑定，已绑定的在实例启动时跳过（`useInstanceSecrets` 审计的
+// `skipped_secret_ids`）。Runtime Agent 仍会丢弃启用 ChatGPT Token Sharing（个人订阅）的 Codex 启动参数。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=bindable_t3code_env_names`）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /platform/secret-env-settings (the `UpdateSecretEnvSettings` operationId).
+func (c *Client) UpdateSecretEnvSettings(ctx context.Context, params *UpdateSecretEnvSettingsParams, body UpdateSecretEnvSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecretEnvSettingsRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -40986,6 +41261,88 @@ func NewUpdateRelaySettingsRequestWithBody(server string, params *UpdateRelaySet
 	return req, nil
 }
 
+// NewGetSecretEnvSettingsRequest constructs an http.Request for the GetSecretEnvSettings method
+func NewGetSecretEnvSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/secret-env-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateSecretEnvSettingsRequest calls the generic UpdateSecretEnvSettings builder with application/json body
+func NewUpdateSecretEnvSettingsRequest(server string, params *UpdateSecretEnvSettingsParams, body UpdateSecretEnvSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateSecretEnvSettingsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateSecretEnvSettingsRequestWithBody constructs an http.Request for the UpdateSecretEnvSettings method, with any body, and a specified content type
+func NewUpdateSecretEnvSettingsRequestWithBody(server string, params *UpdateSecretEnvSettingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/secret-env-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListPlatformUsersRequest constructs an http.Request for the ListPlatformUsers method
 func NewListPlatformUsersRequest(server string, params *ListPlatformUsersParams) (*http.Request, error) {
 	var err error
@@ -50006,7 +50363,8 @@ type ClientWithResponsesInterface interface {
 	// `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
 	// `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
 	// `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
-	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
+	// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
+	// `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`））、
 	// `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
 	// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
 	// `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
@@ -50483,6 +50841,8 @@ type ClientWithResponsesInterface interface {
 	// （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
 	// （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
 	// 平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+	// 租户安全策略的 `ide_terminal_env` / `ide_extension_marketplace` 不是默认值而实例的 Runtime Agent 不支持这些设置时返回
+	// `INVALID_STATE`（`details.reason=runtime_upgrade_required`，升级实例的 Runtime 后可用），不启动 code-server。
 	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_UNAVAILABLE`、`UNAVAILABLE`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -50509,6 +50869,9 @@ type ClientWithResponsesInterface interface {
 	// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
 	// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
 	// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+	// 租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true` 时操作与
+	// 实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_required`，
+	// `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
 	// `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 	// 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 	// `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -50529,6 +50892,9 @@ type ClientWithResponsesInterface interface {
 	// 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
 	// 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
 	// 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+	// 租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true` 时操作与
+	// 实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_required`，
+	// `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
 	// `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 	// 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 	// `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -51910,6 +52276,42 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
 	UpdateRelaySettingsWithResponse(ctx context.Context, params *UpdateRelaySettingsParams, body UpdateRelaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRelaySettingsResp, error)
+
+	// GetSecretEnvSettingsWithResponse 密钥环境变量设置
+	//
+	// 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
+	// T3 自身的行为），这里只能从 `candidates` 中放行；`candidates` 是平台评估过、不涉及 T3 鉴权、监听地址、遥测与平台托管配置的
+	// 变量名（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`），平台下发的 `T3CODE_` 变量永远不能放行。默认不放行任何变量名。
+	// 错误码：`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/secret-env-settings (the `GetSecretEnvSettings` operationId).
+	GetSecretEnvSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSecretEnvSettingsResp, error)
+
+	// UpdateSecretEnvSettingsWithBodyWithResponse 修改密钥环境变量设置
+	//
+	// 超级管理员，整体替换放行的 `T3CODE_` 变量名（只能取 `candidates` 中的值，写审计）。放行后成员可以新建该变量名的 env 密钥并
+	// 绑定到实例，实例重启后注入 T3 进程环境；撤销放行后已有的密钥不能再绑定，已绑定的在实例启动时跳过（`useInstanceSecrets` 审计的
+	// `skipped_secret_ids`）。Runtime Agent 仍会丢弃启用 ChatGPT Token Sharing（个人订阅）的 Codex 启动参数。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=bindable_t3code_env_names`）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/secret-env-settings (the `UpdateSecretEnvSettings` operationId).
+	UpdateSecretEnvSettingsWithBodyWithResponse(ctx context.Context, params *UpdateSecretEnvSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecretEnvSettingsResp, error)
+
+	// UpdateSecretEnvSettingsWithResponse 修改密钥环境变量设置
+	//
+	// 超级管理员，整体替换放行的 `T3CODE_` 变量名（只能取 `candidates` 中的值，写审计）。放行后成员可以新建该变量名的 env 密钥并
+	// 绑定到实例，实例重启后注入 T3 进程环境；撤销放行后已有的密钥不能再绑定，已绑定的在实例启动时跳过（`useInstanceSecrets` 审计的
+	// `skipped_secret_ids`）。Runtime Agent 仍会丢弃启用 ChatGPT Token Sharing（个人订阅）的 Codex 启动参数。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=bindable_t3code_env_names`）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/secret-env-settings (the `UpdateSecretEnvSettings` operationId).
+	UpdateSecretEnvSettingsWithResponse(ctx context.Context, params *UpdateSecretEnvSettingsParams, body UpdateSecretEnvSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecretEnvSettingsResp, error)
 
 	// ListPlatformUsersWithResponse 全部用户
 	//
@@ -67382,6 +67784,123 @@ func (r UpdateRelaySettingsResp) ContentType() string {
 	return ""
 }
 
+type GetSecretEnvSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SecretEnvSettings
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSecretEnvSettingsResp) GetJSON200() *SecretEnvSettings {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetSecretEnvSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetSecretEnvSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSecretEnvSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSecretEnvSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSecretEnvSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSecretEnvSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateSecretEnvSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SecretEnvSettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateSecretEnvSettingsResp) GetJSON200() *SecretEnvSettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateSecretEnvSettingsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateSecretEnvSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateSecretEnvSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateSecretEnvSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateSecretEnvSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateSecretEnvSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateSecretEnvSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPlatformUsersResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -78034,7 +78553,8 @@ func (c *ClientWithResponses) DeleteEgressRuleWithResponse(ctx context.Context, 
 // `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
 // `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
 // `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
-// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
+// `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
+// `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`））、
 // `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
 // `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
 // `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
@@ -78745,6 +79265,8 @@ func (c *ClientWithResponses) CreateMcpConnectionWithResponse(ctx context.Contex
 // （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
 // （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
 // 平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+// 租户安全策略的 `ide_terminal_env` / `ide_extension_marketplace` 不是默认值而实例的 Runtime Agent 不支持这些设置时返回
+// `INVALID_STATE`（`details.reason=runtime_upgrade_required`，升级实例的 Runtime 后可用），不启动 code-server。
 // 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_UNAVAILABLE`、`UNAVAILABLE`。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -78783,6 +79305,9 @@ func (c *ClientWithResponses) PinInstanceWithResponse(ctx context.Context, insta
 // 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
 // 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
 // 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+// 租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true` 时操作与
+// 实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_required`，
+// `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
 // `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 // 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 // `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -78809,6 +79334,9 @@ func (c *ClientWithResponses) RebuildInstanceWithBodyWithResponse(ctx context.Co
 // 原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
 // 恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
 // 拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+// 租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true` 时操作与
+// 实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_required`，
+// `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
 // `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
 // 所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
 // `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -80945,6 +81473,60 @@ func (c *ClientWithResponses) UpdateRelaySettingsWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseUpdateRelaySettingsResp(rsp)
+}
+
+// GetSecretEnvSettingsWithResponse 密钥环境变量设置
+//
+// 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
+// T3 自身的行为），这里只能从 `candidates` 中放行；`candidates` 是平台评估过、不涉及 T3 鉴权、监听地址、遥测与平台托管配置的
+// 变量名（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`），平台下发的 `T3CODE_` 变量永远不能放行。默认不放行任何变量名。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/secret-env-settings (the `GetSecretEnvSettings` operationId).
+func (c *ClientWithResponses) GetSecretEnvSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSecretEnvSettingsResp, error) {
+	rsp, err := c.GetSecretEnvSettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSecretEnvSettingsResp(rsp)
+}
+
+// UpdateSecretEnvSettingsWithBodyWithResponse 修改密钥环境变量设置
+//
+// 超级管理员，整体替换放行的 `T3CODE_` 变量名（只能取 `candidates` 中的值，写审计）。放行后成员可以新建该变量名的 env 密钥并
+// 绑定到实例，实例重启后注入 T3 进程环境；撤销放行后已有的密钥不能再绑定，已绑定的在实例启动时跳过（`useInstanceSecrets` 审计的
+// `skipped_secret_ids`）。Runtime Agent 仍会丢弃启用 ChatGPT Token Sharing（个人订阅）的 Codex 启动参数。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=bindable_t3code_env_names`）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/secret-env-settings (the `UpdateSecretEnvSettings` operationId).
+func (c *ClientWithResponses) UpdateSecretEnvSettingsWithBodyWithResponse(ctx context.Context, params *UpdateSecretEnvSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecretEnvSettingsResp, error) {
+	rsp, err := c.UpdateSecretEnvSettingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecretEnvSettingsResp(rsp)
+}
+
+// UpdateSecretEnvSettingsWithResponse 修改密钥环境变量设置
+//
+// 超级管理员，整体替换放行的 `T3CODE_` 变量名（只能取 `candidates` 中的值，写审计）。放行后成员可以新建该变量名的 env 密钥并
+// 绑定到实例，实例重启后注入 T3 进程环境；撤销放行后已有的密钥不能再绑定，已绑定的在实例启动时跳过（`useInstanceSecrets` 审计的
+// `skipped_secret_ids`）。Runtime Agent 仍会丢弃启用 ChatGPT Token Sharing（个人订阅）的 Codex 启动参数。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=bindable_t3code_env_names`）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/secret-env-settings (the `UpdateSecretEnvSettings` operationId).
+func (c *ClientWithResponses) UpdateSecretEnvSettingsWithResponse(ctx context.Context, params *UpdateSecretEnvSettingsParams, body UpdateSecretEnvSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecretEnvSettingsResp, error) {
+	rsp, err := c.UpdateSecretEnvSettings(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecretEnvSettingsResp(rsp)
 }
 
 // ListPlatformUsersWithResponse 全部用户
@@ -94482,6 +95064,93 @@ func ParseUpdateRelaySettingsResp(rsp *http.Response) (*UpdateRelaySettingsResp,
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest RelaySettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSecretEnvSettingsResp parses an HTTP response from a GetSecretEnvSettingsWithResponse call
+func ParseGetSecretEnvSettingsResp(rsp *http.Response) (*GetSecretEnvSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSecretEnvSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecretEnvSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateSecretEnvSettingsResp parses an HTTP response from a UpdateSecretEnvSettingsWithResponse call
+func ParseUpdateSecretEnvSettingsResp(rsp *http.Response) (*UpdateSecretEnvSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateSecretEnvSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecretEnvSettings
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

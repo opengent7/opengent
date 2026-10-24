@@ -10,6 +10,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -165,7 +166,7 @@ func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.A
 
 // managedModelTypes 返回实例所在项目由平台托管的供应商类型（anthropic / openai，M6 L）：有按项目可用的模型供应商且其下发方式
 // 为凭据代换（代换方式，或直接注入方式但租户策略不允许、实例在平台资源池上），或租户策略开启实例经模型网关且有该类型 Agent
-// 可用的已发布路由组。绑定 env 密钥时据此保护模型变量（domain.ValidBindingEnvName）；目标的用户隔离能力与 Runtime 版本在
+// 可用的已发布路由组；租户选择 model_gateway_unrouted_keys=block_all 时为全部类型。绑定 env 密钥时据此保护模型变量（domain.ValidBindingEnvName）；目标的用户隔离能力与 Runtime 版本在
 // 绑定时未知，按能隔离、能代换估计，启动时 runtimeagent.Expand 再按实际下发的条目保护一次。
 func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]string, error) {
 	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
@@ -181,6 +182,10 @@ func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 		if !slices.Contains(out, t) {
 			out = append(out, t)
 		}
+	}
+	if policy.AllModelEnvManaged() {
+		// 只走模型网关且租户选择 block_all（待确认第 31 项）：没有路由组的协议同样视为托管。
+		return slices.Clone(domain.ModelProviderTypes), nil
 	}
 	if policy.InstanceModelGateway {
 		routes, err := listInstanceGatewayRoutes(ctx, q, inst)
@@ -208,4 +213,21 @@ func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 		}
 	}
 	return out, nil
+}
+
+// withholdModelEnv 在只走模型网关且租户选择 block_all 时（待确认第 31 项）去掉密钥上的模型变量名：这些变量一律视为托管，
+// 已有的绑定（策略修改之前绑定的）不注入环境变量，密钥文件照常写入。在控制面完成，旧版 Runtime Agent 同样生效。
+// 返回被去掉的变量名（写入审计）。
+func withholdModelEnv(policy domain.SecurityPolicy, secrets []runtimeagent.Secret) []string {
+	if !policy.AllModelEnvManaged() {
+		return nil
+	}
+	var out []string
+	for i := range secrets {
+		if domain.ModelEnvType(secrets[i].EnvName) != "" {
+			out = append(out, secrets[i].EnvName)
+			secrets[i].EnvName = ""
+		}
+	}
+	return out
 }

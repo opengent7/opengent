@@ -136,6 +136,11 @@ def sync_detailed(
     原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
     恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
     拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+    租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true`
+    时操作与
+    实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_r
+    equired`，
+    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -190,6 +195,11 @@ def sync(
     原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
     恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
     拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+    租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true`
+    时操作与
+    实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_r
+    equired`，
+    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -239,6 +249,11 @@ async def asyncio_detailed(
     原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
     恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
     拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+    租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true`
+    时操作与
+    实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_r
+    equired`，
+    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -293,6 +308,11 @@ async def asyncio(
     原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
     恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
     拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+    租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true`
+    时操作与
+    实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_r
+    equired`，
+    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。

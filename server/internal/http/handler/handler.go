@@ -107,6 +107,9 @@ type PlatformService interface {
 	ListPoolGrants(ctx context.Context, targetID string) ([]service.PoolGrant, error)
 	CreatePoolGrant(ctx context.Context, in service.CreatePoolGrantInput) (*service.PoolGrant, error)
 	DeletePoolGrant(ctx context.Context, grantID string) error
+	// 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项）。
+	GetSecretEnvSettings(ctx context.Context) (domain.SecretEnvSettings, error)
+	UpdateSecretEnvSettings(ctx context.Context, in domain.SecretEnvSettings) (domain.SecretEnvSettings, error)
 }
 
 // BrandAssetService 是公开读取品牌素材的用例。

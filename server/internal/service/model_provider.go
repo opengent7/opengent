@@ -638,6 +638,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		if err != nil {
 			return err
 		}
+		withheld := withholdModelEnv(policy, secrets)
 		cfg.Secrets = secrets
 		if len(routes.RouteGroupIDs) > 0 {
 			protocols := make([]string, 0, len(instanceGatewayProtocols))
@@ -655,9 +656,13 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		if len(secretIDs) == 0 && len(skipped) == 0 {
 			return nil
 		}
+		params := map[string]any{"secret_ids": secretIDs, "skipped_secret_ids": skipped}
+		if len(withheld) > 0 {
+			params["withheld_env_names"] = withheld
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useInstanceSecrets",
-			ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"secret_ids": secretIDs, "skipped_secret_ids": skipped},
+			ResourceType: "instance", ResourceID: inst.ID, Params: params,
 		})
 	})
 	if err != nil {

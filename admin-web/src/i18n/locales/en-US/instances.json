@@ -259,5 +259,11 @@
     "nextStart": "Will take effect on next start",
     "confirmRunning": "Upgrade {name} to Runtime {version} and restart it now?",
     "confirmNextStart": "Upgrade {name} to Runtime {version}? It will take effect on next start."
+  },
+  "rebuildFallback": {
+    "title": "Restore from an earlier snapshot?",
+    "description": "The current data of {name} could not be backed up. Rebuilding again restores the latest snapshot into fresh volumes; changes after that snapshot stay in the old volumes, which are kept and can be exported by an administrator.",
+    "confirm": "Restore snapshot",
+    "failed": "{name} needs confirmation to restore an earlier snapshot"
   }
 }

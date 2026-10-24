@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-24（模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
+> 最后核对：2026-10-24（`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -73,6 +73,7 @@
 | `NODE_REMOVED` | 实例所在节点已被移除 |
 | `SNAPSHOT_FAILED` | 快照未完成（打包、上传、节点或 Runtime Agent 不可达）；手动快照时实例回到原状态，重建时实例转 `failed` 且未删除数据。原因见快照记录的 `error` |
 | `DATA_NOT_PROTECTED` | 重建无法保全当前数据而被拒绝（D-079）：实例原为 `failed`、无法创建重建前快照且没有可恢复快照，或原沙箱的卷会随它删除；没有删除任何数据，需管理员人工导出或修复 |
+| `SNAPSHOT_FALLBACK_NOT_CONFIRMED` | 原为 `failed` 的沙箱做不出重建前快照、可以从历史快照恢复，但租户安全策略 `rebuild_snapshot_fallback=require_confirmation` 而请求没有确认；没有删除任何数据，再次发起 `:rebuild` 并带 `confirm_snapshot_fallback=true` 后从快照恢复到新卷 |
 | `RESTORE_FAILED` | 重建时未能在新卷上恢复快照（快照不可用、下载或解密失败、Runtime Agent 未接受）；可以再次重建 |
 | `INSTANCE_CLASS_DELETED` | 实例尚未放置到节点时，其规格已被删除，无法确定可用的目标类型；需用现有规格重新创建实例。已放置的实例不受影响，重试时回到原节点 |
 

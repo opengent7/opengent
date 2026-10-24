@@ -1756,14 +1756,28 @@ func (c *Controller) IssuePairing(ctx context.Context, inst sqlc.AgentInstance) 
 	return c.agent(inst).IssuePairing(ctx)
 }
 
+// ErrIDEOptionsUnsupported 表示租户的 IDE 设置不是默认值，而实例的 Runtime Agent 不支持这些设置（旧版不报告 ide_options）：
+// 不启动 code-server，以免以更宽的默认设置运行。
+var ErrIDEOptionsUnsupported = errors.New("the instance runtime does not support the tenant's IDE settings")
+
 // StartIDE 经 Runtime Agent 让实例内的 og-init 启动 code-server（M6 C17），返回它的回环端口。og-init 最多等待 30 秒端口就绪。
-func (c *Controller) StartIDE(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.IDEStatus, error) {
+// opts 是租户安全策略中的 IDE 设置；不是默认值时先确认 Runtime Agent 支持（GET /v1/status 的 ide_options）。
+func (c *Controller) StartIDE(ctx context.Context, inst sqlc.AgentInstance, opts runtimeagent.IDEOptions) (runtimeagent.IDEStatus, error) {
 	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
 		return runtimeagent.IDEStatus{}, errors.New("the instance is not placed on a node")
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	return c.agent(inst).StartIDE(ctx)
+	if !opts.Defaults() {
+		st, err := c.agent(inst).Status(ctx)
+		if err != nil {
+			return runtimeagent.IDEStatus{}, err
+		}
+		if !st.IDEOptions {
+			return runtimeagent.IDEStatus{}, ErrIDEOptionsUnsupported
+		}
+	}
+	return c.agent(inst).StartIDE(ctx, opts)
 }
 
 // IssueBreakGlassPairing 经 Runtime Agent 签发受控访问的只读配对凭据（需求文档 §7.3，M5 B1）。返回的范围超出请求时

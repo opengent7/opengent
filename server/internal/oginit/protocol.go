@@ -53,7 +53,8 @@ const (
 	// OpInstallACP 以 agent 身份安装 ACP Agent 的固定制品（install-acp 子命令，M6 A2，D-074），返回每个 Agent 的结果。
 	// Runtime Agent 在 start_runtime 之前调用，只把安装成功的 Agent 写入 T3 设置；Env 中只有代理变量会被使用。
 	OpInstallACP = "install_acp"
-	// OpStartIDE 以 agent 身份在 127.0.0.1:IDEPort 启动 code-server（M6 C17）；已在运行时只刷新空闲计时。Env 中只有代理变量会被使用。
+	// OpStartIDE 以 agent 身份在 127.0.0.1:IDEPort 启动 code-server（M6 C17）；已在运行时只刷新空闲计时，设置变化时重启。
+	// 默认只使用 Env 中的代理变量；IDE.InheritEnv 时使用 Env 的全部变量（T3 的环境，T3CODE_ 变量除外）。
 	OpStartIDE = "start_ide"
 	// MaxRequestBytes 是 init.sock 上一个请求的上限（同步计划中带有 Skill 与插件包）。
 	MaxRequestBytes = 256 << 20
@@ -123,6 +124,8 @@ type Request struct {
 	Label  string   `json:"label,omitempty"`
 	// ACP 是 install_acp 的安装请求。
 	ACP []ACPInstall `json:"acp,omitempty"`
+	// IDE 是 start_ide 的设置（租户安全策略，产品负责人 2026-10-24）；nil 为默认（终端只带代理、默认扩展市场）。
+	IDE *IDEOptions `json:"ide,omitempty"`
 }
 
 // snapshotFormatRaw 是未压缩 tar 流的快照格式（snapshot.FormatV2）。

@@ -517,3 +517,35 @@ func TestExpandCodexSetupModeExisting(t *testing.T) {
 		t.Fatalf("without codex: %v", ex.Env)
 	}
 }
+
+// 平台放行的 T3CODE_CODEX_LAUNCH_ARGS（待确认第 46 项）：成员的启动参数照常注入（平台下发的同名变量仍被移除），启用 ChatGPT
+// Token Sharing / 个人订阅的参数被丢弃并警告（R8）。
+func TestExpandMemberCodexLaunchArgs(t *testing.T) {
+	gw := []adapter.ModelProvider{{Gateway: adapter.GatewayResponses, Type: "openai", Models: []adapter.Model{{Slug: "gpt"}}}}
+	for _, tc := range []struct {
+		value  string
+		inject bool
+	}{
+		{"--enable web_search", true},
+		{"-c model_provider=openai_token_sharing", false},
+		{"-c model_providers.x.env_key=ACCESS_TOKEN", false},
+		{"-c preferred_auth_method=chatgpt", false},
+		{"-c model_providers.x.base_url=https://api.openai.com/v1", false},
+	} {
+		ex, err := Expand(ConfigRequest{
+			Env:            map[string]string{"T3CODE_CODEX_LAUNCH_ARGS": "platform-delivered"},
+			ModelProviders: gw,
+			Secrets:        []Secret{{FileName: "codex-args", EnvName: "T3CODE_CODEX_LAUNCH_ARGS", Value: tc.value}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := ex.Env["T3CODE_CODEX_LAUNCH_ARGS"]
+		if tc.inject && got != tc.value {
+			t.Errorf("%q: env %q", tc.value, got)
+		}
+		if !tc.inject && (ok || len(ex.Warnings) == 0) {
+			t.Errorf("%q must be dropped: env %q warnings %v", tc.value, got, ex.Warnings)
+		}
+	}
+}

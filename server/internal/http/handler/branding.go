@@ -36,6 +36,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 	}, service.SecurityPolicyOptions{
 		AllowMCP: req.Body.AllowMcpEndpoint, InstanceGateway: req.Body.InstanceModelGateway,
 		AllowModelVirtualKeys: req.Body.AllowModelVirtualKeys, ModelVirtualKeyMaxTTLDays: req.Body.ModelVirtualKeyMaxTtlDays,
+		Switches: runtimeSwitchOptions(req.Body),
 	})
 	if err != nil {
 		return nil, err
@@ -94,3 +95,24 @@ func brandAssetDTO(a *service.BrandAsset) gen.BrandAsset {
 		Url: "/api/v1/brand-assets/" + a.ID, CreatedAt: a.CreatedAt.Time.UTC(),
 	}
 }
+
+// runtimeSwitchOptions 取出安全策略中实例与 Runtime 的开关（省略的项保持当前值）。
+func runtimeSwitchOptions(b *gen.TenantSecurityPolicy) service.RuntimeSwitchOptions {
+	return service.RuntimeSwitchOptions{
+		IDETerminalEnv: (*string)(b.IdeTerminalEnv), IDEExtensionMarketplace: (*string)(b.IdeExtensionMarketplace),
+		IDEExtensionGalleryURL: b.IdeExtensionGalleryUrl, RebuildSnapshotFallback: (*string)(b.RebuildSnapshotFallback),
+		ModelGatewayUnroutedKeys: (*string)(b.ModelGatewayUnroutedKeys),
+	}
+}
+
+// withRuntimeSwitches 在安全策略的响应中填入实例与 Runtime 的开关（读取时已规范化，总是有值）。
+func withRuntimeSwitches(p gen.TenantSecurityPolicy, r domain.RuntimeSwitches) gen.TenantSecurityPolicy {
+	p.IdeTerminalEnv = enumPtr(gen.TenantSecurityPolicyIdeTerminalEnv(r.IDETerminalEnv))
+	p.IdeExtensionMarketplace = enumPtr(gen.TenantSecurityPolicyIdeExtensionMarketplace(r.IDEExtensionMarketplace))
+	p.IdeExtensionGalleryUrl = optString(r.IDEExtensionGalleryURL)
+	p.RebuildSnapshotFallback = enumPtr(gen.TenantSecurityPolicyRebuildSnapshotFallback(r.RebuildSnapshotFallback))
+	p.ModelGatewayUnroutedKeys = enumPtr(gen.TenantSecurityPolicyModelGatewayUnroutedKeys(r.ModelGatewayUnroutedKeys))
+	return p
+}
+
+func enumPtr[T ~string](v T) *T { return &v }

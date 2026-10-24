@@ -74,7 +74,10 @@ type SecretSpec struct {
 }
 
 // Normalize 校验并补全密钥：file_name 缺省为 name；api_key 只能是租户级，不需要注入字段。
-func (s SecretSpec) Normalize() (SecretSpec, error) {
+func (s SecretSpec) Normalize() (SecretSpec, error) { return s.NormalizeAllowing(nil) }
+
+// NormalizeAllowing 与 Normalize 相同，另外允许 env 变量名使用平台放行的 T3CODE_ 名字（SecretEnvSettings，待确认第 46 项）。
+func (s SecretSpec) NormalizeAllowing(allowedT3 []string) (SecretSpec, error) {
 	switch s.Scope {
 	case SecretScopeTenant, SecretScopeProject, SecretScopeUser:
 	default:
@@ -91,7 +94,7 @@ func (s SecretSpec) Normalize() (SecretSpec, error) {
 		s.EnvName, s.FileName = "", ""
 		return s, nil
 	case SecretTypeEnv:
-		if err := ValidEnvName(s.EnvName); err != nil {
+		if err := ValidEnvNameAllowing(s.EnvName, allowedT3); err != nil {
 			return s, err
 		}
 	case SecretTypeFile:
@@ -109,7 +112,13 @@ func (s SecretSpec) Normalize() (SecretSpec, error) {
 }
 
 // ValidEnvName 校验密钥注入的环境变量名。
-func ValidEnvName(name string) error {
+func ValidEnvName(name string) error { return ValidEnvNameAllowing(name, nil) }
+
+// ValidEnvNameAllowing 与 ValidEnvName 相同，另外允许平台放行的 T3CODE_ 名字（只能是 BindableT3EnvCandidates 中的名字）。
+func ValidEnvNameAllowing(name string, allowedT3 []string) error {
+	if strings.HasPrefix(name, "T3CODE_") && envNamePattern.MatchString(name) && !ReservedT3EnvName(name, allowedT3) {
+		return nil
+	}
 	if !envNamePattern.MatchString(name) {
 		return fieldErr("env_name", "must be an upper-case environment variable name such as GH_TOKEN")
 	}

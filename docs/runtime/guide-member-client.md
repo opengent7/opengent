@@ -1,7 +1,7 @@
 # 成员客户端使用指南（用户 Web 与桌面端）
 
 > 状态：有效
-> 最后核对：2026-10-22（浏览器 IDE：`:open-ide` 与 code-server，客户端按钮另做）。此前 2026-10-20（t3code b9dde93f9：OpenGent 界面多语言）
+> 最后核对：2026-10-24（租户的 IDE 设置与重建确认）。此前 2026-10-22（浏览器 IDE：`:open-ide` 与 code-server，客户端按钮另做）。此前 2026-10-20（t3code b9dde93f9：OpenGent 界面多语言）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/apps/desktop/src/opengent/、t3code/apps/server/src/opengent/、server/internal/gateway/、server/internal/service/instance_ide.go
 
 成员使用 OpenGent 改造版的 T3 Code 客户端使用自己的实例：浏览器打开平台地址即为**用户 Web**（只有平台模式），也可以安装**桌面端**（平台模式 + 本地模式）。管理员的操作见 `guide-admin-tenant.md`；原理见 `arch-client.md`。
@@ -26,7 +26,8 @@
 - **项目与 Workspace**：添加项目时，文件夹浏览从 `/workspace` 开始，只能选择 `/workspace` 与家目录下的目录。"新建项目"可以在 `/workspace` 下创建空目录，或用 Git 地址克隆（使用实例中配置的 Git 凭据）。
 - **上传**：在添加项目的文件夹浏览中进入目标目录，选择"上传文件"或"上传文件夹"。单个文件不超过 100 MB；同名文件不会被覆盖（需要先改名）；连接中断后需要重新上传。
 - **智能体与模型**：设置 → 智能体只读显示平台安装的智能体、版本与模型。安装、升级、路径、启动参数、环境变量与订阅登录都由平台管理，在实例内不可修改；实例内也不能登录个人 Claude / ChatGPT 订阅。
-- **浏览器 IDE（code-server）**：实例的 Runtime 带有 code-server 时，所有者可以在浏览器中打开 VS Code 风格的 IDE，打开的文件夹是 `/workspace`，设置与扩展保存在家目录（随实例保留）。IDE 经端口预览打开（独立的预览域名，只有你本人能访问；受控访问与分享的持有人不能打开），需要平台配置了预览域名。第一次打开要等几秒钟启动；没有任何连接 30 分钟后 IDE 自动退出，再次打开即可。客户端的"在浏览器中打开 IDE"按钮尚未上线，目前可调用 `POST /api/v1/instances/{实例 ID}:open-ide`，在 60 秒内打开返回的地址。
+- **浏览器 IDE（code-server）**：实例的 Runtime 带有 code-server 时，所有者可以在浏览器中打开 VS Code 风格的 IDE，打开的文件夹是 `/workspace`，设置与扩展保存在家目录（随实例保留）。IDE 经端口预览打开（独立的预览域名，只有你本人能访问；受控访问与分享的持有人不能打开），需要平台配置了预览域名。第一次打开要等几秒钟启动；没有任何连接 30 分钟后 IDE 自动退出，再次打开即可。客户端的"在浏览器中打开 IDE"按钮尚未上线，目前可调用 `POST /api/v1/instances/{实例 ID}:open-ide`，在 60 秒内打开返回的地址。租户管理员可以让 IDE 终端继承 T3 的环境（终端里能直接使用平台模型）、关闭扩展市场或换成租户的市场；实例的 Runtime 太旧而租户改了这些设置时，打开 IDE 会提示先升级 Runtime。
+- **沙箱重建需要确认**：失败的沙箱做不出重建前快照时，如果租户要求确认，重建会以 `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 停下且不删除任何数据；确认可以回到最近快照的数据后，再次重建并带 `confirm_snapshot_fallback=true`（快照之后的改动留在旧卷，由管理员找回）。
 - **断线**：网络抖动时显示"重连中"并自动恢复；实例休眠后再次访问会自动唤醒。
 
 ## 个人设置

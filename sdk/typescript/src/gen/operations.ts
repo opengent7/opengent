@@ -799,6 +799,11 @@ export const operations = {
       path: "/platform/relay-settings",
       operationId: "getRelaySettings",
     },
+    getSecretEnvSettings: {
+      method: "get",
+      path: "/platform/secret-env-settings",
+      operationId: "getSecretEnvSettings",
+    },
     getSystemSettings: { method: "get", path: "/settings", operationId: "getSystemSettings" },
     listImageBuilds: {
       method: "get",
@@ -840,6 +845,11 @@ export const operations = {
       method: "put",
       path: "/platform/relay-settings",
       operationId: "updateRelaySettings",
+    },
+    updateSecretEnvSettings: {
+      method: "put",
+      path: "/platform/secret-env-settings",
+      operationId: "updateSecretEnvSettings",
     },
     updateSystemSettings: { method: "put", path: "/settings", operationId: "updateSystemSettings" },
   },

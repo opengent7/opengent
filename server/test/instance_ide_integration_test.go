@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
 // IDE 联动（M6 C17）：Runtime 声明 ide:code-server 时，所有者经 :open-ide 让实例内启动 code-server，拿到与端口预览相同的
@@ -101,11 +102,83 @@ func TestOpenInstanceIDE(t *testing.T) {
 		t.Fatal("share holders must not start the IDE")
 	}
 
+	// 租户的 IDE 设置（待确认第 29 项①③）：默认不带请求体；不是默认值而 Runtime Agent 不支持时 INVALID_STATE
+	// （runtime_upgrade_required），不启动 code-server；支持时把设置交给 Runtime Agent。
+	policy := func(extra map[string]any) response {
+		t.Helper()
+		body := map[string]any{"min_sandbox_level": "standard", "allow_member_capabilities": true}
+		for k, v := range extra {
+			body[k] = v
+		}
+		return c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", body, bearer(w.adminA))
+	}
+	f.rt.mu.Lock()
+	lastIDE := f.rt.lastIDE
+	f.rt.mu.Unlock()
+	if lastIDE != (runtimeagent.IDEOptions{}) {
+		t.Fatalf("default settings must not send options: %+v", lastIDE)
+	}
+	for _, bad := range []map[string]any{
+		{"ide_terminal_env": "all"},
+		{"ide_extension_marketplace": "custom"},
+		{"ide_extension_marketplace": "custom", "ide_extension_gallery_url": "http://vsx.example.com"},
+		{"ide_extension_gallery_url": "https://169.254.169.254/x"},
+	} {
+		expect(t, policy(bad), http.StatusBadRequest, "INVALID_ARGUMENT")
+	}
+	r = policy(map[string]any{"ide_terminal_env": "inherit_t3", "ide_extension_marketplace": "custom", "ide_extension_gallery_url": "https://vsx.example.com/"})
+	expect(t, r, http.StatusOK, "")
+	sp := r.body["security_policy"].(map[string]any)
+	if sp["ide_terminal_env"] != "inherit_t3" || sp["ide_extension_marketplace"] != "custom" || sp["ide_extension_gallery_url"] != "https://vsx.example.com" ||
+		sp["rebuild_snapshot_fallback"] != "auto_restore_latest" || sp["model_gateway_unrouted_keys"] != "allow_member_keys" {
+		t.Fatalf("security policy: %v", sp)
+	}
+	if auditParamsContaining(t, `"ide_terminal_env": "inherit_t3"`) == 0 && auditParamsContaining(t, `"ide_terminal_env":"inherit_t3"`) == 0 {
+		t.Fatal("the IDE settings change must be audited")
+	}
+	// 省略这些字段的旧客户端保持当前值。
+	if r = policy(nil); r.body["security_policy"].(map[string]any)["ide_terminal_env"] != "inherit_t3" {
+		t.Fatalf("omitted fields must keep the current value: %v", r.body)
+	}
+	r = open(w.memberA, inst, h)
+	expect(t, r, http.StatusConflict, "INVALID_STATE")
+	if d, _ := r.body["error"].(map[string]any)["details"].(map[string]any); d["reason"] != "runtime_upgrade_required" {
+		t.Fatalf("details: %v", r.body)
+	}
+	if f.rt.ideStarts.Load() != 2 {
+		t.Fatal("an old runtime must not start the IDE with default settings")
+	}
+	f.rt.ideOptions.Store(true)
+	expect(t, open(w.memberA, inst, h), http.StatusOK, "")
+	f.rt.mu.Lock()
+	lastIDE = f.rt.lastIDE
+	f.rt.mu.Unlock()
+	if f.rt.ideStarts.Load() != 3 || lastIDE != (runtimeagent.IDEOptions{
+		TerminalEnv: "inherit_t3", ExtensionMarketplace: "custom", ExtensionGalleryURL: "https://vsx.example.com",
+	}) {
+		t.Fatalf("IDE settings: %+v", lastIDE)
+	}
+	// 关闭市场（不需要地址）；恢复默认后旧版 Runtime 也能打开。
+	expect(t, policy(map[string]any{"ide_extension_marketplace": "disabled", "ide_terminal_env": "proxy_only"}), http.StatusOK, "")
+	expect(t, open(w.memberA, inst, h), http.StatusOK, "")
+	f.rt.mu.Lock()
+	lastIDE = f.rt.lastIDE
+	f.rt.mu.Unlock()
+	if lastIDE != (runtimeagent.IDEOptions{TerminalEnv: "proxy_only", ExtensionMarketplace: "disabled"}) {
+		t.Fatalf("disabled marketplace: %+v", lastIDE)
+	}
+	expect(t, policy(map[string]any{"ide_extension_marketplace": "default"}), http.StatusOK, "")
+	f.rt.ideOptions.Store(false)
+	expect(t, open(w.memberA, inst, h), http.StatusOK, "")
+	if f.rt.ideStarts.Load() != 5 {
+		t.Fatalf("ide starts: %d", f.rt.ideStarts.Load())
+	}
+
 	// 实例内启动失败：INSTANCE_UNAVAILABLE，不签发票据。
 	f.rt.ideFails.Store(true)
 	expect(t, open(w.memberA, inst, h), http.StatusConflict, "INSTANCE_UNAVAILABLE")
 	f.rt.ideFails.Store(false)
-	if auditCount(t, "openInstanceIde", inst, "success") != 2 {
+	if auditCount(t, "openInstanceIde", inst, "success") != 5 {
 		t.Fatal("a failed start must not issue a ticket")
 	}
 
@@ -125,7 +198,7 @@ func TestOpenInstanceIDE(t *testing.T) {
 	if d, _ := r.body["error"].(map[string]any)["details"].(map[string]any); d["reason"] != "runtime_unsupported" {
 		t.Fatalf("details: %v", r.body)
 	}
-	if f.rt.ideStarts.Load() != 2 {
+	if f.rt.ideStarts.Load() != 5 {
 		t.Fatal("unsupported runtimes must not be asked to start the IDE")
 	}
 }

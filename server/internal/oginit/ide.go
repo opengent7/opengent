@@ -3,13 +3,17 @@ package oginit
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
+	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,8 +47,66 @@ type IDEStatus struct {
 
 // IDE 管理实例内的 code-server。
 type IDE interface {
-	// Start 启动 code-server（已在运行时只刷新空闲计时）；env 中只有代理变量会被使用。
-	Start(ctx context.Context, env map[string]string) (IDEStatus, error)
+	// Start 启动 code-server（已在运行时只刷新空闲计时，设置或环境变化时重启）；默认 env 中只有代理变量会被使用。
+	Start(ctx context.Context, env map[string]string, opts IDEOptions) (IDEStatus, error)
+}
+
+// IDE 扩展市场的取值（与租户安全策略 ide_extension_marketplace 相同）。
+const (
+	IDEMarketplaceDefault  = "default"
+	IDEMarketplaceDisabled = "disabled"
+	IDEMarketplaceCustom   = "custom"
+)
+
+// IDEOptions 是 start_ide 的设置（租户安全策略，产品负责人 2026-10-24，待确认第 29 项）。零值为默认：终端只带代理变量，
+// 扩展市场为 code-server 默认的 Open VSX。
+type IDEOptions struct {
+	// InheritEnv 让 code-server 与它的终端继承 Env 中的全部变量（T3 的环境：平台下发的模型配置与绑定的 env 密钥），
+	// T3CODE_ 开头的 T3 自身设置除外。
+	InheritEnv bool `json:"inherit_env,omitempty"`
+	// Marketplace 是扩展市场：空或 default、disabled、custom。
+	Marketplace string `json:"marketplace,omitempty"`
+	// GalleryURL 是 custom 市场（Open VSX 兼容）的根地址，必须为 https。
+	GalleryURL string `json:"gallery_url,omitempty"`
+}
+
+// Validate 校验设置（控制面已按租户策略校验，这里再检查一次，og-init 不信任调用方）。
+func (o IDEOptions) Validate() error {
+	switch o.Marketplace {
+	case "", IDEMarketplaceDefault, IDEMarketplaceDisabled:
+		if o.GalleryURL != "" {
+			return errors.New("a gallery URL is only used with the custom marketplace")
+		}
+	case IDEMarketplaceCustom:
+		u, err := url.Parse(o.GalleryURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+			len(o.GalleryURL) > 2048 || strings.ContainsAny(o.GalleryURL, " \t\r\n{}") {
+			return errors.New("the custom extension gallery must be an https URL")
+		}
+	default:
+		return fmt.Errorf("unknown extension marketplace %q", o.Marketplace)
+	}
+	return nil
+}
+
+// extensionsGallery 返回 code-server 的 EXTENSIONS_GALLERY（JSON）；default 时为空（使用 code-server 内置的 Open VSX）。
+// disabled 时各地址为空，VS Code 的扩展市场服务因此不可用（扩展视图不能搜索与安装，本地 VSIX 仍可安装）。
+func (o IDEOptions) extensionsGallery() string {
+	var g map[string]string
+	switch o.Marketplace {
+	case IDEMarketplaceDisabled:
+		g = map[string]string{"serviceUrl": "", "itemUrl": "", "resourceUrlTemplate": ""}
+	case IDEMarketplaceCustom:
+		base := strings.TrimRight(o.GalleryURL, "/")
+		g = map[string]string{
+			"serviceUrl": base + "/vscode/gallery", "itemUrl": base + "/vscode/item",
+			"resourceUrlTemplate": base + "/vscode/unpkg/{publisher}/{name}/{version}/{path}",
+		}
+	default:
+		return ""
+	}
+	raw, _ := json.Marshal(g) // 只含字符串，不会失败
+	return string(raw)
 }
 
 // procRunner 是 Proc 的可替换部分（测试用假的子进程）。
@@ -78,6 +140,8 @@ type CodeServer struct {
 
 	mu sync.Mutex
 	// active 表示 code-server 由本对象启动且尚未因空闲停止；lastActive 是最近一次有连接（或启动、调用 Start）的时间。
+	// specKey 是运行中进程的设置（继承环境时含环境），变化时重启。
+	specKey    string
 	active     bool
 	lastActive time.Time
 	watching   bool
@@ -114,13 +178,26 @@ func (c *CodeServer) ready(ctx context.Context) bool {
 
 // Spec 返回以 agent 身份运行 code-server 的进程规格：工作目录与打开的文件夹是工作区，用户数据与扩展在家目录的持久卷上，
 // 关闭遥测、更新检查与内置的端口代理（实例内端口统一经平台的端口预览访问）。
-func (c *CodeServer) Spec(env map[string]string) ProcSpec {
+//
+// 默认只带代理变量；opts.InheritEnv 时带上 env 的全部变量（按名字排序，T3CODE_ 开头的 T3 自身设置除外）。扩展市场的设置最后
+// 追加，继承的同名变量不能覆盖它（exec 取同名变量的最后一个）。
+func (c *CodeServer) Spec(env map[string]string, opts IDEOptions) ProcSpec {
 	data := path.Join(c.Agent.Home, IDEDataDir)
 	e := append(c.Agent.baseEnv(), "SHELL=/bin/bash")
+	if opts.InheritEnv {
+		for _, k := range slices.Sorted(maps.Keys(env)) {
+			if !strings.HasPrefix(k, "T3CODE_") && !deniedEnv[k] {
+				e = append(e, k+"="+env[k])
+			}
+		}
+	}
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
 		if v := env[k]; v != "" {
 			e = append(e, k+"="+v, strings.ToLower(k)+"="+v)
 		}
+	}
+	if g := opts.extensionsGallery(); g != "" {
+		e = append(e, "EXTENSIONS_GALLERY="+g)
 	}
 	return ProcSpec{
 		Path: c.Bin,
@@ -135,8 +212,9 @@ func (c *CodeServer) Spec(env map[string]string) ProcSpec {
 	}
 }
 
-// Start 启动 code-server 并等待端口就绪；已在运行时只刷新空闲计时（幂等）。
-func (c *CodeServer) Start(ctx context.Context, env map[string]string) (IDEStatus, error) {
+// Start 启动 code-server 并等待端口就绪；已在运行时只刷新空闲计时（幂等）。设置（终端环境、扩展市场）或继承的环境变化时
+// 重启正在运行的 code-server，使新的租户策略生效（打开着的终端会断开）。
+func (c *CodeServer) Start(ctx context.Context, env map[string]string, opts IDEOptions) (IDEStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.Bin == "" {
@@ -146,19 +224,30 @@ func (c *CodeServer) Start(ctx context.Context, env map[string]string) (IDEStatu
 		return IDEStatus{}, errors.New("code-server is not included in this runtime")
 	}
 	now := c.Clock.Now()
+	spec := c.Spec(env, opts)
+	// 设置变化时重启；继承 T3 环境时环境变化（例如重新绑定密钥后实例重启）也重启。只带代理变量时与之前一样不比较环境。
+	key := fmt.Sprintf("%+v", opts)
+	if opts.InheritEnv {
+		key += "\x01" + strings.Join(spec.Env, "\x00")
+	}
 	if c.active {
-		if running, _ := c.Proc.State(); running && c.ready(ctx) {
+		running, _ := c.Proc.State()
+		if running && key == c.specKey && c.ready(ctx) {
 			c.lastActive = now
 			return IDEStatus{Running: true, Port: c.port()}, nil
 		}
-		// 进程退出后正在按退避重启，或已不响应：重新启动。
+		if running && key != c.specKey {
+			c.Logger.Info("code-server settings changed; restarting")
+		}
+		// 设置变化，或进程退出后正在按退避重启、已不响应：重新启动。
 		c.Proc.Stop(5 * time.Second)
 		c.active = false
 	}
 	if c.ready(ctx) {
 		return IDEStatus{}, fmt.Errorf("port %d is already in use by another process", c.port())
 	}
-	c.Proc.Run(c.Spec(env), 5*time.Second)
+	c.Proc.Run(spec, 5*time.Second)
+	c.specKey = key
 	wait, cancel := context.WithTimeout(ctx, ideStartTimeout)
 	defer cancel()
 	for !c.ready(wait) {

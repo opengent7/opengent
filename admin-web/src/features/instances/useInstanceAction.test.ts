@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   upgrade: vi.fn(),
   archive: vi.fn(),
+  rebuild: vi.fn(),
   invalidateQueries: vi.fn(() => Promise.resolve()),
   navigate: vi.fn(),
   restore: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock("~/api/client", () => ({
     instances: {
       upgrade: mocks.upgrade,
       archive: mocks.archive,
+      rebuild: mocks.rebuild,
       restore: mocks.restore,
       transfer: mocks.transfer,
     },
@@ -80,6 +82,37 @@ describe("invalidateInstanceViews", () => {
 });
 
 describe("useInstanceAction", () => {
+  it("offers to confirm restoring an earlier snapshot when the tenant requires it", async () => {
+    const { OpenGentOperationError } = await import("@opengent/sdk");
+    mocks.rebuild.mockResolvedValue({ operation: { id: "op_rebuild", status: "queued" } });
+    mocks.waitForOperation.mockRejectedValueOnce(
+      new OpenGentOperationError("op_rebuild", "SNAPSHOT_FALLBACK_NOT_CONFIRMED", "confirm"),
+    );
+    const { result } = renderHook(() => useInstanceAction("acme"));
+
+    await act(() => result.current("rebuild", { id: "ins_1", name: "Development" }));
+
+    expect(mocks.rebuild).toHaveBeenCalledWith({
+      path: { instance: "ins_1" },
+      headers: { "Idempotency-Key": expect.any(String) },
+      body: { skip_snapshot: false, snapshot_id: undefined },
+    });
+    const update = mocks.toastUpdate.mock.calls.at(-1) as unknown as [
+      string,
+      { type: string; actionProps: { onClick: () => void } },
+    ];
+    expect(update[1].type).toBe("warning");
+    await act(async () => {
+      update[1].actionProps.onClick();
+      await Promise.resolve();
+    });
+    expect(mocks.rebuild).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        body: { skip_snapshot: false, snapshot_id: undefined, confirm_snapshot_fallback: true },
+      }),
+    );
+  });
+
   it("restores an archived instance without a request body", async () => {
     const { result } = renderHook(() => useInstanceAction("acme"));
 

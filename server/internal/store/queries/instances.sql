@@ -258,6 +258,11 @@ SET snapshot_id = sqlc.narg('snapshot_id'), restore_snapshot_id = sqlc.narg('res
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetOperationRebuildFallbackAllowed :exec
+-- 重建发起时固定能否回退到历史快照（租户策略 rebuild_snapshot_fallback 与请求的 confirm_snapshot_fallback，待确认第 30 项）。
+UPDATE operations SET rebuild_fallback_allowed = sqlc.arg('allowed'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
 -- name: GetOperation :one
 SELECT * FROM operations WHERE tenant_id = $1 AND id = $2;
 

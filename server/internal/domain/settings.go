@@ -111,6 +111,8 @@ type SecurityPolicy struct {
 	AllowModelVirtualKeys bool `json:"allow_model_virtual_keys"`
 	// ModelVirtualKeyMaxTTLDays 是虚拟 Key 有效期的上限（1–365 天，默认 90）。
 	ModelVirtualKeyMaxTTLDays int `json:"model_virtual_key_max_ttl_days"`
+	// RuntimeSwitches 是实例与 Runtime 的可选行为（产品负责人 2026-10-24），见 policy_switches.go。
+	RuntimeSwitches
 }
 
 // InstanceModelSource 是实例启动配置的模型来源（M6 L）。
@@ -143,7 +145,7 @@ func InstanceModelSourceFor(p SecurityPolicy, deploymentEnabled, runtimeReady bo
 func DefaultSecurityPolicy() SecurityPolicy {
 	return SecurityPolicy{
 		MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
-		ModelVirtualKeyMaxTTLDays: VirtualKeyDefaultMaxTTLDays,
+		ModelVirtualKeyMaxTTLDays: VirtualKeyDefaultMaxTTLDays, RuntimeSwitches: DefaultRuntimeSwitches(),
 	}
 }
 
@@ -162,6 +164,7 @@ func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
 	if p.ModelVirtualKeyMaxTTLDays < 1 || p.ModelVirtualKeyMaxTTLDays > VirtualKeyTTLLimitDays {
 		p.ModelVirtualKeyMaxTTLDays = VirtualKeyDefaultMaxTTLDays
 	}
+	p.RuntimeSwitches = p.lenient()
 	return p, nil
 }
 
@@ -173,12 +176,15 @@ func (p SecurityPolicy) Validate() error {
 	if p.ModelVirtualKeyMaxTTLDays != 0 && (p.ModelVirtualKeyMaxTTLDays < 1 || p.ModelVirtualKeyMaxTTLDays > VirtualKeyTTLLimitDays) {
 		return ErrVirtualKeyMaxTTL
 	}
+	if err := p.RuntimeSwitches.Validate(); err != nil {
+		return err
+	}
 	return ValidateSandboxLevel(p.MinSandboxLevel)
 }
 
 // JSON 返回存储用的 JSON。
 func (p SecurityPolicy) JSON() []byte {
-	raw, _ := json.Marshal(p) // 只含基本类型字段，不会失败
+	raw, _ := json.Marshal(p) // 只含基本类型字段（RuntimeSwitches 的字段内嵌展开），不会失败
 	return raw
 }
 

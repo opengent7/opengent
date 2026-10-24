@@ -235,6 +235,9 @@ type fakeRuntime struct {
 	// ideStarts 是 POST /v1/ide 的次数（M6 C17）；ideFails 让启动失败。
 	ideStarts atomic.Int32
 	ideFails  atomic.Bool
+	// ideOptions 让 GET /v1/status 报告支持租户的 IDE 设置；lastIDE 是最近一次 POST /v1/ide 的请求体。
+	ideOptions atomic.Bool
+	lastIDE    runtimeagent.IDEOptions
 }
 
 func (r *fakeRuntime) recordEvent(event string) {
@@ -364,9 +367,17 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		if rt.legacyRestoreCapability.Load() {
 			protocol = ""
 		}
-		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp, RestoreProtocol: protocol})
+		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
+			Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp, RestoreProtocol: protocol,
+			IDEOptions: rt.ideOptions.Load(),
+		})
 	})
-	mux.HandleFunc("POST /v1/ide", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /v1/ide", func(w http.ResponseWriter, r *http.Request) {
+		var opts runtimeagent.IDEOptions
+		_ = json.NewDecoder(r.Body).Decode(&opts)
+		rt.mu.Lock()
+		rt.lastIDE = opts
+		rt.mu.Unlock()
 		if rt.ideFails.Load() {
 			http.Error(w, `{"error":"the IDE could not be started"}`, http.StatusBadGateway)
 			return
