@@ -640,6 +640,7 @@ from .sandbox_target_settings import SandboxTargetSettings
 from .sandbox_target_settings_resource_shape import SandboxTargetSettingsResourceShape
 from .sandbox_template import SandboxTemplate
 from .sandbox_template_status import SandboxTemplateStatus
+from .sandbox_upgrade_apply import SandboxUpgradeApply
 from .scan_policy import ScanPolicy
 from .scan_policy_block_severity import ScanPolicyBlockSeverity
 from .scope_quota import ScopeQuota
@@ -1414,6 +1415,7 @@ __all__ = (
     "SandboxTargetSettingsResourceShape",
     "SandboxTemplate",
     "SandboxTemplateStatus",
+    "SandboxUpgradeApply",
     "ScanPolicy",
     "ScanPolicyBlockSeverity",
     "ScopeQuota",

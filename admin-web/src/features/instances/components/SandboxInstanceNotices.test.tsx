@@ -33,7 +33,7 @@ it("shows nothing without warnings or pending upgrades", () => {
     <>
       <InstanceEgressWarningAlert instance={inst({})} />
       <SandboxUpgradePendingAlert
-        instance={inst({ sandbox: { wake: "warm" } })}
+        instance={inst({ sandbox: { wake: "warm", upgrade_apply: "on_rebuild" } })}
         runtimeVersion={(id) => id}
       />
     </>,
@@ -80,6 +80,7 @@ it("explains both upgrade apply modes", () => {
       instance={inst({
         sandbox: {
           wake: "warm",
+          upgrade_apply: "on_rebuild",
           upgrade_pending: { apply: "on_rebuild", sandbox_runtime_version_id: "rtv_old" },
         },
       })}
@@ -90,7 +91,13 @@ it("explains both upgrade apply modes", () => {
   expect(screen.getByText(/1\.2\.0.*重建实例后/)).toBeVisible();
   rerender(
     <SandboxUpgradePendingAlert
-      instance={inst({ sandbox: { wake: "warm", upgrade_pending: { apply: "auto_rebuild" } } })}
+      instance={inst({
+        sandbox: {
+          wake: "warm",
+          upgrade_apply: "auto_rebuild",
+          upgrade_pending: { apply: "auto_rebuild" },
+        },
+      })}
       runtimeVersion={names}
     />,
   );
