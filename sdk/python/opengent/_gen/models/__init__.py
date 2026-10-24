@@ -426,6 +426,11 @@ from .model_gateway_model_sync_auto_disable_skipped import (
     ModelGatewayModelSyncAutoDisableSkipped,
 )
 from .model_gateway_model_sync_model_sync import ModelGatewayModelSyncModelSync
+from .model_gateway_operation import ModelGatewayOperation
+from .model_gateway_operation_list import ModelGatewayOperationList
+from .model_gateway_operation_status import ModelGatewayOperationStatus
+from .model_gateway_operation_type import ModelGatewayOperationType
+from .model_gateway_operation_warnings_item import ModelGatewayOperationWarningsItem
 from .model_gateway_peak_window import ModelGatewayPeakWindow
 from .model_gateway_platform_plugin import ModelGatewayPlatformPlugin
 from .model_gateway_platform_plugin_integrity import ModelGatewayPlatformPluginIntegrity
@@ -1318,6 +1323,11 @@ __all__ = (
     "ModelGatewayModelSync",
     "ModelGatewayModelSyncAutoDisableSkipped",
     "ModelGatewayModelSyncModelSync",
+    "ModelGatewayOperation",
+    "ModelGatewayOperationList",
+    "ModelGatewayOperationStatus",
+    "ModelGatewayOperationType",
+    "ModelGatewayOperationWarningsItem",
     "ModelGatewayPeakWindow",
     "ModelGatewayPlatformPlugin",
     "ModelGatewayPlatformPluginIntegrity",

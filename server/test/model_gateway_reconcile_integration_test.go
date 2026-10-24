@@ -209,7 +209,7 @@ func TestModelGatewayReconciliation(t *testing.T) {
 		t.Fatalf("the reconciliation changed the ledger (%d → %d rows)", ledgerBefore, after)
 	}
 	for _, req := range napi.ManagementRequests() {
-		if req.Method != http.MethodGet {
+		if req.Method != http.MethodGet && (req.Method != http.MethodPost || req.Path != "/api/token/0/key") {
 			t.Fatalf("New API saw a write: %+v", req)
 		}
 	}

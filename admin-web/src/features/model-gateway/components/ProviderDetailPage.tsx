@@ -26,6 +26,7 @@ import { ConnectionTestButton } from "~/features/model-gateway/components/Connec
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
 import { ExternalAccountsCard } from "~/features/model-gateway/components/ExternalAccountsCard";
 import { ExternalUsageCard } from "~/features/model-gateway/components/ExternalUsageCard";
+import { KeyRotationCard } from "~/features/model-gateway/components/KeyRotationCard";
 import { ManagementScopeStatus } from "~/features/model-gateway/components/ManagementScopeStatus";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard";
@@ -130,6 +131,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
       </div>
       <ConnectorCompatNotice pluginKey={p.plugin_key} />
       <ProviderInfo tenant={tenant} provider={p} />
+      {external ? <KeyRotationCard tenant={tenant} provider={p} /> : null}
       <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
       {external ? <ExternalUsageCard tenant={tenant} provider={p} /> : null}
       <Tabs value={current} onValueChange={(v) => onTabChange(v as ProviderTab)}>

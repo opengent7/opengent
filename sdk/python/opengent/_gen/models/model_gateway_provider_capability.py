@@ -35,7 +35,8 @@ class ModelGatewayProviderCapability:
             tier (Union[Unset, ModelGatewayManagementTier]): 管理级别：`inference` 推理凭据读后端的"自身"端点；`self` 后端只授予一个用户的凭据；`dedicated`
                 全局管理凭据（专属后端）
             reason (Union[Unset, ModelGatewayProviderCapabilityReason]): `unsupported`
-                的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、本租户未启用插件、平台禁止、摘要不一致、连接已停用
+                的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、管理凭据缺少能力另需的权限（New API 的
+                `tokens.issue` 需要 PAT 勾选 `api_key:reveal`，级别探测确认）、本租户未启用插件、平台禁止、摘要不一致、连接已停用
      """
 
     capability: str

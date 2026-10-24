@@ -58,7 +58,8 @@
       "BUILD_SERVICE_UNAVAILABLE": "The image build service is not enabled.",
       "IMAGE_NOT_READY": "The image has no usable build yet.",
       "IMAGE_SCAN_BLOCKED": "The image is blocked by the vulnerability scan.",
-      "IMAGE_APPROVAL_REQUIRED": "The image revision requires tenant admin approval."
+      "IMAGE_APPROVAL_REQUIRED": "The image revision requires tenant admin approval.",
+      "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE": "This connection lacks the capability."
     },
     "unexpected": "Something went wrong",
     "network": "Can't reach the server. Check your connection and try again."

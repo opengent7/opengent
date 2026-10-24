@@ -307,6 +307,32 @@ func (q *Queue) ScheduleEgressExpiryNotice(ctx context.Context, tx pgx.Tx, tenan
 	return nil
 }
 
+// ModelGatewayOperationArgs 是推进模型网关外部连接的一个异步操作（托管轮换推理 Key，PR E.7）的任务。
+type ModelGatewayOperationArgs struct {
+	TenantID    string `json:"tenant_id"`
+	OperationID string `json:"operation_id"`
+}
+
+// Kind 实现 river.JobArgs。
+func (ModelGatewayOperationArgs) Kind() string { return "model_gateway_operation" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：同一操作只有一个任务；重试只用于数据库等意外错误（重试时发现操作停在执行中即按
+// 中断结束，不会再次轮换）。
+func (ModelGatewayOperationArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true}}
+}
+
+// EnqueueModelGatewayOperation 在事务 tx 中放入推进模型网关操作的任务。
+func (q *Queue) EnqueueModelGatewayOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.InsertTx(ctx, tx, ModelGatewayOperationArgs{TenantID: tenantID, OperationID: operationID}, nil); err != nil {
+		return fmt.Errorf("enqueue model gateway operation %s: %w", operationID, err)
+	}
+	return nil
+}
+
 // Queue 在业务事务中写入任务。控制面进程中由 Start 创建的 River 客户端提供；没有启动 worker 时任务留在表中，
 // 下次启动后执行。
 type Queue struct {
@@ -364,6 +390,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &usageRollupWorker{c: c})
 	river.AddWorker(ws, &capabilitySyncWorker{c: c})
 	river.AddWorker(ws, &modelSyncSweepWorker{c: c})
+	river.AddWorker(ws, &modelGatewayOperationWorker{c: c})
 	river.AddWorker(ws, &imageGCWorker{c: c})
 	river.AddWorker(ws, &imageBuildSweepWorker{c: c})
 	river.AddWorker(ws, &sandboxSessionWorker{c: c})
@@ -555,6 +582,23 @@ func (w *usageRollupWorker) Work(ctx context.Context, _ *river.Job[UsageRollupAr
 
 func (w *usageRollupWorker) Timeout(*river.Job[UsageRollupArgs]) time.Duration {
 	return 10 * time.Minute
+}
+
+type modelGatewayOperationWorker struct {
+	river.WorkerDefaults[ModelGatewayOperationArgs]
+	c *Controller
+}
+
+func (w *modelGatewayOperationWorker) Work(ctx context.Context, job *river.Job[ModelGatewayOperationArgs]) error {
+	if w.c.modelGatewayOps == nil {
+		return nil
+	}
+	return w.c.modelGatewayOps.AdvanceModelGatewayOperation(ctx, job.Args.TenantID, job.Args.OperationID)
+}
+
+// Timeout 比 Gateway 上一次轮换的上限（2 分钟）多留出调用与记录的时间。
+func (w *modelGatewayOperationWorker) Timeout(*river.Job[ModelGatewayOperationArgs]) time.Duration {
+	return 4 * time.Minute
 }
 
 type modelSyncSweepWorker struct {

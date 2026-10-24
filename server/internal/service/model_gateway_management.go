@@ -137,7 +137,12 @@ func (s *ModelGatewayService) connectionCapabilities(ctx context.Context, q *sql
 	external := p.ProviderKind == domain.GatewayKindExternal
 	in := domain.ConnectionCapabilityInput{
 		External: external, Active: p.Status == domain.GatewayStatusActive, AvailableTiers: domain.ExternalAvailableTiers(external, s.scopeState(p, dedicatedAllowed).Effective()),
-		HasManagementCredential: p.ManagementSecretID.Valid, Plugin: state,
+		HasManagementCredential: p.ManagementSecretID.Valid, Plugin: state, Grants: p.ManagementGrants,
+	}
+	for _, c := range modelgateway.ManagementCapabilities {
+		if domain.CapabilityGrantRequired(p.PluginKey, c) {
+			in.NeedsGrant = append(in.NeedsGrant, c)
+		}
 	}
 	if known {
 		m := entry.Manifest
@@ -482,6 +487,7 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 		return nil
 	}
 	result, identity, backendKey := domain.GatewayManagementProbeUnavailable, "", ""
+	grants := []string{}
 	if s.manager != nil {
 		res, err := s.manager.ManageModelConnection(ctx, gateway.ManagementRequest{
 			ConnectionTestRequest: gateway.ConnectionTestRequest{TenantID: tenantID, ProviderID: id}, Op: domain.GatewayManageScopeProbe,
@@ -512,11 +518,21 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 		default:
 			result = domain.ManagementProbeFailure(res.ErrorClass)
 		}
+		// the credential's extra permissions the probe confirmed (tokens.issue: a New API PAT with api_key:reveal), kept
+		// only with a confirmed scope
+		if result == domain.GatewayManagementProbeOK && res.Identity != nil {
+			for _, g := range res.Identity.Grants {
+				if g == modelgateway.GrantTokenIssue && !slices.Contains(grants, g) {
+					grants = append(grants, g)
+				}
+			}
+		}
 	}
 	return s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		n, err := q.RecordModelGatewayManagementProbe(ctx, sqlc.RecordModelGatewayManagementProbeParams{
 			TenantID: tenantID, ID: id, ManagementIdentity: identity, ManagementResult: result, ManagementBackendKey: backendKey,
 			ManagementCheckedAt: ts(s.now().UTC()), ManagementScope: snap.ManagementScope, ExternalScopeRef: snap.ExternalScopeRef,
+			ManagementGrants:  grants,
 			ManagementBaseUrl: snap.ManagementBaseUrl, ManagementSecretID: snap.ManagementSecretID, SecretUpdatedAt: snap.SecretUpdatedAt,
 		})
 		if err != nil || n == 0 {
@@ -524,7 +540,7 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "probeModelGatewayProviderManagement", ResourceType: "model_gateway_provider", ResourceID: id,
-			Params: map[string]any{"management_scope": snap.ManagementScope, "result": result},
+			Params: map[string]any{"management_scope": snap.ManagementScope, "result": result, "grants": grants},
 		})
 	})
 }

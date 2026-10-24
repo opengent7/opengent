@@ -764,6 +764,38 @@ type ModelGatewayAccount struct {
 	MaxRpm             pgtype.Int4
 }
 
+type ModelGatewayManagedRef struct {
+	ID          string
+	TenantID    string
+	ProviderID  string
+	Kind        string
+	Seq         int32
+	Origin      string
+	Name        string
+	ExternalID  string
+	KeyHash     string
+	Status      string
+	OperationID string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type ModelGatewayOperation struct {
+	ID          string
+	TenantID    string
+	ProviderID  string
+	Type        string
+	Status      string
+	Phase       string
+	ErrorCode   string
+	Warnings    []string
+	RequestedBy pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	StartedAt   pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type ModelGatewayPlugin struct {
 	ID                       string
 	PluginKey                string
@@ -815,6 +847,7 @@ type ModelGatewayProvider struct {
 	ManagementBackendKey string
 	InferenceHostKey     pgtype.Text
 	ManagementHostKey    pgtype.Text
+	ManagementGrants     []string
 }
 
 type ModelProvider struct {

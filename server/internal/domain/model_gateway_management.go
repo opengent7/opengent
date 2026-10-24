@@ -58,7 +58,7 @@ const (
 func ValidGatewayManageOp(op string) bool {
 	switch op {
 	case GatewayManageQuotaRead, GatewayManageUsageRead, GatewayManagePricingRead, GatewayManageRoutesRead, GatewayManageAccountsRead,
-		GatewayManageScopeProbe, GatewayManageUsageReconcile:
+		GatewayManageScopeProbe, GatewayManageUsageReconcile, GatewayManageTokensRotate:
 		return true
 	}
 	return false
@@ -314,6 +314,9 @@ type ConnectionCapabilityInput struct {
 	AvailableTiers []string
 	// HasManagementCredential 表示连接配置了管理凭据（tier_unavailable 时决定失败分类）。
 	HasManagementCredential bool
+	// NeedsGrant 是另需凭据权限的能力（CapabilityGrantRequired），Grants 是级别探测确认的权限（management_grants）。
+	NeedsGrant []string
+	Grants     []string
 	// Plugin 是插件对租户的状态。
 	Plugin GatewayPluginState
 }
@@ -330,7 +333,7 @@ type ConnectionCapability struct {
 
 // EffectiveConnectionCapabilities 计算连接的有效能力：先列 manifest 声明的数据通道能力，再按词表 management 的顺序列出全部管理能力
 // （插件不提供的也列出，原因 not_offered，不以缺项表示不支持）。原因的优先级：not_offered > not_verified（未实现或锁定版本上未验收）
-// > tier_unavailable > 插件对租户不可用 > connection_disabled。
+// > tier_unavailable > credential_scope_missing（另需的凭据权限没有确认）> 插件对租户不可用 > connection_disabled。
 func EffectiveConnectionCapabilities(in ConnectionCapabilityInput, dataPlane, management []string) []ConnectionCapability {
 	available, pluginReason := in.Plugin.Available()
 	out := make([]ConnectionCapability, 0, len(dataPlane)+len(management))
@@ -343,6 +346,8 @@ func EffectiveConnectionCapabilities(in ConnectionCapabilityInput, dataPlane, ma
 			c.Reason = GatewayPluginReasonNotVerified
 		case !slices.Contains(in.AvailableTiers, tier):
 			c.Reason = GatewayCapabilityReasonTierUnavailable
+		case slices.Contains(in.NeedsGrant, name) && !slices.Contains(in.Grants, name):
+			c.Reason = GatewayCapabilityReasonCredentialScopeMissing
 		case !available:
 			c.Reason = pluginReason
 		case !in.Active:
@@ -400,6 +405,8 @@ func UnavailableCapabilityClass(c ConnectionCapability, hasManagementCredential 
 			return GatewayManagementNotConfigured
 		}
 		return GatewayIsolationRequired
+	case GatewayCapabilityReasonCredentialScopeMissing:
+		return GatewayManagementForbidden
 	}
 	return GatewayTestDisabled
 }

@@ -116,9 +116,9 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 	for _, it := range cpa["capabilities"].([]any) {
 		capability := it.(map[string]any)
 		want := "tenant_disabled"
-		// CLIProxyAPI's token issuing and OAuth are not implemented: not verified; its dedicated-tier reads
-		// (quota, usage, accounts, PR E.5) are, so the plugin being disabled is the reason
-		if c := capability["capability"]; c == "tokens.issue" || c == "oauth" {
+		// CLIProxyAPI's OAuth is not implemented: not verified; its dedicated-tier reads (quota, usage, accounts,
+		// PR E.5) and token issuing (PR E.7) are, so the plugin being disabled is the reason
+		if c := capability["capability"]; c == "oauth" {
 			want = "not_verified"
 		}
 		if capability["status"] != "unsupported" || capability["reason"] != want {

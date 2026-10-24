@@ -371,7 +371,7 @@ func TestManagementScopeProbe(t *testing.T) {
 		bodies = append(bodies, string(raw))
 		return res
 	}
-	if res := probe("mgw_self"); !res.OK || res.Identity == nil || *res.Identity != (modelgateway.ScopeIdentity{ID: "42", Name: "og-acme"}) {
+	if res := probe("mgw_self"); !res.OK || res.Identity == nil || !reflect.DeepEqual(*res.Identity, modelgateway.ScopeIdentity{ID: "42", Name: "og-acme"}) {
 		t.Fatalf("self: %+v", res)
 	}
 	if res := probe("mgw_root"); !res.OK || res.Identity == nil || !res.Identity.Privileged {
@@ -399,8 +399,9 @@ func TestManagementScopeProbe(t *testing.T) {
 	if res := probe("mgw_self"); res.ErrorClass != domain.GatewayManagementNotConfigured {
 		t.Fatalf("no resolver: %+v", res)
 	}
+	// the probe reads the identity and checks api_key:reveal with token ID 0 (never a real token)
 	for _, r := range napi.ManagementRequests() {
-		if r.Method != http.MethodGet || r.Path != newapitest.SelfPath {
+		if (r.Method != http.MethodGet || r.Path != newapitest.SelfPath) && (r.Method != http.MethodPost || r.Path != "/api/token/0/key") {
 			t.Errorf("New API saw %s %s", r.Method, r.Path)
 		}
 	}

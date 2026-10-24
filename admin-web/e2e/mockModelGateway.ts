@@ -13,6 +13,7 @@ type Metrics = components["schemas"]["LlmUsageMetrics"];
 type Cost = components["schemas"]["LlmUsageCost"];
 type TenantPlugin = components["schemas"]["ModelGatewayTenantPlugin"];
 type PlatformPlugin = components["schemas"]["ModelGatewayPlatformPlugin"];
+type Operation = components["schemas"]["ModelGatewayOperation"];
 type PluginKey = Provider["plugin_key"];
 type PluginState = {
   status: TenantPlugin["status"];
@@ -44,6 +45,8 @@ export type GatewayMockState = {
   plugins: Record<PluginKey, PluginState>;
   /** 后端上报的读取（"连接 ID 种类"），供用例断言不支持的能力不读取。 */
   externalReads: string[];
+  /** 推理 Key 轮换（PR E.7），新的在前；每个操作被查询两次后结束（成功，推理凭据末 4 位变为 rot<n>）。 */
+  operations: Operation[];
 };
 
 const PLUGIN_IDS: Record<PluginKey, string> = {
@@ -90,7 +93,7 @@ const TIERS: Record<Exclude<PluginKey, "opengent">, Record<string, Tier>> = {
   },
 };
 const IMPLEMENTED: Record<Exclude<PluginKey, "opengent">, string[]> = {
-  cliproxyapi: ["quota.read", "usage.read", "accounts.read"],
+  cliproxyapi: ["quota.read", "usage.read", "accounts.read", "tokens.issue"],
   "new-api": [
     "quota.read",
     "usage.read",
@@ -98,6 +101,7 @@ const IMPLEMENTED: Record<Exclude<PluginKey, "opengent">, string[]> = {
     "pricing.read",
     "accounts.read",
     "routes.read",
+    "tokens.issue",
   ],
   sub2api: [
     "quota.read",
@@ -708,6 +712,7 @@ export async function mockModelGateway(
     responses: [],
     llmRequests: [],
     externalReads: [],
+    operations: [],
     plugins: {
       opengent: { status: "enabled", status_source: "default", platform_status: "allowed" },
       cliproxyapi: { status: "disabled", status_source: "default", platform_status: "allowed" },
@@ -975,6 +980,60 @@ export async function mockModelGateway(
       }
       state.providers.push(p);
       return json(201, p);
+    }
+    // 推理 Key 轮换（PR E.7）：202 + 操作；能力不可用 409，进行中的轮换 409。
+    if ((m = /^POST \/model-gateway\/providers\/([^/:]+):rotate-inference-key$/.exec(key))) {
+      const p = state.providers.find((x) => x.id === m![1]);
+      if (!p) return notFound();
+      body();
+      const cap = capsOf(p).items.find((c) => c.capability === "tokens.issue") as
+        | { status: string; reason?: string }
+        | undefined;
+      if (cap?.status !== "supported") {
+        return json(409, {
+          error: {
+            code: "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE",
+            message: "x",
+            details: { reason: cap?.reason ?? "not_offered" },
+            request_id: "req_test",
+          },
+        });
+      }
+      if (
+        state.operations.some(
+          (o) => o.provider_id === p.id && o.status !== "succeeded" && o.status !== "failed",
+        )
+      ) {
+        return json(409, {
+          error: { code: "OPERATION_IN_PROGRESS", message: "x", request_id: "req_test" },
+        });
+      }
+      const o: Operation = {
+        id: id("mgo"),
+        provider_id: p.id,
+        type: "rotate_inference_key",
+        status: "pending",
+        error_code: "",
+        warnings: [],
+        created_at: "2026-10-25T08:00:00Z",
+      };
+      state.operations.unshift(o);
+      return json(202, o);
+    }
+    if ((m = /^GET \/model-gateway\/operations\/([^/]+)$/.exec(key))) {
+      const o = state.operations.find((x) => x.id === m![1]);
+      if (!o) return notFound();
+      if (o.status === "pending") {
+        Object.assign(o, { status: "running", started_at: "2026-10-25T08:00:01Z" });
+      } else if (o.status === "running") {
+        Object.assign(o, { status: "succeeded", finished_at: "2026-10-25T08:00:05Z" });
+        const p = state.providers.find((x) => x.id === o.provider_id);
+        if (p) p.inference_key_last4 = `rot${state.operations.length}`;
+      }
+      return json(200, o);
+    }
+    if ((m = /^GET \/model-gateway\/providers\/([^/]+)\/operations$/.exec(key))) {
+      return list(state.operations.filter((o) => o.provider_id === m![1]));
     }
     if ((m = /^POST \/model-gateway\/providers\/([^/:]+):check-management$/.exec(key))) {
       const p = state.providers.find((x) => x.id === m![1]);

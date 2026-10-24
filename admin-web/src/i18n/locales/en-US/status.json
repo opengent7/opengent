@@ -212,5 +212,11 @@
     "missing_in_opengent": "Missing in OpenGent",
     "token_mismatch": "Token mismatch",
     "cost_mismatch": "Cost mismatch"
+  },
+  "gatewayOperation": {
+    "pending": "Pending",
+    "running": "Running",
+    "succeeded": "Succeeded",
+    "failed": "Failed"
   }
 }

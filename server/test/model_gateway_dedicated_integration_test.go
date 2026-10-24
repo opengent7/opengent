@@ -462,8 +462,9 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 			t.Fatalf("Sub2API saw %s %s", req.Method, req.Path)
 		}
 	}
+	// the scope probe checks api_key:reveal with token ID 0 (PR E.7; never a real token); nothing else writes or reveals
 	for _, req := range napi.ManagementRequests() {
-		if req.Method != http.MethodGet || strings.Contains(req.Path, "/key") {
+		if (req.Method != http.MethodGet || strings.Contains(req.Path, "/key")) && (req.Method != http.MethodPost || req.Path != "/api/token/0/key") {
 			t.Fatalf("New API saw %s %s", req.Method, req.Path)
 		}
 	}

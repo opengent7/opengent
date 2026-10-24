@@ -506,6 +506,8 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			// 控制面的管理读取（`/internal/model-gateway/manage`，plan §6.1.1）：self / dedicated 级别的管理凭据只经这里解密，
 			// `/m/` 的 Routes 不包含该方法。
 			Management: creds, ManagementTimeout: gateway.DefaultManagementTimeout,
+			// 托管轮换推理 Key（op tokens.rotate，PR E.7）：托管对象与推理密钥的读写（新 Key 只以 Secret Box 密文写入）。
+			KeyRotations: creds,
 			// 允许列表之外被拒的端点：计数（model_gateway.metrics_listen_addr 导出）并节流记日志。
 			Metrics: metrics,
 		}

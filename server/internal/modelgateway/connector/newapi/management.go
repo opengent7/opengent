@@ -68,6 +68,11 @@ var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: AllGroupsPath},
 	{Method: http.MethodGet, Path: DataAllPath},
 	{Method: http.MethodGet, Path: LogAllPath},
+	// 托管轮换推理令牌（tokens.issue，PR E.7，tokens.go）与级别探测的 api_key:reveal 确认（令牌 ID 0）。
+	{Method: http.MethodGet, Path: TokenSearchPath},
+	{Method: http.MethodPost, Path: TokenCreatePath},
+	{Method: http.MethodPost, Path: TokenKeyPath},
+	{Method: http.MethodDelete, Path: TokenDeletePath},
 }
 
 // dedicated 级别（PR E.5，管理员 PAT：role ≥ 10，scope profile:read 用于级别探测，channel:read、group:read、log:read 用于读取；这些是
@@ -115,7 +120,8 @@ const roleAdminUser = 10
 const maxUsernameLen = 64
 
 // probeScope reads the identity behind the management PAT (GET /api/user/self): the user ID, name and whether
-// the user is an administrator; nothing else from the reply leaves the connector.
+// the user is an administrator; nothing else from the reply leaves the connector. It also confirms whether the PAT
+// has api_key:reveal (probeReveal, the tokens.issue grant, product decision 159).
 func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.ScopeIdentity, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodGet, Path: SelfPath, Header: connector.BearerHeader(t.Credential)})
 	if err != nil {
@@ -138,6 +144,9 @@ func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgatew
 	}
 	if t.Tier == modelgateway.TierDedicated {
 		id.BackendAddress = serverAddress(ctx, c, t.BaseURL)
+	}
+	if probeReveal(ctx, c, t) {
+		id.Grants = []string{modelgateway.GrantTokenIssue}
 	}
 	return id, nil
 }
@@ -710,11 +719,17 @@ func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgat
 	return out, nil
 }
 
-// neverReachable are paths that must never be in the allowlist (tests assert it): revealing a stored inference
-// token or a channel key, writing channels, groups or options.
+// neverReachable are paths that must never be in the allowlist (tests assert it): revealing tokens in bulk or a
+// channel key, updating or batch-deleting tokens, creating access tokens, writing channels, groups or options.
+// Revealing one token (POST /api/token/{id}/key) is allowed for the managed rotation only.
 var neverReachable = []connector.Endpoint{
-	{Method: http.MethodPost, Path: "/api/token/1/key"},
 	{Method: http.MethodPost, Path: "/api/token/batch/keys"},
+	{Method: http.MethodPost, Path: "/api/token/batch"},
+	{Method: http.MethodPut, Path: "/api/token/"},
+	{Method: http.MethodGet, Path: "/api/token/"},
+	{Method: http.MethodGet, Path: "/api/token/1"},
+	{Method: http.MethodPost, Path: "/api/token/x/key"},
+	{Method: http.MethodPost, Path: "/api/user/access_tokens"},
 	{Method: http.MethodPost, Path: "/api/channel/1/key"},
 	{Method: http.MethodGet, Path: "/api/channel/1"},
 	{Method: http.MethodPost, Path: ChannelsPath},

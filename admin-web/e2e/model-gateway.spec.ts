@@ -376,6 +376,62 @@ test.describe("model gateway administration", () => {
     expect(reconciliations().filter((r) => r.startsWith("mgw_napi_inf"))).toEqual([]);
   });
 
+  test("rotates the managed inference key of a New API connection", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+    const napi = (id: string, name: string, self: boolean) =>
+      nativeProvider({
+        id,
+        plugin_key: "new-api",
+        name,
+        provider_kind: "external_connector",
+        upstream_provider: "",
+        inference_base_url: `https://${id}.example.com`,
+        inference_key_last4: "k7q2",
+        ...(self
+          ? {
+              management_base_url: `https://${id}.example.com`,
+              management_key_last4: "mgmt",
+              management_scope: "self" as const,
+              management_result: "ok" as const,
+              management_identity: "42",
+              external_scope_ref: "42",
+            }
+          : {}),
+      });
+    gw.providers.push(
+      napi("mgw_napi", "New API 研发", true),
+      napi("mgw_napi_inf", "New API 推理", false),
+    );
+
+    await page.goto("./t/acme/config/model-gateway/mgw_napi");
+    const card = page.getByTestId("key-rotation-card");
+    await expect(card.getByTestId("key-rotation-empty")).toBeVisible();
+    await expect(page.getByText("••••k7q2")).toBeVisible();
+    await card.getByRole("button", { name: "轮换推理 Key" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("轮换 New API 研发 的推理 Key？");
+    await expect(dialog).toContainText("删除旧 Key");
+    await dialog.getByRole("button", { name: "轮换推理 Key" }).click();
+    await expect(page.getByText("已开始轮换 New API 研发 的推理 Key")).toBeVisible();
+
+    // polled until it succeeds; the connection then shows the new key's last 4 characters only
+    const latest = card.getByTestId("key-rotation-latest");
+    await expect(latest).toContainText("成功", { timeout: 10_000 });
+    await expect(latest).toContainText("新 Key 已生效");
+    await expect(page.getByText("••••rot1")).toBeVisible();
+    expect(gw.writes.filter((w) => w.key.endsWith(":rotate-inference-key"))).toHaveLength(1);
+
+    // without the self tier: the button is disabled with the reason, and nothing is sent
+    await page.goto("./t/acme/config/model-gateway/mgw_napi_inf");
+    const other = page.getByTestId("key-rotation-card");
+    await expect(other.getByTestId("key-rotation-unavailable")).toContainText(
+      "连接不具备需要的管理级别",
+    );
+    await expect(other.getByRole("button", { name: "轮换推理 Key" })).toBeDisabled();
+    expect(gw.operations.filter((o) => o.provider_id === "mgw_napi_inf")).toEqual([]);
+  });
+
   test("creates a dedicated CLIProxyAPI connection after typing its name and lists its external accounts", async ({
     page,
   }) => {

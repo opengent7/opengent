@@ -212,5 +212,11 @@
     "missing_in_opengent": "OpenGent 缺失",
     "token_mismatch": "Token 不一致",
     "cost_mismatch": "费用不一致"
+  },
+  "gatewayOperation": {
+    "pending": "排队中",
+    "running": "进行中",
+    "succeeded": "成功",
+    "failed": "失败"
   }
 }

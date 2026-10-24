@@ -98,6 +98,8 @@ const (
 	ModelRouteRevision   Kind = "mrr"
 	// ModelGatewayPlugin 是模型网关插件目录中的一个插件（plan §6.1；平台级，ID 在迁移中固定，见 domain.GatewayPluginIDs）。
 	ModelGatewayPlugin Kind = "mgp"
+	// ModelGatewayManagedRef 是 OpenGent 在外部后端上托管的对象（托管轮换的推理 Key，PR E.7）。
+	ModelGatewayManagedRef Kind = "mkr"
 	// ModelVirtualKey 是实例外调用方的模型网关虚拟 Key（plan §5.3，P1）：ID 是令牌 ogvk.<id>.<secret> 中非秘密的定位值；
 	// ModelVirtualKeyEvent 是它的签发、轮换、吊销与拒绝事件（只追加）。
 	ModelVirtualKey      Kind = "mvk"
@@ -122,7 +124,7 @@ var prefixes = map[Kind]bool{
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, ModelRequest: true, LLMUsageHourly: true, LLMAttempt: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
 	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
-	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
+	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
 	RelayCertRenewal: true,
 }
 

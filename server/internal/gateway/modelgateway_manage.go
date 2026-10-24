@@ -47,6 +47,8 @@ type ManagementRequest struct {
 	// Since / Until 是对账报告（op usage.reconcile）读取后端请求记录的时间范围 [Since, Until)（UTC，控制面计算，含宽限）。
 	Since *time.Time `json:"since,omitempty"`
 	Until *time.Time `json:"until,omitempty"`
+	// OperationID 是托管轮换（op tokens.rotate）的操作 ID：托管对象登记在它名下。
+	OperationID string `json:"operation_id,omitempty"`
 	// Dedicated 表示控制面在这次调用前确认了连接满足专属后端的隔离条件（平台开关、租户确认、不是平台自带的后端、跨租户唯一性检查
 	// 无冲突）。为 false 时 Gateway 不以 dedicated 级别解密管理凭据（isolation_required），即使连接已确认该级别——控制面掌握 Gateway
 	// 不知道的部署配置与跨租户数据。
@@ -75,6 +77,8 @@ type ManagementResult struct {
 	UserQuotaErrorClass string                     `json:"user_quota_error_class,omitempty"`
 	// Identity 是级别探测（scope.probe）读到的后端身份；只给控制面比对，不进入对外接口。
 	Identity *modelgateway.ScopeIdentity `json:"identity,omitempty"`
+	// Rotation 是托管轮换（tokens.rotate）的结果：失败代码、警告与清理数；没有 Key。
+	Rotation *KeyRotationOutcome `json:"rotation,omitempty"`
 }
 
 // ManagementCredential 是连接的管理凭据与管理地址（明文只在本次调用的内存中）。
@@ -152,6 +156,13 @@ func validManagementRequest(req ManagementRequest) bool {
 	if !domain.ValidGatewayManageOp(req.Op) {
 		return false
 	}
+	if req.Op == domain.GatewayManageTokensRotate {
+		return req.OperationID != "" && len(req.OperationID) <= 64 && req.RequestID == "" && req.TokenName == "" && req.Since == nil &&
+			req.Until == nil && req.From == "" && req.To == ""
+	}
+	if req.OperationID != "" {
+		return false
+	}
 	if req.Op == domain.GatewayManageUsageReconcile {
 		return req.RequestID == "" && req.TokenName == "" && req.Since != nil && req.Until != nil && req.Since.Before(*req.Until) &&
 			req.Until.Sub(*req.Since) <= MaxReconcileSpan
@@ -190,8 +201,15 @@ func (p *CredentialProxy) serveManagement(w http.ResponseWriter, r *http.Request
 		case res.Reconciliation != nil:
 			warnings = len(res.Reconciliation.Warnings)
 		}
-		p.Logger.InfoContext(ctx, "model gateway management read", "tenant_id", req.TenantID, "provider_id", req.ProviderID,
-			"plugin_key", probe.PluginKey, "op", req.Op, "tier", tier, "ok", res.OK, "error_class", res.ErrorClass, "warnings", warnings)
+		attrs := []any{
+			"tenant_id", req.TenantID, "provider_id", req.ProviderID, "plugin_key", probe.PluginKey, "op", req.Op, "tier", tier,
+			"ok", res.OK, "error_class", res.ErrorClass, "warnings", warnings,
+		}
+		if res.Rotation != nil {
+			attrs = append(attrs, "operation_id", req.OperationID, "rotation_code", res.Rotation.Code, "rotation_warnings", len(res.Rotation.Warnings),
+				"cleaned", res.Rotation.Cleaned)
+		}
+		p.Logger.InfoContext(ctx, "model gateway management read", attrs...)
 		return res
 	}, validManagementRequest)
 }
@@ -220,6 +238,9 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 	if req.Op == domain.GatewayManageScopeProbe {
 		return g.probeScope(ctx, p, req, probe, plugin)
 	}
+	if req.Op == domain.GatewayManageTokensRotate {
+		return g.rotateKey(ctx, p, req, probe)
+	}
 	mp, ok := plugin.(modelgateway.ManagementPlugin)
 	manifest := plugin.Manifest()
 	tier := manifest.CapabilityTiers[req.Op]
@@ -232,48 +253,9 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	target := modelgateway.ManagementTarget{Tier: tier}
-	switch tier {
-	case modelgateway.TierInference:
-		if probe.BaseURL == nil {
-			return done(domain.GatewayTestNoAddress), tier
-		}
-		cred, err := g.Routes.ModelCredential(ctx, req.TenantID, req.ProviderID, "")
-		switch {
-		case errors.Is(err, ErrCredentialDenied):
-			return done(domain.GatewayTestNoCredential), tier
-		case err != nil:
-			p.Logger.ErrorContext(ctx, "load model gateway credential for a management read", "tenant_id", req.TenantID,
-				"provider_id", req.ProviderID, "error", err)
-			return done(domain.GatewayTestInternal), tier
-		}
-		target.BaseURL, target.Credential = probe.BaseURL, cred
-	default:
-		// self / dedicated need the connection's confirmed management scope (dedicated covers self: a dedicated
-		// connection reads a self-tier capability with its global credential, and the connector uses the
-		// backend's global endpoints)
-		if probe.ManagementScope != string(modelgateway.TierDedicated) && probe.ManagementScope != string(tier) {
-			return done(domain.GatewayIsolationRequired), tier
-		}
-		if probe.ManagementScope == string(modelgateway.TierDedicated) {
-			target.Tier = modelgateway.TierDedicated
-			if !req.Dedicated {
-				return done(domain.GatewayIsolationRequired), tier
-			}
-		}
-		if g.Management == nil {
-			return done(domain.GatewayManagementNotConfigured), tier
-		}
-		mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
-		switch {
-		case errors.Is(err, ErrManagementNotConfigured):
-			return done(domain.GatewayManagementNotConfigured), tier
-		case err != nil:
-			p.Logger.ErrorContext(ctx, "load model gateway management credential", "tenant_id", req.TenantID,
-				"provider_id", req.ProviderID, "error", err)
-			return done(domain.GatewayTestInternal), tier
-		}
-		target.BaseURL, target.Credential, target.ScopeRef = mc.BaseURL, mc.Credential, mc.ScopeRef
+	target, class := g.resolveTarget(ctx, p, req, probe, tier)
+	if class != "" {
+		return done(class), tier
 	}
 	key := breakerKey(req.TenantID, req.ProviderID, target.Tier, target.Credential)
 	if g.breaker.tripped(key, req.Op) {
@@ -342,6 +324,57 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 		g.requests(ctx, p, req, probe, plugin, tier, &res)
 	}
 	return res, tier
+}
+
+// resolveTarget resolves the target of an op needing tier: the inference credential and address at the inference
+// tier; otherwise the connection's confirmed management scope must cover the tier (dedicated covers self, and a
+// dedicated scope needs the control plane's isolation confirmation) and the management credential is decrypted.
+// class is the failure class when there is no target.
+func (g *ModelGateway) resolveTarget(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe, tier modelgateway.ManagementTier) (modelgateway.ManagementTarget, string) {
+	target := modelgateway.ManagementTarget{Tier: tier}
+	switch tier {
+	case modelgateway.TierInference:
+		if probe.BaseURL == nil {
+			return target, domain.GatewayTestNoAddress
+		}
+		cred, err := g.Routes.ModelCredential(ctx, req.TenantID, req.ProviderID, "")
+		switch {
+		case errors.Is(err, ErrCredentialDenied):
+			return target, domain.GatewayTestNoCredential
+		case err != nil:
+			p.Logger.ErrorContext(ctx, "load model gateway credential for a management read", "tenant_id", req.TenantID,
+				"provider_id", req.ProviderID, "error", err)
+			return target, domain.GatewayTestInternal
+		}
+		target.BaseURL, target.Credential = probe.BaseURL, cred
+		return target, ""
+	}
+	// self / dedicated need the connection's confirmed management scope (dedicated covers self: a dedicated
+	// connection reads a self-tier capability with its global credential, and the connector uses the
+	// backend's global endpoints)
+	if probe.ManagementScope != string(modelgateway.TierDedicated) && probe.ManagementScope != string(tier) {
+		return target, domain.GatewayIsolationRequired
+	}
+	if probe.ManagementScope == string(modelgateway.TierDedicated) {
+		target.Tier = modelgateway.TierDedicated
+		if !req.Dedicated {
+			return target, domain.GatewayIsolationRequired
+		}
+	}
+	if g.Management == nil {
+		return target, domain.GatewayManagementNotConfigured
+	}
+	mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
+	switch {
+	case errors.Is(err, ErrManagementNotConfigured):
+		return target, domain.GatewayManagementNotConfigured
+	case err != nil:
+		p.Logger.ErrorContext(ctx, "load model gateway management credential", "tenant_id", req.TenantID,
+			"provider_id", req.ProviderID, "error", err)
+		return target, domain.GatewayTestInternal
+	}
+	target.BaseURL, target.Credential, target.ScopeRef = mc.BaseURL, mc.Credential, mc.ScopeRef
+	return target, ""
 }
 
 // requests adds the request details to a usage read when usage.reconcile needs another tier than usage.read

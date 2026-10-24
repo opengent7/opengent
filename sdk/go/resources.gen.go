@@ -2101,6 +2101,18 @@ func (r *ModelGatewayResource) GetModelCatalogEntry(ctx context.Context, provide
 	return resp.JSON200, nil
 }
 
+// GetOperation 调用 getModelGatewayOperation（GET /model-gateway/operations/{operation}）。
+func (r *ModelGatewayResource) GetOperation(ctx context.Context, operation string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayOperation, error) {
+	resp, err := r.c.raw.GetModelGatewayOperationWithResponse(ctx, operation, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetProvider 调用 getModelGatewayProvider（GET /model-gateway/providers/{provider}）。
 func (r *ModelGatewayResource) GetProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
 	resp, err := r.c.raw.GetModelGatewayProviderWithResponse(ctx, provider, nil, reqEditors...)
@@ -2233,6 +2245,18 @@ func (r *ModelGatewayResource) ListModelCatalogEntries(ctx context.Context, prov
 	return resp.JSON200, nil
 }
 
+// ListProviderOperations 调用 listModelGatewayProviderOperations（GET /model-gateway/providers/{provider}/operations）。
+func (r *ModelGatewayResource) ListProviderOperations(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.ListModelGatewayProviderOperationsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayOperationList, error) {
+	resp, err := r.c.raw.ListModelGatewayProviderOperationsWithResponse(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListProviderUpstreamModels 调用 listModelGatewayProviderUpstreamModels（GET /model-gateway/providers/{provider}/upstream-models）。
 func (r *ModelGatewayResource) ListProviderUpstreamModels(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayUpstreamModelList, error) {
 	resp, err := r.c.raw.ListModelGatewayProviderUpstreamModelsWithResponse(ctx, provider, nil, reqEditors...)
@@ -2255,6 +2279,18 @@ func (r *ModelGatewayResource) ListProviders(ctx context.Context, params *gen.Li
 		return nil, err
 	}
 	return resp.JSON200, nil
+}
+
+// RotateProviderInferenceKey 调用 rotateModelGatewayProviderInferenceKey（POST /model-gateway/providers/{provider}:rotate-inference-key）。
+func (r *ModelGatewayResource) RotateProviderInferenceKey(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayOperation, error) {
+	resp, err := r.c.raw.RotateModelGatewayProviderInferenceKeyWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON202, nil
 }
 
 // SyncProviderModels 调用 syncModelGatewayProviderModels（POST /model-gateway/providers/{provider}:sync-models）。
@@ -4399,6 +4435,7 @@ var operationTable = map[string]struct {
 	"getMemberQuota":                           {"GET", "/tenants/{tenant}/members/{user}/quota", false},
 	"getModelCatalogEntry":                     {"GET", "/model-gateway/providers/{provider}/models/{model}", false},
 	"getModelGatewayAccount":                   {"GET", "/model-gateway/providers/{provider}/accounts/{account}", false},
+	"getModelGatewayOperation":                 {"GET", "/model-gateway/operations/{operation}", false},
 	"getModelGatewayProvider":                  {"GET", "/model-gateway/providers/{provider}", false},
 	"getModelGatewayProviderCapabilities":      {"GET", "/model-gateway/providers/{provider}/capabilities", false},
 	"getModelGatewayProviderExternalAccounts":  {"GET", "/model-gateway/providers/{provider}/external-accounts", false},
@@ -4472,6 +4509,7 @@ var operationTable = map[string]struct {
 	"listModelCatalogEntries":                  {"GET", "/model-gateway/providers/{provider}/models", false},
 	"listModelGatewayAccounts":                 {"GET", "/model-gateway/providers/{provider}/accounts", false},
 	"listModelGatewayPlugins":                  {"GET", "/model-gateway/plugins", false},
+	"listModelGatewayProviderOperations":       {"GET", "/model-gateway/providers/{provider}/operations", false},
 	"listModelGatewayProviderUpstreamModels":   {"GET", "/model-gateway/providers/{provider}/upstream-models", false},
 	"listModelGatewayProviders":                {"GET", "/model-gateway/providers", false},
 	"listModelProviders":                       {"GET", "/model-providers", false},
@@ -4550,6 +4588,7 @@ var operationTable = map[string]struct {
 	"revokeMyModelKey":                         {"POST", "/me/model-keys/{key}:revoke", true},
 	"revokeMySession":                          {"DELETE", "/me/sessions/{session}", true},
 	"revokeServiceAccountKey":                  {"DELETE", "/service-accounts/{service_account}/keys/{key}", true},
+	"rotateModelGatewayProviderInferenceKey":   {"POST", "/model-gateway/providers/{provider}:rotate-inference-key", true},
 	"rotateMyModelKey":                         {"POST", "/me/model-keys/{key}:rotate", false},
 	"setCapabilityAssignment":                  {"PUT", "/capability-assignments", true},
 	"setDefaultRuntime":                        {"POST", "/runtimes/{runtime_version}:set-default", true},

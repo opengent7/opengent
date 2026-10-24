@@ -422,6 +422,14 @@
     },
     "dedicated": {
       "bundled_backend": "该连接指向平台自带的 Sub2API，只能使用推理级别，不能使用专属后端级别。"
+    },
+    "keyRotation": {
+      "OPERATION_IN_PROGRESS": "该连接已有轮换正在进行，请等待它结束。",
+      "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时不能轮换。"
+    },
+    "capability": {
+      "reason": "该连接不具备这项能力：{reason}",
+      "shared_backend": "其他租户的连接指向同一后端，不能使用这项能力。"
     }
   },
   "pluginCatalog": {
@@ -510,7 +518,7 @@
   "compat": {
     "supportedTitle": "兼容版本",
     "version": "已验证的后端版本：{version}。其他版本未经验证。",
-    "unsupported": "账户管理、OAuth 与签发推理 Key 不经此连接提供；后端上报的额度、用量与倍率见下方\"额度与用量\"（只读，不用于结算）。模型列表可在添加模型时从上游获取。",
+    "unsupported": "连接可用的管理能力见下方\"额度与用量\"中的能力徽标（取决于插件与管理级别）；后端上报的数字只读，不用于结算。模型列表可在添加模型时从上游获取。",
     "known": {
       "cliproxyapi": "已知：上游出错时 CLIProxyAPI 会把上游错误文本写到它自己的标准输出（无配置可关）。建议按部署条件关闭请求日志与日志文件。",
       "new-api": "已知：上游出错时 New API 会把上游错误消息与非 JSON 错误体写到它自己的标准输出（无配置可关）；提示词与回答不写入。建议 DEBUG=false、ERROR_LOG_ENABLED=false。",
@@ -799,5 +807,43 @@
     "attestationLabel": "输入连接名确认",
     "attestationHelp": "输入“{name}”，确认该后端只服务本租户。确认人与时间会被记录。",
     "attested": "由 {by} 于 {time} 确认后端只服务本租户"
+  },
+  "keyRotation": {
+    "title": "推理 Key 轮换",
+    "description": "平台在后端创建新的推理 Key，用推理探测验证后保存，再删除旧 Key。任何一步失败时旧 Key 照常可用，半途创建的 Key 会被清理。新 Key 从不显示。",
+    "rotate": "轮换推理 Key",
+    "unavailable": "该连接不能轮换推理 Key：{reason}",
+    "accepted": "已开始轮换 {name} 的推理 Key",
+    "confirmTitle": "轮换 {name} 的推理 Key？",
+    "confirmIntro": "平台将依次：",
+    "steps": {
+      "create": "在后端创建新的推理 Key（名称为 opengent-<连接>-<序号>）",
+      "verify": "用新 Key 发起推理探测验证",
+      "store": "加密保存新 Key 并开始使用",
+      "revoke": "删除旧 Key"
+    },
+    "confirmSafety": "任何一步失败时旧 Key 照常可用，半途创建的 Key 会被清理。新 Key 不会显示给任何人。",
+    "latest": "最近一次轮换",
+    "never": "还没有轮换过推理 Key",
+    "startedAt": "开始于 {time}",
+    "finishedAt": "结束于 {time}",
+    "running": "正在创建并验证新 Key…",
+    "succeeded": "新 Key 已生效，推理凭据已更新。",
+    "failed": "轮换失败：{reason}。旧 Key 照常可用。",
+    "warnings": {
+      "old_key_not_revoked": "新 Key 已生效，但旧 Key 没能删除（旧 Key 仍可用），下次轮换时重试删除。",
+      "cleanup_pending": "失败留下的 Key 没有清理掉，下次轮换时重试清理。"
+    },
+    "errorCodes": {
+      "old_key_not_found": "后端找不到连接当前使用的推理 Key",
+      "old_key_ambiguous": "后端有多个 Key 与当前推理 Key 匹配，无法确定要替换哪一个",
+      "version_mismatch": "后端版本不是锁定版本，未做任何修改",
+      "verification_failed": "新 Key 没有通过推理探测",
+      "connection_changed": "轮换期间连接的推理凭据被修改",
+      "interrupted": "执行中断",
+      "capability_unavailable": "连接不再具备轮换能力",
+      "unavailable": "Gateway 不可达",
+      "unknown": "未知原因（{code}）"
+    }
   }
 }

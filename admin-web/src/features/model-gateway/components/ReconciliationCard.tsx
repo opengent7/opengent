@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheckIcon, FileSearchIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -103,15 +103,17 @@ type ReconciliationCardProps = { tenant: string; provider: GatewayProvider };
  */
 export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps) {
   const { t } = useTranslation("modelGateway");
+  const qc = useQueryClient();
   const caps = useQuery(providerCapabilitiesQuery(tenant, provider.id));
   const capability = caps.data?.items.find((c) => c.capability === "usage.reconcile");
   const supported = capability?.status === "supported";
   const today = todayUTC();
   const [range, setRange] = useState<Range>({ from: today, to: today });
   const [requested, setRequested] = useState<Range | null>(null);
+  // 始终停用：只由"生成报告"读取（fetchQuery），失效连接的缓存（例如同步模型、保存连接）不会重新读取后端。
   const report = useQuery({
     ...reconciliationQuery(tenant, provider.id, requested?.from ?? "", requested?.to ?? ""),
-    enabled: supported && requested !== null,
+    enabled: false,
   });
   const local = rangeError(range, today);
   const sameAsRequested = requested?.from === range.from && requested?.to === range.to;
@@ -132,12 +134,14 @@ export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps
         : null;
 
   const generate = () => {
-    if (local) return;
-    if (sameAsRequested) {
-      void report.refetch();
-    } else {
-      setRequested({ ...range });
-    }
+    if (local || !supported) return;
+    const next = { ...range };
+    setRequested(next);
+    // staleTime 0：再次点击同一范围也重新读取；结果与错误由上面的 useQuery 显示。
+    qc.fetchQuery({
+      ...reconciliationQuery(tenant, provider.id, next.from, next.to),
+      staleTime: 0,
+    }).catch(() => undefined);
   };
 
   return (
@@ -209,7 +213,7 @@ export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps
               <p className="text-muted-foreground" data-testid="reconciliation-hint">
                 {t("external.reconcile.hint")}
               </p>
-            ) : report.isFetching ? (
+            ) : report.isFetching || report.isPending ? (
               <div
                 className="flex flex-col gap-2"
                 aria-busy="true"

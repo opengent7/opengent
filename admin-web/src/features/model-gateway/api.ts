@@ -46,6 +46,8 @@ export type ReconciliationDifference =
   components["schemas"]["ModelGatewayReconciliationDifference"];
 export type ReconciliationFigures = components["schemas"]["ModelGatewayReconciliationFigures"];
 export type ReconciliationDiffKind = ReconciliationDifference["kind"];
+export type GatewayOperation = components["schemas"]["ModelGatewayOperation"];
+export type GatewayOperationWarning = GatewayOperation["warnings"][number];
 
 export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
 export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;
@@ -101,6 +103,11 @@ export const modelGatewayKeys = {
     id: string,
     kind: "quota" | "usage" | "pricing" | "routes" | "accounts" | "reconciliation",
   ) => [...modelGatewayKeys.provider(tenant, id), "external", kind] as const,
+  /** 连接的异步操作（推理 Key 轮换，新的在前）。 */
+  operations: (tenant: string, id: string) =>
+    [...modelGatewayKeys.provider(tenant, id), "operations"] as const,
+  operation: (tenant: string, id: string) =>
+    [...modelGatewayKeys.all(tenant), "operation", id] as const,
   /** 插件目录（平台允许 / 禁止与本租户的启用状态）。 */
   plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
 };
@@ -140,6 +147,30 @@ export const providerCapabilitiesQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.capabilities(tenant, id),
     queryFn: () => api.modelGateway.getProviderCapabilities({ path: { provider: id } }),
+  });
+
+/** 操作还没有结束（pending / running）。 */
+export function operationInProgress(status: GatewayOperation["status"]): boolean {
+  return status === "pending" || status === "running";
+}
+
+const OPERATION_POLL_MS = 2_000;
+
+/** 连接最近的操作（只取第一页的前几条，新的在前）。 */
+export const providerOperationsQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.operations(tenant, id),
+    queryFn: () =>
+      api.modelGateway.listProviderOperations({ path: { provider: id }, query: { page_size: 5 } }),
+  });
+
+/** 单个操作；进行中时每 2 秒轮询，结束后停止（卸载时 TanStack Query 自动停止）。 */
+export const gatewayOperationQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.operation(tenant, id),
+    queryFn: () => api.modelGateway.getOperation({ path: { operation: id } }),
+    refetchInterval: (q) =>
+      q.state.data && operationInProgress(q.state.data.status) ? OPERATION_POLL_MS : false,
   });
 
 // 后端上报的读取每次都访问外部后端（D9：不轮询，只在管理员打开页面或点击刷新时读取），因此不在窗口聚焦时重新读取、失败不重试。
@@ -185,7 +216,7 @@ export const externalAccountsQuery = (tenant: string, id: string) =>
 
 /**
  * 对账报告（usage.reconcile，PR E.6）：按 UTC 日期范围实时比对后端记录与 OpenGent 账本。只在管理员点击"生成报告"时读取
- * （调用方控制 enabled，产品决定 166）；离开后不保留（gcTime 0），回到同一范围时重新读取。
+ * （调用方停用 useQuery 的自动读取、用 fetchQuery 读取，失效缓存不会重读；产品决定 166）；离开后不保留（gcTime 0），回到同一范围时重新读取。
  */
 export const reconciliationQuery = (tenant: string, id: string, from: string, to: string) =>
   queryOptions({

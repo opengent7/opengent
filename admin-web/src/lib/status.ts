@@ -154,6 +154,13 @@ export const STATUS_STYLES = {
     token_mismatch: { tone: "warning", icon: TriangleAlertIcon },
     cost_mismatch: { tone: "warning", icon: CircleAlertIcon },
   },
+  /** 模型网关连接的异步操作（推理 Key 轮换，PR E.7）。 */
+  gatewayOperation: {
+    pending: { tone: "progress", icon: LoaderCircleIcon },
+    running: { tone: "progress", icon: LoaderCircleIcon },
+    succeeded: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+  },
   gatewayAccount: {
     active: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CircleMinusIcon },

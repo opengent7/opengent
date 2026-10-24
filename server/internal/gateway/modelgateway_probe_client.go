@@ -67,8 +67,11 @@ func (c *ConnectionTestClient) ListUpstreamModels(ctx context.Context, tenantID,
 func (c *ConnectionTestClient) ManageModelConnection(ctx context.Context, req ManagementRequest) (ManagementResult, error) {
 	var out ManagementResult
 	timeout := connectionTestClientTimeout
-	if req.Op == domain.GatewayManageUsageReconcile {
+	switch req.Op {
+	case domain.GatewayManageUsageReconcile:
 		timeout = ReconcileTimeout + 5*time.Second
+	case domain.GatewayManageTokensRotate:
+		timeout = RotationTimeout + 15*time.Second
 	}
 	if err := c.post(ctx, ManagementPath, req, 4<<20, timeout, &out); err != nil {
 		return ManagementResult{}, err
