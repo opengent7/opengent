@@ -1,7 +1,7 @@
 # OpenGent 自有模型网关与外部插件设计及实施计划
 
 > 状态：进行中
-> 最后核对：2026-10-24（§5.3 / §8 / §10“虚拟 Key（P1）”/ §11 第 9 项：虚拟 Key 已实施——`model_virtual_keys` / `model_virtual_key_events`（迁移 `20261024090000_model_virtual_keys.sql`）、`/me/model-keys` 签发 / 轮换 / 吊销与租户管理员列表 / 吊销、实例外推理入口 `model_gateway.public_url`、两段鉴权、租户策略默认关闭；同日§10 自有内核交付：升级 / 回滚实测，`scripts/verify-model-gateway-upgrade.sh`、`server/test/mgupgrade/`；§6.1 / §6.2 / §8 / §9 阶段 5 第 2 步 / §10“插件安全”：插件目录、manifest 摘要构建期生成与启动校验、平台允许 / 禁止与租户启停（D-082），迁移 `20261024010000_model_gateway_plugins.sql`，Admin Web“模型网关插件”页面）。此前 2026-10-23（§6.4 / §8 / §9 模型目录定期同步与上游下线自动停用：连接的 `model_sync` / `auto_disable_missing`、River 周期任务、`:sync-models` 与 `GET …/model-sync`，迁移 `20261023130000_model_gateway_model_sync.sql`；同日§6.4 协议转换位置：外部连接 `conversion = opengent | backend`，迁移 `20261023110000_model_gateway_conversion.sql`；同日§5.5 / §11 第 5、7 项：产品负责人 2026-10-22 决定费用、用量与请求模型对各角色在可见范围内都可见，LLM 用量与资源用量报表游标分页，§9 阶段 3 第 4 步与阶段 5 第 3 步同步）。此前 2026-10-22（§9 阶段 4 第 2 项：策略开启时只走模型网关、无路由组的协议不下发模型；同日三个外部 connector 放行成员流量、Sub2API 按需部署（Compose profile / Helm `sub2api.enabled`，独立数据库）与真实冒烟通过，§2.1、§2.4、§6.4、§9 阶段 2、§10；同日模型发现：`GET …/upstream-models` 经 Gateway 内部端点 `/internal/model-gateway/models`，四个插件的 `models` 能力为 supported，§6.4、§6.5、§8、§9；同日阶段 5 第 4 项：连接测试 `:test` 经 Gateway 内部端点执行，§6.4、§8、§9 阶段 5；同日阶段 5：Admin Web 的 mock Playwright 用例、`docs/runtime/arch-model-gateway.md`，§9 阶段 5 与 §10 标注当前状态；同日 阶段 4 服务端 / Runtime：Codex `setupMode=existing` 与 managed 状态迁移、重启 / 排空生效、`/p/` 与 `/m/` 每次请求校验所有者访问条件与负向流程，§7、§7.1、§9 阶段 4；同日阶段 3 服务端：目录价格与费用估算、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出、§11 第 5、7 项按推荐默认值实施，迁移 `20261022090000_llm_usage_cost.sql`，§5.4、§5.5、§8、§9 阶段 3；同日Anthropic / Responses 流缺终止事件改为流中断、Chat 的已知限制，§6.4 New API 段落、§11 第 13 项；同日阶段 2 第 2 步 New API connector：§2.1 真实 v1.0.0-rc.44 镜像冒烟、§2.4 正文日志结论、§6.4、§6.5、§9；同日阶段 2 第 3 步：Sub2API connector、`sub2apitest` fixture、0.2.16 正文日志复核与部署条件，§2.1、§2.4、§6.4、§9 阶段 2 第 3 步）。此前同日（阶段 2 第 1 步：外部 connector 框架与 CLIProxyAPI connector、第一组外部 fixture、真实 v8.0.36 镜像冒烟，§2.4、§6.2、§6.4、§9 阶段 2 第 1 / 4 步）。此前 2026-10-21（阶段 1 调用前持久 attempt 与崩溃未知状态：迁移 `20261021220000_llm_attempts.sql`，§9 阶段 1 第 5 步与出口门；同日阶段 1 遗留：路由组开放 `weighted` 策略、账户级限额入库，迁移 `20261021210000_model_gateway_weighted_limits.sql`，§5.1、§5.2、§6.3.2、§9 阶段 1 第 5 步；同日1e 实例使用模型网关：§9 阶段 1 第 2 步的 `Expand` 与模型变量保护、阶段 4 第 2 步的路由组模型目录已完成；同日阶段 1 route 与 `/m/` 接线：§6.3.2 的 route 行已迁入，§9 阶段 1 第 5 步的实施说明；同日阶段 1 数据模型与管理接口：迁移 `20261021180000_model_gateway.sql`、§5 / §8 / §9 的实施说明；同日阶段 1 native / translate PR：§6.3.2 的 native 与 translate 行已迁入；此前同日 D-078：跨协议转换纳入阶段 1；CLIProxyAPI 锁定 v8.0.36、Sub2API 锁定 0.2.16；fork `opengent7/magpie` 已建立）。此前 2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
+> 最后核对：2026-10-25（§6.1.1 / §6.4 / §6.5 / §8 / §9 阶段 2 第 6 项 / §10“管理能力”/ §11 第 8 项：外部 connector 管理通道方案——三个管理级别、统一能力词表、各 connector 的管理规则、New API scope 与级别、管理接口与 PR 拆分；产品决定见 `用户待确认下.md` 第 158–166 项，按推荐默认值推进）。此前 2026-10-24（§5.3 / §8 / §10“虚拟 Key（P1）”/ §11 第 9 项：虚拟 Key 已实施——`model_virtual_keys` / `model_virtual_key_events`（迁移 `20261024090000_model_virtual_keys.sql`）、`/me/model-keys` 签发 / 轮换 / 吊销与租户管理员列表 / 吊销、实例外推理入口 `model_gateway.public_url`、两段鉴权、租户策略默认关闭；同日§10 自有内核交付：升级 / 回滚实测，`scripts/verify-model-gateway-upgrade.sh`、`server/test/mgupgrade/`；§6.1 / §6.2 / §8 / §9 阶段 5 第 2 步 / §10“插件安全”：插件目录、manifest 摘要构建期生成与启动校验、平台允许 / 禁止与租户启停（D-082），迁移 `20261024010000_model_gateway_plugins.sql`，Admin Web“模型网关插件”页面）。此前 2026-10-23（§6.4 / §8 / §9 模型目录定期同步与上游下线自动停用：连接的 `model_sync` / `auto_disable_missing`、River 周期任务、`:sync-models` 与 `GET …/model-sync`，迁移 `20261023130000_model_gateway_model_sync.sql`；同日§6.4 协议转换位置：外部连接 `conversion = opengent | backend`，迁移 `20261023110000_model_gateway_conversion.sql`；同日§5.5 / §11 第 5、7 项：产品负责人 2026-10-22 决定费用、用量与请求模型对各角色在可见范围内都可见，LLM 用量与资源用量报表游标分页，§9 阶段 3 第 4 步与阶段 5 第 3 步同步）。此前 2026-10-22（§9 阶段 4 第 2 项：策略开启时只走模型网关、无路由组的协议不下发模型；同日三个外部 connector 放行成员流量、Sub2API 按需部署（Compose profile / Helm `sub2api.enabled`，独立数据库）与真实冒烟通过，§2.1、§2.4、§6.4、§9 阶段 2、§10；同日模型发现：`GET …/upstream-models` 经 Gateway 内部端点 `/internal/model-gateway/models`，四个插件的 `models` 能力为 supported，§6.4、§6.5、§8、§9；同日阶段 5 第 4 项：连接测试 `:test` 经 Gateway 内部端点执行，§6.4、§8、§9 阶段 5；同日阶段 5：Admin Web 的 mock Playwright 用例、`docs/runtime/arch-model-gateway.md`，§9 阶段 5 与 §10 标注当前状态；同日 阶段 4 服务端 / Runtime：Codex `setupMode=existing` 与 managed 状态迁移、重启 / 排空生效、`/p/` 与 `/m/` 每次请求校验所有者访问条件与负向流程，§7、§7.1、§9 阶段 4；同日阶段 3 服务端：目录价格与费用估算、小时汇总的路由组与费用口径维度、LLM 用量读取接口与 CSV 导出、§11 第 5、7 项按推荐默认值实施，迁移 `20261022090000_llm_usage_cost.sql`，§5.4、§5.5、§8、§9 阶段 3；同日Anthropic / Responses 流缺终止事件改为流中断、Chat 的已知限制，§6.4 New API 段落、§11 第 13 项；同日阶段 2 第 2 步 New API connector：§2.1 真实 v1.0.0-rc.44 镜像冒烟、§2.4 正文日志结论、§6.4、§6.5、§9；同日阶段 2 第 3 步：Sub2API connector、`sub2apitest` fixture、0.2.16 正文日志复核与部署条件，§2.1、§2.4、§6.4、§9 阶段 2 第 3 步）。此前同日（阶段 2 第 1 步：外部 connector 框架与 CLIProxyAPI connector、第一组外部 fixture、真实 v8.0.36 镜像冒烟，§2.4、§6.2、§6.4、§9 阶段 2 第 1 / 4 步）。此前 2026-10-21（阶段 1 调用前持久 attempt 与崩溃未知状态：迁移 `20261021220000_llm_attempts.sql`，§9 阶段 1 第 5 步与出口门；同日阶段 1 遗留：路由组开放 `weighted` 策略、账户级限额入库，迁移 `20261021210000_model_gateway_weighted_limits.sql`，§5.1、§5.2、§6.3.2、§9 阶段 1 第 5 步；同日1e 实例使用模型网关：§9 阶段 1 第 2 步的 `Expand` 与模型变量保护、阶段 4 第 2 步的路由组模型目录已完成；同日阶段 1 route 与 `/m/` 接线：§6.3.2 的 route 行已迁入，§9 阶段 1 第 5 步的实施说明；同日阶段 1 数据模型与管理接口：迁移 `20261021180000_model_gateway.sql`、§5 / §8 / §9 的实施说明；同日阶段 1 native / translate PR：§6.3.2 的 native 与 translate 行已迁入；此前同日 D-078：跨协议转换纳入阶段 1；CLIProxyAPI 锁定 v8.0.36、Sub2API 锁定 0.2.16；fork `opengent7/magpie` 已建立）。此前 2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
 > 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/domain/model_gateway.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/modelgateway/route/、server/internal/gateway/modelgateway.go、server/internal/service/model_route.go、server/internal/service/model_gateway_instance.go、server/internal/domain/secret.go、server/internal/service/secret.go、server/internal/modelgateway/connector/、server/internal/domain/llm_cost.go、server/internal/service/llm_usage.go、server/internal/service/llm_usage_report.go、server/internal/store/migrations/20261022090000_llm_usage_cost.sql、server/internal/oginit/subscriptions.go、server/internal/oginit/handler.go、server/test/model_gateway_revocation_integration_test.go、admin-web/src/features/model-gateway/、admin-web/e2e/model-gateway.spec.ts、server/internal/service/model_gateway_sync.go、server/internal/domain/model_sync.go、server/internal/store/migrations/20261023130000_model_gateway_model_sync.sql、scripts/verify-model-gateway-upgrade.sh、server/test/mgupgrade/
 
 ## 1. 目标与结论
@@ -344,7 +344,7 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 
 上例是三个外部 connector 的待实现契约。自有条目使用 `plugin_key=opengent`、`plugin_kind=native`、`connection_mode=bundled`、`credential_purposes=[upstream_credential]`，并记录 Magpie 上游 SHA、派生版本和 OpenGent 构建摘要；它随平台编译注册，不下载原版 Magpie，也不加载任意 Go `.so`。manifest 中的稳定 key 用于注册查找，API/数据库的 `plugin_id` 引用 `mgp_` 资源 ID。两类都可按租户启用并审计，但 native 不要求管理员提供外部网关地址/管理 Key。
 
-有效能力 = 插件声明 ∩ 已验证版本能力 ∩ 当前租户配置权限；缺失能力明确为 `unsupported`，不以空列表/0 余额伪装成功。自有声明按派生版本重新验收，不能沿用上游 README 自动宣布兼容。
+有效能力 = 插件声明 ∩ 已验证版本能力 ∩ 当前租户配置权限；缺失能力明确为 `unsupported`，不以空列表/0 余额伪装成功。自有声明按派生版本重新验收，不能沿用上游 README 自动宣布兼容。外部 connector 的管理能力另外受管理级别限制，见 §6.1.1。
 
 | 契约 | 最小要求 | 可选扩展 |
 | --- | --- | --- |
@@ -354,6 +354,51 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 | 计量通道 | 从推理响应归一 Token/状态，未知值显式保留 | `ReadUsage`、`ReadQuota`、`ReadPricing`，带来源、单位、时间和完整性 |
 
 自有订阅由 OpenGent 复用并改造 Magpie 认证适配器，通过 Secret 服务维护唯一的刷新状态机；外部订阅仍由外部平台刷新，仅在远端有受支持接口时暴露 `RefreshCredential`。不直接写外部数据库。插件核心不直接查询 OpenGent PostgreSQL，持久数据只经 Host 的领域服务处理；不得读取其他租户 Secret 或发起未声明出站连接。
+
+
+#### 6.1.1 外部管理通道：管理级别与能力词表（2026-10-25 方案）
+
+依据固定版本 CLIProxyAPI v8.0.36、New API v1.0.0-rc.44、Sub2API 0.2.16 的源码。此前三个 connector 只用推理 API 与 `GET /v1/models`，连接上保存的管理凭据（`backend_management`、`management_base_url`、`external_scope_ref`）从未使用。产品决定 D1–D9 记在 `用户待确认下.md` 第 158–166 项，按推荐默认值推进。
+
+**管理级别。** 每项管理能力在每个后端上都有固定的级别，连接只能用到它具备的级别：
+
+| 级别 | 凭据 | 适用条件 |
+| --- | --- | --- |
+| `inference` | 连接已有的推理凭据，只调用后端的"自身"端点（只能看到该推理 Key / 令牌自己的数据） | 共享后端也可用 |
+| `self` | 后端只授予一个后端用户的凭据（目前只有 New API 普通用户的 PAT） | 每个 OpenGent 连接对应一个后端用户 |
+| `dedicated` | 后端的全局管理凭据（CLIProxyAPI 管理密钥、Sub2API Admin API Key、New API 管理员 scope） | 后端只服务本租户（§4.3、§11 第 8 项）；见下文"隔离" |
+
+有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 租户启用 ∩ 连接的管理级别（`management_scope`）∩ 最近一次级别探测通过；`inference` 级别只需要推理凭据，总是具备。
+
+**能力词表**（manifest 中三个 connector 统一使用这些名称，替代此前各自的 `channels.read`、`api_keys.write`、`cost.read` 等）：
+
+| 能力 | 含义 | CLIProxyAPI | New API | Sub2API |
+| --- | --- | --- | --- | --- |
+| `quota.read` | 额度 / 余额 / 订阅窗口 | dedicated（凭据的 quota） | inference（`/api/usage/token/`）；self（`/api/user/self`） | inference（`/v1/usage`） |
+| `usage.read` | 后端上报的用量聚合 | dedicated（只有按凭据的请求数） | self（`/api/log/self`、`/api/data/self`） | inference（`/v1/usage`） |
+| `usage.reconcile` | 按请求对账 | 不支持 | self（`/api/log/self` 按 `request_id`） | dedicated（`/api/v1/admin/usage`） |
+| `pricing.read` | 价格 / 倍率 | 不支持 | self（`/api/pricing`） | inference（`/v1/sub2api/billing`） |
+| `accounts.read` | 后端的上游账户 / 渠道 | dedicated（`/credentials`） | dedicated（`channel:read`） | dedicated（`/api/v1/admin/accounts`） |
+| `routes.read` | 分组 / 路由 | 不支持 | self（`/api/user/self/groups`、`/api/models`） | dedicated（`/api/v1/admin/groups/:id`） |
+| `routes.write` | 修改分组 / 路由 | 不支持 | dedicated（暂缓） | dedicated（暂缓） |
+| `tokens.issue` | 签发 / 轮换推理 Key | dedicated（`/config/access/api-keys`） | self（需 `api_key:reveal`，D2） | 0.2.16 不支持 |
+| `oauth` | 经后端做订阅账号 OAuth | 暂缓（D6） | 不支持 | 不支持 |
+
+**执行路径。** 控制面没有到外部后端的出站路径：控制面确认连接属于当前租户后调用 Gateway 代换监听上的内部端点 `POST /internal/model-gateway/manage`（`{tenant_id, provider_id, op, params}`，只接受控制面证书，与 `:test` 同一做法）。Gateway 在租户作用域内取凭据：`inference` 级别用推理凭据（`ModelCredential`），`self` / `dedicated` 用 `CredentialService.ModelManagementCredential`（密钥用途 `backend_management`，`/m/` 的接口不包含它，推理路径永远拿不到管理凭据）。插件实现 `modelgateway.ManagementPlugin`（`ReadQuota`、`ReadUsage`、`ReadPricing`，之后加 `ListAccounts`、`ListRoutes`、`RotateBackendToken`、`ConfigureRoute`），返回只含白名单字段的固定类型，后端原始 JSON 不离开 connector。
+
+- **管理客户端**：每个 connector 有"方法 + 路径"允许列表，列表之外的请求在发出前拒绝（fixture 记录全部调用，测试对列表之外的任何调用失败）。永远不可达：CLIProxyAPI `/credentials/download`、`/plugins/*`、`/requests/api-call`、`/config.yaml`、`/observability/usage/*`、日志；Sub2API prompt-audit、`settings/admin-api-key`、`users/*/balance`；New API `api_key:reveal`（除非 D2 开启）。上限 10 秒、8 MiB，不跟随重定向，地址校验与出站与推理相同。
+- **错误分类**（新增）：`management_not_configured`（需要管理凭据而连接没有）、`management_forbidden`（后端 401 / 403）、`isolation_required`（`dedicated` 能力而连接不满足隔离条件）、`backend_precondition`（后端前置条件未满足，如 Sub2API 423 合规确认、412 ETag 漂移）。
+- **熔断**：后端返回 401 / 403 后，同一连接的同一凭据不再调用，直到管理员更新凭据（CLIProxyAPI 对同一 IP 失败 5 次会封 30 分钟）。
+- **版本门**：读取后端版本（CLIProxyAPI `X-CPA-VERSION`，New API `X-New-Api-Version` / `/api/status`，Sub2API 公开设置），与锁定版本不同时读操作照常并带 `version_mismatch` 警告，写操作拒绝（D7）。
+
+**数据。** Secret Box 之外不存任何秘密；实时读取，不存快照（D3），结果带 `observed_at`；不轮询（D9），管理员打开页面时才读取。
+
+1. 迁移：`model_gateway_providers` 增加 `management_scope`（`none` / `self` / `dedicated`，默认 `none`）、`management_identity`（后端身份，非秘密）、`management_checked_at`、`management_result`；保存管理凭据时做级别探测（New API `/api/user/self` 必须与 `external_scope_ref` 一致）。
+2. 表 `model_gateway_managed_refs`（FORCE RLS）：租户、连接、种类（`backend_token`）、外部 ID 或 Key 摘要、名称、状态、操作 ID——写操作只动表中登记的对象。
+3. `llm_attempts.backend_trace_id`：New API `X-Oneapi-Request-Id`、Sub2API `X-Client-Request-ID`。
+4. 显示：`source = backend_reported`、原始单位（New API 额度点数、Sub2API 美元）、`observed_at`、费用口径（Sub2API `cost` 标准费用与 `actual_cost` 倍率后扣除分列）；从不写入 OpenGent 账本、不分摊到成员（§5.4，D5：只有租户管理员可见）。
+
+**隔离（D1）。** `dedicated` 只有同时满足三项才开放：超级管理员按插件打开"允许专属管理"（默认关）、租户管理员输入连接名确认"该后端只服务本租户"、平台对归一后的管理 / 推理主机（加后端身份）做跨租户唯一性检查（只返回是否冲突；DNS 别名可绕过，尽力而为）。全局 Key 泄露的风险由 Secret Box 用途绑定、只在 Gateway 每次调用时解密、允许列表与从不返回控制。平台自带的 Sub2API 给租户用时只到 `inference` 级别（D8）。不直接写后端数据库。响应投影都有带标记的测试：CLIProxyAPI 的邮箱、id_token 声明、`status_message`、usage / api-keys 中作为 map 键的上游 Key；New API 的 `content`、`other`、`ip`、`username`；Sub2API 的 `error_message`。
 
 ### 6.2 Host 边界
 
@@ -477,6 +522,12 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 > - fixture：`connector/newapi/newapitest` 按源码模拟令牌鉴权（含 `sk-` 与 `-` 截断、x-api-key 覆盖）、三种协议的流式 / 非流式回复、两种错误格式、额度不足、无可用渠道、上游 429 / 500、流后追加错误 JSON、断开与停住，并记录 `/api/*` 调用用来断言管理面从不被调用。真实冒烟 `smoke_integration_test.go`（`OPENGENT_NEWAPI_SMOKE_URL`，默认跳过；测试自己经控制台接口初始化 root、建 Anthropic 与 OpenAI 两个渠道和一个推理令牌）2026-10-22 对 `calciumion/new-api:v1.0.0-rc.44@sha256:67bf2716…` 通过：三种协议 × 流式 / 非流式（用量与假上游一致）、错误令牌 401、未知模型 503 → `upstream_http`、上游 429 → `rate_limited`；渠道上游是测试进程内的假服务，没有真实 Key 与真实模型调用。正文日志结论见 §2.4。
 > - 连接测试与模型发现已与 CLIProxyAPI 同时实施。待做：真实渠道与真实模型调用验收；§6.5 管理通道（Token / group / channel 映射、quota 与倍率归一、日志对账，需先采集 `X-Oneapi-Request-Id`）。
 
+
+> 2026-10-25 管理通道规则（方案，级别与词表见 §6.1.1，按 §9 阶段 2 第 6 项分 PR 实施）：
+> - **CLIProxyAPI v8.0.36：只有 `dedicated`。** 一个全局管理密钥（`Authorization: Bearer` 或 `X-Management-Key`）访问 `/v8/management`，需要 `remote-management.allow-remote` 或 `MANAGEMENT_PASSWORD`；它能改写含全部客户端 Key 的配置、上传 / 下载 OAuth 文件、安装插件、发起任意上游调用、读日志，没有租户或分组概念。`accounts.read`：`GET /credentials`（分页），只保留摘要后的 ID、供应商、脱敏标签、状态、停用 / 不可用、`next_retry_after`、`last_refresh`、成功 / 失败次数，丢弃邮箱、id_token、account、project_id、path、`status_message`。`quota.read`：凭据的 `quota` / `model_quotas` 归一。`usage.read` 只有按凭据的请求数（不调用 observability 队列与 usage/api-keys）。`pricing.read`、`routes.*` 不支持。`tokens.issue`：`GET/PUT /config/access/api-keys` 带 `If-Match` ETag（漂移 412），加入新 Key → 经推理探测验证 → 保存 → 删除旧 Key。账户写入与 OAuth 可做但暂缓（D6）。
+> - **New API v1.0.0-rc.44。** `inference`：推理令牌读 `GET /api/usage/token/`。`self`：管理员在控制台（浏览器会话 + 安全验证）为普通用户创建的 PAT（`nap_…`），个人 scope `profile` / `api_key` / `usage` / `wallet`，handler 按用户 ID 过滤。`dedicated`：管理员 PAT 的 `channel:*`、`group:*`、`log:read`（全局）。`quota.read`：`/api/usage/token/`、`/api/user/self`（`profile:read`）。`usage.read` 与对账（self）：`/api/log/self`（`usage:read`，按 `token_name`、`request_id`、时间范围筛选，保留 id、request_id、token_id、prompt / completion Token、quota、use_time、is_stream、group，丢弃 content、other、ip、username）、`/api/data/self` 按模型聚合。`routes.read`（self）：`/api/user/self/groups`、`/api/models`。`pricing.read`（self）：`/api/pricing`。`tokens.issue`（self）：`POST /api/token/` → `GET /api/token/search` → `POST /api/token/:id/key`（`api_key:reveal`，D2）→ `DELETE /api/token/:id`。`dedicated` 只读 `channel:read`、`group:read`、`log:read`；渠道与分组写入暂缓（`option:write` 是 root-only，超出 §6.5 的范围）。
+> - **Sub2API 0.2.16。** `inference`：`GET /v1/usage`（时间窗口、订阅用量与限额、余额、1–90 天的每日用量、按模型统计）、`GET /v1/sub2api/billing`（倍率）。没有 `self` 级别（用户只有 JWT，不能保存）。`dedicated`：Admin API Key（`x-api-key`）= 整个后端（用户与余额、账户、含 Admin Key 的设置、prompt-audit、ops 日志）。`accounts.read`：`GET /api/v1/admin/accounts?group=<external_scope_ref>&lite=true`，保留平台、类型、状态、可调度、限流 / 过载时间、会话窗口，丢弃 `error_message`、`credentials_status`。`routes.read`：`GET /api/v1/admin/groups/:id`。对账：`GET /api/v1/admin/usage?api_key_id=`（request_id，`total_cost` 与 `actual_cost` 分列，account_id），丢弃 ip_address、user_agent。`routes.write`（暂缓）：`PUT /api/v1/admin/api-keys/:id`。`tokens.issue` 在 0.2.16 不可行；`oauth` 不支持。
+
 管理写操作采用显式映射和幂等调和，校验远端版本/配置漂移；未受 OpenGent 托管的账户不自动修改。OAuth 回调 state 短期、一次性，绑定 tenant/管理员/连接/操作；原始认证文件和令牌不返回前端。外部路径的协议转换留在外部后端，自有路径在派生核心处理，Host 不叠加一次通用转换。
 
 ### 6.5 New API 管理权限映射
@@ -495,6 +546,8 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 
 `/api/usage/token/`、`/api/log/token` 属于使用 relay Token 的专用只读接口，不等同 PAT 日志 API。PAT 的一次性创建由管理员在后端控制台完成，connector 不自行获取浏览器 session 或用 PAT 再创建 PAT。
 
+> 2026-10-25 级别（§6.1.1）：上表各项按级别归入 `self`（普通用户 PAT 的个人 scope：`profile:read`、`usage:read`、`api_key:read` / `api_key:write`，handler 按 PAT 所属用户过滤）或 `dedicated`（`channel:*`、`group:*`、`log:read` 是全局权限，只用于专属后端）；推理令牌可读的 `/api/usage/token/` 属于 `inference` 级别，不需要 PAT。`api_key:reveal` 改为可选（D2）：只在租户专属的 New API 普通用户 PAT 上申请，用于托管轮换推理令牌；不授予时轮换保持手工。
+>
 > 2026-10-22 核对（v1.0.0-rc.44 的 `middleware/access_token_routes.go`）：上表 scope 名称与该版本一致；已存推理令牌的明文读取是单独的 `api_key:reveal`（`POST /api/token/:id/key`），不申请。阶段 2 第 2 步只实现数据通道，上表各项在 connector manifest 中都是 `unsupported`（`connector/newapi` 的 `ManagementScopes` 记录映射），connector 不接收管理 PAT。2026-10-22 起模型发现（`models`）用推理令牌的 `GET /v1/models` 实现，不使用上表第一行的 `model:read`；channel 与 group 的发现仍为 `unsupported`。
 
 ## 7. T3Code 与客户端设计
@@ -554,7 +607,10 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 | API | 用途 | 角色 |
 | --- | --- | --- |
 | `GET/POST /model-gateway/providers` | 自有供应商配置/外部连接列表与创建；按插件类型校验账户 Secret 或后端地址/凭据，均有项目范围 | tenant_admin |
-| `GET /model-gateway/providers/{id}/capabilities` | 当前版本与凭据可用的管理/推理能力 | tenant_admin |
+| `GET /model-gateway/providers/{id}/capabilities` | 当前版本与凭据可用的管理/推理能力：逐项给出级别（§6.1.1）、状态与不可用原因（2026-10-25 方案，PR 2） | tenant_admin |
+| `GET /model-gateway/providers/{id}/external-quota`、`…/external-usage?from&to`、`…/external-pricing` | 经 Gateway 实时读取后端上报的额度、用量与价格 / 倍率（`source = backend_reported`、原始单位、`observed_at`，不进入账本）；读审计只记数量与分类（PR 2） | tenant_admin |
+| `GET /model-gateway/providers/{id}/external-accounts`、`…/external-routes` | 后端账户 / 渠道与分组的只读视图（脱敏，PR 4–5） | tenant_admin |
+| `POST /model-gateway/providers/{id}:rotate-inference-key` | 托管轮换推理 Key：202 + Operation（River 任务），只动 `model_gateway_managed_refs` 登记的对象（PR 7） | tenant_admin |
 | `GET /model-gateway/providers/{id}/models` | 已配置的后端模型（模型目录）及可发布范围 | tenant_admin |
 | `GET /model-gateway/providers/{id}/upstream-models` | 经 Gateway 读取上游模型目录（只有 ID、显示名、上下文长度，最多 500 条），供新增目录条目时选择；不写入目录（2026-10-22 实施） | tenant_admin |
 | `POST /model-gateway/providers/{id}:sync-models`、`GET …/model-sync` | 立即同步上游模型列表（与定期同步同一过程，不新增目录条目；开启 `auto_disable_missing` 时停用上游已没有的条目）与读取同步状态、“上游有、目录没有”的模型（2026-10-23 实施） | tenant_admin |
@@ -576,6 +632,8 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
 
 - **自有能力**：启用内置 OpenGent Provider → 选择供应商 → 填写上游 API Key 或完成企业 OAuth/设备码授权 → 验证账户/协议 → 发布模型与项目范围。管理界面不要求部署 Magpie 或输入 Magpie 管理地址。
 - **外部插件**：启用 CLIProxyAPI/New API/Sub2API → 填写外部推理连接与可选管理连接 → 验证隔离/版本/能力 → 发现并发布模型 → 配置路由组与项目范围。不支持的外部管理项说明原因，引导管理员在外部平台配置后同步。
+
+外部连接的管理通道（§6.1.1）：连接对话框有管理级别选择（选 `dedicated` 时给出警告并要求输入连接名确认后端只服务本租户）；详情页有"额度与用量（后端上报，不用于结算）"卡片、"外部账户"标签、能力徽标与"轮换推理 Key"；平台插件页按插件提供"允许专属管理"（默认关）。
 
 页面增加供应商/外部连接、账户状态、路由组、插件、LLM 总览和成员明细；看板可按自有 Provider、三个外部插件及具体供应商/连接筛选。插件目录标明“一方内置”或“外部服务”，不把可选远端管理能力显示为自有能力已实现。请求抽屉只显示元数据和脱敏错误摘要，不显示 prompt、completion、凭据或工具参数；成员只需登录并选择可用模型。
 
@@ -658,6 +716,16 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
 4. （2026-10-22 契约部分已完成：`connector.Backend` 描述后端，数据通道、错误分类、取消 / 期限与 `X-OpenGent-Request-Id` / `X-OpenGent-Attempt-Id` 由框架统一实现；`Manifest.CapabilityStatus` 对未声明的能力返回 `unsupported`；New API / Sub2API 只需新增 Backend 与各自的 fixture）三个 connector 遵循统一的测试、目录、错误分类、取消/超时和 request/attempt 元数据契约；不能支持的外部管理能力标记 unsupported。开发可并行，按以上顺序联调。
 5. 验证自有 Provider 与外部连接共同组成路由组，同一租户多个供应商/连接均可选；覆盖发布新 revision 时在途请求/continuation 仍使用旧快照、并发发布 409、旧版本保留与当前权限撤销。自有第二层扩展经改造、审核和隔离后开放；`smart/usage/pace` 不阻塞本期。
 
+6. （2026-10-25 方案，§6.1.1、§6.4）外部 connector 管理通道，按以下 PR 推进：
+   1. 文档：方案并入本文 §6.1.1、§6.4、§6.5、§8、§10；决定记入 `用户待确认下.md`。
+   2. 框架与 `inference` 级别：契约、内部端点 `/internal/model-gateway/manage`、管理凭据解析、带允许列表的管理客户端、能力接口；统一能力词表与级别（connector 版本提升、摘要重新生成、兼容性记录更新）；New API 令牌额度；Sub2API `/v1/usage` 与倍率；"额度与用量"卡片；fixture；冒烟测试。
+   3. 迁移：`management_scope`、身份与探测列；采集 `backend_trace_id`。
+   4. New API `self` 读取与级别探测；PAT 冒烟测试。
+   5. `dedicated` 读取（平台开关、租户确认、唯一性检查）：CLIProxyAPI 凭据 / 额度；Sub2API 账户 / 分组 / 管理员用量；New API 渠道 / 分组；"外部账户"标签。
+   6. 对账报告（New API、Sub2API）：只给出差异报告，不更正账本。
+   7. 托管轮换推理 Key（Operation + River 任务、`managed_refs`、幂等命名 `opengent-<mgw>-<seq>`、版本门、审计）：CLIProxyAPI（dedicated）、New API（self，需要 reveal）；Sub2API 不支持。
+   8. 暂缓（P2）：路由写入、账户启停、CLIProxyAPI OAuth。
+
 **出口门**：自有 Provider 与三个外部插件分别有真实调用证据，对外声明的协议/管理能力逐格验收；一个通过不能代表其余。混合路由组可安全切换，流式/有状态请求不会误重放，停用任一外部插件不影响不依赖它的自有路由。
 
 ### 阶段 3：LLM 用量、成本与看板
@@ -708,7 +776,7 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
 | --- | --- | --- | --- |
 | 自有内核交付 | Magpie upstream/fork SHA、派生源码同步记录、OpenGent 镜像、租户隔离、升级/回滚、无原版服务依赖 | 自有 Provider × 派生版本 × 协议逐格验收；上游测试通过不能代替 OpenGent 验收 | 部分：上游 / fork SHA 与同步记录在 `modelgateway/UPSTREAM.md`，租户隔离与无原版服务依赖有测试，`/m/` 真实调用有 live 验收；镜像（随 Gateway 镜像，无独立镜像）、配置、迁移顺序与升级 / 回滚已进入发布检查（`docs/runtime/ops-deploy-helm.md`）；升级 / 回滚 2026-10-24 实测 `PASS`（`scripts/verify-model-gateway-upgrade.sh`，真实 server / gateway 二进制 + 临时 PostgreSQL + 假上游）：模型网关迁移之前的版本 → 当前 main 的启动迁移与旧数据核对、开关默认关闭时 `/m/` 404 与 `/p/` 正常、打开后 `/m/` 调用与账本 / 小时汇总、旧唯一键版本在滚动窗口内汇总失败且不写入、回滚 A（关闭开关，再打开即恢复）、回滚 B（`goose down-to` 到两个旧版本并运行对应二进制）与再次升级；实例身份为写库的实例行 + 真实注册换取的实例证书，`NOT RUN`：Helm `helm upgrade` / 多副本、真实 Runtime 的配置下发、外部 connector。发现跨越 `20261023150000_custom_images` 的滚动窗口内旧版本读取套餐配额的接口 500（与模型网关无关，`用户待确认下.md`） |
 | 三个外部插件兼容性 | CLIProxyAPI、New API、Sub2API 各自固定 SHA/镜像、fixture 与真实联调 | 按外部平台 × 版本 × 协议分别标记；尚未实测均为 `NOT RUN` | 部分：三者固定版本与 fixture 齐全；CLIProxyAPI v8.0.36、New API rc.44、Sub2API 0.2.16 均以假上游完成真实镜像冒烟 `PASS`；三者已放行成员流量（上游错误文本写入后端日志为已知情况，产品负责人 2026-10-22 接受）；真实上游推理均 `NOT RUN` |
-| 管理能力 | accounts/routes/OAuth/token/usage/pricing 各操作的鉴权、最小范围、配置漂移和幂等 | 明确 `unsupported`；仅能推理不算管理集成完成 | 待做：三个 connector 的管理能力均为 `unsupported`（manifest 已声明），管理通道未实现 |
+| 管理能力 | accounts/routes/OAuth/token/usage/pricing 各操作的鉴权、最小范围、配置漂移和幂等 | 明确 `unsupported`；仅能推理不算管理集成完成 | 方案已定（2026-10-25，§6.1.1）：三个管理级别、统一能力词表与各 connector 的规则，按 §9 阶段 2 第 6 项分 PR 实施；实施前三个 connector 的管理能力仍为 `unsupported` |
 | API Key Provider | 测试 Provider 的真实请求、Token 和价格对账 | 只跑 mock 不算真实 Provider PASS | 部分：自有 API Key 连接经 `/m/` 的真实模型回合（live 验收）已跑；价格对账（目录估算 vs 供应商账单）未做 |
 | 订阅 Provider | 管理员 OAuth/device-code 完成、refresh、quota/reset、条款确认 | 供应商不可用是该 cell `BLOCKED`，不改路由绕过 | 待做：OAuth / 设备码账户未实现（§11 第 4 项，首批只做 API Key） |
 | 路由组 | 跨插件切换、重试上限、流式中止、无候选；A→B 发布后旧 continuation 仍到 A、新请求到 B，并发发布 409、快照保留/清理 | 每个策略单独标 PASS/FAIL；撤销 A 的权限后旧 continuation 必须拒绝，不能回退 B | 部分：`order` / `weighted`、跨插件切换、尝试上限、首字节后不切换、无候选、并发发布 409、发布快照有单元 / 集成测试与 Admin Web 用例；continuation 粘连到旧版本与撤销后拒绝旧 continuation 未做（尚无有状态 continuation 支持） |
@@ -733,7 +801,7 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
 5. **数据区域**：Provider 请求和 OAuth 回调可能跨区；租户策略需要限制允许的 Gateway worker 区域和出站域名。
 6. **实例现有直连 Key**：迁移期间同一实例不能同时把真实 Key 和网关配置写入同一 Agent 配置；按 T3 Provider 实例选择 `gateway`、`substitute` 或 `direct`，切换时清理旧环境并审计。`direct` 已受租户策略、用户隔离与资源池三重限制（§3.1）。
 7. **当前 T3 版本**：设置锁、禁止个人登录、模型选择限制与 Codex `existing` 强制已实现（§7）；Codex managed 凭据清理未实现；各 Agent adapter 分别验证，不新增替代 T3 SPI 的通用驱动。
-8. **外部管理范围**：不少外部管理接口是全局权限；只有推理 Key 时仍可接入调用，但不能声称已具备账户创建、OAuth、分组写入或费用对账能力。自有 Provider 的管理责任由 OpenGent 承担，不以外部服务能力不足作为替代交付。
+8. **外部管理范围**：不少外部管理接口是全局权限；只有推理 Key 时仍可接入调用，但不能声称已具备账户创建、OAuth、分组写入或费用对账能力。2026-10-25 起按管理级别（§6.1.1）区分：全局凭据只在专属后端（`dedicated`）使用。自有 Provider 的管理责任由 OpenGent 承担，不以外部服务能力不足作为替代交付。
 9. **正文改写与跨协议转换**（PR 3 发现，已由 D-078 决定）：允许在模型网关路径的内存中解析与改写正文以做跨协议转换、兼容改写与按错误类型重试；会话粘连只在内存中保存会话前缀的哈希，Magpie `affinity.go` 的落盘改为纯内存。剩余风险是改写逻辑的维护量，以及正文经由日志或错误泄露，靠集中实现与带标记夹具的测试控制。
 10. **全局状态与跨租户泄漏**：上游路由、健康与"学到的拒绝字段"都是按供应商 / Key ID 的进程级状态。迁入时必须改为按租户隔离的状态对象并补跨租户测试，否则一个租户的上游故障或改写结果会影响另一个租户。
 11. **上游漂移**：固定提交之后 9 天内上游已有 1243 个提交（2700 个文件变化），拟迁入的 `routing.go`、`fallback.go`、`group.go` 各有数百行变化。只按 §6.3.2 的文件清单逐个挑选修复，每次同步记录在 `UPSTREAM.md`；不承诺跟随上游功能。
