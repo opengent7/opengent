@@ -8,7 +8,9 @@ FROM node:26.8.2-bookworm-slim AS sea-node
 
 FROM node:24-bookworm AS build
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
-ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY}
+# pnpm 11 不读 NPM_CONFIG_REGISTRY（只认 pnpm_config_* 与 .npmrc），三处都写上，换源时 npm / corepack / pnpm 一致。
+ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} pnpm_config_registry=${NPM_CONFIG_REGISTRY} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY}
+RUN printf 'registry=%s\n' "${NPM_CONFIG_REGISTRY}" > /root/.npmrc
 RUN apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update \
  && apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 install -y --no-install-recommends build-essential python3 pkg-config libsecret-1-dev curl ca-certificates git \
  && rm -rf /var/lib/apt/lists/*
