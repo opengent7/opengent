@@ -59,7 +59,9 @@ func (r *msgRecorder) snapshot() []*tunnelv1.AgentMessage {
 
 // TestCustomImageBuildRealBuildKit 在本机 Docker 上用真实的 rootless BuildKit 容器构建一个规范（文件、环境变量与 run 命令），
 // 经 Node Agent 的 publish 推送到仓库，检查产物以基础镜像的层开头、新增层包含 run 的结果。需要 Docker 与外网
-// （拉取 BuildKit 与基础镜像），设置 OPENGENT_TEST_BUILDKIT=1 时运行；构建容器以 runc 运行（本机通常没有 gVisor）。
+// （拉取 BuildKit 与基础镜像），设置 OPENGENT_TEST_BUILDKIT=1 时运行；构建、冒烟与扫描容器默认以 runc 运行，
+// OPENGENT_TEST_BUILDKIT_RUNTIME=runsc 时以该 Docker 运行时运行（主机上 runsc 已注册为 Docker 运行时）。结束后检查
+// 构建没有在主机上留下容器与匿名卷（产物卷、扫描卷与 BuildKit 的缓存卷随容器删除）。
 func TestCustomImageBuildRealBuildKit(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_BUILDKIT") != "1" {
 		t.Skip("set OPENGENT_TEST_BUILDKIT=1 to run a real rootless BuildKit build")
@@ -113,6 +115,8 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 	baseDigest, _ := pushed.Digest()
 	baseManifest, _ := pushed.Manifest()
 
+	sandboxRuntime := os.Getenv("OPENGENT_TEST_BUILDKIT_RUNTIME")
+	danglingBefore := danglingVolumes(ctx, t, cli)
 	prov, err := docker.New(docker.Options{}) // 开放模式：本机没有出站代理镜像
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +152,7 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 		BaseImage: host + "/opengent/platform/runtime@" + baseDigest.String(), Platform: "linux/" + runtime.GOARCH,
 		Limits: &tunnelv1.Resources{CpuMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 8 << 30}, TimeoutSeconds: 600, LogLimitBytes: 10 << 20,
 		PushRepository: repo, PushTag: "staging-cib_buildkittest", PushToken: "unused-token-for-in-memory-registry", MaxAddedBytes: 1 << 30,
+		SandboxRuntime: sandboxRuntime,
 	}}})
 	var final *tunnelv1.ImageBuildStatus
 	deadline := time.Now().Add(12 * time.Minute)
@@ -229,6 +234,28 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 	if ids, _ := prov.ListBuilds(ctx); len(ids) != 0 {
 		t.Fatalf("build containers left behind: %v", ids)
 	}
+	if sandboxRuntime != "" && !strings.Contains(logs.String(), "(runtime "+sandboxRuntime+")") {
+		t.Errorf("the builder did not run with runtime %s", sandboxRuntime)
+	}
+	for v := range danglingVolumes(ctx, t, cli) {
+		if !danglingBefore[v] {
+			t.Errorf("anonymous volume %s left behind by the build", v)
+		}
+	}
+}
+
+// danglingVolumes 返回主机上没有任何容器使用的卷。
+func danglingVolumes(ctx context.Context, t *testing.T, cli *dockerclient.Client) map[string]bool {
+	t.Helper()
+	res, err := cli.VolumeList(ctx, dockerclient.VolumeListOptions{Filters: dockerclient.Filters{}.Add("dangling", "true")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, v := range res.Items {
+		out[v.Name] = true
+	}
+	return out
 }
 
 // withRuntimeStubs 在基础镜像上加一层平台组件的替身并设置平台入口。

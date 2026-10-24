@@ -115,7 +115,7 @@ func (p *Provider) RunSmoke(ctx context.Context, spec SmokeSpec, log io.Writer) 
 func (p *Provider) removeSmoke(ctx context.Context, buildID string) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	_, _ = p.cli.ContainerRemove(ctx, smokeContainer(buildID), client.ContainerRemoveOptions{Force: true})
+	_ = p.removeBuildContainer(ctx, smokeContainer(buildID))
 	_, _ = p.cli.ImageRemove(ctx, SmokeImageRef(buildID), client.ImageRemoveOptions{Force: true, PruneChildren: true})
 }
 
@@ -199,13 +199,10 @@ func (p *Provider) RunScan(ctx context.Context, spec ScanSpec, _ io.Writer) ([]b
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		_, _ = p.cli.ContainerRemove(cctx, name, client.ContainerRemoveOptions{Force: true})
+		_ = p.removeBuildContainer(cctx, name)
 	}()
-	_, _ = p.cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
-	mounts := []mount.Mount{{Type: mount.TypeVolume, Source: spec.DBVolume, Target: trivyCacheDir + "/db", ReadOnly: true}}
-	if spec.JavaDBVolume != "" {
-		mounts = append(mounts, mount.Mount{Type: mount.TypeVolume, Source: spec.JavaDBVolume, Target: trivyCacheDir + "/java-db", ReadOnly: true})
-	}
+	_ = p.removeBuildContainer(ctx, name)
+	mounts := scanMounts(spec.DBVolume, spec.JavaDBVolume)
 	pids := p.opts.PidsLimit
 	_, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: name,
@@ -258,6 +255,19 @@ func (p *Provider) RunScan(ctx context.Context, spec ScanSpec, _ io.Writer) ([]b
 			return io.ReadAll(io.LimitReader(tr, maxScanReport))
 		}
 	}
+}
+
+// scanMounts 返回扫描容器的挂载：/scan（产物与报告）是匿名卷，原因与构建容器的产物卷相同（见 buildMounts）——
+// gVisor 中写入容器根文件系统的报告在容器退出后 docker cp 读不到；漏洞库卷只读。
+func scanMounts(dbVolume, javaDBVolume string) []mount.Mount {
+	mounts := []mount.Mount{
+		{Type: mount.TypeVolume, Target: "/scan"},
+		{Type: mount.TypeVolume, Source: dbVolume, Target: trivyCacheDir + "/db", ReadOnly: true},
+	}
+	if javaDBVolume != "" {
+		mounts = append(mounts, mount.Mount{Type: mount.TypeVolume, Source: javaDBVolume, Target: trivyCacheDir + "/java-db", ReadOnly: true})
+	}
+	return mounts
 }
 
 func writeScanInput(w io.Writer, imageTar string) error {
