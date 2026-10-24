@@ -456,8 +456,17 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 			if action == domain.ActionRestart {
 				opType, to = lifecycle.OpRestart, domain.StateRestarting
 			}
-			if op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, opType, to, actor, opts.IdempotencyKey); err != nil {
-				return err
+			rebuilt := false
+			if action == domain.ActionRestart {
+				// 沙箱上的升级要求下一次启动时重建（第 145 项）：重启同样改为受保护的重建。
+				if op, inst, rebuilt, err = s.restartAsRebuild(ctx, q, tx, inst, actor, opts.IdempotencyKey); err != nil {
+					return err
+				}
+			}
+			if !rebuilt {
+				if op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, opType, to, actor, opts.IdempotencyKey); err != nil {
+					return err
+				}
 			}
 		case domain.ActionStop:
 			if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "stopped"}); err != nil {
@@ -513,8 +522,9 @@ func (s *InstanceService) beginRunning(ctx context.Context, q *sqlc.Queries, tx 
 		return sqlc.Operation{}, inst, err
 	}
 	if opType == lifecycle.OpStart || opType == lifecycle.OpWake {
-		// 沙箱目标改了平台入口且要求下一次唤醒时重建（确认事项 54）：改为重建到新入口。
-		if op, cur, ok, err := s.beginEntryRebuild(ctx, q, tx, inst, project, actor, idempotencyKey); err != nil || ok {
+		// 沙箱目标改了平台入口且要求下一次唤醒时重建（确认事项 54），或租户要求沙箱上的升级在下一次启动时重建（第 145 项）：
+		// 改为受保护的重建。
+		if op, cur, ok, err := s.beginAutoRebuild(ctx, q, tx, inst, project, actor, idempotencyKey, true); err != nil || ok {
 			return op, cur, err
 		}
 	}
@@ -885,6 +895,8 @@ type InstanceTimes struct {
 	// SandboxWake 是沙箱目标上实例的唤醒方式（sandbox.wake：domain.SandboxWakeWarm / SandboxWakeCold）；不在沙箱目标上
 	// 时为空。只依据目标能力计算，成员无权查看目标时也给出。
 	SandboxWake string
+	// SandboxUpgrade 是沙箱目标上"Runtime 版本或镜像待重建后生效"的提示（sandbox.upgrade_pending，第 145 项）；没有时为 nil。
+	SandboxUpgrade *SandboxUpgradeView
 }
 
 // LifecycleTimes 返回实例按生效策略预计的休眠与回收时间、沙箱会话上限与计划内重启时间，以及沙箱目标上的唤醒方式。休眠与
@@ -921,6 +933,7 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.Agent
 		classIDs := map[string]string{}
 		// wakes 缓存目标的唤醒方式（空串表示不是本租户的沙箱目标）。
 		wakes := map[string]string{}
+		upgradeApply := "" // 租户策略 sandbox_upgrade_apply，需要时读取一次
 		for _, inst := range insts {
 			if placed(inst) {
 				wake, ok := wakes[inst.TargetID.String]
@@ -937,6 +950,16 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.Agent
 				if wake != "" {
 					t := out[inst.ID]
 					t.SandboxWake = wake
+					if sandboxImageOf(inst).UpgradePending() {
+						if upgradeApply == "" {
+							apply, err := tenantSandboxUpgradeApply(ctx, q, inst.TenantID)
+							if err != nil {
+								return err
+							}
+							upgradeApply = apply
+						}
+						t.SandboxUpgrade = &SandboxUpgradeView{Apply: upgradeApply, SandboxRuntimeVersionID: inst.SandboxRuntimeVersionID.String}
+					}
 					out[inst.ID] = t
 				}
 			}

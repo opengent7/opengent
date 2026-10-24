@@ -94,6 +94,7 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	go pruneEvents(ctx, built.DB, logger)
 	go built.K8sAPI.Run(ctx)
 	go built.SandboxRenewer.Run(ctx)
+	go reapplyEgressOnStartup(ctx, built.Targets, logger)
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
 		defer cancel()
@@ -126,6 +127,22 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// egressReapplyDelay 是控制面启动后到自动重新下发出站规则的等待（让节点、隧道与驱动先就绪）。
+const egressReapplyDelay = time.Minute
+
+// reapplyEgressOnStartup 在平台设置 egress_reapply_on_startup 打开时（默认关闭，确认事项 106），启动后对 tunnel 方式沙箱目标
+// 上的已有沙箱重新下发一次出站规则。
+func reapplyEgressOnStartup(ctx context.Context, targets *service.TargetService, logger *slog.Logger) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(egressReapplyDelay):
+	}
+	if err := targets.ReapplyEgressOnStartup(ctx); err != nil && ctx.Err() == nil {
+		logger.WarnContext(ctx, "reapply sandbox egress rules on startup", "error", err)
+	}
 }
 
 // Server 是组装好的控制面组件。

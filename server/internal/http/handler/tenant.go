@@ -171,7 +171,7 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 			InstanceModelGateway:      &v.SecurityPolicy.InstanceModelGateway,
 			AllowModelVirtualKeys:     &v.SecurityPolicy.AllowModelVirtualKeys,
 			ModelVirtualKeyMaxTtlDays: &v.SecurityPolicy.ModelVirtualKeyMaxTTLDays,
-		}, v.SecurityPolicy.RuntimeSwitches),
+		}, v.SecurityPolicy.RuntimeSwitches, v.SecurityPolicy.SandboxSwitches),
 		DeleteAfter: timePtr(t.DeleteAfter), DefaultCustomImageId: optString(t.DefaultCustomImageID.String),
 	}
 }

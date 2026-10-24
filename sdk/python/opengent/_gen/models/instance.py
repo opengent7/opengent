@@ -21,6 +21,7 @@ from ..models.instance_state import InstanceState
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.instance_egress_warning import InstanceEgressWarning
   from ..models.instance_image_warning import InstanceImageWarning
   from ..models.instance_resources import InstanceResources
   from ..models.instance_sandbox import InstanceSandbox
@@ -66,6 +67,11 @@ class Instance:
                 `custom_image_unavailable`：实例使用的自定义镜像在推荐的 Runtime 版本上无法及时就绪（Runtime 被拉黑），平台改为在下次
                 启动时使用标准镜像（`pending_image.custom_image_id` 为 null，启动后 `custom_image_id` 省略）。实例再次换到自定义镜像
                 （`:upgrade` 指定 `custom_image_id` 等记录了换到自定义镜像的待生效变更，或启动时换上自定义镜像）时清除。实例可见的角色（含所有者）都能读取。
+            egress_warning (Union[Unset, InstanceEgressWarning]): 最近一次出站策略警告（D-084，确认事项 117；与 `image_warning` 相同，除了经事件流
+                `instance.warning` 推送也保存在实例上，离线的
+                客户端与不能读审计的角色也能看到原因）。只出现在 `egress=platform` 的沙箱目标上：`egress_policy_fallback`（收紧后的策略
+                60 秒内没能下发，实例暂时只能访问平台地址，`reason=tighten_timeout`）、`egress_policy_unenforced`（只放行平台地址的策略也
+                没能下发，实例已被停止，`reason=minimal_policy_failed`）。策略重新下发成功（含下次启动时随创建 / 恢复下发）时清除；没有时省略。
             delete_after (Union[Unset, datetime.datetime]): 处于 `delete_pending` 时，宽限期到期的时间
             keep_awake_until (Union[Unset, datetime.datetime]): 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
             last_active_at (Union[Unset, datetime.datetime]): 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
@@ -109,6 +115,7 @@ class Instance:
     custom_image_build_id: Union[Unset, str] = UNSET
     pending_image: Union[Unset, 'PendingInstanceImage'] = UNSET
     image_warning: Union[Unset, 'InstanceImageWarning'] = UNSET
+    egress_warning: Union[Unset, 'InstanceEgressWarning'] = UNSET
     delete_after: Union[Unset, datetime.datetime] = UNSET
     keep_awake_until: Union[Unset, datetime.datetime] = UNSET
     last_active_at: Union[Unset, datetime.datetime] = UNSET
@@ -126,6 +133,7 @@ class Instance:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.instance_egress_warning import InstanceEgressWarning
         from ..models.instance_image_warning import InstanceImageWarning
         from ..models.instance_resources import InstanceResources
         from ..models.instance_sandbox import InstanceSandbox
@@ -175,6 +183,10 @@ class Instance:
         image_warning: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.image_warning, Unset):
             image_warning = self.image_warning.to_dict()
+
+        egress_warning: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.egress_warning, Unset):
+            egress_warning = self.egress_warning.to_dict()
 
         delete_after: Union[Unset, str] = UNSET
         if not isinstance(self.delete_after, Unset):
@@ -249,6 +261,8 @@ class Instance:
             field_dict["pending_image"] = pending_image
         if image_warning is not UNSET:
             field_dict["image_warning"] = image_warning
+        if egress_warning is not UNSET:
+            field_dict["egress_warning"] = egress_warning
         if delete_after is not UNSET:
             field_dict["delete_after"] = delete_after
         if keep_awake_until is not UNSET:
@@ -276,6 +290,7 @@ class Instance:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.instance_egress_warning import InstanceEgressWarning
         from ..models.instance_image_warning import InstanceImageWarning
         from ..models.instance_resources import InstanceResources
         from ..models.instance_sandbox import InstanceSandbox
@@ -350,6 +365,16 @@ class Instance:
             image_warning = UNSET
         else:
             image_warning = InstanceImageWarning.from_dict(_image_warning)
+
+
+
+
+        _egress_warning = d.pop("egress_warning", UNSET)
+        egress_warning: Union[Unset, InstanceEgressWarning]
+        if isinstance(_egress_warning,  Unset):
+            egress_warning = UNSET
+        else:
+            egress_warning = InstanceEgressWarning.from_dict(_egress_warning)
 
 
 
@@ -476,6 +501,7 @@ class Instance:
             custom_image_build_id=custom_image_build_id,
             pending_image=pending_image,
             image_warning=image_warning,
+            egress_warning=egress_warning,
             delete_after=delete_after,
             keep_awake_until=keep_awake_until,
             last_active_at=last_active_at,

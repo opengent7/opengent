@@ -23,6 +23,10 @@ import { canRun, type InstanceAction } from "~/features/instances/actions";
 import { instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
 import { LIFECYCLE } from "~/features/instances/components/InstanceActionsMenu";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
+import {
+  InstanceEgressWarningAlert,
+  SandboxUpgradePendingAlert,
+} from "~/features/instances/components/SandboxInstanceNotices";
 import { formatResources } from "~/features/instances/format";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
@@ -156,6 +160,11 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         </Alert>
       ) : null}
       <InstanceImageAlert instance={inst} imageName={imageName} />
+      <InstanceEgressWarningAlert instance={inst} />
+      <SandboxUpgradePendingAlert
+        instance={inst}
+        runtimeVersion={(id) => runtimes.data?.items.find((rt) => rt.id === id)?.version ?? id}
+      />
       {s === "delete_pending" && inst.delete_after ? (
         <Alert>
           <InfoIcon />

@@ -1196,6 +1196,9 @@ func (c *Controller) retryOrFail(ctx context.Context, op sqlc.Operation, inst sq
 
 // ensured 在容器已启动后进入配置阶段。
 func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	if err := c.claimSandboxImage(ctx, inst); err != nil {
+		return next{}, err
+	}
 	// 重建：在新卷上恢复数据后才下发配置。已转 Starting 表示恢复已完成（例如防火墙事件让启动回到 ensure）。
 	if op.Type == OpRebuild && inst.State == string(domain.StateRebuilding) {
 		return c.setPhase(ctx, op, phaseRestore, 0)
@@ -1223,6 +1226,20 @@ func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		return next{}, fmt.Errorf("instance %s started: %w", inst.ID, err)
 	}
 	return proceed, nil
+}
+
+// claimSandboxImage 记录沙箱目标上实例当前沙箱运行的镜像与 Runtime 版本（第 145 项）：只在沙箱还没有记录时写入（沙箱只在
+// 创建时确定镜像，之后的启动只恢复它），实例接口据此判断 :upgrade 的变更是否待重建后生效。不是沙箱目标时不写入。
+func (c *Controller) claimSandboxImage(ctx context.Context, inst sqlc.AgentInstance) error {
+	if !inst.TargetID.Valid || inst.NodeID.Valid {
+		return nil // 没有放置或节点型目标（沙箱目标没有节点）
+	}
+	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		return q.ClaimInstanceSandboxImage(ctx, sqlc.ClaimInstanceSandboxImageParams{TenantID: inst.TenantID, ID: inst.ID})
+	}); err != nil {
+		return fmt.Errorf("record sandbox image of %s: %w", inst.ID, err)
+	}
+	return nil
 }
 
 func (c *Controller) agent(inst sqlc.AgentInstance) *runtimeagent.Client {

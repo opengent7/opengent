@@ -33,6 +33,10 @@ import {
   switchesDirty,
   withSwitchDefaults,
 } from "~/features/settings/components/RuntimeSwitchesFields";
+import {
+  SANDBOX_UPGRADE_APPLY_DEFAULT,
+  SandboxUpgradeApplyField,
+} from "~/features/settings/components/SandboxUpgradeApplyField";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -57,6 +61,8 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     allow_model_virtual_keys: tenant.security_policy.allow_model_virtual_keys ?? false,
     model_virtual_key_max_ttl_days: tenant.security_policy.model_virtual_key_max_ttl_days ?? 90,
     ...withSwitchDefaults(tenant.security_policy),
+    sandbox_upgrade_apply:
+      tenant.security_policy.sandbox_upgrade_apply ?? SANDBOX_UPGRADE_APPLY_DEFAULT,
   });
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
@@ -70,7 +76,9 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     p.instance_model_gateway !== (tenant.security_policy.instance_model_gateway ?? false) ||
     p.allow_model_virtual_keys !== (tenant.security_policy.allow_model_virtual_keys ?? false) ||
     Number(maxTTL) !== (tenant.security_policy.model_virtual_key_max_ttl_days ?? 90) ||
-    switchesDirty(p, tenant.security_policy);
+    switchesDirty(p, tenant.security_policy) ||
+    p.sandbox_upgrade_apply !==
+      (tenant.security_policy.sandbox_upgrade_apply ?? SANDBOX_UPGRADE_APPLY_DEFAULT);
   const switchesValid = galleryURLValid(p);
   const save = useApiMutation({
     mutationFn: () =>
@@ -234,6 +242,10 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
             </FieldDescription>
           </Field>
           <RuntimeSwitchesFields value={p} onChange={(next) => setP({ ...p, ...next })} />
+          <SandboxUpgradeApplyField
+            value={p.sandbox_upgrade_apply}
+            onChange={(next) => setP({ ...p, sandbox_upgrade_apply: next })}
+          />
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end pt-4">

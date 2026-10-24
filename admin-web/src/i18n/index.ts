@@ -51,6 +51,8 @@ import zhInstances from "./locales/zh-CN/instances.json";
 import zhProjects from "./locales/zh-CN/projects.json";
 import zhUsers from "./locales/zh-CN/users.json";
 import zhPlatform from "./locales/zh-CN/platform.json";
+import enSandboxSwitches from "./locales/en-US/sandboxSwitches.json";
+import zhSandboxSwitches from "./locales/zh-CN/sandboxSwitches.json";
 
 export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -85,6 +87,7 @@ export const resources = {
     projects: zhProjects,
     users: zhUsers,
     platform: zhPlatform,
+    sandboxSwitches: zhSandboxSwitches,
   },
   "en-US": {
     usage: enUsage,
@@ -111,6 +114,7 @@ export const resources = {
     projects: enProjects,
     users: enUsers,
     platform: enPlatform,
+    sandboxSwitches: enSandboxSwitches,
   },
 } as const;
 

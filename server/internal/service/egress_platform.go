@@ -181,6 +181,10 @@ func (s *EgressService) RecordPlatformEgress(ctx context.Context, inst provider.
 }
 
 func (s *EgressService) recordApplied(ctx context.Context, q *sqlc.Queries, inst provider.Instance, mode string, pol provider.NativeEgress) error {
+	// 策略重新下发成功：清除保存在实例上的出站策略警告（第 117 项）。
+	if err := q.ClearInstanceEgressWarning(ctx, sqlc.ClearInstanceEgressWarningParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+		return err
+	}
 	if mode != domain.SandboxEgressModePlatform && pol.Minimal {
 		return q.DeleteInstancePlatformEgress(ctx, sqlc.DeleteInstancePlatformEgressParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 	}
@@ -377,7 +381,7 @@ func (s *EgressService) fallBack(ctx context.Context, inst provider.Instance, mo
 		}); err != nil {
 			return err
 		}
-		if err := lifecycle.EmitInstanceWarning(ctx, q, cur, map[string]any{"code": WarningEgressPolicyFallback, "target_id": inst.TargetID}); err != nil {
+		if err := s.warnEgress(ctx, q, cur, WarningEgressPolicyFallback, domain.EgressWarningReasonTightenTimeout, now); err != nil {
 			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
@@ -412,7 +416,7 @@ func (s *EgressService) stopUnenforced(ctx context.Context, inst provider.Instan
 		if err != nil {
 			return err
 		}
-		if err := lifecycle.EmitInstanceWarning(ctx, q, cur, map[string]any{"code": WarningEgressPolicyUnenforced, "target_id": inst.TargetID}); err != nil {
+		if err := s.warnEgress(ctx, q, cur, WarningEgressPolicyUnenforced, domain.EgressWarningReasonMinimalFailed, now); err != nil {
 			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
@@ -423,6 +427,19 @@ func (s *EgressService) stopUnenforced(ctx context.Context, inst provider.Instan
 			return err
 		}
 		return s.notifyEgress(ctx, q, cur, "egress_policy_unenforced", true, now)
+	})
+}
+
+// warnEgress 发出出站策略的实例警告，并保存在实例的 egress_warning 上（第 117 项，与 image_warning 相同）：离线的客户端与
+// 不能读审计的角色也能看到原因，策略重新下发成功时清除（recordApplied）。
+func (s *EgressService) warnEgress(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, code, reason string, now time.Time) error {
+	if err := lifecycle.EmitInstanceWarning(ctx, q, inst, map[string]any{"code": code, "reason": reason, "target_id": inst.TargetID.String}); err != nil {
+		return err
+	}
+	return q.SetInstanceEgressWarning(ctx, sqlc.SetInstanceEgressWarningParams{
+		TenantID: inst.TenantID, ID: inst.ID, EgressWarning: domain.MarshalEgressWarning(domain.InstanceEgressWarning{
+			Code: code, Reason: reason, TargetID: inst.TargetID.String, OccurredAt: now,
+		}),
 	})
 }
 

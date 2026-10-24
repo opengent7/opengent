@@ -121,7 +121,12 @@ def sync_detailed(
     `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
-    `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`）
+    `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
+    `egress_warning` 上）、`platform_session_restart_soon`（平台设置 `session_restart_warning_minutes` 大于 0
+    时，实例一直不空闲、
+    将在 `forced_restart_at`
+    被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
+    `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
     `target_id`，M7-5））、
     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -183,7 +188,12 @@ def sync(
     `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
-    `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`）
+    `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
+    `egress_warning` 上）、`platform_session_restart_soon`（平台设置 `session_restart_warning_minutes` 大于 0
+    时，实例一直不空闲、
+    将在 `forced_restart_at`
+    被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
+    `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
     `target_id`，M7-5））、
     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -240,7 +250,12 @@ async def asyncio_detailed(
     `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
-    `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`）
+    `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
+    `egress_warning` 上）、`platform_session_restart_soon`（平台设置 `session_restart_warning_minutes` 大于 0
+    时，实例一直不空闲、
+    将在 `forced_restart_at`
+    被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
+    `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
     `target_id`，M7-5））、
     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -302,7 +317,12 @@ async def asyncio(
     `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
-    `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`）
+    `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
+    `egress_warning` 上）、`platform_session_restart_soon`（平台设置 `session_restart_warning_minutes` 大于 0
+    时，实例一直不空闲、
+    将在 `forced_restart_at`
+    被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
+    `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
     `target_id`，M7-5））、
     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头

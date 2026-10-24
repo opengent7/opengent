@@ -35,6 +35,7 @@ import { RuntimeVerificationSettingsCard } from "~/features/platform/components/
 import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
 import { SecretEnvSettingsCard } from "~/features/platform/components/SecretEnvSettingsCard";
 import { SandboxDriverSettingsCard } from "~/features/platform/components/SandboxDriverSettingsCard";
+import { SandboxInstanceSettingsCard } from "~/features/platform/components/SandboxInstanceSettingsCard";
 
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
@@ -66,6 +67,7 @@ export function SystemSettingsPage() {
           <RelaySettingsSection />
           <SandboxDriverSettingsCard />
           <SecretEnvSettingsCard />
+          <SandboxInstanceSettingsCard />
           <DesktopReleasesSection />
         </>
       )}

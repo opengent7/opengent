@@ -112,6 +112,9 @@ type PlatformService interface {
 	// 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项）。
 	GetSecretEnvSettings(ctx context.Context) (domain.SecretEnvSettings, error)
 	UpdateSecretEnvSettings(ctx context.Context, in domain.SecretEnvSettings) (domain.SecretEnvSettings, error)
+	// 平台的沙箱实例设置（D-084，确认事项 106、137）。
+	GetSandboxInstanceSettings(ctx context.Context) (domain.SandboxInstanceSettings, error)
+	UpdateSandboxInstanceSettings(ctx context.Context, in service.SandboxInstanceSettingsInput) (domain.SandboxInstanceSettings, error)
 }
 
 // BrandAssetService 是公开读取品牌素材的用例。
@@ -213,6 +216,8 @@ type TargetService interface {
 	GetSandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
 	VerifySandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
 	EgressTranslation(ctx context.Context, targetID, projectID string) (*service.EgressTranslationView, error)
+	// ReapplySandboxEgress 对沙箱目标上已有的沙箱重新下发 tunnel 方式的出站规则（确认事项 106）。
+	ReapplySandboxEgress(ctx context.Context, targetID string) (*service.EgressReapplyView, error)
 	K8sRBACManifest(ctx context.Context, targetID string) (string, error)
 }
 

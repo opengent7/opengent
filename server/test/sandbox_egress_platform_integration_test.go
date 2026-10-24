@@ -352,12 +352,31 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 	assertCount(t, `SELECT count(*) FROM audit_logs WHERE action = 'fallbackPlatformEgress' AND resource_id = $1`, id, 1)
 	admins := countRows(t, `SELECT count(*) FROM memberships WHERE tenant_id = $1 AND role = 'tenant_admin' AND status = 'active'`, w.tenantA)
 	assertCount(t, `SELECT count(*) FROM notifications WHERE type = 'instance.egress_policy_fallback' AND data->>'instance_id' = $1`, id, admins)
+	// 警告保存在实例上（确认事项 117），所有者与管理员都能读到；跨租户 404。
+	egressWarning := func(token string) map[string]any {
+		t.Helper()
+		g := lp.instance(token, id)
+		expect(t, g, http.StatusOK, "")
+		warning, _ := g.body["egress_warning"].(map[string]any)
+		return warning
+	}
+	if ew := egressWarning(w.memberA); ew == nil || ew["code"] != "egress_policy_fallback" || ew["reason"] != "tighten_timeout" ||
+		ew["target_id"] != target || ew["occurred_at"] == nil {
+		t.Fatalf("egress warning after fallback: %v", ew)
+	}
+	if ew := egressWarning(w.adminA); ew == nil {
+		t.Fatal("admins see the egress warning")
+	}
+	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
 	// 平台恢复：目标策略（已不含删除的规则）重新下发。
 	d.set(func(d *platformEgressDriver) { d.failFull = false })
 	sync(t0.Add(70 * time.Second))
 	if pol, n = d.lastApplied(); n != 4 || pol.Minimal || slices.Contains(pol.AllowDomains, "api.p1.example.com") {
 		t.Fatalf("recovered policy: %+v (%d)", pol, n)
+	}
+	if ew := egressWarning(w.memberA); ew != nil {
+		t.Fatalf("the warning is cleared once the policy applies: %v", ew)
 	}
 
 	// 最小策略也失败：停止实例。
@@ -372,6 +391,9 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 	assertCount(t, `SELECT count(*) FROM instance_events WHERE instance_id = $1 AND type = 'instance.warning' AND data->>'code' = 'egress_policy_unenforced'`, id, 1)
 	assertCount(t, `SELECT count(*) FROM audit_logs WHERE action = 'stopInstance' AND resource_id = $1 AND params_digest->>'reason' = 'egress_policy_unenforced'`, id, 1)
 	assertCount(t, `SELECT count(*) FROM notifications WHERE type = 'instance.egress_policy_unenforced' AND data->>'instance_id' = $1`, id, admins+1)
+	if ew := egressWarning(w.memberA); ew == nil || ew["code"] != "egress_policy_unenforced" || ew["reason"] != "minimal_policy_failed" {
+		t.Fatalf("egress warning after the stop: %v", ew)
+	}
 
 	// 再次启动：策略随 Ensure 下发（不含停用的预设），实例环境带 OPENGENT_EGRESS_MODE=platform，并记录为已下发。
 	d.set(func(d *platformEgressDriver) { d.failAll = false })
@@ -386,6 +408,9 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 		t.Fatalf("platform env: %v", base.env)
 	}
 	base.mu.Unlock()
+	if ew := egressWarning(w.memberA); ew != nil {
+		t.Fatalf("the policy applied at start clears the warning: %v", ew)
+	}
 	_, before := d.lastApplied()
 	sync(time.Now())
 	if _, n := d.lastApplied(); n != before {

@@ -27,6 +27,8 @@ type SecurityPolicyOptions struct {
 	ModelVirtualKeyMaxTTLDays                        *int
 	// Switches 是实例与 Runtime 的可选行为（产品负责人 2026-10-24），nil 的项保持当前值。
 	Switches RuntimeSwitchOptions
+	// SandboxUpgradeApply 是沙箱目标上 :upgrade 的生效方式（D-084，第 145 项），nil 保持当前值。
+	SandboxUpgradeApply *string
 }
 
 // RuntimeSwitchOptions 是安全策略中实例与 Runtime 开关的可选项（domain.RuntimeSwitches），nil 表示保持当前值。
@@ -153,6 +155,9 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		params["allow_model_virtual_keys"] = p.AllowModelVirtualKeys
 		params["model_virtual_key_max_ttl_days"] = p.ModelVirtualKeyMaxTTLDays
 		if p.RuntimeSwitches, err = opt.Switches.apply(cur.RuntimeSwitches, params); err != nil {
+			return err
+		}
+		if p.SandboxSwitches, err = applySandboxSwitches(opt.SandboxUpgradeApply, cur.SandboxSwitches, params); err != nil {
 			return err
 		}
 		if p.BreakGlassApproval != cur.BreakGlassApproval {

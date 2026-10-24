@@ -1,11 +1,28 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, BinaryIO, Generator, Optional, TextIO, TypeVar
+from typing import (
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
+)
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.instance_sandbox_wake import InstanceSandboxWake
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.instance_sandbox_upgrade import InstanceSandboxUpgrade
+
+
+
+
 
 T = TypeVar("T", bound="InstanceSandbox")
 
@@ -20,9 +37,14 @@ class InstanceSandbox:
             wake (InstanceSandboxWake): 唤醒方式：`cold` 表示目标休眠时停止沙箱（能力 `hibernate=stop`，例如 Daytona、Vercel），唤醒是冷启动——文件保留，
                 运行中的进程与终端会重启；`warm` 表示休眠为平台暂停（`hibernate=pause`），唤醒后进程保留。
                  Example: cold.
+            upgrade_pending (Union[Unset, InstanceSandboxUpgrade]): 沙箱仍运行原来的 Runtime 版本或镜像（D-084，确认事项 145）：实例的
+                `runtime_version_id` / 镜像（或待生效的变更）在
+                沙箱重新创建后才实际运行。`apply` 是租户策略 `sandbox_upgrade_apply`：`on_rebuild` 时需要 `:rebuild`，`auto_rebuild`
+                时下一次启动、唤醒或重启会自动改为受保护的重建。
      """
 
     wake: InstanceSandboxWake
+    upgrade_pending: Union[Unset, 'InstanceSandboxUpgrade'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -30,7 +52,12 @@ class InstanceSandbox:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.instance_sandbox_upgrade import InstanceSandboxUpgrade
         wake = self.wake.value
+
+        upgrade_pending: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.upgrade_pending, Unset):
+            upgrade_pending = self.upgrade_pending.to_dict()
 
 
         field_dict: dict[str, Any] = {}
@@ -38,6 +65,8 @@ class InstanceSandbox:
         field_dict.update({
             "wake": wake,
         })
+        if upgrade_pending is not UNSET:
+            field_dict["upgrade_pending"] = upgrade_pending
 
         return field_dict
 
@@ -45,14 +74,26 @@ class InstanceSandbox:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.instance_sandbox_upgrade import InstanceSandboxUpgrade
         d = dict(src_dict)
         wake = InstanceSandboxWake(d.pop("wake"))
 
 
 
 
+        _upgrade_pending = d.pop("upgrade_pending", UNSET)
+        upgrade_pending: Union[Unset, InstanceSandboxUpgrade]
+        if isinstance(_upgrade_pending,  Unset):
+            upgrade_pending = UNSET
+        else:
+            upgrade_pending = InstanceSandboxUpgrade.from_dict(_upgrade_pending)
+
+
+
+
         instance_sandbox = cls(
             wake=wake,
+            upgrade_pending=upgrade_pending,
         )
 
 

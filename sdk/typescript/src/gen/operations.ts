@@ -804,6 +804,11 @@ export const operations = {
       path: "/platform/sandbox-driver-settings",
       operationId: "getSandboxDriverSettings",
     },
+    getSandboxInstanceSettings: {
+      method: "get",
+      path: "/platform/sandbox-instance-settings",
+      operationId: "getSandboxInstanceSettings",
+    },
     getSecretEnvSettings: {
       method: "get",
       path: "/platform/secret-env-settings",
@@ -855,6 +860,11 @@ export const operations = {
       method: "put",
       path: "/platform/sandbox-driver-settings",
       operationId: "updateSandboxDriverSettings",
+    },
+    updateSandboxInstanceSettings: {
+      method: "patch",
+      path: "/platform/sandbox-instance-settings",
+      operationId: "updateSandboxInstanceSettings",
     },
     updateSecretEnvSettings: {
       method: "put",
@@ -1145,6 +1155,11 @@ export const operations = {
       method: "get",
       path: "/sandbox-drivers",
       operationId: "listSandboxDrivers",
+    },
+    reapplySandboxEgress: {
+      method: "post",
+      path: "/targets/{target}:reapply-egress",
+      operationId: "reapplyTargetSandboxEgress",
     },
     setK8sCredential: {
       method: "put",

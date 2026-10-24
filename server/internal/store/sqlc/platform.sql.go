@@ -12,7 +12,7 @@ import (
 )
 
 const getPlatformSettings = `-- name: GetPlatformSettings :one
-SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers FROM platform_settings WHERE id = 'default'
+SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance FROM platform_settings WHERE id = 'default'
 `
 
 func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -31,6 +31,7 @@ func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, err
 		&i.SecretEnv,
 		&i.ImageBuildServiceOn,
 		&i.SandboxDrivers,
+		&i.SandboxInstance,
 	)
 	return i, err
 }
@@ -193,7 +194,7 @@ func (q *Queries) SetImageBuildServiceOn(ctx context.Context, on bool) (int64, e
 }
 
 const setImageBuildSettings = `-- name: SetImageBuildSettings :one
-UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers
+UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance
 `
 
 // 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
@@ -213,12 +214,13 @@ func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) 
 		&i.SecretEnv,
 		&i.ImageBuildServiceOn,
 		&i.SandboxDrivers,
+		&i.SandboxInstance,
 	)
 	return i, err
 }
 
 const setSecretEnvSettings = `-- name: SetSecretEnvSettings :one
-UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers
+UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance
 `
 
 // 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项），整体替换，由 domain.SecretEnvSettings 校验。
@@ -238,6 +240,7 @@ func (q *Queries) SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (P
 		&i.SecretEnv,
 		&i.ImageBuildServiceOn,
 		&i.SandboxDrivers,
+		&i.SandboxInstance,
 	)
 	return i, err
 }
@@ -305,7 +308,7 @@ const updatePlatformSettings = `-- name: UpdatePlatformSettings :one
 UPDATE platform_settings
 SET branding = $1, default_locale = $2, default_timezone = $3, verification = coalesce($4::jsonb, verification), updated_at = now()
 WHERE id = 'default'
-RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers
+RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance
 `
 
 type UpdatePlatformSettingsParams struct {
@@ -336,6 +339,7 @@ func (q *Queries) UpdatePlatformSettings(ctx context.Context, arg UpdatePlatform
 		&i.SecretEnv,
 		&i.ImageBuildServiceOn,
 		&i.SandboxDrivers,
+		&i.SandboxInstance,
 	)
 	return i, err
 }

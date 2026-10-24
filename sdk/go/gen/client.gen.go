@@ -1380,6 +1380,30 @@ func (e EffectiveLifecyclePolicySources) Valid() bool {
 	}
 }
 
+// Defines values for EgressReapplyItemStatus.
+const (
+	EgressReapplyItemStatusApplied     EgressReapplyItemStatus = "applied"
+	EgressReapplyItemStatusFailed      EgressReapplyItemStatus = "failed"
+	EgressReapplyItemStatusNotRunning  EgressReapplyItemStatus = "not_running"
+	EgressReapplyItemStatusUnsupported EgressReapplyItemStatus = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the EgressReapplyItemStatus enum.
+func (e EgressReapplyItemStatus) Valid() bool {
+	switch e {
+	case EgressReapplyItemStatusApplied:
+		return true
+	case EgressReapplyItemStatusFailed:
+		return true
+	case EgressReapplyItemStatusNotRunning:
+		return true
+	case EgressReapplyItemStatusUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EgressRuleAction.
 const (
 	EgressRuleActionAllow EgressRuleAction = "allow"
@@ -1842,6 +1866,24 @@ func (e InstanceClassInputSandboxLevel) Valid() bool {
 	}
 }
 
+// Defines values for InstanceEgressWarningCode.
+const (
+	EgressPolicyFallback   InstanceEgressWarningCode = "egress_policy_fallback"
+	EgressPolicyUnenforced InstanceEgressWarningCode = "egress_policy_unenforced"
+)
+
+// Valid indicates whether the value is a known member of the InstanceEgressWarningCode enum.
+func (e InstanceEgressWarningCode) Valid() bool {
+	switch e {
+	case EgressPolicyFallback:
+		return true
+	case EgressPolicyUnenforced:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceImageWarningCode.
 const (
 	CustomImageUnavailable InstanceImageWarningCode = "custom_image_unavailable"
@@ -1869,6 +1911,24 @@ func (e InstanceSandboxWake) Valid() bool {
 	case Cold:
 		return true
 	case Warm:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstanceSandboxUpgradeApply.
+const (
+	InstanceSandboxUpgradeApplyAutoRebuild InstanceSandboxUpgradeApply = "auto_rebuild"
+	InstanceSandboxUpgradeApplyOnRebuild   InstanceSandboxUpgradeApply = "on_rebuild"
+)
+
+// Valid indicates whether the value is a known member of the InstanceSandboxUpgradeApply enum.
+func (e InstanceSandboxUpgradeApply) Valid() bool {
+	switch e {
+	case InstanceSandboxUpgradeApplyAutoRebuild:
+		return true
+	case InstanceSandboxUpgradeApplyOnRebuild:
 		return true
 	default:
 		return false
@@ -5538,6 +5598,24 @@ func (e TenantSecurityPolicyRebuildSnapshotFallback) Valid() bool {
 	}
 }
 
+// Defines values for TenantSecurityPolicySandboxUpgradeApply.
+const (
+	TenantSecurityPolicySandboxUpgradeApplyAutoRebuild TenantSecurityPolicySandboxUpgradeApply = "auto_rebuild"
+	TenantSecurityPolicySandboxUpgradeApplyOnRebuild   TenantSecurityPolicySandboxUpgradeApply = "on_rebuild"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicySandboxUpgradeApply enum.
+func (e TenantSecurityPolicySandboxUpgradeApply) Valid() bool {
+	switch e {
+	case TenantSecurityPolicySandboxUpgradeApplyAutoRebuild:
+		return true
+	case TenantSecurityPolicySandboxUpgradeApplyOnRebuild:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantUpdateDefaultLocale.
 const (
 	TenantUpdateDefaultLocaleEnUS TenantUpdateDefaultLocale = "en-US"
@@ -8127,6 +8205,36 @@ type EgressPresetList struct {
 	} `json:"items"`
 }
 
+// EgressReapply 对沙箱目标上已有沙箱重新下发 tunnel 方式出站规则的结果（确认事项 106）。
+type EgressReapply struct {
+	Driver string              `json:"driver"`
+	Items  []EgressReapplyItem `json:"items"`
+
+	// Supported 驱动能否原地更新已有沙箱的出站规则；false 时全部实例为 `unsupported`，需要重建
+	Supported bool   `json:"supported"`
+	TargetId  string `json:"target_id"`
+}
+
+// EgressReapplyItem defines model for EgressReapplyItem.
+type EgressReapplyItem struct {
+	InstanceId string  `json:"instance_id"`
+	Message    *string `json:"message,omitempty"`
+	Name       string  `json:"name"`
+
+	// State 实例当时的状态
+	State string `json:"state"`
+
+	// Status `applied`：已下发；`not_running`：沙箱没有在运行（休眠、停止），规则没有改动，实例运行后再执行一次；
+	// `unsupported`：该平台或托管方式不能原地更新（E2B Embed、CubeSandbox 等未核实的兼容实现，以及其他驱动），需要重建实例；
+	// `failed`：下发失败（`message`）。
+	Status EgressReapplyItemStatus `json:"status"`
+}
+
+// EgressReapplyItemStatus `applied`：已下发；`not_running`：沙箱没有在运行（休眠、停止），规则没有改动，实例运行后再执行一次；
+// `unsupported`：该平台或托管方式不能原地更新（E2B Embed、CubeSandbox 等未核实的兼容实现，以及其他驱动），需要重建实例；
+// `failed`：下发失败（`message`）。
+type EgressReapplyItemStatus string
+
 // EgressRule defines model for EgressRule.
 type EgressRule struct {
 	Action      EgressRuleAction `json:"action"`
@@ -8426,6 +8534,12 @@ type Instance struct {
 	DeleteAfter  *time.Time           `json:"delete_after,omitempty"`
 	DesiredState InstanceDesiredState `json:"desired_state"`
 
+	// EgressWarning 最近一次出站策略警告（D-084，确认事项 117；与 `image_warning` 相同，除了经事件流 `instance.warning` 推送也保存在实例上，离线的
+	// 客户端与不能读审计的角色也能看到原因）。只出现在 `egress=platform` 的沙箱目标上：`egress_policy_fallback`（收紧后的策略
+	// 60 秒内没能下发，实例暂时只能访问平台地址，`reason=tighten_timeout`）、`egress_policy_unenforced`（只放行平台地址的策略也
+	// 没能下发，实例已被停止，`reason=minimal_policy_failed`）。策略重新下发成功（含下次启动时随创建 / 恢复下发）时清除；没有时省略。
+	EgressWarning *InstanceEgressWarning `json:"egress_warning,omitempty"`
+
 	// ForcedRestartAt 实例一直不空闲时，计划内重启最迟在这一时刻排空后强制进行（M7-5）：`session_deadline` 减去部署配置的强制余量
 	// （`sandbox.session_force_margin`，默认 5 分钟）。与 `session_deadline`、`planned_restart_at` 同时给出。
 	ForcedRestartAt *time.Time `json:"forced_restart_at,omitempty"`
@@ -8571,6 +8685,22 @@ type InstanceClassList struct {
 	Items []InstanceClass `json:"items"`
 }
 
+// InstanceEgressWarning 最近一次出站策略警告（D-084，确认事项 117；与 `image_warning` 相同，除了经事件流 `instance.warning` 推送也保存在实例上，离线的
+// 客户端与不能读审计的角色也能看到原因）。只出现在 `egress=platform` 的沙箱目标上：`egress_policy_fallback`（收紧后的策略
+// 60 秒内没能下发，实例暂时只能访问平台地址，`reason=tighten_timeout`）、`egress_policy_unenforced`（只放行平台地址的策略也
+// 没能下发，实例已被停止，`reason=minimal_policy_failed`）。策略重新下发成功（含下次启动时随创建 / 恢复下发）时清除；没有时省略。
+type InstanceEgressWarning struct {
+	Code       InstanceEgressWarningCode `json:"code"`
+	OccurredAt time.Time                 `json:"occurred_at"`
+
+	// Reason `tighten_timeout` / `minimal_policy_failed`（之后可能增加取值）
+	Reason   string  `json:"reason"`
+	TargetId *string `json:"target_id,omitempty"`
+}
+
+// InstanceEgressWarningCode defines model for InstanceEgressWarning.Code.
+type InstanceEgressWarningCode string
+
 // InstanceIde defines model for InstanceIde.
 type InstanceIde struct {
 	// ExpiresAt 票据的过期时间。
@@ -8626,6 +8756,11 @@ type InstanceResources struct {
 // InstanceSandbox 实例所在沙箱平台目标对成员可见的提示（只对位于沙箱目标（`type=sandbox`）上的实例给出，其他实例省略）。按目标驱动的能力
 // 计算，不暴露目标的其他配置：目标未分配给实例所在项目、成员无权查看目标时也给出。实例可见的角色（含所有者）都能读取。
 type InstanceSandbox struct {
+	// UpgradePending 沙箱仍运行原来的 Runtime 版本或镜像（D-084，确认事项 145）：实例的 `runtime_version_id` / 镜像（或待生效的变更）在
+	// 沙箱重新创建后才实际运行。`apply` 是租户策略 `sandbox_upgrade_apply`：`on_rebuild` 时需要 `:rebuild`，`auto_rebuild`
+	// 时下一次启动、唤醒或重启会自动改为受保护的重建。
+	UpgradePending *InstanceSandboxUpgrade `json:"upgrade_pending,omitempty"`
+
 	// Wake 唤醒方式：`cold` 表示目标休眠时停止沙箱（能力 `hibernate=stop`，例如 Daytona、Vercel），唤醒是冷启动——文件保留，
 	// 运行中的进程与终端会重启；`warm` 表示休眠为平台暂停（`hibernate=pause`），唤醒后进程保留。
 	Wake InstanceSandboxWake `json:"wake"`
@@ -8634,6 +8769,19 @@ type InstanceSandbox struct {
 // InstanceSandboxWake 唤醒方式：`cold` 表示目标休眠时停止沙箱（能力 `hibernate=stop`，例如 Daytona、Vercel），唤醒是冷启动——文件保留，
 // 运行中的进程与终端会重启；`warm` 表示休眠为平台暂停（`hibernate=pause`），唤醒后进程保留。
 type InstanceSandboxWake string
+
+// InstanceSandboxUpgrade 沙箱仍运行原来的 Runtime 版本或镜像（D-084，确认事项 145）：实例的 `runtime_version_id` / 镜像（或待生效的变更）在
+// 沙箱重新创建后才实际运行。`apply` 是租户策略 `sandbox_upgrade_apply`：`on_rebuild` 时需要 `:rebuild`，`auto_rebuild`
+// 时下一次启动、唤醒或重启会自动改为受保护的重建。
+type InstanceSandboxUpgrade struct {
+	Apply InstanceSandboxUpgradeApply `json:"apply"`
+
+	// SandboxRuntimeVersionId 当前沙箱创建时的 Runtime 版本（升级前已有的旧沙箱可能没有记录，省略）
+	SandboxRuntimeVersionId *string `json:"sandbox_runtime_version_id,omitempty"`
+}
+
+// InstanceSandboxUpgradeApply defines model for InstanceSandboxUpgrade.Apply.
+type InstanceSandboxUpgradeApply string
 
 // InstanceSecretBinding defines model for InstanceSecretBinding.
 type InstanceSecretBinding struct {
@@ -10967,6 +11115,28 @@ type SandboxDriverSettingsHiddenDrivers string
 // 仍失败则停止实例（`egress_policy_unenforced`）。
 type SandboxEgressMode string
 
+// SandboxInstanceSettings defines model for SandboxInstanceSettings.
+type SandboxInstanceSettings struct {
+	// EgressReapplyOnStartup 控制面启动约 1 分钟后，对出站方式为 tunnel 的沙箱目标上运行中的沙箱重新下发一次当前的出站规则（与机器详情的
+	// `reapplyTargetSandboxEgress` 相同，写系统审计；确认事项 106，默认 false）。每次启动都会执行，处理完存量沙箱后可以关闭。
+	EgressReapplyOnStartup bool `json:"egress_reapply_on_startup"`
+
+	// SessionRestartNotifyTenantAdmins 沙箱单次运行上限前的强制重启（实例警告 `platform_session_limit`）除了通知实例所有者，也给租户管理员发站内通知
+	// （确认事项 137，默认 false）。空闲时的计划内重启只写审计，不通知。
+	SessionRestartNotifyTenantAdmins bool `json:"session_restart_notify_tenant_admins"`
+
+	// SessionRestartWarningMinutes 强制重启前多少分钟提前提醒所有者（实例警告 `platform_session_restart_soon` 与站内通知，每次运行最多一次；确认事项 137）。
+	// 0（默认）为不提醒。提醒时间超过计划内重启窗口时，从窗口开始时提醒。
+	SessionRestartWarningMinutes int `json:"session_restart_warning_minutes"`
+}
+
+// SandboxInstanceSettingsUpdate defines model for SandboxInstanceSettingsUpdate.
+type SandboxInstanceSettingsUpdate struct {
+	EgressReapplyOnStartup           *bool `json:"egress_reapply_on_startup,omitempty"`
+	SessionRestartNotifyTenantAdmins *bool `json:"session_restart_notify_tenant_admins,omitempty"`
+	SessionRestartWarningMinutes     *int  `json:"session_restart_warning_minutes,omitempty"`
+}
+
 // SandboxPlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
 type SandboxPlatformEntry string
 
@@ -11925,6 +12095,15 @@ type TenantSecurityPolicy struct {
 	// 附将要使用的 `snapshot_id`），成员需再次发起 `:rebuild` 并带 `confirm_snapshot_fallback=true` 才从历史快照恢复。
 	// 省略时保持当前值；在之后发起的重建中生效。
 	RebuildSnapshotFallback *TenantSecurityPolicyRebuildSnapshotFallback `json:"rebuild_snapshot_fallback,omitempty"`
+
+	// SandboxUpgradeApply 沙箱平台目标上 `:upgrade` 的生效方式（D-084，确认事项 145）。沙箱只在创建时确定镜像，之后的启动只恢复它：
+	// `on_rebuild`（默认）时换的 Runtime 版本或自定义镜像记在实例上，沙箱继续运行原镜像，直到 `:rebuild`；实例响应的
+	// `sandbox.upgrade_pending` 提示"待重建后生效"。`auto_rebuild` 时有待生效变更的沙箱实例在下一次启动、唤醒或重启
+	// （含运行中实例的 `:upgrade`，返回的操作类型为 `rebuild`）时改为受保护的重建：先做重建前快照，再删除沙箱、以新镜像新建并
+	// 从快照恢复（与手动 `:rebuild` 相同，`rebuild_snapshot_fallback` 同样适用），写审计 `rebuildInstance`（`reason=sandbox_image_changed`）；
+	// 不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。
+	// 节点型目标（Docker / K8s / SSH）不受影响（启动时就换镜像）。省略时保持当前值。
+	SandboxUpgradeApply *TenantSecurityPolicySandboxUpgradeApply `json:"sandbox_upgrade_apply,omitempty"`
 }
 
 // TenantSecurityPolicyBreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
@@ -11958,6 +12137,15 @@ type TenantSecurityPolicyModelGatewayUnroutedKeys string
 // 附将要使用的 `snapshot_id`），成员需再次发起 `:rebuild` 并带 `confirm_snapshot_fallback=true` 才从历史快照恢复。
 // 省略时保持当前值；在之后发起的重建中生效。
 type TenantSecurityPolicyRebuildSnapshotFallback string
+
+// TenantSecurityPolicySandboxUpgradeApply 沙箱平台目标上 `:upgrade` 的生效方式（D-084，确认事项 145）。沙箱只在创建时确定镜像，之后的启动只恢复它：
+// `on_rebuild`（默认）时换的 Runtime 版本或自定义镜像记在实例上，沙箱继续运行原镜像，直到 `:rebuild`；实例响应的
+// `sandbox.upgrade_pending` 提示"待重建后生效"。`auto_rebuild` 时有待生效变更的沙箱实例在下一次启动、唤醒或重启
+// （含运行中实例的 `:upgrade`，返回的操作类型为 `rebuild`）时改为受保护的重建：先做重建前快照，再删除沙箱、以新镜像新建并
+// 从快照恢复（与手动 `:rebuild` 相同，`rebuild_snapshot_fallback` 同样适用），写审计 `rebuildInstance`（`reason=sandbox_image_changed`）；
+// 不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。
+// 节点型目标（Docker / K8s / SSH）不受影响（启动时就换镜像）。省略时保持当前值。
+type TenantSecurityPolicySandboxUpgradeApply string
 
 // TenantStatusChange defines model for TenantStatusChange.
 type TenantStatusChange struct {
@@ -14102,6 +14290,12 @@ type UpdateSandboxDriverSettingsParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdateSandboxInstanceSettingsParams defines parameters for UpdateSandboxInstanceSettings.
+type UpdateSandboxInstanceSettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // UpdateSecretEnvSettingsParams defines parameters for UpdateSecretEnvSettings.
 type UpdateSecretEnvSettingsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -14736,6 +14930,15 @@ type SetTargetVisibilityParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ReapplyTargetSandboxEgressParams defines parameters for ReapplyTargetSandboxEgress.
+type ReapplyTargetSandboxEgressParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListTenantAgentsParams defines parameters for ListTenantAgents.
 type ListTenantAgentsParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -15330,6 +15533,9 @@ type UpdateRelaySettingsJSONRequestBody = RelaySettings
 
 // UpdateSandboxDriverSettingsJSONRequestBody defines body for UpdateSandboxDriverSettings for application/json ContentType.
 type UpdateSandboxDriverSettingsJSONRequestBody = SandboxDriverSettings
+
+// UpdateSandboxInstanceSettingsJSONRequestBody defines body for UpdateSandboxInstanceSettings for application/json ContentType.
+type UpdateSandboxInstanceSettingsJSONRequestBody = SandboxInstanceSettingsUpdate
 
 // UpdateSecretEnvSettingsJSONRequestBody defines body for UpdateSecretEnvSettings for application/json ContentType.
 type UpdateSecretEnvSettingsJSONRequestBody = SecretEnvSettingsUpdate
@@ -16675,7 +16881,10 @@ type ClientInterface interface {
 	// `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
 	// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
 	// `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
-	// `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`）
+	// `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
+	// `egress_warning` 上）、`platform_session_restart_soon`（平台设置 `session_restart_warning_minutes` 大于 0 时，实例一直不空闲、
+	// 将在 `forced_restart_at` 被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
+	// `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 	// 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 	// `target_id`，M7-5））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -18465,6 +18674,34 @@ type ClientInterface interface {
 	// Corresponds with PUT /platform/sandbox-driver-settings (the `UpdateSandboxDriverSettings` operationId).
 	UpdateSandboxDriverSettings(ctx context.Context, params *UpdateSandboxDriverSettingsParams, body UpdateSandboxDriverSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetSandboxInstanceSettings 沙箱实例设置
+	//
+	// 超级管理员（D-084，确认事项 106、137）：沙箱单次运行上限前强制重启的通知范围与提前提醒、控制面启动时是否对已有沙箱
+	// 重新下发 tunnel 方式的出站规则。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /platform/sandbox-instance-settings (the `GetSandboxInstanceSettings` operationId).
+	GetSandboxInstanceSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSandboxInstanceSettingsWithBody 修改沙箱实例设置
+	//
+	// 超级管理员。省略的字段保持当前值；写审计 `updateSandboxInstanceSettings`（修改前后的取值）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=session_restart_warning_minutes`）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /platform/sandbox-instance-settings (the `UpdateSandboxInstanceSettings` operationId).
+	UpdateSandboxInstanceSettingsWithBody(ctx context.Context, params *UpdateSandboxInstanceSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSandboxInstanceSettings 修改沙箱实例设置
+	//
+	// 超级管理员。省略的字段保持当前值；写审计 `updateSandboxInstanceSettings`（修改前后的取值）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=session_restart_warning_minutes`）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /platform/sandbox-instance-settings (the `UpdateSandboxInstanceSettings` operationId).
+	UpdateSandboxInstanceSettings(ctx context.Context, params *UpdateSandboxInstanceSettingsParams, body UpdateSandboxInstanceSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetSecretEnvSettings 密钥环境变量设置
 	//
 	// 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
@@ -19526,6 +19763,19 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /targets/{target}/visibility (the `SetTargetVisibility` operationId).
 	SetTargetVisibility(ctx context.Context, target string, params *SetTargetVisibilityParams, body SetTargetVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReapplyTargetSandboxEgress 对已有沙箱重新下发出站规则
+	//
+	// 租户管理员（D-084，确认事项 106）。tunnel 方式的出站规则在沙箱创建时确定、恢复时不重新下发：M7-1 修复之前创建的 E2B
+	// 沙箱仍按域名放行平台地址，`8.8.8.8` 因此对实例放开。这个操作把目标上运行中沙箱的规则整体替换为当前规则（默认拒绝，只按
+	// IP 放行平台地址；E2B 先把平台主机名固定到沙箱的 `/etc/hosts`），同步执行并逐个实例返回结果，写审计
+	// `reapplyTargetSandboxEgress`（各结果的数量与已下发的实例）。目前只有 E2B 云（`hosting=saas`，`PUT /sandboxes/{id}/network`）
+	// 支持；E2B Embed、CubeSandbox 与其他驱动返回 `unsupported`，需要重建实例。可以重复执行。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是沙箱目标；出站方式为 `platform` 时 `details.reason=egress_mode_platform`，
+	// 这类目标的规则由出站同步任务调和）。
+	//
+	// Corresponds with POST /targets/{target}:reapply-egress (the `ReapplyTargetSandboxEgress` operationId).
+	ReapplyTargetSandboxEgress(ctx context.Context, target string, params *ReapplyTargetSandboxEgressParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTenantAgents 租户的 Agent 启用与固定版本
 	//
@@ -22377,7 +22627,10 @@ func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *Dele
 // `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
 // `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
 // `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
-// `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`）
+// `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
+// `egress_warning` 上）、`platform_session_restart_soon`（平台设置 `session_restart_warning_minutes` 大于 0 时，实例一直不空闲、
+// 将在 `forced_restart_at` 被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
+// `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 // 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 // `target_id`，M7-5））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -25877,6 +26130,64 @@ func (c *Client) UpdateSandboxDriverSettings(ctx context.Context, params *Update
 	return c.Client.Do(req)
 }
 
+// GetSandboxInstanceSettings 沙箱实例设置
+//
+// 超级管理员（D-084，确认事项 106、137）：沙箱单次运行上限前强制重启的通知范围与提前提醒、控制面启动时是否对已有沙箱
+// 重新下发 tunnel 方式的出站规则。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/sandbox-instance-settings (the `GetSandboxInstanceSettings` operationId).
+func (c *Client) GetSandboxInstanceSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSandboxInstanceSettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateSandboxInstanceSettingsWithBody 修改沙箱实例设置
+//
+// 超级管理员。省略的字段保持当前值；写审计 `updateSandboxInstanceSettings`（修改前后的取值）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=session_restart_warning_minutes`）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /platform/sandbox-instance-settings (the `UpdateSandboxInstanceSettings` operationId).
+func (c *Client) UpdateSandboxInstanceSettingsWithBody(ctx context.Context, params *UpdateSandboxInstanceSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSandboxInstanceSettingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateSandboxInstanceSettings 修改沙箱实例设置
+//
+// 超级管理员。省略的字段保持当前值；写审计 `updateSandboxInstanceSettings`（修改前后的取值）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=session_restart_warning_minutes`）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /platform/sandbox-instance-settings (the `UpdateSandboxInstanceSettings` operationId).
+func (c *Client) UpdateSandboxInstanceSettings(ctx context.Context, params *UpdateSandboxInstanceSettingsParams, body UpdateSandboxInstanceSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSandboxInstanceSettingsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetSecretEnvSettings 密钥环境变量设置
 //
 // 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
@@ -28069,6 +28380,29 @@ func (c *Client) SetTargetVisibilityWithBody(ctx context.Context, target string,
 // Corresponds with PUT /targets/{target}/visibility (the `SetTargetVisibility` operationId).
 func (c *Client) SetTargetVisibility(ctx context.Context, target string, params *SetTargetVisibilityParams, body SetTargetVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetTargetVisibilityRequest(c.Server, target, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReapplyTargetSandboxEgress 对已有沙箱重新下发出站规则
+//
+// 租户管理员（D-084，确认事项 106）。tunnel 方式的出站规则在沙箱创建时确定、恢复时不重新下发：M7-1 修复之前创建的 E2B
+// 沙箱仍按域名放行平台地址，`8.8.8.8` 因此对实例放开。这个操作把目标上运行中沙箱的规则整体替换为当前规则（默认拒绝，只按
+// IP 放行平台地址；E2B 先把平台主机名固定到沙箱的 `/etc/hosts`），同步执行并逐个实例返回结果，写审计
+// `reapplyTargetSandboxEgress`（各结果的数量与已下发的实例）。目前只有 E2B 云（`hosting=saas`，`PUT /sandboxes/{id}/network`）
+// 支持；E2B Embed、CubeSandbox 与其他驱动返回 `unsupported`，需要重建实例。可以重复执行。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是沙箱目标；出站方式为 `platform` 时 `details.reason=egress_mode_platform`，
+// 这类目标的规则由出站同步任务调和）。
+//
+// Corresponds with POST /targets/{target}:reapply-egress (the `ReapplyTargetSandboxEgress` operationId).
+func (c *Client) ReapplyTargetSandboxEgress(ctx context.Context, target string, params *ReapplyTargetSandboxEgressParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReapplyTargetSandboxEgressRequest(c.Server, target, params)
 	if err != nil {
 		return nil, err
 	}
@@ -42095,6 +42429,88 @@ func NewUpdateSandboxDriverSettingsRequestWithBody(server string, params *Update
 	return req, nil
 }
 
+// NewGetSandboxInstanceSettingsRequest constructs an http.Request for the GetSandboxInstanceSettings method
+func NewGetSandboxInstanceSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/sandbox-instance-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateSandboxInstanceSettingsRequest calls the generic UpdateSandboxInstanceSettings builder with application/json body
+func NewUpdateSandboxInstanceSettingsRequest(server string, params *UpdateSandboxInstanceSettingsParams, body UpdateSandboxInstanceSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateSandboxInstanceSettingsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateSandboxInstanceSettingsRequestWithBody constructs an http.Request for the UpdateSandboxInstanceSettings method, with any body, and a specified content type
+func NewUpdateSandboxInstanceSettingsRequestWithBody(server string, params *UpdateSandboxInstanceSettingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/sandbox-instance-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewGetSecretEnvSettingsRequest constructs an http.Request for the GetSecretEnvSettings method
 func NewGetSecretEnvSettingsRequest(server string) (*http.Request, error) {
 	var err error
@@ -47052,6 +47468,64 @@ func NewSetTargetVisibilityRequestWithBody(server string, target string, params 
 	return req, nil
 }
 
+// NewReapplyTargetSandboxEgressRequest constructs an http.Request for the ReapplyTargetSandboxEgress method
+func NewReapplyTargetSandboxEgressRequest(server string, target string, params *ReapplyTargetSandboxEgressParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "target", target, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/targets/%s:reapply-egress", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewListTenantAgentsRequest constructs an http.Request for the ListTenantAgents method
 func NewListTenantAgentsRequest(server string, params *ListTenantAgentsParams) (*http.Request, error) {
 	var err error
@@ -51207,7 +51681,10 @@ type ClientWithResponsesInterface interface {
 	// `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
 	// `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
 	// `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
-	// `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`）
+	// `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
+	// `egress_warning` 上）、`platform_session_restart_soon`（平台设置 `session_restart_warning_minutes` 大于 0 时，实例一直不空闲、
+	// 将在 `forced_restart_at` 被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
+	// `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 	// 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 	// `target_id`，M7-5））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -53167,6 +53644,36 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /platform/sandbox-driver-settings (the `UpdateSandboxDriverSettings` operationId).
 	UpdateSandboxDriverSettingsWithResponse(ctx context.Context, params *UpdateSandboxDriverSettingsParams, body UpdateSandboxDriverSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSandboxDriverSettingsResp, error)
 
+	// GetSandboxInstanceSettingsWithResponse 沙箱实例设置
+	//
+	// 超级管理员（D-084，确认事项 106、137）：沙箱单次运行上限前强制重启的通知范围与提前提醒、控制面启动时是否对已有沙箱
+	// 重新下发 tunnel 方式的出站规则。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/sandbox-instance-settings (the `GetSandboxInstanceSettings` operationId).
+	GetSandboxInstanceSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSandboxInstanceSettingsResp, error)
+
+	// UpdateSandboxInstanceSettingsWithBodyWithResponse 修改沙箱实例设置
+	//
+	// 超级管理员。省略的字段保持当前值；写审计 `updateSandboxInstanceSettings`（修改前后的取值）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=session_restart_warning_minutes`）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /platform/sandbox-instance-settings (the `UpdateSandboxInstanceSettings` operationId).
+	UpdateSandboxInstanceSettingsWithBodyWithResponse(ctx context.Context, params *UpdateSandboxInstanceSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSandboxInstanceSettingsResp, error)
+
+	// UpdateSandboxInstanceSettingsWithResponse 修改沙箱实例设置
+	//
+	// 超级管理员。省略的字段保持当前值；写审计 `updateSandboxInstanceSettings`（修改前后的取值）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=session_restart_warning_minutes`）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /platform/sandbox-instance-settings (the `UpdateSandboxInstanceSettings` operationId).
+	UpdateSandboxInstanceSettingsWithResponse(ctx context.Context, params *UpdateSandboxInstanceSettingsParams, body UpdateSandboxInstanceSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSandboxInstanceSettingsResp, error)
+
 	// GetSecretEnvSettingsWithResponse 密钥环境变量设置
 	//
 	// 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
@@ -54340,6 +54847,21 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /targets/{target}/visibility (the `SetTargetVisibility` operationId).
 	SetTargetVisibilityWithResponse(ctx context.Context, target string, params *SetTargetVisibilityParams, body SetTargetVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTargetVisibilityResp, error)
+
+	// ReapplyTargetSandboxEgressWithResponse 对已有沙箱重新下发出站规则
+	//
+	// 租户管理员（D-084，确认事项 106）。tunnel 方式的出站规则在沙箱创建时确定、恢复时不重新下发：M7-1 修复之前创建的 E2B
+	// 沙箱仍按域名放行平台地址，`8.8.8.8` 因此对实例放开。这个操作把目标上运行中沙箱的规则整体替换为当前规则（默认拒绝，只按
+	// IP 放行平台地址；E2B 先把平台主机名固定到沙箱的 `/etc/hosts`），同步执行并逐个实例返回结果，写审计
+	// `reapplyTargetSandboxEgress`（各结果的数量与已下发的实例）。目前只有 E2B 云（`hosting=saas`，`PUT /sandboxes/{id}/network`）
+	// 支持；E2B Embed、CubeSandbox 与其他驱动返回 `unsupported`，需要重建实例。可以重复执行。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是沙箱目标；出站方式为 `platform` 时 `details.reason=egress_mode_platform`，
+	// 这类目标的规则由出站同步任务调和）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /targets/{target}:reapply-egress (the `ReapplyTargetSandboxEgress` operationId).
+	ReapplyTargetSandboxEgressWithResponse(ctx context.Context, target string, params *ReapplyTargetSandboxEgressParams, reqEditors ...RequestEditorFn) (*ReapplyTargetSandboxEgressResp, error)
 
 	// ListTenantAgentsWithResponse 租户的 Agent 启用与固定版本
 	//
@@ -68804,6 +69326,123 @@ func (r UpdateSandboxDriverSettingsResp) ContentType() string {
 	return ""
 }
 
+type GetSandboxInstanceSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SandboxInstanceSettings
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSandboxInstanceSettingsResp) GetJSON200() *SandboxInstanceSettings {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetSandboxInstanceSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetSandboxInstanceSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSandboxInstanceSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSandboxInstanceSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSandboxInstanceSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSandboxInstanceSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateSandboxInstanceSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SandboxInstanceSettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateSandboxInstanceSettingsResp) GetJSON200() *SandboxInstanceSettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateSandboxInstanceSettingsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateSandboxInstanceSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateSandboxInstanceSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateSandboxInstanceSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateSandboxInstanceSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateSandboxInstanceSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateSandboxInstanceSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetSecretEnvSettingsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -74688,6 +75327,75 @@ func (r SetTargetVisibilityResp) ContentType() string {
 	return ""
 }
 
+type ReapplyTargetSandboxEgressResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EgressReapply
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ReapplyTargetSandboxEgressResp) GetJSON200() *EgressReapply {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ReapplyTargetSandboxEgressResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ReapplyTargetSandboxEgressResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ReapplyTargetSandboxEgressResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ReapplyTargetSandboxEgressResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ReapplyTargetSandboxEgressResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReapplyTargetSandboxEgressResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReapplyTargetSandboxEgressResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReapplyTargetSandboxEgressResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListTenantAgentsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -79583,7 +80291,10 @@ func (c *ClientWithResponses) DeleteEgressRuleWithResponse(ctx context.Context, 
 // `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
 // `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
 // `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
-// `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`）
+// `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
+// `egress_warning` 上）、`platform_session_restart_soon`（平台设置 `session_restart_warning_minutes` 大于 0 时，实例一直不空闲、
+// 将在 `forced_restart_at` 被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
+// `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 // 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
 // `target_id`，M7-5））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -82569,6 +83280,54 @@ func (c *ClientWithResponses) UpdateSandboxDriverSettingsWithResponse(ctx contex
 	return ParseUpdateSandboxDriverSettingsResp(rsp)
 }
 
+// GetSandboxInstanceSettingsWithResponse 沙箱实例设置
+//
+// 超级管理员（D-084，确认事项 106、137）：沙箱单次运行上限前强制重启的通知范围与提前提醒、控制面启动时是否对已有沙箱
+// 重新下发 tunnel 方式的出站规则。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/sandbox-instance-settings (the `GetSandboxInstanceSettings` operationId).
+func (c *ClientWithResponses) GetSandboxInstanceSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSandboxInstanceSettingsResp, error) {
+	rsp, err := c.GetSandboxInstanceSettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSandboxInstanceSettingsResp(rsp)
+}
+
+// UpdateSandboxInstanceSettingsWithBodyWithResponse 修改沙箱实例设置
+//
+// 超级管理员。省略的字段保持当前值；写审计 `updateSandboxInstanceSettings`（修改前后的取值）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=session_restart_warning_minutes`）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /platform/sandbox-instance-settings (the `UpdateSandboxInstanceSettings` operationId).
+func (c *ClientWithResponses) UpdateSandboxInstanceSettingsWithBodyWithResponse(ctx context.Context, params *UpdateSandboxInstanceSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSandboxInstanceSettingsResp, error) {
+	rsp, err := c.UpdateSandboxInstanceSettingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSandboxInstanceSettingsResp(rsp)
+}
+
+// UpdateSandboxInstanceSettingsWithResponse 修改沙箱实例设置
+//
+// 超级管理员。省略的字段保持当前值；写审计 `updateSandboxInstanceSettings`（修改前后的取值）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=session_restart_warning_minutes`）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /platform/sandbox-instance-settings (the `UpdateSandboxInstanceSettings` operationId).
+func (c *ClientWithResponses) UpdateSandboxInstanceSettingsWithResponse(ctx context.Context, params *UpdateSandboxInstanceSettingsParams, body UpdateSandboxInstanceSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSandboxInstanceSettingsResp, error) {
+	rsp, err := c.UpdateSandboxInstanceSettings(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSandboxInstanceSettingsResp(rsp)
+}
+
 // GetSecretEnvSettingsWithResponse 密钥环境变量设置
 //
 // 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
@@ -84425,6 +85184,27 @@ func (c *ClientWithResponses) SetTargetVisibilityWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseSetTargetVisibilityResp(rsp)
+}
+
+// ReapplyTargetSandboxEgressWithResponse 对已有沙箱重新下发出站规则
+//
+// 租户管理员（D-084，确认事项 106）。tunnel 方式的出站规则在沙箱创建时确定、恢复时不重新下发：M7-1 修复之前创建的 E2B
+// 沙箱仍按域名放行平台地址，`8.8.8.8` 因此对实例放开。这个操作把目标上运行中沙箱的规则整体替换为当前规则（默认拒绝，只按
+// IP 放行平台地址；E2B 先把平台主机名固定到沙箱的 `/etc/hosts`），同步执行并逐个实例返回结果，写审计
+// `reapplyTargetSandboxEgress`（各结果的数量与已下发的实例）。目前只有 E2B 云（`hosting=saas`，`PUT /sandboxes/{id}/network`）
+// 支持；E2B Embed、CubeSandbox 与其他驱动返回 `unsupported`，需要重建实例。可以重复执行。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是沙箱目标；出站方式为 `platform` 时 `details.reason=egress_mode_platform`，
+// 这类目标的规则由出站同步任务调和）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /targets/{target}:reapply-egress (the `ReapplyTargetSandboxEgress` operationId).
+func (c *ClientWithResponses) ReapplyTargetSandboxEgressWithResponse(ctx context.Context, target string, params *ReapplyTargetSandboxEgressParams, reqEditors ...RequestEditorFn) (*ReapplyTargetSandboxEgressResp, error) {
+	rsp, err := c.ReapplyTargetSandboxEgress(ctx, target, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReapplyTargetSandboxEgressResp(rsp)
 }
 
 // ListTenantAgentsWithResponse 租户的 Agent 启用与固定版本
@@ -96289,6 +97069,93 @@ func ParseUpdateSandboxDriverSettingsResp(rsp *http.Response) (*UpdateSandboxDri
 	return response, nil
 }
 
+// ParseGetSandboxInstanceSettingsResp parses an HTTP response from a GetSandboxInstanceSettingsWithResponse call
+func ParseGetSandboxInstanceSettingsResp(rsp *http.Response) (*GetSandboxInstanceSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSandboxInstanceSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SandboxInstanceSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateSandboxInstanceSettingsResp parses an HTTP response from a UpdateSandboxInstanceSettingsWithResponse call
+func ParseUpdateSandboxInstanceSettingsResp(rsp *http.Response) (*UpdateSandboxInstanceSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateSandboxInstanceSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SandboxInstanceSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSecretEnvSettingsResp parses an HTTP response from a GetSecretEnvSettingsWithResponse call
 func ParseGetSecretEnvSettingsResp(rsp *http.Response) (*GetSecretEnvSettingsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -100871,6 +101738,60 @@ func ParseSetTargetVisibilityResp(rsp *http.Response) (*SetTargetVisibilityResp,
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReapplyTargetSandboxEgressResp parses an HTTP response from a ReapplyTargetSandboxEgressWithResponse call
+func ParseReapplyTargetSandboxEgressResp(rsp *http.Response) (*ReapplyTargetSandboxEgressResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReapplyTargetSandboxEgressResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EgressReapply
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

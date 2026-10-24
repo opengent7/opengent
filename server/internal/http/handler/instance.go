@@ -233,7 +233,7 @@ func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes
 	if t.SandboxWake != "" {
 		out.Sandbox = &gen.InstanceSandbox{Wake: gen.InstanceSandboxWake(t.SandboxWake)}
 	}
-	return out
+	return withSandboxSwitches(out, t)
 }
 
 func instanceDTO(i sqlc.AgentInstance) gen.Instance {
@@ -269,6 +269,7 @@ func instanceDTO(i sqlc.AgentInstance) gen.Instance {
 			out.ImageWarning.RuntimeVersionId = &w.RuntimeVersionID
 		}
 	}
+	out.EgressWarning = egressWarningDTO(i.EgressWarning)
 	if i.TargetID.Valid {
 		out.TargetId = &i.TargetID.String
 	}

@@ -1,0 +1,59 @@
+{
+  "upgradeApply": {
+    "label": "沙箱目标上的升级生效方式",
+    "onRebuild": "重建后生效（默认）",
+    "autoRebuild": "下次启动时自动重建",
+    "help": "沙箱只在创建时确定镜像。默认情况下，升级 Runtime 或更换镜像后沙箱仍运行原镜像，直到成员或管理员重建实例；选择自动重建时，下一次启动、唤醒或重启会先做重建前快照，再以新镜像重建沙箱并恢复数据。节点型机器不受影响。"
+  },
+  "upgradePending": {
+    "title": "升级待重建后生效",
+    "onRebuild": "沙箱仍在运行原来的 Runtime 版本或镜像（{version}）。新的版本或镜像要在重建实例后才实际运行。",
+    "autoRebuild": "沙箱仍在运行原来的 Runtime 版本或镜像（{version}）。按租户策略，下一次启动、唤醒或重启时会先做快照再自动重建。",
+    "unknownVersion": "升级前的版本"
+  },
+  "egressWarning": {
+    "egress_policy_fallback": {
+      "title": "出站已收紧为只允许访问平台",
+      "description": "收紧后的出站规则没能及时下发到沙箱平台（{reason}），实例暂时只能访问平台地址。平台恢复接受规则后会自动重新下发，并清除此提示。发生时间：{when}。"
+    },
+    "egress_policy_unenforced": {
+      "title": "出站规则无法执行，实例已停止",
+      "description": "沙箱平台拒绝了全部出站策略（{reason}），实例已被停止。请检查沙箱平台，或把该机器改回经平台出站后再启动实例。发生时间：{when}。"
+    },
+    "reasons": {
+      "tighten_timeout": "60 秒内未生效",
+      "minimal_policy_failed": "只放行平台地址的策略也失败"
+    }
+  },
+  "settings": {
+    "title": "沙箱实例",
+    "description": "沙箱平台单次运行上限前的强制重启通知，以及已有沙箱的出站规则。",
+    "notifyAdmins": "强制重启时同时通知租户管理员",
+    "notifyAdminsHelp": "默认只通知实例所有者。空闲时的计划内重启只写审计。",
+    "warningMinutes": "强制重启前提前提醒（分钟）",
+    "warningMinutesHelp": "在强制重启前这么多分钟提醒所有者一次（站内通知与客户端提示）；0 表示不提醒，最大 240。",
+    "warningMinutesInvalid": "请输入 0–240 之间的整数。",
+    "reapplyOnStartup": "控制面启动时重新下发出站规则",
+    "reapplyOnStartupHelp": "启动约 1 分钟后，对经平台出站的沙箱机器上运行中的沙箱重新下发一次当前出站规则（只支持 E2B 云）。处理完旧沙箱后可以关闭。"
+  },
+  "reapply": {
+    "title": "重新下发出站规则",
+    "description": "出站规则在沙箱创建时确定，恢复时不会更新。早期创建的 E2B 沙箱可能仍放开公共 DNS（8.8.8.8）；重新下发把运行中沙箱的规则换成当前规则。不支持的平台需要重建实例。",
+    "action": "重新下发",
+    "running": "正在下发…",
+    "unsupported": "该平台不能原地更新已有沙箱的出站规则，需要重建这些实例。",
+    "empty": "这台机器上还没有实例。",
+    "columns": {
+      "instance": "实例",
+      "state": "状态",
+      "result": "结果"
+    },
+    "status": {
+      "applied": "已下发",
+      "not_running": "未运行，未更改",
+      "unsupported": "不支持，需要重建",
+      "failed": "失败"
+    },
+    "summary": "已下发 {applied} 个，未运行 {notRunning} 个，需要重建 {unsupported} 个，失败 {failed} 个"
+  }
+}
