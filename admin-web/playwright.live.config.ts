@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 // 对真实环境运行的用例（make e2e-m1b）：Admin Web 由 Gateway 提供，账号来自 ogctl e2e 的状态文件。
 // E2E_M3=1 只选择成员 Web 核心、恢复、Runtime 同步（R6 / R13）与桌面端（E2E_DESKTOP_ROOT）用例，用 E2E_STATE_FILE 读取状态；默认仍只运行 Admin Web。
-// E2E_MODEL_GATEWAY=1 只选择模型网关验收用例（/p/ 与 /m/ 各一个真实回合，M6 L），由 scripts/e2e-m1a.sh 在其后检查账本。
+// E2E_MODEL_GATEWAY=1 只选择模型网关验收用例（/p/ 一个、/m/ 原生协议与跨协议各一个真实回合，M6 L），由 scripts/e2e-m1a.sh 在其后检查账本。
 // E2E_BASE_URL 为 Gateway 地址（例如 http://localhost:8080），OPENGENT_E2E_STATE 为状态文件路径。
 const base = (process.env.E2E_BASE_URL ?? "http://localhost:8080").replace(/\/$/, "");
 

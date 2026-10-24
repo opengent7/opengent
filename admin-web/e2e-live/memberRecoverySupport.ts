@@ -454,25 +454,72 @@ export async function newWorkspace(page: Page) {
   return name;
 }
 
-export async function pickModel(page: Page, provider: ModelProvider) {
+/**
+ * T3 provider instance (agent) IDs the platform writes into settings.json `providerInstances`
+ * (runtimeagent.Expand: the adapter's T3 driver is the instance key). Claude Code speaks
+ * Anthropic Messages, Codex speaks OpenAI Responses.
+ */
+export type AgentInstance = "claudeAgent" | "codex";
+
+/** The agent that uses a model provider of this type natively (no protocol translation). */
+export function agentFor(type: ModelProvider["type"]): AgentInstance {
+  return type === "anthropic" ? "claudeAgent" : "codex";
+}
+
+/**
+ * Selects provider.models[0] in the given provider instance (default: the agent that speaks the
+ * provider's protocol). The same slug can be offered by several instances — a published model
+ * gateway route group is listed for Claude Code and Codex alike (D-078 translation) — so the
+ * picker is always scoped to the instance through its sidebar entry
+ * (`data-model-picker-provider=<instance id>`); neither the search order nor the trigger label
+ * tells which instance a model belongs to.
+ */
+export async function pickModel(
+  page: Page,
+  provider: ModelProvider,
+  instance: AgentInstance = agentFor(provider.type),
+) {
   const slug = provider.models[0]!;
-  // Match the configured slug, never an upstream default such as GPT-6-Astra.
-  const slugLabel = new RegExp(slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-  // The composer's picker trigger; its label is the selected model's display name. The platform
+  // Match the configured slug, never an upstream default such as GPT-6-Astra. The platform
   // writes provider models as T3 custom models whose display name is the slug.
+  const slugLabel = new RegExp(slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
   const trigger = page.locator('[data-chat-provider-model-picker="true"]').first();
+  const picker = page.locator('[data-model-picker-content="true"]');
   await expect(trigger).toBeVisible();
-  if (slugLabel.test(await trigger.innerText())) return;
-  await trigger.click();
-  // The picker lists one provider instance at a time (favorites or the active instance, often
-  // Codex) in a virtualized list, so a Claude Code-only model such as glm-5.3-flash is not
-  // rendered until its instance is chosen. The search box spans every instance.
-  const search = page.getByPlaceholder("Search models...");
-  await expect(search).toBeVisible();
-  await search.fill(slug);
-  const option = page.getByRole("option").filter({ hasText: slugLabel }).first();
-  await expect(option, `model ${slug} must be listed by the picker`).toBeVisible();
-  await option.click();
+  // Opens the picker on the instance's own list (search empty, so the sidebar is shown and the
+  // list holds only that instance's models) and returns the slug's row there.
+  const openOnInstance = async () => {
+    await trigger.click();
+    await expect(picker).toBeVisible();
+    const entry = picker.locator(
+      `[data-model-picker-sidebar="true"] [data-model-picker-provider="${instance}"] button`,
+    );
+    await expect(
+      entry,
+      `provider instance ${instance} must be offered by the picker`,
+    ).toBeEnabled();
+    await entry.click();
+    await expect(entry).toHaveAttribute("aria-pressed", "true");
+    const option = picker.getByRole("option").filter({ hasText: slugLabel }).first();
+    await expect(option, `model ${slug} must be listed under ${instance}`).toBeVisible();
+    return option;
+  };
+  const close = async () => {
+    await picker.getByPlaceholder("Search models...").press("Escape");
+    await expect(picker).toBeHidden();
+  };
+  let option = await openOnInstance();
+  // Base UI marks the selected row; its value is the (instance, model) pair, so this is only set
+  // when this very instance already has the model selected.
+  if ((await option.getAttribute("data-selected")) === null) {
+    await option.click();
+    await expect(picker).toBeHidden();
+    option = await openOnInstance();
+  }
+  await expect(option, `model ${slug} must be selected under ${instance}`).toHaveAttribute(
+    "data-selected",
+  );
+  await close();
   await expect(trigger).toContainText(slugLabel);
 }
 

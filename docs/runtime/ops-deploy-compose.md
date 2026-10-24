@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-24（Docker 目标真实 Runtime 的注册服务也发布在默认网桥网关上，`OPENGENT_ENROLL_BIND`；Node Agent 作用域标签 `OPENGENT_NODE_SCOPE`，e2e 结束时默认按标签清理实例、出站代理、策略卷与 nftables 表（`E2E_KEEP_INSTANCES=1` 保留）；OrbStack 上 `kubectl exec` 需去掉代理环境变量。同日 `E2E_MODEL_GATEWAY` 在 Docker 目标上可用：凭据代换端点发布在默认网桥网关上，`OPENGENT_CREDENTIAL_BIND`；`make runtime-image` 的 `RUNTIME_BUILD_ARGS` 与本机代理）。此前 2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
+> 最后核对：2026-10-24（E2E_MODEL_GATEWAY：用例在模型选择器中按 Provider 实例显式选择 Agent，`/m/` 增加经协议转换的另一个 Agent 的回合，账本分别检查 `protocol_path`（路径类别）与 `client_protocol`；e2e 清理不再删除开始时已存在的 `opengent-egress-out` 与非本项目的策略卷，nftables 表的去留写明原因。同日 Docker 目标真实 Runtime 的注册服务也发布在默认网桥网关上，`OPENGENT_ENROLL_BIND`；Node Agent 作用域标签 `OPENGENT_NODE_SCOPE`，e2e 结束时默认按标签清理实例、出站代理、策略卷与 nftables 表（`E2E_KEEP_INSTANCES=1` 保留）；OrbStack 上 `kubectl exec` 需去掉代理环境变量。同日 `E2E_MODEL_GATEWAY` 在 Docker 目标上可用：凭据代换端点发布在默认网桥网关上，`OPENGENT_CREDENTIAL_BIND`；`make runtime-image` 的 `RUNTIME_BUILD_ARGS` 与本机代理）。此前 2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
 > 关联代码：deploy/compose/、server/internal/provider/docker/docker.go、server/internal/registry/、server/internal/service/registry.go、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、runtime/Dockerfile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -203,23 +203,23 @@ M5 检查（B4、R9）：与 `E2E_M3=1` 一起设置 `E2E_M5=1` 时，在成员 
 
 模型网关验收（M6 L）：`E2E_MODEL_GATEWAY=1` 需要真实 `E2E_RUNTIME_IMAGE` 与 `E2E_MODEL_PROVIDERS`，Compose 的 `OPENGENT_MODEL_GATEWAY__ENABLED=true` 同时打开控制面与 Gateway 的 `model_gateway.enabled`；`OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER` 控制面默认为 `1h`，必须至少为 `5m`。`/p/` 与 `/m/` 都经凭据代换端点（Gateway 8446），没有 `OPENGENT_CREDENTIAL_PUBLIC_ADDR` 时实例直接拿到真实 Key、两条路径都不会经过它，所以脚本按目标设置可达的地址：K8s 用 Compose 网络中 gateway 的容器地址，设了 `E2E_K8S_PLATFORM_HOST`（SSH、OpenSandbox 或 Linux 上的 K8s）时用该地址；Docker 目标（使用 `E2E_RUNTIME_IMAGE` 时）的实例经节点出站代理访问端点，而代理在自己的网桥上、访问不到 Compose 网络与宿主机回环，脚本把代换端口单独发布在宿主机默认网桥的网关地址上（`OPENGENT_CREDENTIAL_BIND`，与对象存储相同），公开地址为 `<网关>:<E2E_CREDENTIAL_PORT>`，平台为所有实例隐式放行它。实例使用代换端点之前要先在注册服务（server 8443）兑换实例证书，注册地址同样不能是回环（代理会以 403 拒绝 `CONNECT 127.0.0.1:<E2E_ENROLL_PORT>`，实例随后以 `RUNTIME_NOT_READY`“model credential substitution did not become ready in time”失败），所以同样条件下注册端口也发布在该网关地址上（`OPENGENT_ENROLL_BIND`），`OPENGENT_ENROLL_PUBLIC_ADDR` 为 `<网关>:<E2E_ENROLL_PORT>`，平台同样隐式放行；宿主机网络中的 Node Agent 也经这个地址注册。实例在 Docker 目标上需要的平台地址只有这两个（Tunnel Hub 只用于沙箱目标的实例主动隧道）。`E2E_NODE_EXTERNAL=1`（节点在别处）时这个地址对外部节点不可达，必须同时设置 `E2E_K8S_PLATFORM_HOST`，否则脚本在启动平台前报错退出。用例 `member-model-gateway.spec.ts` 只单独运行，不需要 `E2E_M3`，步骤如下：
 
-1. 租户策略 `instance_model_gateway` 关闭时，新实例用 OpenAI 类型的供应商（没有时用第一个供应商）完成一个回合，请求经 `/p/`。
-2. 租户管理员用同一供应商配置建立自有连接。上游地址就是供应商的 `base_url`，以 `/v1` 结尾也可以。随后依次建立 API Key 账户、模型目录条目，以及只允许本项目的路由组，并发布路由组。
-3. 打开租户策略，再新建一个实例，以路由组的模型名完成一个回合，请求经 `/m/`。
-4. 结束时（成功或失败）删除这两个实例（`/p/` 回合失败时它的实例同样删除），先关闭策略，再停用路由组（已发布的路由组不能直接删除，返回 409 `INVALID_STATE`）后删除，最后删除连接；任一清理步骤失败时用例失败。本用例创建的路由组与连接都以 `e2e-mgw-` 开头，开始时先清理上次中断留下的同名前缀条目，避免它们在策略打开时进入新实例的模型列表、成为默认模型。
+1. 租户策略 `instance_model_gateway` 关闭时，新实例用 OpenAI 类型的供应商（没有时用第一个供应商）完成一个回合，请求经 `/p/`。回合使用说这个供应商协议的 Agent（下称原生 Agent）：Anthropic 类型用 Claude Code，OpenAI 类型用 Codex。
+2. 租户管理员用同一供应商配置建立自有连接。上游地址就是供应商的 `base_url`，以 `/v1` 结尾也可以。随后依次建立 API Key 账户、模型目录条目，以及只允许本项目的路由组，并发布路由组。目录条目与路由组成员的协议是原生 Agent 的客户端协议（`anthropic` 或 `responses`）。
+3. 打开租户策略，再新建一个实例，用原生 Agent 以路由组的模型名完成一个回合，请求经 `/m/`。删除该实例后再新建一个实例，用另一个 Agent（Anthropic 供应商时为 Codex，OpenAI 供应商时为 Claude Code）以同一模型名完成一个回合：路由组对所有内置 Agent 都可用（D-078 协议转换），这一回合有意走跨协议路径。
+4. 结束时（成功或失败）删除这些实例（`/p/` 回合失败时它的实例同样删除），先关闭策略，再停用路由组（已发布的路由组不能直接删除，返回 409 `INVALID_STATE`）后删除，最后删除连接；任一清理步骤失败时用例失败。本用例创建的路由组与连接都以 `e2e-mgw-` 开头，开始时先清理上次中断留下的同名前缀条目，避免它们在策略打开时进入新实例的模型列表、成为默认模型。
 
-模型选择：平台把供应商的模型写成 T3 的自定义模型（显示名就是 slug）。T3 的模型选择器一次只列出一个 Provider 实例（收藏或当前实例，常常是 Codex）的模型，且列表是虚拟化的；只配置 Anthropic 类型供应商时，Claude Code 下的模型（例如 `glm-5.3-flash`）不在初始列表中。用例辅助函数 `pickModel` 因此打开选择器后在搜索框中输入 slug（搜索跨全部 Provider 实例），再点击匹配的选项。
+模型选择：平台把供应商的模型写成 T3 的自定义模型（显示名就是 slug），写在 `providerInstances` 中以驱动名为键的实例下（Claude Code 为 `claudeAgent`，Codex 为 `codex`）。同一个 slug 可以同时出现在多个实例下：已发布的路由组对 Claude Code 与 Codex 都列出，所以按 slug 搜索并点第一个匹配项会选到哪个 Agent 取决于排序（此前只配置 Anthropic 供应商时 `/m/` 回合实际选到的是 Codex，Claude Code 的 `/m/anthropic` 路径没有被验收）。用例辅助函数 `pickModel(page, provider, instance)` 因此按实例选择：打开选择器，点击侧栏中 `data-model-picker-provider=<实例 ID>` 的条目（搜索框为空时列表只含该实例的模型），点击 slug 对应的选项，再重新打开确认该实例下的选项带 `data-selected`（选中值是"实例 + 模型"）。实例默认取供应商类型对应的原生 Agent，其他用例同样按这个规则选择。
 
 之后脚本在 PostgreSQL 中检查 `llm_usage_events`：
 
-- `/p/` 实例至少有一条记录：成功，`protocol_path` 为协议名，`usage_status=unknown`，没有路由组与 Token。
-- `/m/` 实例至少有一条记录：成功，`protocol_path=model_gateway`，`usage_status=complete`，Token 大于 0，路由组、发布版本、连接、账户都与本次发布的一致。
+- `/p/` 实例至少有一条记录：成功，`protocol_path` 为原生 Agent 推理请求的路径类别（Claude Code 为 `messages`，Codex 为 `responses`；OpenAI Chat 的 `chat_completions` 只有 ACP Agent 使用，本用例不涉及），`client_protocol` 为对应的客户端协议（`anthropic` / `responses`），`usage_status=unknown`，没有路由组与 Token。`protocol_path` 存的是路径类别（CHECK 允许 `messages`、`chat_completions`、`responses`、`models`、`embeddings`、`other`、`model_gateway`），不是路由组协议名。
+- 两个 `/m/` 实例各至少有一条记录：成功，`protocol_path=model_gateway`，`client_protocol` 分别为原生 Agent 与另一个 Agent 的客户端协议（取自 `/m/{protocol}`，例如 Anthropic 供应商时为 `anthropic` 与 `responses`），`usage_status=complete`，Token 大于 0，路由组、发布版本、连接、账户都与本次发布的一致。
 - `/m/` 实例没有 `/p/` 记录。
 - 两条路径的租户、项目、成员与 `target_scope=tenant` 都正确。
 
 最后在 `llm_usage_*` 表的导出、全库数据导出和 server / gateway 日志中查找提示词与回答里的随机标记，要求出现 0 次。输出只有计数与布尔值。
 
-Docker 目标的清理：脚本让 Node Agent 以 `OPENGENT_NODE_SCOPE=<Compose 项目>` 运行，它创建的实例容器、卷、实例网络与 `opengent-egress` 代理都带 `opengent.scope` 标签；出站代理只接入同一标签的实例网络，主机上其他项目（例如 `make dev` 或此前的运行）遗留的 `og-ins_*-net` 不会被接入，读另一个策略卷的旧代理会被替换（宿主机防火墙的默认拒绝与应急停止仍覆盖全部托管网络）。结束时（不设 `E2E_KEEP=1`）默认先停 Node Agent，再删除带本项目标签的容器、网络与卷，`compose down -v` 之后删除策略卷 `<项目>-egress`；主机上已经没有任何托管实例网络时再删除 nftables 表 `inet opengent`（与 Node Agent 自己的规则相同，否则保留并提示）。排障时设 `E2E_KEEP_INSTANCES=1` 保留这些资源。`CI=true` 或 `E2E_CLEAN_INSTANCES=1` 仍会删除主机上全部 OpenGent 实例（不分项目）。
+Docker 目标的清理：脚本让 Node Agent 以 `OPENGENT_NODE_SCOPE=<Compose 项目>` 运行，它创建的实例容器、卷、实例网络与 `opengent-egress` 代理都带 `opengent.scope` 标签；出站代理只接入同一标签的实例网络，主机上其他项目（例如 `make dev` 或此前的运行）遗留的 `og-ins_*-net` 不会被接入，读另一个策略卷的旧代理会被替换（宿主机防火墙的默认拒绝与应急停止仍覆盖全部托管网络）。结束时（不设 `E2E_KEEP=1`）默认先停 Node Agent，再删除带本项目标签的容器、网络与卷，`compose down -v` 之后删除策略卷 `<项目>-egress`；主机上已经没有任何托管实例网络时再删除 nftables 表 `inet opengent`（与 Node Agent 自己的规则相同，否则保留并提示）。排障时设 `E2E_KEEP_INSTANCES=1` 保留这些资源。没有作用域标签的共用资源只删除本次运行创建的：脚本在启动 Compose 之前记录 `opengent-egress-out` 网络、策略卷与 nftables 表是否已存在。代理外网网络 `opengent-egress-out` 由 Node Agent 创建，不带作用域标签（同一主机上的部署共用这个名称），只有开始时不存在、带 `opengent.managed` / `opengent.egress` 标签且没有任何容器（包括已停止的）接入时才删除，开始时已存在的一律保留并提示（此前无条件删除，会删掉用户已有的同名网络）。策略卷只在带本 Compose 项目标签（`com.docker.compose.project`）或开始时不存在时删除。nftables 表即使是本次运行创建的，主机上仍有其他部署的托管实例网络时也保留，因为删除会撤掉它们的默认拒绝；日志写明表在开始时的状态（`present` / `absent`，本地还没有 Node Agent 镜像时为 `unknown`）以及删除或保留的原因。`CI=true` 或 `E2E_CLEAN_INSTANCES=1` 仍会删除主机上全部 OpenGent 实例（不分项目），但只删除带 `opengent.managed` 标签的容器、网络与卷，不按名称删除。
 
 本机验收备注：OrbStack 的 Kubernetes 上 `kubectl exec` / `kubectl port-forward` 在 shell 设置了代理环境变量（`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 及小写形式，例如指向本机 6152 的代理）时返回 502，去掉这些变量再执行，例如 `env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy kubectl --context orbstack exec …`；`kubectl get` 等普通 API 请求不受影响。
 

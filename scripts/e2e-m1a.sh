@@ -16,7 +16,8 @@
 #   E2E_M5=1                      需要真实 E2E_RUNTIME_IMAGE：成员与受控访问的连接凭据在 T3 上兑换、受控访问只读与吊销断开（M5 B4 / R9）
 #   E2E_MODEL_GATEWAY=1           需要真实 E2E_RUNTIME_IMAGE 与 E2E_MODEL_PROVIDERS：部署开启 model_gateway.enabled，成员 Web 中先经凭据代换
 #                                 （/p/）完成一个真实回合，再由租户管理员用同一供应商配置建自有连接、API Key 账户、模型目录与路由组并发布、
-#                                 开启租户策略 instance_model_gateway，新实例的回合经模型网关（/m/）；随后在 PostgreSQL 中检查
+#                                 开启租户策略 instance_model_gateway，新实例中原生协议的 Agent 与经协议转换的另一个 Agent 各一个回合经模型网关
+#                                 （/m/，在模型选择器中按 Provider 实例显式选择）；随后在 PostgreSQL 中检查
 #                                 llm_usage_events 两条路径的记录，并确认提示词与回答的标记不出现在数据库与 server / gateway 日志中（M6 L）
 #                                 Docker 目标的注册服务与凭据代换端点发布在宿主机默认网桥的网关地址上（设置 E2E_RUNTIME_IMAGE 时总是如此）；
 #                                 与 E2E_NODE_EXTERNAL 一起使用时必须设置 E2E_K8S_PLATFORM_HOST
@@ -55,7 +56,8 @@
 #   E2E_ENROLL_PORT / E2E_HUB_PORT / E2E_CREDENTIAL_PORT / E2E_MAILPIT_PORT / E2E_SUBNET_PREFIX / E2E_IMAGE_TAG
 #                                 与本机另一套平台（make dev）同时运行时改用的端口、Compose 网段前三段与本地镜像标签
 #   E2E_KEEP_INSTANCES=1          Docker 目标：结束时保留本次运行（Node Agent 作用域标签 opengent.scope=<Compose 项目>）的实例容器、卷、
-#                                 网络、opengent-egress 代理与策略卷以及宿主机 nftables 表 inet opengent，供排障（默认删除；E2E_KEEP=1 时也保留）
+#                                 网络、opengent-egress 代理与策略卷以及宿主机 nftables 表 inet opengent，供排障（默认删除；E2E_KEEP=1 时也保留）。
+#                                 没有作用域标签的共用资源（opengent-egress-out 网络、非本项目的策略卷）开始时已存在就不删除
 #   E2E_SDK=1                     最后运行三种 SDK 的契约测试（sdk/testdata/contract.json，需要 Go、pnpm 与 uv；CI 中总是运行）
 #   E2E_SDK_ONLY=1                只准备租户与账号后运行 SDK 契约测试，不接入机器、不创建实例（make sdk-contract）
 #   E2E_BENCH=N                   验证后测量休眠 / 唤醒耗时，每种触发方式 N 次（M1b L5）；
@@ -161,6 +163,26 @@ egress_diagnostics() {
   done
 }
 
+# 清理只删除本次运行拥有的资源：带本次作用域标签（opengent.scope=<Compose 项目>、Compose 的 com.docker.compose.project）的，
+# 或开始时不存在、由本次运行创建的。没有作用域标签的共用名称（代理外网网络 opengent-egress-out、nftables 表 inet opengent）
+# 在开始时已存在就不删除——它们可能属于主机上的其他部署或用户自己。开始时的状态在设置 trap 之前记录（见下）。
+EGRESS_OUT_NET=opengent-egress-out
+EGRESS_VOLUME=${PROJECT}-egress
+
+# nft_table_state 输出宿主机上 nftables 表 inet opengent 的状态：present / absent；本地没有 Node Agent 镜像（尚未构建）或
+# 无法查询时为 unknown（不为查询而拉取或构建镜像）。
+nft_table_state() {
+  docker image inspect "opengent/node:$IMAGE_TAG" >/dev/null 2>&1 || { echo unknown; return; }
+  local out
+  if out=$(docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft "opengent/node:$IMAGE_TAG" list table inet opengent 2>&1); then
+    echo present
+  elif printf '%s' "$out" | grep -qiE 'no such file|does not exist'; then
+    echo absent
+  else
+    echo unknown
+  fi
+}
+
 # clean_scoped_docker 删除本次运行的 Node Agent 创建的 Docker 资源：Node Agent 以 OPENGENT_NODE_SCOPE=<Compose 项目> 运行，
 # 实例容器、卷、实例网络与 opengent-egress 代理都带 opengent.scope 标签，其他项目（例如 make dev）的资源不受影响。
 clean_scoped_docker() {
@@ -168,17 +190,74 @@ clean_scoped_docker() {
   docker ps -aq --filter label=opengent.managed=true --filter "$scope" | xargs -r docker rm -f >/dev/null 2>&1 || true
   docker network ls -q --filter label=opengent.managed=true --filter "$scope" | xargs -r docker network rm >/dev/null 2>&1 || true
   docker volume ls -q --filter label=opengent.managed=true --filter "$scope" | xargs -r docker volume rm >/dev/null 2>&1 || true
-  # 代理的外网网络由各项目共用：仍有容器接入（另一个项目的代理）时 docker 拒绝删除。
-  docker network rm opengent-egress-out >/dev/null 2>&1 || true
+  clean_egress_out_network
 }
 
-# clean_host_firewall 删除 Node Agent 安装的宿主机 nftables 表 inet opengent：与 Node Agent 自己的规则相同，只在主机上已经
-# 没有任何托管的路由实例网络（og-ins_*-net，包括其他项目的）时删除，否则保留默认拒绝。
+# clean_egress_out_network 删除代理的外网网络 opengent-egress-out。Node Agent 创建它时不带作用域标签（同一主机上的部署共用
+# 这个名称），所以只在它是本次运行创建的（开始时不存在）、带 OpenGent 出站标签、且没有任何容器（包括已停止的）接入时删除；
+# 开始时已存在的一律保留（例如用户自己的网络或另一个部署的代理网络）。
+clean_egress_out_network() {
+  docker network inspect "$EGRESS_OUT_NET" >/dev/null 2>&1 || return 0
+  if [ "$EGRESS_OUT_PREEXISTING" != 0 ]; then
+    echo "kept network $EGRESS_OUT_NET: it existed before this run (shared name without a scope label)" >&2
+    return 0
+  fi
+  local labels users
+  labels=$(docker network inspect -f '{{index .Labels "opengent.managed"}}/{{index .Labels "opengent.egress"}}' "$EGRESS_OUT_NET" 2>/dev/null || true)
+  if [ "$labels" != true/true ]; then
+    echo "kept network $EGRESS_OUT_NET: not labeled as an OpenGent egress network" >&2
+    return 0
+  fi
+  if ! users=$(docker ps -aq --filter "network=$EGRESS_OUT_NET"); then
+    echo "kept network $EGRESS_OUT_NET: cannot list the containers attached to it" >&2
+    return 0
+  fi
+  if [ -n "$users" ]; then
+    echo "kept network $EGRESS_OUT_NET: containers outside this run are still attached" >&2
+    return 0
+  fi
+  docker network rm "$EGRESS_OUT_NET" >/dev/null 2>&1 || echo "could not remove network $EGRESS_OUT_NET" >&2
+}
+
+# clean_egress_volume 删除出站策略卷 <项目>-egress：只在它带本 Compose 项目的标签，或开始时不存在（本次创建）时删除。
+clean_egress_volume() {
+  docker volume inspect "$EGRESS_VOLUME" >/dev/null 2>&1 || return 0
+  local owner
+  owner=$(docker volume inspect -f '{{index .Labels "com.docker.compose.project"}}' "$EGRESS_VOLUME" 2>/dev/null || true)
+  if [ "$owner" != "$PROJECT" ] && [ "$EGRESS_VOLUME_PREEXISTING" != 0 ]; then
+    echo "kept volume $EGRESS_VOLUME: it existed before this run and is not labeled for Compose project $PROJECT" >&2
+    return 0
+  fi
+  docker volume rm "$EGRESS_VOLUME" >/dev/null 2>&1 || echo "could not remove volume $EGRESS_VOLUME (still in use?)" >&2
+}
+
+# clean_host_firewall 删除 Node Agent 安装的宿主机 nftables 表 inet opengent。表不带作用域，默认拒绝覆盖主机上全部托管网络：
+# 与 Node Agent 自己的规则相同，只在主机上已经没有任何托管的路由实例网络（og-ins_*-net，任何作用域）时删除，否则保留，
+# 即使表是本次运行创建的（删除会撤掉其他部署实例的默认拒绝）。日志说明表在开始时是否已存在以及保留 / 删除的原因。
 clean_host_firewall() {
-  if [ -z "$(docker network ls -q --filter label=opengent.managed=true --filter label=opengent.instance_id)" ]; then
-    docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft "opengent/node:$IMAGE_TAG" delete table inet opengent >/dev/null 2>&1 || true
+  local before="state before this run: $NFT_TABLE_PREEXISTING" nets remaining
+  if ! nets=$(docker network ls -q --filter label=opengent.managed=true --filter label=opengent.instance_id); then
+    echo "kept nftables table inet opengent ($before): cannot list OpenGent instance networks" >&2
+    return 0
+  fi
+  remaining=$(printf '%s' "$nets" | grep -c . || true)
+  if [ "$remaining" != 0 ]; then
+    echo "kept nftables table inet opengent ($before): $remaining OpenGent instance network(s) of other deployments remain on this host" >&2
+    return 0
+  fi
+  case "$(nft_table_state)" in
+    absent) echo "nftables table inet opengent is not present ($before)" >&2; return 0 ;;
+    unknown)
+      if ! docker image inspect "opengent/node:$IMAGE_TAG" >/dev/null 2>&1; then
+        echo "left nftables table inet opengent unchecked ($before): no local opengent/node:$IMAGE_TAG image to run nft" >&2
+        return 0
+      fi
+      ;;
+  esac
+  if docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft "opengent/node:$IMAGE_TAG" delete table inet opengent >/dev/null 2>&1; then
+    echo "deleted nftables table inet opengent ($before): no OpenGent instance networks remain on this host" >&2
   else
-    echo "kept nftables table inet opengent: other projects' instance networks remain on this host" >&2
+    echo "could not delete nftables table inet opengent ($before)" >&2
   fi
 }
 
@@ -223,23 +302,33 @@ cleanup() {
     compose --profile node --profile objectstore down -v >/dev/null 2>&1 || true
     if [ "$TARGET" = docker ] && [ "${E2E_KEEP_INSTANCES:-}" != 1 ]; then
       # 策略卷在代理删除之后才能删除（compose down -v 时可能仍被占用）。
-      docker volume rm "${PROJECT}-egress" >/dev/null 2>&1 || true
+      clean_egress_volume
       clean_host_firewall
     fi
-    # 失败时实例可能残留。只在 CI 或显式同意时清理本机全部 OpenGent 实例，避免误删 make dev 环境中的实例。
+    # 失败时实例可能残留。只在 CI 或显式同意时清理本机全部 OpenGent 实例（不分作用域），避免误删 make dev 环境中的实例；
+    # 即使这样也只删除带 opengent.managed 标签的资源，不按名称删除用户自己的容器、网络与卷。
     if [ "${CI:-}" = true ] || [ "${E2E_CLEAN_INSTANCES:-}" = 1 ]; then
       docker ps -aq --filter label=opengent.managed=true | xargs -r docker rm -f >/dev/null 2>&1 || true
-      docker volume ls -q | grep '^og-ins_' | xargs -r docker volume rm >/dev/null 2>&1 || true
-      docker rm -f opengent-egress >/dev/null 2>&1 || true
-      docker network ls --format '{{.Name}}' | grep -E '^(og-(tnt_|ins_.*-net$)|opengent-egress-out$)' | xargs -r docker network rm >/dev/null 2>&1 || true
-      docker volume rm "${PROJECT}-egress" >/dev/null 2>&1 || true
-      # Node Agent 安装的宿主机侧防火墙表。
-      docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft "opengent/node:$IMAGE_TAG" delete table inet opengent >/dev/null 2>&1 || true
+      docker volume ls -q --filter label=opengent.managed=true | grep '^og-ins_' | xargs -r docker volume rm >/dev/null 2>&1 || true
+      docker network ls --filter label=opengent.managed=true --format '{{.Name}}' | grep -E '^(og-(tnt_|ins_.*-net$)|opengent-egress-out$)' | xargs -r docker network rm >/dev/null 2>&1 || true
+      clean_egress_volume
+      # Node Agent 安装的宿主机侧防火墙表（此时主机上已没有托管实例网络）。
+      clean_host_firewall
     fi
   fi
   rm -rf "$WORK"
   exit $status
 }
+# 开始时的共用资源状态（清理只删除本次运行创建的，见 clean_egress_out_network 等）。必须在启动 Compose 与 Node Agent 之前记录。
+EGRESS_OUT_PREEXISTING=0
+docker network inspect "$EGRESS_OUT_NET" >/dev/null 2>&1 && EGRESS_OUT_PREEXISTING=1
+EGRESS_VOLUME_PREEXISTING=0
+docker volume inspect "$EGRESS_VOLUME" >/dev/null 2>&1 && EGRESS_VOLUME_PREEXISTING=1
+NFT_TABLE_PREEXISTING=n/a
+if [ "$TARGET" = docker ] && [ "${E2E_NODE_EXTERNAL:-}" != 1 ]; then
+  NFT_TABLE_PREEXISTING=$(nft_table_state)
+  [ "$EGRESS_OUT_PREEXISTING" = 0 ] || echo "note: network $EGRESS_OUT_NET already exists; this run will not remove it" >&2
+fi
 trap cleanup EXIT
 
 cp deploy/compose/.env.example "$ENV_FILE"
@@ -506,7 +595,10 @@ if [ "${E2E_M5:-}" = 1 ]; then
   "$WORK/ogctl" e2e-m1a m5 --state "$STATE" $M5_ASSERT
 fi
 
-# M6 L：/p/ 与 /m/ 各一个真实回合，然后检查请求账本（只输出计数与元数据，不输出正文或密钥）。
+# M6 L：/p/ 一个真实回合、/m/ 两个（原生协议的 Agent 与经协议转换的另一个 Agent，各自在新实例中、在模型选择器中显式选择
+# Agent），然后检查请求账本（只输出计数与元数据，不输出正文或密钥）。期望值由用例写入结果文件：protocol_path 是路径类别
+# （/p/ 上 Claude Code 为 messages、Codex 为 responses；/m/ 一律 model_gateway），client_protocol 是客户端协议
+# （anthropic / responses）。
 if [ "${E2E_MODEL_GATEWAY:-}" = 1 ]; then
   echo "==> M6 L: real agent turns through /p/ (substitution) and /m/ (model gateway)"
   RESULT=$WORK/model-gateway.json
@@ -515,12 +607,18 @@ if [ "${E2E_MODEL_GATEWAY:-}" = 1 ]; then
   echo "==> M6 L: request ledger (llm_usage_events)"
   psql_e2e() { compose exec -T postgres psql -U opengent -d opengent -v ON_ERROR_STOP=1 -At "$@"; }
   r() { jq -r "$1" "$RESULT"; }
-  vars=(-v "tenant=$(r .tenant)" -v "project=$(r .project)" -v "member=$(r .user)" -v "pi=$(r .p_instance)" -v "mi=$(r .m_instance)"
-    -v "rg=$(r .route_group)" -v "gp=$(r .gateway_provider)" -v "proto=$(r .protocol)")
-  # 行（不含 ID 以外的值）：路径、用量状态、结果、Token 是否填写、路由组是否为本次发布的、归属是否正确。
+  vars=(-v "tenant=$(r .tenant)" -v "project=$(r .project)" -v "member=$(r .user)"
+    -v "pi=$(r .p_instance)" -v "mi=$(r .m_instance)" -v "xi=$(r .x_instance)"
+    -v "rg=$(r .route_group)" -v "gp=$(r .gateway_provider)"
+    -v "p_path=$(r .p_protocol_path)" -v "p_client=$(r .p_client_protocol)"
+    -v "m_client=$(r .m_client_protocol)" -v "x_client=$(r .x_client_protocol)")
+  echo "    expected: /p/ protocol_path=$(r .p_protocol_path) client_protocol=$(r .p_client_protocol);" \
+    "/m/ client_protocol=$(r .m_client_protocol) (native), $(r .x_client_protocol) (cross-protocol); route group protocol $(r .route_protocol)"
+  # 行（不含 ID 以外的值）：回合、路径类别、客户端协议、用量状态、结果、Token 是否填写、路由组是否为本次发布的、归属是否正确。
   psql_e2e "${vars[@]}" <<'SQL'
 \pset footer off
-SELECT CASE WHEN instance_id = :'pi' THEN 'p' ELSE 'm' END AS turn, protocol_path, usage_status, status, status_code,
+SELECT CASE instance_id WHEN :'pi' THEN 'p' WHEN :'mi' THEN 'm' ELSE 'x' END AS turn, protocol_path, client_protocol,
+       usage_status, status, status_code,
        count(*) AS n, bool_and(input_tokens > 0 AND output_tokens > 0) AS tokens,
        bool_and(route_group_id IS NOT DISTINCT FROM :'rg') AS rg_is_published,
        bool_and(route_group_id IS NULL) AS rg_null,
@@ -528,29 +626,36 @@ SELECT CASE WHEN instance_id = :'pi' THEN 'p' ELSE 'm' END AS turn, protocol_pat
        bool_and(tenant_id = :'tenant' AND project_id = :'project' AND user_id = :'member' AND target_scope = 'tenant'
                 AND caller_kind = 'instance') AS owner_ok,
        string_agg(DISTINCT requested_model, ',') IS NOT NULL AS has_model
-  FROM llm_usage_events WHERE instance_id IN (:'pi', :'mi')
- GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5;
+  FROM llm_usage_events WHERE instance_id IN (:'pi', :'mi', :'xi')
+ GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6;
 SQL
   checks=$(psql_e2e "${vars[@]}" <<'SQL'
 SELECT
-  (SELECT count(*) FROM llm_usage_events WHERE instance_id = :'pi' AND protocol_path = :'proto' AND usage_status = 'unknown'
+  (SELECT count(*) FROM llm_usage_events WHERE instance_id = :'pi' AND protocol_path = :'p_path'
+      AND client_protocol = :'p_client' AND usage_status = 'unknown'
       AND status = 'succeeded' AND route_group_id IS NULL AND input_tokens IS NULL
       AND tenant_id = :'tenant' AND project_id = :'project' AND user_id = :'member' AND target_scope = 'tenant') > 0,
   (SELECT count(*) FROM llm_usage_events WHERE instance_id = :'mi' AND protocol_path = 'model_gateway'
+      AND client_protocol = :'m_client'
       AND usage_status = 'complete' AND status = 'succeeded' AND route_group_id = :'rg' AND revision_id IS NOT NULL
       AND provider_id = :'gp' AND account_id IS NOT NULL AND input_tokens > 0 AND output_tokens > 0
       AND tenant_id = :'tenant' AND project_id = :'project' AND user_id = :'member' AND target_scope = 'tenant') > 0,
-  (SELECT count(*) FROM llm_usage_events WHERE instance_id = :'mi' AND protocol_path <> 'model_gateway') = 0;
+  (SELECT count(*) FROM llm_usage_events WHERE instance_id = :'xi' AND protocol_path = 'model_gateway'
+      AND client_protocol = :'x_client'
+      AND usage_status = 'complete' AND status = 'succeeded' AND route_group_id = :'rg' AND revision_id IS NOT NULL
+      AND provider_id = :'gp' AND account_id IS NOT NULL AND input_tokens > 0 AND output_tokens > 0
+      AND tenant_id = :'tenant' AND project_id = :'project' AND user_id = :'member' AND target_scope = 'tenant') > 0,
+  (SELECT count(*) FROM llm_usage_events WHERE instance_id IN (:'mi', :'xi') AND protocol_path <> 'model_gateway') = 0;
 SQL
 )
-  echo "    /p/ row ok | /m/ row ok | no /p/ rows on the gateway instance: $checks"
-  [ "$checks" = "t|t|t" ] || { echo "ledger checks failed" >&2; exit 1; }
+  echo "    /p/ row ok | /m/ native row ok | /m/ cross-protocol row ok | no /p/ rows on the gateway instances: $checks"
+  [ "$checks" = "t|t|t|t" ] || { echo "ledger checks failed" >&2; exit 1; }
   # 提示词与回答只在 Gateway 内存中：标记不出现在任何表（全库数据导出）与 server / gateway 日志中。
   compose exec -T postgres pg_dump -U opengent -d opengent --data-only > "$WORK/db.sql"
   compose exec -T postgres pg_dump -U opengent -d opengent --data-only -t 'llm_usage_*' > "$WORK/llm.sql"
   compose logs --no-color server gateway > "$WORK/logs.txt" 2>&1
   leaks=0
-  for tag in $(jq -r '(.p_tags + .m_tags)[]' "$RESULT"); do
+  for tag in $(jq -r '(.p_tags + .m_tags + .x_tags)[]' "$RESULT"); do
     half=${tag:0:$(( ${#tag} / 2 ))}; rest=${tag:$(( ${#tag} / 2 ))}
     for f in llm.sql db.sql logs.txt; do
       n=$(grep -c -F -e "$tag" -e "$half" -e "$rest" "$WORK/$f" || true)
