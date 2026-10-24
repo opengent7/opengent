@@ -510,7 +510,7 @@
     "description": "打开页面时经 Gateway 实时读取外部后端自己上报的数字，按后端的原始单位显示；不计入 OpenGent 账本、不分摊到成员。",
     "refresh": "重新读取",
     "capabilitiesLabel": "管理能力",
-    "empty": "该连接在当前管理级别没有可读取的后端数据（只有推理凭据时，CLIProxyAPI 没有可读项；New API 只能读令牌额度）。",
+    "empty": "该连接在当前管理级别没有可读取的后端数据（只有推理凭据时，CLIProxyAPI 没有可读项，New API 只能读令牌额度；New API 配置单用户凭据并核对通过后可读用量、价格与分组）。",
     "observedAt": "读取于 {time}",
     "backendVersion": "后端版本 {version}",
     "versionMismatch": "后端版本与锁定版本不同，数字仅供参考",
@@ -594,17 +594,21 @@
       "keyStatus": "Key 状态",
       "expiresAt": "过期时间",
       "window": "窗口 {window}",
-      "windowValue": "已用 {used} / 上限 {limit}"
+      "windowValue": "已用 {used} / 上限 {limit}",
+      "wallet": "后端用户钱包（单用户凭据）",
+      "walletError": "钱包读取失败：{reason}"
     },
     "usage": {
       "title": "用量",
       "periods": {
         "today": "今天",
-        "all_time": "全部"
+        "all_time": "全部",
+        "range": "所选范围"
       },
       "figures": "{requests} 次请求 · {tokens} Token · {cost}",
       "models": "按模型（{from} 至 {to}）",
-      "noModels": "范围内没有按模型的用量"
+      "noModels": "范围内没有按模型的用量",
+      "totalTokensOnly": "后端的聚合只上报 Token 总数，没有输入 / 输出拆分。"
     },
     "pricing": {
       "title": "价格与倍率",
@@ -616,7 +620,51 @@
         "applied_peak": "当前高峰系数",
         "effective": "当前实际倍率"
       },
-      "peakWindow": "高峰时段"
+      "peakWindow": "高峰时段",
+      "groupKind": "分组倍率（{group}）",
+      "models": "按模型的计费参数（{count} 个）",
+      "model": "模型",
+      "mode": "计费方式",
+      "params": "参数",
+      "groups": "可用分组",
+      "modes": {
+        "ratio": "按 Token",
+        "per_request": "按次"
+      },
+      "price": "每次 {price}",
+      "ratio": "模型倍率 {ratio}",
+      "completion": "补全倍率 {ratio}",
+      "cache": "缓存读倍率 {ratio}",
+      "cacheWrite": "缓存写倍率 {ratio}",
+      "truncated": "模型较多，只显示前 500 个。"
+    },
+    "requests": {
+      "title": "最近的请求（后端日志，最多 100 条）",
+      "filter": "按请求 ID 筛选",
+      "filterPlaceholder": "后端请求 ID",
+      "apply": "筛选",
+      "clear": "清除",
+      "empty": "范围内没有匹配的请求",
+      "time": "时间",
+      "requestId": "请求 ID",
+      "model": "模型",
+      "group": "分组",
+      "tokens": "输入 / 输出 Token",
+      "tokenValue": "{input} / {output}",
+      "quota": "扣除",
+      "useTime": "耗时",
+      "useTimeValue": "{n} 秒",
+      "useTimeStream": "{n} 秒 · 流式",
+      "truncated": "范围内还有更早的请求；可按请求 ID 筛选。"
+    },
+    "routes": {
+      "title": "分组与可用模型",
+      "auto": "自动选择分组",
+      "noGroups": "后端没有给该用户可用的分组",
+      "models": "这些分组中启用的模型（{count} 个）",
+      "modelsLabel": "可用模型",
+      "noModels": "这些分组中没有启用的模型",
+      "truncated": "模型较多，只显示前 500 个。"
     }
   },
   "managementScope": {

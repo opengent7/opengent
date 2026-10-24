@@ -113,7 +113,7 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	}
 	r = c.do(http.MethodGet, "/model-gateway/providers/"+napiID+"/capabilities", nil, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
-	if !strings.Contains(r.raw(), `"capability":"usage.read","reason":"not_verified","status":"unsupported","tier":"self"`) {
+	if !strings.Contains(r.raw(), `"capability":"usage.read","reason":"tier_unavailable","status":"unsupported","tier":"self"`) {
 		t.Fatalf("new api capabilities %s", r.raw())
 	}
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+s2aID+"/capabilities", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
@@ -182,12 +182,13 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	if r.body["ok"] != true || !strings.Contains(r.raw(), `"kind":"effective"`) {
 		t.Fatalf("sub2api pricing %s", r.raw())
 	}
-	// New API usage and pricing need the self tier: unsupported without a Gateway call
+	// New API usage, pricing and routes need the self tier, which this connection (management scope none) lacks:
+	// isolation_required without a Gateway call
 	before := len(napi.Requests())
-	for _, p := range []string{"external-usage", "external-pricing"} {
+	for _, p := range []string{"external-usage", "external-pricing", "external-routes"} {
 		r = read(napiID, p)
 		expect(t, r, http.StatusOK, "")
-		if r.str("error_class") != "unsupported" {
+		if r.str("error_class") != "isolation_required" {
 			t.Fatalf("new api %s %s", p, r.raw())
 		}
 	}

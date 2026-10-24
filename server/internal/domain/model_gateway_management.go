@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"time"
+	"unicode/utf8"
 )
 
 // 外部 connector 的管理通道（plan-model-gateway-plugins.md §6.1.1）：管理级别、连接的有效能力与管理读取的失败分类。
@@ -43,13 +44,14 @@ const (
 	GatewayManageQuotaRead   = "quota.read"
 	GatewayManageUsageRead   = "usage.read"
 	GatewayManagePricingRead = "pricing.read"
+	GatewayManageRoutesRead  = "routes.read"
 	GatewayManageScopeProbe  = "scope.probe"
 )
 
 // ValidGatewayManageOp 判定内部端点 op 的取值。
 func ValidGatewayManageOp(op string) bool {
 	switch op {
-	case GatewayManageQuotaRead, GatewayManageUsageRead, GatewayManagePricingRead, GatewayManageScopeProbe:
+	case GatewayManageQuotaRead, GatewayManageUsageRead, GatewayManagePricingRead, GatewayManageRoutesRead, GatewayManageScopeProbe:
 		return true
 	}
 	return false
@@ -152,6 +154,31 @@ func ConfirmedManagementScope(scope, result string) string {
 
 // MaxExternalUsageDays 是一次后端用量读取最多覆盖的天数（Sub2API 的每日用量最多回溯 90 天）。
 const MaxExternalUsageDays = 90
+
+// 按请求对账的筛选（external-usage 的 request_id / token_name）的长度上限。
+const (
+	MaxExternalRequestIDLen = 128
+	MaxExternalTokenNameLen = 128
+)
+
+// ValidExternalUsageFilter 判定按请求对账的筛选：可打印 ASCII（request_id 不含空格）或可打印文本（token_name），不超过上限；空串表示
+// 不筛选。
+func ValidExternalUsageFilter(requestID, tokenName string) bool {
+	if len(requestID) > MaxExternalRequestIDLen || len(tokenName) > MaxExternalTokenNameLen || !utf8.ValidString(tokenName) {
+		return false
+	}
+	for _, r := range requestID {
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+	}
+	for _, r := range tokenName {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
 
 // ConnectionCapabilityInput 是计算连接有效能力的输入（plan §6.1.1：有效 = manifest 声明 ∩ 锁定版本已验证 ∩ 租户启用 ∩ 连接具备的
 // 级别）。

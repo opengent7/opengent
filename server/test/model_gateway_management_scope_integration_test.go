@@ -4,6 +4,8 @@
 // 读取 /api/user/self，与 external_scope_ref 比对后写入 management_result / management_identity；只有 ok 时连接具备 self 级别；
 // 身份不一致、管理员 PAT、被拒的 PAT 都不具备；dedicated、不提供 self 的插件、缺少管理连接或后端用户时拒绝保存；轮换管理凭据重新探测；
 // :check-management 手动探测（成员 403、跨租户 404、没有级别 409）；审计只有级别与结果；用户的敏感字段不进入响应、审计与数据库。
+// PR E.4：确认 self 级别后经 Gateway 用 PAT 读钱包额度、用量与请求明细（按 request_id 筛选）、价格、分组与模型；没有确认级别的连接
+// 读这些为 isolation_required、不使用 PAT；读取不进入账本，日志正文、IP、用户名、令牌名不进入响应。
 package test
 
 import (
@@ -20,6 +22,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -49,8 +53,19 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	w := setupWorld(t, c)
 	hA, hB := tenantHeader(w.slugA), tenantHeader(w.slugB)
 	personal := []string{"profile:read", "api_key:read", "usage:read", "wallet:read"}
+	now := time.Now().UTC()
 	napi := newapitest.New(t, newapitest.Options{
-		Tokens: []string{napiKey},
+		Tokens:     []string{napiKey},
+		TokenUsage: map[string]newapitest.TokenUsage{"napiSCOPESECRETINFERENCE": {Remain: 800, Used: 200}},
+		QuotaData:  []newapitest.QuotaRow{{UserID: 42, Model: "gpt-5", CreatedAt: now.Add(-time.Hour).Unix(), Count: 4, Quota: 400, TokenUsed: 4000}},
+		Logs: []newapitest.LogEntry{
+			{UserID: 42, RequestID: "20261025SCOPEREQ1", CreatedAt: now.Add(-time.Hour).Unix(), Type: 2, Model: "gpt-5", Group: "default", TokenName: "og-conn", TokenID: 5, PromptTokens: 700, CompletionTokens: 300, Quota: 100, UseTime: 2},
+			{UserID: 42, RequestID: "20261025SCOPEREQ2", CreatedAt: now.Add(-30 * time.Minute).Unix(), Type: 2, Model: "gpt-5", Group: "default", TokenName: "og-conn", TokenID: 5, PromptTokens: 70, CompletionTokens: 30, Quota: 10, UseTime: 1, Stream: true},
+			{UserID: 1, RequestID: "20261025ROOTREQ", CreatedAt: now.Add(-time.Hour).Unix(), Type: 2, Model: "gpt-5", TokenName: "root-token"},
+		},
+		Groups:      map[string]newapitest.GroupRatio{"default": {Ratio: 1}, "vip": {Ratio: 2}},
+		GroupModels: []string{"gpt-5", "claude-sonnet-5"},
+		Pricing:     []newapitest.PricedModel{{Model: "gpt-5", ModelRatio: 0.625, CompletionRatio: 8, Groups: []string{"default", "vip"}}},
 		Users: map[int]newapitest.User{
 			42: {Username: "og-acme", DisplayName: "SECRET_DISPLAY", Email: "SECRET_EMAIL@example.com", AffCode: "SECRET_AFF", Role: 1, Quota: 900},
 			1:  {Username: "root", Email: "SECRET_ROOT_EMAIL", Role: 100},
@@ -168,6 +183,61 @@ func TestModelGatewayManagementScope(t *testing.T) {
 			t.Fatalf("%s tiers %v", id, got)
 		}
 	}
+	// the self tier reads through the Gateway with the PAT (PR E.4): wallet, usage and requests, pricing, routes
+	read := func(id, path string) response {
+		t.Helper()
+		r := c.do(http.MethodGet, "/model-gateway/providers/"+id+"/"+path, nil, bearer(w.adminA), hA)
+		expect(t, r, http.StatusOK, "")
+		bodies = append(bodies, r.raw())
+		return r
+	}
+	ledgerBefore := llmLedgerRows(t, w.tenantA)
+	r = read(selfID, "external-quota")
+	if q, uq := r.body["quota"].(map[string]any), r.body["user_quota"].(map[string]any); r.body["ok"] != true || q["scope"] != "token" ||
+		uq["scope"] != "balance" || uq["remaining"] != "900" || uq["unit"] != "quota_points" {
+		t.Fatalf("quota with the self tier %s", r.raw())
+	}
+	r = read(selfID, "external-usage")
+	u, _ := r.body["usage"].(map[string]any)
+	reqs, _ := u["requests"].([]any)
+	if r.body["ok"] != true || u["total_tokens_only"] != true || len(reqs) != 2 || !strings.Contains(r.raw(), `"period":"range"`) ||
+		!strings.Contains(r.raw(), `"request_id":"20261025SCOPEREQ2"`) || strings.Contains(r.raw(), "20261025ROOTREQ") {
+		t.Fatalf("usage with the self tier %s", r.raw())
+	}
+	r = read(selfID, "external-usage?request_id=20261025SCOPEREQ1")
+	if reqs, _ := r.body["usage"].(map[string]any)["requests"].([]any); len(reqs) != 1 {
+		t.Fatalf("usage by request ID %s", r.raw())
+	}
+	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+selfID+"/external-usage?request_id=a%20b", nil, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	r = read(selfID, "external-pricing")
+	if r.body["ok"] != true || !strings.Contains(r.raw(), `"group":"vip"`) || !strings.Contains(r.raw(), `"billing_mode":"ratio"`) {
+		t.Fatalf("pricing with the self tier %s", r.raw())
+	}
+	r = read(selfID, "external-routes")
+	if rt, _ := r.body["routes"].(map[string]any); r.body["ok"] != true || len(rt["groups"].([]any)) != 2 || len(rt["models"].([]any)) != 2 {
+		t.Fatalf("routes with the self tier %s", r.raw())
+	}
+	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+selfID+"/external-routes", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+selfID+"/external-routes", nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
+	// a connection without the confirmed tier reads nothing with the PAT
+	before := len(napi.ManagementRequests())
+	for _, p := range []string{"external-usage", "external-pricing", "external-routes"} {
+		if r := read(otherID, p); r.str("error_class") != "isolation_required" {
+			t.Fatalf("%s without the self tier %s", p, r.raw())
+		}
+	}
+	if r := read(otherID, "external-quota"); r.body["user_quota"] != nil {
+		t.Fatalf("quota without the self tier %s", r.raw())
+	}
+	for _, req := range napi.ManagementRequests()[before:] {
+		if req.Path != newapitest.TokenUsagePath {
+			t.Fatalf("a connection without the self tier used its PAT: %s", req.Path)
+		}
+	}
+	if after := llmLedgerRows(t, w.tenantA); after != ledgerBefore {
+		t.Fatalf("ledger rows %d → %d", ledgerBefore, after)
+	}
+
 	// a rejected PAT
 	napi.FailManagement(newapitest.SelfPath, http.StatusUnauthorized)
 	if r = check(nameID); r.str("management_result") != "management_forbidden" {
@@ -232,10 +302,12 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nameID+":check-management", nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nameID+":check-management", nil, bearer(w.memberB), hA), http.StatusNotFound, "NOT_FOUND")
 
-	// 7. the backend saw only GET /api/user/self with the PATs; audit has the scope and result only; nothing
-	// sensitive in responses, Gateway logs, audit or the database
+	// 7. the backend saw only allowlisted management calls (the PAT on the self endpoints, the inference token on
+	// its quota); audit has the scope and result only; nothing sensitive in responses, Gateway logs, audit or the database
+	allowed := newapi.New(connector.Options{}).ManagementEndpoints()
 	for _, req := range napi.ManagementRequests() {
-		if req.Method != http.MethodGet || req.Path != newapitest.SelfPath || req.NewAPIUser != "" {
+		if req.Method != http.MethodGet || !slices.Contains(allowed, connector.Endpoint{Method: req.Method, Path: req.Path}) || req.NewAPIUser != "" ||
+			(req.Path == newapitest.TokenUsagePath) != (req.Authorization == "Bearer "+napiKey) {
 			t.Fatalf("New API saw %+v", req)
 		}
 	}
@@ -250,7 +322,7 @@ func TestModelGatewayManagementScope(t *testing.T) {
 		t.Fatalf("%d audited probes", probes)
 	}
 	all := strings.Join(bodies, "\n") + logs.String()
-	for _, s := range []string{"SECRET_", selfPAT, rootPAT, rotated, napiKey, "og-acme"} {
+	for _, s := range []string{"SECRET_", selfPAT, rootPAT, rotated, napiKey, "og-acme", "og-conn", `"content"`, `"ip"`, `"username"`} {
 		if strings.Contains(all, s) {
 			t.Fatalf("%q leaked into responses or Gateway logs:\n%s", s, all)
 		}
@@ -258,7 +330,7 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	if strings.Contains(logs.String(), napi.URL) {
 		t.Fatalf("the backend address reached the Gateway logs:\n%s", logs.String())
 	}
-	for _, s := range []string{"SECRET_", selfPAT, rootPAT, rotated} {
+	for _, s := range []string{"SECRET_", selfPAT, rootPAT, rotated, "20261025SCOPEREQ", "gpt-5", "vip"} {
 		if n := auditParamsContaining(t, s); n != 0 {
 			t.Fatalf("%q in %d audit entries", s, n)
 		}

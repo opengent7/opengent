@@ -23,6 +23,7 @@ from ..models.model_gateway_backend_report_warnings_item import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.model_gateway_model_pricing import ModelGatewayModelPricing
   from ..models.model_gateway_peak_window import ModelGatewayPeakWindow
   from ..models.model_gateway_rate_multiplier import ModelGatewayRateMultiplier
 
@@ -45,6 +46,8 @@ class ModelGatewayBackendPricing:
             backend_version (Union[Unset, str]): 后端报告的版本；读不到时省略
             warnings (Union[Unset, list[ModelGatewayBackendReportWarningsItem]]):
             peak_window (Union[Unset, ModelGatewayPeakWindow]):
+            models (Union[Unset, list['ModelGatewayModelPricing']]): 按模型的计费参数（New API），最多 500 个
+            models_truncated (Union[Unset, bool]):
      """
 
     source: ModelGatewayBackendReportSource
@@ -54,6 +57,8 @@ class ModelGatewayBackendPricing:
     backend_version: Union[Unset, str] = UNSET
     warnings: Union[Unset, list[ModelGatewayBackendReportWarningsItem]] = UNSET
     peak_window: Union[Unset, 'ModelGatewayPeakWindow'] = UNSET
+    models: Union[Unset, list['ModelGatewayModelPricing']] = UNSET
+    models_truncated: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -61,6 +66,7 @@ class ModelGatewayBackendPricing:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_gateway_model_pricing import ModelGatewayModelPricing
         from ..models.model_gateway_peak_window import ModelGatewayPeakWindow
         from ..models.model_gateway_rate_multiplier import ModelGatewayRateMultiplier
         source = self.source.value
@@ -91,6 +97,17 @@ class ModelGatewayBackendPricing:
         if not isinstance(self.peak_window, Unset):
             peak_window = self.peak_window.to_dict()
 
+        models: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.models, Unset):
+            models = []
+            for models_item_data in self.models:
+                models_item = models_item_data.to_dict()
+                models.append(models_item)
+
+
+
+        models_truncated = self.models_truncated
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -106,6 +123,10 @@ class ModelGatewayBackendPricing:
             field_dict["warnings"] = warnings
         if peak_window is not UNSET:
             field_dict["peak_window"] = peak_window
+        if models is not UNSET:
+            field_dict["models"] = models
+        if models_truncated is not UNSET:
+            field_dict["models_truncated"] = models_truncated
 
         return field_dict
 
@@ -113,6 +134,7 @@ class ModelGatewayBackendPricing:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_gateway_model_pricing import ModelGatewayModelPricing
         from ..models.model_gateway_peak_window import ModelGatewayPeakWindow
         from ..models.model_gateway_rate_multiplier import ModelGatewayRateMultiplier
         d = dict(src_dict)
@@ -160,6 +182,18 @@ class ModelGatewayBackendPricing:
 
 
 
+        models = []
+        _models = d.pop("models", UNSET)
+        for models_item_data in (_models or []):
+            models_item = ModelGatewayModelPricing.from_dict(models_item_data)
+
+
+
+            models.append(models_item)
+
+
+        models_truncated = d.pop("models_truncated", UNSET)
+
         model_gateway_backend_pricing = cls(
             source=source,
             observed_at=observed_at,
@@ -168,6 +202,8 @@ class ModelGatewayBackendPricing:
             backend_version=backend_version,
             warnings=warnings,
             peak_window=peak_window,
+            models=models,
+            models_truncated=models_truncated,
         )
 
 

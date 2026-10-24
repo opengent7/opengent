@@ -106,16 +106,27 @@ func (s *ModelGatewayService) ProviderCapabilities(ctx context.Context, id strin
 
 // ExternalQuota 读取后端上报的额度（`GET …/external-quota`）。
 func (s *ModelGatewayService) ExternalQuota(ctx context.Context, id string) (gateway.ManagementResult, error) {
-	return s.externalRead(ctx, id, domain.GatewayManageQuotaRead, "getModelGatewayProviderExternalQuota", "", "")
+	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManageQuotaRead}, id, "getModelGatewayProviderExternalQuota")
 }
 
 // ExternalPricing 读取后端上报的价格与倍率（`GET …/external-pricing`）。
 func (s *ModelGatewayService) ExternalPricing(ctx context.Context, id string) (gateway.ManagementResult, error) {
-	return s.externalRead(ctx, id, domain.GatewayManagePricingRead, "getModelGatewayProviderExternalPricing", "", "")
+	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManagePricingRead}, id, "getModelGatewayProviderExternalPricing")
 }
 
-// ExternalUsage 读取后端上报的用量（`GET …/external-usage`）：日期范围按 domain.ExternalUsageRange 校验与补全。
-func (s *ModelGatewayService) ExternalUsage(ctx context.Context, id string, from, to *time.Time) (gateway.ManagementResult, error) {
+// ExternalRoutes 读取后端的分组与可用模型（`GET …/external-routes`，routes.read）。
+func (s *ModelGatewayService) ExternalRoutes(ctx context.Context, id string) (gateway.ManagementResult, error) {
+	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManageRoutesRead}, id, "getModelGatewayProviderExternalRoutes")
+}
+
+// ExternalUsageFilter 是后端用量读取中请求明细的筛选（只对提供请求明细的后端有意义）。
+type ExternalUsageFilter struct {
+	RequestID, TokenName string
+}
+
+// ExternalUsage 读取后端上报的用量（`GET …/external-usage`）：日期范围按 domain.ExternalUsageRange 校验与补全，请求明细的筛选按
+// domain.ValidExternalUsageFilter 校验。
+func (s *ModelGatewayService) ExternalUsage(ctx context.Context, id string, from, to *time.Time, f ExternalUsageFilter) (gateway.ManagementResult, error) {
 	// the caller's role first: a member gets 403 / an outsider 404 whatever the range
 	_, pr, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -128,15 +139,24 @@ func (s *ModelGatewayService) ExternalUsage(ctx context.Context, id string, from
 	if err != nil {
 		return gateway.ManagementResult{}, gatewayFieldErr(err)
 	}
-	return s.externalRead(ctx, id, domain.GatewayManageUsageRead, "getModelGatewayProviderExternalUsage",
-		start.Format(time.DateOnly), end.Format(time.DateOnly))
+	if !domain.ValidExternalUsageFilter(f.RequestID, "") {
+		return gateway.ManagementResult{}, invalidArgument("request_id", errors.New("request_id must be at most 128 printable characters without spaces"))
+	}
+	if !domain.ValidExternalUsageFilter("", f.TokenName) {
+		return gateway.ManagementResult{}, invalidArgument("token_name", errors.New("token_name must be at most 128 printable characters"))
+	}
+	return s.externalRead(ctx, gateway.ManagementRequest{
+		Op: domain.GatewayManageUsageRead, From: start.Format(time.DateOnly), To: end.Format(time.DateOnly),
+		RequestID: f.RequestID, TokenName: f.TokenName,
+	}, id, "getModelGatewayProviderExternalUsage")
 }
 
 // externalRead is the common part of the backend-reported reads: the caller is a tenant admin and the
 // connection belongs to the tenant (404 otherwise); a capability not effective for the connection answers its
 // class without calling the Gateway; otherwise the Gateway reads (UNAVAILABLE without one). Every completed
 // read writes an audit entry with the capability, result class and counts only.
-func (s *ModelGatewayService) externalRead(ctx context.Context, id, op, action, from, to string) (gateway.ManagementResult, error) {
+func (s *ModelGatewayService) externalRead(ctx context.Context, req gateway.ManagementRequest, id, action string) (gateway.ManagementResult, error) {
+	op := req.Op
 	sc, pr, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return gateway.ManagementResult{}, err
@@ -173,14 +193,16 @@ func (s *ModelGatewayService) externalRead(ctx context.Context, id, op, action, 
 		if s.manager == nil {
 			return gateway.ManagementResult{}, errGatewayTestUnavailable
 		}
-		res, err = s.manager.ManageModelConnection(ctx, gateway.ManagementRequest{
-			ConnectionTestRequest: gateway.ConnectionTestRequest{TenantID: sc.TenantID, ProviderID: id}, Op: op, From: from, To: to,
-		})
+		req.ConnectionTestRequest = gateway.ConnectionTestRequest{TenantID: sc.TenantID, ProviderID: id}
+		res, err = s.manager.ManageModelConnection(ctx, req)
 		if err := gatewayCallError(err); err != nil {
 			return gateway.ManagementResult{}, err
 		}
 	}
 	params := externalReadParams(op, res)
+	if req.RequestID != "" || req.TokenName != "" {
+		params["filtered"] = true
+	}
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		return s.audit.Record(ctx, q, audit.Entry{Action: action, ResourceType: "model_gateway_provider", ResourceID: id, Params: params})
 	}); err != nil {
@@ -190,7 +212,8 @@ func (s *ModelGatewayService) externalRead(ctx context.Context, id, op, action, 
 }
 
 // externalReadParams are a read's audit parameters: the capability, the result class, whether the backend
-// version differed and counts — never the figures, model names, addresses or credentials.
+// version differed and counts — never the figures, model names, group names, request IDs, addresses or
+// credentials.
 func externalReadParams(op string, res gateway.ManagementResult) map[string]any {
 	params := map[string]any{"capability": op, "ok": res.OK}
 	if res.ErrorClass != "" {
@@ -206,7 +229,18 @@ func externalReadParams(op string, res gateway.ManagementResult) map[string]any 
 		params["days"], params["models"] = len(res.Usage.Daily), len(res.Usage.Models)
 	case res.Pricing != nil:
 		warnings = res.Pricing.Warnings
-		params["multipliers"] = len(res.Pricing.Multipliers)
+		params["multipliers"], params["models"] = len(res.Pricing.Multipliers), len(res.Pricing.Models)
+	case res.Routes != nil:
+		warnings = res.Routes.Warnings
+		params["groups"], params["models"] = len(res.Routes.Groups), len(res.Routes.Models)
+	}
+	if res.Usage != nil {
+		params["requests"] = len(res.Usage.Requests)
+	}
+	if res.UserQuota != nil {
+		params["user_quota"] = true
+	} else if res.UserQuotaErrorClass != "" {
+		params["user_quota_error_class"] = res.UserQuotaErrorClass
 	}
 	if slices.Contains(warnings, modelgateway.WarningVersionMismatch) {
 		params["version_mismatch"] = true

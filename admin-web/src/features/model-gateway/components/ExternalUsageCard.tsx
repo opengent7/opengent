@@ -1,26 +1,39 @@
 import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCwIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "~/components/ui/table";
 import {
   type BackendCost,
   type ExternalPricing,
   type ExternalQuota,
+  type ExternalRoutes,
   type ExternalUsage,
   externalPricingQuery,
   externalQuotaQuery,
+  externalRoutesQuery,
   externalUsageQuery,
   type GatewayProvider,
   type ManagementErrorClass,
+  type ModelPricing,
   modelGatewayKeys,
   type ProviderCapability,
   providerCapabilitiesQuery,
+  type UsageRequest,
 } from "~/features/model-gateway/api";
 import { formatDateTime, formatNumber } from "~/lib/format";
 
@@ -41,7 +54,7 @@ type ExternalUsageCardProps = { tenant: string; provider: GatewayProvider };
 
 /**
  * 外部连接的"额度与用量（后端上报，不用于结算）"（plan §6.1.1，D5 / D9）：能力徽标，以及能力可用时经 Gateway 实时读取的额度、用量与
- * 倍率。数字按后端的原始单位原样显示，不计入 OpenGent 账本；打开页面或点击刷新时才读取，不轮询。
+ * 请求明细、价格与倍率、分组与可用模型。数字按后端的原始单位原样显示，不计入 OpenGent 账本；打开页面或点击刷新时才读取，不轮询。
  */
 export function ExternalUsageCard({ tenant, provider }: ExternalUsageCardProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
@@ -53,15 +66,21 @@ export function ExternalUsageCard({ tenant, provider }: ExternalUsageCardProps) 
     ...externalQuotaQuery(tenant, provider.id),
     enabled: supported("quota.read"),
   });
+  // 请求明细按后端请求 ID 筛选（New API 的 request_id，即 OpenGent 尝试记录的 backend_trace_id）。
+  const [requestId, setRequestId] = useState("");
   const usage = useQuery({
-    ...externalUsageQuery(tenant, provider.id),
+    ...externalUsageQuery(tenant, provider.id, requestId),
     enabled: supported("usage.read"),
   });
   const pricing = useQuery({
     ...externalPricingQuery(tenant, provider.id),
     enabled: supported("pricing.read"),
   });
-  const anyRead = ["quota.read", "usage.read", "pricing.read"].some(supported);
+  const routes = useQuery({
+    ...externalRoutesQuery(tenant, provider.id),
+    enabled: supported("routes.read"),
+  });
+  const anyRead = ["quota.read", "usage.read", "pricing.read", "routes.read"].some(supported);
   const management = (caps.data?.items ?? []).filter((c) =>
     (MANAGEMENT_CAPABILITIES as readonly string[]).includes(c.capability),
   );
@@ -120,12 +139,24 @@ export function ExternalUsageCard({ tenant, provider }: ExternalUsageCardProps) 
             ) : null}
             {supported("usage.read") ? (
               <Section title={t("modelGateway:external.usage.title")} query={usage}>
-                {(r) => <UsageView result={r} />}
+                {(r) => (
+                  <UsageView
+                    result={r}
+                    requestId={requestId}
+                    onFilter={setRequestId}
+                    reconcile={supported("usage.reconcile")}
+                  />
+                )}
               </Section>
             ) : null}
             {supported("pricing.read") ? (
               <Section title={t("modelGateway:external.pricing.title")} query={pricing}>
                 {(r) => <PricingView result={r} />}
+              </Section>
+            ) : null}
+            {supported("routes.read") ? (
+              <Section title={t("modelGateway:external.routes.title")} query={routes}>
+                {(r) => <RoutesView result={r} />}
               </Section>
             ) : null}
           </>
@@ -243,10 +274,34 @@ function QuotaView({ result }: { result: ExternalQuota }) {
       t("external.quota.windowValue", { used: amount(w.used), limit: amount(w.limit) }),
     ]);
   }
+  const w = result.user_quota;
   return (
     <div className="flex flex-col gap-2" data-testid="external-quota">
       <Rows rows={rows} />
       <Meta report={q} />
+      {w ? (
+        <div className="flex flex-col gap-2" data-testid="external-wallet">
+          <p className="text-xs font-medium">{t("external.quota.wallet")}</p>
+          <Rows
+            rows={[
+              [
+                t("external.quota.remaining"),
+                w.remaining ? `${w.remaining} ${t(`external.units.${w.unit}`)}` : "—",
+              ],
+              [
+                t("external.quota.used"),
+                w.used ? `${w.used} ${t(`external.units.${w.unit}`)}` : "—",
+              ],
+            ]}
+          />
+        </div>
+      ) : result.user_quota_error_class ? (
+        <p className="text-xs text-destructive" role="status">
+          {t("external.quota.walletError", {
+            reason: t(`external.classes.${result.user_quota_error_class}`),
+          })}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -260,7 +315,14 @@ function costText(
   return costs.map((c) => `${basis(c.cost_basis)} ${c.amount} ${unit}`).join(" · ");
 }
 
-function UsageView({ result }: { result: ExternalUsage }) {
+type UsageViewProps = {
+  result: ExternalUsage;
+  requestId: string;
+  onFilter: (requestId: string) => void;
+  reconcile: boolean;
+};
+
+function UsageView({ result, requestId, onFilter, reconcile }: UsageViewProps) {
   const { t } = useTranslation("modelGateway");
   const u = result.usage;
   if (!u) return null;
@@ -297,7 +359,119 @@ function UsageView({ result }: { result: ExternalUsage }) {
       ) : (
         <p className="text-muted-foreground">{t("external.usage.noModels")}</p>
       )}
+      {u.total_tokens_only ? (
+        <p className="text-xs text-muted-foreground">{t("external.usage.totalTokensOnly")}</p>
+      ) : null}
+      {reconcile && u.requests ? (
+        <RequestsView
+          requests={u.requests}
+          truncated={u.requests_truncated ?? false}
+          unit={unit}
+          requestId={requestId}
+          onFilter={onFilter}
+        />
+      ) : null}
       <Meta report={u} />
+    </div>
+  );
+}
+
+type RequestsViewProps = {
+  requests: UsageRequest[];
+  truncated: boolean;
+  unit: string;
+  requestId: string;
+  onFilter: (requestId: string) => void;
+};
+
+/** 后端日志中的最近请求（usage.reconcile）：只有请求 ID、时间、模型、分组、Token、扣除额度、耗时与是否流式；可按请求 ID 筛选。 */
+function RequestsView({ requests, truncated, unit, requestId, onFilter }: RequestsViewProps) {
+  const { t } = useTranslation("modelGateway");
+  const [draft, setDraft] = useState(requestId);
+  return (
+    <div className="flex flex-col gap-2" data-testid="external-requests">
+      <p className="text-xs font-medium">{t("external.requests.title")}</p>
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onFilter(draft.trim());
+        }}
+      >
+        <Input
+          className="h-7 w-72 font-mono text-xs"
+          aria-label={t("external.requests.filter")}
+          placeholder={t("external.requests.filterPlaceholder")}
+          value={draft}
+          maxLength={128}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <Button type="submit" variant="outline" size="sm">
+          {t("external.requests.apply")}
+        </Button>
+        {requestId ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setDraft("");
+              onFilter("");
+            }}
+          >
+            {t("external.requests.clear")}
+          </Button>
+        ) : null}
+      </form>
+      {requests.length === 0 ? (
+        <p className="text-muted-foreground">{t("external.requests.empty")}</p>
+      ) : (
+        <Table aria-label={t("external.requests.title")}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("external.requests.time")}</TableHead>
+              <TableHead>{t("external.requests.requestId")}</TableHead>
+              <TableHead>{t("external.requests.model")}</TableHead>
+              <TableHead>{t("external.requests.group")}</TableHead>
+              <TableHead className="text-right">{t("external.requests.tokens")}</TableHead>
+              <TableHead className="text-right">{t("external.requests.quota")}</TableHead>
+              <TableHead className="text-right">{t("external.requests.useTime")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {requests.map((r) => (
+              <TableRow key={r.request_id}>
+                <TableCell className="whitespace-nowrap">{formatDateTime(r.created_at)}</TableCell>
+                <TableCell className="font-mono text-xs">{r.request_id}</TableCell>
+                <TableCell>{r.model || "—"}</TableCell>
+                <TableCell>{r.group || "—"}</TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {t("external.requests.tokenValue", {
+                    input: formatNumber(r.prompt_tokens),
+                    output: formatNumber(r.completion_tokens),
+                  })}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {r.quota ? `${r.quota} ${unit}` : "—"}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {t(
+                    r.is_stream
+                      ? "external.requests.useTimeStream"
+                      : "external.requests.useTimeValue",
+                    {
+                      n: r.use_time_seconds,
+                    },
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {truncated ? (
+        <p className="text-xs text-muted-foreground">{t("external.requests.truncated")}</p>
+      ) : null}
     </div>
   );
 }
@@ -307,7 +481,9 @@ function PricingView({ result }: { result: ExternalPricing }) {
   const p = result.pricing;
   if (!p) return null;
   const rows: [string, ReactNode][] = p.multipliers.map((m) => [
-    t(`external.pricing.kinds.${m.kind}`),
+    m.group
+      ? t("external.pricing.groupKind", { group: m.group })
+      : t(`external.pricing.kinds.${m.kind}`),
     `× ${m.value}`,
   ]);
   if (p.peak_window) {
@@ -316,10 +492,97 @@ function PricingView({ result }: { result: ExternalPricing }) {
       `${p.peak_window.start}–${p.peak_window.end}${p.peak_window.timezone ? ` (${p.peak_window.timezone})` : ""}`,
     ]);
   }
+  const models = p.models ?? [];
   return (
     <div className="flex flex-col gap-2" data-testid="external-pricing">
       <Rows rows={rows} />
+      {models.length > 0 ? (
+        <div className="max-h-80 overflow-y-auto">
+          <Table aria-label={t("external.pricing.models", { count: models.length })}>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("external.pricing.model")}</TableHead>
+                <TableHead>{t("external.pricing.mode")}</TableHead>
+                <TableHead>{t("external.pricing.params")}</TableHead>
+                <TableHead>{t("external.pricing.groups")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {models.map((m) => (
+                <TableRow key={m.model}>
+                  <TableCell>{m.model}</TableCell>
+                  <TableCell>{t(`external.pricing.modes.${m.billing_mode}`)}</TableCell>
+                  <TableCell className="tabular-nums">
+                    <PricingParams pricing={m} />
+                  </TableCell>
+                  <TableCell>{m.groups?.join(t("listSeparator")) || "—"}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      ) : null}
+      {p.models_truncated ? (
+        <p className="text-xs text-muted-foreground">{t("external.pricing.truncated")}</p>
+      ) : null}
       <Meta report={p} />
+    </div>
+  );
+}
+
+/** 一个模型的计费参数：按次价格，或模型 / 补全 / 缓存倍率。 */
+function PricingParams({ pricing: m }: { pricing: ModelPricing }) {
+  const { t } = useTranslation("modelGateway");
+  if (m.billing_mode === "per_request") {
+    return <>{t("external.pricing.price", { price: m.model_price ?? "—" })}</>;
+  }
+  const parts = [t("external.pricing.ratio", { ratio: m.model_ratio ?? "—" })];
+  if (m.completion_ratio)
+    parts.push(t("external.pricing.completion", { ratio: m.completion_ratio }));
+  if (m.cache_ratio) parts.push(t("external.pricing.cache", { ratio: m.cache_ratio }));
+  if (m.cache_write_ratio) {
+    parts.push(t("external.pricing.cacheWrite", { ratio: m.cache_write_ratio }));
+  }
+  return <>{parts.join(t("listSeparator"))}</>;
+}
+
+/** 后端的分组与可用模型（routes.read）：分组名与倍率（自动分组没有固定倍率），以及这些分组中启用的模型名。 */
+function RoutesView({ result }: { result: ExternalRoutes }) {
+  const { t } = useTranslation("modelGateway");
+  const r = result.routes;
+  if (!r) return null;
+  return (
+    <div className="flex flex-col gap-2" data-testid="external-routes">
+      {r.groups.length > 0 ? (
+        <Rows
+          rows={r.groups.map((g) => [
+            g.name,
+            g.auto ? t("external.routes.auto") : g.ratio ? `× ${g.ratio}` : "—",
+          ])}
+        />
+      ) : (
+        <p className="text-muted-foreground">{t("external.routes.noGroups")}</p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        {t("external.routes.models", { count: r.models.length })}
+      </p>
+      {r.models.length > 0 ? (
+        <ul className="flex flex-wrap gap-1.5" aria-label={t("external.routes.modelsLabel")}>
+          {r.models.map((m) => (
+            <li key={m}>
+              <Badge variant="outline" className="font-mono">
+                {m}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground">{t("external.routes.noModels")}</p>
+      )}
+      {r.models_truncated ? (
+        <p className="text-xs text-muted-foreground">{t("external.routes.truncated")}</p>
+      ) : null}
+      <Meta report={r} />
     </div>
   );
 }

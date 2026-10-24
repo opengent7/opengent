@@ -17,6 +17,8 @@ def _get_kwargs(
     *,
     from_: Union[Unset, datetime.date] = UNSET,
     to: Union[Unset, datetime.date] = UNSET,
+    request_id: Union[Unset, str] = UNSET,
+    token_name: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> dict[str, Any]:
@@ -38,6 +40,10 @@ def _get_kwargs(
     if not isinstance(to, Unset):
         json_to = to.isoformat()
     params["to"] = json_to
+
+    params["request_id"] = request_id
+
+    params["token_name"] = token_name
 
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
@@ -119,21 +125,29 @@ def sync_detailed(
     client: Union[AuthenticatedClient, Client],
     from_: Union[Unset, datetime.date] = UNSET,
     to: Union[Unset, datetime.date] = UNSET,
+    request_id: Union[Unset, str] = UNSET,
+    token_name: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[ErrorBody, ModelGatewayExternalUsage]]:
     """ 读取后端上报的用量
 
      租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
-    （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
-    `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
-    只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
-    `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+    （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 需要 `self` 管理级别（普通用户的
+    PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
+    100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与
+    OpenGent
+    尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
+    `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+    `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
+    结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
+        request_id (Union[Unset, str]):
+        token_name (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -149,6 +163,8 @@ def sync_detailed(
         provider=provider,
 from_=from_,
 to=to,
+request_id=request_id,
+token_name=token_name,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -165,21 +181,29 @@ def sync(
     client: Union[AuthenticatedClient, Client],
     from_: Union[Unset, datetime.date] = UNSET,
     to: Union[Unset, datetime.date] = UNSET,
+    request_id: Union[Unset, str] = UNSET,
+    token_name: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[ErrorBody, ModelGatewayExternalUsage]]:
     """ 读取后端上报的用量
 
      租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
-    （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
-    `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
-    只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
-    `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+    （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 需要 `self` 管理级别（普通用户的
+    PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
+    100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与
+    OpenGent
+    尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
+    `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+    `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
+    结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
+        request_id (Union[Unset, str]):
+        token_name (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -196,6 +220,8 @@ def sync(
 client=client,
 from_=from_,
 to=to,
+request_id=request_id,
+token_name=token_name,
 x_open_gent_tenant=x_open_gent_tenant,
 
     ).parsed
@@ -206,21 +232,29 @@ async def asyncio_detailed(
     client: Union[AuthenticatedClient, Client],
     from_: Union[Unset, datetime.date] = UNSET,
     to: Union[Unset, datetime.date] = UNSET,
+    request_id: Union[Unset, str] = UNSET,
+    token_name: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[ErrorBody, ModelGatewayExternalUsage]]:
     """ 读取后端上报的用量
 
      租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
-    （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
-    `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
-    只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
-    `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+    （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 需要 `self` 管理级别（普通用户的
+    PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
+    100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与
+    OpenGent
+    尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
+    `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+    `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
+    结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
+        request_id (Union[Unset, str]):
+        token_name (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -236,6 +270,8 @@ async def asyncio_detailed(
         provider=provider,
 from_=from_,
 to=to,
+request_id=request_id,
+token_name=token_name,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -252,21 +288,29 @@ async def asyncio(
     client: Union[AuthenticatedClient, Client],
     from_: Union[Unset, datetime.date] = UNSET,
     to: Union[Unset, datetime.date] = UNSET,
+    request_id: Union[Unset, str] = UNSET,
+    token_name: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[ErrorBody, ModelGatewayExternalUsage]]:
     """ 读取后端上报的用量
 
      租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
-    （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
-    `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
-    只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
-    `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+    （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 需要 `self` 管理级别（普通用户的
+    PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
+    100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与
+    OpenGent
+    尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
+    `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+    `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
+    结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
+        request_id (Union[Unset, str]):
+        token_name (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -283,6 +327,8 @@ async def asyncio(
 client=client,
 from_=from_,
 to=to,
+request_id=request_id,
+token_name=token_name,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )).parsed

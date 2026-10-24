@@ -95,9 +95,12 @@ type ManagementTarget struct {
 	ScopeRef string
 }
 
-// UsageRange 是用量读取的日期范围（UTC 日期，含两端）。
+// UsageRange 是用量读取的日期范围（UTC 日期，含两端）与按请求对账的筛选（只对提供请求明细的后端有意义）。
 type UsageRange struct {
 	From, To time.Time
+	// RequestID 只看后端请求 ID 为它的请求（New API 日志的 request_id，即 llm_attempts.backend_trace_id）；TokenName 只看该推理令牌
+	// 名称的请求。为空时不筛选。
+	RequestID, TokenName string
 }
 
 // ReportMeta 是每个管理读取结果的公共字段。
@@ -164,6 +167,8 @@ type UsageTotal struct {
 const (
 	UsagePeriodToday   = "today"
 	UsagePeriodAllTime = "all_time"
+	// UsagePeriodRange 是读取范围（From–To）内的合计。
+	UsagePeriodRange = "range"
 )
 
 // UsageDay 是一天的用量（日期按后端的划分）。
@@ -178,7 +183,28 @@ type UsageModel struct {
 	UsageFigures
 }
 
-// BackendUsage 是 usage.read 的结果（只有白名单字段；账户成本、请求明细、IP 等不在其中）。
+// UsageRequest 是后端上报的一条请求（usage.reconcile，New API 日志的白名单字段）：请求正文、日志 content / other、IP 与用户名不在其中。
+type UsageRequest struct {
+	// RequestID 是后端的请求 ID（与 llm_attempts.backend_trace_id 对应）。
+	RequestID        string    `json:"request_id"`
+	CreatedAt        time.Time `json:"created_at"`
+	Model            string    `json:"model,omitempty"`
+	Group            string    `json:"group,omitempty"`
+	TokenID          int64     `json:"token_id,omitempty"`
+	PromptTokens     int64     `json:"prompt_tokens"`
+	CompletionTokens int64     `json:"completion_tokens"`
+	// Quota 是该请求扣除的额度（后端原值，单位见 BackendUsage.Unit）。
+	Quota string `json:"quota,omitempty"`
+	// UseTimeSeconds 是后端记录的耗时（秒）。
+	UseTimeSeconds int64 `json:"use_time_seconds"`
+	Stream         bool  `json:"is_stream"`
+}
+
+// MaxUsageRequests 是一次读取最多返回的请求条数（最近的在前）。
+const MaxUsageRequests = 100
+
+// BackendUsage 是 usage.read 的结果（只有白名单字段；账户成本、IP 等不在其中）。Requests 只有提供按请求对账（usage.reconcile）的后端
+// 才有：范围内最近的 MaxUsageRequests 条，更多时 RequestsTruncated。
 type BackendUsage struct {
 	ReportMeta
 	Unit   string       `json:"unit"`
@@ -187,6 +213,10 @@ type BackendUsage struct {
 	Totals []UsageTotal `json:"totals"`
 	Daily  []UsageDay   `json:"daily"`
 	Models []UsageModel `json:"models"`
+	// TotalTokensOnly 表示后端的聚合只有 Token 总数（输入、输出与缓存各项为 0 表示未上报，不是 0）。
+	TotalTokensOnly   bool           `json:"total_tokens_only,omitempty"`
+	Requests          []UsageRequest `json:"requests,omitempty"`
+	RequestsTruncated bool           `json:"requests_truncated,omitempty"`
 }
 
 // 倍率的种类（RateMultiplier.Kind）。
@@ -199,9 +229,10 @@ const (
 	MultiplierEffective   = "effective"
 )
 
-// RateMultiplier 是一项计费倍率（十进制字符串）。
+// RateMultiplier 是一项计费倍率（十进制字符串）。Group 是分组倍率所属的后端分组（New API 按分组给出，Sub2API 为空）。
 type RateMultiplier struct {
 	Kind  string `json:"kind"`
+	Group string `json:"group,omitempty"`
 	Value string `json:"value"`
 }
 
@@ -212,12 +243,68 @@ type PeakWindow struct {
 	Timezone string `json:"timezone,omitempty"`
 }
 
+// 模型的计费方式（ModelPricing.BillingMode）。
+const (
+	// BillingModeRatio 按 Token 计费：额度 = Token × ModelRatio（输出另乘 CompletionRatio）× 分组倍率。
+	BillingModeRatio = "ratio"
+	// BillingModePerRequest 按次计费：每次 ModelPrice（后端的价格单位）× 分组倍率。
+	BillingModePerRequest = "per_request"
+)
+
+// ModelPricing 是后端对一个模型的计费参数（New API /api/pricing 的白名单字段，十进制字符串；描述、图标、标签、供应商、计费表达式等
+// 丢弃）。Groups 是可用该模型的分组（只含调用者可用的分组）。
+type ModelPricing struct {
+	Model           string   `json:"model"`
+	BillingMode     string   `json:"billing_mode"`
+	ModelRatio      string   `json:"model_ratio,omitempty"`
+	CompletionRatio string   `json:"completion_ratio,omitempty"`
+	ModelPrice      string   `json:"model_price,omitempty"`
+	CacheRatio      string   `json:"cache_ratio,omitempty"`
+	CacheWriteRatio string   `json:"cache_write_ratio,omitempty"`
+	Groups          []string `json:"groups,omitempty"`
+}
+
+// MaxPricedModels 是一次价格读取最多返回的模型数。
+const MaxPricedModels = 500
+
 // BackendPricing 是 pricing.read 的结果（只有白名单字段）。
 type BackendPricing struct {
 	ReportMeta
 	BillingScope string           `json:"billing_scope"`
 	Multipliers  []RateMultiplier `json:"multipliers"`
 	PeakWindow   *PeakWindow      `json:"peak_window,omitempty"`
+	// Models 是按模型的计费参数（New API）；超过 MaxPricedModels 时 ModelsTruncated。
+	Models          []ModelPricing `json:"models,omitempty"`
+	ModelsTruncated bool           `json:"models_truncated,omitempty"`
+}
+
+// RouteGroup 是后端的一个分组（routes.read）：名称与该调用者使用它的倍率；Auto 为自动分组（没有固定倍率）。分组描述（自由文本）丢弃。
+type RouteGroup struct {
+	Name  string `json:"name"`
+	Ratio string `json:"ratio,omitempty"`
+	Auto  bool   `json:"auto,omitempty"`
+}
+
+// MaxRouteModels 是一次分组读取最多返回的模型数。
+const MaxRouteModels = 500
+
+// BackendRoutes 是 routes.read 的结果：调用者可用的分组与这些分组中启用的模型（只有名称）。
+type BackendRoutes struct {
+	ReportMeta
+	Groups          []RouteGroup `json:"groups"`
+	Models          []string     `json:"models"`
+	ModelsTruncated bool         `json:"models_truncated,omitempty"`
+}
+
+// RoutesPlugin 是提供 routes.read 的 connector（用 Host 按 manifest 级别给出的 ManagementTarget）。
+type RoutesPlugin interface {
+	ReadRoutes(ctx context.Context, t ManagementTarget) (BackendRoutes, error)
+}
+
+// UserQuotaPlugin 是在 self 级别还能读后端用户钱包额度的 connector（New API /api/user/self 的 quota / used_quota）：quota.read 在
+// inference 级别读推理令牌的额度，连接确认了 self 级别时 Host 另用管理凭据读这一项，两者分开返回。
+type UserQuotaPlugin interface {
+	ReadUserQuota(ctx context.Context, t ManagementTarget) (BackendQuota, error)
 }
 
 // ScopeIdentity 是级别探测确认的后端身份（plan §6.1.1，PR E.3）：只经 Gateway 内部端点交给控制面，用于与连接的 external_scope_ref

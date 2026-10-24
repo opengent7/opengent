@@ -35,6 +35,9 @@ type ManagementRequest struct {
 	Op   string `json:"op,omitempty"`
 	From string `json:"from,omitempty"`
 	To   string `json:"to,omitempty"`
+	// RequestID / TokenName 筛选 usage.read 的请求明细（后端提供时）。
+	RequestID string `json:"request_id,omitempty"`
+	TokenName string `json:"token_name,omitempty"`
 }
 
 // ManagementResult 是一次管理读取的结果：只有插件投影后的白名单字段与失败分类，不回显后端原始响应、地址与凭据。失败时
@@ -46,6 +49,11 @@ type ManagementResult struct {
 	Quota      *modelgateway.BackendQuota   `json:"quota,omitempty"`
 	Usage      *modelgateway.BackendUsage   `json:"usage,omitempty"`
 	Pricing    *modelgateway.BackendPricing `json:"pricing,omitempty"`
+	Routes     *modelgateway.BackendRoutes  `json:"routes,omitempty"`
+	// UserQuota 是 quota.read 在连接确认了 self 级别时另用管理凭据读到的后端用户钱包额度（modelgateway.UserQuotaPlugin）；读取失败时
+	// 为空、UserQuotaErrorClass 给出分类，不影响 Quota。
+	UserQuota           *modelgateway.BackendQuota `json:"user_quota,omitempty"`
+	UserQuotaErrorClass string                     `json:"user_quota_error_class,omitempty"`
 	// Identity 是级别探测（scope.probe）读到的后端身份；只给控制面比对，不进入对外接口。
 	Identity *modelgateway.ScopeIdentity `json:"identity,omitempty"`
 }
@@ -126,7 +134,10 @@ func validManagementRequest(req ManagementRequest) bool {
 		return false
 	}
 	if req.Op != domain.GatewayManageUsageRead {
-		return true
+		return req.RequestID == "" && req.TokenName == ""
+	}
+	if !domain.ValidExternalUsageFilter(req.RequestID, req.TokenName) {
+		return false
 	}
 	from, err1 := time.Parse(time.DateOnly, req.From)
 	to, err2 := time.Parse(time.DateOnly, req.To)
@@ -146,6 +157,8 @@ func (p *CredentialProxy) serveManagement(w http.ResponseWriter, r *http.Request
 			warnings = len(res.Usage.Warnings)
 		case res.Pricing != nil:
 			warnings = len(res.Pricing.Warnings)
+		case res.Routes != nil:
+			warnings = len(res.Routes.Warnings)
 		}
 		p.Logger.InfoContext(ctx, "model gateway management read", "tenant_id", req.TenantID, "provider_id", req.ProviderID,
 			"plugin_key", probe.PluginKey, "op", req.Op, "tier", tier, "ok", res.OK, "error_class", res.ErrorClass, "warnings", warnings)
@@ -236,13 +249,23 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 		from, _ := time.Parse(time.DateOnly, req.From)
 		to, _ := time.Parse(time.DateOnly, req.To)
 		var u modelgateway.BackendUsage
-		if u, err = mp.ReadUsage(ctx, target, modelgateway.UsageRange{From: from, To: to}); err == nil {
+		r := modelgateway.UsageRange{From: from, To: to, RequestID: req.RequestID, TokenName: req.TokenName}
+		if u, err = mp.ReadUsage(ctx, target, r); err == nil {
 			res.Usage = &u
 		}
 	case domain.GatewayManagePricingRead:
 		var pr modelgateway.BackendPricing
 		if pr, err = mp.ReadPricing(ctx, target); err == nil {
 			res.Pricing = &pr
+		}
+	case domain.GatewayManageRoutesRead:
+		rp, ok := plugin.(modelgateway.RoutesPlugin)
+		if !ok {
+			return done(domain.GatewayTestUnsupported), tier
+		}
+		var rt modelgateway.BackendRoutes
+		if rt, err = rp.ReadRoutes(ctx, target); err == nil {
+			res.Routes = &rt
 		}
 	}
 	if err != nil {
@@ -252,7 +275,48 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 		}
 		return done(class), tier
 	}
+	if req.Op == domain.GatewayManageQuotaRead {
+		g.userQuota(ctx, p, req, probe, plugin, &res)
+	}
 	return res, tier
+}
+
+// userQuota adds the backend user's wallet to a quota read when the connection has a confirmed self scope and
+// the plugin reads it (modelgateway.UserQuotaPlugin): a separate read with the management credential, its own
+// breaker and failure class; it never changes the main result. A dedicated (global) credential is not used here:
+// its user is the backend's administrator, not the connection's.
+func (g *ModelGateway) userQuota(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe, plugin modelgateway.Plugin, res *ManagementResult) {
+	uq, ok := plugin.(modelgateway.UserQuotaPlugin)
+	if !ok || g.Management == nil || probe.ManagementScope != string(modelgateway.TierSelf) {
+		return
+	}
+	mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
+	switch {
+	case errors.Is(err, ErrManagementNotConfigured):
+		res.UserQuotaErrorClass = domain.GatewayManagementNotConfigured
+		return
+	case err != nil:
+		p.Logger.ErrorContext(ctx, "load model gateway management credential for the user quota", "tenant_id", req.TenantID,
+			"provider_id", req.ProviderID, "error", err)
+		res.UserQuotaErrorClass = domain.GatewayTestInternal
+		return
+	}
+	target := modelgateway.ManagementTarget{BaseURL: mc.BaseURL, Tier: modelgateway.TierSelf, Credential: mc.Credential, ScopeRef: mc.ScopeRef}
+	const op = "quota.read.user"
+	key := breakerKey(req.TenantID, req.ProviderID, modelgateway.TierSelf, target.Credential)
+	if g.breaker.tripped(key, op) {
+		res.UserQuotaErrorClass = domain.GatewayManagementForbidden
+		return
+	}
+	q, err := uq.ReadUserQuota(ctx, target)
+	if err != nil {
+		res.UserQuotaErrorClass = managementErrorClass(ctx, err)
+		if res.UserQuotaErrorClass == domain.GatewayManagementForbidden {
+			g.breaker.tripOn(key, op, err)
+		}
+		return
+	}
+	res.UserQuota = &q
 }
 
 // probeScope runs the scope probe of a connection's requested management scope (self / dedicated, recorded

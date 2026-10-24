@@ -633,6 +633,11 @@ export const operations = {
       path: "/model-gateway/providers/{provider}/external-quota",
       operationId: "getModelGatewayProviderExternalQuota",
     },
+    getProviderExternalRoutes: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/external-routes",
+      operationId: "getModelGatewayProviderExternalRoutes",
+    },
     getProviderExternalUsage: {
       method: "get",
       path: "/model-gateway/providers/{provider}/external-usage",

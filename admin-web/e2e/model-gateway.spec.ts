@@ -279,6 +279,20 @@ test.describe("model gateway administration", () => {
     await page.getByRole("button", { name: "重新核对" }).click();
     await expect(page.getByText("已确认")).toBeVisible();
     await expect(page.getByText(/后端身份：用户 42/)).toBeVisible();
+
+    // with the self tier the card reads the backend user's wallet, usage and recent requests, pricing and groups
+    const card = page.getByTestId("external-usage-card");
+    await expect(card.getByTestId("external-wallet")).toContainText("900 额度点数");
+    const requests = card.getByTestId("external-requests");
+    await expect(requests).toContainText("20261025NAPIREQ1");
+    await expect(requests).toContainText("20261025NAPIREQ2");
+    await requests.getByLabel("按请求 ID 筛选").fill("20261025NAPIREQ2");
+    await requests.getByRole("button", { name: "筛选" }).click();
+    await expect(requests.getByText("20261025NAPIREQ1")).toHaveCount(0);
+    await expect(requests).toContainText("20261025NAPIREQ2");
+    expect(gw.externalReads).toContain(`${created.id} usage 20261025NAPIREQ2`);
+    await expect(card.getByTestId("external-pricing")).toContainText("分组倍率（vip）");
+    await expect(card.getByTestId("external-routes")).toContainText("claude-sonnet-5");
     await expectNoPlaintext(page, "nap_personal-token-SECRET");
     expect(gw.responses.some((r) => r.includes("nap_personal-token-SECRET"))).toBe(false);
   });

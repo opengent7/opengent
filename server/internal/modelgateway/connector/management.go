@@ -43,6 +43,10 @@ type ManagementOps struct {
 	Pricing func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendPricing, error)
 	// ProbeScope 读取管理凭据所属的后端身份（级别探测，PR E.3）；只有提供 self 级别的后端实现。
 	ProbeScope func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget) (modelgateway.ScopeIdentity, error)
+	// Routes 读取调用者可用的分组与模型（routes.read）。
+	Routes func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendRoutes, error)
+	// UserQuota 在 self 级别读取后端用户的钱包额度（modelgateway.UserQuotaPlugin）。
+	UserQuota func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error)
 }
 
 // ManagementClient 是管理请求的 HTTP 客户端：只发允许列表中的请求，10 秒、8 MiB、不跟随重定向；后端错误只按状态码分类，错误正文
@@ -219,6 +223,8 @@ func BearerHeader(cred modelgateway.Credential) http.Header {
 var (
 	_ modelgateway.ManagementPlugin = (*Connector)(nil)
 	_ modelgateway.ScopeProbePlugin = (*Connector)(nil)
+	_ modelgateway.RoutesPlugin     = (*Connector)(nil)
+	_ modelgateway.UserQuotaPlugin  = (*Connector)(nil)
 )
 
 // managementTarget checks that the Host resolved the target at the tier the manifest gives the capability
@@ -295,4 +301,28 @@ func (c *Connector) ProbeScope(ctx context.Context, t modelgateway.ManagementTar
 		return modelgateway.ScopeIdentity{}, modelgateway.NewError(modelgateway.ErrorManagementNotConfigured, 0, nil)
 	}
 	return c.backend.Management.ProbeScope(ctx, c.mgmt, t)
+}
+
+// ReadRoutes 见 modelgateway.RoutesPlugin。
+func (c *Connector) ReadRoutes(ctx context.Context, t modelgateway.ManagementTarget) (modelgateway.BackendRoutes, error) {
+	if c.backend.Management.Routes == nil {
+		return modelgateway.BackendRoutes{}, modelgateway.ErrUnsupported
+	}
+	if err := c.managementTarget(modelgateway.CapabilityRoutesRead, t); err != nil {
+		return modelgateway.BackendRoutes{}, err
+	}
+	return c.backend.Management.Routes(ctx, c.mgmt, t)
+}
+
+// ReadUserQuota 见 modelgateway.UserQuotaPlugin：只在 self 级别（后端提供该级别时）读取。
+func (c *Connector) ReadUserQuota(ctx context.Context, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error) {
+	switch {
+	case c.backend.Management.UserQuota == nil || t.Tier != modelgateway.TierSelf || !c.OffersTier(t.Tier):
+		return modelgateway.BackendQuota{}, modelgateway.ErrUnsupported
+	case t.BaseURL == nil:
+		return modelgateway.BackendQuota{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	case t.Credential.Value == "":
+		return modelgateway.BackendQuota{}, modelgateway.NewError(modelgateway.ErrorManagementNotConfigured, 0, nil)
+	}
+	return c.backend.Management.UserQuota(ctx, c.mgmt, t)
 }

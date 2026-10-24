@@ -510,7 +510,7 @@
     "description": "Read live through the Gateway from the external backend's own figures when you open this page, in the backend's own units; never added to the OpenGent ledger or split across members.",
     "refresh": "Read again",
     "capabilitiesLabel": "Management capabilities",
-    "empty": "Nothing can be read from this backend at the connection's management tier (with only an inference credential CLIProxyAPI offers nothing and New API only the token quota).",
+    "empty": "This connection has no backend data to read at its current management level (with only the inference credential, CLIProxyAPI offers nothing and New API only the token quota; once a New API single-user credential is checked, usage, pricing and groups can be read).",
     "observedAt": "Read at {time}",
     "backendVersion": "backend version {version}",
     "versionMismatch": "the backend version differs from the locked version; figures are indicative",
@@ -594,17 +594,21 @@
       "keyStatus": "Key status",
       "expiresAt": "Expires",
       "window": "Window {window}",
-      "windowValue": "{used} used / {limit} limit"
+      "windowValue": "{used} used / {limit} limit",
+      "wallet": "Backend user wallet (single-user credential)",
+      "walletError": "The wallet could not be read: {reason}"
     },
     "usage": {
       "title": "Usage",
       "periods": {
         "today": "Today",
-        "all_time": "All time"
+        "all_time": "All time",
+        "range": "Selected range"
       },
       "figures": "{requests} requests · {tokens} tokens · {cost}",
       "models": "By model ({from} to {to})",
-      "noModels": "No per-model usage in the range"
+      "noModels": "No per-model usage in the range",
+      "totalTokensOnly": "The backend aggregates report total tokens only, without an input / output split."
     },
     "pricing": {
       "title": "Pricing and multipliers",
@@ -616,7 +620,51 @@
         "applied_peak": "Current peak factor",
         "effective": "Current effective multiplier"
       },
-      "peakWindow": "Peak hours"
+      "peakWindow": "Peak hours",
+      "groupKind": "Group multiplier ({group})",
+      "models": "Per-model billing parameters ({count})",
+      "model": "Model",
+      "mode": "Billing",
+      "params": "Parameters",
+      "groups": "Groups",
+      "modes": {
+        "ratio": "Per token",
+        "per_request": "Per request"
+      },
+      "price": "{price} per request",
+      "ratio": "Model ratio {ratio}",
+      "completion": "completion ratio {ratio}",
+      "cache": "cache read ratio {ratio}",
+      "cacheWrite": "cache write ratio {ratio}",
+      "truncated": "Only the first 500 models are shown."
+    },
+    "requests": {
+      "title": "Recent requests (backend log, at most 100)",
+      "filter": "Filter by request ID",
+      "filterPlaceholder": "Backend request ID",
+      "apply": "Filter",
+      "clear": "Clear",
+      "empty": "No matching requests in the range",
+      "time": "Time",
+      "requestId": "Request ID",
+      "model": "Model",
+      "group": "Group",
+      "tokens": "Input / output tokens",
+      "tokenValue": "{input} / {output}",
+      "quota": "Charged",
+      "useTime": "Duration",
+      "useTimeValue": "{n} s",
+      "useTimeStream": "{n} s · streaming",
+      "truncated": "There are older requests in the range; filter by request ID to find one."
+    },
+    "routes": {
+      "title": "Groups and available models",
+      "auto": "Group chosen automatically",
+      "noGroups": "The backend offers this user no group",
+      "models": "Models enabled in these groups ({count})",
+      "modelsLabel": "Available models",
+      "noModels": "No model is enabled in these groups",
+      "truncated": "Only the first 500 models are shown."
     }
   },
   "managementScope": {

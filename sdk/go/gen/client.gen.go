@@ -2793,6 +2793,36 @@ func (e ModelGatewayBackendReportWarnings) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayBackendRoutesSource.
+const (
+	ModelGatewayBackendRoutesSourceBackendReported ModelGatewayBackendRoutesSource = "backend_reported"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendRoutesSource enum.
+func (e ModelGatewayBackendRoutesSource) Valid() bool {
+	switch e {
+	case ModelGatewayBackendRoutesSourceBackendReported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendRoutesWarnings.
+const (
+	ModelGatewayBackendRoutesWarningsVersionMismatch ModelGatewayBackendRoutesWarnings = "version_mismatch"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendRoutesWarnings enum.
+func (e ModelGatewayBackendRoutesWarnings) Valid() bool {
+	switch e {
+	case ModelGatewayBackendRoutesWarningsVersionMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayBackendUsageSource.
 const (
 	ModelGatewayBackendUsageSourceBackendReported ModelGatewayBackendUsageSource = "backend_reported"
@@ -3072,6 +3102,24 @@ func (e ModelGatewayManagementTier) Valid() bool {
 	case ModelGatewayManagementTierInference:
 		return true
 	case ModelGatewayManagementTierSelf:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayModelPricingBillingMode.
+const (
+	PerRequest ModelGatewayModelPricingBillingMode = "per_request"
+	Ratio      ModelGatewayModelPricingBillingMode = "ratio"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayModelPricingBillingMode enum.
+func (e ModelGatewayModelPricingBillingMode) Valid() bool {
+	switch e {
+	case PerRequest:
+		return true
+	case Ratio:
 		return true
 	default:
 		return false
@@ -3864,6 +3912,7 @@ func (e ModelGatewayUpstreamModelListErrorClass) Valid() bool {
 // Defines values for ModelGatewayUsageTotalPeriod.
 const (
 	AllTime ModelGatewayUsageTotalPeriod = "all_time"
+	Range   ModelGatewayUsageTotalPeriod = "range"
 	Today   ModelGatewayUsageTotalPeriod = "today"
 )
 
@@ -3871,6 +3920,8 @@ const (
 func (e ModelGatewayUsageTotalPeriod) Valid() bool {
 	switch e {
 	case AllTime:
+		return true
+	case Range:
 		return true
 	case Today:
 		return true
@@ -10385,9 +10436,13 @@ type ModelGatewayBackendCostCostBasis string
 // ModelGatewayBackendPricing defines model for ModelGatewayBackendPricing.
 type ModelGatewayBackendPricing struct {
 	// BackendVersion 后端报告的版本；读不到时省略
-	BackendVersion *string                      `json:"backend_version,omitempty"`
-	BillingScope   string                       `json:"billing_scope"`
-	Multipliers    []ModelGatewayRateMultiplier `json:"multipliers"`
+	BackendVersion *string `json:"backend_version,omitempty"`
+	BillingScope   string  `json:"billing_scope"`
+
+	// Models 按模型的计费参数（New API），最多 500 个
+	Models          *[]ModelGatewayModelPricing  `json:"models,omitempty"`
+	ModelsTruncated *bool                        `json:"models_truncated,omitempty"`
+	Multipliers     []ModelGatewayRateMultiplier `json:"multipliers"`
 
 	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
 	ObservedAt time.Time                             `json:"observed_at"`
@@ -10414,7 +10469,7 @@ type ModelGatewayBackendQuota struct {
 	ObservedAt time.Time `json:"observed_at"`
 	Remaining  *string   `json:"remaining,omitempty"`
 
-	// Scope 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API）
+	// Scope 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）
 	Scope  ModelGatewayBackendQuotaScope  `json:"scope"`
 	Source ModelGatewayBackendQuotaSource `json:"source"`
 
@@ -10429,7 +10484,7 @@ type ModelGatewayBackendQuota struct {
 // ModelGatewayBackendQuotaKeyStatus defines model for ModelGatewayBackendQuota.KeyStatus.
 type ModelGatewayBackendQuotaKeyStatus string
 
-// ModelGatewayBackendQuotaScope 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API）
+// ModelGatewayBackendQuotaScope 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）
 type ModelGatewayBackendQuotaScope string
 
 // ModelGatewayBackendQuotaSource defines model for ModelGatewayBackendQuota.Source.
@@ -10458,6 +10513,28 @@ type ModelGatewayBackendReportSource string
 // ModelGatewayBackendReportWarnings defines model for ModelGatewayBackendReport.Warnings.
 type ModelGatewayBackendReportWarnings string
 
+// ModelGatewayBackendRoutes defines model for ModelGatewayBackendRoutes.
+type ModelGatewayBackendRoutes struct {
+	// BackendVersion 后端报告的版本；读不到时省略
+	BackendVersion *string                  `json:"backend_version,omitempty"`
+	Groups         []ModelGatewayRouteGroup `json:"groups"`
+
+	// Models 这些分组中启用的模型名，最多 500 个
+	Models          []string `json:"models"`
+	ModelsTruncated *bool    `json:"models_truncated,omitempty"`
+
+	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
+	ObservedAt time.Time                            `json:"observed_at"`
+	Source     ModelGatewayBackendRoutesSource      `json:"source"`
+	Warnings   *[]ModelGatewayBackendRoutesWarnings `json:"warnings,omitempty"`
+}
+
+// ModelGatewayBackendRoutesSource defines model for ModelGatewayBackendRoutes.Source.
+type ModelGatewayBackendRoutesSource string
+
+// ModelGatewayBackendRoutesWarnings defines model for ModelGatewayBackendRoutes.Warnings.
+type ModelGatewayBackendRoutesWarnings string
+
 // ModelGatewayBackendUsage defines model for ModelGatewayBackendUsage.
 type ModelGatewayBackendUsage struct {
 	// BackendVersion 后端报告的版本；读不到时省略
@@ -10467,12 +10544,21 @@ type ModelGatewayBackendUsage struct {
 	Models         []ModelGatewayUsageModel `json:"models"`
 
 	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
-	ObservedAt time.Time                           `json:"observed_at"`
-	Source     ModelGatewayBackendUsageSource      `json:"source"`
-	To         openapi_types.Date                  `json:"to"`
-	Totals     []ModelGatewayUsageTotal            `json:"totals"`
-	Unit       ModelGatewayBackendUsageUnit        `json:"unit"`
-	Warnings   *[]ModelGatewayBackendUsageWarnings `json:"warnings,omitempty"`
+	ObservedAt time.Time `json:"observed_at"`
+
+	// Requests 范围内最近的请求明细（`usage.reconcile`，New API 的消费日志），最多 100 条，最近的在前；后端不提供时省略
+	Requests *[]ModelGatewayUsageRequest `json:"requests,omitempty"`
+
+	// RequestsTruncated 范围内的请求多于返回的条数
+	RequestsTruncated *bool                          `json:"requests_truncated,omitempty"`
+	Source            ModelGatewayBackendUsageSource `json:"source"`
+	To                openapi_types.Date             `json:"to"`
+
+	// TotalTokensOnly 后端的聚合只有 Token 总数（New API）：合计、每日与按模型中的输入 / 输出 / 缓存 Token 为 0 表示未上报
+	TotalTokensOnly *bool                               `json:"total_tokens_only,omitempty"`
+	Totals          []ModelGatewayUsageTotal            `json:"totals"`
+	Unit            ModelGatewayBackendUsageUnit        `json:"unit"`
+	Warnings        *[]ModelGatewayBackendUsageWarnings `json:"warnings,omitempty"`
 }
 
 // ModelGatewayBackendUsageSource defines model for ModelGatewayBackendUsage.Source.
@@ -10539,6 +10625,24 @@ type ModelGatewayExternalQuota struct {
 	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
 	Ok         bool                              `json:"ok"`
 	Quota      *ModelGatewayBackendQuota         `json:"quota,omitempty"`
+	UserQuota  *ModelGatewayBackendQuota         `json:"user_quota,omitempty"`
+
+	// UserQuotaErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	UserQuotaErrorClass *ModelGatewayManagementErrorClass `json:"user_quota_error_class,omitempty"`
+}
+
+// ModelGatewayExternalRoutes defines model for ModelGatewayExternalRoutes.
+type ModelGatewayExternalRoutes struct {
+	CheckedAt time.Time `json:"checked_at"`
+
+	// ErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
+	Ok         bool                              `json:"ok"`
+	Routes     *ModelGatewayBackendRoutes        `json:"routes,omitempty"`
 }
 
 // ModelGatewayExternalUsage defines model for ModelGatewayExternalUsage.
@@ -10569,6 +10673,24 @@ type ModelGatewayManagementScope string
 
 // ModelGatewayManagementTier 管理级别：`inference` 推理凭据读后端的"自身"端点；`self` 后端只授予一个用户的凭据；`dedicated` 全局管理凭据（专属后端）
 type ModelGatewayManagementTier string
+
+// ModelGatewayModelPricing 后端对一个模型的计费参数（十进制字符串，后端原值）
+type ModelGatewayModelPricing struct {
+	// BillingMode `ratio` 按 Token（额度 = Token × 模型倍率，输出另乘补全倍率，再乘分组倍率）；`per_request` 按次价格
+	BillingMode     ModelGatewayModelPricingBillingMode `json:"billing_mode"`
+	CacheRatio      *string                             `json:"cache_ratio,omitempty"`
+	CacheWriteRatio *string                             `json:"cache_write_ratio,omitempty"`
+	CompletionRatio *string                             `json:"completion_ratio,omitempty"`
+
+	// Groups 可用该模型的分组（只含调用者可用的分组）
+	Groups     *[]string `json:"groups,omitempty"`
+	Model      string    `json:"model"`
+	ModelPrice *string   `json:"model_price,omitempty"`
+	ModelRatio *string   `json:"model_ratio,omitempty"`
+}
+
+// ModelGatewayModelPricingBillingMode `ratio` 按 Token（额度 = Token × 模型倍率，输出另乘补全倍率，再乘分组倍率）；`per_request` 按次价格
+type ModelGatewayModelPricingBillingMode string
 
 // ModelGatewayModelSync 连接的模型同步状态或一次同步的结果（不含上游原始响应、地址与凭据）。
 type ModelGatewayModelSync struct {
@@ -10917,12 +11039,24 @@ type ModelGatewayQuotaWindow struct {
 
 // ModelGatewayRateMultiplier defines model for ModelGatewayRateMultiplier.
 type ModelGatewayRateMultiplier struct {
+	// Group 分组倍率所属的后端分组（New API 按分组给出；Sub2API 省略）
+	Group *string                        `json:"group,omitempty"`
 	Kind  ModelGatewayRateMultiplierKind `json:"kind"`
 	Value string                         `json:"value"`
 }
 
 // ModelGatewayRateMultiplierKind defines model for ModelGatewayRateMultiplier.Kind.
 type ModelGatewayRateMultiplierKind string
+
+// ModelGatewayRouteGroup defines model for ModelGatewayRouteGroup.
+type ModelGatewayRouteGroup struct {
+	// Auto 自动分组（按后端规则选择实际分组，没有固定倍率）
+	Auto *bool  `json:"auto,omitempty"`
+	Name string `json:"name"`
+
+	// Ratio 调用者使用该分组的倍率；自动分组省略
+	Ratio *string `json:"ratio,omitempty"`
+}
 
 // ModelGatewaySettings 模型网关的平台设置（D-084）。
 type ModelGatewaySettings struct {
@@ -11093,19 +11227,41 @@ type ModelGatewayUsageModel struct {
 	TotalTokens      int64                      `json:"total_tokens"`
 }
 
-// ModelGatewayUsageTotal defines model for ModelGatewayUsageTotal.
-type ModelGatewayUsageTotal struct {
-	CacheReadTokens  int64                        `json:"cache_read_tokens"`
-	CacheWriteTokens int64                        `json:"cache_write_tokens"`
-	Costs            *[]ModelGatewayBackendCost   `json:"costs,omitempty"`
-	InputTokens      int64                        `json:"input_tokens"`
-	OutputTokens     int64                        `json:"output_tokens"`
-	Period           ModelGatewayUsageTotalPeriod `json:"period"`
-	Requests         int64                        `json:"requests"`
-	TotalTokens      int64                        `json:"total_tokens"`
+// ModelGatewayUsageRequest 后端上报的一条请求（白名单字段；日志正文、IP、用户名等不返回）
+type ModelGatewayUsageRequest struct {
+	CompletionTokens int64     `json:"completion_tokens"`
+	CreatedAt        time.Time `json:"created_at"`
+	Group            *string   `json:"group,omitempty"`
+	IsStream         bool      `json:"is_stream"`
+	Model            *string   `json:"model,omitempty"`
+	PromptTokens     int64     `json:"prompt_tokens"`
+
+	// Quota 扣除的额度（后端原值，单位见 `unit`）
+	Quota *string `json:"quota,omitempty"`
+
+	// RequestId 后端的请求 ID（与 OpenGent 尝试记录的 `backend_trace_id` 相同）
+	RequestId string `json:"request_id"`
+
+	// TokenId 后端推理令牌的 ID
+	TokenId        *int64 `json:"token_id,omitempty"`
+	UseTimeSeconds int64  `json:"use_time_seconds"`
 }
 
-// ModelGatewayUsageTotalPeriod defines model for ModelGatewayUsageTotal.Period.
+// ModelGatewayUsageTotal defines model for ModelGatewayUsageTotal.
+type ModelGatewayUsageTotal struct {
+	CacheReadTokens  int64                      `json:"cache_read_tokens"`
+	CacheWriteTokens int64                      `json:"cache_write_tokens"`
+	Costs            *[]ModelGatewayBackendCost `json:"costs,omitempty"`
+	InputTokens      int64                      `json:"input_tokens"`
+	OutputTokens     int64                      `json:"output_tokens"`
+
+	// Period 今天、全部，或读取范围（`from`–`to`）内的合计
+	Period      ModelGatewayUsageTotalPeriod `json:"period"`
+	Requests    int64                        `json:"requests"`
+	TotalTokens int64                        `json:"total_tokens"`
+}
+
+// ModelGatewayUsageTotalPeriod 今天、全部，或读取范围（`from`–`to`）内的合计
 type ModelGatewayUsageTotalPeriod string
 
 // ModelPrice 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
@@ -15389,6 +15545,12 @@ type GetModelGatewayProviderExternalQuotaParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetModelGatewayProviderExternalRoutesParams defines parameters for GetModelGatewayProviderExternalRoutes.
+type GetModelGatewayProviderExternalRoutesParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetModelGatewayProviderExternalUsageParams defines parameters for GetModelGatewayProviderExternalUsage.
 type GetModelGatewayProviderExternalUsageParams struct {
 	// From 起始日期（UTC，含），默认结束日期前 29 天；不能早于今天之前 89 天
@@ -15396,6 +15558,12 @@ type GetModelGatewayProviderExternalUsageParams struct {
 
 	// To 结束日期（UTC，含），默认今天；不能晚于今天
 	To *openapi_types.Date `form:"to,omitempty" json:"to,omitempty"`
+
+	// RequestId 只看该后端请求 ID 的请求明细（New API 日志的 request_id，即尝试记录的 backend_trace_id）
+	RequestId *string `form:"request_id,omitempty" json:"request_id,omitempty"`
+
+	// TokenName 只看该推理令牌名称的请求明细（New API）
+	TokenName *string `form:"token_name,omitempty" json:"token_name,omitempty"`
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
@@ -19650,9 +19818,10 @@ type ClientInterface interface {
 	// GetModelGatewayProviderExternalPricing 读取后端上报的价格与倍率
 	//
 	// 租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
-	// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
-	// `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
-	// `NOT_FOUND`、`UNAVAILABLE`。
+	// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 需要 `self` 管理级别：PAT 所属用户可见的定价（`GET /api/pricing`）——
+	// 各分组的倍率（`multipliers` 的 `group`）与按模型的计费参数（`models`：按 Token 的模型倍率 / 补全倍率 / 缓存倍率，或按次价格，与可用分组；
+	// 最多 500 个）；描述、图标、标签与计费表达式不返回；定价页对普通用户关闭时为 `unsupported`。其余规则同 `external-quota`。写审计
+	// `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类、倍率数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/external-pricing (the `GetModelGatewayProviderExternalPricing` operationId).
 	GetModelGatewayProviderExternalPricing(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalPricingParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -19660,7 +19829,9 @@ type ClientInterface interface {
 	// GetModelGatewayProviderExternalQuota 读取后端上报的额度
 	//
 	// 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
-	// （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+	// （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
+	// `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
+	// （`GET /v1/usage`，美元）。结果标注
 	// `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
 	// 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
 	// `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -19671,13 +19842,26 @@ type ClientInterface interface {
 	// Corresponds with GET /model-gateway/providers/{provider}/external-quota (the `GetModelGatewayProviderExternalQuota` operationId).
 	GetModelGatewayProviderExternalQuota(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalQuotaParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetModelGatewayProviderExternalRoutes 读取后端的分组与可用模型
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端的分组 / 路由（能力 `routes.read`）：New API 需要 `self` 管理级别——管理 PAT 所属用户可用的分组及其倍率
+	// （`GET /api/user/self/groups`，自动分组没有固定倍率）与这些分组中启用的模型名（`GET /api/user/models`，最多 500 个）；分组描述不返回。只读，
+	// 不改变 OpenGent 的路由组与模型目录。其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
+	// `getModelGatewayProviderExternalRoutes`（参数只有能力、结果分类、分组数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/external-routes (the `GetModelGatewayProviderExternalRoutes` operationId).
+	GetModelGatewayProviderExternalRoutes(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalRoutesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetModelGatewayProviderExternalUsage 读取后端上报的用量
 	//
 	// 租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
-	// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
-	// `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
-	// 只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
-	// `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 需要 `self` 管理级别（普通用户的
+	// PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
+	// 100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与 OpenGent
+	// 尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
+	// `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+	// `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
+	// 结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/external-usage (the `GetModelGatewayProviderExternalUsage` operationId).
 	GetModelGatewayProviderExternalUsage(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -26695,9 +26879,10 @@ func (c *Client) GetModelGatewayProviderCapabilities(ctx context.Context, provid
 // GetModelGatewayProviderExternalPricing 读取后端上报的价格与倍率
 //
 // 租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
-// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
-// `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
-// `NOT_FOUND`、`UNAVAILABLE`。
+// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 需要 `self` 管理级别：PAT 所属用户可见的定价（`GET /api/pricing`）——
+// 各分组的倍率（`multipliers` 的 `group`）与按模型的计费参数（`models`：按 Token 的模型倍率 / 补全倍率 / 缓存倍率，或按次价格，与可用分组；
+// 最多 500 个）；描述、图标、标签与计费表达式不返回；定价页对普通用户关闭时为 `unsupported`。其余规则同 `external-quota`。写审计
+// `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类、倍率数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 //
 // Corresponds with GET /model-gateway/providers/{provider}/external-pricing (the `GetModelGatewayProviderExternalPricing` operationId).
 func (c *Client) GetModelGatewayProviderExternalPricing(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalPricingParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -26715,7 +26900,9 @@ func (c *Client) GetModelGatewayProviderExternalPricing(ctx context.Context, pro
 // GetModelGatewayProviderExternalQuota 读取后端上报的额度
 //
 // 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
-// （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+// （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
+// `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
+// （`GET /v1/usage`，美元）。结果标注
 // `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
 // 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
 // `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -26736,13 +26923,36 @@ func (c *Client) GetModelGatewayProviderExternalQuota(ctx context.Context, provi
 	return c.Client.Do(req)
 }
 
+// GetModelGatewayProviderExternalRoutes 读取后端的分组与可用模型
+//
+// 租户管理员。经 Gateway 实时读取外部后端的分组 / 路由（能力 `routes.read`）：New API 需要 `self` 管理级别——管理 PAT 所属用户可用的分组及其倍率
+// （`GET /api/user/self/groups`，自动分组没有固定倍率）与这些分组中启用的模型名（`GET /api/user/models`，最多 500 个）；分组描述不返回。只读，
+// 不改变 OpenGent 的路由组与模型目录。其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
+// `getModelGatewayProviderExternalRoutes`（参数只有能力、结果分类、分组数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/external-routes (the `GetModelGatewayProviderExternalRoutes` operationId).
+func (c *Client) GetModelGatewayProviderExternalRoutes(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalRoutesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayProviderExternalRoutesRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetModelGatewayProviderExternalUsage 读取后端上报的用量
 //
 // 租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
-// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
-// `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
-// 只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
-// `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 需要 `self` 管理级别（普通用户的
+// PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
+// 100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与 OpenGent
+// 尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
+// `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+// `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
+// 结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 //
 // Corresponds with GET /model-gateway/providers/{provider}/external-usage (the `GetModelGatewayProviderExternalUsage` operationId).
 func (c *Client) GetModelGatewayProviderExternalUsage(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -41769,6 +41979,53 @@ func NewGetModelGatewayProviderExternalQuotaRequest(server string, provider Mode
 	return req, nil
 }
 
+// NewGetModelGatewayProviderExternalRoutesRequest constructs an http.Request for the GetModelGatewayProviderExternalRoutes method
+func NewGetModelGatewayProviderExternalRoutesRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalRoutesParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/external-routes", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetModelGatewayProviderExternalUsageRequest constructs an http.Request for the GetModelGatewayProviderExternalUsage method
 func NewGetModelGatewayProviderExternalUsageRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalUsageParams) (*http.Request, error) {
 	var err error
@@ -41819,6 +42076,30 @@ func NewGetModelGatewayProviderExternalUsageRequest(server string, provider Mode
 		if params.To != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.RequestId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "request_id", *params.RequestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.TokenName != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "token_name", *params.TokenName, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -55345,9 +55626,10 @@ type ClientWithResponsesInterface interface {
 	// GetModelGatewayProviderExternalPricingWithResponse 读取后端上报的价格与倍率
 	//
 	// 租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
-	// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
-	// `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
-	// `NOT_FOUND`、`UNAVAILABLE`。
+	// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 需要 `self` 管理级别：PAT 所属用户可见的定价（`GET /api/pricing`）——
+	// 各分组的倍率（`multipliers` 的 `group`）与按模型的计费参数（`models`：按 Token 的模型倍率 / 补全倍率 / 缓存倍率，或按次价格，与可用分组；
+	// 最多 500 个）；描述、图标、标签与计费表达式不返回；定价页对普通用户关闭时为 `unsupported`。其余规则同 `external-quota`。写审计
+	// `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类、倍率数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -55357,7 +55639,9 @@ type ClientWithResponsesInterface interface {
 	// GetModelGatewayProviderExternalQuotaWithResponse 读取后端上报的额度
 	//
 	// 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
-	// （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+	// （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
+	// `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
+	// （`GET /v1/usage`，美元）。结果标注
 	// `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
 	// 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
 	// `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -55370,13 +55654,28 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /model-gateway/providers/{provider}/external-quota (the `GetModelGatewayProviderExternalQuota` operationId).
 	GetModelGatewayProviderExternalQuotaWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalQuotaParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalQuotaResp, error)
 
+	// GetModelGatewayProviderExternalRoutesWithResponse 读取后端的分组与可用模型
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端的分组 / 路由（能力 `routes.read`）：New API 需要 `self` 管理级别——管理 PAT 所属用户可用的分组及其倍率
+	// （`GET /api/user/self/groups`，自动分组没有固定倍率）与这些分组中启用的模型名（`GET /api/user/models`，最多 500 个）；分组描述不返回。只读，
+	// 不改变 OpenGent 的路由组与模型目录。其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
+	// `getModelGatewayProviderExternalRoutes`（参数只有能力、结果分类、分组数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/external-routes (the `GetModelGatewayProviderExternalRoutes` operationId).
+	GetModelGatewayProviderExternalRoutesWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalRoutesParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalRoutesResp, error)
+
 	// GetModelGatewayProviderExternalUsageWithResponse 读取后端上报的用量
 	//
 	// 租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
-	// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
-	// `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
-	// 只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
-	// `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 需要 `self` 管理级别（普通用户的
+	// PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
+	// 100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与 OpenGent
+	// 尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
+	// `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+	// `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
+	// 结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -69097,6 +69396,75 @@ func (r GetModelGatewayProviderExternalQuotaResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetModelGatewayProviderExternalQuotaResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelGatewayProviderExternalRoutesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayExternalRoutes
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayProviderExternalRoutesResp) GetJSON200() *ModelGatewayExternalRoutes {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayProviderExternalRoutesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayProviderExternalRoutesResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayProviderExternalRoutesResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetModelGatewayProviderExternalRoutesResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayProviderExternalRoutesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayProviderExternalRoutesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayProviderExternalRoutesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayProviderExternalRoutesResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -85336,9 +85704,10 @@ func (c *ClientWithResponses) GetModelGatewayProviderCapabilitiesWithResponse(ct
 // GetModelGatewayProviderExternalPricingWithResponse 读取后端上报的价格与倍率
 //
 // 租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
-// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
-// `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
-// `NOT_FOUND`、`UNAVAILABLE`。
+// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 需要 `self` 管理级别：PAT 所属用户可见的定价（`GET /api/pricing`）——
+// 各分组的倍率（`multipliers` 的 `group`）与按模型的计费参数（`models`：按 Token 的模型倍率 / 补全倍率 / 缓存倍率，或按次价格，与可用分组；
+// 最多 500 个）；描述、图标、标签与计费表达式不返回；定价页对普通用户关闭时为 `unsupported`。其余规则同 `external-quota`。写审计
+// `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类、倍率数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -85354,7 +85723,9 @@ func (c *ClientWithResponses) GetModelGatewayProviderExternalPricingWithResponse
 // GetModelGatewayProviderExternalQuotaWithResponse 读取后端上报的额度
 //
 // 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
-// （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+// （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
+// `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
+// （`GET /v1/usage`，美元）。结果标注
 // `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
 // 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
 // `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -85373,13 +85744,34 @@ func (c *ClientWithResponses) GetModelGatewayProviderExternalQuotaWithResponse(c
 	return ParseGetModelGatewayProviderExternalQuotaResp(rsp)
 }
 
+// GetModelGatewayProviderExternalRoutesWithResponse 读取后端的分组与可用模型
+//
+// 租户管理员。经 Gateway 实时读取外部后端的分组 / 路由（能力 `routes.read`）：New API 需要 `self` 管理级别——管理 PAT 所属用户可用的分组及其倍率
+// （`GET /api/user/self/groups`，自动分组没有固定倍率）与这些分组中启用的模型名（`GET /api/user/models`，最多 500 个）；分组描述不返回。只读，
+// 不改变 OpenGent 的路由组与模型目录。其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
+// `getModelGatewayProviderExternalRoutes`（参数只有能力、结果分类、分组数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/external-routes (the `GetModelGatewayProviderExternalRoutes` operationId).
+func (c *ClientWithResponses) GetModelGatewayProviderExternalRoutesWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalRoutesParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalRoutesResp, error) {
+	rsp, err := c.GetModelGatewayProviderExternalRoutes(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayProviderExternalRoutesResp(rsp)
+}
+
 // GetModelGatewayProviderExternalUsageWithResponse 读取后端上报的用量
 //
 // 租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
-// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
-// `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
-// 只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
-// `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 需要 `self` 管理级别（普通用户的
+// PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
+// 100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与 OpenGent
+// 尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
+// `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+// `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
+// 结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -98140,6 +98532,60 @@ func ParseGetModelGatewayProviderExternalQuotaResp(rsp *http.Response) (*GetMode
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ModelGatewayExternalQuota
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelGatewayProviderExternalRoutesResp parses an HTTP response from a GetModelGatewayProviderExternalRoutesWithResponse call
+func ParseGetModelGatewayProviderExternalRoutesResp(rsp *http.Response) (*GetModelGatewayProviderExternalRoutesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayProviderExternalRoutesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayExternalRoutes
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

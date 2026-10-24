@@ -32,6 +32,9 @@ export type ExternalUsage = components["schemas"]["ModelGatewayExternalUsage"];
 export type ExternalPricing = components["schemas"]["ModelGatewayExternalPricing"];
 export type ManagementErrorClass = components["schemas"]["ModelGatewayManagementErrorClass"];
 export type BackendCost = components["schemas"]["ModelGatewayBackendCost"];
+export type ExternalRoutes = components["schemas"]["ModelGatewayExternalRoutes"];
+export type UsageRequest = components["schemas"]["ModelGatewayUsageRequest"];
+export type ModelPricing = components["schemas"]["ModelGatewayModelPricing"];
 export type ManagementScope = components["schemas"]["ModelGatewayManagementScope"];
 export type ManagementProbeResult = components["schemas"]["ModelGatewayManagementProbeResult"];
 
@@ -84,7 +87,7 @@ export const modelGatewayKeys = {
   capabilities: (tenant: string, id: string) =>
     [...modelGatewayKeys.provider(tenant, id), "capabilities"] as const,
   /** 后端上报的额度 / 用量 / 倍率（实时读取，不缓存在服务端）。 */
-  external: (tenant: string, id: string, kind: "quota" | "usage" | "pricing") =>
+  external: (tenant: string, id: string, kind: "quota" | "usage" | "pricing" | "routes") =>
     [...modelGatewayKeys.provider(tenant, id), "external", kind] as const,
   /** 插件目录（平台允许 / 禁止与本租户的启用状态）。 */
   plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
@@ -141,10 +144,22 @@ export const externalQuotaQuery = (tenant: string, id: string) =>
     ...externalReadOptions,
   });
 
-export const externalUsageQuery = (tenant: string, id: string) =>
+/** 后端用量；requestId 筛选请求明细（New API 的 request_id，即尝试记录的 backend_trace_id）。 */
+export const externalUsageQuery = (tenant: string, id: string, requestId = "") =>
   queryOptions({
-    queryKey: modelGatewayKeys.external(tenant, id, "usage"),
-    queryFn: () => api.modelGateway.getProviderExternalUsage({ path: { provider: id } }),
+    queryKey: [...modelGatewayKeys.external(tenant, id, "usage"), requestId],
+    queryFn: () =>
+      api.modelGateway.getProviderExternalUsage({
+        path: { provider: id },
+        query: requestId ? { request_id: requestId } : {},
+      }),
+    ...externalReadOptions,
+  });
+
+export const externalRoutesQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.external(tenant, id, "routes"),
+    queryFn: () => api.modelGateway.getProviderExternalRoutes({ path: { provider: id } }),
     ...externalReadOptions,
   });
 

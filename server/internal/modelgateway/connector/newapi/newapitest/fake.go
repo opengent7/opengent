@@ -17,6 +17,10 @@
 //     令牌读自己的额度。中间件按 TokenAuth 的方式截取令牌（去掉 Bearer 与 `sk-`，按 `-` 截取第一段），不存在或被停用 401
 //     `{"success":false,"message"}`；controller 再按 `Bearer <key>` 只去掉 `sk-` 查令牌（不按 `-` 截取），带渠道后缀的令牌在这里
 //     查不到，回 200 `{"success":false,"message"}`。回复中的令牌名称与模型限制带 SECRET_ 标记（connector 必须丢弃）。
+//   - self 级别（PR E.3 / E.4）：GET /api/user/self、/api/data/self、/api/log/self、/api/user/self/groups、/api/user/models 与
+//     /api/pricing 按 middleware/auth.go 的 PAT 规则鉴权（Authorization: Bearer nap_…，无效 / 过期 PAT 与停用用户 401，缺少路由的 scope
+//     403 ACCESS_TOKEN_SCOPE_DENIED，scope 取自 middleware/access_token_routes.go），按 PAT 所属用户过滤；回复带上 handler 的全部字段
+//     （邮箱、日志 content / other / ip、分组描述、模型描述等带 SECRET_ 标记，connector 必须丢弃）。
 //   - 其余 /api/*（管理面，PAT 或控制台会话 + New-Api-User）：只接受 Options.ManagementKey；用来断言 connector 从不调用它们。
 //   - 每个回复都带 X-New-Api-Version（Options.Version，默认 v1.0.0-rc.44）。
 //   - 错误与流内失败用 Fail 按模型注入（Failure 构造函数），或首字节后中断 / 停住。
@@ -33,6 +37,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -151,6 +156,49 @@ type Options struct {
 	// Users 是后端用户（按 ID），PATs 是个人访问令牌（nap_…，按令牌原值）：self 级别的端点只接受 PATs 中的令牌。
 	Users map[int]User
 	PATs  map[string]PAT
+	// Logs 是日志表（GET /api/log/self 按 PAT 所属用户过滤），QuotaData 是按小时的聚合（GET /api/data/self）。
+	Logs      []LogEntry
+	QuotaData []QuotaRow
+	// Groups 是普通用户可用的分组与倍率（GET /api/user/self/groups），GroupModels 是这些分组中启用的模型（GET /api/user/models）。
+	Groups      map[string]GroupRatio
+	GroupModels []string
+	// Pricing 是 GET /api/pricing 的模型；PricingDisabled 时定价模块关闭（非 root 403）。
+	Pricing         []PricedModel
+	PricingDisabled bool
+}
+
+// LogEntry 是日志表的一行（model.Log）。Type 2 为消费日志。
+type LogEntry struct {
+	UserID                                                  int
+	RequestID                                               string
+	CreatedAt                                               int64
+	Type                                                    int
+	Model, Group, TokenName                                 string
+	TokenID, PromptTokens, CompletionTokens, Quota, UseTime int64
+	Stream                                                  bool
+}
+
+// QuotaRow 是 quota_data 的一行（按小时、按模型）。
+type QuotaRow struct {
+	UserID                  int
+	Model                   string
+	CreatedAt               int64
+	Count, Quota, TokenUsed int64
+}
+
+// GroupRatio 是一个分组对用户的倍率；Auto 为自动分组（ratio 为 "auto"）。
+type GroupRatio struct {
+	Ratio float64
+	Auto  bool
+}
+
+// PricedModel 是定价页的一个模型（model.Pricing）。QuotaType 0 按 Token 倍率，1 按次价格。
+type PricedModel struct {
+	Model                                   string
+	QuotaType                               int
+	ModelRatio, CompletionRatio, ModelPrice float64
+	CacheRatio                              *float64
+	Groups                                  []string
 }
 
 // User 是后端用户。Email、AffCode、DisplayName 带 SECRET_ 标记时用来断言 connector 丢弃它们。
@@ -177,8 +225,22 @@ type PAT struct {
 
 // patRoutes 是 self 级别端点需要的 PAT scope（middleware/access_token_routes.go；空串为任何有效 PAT，accessTokenAnyRule）。
 var patRoutes = map[string]string{
-	"GET " + SelfPath: "profile:read",
+	"GET " + SelfPath:       "profile:read",
+	"GET " + DataSelfPath:   "usage:read",
+	"GET " + LogSelfPath:    "usage:read",
+	"GET " + GroupsPath:     "profile:read",
+	"GET " + UserModelsPath: "profile:read",
+	"GET " + PricingPath:    "",
 }
+
+// self 级别的其他端点。
+const (
+	DataSelfPath   = "/api/data/self"
+	LogSelfPath    = "/api/log/self"
+	GroupsPath     = "/api/user/self/groups"
+	UserModelsPath = "/api/user/models"
+	PricingPath    = "/api/pricing"
+)
 
 // SelfPath 是 PAT 所属用户的资料端点。
 const SelfPath = "/api/user/self"
@@ -457,6 +519,16 @@ func (s *Server) management(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case SelfPath:
 			s.self(w, id, u)
+		case DataSelfPath:
+			s.dataSelf(w, r, id, u)
+		case LogSelfPath:
+			s.logSelf(w, r, id, u)
+		case GroupsPath:
+			s.groups(w)
+		case UserModelsPath:
+			writeData(w, s.opt.GroupModels)
+		case PricingPath:
+			s.pricing(w, u)
 		}
 		return
 	}
@@ -597,4 +669,119 @@ func writeJSON(w http.ResponseWriter, status int, body string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = io.WriteString(w, body)
+}
+
+// writeData writes `{"success":true,"message":"","data":…}` (common.ApiSuccess).
+func writeData(w http.ResponseWriter, data any) {
+	if data == nil {
+		data = []any{}
+	}
+	b, _ := json.Marshal(map[string]any{"success": true, "message": "", "data": data})
+	writeJSON(w, http.StatusOK, string(b))
+}
+
+func queryInt(r *http.Request, k string) int64 {
+	v, _ := strconv.ParseInt(r.URL.Query().Get(k), 10, 64)
+	return v
+}
+
+// dataSelf follows GetUserQuotaDates (GetQuotaDataByUserId): the user's rows in [start, end] grouped by model
+// and hour, with the username.
+func (s *Server) dataSelf(w http.ResponseWriter, r *http.Request, id int, u User) {
+	start, end := queryInt(r, "start_timestamp"), queryInt(r, "end_timestamp")
+	out := []map[string]any{}
+	for _, q := range s.opt.QuotaData {
+		if q.UserID != id || q.CreatedAt < start || q.CreatedAt > end {
+			continue
+		}
+		out = append(out, map[string]any{
+			"id": 0, "user_id": id, "username": u.Username, "model_name": q.Model, "created_at": q.CreatedAt,
+			"use_group": "", "token_id": 0, "channel_id": 0, "node_name": "", "token_used": q.TokenUsed, "count": q.Count, "quota": q.Quota,
+		})
+	}
+	writeData(w, out)
+}
+
+// logSelf follows GetUserLogs: the user's logs filtered by type, time range, request_id and token_name, newest
+// first, paginated (page_size at most 100), with display IDs and every column a log row has (content, other, ip,
+// username… carry SECRET_ markers).
+func (s *Server) logSelf(w http.ResponseWriter, r *http.Request, id int, u User) {
+	q := r.URL.Query()
+	typ, start, end := queryInt(r, "type"), queryInt(r, "start_timestamp"), queryInt(r, "end_timestamp")
+	page, size := max(queryInt(r, "p"), 1), queryInt(r, "page_size")
+	if size <= 0 {
+		size = 10
+	}
+	size = min(size, 100)
+	var match []LogEntry
+	for _, l := range s.opt.Logs {
+		if l.UserID != id || (typ != 0 && int64(l.Type) != typ) || (start != 0 && l.CreatedAt < start) || (end != 0 && l.CreatedAt > end) ||
+			(q.Get("request_id") != "" && l.RequestID != q.Get("request_id")) || (q.Get("token_name") != "" && l.TokenName != q.Get("token_name")) {
+			continue
+		}
+		match = append(match, l)
+	}
+	slices.SortStableFunc(match, func(a, b LogEntry) int { return int(b.CreatedAt - a.CreatedAt) })
+	from := min(int((page-1)*size), len(match))
+	to := min(from+int(size), len(match))
+	items := []map[string]any{}
+	for i, l := range match[from:to] {
+		items = append(items, map[string]any{
+			"id": from + i + 1, "user_id": id, "created_at": l.CreatedAt, "type": l.Type,
+			"content": "SECRET_LOG_CONTENT model ratio 2.5", "username": u.Username, "token_name": l.TokenName,
+			"model_name": l.Model, "quota": l.Quota, "prompt_tokens": l.PromptTokens, "completion_tokens": l.CompletionTokens,
+			"use_time": l.UseTime, "is_stream": l.Stream, "channel": 3, "channel_name": "", "token_id": l.TokenID, "group": l.Group,
+			"ip": "SECRET_IP", "request_id": l.RequestID, "upstream_request_id": "SECRET_UPSTREAM_REQUEST_ID",
+			"other": `{"SECRET_OTHER":"admin_info"}`,
+		})
+	}
+	writeData(w, map[string]any{"page": page, "page_size": size, "total": len(match), "items": items})
+}
+
+// groups follows GetUserGroups: usable groups with the user's ratio (a number, or "auto") and a description.
+func (s *Server) groups(w http.ResponseWriter) {
+	out := map[string]any{}
+	for name, g := range s.opt.Groups {
+		var ratio any = g.Ratio
+		if g.Auto {
+			ratio = "auto"
+		}
+		out[name] = map[string]any{"ratio": ratio, "desc": "SECRET_GROUP_DESC " + name}
+	}
+	writeData(w, out)
+}
+
+// pricing follows GetPricing (HeaderNavModuleAuth("pricing")): with the module off a non-root caller gets 403;
+// otherwise the models with their ratios or prices, vendors, group ratios and usable groups.
+func (s *Server) pricing(w http.ResponseWriter, u User) {
+	if s.opt.PricingDisabled && u.Role < 100 {
+		writeJSON(w, http.StatusForbidden, `{"success":false,"message":"pricing is disabled"}`)
+		return
+	}
+	data := []map[string]any{}
+	ratios := map[string]float64{}
+	usable := map[string]string{}
+	for name, g := range s.opt.Groups {
+		if !g.Auto {
+			ratios[name] = g.Ratio
+		}
+		usable[name] = "SECRET_USABLE_GROUP_DESC"
+	}
+	for _, m := range s.opt.Pricing {
+		e := map[string]any{
+			"model_name": m.Model, "description": "SECRET_MODEL_DESCRIPTION", "icon": "SECRET_ICON", "tags": "SECRET_TAGS", "vendor_id": 1,
+			"quota_type": m.QuotaType, "model_ratio": m.ModelRatio, "model_price": m.ModelPrice, "owner_by": "SECRET_OWNER",
+			"completion_ratio": m.CompletionRatio, "enable_groups": m.Groups, "supported_endpoint_types": []string{"openai"},
+			"billing_expr": "SECRET_BILLING_EXPR",
+		}
+		if m.CacheRatio != nil {
+			e["cache_ratio"] = *m.CacheRatio
+		}
+		data = append(data, e)
+	}
+	b, _ := json.Marshal(map[string]any{
+		"success": true, "data": data, "vendors": []map[string]any{{"id": 1, "name": "SECRET_VENDOR"}}, "group_ratio": ratios,
+		"usable_group": usable, "supported_endpoint": map[string]any{}, "auto_groups": []string{}, "pricing_version": "a42d372ccf0b5dd13ecf71203521f9d2",
+	})
+	writeJSON(w, http.StatusOK, string(b))
 }

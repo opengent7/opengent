@@ -167,6 +167,7 @@ from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
 from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnectionTestResult
 from ._gen.models.model_gateway_external_pricing import ModelGatewayExternalPricing
 from ._gen.models.model_gateway_external_quota import ModelGatewayExternalQuota
+from ._gen.models.model_gateway_external_routes import ModelGatewayExternalRoutes
 from ._gen.models.model_gateway_external_usage import ModelGatewayExternalUsage
 from ._gen.models.model_gateway_model_sync import ModelGatewayModelSync
 from ._gen.models.model_gateway_platform_plugin import ModelGatewayPlatformPlugin
@@ -956,6 +957,10 @@ from ._gen.api.model_gateway.get_model_gateway_provider_external_pricing import 
 from ._gen.api.model_gateway.get_model_gateway_provider_external_quota import (
     sync_detailed as _get_model_gateway_provider_external_quota_sync,
     asyncio_detailed as _get_model_gateway_provider_external_quota_async,
+)
+from ._gen.api.model_gateway.get_model_gateway_provider_external_routes import (
+    sync_detailed as _get_model_gateway_provider_external_routes_sync,
+    asyncio_detailed as _get_model_gateway_provider_external_routes_async,
 )
 from ._gen.api.model_gateway.get_model_gateway_provider_external_usage import (
     sync_detailed as _get_model_gateway_provider_external_usage_sync,
@@ -3481,13 +3486,33 @@ class ModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    def get_provider_external_routes(self, provider: str) -> ModelGatewayExternalRoutes:
+        """getModelGatewayProviderExternalRoutes（GET /model-gateway/providers/{provider}/external-routes）。"""
+        return _ok(
+            _get_model_gateway_provider_external_routes_sync(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def get_provider_external_usage(
-        self, provider: str, *, from_: Union[Unset, datetime.date] = UNSET, to: Union[Unset, datetime.date] = UNSET
+        self,
+        provider: str,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        request_id: Union[Unset, str] = UNSET,
+        token_name: Union[Unset, str] = UNSET,
     ) -> ModelGatewayExternalUsage:
         """getModelGatewayProviderExternalUsage（GET /model-gateway/providers/{provider}/external-usage）。"""
         return _ok(
             _get_model_gateway_provider_external_usage_sync(
-                provider, client=self._c._raw, from_=from_, to=to, x_open_gent_tenant=self._c._tenant_value()
+                provider,
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                request_id=request_id,
+                token_name=token_name,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -6990,13 +7015,33 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_provider_external_routes(self, provider: str) -> ModelGatewayExternalRoutes:
+        """getModelGatewayProviderExternalRoutes（GET /model-gateway/providers/{provider}/external-routes）。"""
+        return _ok(
+            await _get_model_gateway_provider_external_routes_async(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_provider_external_usage(
-        self, provider: str, *, from_: Union[Unset, datetime.date] = UNSET, to: Union[Unset, datetime.date] = UNSET
+        self,
+        provider: str,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        request_id: Union[Unset, str] = UNSET,
+        token_name: Union[Unset, str] = UNSET,
     ) -> ModelGatewayExternalUsage:
         """getModelGatewayProviderExternalUsage（GET /model-gateway/providers/{provider}/external-usage）。"""
         return _ok(
             await _get_model_gateway_provider_external_usage_async(
-                provider, client=self._c._raw, from_=from_, to=to, x_open_gent_tenant=self._c._tenant_value()
+                provider,
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                request_id=request_id,
+                token_name=token_name,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -8829,6 +8874,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewayProviderExternalQuota": ("GET", "/model-gateway/providers/{provider}/external-quota"),
     "getModelGatewayProviderExternalUsage": ("GET", "/model-gateway/providers/{provider}/external-usage"),
     "getModelGatewayProviderExternalPricing": ("GET", "/model-gateway/providers/{provider}/external-pricing"),
+    "getModelGatewayProviderExternalRoutes": ("GET", "/model-gateway/providers/{provider}/external-routes"),
     "syncModelGatewayProviderModels": ("POST", "/model-gateway/providers/{provider}:sync-models"),
     "getModelGatewayProviderModelSync": ("GET", "/model-gateway/providers/{provider}/model-sync"),
     "listModelGatewayAccounts": ("GET", "/model-gateway/providers/{provider}/accounts"),

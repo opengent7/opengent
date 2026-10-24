@@ -43,12 +43,19 @@ class ModelGatewayExternalQuota:
                 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
                 后端前置条件未满足（如 Sub2API 合规确认）。
             quota (Union[Unset, ModelGatewayBackendQuota]):
+            user_quota (Union[Unset, ModelGatewayBackendQuota]):
+            user_quota_error_class (Union[Unset, ModelGatewayManagementErrorClass]):
+                管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+                凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+                后端前置条件未满足（如 Sub2API 合规确认）。
      """
 
     ok: bool
     checked_at: datetime.datetime
     error_class: Union[Unset, ModelGatewayManagementErrorClass] = UNSET
     quota: Union[Unset, 'ModelGatewayBackendQuota'] = UNSET
+    user_quota: Union[Unset, 'ModelGatewayBackendQuota'] = UNSET
+    user_quota_error_class: Union[Unset, ModelGatewayManagementErrorClass] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -70,6 +77,15 @@ class ModelGatewayExternalQuota:
         if not isinstance(self.quota, Unset):
             quota = self.quota.to_dict()
 
+        user_quota: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.user_quota, Unset):
+            user_quota = self.user_quota.to_dict()
+
+        user_quota_error_class: Union[Unset, str] = UNSET
+        if not isinstance(self.user_quota_error_class, Unset):
+            user_quota_error_class = self.user_quota_error_class.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -81,6 +97,10 @@ class ModelGatewayExternalQuota:
             field_dict["error_class"] = error_class
         if quota is not UNSET:
             field_dict["quota"] = quota
+        if user_quota is not UNSET:
+            field_dict["user_quota"] = user_quota
+        if user_quota_error_class is not UNSET:
+            field_dict["user_quota_error_class"] = user_quota_error_class
 
         return field_dict
 
@@ -117,11 +137,33 @@ class ModelGatewayExternalQuota:
 
 
 
+        _user_quota = d.pop("user_quota", UNSET)
+        user_quota: Union[Unset, ModelGatewayBackendQuota]
+        if isinstance(_user_quota,  Unset):
+            user_quota = UNSET
+        else:
+            user_quota = ModelGatewayBackendQuota.from_dict(_user_quota)
+
+
+
+
+        _user_quota_error_class = d.pop("user_quota_error_class", UNSET)
+        user_quota_error_class: Union[Unset, ModelGatewayManagementErrorClass]
+        if isinstance(_user_quota_error_class,  Unset):
+            user_quota_error_class = UNSET
+        else:
+            user_quota_error_class = ModelGatewayManagementErrorClass(_user_quota_error_class)
+
+
+
+
         model_gateway_external_quota = cls(
             ok=ok,
             checked_at=checked_at,
             error_class=error_class,
             quota=quota,
+            user_quota=user_quota,
+            user_quota_error_class=user_quota_error_class,
         )
 
 
