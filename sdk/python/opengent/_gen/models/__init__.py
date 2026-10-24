@@ -382,7 +382,11 @@ from .model_gateway_account import ModelGatewayAccount
 from .model_gateway_account_auth_kind import ModelGatewayAccountAuthKind
 from .model_gateway_account_limits import ModelGatewayAccountLimits
 from .model_gateway_account_list import ModelGatewayAccountList
+from .model_gateway_account_quota import ModelGatewayAccountQuota
 from .model_gateway_account_status import ModelGatewayAccountStatus
+from .model_gateway_backend_account import ModelGatewayBackendAccount
+from .model_gateway_backend_account_status import ModelGatewayBackendAccountStatus
+from .model_gateway_backend_accounts import ModelGatewayBackendAccounts
 from .model_gateway_backend_cost import ModelGatewayBackendCost
 from .model_gateway_backend_cost_cost_basis import ModelGatewayBackendCostCostBasis
 from .model_gateway_backend_pricing import ModelGatewayBackendPricing
@@ -403,6 +407,7 @@ from .model_gateway_connection_test_result_error_class import (
     ModelGatewayConnectionTestResultErrorClass,
 )
 from .model_gateway_endpoints import ModelGatewayEndpoints
+from .model_gateway_external_accounts import ModelGatewayExternalAccounts
 from .model_gateway_external_pricing import ModelGatewayExternalPricing
 from .model_gateway_external_quota import ModelGatewayExternalQuota
 from .model_gateway_external_routes import ModelGatewayExternalRoutes
@@ -415,6 +420,7 @@ from .model_gateway_model_pricing import ModelGatewayModelPricing
 from .model_gateway_model_pricing_billing_mode import (
     ModelGatewayModelPricingBillingMode,
 )
+from .model_gateway_model_quota import ModelGatewayModelQuota
 from .model_gateway_model_sync import ModelGatewayModelSync
 from .model_gateway_model_sync_auto_disable_skipped import (
     ModelGatewayModelSyncAutoDisableSkipped,
@@ -437,6 +443,9 @@ from .model_gateway_plugin_capability import ModelGatewayPluginCapability
 from .model_gateway_plugin_capability_reason import ModelGatewayPluginCapabilityReason
 from .model_gateway_plugin_capability_status import ModelGatewayPluginCapabilityStatus
 from .model_gateway_plugin_compatibility import ModelGatewayPluginCompatibility
+from .model_gateway_plugin_dedicated_management_request import (
+    ModelGatewayPluginDedicatedManagementRequest,
+)
 from .model_gateway_plugin_known_issue import ModelGatewayPluginKnownIssue
 from .model_gateway_plugin_locked_version import ModelGatewayPluginLockedVersion
 from .model_gateway_plugin_manifest import ModelGatewayPluginManifest
@@ -484,6 +493,7 @@ from .model_gateway_provider_status import ModelGatewayProviderStatus
 from .model_gateway_provider_upstream_provider import (
     ModelGatewayProviderUpstreamProvider,
 )
+from .model_gateway_quota_signal import ModelGatewayQuotaSignal
 from .model_gateway_quota_window import ModelGatewayQuotaWindow
 from .model_gateway_rate_multiplier import ModelGatewayRateMultiplier
 from .model_gateway_rate_multiplier_kind import ModelGatewayRateMultiplierKind
@@ -1259,7 +1269,11 @@ __all__ = (
     "ModelGatewayAccountAuthKind",
     "ModelGatewayAccountLimits",
     "ModelGatewayAccountList",
+    "ModelGatewayAccountQuota",
     "ModelGatewayAccountStatus",
+    "ModelGatewayBackendAccount",
+    "ModelGatewayBackendAccounts",
+    "ModelGatewayBackendAccountStatus",
     "ModelGatewayBackendCost",
     "ModelGatewayBackendCostCostBasis",
     "ModelGatewayBackendPricing",
@@ -1276,6 +1290,7 @@ __all__ = (
     "ModelGatewayConnectionTestResult",
     "ModelGatewayConnectionTestResultErrorClass",
     "ModelGatewayEndpoints",
+    "ModelGatewayExternalAccounts",
     "ModelGatewayExternalPricing",
     "ModelGatewayExternalQuota",
     "ModelGatewayExternalRoutes",
@@ -1286,6 +1301,7 @@ __all__ = (
     "ModelGatewayManagementTier",
     "ModelGatewayModelPricing",
     "ModelGatewayModelPricingBillingMode",
+    "ModelGatewayModelQuota",
     "ModelGatewayModelSync",
     "ModelGatewayModelSyncAutoDisableSkipped",
     "ModelGatewayModelSyncModelSync",
@@ -1300,6 +1316,7 @@ __all__ = (
     "ModelGatewayPluginCapabilityReason",
     "ModelGatewayPluginCapabilityStatus",
     "ModelGatewayPluginCompatibility",
+    "ModelGatewayPluginDedicatedManagementRequest",
     "ModelGatewayPluginKnownIssue",
     "ModelGatewayPluginLockedVersion",
     "ModelGatewayPluginManifest",
@@ -1325,6 +1342,7 @@ __all__ = (
     "ModelGatewayProviderProviderKind",
     "ModelGatewayProviderStatus",
     "ModelGatewayProviderUpstreamProvider",
+    "ModelGatewayQuotaSignal",
     "ModelGatewayQuotaWindow",
     "ModelGatewayRateMultiplier",
     "ModelGatewayRateMultiplierKind",

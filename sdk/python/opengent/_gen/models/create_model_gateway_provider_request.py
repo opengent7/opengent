@@ -60,8 +60,14 @@ class CreateModelGatewayProviderRequest:
             management_scope (Union[Unset, CreateModelGatewayProviderRequestManagementScope]): 管理凭据申请的级别（plan
                 §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
                 （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
-                经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
-                按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+                经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 是后端的全局管理凭据（CLIProxyAPI 管理密钥、
+                Sub2API Admin API Key、New API 管理员 PAT），需要插件提供 dedicated 级别、管理连接、平台为该插件打开"允许专属管理"（否则
+                `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED`）、`dedicated_attestation` 等于连接名、连接不指向平台自带的 Sub2API 且没有其他租户的连接指向
+                同一后端（跨租户唯一性检查，只给出是否冲突：`MODEL_GATEWAY_BACKEND_SHARED`）；Sub2API 另需 `external_scope_ref` 为连接分组的数字 ID。
+                保存后同样经 Gateway 探测。修改时省略保持不变。
+            dedicated_attestation (Union[Unset, str]): 申请 `dedicated` 时租户管理员输入的连接名，确认该后端只服务本租户（记录确认人与时间）。新申请 dedicated，或
+                dedicated 连接修改推理 /
+                管理地址时必填且须与连接名相同（否则 `INVALID_ARGUMENT`）；离开 dedicated 时确认被清除。
             status (Union[Unset, CreateModelGatewayProviderRequestStatus]):
             allowed_project_ids (Union[Unset, list[str]]):
             model_sync (Union[Unset, CreateModelGatewayProviderRequestModelSync]): 是否定期同步上游模型列表
@@ -86,6 +92,7 @@ class CreateModelGatewayProviderRequest:
     management_api_key: Union[Unset, str] = UNSET
     external_scope_ref: Union[Unset, str] = UNSET
     management_scope: Union[Unset, CreateModelGatewayProviderRequestManagementScope] = UNSET
+    dedicated_attestation: Union[Unset, str] = UNSET
     status: Union[Unset, CreateModelGatewayProviderRequestStatus] = UNSET
     allowed_project_ids: Union[Unset, list[str]] = UNSET
     model_sync: Union[Unset, CreateModelGatewayProviderRequestModelSync] = UNSET
@@ -132,6 +139,8 @@ class CreateModelGatewayProviderRequest:
         if not isinstance(self.management_scope, Unset):
             management_scope = self.management_scope.value
 
+
+        dedicated_attestation = self.dedicated_attestation
 
         status: Union[Unset, str] = UNSET
         if not isinstance(self.status, Unset):
@@ -187,6 +196,8 @@ class CreateModelGatewayProviderRequest:
             field_dict["external_scope_ref"] = external_scope_ref
         if management_scope is not UNSET:
             field_dict["management_scope"] = management_scope
+        if dedicated_attestation is not UNSET:
+            field_dict["dedicated_attestation"] = dedicated_attestation
         if status is not UNSET:
             field_dict["status"] = status
         if allowed_project_ids is not UNSET:
@@ -260,6 +271,8 @@ class CreateModelGatewayProviderRequest:
 
 
 
+        dedicated_attestation = d.pop("dedicated_attestation", UNSET)
+
         _status = d.pop("status", UNSET)
         status: Union[Unset, CreateModelGatewayProviderRequestStatus]
         if isinstance(_status,  Unset):
@@ -312,6 +325,7 @@ class CreateModelGatewayProviderRequest:
             management_api_key=management_api_key,
             external_scope_ref=external_scope_ref,
             management_scope=management_scope,
+            dedicated_attestation=dedicated_attestation,
             status=status,
             allowed_project_ids=allowed_project_ids,
             model_sync=model_sync,

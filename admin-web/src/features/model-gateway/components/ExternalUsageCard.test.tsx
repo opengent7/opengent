@@ -350,3 +350,135 @@ it("explains a wallet read that failed while the token quota succeeded", async (
   );
   expect(await screen.findByText(/钱包读取失败：后端拒绝了凭据/)).toBeInTheDocument();
 });
+
+it("shows CLIProxyAPI account watermarks and request counts at the dedicated level", async () => {
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(
+    caps(["quota.read", "usage.read"]) as never,
+  );
+  vi.spyOn(api.modelGateway, "getProviderExternalQuota").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    quota: {
+      ...META,
+      backend_version: "v8.0.36",
+      scope: "accounts",
+      unit: "signals",
+      unlimited: false,
+      accounts: [
+        {
+          account_id: "3f2a9c0d1e4b5a67",
+          label: "d***@e***.com",
+          provider: "codex",
+          signals: [{ name: "x-codex-primary-used-percent", value: "45" }],
+          models: [{ model: "gpt-5", signals: [{ name: "retry-after", value: "30" }] }],
+        },
+      ],
+    },
+  } as never);
+  vi.spyOn(api.modelGateway, "getProviderExternalUsage").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    usage: {
+      ...META,
+      unit: "requests",
+      request_counts_only: true,
+      from: "2026-09-26",
+      to: "2026-10-25",
+      totals: [
+        {
+          period: "since_restart",
+          requests: 10,
+          failed_requests: 2,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          total_tokens: 0,
+        },
+      ],
+      daily: [],
+      models: [],
+    },
+  } as never);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ExternalUsageCard tenant="acme" provider={{ ...PROVIDER, plugin_key: "cliproxyapi" }} />
+    </QueryClientProvider>,
+  );
+  const quotas = await screen.findByTestId("external-account-quotas");
+  expect(within(quotas).getByText("d***@e***.com")).toBeInTheDocument();
+  expect(within(quotas).getByText(/x-codex-primary-used-percent=45/)).toBeInTheDocument();
+  expect(within(quotas).getByText(/gpt-5: retry-after=30/)).toBeInTheDocument();
+  const usage = await screen.findByTestId("external-usage");
+  expect(within(usage).getByText("后端启动以来")).toBeInTheDocument();
+  expect(within(usage).getByText("10 次请求 · 其中失败 2 次")).toBeInTheDocument();
+  expect(within(usage).getByText(/只上报请求次数/)).toBeInTheDocument();
+});
+
+it("shows Sub2API admin request details and a failed detail read separately", async () => {
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(
+    caps(["usage.read", "usage.reconcile"]) as never,
+  );
+  const usage = vi.spyOn(api.modelGateway, "getProviderExternalUsage").mockResolvedValue({
+    ...USAGE,
+    usage: {
+      ...USAGE.usage!,
+      warnings: [],
+      requests: [
+        {
+          request_id: "33333333-0000-4000-8000-000000000001",
+          created_at: NOW,
+          model: "claude-sonnet-5",
+          group: "7",
+          prompt_tokens: 10,
+          completion_tokens: 2,
+          cache_read_tokens: 50,
+          cache_write_tokens: 5,
+          use_time_seconds: 2,
+          duration_ms: 2500,
+          is_stream: false,
+          account_id: "b049cab6ae86bf1b",
+          costs: [
+            { cost_basis: "standard", amount: "0.2" },
+            { cost_basis: "actual", amount: "0.3" },
+          ],
+        },
+      ],
+    },
+  } as never);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ExternalUsageCard tenant="acme" provider={PROVIDER} />
+    </QueryClientProvider>,
+  );
+  const requests = await screen.findByTestId("external-requests");
+  expect(within(requests).getByText(/标准费用 0\.2 美元 · 实际扣除 0\.3 美元/)).toBeInTheDocument();
+  expect(within(requests).getByText("缓存读 / 写 50 / 5")).toBeInTheDocument();
+  expect(within(requests).getByText("账户 b049cab6ae86bf1b")).toBeInTheDocument();
+  expect(within(requests).getByText(/2,500 毫秒/)).toBeInTheDocument();
+  expect(usage).toHaveBeenCalledOnce();
+});
+
+it("reports a failed request detail read without hiding the usage", async () => {
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(
+    caps(["usage.read", "usage.reconcile"]) as never,
+  );
+  vi.spyOn(api.modelGateway, "getProviderExternalUsage").mockResolvedValue({
+    ...USAGE,
+    requests_error_class: "backend_precondition",
+  } as never);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ExternalUsageCard tenant="acme" provider={PROVIDER} />
+    </QueryClientProvider>,
+  );
+  const usage = await screen.findByTestId("external-usage");
+  expect(within(usage).getByText(/请求明细读取失败：后端的前置条件未满足/)).toBeInTheDocument();
+  expect(within(usage).getByText(/标准费用 0\.75 美元/)).toBeInTheDocument();
+});

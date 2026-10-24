@@ -233,3 +233,21 @@ func TestConnectorManagementTier(t *testing.T) {
 		t.Fatal(fmt.Sprint(err, calls))
 	}
 }
+
+// TestEndpointIDSegment 覆盖允许列表中的 {id} 段：只匹配 1–19 位十进制数字，不匹配其他文本、空段、多段或 . / ..。
+func TestEndpointIDSegment(t *testing.T) {
+	c, _, _ := testClient(t, func(http.ResponseWriter, *http.Request) {}, Endpoint{Method: http.MethodGet, Path: "/api/v1/admin/groups/" + IDSegment})
+	for path, want := range map[string]bool{
+		"/api/v1/admin/groups/7": true, "/api/v1/admin/groups/1234567890123456789": true,
+		"/api/v1/admin/groups/12345678901234567890": false, "/api/v1/admin/groups/x": false, "/api/v1/admin/groups/": false,
+		"/api/v1/admin/groups/7/api-keys": false, "/api/v1/admin/groups/..": false, "/api/v1/admin/groups/-1": false,
+		"/api/v1/admin/groups": false,
+	} {
+		if got := c.Allowed(http.MethodGet, path); got != want {
+			t.Errorf("%s: %v", path, got)
+		}
+	}
+	if c.Allowed(http.MethodPut, "/api/v1/admin/groups/7") {
+		t.Error("another method")
+	}
+}

@@ -180,7 +180,7 @@ INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, plugin_version, 
                                      management_base_url, management_secret_id, external_scope_ref, status,
                                      allowed_project_ids, created_by, conversion, model_sync, auto_disable_missing)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key
 `
 
 type CreateModelGatewayProviderParams struct {
@@ -265,6 +265,11 @@ func (q *Queries) CreateModelGatewayProvider(ctx context.Context, arg CreateMode
 		&i.ManagementIdentity,
 		&i.ManagementCheckedAt,
 		&i.ManagementResult,
+		&i.DedicatedAttestedBy,
+		&i.DedicatedAttestedAt,
+		&i.ManagementBackendKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
 	)
 	return i, err
 }
@@ -514,7 +519,7 @@ func (q *Queries) GetModelGatewayAccount(ctx context.Context, arg GetModelGatewa
 
 const getModelGatewayManagementProbeState = `-- name: GetModelGatewayManagementProbeState :one
 SELECT p.management_scope, p.external_scope_ref, p.management_base_url, p.management_secret_id::text AS management_secret_id,
-       s.updated_at AS secret_updated_at
+       s.updated_at AS secret_updated_at, p.plugin_key, p.inference_host_key, p.management_host_key
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
 WHERE p.tenant_id = $1 AND p.id = $2
@@ -531,6 +536,9 @@ type GetModelGatewayManagementProbeStateRow struct {
 	ManagementBaseUrl  string
 	ManagementSecretID string
 	SecretUpdatedAt    pgtype.Timestamptz
+	PluginKey          string
+	InferenceHostKey   pgtype.Text
+	ManagementHostKey  pgtype.Text
 }
 
 // 探测开始前的快照：级别、隔离范围引用、管理地址与管理凭据（ID 与最近一次轮换的时间）。RecordModelGatewayManagementProbe 只在这些
@@ -544,12 +552,15 @@ func (q *Queries) GetModelGatewayManagementProbeState(ctx context.Context, arg G
 		&i.ManagementBaseUrl,
 		&i.ManagementSecretID,
 		&i.SecretUpdatedAt,
+		&i.PluginKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
 	)
 	return i, err
 }
 
 const getModelGatewayProvider = `-- name: GetModelGatewayProvider :one
-SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2
 `
 
 type GetModelGatewayProviderParams struct {
@@ -595,12 +606,17 @@ func (q *Queries) GetModelGatewayProvider(ctx context.Context, arg GetModelGatew
 		&i.ManagementIdentity,
 		&i.ManagementCheckedAt,
 		&i.ManagementResult,
+		&i.DedicatedAttestedBy,
+		&i.DedicatedAttestedAt,
+		&i.ManagementBackendKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
 	)
 	return i, err
 }
 
 const getModelGatewayProviderForUpdate = `-- name: GetModelGatewayProviderForUpdate :one
-SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetModelGatewayProviderForUpdateParams struct {
@@ -646,6 +662,11 @@ func (q *Queries) GetModelGatewayProviderForUpdate(ctx context.Context, arg GetM
 		&i.ManagementIdentity,
 		&i.ManagementCheckedAt,
 		&i.ManagementResult,
+		&i.DedicatedAttestedBy,
+		&i.DedicatedAttestedAt,
+		&i.ManagementBackendKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
 	)
 	return i, err
 }
@@ -939,7 +960,7 @@ func (q *Queries) ListModelGatewayAccounts(ctx context.Context, arg ListModelGat
 
 const listModelGatewayProviders = `-- name: ListModelGatewayProviders :many
 
-SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result FROM model_gateway_providers
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key FROM model_gateway_providers
 WHERE tenant_id = $1
   AND ($2::timestamptz IS NULL
        OR (created_at, id) > ($2::timestamptz, $3::text))
@@ -1003,6 +1024,11 @@ func (q *Queries) ListModelGatewayProviders(ctx context.Context, arg ListModelGa
 			&i.ManagementIdentity,
 			&i.ManagementCheckedAt,
 			&i.ManagementResult,
+			&i.DedicatedAttestedBy,
+			&i.DedicatedAttestedAt,
+			&i.ManagementBackendKey,
+			&i.InferenceHostKey,
+			&i.ManagementHostKey,
 		); err != nil {
 			return nil, err
 		}
@@ -1049,6 +1075,29 @@ func (q *Queries) ModelCatalogEntryInUse(ctx context.Context, arg ModelCatalogEn
 	return exists, err
 }
 
+const modelGatewayBackendSharedAcrossTenants = `-- name: ModelGatewayBackendSharedAcrossTenants :one
+SELECT EXISTS (
+    SELECT 1 FROM model_gateway_providers o
+    WHERE o.tenant_id <> $1
+      AND (o.inference_host_key = ANY($2::text[]) OR o.management_host_key = ANY($2::text[])
+           OR o.management_backend_key = ANY($2::text[]))
+)::boolean AS shared
+`
+
+type ModelGatewayBackendSharedAcrossTenantsParams struct {
+	TenantID string
+	Keys     []string
+}
+
+// 跨租户唯一性检查（PR E.5，平台作用域、只读事务）：其他租户是否有连接的推理地址、管理地址的主机或后端报告的对外地址落在给定的比较键中。
+// 只返回是否冲突，不返回是哪个租户或哪个连接。
+func (q *Queries) ModelGatewayBackendSharedAcrossTenants(ctx context.Context, arg ModelGatewayBackendSharedAcrossTenantsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, modelGatewayBackendSharedAcrossTenants, arg.TenantID, arg.Keys)
+	var shared bool
+	err := row.Scan(&shared)
+	return shared, err
+}
+
 const modelGatewayProviderInUse = `-- name: ModelGatewayProviderInUse :one
 SELECT EXISTS (
     SELECT 1 FROM model_route_members m WHERE m.tenant_id = $1 AND m.provider_id = $2
@@ -1076,33 +1125,36 @@ func (q *Queries) ModelGatewayProviderInUse(ctx context.Context, arg ModelGatewa
 const recordModelGatewayManagementProbe = `-- name: RecordModelGatewayManagementProbe :execrows
 UPDATE model_gateway_providers p
 SET management_identity = $1, management_result = $2,
-    management_checked_at = $3
-WHERE p.tenant_id = $4 AND p.id = $5
-  AND p.management_scope = $6 AND p.external_scope_ref = $7
-  AND p.management_base_url = $8 AND p.management_secret_id = $9::text
+    management_checked_at = $3, management_backend_key = $4
+WHERE p.tenant_id = $5 AND p.id = $6
+  AND p.management_scope = $7 AND p.external_scope_ref = $8
+  AND p.management_base_url = $9 AND p.management_secret_id = $10::text
   AND EXISTS (SELECT 1 FROM secrets s WHERE s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
-                                       AND s.updated_at = $10)
+                                       AND s.updated_at = $11)
 `
 
 type RecordModelGatewayManagementProbeParams struct {
-	ManagementIdentity  string
-	ManagementResult    string
-	ManagementCheckedAt pgtype.Timestamptz
-	TenantID            string
-	ID                  string
-	ManagementScope     string
-	ExternalScopeRef    string
-	ManagementBaseUrl   string
-	ManagementSecretID  string
-	SecretUpdatedAt     pgtype.Timestamptz
+	ManagementIdentity   string
+	ManagementResult     string
+	ManagementCheckedAt  pgtype.Timestamptz
+	ManagementBackendKey string
+	TenantID             string
+	ID                   string
+	ManagementScope      string
+	ExternalScopeRef     string
+	ManagementBaseUrl    string
+	ManagementSecretID   string
+	SecretUpdatedAt      pgtype.Timestamptz
 }
 
 // 写入一次级别探测的结果（不改 updated_at：这是状态，不是配置修改）。快照之后连接的级别、引用、管理地址或凭据变了则不写（0 行）。
+// management_backend_key 是 dedicated 级别时后端报告的对外地址的比较键（其他级别为空）。
 func (q *Queries) RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordModelGatewayManagementProbe,
 		arg.ManagementIdentity,
 		arg.ManagementResult,
 		arg.ManagementCheckedAt,
+		arg.ManagementBackendKey,
 		arg.TenantID,
 		arg.ID,
 		arg.ManagementScope,
@@ -1125,7 +1177,7 @@ SET last_synced_at = $1,
     last_sync_models_at = CASE WHEN $3::jsonb IS NULL THEN last_sync_models_at ELSE $1 END,
     last_sync_truncated = CASE WHEN $3::jsonb IS NULL THEN last_sync_truncated ELSE $4::boolean END
 WHERE tenant_id = $5 AND id = $6
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key
 `
 
 type RecordModelGatewayProviderSyncParams struct {
@@ -1183,6 +1235,11 @@ func (q *Queries) RecordModelGatewayProviderSync(ctx context.Context, arg Record
 		&i.ManagementIdentity,
 		&i.ManagementCheckedAt,
 		&i.ManagementResult,
+		&i.DedicatedAttestedBy,
+		&i.DedicatedAttestedAt,
+		&i.ManagementBackendKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
 	)
 	return i, err
 }
@@ -1232,12 +1289,79 @@ func (q *Queries) RotateModelGatewaySecret(ctx context.Context, arg RotateModelG
 	return i, err
 }
 
+const setModelGatewayProviderDedicatedAttestation = `-- name: SetModelGatewayProviderDedicatedAttestation :one
+UPDATE model_gateway_providers
+SET dedicated_attested_by = $1, dedicated_attested_at = $2, updated_at = now()
+WHERE tenant_id = $3 AND id = $4
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key
+`
+
+type SetModelGatewayProviderDedicatedAttestationParams struct {
+	DedicatedAttestedBy pgtype.Text
+	DedicatedAttestedAt pgtype.Timestamptz
+	TenantID            string
+	ID                  string
+}
+
+// 租户管理员对 dedicated 级别的确认（PR E.5）：确认人与时间；离开 dedicated 时两者都清空。
+func (q *Queries) SetModelGatewayProviderDedicatedAttestation(ctx context.Context, arg SetModelGatewayProviderDedicatedAttestationParams) (ModelGatewayProvider, error) {
+	row := q.db.QueryRow(ctx, setModelGatewayProviderDedicatedAttestation,
+		arg.DedicatedAttestedBy,
+		arg.DedicatedAttestedAt,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i ModelGatewayProvider
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.PluginKey,
+		&i.PluginVersion,
+		&i.ProviderKind,
+		&i.Name,
+		&i.UpstreamProvider,
+		&i.UpstreamBaseUrl,
+		&i.BackendVersion,
+		&i.InferenceBaseUrl,
+		&i.InferenceSecretID,
+		&i.ManagementBaseUrl,
+		&i.ManagementSecretID,
+		&i.ExternalScopeRef,
+		&i.Status,
+		&i.AllowedProjectIds,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Conversion,
+		&i.ModelSync,
+		&i.AutoDisableMissing,
+		&i.LastSyncedAt,
+		&i.LastSyncResult,
+		&i.LastSyncModels,
+		&i.LastSyncModelsAt,
+		&i.LastSyncTruncated,
+		&i.DisableOnEmptyList,
+		&i.NotifyEmail,
+		&i.EffortRounding,
+		&i.ManagementScope,
+		&i.ManagementIdentity,
+		&i.ManagementCheckedAt,
+		&i.ManagementResult,
+		&i.DedicatedAttestedBy,
+		&i.DedicatedAttestedAt,
+		&i.ManagementBackendKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
+	)
+	return i, err
+}
+
 const setModelGatewayProviderManagementScope = `-- name: SetModelGatewayProviderManagementScope :one
 UPDATE model_gateway_providers
 SET management_scope = $1, management_identity = '', management_result = $2,
-    management_checked_at = NULL, updated_at = now()
+    management_checked_at = NULL, management_backend_key = '', updated_at = now()
 WHERE tenant_id = $3 AND id = $4
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key
 `
 
 type SetModelGatewayProviderManagementScopeParams struct {
@@ -1248,7 +1372,7 @@ type SetModelGatewayProviderManagementScopeParams struct {
 }
 
 // 连接的管理级别（plan §6.1.1，PR E.3）与探测状态：修改级别、管理凭据、管理地址或隔离范围引用时与连接的其他字段在同一事务中写入，
-// 探测状态复位（pending 或空），身份清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
+// 探测状态复位（pending 或空），身份与后端报告的对外地址清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
 func (q *Queries) SetModelGatewayProviderManagementScope(ctx context.Context, arg SetModelGatewayProviderManagementScopeParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, setModelGatewayProviderManagementScope,
 		arg.ManagementScope,
@@ -1292,6 +1416,11 @@ func (q *Queries) SetModelGatewayProviderManagementScope(ctx context.Context, ar
 		&i.ManagementIdentity,
 		&i.ManagementCheckedAt,
 		&i.ManagementResult,
+		&i.DedicatedAttestedBy,
+		&i.DedicatedAttestedAt,
+		&i.ManagementBackendKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
 	)
 	return i, err
 }
@@ -1300,7 +1429,7 @@ const setModelGatewayProviderSyncOptions = `-- name: SetModelGatewayProviderSync
 UPDATE model_gateway_providers
 SET disable_on_empty_list = $1, notify_email = $2, updated_at = now()
 WHERE tenant_id = $3 AND id = $4
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key
 `
 
 type SetModelGatewayProviderSyncOptionsParams struct {
@@ -1354,6 +1483,11 @@ func (q *Queries) SetModelGatewayProviderSyncOptions(ctx context.Context, arg Se
 		&i.ManagementIdentity,
 		&i.ManagementCheckedAt,
 		&i.ManagementResult,
+		&i.DedicatedAttestedBy,
+		&i.DedicatedAttestedAt,
+		&i.ManagementBackendKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
 	)
 	return i, err
 }
@@ -1494,7 +1628,7 @@ SET name = $1,
     auto_disable_missing = $13,
     updated_at = now()
 WHERE tenant_id = $14 AND id = $15
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key
 `
 
 type UpdateModelGatewayProviderParams struct {
@@ -1570,6 +1704,11 @@ func (q *Queries) UpdateModelGatewayProvider(ctx context.Context, arg UpdateMode
 		&i.ManagementIdentity,
 		&i.ManagementCheckedAt,
 		&i.ManagementResult,
+		&i.DedicatedAttestedBy,
+		&i.DedicatedAttestedAt,
+		&i.ManagementBackendKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
 	)
 	return i, err
 }

@@ -13,8 +13,9 @@
 //     message 中的模型名、额度与上游原文不读取、不回显。
 //   - 管理面 /api/*（PAT `nap_…` 或控制台会话，另需 New-Api-User 头）与推理令牌分开。管理能力按统一词表与级别声明
 //     （CapabilityTiers，plan §6.1.1）：inference 级别的 quota.read——推理令牌读 GET /api/usage/token/；self 级别（普通用户的 PAT，
-//     个人 scope）的级别探测、钱包额度、用量与按请求对账、价格、分组与模型（management.go）；dedicated 级别的渠道读取、路由写入与
-//     令牌签发在 manifest 中仍是 unsupported（ManagementScopes 记录每项需要申请的 PAT scope）。
+//     个人 scope）的级别探测、钱包额度、用量与按请求对账、价格、分组与模型；dedicated 级别（管理员 PAT）的渠道读取，以及用量、对账与
+//     分组改读全部用户的数据（management.go）；路由写入与令牌签发在 manifest 中仍是 unsupported（ManagementScopes 记录每项需要申请
+//     的 PAT scope）。
 //
 // 部署前提（plan §2.4）：DEBUG=false（DEBUG 时请求正文整段写日志）、ERROR_LOG_ENABLED=false（错误日志表会保存上游错误
 // 原文）、`--log-dir=` 不写日志文件，内层重试 RetryTimes=0（外层失败切换由 OpenGent 负责）；关闭 DEBUG 后仍有错误路径把
@@ -32,7 +33,7 @@ import (
 const PluginKey = "new-api"
 
 // Version 是 connector 的版本。
-const Version = "1.2.0"
+const Version = "1.3.0"
 
 // BackendVersion 是已验证的 New API 版本（plan §2.1：tag v1.0.0-rc.44 = 633b4c5b190d，镜像
 // calciumion/new-api:v1.0.0-rc.44@sha256:67bf271602177ff31bbb4b34f20d5f33003d3108514bd23412cff66498c05a84）。
@@ -50,6 +51,17 @@ var ManagementScopes = map[string][]string{
 	modelgateway.CapabilityAccountsRead:   {"channel:read"},
 	modelgateway.CapabilityRoutesWrite:    {"channel:write", "group:write"},
 	modelgateway.CapabilityTokensIssue:    {"api_key:read", "api_key:write"},
+}
+
+// DedicatedScopes 是 dedicated 级别（管理员 PAT）每项读取需要的 scope：级别探测 profile:read；用量与对账改读全部用户的聚合与日志
+// （log:read）；分组读全部分组与启用的模型（group:read、channel:read）；账户读渠道（channel:read）。
+var DedicatedScopes = map[string][]string{
+	"scope.probe":                         {"profile:read"},
+	modelgateway.CapabilityUsageRead:      {"log:read"},
+	modelgateway.CapabilityUsageReconcile: {"log:read"},
+	modelgateway.CapabilityPricingRead:    {},
+	modelgateway.CapabilityRoutesRead:     {"group:read", "channel:read"},
+	modelgateway.CapabilityAccountsRead:   {"channel:read"},
 }
 
 // RevealScope 是读取已存推理令牌明文的 scope（POST /api/token/:id/key）：只有托管轮换需要，默认不申请（D2）。
@@ -77,20 +89,19 @@ func Backend() connector.Backend {
 		AuthHeader: native.HeaderAuthorization,
 		// CompatibilityRef 是模型网关插件目录（modelgateway/catalog）中的兼容性记录：锁定的后端版本、已验证能力与已知情况。
 		CompatibilityRef: "compatibility/new-api.json",
-		// quota.read（inference 级别，推理令牌读 /api/usage/token/）与 self 级别的 usage.read、usage.reconcile、pricing.read、
-		// routes.read（普通用户 PAT）已实现并验收；渠道读取、路由写入与令牌签发尚未实现。
+		// quota.read（inference 级别，推理令牌读 /api/usage/token/）、self 级别的 usage.read、usage.reconcile、pricing.read、
+		// routes.read（普通用户 PAT）与 dedicated 级别的渠道读取（管理员 PAT）已实现并验收；路由写入与令牌签发尚未实现。
 		Capabilities: []string{
 			modelgateway.CapabilityModels, modelgateway.CapabilityQuotaRead, modelgateway.CapabilityUsageRead,
-			modelgateway.CapabilityUsageReconcile, modelgateway.CapabilityPricingRead, modelgateway.CapabilityRoutesRead,
+			modelgateway.CapabilityUsageReconcile, modelgateway.CapabilityPricingRead, modelgateway.CapabilityAccountsRead,
+			modelgateway.CapabilityRoutesRead,
 		},
-		OptionalCapabilities: []string{
-			modelgateway.CapabilityAccountsRead, modelgateway.CapabilityRoutesWrite, modelgateway.CapabilityTokensIssue,
-		},
-		CapabilityTiers:     CapabilityTiers,
-		ManagementEndpoints: ManagementEndpoints,
+		OptionalCapabilities: []string{modelgateway.CapabilityRoutesWrite, modelgateway.CapabilityTokensIssue},
+		CapabilityTiers:      CapabilityTiers,
+		ManagementEndpoints:  ManagementEndpoints,
 		Management: connector.ManagementOps{
 			Quota: readQuota, ProbeScope: probeScope, Usage: readSelfUsage, Pricing: readPricing, Routes: readRoutes,
-			UserQuota: readUserQuota,
+			UserQuota: readUserQuota, Accounts: listAccounts,
 		},
 		// TraceHeader 是 New API 的请求 ID（middleware/request-id.go，与日志表的 request_id 相同），供按请求对账。
 		TraceHeader: "X-Oneapi-Request-Id",

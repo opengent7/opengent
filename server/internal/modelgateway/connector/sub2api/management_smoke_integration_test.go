@@ -38,7 +38,7 @@ func TestRealSub2APIManagementSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	key := smokeSetup(ctx, t, raw, upstreamURL, upstreamKey)
 	conn := sub2api.New(connector.Options{})
@@ -65,9 +65,15 @@ func TestRealSub2APIManagementSmoke(t *testing.T) {
 		t.Errorf("Sub2API reported version %q (locked %s)", q.BackendVersion, sub2api.BackendVersion)
 	}
 	today := time.Now().UTC().Truncate(24 * time.Hour)
-	u, err := conn.ReadUsage(ctx, target, modelgateway.UsageRange{From: today.AddDate(0, 0, -6), To: today})
-	if err != nil {
-		t.Fatalf("usage: %v", err)
+	// the usage record is written after the reply and the per-key statistics may be cached for a while: poll
+	var u modelgateway.BackendUsage
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(3 * time.Second) {
+		if u, err = conn.ReadUsage(ctx, target, modelgateway.UsageRange{From: today.AddDate(0, 0, -6), To: today}); err != nil {
+			t.Fatalf("usage: %v", err)
+		}
+		if (len(u.Totals) == 2 && u.Totals[0].Requests >= 1 && len(u.Models) >= 1) || time.Now().After(deadline) {
+			break
+		}
 	}
 	t.Logf("usage: totals %+v, %d days, models %+v", u.Totals, len(u.Daily), u.Models)
 	if u.Unit != "usd" || len(u.Totals) != 2 || u.Totals[0].Requests < 1 || len(u.Daily) < 1 || len(u.Models) < 1 {

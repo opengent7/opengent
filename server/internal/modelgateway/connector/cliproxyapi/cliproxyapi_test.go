@@ -117,9 +117,9 @@ func TestManifest(t *testing.T) {
 	}
 	for c, want := range map[string]string{
 		modelgateway.CapabilityInference: modelgateway.CapabilitySupported, modelgateway.CapabilityHealth: modelgateway.CapabilitySupported,
-		modelgateway.CapabilityModels: modelgateway.CapabilitySupported, modelgateway.CapabilityAccountsRead: modelgateway.CapabilityUnsupported,
-		modelgateway.CapabilityOAuth: modelgateway.CapabilityUnsupported, modelgateway.CapabilityUsageRead: modelgateway.CapabilityUnsupported,
-		modelgateway.CapabilityQuotaRead: modelgateway.CapabilityUnsupported, modelgateway.CapabilityTokensIssue: modelgateway.CapabilityUnsupported,
+		modelgateway.CapabilityModels: modelgateway.CapabilitySupported, modelgateway.CapabilityAccountsRead: modelgateway.CapabilitySupported,
+		modelgateway.CapabilityOAuth: modelgateway.CapabilityUnsupported, modelgateway.CapabilityUsageRead: modelgateway.CapabilitySupported,
+		modelgateway.CapabilityQuotaRead: modelgateway.CapabilitySupported, modelgateway.CapabilityTokensIssue: modelgateway.CapabilityUnsupported,
 		"accounts.write": modelgateway.CapabilityUnsupported,
 	} {
 		if got := m.CapabilityStatus(c); got != want {
@@ -127,7 +127,7 @@ func TestManifest(t *testing.T) {
 		}
 	}
 	// one global management key: every management capability is dedicated; pricing, reconciliation and routes are not offered
-	if m.Version != "1.1.0" || len(m.CapabilityTiers) != 5 || len(m.OptionalCapabilities) != 5 {
+	if m.Version != "1.2.0" || len(m.CapabilityTiers) != 5 || len(m.OptionalCapabilities) != 2 {
 		t.Fatalf("version %s tiers %v optional %v", m.Version, m.CapabilityTiers, m.OptionalCapabilities)
 	}
 	for c, tier := range m.CapabilityTiers {

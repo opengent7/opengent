@@ -1,0 +1,9 @@
+{
+  "type": "codex",
+  "email": "smoke-owner@example.com",
+  "account_id": "acct_SMOKE",
+  "access_token": "fake-SMOKE-codex-access",
+  "refresh_token": "fake-SMOKE-codex-refresh",
+  "expired": "2099-01-01T00:00:00Z",
+  "last_refresh": "2026-10-25T00:00:00Z"
+}

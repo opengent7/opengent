@@ -26,11 +26,15 @@ class ModelGatewayRouteGroup:
             name (str):
             ratio (Union[Unset, str]): 调用者使用该分组的倍率；自动分组省略
             auto (Union[Unset, bool]): 自动分组（按后端规则选择实际分组，没有固定倍率）
+            platform (Union[Unset, str]): 分组的平台（Sub2API，dedicated）
+            status (Union[Unset, str]): 分组的状态（Sub2API，dedicated）
      """
 
     name: str
     ratio: Union[Unset, str] = UNSET
     auto: Union[Unset, bool] = UNSET
+    platform: Union[Unset, str] = UNSET
+    status: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -44,6 +48,10 @@ class ModelGatewayRouteGroup:
 
         auto = self.auto
 
+        platform = self.platform
+
+        status = self.status
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -54,6 +62,10 @@ class ModelGatewayRouteGroup:
             field_dict["ratio"] = ratio
         if auto is not UNSET:
             field_dict["auto"] = auto
+        if platform is not UNSET:
+            field_dict["platform"] = platform
+        if status is not UNSET:
+            field_dict["status"] = status
 
         return field_dict
 
@@ -68,10 +80,16 @@ class ModelGatewayRouteGroup:
 
         auto = d.pop("auto", UNSET)
 
+        platform = d.pop("platform", UNSET)
+
+        status = d.pop("status", UNSET)
+
         model_gateway_route_group = cls(
             name=name,
             ratio=ratio,
             auto=auto,
+            platform=platform,
+            status=status,
         )
 
 

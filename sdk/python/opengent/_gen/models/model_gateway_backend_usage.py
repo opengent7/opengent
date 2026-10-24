@@ -43,7 +43,7 @@ class ModelGatewayBackendUsage:
         Attributes:
             source (ModelGatewayBackendReportSource):
             observed_at (datetime.datetime): Gateway 读取的时间（实时读取，不缓存）
-            unit (ModelGatewayBackendUsageUnit):
+            unit (ModelGatewayBackendUsageUnit): 原始单位；`requests` 表示后端只上报请求数（CLIProxyAPI）
             from_ (datetime.date):
             to (datetime.date):
             totals (list['ModelGatewayUsageTotal']):
@@ -52,8 +52,10 @@ class ModelGatewayBackendUsage:
             backend_version (Union[Unset, str]): 后端报告的版本；读不到时省略
             warnings (Union[Unset, list[ModelGatewayBackendReportWarningsItem]]):
             total_tokens_only (Union[Unset, bool]): 后端的聚合只有 Token 总数（New API）：合计、每日与按模型中的输入 / 输出 / 缓存 Token 为 0 表示未上报
-            requests (Union[Unset, list['ModelGatewayUsageRequest']]): 范围内最近的请求明细（`usage.reconcile`，New API 的消费日志），最多 100
-                条，最近的在前；后端不提供时省略
+            request_counts_only (Union[Unset, bool]): 后端只上报请求数（CLIProxyAPI）：Token 与费用为 0 表示未上报
+            requests (Union[Unset, list['ModelGatewayUsageRequest']]): 范围内最近的请求明细（`usage.reconcile`：New API 的消费日志；Sub2API 在
+                dedicated 级别时为连接分组的管理员用量），最多 100 条，
+                最近的在前；后端不提供或连接不具备该级别时省略
             requests_truncated (Union[Unset, bool]): 范围内的请求多于返回的条数
      """
 
@@ -68,6 +70,7 @@ class ModelGatewayBackendUsage:
     backend_version: Union[Unset, str] = UNSET
     warnings: Union[Unset, list[ModelGatewayBackendReportWarningsItem]] = UNSET
     total_tokens_only: Union[Unset, bool] = UNSET
+    request_counts_only: Union[Unset, bool] = UNSET
     requests: Union[Unset, list['ModelGatewayUsageRequest']] = UNSET
     requests_truncated: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -125,6 +128,8 @@ class ModelGatewayBackendUsage:
 
         total_tokens_only = self.total_tokens_only
 
+        request_counts_only = self.request_counts_only
+
         requests: Union[Unset, list[dict[str, Any]]] = UNSET
         if not isinstance(self.requests, Unset):
             requests = []
@@ -155,6 +160,8 @@ class ModelGatewayBackendUsage:
             field_dict["warnings"] = warnings
         if total_tokens_only is not UNSET:
             field_dict["total_tokens_only"] = total_tokens_only
+        if request_counts_only is not UNSET:
+            field_dict["request_counts_only"] = request_counts_only
         if requests is not UNSET:
             field_dict["requests"] = requests
         if requests_truncated is not UNSET:
@@ -240,6 +247,8 @@ class ModelGatewayBackendUsage:
 
         total_tokens_only = d.pop("total_tokens_only", UNSET)
 
+        request_counts_only = d.pop("request_counts_only", UNSET)
+
         requests = []
         _requests = d.pop("requests", UNSET)
         for requests_item_data in (_requests or []):
@@ -264,6 +273,7 @@ class ModelGatewayBackendUsage:
             backend_version=backend_version,
             warnings=warnings,
             total_tokens_only=total_tokens_only,
+            request_counts_only=request_counts_only,
             requests=requests,
             requests_truncated=requests_truncated,
         )

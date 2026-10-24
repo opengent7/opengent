@@ -49,7 +49,8 @@
   },
   "providerTabs": {
     "accounts": "账户",
-    "models": "模型目录"
+    "models": "模型目录",
+    "externalAccounts": "外部账号"
   },
   "routeGroupTabs": {
     "members": "成员",
@@ -100,7 +101,8 @@
       "backendVersion": "后端版本",
       "conversion": "协议转换由谁执行",
       "managementScope": "管理级别"
-    }
+    },
+    "scopeRefGroupHelp": "专属后端级别的 Sub2API 连接填写推理 Key 所属分组的数字 ID：账户、分组与管理员用量只读该分组。"
   },
   "connectionTest": {
     "button": "测试连接",
@@ -356,7 +358,10 @@
     "priceRequired": "设置价格时必须填写。",
     "price": "请输入不超过 1000000 的非负数，最多 10 位小数。",
     "scopeRefSelf": "单用户凭据需要填写管理凭据所属的后端用户 ID 或用户名",
-    "managementForScope": "单用户凭据需要管理地址与管理凭据"
+    "managementForScope": "单用户凭据需要管理地址与管理凭据",
+    "managementForDedicated": "专属后端级别需要管理地址与管理凭据",
+    "scopeRefGroup": "Sub2API 的专属后端级别需要填写分组的数字 ID",
+    "attestation": "请输入连接名确认该后端只服务本租户"
   },
   "errors": {
     "providerSave": {
@@ -364,7 +369,9 @@
       "INVALID_ARGUMENT": "输入不符合要求。地址不能指向回环、链路本地或云元数据地址；管理地址与管理凭据要同时提供。",
       "UNAVAILABLE": "平台未配置密钥主密钥，暂时不能保存凭据。",
       "MODEL_GATEWAY_PLUGIN_DISABLED": "该插件没有在本租户启用。请先在“模型网关插件”中启用，再新建或修改它的连接。",
-      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "平台禁止了该插件，不能新建或修改它的连接。"
+      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "平台禁止了该插件，不能新建或修改它的连接。",
+      "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "平台没有为该插件允许专属后端级别的管理，请联系超级管理员。",
+      "MODEL_GATEWAY_BACKEND_SHARED": "其他租户的连接指向同一后端，不能使用专属后端级别。"
     },
     "providerDelete": {
       "CONFLICT": "该连接仍被路由组的草稿或当前发布版本引用。请先在相关路由组中移除这些成员（并重新发布），再删除。"
@@ -409,7 +416,11 @@
     },
     "managementCheck": {
       "INVALID_STATE": "该连接没有申请管理级别，不需要核对",
-      "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时无法核对"
+      "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时无法核对",
+      "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "平台已关闭该插件的专属后端级别管理，暂时不能核对。"
+    },
+    "dedicated": {
+      "bundled_backend": "该连接指向平台自带的 Sub2API，只能使用推理级别，不能使用专属后端级别。"
     }
   },
   "pluginCatalog": {
@@ -510,7 +521,7 @@
     "description": "打开页面时经 Gateway 实时读取外部后端自己上报的数字，按后端的原始单位显示；不计入 OpenGent 账本、不分摊到成员。",
     "refresh": "重新读取",
     "capabilitiesLabel": "管理能力",
-    "empty": "该连接在当前管理级别没有可读取的后端数据（只有推理凭据时，CLIProxyAPI 没有可读项，New API 只能读令牌额度；New API 配置单用户凭据并核对通过后可读用量、价格与分组）。",
+    "empty": "该连接在当前管理级别没有可读取的后端数据（只有推理凭据时 CLIProxyAPI 没有可读项；New API 配置单用户凭据、或任一后端配置专属后端级别并核对通过后可读更多）。",
     "observedAt": "读取于 {time}",
     "backendVersion": "后端版本 {version}",
     "versionMismatch": "后端版本与锁定版本不同，数字仅供参考",
@@ -565,7 +576,9 @@
     },
     "units": {
       "quota_points": "额度点数",
-      "usd": "美元"
+      "usd": "美元",
+      "requests": "次请求",
+      "signals": "上游水位"
     },
     "costBasis": {
       "standard": "标准费用",
@@ -585,7 +598,8 @@
         "token": "推理令牌",
         "key": "推理 Key",
         "subscription": "分组订阅",
-        "balance": "钱包余额"
+        "balance": "钱包余额",
+        "accounts": "各上游账户"
       },
       "limit": "上限",
       "unlimited": "不限",
@@ -596,19 +610,28 @@
       "window": "窗口 {window}",
       "windowValue": "已用 {used} / 上限 {limit}",
       "wallet": "后端用户钱包（单用户凭据）",
-      "walletError": "钱包读取失败：{reason}"
+      "walletError": "钱包读取失败：{reason}",
+      "accountsTitle": "上游账户的额度水位（来自上游响应头）",
+      "account": "账户",
+      "provider": "供应商",
+      "signals": "水位",
+      "noAccounts": "没有账户上报额度水位",
+      "accountsTruncated": "账户较多，只显示前 500 个。"
     },
     "usage": {
       "title": "用量",
       "periods": {
         "today": "今天",
         "all_time": "全部",
-        "range": "所选范围"
+        "range": "所选范围",
+        "since_restart": "后端启动以来"
       },
       "figures": "{requests} 次请求 · {tokens} Token · {cost}",
       "models": "按模型（{from} 至 {to}）",
       "noModels": "范围内没有按模型的用量",
-      "totalTokensOnly": "后端的聚合只上报 Token 总数，没有输入 / 输出拆分。"
+      "totalTokensOnly": "后端的聚合只上报 Token 总数，没有输入 / 输出拆分。",
+      "requestCounts": "{requests} 次请求 · 其中失败 {failed} 次",
+      "requestCountsOnly": "后端只上报请求次数，没有 Token 与费用。"
     },
     "pricing": {
       "title": "价格与倍率",
@@ -655,7 +678,12 @@
       "useTime": "耗时",
       "useTimeValue": "{n} 秒",
       "useTimeStream": "{n} 秒 · 流式",
-      "truncated": "范围内还有更早的请求；可按请求 ID 筛选。"
+      "truncated": "范围内还有更早的请求；可按请求 ID 筛选。",
+      "cost": "费用",
+      "cache": "缓存读 / 写 {read} / {write}",
+      "account": "账户 {id}",
+      "durationValue": "{n} 毫秒",
+      "error": "请求明细读取失败：{reason}"
     },
     "routes": {
       "title": "分组与可用模型",
@@ -664,7 +692,19 @@
       "models": "这些分组中启用的模型（{count} 个）",
       "modelsLabel": "可用模型",
       "noModels": "这些分组中没有启用的模型",
-      "truncated": "模型较多，只显示前 500 个。"
+      "truncated": "模型较多，只显示前 500 个。",
+      "platform": "平台 {platform}",
+      "status": "状态 {status}"
+    },
+    "accounts": {
+      "title": "外部账号（后端上报）",
+      "description": "专属后端的上游账户 / 渠道：只显示脱敏后的名称、供应商与状态，不显示邮箱、账户标识与凭据。打开时实时读取。",
+      "label": "名称",
+      "provider": "供应商",
+      "status": "状态",
+      "empty": "后端没有上游账户",
+      "truncated": "账户较多，只显示前 500 个。",
+      "unavailable": "该连接不能读取外部账号：{reason}"
     }
   },
   "managementScope": {
@@ -673,9 +713,9 @@
       "self": "单用户凭据（New API 普通用户 PAT）",
       "dedicated": "专属后端"
     },
-    "help": "管理级别决定能读取哪些后端数据。\"只用推理凭据\"不需要管理凭据；专属后端级别（全局管理凭据）暂未开放。",
+    "help": "管理级别决定能读取哪些后端数据。\"只用推理凭据\"不需要管理凭据；\"专属后端\"使用后端的全局管理凭据，只用于只服务本租户的后端。",
     "selfHelp": "在 New API 中为本连接单独建一个普通用户，用该用户登录控制台创建个人访问令牌（nap_…，权限 profile、usage、api_key、wallet），填入管理凭据；\"隔离范围\"填写该用户的 ID 或用户名。保存后会经 Gateway 核对令牌所属的用户，一致且不是管理员时才启用。",
-    "notOffered": "该类型只能使用推理凭据读取（专属后端级别暂未开放）。",
+    "notOffered": "该类型只能使用推理凭据读取。",
     "label": "管理级别",
     "identity": "后端身份：用户 {id}",
     "checkedAt": "核对于 {time}",
@@ -689,7 +729,17 @@
       "identity_mismatch": "令牌属于另一个用户（{id}），与隔离范围不一致；连接只具备推理级别。",
       "privileged_credential": "令牌属于 New API 的管理员或 root，是全局凭据，不能作为单用户凭据使用。",
       "unavailable": "保存时无法经 Gateway 核对（模型网关未开启或 Gateway 不可达），可稍后重新核对。",
-      "failed": "核对失败，连接只具备推理级别。"
-    }
+      "failed": "核对失败，连接只具备推理级别。",
+      "not_privileged": "凭据不是后端的全局管理凭据（例如普通用户的令牌），连接不具备专属后端级别。",
+      "shared_backend": "发现其他租户的连接指向同一后端，连接不具备专属后端级别；该后端停止共享后可重新核对。",
+      "bundled_backend": "连接指向平台自带的 Sub2API，只能使用推理级别。"
+    },
+    "dedicatedHelp": "填入后端的全局管理凭据（CLIProxyAPI 管理密钥、Sub2API Admin API Key 或 New API 管理员的个人访问令牌，权限 profile、channel:read、group:read、log:read）。保存后会经 Gateway 核对凭据，并检查没有其他租户的连接指向同一后端。",
+    "dedicatedNotAllowed": "平台没有为该插件允许专属后端级别的管理，需要超级管理员在“模型网关插件”中打开。",
+    "dedicatedWarningTitle": "全局管理凭据可以控制整个后端",
+    "dedicatedWarning": "这把凭据能读写后端的全部配置、账户与日志。只在该后端专门为本租户部署、不服务其他租户或团队时使用；平台的唯一性检查只比对地址，DNS 别名等情况发现不了，只是尽力而为。",
+    "attestationLabel": "输入连接名确认",
+    "attestationHelp": "输入“{name}”，确认该后端只服务本租户。确认人与时间会被记录。",
+    "attested": "由 {by} 于 {time} 确认后端只服务本租户"
   }
 }

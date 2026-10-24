@@ -2,6 +2,7 @@ from enum import Enum
 
 
 class ModelGatewayBackendQuotaScope(str, Enum):
+    ACCOUNTS = "accounts"
     BALANCE = "balance"
     KEY = "key"
     SUBSCRIPTION = "subscription"

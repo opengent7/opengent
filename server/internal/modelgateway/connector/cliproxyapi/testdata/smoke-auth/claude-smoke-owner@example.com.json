@@ -1,0 +1,8 @@
+{
+  "type": "claude",
+  "email": "smoke-owner@example.com",
+  "access_token": "fake-SMOKE-claude-access",
+  "refresh_token": "fake-SMOKE-claude-refresh",
+  "expired": "2099-01-01T00:00:00Z",
+  "last_refresh": "2026-10-25T00:00:00Z"
+}

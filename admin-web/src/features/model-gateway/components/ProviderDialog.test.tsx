@@ -38,8 +38,15 @@ const EXTERNAL: GatewayProvider = {
   updated_at: "2026-10-21T08:00:00Z",
 };
 
-function setup(initial: GatewayProvider | null = null) {
+function setup(initial: GatewayProvider | null = null, allowDedicated: string[] = []) {
   vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  // the tenant plugin view: the platform's "allow dedicated management" per plugin
+  vi.spyOn(api.modelGatewayPlugins, "list").mockResolvedValue({
+    items: allowDedicated.map((k) => ({
+      plugin_key: k,
+      allow_dedicated_management: true,
+    })) as never,
+  });
   const create = vi
     .spyOn(api.modelGateway, "createProvider")
     .mockImplementation(async ({ body }) => ({ ...EXTERNAL, ...body, id: "mgw_new" }) as never);
@@ -309,8 +316,15 @@ it("offers the single-user management level for New API only and requires the ba
 
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
-  expect(dialog.queryByRole("combobox", { name: "管理级别" })).toBeNull();
-  expect(dialog.getByText(/该类型只能使用推理凭据读取/)).toBeVisible();
+  // CLIProxyAPI offers no single-user level; the dedicated level is offered but not allowed by the platform here
+  await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
+  expect(screen.queryByRole("option", { name: /单用户凭据/ })).toBeNull();
+  expect(await screen.findByRole("option", { name: "专属后端" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await user.keyboard("{Escape}");
+  expect(dialog.getByTestId("dedicated-not-allowed")).toBeVisible();
 
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "New API" }));
@@ -374,6 +388,111 @@ it("sends the management level only when it changes", async () => {
   await waitFor(() =>
     expect(update).toHaveBeenLastCalledWith(
       expect.objectContaining({ body: expect.objectContaining({ management_scope: "none" }) }),
+    ),
+  );
+});
+
+it("gates the dedicated level on the platform switch and requires the typed connection name", async () => {
+  const user = userEvent.setup();
+  const { create } = setup(null, ["cliproxyapi"]);
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
+  await user.type(dialog.getByLabelText("名称"), "cpa-dedicated");
+  await user.type(dialog.getByLabelText("推理地址"), "https://cpa.example.com");
+  await user.type(dialog.getByLabelText("推理凭据"), "cpa-inference-key");
+  await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
+  await user.click(await screen.findByRole("option", { name: "专属后端" }));
+  expect(dialog.queryByTestId("dedicated-not-allowed")).toBeNull();
+  expect(dialog.getByTestId("dedicated-warning")).toHaveTextContent("全局管理凭据可以控制整个后端");
+  const save = dialog.getByRole("button", { name: "保存" });
+  expect(save).toBeDisabled();
+  await user.type(dialog.getByLabelText("管理地址"), "https://cpa.example.com");
+  await user.type(dialog.getByLabelText("管理凭据"), "cpa-management-key");
+  await user.type(dialog.getByLabelText("输入连接名确认"), "cpa-other");
+  expect(save).toBeDisabled();
+  await user.clear(dialog.getByLabelText("输入连接名确认"));
+  await user.type(dialog.getByLabelText("输入连接名确认"), "cpa-dedicated");
+  expect(save).toBeEnabled();
+  await user.click(save);
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          plugin_key: "cliproxyapi",
+          management_scope: "dedicated",
+          dedicated_attestation: "cpa-dedicated",
+          management_api_key: "cpa-management-key",
+        }),
+      }),
+    ),
+  );
+});
+
+it("needs the numeric group of a dedicated Sub2API connection", async () => {
+  const user = userEvent.setup();
+  const { create } = setup(null, ["sub2api"]);
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "Sub2API" }));
+  await user.type(dialog.getByLabelText("名称"), "s2a");
+  await user.type(dialog.getByLabelText("推理地址"), "https://s2a.example.com");
+  await user.type(dialog.getByLabelText("推理凭据"), "sk-s2a");
+  await user.type(dialog.getByLabelText("管理地址"), "https://s2a.example.com");
+  await user.type(dialog.getByLabelText("管理凭据"), "admin-key");
+  await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
+  await user.click(await screen.findByRole("option", { name: "专属后端" }));
+  expect(dialog.getByText(/推理 Key 所属分组的数字 ID/)).toBeVisible();
+  await user.type(dialog.getByLabelText("隔离范围"), "acme");
+  await user.type(dialog.getByLabelText("输入连接名确认"), "s2a");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  expect(await dialog.findByText("Sub2API 的专属后端级别需要填写分组的数字 ID")).toBeVisible();
+  expect(create).not.toHaveBeenCalled();
+  await user.clear(dialog.getByLabelText("隔离范围"));
+  await user.type(dialog.getByLabelText("隔离范围"), "7");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({ external_scope_ref: "7", management_scope: "dedicated" }),
+      }),
+    ),
+  );
+});
+
+it("asks for the connection name again when a dedicated connection moves", async () => {
+  const user = userEvent.setup();
+  const dedicatedConn: GatewayProvider = {
+    ...EXTERNAL,
+    management_base_url: "https://cpa.example.com",
+    management_key_last4: "mgmt",
+    management_scope: "dedicated",
+    management_result: "ok",
+    dedicated_attested_at: "2026-10-25T08:00:00Z",
+    dedicated_attested_by: "usr_admin",
+  };
+  const { update } = setup(dedicatedConn, ["cliproxyapi"]);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.queryByLabelText("输入连接名确认")).toBeNull();
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  expect(update.mock.calls[0]?.[0].body.dedicated_attestation).toBeUndefined();
+  expect(update.mock.calls[0]?.[0].body.management_scope).toBeUndefined();
+
+  await user.clear(dialog.getByLabelText("推理地址"));
+  await user.type(dialog.getByLabelText("推理地址"), "https://cpa2.example.com");
+  const save = dialog.getByRole("button", { name: "保存" });
+  expect(save).toBeDisabled();
+  await user.type(dialog.getByLabelText("输入连接名确认"), EXTERNAL.name);
+  await user.click(save);
+  await waitFor(() =>
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          inference_base_url: "https://cpa2.example.com",
+          dedicated_attestation: EXTERNAL.name,
+        }),
+      }),
     ),
   );
 });

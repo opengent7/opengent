@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -276,7 +277,7 @@ func TestSelfReads(t *testing.T) {
 		RequestID: "20261021110000BBBB", CreatedAt: day.AddDate(0, 0, 1).Add(11 * time.Hour), Model: "claude-sonnet-5", Group: "vip",
 		TokenID: 8, PromptTokens: 900, CompletionTokens: 100, Quota: "180", UseTimeSeconds: 5,
 	}
-	if len(u.Requests) != 2 || u.Requests[0] != want || u.Requests[1].RequestID != "20261020090000AAAA" || !u.Requests[1].Stream || u.RequestsTruncated {
+	if len(u.Requests) != 2 || !reflect.DeepEqual(u.Requests[0], want) || u.Requests[1].RequestID != "20261020090000AAAA" || !u.Requests[1].Stream || u.RequestsTruncated {
 		t.Fatalf("requests %+v", u.Requests)
 	}
 	// filters: one request ID (reconciling an attempt's backend_trace_id), one token name

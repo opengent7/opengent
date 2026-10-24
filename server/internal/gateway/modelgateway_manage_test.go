@@ -58,7 +58,7 @@ func TestManagementRequiresControlPlaneCertificate(t *testing.T) {
 	}
 	for _, body := range []string{
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a"}`,
-		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"accounts.read"}`,
+		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"routes.write"}`,
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"usage.read"}`,
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"usage.read","from":"2026-10-10","to":"2026-10-01"}`,
 	} {
@@ -131,7 +131,8 @@ func TestManagementReads(t *testing.T) {
 		req  ManagementRequest
 		want string
 	}{
-		{manageReq(domain.GatewayManageQuotaRead, "mgw_cpa"), domain.GatewayTestUnsupported},
+		// CLIProxyAPI quota is dedicated-tier: the connection has no confirmed scope
+		{manageReq(domain.GatewayManageQuotaRead, "mgw_cpa"), domain.GatewayIsolationRequired},
 		{manageReq(domain.GatewayManageQuotaRead, "mgw_native"), domain.GatewayTestUnsupported},
 		// New API pricing is self-tier: the connection has no confirmed scope
 		{manageReq(domain.GatewayManagePricingRead, "mgw_napi"), domain.GatewayIsolationRequired},
@@ -275,7 +276,14 @@ func TestManagementCredentialResolver(t *testing.T) {
 		t.Fatalf("no management scope: %+v %v (%d resolutions)", res, err, mgmt.count())
 	}
 	e.fake.conns["mgw_d"] = ModelConnectionProbe{PluginKey: "dedicated-test", External: true, Active: true, BaseURL: inference, ManagementScope: "dedicated"}
+	// the control plane did not confirm the isolation for this call: the global credential is not decrypted
 	res, err = c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_d"))
+	if err != nil || res.ErrorClass != domain.GatewayIsolationRequired || mgmt.count() != 0 {
+		t.Fatalf("dedicated without the control plane's confirmation: %+v %v (%d resolutions)", res, err, mgmt.count())
+	}
+	dreq := manageReq(domain.GatewayManageQuotaRead, "mgw_d")
+	dreq.Dedicated = true
+	res, err = c.ManageModelConnection(ctx, dreq)
 	if err != nil || !res.OK || mgmt.count() != 1 || len(plugin.targets) != 1 {
 		t.Fatalf("dedicated scope: %+v %v", res, err)
 	}
@@ -283,11 +291,11 @@ func TestManagementCredentialResolver(t *testing.T) {
 		t.Fatalf("target %+v", tg)
 	}
 	mgmt.err = ErrManagementNotConfigured
-	if res, _ = c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_d")); res.ErrorClass != domain.GatewayManagementNotConfigured {
+	if res, _ = c.ManageModelConnection(ctx, dreq); res.ErrorClass != domain.GatewayManagementNotConfigured {
 		t.Fatalf("no management credential: %+v", res)
 	}
 	e.proxy.ModelGateway.Management = nil
-	if res, _ = c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_d")); res.ErrorClass != domain.GatewayManagementNotConfigured {
+	if res, _ = c.ManageModelConnection(ctx, dreq); res.ErrorClass != domain.GatewayManagementNotConfigured {
 		t.Fatalf("no resolver: %+v", res)
 	}
 	if strings.Contains(e.logs.String(), "SECRET_") {

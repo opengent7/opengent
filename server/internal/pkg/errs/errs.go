@@ -55,6 +55,11 @@ const (
 	// 租户不能启用（也不能新建 / 修改它的连接）。details.plugin_key 为插件。
 	CodeModelGatewayPluginDisabled   Code = "MODEL_GATEWAY_PLUGIN_DISABLED"
 	CodeModelGatewayPluginNotAllowed Code = "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED"
+	// 外部连接的专属后端级别（plan-model-gateway-plugins.md §6.1.1，PR E.5）：平台没有为该插件打开"允许专属管理"，或连接指向平台自带的
+	// Sub2API（details.reason 为 platform_disallowed / bundled_backend）；跨租户唯一性检查发现其他租户的连接指向同一后端（只给出是否
+	// 冲突，不给出是哪个租户）。
+	CodeModelGatewayDedicatedNotAllowed Code = "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED"
+	CodeModelGatewayBackendShared       Code = "MODEL_GATEWAY_BACKEND_SHARED"
 
 	// CodeInstanceWakeFailed 表示访问触发的唤醒没有成功（配额不足、项目已归档、节点离线、拉取镜像失败等，需求文档 §7.4）。
 	CodeInstanceWakeFailed Code = "INSTANCE_WAKE_FAILED"
@@ -86,8 +91,10 @@ var statusByCode = map[Code]int{
 	CodePayloadTooLarge:  http.StatusRequestEntityTooLarge,
 
 	// 模型网关插件目录：插件状态与请求冲突。
-	CodeModelGatewayPluginDisabled:   http.StatusConflict,
-	CodeModelGatewayPluginNotAllowed: http.StatusConflict,
+	CodeModelGatewayPluginDisabled:      http.StatusConflict,
+	CodeModelGatewayPluginNotAllowed:    http.StatusConflict,
+	CodeModelGatewayDedicatedNotAllowed: http.StatusConflict,
+	CodeModelGatewayBackendShared:       http.StatusConflict,
 
 	// 修改密码时当前密码错误用 400 而不是 401，避免客户端误以为令牌过期而反复刷新。
 	CodeInvalidCredentials:      http.StatusUnauthorized,

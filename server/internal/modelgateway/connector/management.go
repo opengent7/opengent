@@ -2,6 +2,8 @@ package connector
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
@@ -29,10 +32,59 @@ const (
 // ErrEndpointNotAllowed 表示请求不在 connector 的管理允许列表中（没有发出）。
 var ErrEndpointNotAllowed = errors.New("management endpoint not in the connector allowlist")
 
-// Endpoint 是管理允许列表中的一项：方法与路径逐字相同（路径以 / 开头，接在后端地址之后，不含查询串）。
+// Endpoint 是管理允许列表中的一项：方法与路径逐字相同（路径以 / 开头，接在后端地址之后，不含查询串）。路径中的 `{id}` 段只匹配
+// 1–19 位十进制数字（后端的数字资源 ID，如 Sub2API 的分组），不匹配其他内容。
 type Endpoint struct {
 	Method string
 	Path   string
+}
+
+// IDSegment 是 Endpoint.Path 中匹配数字资源 ID 的段。
+const IDSegment = "{id}"
+
+func (e Endpoint) matches(method, path string) bool {
+	if e.Method != method {
+		return false
+	}
+	if !strings.Contains(e.Path, IDSegment) {
+		return e.Path == path
+	}
+	want, got := strings.Split(e.Path, "/"), strings.Split(path, "/")
+	if len(want) != len(got) {
+		return false
+	}
+	for i, w := range want {
+		if w == IDSegment {
+			if !numericID(got[i]) {
+				return false
+			}
+			continue
+		}
+		if w != got[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func numericID(s string) bool {
+	if s == "" || len(s) > 19 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// AuthFailureLimit 限制同一后端地址上连续被拒（401）的管理请求（plan §6.1.1 的熔断之外的地址级保护）：CLIProxyAPI 对同一客户端 IP
+// 连续失败 5 次会封禁 30 分钟（AuthenticateManagementKey），计数只在成功或封禁过期后清零。Limit 为 0 时不限制。连续失败达到
+// Limit-1 次后只允许此前没有失败过的凭据再试一次；达到 Limit 次后不再向该地址发管理请求，直到成功（不可能再发生）或 Gateway 重启。
+// 只在本进程内存中，按地址（主机与端口）计算。
+type AuthFailureLimit struct {
+	Limit int
 }
 
 // ManagementOps 是一个后端的管理读取（插件按 ManagementTarget 调用，函数为 nil 时该项不支持）。实现只经 ManagementClient
@@ -47,17 +99,33 @@ type ManagementOps struct {
 	Routes func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendRoutes, error)
 	// UserQuota 在 self 级别读取后端用户的钱包额度（modelgateway.UserQuotaPlugin）。
 	UserQuota func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error)
+	// Accounts 读取后端的上游账户 / 渠道（accounts.read）。
+	Accounts func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendAccounts, error)
+	// Requests 读取按请求对账的请求明细（usage.reconcile），用于它与 usage.read 级别不同的后端（modelgateway.RequestsPlugin）。
+	Requests func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendRequests, error)
 }
 
 // ManagementClient 是管理请求的 HTTP 客户端：只发允许列表中的请求，10 秒、8 MiB、不跟随重定向；后端错误只按状态码分类，错误正文
-// 不读取、不进入错误。它不保存请求之间的状态，也不持有凭据。
+// 不读取、不进入错误。它不持有凭据；请求之间只保存按地址的连续认证失败计数（AuthFailureLimit，只有凭据摘要）。
 type ManagementClient struct {
 	http   *http.Client
 	allow  []Endpoint
 	agent  string
 	locked []string
 	clock  func() time.Time
+	limit  AuthFailureLimit
+	mu     sync.Mutex
+	// failures maps a backend address (host:port) to its consecutive rejected requests.
+	failures map[string]*hostFailures
 }
+
+type hostFailures struct {
+	count   int
+	digests map[string]struct{}
+}
+
+// ErrAuthFailureLimit 表示同一后端地址连续被拒的管理请求达到上限（AuthFailureLimit），请求没有发出。
+var ErrAuthFailureLimit = errors.New("management requests to this backend address are paused after repeated rejected credentials")
 
 // ManagementRequest 是一次管理请求。Header 只放认证头（由读取实现按后端要求写入），其他请求头由客户端统一设置。
 type ManagementRequest struct {
@@ -76,7 +144,63 @@ type ManagementResponse struct {
 
 // Allowed 判定请求是否在允许列表中。
 func (c *ManagementClient) Allowed(method, path string) bool {
-	return slices.Contains(c.allow, Endpoint{Method: method, Path: path})
+	return slices.ContainsFunc(c.allow, func(e Endpoint) bool { return e.matches(method, path) })
+}
+
+// authDigest is a digest of the request's credential headers (empty without any).
+func authDigest(h http.Header) string {
+	var parts []string
+	for _, k := range []string{"Authorization", "X-Management-Key", "X-Api-Key"} {
+		if v := h.Get(k); v != "" {
+			parts = append(parts, k+"\x00"+v)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:16])
+}
+
+// paused reports whether a request with credential digest d may not be sent to address (AuthFailureLimit).
+func (c *ManagementClient) paused(address, d string) bool {
+	if c.limit.Limit <= 0 {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f := c.failures[address]
+	if f == nil {
+		return false
+	}
+	if f.count >= c.limit.Limit {
+		return true
+	}
+	_, failedBefore := f.digests[d]
+	return f.count >= c.limit.Limit-1 && failedBefore
+}
+
+// recordAuth counts a rejected request (401) on address, or clears the count after an accepted one.
+func (c *ManagementClient) recordAuth(address, d string, rejected bool) {
+	if c.limit.Limit <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !rejected {
+		delete(c.failures, address)
+		return
+	}
+	if c.failures == nil || len(c.failures) >= 4096 {
+		c.failures = map[string]*hostFailures{}
+	}
+	f := c.failures[address]
+	if f == nil {
+		f = &hostFailures{digests: map[string]struct{}{}}
+		c.failures[address] = f
+	}
+	f.count++
+	f.digests[d] = struct{}{}
 }
 
 // Now 是客户端时钟的当前时间（UTC）。
@@ -94,6 +218,10 @@ func (c *ManagementClient) Do(ctx context.Context, base *url.URL, req Management
 	target, ok := managementURL(base, req.Path, req.Query)
 	if !ok {
 		return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	address, digest := strings.ToLower(target.Host), authDigest(req.Header)
+	if digest != "" && c.paused(address, digest) {
+		return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorManagementForbidden, 0, ErrAuthFailureLimit)
 	}
 	ctx, cancel := context.WithTimeout(ctx, ManagementTimeout)
 	defer cancel()
@@ -118,6 +246,15 @@ func (c *ManagementClient) Do(ctx context.Context, base *url.URL, req Management
 		return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, 0, nil)
 	}
 	defer func() { _ = res.Body.Close() }()
+	switch {
+	case digest == "":
+	case res.StatusCode == http.StatusUnauthorized:
+		c.recordAuth(address, digest, true)
+	case res.StatusCode >= 200 && res.StatusCode < 300:
+		// only an accepted credential clears the count (as CLIProxyAPI does); a 403 (remote management off, a
+		// banned address, a missing scope) or any other status leaves it
+		c.recordAuth(address, digest, false)
+	}
 	if class := ClassifyManagementStatus(res.StatusCode); class != "" {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 		return ManagementResponse{Status: res.StatusCode}, modelgateway.NewError(class, res.StatusCode, nil)
@@ -225,6 +362,8 @@ var (
 	_ modelgateway.ScopeProbePlugin = (*Connector)(nil)
 	_ modelgateway.RoutesPlugin     = (*Connector)(nil)
 	_ modelgateway.UserQuotaPlugin  = (*Connector)(nil)
+	_ modelgateway.AccountsPlugin   = (*Connector)(nil)
+	_ modelgateway.RequestsPlugin   = (*Connector)(nil)
 )
 
 // managementTarget checks that the Host resolved the target at the tier the manifest gives the capability
@@ -233,7 +372,7 @@ var (
 func (c *Connector) managementTarget(capability string, t modelgateway.ManagementTarget) error {
 	tier, ok := c.backend.CapabilityTiers[capability]
 	switch {
-	case !ok || tier != t.Tier:
+	case !ok || !t.Covers(tier) || (t.Tier != tier && !c.OffersTier(t.Tier)):
 		return modelgateway.ErrUnsupported
 	case t.BaseURL == nil:
 		return modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
@@ -326,3 +465,28 @@ func (c *Connector) ReadUserQuota(ctx context.Context, t modelgateway.Management
 	}
 	return c.backend.Management.UserQuota(ctx, c.mgmt, t)
 }
+
+// ListAccounts 见 modelgateway.AccountsPlugin。
+func (c *Connector) ListAccounts(ctx context.Context, t modelgateway.ManagementTarget) (modelgateway.BackendAccounts, error) {
+	if c.backend.Management.Accounts == nil {
+		return modelgateway.BackendAccounts{}, modelgateway.ErrUnsupported
+	}
+	if err := c.managementTarget(modelgateway.CapabilityAccountsRead, t); err != nil {
+		return modelgateway.BackendAccounts{}, err
+	}
+	return c.backend.Management.Accounts(ctx, c.mgmt, t)
+}
+
+// ReadRequests 见 modelgateway.RequestsPlugin。
+func (c *Connector) ReadRequests(ctx context.Context, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendRequests, error) {
+	if c.backend.Management.Requests == nil {
+		return modelgateway.BackendRequests{}, modelgateway.ErrUnsupported
+	}
+	if err := c.managementTarget(modelgateway.CapabilityUsageReconcile, t); err != nil {
+		return modelgateway.BackendRequests{}, err
+	}
+	return c.backend.Management.Requests(ctx, c.mgmt, t, r)
+}
+
+// AllowedEndpoint 判定 method + path 是否在 connector 的管理允许列表中（测试断言永远不可达的端点不在其中）。
+func (c *Connector) AllowedEndpoint(method, path string) bool { return c.mgmt.Allowed(method, path) }

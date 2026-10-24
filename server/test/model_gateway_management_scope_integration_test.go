@@ -253,14 +253,22 @@ func TestModelGatewayManagementScope(t *testing.T) {
 		body  map[string]any
 		field string
 	}{
-		{map[string]any{"plugin_key": "new-api", "name": "d", "inference_base_url": "https://n.invalid", "inference_api_key": napiKey,
-			"management_base_url": unreachable, "management_api_key": selfPAT, "external_scope_ref": "42", "management_scope": "dedicated"}, "management_scope"},
-		{map[string]any{"plugin_key": "sub2api", "name": "s", "inference_base_url": "https://s.invalid", "inference_api_key": napiKey,
-			"management_base_url": unreachable, "management_api_key": selfPAT, "external_scope_ref": "42", "management_scope": "self"}, "management_scope"},
-		{map[string]any{"plugin_key": "new-api", "name": "m", "inference_base_url": "https://n.invalid", "inference_api_key": napiKey,
-			"external_scope_ref": "42", "management_scope": "self"}, "management_scope"},
-		{map[string]any{"plugin_key": "new-api", "name": "r", "inference_base_url": "https://n.invalid", "inference_api_key": napiKey,
-			"management_base_url": unreachable, "management_api_key": selfPAT, "management_scope": "self"}, "external_scope_ref"},
+		{map[string]any{
+			"plugin_key": "new-api", "name": "d", "inference_base_url": "https://n.invalid", "inference_api_key": napiKey,
+			"management_base_url": unreachable, "management_api_key": selfPAT, "external_scope_ref": "42", "management_scope": "dedicated",
+		}, "dedicated_attestation"},
+		{map[string]any{
+			"plugin_key": "sub2api", "name": "s", "inference_base_url": "https://s.invalid", "inference_api_key": napiKey,
+			"management_base_url": unreachable, "management_api_key": selfPAT, "external_scope_ref": "42", "management_scope": "self",
+		}, "management_scope"},
+		{map[string]any{
+			"plugin_key": "new-api", "name": "m", "inference_base_url": "https://n.invalid", "inference_api_key": napiKey,
+			"external_scope_ref": "42", "management_scope": "self",
+		}, "management_scope"},
+		{map[string]any{
+			"plugin_key": "new-api", "name": "r", "inference_base_url": "https://n.invalid", "inference_api_key": napiKey,
+			"management_base_url": unreachable, "management_api_key": selfPAT, "management_scope": "self",
+		}, "external_scope_ref"},
 		{map[string]any{"plugin_key": "opengent", "name": "o", "upstream_provider": "anthropic", "management_scope": "self"}, "management_scope"},
 	} {
 		r = c.do(http.MethodPost, "/model-gateway/providers", tc.body, bearer(w.adminA), hA)

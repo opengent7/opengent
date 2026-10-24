@@ -4109,7 +4109,8 @@ export interface paths {
      *     启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
      *     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
      *     级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
-     *     `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+     *     `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 另需平台允许该插件的
+     *     专属管理、租户已确认且连接不指向平台自带的后端（具备时同时具备 `self`）。只读控制面
      *     数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
      */
     get: operations["getModelGatewayProviderCapabilities"];
@@ -4139,7 +4140,7 @@ export interface paths {
      * @description 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
      *     （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
      *     `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
-     *     （`GET /v1/usage`，美元）。结果标注
+     *     （`GET /v1/usage`，美元）；CLIProxyAPI（`dedicated`）为各上游账户从上游响应头观察到的额度水位（`scope: accounts`、`unit: signals`）。结果标注
      *     `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
      *     白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
      *     `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -4176,7 +4177,10 @@ export interface paths {
      *     PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
      *     100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与 OpenGent
      *     尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
-     *     `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+     *     `request_id` / `token_name` 筛选请求明细。连接具备 `dedicated` 级别时：New API 改读全部用户的聚合与日志（`GET /api/data/`、
+     *     `GET /api/log/`，管理员 PAT 的 `log:read`）；Sub2API 另用 Admin API Key 读连接分组最近 100 条管理员用量作为请求明细（请求 ID 去掉
+     *     `client:` 前缀后与 `backend_trace_id` 相同，`total_cost` / `actual_cost` 分列为 `costs`，失败时 `requests_error_class`，不影响用量）；
+     *     CLIProxyAPI（只有 dedicated）只有按凭据的成功 / 失败请求数（`unit: requests`、`period: since_restart`）。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
      *     `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
      *     结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
      */
@@ -4219,6 +4223,39 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/providers/{provider}/external-accounts": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 读取后端的上游账户
+     * @description 租户管理员。经 Gateway 实时读取外部后端的上游账户 / 渠道（能力 `accounts.read`，`dedicated` 级别）：CLIProxyAPI 的凭据列表
+     *     （`GET /v8/management/credentials`）、Sub2API 连接分组的账户（`GET /api/v1/admin/accounts?group=…&lite=true`）、New API 的渠道
+     *     （`GET /api/channel/`，管理员 PAT 的 `channel:read`）。只返回摘要后的 ID、脱敏标签、供应商、类型、状态与冷却 / 限流时间、请求计数
+     *     （产品决定 161）；邮箱、project_id、id_token 声明、账户标识、文件路径、错误文本、凭据与上游地址不返回。连接不具备 dedicated 级别
+     *     （没有申请、探测未通过、平台未允许、租户未确认、平台自带的后端）时不调用 Gateway，返回 `isolation_required` 或
+     *     `management_not_configured`；每次读取前重新做跨租户唯一性检查，冲突时为 `isolation_required`（审计带 `shared_backend`）。其余规则同
+     *     `external-quota`：后端上报、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalAccounts`（参数只有能力、结果
+     *     分类与数量）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+     */
+    get: operations["getModelGatewayProviderExternalAccounts"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}/external-routes": {
     parameters: {
       query?: never;
@@ -4236,7 +4273,9 @@ export interface paths {
      * 读取后端的分组与可用模型
      * @description 租户管理员。经 Gateway 实时读取外部后端的分组 / 路由（能力 `routes.read`）：New API 需要 `self` 管理级别——管理 PAT 所属用户可用的分组及其倍率
      *     （`GET /api/user/self/groups`，自动分组没有固定倍率）与这些分组中启用的模型名（`GET /api/user/models`，最多 500 个）；分组描述不返回。只读，
-     *     不改变 OpenGent 的路由组与模型目录。其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
+     *     不改变 OpenGent 的路由组与模型目录。连接具备 `dedicated` 级别时：New API 读全部分组名（`GET /api/group/`，没有倍率）与启用渠道的模型
+     *     （`GET /api/channel/models_enabled`）；Sub2API 读连接分组（`GET /api/v1/admin/groups/{id}`：名称、平台、状态、倍率与启用时的模型白名单）。
+     *     其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
      *     `getModelGatewayProviderExternalRoutes`（参数只有能力、结果分类、分组数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
      */
     get: operations["getModelGatewayProviderExternalRoutes"];
@@ -4646,6 +4685,34 @@ export interface paths {
      *     `changed` 与受影响的租户数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     post: operations["setModelGatewayPluginTenantDefault"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/model-gateway/plugins/{plugin}:set-dedicated-management": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 允许或禁止插件的专属后端级别管理
+     * @description 超级管理员，同步 200（plan-model-gateway-plugins.md §6.1.1，产品决定 158）。外部连接的 `dedicated` 级别使用后端的全局管理凭据，
+     *     只有平台为该插件打开本开关（默认关）、租户管理员确认后端只服务本租户且跨租户唯一性检查无冲突时才能使用。关闭后已保存为 `dedicated`
+     *     的连接保留设置，但从下一个请求起不再具备该级别（读取返回 `isolation_required`，Gateway 不解密全局凭据），也不能新申请。只对提供
+     *     dedicated 级别的插件（三个外部 connector）有效，自有内核为 `INVALID_ARGUMENT`。幂等，写跨租户审计
+     *     `setModelGatewayPluginDedicatedManagement`（参数带 `previous`、`changed` 与申请了 dedicated 的连接数）。错误码：
+     *     `PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    post: operations["setModelGatewayPluginDedicatedManagement"];
     delete?: never;
     options?: never;
     head?: never;
@@ -7157,6 +7224,8 @@ export interface components {
       | "EGRESS_APPROVAL_REQUIRED"
       | "MODEL_GATEWAY_PLUGIN_DISABLED"
       | "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED"
+      | "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED"
+      | "MODEL_GATEWAY_BACKEND_SHARED"
       | "IMAGE_SPEC_INVALID"
       | "IMAGE_IN_USE"
       | "BUILD_SERVICE_UNAVAILABLE"
@@ -10237,6 +10306,13 @@ export interface components {
        * @description 最近一次级别探测的时间；没有探测时省略
        */
       management_checked_at?: string;
+      /**
+       * Format: date-time
+       * @description 租户管理员确认该后端只服务本租户（`dedicated`）的时间；没有确认时省略
+       */
+      dedicated_attested_at?: string;
+      /** @description 确认人的用户 ID；没有确认时省略 */
+      dedicated_attested_by?: string;
       /** @enum {string} */
       status: "active" | "disabled";
       /** @description 可用的项目；空表示全部项目 */
@@ -10389,6 +10465,8 @@ export interface components {
        * @description 本租户该插件的连接数（停用时保留）
        */
       connection_count: number;
+      /** @description 平台是否允许该插件的连接使用专属后端级别（`dedicated`）的管理（超级管理员按插件设置，默认否） */
+      allow_dedicated_management?: boolean;
       /**
        * Format: date-time
        * @description 本租户最近一次设置的时间；没有设置过时省略
@@ -10422,6 +10500,13 @@ export interface components {
        * @description 没有为该插件写过设置、取 `tenant_default_status` 的租户数（修改默认值会影响它们）
        */
       tenants_using_default?: number;
+      /** @description 是否允许该插件的连接使用专属后端级别（`dedicated`）的管理（默认否） */
+      allow_dedicated_management?: boolean;
+      /**
+       * Format: int64
+       * @description 申请了 `dedicated` 级别的连接数（禁止后它们失去该级别）
+       */
+      dedicated_connections?: number;
       /**
        * @description manifest 摘要校验（同租户视图）；`digest_mismatch` 时 `manifest.sha256` 是本进程计算的摘要
        * @enum {string}
@@ -10538,14 +10623,17 @@ export interface components {
     };
     /**
      * @description 连接的管理凭据申请的级别：`none` 只有 inference 级别；`self` 后端只授予一个用户的凭据（New API 普通用户的 PAT），最近一次级别探测
-     *     `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据（暂不可设置）
+     *     `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据，最近一次探测 `ok`、平台允许该插件的专属管理、租户已确认且不指向平台自带的后端时
+     *     连接具备 dedicated（含 self）级别
      * @enum {string}
      */
     ModelGatewayManagementScope: "none" | "self" | "dedicated";
     /**
      * @description 最近一次级别探测的结果：空串为没有申请级别；`pending` 已申请、尚无结果；`ok` 凭据属于 `external_scope_ref` 指定的后端用户且不是
      *     管理员；`identity_mismatch` 凭据属于另一个用户；`privileged_credential` 凭据属于管理员 / root（全局凭据，不能作为 self）；
-     *     `unavailable` 控制面无法经 Gateway 探测；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时连接具备申请的级别。
+     *     `unavailable` 控制面无法经 Gateway 探测；dedicated 级别另有 `not_privileged`（凭据不是全局管理凭据）、`shared_backend`（其他租户的
+     *     连接指向同一后端）、`bundled_backend`（平台自带的 Sub2API）；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时
+     *     连接具备申请的级别。
      * @enum {string}
      */
     ModelGatewayManagementProbeResult:
@@ -10555,6 +10643,9 @@ export interface components {
       | "identity_mismatch"
       | "privileged_credential"
       | "unavailable"
+      | "not_privileged"
+      | "shared_backend"
+      | "bundled_backend"
       | "auth"
       | "rate_limited"
       | "upstream_http"
@@ -10601,7 +10692,7 @@ export interface components {
       /** @enum {string} */
       plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
       plugin_version: string;
-      /** @description 连接具备的管理级别：外部连接总有 `inference`，管理级别 `self` 且级别探测 `ok` 时另有 `self`；自有内核为空 */
+      /** @description 连接具备的管理级别：外部连接总有 `inference`，管理级别 `self` 且级别探测 `ok` 时另有 `self`，`dedicated` 满足隔离条件时另有 `self` 与 `dedicated`；自有内核为空 */
       available_tiers: components["schemas"]["ModelGatewayManagementTier"][];
       items: components["schemas"]["ModelGatewayProviderCapability"][];
     };
@@ -10654,15 +10745,15 @@ export interface components {
     };
     ModelGatewayBackendQuota: components["schemas"]["ModelGatewayBackendReport"] & {
       /**
-       * @description 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）
+       * @description 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）、后端各上游账户的水位（CLIProxyAPI，`accounts`）
        * @enum {string}
        */
-      scope: "token" | "key" | "subscription" | "balance";
+      scope: "token" | "key" | "subscription" | "balance" | "accounts";
       /**
-       * @description 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元
+       * @description 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元、上游响应头的原始水位信号（`signals`，不是金额）
        * @enum {string}
        */
-      unit: "quota_points" | "usd";
+      unit: "quota_points" | "usd" | "signals";
       unlimited: boolean;
       limit?: string;
       used?: string;
@@ -10672,6 +10763,28 @@ export interface components {
       /** @enum {string} */
       key_status?: "active" | "disabled" | "expired" | "exhausted" | "other";
       windows?: components["schemas"]["ModelGatewayQuotaWindow"][];
+      /** @description 后端各上游账户观察到的额度水位（CLIProxyAPI，dedicated；只有有观察的账户），最多 500 个 */
+      accounts?: components["schemas"]["ModelGatewayAccountQuota"][];
+      accounts_truncated?: boolean;
+    };
+    /** @description 一个额度水位（上游响应头名的小写与短值，如 `x-codex-primary-used-percent` = `45`）；只返回格式固定的已知头族 */
+    ModelGatewayQuotaSignal: {
+      name: string;
+      value: string;
+    };
+    ModelGatewayModelQuota: {
+      model: string;
+      signals: components["schemas"]["ModelGatewayQuotaSignal"][];
+    };
+    /** @description 一个上游账户的额度水位（只有摘要后的 ID、脱敏标签与供应商） */
+    ModelGatewayAccountQuota: {
+      account_id: string;
+      label?: string;
+      provider?: string;
+      /** Format: date-time */
+      observed_at?: string;
+      signals: components["schemas"]["ModelGatewayQuotaSignal"][];
+      models?: components["schemas"]["ModelGatewayModelQuota"][];
     };
     ModelGatewayBackendCost: {
       /**
@@ -10685,6 +10798,11 @@ export interface components {
     ModelGatewayUsageFigures: {
       /** Format: int64 */
       requests: number;
+      /**
+       * Format: int64
+       * @description 其中失败的请求数（只有 CLIProxyAPI 按凭据上报）
+       */
+      failed_requests?: number;
       /** Format: int64 */
       input_tokens: number;
       /** Format: int64 */
@@ -10699,10 +10817,10 @@ export interface components {
     };
     ModelGatewayUsageTotal: components["schemas"]["ModelGatewayUsageFigures"] & {
       /**
-       * @description 今天、全部，或读取范围（`from`–`to`）内的合计
+       * @description 今天、全部、读取范围（`from`–`to`）内的合计，或后端进程启动以来（CLIProxyAPI 的计数只在内存中）
        * @enum {string}
        */
-      period: "today" | "all_time" | "range";
+      period: "today" | "all_time" | "range" | "since_restart";
     };
     ModelGatewayUsageDay: components["schemas"]["ModelGatewayUsageFigures"] & {
       /** Format: date */
@@ -10712,8 +10830,11 @@ export interface components {
       model: string;
     };
     ModelGatewayBackendUsage: components["schemas"]["ModelGatewayBackendReport"] & {
-      /** @enum {string} */
-      unit: "quota_points" | "usd";
+      /**
+       * @description 原始单位；`requests` 表示后端只上报请求数（CLIProxyAPI）
+       * @enum {string}
+       */
+      unit: "quota_points" | "usd" | "requests";
       /** Format: date */
       from: string;
       /** Format: date */
@@ -10723,7 +10844,12 @@ export interface components {
       models: components["schemas"]["ModelGatewayUsageModel"][];
       /** @description 后端的聚合只有 Token 总数（New API）：合计、每日与按模型中的输入 / 输出 / 缓存 Token 为 0 表示未上报 */
       total_tokens_only?: boolean;
-      /** @description 范围内最近的请求明细（`usage.reconcile`，New API 的消费日志），最多 100 条，最近的在前；后端不提供时省略 */
+      /** @description 后端只上报请求数（CLIProxyAPI）：Token 与费用为 0 表示未上报 */
+      request_counts_only?: boolean;
+      /**
+       * @description 范围内最近的请求明细（`usage.reconcile`：New API 的消费日志；Sub2API 在 dedicated 级别时为连接分组的管理员用量），最多 100 条，
+       *     最近的在前；后端不提供或连接不具备该级别时省略
+       */
       requests?: components["schemas"]["ModelGatewayUsageRequest"][];
       /** @description 范围内的请求多于返回的条数 */
       requests_truncated?: boolean;
@@ -10750,6 +10876,16 @@ export interface components {
       /** Format: int64 */
       use_time_seconds: number;
       is_stream: boolean;
+      /** Format: int64 */
+      cache_read_tokens?: number;
+      /** Format: int64 */
+      cache_write_tokens?: number;
+      /** @description 按口径分列的费用（Sub2API：`standard` 标准费用、`actual` 倍率后实际扣除，美元） */
+      costs?: components["schemas"]["ModelGatewayBackendCost"][];
+      /** @description 服务该请求的上游账户（摘要，与 `external-accounts` 的 `id` 相同；Sub2API） */
+      account_id?: string;
+      /** Format: int64 */
+      duration_ms?: number;
     };
     ModelGatewayRateMultiplier: {
       /** @enum {string} */
@@ -10793,6 +10929,10 @@ export interface components {
       ratio?: string;
       /** @description 自动分组（按后端规则选择实际分组，没有固定倍率） */
       auto?: boolean;
+      /** @description 分组的平台（Sub2API，dedicated） */
+      platform?: string;
+      /** @description 分组的状态（Sub2API，dedicated） */
+      status?: string;
     };
     ModelGatewayBackendRoutes: components["schemas"]["ModelGatewayBackendReport"] & {
       groups: components["schemas"]["ModelGatewayRouteGroup"][];
@@ -10822,6 +10962,7 @@ export interface components {
       /** Format: date-time */
       checked_at: string;
       usage?: components["schemas"]["ModelGatewayBackendUsage"];
+      requests_error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
     };
     ModelGatewayExternalPricing: {
       ok: boolean;
@@ -10829,6 +10970,62 @@ export interface components {
       /** Format: date-time */
       checked_at: string;
       pricing?: components["schemas"]["ModelGatewayBackendPricing"];
+    };
+    /**
+     * @description 后端的一个上游账户 / 渠道（只有白名单字段，产品决定 161）：`id` 是后端账户 ID 的摘要，`label` 是脱敏后的名称；邮箱、project_id、
+     *     id_token 声明、账户标识、文件路径、错误文本、凭据与上游地址都不返回。
+     */
+    ModelGatewayBackendAccount: {
+      id: string;
+      label?: string;
+      /** @description 供应商 / 平台（CLIProxyAPI 的 provider、Sub2API 的 platform、New API 的渠道类型） */
+      provider?: string;
+      /** @description 账户类型（CLIProxyAPI 的 `oauth` / `api_key`、Sub2API 的 type） */
+      type?: string;
+      /** @enum {string} */
+      status:
+        | "active"
+        | "disabled"
+        | "error"
+        | "unavailable"
+        | "rate_limited"
+        | "pending"
+        | "other";
+      schedulable?: boolean;
+      /** Format: date-time */
+      next_retry_after?: string;
+      /** Format: date-time */
+      rate_limit_reset_at?: string;
+      /** Format: date-time */
+      overload_until?: string;
+      /** Format: date-time */
+      last_refresh_at?: string;
+      /** Format: date-time */
+      expires_at?: string;
+      /**
+       * Format: int64
+       * @description 后端进程启动以来经该账户成功的请求数（CLIProxyAPI）
+       */
+      success_requests?: number;
+      /** Format: int64 */
+      failed_requests?: number;
+      /** @description 账户所属的后端分组（New API 渠道） */
+      groups?: string[];
+    };
+    ModelGatewayBackendAccounts: components["schemas"]["ModelGatewayBackendReport"] & {
+      /** @description 最多 500 个 */
+      accounts: components["schemas"]["ModelGatewayBackendAccount"][];
+      truncated?: boolean;
+    };
+    ModelGatewayExternalAccounts: {
+      ok: boolean;
+      error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
+      /** Format: date-time */
+      checked_at: string;
+      accounts?: components["schemas"]["ModelGatewayBackendAccounts"];
+    };
+    ModelGatewayPluginDedicatedManagementRequest: {
+      allow_dedicated_management: boolean;
     };
     /**
      * @description 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway 不可达；其余为读取上游模型列表失败的分类，取值与含义同
@@ -10917,11 +11114,19 @@ export interface components {
       /**
        * @description 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
        *     （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
-       *     经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
-       *     按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+       *     经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 是后端的全局管理凭据（CLIProxyAPI 管理密钥、
+       *     Sub2API Admin API Key、New API 管理员 PAT），需要插件提供 dedicated 级别、管理连接、平台为该插件打开"允许专属管理"（否则
+       *     `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED`）、`dedicated_attestation` 等于连接名、连接不指向平台自带的 Sub2API 且没有其他租户的连接指向
+       *     同一后端（跨租户唯一性检查，只给出是否冲突：`MODEL_GATEWAY_BACKEND_SHARED`）；Sub2API 另需 `external_scope_ref` 为连接分组的数字 ID。
+       *     保存后同样经 Gateway 探测。修改时省略保持不变。
        * @enum {string}
        */
       management_scope?: "none" | "self" | "dedicated";
+      /**
+       * @description 申请 `dedicated` 时租户管理员输入的连接名，确认该后端只服务本租户（记录确认人与时间）。新申请 dedicated，或 dedicated 连接修改推理 /
+       *     管理地址时必填且须与连接名相同（否则 `INVALID_ARGUMENT`）；离开 dedicated 时确认被清除。
+       */
+      dedicated_attestation?: string;
       /** @enum {string} */
       status?: "active" | "disabled";
       allowed_project_ids?: string[];
@@ -10960,11 +11165,19 @@ export interface components {
       /**
        * @description 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
        *     （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
-       *     经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
-       *     按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+       *     经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 是后端的全局管理凭据（CLIProxyAPI 管理密钥、
+       *     Sub2API Admin API Key、New API 管理员 PAT），需要插件提供 dedicated 级别、管理连接、平台为该插件打开"允许专属管理"（否则
+       *     `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED`）、`dedicated_attestation` 等于连接名、连接不指向平台自带的 Sub2API 且没有其他租户的连接指向
+       *     同一后端（跨租户唯一性检查，只给出是否冲突：`MODEL_GATEWAY_BACKEND_SHARED`）；Sub2API 另需 `external_scope_ref` 为连接分组的数字 ID。
+       *     保存后同样经 Gateway 探测。修改时省略保持不变。
        * @enum {string}
        */
       management_scope?: "none" | "self" | "dedicated";
+      /**
+       * @description 申请 `dedicated` 时租户管理员输入的连接名，确认该后端只服务本租户（记录确认人与时间）。新申请 dedicated，或 dedicated 连接修改推理 /
+       *     管理地址时必填且须与连接名相同（否则 `INVALID_ARGUMENT`）；离开 dedicated 时确认被清除。
+       */
+      dedicated_attestation?: string;
       /** @enum {string} */
       status?: "active" | "disabled";
       allowed_project_ids?: string[];
@@ -21266,6 +21479,66 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  getModelGatewayProviderExternalAccounts: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 后端的上游账户 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "checked_at": "2026-10-25T08:00:00Z",
+           *       "accounts": {
+           *         "source": "backend_reported",
+           *         "observed_at": "2026-10-25T08:00:00Z",
+           *         "backend_version": "v8.0.36",
+           *         "accounts": [
+           *           {
+           *             "id": "3f2a9c0d1e4b5a67",
+           *             "label": "j***@e***.com",
+           *             "provider": "codex",
+           *             "type": "oauth",
+           *             "status": "active",
+           *             "success_requests": 12,
+           *             "failed_requests": 1
+           *           },
+           *           {
+           *             "id": "9b1c7d2e3f4a5b60",
+           *             "label": "cl***ey",
+           *             "provider": "claude",
+           *             "type": "api_key",
+           *             "status": "unavailable",
+           *             "next_retry_after": "2026-10-25T08:30:00Z"
+           *           }
+           *         ]
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayExternalAccounts"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
   getModelGatewayProviderExternalRoutes: {
     parameters: {
       query?: never;
@@ -22294,6 +22567,45 @@ export interface operations {
          *     }
          */
         "application/json": components["schemas"]["ModelGatewayPluginTenantDefaultRequest"];
+      };
+    };
+    responses: {
+      /** @description 插件的平台视图 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelGatewayPlatformPlugin"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  setModelGatewayPluginDedicatedManagement: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "allow_dedicated_management": true
+         *     }
+         */
+        "application/json": components["schemas"]["ModelGatewayPluginDedicatedManagementRequest"];
       };
     };
     responses: {

@@ -6,6 +6,7 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Switch } from "~/components/ui/switch";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import type { PlatformPlugin } from "~/features/model-gateway/api";
 import { platformKeys } from "~/features/platform/api";
@@ -68,6 +69,62 @@ export function PluginTenantDefaultField({
         confirmLabel={t(pending === "enabled" ? "pluginDefault.enabled" : "pluginDefault.disabled")}
         destructive={pending === "disabled"}
         onConfirm={() => set.mutateAsync(pending ?? current)}
+      />
+    </Field>
+  );
+}
+
+/** 插件是否提供专属后端级别的管理（manifest 的 capability_tiers 中出现 dedicated）。 */
+export function offersDedicated(plugin: PlatformPlugin): boolean {
+  return Object.values(plugin.manifest.capability_tiers ?? {}).includes("dedicated");
+}
+
+/**
+ * 按插件"允许专属管理"（plan §6.1.1 PR E.5，产品决定 158，超级管理员，默认关）：允许后租户可以为该插件的外部连接申请 dedicated 级别
+ * （后端的全局管理凭据）。关闭会让已申请的连接从下一个请求起失去该级别，要求二次确认。不提供 dedicated 的插件（自有内核）不显示。
+ */
+export function PluginDedicatedManagementField({
+  plugin,
+  name,
+}: {
+  plugin: PlatformPlugin;
+  name: string;
+}) {
+  const { t } = useTranslation("gatewaySwitches");
+  const allowed = plugin.allow_dedicated_management ?? false;
+  const count = plugin.dedicated_connections ?? 0;
+  const [confirmOff, setConfirmOff] = useState(false);
+  const set = useApiMutation({
+    mutationFn: (allow: boolean) =>
+      api.modelGatewayPlugins.setDedicatedManagement({
+        path: { plugin: plugin.id },
+        body: { allow_dedicated_management: allow },
+      }),
+    invalidate: [platformKeys.modelGatewayPlugins()],
+    success: (_, allow) => t(allow ? "dedicated.toastOn" : "dedicated.toastOff", { name }),
+  });
+  if (!offersDedicated(plugin)) return null;
+  const id = `plugin-dedicated-${plugin.plugin_key}`;
+  return (
+    <Field orientation="horizontal" className="items-start">
+      <Switch
+        id={id}
+        checked={allowed}
+        disabled={set.isPending}
+        onCheckedChange={(on) => (on ? set.mutate(true) : setConfirmOff(true))}
+      />
+      <div className="flex flex-col gap-1">
+        <FieldLabel htmlFor={id}>{t("dedicated.label")}</FieldLabel>
+        <FieldDescription>{t("dedicated.help", { count })}</FieldDescription>
+      </div>
+      <ConfirmDialog
+        open={confirmOff}
+        onOpenChange={setConfirmOff}
+        title={t("dedicated.confirmTitle", { name })}
+        description={t("dedicated.confirmDescription", { count })}
+        confirmLabel={t("dedicated.confirmLabel")}
+        destructive
+        onConfirm={() => set.mutateAsync(false)}
       />
     </Field>
   );

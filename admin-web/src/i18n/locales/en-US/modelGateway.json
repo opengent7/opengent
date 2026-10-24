@@ -49,7 +49,8 @@
   },
   "providerTabs": {
     "accounts": "Accounts",
-    "models": "Model catalog"
+    "models": "Model catalog",
+    "externalAccounts": "External accounts"
   },
   "routeGroupTabs": {
     "members": "Members",
@@ -100,7 +101,8 @@
       "backendVersion": "Backend version",
       "conversion": "Protocol conversion by",
       "managementScope": "Management level"
-    }
+    },
+    "scopeRefGroupHelp": "For a Sub2API connection at the dedicated level, enter the numeric ID of the group its inference key belongs to: accounts, the group and the admin usage are read for that group only."
   },
   "connectionTest": {
     "button": "Test connection",
@@ -356,7 +358,10 @@
     "priceRequired": "Required when setting a price.",
     "price": "Enter a non-negative number up to 1000000 with at most 10 decimal places.",
     "scopeRefSelf": "The single-user credential needs the backend user ID or username that owns the management credential",
-    "managementForScope": "The single-user credential needs a management address and management credential"
+    "managementForScope": "The single-user credential needs a management address and management credential",
+    "managementForDedicated": "The dedicated level needs a management URL and credential",
+    "scopeRefGroup": "Sub2API's dedicated level needs the numeric group ID",
+    "attestation": "Type the connection name to confirm the backend serves this tenant only"
   },
   "errors": {
     "providerSave": {
@@ -364,7 +369,9 @@
       "INVALID_ARGUMENT": "Invalid input. Loopback, link-local and cloud metadata addresses are not allowed; provide the management URL and credential together.",
       "UNAVAILABLE": "The platform has no secret master key configured, so credentials cannot be saved right now.",
       "MODEL_GATEWAY_PLUGIN_DISABLED": "This plugin is not enabled for this tenant. Enable it under Model gateway plugins before creating or changing its connections.",
-      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The platform denied this plugin; its connections cannot be created or changed."
+      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The platform denied this plugin; its connections cannot be created or changed.",
+      "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "The platform has not allowed dedicated management for this plugin. Contact your super admin.",
+      "MODEL_GATEWAY_BACKEND_SHARED": "A connection of another tenant points at the same backend, so the dedicated level is not available."
     },
     "providerDelete": {
       "CONFLICT": "This connection is still referenced by a route group draft or its current revision. Remove those members from the route groups (and publish again) first."
@@ -409,7 +416,11 @@
     },
     "managementCheck": {
       "INVALID_STATE": "This connection has no management level to check",
-      "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; the check cannot run now"
+      "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; the check cannot run now",
+      "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "The platform turned off dedicated management for this plugin, so it cannot be checked now."
+    },
+    "dedicated": {
+      "bundled_backend": "The connection points at the Sub2API bundled with the platform and can use the inference level only, not the dedicated level."
     }
   },
   "pluginCatalog": {
@@ -510,7 +521,7 @@
     "description": "Read live through the Gateway from the external backend's own figures when you open this page, in the backend's own units; never added to the OpenGent ledger or split across members.",
     "refresh": "Read again",
     "capabilitiesLabel": "Management capabilities",
-    "empty": "This connection has no backend data to read at its current management level (with only the inference credential, CLIProxyAPI offers nothing and New API only the token quota; once a New API single-user credential is checked, usage, pricing and groups can be read).",
+    "empty": "The connection has no backend data to read at its management level (with the inference credential only, CLIProxyAPI offers nothing; a New API single-user credential, or a dedicated level checked on any backend, gives more).",
     "observedAt": "Read at {time}",
     "backendVersion": "backend version {version}",
     "versionMismatch": "the backend version differs from the locked version; figures are indicative",
@@ -565,7 +576,9 @@
     },
     "units": {
       "quota_points": "quota points",
-      "usd": "USD"
+      "usd": "USD",
+      "requests": "requests",
+      "signals": "upstream watermarks"
     },
     "costBasis": {
       "standard": "standard",
@@ -585,7 +598,8 @@
         "token": "Inference token",
         "key": "Inference key",
         "subscription": "Group subscription",
-        "balance": "Wallet balance"
+        "balance": "Wallet balance",
+        "accounts": "Upstream accounts"
       },
       "limit": "Limit",
       "unlimited": "Unlimited",
@@ -596,19 +610,28 @@
       "window": "Window {window}",
       "windowValue": "{used} used / {limit} limit",
       "wallet": "Backend user wallet (single-user credential)",
-      "walletError": "The wallet could not be read: {reason}"
+      "walletError": "The wallet could not be read: {reason}",
+      "accountsTitle": "Quota watermarks of upstream accounts (from upstream response headers)",
+      "account": "Account",
+      "provider": "Provider",
+      "signals": "Watermarks",
+      "noAccounts": "No account reported quota watermarks",
+      "accountsTruncated": "Many accounts; only the first 500 are shown."
     },
     "usage": {
       "title": "Usage",
       "periods": {
         "today": "Today",
         "all_time": "All time",
-        "range": "Selected range"
+        "range": "Selected range",
+        "since_restart": "Since the backend started"
       },
       "figures": "{requests} requests · {tokens} tokens · {cost}",
       "models": "By model ({from} to {to})",
       "noModels": "No per-model usage in the range",
-      "totalTokensOnly": "The backend aggregates report total tokens only, without an input / output split."
+      "totalTokensOnly": "The backend aggregates report total tokens only, without an input / output split.",
+      "requestCounts": "{requests} requests · {failed} failed",
+      "requestCountsOnly": "The backend reports request counts only, no tokens or costs."
     },
     "pricing": {
       "title": "Pricing and multipliers",
@@ -655,7 +678,12 @@
       "useTime": "Duration",
       "useTimeValue": "{n} s",
       "useTimeStream": "{n} s · streaming",
-      "truncated": "There are older requests in the range; filter by request ID to find one."
+      "truncated": "There are older requests in the range; filter by request ID to find one.",
+      "cost": "Cost",
+      "cache": "Cache read / write {read} / {write}",
+      "account": "Account {id}",
+      "durationValue": "{n} ms",
+      "error": "Request details could not be read: {reason}"
     },
     "routes": {
       "title": "Groups and available models",
@@ -664,7 +692,19 @@
       "models": "Models enabled in these groups ({count})",
       "modelsLabel": "Available models",
       "noModels": "No model is enabled in these groups",
-      "truncated": "Only the first 500 models are shown."
+      "truncated": "Only the first 500 models are shown.",
+      "platform": "Platform {platform}",
+      "status": "Status {status}"
+    },
+    "accounts": {
+      "title": "External accounts (backend reported)",
+      "description": "Upstream accounts / channels of a dedicated backend: only the masked name, the provider and the status are shown, no emails, account identifiers or credentials. Read live when opened.",
+      "label": "Name",
+      "provider": "Provider",
+      "status": "Status",
+      "empty": "The backend has no upstream accounts",
+      "truncated": "Many accounts; only the first 500 are shown.",
+      "unavailable": "External accounts cannot be read for this connection: {reason}"
     }
   },
   "managementScope": {
@@ -673,9 +713,9 @@
       "self": "Single-user credential (New API common-user PAT)",
       "dedicated": "Dedicated backend"
     },
-    "help": "The management level decides which backend data can be read. \"Inference credential only\" needs no management credential; the dedicated-backend level (a global management credential) is not available yet.",
+    "help": "The management level decides which backend data can be read. \"Inference credential only\" needs no management credential; \"Dedicated backend\" uses the backend's global management credential and is only for a backend that serves this tenant alone.",
     "selfHelp": "In New API, create a common user just for this connection, sign in to the console as that user and create a personal access token (nap_…, permissions profile, usage, api_key and wallet); enter it as the management credential and that user's ID or username as the isolation scope. After saving, the Gateway checks which user owns the token; the level is enabled only if it matches and the user is not an administrator.",
-    "notOffered": "This type can only read with the inference credential (the dedicated-backend level is not available yet).",
+    "notOffered": "This type can read with the inference credential only.",
     "label": "Management level",
     "identity": "Backend identity: user {id}",
     "checkedAt": "Checked {time}",
@@ -689,7 +729,17 @@
       "identity_mismatch": "The token belongs to another user ({id}), not the isolation scope; the connection has the inference level only.",
       "privileged_credential": "The token belongs to a New API administrator or root. That is a global credential and cannot be used as a single-user credential.",
       "unavailable": "The check could not run through the Gateway when saving (the model gateway is off or the Gateway is unreachable). Check again later.",
-      "failed": "The check failed; the connection has the inference level only."
-    }
+      "failed": "The check failed; the connection has the inference level only.",
+      "not_privileged": "The credential is not the backend's global management credential (for example a common user's token); the connection does not have the dedicated level.",
+      "shared_backend": "A connection of another tenant points at the same backend, so the connection does not have the dedicated level; check again once the backend is no longer shared.",
+      "bundled_backend": "The connection points at the Sub2API bundled with the platform and can use the inference level only."
+    },
+    "dedicatedHelp": "Enter the backend's global management credential (the CLIProxyAPI management key, the Sub2API Admin API key, or a New API administrator's access token with profile, channel:read, group:read and log:read). After saving, the Gateway checks the credential and the platform checks that no other tenant's connection points at the same backend.",
+    "dedicatedNotAllowed": "The platform has not allowed dedicated management for this plugin; a super admin can turn it on under Model gateway plugins.",
+    "dedicatedWarningTitle": "A global management credential controls the whole backend",
+    "dedicatedWarning": "This credential can read and change the backend's whole configuration, accounts and logs. Use it only for a backend deployed for this tenant alone, not shared with other tenants or teams. The platform's uniqueness check compares addresses only and cannot see DNS aliases and similar setups; it is best effort.",
+    "attestationLabel": "Type the connection name to confirm",
+    "attestationHelp": "Type \"{name}\" to confirm that the backend serves this tenant only. Who confirmed and when is recorded.",
+    "attested": "{by} confirmed at {time} that the backend serves this tenant only"
   }
 }

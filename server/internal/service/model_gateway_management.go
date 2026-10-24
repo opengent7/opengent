@@ -43,25 +43,91 @@ func (s *ModelGatewayService) WithPluginCatalog(entries []catalog.Entry) *ModelG
 	return s
 }
 
+// WithBundledBackends 设置平台自带的 Sub2API 的地址（部署配置 model_gateway.bundled_sub2api_urls）：指向它们的连接不能使用 dedicated
+// 级别（产品决定 165）。组装时调用一次。
+func (s *ModelGatewayService) WithBundledBackends(urls []string) *ModelGatewayService {
+	s.bundledKeys = nil
+	for _, u := range urls {
+		if k := domain.BackendHostKey(u); k != "" && !slices.Contains(s.bundledKeys, k) {
+			s.bundledKeys = append(s.bundledKeys, k)
+		}
+	}
+	return s
+}
+
+// bundledHost reports whether any of the host keys is a platform-bundled backend.
+func (s *ModelGatewayService) bundledHost(keys ...string) bool {
+	for _, k := range keys {
+		if k != "" && slices.Contains(s.bundledKeys, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// connectionHostKeys are a connection's comparison keys for the isolation checks: the inference and management
+// hosts and the backend's own reported address (dedicated probe).
+func connectionHostKeys(p sqlc.ModelGatewayProvider) []string {
+	var out []string
+	for _, k := range []string{p.InferenceHostKey.String, p.ManagementHostKey.String, p.ManagementBackendKey} {
+		if k != "" && !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// backendShared runs the cross-tenant uniqueness check (plan §6.1.1, D1): whether a connection of another tenant
+// uses any of the keys. It reads in a read-only platform-scope transaction and returns a boolean only; best
+// effort (DNS aliases, other ports or an IP for a name get other keys).
+func (s *ModelGatewayService) backendShared(ctx context.Context, tenantID string, keys []string) (bool, error) {
+	if len(keys) == 0 {
+		return false, nil
+	}
+	var shared bool
+	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var err error
+		shared, err = q.ModelGatewayBackendSharedAcrossTenants(ctx, sqlc.ModelGatewayBackendSharedAcrossTenantsParams{TenantID: tenantID, Keys: keys})
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("model gateway uniqueness check: %w", err)
+	}
+	return shared, nil
+}
+
+// scopeState is the connection's management scope state for the effective tier: the platform switch of its
+// plugin, the tenant's attestation and whether it points at the platform-bundled Sub2API.
+func (s *ModelGatewayService) scopeState(p sqlc.ModelGatewayProvider, dedicatedAllowed bool) domain.ManagementScopeState {
+	return domain.ManagementScopeState{
+		Scope: p.ManagementScope, Result: p.ManagementResult, DedicatedAllowed: dedicatedAllowed,
+		Attested: p.DedicatedAttestedAt.Valid, Bundled: s.bundledHost(connectionHostKeys(p)...),
+	}
+}
+
 // ProviderCapabilities 是连接的有效能力。
 type ProviderCapabilities struct {
 	ProviderID, PluginKey, PluginVersion string
 	AvailableTiers                       []string
 	Items                                []domain.ConnectionCapability
+	// ManagementScope 是连接申请的管理级别（用于判断读取是否会用到全局凭据）。
+	ManagementScope string
 }
 
 // connectionCapabilities computes a connection's effective capabilities from the plugin catalog, the tenant's
 // plugin state and the connection (no Gateway call).
 func (s *ModelGatewayService) connectionCapabilities(ctx context.Context, q *sqlc.Queries, tenantID string, p sqlc.ModelGatewayProvider) (ProviderCapabilities, error) {
-	out := ProviderCapabilities{ProviderID: p.ID, PluginKey: p.PluginKey, PluginVersion: p.PluginVersion}
+	out := ProviderCapabilities{ProviderID: p.ID, PluginKey: p.PluginKey, PluginVersion: p.PluginVersion, ManagementScope: p.ManagementScope}
 	entry, known := s.catalog[p.PluginKey]
 	states, err := q.ListTenantModelGatewayPluginStates(ctx, tenantID)
 	if err != nil {
 		return out, err
 	}
 	state := domain.GatewayPluginState{Kind: p.ProviderKind, PlatformStatus: domain.GatewayPluginDenied}
+	dedicatedAllowed := false
 	for _, r := range states {
 		if r.PluginKey == p.PluginKey {
+			dedicatedAllowed = r.AllowDedicatedManagement
 			state = domain.GatewayPluginState{
 				Kind: p.ProviderKind, PlatformStatus: r.PlatformStatus, TenantDefault: r.TenantDefaultStatus, TenantStatus: r.TenantStatus.String,
 				IntegrityFailed: slices.Contains(s.failedPlugins, p.PluginKey) || (known && !entry.Verified()),
@@ -70,7 +136,7 @@ func (s *ModelGatewayService) connectionCapabilities(ctx context.Context, q *sql
 	}
 	external := p.ProviderKind == domain.GatewayKindExternal
 	in := domain.ConnectionCapabilityInput{
-		External: external, Active: p.Status == domain.GatewayStatusActive, AvailableTiers: domain.ExternalAvailableTiers(external, p.ManagementScope, p.ManagementResult),
+		External: external, Active: p.Status == domain.GatewayStatusActive, AvailableTiers: domain.ExternalAvailableTiers(external, s.scopeState(p, dedicatedAllowed).Effective()),
 		HasManagementCredential: p.ManagementSecretID.Valid, Plugin: state,
 	}
 	if known {
@@ -119,6 +185,11 @@ func (s *ModelGatewayService) ExternalRoutes(ctx context.Context, id string) (ga
 	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManageRoutesRead}, id, "getModelGatewayProviderExternalRoutes")
 }
 
+// ExternalAccounts 读取后端的上游账户 / 渠道（`GET …/external-accounts`，accounts.read，dedicated）。
+func (s *ModelGatewayService) ExternalAccounts(ctx context.Context, id string) (gateway.ManagementResult, error) {
+	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManageAccountsRead}, id, "getModelGatewayProviderExternalAccounts")
+}
+
 // ExternalUsageFilter 是后端用量读取中请求明细的筛选（只对提供请求明细的后端有意义）。
 type ExternalUsageFilter struct {
 	RequestID, TokenName string
@@ -165,31 +236,52 @@ func (s *ModelGatewayService) externalRead(ctx context.Context, req gateway.Mana
 		return gateway.ManagementResult{}, fmt.Errorf("model gateway: %w", err)
 	}
 	scope := store.Scope{TenantID: sc.TenantID, UserID: pr.UserID}
-	var capability domain.ConnectionCapability
+	var capability, reconcile domain.ConnectionCapability
 	var hasManagement bool
+	var caps ProviderCapabilities
+	var hostKeys []string
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		p, err := loadGatewayProvider(ctx, q, sc.TenantID, id, false)
 		if err != nil {
 			return err
 		}
-		caps, err := s.connectionCapabilities(ctx, q, sc.TenantID, p)
-		if err != nil {
+		if caps, err = s.connectionCapabilities(ctx, q, sc.TenantID, p); err != nil {
 			return err
 		}
-		hasManagement = p.ManagementSecretID.Valid
+		hasManagement, hostKeys = p.ManagementSecretID.Valid, connectionHostKeys(p)
 		for _, c := range caps.Items {
-			if c.Name == op {
+			switch c.Name {
+			case op:
 				capability = c
+			case domain.GatewayManageUsageReconcile:
+				reconcile = c
 			}
 		}
 		return nil
 	}); err != nil {
 		return gateway.ManagementResult{}, fmt.Errorf("model gateway: %w", err)
 	}
+	// a read that would use the global (dedicated) credential: the capability needs dedicated, or a self-tier
+	// capability read on a dedicated connection, or the usage read with dedicated request details (Sub2API). The
+	// uniqueness check runs again on every such read; a conflict found since the probe stops it.
+	dedicated := slices.Contains(caps.AvailableTiers, domain.GatewayTierDedicated) && capability.Status == domain.GatewayCapabilitySupported &&
+		(capability.Tier == domain.GatewayTierDedicated || capability.Tier == domain.GatewayTierSelf ||
+			(op == domain.GatewayManageUsageRead && reconcile.Status == domain.GatewayCapabilitySupported && reconcile.Tier == domain.GatewayTierDedicated))
+	shared := false
+	if dedicated {
+		if shared, err = s.backendShared(ctx, sc.TenantID, hostKeys); err != nil {
+			return gateway.ManagementResult{}, err
+		}
+	}
 	var res gateway.ManagementResult
-	if capability.Status != domain.GatewayCapabilitySupported {
+	switch {
+	case capability.Status != domain.GatewayCapabilitySupported:
 		res = gateway.ManagementResult{ErrorClass: domain.UnavailableCapabilityClass(capability, hasManagement), CheckedAt: s.now().UTC()}
-	} else {
+	case shared && capability.Tier != domain.GatewayTierInference:
+		res = gateway.ManagementResult{ErrorClass: domain.GatewayIsolationRequired, CheckedAt: s.now().UTC()}
+	default:
+		// the Gateway uses the dedicated (global) credential only when the control plane confirmed the isolation now
+		req.Dedicated = dedicated && !shared
 		if s.manager == nil {
 			return gateway.ManagementResult{}, errGatewayTestUnavailable
 		}
@@ -202,6 +294,9 @@ func (s *ModelGatewayService) externalRead(ctx context.Context, req gateway.Mana
 	params := externalReadParams(op, res)
 	if req.RequestID != "" || req.TokenName != "" {
 		params["filtered"] = true
+	}
+	if shared {
+		params["shared_backend"] = true
 	}
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		return s.audit.Record(ctx, q, audit.Entry{Action: action, ResourceType: "model_gateway_provider", ResourceID: id, Params: params})
@@ -233,9 +328,18 @@ func externalReadParams(op string, res gateway.ManagementResult) map[string]any 
 	case res.Routes != nil:
 		warnings = res.Routes.Warnings
 		params["groups"], params["models"] = len(res.Routes.Groups), len(res.Routes.Models)
+	case res.Accounts != nil:
+		warnings = res.Accounts.Warnings
+		params["accounts"], params["truncated"] = len(res.Accounts.Accounts), res.Accounts.Truncated
 	}
 	if res.Usage != nil {
 		params["requests"] = len(res.Usage.Requests)
+	}
+	if res.Quota != nil && len(res.Quota.Accounts) > 0 {
+		params["accounts"] = len(res.Quota.Accounts)
+	}
+	if res.RequestsErrorClass != "" {
+		params["requests_error_class"] = res.RequestsErrorClass
 	}
 	if res.UserQuota != nil {
 		params["user_quota"] = true
@@ -307,6 +411,18 @@ func (s *ModelGatewayService) CheckManagement(ctx context.Context, id string) (*
 			return errs.New(errs.CodeInvalidState, "the connection has no management scope to check").
 				WithDetails(map[string]any{"field": "management_scope"})
 		}
+		if p.ManagementScope != domain.GatewayManagementScopeDedicated {
+			return nil
+		}
+		// the global credential is not decrypted for a probe while the platform disallows dedicated management
+		row, err := q.GetTenantModelGatewayPluginState(ctx, sqlc.GetTenantModelGatewayPluginStateParams{TenantID: tenantID, PluginKey: p.PluginKey})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if !row.AllowDedicatedManagement {
+			return errs.New(errs.CodeModelGatewayDedicatedNotAllowed, "the platform does not allow dedicated management for this plugin").
+				WithDetails(map[string]any{"reason": "platform_disallowed", "plugin_key": p.PluginKey})
+		}
 		return nil
 	}); err != nil {
 		return nil, err
@@ -348,7 +464,7 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 	if snap.ManagementScope == domain.GatewayManagementScopeNone {
 		return nil
 	}
-	result, identity := domain.GatewayManagementProbeUnavailable, ""
+	result, identity, backendKey := domain.GatewayManagementProbeUnavailable, "", ""
 	if s.manager != nil {
 		res, err := s.manager.ManageModelConnection(ctx, gateway.ManagementRequest{
 			ConnectionTestRequest: gateway.ConnectionTestRequest{TenantID: tenantID, ProviderID: id}, Op: domain.GatewayManageScopeProbe,
@@ -360,6 +476,19 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 			return gatewayCallError(err)
 		case err != nil:
 			s.log().WarnContext(ctx, "model gateway management scope probe unavailable", "tenant_id", tenantID, "provider_id", id, "error", err)
+		case res.OK && res.Identity != nil && snap.ManagementScope == domain.GatewayManagementScopeDedicated:
+			identity = modelgateway.CleanLabel(res.Identity.ID, 128)
+			backendKey = domain.BackendIdentityKey(res.Identity.BackendAddress)
+			ref := ""
+			if domain.DedicatedScopeRefRequired(snap.PluginKey) {
+				ref = snap.ExternalScopeRef
+			}
+			keys := []string{snap.InferenceHostKey.String, snap.ManagementHostKey.String, backendKey}
+			shared, err := s.backendShared(ctx, tenantID, slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k == "" }))
+			if err != nil {
+				return err
+			}
+			result = domain.DedicatedProbeResult(res.Identity.Privileged, identity, ref, s.bundledHost(keys...), shared)
 		case res.OK && res.Identity != nil:
 			identity = modelgateway.CleanLabel(res.Identity.ID, 128)
 			result = domain.ManagementProbeResult(identity, res.Identity.Name, res.Identity.Privileged, snap.ExternalScopeRef)
@@ -369,7 +498,7 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 	}
 	return s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		n, err := q.RecordModelGatewayManagementProbe(ctx, sqlc.RecordModelGatewayManagementProbeParams{
-			TenantID: tenantID, ID: id, ManagementIdentity: identity, ManagementResult: result,
+			TenantID: tenantID, ID: id, ManagementIdentity: identity, ManagementResult: result, ManagementBackendKey: backendKey,
 			ManagementCheckedAt: ts(s.now().UTC()), ManagementScope: snap.ManagementScope, ExternalScopeRef: snap.ExternalScopeRef,
 			ManagementBaseUrl: snap.ManagementBaseUrl, ManagementSecretID: snap.ManagementSecretID, SecretUpdatedAt: snap.SecretUpdatedAt,
 		})

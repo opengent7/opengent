@@ -16,13 +16,16 @@ const PROBE_STATES = new Set([
   "identity_mismatch",
   "privileged_credential",
   "unavailable",
+  "not_privileged",
+  "shared_backend",
+  "bundled_backend",
 ]);
 
 type ManagementScopeStatusProps = { tenant: string; provider: GatewayProvider };
 
 /**
  * 外部连接的管理级别与最近一次级别探测（plan §6.1.1）：级别、探测结果、读到的后端身份（用户 ID）与时间；申请了级别的连接可以
- * "重新核对"（`:check-management`）。只有结果为 ok 时连接具备申请的级别。
+ * "重新核对"（`:check-management`）。只有结果为 ok 时连接具备申请的级别；dedicated 另显示租户管理员的确认（谁、何时）。
  */
 export function ManagementScopeStatus({ tenant, provider: p }: ManagementScopeStatusProps) {
   const { t } = useTranslation("modelGateway");
@@ -78,6 +81,14 @@ export function ManagementScopeStatus({ tenant, provider: p }: ManagementScopeSt
             })
           : t("managementScope.notChecked")}
       </p>
+      {scope === "dedicated" && p.dedicated_attested_at ? (
+        <p className="text-xs text-muted-foreground" data-testid="dedicated-attestation">
+          {t("managementScope.attested", {
+            by: p.dedicated_attested_by ?? "—",
+            time: formatDateTime(p.dedicated_attested_at),
+          })}
+        </p>
+      ) : null}
     </div>
   );
 }

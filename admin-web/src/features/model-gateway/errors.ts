@@ -28,6 +28,13 @@ export function gatewayErrorMessage(err: unknown, context: GatewayErrorContext):
   if (context === "publish" && err.code === "INVALID_STATE" && typeof index === "number") {
     return i18n.t("modelGateway:errors.publish.INVALID_STATE_MEMBER", { n: index + 1 });
   }
+  // 专属后端被拒绝的原因（平台未允许 / 平台自带的后端）各有文案。
+  if (
+    err.code === "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED" &&
+    err.details.reason === "bundled_backend"
+  ) {
+    return i18n.t("modelGateway:errors.dedicated.bundled_backend");
+  }
   const key = `modelGateway:errors.${context}.${err.code}`;
   return i18n.exists(key) ? i18n.t(key as never) : errorMessage(err);
 }

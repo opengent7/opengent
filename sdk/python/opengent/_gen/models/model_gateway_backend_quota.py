@@ -28,6 +28,7 @@ from ..models.model_gateway_backend_report_warnings_item import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.model_gateway_account_quota import ModelGatewayAccountQuota
   from ..models.model_gateway_quota_window import ModelGatewayQuotaWindow
 
 
@@ -44,8 +45,10 @@ class ModelGatewayBackendQuota:
         Attributes:
             source (ModelGatewayBackendReportSource):
             observed_at (datetime.datetime): Gateway 读取的时间（实时读取，不缓存）
-            scope (ModelGatewayBackendQuotaScope): 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）
-            unit (ModelGatewayBackendQuotaUnit): 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元
+            scope (ModelGatewayBackendQuotaScope): 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的
+                `user_quota`）、后端各上游账户的水位（CLIProxyAPI，`accounts`）
+            unit (ModelGatewayBackendQuotaUnit): 原始单位：New API 额度点数（受其 QuotaPerUnit
+                与倍率影响，不是货币）、美元、上游响应头的原始水位信号（`signals`，不是金额）
             unlimited (bool):
             backend_version (Union[Unset, str]): 后端报告的版本；读不到时省略
             warnings (Union[Unset, list[ModelGatewayBackendReportWarningsItem]]):
@@ -55,6 +58,9 @@ class ModelGatewayBackendQuota:
             expires_at (Union[Unset, datetime.datetime]):
             key_status (Union[Unset, ModelGatewayBackendQuotaKeyStatus]):
             windows (Union[Unset, list['ModelGatewayQuotaWindow']]):
+            accounts (Union[Unset, list['ModelGatewayAccountQuota']]): 后端各上游账户观察到的额度水位（CLIProxyAPI，dedicated；只有有观察的账户），最多
+                500 个
+            accounts_truncated (Union[Unset, bool]):
      """
 
     source: ModelGatewayBackendReportSource
@@ -70,6 +76,8 @@ class ModelGatewayBackendQuota:
     expires_at: Union[Unset, datetime.datetime] = UNSET
     key_status: Union[Unset, ModelGatewayBackendQuotaKeyStatus] = UNSET
     windows: Union[Unset, list['ModelGatewayQuotaWindow']] = UNSET
+    accounts: Union[Unset, list['ModelGatewayAccountQuota']] = UNSET
+    accounts_truncated: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -77,6 +85,7 @@ class ModelGatewayBackendQuota:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_gateway_account_quota import ModelGatewayAccountQuota
         from ..models.model_gateway_quota_window import ModelGatewayQuotaWindow
         source = self.source.value
 
@@ -123,6 +132,17 @@ class ModelGatewayBackendQuota:
 
 
 
+        accounts: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.accounts, Unset):
+            accounts = []
+            for accounts_item_data in self.accounts:
+                accounts_item = accounts_item_data.to_dict()
+                accounts.append(accounts_item)
+
+
+
+        accounts_truncated = self.accounts_truncated
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -149,6 +169,10 @@ class ModelGatewayBackendQuota:
             field_dict["key_status"] = key_status
         if windows is not UNSET:
             field_dict["windows"] = windows
+        if accounts is not UNSET:
+            field_dict["accounts"] = accounts
+        if accounts_truncated is not UNSET:
+            field_dict["accounts_truncated"] = accounts_truncated
 
         return field_dict
 
@@ -156,6 +180,7 @@ class ModelGatewayBackendQuota:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_gateway_account_quota import ModelGatewayAccountQuota
         from ..models.model_gateway_quota_window import ModelGatewayQuotaWindow
         d = dict(src_dict)
         source = ModelGatewayBackendReportSource(d.pop("source"))
@@ -228,6 +253,18 @@ class ModelGatewayBackendQuota:
             windows.append(windows_item)
 
 
+        accounts = []
+        _accounts = d.pop("accounts", UNSET)
+        for accounts_item_data in (_accounts or []):
+            accounts_item = ModelGatewayAccountQuota.from_dict(accounts_item_data)
+
+
+
+            accounts.append(accounts_item)
+
+
+        accounts_truncated = d.pop("accounts_truncated", UNSET)
+
         model_gateway_backend_quota = cls(
             source=source,
             observed_at=observed_at,
@@ -242,6 +279,8 @@ class ModelGatewayBackendQuota:
             expires_at=expires_at,
             key_status=key_status,
             windows=windows,
+            accounts=accounts,
+            accounts_truncated=accounts_truncated,
         )
 
 

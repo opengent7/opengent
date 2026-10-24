@@ -1,4 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQuery } from "@tanstack/react-query";
+import { TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -6,6 +8,7 @@ import { z } from "zod";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -37,6 +40,7 @@ import {
 } from "~/features/model-gateway/components/EffortRoundingField";
 import {
   type GatewayProvider,
+  gatewayPluginsQuery,
   modelGatewayKeys,
   PLUGIN_KEYS,
   UPSTREAM_PROVIDERS,
@@ -54,6 +58,9 @@ type ProviderDialogProps = {
 };
 
 const URL_RE = /^https?:\/\/\S+$/;
+/** Sub2API 的 dedicated 级别需要连接分组的数字 ID（external_scope_ref）。 */
+const GROUP_ID_RE = /^[1-9][0-9]{0,18}$/;
+const MANAGEMENT_SCOPES = ["none", "self", "dedicated"] as const;
 
 /**
  * 新建 / 修改自有供应商配置（plugin_key=opengent）或外部模型网关连接（CLIProxyAPI / New API / Sub2API）。种类与上游
@@ -64,6 +71,23 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
   const [error, setError] = useState<unknown>(null);
   const editing = initial !== null;
   const hadManagement = Boolean(initial?.management_base_url);
+  const wasDedicated = initial?.management_scope === "dedicated";
+  // 平台是否为插件打开了"允许专属管理"（租户插件视图）；读不到时按未允许处理。
+  const plugins = useQuery(gatewayPluginsQuery(tenant));
+  const dedicatedAllowed = (key: string) =>
+    plugins.data?.items.some(
+      (p) => p.plugin_key === key && p.allow_dedicated_management === true,
+    ) ?? false;
+  // 新申请 dedicated，或 dedicated 连接改了推理 / 管理地址时，租户管理员要重新输入连接名确认（PR E.5）。
+  const attestationNeeded = (v: {
+    management_scope: string;
+    inference_base_url: string;
+    management_base_url: string;
+  }) =>
+    v.management_scope === "dedicated" &&
+    (!wasDedicated ||
+      v.inference_base_url !== (initial?.inference_base_url ?? "") ||
+      v.management_base_url !== (initial?.management_base_url ?? ""));
   const url = (msg: string) =>
     z
       .string()
@@ -93,7 +117,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       disable_on_empty_list: z.boolean(),
       notify_email: z.boolean(),
       effort_rounding: z.enum(EFFORT_ROUNDINGS),
-      management_scope: z.enum(["none", "self"]),
+      management_scope: z.enum(MANAGEMENT_SCOPES),
+      dedicated_attestation: z.string().max(128),
     })
     .superRefine((v, ctx) => {
       const issue = (path: string, message: string) =>
@@ -118,6 +143,19 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       }
       if (v.management_base_url !== "" && v.management_api_key === "" && !hadManagement) {
         issue("management_api_key", t("modelGateway:validation.managementKey"));
+      }
+      if (v.management_scope === "dedicated" && connectorCompat(v.plugin_key)?.dedicatedTier) {
+        if (v.management_base_url === "") {
+          issue("management_base_url", t("modelGateway:validation.managementForDedicated"));
+        } else if (v.management_api_key === "" && !hadManagement) {
+          issue("management_api_key", t("modelGateway:validation.managementForDedicated"));
+        }
+        if (v.plugin_key === "sub2api" && !GROUP_ID_RE.test(v.external_scope_ref)) {
+          issue("external_scope_ref", t("modelGateway:validation.scopeRefGroup"));
+        }
+        if (attestationNeeded(v) && v.dedicated_attestation.trim() !== v.name) {
+          issue("dedicated_attestation", t("modelGateway:validation.attestation"));
+        }
       }
       if (v.management_scope === "self" && connectorCompat(v.plugin_key)?.selfTier) {
         if (v.management_base_url === "") {
@@ -152,17 +190,39 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       disable_on_empty_list: initial?.disable_on_empty_list ?? false,
       notify_email: initial?.notify_email ?? false,
       effort_rounding: initial?.effort_rounding ?? "inherit",
-      management_scope: initial?.management_scope === "self" ? "self" : "none",
+      management_scope: initial?.management_scope ?? "none",
+      dedicated_attestation: "",
     },
   });
   const pluginKey = useWatch({ control: form.control, name: "plugin_key" });
   const upstream = useWatch({ control: form.control, name: "upstream_provider" });
   const autoDisable = useWatch({ control: form.control, name: "auto_disable_missing" });
   const managementScope = useWatch({ control: form.control, name: "management_scope" });
+  const watchedName = useWatch({ control: form.control, name: "name" });
+  const watchedInference = useWatch({ control: form.control, name: "inference_base_url" });
+  const watchedManagement = useWatch({ control: form.control, name: "management_base_url" });
+  const attestation = useWatch({ control: form.control, name: "dedicated_attestation" });
   const native = pluginKey === "opengent";
-  // self 级别只对提供它的插件（New API）可选；dedicated 暂不开放（plan §6.1.1）。
+  // self 级别只对提供它的插件（New API）可选；dedicated（全局管理凭据）对三个 connector 提供，但要平台为该插件打开"允许专属管理"
+  // 才能新选（plan §6.1.1）。
   const selfTier = connectorCompat(pluginKey)?.selfTier ?? false;
-  const scopeOf = (v: Values) => (selfTier ? v.management_scope : "none");
+  const dedicatedTier = connectorCompat(pluginKey)?.dedicatedTier ?? false;
+  const canDedicate = dedicatedTier && dedicatedAllowed(pluginKey);
+  const scopeOf = (v: Values) =>
+    (v.management_scope === "self" && selfTier) ||
+    (v.management_scope === "dedicated" && dedicatedTier)
+      ? v.management_scope
+      : "none";
+  const dedicated = managementScope === "dedicated" && dedicatedTier;
+  const mustAttest =
+    dedicated &&
+    attestationNeeded({
+      management_scope: managementScope,
+      inference_base_url: watchedInference.trim(),
+      management_base_url: watchedManagement.trim(),
+    });
+  // 确认连接名之前不能提交（输入与名称逐字相同）。
+  const attested = !mustAttest || attestation.trim() === watchedName.trim();
   const { errors } = form.formState;
 
   const save = useApiMutation({
@@ -208,6 +268,10 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                   external_scope_ref: changed("external_scope_ref"),
                   management_scope:
                     scopeOf(v) !== (initial.management_scope ?? "none") ? scopeOf(v) : undefined,
+                  dedicated_attestation:
+                    scopeOf(v) === "dedicated" && attestationNeeded(v)
+                      ? v.dedicated_attestation.trim()
+                      : undefined,
                 }),
           },
         });
@@ -237,7 +301,9 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                 management_api_key: v.management_api_key || undefined,
                 backend_version: v.backend_version || undefined,
                 external_scope_ref: v.external_scope_ref || undefined,
-                management_scope: scopeOf(v) === "self" ? "self" : undefined,
+                management_scope: scopeOf(v) === "none" ? undefined : scopeOf(v),
+                dedicated_attestation:
+                  scopeOf(v) === "dedicated" ? v.dedicated_attestation.trim() : undefined,
               }),
         },
       });
@@ -444,7 +510,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                       />
                       <FieldError errors={[errors.management_api_key]} />
                     </Field>
-                    {selfTier ? (
+                    {selfTier || dedicatedTier ? (
                       <Field>
                         <FieldLabel>
                           {t("modelGateway:providers.fields.managementScope")}
@@ -456,9 +522,16 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                             <OptionSelect
                               label={t("modelGateway:providers.fields.managementScope")}
                               value={field.value}
-                              options={(["none", "self"] as const).map((k) => ({
+                              options={MANAGEMENT_SCOPES.filter(
+                                (k) =>
+                                  k === "none" ||
+                                  (k === "self" && selfTier) ||
+                                  (k === "dedicated" && dedicatedTier),
+                              ).map((k) => ({
                                 value: k,
                                 label: t(`modelGateway:managementScope.scopes.${k}`),
+                                // 平台未允许时不能新选 dedicated（已是 dedicated 的连接保留显示）。
+                                disabled: k === "dedicated" && !canDedicate,
                               }))}
                               onChange={(k) => field.onChange(k)}
                             />
@@ -467,14 +540,52 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                         <FieldDescription>
                           {managementScope === "self"
                             ? t("modelGateway:managementScope.selfHelp")
-                            : t("modelGateway:managementScope.help")}
+                            : managementScope === "dedicated"
+                              ? t("modelGateway:managementScope.dedicatedHelp")
+                              : t("modelGateway:managementScope.help")}
                         </FieldDescription>
+                        {dedicatedTier && !canDedicate ? (
+                          <FieldDescription data-testid="dedicated-not-allowed">
+                            {t("modelGateway:managementScope.dedicatedNotAllowed")}
+                          </FieldDescription>
+                        ) : null}
                       </Field>
                     ) : (
                       <FieldDescription>
                         {t("modelGateway:managementScope.notOffered")}
                       </FieldDescription>
                     )}
+                    {dedicated ? (
+                      <Alert variant="destructive" data-testid="dedicated-warning">
+                        <TriangleAlertIcon />
+                        <AlertTitle>
+                          {t("modelGateway:managementScope.dedicatedWarningTitle")}
+                        </AlertTitle>
+                        <AlertDescription>
+                          {t("modelGateway:managementScope.dedicatedWarning")}
+                        </AlertDescription>
+                      </Alert>
+                    ) : null}
+                    {mustAttest ? (
+                      <Field data-invalid={Boolean(errors.dedicated_attestation)}>
+                        <FieldLabel htmlFor="mgw-attestation">
+                          {t("modelGateway:managementScope.attestationLabel")}
+                        </FieldLabel>
+                        <Input
+                          id="mgw-attestation"
+                          autoComplete="off"
+                          placeholder={watchedName}
+                          aria-invalid={Boolean(errors.dedicated_attestation)}
+                          {...form.register("dedicated_attestation")}
+                        />
+                        <FieldDescription>
+                          {t("modelGateway:managementScope.attestationHelp", {
+                            name: watchedName,
+                          })}
+                        </FieldDescription>
+                        <FieldError errors={[errors.dedicated_attestation]} />
+                      </Field>
+                    ) : null}
                   </FieldSet>
                   <Field data-invalid={Boolean(errors.external_scope_ref)}>
                     <FieldLabel htmlFor="mgw-scope">
@@ -486,7 +597,11 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                       aria-invalid={Boolean(errors.external_scope_ref)}
                       {...form.register("external_scope_ref")}
                     />
-                    <FieldDescription>{t("modelGateway:providers.scopeRefHelp")}</FieldDescription>
+                    <FieldDescription>
+                      {dedicated && pluginKey === "sub2api"
+                        ? t("modelGateway:providers.scopeRefGroupHelp")
+                        : t("modelGateway:providers.scopeRefHelp")}
+                    </FieldDescription>
                     <FieldError errors={[errors.external_scope_ref]} />
                   </Field>
                   <Field data-invalid={Boolean(errors.backend_version)}>
@@ -629,7 +744,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
             <Button type="button" variant="ghost" disabled={save.isPending} onClick={onClose}>
               {t("common:actions.cancel")}
             </Button>
-            <Button type="submit" disabled={save.isPending}>
+            <Button type="submit" disabled={save.isPending || !attested}>
               {save.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("common:actions.save")}
             </Button>

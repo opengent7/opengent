@@ -111,11 +111,11 @@ func (e *env) assertNoLeak(t *testing.T, values ...any) {
 // 分组为可选、unsupported；推理 Key 签发（0.2.16 不可行）与 OAuth 不提供。
 func TestManifest(t *testing.T) {
 	m := sub2api.New(connector.Options{}).Manifest()
-	if m.PluginKey != "sub2api" || m.Version != "1.1.0" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
+	if m.PluginKey != "sub2api" || m.Version != "1.2.0" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
 		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != 3 ||
 		strings.Join(m.BackendVersions, ",") != "0.2.16" ||
 		strings.Join(m.CredentialPurposes, ",") != "backend_inference,backend_management" ||
-		strings.Join(m.Capabilities, ",") != "inference,health,models,quota.read,usage.read,pricing.read" {
+		strings.Join(m.Capabilities, ",") != "inference,health,models,quota.read,usage.read,pricing.read,usage.reconcile,accounts.read,routes.read" {
 		t.Fatalf("manifest %+v", m)
 	}
 	for _, c := range m.Capabilities {
@@ -128,7 +128,7 @@ func TestManifest(t *testing.T) {
 			t.Errorf("%s tier %q", c, m.CapabilityTiers[c])
 		}
 	}
-	if len(m.OptionalCapabilities) != 4 {
+	if len(m.OptionalCapabilities) != 1 {
 		t.Fatalf("optional capabilities %v", m.OptionalCapabilities)
 	}
 	for _, c := range append(m.OptionalCapabilities, modelgateway.CapabilityOAuth, modelgateway.CapabilityTokensIssue, "accounts.write") {

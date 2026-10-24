@@ -2616,6 +2616,69 @@ func (e ModelGatewayAccountStatus) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayBackendAccountStatus.
+const (
+	ModelGatewayBackendAccountStatusActive      ModelGatewayBackendAccountStatus = "active"
+	ModelGatewayBackendAccountStatusDisabled    ModelGatewayBackendAccountStatus = "disabled"
+	ModelGatewayBackendAccountStatusError       ModelGatewayBackendAccountStatus = "error"
+	ModelGatewayBackendAccountStatusOther       ModelGatewayBackendAccountStatus = "other"
+	ModelGatewayBackendAccountStatusPending     ModelGatewayBackendAccountStatus = "pending"
+	ModelGatewayBackendAccountStatusRateLimited ModelGatewayBackendAccountStatus = "rate_limited"
+	ModelGatewayBackendAccountStatusUnavailable ModelGatewayBackendAccountStatus = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendAccountStatus enum.
+func (e ModelGatewayBackendAccountStatus) Valid() bool {
+	switch e {
+	case ModelGatewayBackendAccountStatusActive:
+		return true
+	case ModelGatewayBackendAccountStatusDisabled:
+		return true
+	case ModelGatewayBackendAccountStatusError:
+		return true
+	case ModelGatewayBackendAccountStatusOther:
+		return true
+	case ModelGatewayBackendAccountStatusPending:
+		return true
+	case ModelGatewayBackendAccountStatusRateLimited:
+		return true
+	case ModelGatewayBackendAccountStatusUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendAccountsSource.
+const (
+	ModelGatewayBackendAccountsSourceBackendReported ModelGatewayBackendAccountsSource = "backend_reported"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendAccountsSource enum.
+func (e ModelGatewayBackendAccountsSource) Valid() bool {
+	switch e {
+	case ModelGatewayBackendAccountsSourceBackendReported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendAccountsWarnings.
+const (
+	ModelGatewayBackendAccountsWarningsVersionMismatch ModelGatewayBackendAccountsWarnings = "version_mismatch"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendAccountsWarnings enum.
+func (e ModelGatewayBackendAccountsWarnings) Valid() bool {
+	switch e {
+	case ModelGatewayBackendAccountsWarningsVersionMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayBackendCostCostBasis.
 const (
 	ModelGatewayBackendCostCostBasisActual   ModelGatewayBackendCostCostBasis = "actual"
@@ -2693,6 +2756,7 @@ func (e ModelGatewayBackendQuotaKeyStatus) Valid() bool {
 
 // Defines values for ModelGatewayBackendQuotaScope.
 const (
+	ModelGatewayBackendQuotaScopeAccounts     ModelGatewayBackendQuotaScope = "accounts"
 	ModelGatewayBackendQuotaScopeBalance      ModelGatewayBackendQuotaScope = "balance"
 	ModelGatewayBackendQuotaScopeKey          ModelGatewayBackendQuotaScope = "key"
 	ModelGatewayBackendQuotaScopeSubscription ModelGatewayBackendQuotaScope = "subscription"
@@ -2702,6 +2766,8 @@ const (
 // Valid indicates whether the value is a known member of the ModelGatewayBackendQuotaScope enum.
 func (e ModelGatewayBackendQuotaScope) Valid() bool {
 	switch e {
+	case ModelGatewayBackendQuotaScopeAccounts:
+		return true
 	case ModelGatewayBackendQuotaScopeBalance:
 		return true
 	case ModelGatewayBackendQuotaScopeKey:
@@ -2733,6 +2799,7 @@ func (e ModelGatewayBackendQuotaSource) Valid() bool {
 // Defines values for ModelGatewayBackendQuotaUnit.
 const (
 	ModelGatewayBackendQuotaUnitQuotaPoints ModelGatewayBackendQuotaUnit = "quota_points"
+	ModelGatewayBackendQuotaUnitSignals     ModelGatewayBackendQuotaUnit = "signals"
 	ModelGatewayBackendQuotaUnitUsd         ModelGatewayBackendQuotaUnit = "usd"
 )
 
@@ -2740,6 +2807,8 @@ const (
 func (e ModelGatewayBackendQuotaUnit) Valid() bool {
 	switch e {
 	case ModelGatewayBackendQuotaUnitQuotaPoints:
+		return true
+	case ModelGatewayBackendQuotaUnitSignals:
 		return true
 	case ModelGatewayBackendQuotaUnitUsd:
 		return true
@@ -2841,6 +2910,7 @@ func (e ModelGatewayBackendUsageSource) Valid() bool {
 // Defines values for ModelGatewayBackendUsageUnit.
 const (
 	ModelGatewayBackendUsageUnitQuotaPoints ModelGatewayBackendUsageUnit = "quota_points"
+	ModelGatewayBackendUsageUnitRequests    ModelGatewayBackendUsageUnit = "requests"
 	ModelGatewayBackendUsageUnitUsd         ModelGatewayBackendUsageUnit = "usd"
 )
 
@@ -2848,6 +2918,8 @@ const (
 func (e ModelGatewayBackendUsageUnit) Valid() bool {
 	switch e {
 	case ModelGatewayBackendUsageUnitQuotaPoints:
+		return true
+	case ModelGatewayBackendUsageUnitRequests:
 		return true
 	case ModelGatewayBackendUsageUnitUsd:
 		return true
@@ -2990,6 +3062,7 @@ const (
 	ModelGatewayManagementProbeResultAuth                    ModelGatewayManagementProbeResult = "auth"
 	ModelGatewayManagementProbeResultBackendPrecondition     ModelGatewayManagementProbeResult = "backend_precondition"
 	ModelGatewayManagementProbeResultBadRequest              ModelGatewayManagementProbeResult = "bad_request"
+	ModelGatewayManagementProbeResultBundledBackend          ModelGatewayManagementProbeResult = "bundled_backend"
 	ModelGatewayManagementProbeResultDisabled                ModelGatewayManagementProbeResult = "disabled"
 	ModelGatewayManagementProbeResultEmpty                   ModelGatewayManagementProbeResult = ""
 	ModelGatewayManagementProbeResultIdentityMismatch        ModelGatewayManagementProbeResult = "identity_mismatch"
@@ -2999,11 +3072,13 @@ const (
 	ModelGatewayManagementProbeResultManagementNotConfigured ModelGatewayManagementProbeResult = "management_not_configured"
 	ModelGatewayManagementProbeResultNoAddress               ModelGatewayManagementProbeResult = "no_address"
 	ModelGatewayManagementProbeResultNoCredential            ModelGatewayManagementProbeResult = "no_credential"
+	ModelGatewayManagementProbeResultNotPrivileged           ModelGatewayManagementProbeResult = "not_privileged"
 	ModelGatewayManagementProbeResultOk                      ModelGatewayManagementProbeResult = "ok"
 	ModelGatewayManagementProbeResultPending                 ModelGatewayManagementProbeResult = "pending"
 	ModelGatewayManagementProbeResultPluginUnavailable       ModelGatewayManagementProbeResult = "plugin_unavailable"
 	ModelGatewayManagementProbeResultPrivilegedCredential    ModelGatewayManagementProbeResult = "privileged_credential"
 	ModelGatewayManagementProbeResultRateLimited             ModelGatewayManagementProbeResult = "rate_limited"
+	ModelGatewayManagementProbeResultSharedBackend           ModelGatewayManagementProbeResult = "shared_backend"
 	ModelGatewayManagementProbeResultTimeout                 ModelGatewayManagementProbeResult = "timeout"
 	ModelGatewayManagementProbeResultUnavailable             ModelGatewayManagementProbeResult = "unavailable"
 	ModelGatewayManagementProbeResultUnhealthy               ModelGatewayManagementProbeResult = "unhealthy"
@@ -3020,6 +3095,8 @@ func (e ModelGatewayManagementProbeResult) Valid() bool {
 	case ModelGatewayManagementProbeResultBackendPrecondition:
 		return true
 	case ModelGatewayManagementProbeResultBadRequest:
+		return true
+	case ModelGatewayManagementProbeResultBundledBackend:
 		return true
 	case ModelGatewayManagementProbeResultDisabled:
 		return true
@@ -3039,6 +3116,8 @@ func (e ModelGatewayManagementProbeResult) Valid() bool {
 		return true
 	case ModelGatewayManagementProbeResultNoCredential:
 		return true
+	case ModelGatewayManagementProbeResultNotPrivileged:
+		return true
 	case ModelGatewayManagementProbeResultOk:
 		return true
 	case ModelGatewayManagementProbeResultPending:
@@ -3048,6 +3127,8 @@ func (e ModelGatewayManagementProbeResult) Valid() bool {
 	case ModelGatewayManagementProbeResultPrivilegedCredential:
 		return true
 	case ModelGatewayManagementProbeResultRateLimited:
+		return true
+	case ModelGatewayManagementProbeResultSharedBackend:
 		return true
 	case ModelGatewayManagementProbeResultTimeout:
 		return true
@@ -3911,9 +3992,10 @@ func (e ModelGatewayUpstreamModelListErrorClass) Valid() bool {
 
 // Defines values for ModelGatewayUsageTotalPeriod.
 const (
-	AllTime ModelGatewayUsageTotalPeriod = "all_time"
-	Range   ModelGatewayUsageTotalPeriod = "range"
-	Today   ModelGatewayUsageTotalPeriod = "today"
+	AllTime      ModelGatewayUsageTotalPeriod = "all_time"
+	Range        ModelGatewayUsageTotalPeriod = "range"
+	SinceRestart ModelGatewayUsageTotalPeriod = "since_restart"
+	Today        ModelGatewayUsageTotalPeriod = "today"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayUsageTotalPeriod enum.
@@ -3922,6 +4004,8 @@ func (e ModelGatewayUsageTotalPeriod) Valid() bool {
 	case AllTime:
 		return true
 	case Range:
+		return true
+	case SinceRestart:
 		return true
 	case Today:
 		return true
@@ -8379,6 +8463,10 @@ type CreateModelGatewayProviderRequest struct {
 	// Conversion 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent 执行），自有内核只能为 `opengent`
 	Conversion *CreateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
 
+	// DedicatedAttestation 申请 `dedicated` 时租户管理员输入的连接名，确认该后端只服务本租户（记录确认人与时间）。新申请 dedicated，或 dedicated 连接修改推理 /
+	// 管理地址时必填且须与连接名相同（否则 `INVALID_ARGUMENT`）；离开 dedicated 时确认被清除。
+	DedicatedAttestation *string `json:"dedicated_attestation,omitempty"`
+
 	// DisableOnEmptyList 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	DisableOnEmptyList *bool `json:"disable_on_empty_list,omitempty"`
 
@@ -8398,8 +8486,11 @@ type CreateModelGatewayProviderRequest struct {
 
 	// ManagementScope 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
 	// （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
-	// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
-	// 按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+	// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 是后端的全局管理凭据（CLIProxyAPI 管理密钥、
+	// Sub2API Admin API Key、New API 管理员 PAT），需要插件提供 dedicated 级别、管理连接、平台为该插件打开"允许专属管理"（否则
+	// `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED`）、`dedicated_attestation` 等于连接名、连接不指向平台自带的 Sub2API 且没有其他租户的连接指向
+	// 同一后端（跨租户唯一性检查，只给出是否冲突：`MODEL_GATEWAY_BACKEND_SHARED`）；Sub2API 另需 `external_scope_ref` 为连接分组的数字 ID。
+	// 保存后同样经 Gateway 探测。修改时省略保持不变。
 	ManagementScope *CreateModelGatewayProviderRequestManagementScope `json:"management_scope,omitempty"`
 
 	// ModelSync 是否定期同步上游模型列表
@@ -8424,8 +8515,11 @@ type CreateModelGatewayProviderRequestEffortRounding string
 
 // CreateModelGatewayProviderRequestManagementScope 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
 // （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
-// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
-// 按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 是后端的全局管理凭据（CLIProxyAPI 管理密钥、
+// Sub2API Admin API Key、New API 管理员 PAT），需要插件提供 dedicated 级别、管理连接、平台为该插件打开"允许专属管理"（否则
+// `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED`）、`dedicated_attestation` 等于连接名、连接不指向平台自带的 Sub2API 且没有其他租户的连接指向
+// 同一后端（跨租户唯一性检查，只给出是否冲突：`MODEL_GATEWAY_BACKEND_SHARED`）；Sub2API 另需 `external_scope_ref` 为连接分组的数字 ID。
+// 保存后同样经 Gateway 探测。修改时省略保持不变。
 type CreateModelGatewayProviderRequestManagementScope string
 
 // CreateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
@@ -10421,6 +10515,67 @@ type ModelGatewayAccountList struct {
 	NextPageToken *string               `json:"next_page_token,omitempty"`
 }
 
+// ModelGatewayAccountQuota 一个上游账户的额度水位（只有摘要后的 ID、脱敏标签与供应商）
+type ModelGatewayAccountQuota struct {
+	AccountId  string                    `json:"account_id"`
+	Label      *string                   `json:"label,omitempty"`
+	Models     *[]ModelGatewayModelQuota `json:"models,omitempty"`
+	ObservedAt *time.Time                `json:"observed_at,omitempty"`
+	Provider   *string                   `json:"provider,omitempty"`
+	Signals    []ModelGatewayQuotaSignal `json:"signals"`
+}
+
+// ModelGatewayBackendAccount 后端的一个上游账户 / 渠道（只有白名单字段，产品决定 161）：`id` 是后端账户 ID 的摘要，`label` 是脱敏后的名称；邮箱、project_id、
+// id_token 声明、账户标识、文件路径、错误文本、凭据与上游地址都不返回。
+type ModelGatewayBackendAccount struct {
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	FailedRequests *int64     `json:"failed_requests,omitempty"`
+
+	// Groups 账户所属的后端分组（New API 渠道）
+	Groups         *[]string  `json:"groups,omitempty"`
+	Id             string     `json:"id"`
+	Label          *string    `json:"label,omitempty"`
+	LastRefreshAt  *time.Time `json:"last_refresh_at,omitempty"`
+	NextRetryAfter *time.Time `json:"next_retry_after,omitempty"`
+	OverloadUntil  *time.Time `json:"overload_until,omitempty"`
+
+	// Provider 供应商 / 平台（CLIProxyAPI 的 provider、Sub2API 的 platform、New API 的渠道类型）
+	Provider         *string                          `json:"provider,omitempty"`
+	RateLimitResetAt *time.Time                       `json:"rate_limit_reset_at,omitempty"`
+	Schedulable      *bool                            `json:"schedulable,omitempty"`
+	Status           ModelGatewayBackendAccountStatus `json:"status"`
+
+	// SuccessRequests 后端进程启动以来经该账户成功的请求数（CLIProxyAPI）
+	SuccessRequests *int64 `json:"success_requests,omitempty"`
+
+	// Type 账户类型（CLIProxyAPI 的 `oauth` / `api_key`、Sub2API 的 type）
+	Type *string `json:"type,omitempty"`
+}
+
+// ModelGatewayBackendAccountStatus defines model for ModelGatewayBackendAccount.Status.
+type ModelGatewayBackendAccountStatus string
+
+// ModelGatewayBackendAccounts defines model for ModelGatewayBackendAccounts.
+type ModelGatewayBackendAccounts struct {
+	// Accounts 最多 500 个
+	Accounts []ModelGatewayBackendAccount `json:"accounts"`
+
+	// BackendVersion 后端报告的版本；读不到时省略
+	BackendVersion *string `json:"backend_version,omitempty"`
+
+	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
+	ObservedAt time.Time                              `json:"observed_at"`
+	Source     ModelGatewayBackendAccountsSource      `json:"source"`
+	Truncated  *bool                                  `json:"truncated,omitempty"`
+	Warnings   *[]ModelGatewayBackendAccountsWarnings `json:"warnings,omitempty"`
+}
+
+// ModelGatewayBackendAccountsSource defines model for ModelGatewayBackendAccounts.Source.
+type ModelGatewayBackendAccountsSource string
+
+// ModelGatewayBackendAccountsWarnings defines model for ModelGatewayBackendAccounts.Warnings.
+type ModelGatewayBackendAccountsWarnings string
+
 // ModelGatewayBackendCost defines model for ModelGatewayBackendCost.
 type ModelGatewayBackendCost struct {
 	// Amount 后端原值的十进制字符串（单位见 `unit`）
@@ -10459,6 +10614,10 @@ type ModelGatewayBackendPricingWarnings string
 
 // ModelGatewayBackendQuota defines model for ModelGatewayBackendQuota.
 type ModelGatewayBackendQuota struct {
+	// Accounts 后端各上游账户观察到的额度水位（CLIProxyAPI，dedicated；只有有观察的账户），最多 500 个
+	Accounts          *[]ModelGatewayAccountQuota `json:"accounts,omitempty"`
+	AccountsTruncated *bool                       `json:"accounts_truncated,omitempty"`
+
 	// BackendVersion 后端报告的版本；读不到时省略
 	BackendVersion *string                            `json:"backend_version,omitempty"`
 	ExpiresAt      *time.Time                         `json:"expires_at,omitempty"`
@@ -10469,11 +10628,11 @@ type ModelGatewayBackendQuota struct {
 	ObservedAt time.Time `json:"observed_at"`
 	Remaining  *string   `json:"remaining,omitempty"`
 
-	// Scope 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）
+	// Scope 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）、后端各上游账户的水位（CLIProxyAPI，`accounts`）
 	Scope  ModelGatewayBackendQuotaScope  `json:"scope"`
 	Source ModelGatewayBackendQuotaSource `json:"source"`
 
-	// Unit 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元
+	// Unit 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元、上游响应头的原始水位信号（`signals`，不是金额）
 	Unit      ModelGatewayBackendQuotaUnit        `json:"unit"`
 	Unlimited bool                                `json:"unlimited"`
 	Used      *string                             `json:"used,omitempty"`
@@ -10484,13 +10643,13 @@ type ModelGatewayBackendQuota struct {
 // ModelGatewayBackendQuotaKeyStatus defines model for ModelGatewayBackendQuota.KeyStatus.
 type ModelGatewayBackendQuotaKeyStatus string
 
-// ModelGatewayBackendQuotaScope 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）
+// ModelGatewayBackendQuotaScope 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）、后端各上游账户的水位（CLIProxyAPI，`accounts`）
 type ModelGatewayBackendQuotaScope string
 
 // ModelGatewayBackendQuotaSource defines model for ModelGatewayBackendQuota.Source.
 type ModelGatewayBackendQuotaSource string
 
-// ModelGatewayBackendQuotaUnit 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元
+// ModelGatewayBackendQuotaUnit 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元、上游响应头的原始水位信号（`signals`，不是金额）
 type ModelGatewayBackendQuotaUnit string
 
 // ModelGatewayBackendQuotaWarnings defines model for ModelGatewayBackendQuota.Warnings.
@@ -10546,7 +10705,11 @@ type ModelGatewayBackendUsage struct {
 	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
 	ObservedAt time.Time `json:"observed_at"`
 
-	// Requests 范围内最近的请求明细（`usage.reconcile`，New API 的消费日志），最多 100 条，最近的在前；后端不提供时省略
+	// RequestCountsOnly 后端只上报请求数（CLIProxyAPI）：Token 与费用为 0 表示未上报
+	RequestCountsOnly *bool `json:"request_counts_only,omitempty"`
+
+	// Requests 范围内最近的请求明细（`usage.reconcile`：New API 的消费日志；Sub2API 在 dedicated 级别时为连接分组的管理员用量），最多 100 条，
+	// 最近的在前；后端不提供或连接不具备该级别时省略
 	Requests *[]ModelGatewayUsageRequest `json:"requests,omitempty"`
 
 	// RequestsTruncated 范围内的请求多于返回的条数
@@ -10555,16 +10718,18 @@ type ModelGatewayBackendUsage struct {
 	To                openapi_types.Date             `json:"to"`
 
 	// TotalTokensOnly 后端的聚合只有 Token 总数（New API）：合计、每日与按模型中的输入 / 输出 / 缓存 Token 为 0 表示未上报
-	TotalTokensOnly *bool                               `json:"total_tokens_only,omitempty"`
-	Totals          []ModelGatewayUsageTotal            `json:"totals"`
-	Unit            ModelGatewayBackendUsageUnit        `json:"unit"`
-	Warnings        *[]ModelGatewayBackendUsageWarnings `json:"warnings,omitempty"`
+	TotalTokensOnly *bool                    `json:"total_tokens_only,omitempty"`
+	Totals          []ModelGatewayUsageTotal `json:"totals"`
+
+	// Unit 原始单位；`requests` 表示后端只上报请求数（CLIProxyAPI）
+	Unit     ModelGatewayBackendUsageUnit        `json:"unit"`
+	Warnings *[]ModelGatewayBackendUsageWarnings `json:"warnings,omitempty"`
 }
 
 // ModelGatewayBackendUsageSource defines model for ModelGatewayBackendUsage.Source.
 type ModelGatewayBackendUsageSource string
 
-// ModelGatewayBackendUsageUnit defines model for ModelGatewayBackendUsage.Unit.
+// ModelGatewayBackendUsageUnit 原始单位；`requests` 表示后端只上报请求数（CLIProxyAPI）
 type ModelGatewayBackendUsageUnit string
 
 // ModelGatewayBackendUsageWarnings defines model for ModelGatewayBackendUsage.Warnings.
@@ -10601,6 +10766,18 @@ type ModelGatewayEndpoints struct {
 
 	// Responses OpenAI Responses 的 Base URL（例如 Codex）
 	Responses string `json:"responses"`
+}
+
+// ModelGatewayExternalAccounts defines model for ModelGatewayExternalAccounts.
+type ModelGatewayExternalAccounts struct {
+	Accounts  *ModelGatewayBackendAccounts `json:"accounts,omitempty"`
+	CheckedAt time.Time                    `json:"checked_at"`
+
+	// ErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
+	Ok         bool                              `json:"ok"`
 }
 
 // ModelGatewayExternalPricing defines model for ModelGatewayExternalPricing.
@@ -10654,7 +10831,12 @@ type ModelGatewayExternalUsage struct {
 	// 后端前置条件未满足（如 Sub2API 合规确认）。
 	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
 	Ok         bool                              `json:"ok"`
-	Usage      *ModelGatewayBackendUsage         `json:"usage,omitempty"`
+
+	// RequestsErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	RequestsErrorClass *ModelGatewayManagementErrorClass `json:"requests_error_class,omitempty"`
+	Usage              *ModelGatewayBackendUsage         `json:"usage,omitempty"`
 }
 
 // ModelGatewayManagementErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
@@ -10664,11 +10846,14 @@ type ModelGatewayManagementErrorClass string
 
 // ModelGatewayManagementProbeResult 最近一次级别探测的结果：空串为没有申请级别；`pending` 已申请、尚无结果；`ok` 凭据属于 `external_scope_ref` 指定的后端用户且不是
 // 管理员；`identity_mismatch` 凭据属于另一个用户；`privileged_credential` 凭据属于管理员 / root（全局凭据，不能作为 self）；
-// `unavailable` 控制面无法经 Gateway 探测；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时连接具备申请的级别。
+// `unavailable` 控制面无法经 Gateway 探测；dedicated 级别另有 `not_privileged`（凭据不是全局管理凭据）、`shared_backend`（其他租户的
+// 连接指向同一后端）、`bundled_backend`（平台自带的 Sub2API）；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时
+// 连接具备申请的级别。
 type ModelGatewayManagementProbeResult string
 
 // ModelGatewayManagementScope 连接的管理凭据申请的级别：`none` 只有 inference 级别；`self` 后端只授予一个用户的凭据（New API 普通用户的 PAT），最近一次级别探测
-// `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据（暂不可设置）
+// `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据，最近一次探测 `ok`、平台允许该插件的专属管理、租户已确认且不指向平台自带的后端时
+// 连接具备 dedicated（含 self）级别
 type ModelGatewayManagementScope string
 
 // ModelGatewayManagementTier 管理级别：`inference` 推理凭据读后端的"自身"端点；`self` 后端只授予一个用户的凭据；`dedicated` 全局管理凭据（专属后端）
@@ -10691,6 +10876,12 @@ type ModelGatewayModelPricing struct {
 
 // ModelGatewayModelPricingBillingMode `ratio` 按 Token（额度 = Token × 模型倍率，输出另乘补全倍率，再乘分组倍率）；`per_request` 按次价格
 type ModelGatewayModelPricingBillingMode string
+
+// ModelGatewayModelQuota defines model for ModelGatewayModelQuota.
+type ModelGatewayModelQuota struct {
+	Model   string                    `json:"model"`
+	Signals []ModelGatewayQuotaSignal `json:"signals"`
+}
 
 // ModelGatewayModelSync 连接的模型同步状态或一次同步的结果（不含上游原始响应、地址与凭据）。
 type ModelGatewayModelSync struct {
@@ -10736,12 +10927,18 @@ type ModelGatewayPeakWindow struct {
 
 // ModelGatewayPlatformPlugin 插件的平台视图（超级管理员）。
 type ModelGatewayPlatformPlugin struct {
+	// AllowDedicatedManagement 是否允许该插件的连接使用专属后端级别（`dedicated`）的管理（默认否）
+	AllowDedicatedManagement *bool `json:"allow_dedicated_management,omitempty"`
+
 	// BuiltDigest `digest_mismatch` 时构建期记录的摘要（没有记录时省略）
 	BuiltDigest *string `json:"built_digest,omitempty"`
 
 	// Compatibility 插件的兼容性记录（manifest 的 `backend_compatibility_ref`）：来源、锁定的后端版本、已验证能力与已知情况。
 	Compatibility ModelGatewayPluginCompatibility `json:"compatibility"`
-	Id            string                          `json:"id"`
+
+	// DedicatedConnections 申请了 `dedicated` 级别的连接数（禁止后它们失去该级别）
+	DedicatedConnections *int64 `json:"dedicated_connections,omitempty"`
+	Id                   string `json:"id"`
 
 	// Integrity manifest 摘要校验（同租户视图）；`digest_mismatch` 时 `manifest.sha256` 是本进程计算的摘要
 	Integrity *ModelGatewayPlatformPluginIntegrity `json:"integrity,omitempty"`
@@ -10807,6 +11004,11 @@ type ModelGatewayPluginCompatibility struct {
 	// VerifiedAt 最近一次验收的日期（YYYY-MM-DD）
 	VerifiedAt           string   `json:"verified_at"`
 	VerifiedCapabilities []string `json:"verified_capabilities"`
+}
+
+// ModelGatewayPluginDedicatedManagementRequest defines model for ModelGatewayPluginDedicatedManagementRequest.
+type ModelGatewayPluginDedicatedManagementRequest struct {
+	AllowDedicatedManagement bool `json:"allow_dedicated_management"`
 }
 
 // ModelGatewayPluginKnownIssue defines model for ModelGatewayPluginKnownIssue.
@@ -10897,6 +11099,12 @@ type ModelGatewayProvider struct {
 	Conversion ModelGatewayProviderConversion `json:"conversion"`
 	CreatedAt  time.Time                      `json:"created_at"`
 
+	// DedicatedAttestedAt 租户管理员确认该后端只服务本租户（`dedicated`）的时间；没有确认时省略
+	DedicatedAttestedAt *time.Time `json:"dedicated_attested_at,omitempty"`
+
+	// DedicatedAttestedBy 确认人的用户 ID；没有确认时省略
+	DedicatedAttestedBy *string `json:"dedicated_attested_by,omitempty"`
+
 	// DisableOnEmptyList 上游列表为空时也按 `auto_disable_missing` 停用全部启用的条目（默认否：空列表更可能是后端分组 / 令牌配置错误）。列表被截断（多于 500 个）时始终不停用，不可配置
 	DisableOnEmptyList bool `json:"disable_on_empty_list"`
 
@@ -10934,11 +11142,14 @@ type ModelGatewayProvider struct {
 
 	// ManagementResult 最近一次级别探测的结果：空串为没有申请级别；`pending` 已申请、尚无结果；`ok` 凭据属于 `external_scope_ref` 指定的后端用户且不是
 	// 管理员；`identity_mismatch` 凭据属于另一个用户；`privileged_credential` 凭据属于管理员 / root（全局凭据，不能作为 self）；
-	// `unavailable` 控制面无法经 Gateway 探测；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时连接具备申请的级别。
+	// `unavailable` 控制面无法经 Gateway 探测；dedicated 级别另有 `not_privileged`（凭据不是全局管理凭据）、`shared_backend`（其他租户的
+	// 连接指向同一后端）、`bundled_backend`（平台自带的 Sub2API）；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时
+	// 连接具备申请的级别。
 	ManagementResult ModelGatewayManagementProbeResult `json:"management_result"`
 
 	// ManagementScope 连接的管理凭据申请的级别：`none` 只有 inference 级别；`self` 后端只授予一个用户的凭据（New API 普通用户的 PAT），最近一次级别探测
-	// `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据（暂不可设置）
+	// `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据，最近一次探测 `ok`、平台允许该插件的专属管理、租户已确认且不指向平台自带的后端时
+	// 连接具备 dedicated（含 self）级别
 	ManagementScope ModelGatewayManagementScope `json:"management_scope"`
 
 	// ModelSync 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6 小时）；同步不新增目录条目
@@ -10989,7 +11200,7 @@ type ModelGatewayProviderUpstreamProvider string
 
 // ModelGatewayProviderCapabilities defines model for ModelGatewayProviderCapabilities.
 type ModelGatewayProviderCapabilities struct {
-	// AvailableTiers 连接具备的管理级别：外部连接总有 `inference`，管理级别 `self` 且级别探测 `ok` 时另有 `self`；自有内核为空
+	// AvailableTiers 连接具备的管理级别：外部连接总有 `inference`，管理级别 `self` 且级别探测 `ok` 时另有 `self`，`dedicated` 满足隔离条件时另有 `self` 与 `dedicated`；自有内核为空
 	AvailableTiers []ModelGatewayManagementTier              `json:"available_tiers"`
 	Items          []ModelGatewayProviderCapability          `json:"items"`
 	PluginKey      ModelGatewayProviderCapabilitiesPluginKey `json:"plugin_key"`
@@ -11025,6 +11236,12 @@ type ModelGatewayProviderList struct {
 	NextPageToken *string                `json:"next_page_token,omitempty"`
 }
 
+// ModelGatewayQuotaSignal 一个额度水位（上游响应头名的小写与短值，如 `x-codex-primary-used-percent` = `45`）；只返回格式固定的已知头族
+type ModelGatewayQuotaSignal struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 // ModelGatewayQuotaWindow defines model for ModelGatewayQuotaWindow.
 type ModelGatewayQuotaWindow struct {
 	// Limit 上限（后端原值的十进制字符串）；没有上限时省略
@@ -11054,8 +11271,14 @@ type ModelGatewayRouteGroup struct {
 	Auto *bool  `json:"auto,omitempty"`
 	Name string `json:"name"`
 
+	// Platform 分组的平台（Sub2API，dedicated）
+	Platform *string `json:"platform,omitempty"`
+
 	// Ratio 调用者使用该分组的倍率；自动分组省略
 	Ratio *string `json:"ratio,omitempty"`
+
+	// Status 分组的状态（Sub2API，dedicated）
+	Status *string `json:"status,omitempty"`
 }
 
 // ModelGatewaySettings 模型网关的平台设置（D-084）。
@@ -11104,6 +11327,9 @@ type ModelGatewaySyncResult string
 
 // ModelGatewayTenantPlugin 插件的租户视图。
 type ModelGatewayTenantPlugin struct {
+	// AllowDedicatedManagement 平台是否允许该插件的连接使用专属后端级别（`dedicated`）的管理（超级管理员按插件设置，默认否）
+	AllowDedicatedManagement *bool `json:"allow_dedicated_management,omitempty"`
+
 	// Available 平台允许、摘要校验通过且本租户启用：新请求可以经过该插件、可以新建 / 修改它的连接
 	Available    bool                           `json:"available"`
 	Capabilities []ModelGatewayPluginCapability `json:"capabilities"`
@@ -11198,10 +11424,13 @@ type ModelGatewayUsageDay struct {
 	CacheWriteTokens int64                      `json:"cache_write_tokens"`
 	Costs            *[]ModelGatewayBackendCost `json:"costs,omitempty"`
 	Date             openapi_types.Date         `json:"date"`
-	InputTokens      int64                      `json:"input_tokens"`
-	OutputTokens     int64                      `json:"output_tokens"`
-	Requests         int64                      `json:"requests"`
-	TotalTokens      int64                      `json:"total_tokens"`
+
+	// FailedRequests 其中失败的请求数（只有 CLIProxyAPI 按凭据上报）
+	FailedRequests *int64 `json:"failed_requests,omitempty"`
+	InputTokens    int64  `json:"input_tokens"`
+	OutputTokens   int64  `json:"output_tokens"`
+	Requests       int64  `json:"requests"`
+	TotalTokens    int64  `json:"total_tokens"`
 }
 
 // ModelGatewayUsageFigures defines model for ModelGatewayUsageFigures.
@@ -11209,10 +11438,13 @@ type ModelGatewayUsageFigures struct {
 	CacheReadTokens  int64                      `json:"cache_read_tokens"`
 	CacheWriteTokens int64                      `json:"cache_write_tokens"`
 	Costs            *[]ModelGatewayBackendCost `json:"costs,omitempty"`
-	InputTokens      int64                      `json:"input_tokens"`
-	OutputTokens     int64                      `json:"output_tokens"`
-	Requests         int64                      `json:"requests"`
-	TotalTokens      int64                      `json:"total_tokens"`
+
+	// FailedRequests 其中失败的请求数（只有 CLIProxyAPI 按凭据上报）
+	FailedRequests *int64 `json:"failed_requests,omitempty"`
+	InputTokens    int64  `json:"input_tokens"`
+	OutputTokens   int64  `json:"output_tokens"`
+	Requests       int64  `json:"requests"`
+	TotalTokens    int64  `json:"total_tokens"`
 }
 
 // ModelGatewayUsageModel defines model for ModelGatewayUsageModel.
@@ -11220,21 +11452,32 @@ type ModelGatewayUsageModel struct {
 	CacheReadTokens  int64                      `json:"cache_read_tokens"`
 	CacheWriteTokens int64                      `json:"cache_write_tokens"`
 	Costs            *[]ModelGatewayBackendCost `json:"costs,omitempty"`
-	InputTokens      int64                      `json:"input_tokens"`
-	Model            string                     `json:"model"`
-	OutputTokens     int64                      `json:"output_tokens"`
-	Requests         int64                      `json:"requests"`
-	TotalTokens      int64                      `json:"total_tokens"`
+
+	// FailedRequests 其中失败的请求数（只有 CLIProxyAPI 按凭据上报）
+	FailedRequests *int64 `json:"failed_requests,omitempty"`
+	InputTokens    int64  `json:"input_tokens"`
+	Model          string `json:"model"`
+	OutputTokens   int64  `json:"output_tokens"`
+	Requests       int64  `json:"requests"`
+	TotalTokens    int64  `json:"total_tokens"`
 }
 
 // ModelGatewayUsageRequest 后端上报的一条请求（白名单字段；日志正文、IP、用户名等不返回）
 type ModelGatewayUsageRequest struct {
-	CompletionTokens int64     `json:"completion_tokens"`
-	CreatedAt        time.Time `json:"created_at"`
-	Group            *string   `json:"group,omitempty"`
-	IsStream         bool      `json:"is_stream"`
-	Model            *string   `json:"model,omitempty"`
-	PromptTokens     int64     `json:"prompt_tokens"`
+	// AccountId 服务该请求的上游账户（摘要，与 `external-accounts` 的 `id` 相同；Sub2API）
+	AccountId        *string `json:"account_id,omitempty"`
+	CacheReadTokens  *int64  `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens *int64  `json:"cache_write_tokens,omitempty"`
+	CompletionTokens int64   `json:"completion_tokens"`
+
+	// Costs 按口径分列的费用（Sub2API：`standard` 标准费用、`actual` 倍率后实际扣除，美元）
+	Costs        *[]ModelGatewayBackendCost `json:"costs,omitempty"`
+	CreatedAt    time.Time                  `json:"created_at"`
+	DurationMs   *int64                     `json:"duration_ms,omitempty"`
+	Group        *string                    `json:"group,omitempty"`
+	IsStream     bool                       `json:"is_stream"`
+	Model        *string                    `json:"model,omitempty"`
+	PromptTokens int64                      `json:"prompt_tokens"`
 
 	// Quota 扣除的额度（后端原值，单位见 `unit`）
 	Quota *string `json:"quota,omitempty"`
@@ -11252,16 +11495,19 @@ type ModelGatewayUsageTotal struct {
 	CacheReadTokens  int64                      `json:"cache_read_tokens"`
 	CacheWriteTokens int64                      `json:"cache_write_tokens"`
 	Costs            *[]ModelGatewayBackendCost `json:"costs,omitempty"`
-	InputTokens      int64                      `json:"input_tokens"`
-	OutputTokens     int64                      `json:"output_tokens"`
 
-	// Period 今天、全部，或读取范围（`from`–`to`）内的合计
+	// FailedRequests 其中失败的请求数（只有 CLIProxyAPI 按凭据上报）
+	FailedRequests *int64 `json:"failed_requests,omitempty"`
+	InputTokens    int64  `json:"input_tokens"`
+	OutputTokens   int64  `json:"output_tokens"`
+
+	// Period 今天、全部、读取范围（`from`–`to`）内的合计，或后端进程启动以来（CLIProxyAPI 的计数只在内存中）
 	Period      ModelGatewayUsageTotalPeriod `json:"period"`
 	Requests    int64                        `json:"requests"`
 	TotalTokens int64                        `json:"total_tokens"`
 }
 
-// ModelGatewayUsageTotalPeriod 今天、全部，或读取范围（`from`–`to`）内的合计
+// ModelGatewayUsageTotalPeriod 今天、全部、读取范围（`from`–`to`）内的合计，或后端进程启动以来（CLIProxyAPI 的计数只在内存中）
 type ModelGatewayUsageTotalPeriod string
 
 // ModelPrice 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
@@ -13856,6 +14102,10 @@ type UpdateModelGatewayProviderRequest struct {
 	// Conversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
 	Conversion *UpdateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
 
+	// DedicatedAttestation 申请 `dedicated` 时租户管理员输入的连接名，确认该后端只服务本租户（记录确认人与时间）。新申请 dedicated，或 dedicated 连接修改推理 /
+	// 管理地址时必填且须与连接名相同（否则 `INVALID_ARGUMENT`）；离开 dedicated 时确认被清除。
+	DedicatedAttestation *string `json:"dedicated_attestation,omitempty"`
+
 	// DisableOnEmptyList 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	DisableOnEmptyList *bool `json:"disable_on_empty_list,omitempty"`
 
@@ -13871,8 +14121,11 @@ type UpdateModelGatewayProviderRequest struct {
 
 	// ManagementScope 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
 	// （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
-	// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
-	// 按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+	// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 是后端的全局管理凭据（CLIProxyAPI 管理密钥、
+	// Sub2API Admin API Key、New API 管理员 PAT），需要插件提供 dedicated 级别、管理连接、平台为该插件打开"允许专属管理"（否则
+	// `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED`）、`dedicated_attestation` 等于连接名、连接不指向平台自带的 Sub2API 且没有其他租户的连接指向
+	// 同一后端（跨租户唯一性检查，只给出是否冲突：`MODEL_GATEWAY_BACKEND_SHARED`）；Sub2API 另需 `external_scope_ref` 为连接分组的数字 ID。
+	// 保存后同样经 Gateway 探测。修改时省略保持不变。
 	ManagementScope *UpdateModelGatewayProviderRequestManagementScope `json:"management_scope,omitempty"`
 
 	// ModelSync 是否定期同步上游模型列表
@@ -13893,8 +14146,11 @@ type UpdateModelGatewayProviderRequestEffortRounding string
 
 // UpdateModelGatewayProviderRequestManagementScope 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
 // （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
-// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
-// 按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 是后端的全局管理凭据（CLIProxyAPI 管理密钥、
+// Sub2API Admin API Key、New API 管理员 PAT），需要插件提供 dedicated 级别、管理连接、平台为该插件打开"允许专属管理"（否则
+// `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED`）、`dedicated_attestation` 等于连接名、连接不指向平台自带的 Sub2API 且没有其他租户的连接指向
+// 同一后端（跨租户唯一性检查，只给出是否冲突：`MODEL_GATEWAY_BACKEND_SHARED`）；Sub2API 另需 `external_scope_ref` 为连接分组的数字 ID。
+// 保存后同样经 Gateway 探测。修改时省略保持不变。
 type UpdateModelGatewayProviderRequestManagementScope string
 
 // UpdateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
@@ -15533,6 +15789,12 @@ type GetModelGatewayProviderCapabilitiesParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetModelGatewayProviderExternalAccountsParams defines parameters for GetModelGatewayProviderExternalAccounts.
+type GetModelGatewayProviderExternalAccountsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetModelGatewayProviderExternalPricingParams defines parameters for GetModelGatewayProviderExternalPricing.
 type GetModelGatewayProviderExternalPricingParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -15865,6 +16127,12 @@ type AllowModelGatewayPluginParams struct {
 
 // DenyModelGatewayPluginParams defines parameters for DenyModelGatewayPlugin.
 type DenyModelGatewayPluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// SetModelGatewayPluginDedicatedManagementParams defines parameters for SetModelGatewayPluginDedicatedManagement.
+type SetModelGatewayPluginDedicatedManagementParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -17162,6 +17430,9 @@ type UpdateImageBuildSettingsJSONRequestBody = ImageBuildSettings
 
 // UpdateModelGatewaySettingsJSONRequestBody defines body for UpdateModelGatewaySettings for application/json ContentType.
 type UpdateModelGatewaySettingsJSONRequestBody = ModelGatewaySettingsUpdate
+
+// SetModelGatewayPluginDedicatedManagementJSONRequestBody defines body for SetModelGatewayPluginDedicatedManagement for application/json ContentType.
+type SetModelGatewayPluginDedicatedManagementJSONRequestBody = ModelGatewayPluginDedicatedManagementRequest
 
 // SetModelGatewayPluginTenantDefaultJSONRequestBody defines body for SetModelGatewayPluginTenantDefault for application/json ContentType.
 type SetModelGatewayPluginTenantDefaultJSONRequestBody = ModelGatewayPluginTenantDefaultRequest
@@ -19809,11 +20080,26 @@ type ClientInterface interface {
 	// 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
 	// `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
 	// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
-	// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+	// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 另需平台允许该插件的
+	// 专属管理、租户已确认且连接不指向平台自带的后端（具备时同时具备 `self`）。只读控制面
 	// 数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/capabilities (the `GetModelGatewayProviderCapabilities` operationId).
 	GetModelGatewayProviderCapabilities(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelGatewayProviderExternalAccounts 读取后端的上游账户
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端的上游账户 / 渠道（能力 `accounts.read`，`dedicated` 级别）：CLIProxyAPI 的凭据列表
+	// （`GET /v8/management/credentials`）、Sub2API 连接分组的账户（`GET /api/v1/admin/accounts?group=…&lite=true`）、New API 的渠道
+	// （`GET /api/channel/`，管理员 PAT 的 `channel:read`）。只返回摘要后的 ID、脱敏标签、供应商、类型、状态与冷却 / 限流时间、请求计数
+	// （产品决定 161）；邮箱、project_id、id_token 声明、账户标识、文件路径、错误文本、凭据与上游地址不返回。连接不具备 dedicated 级别
+	// （没有申请、探测未通过、平台未允许、租户未确认、平台自带的后端）时不调用 Gateway，返回 `isolation_required` 或
+	// `management_not_configured`；每次读取前重新做跨租户唯一性检查，冲突时为 `isolation_required`（审计带 `shared_backend`）。其余规则同
+	// `external-quota`：后端上报、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalAccounts`（参数只有能力、结果
+	// 分类与数量）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/external-accounts (the `GetModelGatewayProviderExternalAccounts` operationId).
+	GetModelGatewayProviderExternalAccounts(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalAccountsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetModelGatewayProviderExternalPricing 读取后端上报的价格与倍率
 	//
@@ -19831,7 +20117,7 @@ type ClientInterface interface {
 	// 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
 	// （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
 	// `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
-	// （`GET /v1/usage`，美元）。结果标注
+	// （`GET /v1/usage`，美元）；CLIProxyAPI（`dedicated`）为各上游账户从上游响应头观察到的额度水位（`scope: accounts`、`unit: signals`）。结果标注
 	// `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
 	// 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
 	// `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -19846,7 +20132,9 @@ type ClientInterface interface {
 	//
 	// 租户管理员。经 Gateway 实时读取外部后端的分组 / 路由（能力 `routes.read`）：New API 需要 `self` 管理级别——管理 PAT 所属用户可用的分组及其倍率
 	// （`GET /api/user/self/groups`，自动分组没有固定倍率）与这些分组中启用的模型名（`GET /api/user/models`，最多 500 个）；分组描述不返回。只读，
-	// 不改变 OpenGent 的路由组与模型目录。其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
+	// 不改变 OpenGent 的路由组与模型目录。连接具备 `dedicated` 级别时：New API 读全部分组名（`GET /api/group/`，没有倍率）与启用渠道的模型
+	// （`GET /api/channel/models_enabled`）；Sub2API 读连接分组（`GET /api/v1/admin/groups/{id}`：名称、平台、状态、倍率与启用时的模型白名单）。
+	// 其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
 	// `getModelGatewayProviderExternalRoutes`（参数只有能力、结果分类、分组数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/external-routes (the `GetModelGatewayProviderExternalRoutes` operationId).
@@ -19859,7 +20147,10 @@ type ClientInterface interface {
 	// PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
 	// 100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与 OpenGent
 	// 尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
-	// `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+	// `request_id` / `token_name` 筛选请求明细。连接具备 `dedicated` 级别时：New API 改读全部用户的聚合与日志（`GET /api/data/`、
+	// `GET /api/log/`，管理员 PAT 的 `log:read`）；Sub2API 另用 Admin API Key 读连接分组最近 100 条管理员用量作为请求明细（请求 ID 去掉
+	// `client:` 前缀后与 `backend_trace_id` 相同，`total_cost` / `actual_cost` 分列为 `costs`，失败时 `requests_error_class`，不影响用量）；
+	// CLIProxyAPI（只有 dedicated）只有按凭据的成功 / 失败请求数（`unit: requests`、`period: since_restart`）。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
 	// `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
 	// 结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 	//
@@ -20334,6 +20625,34 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:deny (the `DenyModelGatewayPlugin` operationId).
 	DenyModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetModelGatewayPluginDedicatedManagementWithBody 允许或禁止插件的专属后端级别管理
+	//
+	// 超级管理员，同步 200（plan-model-gateway-plugins.md §6.1.1，产品决定 158）。外部连接的 `dedicated` 级别使用后端的全局管理凭据，
+	// 只有平台为该插件打开本开关（默认关）、租户管理员确认后端只服务本租户且跨租户唯一性检查无冲突时才能使用。关闭后已保存为 `dedicated`
+	// 的连接保留设置，但从下一个请求起不再具备该级别（读取返回 `isolation_required`，Gateway 不解密全局凭据），也不能新申请。只对提供
+	// dedicated 级别的插件（三个外部 connector）有效，自有内核为 `INVALID_ARGUMENT`。幂等，写跨租户审计
+	// `setModelGatewayPluginDedicatedManagement`（参数带 `previous`、`changed` 与申请了 dedicated 的连接数）。错误码：
+	// `PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management (the `SetModelGatewayPluginDedicatedManagement` operationId).
+	SetModelGatewayPluginDedicatedManagementWithBody(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginDedicatedManagementParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetModelGatewayPluginDedicatedManagement 允许或禁止插件的专属后端级别管理
+	//
+	// 超级管理员，同步 200（plan-model-gateway-plugins.md §6.1.1，产品决定 158）。外部连接的 `dedicated` 级别使用后端的全局管理凭据，
+	// 只有平台为该插件打开本开关（默认关）、租户管理员确认后端只服务本租户且跨租户唯一性检查无冲突时才能使用。关闭后已保存为 `dedicated`
+	// 的连接保留设置，但从下一个请求起不再具备该级别（读取返回 `isolation_required`，Gateway 不解密全局凭据），也不能新申请。只对提供
+	// dedicated 级别的插件（三个外部 connector）有效，自有内核为 `INVALID_ARGUMENT`。幂等，写跨租户审计
+	// `setModelGatewayPluginDedicatedManagement`（参数带 `previous`、`changed` 与申请了 dedicated 的连接数）。错误码：
+	// `PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management (the `SetModelGatewayPluginDedicatedManagement` operationId).
+	SetModelGatewayPluginDedicatedManagement(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginDedicatedManagementParams, body SetModelGatewayPluginDedicatedManagementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetModelGatewayPluginTenantDefaultWithBody 设置模型网关插件的租户默认值
 	//
@@ -26860,12 +27179,37 @@ func (c *Client) UpdateModelGatewayAccount(ctx context.Context, provider ModelGa
 // 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
 // `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
 // 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
-// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 另需平台允许该插件的
+// 专属管理、租户已确认且连接不指向平台自带的后端（具备时同时具备 `self`）。只读控制面
 // 数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 //
 // Corresponds with GET /model-gateway/providers/{provider}/capabilities (the `GetModelGatewayProviderCapabilities` operationId).
 func (c *Client) GetModelGatewayProviderCapabilities(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetModelGatewayProviderCapabilitiesRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelGatewayProviderExternalAccounts 读取后端的上游账户
+//
+// 租户管理员。经 Gateway 实时读取外部后端的上游账户 / 渠道（能力 `accounts.read`，`dedicated` 级别）：CLIProxyAPI 的凭据列表
+// （`GET /v8/management/credentials`）、Sub2API 连接分组的账户（`GET /api/v1/admin/accounts?group=…&lite=true`）、New API 的渠道
+// （`GET /api/channel/`，管理员 PAT 的 `channel:read`）。只返回摘要后的 ID、脱敏标签、供应商、类型、状态与冷却 / 限流时间、请求计数
+// （产品决定 161）；邮箱、project_id、id_token 声明、账户标识、文件路径、错误文本、凭据与上游地址不返回。连接不具备 dedicated 级别
+// （没有申请、探测未通过、平台未允许、租户未确认、平台自带的后端）时不调用 Gateway，返回 `isolation_required` 或
+// `management_not_configured`；每次读取前重新做跨租户唯一性检查，冲突时为 `isolation_required`（审计带 `shared_backend`）。其余规则同
+// `external-quota`：后端上报、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalAccounts`（参数只有能力、结果
+// 分类与数量）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/external-accounts (the `GetModelGatewayProviderExternalAccounts` operationId).
+func (c *Client) GetModelGatewayProviderExternalAccounts(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalAccountsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayProviderExternalAccountsRequest(c.Server, provider, params)
 	if err != nil {
 		return nil, err
 	}
@@ -26902,7 +27246,7 @@ func (c *Client) GetModelGatewayProviderExternalPricing(ctx context.Context, pro
 // 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
 // （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
 // `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
-// （`GET /v1/usage`，美元）。结果标注
+// （`GET /v1/usage`，美元）；CLIProxyAPI（`dedicated`）为各上游账户从上游响应头观察到的额度水位（`scope: accounts`、`unit: signals`）。结果标注
 // `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
 // 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
 // `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -26927,7 +27271,9 @@ func (c *Client) GetModelGatewayProviderExternalQuota(ctx context.Context, provi
 //
 // 租户管理员。经 Gateway 实时读取外部后端的分组 / 路由（能力 `routes.read`）：New API 需要 `self` 管理级别——管理 PAT 所属用户可用的分组及其倍率
 // （`GET /api/user/self/groups`，自动分组没有固定倍率）与这些分组中启用的模型名（`GET /api/user/models`，最多 500 个）；分组描述不返回。只读，
-// 不改变 OpenGent 的路由组与模型目录。其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
+// 不改变 OpenGent 的路由组与模型目录。连接具备 `dedicated` 级别时：New API 读全部分组名（`GET /api/group/`，没有倍率）与启用渠道的模型
+// （`GET /api/channel/models_enabled`）；Sub2API 读连接分组（`GET /api/v1/admin/groups/{id}`：名称、平台、状态、倍率与启用时的模型白名单）。
+// 其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
 // `getModelGatewayProviderExternalRoutes`（参数只有能力、结果分类、分组数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 //
 // Corresponds with GET /model-gateway/providers/{provider}/external-routes (the `GetModelGatewayProviderExternalRoutes` operationId).
@@ -26950,7 +27296,10 @@ func (c *Client) GetModelGatewayProviderExternalRoutes(ctx context.Context, prov
 // PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
 // 100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与 OpenGent
 // 尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
-// `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+// `request_id` / `token_name` 筛选请求明细。连接具备 `dedicated` 级别时：New API 改读全部用户的聚合与日志（`GET /api/data/`、
+// `GET /api/log/`，管理员 PAT 的 `log:read`）；Sub2API 另用 Admin API Key 读连接分组最近 100 条管理员用量作为请求明细（请求 ID 去掉
+// `client:` 前缀后与 `backend_trace_id` 相同，`total_cost` / `actual_cost` 分列为 `costs`，失败时 `requests_error_class`，不影响用量）；
+// CLIProxyAPI（只有 dedicated）只有按凭据的成功 / 失败请求数（`unit: requests`、`period: since_restart`）。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
 // `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
 // 结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 //
@@ -27916,6 +28265,54 @@ func (c *Client) AllowModelGatewayPlugin(ctx context.Context, plugin ModelGatewa
 // Corresponds with POST /platform/model-gateway/plugins/{plugin}:deny (the `DenyModelGatewayPlugin` operationId).
 func (c *Client) DenyModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDenyModelGatewayPluginRequest(c.Server, plugin, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetModelGatewayPluginDedicatedManagementWithBody 允许或禁止插件的专属后端级别管理
+//
+// 超级管理员，同步 200（plan-model-gateway-plugins.md §6.1.1，产品决定 158）。外部连接的 `dedicated` 级别使用后端的全局管理凭据，
+// 只有平台为该插件打开本开关（默认关）、租户管理员确认后端只服务本租户且跨租户唯一性检查无冲突时才能使用。关闭后已保存为 `dedicated`
+// 的连接保留设置，但从下一个请求起不再具备该级别（读取返回 `isolation_required`，Gateway 不解密全局凭据），也不能新申请。只对提供
+// dedicated 级别的插件（三个外部 connector）有效，自有内核为 `INVALID_ARGUMENT`。幂等，写跨租户审计
+// `setModelGatewayPluginDedicatedManagement`（参数带 `previous`、`changed` 与申请了 dedicated 的连接数）。错误码：
+// `PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management (the `SetModelGatewayPluginDedicatedManagement` operationId).
+func (c *Client) SetModelGatewayPluginDedicatedManagementWithBody(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginDedicatedManagementParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetModelGatewayPluginDedicatedManagementRequestWithBody(c.Server, plugin, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetModelGatewayPluginDedicatedManagement 允许或禁止插件的专属后端级别管理
+//
+// 超级管理员，同步 200（plan-model-gateway-plugins.md §6.1.1，产品决定 158）。外部连接的 `dedicated` 级别使用后端的全局管理凭据，
+// 只有平台为该插件打开本开关（默认关）、租户管理员确认后端只服务本租户且跨租户唯一性检查无冲突时才能使用。关闭后已保存为 `dedicated`
+// 的连接保留设置，但从下一个请求起不再具备该级别（读取返回 `isolation_required`，Gateway 不解密全局凭据），也不能新申请。只对提供
+// dedicated 级别的插件（三个外部 connector）有效，自有内核为 `INVALID_ARGUMENT`。幂等，写跨租户审计
+// `setModelGatewayPluginDedicatedManagement`（参数带 `previous`、`changed` 与申请了 dedicated 的连接数）。错误码：
+// `PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management (the `SetModelGatewayPluginDedicatedManagement` operationId).
+func (c *Client) SetModelGatewayPluginDedicatedManagement(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginDedicatedManagementParams, body SetModelGatewayPluginDedicatedManagementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetModelGatewayPluginDedicatedManagementRequest(c.Server, plugin, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -41885,6 +42282,53 @@ func NewGetModelGatewayProviderCapabilitiesRequest(server string, provider Model
 	return req, nil
 }
 
+// NewGetModelGatewayProviderExternalAccountsRequest constructs an http.Request for the GetModelGatewayProviderExternalAccounts method
+func NewGetModelGatewayProviderExternalAccountsRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalAccountsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/external-accounts", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetModelGatewayProviderExternalPricingRequest constructs an http.Request for the GetModelGatewayProviderExternalPricing method
 func NewGetModelGatewayProviderExternalPricingRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalPricingParams) (*http.Request, error) {
 	var err error
@@ -44454,6 +44898,68 @@ func NewDenyModelGatewayPluginRequest(server string, plugin ModelGatewayPluginPa
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewSetModelGatewayPluginDedicatedManagementRequest calls the generic SetModelGatewayPluginDedicatedManagement builder with application/json body
+func NewSetModelGatewayPluginDedicatedManagementRequest(server string, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginDedicatedManagementParams, body SetModelGatewayPluginDedicatedManagementJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetModelGatewayPluginDedicatedManagementRequestWithBody(server, plugin, params, "application/json", bodyReader)
+}
+
+// NewSetModelGatewayPluginDedicatedManagementRequestWithBody constructs an http.Request for the SetModelGatewayPluginDedicatedManagement method, with any body, and a specified content type
+func NewSetModelGatewayPluginDedicatedManagementRequestWithBody(server string, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginDedicatedManagementParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "plugin", plugin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/model-gateway/plugins/%s:set-dedicated-management", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -55615,13 +56121,30 @@ type ClientWithResponsesInterface interface {
 	// 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
 	// `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
 	// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
-	// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+	// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 另需平台允许该插件的
+	// 专属管理、租户已确认且连接不指向平台自带的后端（具备时同时具备 `self`）。只读控制面
 	// 数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/capabilities (the `GetModelGatewayProviderCapabilities` operationId).
 	GetModelGatewayProviderCapabilitiesWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderCapabilitiesResp, error)
+
+	// GetModelGatewayProviderExternalAccountsWithResponse 读取后端的上游账户
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端的上游账户 / 渠道（能力 `accounts.read`，`dedicated` 级别）：CLIProxyAPI 的凭据列表
+	// （`GET /v8/management/credentials`）、Sub2API 连接分组的账户（`GET /api/v1/admin/accounts?group=…&lite=true`）、New API 的渠道
+	// （`GET /api/channel/`，管理员 PAT 的 `channel:read`）。只返回摘要后的 ID、脱敏标签、供应商、类型、状态与冷却 / 限流时间、请求计数
+	// （产品决定 161）；邮箱、project_id、id_token 声明、账户标识、文件路径、错误文本、凭据与上游地址不返回。连接不具备 dedicated 级别
+	// （没有申请、探测未通过、平台未允许、租户未确认、平台自带的后端）时不调用 Gateway，返回 `isolation_required` 或
+	// `management_not_configured`；每次读取前重新做跨租户唯一性检查，冲突时为 `isolation_required`（审计带 `shared_backend`）。其余规则同
+	// `external-quota`：后端上报、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalAccounts`（参数只有能力、结果
+	// 分类与数量）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/external-accounts (the `GetModelGatewayProviderExternalAccounts` operationId).
+	GetModelGatewayProviderExternalAccountsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalAccountsParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalAccountsResp, error)
 
 	// GetModelGatewayProviderExternalPricingWithResponse 读取后端上报的价格与倍率
 	//
@@ -55641,7 +56164,7 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
 	// （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
 	// `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
-	// （`GET /v1/usage`，美元）。结果标注
+	// （`GET /v1/usage`，美元）；CLIProxyAPI（`dedicated`）为各上游账户从上游响应头观察到的额度水位（`scope: accounts`、`unit: signals`）。结果标注
 	// `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
 	// 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
 	// `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -55658,7 +56181,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。经 Gateway 实时读取外部后端的分组 / 路由（能力 `routes.read`）：New API 需要 `self` 管理级别——管理 PAT 所属用户可用的分组及其倍率
 	// （`GET /api/user/self/groups`，自动分组没有固定倍率）与这些分组中启用的模型名（`GET /api/user/models`，最多 500 个）；分组描述不返回。只读，
-	// 不改变 OpenGent 的路由组与模型目录。其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
+	// 不改变 OpenGent 的路由组与模型目录。连接具备 `dedicated` 级别时：New API 读全部分组名（`GET /api/group/`，没有倍率）与启用渠道的模型
+	// （`GET /api/channel/models_enabled`）；Sub2API 读连接分组（`GET /api/v1/admin/groups/{id}`：名称、平台、状态、倍率与启用时的模型白名单）。
+	// 其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
 	// `getModelGatewayProviderExternalRoutes`（参数只有能力、结果分类、分组数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -55673,7 +56198,10 @@ type ClientWithResponsesInterface interface {
 	// PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
 	// 100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与 OpenGent
 	// 尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
-	// `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+	// `request_id` / `token_name` 筛选请求明细。连接具备 `dedicated` 级别时：New API 改读全部用户的聚合与日志（`GET /api/data/`、
+	// `GET /api/log/`，管理员 PAT 的 `log:read`）；Sub2API 另用 Admin API Key 读连接分组最近 100 条管理员用量作为请求明细（请求 ID 去掉
+	// `client:` 前缀后与 `backend_trace_id` 相同，`total_cost` / `actual_cost` 分列为 `costs`，失败时 `requests_error_class`，不影响用量）；
+	// CLIProxyAPI（只有 dedicated）只有按凭据的成功 / 失败请求数（`unit: requests`、`period: since_restart`）。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
 	// `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
 	// 结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 	//
@@ -56204,6 +56732,34 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:deny (the `DenyModelGatewayPlugin` operationId).
 	DenyModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*DenyModelGatewayPluginResp, error)
+
+	// SetModelGatewayPluginDedicatedManagementWithBodyWithResponse 允许或禁止插件的专属后端级别管理
+	//
+	// 超级管理员，同步 200（plan-model-gateway-plugins.md §6.1.1，产品决定 158）。外部连接的 `dedicated` 级别使用后端的全局管理凭据，
+	// 只有平台为该插件打开本开关（默认关）、租户管理员确认后端只服务本租户且跨租户唯一性检查无冲突时才能使用。关闭后已保存为 `dedicated`
+	// 的连接保留设置，但从下一个请求起不再具备该级别（读取返回 `isolation_required`，Gateway 不解密全局凭据），也不能新申请。只对提供
+	// dedicated 级别的插件（三个外部 connector）有效，自有内核为 `INVALID_ARGUMENT`。幂等，写跨租户审计
+	// `setModelGatewayPluginDedicatedManagement`（参数带 `previous`、`changed` 与申请了 dedicated 的连接数）。错误码：
+	// `PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management (the `SetModelGatewayPluginDedicatedManagement` operationId).
+	SetModelGatewayPluginDedicatedManagementWithBodyWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginDedicatedManagementParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetModelGatewayPluginDedicatedManagementResp, error)
+
+	// SetModelGatewayPluginDedicatedManagementWithResponse 允许或禁止插件的专属后端级别管理
+	//
+	// 超级管理员，同步 200（plan-model-gateway-plugins.md §6.1.1，产品决定 158）。外部连接的 `dedicated` 级别使用后端的全局管理凭据，
+	// 只有平台为该插件打开本开关（默认关）、租户管理员确认后端只服务本租户且跨租户唯一性检查无冲突时才能使用。关闭后已保存为 `dedicated`
+	// 的连接保留设置，但从下一个请求起不再具备该级别（读取返回 `isolation_required`，Gateway 不解密全局凭据），也不能新申请。只对提供
+	// dedicated 级别的插件（三个外部 connector）有效，自有内核为 `INVALID_ARGUMENT`。幂等，写跨租户审计
+	// `setModelGatewayPluginDedicatedManagement`（参数带 `previous`、`changed` 与申请了 dedicated 的连接数）。错误码：
+	// `PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management (the `SetModelGatewayPluginDedicatedManagement` operationId).
+	SetModelGatewayPluginDedicatedManagementWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginDedicatedManagementParams, body SetModelGatewayPluginDedicatedManagementJSONRequestBody, reqEditors ...RequestEditorFn) (*SetModelGatewayPluginDedicatedManagementResp, error)
 
 	// SetModelGatewayPluginTenantDefaultWithBodyWithResponse 设置模型网关插件的租户默认值
 	//
@@ -69264,6 +69820,75 @@ func (r GetModelGatewayProviderCapabilitiesResp) ContentType() string {
 	return ""
 }
 
+type GetModelGatewayProviderExternalAccountsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayExternalAccounts
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayProviderExternalAccountsResp) GetJSON200() *ModelGatewayExternalAccounts {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayProviderExternalAccountsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayProviderExternalAccountsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayProviderExternalAccountsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetModelGatewayProviderExternalAccountsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayProviderExternalAccountsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayProviderExternalAccountsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayProviderExternalAccountsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayProviderExternalAccountsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetModelGatewayProviderExternalPricingResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -72055,6 +72680,75 @@ func (r DenyModelGatewayPluginResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r DenyModelGatewayPluginResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetModelGatewayPluginDedicatedManagementResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayPlatformPlugin
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetModelGatewayPluginDedicatedManagementResp) GetJSON200() *ModelGatewayPlatformPlugin {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetModelGatewayPluginDedicatedManagementResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetModelGatewayPluginDedicatedManagementResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetModelGatewayPluginDedicatedManagementResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetModelGatewayPluginDedicatedManagementResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r SetModelGatewayPluginDedicatedManagementResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetModelGatewayPluginDedicatedManagementResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetModelGatewayPluginDedicatedManagementResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetModelGatewayPluginDedicatedManagementResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -85687,7 +86381,8 @@ func (c *ClientWithResponses) UpdateModelGatewayAccountWithResponse(ctx context.
 // 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
 // `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
 // 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
-// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 另需平台允许该插件的
+// 专属管理、租户已确认且连接不指向平台自带的后端（具备时同时具备 `self`）。只读控制面
 // 数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -85699,6 +86394,28 @@ func (c *ClientWithResponses) GetModelGatewayProviderCapabilitiesWithResponse(ct
 		return nil, err
 	}
 	return ParseGetModelGatewayProviderCapabilitiesResp(rsp)
+}
+
+// GetModelGatewayProviderExternalAccountsWithResponse 读取后端的上游账户
+//
+// 租户管理员。经 Gateway 实时读取外部后端的上游账户 / 渠道（能力 `accounts.read`，`dedicated` 级别）：CLIProxyAPI 的凭据列表
+// （`GET /v8/management/credentials`）、Sub2API 连接分组的账户（`GET /api/v1/admin/accounts?group=…&lite=true`）、New API 的渠道
+// （`GET /api/channel/`，管理员 PAT 的 `channel:read`）。只返回摘要后的 ID、脱敏标签、供应商、类型、状态与冷却 / 限流时间、请求计数
+// （产品决定 161）；邮箱、project_id、id_token 声明、账户标识、文件路径、错误文本、凭据与上游地址不返回。连接不具备 dedicated 级别
+// （没有申请、探测未通过、平台未允许、租户未确认、平台自带的后端）时不调用 Gateway，返回 `isolation_required` 或
+// `management_not_configured`；每次读取前重新做跨租户唯一性检查，冲突时为 `isolation_required`（审计带 `shared_backend`）。其余规则同
+// `external-quota`：后端上报、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalAccounts`（参数只有能力、结果
+// 分类与数量）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/external-accounts (the `GetModelGatewayProviderExternalAccounts` operationId).
+func (c *ClientWithResponses) GetModelGatewayProviderExternalAccountsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalAccountsParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalAccountsResp, error) {
+	rsp, err := c.GetModelGatewayProviderExternalAccounts(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayProviderExternalAccountsResp(rsp)
 }
 
 // GetModelGatewayProviderExternalPricingWithResponse 读取后端上报的价格与倍率
@@ -85725,7 +86442,7 @@ func (c *ClientWithResponses) GetModelGatewayProviderExternalPricingWithResponse
 // 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
 // （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
 // `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
-// （`GET /v1/usage`，美元）。结果标注
+// （`GET /v1/usage`，美元）；CLIProxyAPI（`dedicated`）为各上游账户从上游响应头观察到的额度水位（`scope: accounts`、`unit: signals`）。结果标注
 // `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
 // 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
 // `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -85748,7 +86465,9 @@ func (c *ClientWithResponses) GetModelGatewayProviderExternalQuotaWithResponse(c
 //
 // 租户管理员。经 Gateway 实时读取外部后端的分组 / 路由（能力 `routes.read`）：New API 需要 `self` 管理级别——管理 PAT 所属用户可用的分组及其倍率
 // （`GET /api/user/self/groups`，自动分组没有固定倍率）与这些分组中启用的模型名（`GET /api/user/models`，最多 500 个）；分组描述不返回。只读，
-// 不改变 OpenGent 的路由组与模型目录。其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
+// 不改变 OpenGent 的路由组与模型目录。连接具备 `dedicated` 级别时：New API 读全部分组名（`GET /api/group/`，没有倍率）与启用渠道的模型
+// （`GET /api/channel/models_enabled`）；Sub2API 读连接分组（`GET /api/v1/admin/groups/{id}`：名称、平台、状态、倍率与启用时的模型白名单）。
+// 其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
 // `getModelGatewayProviderExternalRoutes`（参数只有能力、结果分类、分组数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -85769,7 +86488,10 @@ func (c *ClientWithResponses) GetModelGatewayProviderExternalRoutesWithResponse(
 // PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
 // 100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与 OpenGent
 // 尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
-// `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+// `request_id` / `token_name` 筛选请求明细。连接具备 `dedicated` 级别时：New API 改读全部用户的聚合与日志（`GET /api/data/`、
+// `GET /api/log/`，管理员 PAT 的 `log:read`）；Sub2API 另用 Admin API Key 读连接分组最近 100 条管理员用量作为请求明细（请求 ID 去掉
+// `client:` 前缀后与 `backend_trace_id` 相同，`total_cost` / `actual_cost` 分列为 `costs`，失败时 `requests_error_class`，不影响用量）；
+// CLIProxyAPI（只有 dedicated）只有按凭据的成功 / 失败请求数（`unit: requests`、`period: since_restart`）。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
 // `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
 // 结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 //
@@ -86599,6 +87321,46 @@ func (c *ClientWithResponses) DenyModelGatewayPluginWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseDenyModelGatewayPluginResp(rsp)
+}
+
+// SetModelGatewayPluginDedicatedManagementWithBodyWithResponse 允许或禁止插件的专属后端级别管理
+//
+// 超级管理员，同步 200（plan-model-gateway-plugins.md §6.1.1，产品决定 158）。外部连接的 `dedicated` 级别使用后端的全局管理凭据，
+// 只有平台为该插件打开本开关（默认关）、租户管理员确认后端只服务本租户且跨租户唯一性检查无冲突时才能使用。关闭后已保存为 `dedicated`
+// 的连接保留设置，但从下一个请求起不再具备该级别（读取返回 `isolation_required`，Gateway 不解密全局凭据），也不能新申请。只对提供
+// dedicated 级别的插件（三个外部 connector）有效，自有内核为 `INVALID_ARGUMENT`。幂等，写跨租户审计
+// `setModelGatewayPluginDedicatedManagement`（参数带 `previous`、`changed` 与申请了 dedicated 的连接数）。错误码：
+// `PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management (the `SetModelGatewayPluginDedicatedManagement` operationId).
+func (c *ClientWithResponses) SetModelGatewayPluginDedicatedManagementWithBodyWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginDedicatedManagementParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetModelGatewayPluginDedicatedManagementResp, error) {
+	rsp, err := c.SetModelGatewayPluginDedicatedManagementWithBody(ctx, plugin, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetModelGatewayPluginDedicatedManagementResp(rsp)
+}
+
+// SetModelGatewayPluginDedicatedManagementWithResponse 允许或禁止插件的专属后端级别管理
+//
+// 超级管理员，同步 200（plan-model-gateway-plugins.md §6.1.1，产品决定 158）。外部连接的 `dedicated` 级别使用后端的全局管理凭据，
+// 只有平台为该插件打开本开关（默认关）、租户管理员确认后端只服务本租户且跨租户唯一性检查无冲突时才能使用。关闭后已保存为 `dedicated`
+// 的连接保留设置，但从下一个请求起不再具备该级别（读取返回 `isolation_required`，Gateway 不解密全局凭据），也不能新申请。只对提供
+// dedicated 级别的插件（三个外部 connector）有效，自有内核为 `INVALID_ARGUMENT`。幂等，写跨租户审计
+// `setModelGatewayPluginDedicatedManagement`（参数带 `previous`、`changed` 与申请了 dedicated 的连接数）。错误码：
+// `PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management (the `SetModelGatewayPluginDedicatedManagement` operationId).
+func (c *ClientWithResponses) SetModelGatewayPluginDedicatedManagementWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginDedicatedManagementParams, body SetModelGatewayPluginDedicatedManagementJSONRequestBody, reqEditors ...RequestEditorFn) (*SetModelGatewayPluginDedicatedManagementResp, error) {
+	rsp, err := c.SetModelGatewayPluginDedicatedManagement(ctx, plugin, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetModelGatewayPluginDedicatedManagementResp(rsp)
 }
 
 // SetModelGatewayPluginTenantDefaultWithBodyWithResponse 设置模型网关插件的租户默认值
@@ -98462,6 +99224,60 @@ func ParseGetModelGatewayProviderCapabilitiesResp(rsp *http.Response) (*GetModel
 	return response, nil
 }
 
+// ParseGetModelGatewayProviderExternalAccountsResp parses an HTTP response from a GetModelGatewayProviderExternalAccountsWithResponse call
+func ParseGetModelGatewayProviderExternalAccountsResp(rsp *http.Response) (*GetModelGatewayProviderExternalAccountsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayProviderExternalAccountsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayExternalAccounts
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetModelGatewayProviderExternalPricingResp parses an HTTP response from a GetModelGatewayProviderExternalPricingWithResponse call
 func ParseGetModelGatewayProviderExternalPricingResp(rsp *http.Response) (*GetModelGatewayProviderExternalPricingResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -100609,6 +101425,60 @@ func ParseDenyModelGatewayPluginResp(rsp *http.Response) (*DenyModelGatewayPlugi
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetModelGatewayPluginDedicatedManagementResp parses an HTTP response from a SetModelGatewayPluginDedicatedManagementWithResponse call
+func ParseSetModelGatewayPluginDedicatedManagementResp(rsp *http.Response) (*SetModelGatewayPluginDedicatedManagementResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetModelGatewayPluginDedicatedManagementResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayPlatformPlugin
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

@@ -86,10 +86,13 @@ WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slu
 
 -- name: ListModelRouteProviders :many
 -- 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
-SELECT id, plugin_key, provider_kind, conversion, upstream_provider, upstream_base_url, inference_base_url, status, allowed_project_ids,
-       effort_rounding, management_scope, management_result
-FROM model_gateway_providers
-WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('provider_ids')::text[]);
+SELECT p.id, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url, p.inference_base_url, p.status,
+       p.allowed_project_ids, p.effort_rounding, p.management_scope, p.management_result,
+       -- dedicated 级别的隔离条件（PR E.5）：平台开关与租户确认
+       (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
+       coalesce((SELECT g.allow_dedicated_management FROM model_gateway_plugins g WHERE g.plugin_key = p.plugin_key), false)::boolean AS dedicated_allowed
+FROM model_gateway_providers p
+WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = ANY(sqlc.arg('provider_ids')::text[]);
 
 -- name: ListModelRouteCatalogEntries :many
 -- 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 是请求时的价格，写入用量事件估算费用。

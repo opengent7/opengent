@@ -62,6 +62,8 @@ type Backend struct {
 	CapabilityTiers map[string]modelgateway.ManagementTier
 	// ManagementEndpoints 是管理客户端的"方法 + 路径"允许列表；列表之外的请求在发出前拒绝。
 	ManagementEndpoints []Endpoint
+	// AuthFailures 限制同一后端地址上连续被拒的管理请求（CLIProxyAPI 连续失败 5 次封禁客户端 IP）；零值不限制。
+	AuthFailures AuthFailureLimit
 	// Management 是已实现的管理读取；为 nil 的项是 unsupported。
 	Management ManagementOps
 	// CompatibilityRef 是兼容性记录的引用（manifest 的 backend_compatibility_ref）。
@@ -117,6 +119,7 @@ func New(b Backend, opt Options) *Connector {
 	// backend's own endpoints
 	mgmt := &ManagementClient{
 		http: client, allow: slices.Clone(b.ManagementEndpoints), agent: agent, locked: slices.Clone(b.BackendVersions), clock: clk.Now,
+		limit: b.AuthFailures,
 	}
 	return &Connector{backend: b, data: data, mgmt: mgmt}
 }

@@ -12,7 +12,7 @@ import (
 )
 
 const getModelGatewayPlugin = `-- name: GetModelGatewayPlugin :one
-SELECT id, plugin_key, platform_status, updated_by, created_at, updated_at, tenant_default_status FROM model_gateway_plugins WHERE id = $1
+SELECT id, plugin_key, platform_status, updated_by, created_at, updated_at, tenant_default_status, allow_dedicated_management FROM model_gateway_plugins WHERE id = $1
 `
 
 func (q *Queries) GetModelGatewayPlugin(ctx context.Context, id string) (ModelGatewayPlugin, error) {
@@ -26,12 +26,13 @@ func (q *Queries) GetModelGatewayPlugin(ctx context.Context, id string) (ModelGa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TenantDefaultStatus,
+		&i.AllowDedicatedManagement,
 	)
 	return i, err
 }
 
 const getTenantModelGatewayPluginState = `-- name: GetTenantModelGatewayPluginState :one
-SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, t.status AS tenant_status
+SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, g.allow_dedicated_management, t.status AS tenant_status
 FROM model_gateway_plugins g
 LEFT JOIN tenant_model_gateway_plugins t ON t.tenant_id = $1 AND t.plugin_id = g.id
 WHERE g.plugin_key = $2
@@ -43,11 +44,12 @@ type GetTenantModelGatewayPluginStateParams struct {
 }
 
 type GetTenantModelGatewayPluginStateRow struct {
-	ID                  string
-	PluginKey           string
-	PlatformStatus      string
-	TenantDefaultStatus string
-	TenantStatus        pgtype.Text
+	ID                       string
+	PluginKey                string
+	PlatformStatus           string
+	TenantDefaultStatus      string
+	AllowDedicatedManagement bool
+	TenantStatus             pgtype.Text
 }
 
 func (q *Queries) GetTenantModelGatewayPluginState(ctx context.Context, arg GetTenantModelGatewayPluginStateParams) (GetTenantModelGatewayPluginStateRow, error) {
@@ -58,6 +60,7 @@ func (q *Queries) GetTenantModelGatewayPluginState(ctx context.Context, arg GetT
 		&i.PluginKey,
 		&i.PlatformStatus,
 		&i.TenantDefaultStatus,
+		&i.AllowDedicatedManagement,
 		&i.TenantStatus,
 	)
 	return i, err
@@ -65,8 +68,10 @@ func (q *Queries) GetTenantModelGatewayPluginState(ctx context.Context, arg GetT
 
 const listPlatformModelGatewayPlugins = `-- name: ListPlatformModelGatewayPlugins :many
 
-SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, g.updated_by, g.created_at, g.updated_at,
+SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, g.allow_dedicated_management, g.updated_by, g.created_at, g.updated_at,
        (SELECT count(DISTINCT p.tenant_id) FROM model_gateway_providers p WHERE p.plugin_key = g.plugin_key)::bigint AS tenants_with_connections,
+       -- 申请了 dedicated 级别的连接数（关闭"允许专属管理"会让它们失去 dedicated 级别，PR E.5）
+       (SELECT count(*) FROM model_gateway_providers p WHERE p.plugin_key = g.plugin_key AND p.management_scope = 'dedicated')::bigint AS dedicated_connections,
        -- 取默认值的租户数（没有为该插件写过设置）：修改 tenant_default_status 会影响它们（第 91 项）
        (SELECT count(*) FROM tenants t WHERE t.status <> 'deleting'
           AND NOT EXISTS (SELECT 1 FROM tenant_model_gateway_plugins s WHERE s.tenant_id = t.id AND s.plugin_id = g.id))::bigint AS tenants_using_default
@@ -75,15 +80,17 @@ ORDER BY g.plugin_key
 `
 
 type ListPlatformModelGatewayPluginsRow struct {
-	ID                     string
-	PluginKey              string
-	PlatformStatus         string
-	TenantDefaultStatus    string
-	UpdatedBy              pgtype.Text
-	CreatedAt              pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	TenantsWithConnections int64
-	TenantsUsingDefault    int64
+	ID                       string
+	PluginKey                string
+	PlatformStatus           string
+	TenantDefaultStatus      string
+	AllowDedicatedManagement bool
+	UpdatedBy                pgtype.Text
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	TenantsWithConnections   int64
+	DedicatedConnections     int64
+	TenantsUsingDefault      int64
 }
 
 // 模型网关插件目录（plan-model-gateway-plugins.md §6.1、§8）：平台允许 / 禁止（model_gateway_plugins，平台表）与租户启用状态
@@ -103,10 +110,12 @@ func (q *Queries) ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPl
 			&i.PluginKey,
 			&i.PlatformStatus,
 			&i.TenantDefaultStatus,
+			&i.AllowDedicatedManagement,
 			&i.UpdatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TenantsWithConnections,
+			&i.DedicatedConnections,
 			&i.TenantsUsingDefault,
 		); err != nil {
 			return nil, err
@@ -120,16 +129,17 @@ func (q *Queries) ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPl
 }
 
 const listTenantModelGatewayPluginStates = `-- name: ListTenantModelGatewayPluginStates :many
-SELECT g.plugin_key, g.platform_status, g.tenant_default_status, t.status AS tenant_status
+SELECT g.plugin_key, g.platform_status, g.tenant_default_status, g.allow_dedicated_management, t.status AS tenant_status
 FROM model_gateway_plugins g
 LEFT JOIN tenant_model_gateway_plugins t ON t.tenant_id = $1 AND t.plugin_id = g.id
 `
 
 type ListTenantModelGatewayPluginStatesRow struct {
-	PluginKey           string
-	PlatformStatus      string
-	TenantDefaultStatus string
-	TenantStatus        pgtype.Text
+	PluginKey                string
+	PlatformStatus           string
+	TenantDefaultStatus      string
+	AllowDedicatedManagement bool
+	TenantStatus             pgtype.Text
 }
 
 // 请求路由与连接写入使用的插件状态（每次请求查库：启停立即生效）。
@@ -146,6 +156,7 @@ func (q *Queries) ListTenantModelGatewayPluginStates(ctx context.Context, tenant
 			&i.PluginKey,
 			&i.PlatformStatus,
 			&i.TenantDefaultStatus,
+			&i.AllowDedicatedManagement,
 			&i.TenantStatus,
 		); err != nil {
 			return nil, err
@@ -159,8 +170,8 @@ func (q *Queries) ListTenantModelGatewayPluginStates(ctx context.Context, tenant
 }
 
 const listTenantModelGatewayPlugins = `-- name: ListTenantModelGatewayPlugins :many
-SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, t.status AS tenant_status, t.updated_by AS tenant_updated_by,
-       t.updated_at AS tenant_updated_at,
+SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, g.allow_dedicated_management, t.status AS tenant_status,
+       t.updated_by AS tenant_updated_by, t.updated_at AS tenant_updated_at,
        (SELECT count(*) FROM model_gateway_providers p
         WHERE p.tenant_id = $1 AND p.plugin_key = g.plugin_key)::bigint AS connection_count
 FROM model_gateway_plugins g
@@ -169,14 +180,15 @@ ORDER BY g.plugin_key
 `
 
 type ListTenantModelGatewayPluginsRow struct {
-	ID                  string
-	PluginKey           string
-	PlatformStatus      string
-	TenantDefaultStatus string
-	TenantStatus        pgtype.Text
-	TenantUpdatedBy     pgtype.Text
-	TenantUpdatedAt     pgtype.Timestamptz
-	ConnectionCount     int64
+	ID                       string
+	PluginKey                string
+	PlatformStatus           string
+	TenantDefaultStatus      string
+	AllowDedicatedManagement bool
+	TenantStatus             pgtype.Text
+	TenantUpdatedBy          pgtype.Text
+	TenantUpdatedAt          pgtype.Timestamptz
+	ConnectionCount          int64
 }
 
 // 租户的插件目录：平台状态、租户的设置（没有设置时为空，取默认值）与本租户该插件的连接数。
@@ -194,6 +206,7 @@ func (q *Queries) ListTenantModelGatewayPlugins(ctx context.Context, tenantID st
 			&i.PluginKey,
 			&i.PlatformStatus,
 			&i.TenantDefaultStatus,
+			&i.AllowDedicatedManagement,
 			&i.TenantStatus,
 			&i.TenantUpdatedBy,
 			&i.TenantUpdatedAt,
@@ -233,11 +246,41 @@ func (q *Queries) LockModelGatewayPlugin(ctx context.Context, id string) (LockMo
 	return i, err
 }
 
+const setModelGatewayPluginDedicatedManagement = `-- name: SetModelGatewayPluginDedicatedManagement :one
+UPDATE model_gateway_plugins
+SET allow_dedicated_management = $1, updated_by = $2, updated_at = now()
+WHERE id = $3
+RETURNING id, plugin_key, platform_status, updated_by, created_at, updated_at, tenant_default_status, allow_dedicated_management
+`
+
+type SetModelGatewayPluginDedicatedManagementParams struct {
+	AllowDedicatedManagement bool
+	UpdatedBy                pgtype.Text
+	ID                       string
+}
+
+// 超级管理员按插件允许 / 禁止专属后端级别的管理（PR E.5，默认禁止）。
+func (q *Queries) SetModelGatewayPluginDedicatedManagement(ctx context.Context, arg SetModelGatewayPluginDedicatedManagementParams) (ModelGatewayPlugin, error) {
+	row := q.db.QueryRow(ctx, setModelGatewayPluginDedicatedManagement, arg.AllowDedicatedManagement, arg.UpdatedBy, arg.ID)
+	var i ModelGatewayPlugin
+	err := row.Scan(
+		&i.ID,
+		&i.PluginKey,
+		&i.PlatformStatus,
+		&i.UpdatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TenantDefaultStatus,
+		&i.AllowDedicatedManagement,
+	)
+	return i, err
+}
+
 const setModelGatewayPluginPlatformStatus = `-- name: SetModelGatewayPluginPlatformStatus :one
 UPDATE model_gateway_plugins
 SET platform_status = $1, updated_by = $2, updated_at = now()
 WHERE id = $3
-RETURNING id, plugin_key, platform_status, updated_by, created_at, updated_at, tenant_default_status
+RETURNING id, plugin_key, platform_status, updated_by, created_at, updated_at, tenant_default_status, allow_dedicated_management
 `
 
 type SetModelGatewayPluginPlatformStatusParams struct {
@@ -257,6 +300,7 @@ func (q *Queries) SetModelGatewayPluginPlatformStatus(ctx context.Context, arg S
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TenantDefaultStatus,
+		&i.AllowDedicatedManagement,
 	)
 	return i, err
 }
@@ -265,7 +309,7 @@ const setModelGatewayPluginTenantDefault = `-- name: SetModelGatewayPluginTenant
 UPDATE model_gateway_plugins
 SET tenant_default_status = $1, updated_by = $2, updated_at = now()
 WHERE id = $3
-RETURNING id, plugin_key, platform_status, updated_by, created_at, updated_at, tenant_default_status
+RETURNING id, plugin_key, platform_status, updated_by, created_at, updated_at, tenant_default_status, allow_dedicated_management
 `
 
 type SetModelGatewayPluginTenantDefaultParams struct {
@@ -286,6 +330,7 @@ func (q *Queries) SetModelGatewayPluginTenantDefault(ctx context.Context, arg Se
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TenantDefaultStatus,
+		&i.AllowDedicatedManagement,
 	)
 	return i, err
 }

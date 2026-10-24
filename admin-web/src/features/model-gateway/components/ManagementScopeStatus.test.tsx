@@ -104,3 +104,27 @@ it("checks again on request (an unavailable Gateway leaves the result)", async (
   await waitFor(() => expect(check).toHaveBeenCalledTimes(2));
   expect(screen.getByText("无法探测")).toBeVisible();
 });
+
+it("explains the dedicated results and shows who attested the backend", () => {
+  const dedicated: GatewayProvider = {
+    ...BASE,
+    plugin_key: "cliproxyapi",
+    management_scope: "dedicated",
+    management_identity: "",
+    dedicated_attested_at: "2026-10-25T08:00:00Z",
+    dedicated_attested_by: "usr_admin",
+  };
+  const { unmount } = renderStatus({ ...dedicated, management_result: "shared_backend" });
+  expect(screen.getByText("专属后端")).toBeVisible();
+  expect(screen.getByText("后端被共享")).toBeVisible();
+  expect(screen.getByText(/其他租户的连接指向同一后端/)).toBeVisible();
+  expect(screen.getByTestId("dedicated-attestation")).toHaveTextContent(/usr_admin/);
+  unmount();
+  const { unmount: u2 } = renderStatus({ ...dedicated, management_result: "not_privileged" });
+  expect(screen.getByText("非全局凭据")).toBeVisible();
+  expect(screen.getByText(/不是后端的全局管理凭据/)).toBeVisible();
+  u2();
+  renderStatus({ ...dedicated, management_result: "bundled_backend" });
+  expect(screen.getByText("平台自带后端")).toBeVisible();
+  expect(screen.getByText(/平台自带的 Sub2API/)).toBeVisible();
+});

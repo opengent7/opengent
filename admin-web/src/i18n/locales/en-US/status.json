@@ -114,7 +114,10 @@
     "identity_mismatch": "Identity mismatch",
     "privileged_credential": "Administrator credential",
     "unavailable": "Could not check",
-    "failed": "Check failed"
+    "failed": "Check failed",
+    "not_privileged": "Not a global credential",
+    "shared_backend": "Shared backend",
+    "bundled_backend": "Bundled backend"
   },
   "gatewayAccount": {
     "active": "Active",
@@ -194,5 +197,14 @@
     "active": "Active",
     "expired": "Expired",
     "revoked": "Revoked"
+  },
+  "externalAccount": {
+    "active": "Active",
+    "disabled": "Disabled",
+    "error": "Error",
+    "unavailable": "Unavailable",
+    "rate_limited": "Rate limited",
+    "pending": "Pending",
+    "other": "Other"
   }
 }

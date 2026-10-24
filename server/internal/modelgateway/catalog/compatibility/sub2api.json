@@ -11,7 +11,17 @@
       "image": "weishaw/sub2api:0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c"
     }
   ],
-  "verified_capabilities": ["inference", "health", "models", "quota.read", "usage.read", "pricing.read"],
+  "verified_capabilities": [
+    "inference",
+    "health",
+    "models",
+    "quota.read",
+    "usage.read",
+    "usage.reconcile",
+    "pricing.read",
+    "accounts.read",
+    "routes.read"
+  ],
   "known_issues": [
     {
       "code": "upstream_error_text_logged",

@@ -11,8 +11,9 @@
 //     BuildErrorResponseBodyWithError）。分别归为 auth、auth、rate_limited、bad_request、upstream_http；只按状态码与
 //     type / code 分类，message 中的模型名与上游摘要不读取、不回显。
 //   - 管理面 /v8/management（另有兼容的 /v0/management）使用单独的 Management Key（management.secret-key），与推理
-//     Key 分开。它是全局权限，管理能力全部是 dedicated 级别（CapabilityTiers，plan §6.1.1），在专属后端的隔离条件实现之前
-//     都是 unsupported；本 connector 没有 inference 级别的管理读取，也从不接收管理凭据。
+//     Key 分开。它是全局权限，管理能力全部是 dedicated 级别（CapabilityTiers，plan §6.1.1）：只在连接满足专属后端的隔离条件
+//     （平台开关、租户确认、唯一性检查）时由 Host 交给管理读取；已实现只读凭据列表上的 accounts.read、quota.read 与
+//     usage.read（只有请求数），见 management.go。没有 inference 级别的管理读取。
 //
 // 部署前提（plan §2.4）：server.commercial-mode=true、observability.logs.request-log=false、logging-to-file=false，
 // 并把 routing.retry.request-retry 设为 0、max-retry-credentials 设为 1（外层失败切换由 OpenGent 负责）。
@@ -29,7 +30,7 @@ import (
 const PluginKey = "cliproxyapi"
 
 // Version 是 connector 的版本。
-const Version = "1.1.0"
+const Version = "1.2.0"
 
 // BackendVersion 是已验证的 CLIProxyAPI 版本（plan §2.1：tag v8.0.36 = 20c9095cac08，镜像
 // eceasy/cli-proxy-api:v8.0.36@sha256:bc25ea627f675e4e3714f48d3b1dd22643e45464dcc1c3c7c5688f51bc6b49fb）。
@@ -43,12 +44,19 @@ func Backend() connector.Backend {
 		AuthHeader: native.HeaderAuthorization,
 		// CompatibilityRef 是模型网关插件目录（modelgateway/catalog）中的兼容性记录：锁定的后端版本、已验证能力与已知情况。
 		CompatibilityRef: "compatibility/cliproxyapi.json",
-		Capabilities:     []string{modelgateway.CapabilityModels},
-		OptionalCapabilities: []string{
-			modelgateway.CapabilityQuotaRead, modelgateway.CapabilityUsageRead, modelgateway.CapabilityAccountsRead,
-			modelgateway.CapabilityTokensIssue, modelgateway.CapabilityOAuth,
+		// dedicated 级别的三项只读能力（凭据列表）已实现并验收；令牌签发（PR 7）与 OAuth（暂缓，D6）未实现。
+		Capabilities: []string{
+			modelgateway.CapabilityModels, modelgateway.CapabilityQuotaRead, modelgateway.CapabilityUsageRead,
+			modelgateway.CapabilityAccountsRead,
 		},
-		CapabilityTiers: CapabilityTiers,
+		OptionalCapabilities: []string{modelgateway.CapabilityTokensIssue, modelgateway.CapabilityOAuth},
+		CapabilityTiers:      CapabilityTiers,
+		ManagementEndpoints:  ManagementEndpoints,
+		// 同一客户端 IP 连续 5 次管理密钥错误会被封禁 30 分钟：本进程对同一地址最多发出 4 次连续被拒的请求。
+		AuthFailures: connector.AuthFailureLimit{Limit: 4},
+		Management: connector.ManagementOps{
+			Quota: readQuota, Usage: readUsage, Accounts: listAccounts, ProbeScope: probeScope,
+		},
 	}
 }
 

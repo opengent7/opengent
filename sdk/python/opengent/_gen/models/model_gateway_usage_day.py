@@ -40,6 +40,7 @@ class ModelGatewayUsageDay:
             cache_write_tokens (int):
             total_tokens (int):
             date (datetime.date):
+            failed_requests (Union[Unset, int]): 其中失败的请求数（只有 CLIProxyAPI 按凭据上报）
             costs (Union[Unset, list['ModelGatewayBackendCost']]):
      """
 
@@ -50,6 +51,7 @@ class ModelGatewayUsageDay:
     cache_write_tokens: int
     total_tokens: int
     date: datetime.date
+    failed_requests: Union[Unset, int] = UNSET
     costs: Union[Unset, list['ModelGatewayBackendCost']] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -73,6 +75,8 @@ class ModelGatewayUsageDay:
 
         date = self.date.isoformat()
 
+        failed_requests = self.failed_requests
+
         costs: Union[Unset, list[dict[str, Any]]] = UNSET
         if not isinstance(self.costs, Unset):
             costs = []
@@ -94,6 +98,8 @@ class ModelGatewayUsageDay:
             "total_tokens": total_tokens,
             "date": date,
         })
+        if failed_requests is not UNSET:
+            field_dict["failed_requests"] = failed_requests
         if costs is not UNSET:
             field_dict["costs"] = costs
 
@@ -122,6 +128,8 @@ class ModelGatewayUsageDay:
 
 
 
+        failed_requests = d.pop("failed_requests", UNSET)
+
         costs = []
         _costs = d.pop("costs", UNSET)
         for costs_item_data in (_costs or []):
@@ -140,6 +148,7 @@ class ModelGatewayUsageDay:
             cache_write_tokens=cache_write_tokens,
             total_tokens=total_tokens,
             date=date,
+            failed_requests=failed_requests,
             costs=costs,
         )
 
