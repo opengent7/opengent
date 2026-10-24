@@ -26,8 +26,11 @@ const (
 )
 
 // 用量报表的分组维度。
-// target_scope 区分租户自有机器（tenant）与平台资源池（platform，M6 R）。
-var usageGroups = map[string]bool{"project": true, "member": true, "instance": true, "target": true, "instance_class": true, "target_scope": true}
+// target_scope 区分租户自有机器（tenant）与平台资源池（platform，M6 R）。custom_image 只统计镜像构建与镜像存储两项指标，
+// 按自定义镜像分组（D-084 第 90 项；按实例分组时这两项以构建 / 镜像 ID 混在实例中，见 spec-usage-metering.md）。
+var usageGroups = map[string]bool{
+	"project": true, "member": true, "instance": true, "target": true, "instance_class": true, "target_scope": true, "custom_image": true,
+}
 
 // UsageMetrics 是一组用量指标的合计（单位与 usage_records 的指标一致）。
 type UsageMetrics struct {
@@ -91,7 +94,7 @@ func (s *UsageService) SetAudit(a *audit.Recorder) { s.audit = a }
 // Report 返回用量报表：租户管理员看全部，项目管理员只看所管理的项目。
 func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time.Time) (*UsageReport, error) {
 	if !usageGroups[in.GroupBy] {
-		return nil, invalidArgument("group_by", errors.New("group_by must be project, member, instance, target, instance_class or target_scope"))
+		return nil, invalidArgument("group_by", errors.New("group_by must be project, member, instance, target, instance_class, target_scope or custom_image"))
 	}
 	win, err := newReportWindow(in.From, in.To, in.TZ, now)
 	if err != nil {
@@ -351,7 +354,8 @@ func usageLabels(ctx context.Context, q *sqlc.Queries, tenantID, group string, k
 		for _, r := range rows {
 			out[r.ID] = r.Name
 		}
-	case "instance":
+	case "instance", "custom_image":
+		// custom_image 的键是镜像 ID（构建已删除时为构建 ID），同一查询给出镜像名称
 		rows, err := q.UsageInstanceLabels(ctx, sqlc.UsageInstanceLabelsParams{TenantID: tenantID, Ids: keys})
 		if err != nil {
 			return nil, err

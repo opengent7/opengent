@@ -181,6 +181,21 @@ type ServerModelGateway struct {
 	// PublicURL 是 Gateway 上实例外调用方的推理入口（虚拟 Key，P1；与 Gateway 读取同一个变量
 	// OPENGENT_MODEL_GATEWAY__PUBLIC_URL）。控制面只用它返回各协议的 Base URL；为空时不能签发虚拟 Key。
 	PublicURL string `koanf:"public_url"`
+	// PluginDigestMismatch 是插件 manifest 摘要不一致时的处理（与 Gateway 读取同一个变量
+	// OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH，D-084 第 92 项）：fail（默认）拒绝启动；disable_plugin 照常启动，
+	// 该插件在目录中标为 digest_mismatch、对所有租户停用。
+	PluginDigestMismatch string `koanf:"plugin_digest_mismatch"`
+}
+
+// 插件摘要不一致时的处理（model_gateway.plugin_digest_mismatch，取值与 modelgateway/catalog 的 Mismatch* 相同）。
+const (
+	PluginDigestMismatchFail    = "fail"
+	PluginDigestMismatchDisable = "disable_plugin"
+)
+
+// validPluginDigestMismatch 判定取值；空值按 fail 处理（直接构造配置的调用方）。
+func validPluginDigestMismatch(v string) bool {
+	return v == "" || v == PluginDigestMismatchFail || v == PluginDigestMismatchDisable
 }
 
 // Agents 是经审核的 ACP Agent 的制品来源（D-074）。
@@ -487,6 +502,7 @@ var serverDefaults = map[string]any{
 	"model_gateway.attempt_unknown_after":    "1h",
 	"model_gateway.model_sync_interval":      "6h",
 	"model_gateway.public_url":               "",
+	"model_gateway.plugin_digest_mismatch":   PluginDigestMismatchFail,
 	"signup.rate_limit":                      10,
 	"auth.native_redirect_uris":              []string{"opengent://auth/callback"},
 	"http.public_url":                        "http://localhost:8080",
@@ -623,6 +639,10 @@ type ModelGateway struct {
 	// MetricsListenAddr 非空时在该地址（host:port）提供模型网关的 /metrics（Prometheus，例如允许列表之外被拒的端点计数）。
 	// 只在内部网络开放，不要对外。为空（默认）时不提供。
 	MetricsListenAddr string `koanf:"metrics_listen_addr"`
+	// PluginDigestMismatch 是插件 manifest 摘要不一致时的处理（与控制面读取同一个变量，见 ServerModelGateway）：fail（默认）
+	// 拒绝启动；disable_plugin 照常启动，不注册该插件，路由时把它的成员按插件不可用跳过（digest_mismatch），并计入
+	// opengent_model_gateway_plugin_digest_mismatch。
+	PluginDigestMismatch string `koanf:"plugin_digest_mismatch"`
 }
 
 // Cache 是缓存配置（AGENTS.md §3.4）。
@@ -697,6 +717,7 @@ var gatewayDefaults = map[string]any{
 	"model_gateway.public_ip_rate_limit":      1200,
 	"model_gateway.public_auth_failure_limit": 30,
 	"model_gateway.metrics_listen_addr":       "",
+	"model_gateway.plugin_digest_mismatch":    PluginDigestMismatchFail,
 	"relay.connections_per_peer":              2,
 	"relay.max_streams":                       2048,
 	"relay.cert_ttl":                          "2160h",
@@ -815,6 +836,9 @@ func (c *Gateway) Validate() error {
 			errs = append(errs, fmt.Errorf("model_gateway.trusted_proxies: %w", err))
 		}
 	}
+	if !validPluginDigestMismatch(c.ModelGateway.PluginDigestMismatch) {
+		errs = append(errs, errors.New("model_gateway.plugin_digest_mismatch must be fail or disable_plugin"))
+	}
 	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
 		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
 	}
@@ -930,6 +954,9 @@ func (c *Server) Validate() error {
 	}
 	if c.ModelGateway.ModelSyncInterval < time.Hour {
 		errs = append(errs, errors.New("model_gateway.model_sync_interval must be at least 1h"))
+	}
+	if !validPluginDigestMismatch(c.ModelGateway.PluginDigestMismatch) {
+		errs = append(errs, errors.New("model_gateway.plugin_digest_mismatch must be fail or disable_plugin"))
 	}
 	switch c.Mode {
 	case ModeDevelopment:

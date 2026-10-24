@@ -621,6 +621,27 @@ func (e CreateModelGatewayProviderRequestConversion) Valid() bool {
 	}
 }
 
+// Defines values for CreateModelGatewayProviderRequestEffortRounding.
+const (
+	CreateModelGatewayProviderRequestEffortRoundingDown    CreateModelGatewayProviderRequestEffortRounding = "down"
+	CreateModelGatewayProviderRequestEffortRoundingInherit CreateModelGatewayProviderRequestEffortRounding = "inherit"
+	CreateModelGatewayProviderRequestEffortRoundingUp      CreateModelGatewayProviderRequestEffortRounding = "up"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestEffortRounding enum.
+func (e CreateModelGatewayProviderRequestEffortRounding) Valid() bool {
+	switch e {
+	case CreateModelGatewayProviderRequestEffortRoundingDown:
+		return true
+	case CreateModelGatewayProviderRequestEffortRoundingInherit:
+		return true
+	case CreateModelGatewayProviderRequestEffortRoundingUp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateModelGatewayProviderRequestModelSync.
 const (
 	CreateModelGatewayProviderRequestModelSyncOff CreateModelGatewayProviderRequestModelSync = "off"
@@ -2646,6 +2667,24 @@ func (e ModelGatewayModelSyncModelSync) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayPlatformPluginIntegrity.
+const (
+	ModelGatewayPlatformPluginIntegrityDigestMismatch ModelGatewayPlatformPluginIntegrity = "digest_mismatch"
+	ModelGatewayPlatformPluginIntegrityVerified       ModelGatewayPlatformPluginIntegrity = "verified"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPlatformPluginIntegrity enum.
+func (e ModelGatewayPlatformPluginIntegrity) Valid() bool {
+	switch e {
+	case ModelGatewayPlatformPluginIntegrityDigestMismatch:
+		return true
+	case ModelGatewayPlatformPluginIntegrityVerified:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayPlatformPluginPlatformStatus.
 const (
 	ModelGatewayPlatformPluginPlatformStatusAllowed ModelGatewayPlatformPluginPlatformStatus = "allowed"
@@ -2688,8 +2727,27 @@ func (e ModelGatewayPlatformPluginPluginKey) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayPlatformPluginTenantDefaultStatus.
+const (
+	ModelGatewayPlatformPluginTenantDefaultStatusDisabled ModelGatewayPlatformPluginTenantDefaultStatus = "disabled"
+	ModelGatewayPlatformPluginTenantDefaultStatusEnabled  ModelGatewayPlatformPluginTenantDefaultStatus = "enabled"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPlatformPluginTenantDefaultStatus enum.
+func (e ModelGatewayPlatformPluginTenantDefaultStatus) Valid() bool {
+	switch e {
+	case ModelGatewayPlatformPluginTenantDefaultStatusDisabled:
+		return true
+	case ModelGatewayPlatformPluginTenantDefaultStatusEnabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayPluginCapabilityReason.
 const (
+	ModelGatewayPluginCapabilityReasonDigestMismatch ModelGatewayPluginCapabilityReason = "digest_mismatch"
 	ModelGatewayPluginCapabilityReasonNotVerified    ModelGatewayPluginCapabilityReason = "not_verified"
 	ModelGatewayPluginCapabilityReasonPlatformDenied ModelGatewayPluginCapabilityReason = "platform_denied"
 	ModelGatewayPluginCapabilityReasonTenantDisabled ModelGatewayPluginCapabilityReason = "tenant_disabled"
@@ -2698,6 +2756,8 @@ const (
 // Valid indicates whether the value is a known member of the ModelGatewayPluginCapabilityReason enum.
 func (e ModelGatewayPluginCapabilityReason) Valid() bool {
 	switch e {
+	case ModelGatewayPluginCapabilityReasonDigestMismatch:
+		return true
 	case ModelGatewayPluginCapabilityReasonNotVerified:
 		return true
 	case ModelGatewayPluginCapabilityReasonPlatformDenied:
@@ -2808,6 +2868,24 @@ func (e ModelGatewayPluginManifestSupportedProtocols) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus.
+const (
+	ModelGatewayPluginTenantDefaultRequestTenantDefaultStatusDisabled ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus = "disabled"
+	ModelGatewayPluginTenantDefaultRequestTenantDefaultStatusEnabled  ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus = "enabled"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus enum.
+func (e ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus) Valid() bool {
+	switch e {
+	case ModelGatewayPluginTenantDefaultRequestTenantDefaultStatusDisabled:
+		return true
+	case ModelGatewayPluginTenantDefaultRequestTenantDefaultStatusEnabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayProviderConversion.
 const (
 	ModelGatewayProviderConversionBackend  ModelGatewayProviderConversion = "backend"
@@ -2820,6 +2898,27 @@ func (e ModelGatewayProviderConversion) Valid() bool {
 	case ModelGatewayProviderConversionBackend:
 		return true
 	case ModelGatewayProviderConversionOpengent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderEffortRounding.
+const (
+	ModelGatewayProviderEffortRoundingDown    ModelGatewayProviderEffortRounding = "down"
+	ModelGatewayProviderEffortRoundingInherit ModelGatewayProviderEffortRounding = "inherit"
+	ModelGatewayProviderEffortRoundingUp      ModelGatewayProviderEffortRounding = "up"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderEffortRounding enum.
+func (e ModelGatewayProviderEffortRounding) Valid() bool {
+	switch e {
+	case ModelGatewayProviderEffortRoundingDown:
+		return true
+	case ModelGatewayProviderEffortRoundingInherit:
+		return true
+	case ModelGatewayProviderEffortRoundingUp:
 		return true
 	default:
 		return false
@@ -2931,6 +3030,42 @@ func (e ModelGatewayProviderUpstreamProvider) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewaySettingsEffortRounding.
+const (
+	ModelGatewaySettingsEffortRoundingDown ModelGatewaySettingsEffortRounding = "down"
+	ModelGatewaySettingsEffortRoundingUp   ModelGatewaySettingsEffortRounding = "up"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewaySettingsEffortRounding enum.
+func (e ModelGatewaySettingsEffortRounding) Valid() bool {
+	switch e {
+	case ModelGatewaySettingsEffortRoundingDown:
+		return true
+	case ModelGatewaySettingsEffortRoundingUp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewaySettingsUpdateEffortRounding.
+const (
+	ModelGatewaySettingsUpdateEffortRoundingDown ModelGatewaySettingsUpdateEffortRounding = "down"
+	ModelGatewaySettingsUpdateEffortRoundingUp   ModelGatewaySettingsUpdateEffortRounding = "up"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewaySettingsUpdateEffortRounding enum.
+func (e ModelGatewaySettingsUpdateEffortRounding) Valid() bool {
+	switch e {
+	case ModelGatewaySettingsUpdateEffortRoundingDown:
+		return true
+	case ModelGatewaySettingsUpdateEffortRoundingUp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewaySyncResult.
 const (
 	ModelGatewaySyncResultAuth                ModelGatewaySyncResult = "auth"
@@ -2982,6 +3117,42 @@ func (e ModelGatewaySyncResult) Valid() bool {
 	case ModelGatewaySyncResultUpstreamHttp:
 		return true
 	case ModelGatewaySyncResultUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayTenantPluginDefaultStatus.
+const (
+	ModelGatewayTenantPluginDefaultStatusDisabled ModelGatewayTenantPluginDefaultStatus = "disabled"
+	ModelGatewayTenantPluginDefaultStatusEnabled  ModelGatewayTenantPluginDefaultStatus = "enabled"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayTenantPluginDefaultStatus enum.
+func (e ModelGatewayTenantPluginDefaultStatus) Valid() bool {
+	switch e {
+	case ModelGatewayTenantPluginDefaultStatusDisabled:
+		return true
+	case ModelGatewayTenantPluginDefaultStatusEnabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayTenantPluginIntegrity.
+const (
+	ModelGatewayTenantPluginIntegrityDigestMismatch ModelGatewayTenantPluginIntegrity = "digest_mismatch"
+	ModelGatewayTenantPluginIntegrityVerified       ModelGatewayTenantPluginIntegrity = "verified"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayTenantPluginIntegrity enum.
+func (e ModelGatewayTenantPluginIntegrity) Valid() bool {
+	switch e {
+	case ModelGatewayTenantPluginIntegrityDigestMismatch:
+		return true
+	case ModelGatewayTenantPluginIntegrityVerified:
 		return true
 	default:
 		return false
@@ -3068,6 +3239,7 @@ func (e ModelGatewayTenantPluginStatusSource) Valid() bool {
 
 // Defines values for ModelGatewayTenantPluginUnavailableReason.
 const (
+	ModelGatewayTenantPluginUnavailableReasonDigestMismatch ModelGatewayTenantPluginUnavailableReason = "digest_mismatch"
 	ModelGatewayTenantPluginUnavailableReasonPlatformDenied ModelGatewayTenantPluginUnavailableReason = "platform_denied"
 	ModelGatewayTenantPluginUnavailableReasonTenantDisabled ModelGatewayTenantPluginUnavailableReason = "tenant_disabled"
 )
@@ -3075,6 +3247,8 @@ const (
 // Valid indicates whether the value is a known member of the ModelGatewayTenantPluginUnavailableReason enum.
 func (e ModelGatewayTenantPluginUnavailableReason) Valid() bool {
 	switch e {
+	case ModelGatewayTenantPluginUnavailableReasonDigestMismatch:
+		return true
 	case ModelGatewayTenantPluginUnavailableReasonPlatformDenied:
 		return true
 	case ModelGatewayTenantPluginUnavailableReasonTenantDisabled:
@@ -3330,6 +3504,24 @@ func (e ModelVirtualKeyStatus) Valid() bool {
 	case ModelVirtualKeyStatusExpired:
 		return true
 	case ModelVirtualKeyStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelVirtualKeyPolicyIssuers.
+const (
+	ModelVirtualKeyPolicyIssuersAllMembers    ModelVirtualKeyPolicyIssuers = "all_members"
+	ModelVirtualKeyPolicyIssuersProjectAdmins ModelVirtualKeyPolicyIssuers = "project_admins"
+)
+
+// Valid indicates whether the value is a known member of the ModelVirtualKeyPolicyIssuers enum.
+func (e ModelVirtualKeyPolicyIssuers) Valid() bool {
+	switch e {
+	case ModelVirtualKeyPolicyIssuersAllMembers:
+		return true
+	case ModelVirtualKeyPolicyIssuersProjectAdmins:
 		return true
 	default:
 		return false
@@ -3711,6 +3903,27 @@ func (e PlatformUserTenantRole) Valid() bool {
 	}
 }
 
+// Defines values for ProjectModelKeyIssuers.
+const (
+	ProjectModelKeyIssuersAllMembers    ProjectModelKeyIssuers = "all_members"
+	ProjectModelKeyIssuersInherit       ProjectModelKeyIssuers = "inherit"
+	ProjectModelKeyIssuersProjectAdmins ProjectModelKeyIssuers = "project_admins"
+)
+
+// Valid indicates whether the value is a known member of the ProjectModelKeyIssuers enum.
+func (e ProjectModelKeyIssuers) Valid() bool {
+	switch e {
+	case ProjectModelKeyIssuersAllMembers:
+		return true
+	case ProjectModelKeyIssuersInherit:
+		return true
+	case ProjectModelKeyIssuersProjectAdmins:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProjectMyRole.
 const (
 	ProjectMyRoleProjectAdmin  ProjectMyRole = "project_admin"
@@ -3798,6 +4011,27 @@ func (e ProjectMemberRole) Valid() bool {
 	case ProjectMemberRoleProjectAdmin:
 		return true
 	case ProjectMemberRoleProjectMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectUpdateModelKeyIssuers.
+const (
+	ProjectUpdateModelKeyIssuersAllMembers    ProjectUpdateModelKeyIssuers = "all_members"
+	ProjectUpdateModelKeyIssuersInherit       ProjectUpdateModelKeyIssuers = "inherit"
+	ProjectUpdateModelKeyIssuersProjectAdmins ProjectUpdateModelKeyIssuers = "project_admins"
+)
+
+// Valid indicates whether the value is a known member of the ProjectUpdateModelKeyIssuers enum.
+func (e ProjectUpdateModelKeyIssuers) Valid() bool {
+	switch e {
+	case ProjectUpdateModelKeyIssuersAllMembers:
+		return true
+	case ProjectUpdateModelKeyIssuersInherit:
+		return true
+	case ProjectUpdateModelKeyIssuersProjectAdmins:
 		return true
 	default:
 		return false
@@ -5580,6 +5814,24 @@ func (e TenantSecurityPolicyModelGatewayUnroutedKeys) Valid() bool {
 	}
 }
 
+// Defines values for TenantSecurityPolicyModelVirtualKeyIssuers.
+const (
+	TenantSecurityPolicyModelVirtualKeyIssuersAllMembers    TenantSecurityPolicyModelVirtualKeyIssuers = "all_members"
+	TenantSecurityPolicyModelVirtualKeyIssuersProjectAdmins TenantSecurityPolicyModelVirtualKeyIssuers = "project_admins"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicyModelVirtualKeyIssuers enum.
+func (e TenantSecurityPolicyModelVirtualKeyIssuers) Valid() bool {
+	switch e {
+	case TenantSecurityPolicyModelVirtualKeyIssuersAllMembers:
+		return true
+	case TenantSecurityPolicyModelVirtualKeyIssuersProjectAdmins:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantSecurityPolicyRebuildSnapshotFallback.
 const (
 	AutoRestoreLatest   TenantSecurityPolicyRebuildSnapshotFallback = "auto_restore_latest"
@@ -5802,6 +6054,27 @@ func (e UpdateModelGatewayProviderRequestConversion) Valid() bool {
 	case UpdateModelGatewayProviderRequestConversionBackend:
 		return true
 	case UpdateModelGatewayProviderRequestConversionOpengent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateModelGatewayProviderRequestEffortRounding.
+const (
+	UpdateModelGatewayProviderRequestEffortRoundingDown    UpdateModelGatewayProviderRequestEffortRounding = "down"
+	UpdateModelGatewayProviderRequestEffortRoundingInherit UpdateModelGatewayProviderRequestEffortRounding = "inherit"
+	UpdateModelGatewayProviderRequestEffortRoundingUp      UpdateModelGatewayProviderRequestEffortRounding = "up"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestEffortRounding enum.
+func (e UpdateModelGatewayProviderRequestEffortRounding) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestEffortRoundingDown:
+		return true
+	case UpdateModelGatewayProviderRequestEffortRoundingInherit:
+		return true
+	case UpdateModelGatewayProviderRequestEffortRoundingUp:
 		return true
 	default:
 		return false
@@ -6038,16 +6311,20 @@ func (e UpdateTargetRequestRole) Valid() bool {
 
 // Defines values for UsageReportGroupBy.
 const (
+	UsageReportGroupByCustomImage   UsageReportGroupBy = "custom_image"
 	UsageReportGroupByInstance      UsageReportGroupBy = "instance"
 	UsageReportGroupByInstanceClass UsageReportGroupBy = "instance_class"
 	UsageReportGroupByMember        UsageReportGroupBy = "member"
 	UsageReportGroupByProject       UsageReportGroupBy = "project"
 	UsageReportGroupByTarget        UsageReportGroupBy = "target"
+	UsageReportGroupByTargetScope   UsageReportGroupBy = "target_scope"
 )
 
 // Valid indicates whether the value is a known member of the UsageReportGroupBy enum.
 func (e UsageReportGroupBy) Valid() bool {
 	switch e {
+	case UsageReportGroupByCustomImage:
+		return true
 	case UsageReportGroupByInstance:
 		return true
 	case UsageReportGroupByInstanceClass:
@@ -6057,6 +6334,8 @@ func (e UsageReportGroupBy) Valid() bool {
 	case UsageReportGroupByProject:
 		return true
 	case UsageReportGroupByTarget:
+		return true
+	case UsageReportGroupByTargetScope:
 		return true
 	default:
 		return false
@@ -6713,6 +6992,7 @@ func (e ListLlmUsageRequestsParamsStatus) Valid() bool {
 
 // Defines values for GetUsageReportParamsGroupBy.
 const (
+	GetUsageReportParamsGroupByCustomImage   GetUsageReportParamsGroupBy = "custom_image"
 	GetUsageReportParamsGroupByInstance      GetUsageReportParamsGroupBy = "instance"
 	GetUsageReportParamsGroupByInstanceClass GetUsageReportParamsGroupBy = "instance_class"
 	GetUsageReportParamsGroupByMember        GetUsageReportParamsGroupBy = "member"
@@ -6724,6 +7004,8 @@ const (
 // Valid indicates whether the value is a known member of the GetUsageReportParamsGroupBy enum.
 func (e GetUsageReportParamsGroupBy) Valid() bool {
 	switch e {
+	case GetUsageReportParamsGroupByCustomImage:
+		return true
 	case GetUsageReportParamsGroupByInstance:
 		return true
 	case GetUsageReportParamsGroupByInstanceClass:
@@ -6743,6 +7025,7 @@ func (e GetUsageReportParamsGroupBy) Valid() bool {
 
 // Defines values for ExportUsageReportParamsGroupBy.
 const (
+	ExportUsageReportParamsGroupByCustomImage   ExportUsageReportParamsGroupBy = "custom_image"
 	ExportUsageReportParamsGroupByInstance      ExportUsageReportParamsGroupBy = "instance"
 	ExportUsageReportParamsGroupByInstanceClass ExportUsageReportParamsGroupBy = "instance_class"
 	ExportUsageReportParamsGroupByMember        ExportUsageReportParamsGroupBy = "member"
@@ -6754,6 +7037,8 @@ const (
 // Valid indicates whether the value is a known member of the ExportUsageReportParamsGroupBy enum.
 func (e ExportUsageReportParamsGroupBy) Valid() bool {
 	switch e {
+	case ExportUsageReportParamsGroupByCustomImage:
+		return true
 	case ExportUsageReportParamsGroupByInstance:
 		return true
 	case ExportUsageReportParamsGroupByInstanceClass:
@@ -7433,8 +7718,11 @@ type CreateModelGatewayProviderRequest struct {
 	Conversion *CreateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
 
 	// DisableOnEmptyList 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
-	DisableOnEmptyList *bool   `json:"disable_on_empty_list,omitempty"`
-	ExternalScopeRef   *string `json:"external_scope_ref,omitempty"`
+	DisableOnEmptyList *bool `json:"disable_on_empty_list,omitempty"`
+
+	// EffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
+	EffortRounding   *CreateModelGatewayProviderRequestEffortRounding `json:"effort_rounding,omitempty"`
+	ExternalScopeRef *string                                          `json:"external_scope_ref,omitempty"`
 
 	// InferenceApiKey 外部连接必填；只写不读
 	InferenceApiKey *string `json:"inference_api_key,omitempty"`
@@ -7462,6 +7750,9 @@ type CreateModelGatewayProviderRequest struct {
 
 // CreateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
 type CreateModelGatewayProviderRequestConversion string
+
+// CreateModelGatewayProviderRequestEffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
+type CreateModelGatewayProviderRequestEffortRounding string
 
 // CreateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
 type CreateModelGatewayProviderRequestModelSync string
@@ -9471,25 +9762,43 @@ type ModelGatewayModelSyncModelSync string
 
 // ModelGatewayPlatformPlugin 插件的平台视图（超级管理员）。
 type ModelGatewayPlatformPlugin struct {
+	// BuiltDigest `digest_mismatch` 时构建期记录的摘要（没有记录时省略）
+	BuiltDigest *string `json:"built_digest,omitempty"`
+
 	// Compatibility 插件的兼容性记录（manifest 的 `backend_compatibility_ref`）：来源、锁定的后端版本、已验证能力与已知情况。
 	Compatibility ModelGatewayPluginCompatibility `json:"compatibility"`
 	Id            string                          `json:"id"`
+
+	// Integrity manifest 摘要校验（同租户视图）；`digest_mismatch` 时 `manifest.sha256` 是本进程计算的摘要
+	Integrity *ModelGatewayPlatformPluginIntegrity `json:"integrity,omitempty"`
 
 	// Manifest 插件 manifest（plan-model-gateway-plugins.md §6.1）。`sha256` 是 manifest（该字段置空）与兼容性记录的规范 JSON 的 SHA-256，构建期生成、启动时校验。
 	Manifest       ModelGatewayPluginManifest               `json:"manifest"`
 	PlatformStatus ModelGatewayPlatformPluginPlatformStatus `json:"platform_status"`
 	PluginKey      ModelGatewayPlatformPluginPluginKey      `json:"plugin_key"`
 
+	// TenantDefaultStatus 租户没有设置过时插件的状态（出厂时自有内核 `enabled`、外部 connector `disabled`）
+	TenantDefaultStatus *ModelGatewayPlatformPluginTenantDefaultStatus `json:"tenant_default_status,omitempty"`
+
+	// TenantsUsingDefault 没有为该插件写过设置、取 `tenant_default_status` 的租户数（修改默认值会影响它们）
+	TenantsUsingDefault *int64 `json:"tenants_using_default,omitempty"`
+
 	// TenantsWithConnections 有该插件连接的租户数
 	TenantsWithConnections int64     `json:"tenants_with_connections"`
 	UpdatedAt              time.Time `json:"updated_at"`
 }
+
+// ModelGatewayPlatformPluginIntegrity manifest 摘要校验（同租户视图）；`digest_mismatch` 时 `manifest.sha256` 是本进程计算的摘要
+type ModelGatewayPlatformPluginIntegrity string
 
 // ModelGatewayPlatformPluginPlatformStatus defines model for ModelGatewayPlatformPlugin.PlatformStatus.
 type ModelGatewayPlatformPluginPlatformStatus string
 
 // ModelGatewayPlatformPluginPluginKey defines model for ModelGatewayPlatformPlugin.PluginKey.
 type ModelGatewayPlatformPluginPluginKey string
+
+// ModelGatewayPlatformPluginTenantDefaultStatus 租户没有设置过时插件的状态（出厂时自有内核 `enabled`、外部 connector `disabled`）
+type ModelGatewayPlatformPluginTenantDefaultStatus string
 
 // ModelGatewayPlatformPluginList defines model for ModelGatewayPlatformPluginList.
 type ModelGatewayPlatformPluginList struct {
@@ -9500,12 +9809,12 @@ type ModelGatewayPlatformPluginList struct {
 type ModelGatewayPluginCapability struct {
 	Capability string `json:"capability"`
 
-	// Reason `unsupported` 的原因：锁定版本上未验证、本租户未启用、平台禁止
+	// Reason `unsupported` 的原因：锁定版本上未验证、本租户未启用、平台禁止、本进程启动时摘要不一致（D-084 第 92 项）
 	Reason *ModelGatewayPluginCapabilityReason `json:"reason,omitempty"`
 	Status ModelGatewayPluginCapabilityStatus  `json:"status"`
 }
 
-// ModelGatewayPluginCapabilityReason `unsupported` 的原因：锁定版本上未验证、本租户未启用、平台禁止
+// ModelGatewayPluginCapabilityReason `unsupported` 的原因：锁定版本上未验证、本租户未启用、平台禁止、本进程启动时摘要不一致（D-084 第 92 项）
 type ModelGatewayPluginCapabilityReason string
 
 // ModelGatewayPluginCapabilityStatus defines model for ModelGatewayPluginCapability.Status.
@@ -9588,6 +9897,14 @@ type ModelGatewayPluginSource struct {
 	Upstream string  `json:"upstream"`
 }
 
+// ModelGatewayPluginTenantDefaultRequest defines model for ModelGatewayPluginTenantDefaultRequest.
+type ModelGatewayPluginTenantDefaultRequest struct {
+	TenantDefaultStatus ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus `json:"tenant_default_status"`
+}
+
+// ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus defines model for ModelGatewayPluginTenantDefaultRequest.TenantDefaultStatus.
+type ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus string
+
 // ModelGatewayProvider 模型网关的自有供应商配置或外部模型网关连接（plan-model-gateway-plugins.md §5.1）。凭据只返回末 4 位。
 type ModelGatewayProvider struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
@@ -9605,6 +9922,11 @@ type ModelGatewayProvider struct {
 
 	// DisableOnEmptyList 上游列表为空时也按 `auto_disable_missing` 停用全部启用的条目（默认否：空列表更可能是后端分组 / 令牌配置错误）。列表被截断（多于 500 个）时始终不停用，不可配置
 	DisableOnEmptyList bool `json:"disable_on_empty_list"`
+
+	// EffortRounding 推理强度的取舍方向（D-084 第 155 项）：上游模型家族不接受客户端的推理强度、两个最近的取值距离相同时，`up` 取较高的（例如
+	// `glm-5.3-flash` 上 `medium` → `high`），`down` 取较低的（`medium` → `low`，更省 Token、更快）；`inherit`（默认）取平台设置
+	// `effort_rounding`（默认 `up`）。只影响 OpenGent 做的协议转换，下一个请求即生效。
+	EffortRounding *ModelGatewayProviderEffortRounding `json:"effort_rounding,omitempty"`
 
 	// ExternalScopeRef 外部平台的隔离范围引用（例如专用分组）
 	ExternalScopeRef string `json:"external_scope_ref"`
@@ -9653,6 +9975,11 @@ type ModelGatewayProvider struct {
 // ModelGatewayProviderConversion 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
 type ModelGatewayProviderConversion string
 
+// ModelGatewayProviderEffortRounding 推理强度的取舍方向（D-084 第 155 项）：上游模型家族不接受客户端的推理强度、两个最近的取值距离相同时，`up` 取较高的（例如
+// `glm-5.3-flash` 上 `medium` → `high`），`down` 取较低的（`medium` → `low`，更省 Token、更快）；`inherit`（默认）取平台设置
+// `effort_rounding`（默认 `up`）。只影响 OpenGent 做的协议转换，下一个请求即生效。
+type ModelGatewayProviderEffortRounding string
+
 // ModelGatewayProviderModelSync 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6 小时）；同步不新增目录条目
 type ModelGatewayProviderModelSync string
 
@@ -9674,6 +10001,39 @@ type ModelGatewayProviderList struct {
 	NextPageToken *string                `json:"next_page_token,omitempty"`
 }
 
+// ModelGatewaySettings 模型网关的平台设置（D-084）。
+type ModelGatewaySettings struct {
+	// AuditVirtualKeyRequests 为每个经虚拟 Key 认证成功的推理请求写一条审计 `modelVirtualKeyRequest`（第 152 项，默认 false：成功请求只记账本）。参数只有
+	// 项目与绑定实例，不含令牌、哈希、提示词与正文；开启时审计写不进去的请求以 `503` 结束。审计表会随请求量增长。
+	AuditVirtualKeyRequests bool `json:"audit_virtual_key_requests"`
+
+	// EffortRounding 推理强度的默认取舍方向（第 155 项）：上游模型家族不接受客户端的取值、两个最近的取值距离相同时，`up`（默认）取较高的，`down`
+	// 取较低的。连接可以用 `effort_rounding` 覆盖。
+	EffortRounding ModelGatewaySettingsEffortRounding `json:"effort_rounding"`
+
+	// NewTenantAllowModelVirtualKeys 新建租户时安全策略 `allow_model_virtual_keys` 的初值（第 148 项，默认 false）。只在创建租户（含自助注册）时写入，不改变已有租户。
+	NewTenantAllowModelVirtualKeys bool `json:"new_tenant_allow_model_virtual_keys"`
+
+	// PersonalTokensManageModelKeys 个人 API Token 能否签发、轮换与吊销模型 API Key（第 150 项，默认 false：只能以登录会话或服务账号 Key 操作，避免长期的个人
+	// Token 派生模型凭据）。
+	PersonalTokensManageModelKeys bool `json:"personal_tokens_manage_model_keys"`
+}
+
+// ModelGatewaySettingsEffortRounding 推理强度的默认取舍方向（第 155 项）：上游模型家族不接受客户端的取值、两个最近的取值距离相同时，`up`（默认）取较高的，`down`
+// 取较低的。连接可以用 `effort_rounding` 覆盖。
+type ModelGatewaySettingsEffortRounding string
+
+// ModelGatewaySettingsUpdate defines model for ModelGatewaySettingsUpdate.
+type ModelGatewaySettingsUpdate struct {
+	AuditVirtualKeyRequests        *bool                                     `json:"audit_virtual_key_requests,omitempty"`
+	EffortRounding                 *ModelGatewaySettingsUpdateEffortRounding `json:"effort_rounding,omitempty"`
+	NewTenantAllowModelVirtualKeys *bool                                     `json:"new_tenant_allow_model_virtual_keys,omitempty"`
+	PersonalTokensManageModelKeys  *bool                                     `json:"personal_tokens_manage_model_keys,omitempty"`
+}
+
+// ModelGatewaySettingsUpdateEffortRounding defines model for ModelGatewaySettingsUpdate.EffortRounding.
+type ModelGatewaySettingsUpdateEffortRounding string
+
 // ModelGatewaySyncDisabledEntry defines model for ModelGatewaySyncDisabledEntry.
 type ModelGatewaySyncDisabledEntry struct {
 	BackendModel string `json:"backend_model"`
@@ -9687,7 +10047,7 @@ type ModelGatewaySyncResult string
 
 // ModelGatewayTenantPlugin 插件的租户视图。
 type ModelGatewayTenantPlugin struct {
-	// Available 平台允许且本租户启用：新请求可以经过该插件、可以新建 / 修改它的连接
+	// Available 平台允许、摘要校验通过且本租户启用：新请求可以经过该插件、可以新建 / 修改它的连接
 	Available    bool                           `json:"available"`
 	Capabilities []ModelGatewayPluginCapability `json:"capabilities"`
 
@@ -9695,8 +10055,15 @@ type ModelGatewayTenantPlugin struct {
 	Compatibility ModelGatewayPluginCompatibility `json:"compatibility"`
 
 	// ConnectionCount 本租户该插件的连接数（停用时保留）
-	ConnectionCount int64  `json:"connection_count"`
-	Id              string `json:"id"`
+	ConnectionCount int64 `json:"connection_count"`
+
+	// DefaultStatus 平台给出的租户默认值（超级管理员可以按插件修改，D-084 第 91 项）
+	DefaultStatus *ModelGatewayTenantPluginDefaultStatus `json:"default_status,omitempty"`
+	Id            string                                 `json:"id"`
+
+	// Integrity manifest 摘要校验：`digest_mismatch` 只在部署配置 `model_gateway.plugin_digest_mismatch=disable_plugin` 时出现，表示控制面
+	// 启动时该插件的摘要与构建期记录不一致，插件对所有租户停用（D-084 第 92 项）
+	Integrity *ModelGatewayTenantPluginIntegrity `json:"integrity,omitempty"`
 
 	// Manifest 插件 manifest（plan-model-gateway-plugins.md §6.1）。`sha256` 是 manifest（该字段置空）与兼容性记录的规范 JSON 的 SHA-256，构建期生成、启动时校验。
 	Manifest       ModelGatewayPluginManifest             `json:"manifest"`
@@ -9706,13 +10073,20 @@ type ModelGatewayTenantPlugin struct {
 	// Status 本租户的启用状态（没有设置过时为默认值）
 	Status ModelGatewayTenantPluginStatus `json:"status"`
 
-	// StatusSource `default` 表示租户没有设置过（自有内核默认启用，外部 connector 默认停用）
+	// StatusSource `default` 表示租户没有设置过，取 `default_status`（平台给出的租户默认值：出厂时自有内核启用，外部 connector 停用）
 	StatusSource      ModelGatewayTenantPluginStatusSource       `json:"status_source"`
 	UnavailableReason *ModelGatewayTenantPluginUnavailableReason `json:"unavailable_reason,omitempty"`
 
 	// UpdatedAt 本租户最近一次设置的时间；没有设置过时省略
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
+
+// ModelGatewayTenantPluginDefaultStatus 平台给出的租户默认值（超级管理员可以按插件修改，D-084 第 91 项）
+type ModelGatewayTenantPluginDefaultStatus string
+
+// ModelGatewayTenantPluginIntegrity manifest 摘要校验：`digest_mismatch` 只在部署配置 `model_gateway.plugin_digest_mismatch=disable_plugin` 时出现，表示控制面
+// 启动时该插件的摘要与构建期记录不一致，插件对所有租户停用（D-084 第 92 项）
+type ModelGatewayTenantPluginIntegrity string
 
 // ModelGatewayTenantPluginPlatformStatus defines model for ModelGatewayTenantPlugin.PlatformStatus.
 type ModelGatewayTenantPluginPlatformStatus string
@@ -9723,7 +10097,7 @@ type ModelGatewayTenantPluginPluginKey string
 // ModelGatewayTenantPluginStatus 本租户的启用状态（没有设置过时为默认值）
 type ModelGatewayTenantPluginStatus string
 
-// ModelGatewayTenantPluginStatusSource `default` 表示租户没有设置过（自有内核默认启用，外部 connector 默认停用）
+// ModelGatewayTenantPluginStatusSource `default` 表示租户没有设置过，取 `default_status`（平台给出的租户默认值：出厂时自有内核启用，外部 connector 停用）
 type ModelGatewayTenantPluginStatusSource string
 
 // ModelGatewayTenantPluginUnavailableReason defines model for ModelGatewayTenantPlugin.UnavailableReason.
@@ -9970,8 +10344,17 @@ type ModelVirtualKeyPolicy struct {
 
 	// GatewayAvailable 部署是否开放了实例外推理入口（`model_gateway.enabled` 且配置了 `model_gateway.public_url`）
 	GatewayAvailable bool `json:"gateway_available"`
-	MaxTtlDays       int  `json:"max_ttl_days"`
+
+	// Issuers 租户策略 `model_virtual_key_issuers`（租户默认的签发人范围，项目可以覆盖）
+	Issuers    *ModelVirtualKeyPolicyIssuers `json:"issuers,omitempty"`
+	MaxTtlDays int                           `json:"max_ttl_days"`
+
+	// MemberLimit 租户策略 `model_virtual_key_member_limit`：每个成员在租户内同时有效的 Key 数上限
+	MemberLimit *int `json:"member_limit,omitempty"`
 }
+
+// ModelVirtualKeyPolicyIssuers 租户策略 `model_virtual_key_issuers`（租户默认的签发人范围，项目可以覆盖）
+type ModelVirtualKeyPolicyIssuers string
 
 // NativeAuthorization defines model for NativeAuthorization.
 type NativeAuthorization struct {
@@ -10393,6 +10776,9 @@ type Project struct {
 	// MemberImageChoice 项目成员能否在创建实例与 `:upgrade` 时选择镜像（项目管理员与租户管理员总是可以）
 	MemberImageChoice *bool `json:"member_image_choice,omitempty"`
 
+	// ModelKeyIssuers 本项目谁能签发模型 API Key（D-084 第 151 项）：`inherit`（默认）取租户策略 `model_virtual_key_issuers`
+	ModelKeyIssuers *ProjectModelKeyIssuers `json:"model_key_issuers,omitempty"`
+
 	// MyRole 调用者在该项目中的角色（项目列表与详情返回）；不是项目成员（例如只以租户管理员身份可见）时缺省。Admin Web 据此决定项目管理员可见的项目（需求文档 §10.1）。
 	MyRole *ProjectMyRole `json:"my_role,omitempty"`
 	Name   string         `json:"name"`
@@ -10402,6 +10788,9 @@ type Project struct {
 	StandardImageChoice *bool         `json:"standard_image_choice,omitempty"`
 	Status              ProjectStatus `json:"status"`
 }
+
+// ProjectModelKeyIssuers 本项目谁能签发模型 API Key（D-084 第 151 项）：`inherit`（默认）取租户策略 `model_virtual_key_issuers`
+type ProjectModelKeyIssuers string
 
 // ProjectMyRole 调用者在该项目中的角色（项目列表与详情返回）；不是项目成员（例如只以租户管理员身份可见）时缺省。Admin Web 据此决定项目管理员可见的项目（需求文档 §10.1）。
 type ProjectMyRole string
@@ -10475,12 +10864,20 @@ type ProjectUpdate struct {
 	Description          *string         `json:"description,omitempty"`
 
 	// MemberImageChoice 是否允许项目成员选择镜像
-	MemberImageChoice *bool   `json:"member_image_choice,omitempty"`
-	Name              *string `json:"name,omitempty"`
+	MemberImageChoice *bool `json:"member_image_choice,omitempty"`
+
+	// ModelKeyIssuers 本项目谁能签发模型 API Key（D-084 第 151 项），省略时不修改。项目管理员可以设为 `project_admins`（收紧）或 `inherit`；租户策略为
+	// `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`）。
+	ModelKeyIssuers *ProjectUpdateModelKeyIssuers `json:"model_key_issuers,omitempty"`
+	Name            *string                       `json:"name,omitempty"`
 
 	// StandardImageChoice 是否允许项目成员在创建实例时显式选择平台标准镜像（第 77 项）
 	StandardImageChoice *bool `json:"standard_image_choice,omitempty"`
 }
+
+// ProjectUpdateModelKeyIssuers 本项目谁能签发模型 API Key（D-084 第 151 项），省略时不修改。项目管理员可以设为 `project_admins`（收紧）或 `inherit`；租户策略为
+// `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`）。
+type ProjectUpdateModelKeyIssuers string
 
 // PromoteRuntimeRolloutRequest defines model for PromoteRuntimeRolloutRequest.
 type PromoteRuntimeRolloutRequest struct {
@@ -12086,8 +12483,15 @@ type TenantSecurityPolicy struct {
 	// 出站规则。省略时保持当前值；实例重启后生效。
 	ModelGatewayUnroutedKeys *TenantSecurityPolicyModelGatewayUnroutedKeys `json:"model_gateway_unrouted_keys,omitempty"`
 
+	// ModelVirtualKeyIssuers 谁能签发与轮换模型 API Key（虚拟 Key）：`all_members`（默认）项目的任何成员都能在该项目中签发；`project_admins` 只有项目管理员
+	// 与租户管理员可以（服务账号不受限制）。项目可以用 `model_key_issuers` 覆盖。已签发的 Key 不受影响；吊销不受限制。省略时保持当前值。
+	ModelVirtualKeyIssuers *TenantSecurityPolicyModelVirtualKeyIssuers `json:"model_virtual_key_issuers,omitempty"`
+
 	// ModelVirtualKeyMaxTtlDays 虚拟 Key 有效期的上限（天），默认 90；省略时保持当前值。只约束之后的签发与轮换。
 	ModelVirtualKeyMaxTtlDays *int `json:"model_virtual_key_max_ttl_days,omitempty"`
+
+	// ModelVirtualKeyMemberLimit 每个成员（含服务账号）在本租户内同时有效的模型 API Key 数上限，默认 20；省略时保持当前值。只约束之后的签发，已有的 Key 不吊销。
+	ModelVirtualKeyMemberLimit *int `json:"model_virtual_key_member_limit,omitempty"`
 
 	// RebuildSnapshotFallback 原为 `failed` 的 OpenSandbox 沙箱重建、重建前快照做不出来时（待确认第 30 项，D-079）：`auto_restore_latest`（默认）自动
 	// 从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（`rebuild_from_earlier_snapshot`）；`require_confirmation` 时操作
@@ -12130,6 +12534,10 @@ type TenantSecurityPolicyMinSandboxLevel string
 // 绑定在实例启动时不注入这些变量（密钥文件照常写入）。成员在实例内仍能自行修改 Agent 的配置文件，要真正限制模型访问还需
 // 出站规则。省略时保持当前值；实例重启后生效。
 type TenantSecurityPolicyModelGatewayUnroutedKeys string
+
+// TenantSecurityPolicyModelVirtualKeyIssuers 谁能签发与轮换模型 API Key（虚拟 Key）：`all_members`（默认）项目的任何成员都能在该项目中签发；`project_admins` 只有项目管理员
+// 与租户管理员可以（服务账号不受限制）。项目可以用 `model_key_issuers` 覆盖。已签发的 Key 不受影响；吊销不受限制。省略时保持当前值。
+type TenantSecurityPolicyModelVirtualKeyIssuers string
 
 // TenantSecurityPolicyRebuildSnapshotFallback 原为 `failed` 的 OpenSandbox 沙箱重建、重建前快照做不出来时（待确认第 30 项，D-079）：`auto_restore_latest`（默认）自动
 // 从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（`rebuild_from_earlier_snapshot`）；`require_confirmation` 时操作
@@ -12306,11 +12714,14 @@ type UpdateModelGatewayProviderRequest struct {
 	Conversion *UpdateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
 
 	// DisableOnEmptyList 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
-	DisableOnEmptyList *bool   `json:"disable_on_empty_list,omitempty"`
-	ExternalScopeRef   *string `json:"external_scope_ref,omitempty"`
-	InferenceApiKey    *string `json:"inference_api_key,omitempty"`
-	InferenceBaseUrl   *string `json:"inference_base_url,omitempty"`
-	ManagementApiKey   *string `json:"management_api_key,omitempty"`
+	DisableOnEmptyList *bool `json:"disable_on_empty_list,omitempty"`
+
+	// EffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
+	EffortRounding   *UpdateModelGatewayProviderRequestEffortRounding `json:"effort_rounding,omitempty"`
+	ExternalScopeRef *string                                          `json:"external_scope_ref,omitempty"`
+	InferenceApiKey  *string                                          `json:"inference_api_key,omitempty"`
+	InferenceBaseUrl *string                                          `json:"inference_base_url,omitempty"`
+	ManagementApiKey *string                                          `json:"management_api_key,omitempty"`
 
 	// ManagementBaseUrl 设为空串（且不提供 `management_api_key`）即移除管理连接
 	ManagementBaseUrl *string `json:"management_base_url,omitempty"`
@@ -12327,6 +12738,9 @@ type UpdateModelGatewayProviderRequest struct {
 
 // UpdateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
 type UpdateModelGatewayProviderRequestConversion string
+
+// UpdateModelGatewayProviderRequestEffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
+type UpdateModelGatewayProviderRequestEffortRounding string
 
 // UpdateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
 type UpdateModelGatewayProviderRequestModelSync string
@@ -14231,6 +14645,12 @@ type ListPlatformImageBuildsParams struct {
 // ListPlatformImageBuildsParamsStatus defines parameters for ListPlatformImageBuilds.
 type ListPlatformImageBuildsParamsStatus string
 
+// UpdateModelGatewaySettingsParams defines parameters for UpdateModelGatewaySettings.
+type UpdateModelGatewaySettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // AllowModelGatewayPluginParams defines parameters for AllowModelGatewayPlugin.
 type AllowModelGatewayPluginParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -14239,6 +14659,12 @@ type AllowModelGatewayPluginParams struct {
 
 // DenyModelGatewayPluginParams defines parameters for DenyModelGatewayPlugin.
 type DenyModelGatewayPluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// SetModelGatewayPluginTenantDefaultParams defines parameters for SetModelGatewayPluginTenantDefault.
+type SetModelGatewayPluginTenantDefaultParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -15527,6 +15953,12 @@ type CreatePlatformBrandAssetJSONRequestBody = BrandAssetUpload
 
 // UpdateImageBuildSettingsJSONRequestBody defines body for UpdateImageBuildSettings for application/json ContentType.
 type UpdateImageBuildSettingsJSONRequestBody = ImageBuildSettings
+
+// UpdateModelGatewaySettingsJSONRequestBody defines body for UpdateModelGatewaySettings for application/json ContentType.
+type UpdateModelGatewaySettingsJSONRequestBody = ModelGatewaySettingsUpdate
+
+// SetModelGatewayPluginTenantDefaultJSONRequestBody defines body for SetModelGatewayPluginTenantDefault for application/json ContentType.
+type SetModelGatewayPluginTenantDefaultJSONRequestBody = ModelGatewayPluginTenantDefaultRequest
 
 // UpdateRelaySettingsJSONRequestBody defines body for UpdateRelaySettings for application/json ContentType.
 type UpdateRelaySettingsJSONRequestBody = RelaySettings
@@ -17855,9 +18287,12 @@ type ClientInterface interface {
 	// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
 	// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
 	// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+	//   `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150 项）。
+	// - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins` 时
+	//   只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
 	// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-	// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+	// - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
 	// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
 	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 	//
@@ -17876,9 +18311,12 @@ type ClientInterface interface {
 	// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
 	// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
 	// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+	//   `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150 项）。
+	// - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins` 时
+	//   只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
 	// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-	// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+	// - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
 	// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
 	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 	//
@@ -17890,8 +18328,9 @@ type ClientInterface interface {
 	// RevokeMyModelKey 吊销模型 API Key
 	//
 	// 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
-	// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
-	// 错误码：`NOT_FOUND`。
+	// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销；签发人范围不限制吊销。个人 API Token 的规则与签发相同。写审计 `revokeMyModelKey`
+	// （参数带 `changed`）与 Key 事件 `revoke`。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 	//
 	// Corresponds with POST /me/model-keys/{key}:revoke (the `RevokeMyModelKey` operationId).
 	RevokeMyModelKey(ctx context.Context, key ModelVirtualKeyPath, params *RevokeMyModelKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -17900,7 +18339,8 @@ type ClientInterface interface {
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 	// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-	// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+	// 与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+	// 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
 	// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
 	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 	//
@@ -17913,7 +18353,8 @@ type ClientInterface interface {
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 	// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-	// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+	// 与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+	// 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
 	// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
 	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 	//
@@ -18553,6 +18994,34 @@ type ClientInterface interface {
 	// Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
 	ListPlatformImageBuilds(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetModelGatewaySettings 模型网关的平台设置
+	//
+	// 超级管理员（D-084 第 148、150、152、155 项）：新租户的模型 API Key 默认值、个人 API Token 能否管理模型 API Key、虚拟 Key 推理请求
+	// 审计与推理强度的取舍方向。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /platform/model-gateway-settings (the `GetModelGatewaySettings` operationId).
+	GetModelGatewaySettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelGatewaySettingsWithBody 修改模型网关的平台设置
+	//
+	// 超级管理员，省略的项保持当前值，写审计 `updateModelGatewaySettings`（参数为修改前后的取值）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=effort_rounding`）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /platform/model-gateway-settings (the `UpdateModelGatewaySettings` operationId).
+	UpdateModelGatewaySettingsWithBody(ctx context.Context, params *UpdateModelGatewaySettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelGatewaySettings 修改模型网关的平台设置
+	//
+	// 超级管理员，省略的项保持当前值，写审计 `updateModelGatewaySettings`（参数为修改前后的取值）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=effort_rounding`）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /platform/model-gateway-settings (the `UpdateModelGatewaySettings` operationId).
+	UpdateModelGatewaySettings(ctx context.Context, params *UpdateModelGatewaySettingsParams, body UpdateModelGatewaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListPlatformModelGatewayPlugins 平台模型网关插件目录
 	//
 	// 超级管理员。平台注册的全部插件：manifest 与构建期摘要（进程启动时已校验，不一致时控制面与 Gateway 拒绝启动）、兼容性记录、
@@ -18577,6 +19046,30 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:deny (the `DenyModelGatewayPlugin` operationId).
 	DenyModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetModelGatewayPluginTenantDefaultWithBody 设置模型网关插件的租户默认值
+	//
+	// 超级管理员，同步 200（D-084 第 91 项）。租户没有为该插件写过设置时取这个默认值：出厂时自有内核 `opengent` 为 `enabled`，外部
+	// connector 为 `disabled`（需要租户管理员确认外部服务后启用）。修改立即影响 `tenants_using_default` 个租户（下一个请求起生效），已经
+	// 启用或停用过该插件的租户不受影响；平台禁止仍优先。幂等，写跨租户审计 `setModelGatewayPluginTenantDefault`（参数带 `previous`、
+	// `changed` 与受影响的租户数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
+	SetModelGatewayPluginTenantDefaultWithBody(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetModelGatewayPluginTenantDefault 设置模型网关插件的租户默认值
+	//
+	// 超级管理员，同步 200（D-084 第 91 项）。租户没有为该插件写过设置时取这个默认值：出厂时自有内核 `opengent` 为 `enabled`，外部
+	// connector 为 `disabled`（需要租户管理员确认外部服务后启用）。修改立即影响 `tenants_using_default` 个租户（下一个请求起生效），已经
+	// 启用或停用过该插件的租户不受影响；平台禁止仍优先。幂等，写跨租户审计 `setModelGatewayPluginTenantDefault`（参数带 `previous`、
+	// `changed` 与受影响的租户数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
+	SetModelGatewayPluginTenantDefault(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, body SetModelGatewayPluginTenantDefaultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlatformProjects 全部项目
 	//
@@ -24466,14 +24959,18 @@ func (c *Client) ListMyModelKeys(ctx context.Context, params *ListMyModelKeysPar
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 // 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
 // 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
-// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
-// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
-// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
-// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
-// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
-// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+//   - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+//   - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+//   - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+//   - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+//   - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+//   - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+//     `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150 项）。
+//   - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins` 时
+//     只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
+//   - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+//   - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
+//
 // 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
 // 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 //
@@ -24497,14 +24994,18 @@ func (c *Client) CreateMyModelKeyWithBody(ctx context.Context, params *CreateMyM
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 // 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
 // 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
-// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
-// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
-// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
-// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
-// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
-// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+//   - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+//   - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+//   - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+//   - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+//   - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+//   - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+//     `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150 项）。
+//   - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins` 时
+//     只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
+//   - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+//   - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
+//
 // 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
 // 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 //
@@ -24526,8 +25027,9 @@ func (c *Client) CreateMyModelKey(ctx context.Context, params *CreateMyModelKeyP
 // RevokeMyModelKey 吊销模型 API Key
 //
 // 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
-// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
-// 错误码：`NOT_FOUND`。
+// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销；签发人范围不限制吊销。个人 API Token 的规则与签发相同。写审计 `revokeMyModelKey`
+// （参数带 `changed`）与 Key 事件 `revoke`。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 //
 // Corresponds with POST /me/model-keys/{key}:revoke (the `RevokeMyModelKey` operationId).
 func (c *Client) RevokeMyModelKey(ctx context.Context, key ModelVirtualKeyPath, params *RevokeMyModelKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -24546,7 +25048,8 @@ func (c *Client) RevokeMyModelKey(ctx context.Context, key ModelVirtualKeyPath, 
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 // 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+// 与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+// 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
 // 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
 // 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 //
@@ -24569,7 +25072,8 @@ func (c *Client) RotateMyModelKeyWithBody(ctx context.Context, key ModelVirtualK
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 // 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+// 与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+// 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
 // 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
 // 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 //
@@ -25879,6 +26383,64 @@ func (c *Client) ListPlatformImageBuilds(ctx context.Context, params *ListPlatfo
 	return c.Client.Do(req)
 }
 
+// GetModelGatewaySettings 模型网关的平台设置
+//
+// 超级管理员（D-084 第 148、150、152、155 项）：新租户的模型 API Key 默认值、个人 API Token 能否管理模型 API Key、虚拟 Key 推理请求
+// 审计与推理强度的取舍方向。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/model-gateway-settings (the `GetModelGatewaySettings` operationId).
+func (c *Client) GetModelGatewaySettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewaySettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelGatewaySettingsWithBody 修改模型网关的平台设置
+//
+// 超级管理员，省略的项保持当前值，写审计 `updateModelGatewaySettings`（参数为修改前后的取值）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=effort_rounding`）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /platform/model-gateway-settings (the `UpdateModelGatewaySettings` operationId).
+func (c *Client) UpdateModelGatewaySettingsWithBody(ctx context.Context, params *UpdateModelGatewaySettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelGatewaySettingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelGatewaySettings 修改模型网关的平台设置
+//
+// 超级管理员，省略的项保持当前值，写审计 `updateModelGatewaySettings`（参数为修改前后的取值）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=effort_rounding`）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /platform/model-gateway-settings (the `UpdateModelGatewaySettings` operationId).
+func (c *Client) UpdateModelGatewaySettings(ctx context.Context, params *UpdateModelGatewaySettingsParams, body UpdateModelGatewaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelGatewaySettingsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListPlatformModelGatewayPlugins 平台模型网关插件目录
 //
 // 超级管理员。平台注册的全部插件：manifest 与构建期摘要（进程启动时已校验，不一致时控制面与 Gateway 拒绝启动）、兼容性记录、
@@ -25924,6 +26486,50 @@ func (c *Client) AllowModelGatewayPlugin(ctx context.Context, plugin ModelGatewa
 // Corresponds with POST /platform/model-gateway/plugins/{plugin}:deny (the `DenyModelGatewayPlugin` operationId).
 func (c *Client) DenyModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDenyModelGatewayPluginRequest(c.Server, plugin, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetModelGatewayPluginTenantDefaultWithBody 设置模型网关插件的租户默认值
+//
+// 超级管理员，同步 200（D-084 第 91 项）。租户没有为该插件写过设置时取这个默认值：出厂时自有内核 `opengent` 为 `enabled`，外部
+// connector 为 `disabled`（需要租户管理员确认外部服务后启用）。修改立即影响 `tenants_using_default` 个租户（下一个请求起生效），已经
+// 启用或停用过该插件的租户不受影响；平台禁止仍优先。幂等，写跨租户审计 `setModelGatewayPluginTenantDefault`（参数带 `previous`、
+// `changed` 与受影响的租户数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
+func (c *Client) SetModelGatewayPluginTenantDefaultWithBody(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetModelGatewayPluginTenantDefaultRequestWithBody(c.Server, plugin, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetModelGatewayPluginTenantDefault 设置模型网关插件的租户默认值
+//
+// 超级管理员，同步 200（D-084 第 91 项）。租户没有为该插件写过设置时取这个默认值：出厂时自有内核 `opengent` 为 `enabled`，外部
+// connector 为 `disabled`（需要租户管理员确认外部服务后启用）。修改立即影响 `tenants_using_default` 个租户（下一个请求起生效），已经
+// 启用或停用过该插件的租户不受影响；平台禁止仍优先。幂等，写跨租户审计 `setModelGatewayPluginTenantDefault`（参数带 `previous`、
+// `changed` 与受影响的租户数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
+func (c *Client) SetModelGatewayPluginTenantDefault(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, body SetModelGatewayPluginTenantDefaultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetModelGatewayPluginTenantDefaultRequest(c.Server, plugin, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -41874,6 +42480,88 @@ func NewListPlatformImageBuildsRequest(server string, params *ListPlatformImageB
 	return req, nil
 }
 
+// NewGetModelGatewaySettingsRequest constructs an http.Request for the GetModelGatewaySettings method
+func NewGetModelGatewaySettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/model-gateway-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateModelGatewaySettingsRequest calls the generic UpdateModelGatewaySettings builder with application/json body
+func NewUpdateModelGatewaySettingsRequest(server string, params *UpdateModelGatewaySettingsParams, body UpdateModelGatewaySettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateModelGatewaySettingsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateModelGatewaySettingsRequestWithBody constructs an http.Request for the UpdateModelGatewaySettings method, with any body, and a specified content type
+func NewUpdateModelGatewaySettingsRequestWithBody(server string, params *UpdateModelGatewaySettingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/model-gateway-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListPlatformModelGatewayPluginsRequest constructs an http.Request for the ListPlatformModelGatewayPlugins method
 func NewListPlatformModelGatewayPluginsRequest(server string) (*http.Request, error) {
 	var err error
@@ -41980,6 +42668,68 @@ func NewDenyModelGatewayPluginRequest(server string, plugin ModelGatewayPluginPa
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewSetModelGatewayPluginTenantDefaultRequest calls the generic SetModelGatewayPluginTenantDefault builder with application/json body
+func NewSetModelGatewayPluginTenantDefaultRequest(server string, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, body SetModelGatewayPluginTenantDefaultJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetModelGatewayPluginTenantDefaultRequestWithBody(server, plugin, params, "application/json", bodyReader)
+}
+
+// NewSetModelGatewayPluginTenantDefaultRequestWithBody constructs an http.Request for the SetModelGatewayPluginTenantDefault method, with any body, and a specified content type
+func NewSetModelGatewayPluginTenantDefaultRequestWithBody(server string, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "plugin", plugin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/model-gateway/plugins/%s:set-tenant-default", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -52733,9 +53483,12 @@ type ClientWithResponsesInterface interface {
 	// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
 	// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
 	// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+	//   `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150 项）。
+	// - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins` 时
+	//   只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
 	// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-	// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+	// - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
 	// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
 	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 	//
@@ -52754,9 +53507,12 @@ type ClientWithResponsesInterface interface {
 	// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
 	// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
 	// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+	//   `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150 项）。
+	// - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins` 时
+	//   只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
 	// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-	// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+	// - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
 	// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
 	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 	//
@@ -52768,8 +53524,9 @@ type ClientWithResponsesInterface interface {
 	// RevokeMyModelKeyWithResponse 吊销模型 API Key
 	//
 	// 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
-	// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
-	// 错误码：`NOT_FOUND`。
+	// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销；签发人范围不限制吊销。个人 API Token 的规则与签发相同。写审计 `revokeMyModelKey`
+	// （参数带 `changed`）与 Key 事件 `revoke`。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -52780,7 +53537,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 	// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-	// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+	// 与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+	// 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
 	// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
 	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 	//
@@ -52793,7 +53551,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 	// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-	// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+	// 与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+	// 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
 	// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
 	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 	//
@@ -53505,6 +54264,36 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /platform/image-builds (the `ListPlatformImageBuilds` operationId).
 	ListPlatformImageBuildsWithResponse(ctx context.Context, params *ListPlatformImageBuildsParams, reqEditors ...RequestEditorFn) (*ListPlatformImageBuildsResp, error)
 
+	// GetModelGatewaySettingsWithResponse 模型网关的平台设置
+	//
+	// 超级管理员（D-084 第 148、150、152、155 项）：新租户的模型 API Key 默认值、个人 API Token 能否管理模型 API Key、虚拟 Key 推理请求
+	// 审计与推理强度的取舍方向。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/model-gateway-settings (the `GetModelGatewaySettings` operationId).
+	GetModelGatewaySettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetModelGatewaySettingsResp, error)
+
+	// UpdateModelGatewaySettingsWithBodyWithResponse 修改模型网关的平台设置
+	//
+	// 超级管理员，省略的项保持当前值，写审计 `updateModelGatewaySettings`（参数为修改前后的取值）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=effort_rounding`）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /platform/model-gateway-settings (the `UpdateModelGatewaySettings` operationId).
+	UpdateModelGatewaySettingsWithBodyWithResponse(ctx context.Context, params *UpdateModelGatewaySettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelGatewaySettingsResp, error)
+
+	// UpdateModelGatewaySettingsWithResponse 修改模型网关的平台设置
+	//
+	// 超级管理员，省略的项保持当前值，写审计 `updateModelGatewaySettings`（参数为修改前后的取值）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=effort_rounding`）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /platform/model-gateway-settings (the `UpdateModelGatewaySettings` operationId).
+	UpdateModelGatewaySettingsWithResponse(ctx context.Context, params *UpdateModelGatewaySettingsParams, body UpdateModelGatewaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewaySettingsResp, error)
+
 	// ListPlatformModelGatewayPluginsWithResponse 平台模型网关插件目录
 	//
 	// 超级管理员。平台注册的全部插件：manifest 与构建期摘要（进程启动时已校验，不一致时控制面与 Gateway 拒绝启动）、兼容性记录、
@@ -53535,6 +54324,30 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:deny (the `DenyModelGatewayPlugin` operationId).
 	DenyModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *DenyModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*DenyModelGatewayPluginResp, error)
+
+	// SetModelGatewayPluginTenantDefaultWithBodyWithResponse 设置模型网关插件的租户默认值
+	//
+	// 超级管理员，同步 200（D-084 第 91 项）。租户没有为该插件写过设置时取这个默认值：出厂时自有内核 `opengent` 为 `enabled`，外部
+	// connector 为 `disabled`（需要租户管理员确认外部服务后启用）。修改立即影响 `tenants_using_default` 个租户（下一个请求起生效），已经
+	// 启用或停用过该插件的租户不受影响；平台禁止仍优先。幂等，写跨租户审计 `setModelGatewayPluginTenantDefault`（参数带 `previous`、
+	// `changed` 与受影响的租户数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
+	SetModelGatewayPluginTenantDefaultWithBodyWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetModelGatewayPluginTenantDefaultResp, error)
+
+	// SetModelGatewayPluginTenantDefaultWithResponse 设置模型网关插件的租户默认值
+	//
+	// 超级管理员，同步 200（D-084 第 91 项）。租户没有为该插件写过设置时取这个默认值：出厂时自有内核 `opengent` 为 `enabled`，外部
+	// connector 为 `disabled`（需要租户管理员确认外部服务后启用）。修改立即影响 `tenants_using_default` 个租户（下一个请求起生效），已经
+	// 启用或停用过该插件的租户不受影响；平台禁止仍优先。幂等，写跨租户审计 `setModelGatewayPluginTenantDefault`（参数带 `previous`、
+	// `changed` 与受影响的租户数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
+	SetModelGatewayPluginTenantDefaultWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, body SetModelGatewayPluginTenantDefaultJSONRequestBody, reqEditors ...RequestEditorFn) (*SetModelGatewayPluginTenantDefaultResp, error)
 
 	// ListPlatformProjectsWithResponse 全部项目
 	//
@@ -68651,6 +69464,123 @@ func (r ListPlatformImageBuildsResp) ContentType() string {
 	return ""
 }
 
+type GetModelGatewaySettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewaySettings
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewaySettingsResp) GetJSON200() *ModelGatewaySettings {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewaySettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewaySettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewaySettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewaySettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewaySettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewaySettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateModelGatewaySettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewaySettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateModelGatewaySettingsResp) GetJSON200() *ModelGatewaySettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateModelGatewaySettingsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateModelGatewaySettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateModelGatewaySettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateModelGatewaySettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateModelGatewaySettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateModelGatewaySettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateModelGatewaySettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPlatformModelGatewayPluginsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -68824,6 +69754,75 @@ func (r DenyModelGatewayPluginResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r DenyModelGatewayPluginResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetModelGatewayPluginTenantDefaultResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayPlatformPlugin
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetModelGatewayPluginTenantDefaultResp) GetJSON200() *ModelGatewayPlatformPlugin {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetModelGatewayPluginTenantDefaultResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetModelGatewayPluginTenantDefaultResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetModelGatewayPluginTenantDefaultResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetModelGatewayPluginTenantDefaultResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r SetModelGatewayPluginTenantDefaultResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetModelGatewayPluginTenantDefaultResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetModelGatewayPluginTenantDefaultResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetModelGatewayPluginTenantDefaultResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -81860,14 +82859,18 @@ func (c *ClientWithResponses) ListMyModelKeysWithResponse(ctx context.Context, p
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 // 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
 // 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
-// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
-// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
-// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
-// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
-// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
-// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+//   - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+//   - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+//   - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+//   - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+//   - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+//   - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+//     `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150 项）。
+//   - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins` 时
+//     只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
+//   - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+//   - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
+//
 // 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
 // 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 //
@@ -81887,14 +82890,18 @@ func (c *ClientWithResponses) CreateMyModelKeyWithBodyWithResponse(ctx context.C
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 // 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
 // 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
-// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
-// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
-// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
-// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
-// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
-// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+//   - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+//   - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+//   - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+//   - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+//   - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+//   - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+//     `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150 项）。
+//   - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins` 时
+//     只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
+//   - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+//   - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
+//
 // 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
 // 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 //
@@ -81912,8 +82919,9 @@ func (c *ClientWithResponses) CreateMyModelKeyWithResponse(ctx context.Context, 
 // RevokeMyModelKeyWithResponse 吊销模型 API Key
 //
 // 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
-// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
-// 错误码：`NOT_FOUND`。
+// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销；签发人范围不限制吊销。个人 API Token 的规则与签发相同。写审计 `revokeMyModelKey`
+// （参数带 `changed`）与 Key 事件 `revoke`。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -81930,7 +82938,8 @@ func (c *ClientWithResponses) RevokeMyModelKeyWithResponse(ctx context.Context, 
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 // 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+// 与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+// 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
 // 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
 // 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 //
@@ -81949,7 +82958,8 @@ func (c *ClientWithResponses) RotateMyModelKeyWithBodyWithResponse(ctx context.C
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 // 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+// 与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+// 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
 // 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
 // 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 //
@@ -83063,6 +84073,54 @@ func (c *ClientWithResponses) ListPlatformImageBuildsWithResponse(ctx context.Co
 	return ParseListPlatformImageBuildsResp(rsp)
 }
 
+// GetModelGatewaySettingsWithResponse 模型网关的平台设置
+//
+// 超级管理员（D-084 第 148、150、152、155 项）：新租户的模型 API Key 默认值、个人 API Token 能否管理模型 API Key、虚拟 Key 推理请求
+// 审计与推理强度的取舍方向。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/model-gateway-settings (the `GetModelGatewaySettings` operationId).
+func (c *ClientWithResponses) GetModelGatewaySettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetModelGatewaySettingsResp, error) {
+	rsp, err := c.GetModelGatewaySettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewaySettingsResp(rsp)
+}
+
+// UpdateModelGatewaySettingsWithBodyWithResponse 修改模型网关的平台设置
+//
+// 超级管理员，省略的项保持当前值，写审计 `updateModelGatewaySettings`（参数为修改前后的取值）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=effort_rounding`）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /platform/model-gateway-settings (the `UpdateModelGatewaySettings` operationId).
+func (c *ClientWithResponses) UpdateModelGatewaySettingsWithBodyWithResponse(ctx context.Context, params *UpdateModelGatewaySettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelGatewaySettingsResp, error) {
+	rsp, err := c.UpdateModelGatewaySettingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelGatewaySettingsResp(rsp)
+}
+
+// UpdateModelGatewaySettingsWithResponse 修改模型网关的平台设置
+//
+// 超级管理员，省略的项保持当前值，写审计 `updateModelGatewaySettings`（参数为修改前后的取值）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=effort_rounding`）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /platform/model-gateway-settings (the `UpdateModelGatewaySettings` operationId).
+func (c *ClientWithResponses) UpdateModelGatewaySettingsWithResponse(ctx context.Context, params *UpdateModelGatewaySettingsParams, body UpdateModelGatewaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewaySettingsResp, error) {
+	rsp, err := c.UpdateModelGatewaySettings(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelGatewaySettingsResp(rsp)
+}
+
 // ListPlatformModelGatewayPluginsWithResponse 平台模型网关插件目录
 //
 // 超级管理员。平台注册的全部插件：manifest 与构建期摘要（进程启动时已校验，不一致时控制面与 Gateway 拒绝启动）、兼容性记录、
@@ -83110,6 +84168,42 @@ func (c *ClientWithResponses) DenyModelGatewayPluginWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseDenyModelGatewayPluginResp(rsp)
+}
+
+// SetModelGatewayPluginTenantDefaultWithBodyWithResponse 设置模型网关插件的租户默认值
+//
+// 超级管理员，同步 200（D-084 第 91 项）。租户没有为该插件写过设置时取这个默认值：出厂时自有内核 `opengent` 为 `enabled`，外部
+// connector 为 `disabled`（需要租户管理员确认外部服务后启用）。修改立即影响 `tenants_using_default` 个租户（下一个请求起生效），已经
+// 启用或停用过该插件的租户不受影响；平台禁止仍优先。幂等，写跨租户审计 `setModelGatewayPluginTenantDefault`（参数带 `previous`、
+// `changed` 与受影响的租户数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
+func (c *ClientWithResponses) SetModelGatewayPluginTenantDefaultWithBodyWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetModelGatewayPluginTenantDefaultResp, error) {
+	rsp, err := c.SetModelGatewayPluginTenantDefaultWithBody(ctx, plugin, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetModelGatewayPluginTenantDefaultResp(rsp)
+}
+
+// SetModelGatewayPluginTenantDefaultWithResponse 设置模型网关插件的租户默认值
+//
+// 超级管理员，同步 200（D-084 第 91 项）。租户没有为该插件写过设置时取这个默认值：出厂时自有内核 `opengent` 为 `enabled`，外部
+// connector 为 `disabled`（需要租户管理员确认外部服务后启用）。修改立即影响 `tenants_using_default` 个租户（下一个请求起生效），已经
+// 启用或停用过该插件的租户不受影响；平台禁止仍优先。幂等，写跨租户审计 `setModelGatewayPluginTenantDefault`（参数带 `previous`、
+// `changed` 与受影响的租户数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/model-gateway/plugins/{plugin}:set-tenant-default (the `SetModelGatewayPluginTenantDefault` operationId).
+func (c *ClientWithResponses) SetModelGatewayPluginTenantDefaultWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *SetModelGatewayPluginTenantDefaultParams, body SetModelGatewayPluginTenantDefaultJSONRequestBody, reqEditors ...RequestEditorFn) (*SetModelGatewayPluginTenantDefaultResp, error) {
+	rsp, err := c.SetModelGatewayPluginTenantDefault(ctx, plugin, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetModelGatewayPluginTenantDefaultResp(rsp)
 }
 
 // ListPlatformProjectsWithResponse 全部项目
@@ -96559,6 +97653,93 @@ func ParseListPlatformImageBuildsResp(rsp *http.Response) (*ListPlatformImageBui
 	return response, nil
 }
 
+// ParseGetModelGatewaySettingsResp parses an HTTP response from a GetModelGatewaySettingsWithResponse call
+func ParseGetModelGatewaySettingsResp(rsp *http.Response) (*GetModelGatewaySettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewaySettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewaySettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateModelGatewaySettingsResp parses an HTTP response from a UpdateModelGatewaySettingsWithResponse call
+func ParseUpdateModelGatewaySettingsResp(rsp *http.Response) (*UpdateModelGatewaySettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateModelGatewaySettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewaySettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListPlatformModelGatewayPluginsResp parses an HTTP response from a ListPlatformModelGatewayPluginsWithResponse call
 func ParseListPlatformModelGatewayPluginsResp(rsp *http.Response) (*ListPlatformModelGatewayPluginsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -96666,6 +97847,60 @@ func ParseDenyModelGatewayPluginResp(rsp *http.Response) (*DenyModelGatewayPlugi
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetModelGatewayPluginTenantDefaultResp parses an HTTP response from a SetModelGatewayPluginTenantDefaultWithResponse call
+func ParseSetModelGatewayPluginTenantDefaultResp(rsp *http.Response) (*SetModelGatewayPluginTenantDefaultResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetModelGatewayPluginTenantDefaultResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayPlatformPlugin
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

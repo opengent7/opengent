@@ -8,6 +8,7 @@ from typing import (
   Optional,
   TextIO,
   TypeVar,
+  Union,
   cast,
 )
 
@@ -15,11 +16,17 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.model_gateway_platform_plugin_integrity import (
+  ModelGatewayPlatformPluginIntegrity,
+)
 from ..models.model_gateway_platform_plugin_platform_status import (
   ModelGatewayPlatformPluginPlatformStatus,
 )
 from ..models.model_gateway_platform_plugin_plugin_key import (
   ModelGatewayPlatformPluginPluginKey,
+)
+from ..models.model_gateway_platform_plugin_tenant_default_status import (
+  ModelGatewayPlatformPluginTenantDefaultStatus,
 )
 from ..types import UNSET, Unset
 
@@ -51,6 +58,12 @@ class ModelGatewayPlatformPlugin:
             platform_status (ModelGatewayPlatformPluginPlatformStatus):
             tenants_with_connections (int): 有该插件连接的租户数
             updated_at (datetime.datetime):
+            tenant_default_status (Union[Unset, ModelGatewayPlatformPluginTenantDefaultStatus]): 租户没有设置过时插件的状态（出厂时自有内核
+                `enabled`、外部 connector `disabled`）
+            tenants_using_default (Union[Unset, int]): 没有为该插件写过设置、取 `tenant_default_status` 的租户数（修改默认值会影响它们）
+            integrity (Union[Unset, ModelGatewayPlatformPluginIntegrity]): manifest 摘要校验（同租户视图）；`digest_mismatch` 时
+                `manifest.sha256` 是本进程计算的摘要
+            built_digest (Union[Unset, str]): `digest_mismatch` 时构建期记录的摘要（没有记录时省略）
      """
 
     id: str
@@ -60,6 +73,10 @@ class ModelGatewayPlatformPlugin:
     platform_status: ModelGatewayPlatformPluginPlatformStatus
     tenants_with_connections: int
     updated_at: datetime.datetime
+    tenant_default_status: Union[Unset, ModelGatewayPlatformPluginTenantDefaultStatus] = UNSET
+    tenants_using_default: Union[Unset, int] = UNSET
+    integrity: Union[Unset, ModelGatewayPlatformPluginIntegrity] = UNSET
+    built_digest: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -85,6 +102,20 @@ class ModelGatewayPlatformPlugin:
 
         updated_at = self.updated_at.isoformat()
 
+        tenant_default_status: Union[Unset, str] = UNSET
+        if not isinstance(self.tenant_default_status, Unset):
+            tenant_default_status = self.tenant_default_status.value
+
+
+        tenants_using_default = self.tenants_using_default
+
+        integrity: Union[Unset, str] = UNSET
+        if not isinstance(self.integrity, Unset):
+            integrity = self.integrity.value
+
+
+        built_digest = self.built_digest
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -97,6 +128,14 @@ class ModelGatewayPlatformPlugin:
             "tenants_with_connections": tenants_with_connections,
             "updated_at": updated_at,
         })
+        if tenant_default_status is not UNSET:
+            field_dict["tenant_default_status"] = tenant_default_status
+        if tenants_using_default is not UNSET:
+            field_dict["tenants_using_default"] = tenants_using_default
+        if integrity is not UNSET:
+            field_dict["integrity"] = integrity
+        if built_digest is not UNSET:
+            field_dict["built_digest"] = built_digest
 
         return field_dict
 
@@ -138,6 +177,30 @@ class ModelGatewayPlatformPlugin:
 
 
 
+        _tenant_default_status = d.pop("tenant_default_status", UNSET)
+        tenant_default_status: Union[Unset, ModelGatewayPlatformPluginTenantDefaultStatus]
+        if isinstance(_tenant_default_status,  Unset):
+            tenant_default_status = UNSET
+        else:
+            tenant_default_status = ModelGatewayPlatformPluginTenantDefaultStatus(_tenant_default_status)
+
+
+
+
+        tenants_using_default = d.pop("tenants_using_default", UNSET)
+
+        _integrity = d.pop("integrity", UNSET)
+        integrity: Union[Unset, ModelGatewayPlatformPluginIntegrity]
+        if isinstance(_integrity,  Unset):
+            integrity = UNSET
+        else:
+            integrity = ModelGatewayPlatformPluginIntegrity(_integrity)
+
+
+
+
+        built_digest = d.pop("built_digest", UNSET)
+
         model_gateway_platform_plugin = cls(
             id=id,
             plugin_key=plugin_key,
@@ -146,6 +209,10 @@ class ModelGatewayPlatformPlugin:
             platform_status=platform_status,
             tenants_with_connections=tenants_with_connections,
             updated_at=updated_at,
+            tenant_default_status=tenant_default_status,
+            tenants_using_default=tenants_using_default,
+            integrity=integrity,
+            built_digest=built_digest,
         )
 
 

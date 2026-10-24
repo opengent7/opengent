@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-24（自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
+> 最后核对：2026-10-24（模型网关开关：模型 API Key 的 `PERMISSION_DENIED` 原因 `personal_token` / `project_admins_only` / `tenant_admin_required`，插件 `digest_mismatch` 时为 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`；同日自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -25,7 +25,7 @@
 | --- | --- | --- | --- |
 | `INVALID_ARGUMENT` | 400 | 参数不合法（含 `page_token`、请求体字段） | `field` |
 | `UNAUTHENTICATED` | 401 | 未登录、Access Token 无效或会话已吊销；Gateway 上缺少平台层凭据、票据无效或已使用 | — |
-| `PERMISSION_DENIED` | 403 | 能看到资源但无权执行；管理员连接他人实例；只有 Cookie 的跨源写请求 | `action` |
+| `PERMISSION_DENIED` | 403 | 能看到资源但无权执行；管理员连接他人实例；只有 Cookie 的跨源写请求 | `action`；模型 API Key 另带 `reason`：`model_virtual_keys_disabled`、`personal_token`（个人 API Token）、`project_admins_only`（签发人范围）、`tenant_admin_required`（放开项目的签发人范围） |
 | `NOT_FOUND` | 404 | 资源不存在，或调用者看不到（跨租户、不是项目成员、不是实例所有者经 Gateway 访问） | `resource` |
 | `CONFLICT` | 409 | 唯一性冲突（同名、同类型的模型供应商等） | `field` |
 | `INVALID_STATE` | 409 | 当前状态不允许该操作（实例状态矩阵、项目已归档、实例所在节点正在排空时启动 / 唤醒 / 重试、未设置默认 Runtime 版本、项目内仍有实例） | `state`、`project_status`、`node_id` 与 `node_status`（`draining`）、`instances`、`instance_classes`（提高租户最低沙箱等级时低于该等级的规格） |
@@ -48,7 +48,7 @@
 | `INSTANCE_STOPPED` | 409 | 实例已停止，需要手动启动（不会自动唤醒） | `instance_id`、`state` |
 | `EGRESS_APPROVAL_REQUIRED` | 403 | 项目管理员添加的放行规则超出租户白名单，需要提交申请（`POST /egress-rule-requests`）由租户管理员审批 | `private`（是否为私有地址段） |
 | `MODEL_GATEWAY_PLUGIN_DISABLED` | 409 | 模型网关插件没有对本租户启用：不能新建或修改它的连接（连接保留，可以删除）。模型网关路径 `/m/` 上路由组的成员都因插件不可用被跳过时，按客户端协议返回 `403` 与同一错误码 | `plugin_key` |
-| `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED` | 409 | 平台禁止了该模型网关插件：租户不能启用，也不能新建或修改它的连接 | `plugin_key` |
+| `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED` | 409 | 平台禁止了该模型网关插件（或部署以 `plugin_digest_mismatch=disable_plugin` 运行且该插件摘要校验失败）：租户不能启用，也不能新建或修改它的连接 | `plugin_key` |
 | `INSTANCE_WAKE_FAILED` | 409 | 访问触发的唤醒没有成功：被拒绝（配额不足、项目已归档、节点正在排空），或唤醒操作在节点上失败 | `instance_id`、`state`、`reason`（`QUOTA_EXCEEDED`、`INVALID_STATE` 或失败原因码）、`message` |
 | `INSTANCE_UNAVAILABLE` | 409 | 实例处于其他不可访问的状态（失败、删除中），或未能响应 | `instance_id`、`state` |
 | `IMAGE_SPEC_INVALID` | 400 | 自定义镜像的结构化规范没有通过校验（D-081） | `violations`（`[{field, message}]`，`field` 如 `apt[2]`、`env.FOO`、`files[0].path`） |

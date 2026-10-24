@@ -124,9 +124,14 @@ def sync_detailed(
     - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
     - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
     - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-    - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+    - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+      `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150
+    项）。
+    - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins`
+    时
+      只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
     - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-    - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+    - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
     写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 
@@ -173,9 +178,14 @@ def sync(
     - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
     - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
     - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-    - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+    - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+      `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150
+    项）。
+    - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins`
+    时
+      只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
     - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-    - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+    - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
     写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 
@@ -217,9 +227,14 @@ async def asyncio_detailed(
     - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
     - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
     - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-    - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+    - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+      `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150
+    项）。
+    - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins`
+    时
+      只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
     - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-    - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+    - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
     写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 
@@ -266,9 +281,14 @@ async def asyncio(
     - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
     - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
     - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-    - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+    - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+      `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150
+    项）。
+    - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins`
+    时
+      只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
     - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-    - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+    - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
     写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
 

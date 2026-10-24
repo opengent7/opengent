@@ -32,7 +32,8 @@ class ModelGatewayPluginCapability:
         Attributes:
             capability (str):
             status (ModelGatewayPluginCapabilityStatus):
-            reason (Union[Unset, ModelGatewayPluginCapabilityReason]): `unsupported` 的原因：锁定版本上未验证、本租户未启用、平台禁止
+            reason (Union[Unset, ModelGatewayPluginCapabilityReason]): `unsupported`
+                的原因：锁定版本上未验证、本租户未启用、平台禁止、本进程启动时摘要不一致（D-084 第 92 项）
      """
 
     capability: str

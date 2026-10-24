@@ -17,6 +17,9 @@ from attrs import field as _attrs_field
 from ..models.update_model_gateway_provider_request_conversion import (
     UpdateModelGatewayProviderRequestConversion,
 )
+from ..models.update_model_gateway_provider_request_effort_rounding import (
+    UpdateModelGatewayProviderRequestEffortRounding,
+)
 from ..models.update_model_gateway_provider_request_model_sync import (
     UpdateModelGatewayProviderRequestModelSync,
 )
@@ -50,6 +53,8 @@ class UpdateModelGatewayProviderRequest:
                 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
             notify_email (Union[Unset, bool]): 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则
                 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
+            effort_rounding (Union[Unset, UpdateModelGatewayProviderRequestEffortRounding]): 推理强度的取舍方向覆盖（D-084 第 155 项），见
+                `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
      """
 
     conversion: Union[Unset, UpdateModelGatewayProviderRequestConversion] = UNSET
@@ -67,6 +72,7 @@ class UpdateModelGatewayProviderRequest:
     auto_disable_missing: Union[Unset, bool] = UNSET
     disable_on_empty_list: Union[Unset, bool] = UNSET
     notify_email: Union[Unset, bool] = UNSET
+    effort_rounding: Union[Unset, UpdateModelGatewayProviderRequestEffortRounding] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -117,6 +123,11 @@ class UpdateModelGatewayProviderRequest:
 
         notify_email = self.notify_email
 
+        effort_rounding: Union[Unset, str] = UNSET
+        if not isinstance(self.effort_rounding, Unset):
+            effort_rounding = self.effort_rounding.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -152,6 +163,8 @@ class UpdateModelGatewayProviderRequest:
             field_dict["disable_on_empty_list"] = disable_on_empty_list
         if notify_email is not UNSET:
             field_dict["notify_email"] = notify_email
+        if effort_rounding is not UNSET:
+            field_dict["effort_rounding"] = effort_rounding
 
         return field_dict
 
@@ -215,6 +228,16 @@ class UpdateModelGatewayProviderRequest:
 
         notify_email = d.pop("notify_email", UNSET)
 
+        _effort_rounding = d.pop("effort_rounding", UNSET)
+        effort_rounding: Union[Unset, UpdateModelGatewayProviderRequestEffortRounding]
+        if isinstance(_effort_rounding,  Unset):
+            effort_rounding = UNSET
+        else:
+            effort_rounding = UpdateModelGatewayProviderRequestEffortRounding(_effort_rounding)
+
+
+
+
         update_model_gateway_provider_request = cls(
             conversion=conversion,
             name=name,
@@ -231,6 +254,7 @@ class UpdateModelGatewayProviderRequest:
             auto_disable_missing=auto_disable_missing,
             disable_on_empty_list=disable_on_empty_list,
             notify_email=notify_email,
+            effort_rounding=effort_rounding,
         )
 
 

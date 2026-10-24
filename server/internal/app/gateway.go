@@ -420,7 +420,9 @@ func NewModelKeyEntry(mg config.ModelGateway, proxy *gateway.CredentialProxy, db
 	// 按 Key 限流（与实例的限流分开计数，同样每分钟 600 次）。
 	keyProxy.Limiter = ratelimit.NewMemory(credentialRateLimit, time.Minute, clk)
 	keyProxy.Logger = logger
-	entry := &gateway.ModelKeyEntry{Proxy: &keyProxy, Keys: service.NewModelVirtualKeyAuthService(db, clk, logger)}
+	// 平台设置 audit_virtual_key_requests 开启时，每个认证成功的推理请求写一条审计（D-084 第 152 项）。
+	keys := service.NewModelVirtualKeyAuthService(db, clk, logger).WithAudit(audit.NewRecorder(clk))
+	entry := &gateway.ModelKeyEntry{Proxy: &keyProxy, Keys: keys}
 	if mg.PublicIPRateLimit > 0 {
 		entry.IPLimiter = ratelimit.NewMemory(mg.PublicIPRateLimit, time.Minute, clk)
 	}
@@ -473,10 +475,21 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		mg := cfg.ModelGateway
 		// 插件目录（自有内核与三个外部 connector，外部后端由服务运维方独立部署，connector 只调用其推理 API）：manifest 按构建期
 		// 摘要校验，不一致时拒绝启动（plan-model-gateway-plugins.md §6.2，fail closed）。
-		plugins, err := catalog.New(catalog.Options{Clock: clk, Logger: logger})
+		// model_gateway.plugin_digest_mismatch=disable_plugin（D-084 第 92 项）时摘要不一致的插件不注册，路由按插件不可用跳过它
+		// 的成员（digest_mismatch），并记 Error 日志与指标；默认 fail 仍拒绝启动。
+		plugins, err := catalog.New(catalog.Options{Clock: clk, Logger: logger, DigestMismatch: mg.PluginDigestMismatch})
 		if err != nil {
 			return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 		}
+		entries, err := catalog.LoadWithPolicy(mg.PluginDigestMismatch)
+		if err != nil {
+			return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
+		}
+		failed := catalog.IntegrityFailures(entries)
+		logPluginIntegrityFailures(logger, entries)
+		creds.SetPluginIntegrityFailures(failed)
+		metrics := gateway.NewModelGatewayMetrics(clk)
+		metrics.PluginDigestMismatch(failed)
 		proxy.ModelGateway = &gateway.ModelGateway{
 			Limits: wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
 			Routes: creds,
@@ -491,11 +504,22 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			// 控制面的连接测试（`/internal/model-gateway/test`，只接受控制面证书）：与 `/m/` 相同的连接与凭据查询。
 			Connections: creds, TestTimeout: gateway.DefaultConnectionTestTimeout,
 			// 允许列表之外被拒的端点：计数（model_gateway.metrics_listen_addr 导出）并节流记日志。
-			Metrics: gateway.NewModelGatewayMetrics(clk),
+			Metrics: metrics,
 		}
 		logger.Info("model gateway enabled on the credential proxy")
 	}
 	return proxy, nil
+}
+
+// logPluginIntegrityFailures 为每个摘要不一致而停用的插件写一条 Error 日志（需要人工处理：构建没有重新生成摘要）。
+func logPluginIntegrityFailures(logger *slog.Logger, entries []catalog.Entry) {
+	for _, e := range entries {
+		if !e.Verified() {
+			logger.Error("model gateway plugin disabled: manifest digest mismatch; run make gen and rebuild",
+				"plugin_key", e.Manifest.PluginKey, "digest", e.Manifest.SHA256, "built_digest", e.BuiltDigest,
+				"policy", catalog.MismatchDisablePlugin)
+		}
+	}
 }
 
 // serveModelGatewayMetrics 在 addr 上以独立的 Registry 提供模型网关的 /metrics（model_gateway.metrics_listen_addr，只在内部

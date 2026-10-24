@@ -763,12 +763,13 @@ type ModelGatewayAccount struct {
 }
 
 type ModelGatewayPlugin struct {
-	ID             string
-	PluginKey      string
-	PlatformStatus string
-	UpdatedBy      pgtype.Text
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	ID                  string
+	PluginKey           string
+	PlatformStatus      string
+	UpdatedBy           pgtype.Text
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	TenantDefaultStatus string
 }
 
 type ModelGatewayProvider struct {
@@ -801,6 +802,7 @@ type ModelGatewayProvider struct {
 	LastSyncTruncated  bool
 	DisableOnEmptyList bool
 	NotifyEmail        bool
+	EffortRounding     string
 }
 
 type ModelProvider struct {
@@ -1016,6 +1018,7 @@ type PlatformSetting struct {
 	ImageBuildServiceOn bool
 	SandboxDrivers      []byte
 	SandboxInstance     []byte
+	ModelGateway        []byte
 }
 
 type Project struct {
@@ -1033,6 +1036,7 @@ type Project struct {
 	DefaultCustomImageID   pgtype.Text
 	MemberImageChoice      bool
 	StandardImageChoice    bool
+	ModelKeyIssuers        string
 }
 
 type ProjectMember struct {

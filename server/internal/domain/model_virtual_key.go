@@ -18,7 +18,8 @@ const (
 	VirtualKeyDefaultMaxTTLDays = 90
 	// VirtualKeyTTLLimitDays 是策略上限可以设置的最大值（与个人 API Token 相同）。
 	VirtualKeyTTLLimitDays = 365
-	// MaxVirtualKeysPerMember 是成员在一个租户内同时有效（未吊销、未过期）的 Key 数上限。
+	// MaxVirtualKeysPerMember 是成员在一个租户内同时有效（未吊销、未过期）的 Key 数上限的默认值（租户策略
+	// model_virtual_key_member_limit，D-084 第 151 项）。
 	MaxVirtualKeysPerMember = 20
 	// maxVirtualKeyRestrictions 是模型名模式与路由组限制各自的条数上限。
 	maxVirtualKeyRestrictions = 20

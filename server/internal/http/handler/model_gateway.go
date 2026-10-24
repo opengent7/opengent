@@ -85,7 +85,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
-		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail,
+		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
 	})
 	if err != nil {
 		return nil, err
@@ -113,7 +113,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
-		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail,
+		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
 	})
 	if err != nil {
 		return nil, err
@@ -371,6 +371,7 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		ModelSync: gen.ModelGatewayProviderModelSync(p.ModelSync), AutoDisableMissing: p.AutoDisableMissing,
 		DisableOnEmptyList: p.DisableOnEmptyList, NotifyEmail: p.NotifyEmail,
 		LastSyncedAt: utcPtr(p.LastSyncedAt), LastSyncResult: syncResult(p.LastSyncResult),
+		EffortRounding: enumPtr(gen.ModelGatewayProviderEffortRounding(p.EffortRounding)),
 	}
 }
 

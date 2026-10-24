@@ -448,12 +448,14 @@
       "reasons": {
         "not_verified": "Not verified on the locked version",
         "tenant_disabled": "Not enabled for this tenant",
-        "platform_denied": "Denied by the platform"
+        "platform_denied": "Denied by the platform",
+        "digest_mismatch": "digest mismatch at startup"
       }
     },
     "unavailable": {
       "tenant_disabled": "Not enabled for this tenant: its connections cannot be created, and its members in published route groups receive no requests.",
-      "platform_denied": "The platform denied this plugin: it cannot be enabled for this tenant and no new requests go through it. Contact your platform administrator."
+      "platform_denied": "The platform denied this plugin: it cannot be enabled for this tenant and no new requests go through it. Contact your platform administrator.",
+      "digest_mismatch": "The plugin's manifest digest did not match the build at startup, so it is disabled for every tenant. Contact your platform admin."
     },
     "knownIssues": {
       "upstream_error_text_logged": "On upstream errors the external service writes the upstream error text to its own logs (no setting turns it off); prompts and replies are not written.",

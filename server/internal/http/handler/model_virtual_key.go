@@ -51,6 +51,7 @@ func modelVirtualKeyListDTO(p *service.ModelVirtualKeyPage) gen.ModelVirtualKeyL
 		Policy: gen.ModelVirtualKeyPolicy{
 			Enabled: p.Policy.Enabled, MaxTtlDays: p.Policy.MaxTTLDays, DefaultTtlDays: p.Policy.DefaultTTLDays,
 			GatewayAvailable: p.Policy.GatewayAvailable, Endpoints: modelEndpointsDTO(p.Policy.Endpoints),
+			MemberLimit: &p.Policy.MemberLimit, Issuers: enumPtr(gen.ModelVirtualKeyPolicyIssuers(p.Policy.Issuers)),
 		},
 	}
 	for _, v := range p.Items {

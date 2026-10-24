@@ -116,7 +116,8 @@ SELECT count(*) FROM model_route_groups WHERE tenant_id = sqlc.arg('tenant_id') 
 -- name: LockModelKeyIssuer :one
 -- 签发 / 轮换前锁定签发方的成员关系、账号与项目（FOR SHARE）：与成员停用（UPDATE memberships）、项目归档（UPDATE projects）
 -- 串行，后提交的一方能看到先提交的结果——吊销在锁之后才执行，不会漏掉并发签发的 Key。
-SELECT m.status AS membership_status, u.status AS user_status, p.status AS project_status
+SELECT m.status AS membership_status, u.status AS user_status, p.status AS project_status,
+       m.role AS tenant_role, p.model_key_issuers
 FROM memberships m
 JOIN users u ON u.id = m.user_id
 JOIN projects p ON p.tenant_id = m.tenant_id AND p.id = sqlc.arg('project_id')

@@ -178,18 +178,24 @@ GROUP BY day ORDER BY day;
 
 -- name: UsageReport :many
 -- 用量报表：按分组维度与指标汇总 [since, until) 内的小时记录；project_ids 非空时只统计这些项目（项目管理员）。
+-- custom_image（第 90 项）只统计两项镜像指标，键是自定义镜像 ID：镜像存储记录的 instance_id 就是镜像 ID，镜像构建记录的
+-- instance_id 是构建 ID，换成构建所属的镜像（构建已删除时保留构建 ID）。
 SELECT (CASE sqlc.arg('group_by')::text
-            WHEN 'project' THEN project_id
-            WHEN 'member' THEN user_id
-            WHEN 'instance' THEN instance_id
-            WHEN 'target' THEN target_id
-            WHEN 'target_scope' THEN target_scope
-            ELSE instance_class END)::text AS key,
-       metric, sum(value)::float8 AS total
-FROM usage_records
-WHERE tenant_id = sqlc.arg('tenant_id') AND period_start >= sqlc.arg('since') AND period_start < sqlc.arg('until')
-  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
-  AND (sqlc.narg('project_ids')::text[] IS NULL OR project_id = ANY(sqlc.narg('project_ids')::text[]))
+            WHEN 'project' THEN r.project_id
+            WHEN 'member' THEN r.user_id
+            WHEN 'instance' THEN r.instance_id
+            WHEN 'target' THEN r.target_id
+            WHEN 'target_scope' THEN r.target_scope
+            WHEN 'custom_image' THEN (CASE WHEN r.metric = 'image_storage_gib_hours' THEN r.instance_id
+                ELSE coalesce((SELECT b.custom_image_id FROM custom_image_builds b
+                               WHERE b.tenant_id = r.tenant_id AND b.id = r.instance_id), r.instance_id) END)
+            ELSE r.instance_class END)::text AS key,
+       r.metric, sum(r.value)::float8 AS total
+FROM usage_records r
+WHERE r.tenant_id = sqlc.arg('tenant_id') AND r.period_start >= sqlc.arg('since') AND r.period_start < sqlc.arg('until')
+  AND (sqlc.narg('project_id')::text IS NULL OR r.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('project_ids')::text[] IS NULL OR r.project_id = ANY(sqlc.narg('project_ids')::text[]))
+  AND (sqlc.arg('group_by')::text <> 'custom_image' OR r.metric IN ('image_build_seconds', 'image_storage_gib_hours'))
 GROUP BY 1, 2;
 
 -- name: UsageInstanceLabels :many

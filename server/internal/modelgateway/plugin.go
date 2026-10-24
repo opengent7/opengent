@@ -111,6 +111,9 @@ type Upstream struct {
 	Protocol   wire.Protocol
 	Model      string
 	Credential Credential
+	// EffortRoundDown 是协议转换时推理强度的取舍方向（连接覆盖或平台设置，D-084 第 155 项）：上游模型家族不接受客户端的
+	// 取值、两个最近的取值距离相同时取较低的；false（默认）取较高的。只影响 translate，同协议直通不改写。
+	EffortRoundDown bool
 }
 
 // CallRequest 是一次调用。Body 已按 wire.ReadRequestBody 限制大小并解码；Meta 是 meter.ReadRequestMeta 的结果。

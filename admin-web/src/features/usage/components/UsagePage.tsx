@@ -48,6 +48,8 @@ const METRICS = [
   "imageBuild",
   "imageStorage",
 ] as const;
+/** 按自定义镜像分组（D-084 第 90 项）只有两项镜像指标。 */
+const IMAGE_METRICS = ["imageBuild", "imageStorage"] as const;
 
 /**
  * 用量页：资源用量与模型用量两个标签，`view` 保存在 URL。审计员只能看模型用量（没有资源用量权限），此时不显示标签。
@@ -129,12 +131,14 @@ function ResourceUsagePage({
         </div>
       ),
     },
-    ...METRICS.map((metric): ColumnDef<UsageRow> => ({
-      id: metric,
-      header: t(`metrics.${metric}`),
-      meta: { label: t(`metrics.${metric}`), className: "text-right tabular-nums" },
-      cell: ({ row }) => formatNumber(usageDisplayMetrics(row.original.metrics)[metric]),
-    })),
+    ...(filters.group_by === "custom_image" ? IMAGE_METRICS : METRICS).map(
+      (metric): ColumnDef<UsageRow> => ({
+        id: metric,
+        header: t(`metrics.${metric}`),
+        meta: { label: t(`metrics.${metric}`), className: "text-right tabular-nums" },
+        cell: ({ row }) => formatNumber(usageDisplayMetrics(row.original.metrics)[metric]),
+      }),
+    ),
   ];
 
   return (
@@ -203,7 +207,8 @@ function ResourceUsagePage({
         </Field>
       </FieldGroup>
       <p className="text-xs text-muted-foreground">
-        {t("timezone", { tz })} {t("imageNote")}
+        {t("timezone", { tz })}{" "}
+        {filters.group_by === "custom_image" ? t("customImageNote") : t("imageNote")}
       </p>
       {!valid ? <FieldError id="usage-range-error">{t("invalidRange")}</FieldError> : null}
       {projects.error ? <ErrorAlert error={projects.error} /> : null}
@@ -212,7 +217,7 @@ function ResourceUsagePage({
         <>
           {totals && !report.isError ? (
             <section aria-label={t("totals")} className="grid gap-3 sm:grid-cols-4 xl:grid-cols-8">
-              {METRICS.map((metric) => (
+              {(filters.group_by === "custom_image" ? IMAGE_METRICS : METRICS).map((metric) => (
                 <Card key={metric} size="sm">
                   <CardHeader>
                     <CardDescription>{t(`metrics.${metric}`)}</CardDescription>

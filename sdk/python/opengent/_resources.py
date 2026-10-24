@@ -168,8 +168,11 @@ from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnec
 from ._gen.models.model_gateway_model_sync import ModelGatewayModelSync
 from ._gen.models.model_gateway_platform_plugin import ModelGatewayPlatformPlugin
 from ._gen.models.model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
+from ._gen.models.model_gateway_plugin_tenant_default_request import ModelGatewayPluginTenantDefaultRequest
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_list import ModelGatewayProviderList
+from ._gen.models.model_gateway_settings import ModelGatewaySettings
+from ._gen.models.model_gateway_settings_update import ModelGatewaySettingsUpdate
 from ._gen.models.model_gateway_tenant_plugin import ModelGatewayTenantPlugin
 from ._gen.models.model_gateway_tenant_plugin_list import ModelGatewayTenantPluginList
 from ._gen.models.model_gateway_upstream_model_list import ModelGatewayUpstreamModelList
@@ -998,6 +1001,10 @@ from ._gen.api.model_gateway_plugins.list_platform_model_gateway_plugins import 
     sync_detailed as _list_platform_model_gateway_plugins_sync,
     asyncio_detailed as _list_platform_model_gateway_plugins_async,
 )
+from ._gen.api.model_gateway_plugins.set_model_gateway_plugin_tenant_default import (
+    sync_detailed as _set_model_gateway_plugin_tenant_default_sync,
+    asyncio_detailed as _set_model_gateway_plugin_tenant_default_async,
+)
 from ._gen.api.model_providers.create_model_provider import (
     sync_detailed as _create_model_provider_sync,
     asyncio_detailed as _create_model_provider_async,
@@ -1095,6 +1102,10 @@ from ._gen.api.platform.get_image_build_settings import (
     sync_detailed as _get_image_build_settings_sync,
     asyncio_detailed as _get_image_build_settings_async,
 )
+from ._gen.api.platform.get_model_gateway_settings import (
+    sync_detailed as _get_model_gateway_settings_sync,
+    asyncio_detailed as _get_model_gateway_settings_async,
+)
 from ._gen.api.platform.get_relay_settings import (
     sync_detailed as _get_relay_settings_sync,
     asyncio_detailed as _get_relay_settings_async,
@@ -1146,6 +1157,10 @@ from ._gen.api.platform.reject_signup_request import (
 from ._gen.api.platform.update_image_build_settings import (
     sync_detailed as _update_image_build_settings_sync,
     asyncio_detailed as _update_image_build_settings_async,
+)
+from ._gen.api.platform.update_model_gateway_settings import (
+    sync_detailed as _update_model_gateway_settings_sync,
+    asyncio_detailed as _update_model_gateway_settings_async,
 )
 from ._gen.api.platform.update_relay_settings import (
     sync_detailed as _update_relay_settings_sync,
@@ -3581,6 +3596,16 @@ class ModelGatewayPluginsResource:
         """listPlatformModelGatewayPlugins（GET /platform/model-gateway/plugins）。"""
         return _ok(_list_platform_model_gateway_plugins_sync(client=self._c._raw))  # type: ignore[return-value]
 
+    def set_tenant_default(
+        self, plugin: str, *, body: ModelGatewayPluginTenantDefaultRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPlatformPlugin:
+        """setModelGatewayPluginTenantDefault（POST /platform/model-gateway/plugins/{plugin}:set-tenant-default）。"""
+        return _ok(
+            _set_model_gateway_plugin_tenant_default_sync(
+                plugin, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
+
 
 class ModelProvidersResource:
     """modelProviders 命名空间。"""
@@ -3840,6 +3865,10 @@ class PlatformResource:
         """getImageBuildSettings（GET /platform/image-build-settings）。"""
         return _ok(_get_image_build_settings_sync(client=self._c._raw))  # type: ignore[return-value]
 
+    def get_model_gateway_settings(self) -> ModelGatewaySettings:
+        """getModelGatewaySettings（GET /platform/model-gateway-settings）。"""
+        return _ok(_get_model_gateway_settings_sync(client=self._c._raw))  # type: ignore[return-value]
+
     def get_relay_settings(self) -> RelaySettings:
         """getRelaySettings（GET /platform/relay-settings）。"""
         return _ok(_get_relay_settings_sync(client=self._c._raw))  # type: ignore[return-value]
@@ -3947,6 +3976,12 @@ class PlatformResource:
     ) -> ImageBuildSettings:
         """updateImageBuildSettings（PUT /platform/image-build-settings）。"""
         return _ok(_update_image_build_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def update_model_gateway_settings(
+        self, *, body: ModelGatewaySettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewaySettings:
+        """updateModelGatewaySettings（PATCH /platform/model-gateway-settings）。"""
+        return _ok(_update_model_gateway_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def update_relay_settings(
         self, *, body: RelaySettings, idempotency_key: Union[Unset, str] = UNSET
@@ -7027,6 +7062,16 @@ class AsyncModelGatewayPluginsResource:
         """listPlatformModelGatewayPlugins（GET /platform/model-gateway/plugins）。"""
         return _ok(await _list_platform_model_gateway_plugins_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def set_tenant_default(
+        self, plugin: str, *, body: ModelGatewayPluginTenantDefaultRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPlatformPlugin:
+        """setModelGatewayPluginTenantDefault（POST /platform/model-gateway/plugins/{plugin}:set-tenant-default）。"""
+        return _ok(
+            await _set_model_gateway_plugin_tenant_default_async(
+                plugin, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
+
 
 class AsyncModelProvidersResource:
     """modelProviders 命名空间。"""
@@ -7304,6 +7349,10 @@ class AsyncPlatformResource:
         """getImageBuildSettings（GET /platform/image-build-settings）。"""
         return _ok(await _get_image_build_settings_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def get_model_gateway_settings(self) -> ModelGatewaySettings:
+        """getModelGatewaySettings（GET /platform/model-gateway-settings）。"""
+        return _ok(await _get_model_gateway_settings_async(client=self._c._raw))  # type: ignore[return-value]
+
     async def get_relay_settings(self) -> RelaySettings:
         """getRelaySettings（GET /platform/relay-settings）。"""
         return _ok(await _get_relay_settings_async(client=self._c._raw))  # type: ignore[return-value]
@@ -7420,6 +7469,14 @@ class AsyncPlatformResource:
         """updateImageBuildSettings（PUT /platform/image-build-settings）。"""
         return _ok(
             await _update_image_build_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
+    async def update_model_gateway_settings(
+        self, *, body: ModelGatewaySettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewaySettings:
+        """updateModelGatewaySettings（PATCH /platform/model-gateway-settings）。"""
+        return _ok(
+            await _update_model_gateway_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
     async def update_relay_settings(
@@ -8668,6 +8725,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revokeModelVirtualKey": ("POST", "/model-gateway/virtual-keys/{key}:revoke"),
     "listPlatformModelGatewayPlugins": ("GET", "/platform/model-gateway/plugins"),
     "allowModelGatewayPlugin": ("POST", "/platform/model-gateway/plugins/{plugin}:allow"),
+    "setModelGatewayPluginTenantDefault": ("POST", "/platform/model-gateway/plugins/{plugin}:set-tenant-default"),
+    "getModelGatewaySettings": ("GET", "/platform/model-gateway-settings"),
+    "updateModelGatewaySettings": ("PATCH", "/platform/model-gateway-settings"),
     "denyModelGatewayPlugin": ("POST", "/platform/model-gateway/plugins/{plugin}:deny"),
     "listModelRouteGroups": ("GET", "/model-route-groups"),
     "createModelRouteGroup": ("POST", "/model-route-groups"),

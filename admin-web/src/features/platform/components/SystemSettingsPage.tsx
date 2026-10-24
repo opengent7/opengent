@@ -36,6 +36,7 @@ import { RelaySettingsSection } from "~/features/platform/components/RelaySettin
 import { SecretEnvSettingsCard } from "~/features/platform/components/SecretEnvSettingsCard";
 import { SandboxDriverSettingsCard } from "~/features/platform/components/SandboxDriverSettingsCard";
 import { SandboxInstanceSettingsCard } from "~/features/platform/components/SandboxInstanceSettingsCard";
+import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
 
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
@@ -68,6 +69,7 @@ export function SystemSettingsPage() {
           <SandboxDriverSettingsCard />
           <SecretEnvSettingsCard />
           <SandboxInstanceSettingsCard />
+          <ModelGatewaySettingsCard />
           <DesktopReleasesSection />
         </>
       )}

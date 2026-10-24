@@ -344,6 +344,10 @@ type Querier interface {
 	GetModelGatewayProvider(ctx context.Context, arg GetModelGatewayProviderParams) (ModelGatewayProvider, error)
 	GetModelGatewayProviderForUpdate(ctx context.Context, arg GetModelGatewayProviderForUpdateParams) (ModelGatewayProvider, error)
 	GetModelGatewaySecretLast4(ctx context.Context, arg GetModelGatewaySecretLast4Params) (string, error)
+	// 模型网关已确认默认做法的管理员开关（D-084；待确认第 148、150、151、152、155 项）。插件目录的租户默认值（第 91 项）在
+	// model_gateway_plugin.sql。
+	// 模型网关的平台设置。platform_settings 不属于租户、没有 RLS，Gateway 与签发接口在租户作用域内也能读取。
+	GetModelGatewaySettings(ctx context.Context) ([]byte, error)
 	GetModelProvider(ctx context.Context, arg GetModelProviderParams) (ModelProvider, error)
 	// 凭据代换端点（D-057）：按 ID 读取供应商与其引用的密钥。
 	GetModelProviderWithKey(ctx context.Context, arg GetModelProviderWithKeyParams) (GetModelProviderWithKeyRow, error)
@@ -667,7 +671,7 @@ type Querier interface {
 	ListPlatformImageBuilds(ctx context.Context, arg ListPlatformImageBuildsParams) ([]ListPlatformImageBuildsRow, error)
 	// 模型网关插件目录（plan-model-gateway-plugins.md §6.1、§8）：平台允许 / 禁止（model_gateway_plugins，平台表）与租户启用状态
 	// （tenant_model_gateway_plugins，租户表，RLS）。manifest 与摘要不在数据库中（modelgateway/catalog）。
-	// 超级管理员的平台目录（平台作用域）：每个插件的平台状态，以及有该插件连接的租户数（禁止前评估影响）。
+	// 超级管理员的平台目录（平台作用域）：每个插件的平台状态、租户默认值，以及有该插件连接的租户数（禁止前评估影响）。
 	ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPlatformModelGatewayPluginsRow, error)
 	// 跨租户项目列表（平台作用域）；tenant_id / q 为空表示不过滤；q 已转义 LIKE 通配符。
 	ListPlatformProjects(ctx context.Context, arg ListPlatformProjectsParams) ([]ListPlatformProjectsRow, error)
@@ -1004,8 +1008,13 @@ type Querier interface {
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)
 	SetModelGatewayPluginPlatformStatus(ctx context.Context, arg SetModelGatewayPluginPlatformStatusParams) (ModelGatewayPlugin, error)
+	// 租户没有设置过时插件的状态（第 91 项，超级管理员）；已设置过的租户不受影响。
+	SetModelGatewayPluginTenantDefault(ctx context.Context, arg SetModelGatewayPluginTenantDefaultParams) (ModelGatewayPlugin, error)
+	// 连接对推理强度取舍方向的覆盖（inherit / up / down）。
+	SetModelGatewayProviderEffortRounding(ctx context.Context, arg SetModelGatewayProviderEffortRoundingParams) (ModelGatewayProvider, error)
 	// 模型同步的两个开关（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
 	SetModelGatewayProviderSyncOptions(ctx context.Context, arg SetModelGatewayProviderSyncOptionsParams) (ModelGatewayProvider, error)
+	SetModelGatewaySettings(ctx context.Context, modelGateway []byte) ([]byte, error)
 	SetModelProviderLegacyKey(ctx context.Context, arg SetModelProviderLegacyKeyParams) error
 	SetModelProviderSecret(ctx context.Context, arg SetModelProviderSecretParams) error
 	SetNodeEgressPolicyHash(ctx context.Context, arg SetNodeEgressPolicyHashParams) error
@@ -1024,6 +1033,8 @@ type Querier interface {
 	SetPendingRuntime(ctx context.Context, arg SetPendingRuntimeParams) (AgentInstance, error)
 	// 项目默认镜像、是否允许成员选择与选择标准镜像（set_default 为假时不改默认镜像）。
 	SetProjectImageSettings(ctx context.Context, arg SetProjectImageSettingsParams) (Project, error)
+	// 项目对"谁能签发模型 API Key"的覆盖（inherit / all_members / project_admins）。
+	SetProjectModelKeyIssuers(ctx context.Context, arg SetProjectModelKeyIssuersParams) (Project, error)
 	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
 	SetReclaimNotice(ctx context.Context, arg SetReclaimNoticeParams) error
 	// 整体替换中继设置（domain.RelaySettings 校验后写入）。
@@ -1173,6 +1184,8 @@ type Querier interface {
 	UsageMemberLabels(ctx context.Context, arg UsageMemberLabelsParams) ([]UsageMemberLabelsRow, error)
 	UsageProjectLabels(ctx context.Context, arg UsageProjectLabelsParams) ([]UsageProjectLabelsRow, error)
 	// 用量报表：按分组维度与指标汇总 [since, until) 内的小时记录；project_ids 非空时只统计这些项目（项目管理员）。
+	// custom_image（第 90 项）只统计两项镜像指标，键是自定义镜像 ID：镜像存储记录的 instance_id 就是镜像 ID，镜像构建记录的
+	// instance_id 是构建 ID，换成构建所属的镜像（构建已删除时保留构建 ID）。
 	UsageReport(ctx context.Context, arg UsageReportParams) ([]UsageReportRow, error)
 	// 包括本租户实例使用过的平台资源池机器（M6 R）。
 	UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error)

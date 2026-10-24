@@ -82,7 +82,12 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		if err != nil {
 			return err
 		}
-		plugins, err := gatewayPluginStates(ctx, q, tid)
+		plugins, err := gatewayPluginStates(ctx, q, tid, s.failedPlugins)
+		if err != nil {
+			return err
+		}
+		// 推理强度的取舍方向（D-084 第 155 项）：连接覆盖优先，否则取平台设置；每次请求读取，修改立即生效
+		settings, err := modelGatewaySettings(ctx, q)
 		if err != nil {
 			return err
 		}
@@ -122,6 +127,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 			member := route.Member{
 				ProviderID: m.ProviderID, PluginKey: p.PluginKey, Conversion: p.Conversion, Protocol: wire.Protocol(m.Protocol), BackendModel: m.BackendModel,
 				Priority: m.Priority, Weight: m.Weight, Accounts: byProvider[m.ProviderID],
+				EffortRoundDown: domain.EffectiveEffortRounding(settings.EffortRounding, p.EffortRounding) == domain.EffortRoundDown,
 			}
 			if p.ProviderKind == domain.GatewayKindExternal {
 				// an external connection's inference credential is on the connection; its accounts are the backend's
@@ -247,7 +253,7 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 			return gateway.ErrModelConnectionNotFound
 		}
 		p := rows[0]
-		plugins, err := gatewayPluginStates(ctx, q, tenantID)
+		plugins, err := gatewayPluginStates(ctx, q, tenantID, s.failedPlugins)
 		if err != nil {
 			return err
 		}

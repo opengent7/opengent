@@ -448,12 +448,14 @@
       "reasons": {
         "not_verified": "锁定版本上未验证",
         "tenant_disabled": "本租户未启用",
-        "platform_denied": "平台禁止"
+        "platform_denied": "平台禁止",
+        "digest_mismatch": "本进程启动时摘要不一致"
       }
     },
     "unavailable": {
       "tenant_disabled": "本租户未启用：不能新建该插件的连接，已发布路由组中它的成员不接收请求。",
-      "platform_denied": "平台禁止了该插件：本租户不能启用，新请求不经过它。请联系平台管理员。"
+      "platform_denied": "平台禁止了该插件：本租户不能启用，新请求不经过它。请联系平台管理员。",
+      "digest_mismatch": "启动时该插件的 manifest 摘要与构建期记录不一致，插件对所有租户停用。请联系平台管理员。"
     },
     "knownIssues": {
       "upstream_error_text_logged": "上游出错时，外部服务会把上游错误文本写到它自己的日志（无配置可关）；提示词与回答不写入。",

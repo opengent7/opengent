@@ -32,6 +32,9 @@ const (
 	GatewayPluginReasonTenantDisabled = "tenant_disabled"
 	// GatewayPluginReasonNotVerified：manifest 声明了该能力，但锁定版本上没有验收（兼容性记录的 verified_capabilities）。
 	GatewayPluginReasonNotVerified = "not_verified"
+	// GatewayPluginReasonDigestMismatch：本进程启动时该插件的 manifest 摘要与构建期记录不一致，部署配置
+	// model_gateway.plugin_digest_mismatch=disable_plugin 让进程照常启动、该插件对所有租户停用（D-084 第 92 项）。
+	GatewayPluginReasonDigestMismatch = "digest_mismatch"
 )
 
 // 能力的状态（与 modelgateway 的 CapabilitySupported / CapabilityUnsupported 同值）。
@@ -46,8 +49,9 @@ var ErrGatewayPluginDisabled = errors.New("model gateway plugin is not enabled f
 // ErrGatewayPluginNotAllowed 表示平台禁止了该插件：租户不能启用。
 var ErrGatewayPluginNotAllowed = errors.New("model gateway plugin is denied by the platform")
 
-// GatewayPluginDefaultStatus 是租户没有设置过时插件的状态：自有内核默认启用（随平台发布、无需外部部署）；外部 connector
-// 默认停用，需要租户管理员确认后启用（迁移为已有连接的租户写入了 enabled，保持原有行为）。
+// GatewayPluginDefaultStatus 是平台没有给出（或给出不认识的）租户默认值时插件的状态：自有内核默认启用（随平台发布、无需外部
+// 部署）；外部 connector 默认停用，需要租户管理员确认后启用（迁移为已有连接的租户写入了 enabled，保持原有行为）。超级管理员
+// 可以按插件修改租户默认值（model_gateway_plugins.tenant_default_status，D-084 第 91 项），迁移按本函数回填。
 func GatewayPluginDefaultStatus(kind string) string {
 	if kind == GatewayKindNative {
 		return GatewayPluginEnabled
@@ -55,24 +59,38 @@ func GatewayPluginDefaultStatus(kind string) string {
 	return GatewayPluginDisabled
 }
 
-// GatewayPluginState 是一个插件对一个租户的状态。TenantStatus 为空表示租户没有设置过（取默认值）。
+// GatewayPluginState 是一个插件对一个租户的状态。TenantStatus 为空表示租户没有设置过（取 TenantDefault，平台没有给出时取
+// GatewayPluginDefaultStatus）。IntegrityFailed 表示本进程启动时该插件的摘要校验失败（只在 disable_plugin 模式下出现）。
 type GatewayPluginState struct {
-	Kind           string
-	PlatformStatus string
-	TenantStatus   string
+	Kind            string
+	PlatformStatus  string
+	TenantDefault   string
+	TenantStatus    string
+	IntegrityFailed bool
+}
+
+// DefaultStatus 返回租户没有设置过时的状态：平台的租户默认值，没有或不认识时为 GatewayPluginDefaultStatus。
+func (s GatewayPluginState) DefaultStatus() string {
+	if ValidGatewayPluginTenantStatus(s.TenantDefault) {
+		return s.TenantDefault
+	}
+	return GatewayPluginDefaultStatus(s.Kind)
 }
 
 // TenantStatusOrDefault 返回租户的设置，没有设置时返回默认值。
 func (s GatewayPluginState) TenantStatusOrDefault() string {
 	if s.TenantStatus == "" {
-		return GatewayPluginDefaultStatus(s.Kind)
+		return s.DefaultStatus()
 	}
 	return s.TenantStatus
 }
 
-// Available 判定租户能否使用插件（新请求、新建 / 修改连接）：平台允许且租户启用。不可用时给出原因，平台禁止优先。
+// Available 判定租户能否使用插件（新请求、新建 / 修改连接）：摘要校验通过、平台允许且租户启用。不可用时给出原因，摘要不一致
+// 优先，其次平台禁止。
 func (s GatewayPluginState) Available() (bool, string) {
 	switch {
+	case s.IntegrityFailed:
+		return false, GatewayPluginReasonDigestMismatch
 	case s.PlatformStatus != GatewayPluginAllowed:
 		return false, GatewayPluginReasonPlatformDenied
 	case s.TenantStatusOrDefault() != GatewayPluginEnabled:
@@ -81,21 +99,22 @@ func (s GatewayPluginState) Available() (bool, string) {
 	return true, ""
 }
 
-// CheckAvailable 是 Available 的错误形式：平台禁止为 ErrGatewayPluginNotAllowed，租户未启用为 ErrGatewayPluginDisabled。
+// CheckAvailable 是 Available 的错误形式：平台禁止与摘要不一致为 ErrGatewayPluginNotAllowed（对所有租户不可用），租户未启用
+// 为 ErrGatewayPluginDisabled。
 func (s GatewayPluginState) CheckAvailable() error {
 	switch ok, reason := s.Available(); {
 	case ok:
 		return nil
-	case reason == GatewayPluginReasonPlatformDenied:
+	case reason == GatewayPluginReasonPlatformDenied || reason == GatewayPluginReasonDigestMismatch:
 		return ErrGatewayPluginNotAllowed
 	default:
 		return ErrGatewayPluginDisabled
 	}
 }
 
-// CanEnable 判定租户能否启用插件：只有平台允许的插件可以启用。停用总是允许（幂等）。
+// CanEnable 判定租户能否启用插件：只有平台允许（且摘要校验通过）的插件可以启用。停用总是允许（幂等）。
 func (s GatewayPluginState) CanEnable() error {
-	if s.PlatformStatus != GatewayPluginAllowed {
+	if s.PlatformStatus != GatewayPluginAllowed || s.IntegrityFailed {
 		return ErrGatewayPluginNotAllowed
 	}
 	return nil

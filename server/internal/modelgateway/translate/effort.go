@@ -16,7 +16,7 @@ var effortRank = map[string]int{"low": 0, "medium": 1, "high": 2, "xhigh": 3, "m
 
 // effortFamily is the reasoning efforts a family of models takes on one
 // upstream protocol. A level it doesn't take is never sent: the nearest one
-// it does is, a tie going to the higher.
+// it does is, a tie going to the higher (or, rounding down, the lower).
 type effortFamily struct {
 	name  string
 	match func(model string) bool
@@ -30,8 +30,9 @@ type effortFamily struct {
 	off string
 }
 
-// fit is effort as the family takes it; "" stays "".
-func (f *effortFamily) fit(effort string) string {
+// fit is effort as the family takes it; "" stays "". down breaks a tie
+// between two equally near levels toward the lower one.
+func (f *effortFamily) fit(effort string, down bool) string {
 	if effort == "" || slices.Contains(f.levels, effort) {
 		return effort
 	}
@@ -45,8 +46,9 @@ func (f *effortFamily) fit(effort string) string {
 		if d < 0 {
 			d = -d
 		}
-		// levels go low to high, so on a tie the later (higher) one wins
-		if bestDist < 0 || d <= bestDist {
+		// levels go low to high, so on a tie the later (higher) one wins,
+		// or the earlier (lower) one when rounding down
+		if bestDist < 0 || d < bestDist || d == bestDist && !down {
 			best, bestDist = l, d
 		}
 	}

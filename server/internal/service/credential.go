@@ -28,6 +28,13 @@ var officialBaseURLs = map[string]string{
 type CredentialService struct {
 	store Store
 	box   *secret.Box
+	// failedPlugins 是本进程启动时摘要不一致而停用的插件（D-084 第 92 项，SetPluginIntegrityFailures）：路由按插件不可用跳过。
+	failedPlugins []string
+}
+
+// SetPluginIntegrityFailures 设置本进程摘要校验失败的插件（plugin_key）；组装时调用一次。
+func (s *CredentialService) SetPluginIntegrityFailures(keys []string) {
+	s.failedPlugins = slices.Clone(keys)
 }
 
 // NewCredentialService 创建 CredentialService。

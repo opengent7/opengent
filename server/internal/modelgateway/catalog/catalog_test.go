@@ -97,13 +97,95 @@ func TestVerifyFailsClosed(t *testing.T) {
 		{"other contract", tamper(func(m *modelgateway.Manifest) { m.ContractVersion = "v0" }), builtDigests, ErrInvalidCatalog},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := verify(tc.plugins, tc.digests); !errors.Is(err, tc.want) {
+			if _, err := verify(tc.plugins, tc.digests, MismatchFail); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})
 	}
-	if _, err := verify(plugins(Options{}), builtDigests); err != nil {
+	if _, err := verify(plugins(Options{}), builtDigests, ""); err != nil {
 		t.Fatalf("untampered catalog: %v", err)
+	}
+}
+
+// TestDisablePluginOnMismatch: with model_gateway.plugin_digest_mismatch=disable_plugin a digest mismatch or a
+// missing digest marks only that plugin (kept in the catalog for display, not registered with the gateway); an
+// unknown extra digest is ignored; a contradicting compatibility record still refuses to load. The default
+// (fail, or an empty policy) refuses the whole catalog.
+func TestDisablePluginOnMismatch(t *testing.T) {
+	tampered := plugins(Options{})
+	for i, p := range tampered {
+		if p.Manifest().PluginKey == "cliproxyapi" {
+			m := p.Manifest()
+			m.Version = "9.9.9"
+			tampered[i] = manifestOverride{Plugin: p, m: m}
+		}
+	}
+	without := maps.Clone(builtDigests)
+	delete(without, "sub2api")
+	extra := maps.Clone(builtDigests)
+	extra["rogue"] = "sha256:00"
+	for _, tc := range []struct {
+		name    string
+		plugins []modelgateway.Plugin
+		digests map[string]string
+		failed  []string
+	}{
+		{"manifest changed", tampered, builtDigests, []string{"cliproxyapi"}},
+		{"missing digest", plugins(Options{}), without, []string{"sub2api"}},
+		{"unknown digest", plugins(Options{}), extra, nil},
+		{"untampered", plugins(Options{}), builtDigests, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			es, err := verify(tc.plugins, tc.digests, MismatchDisablePlugin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := IntegrityFailures(es); !slices.Equal(got, tc.failed) {
+				t.Fatalf("failures %v, want %v", got, tc.failed)
+			}
+			for _, e := range es {
+				if slices.Contains(tc.failed, e.Manifest.PluginKey) {
+					if e.Integrity != IntegrityDigestMismatch || e.BuiltDigest != tc.digests[e.Manifest.PluginKey] {
+						t.Errorf("%s: integrity %q built %q", e.Manifest.PluginKey, e.Integrity, e.BuiltDigest)
+					}
+				} else if !e.Verified() {
+					t.Errorf("%s: integrity %q", e.Manifest.PluginKey, e.Integrity)
+				}
+			}
+			reg, err := register(tc.plugins, tc.digests, MismatchDisablePlugin)
+			if err != nil || len(reg) != len(es)-len(tc.failed) {
+				t.Fatalf("register: %d plugins, %v", len(reg), err)
+			}
+			for _, k := range tc.failed {
+				if _, ok := reg[k]; ok {
+					t.Errorf("%s registered despite the mismatch", k)
+				}
+			}
+			if len(tc.failed) > 0 || tc.name == "unknown digest" {
+				for _, policy := range []string{MismatchFail, ""} {
+					if _, err := verify(tc.plugins, tc.digests, policy); !errors.Is(err, ErrDigestMismatch) {
+						t.Fatalf("policy %q: %v", policy, err)
+					}
+					if _, err := register(tc.plugins, tc.digests, policy); !errors.Is(err, ErrDigestMismatch) {
+						t.Fatalf("register policy %q: %v", policy, err)
+					}
+				}
+			}
+		})
+	}
+	contradicting := plugins(Options{})
+	for i, p := range contradicting {
+		if p.Manifest().PluginKey == "new-api" {
+			m := p.Manifest()
+			m.BackendVersions = []string{"v9"}
+			contradicting[i] = manifestOverride{Plugin: p, m: m}
+		}
+	}
+	if _, err := verify(contradicting, builtDigests, MismatchDisablePlugin); !errors.Is(err, ErrInvalidCatalog) {
+		t.Fatalf("contradicting record: %v", err)
+	}
+	if !ValidMismatchPolicy(MismatchFail) || !ValidMismatchPolicy(MismatchDisablePlugin) || ValidMismatchPolicy("skip") {
+		t.Fatal("ValidMismatchPolicy")
 	}
 }
 

@@ -115,6 +115,9 @@ type PlatformService interface {
 	// 平台的沙箱实例设置（D-084，确认事项 106、137）。
 	GetSandboxInstanceSettings(ctx context.Context) (domain.SandboxInstanceSettings, error)
 	UpdateSandboxInstanceSettings(ctx context.Context, in service.SandboxInstanceSettingsInput) (domain.SandboxInstanceSettings, error)
+	// 模型网关的平台设置（D-084 第 148、150、152、155 项）。
+	GetModelGatewaySettings(ctx context.Context) (domain.ModelGatewaySettings, error)
+	UpdateModelGatewaySettings(ctx context.Context, in service.ModelGatewaySettingsUpdate) (domain.ModelGatewaySettings, error)
 }
 
 // BrandAssetService 是公开读取品牌素材的用例。

@@ -37,6 +37,13 @@ import {
   SANDBOX_UPGRADE_APPLY_DEFAULT,
   SandboxUpgradeApplyField,
 } from "~/features/settings/components/SandboxUpgradeApplyField";
+import {
+  memberLimitValid,
+  modelKeySwitchesBody,
+  modelKeySwitchesDirty,
+  modelKeySwitchesFrom,
+  ModelKeySwitchesFields,
+} from "~/features/settings/components/ModelKeySwitchesFields";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -66,8 +73,10 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
   });
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
+  const [keySwitches, setKeySwitches] = useState(modelKeySwitchesFrom(tenant.security_policy));
   const [error, setError] = useState<unknown>(null);
   const dirty =
+    modelKeySwitchesDirty(keySwitches, tenant.security_policy) ||
     p.min_sandbox_level !== tenant.security_policy.min_sandbox_level ||
     p.allow_member_capabilities !== tenant.security_policy.allow_member_capabilities ||
     p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true) ||
@@ -84,7 +93,11 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     mutationFn: () =>
       api.tenants.setSecurityPolicy({
         path: { tenant: tenant.slug },
-        body: { ...p, model_virtual_key_max_ttl_days: Number(maxTTL) },
+        body: {
+          ...p,
+          model_virtual_key_max_ttl_days: Number(maxTTL),
+          ...modelKeySwitchesBody(keySwitches),
+        },
       }),
     invalidate: [tenantKeys.detail(tenant.slug)],
     success: t("settings:saved"),
@@ -241,6 +254,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
                 : t("settings:security.modelVirtualKeyMaxTTLInvalid")}
             </FieldDescription>
           </Field>
+          <ModelKeySwitchesFields value={keySwitches} onChange={setKeySwitches} />
           <RuntimeSwitchesFields value={p} onChange={(next) => setP({ ...p, ...next })} />
           <SandboxUpgradeApplyField
             value={p.sandbox_upgrade_apply}
@@ -250,7 +264,13 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
       </CardContent>
       <CardFooter className="justify-end pt-4">
         <Button
-          disabled={!dirty || !maxTTLValid || !switchesValid || save.isPending}
+          disabled={
+            !dirty ||
+            !maxTTLValid ||
+            !switchesValid ||
+            !memberLimitValid(keySwitches) ||
+            save.isPending
+          }
           onClick={() => {
             setError(null);
             save.mutate(undefined, { onError: setError });

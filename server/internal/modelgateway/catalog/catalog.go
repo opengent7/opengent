@@ -73,11 +73,46 @@ type Compatibility struct {
 	VerifiedAt           string       `json:"verified_at"`
 }
 
-// Entry 是目录中的一个插件：manifest（SHA256 为已校验的摘要）与兼容性记录。
+// 摘要不一致时的处理（部署配置 model_gateway.plugin_digest_mismatch，控制面与 Gateway 读取同一个变量；D-084 第 92 项）。
+const (
+	// MismatchFail：任一插件摘要不一致即拒绝启动（默认，D-082）。
+	MismatchFail = "fail"
+	// MismatchDisablePlugin：进程照常启动，摘要不一致（或缺少摘要）的插件标为 digest_mismatch、对所有租户停用，不注册到 Gateway；
+	// 兼容性记录缺失或与 manifest 矛盾仍拒绝启动。
+	MismatchDisablePlugin = "disable_plugin"
+)
+
+// 插件的完整性状态（Entry.Integrity）。
+const (
+	IntegrityVerified       = "verified"
+	IntegrityDigestMismatch = "digest_mismatch"
+)
+
+// Entry 是目录中的一个插件：manifest（SHA256 为本进程计算的摘要）与兼容性记录。Integrity 为 verified 时摘要与构建期记录一致；
+// 为 digest_mismatch 时（只在 MismatchDisablePlugin 下出现）BuiltDigest 是构建期记录的摘要（没有记录时为空）。
 type Entry struct {
 	Manifest      modelgateway.Manifest
 	Compatibility Compatibility
+	Integrity     string
+	BuiltDigest   string
 }
+
+// Verified 报告插件的摘要校验是否通过。
+func (e Entry) Verified() bool { return e.Integrity == IntegrityVerified }
+
+// IntegrityFailures 返回摘要不一致的插件（plugin_key，按目录顺序）。
+func IntegrityFailures(es []Entry) []string {
+	var out []string
+	for _, e := range es {
+		if !e.Verified() {
+			out = append(out, e.Manifest.PluginKey)
+		}
+	}
+	return out
+}
+
+// ValidMismatchPolicy 判定 model_gateway.plugin_digest_mismatch 的取值。
+func ValidMismatchPolicy(v string) bool { return v == MismatchFail || v == MismatchDisablePlugin }
 
 // Declared 是 manifest 声明的全部能力（capabilities 在前，optional_capabilities 在后，去重）。
 func (e Entry) Declared() []string {
@@ -94,6 +129,8 @@ func (e Entry) Declared() []string {
 type Options struct {
 	Clock  clock.Clock
 	Logger *slog.Logger
+	// DigestMismatch 是摘要不一致时的处理（MismatchFail / MismatchDisablePlugin），空为 MismatchFail。
+	DigestMismatch string
 }
 
 // plugins 创建全部已注册的插件，按 plugin_key 排序。没有 Client 时各插件使用不跟随重定向的默认客户端。
@@ -113,22 +150,35 @@ func plugins(opt Options) []modelgateway.Plugin {
 }
 
 // New 创建 Gateway 使用的插件（plugin_key → 插件），并按构建期摘要校验每个插件的 manifest；校验失败时返回错误，
-// 调用方不得启动模型网关。
+// 调用方不得启动模型网关。opt.DigestMismatch 为 MismatchDisablePlugin 时摘要不一致的插件不注册（其余照常），结构性错误仍返回错误。
 func New(opt Options) (map[string]modelgateway.Plugin, error) {
-	ps := plugins(opt)
-	if _, err := verify(ps, builtDigests); err != nil {
+	return register(plugins(opt), builtDigests, opt.DigestMismatch)
+}
+
+func register(ps []modelgateway.Plugin, digests map[string]string, policy string) (map[string]modelgateway.Plugin, error) {
+	es, err := verify(ps, digests, policy)
+	if err != nil {
 		return nil, err
 	}
+	failed := IntegrityFailures(es)
 	out := make(map[string]modelgateway.Plugin, len(ps))
 	for _, p := range ps {
-		out[p.Manifest().PluginKey] = p
+		if key := p.Manifest().PluginKey; !slices.Contains(failed, key) {
+			out[key] = p
+		}
 	}
 	return out, nil
 }
 
 // Load 返回已校验的插件目录（按 plugin_key 排序，manifest 的 SHA256 为摘要）；校验失败时返回错误，控制面拒绝启动。
 func Load() ([]Entry, error) {
-	return verify(plugins(Options{}), builtDigests)
+	return LoadWithPolicy(MismatchFail)
+}
+
+// LoadWithPolicy 与 Load 相同，policy 为 MismatchDisablePlugin 时摘要不一致的插件以 Integrity=digest_mismatch 留在目录中
+// （调用方据此把它对所有租户停用，并在目录中显示），不返回错误。
+func LoadWithPolicy(policy string) ([]Entry, error) {
+	return verify(plugins(Options{}), builtDigests, policy)
 }
 
 // Unverified 返回尚未与构建期摘要比对的目录与各插件的摘要（只供 mgdigest 生成 digests_gen.go）。
@@ -136,18 +186,24 @@ func Unverified() ([]Entry, error) {
 	return entries(plugins(Options{}))
 }
 
-func verify(ps []modelgateway.Plugin, digests map[string]string) ([]Entry, error) {
+func verify(ps []modelgateway.Plugin, digests map[string]string, policy string) ([]Entry, error) {
 	es, err := entries(ps)
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range es {
+	disable := policy == MismatchDisablePlugin
+	for i, e := range es {
 		want, ok := digests[e.Manifest.PluginKey]
 		if !ok || want != e.Manifest.SHA256 {
-			return nil, fmt.Errorf("%w: %s has %s, built with %q; run make gen", ErrDigestMismatch, e.Manifest.PluginKey, e.Manifest.SHA256, want)
+			if !disable {
+				return nil, fmt.Errorf("%w: %s has %s, built with %q; run make gen", ErrDigestMismatch, e.Manifest.PluginKey, e.Manifest.SHA256, want)
+			}
+			es[i].Integrity, es[i].BuiltDigest = IntegrityDigestMismatch, want
 		}
 	}
-	if len(digests) != len(es) {
+	// a digest for a plugin that is not registered can't be attributed to one: fatal unless plugins are
+	// disabled one by one (then the extra digest has nothing to disable)
+	if len(digests) != len(es) && !disable {
 		return nil, fmt.Errorf("%w: %d digests for %d plugins; run make gen", ErrDigestMismatch, len(digests), len(es))
 	}
 	return es, nil
@@ -174,7 +230,7 @@ func entries(ps []modelgateway.Plugin) ([]Entry, error) {
 		if err := dec.Decode(&c); err != nil {
 			return nil, fmt.Errorf("%w: %s: decode %s: %w", ErrInvalidCatalog, m.PluginKey, m.BackendCompatibilityRef, err)
 		}
-		e := Entry{Manifest: m, Compatibility: c}
+		e := Entry{Manifest: m, Compatibility: c, Integrity: IntegrityVerified}
 		if err := consistent(e); err != nil {
 			return nil, err
 		}

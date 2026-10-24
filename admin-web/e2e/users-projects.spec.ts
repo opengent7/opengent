@@ -136,7 +136,7 @@ test.describe("projects", () => {
     await page.getByRole("link", { name: "Web" }).last().click();
     await expect(page.getByRole("heading", { name: "Web" })).toBeVisible();
     await page.getByLabel("描述").fill("Frontend");
-    await page.getByRole("button", { name: "保存" }).click();
+    await page.locator("form").getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("项目已更新")).toBeVisible();
     await expect(page.getByRole("button", { name: "删除" })).toHaveCount(0);
   });

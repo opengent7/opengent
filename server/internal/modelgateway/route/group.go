@@ -21,8 +21,11 @@ type Member struct {
 	Conversion   string
 	Protocol     wire.Protocol
 	BackendModel string
-	Priority     int32
-	Weight       int32
+	// EffortRoundDown is the connection's effort rounding (its override or the platform setting): a tie
+	// between two levels the upstream takes goes to the lower one.
+	EffortRoundDown bool
+	Priority        int32
+	Weight          int32
 	// Accounts 是连接当前启用的账户 ID，按连接中的顺序。
 	Accounts []string
 	// ConnectionCredential 表示凭据在连接上（外部 connector 的推理凭据）：成员展开为一个不带账户的候选（AccountID 为
@@ -59,7 +62,7 @@ func Candidates(members []Member, usable func(Member) bool) []Candidate {
 			}
 			out = append(out, Candidate{
 				Member: i, ProviderID: m.ProviderID, AccountID: acct, PluginKey: m.PluginKey, Conversion: m.Conversion, Protocol: m.Protocol,
-				BackendModel: m.BackendModel, Priority: m.Priority, Weight: m.Weight, Rank: rank, Limits: lim,
+				BackendModel: m.BackendModel, Priority: m.Priority, Weight: m.Weight, Rank: rank, Limits: lim, EffortRoundDown: m.EffortRoundDown,
 			})
 		}
 	}

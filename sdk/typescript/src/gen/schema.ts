@@ -443,9 +443,12 @@ export interface paths {
      *     - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
      *     - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
      *     - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
-     *     - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+     *     - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 默认不能签发（`PERMISSION_DENIED`，
+     *       `details.reason=personal_token`），超级管理员开启平台设置 `personal_tokens_manage_model_keys` 后可以（D-084 第 150 项）。
+     *     - 签发人范围（租户策略 `model_virtual_key_issuers`，项目 `model_key_issuers` 可覆盖，D-084 第 151 项）为 `project_admins` 时
+     *       只有该项目的项目管理员与租户管理员可以签发（服务账号不受限制），否则 `PERMISSION_DENIED`（`details.reason=project_admins_only`）。
      *     - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
-     *     - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+     *     - 每个成员在租户内的有效 Key 数不超过租户策略 `model_virtual_key_member_limit`（默认 20，`QUOTA_EXCEEDED`，`details.limit`）。
      *     写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
      *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
      */
@@ -474,7 +477,8 @@ export interface paths {
      * 轮换模型 API Key
      * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
      *     为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-     *     与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+     *     与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+     *     返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
      *     写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
      *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
      */
@@ -502,8 +506,9 @@ export interface paths {
     /**
      * 吊销模型 API Key
      * @description 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
-     *     Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
-     *     错误码：`NOT_FOUND`。
+     *     Key 返回 `NOT_FOUND`。策略关闭时也可以吊销；签发人范围不限制吊销。个人 API Token 的规则与签发相同。写审计 `revokeMyModelKey`
+     *     （参数带 `changed`）与 Key 事件 `revoke`。
+     *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
      */
     post: operations["revokeMyModelKey"];
     delete?: never;
@@ -4429,6 +4434,58 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/model-gateway/plugins/{plugin}:set-tenant-default": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 设置模型网关插件的租户默认值
+     * @description 超级管理员，同步 200（D-084 第 91 项）。租户没有为该插件写过设置时取这个默认值：出厂时自有内核 `opengent` 为 `enabled`，外部
+     *     connector 为 `disabled`（需要租户管理员确认外部服务后启用）。修改立即影响 `tenants_using_default` 个租户（下一个请求起生效），已经
+     *     启用或停用过该插件的租户不受影响；平台禁止仍优先。幂等，写跨租户审计 `setModelGatewayPluginTenantDefault`（参数带 `previous`、
+     *     `changed` 与受影响的租户数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    post: operations["setModelGatewayPluginTenantDefault"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/model-gateway-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 模型网关的平台设置
+     * @description 超级管理员（D-084 第 148、150、152、155 项）：新租户的模型 API Key 默认值、个人 API Token 能否管理模型 API Key、虚拟 Key 推理请求
+     *     审计与推理强度的取舍方向。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getModelGatewaySettings"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 修改模型网关的平台设置
+     * @description 超级管理员，省略的项保持当前值，写审计 `updateModelGatewaySettings`（参数为修改前后的取值）。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=effort_rounding`）。
+     */
+    patch: operations["updateModelGatewaySettings"];
+    trace?: never;
+  };
   "/platform/model-gateway/plugins/{plugin}:deny": {
     parameters: {
       query?: never;
@@ -7441,6 +7498,14 @@ export interface components {
        * @enum {string}
        */
       sandbox_upgrade_apply?: "on_rebuild" | "auto_rebuild";
+      /**
+       * @description 谁能签发与轮换模型 API Key（虚拟 Key）：`all_members`（默认）项目的任何成员都能在该项目中签发；`project_admins` 只有项目管理员
+       *     与租户管理员可以（服务账号不受限制）。项目可以用 `model_key_issuers` 覆盖。已签发的 Key 不受影响；吊销不受限制。省略时保持当前值。
+       * @enum {string}
+       */
+      model_virtual_key_issuers?: "all_members" | "project_admins";
+      /** @description 每个成员（含服务账号）在本租户内同时有效的模型 API Key 数上限，默认 20；省略时保持当前值。只约束之后的签发，已有的 Key 不吊销。 */
+      model_virtual_key_member_limit?: number;
     };
     BrandAssetUpload: {
       /** @enum {string} */
@@ -7505,6 +7570,11 @@ export interface components {
       member_image_choice?: boolean;
       /** @description 项目或租户设置了默认镜像时，项目成员能否在创建实例时显式选择平台标准镜像（默认 false，第 77 项） */
       standard_image_choice?: boolean;
+      /**
+       * @description 本项目谁能签发模型 API Key（D-084 第 151 项）：`inherit`（默认）取租户策略 `model_virtual_key_issuers`
+       * @enum {string}
+       */
+      model_key_issuers?: "inherit" | "all_members" | "project_admins";
     };
     ProjectUpdate: {
       name?: string;
@@ -7518,6 +7588,12 @@ export interface components {
       member_image_choice?: boolean;
       /** @description 是否允许项目成员在创建实例时显式选择平台标准镜像（第 77 项） */
       standard_image_choice?: boolean;
+      /**
+       * @description 本项目谁能签发模型 API Key（D-084 第 151 项），省略时不修改。项目管理员可以设为 `project_admins`（收紧）或 `inherit`；租户策略为
+       *     `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`）。
+       * @enum {string}
+       */
+      model_key_issuers?: "inherit" | "all_members" | "project_admins";
     };
     ProjectList: {
       items: components["schemas"]["Project"][];
@@ -9664,7 +9740,14 @@ export interface components {
     };
     UsageReport: {
       /** @enum {string} */
-      group_by: "project" | "member" | "instance" | "target" | "instance_class";
+      group_by:
+        | "project"
+        | "member"
+        | "instance"
+        | "target"
+        | "instance_class"
+        | "target_scope"
+        | "custom_image";
       /** Format: date */
       from: string;
       /** Format: date */
@@ -9813,6 +9896,13 @@ export interface components {
       /** @description 部署是否开放了实例外推理入口（`model_gateway.enabled` 且配置了 `model_gateway.public_url`） */
       gateway_available: boolean;
       endpoints?: components["schemas"]["ModelGatewayEndpoints"];
+      /** @description 租户策略 `model_virtual_key_member_limit`：每个成员在租户内同时有效的 Key 数上限 */
+      member_limit?: number;
+      /**
+       * @description 租户策略 `model_virtual_key_issuers`（租户默认的签发人范围，项目可以覆盖）
+       * @enum {string}
+       */
+      issuers?: "all_members" | "project_admins";
     };
     ModelVirtualKeyList: {
       items: components["schemas"]["ModelVirtualKey"][];
@@ -9944,6 +10034,13 @@ export interface components {
        */
       notify_email: boolean;
       /**
+       * @description 推理强度的取舍方向（D-084 第 155 项）：上游模型家族不接受客户端的推理强度、两个最近的取值距离相同时，`up` 取较高的（例如
+       *     `glm-5.3-flash` 上 `medium` → `high`），`down` 取较低的（`medium` → `low`，更省 Token、更快）；`inherit`（默认）取平台设置
+       *     `effort_rounding`（默认 `up`）。只影响 OpenGent 做的协议转换，下一个请求即生效。
+       * @enum {string}
+       */
+      effort_rounding?: "inherit" | "up" | "down";
+      /**
        * Format: date-time
        * @description 最近一次同步尝试的时间（定期或手动）；从未同步时省略
        */
@@ -10013,10 +10110,10 @@ export interface components {
       /** @enum {string} */
       status: "supported" | "unsupported";
       /**
-       * @description `unsupported` 的原因：锁定版本上未验证、本租户未启用、平台禁止
+       * @description `unsupported` 的原因：锁定版本上未验证、本租户未启用、平台禁止、本进程启动时摘要不一致（D-084 第 92 项）
        * @enum {string}
        */
-      reason?: "not_verified" | "tenant_disabled" | "platform_denied";
+      reason?: "not_verified" | "tenant_disabled" | "platform_denied" | "digest_mismatch";
     };
     /** @description 插件的租户视图。 */
     ModelGatewayTenantPlugin: {
@@ -10034,14 +10131,25 @@ export interface components {
        */
       status: "enabled" | "disabled";
       /**
-       * @description `default` 表示租户没有设置过（自有内核默认启用，外部 connector 默认停用）
+       * @description `default` 表示租户没有设置过，取 `default_status`（平台给出的租户默认值：出厂时自有内核启用，外部 connector 停用）
        * @enum {string}
        */
       status_source: "default" | "tenant";
-      /** @description 平台允许且本租户启用：新请求可以经过该插件、可以新建 / 修改它的连接 */
+      /**
+       * @description 平台给出的租户默认值（超级管理员可以按插件修改，D-084 第 91 项）
+       * @enum {string}
+       */
+      default_status?: "enabled" | "disabled";
+      /**
+       * @description manifest 摘要校验：`digest_mismatch` 只在部署配置 `model_gateway.plugin_digest_mismatch=disable_plugin` 时出现，表示控制面
+       *     启动时该插件的摘要与构建期记录不一致，插件对所有租户停用（D-084 第 92 项）
+       * @enum {string}
+       */
+      integrity?: "verified" | "digest_mismatch";
+      /** @description 平台允许、摘要校验通过且本租户启用：新请求可以经过该插件、可以新建 / 修改它的连接 */
       available: boolean;
       /** @enum {string} */
-      unavailable_reason?: "tenant_disabled" | "platform_denied";
+      unavailable_reason?: "tenant_disabled" | "platform_denied" | "digest_mismatch";
       capabilities: components["schemas"]["ModelGatewayPluginCapability"][];
       /**
        * Format: int64
@@ -10071,8 +10179,57 @@ export interface components {
        * @description 有该插件连接的租户数
        */
       tenants_with_connections: number;
+      /**
+       * @description 租户没有设置过时插件的状态（出厂时自有内核 `enabled`、外部 connector `disabled`）
+       * @enum {string}
+       */
+      tenant_default_status?: "enabled" | "disabled";
+      /**
+       * Format: int64
+       * @description 没有为该插件写过设置、取 `tenant_default_status` 的租户数（修改默认值会影响它们）
+       */
+      tenants_using_default?: number;
+      /**
+       * @description manifest 摘要校验（同租户视图）；`digest_mismatch` 时 `manifest.sha256` 是本进程计算的摘要
+       * @enum {string}
+       */
+      integrity?: "verified" | "digest_mismatch";
+      /** @description `digest_mismatch` 时构建期记录的摘要（没有记录时省略） */
+      built_digest?: string;
       /** Format: date-time */
       updated_at: string;
+    };
+    ModelGatewayPluginTenantDefaultRequest: {
+      /** @enum {string} */
+      tenant_default_status: "enabled" | "disabled";
+    };
+    /** @description 模型网关的平台设置（D-084）。 */
+    ModelGatewaySettings: {
+      /** @description 新建租户时安全策略 `allow_model_virtual_keys` 的初值（第 148 项，默认 false）。只在创建租户（含自助注册）时写入，不改变已有租户。 */
+      new_tenant_allow_model_virtual_keys: boolean;
+      /**
+       * @description 个人 API Token 能否签发、轮换与吊销模型 API Key（第 150 项，默认 false：只能以登录会话或服务账号 Key 操作，避免长期的个人
+       *     Token 派生模型凭据）。
+       */
+      personal_tokens_manage_model_keys: boolean;
+      /**
+       * @description 为每个经虚拟 Key 认证成功的推理请求写一条审计 `modelVirtualKeyRequest`（第 152 项，默认 false：成功请求只记账本）。参数只有
+       *     项目与绑定实例，不含令牌、哈希、提示词与正文；开启时审计写不进去的请求以 `503` 结束。审计表会随请求量增长。
+       */
+      audit_virtual_key_requests: boolean;
+      /**
+       * @description 推理强度的默认取舍方向（第 155 项）：上游模型家族不接受客户端的取值、两个最近的取值距离相同时，`up`（默认）取较高的，`down`
+       *     取较低的。连接可以用 `effort_rounding` 覆盖。
+       * @enum {string}
+       */
+      effort_rounding: "up" | "down";
+    };
+    ModelGatewaySettingsUpdate: {
+      new_tenant_allow_model_virtual_keys?: boolean;
+      personal_tokens_manage_model_keys?: boolean;
+      audit_virtual_key_requests?: boolean;
+      /** @enum {string} */
+      effort_rounding?: "up" | "down";
     };
     ModelGatewayPlatformPluginList: {
       items: components["schemas"]["ModelGatewayPlatformPlugin"][];
@@ -10245,6 +10402,11 @@ export interface components {
       disable_on_empty_list?: boolean;
       /** @description 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭） */
       notify_email?: boolean;
+      /**
+       * @description 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
+       * @enum {string}
+       */
+      effort_rounding?: "inherit" | "up" | "down";
     };
     UpdateModelGatewayProviderRequest: {
       /**
@@ -10275,6 +10437,11 @@ export interface components {
       disable_on_empty_list?: boolean;
       /** @description 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭） */
       notify_email?: boolean;
+      /**
+       * @description 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
+       * @enum {string}
+       */
+      effort_rounding?: "inherit" | "up" | "down";
     };
     ModelGatewayAccount: {
       id: string;
@@ -21178,6 +21345,110 @@ export interface operations {
       404: components["responses"]["Error"];
     };
   };
+  setModelGatewayPluginTenantDefault: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 模型网关插件 ID（`mgp_`） */
+        plugin: components["parameters"]["ModelGatewayPluginPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "tenant_default_status": "enabled"
+         *     }
+         */
+        "application/json": components["schemas"]["ModelGatewayPluginTenantDefaultRequest"];
+      };
+    };
+    responses: {
+      /** @description 插件的平台视图 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelGatewayPlatformPlugin"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getModelGatewaySettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 模型网关的平台设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "new_tenant_allow_model_virtual_keys": false,
+           *       "personal_tokens_manage_model_keys": false,
+           *       "audit_virtual_key_requests": false,
+           *       "effort_rounding": "up"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewaySettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateModelGatewaySettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "effort_rounding": "down"
+         *     }
+         */
+        "application/json": components["schemas"]["ModelGatewaySettingsUpdate"];
+      };
+    };
+    responses: {
+      /** @description 修改后的设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelGatewaySettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
   denyModelGatewayPlugin: {
     parameters: {
       query?: never;
@@ -24057,7 +24328,14 @@ export interface operations {
         page_size?: components["parameters"]["PageSize"];
         /** @description 上一页响应中的 `next_page_token` */
         page_token?: components["parameters"]["PageToken"];
-        group_by: "project" | "member" | "instance" | "target" | "instance_class" | "target_scope";
+        group_by:
+          | "project"
+          | "member"
+          | "instance"
+          | "target"
+          | "instance_class"
+          | "target_scope"
+          | "custom_image";
         /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
         from?: string;
         /** @description 结束日期（含），默认今天；范围最长 366 天 */
@@ -24093,7 +24371,14 @@ export interface operations {
   exportUsageReport: {
     parameters: {
       query: {
-        group_by: "project" | "member" | "instance" | "target" | "instance_class" | "target_scope";
+        group_by:
+          | "project"
+          | "member"
+          | "instance"
+          | "target"
+          | "instance_class"
+          | "target_scope"
+          | "custom_image";
         /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
         from?: string;
         /** @description 结束日期（含），默认今天；范围最长 366 天 */

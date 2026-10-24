@@ -280,8 +280,10 @@ export type MockState = {
   agentVersions: Record<string, unknown>[];
   // 公网中继的平台开关与证书续期申请（确认事项 34/53、49）。
   relaySettings: components["schemas"]["RelaySettings"];
+  /** 模型网关的平台设置（D-084 第 148、150、152、155 项）。 */
+  modelGatewaySettings: components["schemas"]["ModelGatewaySettings"];
   relayRenewals: components["schemas"]["RelayCertRenewal"][];
-  // 平台提供的沙箱驱动（D-083，第 119 / 126 项）。
+  // 平台提供的沙箱驱动（D-084，第 119 / 126 项）。
   sandboxDriverSettings: components["schemas"]["SandboxDriverSettings"];
 };
 
@@ -383,6 +385,24 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       instance: [],
       target: [],
       instance_class: [],
+      target_scope: [],
+      // 按自定义镜像分组（D-084 第 90 项）：只有两项镜像指标
+      custom_image: [
+        {
+          key: "cim_web",
+          label: "Web toolchain",
+          metrics: {
+            instance_running_seconds: 0,
+            vcpu_seconds: 0,
+            memory_gib_seconds: 0,
+            storage_gib_hours: 0,
+            snapshot_storage_gib_hours: 0,
+            wake_count: 0,
+            image_build_seconds: 1800,
+            image_storage_gib_hours: 4,
+          },
+        },
+      ],
     },
     personalTokens: [],
     serviceAccounts: [],
@@ -431,6 +451,12 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       update_url: `/downloads/desktop/${channel}/`,
     })),
     agentVersions: [],
+    modelGatewaySettings: {
+      new_tenant_allow_model_virtual_keys: false,
+      personal_tokens_manage_model_keys: false,
+      audit_virtual_key_requests: false,
+      effort_rounding: "up",
+    },
     relaySettings: {
       platform_entry_chooser: "tenant_admin",
       cert_renewal: "auto",
@@ -2765,6 +2791,14 @@ function platformRoute(
     const policy = state.desktopPolicies.find((p) => p.channel === desktopPolicy[1])!;
     Object.assign(policy, body());
     return ok(policy);
+  }
+  if (key === "GET /platform/model-gateway-settings") return ok(state.modelGatewaySettings);
+  if (key === "PATCH /platform/model-gateway-settings") {
+    state.modelGatewaySettings = {
+      ...state.modelGatewaySettings,
+      ...(body() as Partial<components["schemas"]["ModelGatewaySettings"]>),
+    };
+    return ok(state.modelGatewaySettings);
   }
   if (key === "GET /platform/relay-settings") return ok(state.relaySettings);
   if (key === "PUT /platform/relay-settings") {

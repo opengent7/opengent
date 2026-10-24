@@ -254,6 +254,7 @@ test("usage page is translated in English", async ({ page }) => {
     "Machine",
     "Instance class",
     "Machine ownership",
+    "Custom image",
   ]);
 });
 

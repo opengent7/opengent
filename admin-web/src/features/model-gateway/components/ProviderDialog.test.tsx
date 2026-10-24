@@ -271,3 +271,30 @@ it("clears the refinements when auto-disable is turned off", async () => {
     }),
   );
 });
+
+// 推理强度取舍方向（D-084 第 155 项）：默认跟随平台设置，只在改动时提交。
+it("overrides the reasoning effort rounding of a connection only when changed", async () => {
+  const user = userEvent.setup();
+  const { update } = setup({ ...EXTERNAL, effort_rounding: "inherit" });
+  const dialog = within(await screen.findByRole("dialog"));
+  const select = dialog.getByRole("combobox", { name: "推理强度取舍方向" });
+  expect(select).toHaveTextContent("跟随平台设置");
+  await user.click(select);
+  await user.click(await screen.findByRole("option", { name: "取较低的" }));
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ effort_rounding: "down" }) }),
+    ),
+  );
+});
+
+it("keeps the effort rounding out of the request when unchanged", async () => {
+  const user = userEvent.setup();
+  const { update } = setup({ ...EXTERNAL, effort_rounding: "up" });
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByRole("combobox", { name: "推理强度取舍方向" })).toHaveTextContent("取较高的");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(update).toHaveBeenCalled());
+  expect(update.mock.calls[0]?.[0].body.effort_rounding).toBeUndefined();
+});

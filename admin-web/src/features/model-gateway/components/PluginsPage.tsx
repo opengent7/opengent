@@ -141,7 +141,11 @@ function PluginCard({ tenant, plugin }: PluginCardProps) {
               {t("pluginCatalog.actions.disable")}
             </Button>
           ) : (
-            <Button size="sm" disabled={denied} onClick={() => setConfirm("enable")}>
+            <Button
+              size="sm"
+              disabled={denied || plugin.unavailable_reason === "digest_mismatch"}
+              onClick={() => setConfirm("enable")}
+            >
               {t("pluginCatalog.actions.enable")}
             </Button>
           )
@@ -149,7 +153,11 @@ function PluginCard({ tenant, plugin }: PluginCardProps) {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {!plugin.available && plugin.unavailable_reason ? (
-          <Alert variant={denied ? "destructive" : "default"}>
+          <Alert
+            variant={
+              denied || plugin.unavailable_reason === "digest_mismatch" ? "destructive" : "default"
+            }
+          >
             <CircleAlertIcon />
             <AlertDescription>
               {t(`pluginCatalog.unavailable.${plugin.unavailable_reason}`)}

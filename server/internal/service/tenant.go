@@ -518,7 +518,8 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 		if err != nil {
 			return err
 		}
-		if err := insertTenant(ctx, q, tenantID, name, in.Slug, plan.ID, in.DefaultLocale, in.DefaultTimezone); err != nil {
+		vkeys, err := insertTenant(ctx, q, tenantID, name, in.Slug, plan.ID, in.DefaultLocale, in.DefaultTimezone)
+		if err != nil {
 			return err
 		}
 		user, err := q.GetUserByEmail(ctx, email)
@@ -543,7 +544,7 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 			TenantID: tenantID, Action: "createTenant", ResourceType: "tenant", ResourceID: tenantID,
 			Params: map[string]any{
 				"slug": in.Slug, "plan_id": plan.ID, "admin_user_id": user.ID,
-				"admin_email": email, "admin_created": res.AdminCreated,
+				"admin_email": email, "admin_created": res.AdminCreated, "allow_model_virtual_keys": vkeys,
 			},
 		}); err != nil {
 			return err
@@ -557,17 +558,29 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 	return res, nil
 }
 
-// insertTenant 写入租户记录；slug 已被占用时返回 CONFLICT。
-func insertTenant(ctx context.Context, q *sqlc.Queries, id, name, slug, planID, locale, timezone string) error {
+// insertTenant 写入租户记录；slug 已被占用时返回 CONFLICT。新租户的安全策略按平台设置
+// new_tenant_allow_model_virtual_keys 写入 allow_model_virtual_keys 的初值（D-084 第 148 项，默认关闭时不写，保持 '{}'），
+// 返回该初值供审计。只影响此后创建的租户。
+func insertTenant(ctx context.Context, q *sqlc.Queries, id, name, slug, planID, locale, timezone string) (bool, error) {
 	if _, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
 		ID: id, Name: name, Slug: slug, PlanID: planID, DefaultLocale: locale, DefaultTimezone: timezone,
 	}); err != nil {
 		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "slug is already taken").WithDetails(map[string]any{"field": "slug"})
+			return false, errs.New(errs.CodeConflict, "slug is already taken").WithDetails(map[string]any{"field": "slug"})
 		}
-		return err
+		return false, err
 	}
-	return nil
+	settings, err := modelGatewaySettings(ctx, q)
+	if err != nil || !settings.NewTenantAllowModelVirtualKeys {
+		return false, err
+	}
+	// only the one key: the rest of the policy keeps reading its defaults (ParseSecurityPolicy)
+	if err := q.SetTenantSecurityPolicy(ctx, sqlc.SetTenantSecurityPolicyParams{
+		ID: id, SecurityPolicy: []byte(`{"allow_model_virtual_keys":true}`),
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // setupTenant 为新租户写入首个租户管理员、默认实例规格与默认项目，返回默认项目 ID。

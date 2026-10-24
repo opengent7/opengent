@@ -18,6 +18,9 @@ type PluginState = {
   status: TenantPlugin["status"];
   status_source: TenantPlugin["status_source"];
   platform_status: TenantPlugin["platform_status"];
+  /** D-084 第 91、92 项：租户默认值（缺省为出厂值）与摘要校验结果（缺省 verified）。 */
+  tenant_default_status?: "enabled" | "disabled";
+  integrity?: "verified" | "digest_mismatch";
 };
 
 /**
@@ -242,11 +245,13 @@ export async function mockModelGateway(
   const tenantPlugin = (key: PluginKey): TenantPlugin => {
     const st = state.plugins[key];
     const reason =
-      st.platform_status === "denied"
-        ? ("platform_denied" as const)
-        : st.status !== "enabled"
-          ? ("tenant_disabled" as const)
-          : undefined;
+      st.integrity === "digest_mismatch"
+        ? ("digest_mismatch" as const)
+        : st.platform_status === "denied"
+          ? ("platform_denied" as const)
+          : st.status !== "enabled"
+            ? ("tenant_disabled" as const)
+            : undefined;
     const cat = pluginCatalog(key);
     return {
       id: PLUGIN_IDS[key],
@@ -264,8 +269,12 @@ export async function mockModelGateway(
               : { capability, status: "supported" as const },
       ),
       connection_count: state.providers.filter((p) => p.plugin_key === key).length,
+      default_status: tenantDefault(key),
+      integrity: st.integrity ?? "verified",
     };
   };
+  const tenantDefault = (key: PluginKey) =>
+    state.plugins[key].tenant_default_status ?? (key === "opengent" ? "enabled" : "disabled");
   const platformPlugin = (key: PluginKey): PlatformPlugin => ({
     id: PLUGIN_IDS[key],
     plugin_key: key,
@@ -273,6 +282,9 @@ export async function mockModelGateway(
     platform_status: state.plugins[key].platform_status,
     tenants_with_connections: state.providers.some((p) => p.plugin_key === key) ? 1 : 0,
     updated_at: NOW,
+    tenant_default_status: tenantDefault(key),
+    tenants_using_default: 2,
+    integrity: state.plugins[key].integrity ?? "verified",
   });
   const pluginByID = (pid: string) =>
     (Object.keys(PLUGIN_IDS) as PluginKey[]).find((k) => PLUGIN_IDS[k] === pid);
@@ -364,6 +376,17 @@ export async function mockModelGateway(
       if (!k) return notFound();
       body();
       state.plugins[k].platform_status = m[2] === "allow" ? "allowed" : "denied";
+      return json(200, platformPlugin(k));
+    }
+
+    // 租户默认值（D-084 第 91 项）：没有设置过的租户随之改变。
+    if ((m = /^POST \/platform\/model-gateway\/plugins\/([^/:]+):set-tenant-default$/.exec(key))) {
+      const k = pluginByID(m[1]!);
+      if (!k) return notFound();
+      const b = body() as { tenant_default_status: "enabled" | "disabled" };
+      const st = state.plugins[k];
+      st.tenant_default_status = b.tenant_default_status;
+      if (st.status_source === "default") st.status = b.tenant_default_status;
       return json(200, platformPlugin(k));
     }
 

@@ -16,6 +16,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.project_model_key_issuers import ProjectModelKeyIssuers
 from ..models.project_my_role import ProjectMyRole
 from ..models.project_status import ProjectStatus
 from ..types import UNSET, Unset
@@ -41,6 +42,8 @@ class Project:
             default_custom_image_id (Union[Unset, str]): 项目默认镜像（自定义镜像，plan-custom-images.md 3.2）；未设置时省略
             member_image_choice (Union[Unset, bool]): 项目成员能否在创建实例与 `:upgrade` 时选择镜像（项目管理员与租户管理员总是可以）
             standard_image_choice (Union[Unset, bool]): 项目或租户设置了默认镜像时，项目成员能否在创建实例时显式选择平台标准镜像（默认 false，第 77 项）
+            model_key_issuers (Union[Unset, ProjectModelKeyIssuers]): 本项目谁能签发模型 API Key（D-084 第 151 项）：`inherit`（默认）取租户策略
+                `model_virtual_key_issuers`
      """
 
     id: str
@@ -55,6 +58,7 @@ class Project:
     default_custom_image_id: Union[Unset, str] = UNSET
     member_image_choice: Union[Unset, bool] = UNSET
     standard_image_choice: Union[Unset, bool] = UNSET
+    model_key_issuers: Union[Unset, ProjectModelKeyIssuers] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -89,6 +93,11 @@ class Project:
 
         standard_image_choice = self.standard_image_choice
 
+        model_key_issuers: Union[Unset, str] = UNSET
+        if not isinstance(self.model_key_issuers, Unset):
+            model_key_issuers = self.model_key_issuers.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -110,6 +119,8 @@ class Project:
             field_dict["member_image_choice"] = member_image_choice
         if standard_image_choice is not UNSET:
             field_dict["standard_image_choice"] = standard_image_choice
+        if model_key_issuers is not UNSET:
+            field_dict["model_key_issuers"] = model_key_issuers
 
         return field_dict
 
@@ -156,6 +167,16 @@ class Project:
 
         standard_image_choice = d.pop("standard_image_choice", UNSET)
 
+        _model_key_issuers = d.pop("model_key_issuers", UNSET)
+        model_key_issuers: Union[Unset, ProjectModelKeyIssuers]
+        if isinstance(_model_key_issuers,  Unset):
+            model_key_issuers = UNSET
+        else:
+            model_key_issuers = ProjectModelKeyIssuers(_model_key_issuers)
+
+
+
+
         project = cls(
             id=id,
             slug=slug,
@@ -169,6 +190,7 @@ class Project:
             default_custom_image_id=default_custom_image_id,
             member_image_choice=member_image_choice,
             standard_image_choice=standard_image_choice,
+            model_key_issuers=model_key_issuers,
         )
 
 

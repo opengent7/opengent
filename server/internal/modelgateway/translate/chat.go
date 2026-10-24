@@ -383,7 +383,7 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 			out["reasoning_effort"] = fam.off
 		}
 	} else if r.Effort != "" && !r.ThinkOff {
-		out["reasoning_effort"] = fam.fit(r.Effort)
+		out["reasoning_effort"] = fam.fit(r.Effort, r.EffortRoundDown)
 	}
 	if len(r.Tools) > 0 {
 		var tools []map[string]any

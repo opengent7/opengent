@@ -155,6 +155,8 @@ type ProjectUpdate struct {
 	MemberImageChoice *bool
 	// StandardImageChoice 是成员能否在创建实例时显式选择平台标准镜像（第 77 项）。
 	StandardImageChoice *bool
+	// ModelKeyIssuers 是项目对"谁能签发模型 API Key"的覆盖（inherit / all_members / project_admins，D-084 第 151 项）。
+	ModelKeyIssuers *string
 }
 
 // Update 修改项目（项目管理员或租户管理员）。
@@ -205,11 +207,50 @@ func (s *ProjectService) Update(ctx context.Context, projectID string, in Projec
 				return err
 			}
 		}
+		if in.ModelKeyIssuers != nil {
+			if err := s.checkModelKeyIssuers(ctx, q, p, *in.ModelKeyIssuers); err != nil {
+				return err
+			}
+			if out, err = q.SetProjectModelKeyIssuers(ctx, sqlc.SetProjectModelKeyIssuersParams{
+				TenantID: p.TenantID, ID: p.ID, ModelKeyIssuers: *in.ModelKeyIssuers,
+			}); err != nil {
+				return err
+			}
+			changed["model_key_issuers"] = *in.ModelKeyIssuers
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateProject", ResourceType: "project", ResourceID: p.ID, Params: changed,
 		})
 	})
 	return out, err
+}
+
+// checkModelKeyIssuers 校验项目的签发人范围覆盖（D-084 第 151 项）：项目管理员只能收紧（project_admins）或回到租户策略
+// （inherit）；在租户策略为 project_admins 时放宽为 all_members 需要租户管理员（PERMISSION_DENIED，details.reason=
+// tenant_admin_required）。
+func (s *ProjectService) checkModelKeyIssuers(ctx context.Context, q *sqlc.Queries, p sqlc.Project, v string) error {
+	if !domain.ValidProjectModelKeyIssuers(v) {
+		return invalidArgument("model_key_issuers", errors.New("model_key_issuers must be inherit, all_members or project_admins"))
+	}
+	if v != domain.ModelKeyIssuersAllMembers {
+		return nil
+	}
+	_, principal, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	if authz.CanTenant(principal, authz.ModelVirtualKeyManage) == nil {
+		return nil
+	}
+	policy, err := loadSecurityPolicy(ctx, q, p.TenantID)
+	if err != nil {
+		return err
+	}
+	if policy.ModelVirtualKeyIssuers == domain.ModelKeyIssuersProjectAdmins {
+		return errs.New(errs.CodePermissionDenied, "only tenant admins can let every member issue model API keys here").
+			WithDetails(map[string]any{"reason": "tenant_admin_required", "field": "model_key_issuers"})
+	}
+	return nil
 }
 
 // withProject 在租户作用域的事务中加载项目、做项目授权，再执行 fn。

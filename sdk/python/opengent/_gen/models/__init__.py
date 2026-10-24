@@ -90,6 +90,9 @@ from .create_model_gateway_provider_request import CreateModelGatewayProviderReq
 from .create_model_gateway_provider_request_conversion import (
     CreateModelGatewayProviderRequestConversion,
 )
+from .create_model_gateway_provider_request_effort_rounding import (
+    CreateModelGatewayProviderRequestEffortRounding,
+)
 from .create_model_gateway_provider_request_model_sync import (
     CreateModelGatewayProviderRequestModelSync,
 )
@@ -386,12 +389,16 @@ from .model_gateway_model_sync_auto_disable_skipped import (
 )
 from .model_gateway_model_sync_model_sync import ModelGatewayModelSyncModelSync
 from .model_gateway_platform_plugin import ModelGatewayPlatformPlugin
+from .model_gateway_platform_plugin_integrity import ModelGatewayPlatformPluginIntegrity
 from .model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
 from .model_gateway_platform_plugin_platform_status import (
     ModelGatewayPlatformPluginPlatformStatus,
 )
 from .model_gateway_platform_plugin_plugin_key import (
     ModelGatewayPlatformPluginPluginKey,
+)
+from .model_gateway_platform_plugin_tenant_default_status import (
+    ModelGatewayPlatformPluginTenantDefaultStatus,
 )
 from .model_gateway_plugin_capability import ModelGatewayPluginCapability
 from .model_gateway_plugin_capability_reason import ModelGatewayPluginCapabilityReason
@@ -413,8 +420,15 @@ from .model_gateway_plugin_manifest_supported_protocols_item import (
     ModelGatewayPluginManifestSupportedProtocolsItem,
 )
 from .model_gateway_plugin_source import ModelGatewayPluginSource
+from .model_gateway_plugin_tenant_default_request import (
+    ModelGatewayPluginTenantDefaultRequest,
+)
+from .model_gateway_plugin_tenant_default_request_tenant_default_status import (
+    ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus,
+)
 from .model_gateway_provider import ModelGatewayProvider
 from .model_gateway_provider_conversion import ModelGatewayProviderConversion
+from .model_gateway_provider_effort_rounding import ModelGatewayProviderEffortRounding
 from .model_gateway_provider_list import ModelGatewayProviderList
 from .model_gateway_provider_model_sync import ModelGatewayProviderModelSync
 from .model_gateway_provider_plugin_key import ModelGatewayProviderPluginKey
@@ -423,9 +437,19 @@ from .model_gateway_provider_status import ModelGatewayProviderStatus
 from .model_gateway_provider_upstream_provider import (
     ModelGatewayProviderUpstreamProvider,
 )
+from .model_gateway_settings import ModelGatewaySettings
+from .model_gateway_settings_effort_rounding import ModelGatewaySettingsEffortRounding
+from .model_gateway_settings_update import ModelGatewaySettingsUpdate
+from .model_gateway_settings_update_effort_rounding import (
+    ModelGatewaySettingsUpdateEffortRounding,
+)
 from .model_gateway_sync_disabled_entry import ModelGatewaySyncDisabledEntry
 from .model_gateway_sync_result import ModelGatewaySyncResult
 from .model_gateway_tenant_plugin import ModelGatewayTenantPlugin
+from .model_gateway_tenant_plugin_default_status import (
+    ModelGatewayTenantPluginDefaultStatus,
+)
+from .model_gateway_tenant_plugin_integrity import ModelGatewayTenantPluginIntegrity
 from .model_gateway_tenant_plugin_list import ModelGatewayTenantPluginList
 from .model_gateway_tenant_plugin_platform_status import (
     ModelGatewayTenantPluginPlatformStatus,
@@ -463,6 +487,7 @@ from .model_route_revision_strategy import ModelRouteRevisionStrategy
 from .model_virtual_key import ModelVirtualKey
 from .model_virtual_key_list import ModelVirtualKeyList
 from .model_virtual_key_policy import ModelVirtualKeyPolicy
+from .model_virtual_key_policy_issuers import ModelVirtualKeyPolicyIssuers
 from .model_virtual_key_revoked_reason import ModelVirtualKeyRevokedReason
 from .model_virtual_key_status import ModelVirtualKeyStatus
 from .native_authorization import NativeAuthorization
@@ -526,9 +551,11 @@ from .project_image_scope import ProjectImageScope
 from .project_list import ProjectList
 from .project_member import ProjectMember
 from .project_member_role import ProjectMemberRole
+from .project_model_key_issuers import ProjectModelKeyIssuers
 from .project_my_role import ProjectMyRole
 from .project_status import ProjectStatus
 from .project_update import ProjectUpdate
+from .project_update_model_key_issuers import ProjectUpdateModelKeyIssuers
 from .promote_runtime_rollout_request import PromoteRuntimeRolloutRequest
 from .provider_model import ProviderModel
 from .public_branding import PublicBranding
@@ -741,6 +768,9 @@ from .tenant_security_policy_min_sandbox_level import (
 from .tenant_security_policy_model_gateway_unrouted_keys import (
     TenantSecurityPolicyModelGatewayUnroutedKeys,
 )
+from .tenant_security_policy_model_virtual_key_issuers import (
+    TenantSecurityPolicyModelVirtualKeyIssuers,
+)
 from .tenant_security_policy_rebuild_snapshot_fallback import (
     TenantSecurityPolicyRebuildSnapshotFallback,
 )
@@ -777,6 +807,9 @@ from .update_model_gateway_account_request_status import (
 from .update_model_gateway_provider_request import UpdateModelGatewayProviderRequest
 from .update_model_gateway_provider_request_conversion import (
     UpdateModelGatewayProviderRequestConversion,
+)
+from .update_model_gateway_provider_request_effort_rounding import (
+    UpdateModelGatewayProviderRequestEffortRounding,
 )
 from .update_model_gateway_provider_request_model_sync import (
     UpdateModelGatewayProviderRequestModelSync,
@@ -911,6 +944,7 @@ __all__ = (
     "CreateModelGatewayAccountRequestStatus",
     "CreateModelGatewayProviderRequest",
     "CreateModelGatewayProviderRequestConversion",
+    "CreateModelGatewayProviderRequestEffortRounding",
     "CreateModelGatewayProviderRequestModelSync",
     "CreateModelGatewayProviderRequestPluginKey",
     "CreateModelGatewayProviderRequestStatus",
@@ -1169,9 +1203,11 @@ __all__ = (
     "ModelGatewayModelSyncAutoDisableSkipped",
     "ModelGatewayModelSyncModelSync",
     "ModelGatewayPlatformPlugin",
+    "ModelGatewayPlatformPluginIntegrity",
     "ModelGatewayPlatformPluginList",
     "ModelGatewayPlatformPluginPlatformStatus",
     "ModelGatewayPlatformPluginPluginKey",
+    "ModelGatewayPlatformPluginTenantDefaultStatus",
     "ModelGatewayPluginCapability",
     "ModelGatewayPluginCapabilityReason",
     "ModelGatewayPluginCapabilityStatus",
@@ -1184,17 +1220,26 @@ __all__ = (
     "ModelGatewayPluginManifestPluginKind",
     "ModelGatewayPluginManifestSupportedProtocolsItem",
     "ModelGatewayPluginSource",
+    "ModelGatewayPluginTenantDefaultRequest",
+    "ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus",
     "ModelGatewayProvider",
     "ModelGatewayProviderConversion",
+    "ModelGatewayProviderEffortRounding",
     "ModelGatewayProviderList",
     "ModelGatewayProviderModelSync",
     "ModelGatewayProviderPluginKey",
     "ModelGatewayProviderProviderKind",
     "ModelGatewayProviderStatus",
     "ModelGatewayProviderUpstreamProvider",
+    "ModelGatewaySettings",
+    "ModelGatewaySettingsEffortRounding",
+    "ModelGatewaySettingsUpdate",
+    "ModelGatewaySettingsUpdateEffortRounding",
     "ModelGatewaySyncDisabledEntry",
     "ModelGatewaySyncResult",
     "ModelGatewayTenantPlugin",
+    "ModelGatewayTenantPluginDefaultStatus",
+    "ModelGatewayTenantPluginIntegrity",
     "ModelGatewayTenantPluginList",
     "ModelGatewayTenantPluginPlatformStatus",
     "ModelGatewayTenantPluginPluginKey",
@@ -1224,6 +1269,7 @@ __all__ = (
     "ModelVirtualKey",
     "ModelVirtualKeyList",
     "ModelVirtualKeyPolicy",
+    "ModelVirtualKeyPolicyIssuers",
     "ModelVirtualKeyRevokedReason",
     "ModelVirtualKeyStatus",
     "NativeAuthorization",
@@ -1281,9 +1327,11 @@ __all__ = (
     "ProjectList",
     "ProjectMember",
     "ProjectMemberRole",
+    "ProjectModelKeyIssuers",
     "ProjectMyRole",
     "ProjectStatus",
     "ProjectUpdate",
+    "ProjectUpdateModelKeyIssuers",
     "PromoteRuntimeRolloutRequest",
     "ProviderModel",
     "PublicBranding",
@@ -1468,6 +1516,7 @@ __all__ = (
     "TenantSecurityPolicyIdeTerminalEnv",
     "TenantSecurityPolicyMinSandboxLevel",
     "TenantSecurityPolicyModelGatewayUnroutedKeys",
+    "TenantSecurityPolicyModelVirtualKeyIssuers",
     "TenantSecurityPolicyRebuildSnapshotFallback",
     "TenantSecurityPolicySandboxUpgradeApply",
     "TenantStatus",
@@ -1495,6 +1544,7 @@ __all__ = (
     "UpdateModelGatewayAccountRequestStatus",
     "UpdateModelGatewayProviderRequest",
     "UpdateModelGatewayProviderRequestConversion",
+    "UpdateModelGatewayProviderRequestEffortRounding",
     "UpdateModelGatewayProviderRequestModelSync",
     "UpdateModelGatewayProviderRequestStatus",
     "UpdateModelProviderRequest",

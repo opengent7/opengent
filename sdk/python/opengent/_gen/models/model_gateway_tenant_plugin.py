@@ -16,6 +16,12 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.model_gateway_tenant_plugin_default_status import (
+  ModelGatewayTenantPluginDefaultStatus,
+)
+from ..models.model_gateway_tenant_plugin_integrity import (
+  ModelGatewayTenantPluginIntegrity,
+)
 from ..models.model_gateway_tenant_plugin_platform_status import (
   ModelGatewayTenantPluginPlatformStatus,
 )
@@ -59,10 +65,15 @@ class ModelGatewayTenantPlugin:
                 `backend_compatibility_ref`）：来源、锁定的后端版本、已验证能力与已知情况。
             platform_status (ModelGatewayTenantPluginPlatformStatus):
             status (ModelGatewayTenantPluginStatus): 本租户的启用状态（没有设置过时为默认值）
-            status_source (ModelGatewayTenantPluginStatusSource): `default` 表示租户没有设置过（自有内核默认启用，外部 connector 默认停用）
-            available (bool): 平台允许且本租户启用：新请求可以经过该插件、可以新建 / 修改它的连接
+            status_source (ModelGatewayTenantPluginStatusSource): `default` 表示租户没有设置过，取
+                `default_status`（平台给出的租户默认值：出厂时自有内核启用，外部 connector 停用）
+            available (bool): 平台允许、摘要校验通过且本租户启用：新请求可以经过该插件、可以新建 / 修改它的连接
             capabilities (list['ModelGatewayPluginCapability']):
             connection_count (int): 本租户该插件的连接数（停用时保留）
+            default_status (Union[Unset, ModelGatewayTenantPluginDefaultStatus]): 平台给出的租户默认值（超级管理员可以按插件修改，D-084 第 91 项）
+            integrity (Union[Unset, ModelGatewayTenantPluginIntegrity]): manifest 摘要校验：`digest_mismatch` 只在部署配置
+                `model_gateway.plugin_digest_mismatch=disable_plugin` 时出现，表示控制面
+                启动时该插件的摘要与构建期记录不一致，插件对所有租户停用（D-084 第 92 项）
             unavailable_reason (Union[Unset, ModelGatewayTenantPluginUnavailableReason]):
             updated_at (Union[Unset, datetime.datetime]): 本租户最近一次设置的时间；没有设置过时省略
      """
@@ -77,6 +88,8 @@ class ModelGatewayTenantPlugin:
     available: bool
     capabilities: list['ModelGatewayPluginCapability']
     connection_count: int
+    default_status: Union[Unset, ModelGatewayTenantPluginDefaultStatus] = UNSET
+    integrity: Union[Unset, ModelGatewayTenantPluginIntegrity] = UNSET
     unavailable_reason: Union[Unset, ModelGatewayTenantPluginUnavailableReason] = UNSET
     updated_at: Union[Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -118,6 +131,16 @@ class ModelGatewayTenantPlugin:
 
         connection_count = self.connection_count
 
+        default_status: Union[Unset, str] = UNSET
+        if not isinstance(self.default_status, Unset):
+            default_status = self.default_status.value
+
+
+        integrity: Union[Unset, str] = UNSET
+        if not isinstance(self.integrity, Unset):
+            integrity = self.integrity.value
+
+
         unavailable_reason: Union[Unset, str] = UNSET
         if not isinstance(self.unavailable_reason, Unset):
             unavailable_reason = self.unavailable_reason.value
@@ -142,6 +165,10 @@ class ModelGatewayTenantPlugin:
             "capabilities": capabilities,
             "connection_count": connection_count,
         })
+        if default_status is not UNSET:
+            field_dict["default_status"] = default_status
+        if integrity is not UNSET:
+            field_dict["integrity"] = integrity
         if unavailable_reason is not UNSET:
             field_dict["unavailable_reason"] = unavailable_reason
         if updated_at is not UNSET:
@@ -207,6 +234,26 @@ class ModelGatewayTenantPlugin:
 
         connection_count = d.pop("connection_count")
 
+        _default_status = d.pop("default_status", UNSET)
+        default_status: Union[Unset, ModelGatewayTenantPluginDefaultStatus]
+        if isinstance(_default_status,  Unset):
+            default_status = UNSET
+        else:
+            default_status = ModelGatewayTenantPluginDefaultStatus(_default_status)
+
+
+
+
+        _integrity = d.pop("integrity", UNSET)
+        integrity: Union[Unset, ModelGatewayTenantPluginIntegrity]
+        if isinstance(_integrity,  Unset):
+            integrity = UNSET
+        else:
+            integrity = ModelGatewayTenantPluginIntegrity(_integrity)
+
+
+
+
         _unavailable_reason = d.pop("unavailable_reason", UNSET)
         unavailable_reason: Union[Unset, ModelGatewayTenantPluginUnavailableReason]
         if isinstance(_unavailable_reason,  Unset):
@@ -238,6 +285,8 @@ class ModelGatewayTenantPlugin:
             available=available,
             capabilities=capabilities,
             connection_count=connection_count,
+            default_status=default_status,
+            integrity=integrity,
             unavailable_reason=unavailable_reason,
             updated_at=updated_at,
         )

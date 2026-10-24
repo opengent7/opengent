@@ -1,0 +1,87 @@
+import type { components } from "@opengent/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import {
+  memberLimitValid,
+  modelKeySwitchesDirty,
+  modelKeySwitchesFrom,
+} from "~/features/settings/components/ModelKeySwitchesFields";
+import { SecurityCard } from "~/features/settings/components/SecurityCard";
+
+const TENANT = {
+  id: "tnt_acme",
+  slug: "acme",
+  name: "Acme",
+  status: "active",
+  plan_id: "pln_default",
+  default_locale: "zh-CN",
+  default_timezone: "UTC",
+  quota_overrides: {},
+  quotas: {},
+  branding: {},
+  security_policy: { min_sandbox_level: "standard", allow_member_capabilities: true },
+  created_at: "2026-10-24T08:00:00Z",
+} as components["schemas"]["Tenant"];
+
+afterEach(() => vi.restoreAllMocks());
+
+it("reads defaults, compares and validates", () => {
+  expect(
+    modelKeySwitchesFrom({ min_sandbox_level: "standard", allow_member_capabilities: true }),
+  ).toEqual({
+    issuers: "all_members",
+    memberLimit: "20",
+  });
+  const policy = TENANT.security_policy;
+  expect(modelKeySwitchesDirty({ issuers: "all_members", memberLimit: "20" }, policy)).toBe(false);
+  expect(modelKeySwitchesDirty({ issuers: "project_admins", memberLimit: "20" }, policy)).toBe(
+    true,
+  );
+  expect(modelKeySwitchesDirty({ issuers: "all_members", memberLimit: "5" }, policy)).toBe(true);
+  for (const bad of ["0", "1001", "", "2.5", "-1"]) {
+    expect(memberLimitValid({ issuers: "all_members", memberLimit: bad })).toBe(false);
+  }
+  for (const ok of ["1", "20", "1000"]) {
+    expect(memberLimitValid({ issuers: "all_members", memberLimit: ok })).toBe(true);
+  }
+});
+
+it("saves who may issue and the per-member limit with the security policy", async () => {
+  const user = userEvent.setup();
+  const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(TENANT);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <SecurityCard tenant={TENANT} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("combobox", { name: "谁能签发" })).toHaveTextContent(
+    "项目的任何成员（默认）",
+  );
+  const limit = screen.getByLabelText("每人有效 Key 数上限");
+  expect(limit).toHaveValue("20");
+  await user.clear(limit);
+  await user.type(limit, "0");
+  expect(screen.getByText("请输入 1 到 1000 之间的整数。")).toBeVisible();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  await user.clear(limit);
+  await user.type(limit, "5");
+  await user.click(screen.getByRole("combobox", { name: "谁能签发" }));
+  await user.click(await screen.findByRole("option", { name: "只限项目管理员" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      path: { tenant: "acme" },
+      body: expect.objectContaining({
+        model_virtual_key_issuers: "project_admins",
+        model_virtual_key_member_limit: 5,
+      }),
+    }),
+  );
+});

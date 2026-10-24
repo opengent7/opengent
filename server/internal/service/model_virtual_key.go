@@ -51,9 +51,12 @@ type ModelVirtualKeyView struct {
 
 // ModelVirtualKeyPolicy 是签发策略与推理入口。
 type ModelVirtualKeyPolicy struct {
-	Enabled          bool
-	MaxTTLDays       int
-	DefaultTTLDays   int
+	Enabled        bool
+	MaxTTLDays     int
+	DefaultTTLDays int
+	// MemberLimit 是每个成员在租户内同时有效的 Key 数上限；Issuers 是租户默认的签发人范围（项目可以覆盖，D-084 第 151 项）。
+	MemberLimit      int
+	Issuers          string
 	GatewayAvailable bool
 	// Endpoints 为空表示部署没有开放推理入口。
 	Endpoints *ModelGatewayEndpoints
@@ -110,12 +113,14 @@ func (s *ModelVirtualKeyService) policyView(p domain.SecurityPolicy) ModelVirtua
 	ep := s.endpoints()
 	return ModelVirtualKeyPolicy{
 		Enabled: p.AllowModelVirtualKeys, MaxTTLDays: p.ModelVirtualKeyMaxTTLDays, DefaultTTLDays: def,
+		MemberLimit: p.ModelVirtualKeyMemberLimit, Issuers: p.ModelVirtualKeyIssuers,
 		GatewayAvailable: ep != nil, Endpoints: ep,
 	}
 }
 
-// caller 校验调用者能管理自己的虚拟 Key：租户成员（含服务账号）；个人 API Token 不能签发、轮换或吊销（避免长期令牌派生
-// 模型凭据），服务账号以自己的 API Key 调用即为项目机器人 Key（D-066）。
+// caller 校验调用者能管理自己的虚拟 Key：租户成员（含服务账号）；个人 API Token 默认不能签发、轮换或吊销（避免长期令牌派生
+// 模型凭据），平台设置 personal_tokens_manage_model_keys 开启后可以（D-084 第 150 项）；服务账号以自己的 API Key 调用即为
+// 项目机器人 Key（D-066）。
 func (s *ModelVirtualKeyService) caller(ctx context.Context, write bool) (string, string, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -125,7 +130,17 @@ func (s *ModelVirtualKeyService) caller(ctx context.Context, write bool) (string
 		return "", "", err
 	}
 	if id, _ := auth.FromContext(ctx); write && id.TokenID != "" && !id.IsServiceAccount() {
-		return "", "", errs.New(errs.CodePermissionDenied, "personal API tokens cannot manage model API keys")
+		var settings domain.ModelGatewaySettings
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			settings, err = modelGatewaySettings(ctx, q)
+			return err
+		}); err != nil {
+			return "", "", fmt.Errorf("load model gateway settings: %w", err)
+		}
+		if !settings.PersonalTokensManageModelKeys {
+			return "", "", errs.New(errs.CodePermissionDenied, "personal API tokens cannot manage model API keys").
+				WithDetails(map[string]any{"reason": "personal_token"})
+		}
 	}
 	return sc.TenantID, p.UserID, nil
 }
@@ -221,10 +236,11 @@ func (s *ModelVirtualKeyService) requireIssuable(policy domain.SecurityPolicy) e
 }
 
 // lockIssuer 在签发 / 轮换的事务中锁定并校验签发方（FOR SHARE）：成员关系与账号启用、仍是项目成员、项目未归档；服务账号
-// 还要求自身启用且仍有 write scope。锁与成员停用、移出项目、项目归档、修改服务账号的写入串行：它们在写入之后才执行吊销，
+// 还要求自身启用且仍有 write scope。签发人范围（租户策略 tenantIssuers，项目可覆盖，D-084 第 151 项）为 project_admins 时
+// 只有项目管理员与租户管理员可以（PERMISSION_DENIED，details.reason=project_admins_only），服务账号不受此限制。锁与成员停用、移出项目、项目归档、修改服务账号的写入串行：它们在写入之后才执行吊销，
 // 因此要么本次签发看到它们的结果而失败，要么它们的吊销看到本次签发的 Key（不会留下漏网的 Key）。不在项目中与项目不存在
 // 相同（NOT_FOUND）。
-func lockIssuer(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userID string) error {
+func lockIssuer(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userID, tenantIssuers string) error {
 	row, err := q.LockModelKeyIssuer(ctx, sqlc.LockModelKeyIssuerParams{TenantID: tenantID, ProjectID: projectID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.NotFound("project")
@@ -235,15 +251,23 @@ func lockIssuer(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userI
 	if row.MembershipStatus != "active" || row.UserStatus != "active" {
 		return errs.New(errs.CodePermissionDenied, "the account is disabled")
 	}
-	if _, err := q.LockModelKeyProjectMember(ctx, sqlc.LockModelKeyProjectMemberParams{
+	role, err := q.LockModelKeyProjectMember(ctx, sqlc.LockModelKeyProjectMemberParams{
 		TenantID: tenantID, ProjectID: projectID, UserID: userID,
-	}); errors.Is(err, pgx.ErrNoRows) {
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.NotFound("project")
 	} else if err != nil {
 		return err
 	}
 	if row.ProjectStatus != domain.ProjectActive {
 		return errs.New(errs.CodeInvalidState, "project is "+row.ProjectStatus).WithDetails(map[string]any{"status": row.ProjectStatus})
+	}
+	issuers := domain.EffectiveModelKeyIssuers(tenantIssuers, row.ModelKeyIssuers)
+	if !domain.CanIssueModelKey(issuers, domain.ModelKeyIssuer{
+		ProjectRole: role, TenantAdmin: row.TenantRole == authz.TenantAdmin, ServiceAccount: ids.IsServiceAccount(userID),
+	}) {
+		return errs.New(errs.CodePermissionDenied, "only project admins can issue model API keys in this project").
+			WithDetails(map[string]any{"reason": "project_admins_only"})
 	}
 	if ids.IsServiceAccount(userID) {
 		sa, err := q.LockModelKeyServiceAccount(ctx, sqlc.LockModelKeyServiceAccountParams{TenantID: tenantID, ID: userID})
@@ -304,7 +328,7 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 		if err != nil {
 			return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "ttl_days", "max": policy.ModelVirtualKeyMaxTTLDays})
 		}
-		if err := lockIssuer(ctx, q, tenantID, in.ProjectID, userID); err != nil {
+		if err := lockIssuer(ctx, q, tenantID, in.ProjectID, userID, policy.ModelVirtualKeyIssuers); err != nil {
 			return err
 		}
 		if in.InstanceID != "" {
@@ -329,9 +353,9 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 		if err != nil {
 			return err
 		}
-		if n >= domain.MaxVirtualKeysPerMember {
+		if n >= int64(policy.ModelVirtualKeyMemberLimit) {
 			return errs.New(errs.CodeQuotaExceeded, "too many model API keys").
-				WithDetails(map[string]any{"limit": domain.MaxVirtualKeysPerMember, "quota": "model_virtual_keys", "scope": "user"})
+				WithDetails(map[string]any{"limit": policy.ModelVirtualKeyMemberLimit, "quota": "model_virtual_keys", "scope": "user"})
 		}
 		rec, err := q.CreateModelVirtualKey(ctx, sqlc.CreateModelVirtualKeyParams{
 			ID: keyID, TenantID: tenantID, UserID: userID, ProjectID: in.ProjectID, InstanceID: optText(in.InstanceID),
@@ -399,7 +423,7 @@ func (s *ModelVirtualKeyService) RotateMine(ctx context.Context, keyID string, t
 		if err != nil {
 			return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "ttl_days", "max": policy.ModelVirtualKeyMaxTTLDays})
 		}
-		if err := lockIssuer(ctx, q, tenantID, k.ProjectID, userID); err != nil {
+		if err := lockIssuer(ctx, q, tenantID, k.ProjectID, userID, policy.ModelVirtualKeyIssuers); err != nil {
 			return err
 		}
 		rec, err := q.RotateModelVirtualKey(ctx, sqlc.RotateModelVirtualKeyParams{
@@ -513,6 +537,8 @@ type ModelVirtualKeyAuthService struct {
 	store  Store
 	clock  clock.Clock
 	logger *slog.Logger
+	// audit 写推理请求的审计（平台设置 audit_virtual_key_requests，D-084 第 152 项）；为 nil 时不写。
+	audit *audit.Recorder
 	// touchEvery 是 last_used_at 的最小更新间隔。
 	touchEvery time.Duration
 
@@ -535,6 +561,12 @@ func NewModelVirtualKeyAuthService(s Store, c clock.Clock, logger *slog.Logger) 
 	return &ModelVirtualKeyAuthService{
 		store: s, clock: c, logger: logger, touchEvery: time.Minute, denied: map[string]time.Time{}, unknown: map[string]time.Time{},
 	}
+}
+
+// WithAudit 设置审计记录器：平台设置 audit_virtual_key_requests 开启时，每个认证成功的推理请求写一条审计。
+func (s *ModelVirtualKeyAuthService) WithAudit(rec *audit.Recorder) *ModelVirtualKeyAuthService {
+	s.audit = rec
+	return s
 }
 
 var _ gateway.VirtualKeyAuthenticator = (*ModelVirtualKeyAuthService)(nil)
@@ -577,10 +609,18 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 
 // verify 是鉴权第二段：只在 tenantID 的作用域内读取与校验。
 func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID, token string) (gateway.ModelCaller, error) {
-	var row sqlc.GetModelVirtualKeyAuthRow
+	var (
+		row      sqlc.GetModelVirtualKeyAuthRow
+		settings domain.ModelGatewaySettings
+	)
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		var err error
-		row, err = q.GetModelVirtualKeyAuth(ctx, sqlc.GetModelVirtualKeyAuthParams{TenantID: tenantID, ID: keyID})
+		if row, err = q.GetModelVirtualKeyAuth(ctx, sqlc.GetModelVirtualKeyAuthParams{TenantID: tenantID, ID: keyID}); err != nil {
+			return err
+		}
+		if s.audit != nil {
+			settings, err = modelGatewaySettings(ctx, q)
+		}
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -609,12 +649,40 @@ func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID
 		s.recordDeny(ctx, tenantID, keyID, reason)
 		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
 	}
+	if settings.AuditVirtualKeyRequests {
+		if err := s.auditRequest(ctx, row); err != nil {
+			// every request must be audited while the setting is on: an unaudited request is not served
+			return gateway.ModelCaller{}, err
+		}
+	}
 	return gateway.ModelCaller{
 		Upstream: gateway.Upstream{
 			TenantID: row.TenantID, ProjectID: row.ProjectID, UserID: row.UserID, TargetScope: domain.LLMTargetTenant,
 		},
 		InstanceID: row.InstanceID, VirtualKeyID: row.ID, RouteGroupIDs: row.RouteGroupIds, ModelPatterns: row.ModelPatterns,
 	}, nil
+}
+
+// auditRequest 为一个认证成功的虚拟 Key 推理请求写审计 modelVirtualKeyRequest（D-084 第 152 项）：主体是 Key 的成员或服务账号，
+// 资源是 Key，参数只有项目与绑定实例——不含令牌、哈希、请求正文与模型名。写不进去时返回错误（请求以 503 结束）。
+func (s *ModelVirtualKeyAuthService) auditRequest(ctx context.Context, row sqlc.GetModelVirtualKeyAuthRow) error {
+	actor := audit.ActorUser
+	if ids.IsServiceAccount(row.UserID) {
+		actor = audit.ActorServiceAccount
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err := s.store.WithScope(ctx, store.Scope{TenantID: row.TenantID}, func(q *sqlc.Queries) error {
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID: row.TenantID, ActorType: actor, ActorID: row.UserID, Action: "modelVirtualKeyRequest",
+			ResourceType: "model_virtual_key", ResourceID: row.ID,
+			Params: map[string]any{"project_id": row.ProjectID, "instance_id": row.InstanceID},
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("audit model virtual key request: %w", err)
+	}
+	return nil
 }
 
 // knownAbsent 报告 keyID 是否在未知 Key 的负缓存中（未到期）。

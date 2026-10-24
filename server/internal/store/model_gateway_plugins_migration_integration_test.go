@@ -131,6 +131,30 @@ func TestModelGatewayPluginsMigration(t *testing.T) {
 		}
 	}
 
+	// 之后的查询按最新的表结构生成：继续前进到 20261024180000（D-084 第 91 项的租户默认值列），回填为原来的固定默认值。
+	if _, err := migrator.UpTo(ctx, 20261024180000); err != nil {
+		t.Fatal(err)
+	}
+	var defaults []string
+	must(s.WithScopeTx(ctx, Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT plugin_key || ' ' || tenant_default_status FROM model_gateway_plugins ORDER BY plugin_key`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				return err
+			}
+			defaults = append(defaults, v)
+		}
+		return rows.Err()
+	}))
+	if want := []string{"cliproxyapi disabled", "new-api disabled", "opengent enabled", "sub2api disabled"}; !slices.Equal(defaults, want) {
+		t.Fatalf("tenant defaults %v", defaults)
+	}
+
 	// RLS：租户 B 看不到租户 A 的启用记录，也不能替租户 A 写入；没有作用域时读不到任何记录。
 	must(s.WithScope(ctx, Scope{TenantID: tenantB}, func(q *sqlc.Queries) error {
 		states, err := q.ListTenantModelGatewayPluginStates(ctx, tenantA)
