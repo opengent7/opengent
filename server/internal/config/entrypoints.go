@@ -30,6 +30,9 @@ type NodeEntrypoint struct {
 	BuildKitImage string
 	// TrivyImage 是构建机扫描自定义镜像的 Trivy 镜像（CI4）；为空时使用内置的 digest 固定版本。
 	TrivyImage string
+	// Scope 是 Docker 模式下本节点资源的作用域标签（opengent.scope，例如 Compose 项目名）：同一主机上先后运行的不同部署
+	// 互不接管对方的实例网络与出站代理。为空（默认）时与未设置之前相同。
+	Scope string
 }
 
 // LoadNodeEnv 读取 Node Agent 环境配置。defaultEgressImage 随构建版本变化，由入口传入。
@@ -49,6 +52,7 @@ func LoadNodeEnv(defaultEgressImage string) NodeEntrypoint {
 		InsecureRegistries: envValue("OPENGENT_NODE_INSECURE_REGISTRIES", ""),
 		BuildKitImage:      envValue("OPENGENT_NODE_BUILDKIT_IMAGE", ""),
 		TrivyImage:         envValue("OPENGENT_NODE_TRIVY_IMAGE", ""),
+		Scope:              envValue("OPENGENT_NODE_SCOPE", ""),
 	}
 }
 

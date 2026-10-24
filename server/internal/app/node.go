@@ -86,6 +86,8 @@ type NodeOptions struct {
 	BuildKitImage string
 	// TrivyImage 覆盖构建机扫描使用的 Trivy 镜像（自定义镜像 CI4）。
 	TrivyImage string
+	// Scope 是 Docker 模式下本节点资源的作用域标签（docker.Options.Scope）。
+	Scope string
 }
 
 // Node Agent 的实例实现。
@@ -120,7 +122,7 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	default:
 		return fmt.Errorf("unknown node mode %q", opts.Mode)
 	}
-	dopts := docker.Options{ReadOnlyRootfs: true, SubnetPool: opts.SubnetPool}
+	dopts := docker.Options{ReadOnlyRootfs: true, SubnetPool: opts.SubnetPool, Scope: opts.Scope}
 	var firewall *nodeagent.HostFirewall
 	switch opts.Egress {
 	case "", EgressProxy:

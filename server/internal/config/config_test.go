@@ -289,6 +289,22 @@ func TestGatewayModelGatewaySwitch(t *testing.T) {
 	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "model_gateway.max_request_bytes") {
 		t.Fatalf("zero read timeout: %v", err)
 	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__REQUEST_READ_TIMEOUT", "60s")
+	if cfg.ModelGateway.MetricsListenAddr != "" {
+		t.Fatalf("metrics listener is off by default: %q", cfg.ModelGateway.MetricsListenAddr)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__METRICS_LISTEN_ADDR", "9464")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "model_gateway.metrics_listen_addr") {
+		t.Fatalf("metrics address without a port: %v", err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__METRICS_LISTEN_ADDR", "0.0.0.0:9464")
+	if cfg, err := LoadGateway(""); err != nil || cfg.ModelGateway.MetricsListenAddr != "0.0.0.0:9464" {
+		t.Fatalf("metrics address: %+v, %v", cfg.ModelGateway, err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__ENABLED", "false")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "metrics_listen_addr requires model_gateway.enabled") {
+		t.Fatalf("metrics address with the model gateway off: %v", err)
+	}
 }
 
 func TestLoadServerRelayEntry(t *testing.T) {

@@ -18,7 +18,7 @@
 #                                 （/p/）完成一个真实回合，再由租户管理员用同一供应商配置建自有连接、API Key 账户、模型目录与路由组并发布、
 #                                 开启租户策略 instance_model_gateway，新实例的回合经模型网关（/m/）；随后在 PostgreSQL 中检查
 #                                 llm_usage_events 两条路径的记录，并确认提示词与回答的标记不出现在数据库与 server / gateway 日志中（M6 L）
-#                                 Docker 目标的凭据代换端点发布在宿主机默认网桥的网关地址上（设置 E2E_RUNTIME_IMAGE 时总是如此）；
+#                                 Docker 目标的注册服务与凭据代换端点发布在宿主机默认网桥的网关地址上（设置 E2E_RUNTIME_IMAGE 时总是如此）；
 #                                 与 E2E_NODE_EXTERNAL 一起使用时必须设置 E2E_K8S_PLATFORM_HOST
 #   E2E_RUNTIME_FEATURES=LIST     登记 Runtime 时声明的能力（逗号分隔），例如 trusted_issuer（M5 R9）
 #   E2E_OGCTL=PATH                使用预先编译的 ogctl（主机上没有 Go 时）
@@ -54,6 +54,8 @@
 #                                 opengent-e2e/{operator,egress}:<E2E_IMAGE_TAG>（例如在别处构建后 docker load 到测试机）
 #   E2E_ENROLL_PORT / E2E_HUB_PORT / E2E_CREDENTIAL_PORT / E2E_MAILPIT_PORT / E2E_SUBNET_PREFIX / E2E_IMAGE_TAG
 #                                 与本机另一套平台（make dev）同时运行时改用的端口、Compose 网段前三段与本地镜像标签
+#   E2E_KEEP_INSTANCES=1          Docker 目标：结束时保留本次运行（Node Agent 作用域标签 opengent.scope=<Compose 项目>）的实例容器、卷、
+#                                 网络、opengent-egress 代理与策略卷以及宿主机 nftables 表 inet opengent，供排障（默认删除；E2E_KEEP=1 时也保留）
 #   E2E_SDK=1                     最后运行三种 SDK 的契约测试（sdk/testdata/contract.json，需要 Go、pnpm 与 uv；CI 中总是运行）
 #   E2E_SDK_ONLY=1                只准备租户与账号后运行 SDK 契约测试，不接入机器、不创建实例（make sdk-contract）
 #   E2E_BENCH=N                   验证后测量休眠 / 唤醒耗时，每种触发方式 N 次（M1b L5）；
@@ -115,8 +117,10 @@ if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = docker ]; then
   echo "E2E_M2 requires E2E_TARGET=k8s, ssh or opensandbox." >&2
   exit 1
 fi
-# 凭据代换端点（Gateway 8446，D-057）：/p/ 与 /m/ 都经它。Docker 机器的出站代理在自己的网桥上，访问不到 Compose 网络与
-# 宿主机回环，端点发布在宿主机默认网桥的网关地址上（同对象存储）；外部节点（E2E_NODE_EXTERNAL）访问不到这个地址。
+# 真实 Runtime 的实例经出站代理访问平台：先在注册服务（server 8443）兑换实例证书，再经凭据代换端点（Gateway 8446，D-057）
+# 调用模型（/p/ 与 /m/ 都经它）。Docker 机器的出站代理在自己的网桥上，访问不到 Compose 网络与宿主机回环（回环会被代理以
+# 403 拒绝 CONNECT），两个端口都发布在宿主机默认网桥的网关地址上（同对象存储），平台对实例隐式放行这两个公开地址；Node Agent
+# 在宿主机网络中，同样经这个地址注册。外部节点（E2E_NODE_EXTERNAL）访问不到这个地址。
 CREDENTIAL_HOST=
 if [ "$TARGET" = docker ] && [ -z "$PLATFORM_HOST" ] && [ -n "${E2E_RUNTIME_IMAGE:-}" ]; then
   if [ "${E2E_NODE_EXTERNAL:-}" = 1 ]; then
@@ -149,12 +153,33 @@ egress_diagnostics() {
   echo "--- docker $(docker version --format '{{.Server.Version}}')"
   docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^og-' || true
   docker logs --tail 40 opengent-egress 2>&1 || true
-  docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft opengent/node:local list table inet opengent 2>&1 || true
+  docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft "opengent/node:$IMAGE_TAG" list table inet opengent 2>&1 || true
   docker inspect opengent-egress --format '{{json .NetworkSettings.Networks}}' 2>&1 || true
   for c in $(docker ps -q --filter label=opengent.managed=true); do
     echo "--- instance $c: $(docker inspect "$c" --format '{{json .HostConfig.DNS}}')"
     docker exec "$c" sh -c 'p=${OPENGENT_EGRESS_PROXY#http://}; nslookup github.com "${p%:*}"' 2>&1 || true
   done
+}
+
+# clean_scoped_docker 删除本次运行的 Node Agent 创建的 Docker 资源：Node Agent 以 OPENGENT_NODE_SCOPE=<Compose 项目> 运行，
+# 实例容器、卷、实例网络与 opengent-egress 代理都带 opengent.scope 标签，其他项目（例如 make dev）的资源不受影响。
+clean_scoped_docker() {
+  local scope="label=opengent.scope=$PROJECT"
+  docker ps -aq --filter label=opengent.managed=true --filter "$scope" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker network ls -q --filter label=opengent.managed=true --filter "$scope" | xargs -r docker network rm >/dev/null 2>&1 || true
+  docker volume ls -q --filter label=opengent.managed=true --filter "$scope" | xargs -r docker volume rm >/dev/null 2>&1 || true
+  # 代理的外网网络由各项目共用：仍有容器接入（另一个项目的代理）时 docker 拒绝删除。
+  docker network rm opengent-egress-out >/dev/null 2>&1 || true
+}
+
+# clean_host_firewall 删除 Node Agent 安装的宿主机 nftables 表 inet opengent：与 Node Agent 自己的规则相同，只在主机上已经
+# 没有任何托管的路由实例网络（og-ins_*-net，包括其他项目的）时删除，否则保留默认拒绝。
+clean_host_firewall() {
+  if [ -z "$(docker network ls -q --filter label=opengent.managed=true --filter label=opengent.instance_id)" ]; then
+    docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft "opengent/node:$IMAGE_TAG" delete table inet opengent >/dev/null 2>&1 || true
+  else
+    echo "kept nftables table inet opengent: other projects' instance networks remain on this host" >&2
+  fi
 }
 
 cleanup() {
@@ -190,7 +215,17 @@ cleanup() {
       # 平台删除实例时已删除沙箱；残留的沙箱容器由 OpenSandbox 创建，名称以 sandbox- 开头。
       docker rm -f "${PROJECT}-opensandbox" >/dev/null 2>&1 || true
     fi
+    if [ "$TARGET" = docker ] && [ "${E2E_KEEP_INSTANCES:-}" != 1 ]; then
+      # 先停 Node Agent，避免它在清理过程中重建代理或实例。
+      compose --profile node stop node >/dev/null 2>&1 || true
+      clean_scoped_docker
+    fi
     compose --profile node --profile objectstore down -v >/dev/null 2>&1 || true
+    if [ "$TARGET" = docker ] && [ "${E2E_KEEP_INSTANCES:-}" != 1 ]; then
+      # 策略卷在代理删除之后才能删除（compose down -v 时可能仍被占用）。
+      docker volume rm "${PROJECT}-egress" >/dev/null 2>&1 || true
+      clean_host_firewall
+    fi
     # 失败时实例可能残留。只在 CI 或显式同意时清理本机全部 OpenGent 实例，避免误删 make dev 环境中的实例。
     if [ "${CI:-}" = true ] || [ "${E2E_CLEAN_INSTANCES:-}" = 1 ]; then
       docker ps -aq --filter label=opengent.managed=true | xargs -r docker rm -f >/dev/null 2>&1 || true
@@ -199,7 +234,7 @@ cleanup() {
       docker network ls --format '{{.Name}}' | grep -E '^(og-(tnt_|ins_.*-net$)|opengent-egress-out$)' | xargs -r docker network rm >/dev/null 2>&1 || true
       docker volume rm "${PROJECT}-egress" >/dev/null 2>&1 || true
       # Node Agent 安装的宿主机侧防火墙表。
-      docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft opengent/node:local delete table inet opengent >/dev/null 2>&1 || true
+      docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft "opengent/node:$IMAGE_TAG" delete table inet opengent >/dev/null 2>&1 || true
     fi
   fi
   rm -rf "$WORK"
@@ -233,14 +268,19 @@ cp deploy/compose/.env.example "$ENV_FILE"
     # 模型凭据默认经 Gateway 代换（D-057），实例经出站代理访问代换端点。
     echo "OPENGENT_CREDENTIAL_PUBLIC_ADDR=$SUBNET_PREFIX.11:8446"
   else
-    echo "OPENGENT_ENROLL_PUBLIC_ADDR=127.0.0.1:${E2E_ENROLL_PORT:-8443}"
     echo "OPENGENT_HUB_PUBLIC_ADDR=127.0.0.1:${E2E_HUB_PORT:-8444}"
     if [ -n "$CREDENTIAL_HOST" ]; then
-      # 真实 Runtime 的回合经代换端点（见上）；T3 替身的检查不调用模型，保持直接注入。
+      # 真实 Runtime 的实例经出站代理兑换实例证书、经代换端点调用模型（见上）；T3 替身的检查不调用模型，保持直接注入。
+      echo "OPENGENT_ENROLL_PUBLIC_ADDR=$CREDENTIAL_HOST:${E2E_ENROLL_PORT:-8443}"
+      echo "OPENGENT_ENROLL_BIND=$CREDENTIAL_HOST"
       echo "OPENGENT_CREDENTIAL_PUBLIC_ADDR=$CREDENTIAL_HOST:${E2E_CREDENTIAL_PORT:-8446}"
       echo "OPENGENT_CREDENTIAL_BIND=$CREDENTIAL_HOST"
+    else
+      echo "OPENGENT_ENROLL_PUBLIC_ADDR=127.0.0.1:${E2E_ENROLL_PORT:-8443}"
     fi
   fi
+  # Docker 目标的 Node Agent 只接管本项目的实例网络与出站代理（opengent.scope），结束时按这个标签清理（clean_scoped_docker）。
+  echo "OPENGENT_NODE_SCOPE=$PROJECT"
   if [ "${E2E_M2:-}" = 1 ] || [ "${E2E_OBJECTSTORE:-}" = 1 ]; then
     # 快照经预签名 URL 在实例中直接上传 / 下载：对象存储使用 Compose 网络中的固定地址（K8s 集群可直接访问）。
     if [ -n "$PLATFORM_HOST" ]; then

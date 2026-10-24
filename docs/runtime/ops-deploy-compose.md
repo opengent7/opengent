@@ -1,8 +1,8 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-24（`E2E_MODEL_GATEWAY` 在 Docker 目标上可用：凭据代换端点发布在默认网桥网关上，`OPENGENT_CREDENTIAL_BIND`；`make runtime-image` 的 `RUNTIME_BUILD_ARGS` 与本机代理）。此前 2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
-> 关联代码：deploy/compose/、server/internal/registry/、server/internal/service/registry.go、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、runtime/Dockerfile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
+> 最后核对：2026-10-24（Docker 目标真实 Runtime 的注册服务也发布在默认网桥网关上，`OPENGENT_ENROLL_BIND`；Node Agent 作用域标签 `OPENGENT_NODE_SCOPE`，e2e 结束时默认按标签清理实例、出站代理、策略卷与 nftables 表（`E2E_KEEP_INSTANCES=1` 保留）；OrbStack 上 `kubectl exec` 需去掉代理环境变量。同日 `E2E_MODEL_GATEWAY` 在 Docker 目标上可用：凭据代换端点发布在默认网桥网关上，`OPENGENT_CREDENTIAL_BIND`；`make runtime-image` 的 `RUNTIME_BUILD_ARGS` 与本机代理）。此前 2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
+> 关联代码：deploy/compose/、server/internal/provider/docker/docker.go、server/internal/registry/、server/internal/service/registry.go、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、runtime/Dockerfile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
 
@@ -201,7 +201,7 @@ M5 检查（B4、R9）：与 `E2E_M3=1` 一起设置 `E2E_M5=1` 时，在成员 
 
 `E2E_RUNTIME_FEATURES=trusted_issuer` 登记 Runtime 时声明受信签发方（镜像中的 t3 须包含该能力），此时检查要求两次连接得到的都是平台签发的连接断言，否则要求是 og-init 的配对凭据。准备阶段以带原因的强制方式把本次 Runtime 设为默认（验证门禁，M5 V3）。用例实现和本地静态检查不代表真实 Runtime、真实模型、桌面端或 E1 的完整验收已经完成。
 
-模型网关验收（M6 L）：`E2E_MODEL_GATEWAY=1` 需要真实 `E2E_RUNTIME_IMAGE` 与 `E2E_MODEL_PROVIDERS`，Compose 的 `OPENGENT_MODEL_GATEWAY__ENABLED=true` 同时打开控制面与 Gateway 的 `model_gateway.enabled`；`OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER` 控制面默认为 `1h`，必须至少为 `5m`。`/p/` 与 `/m/` 都经凭据代换端点（Gateway 8446），没有 `OPENGENT_CREDENTIAL_PUBLIC_ADDR` 时实例直接拿到真实 Key、两条路径都不会经过它，所以脚本按目标设置可达的地址：K8s 用 Compose 网络中 gateway 的容器地址，设了 `E2E_K8S_PLATFORM_HOST`（SSH、OpenSandbox 或 Linux 上的 K8s）时用该地址；Docker 目标（使用 `E2E_RUNTIME_IMAGE` 时）的实例经节点出站代理访问端点，而代理在自己的网桥上、访问不到 Compose 网络与宿主机回环，脚本把代换端口单独发布在宿主机默认网桥的网关地址上（`OPENGENT_CREDENTIAL_BIND`，与对象存储相同），公开地址为 `<网关>:<E2E_CREDENTIAL_PORT>`，平台为所有实例隐式放行它。`E2E_NODE_EXTERNAL=1`（节点在别处）时这个地址对外部节点不可达，必须同时设置 `E2E_K8S_PLATFORM_HOST`，否则脚本在启动平台前报错退出。用例 `member-model-gateway.spec.ts` 只单独运行，不需要 `E2E_M3`，步骤如下：
+模型网关验收（M6 L）：`E2E_MODEL_GATEWAY=1` 需要真实 `E2E_RUNTIME_IMAGE` 与 `E2E_MODEL_PROVIDERS`，Compose 的 `OPENGENT_MODEL_GATEWAY__ENABLED=true` 同时打开控制面与 Gateway 的 `model_gateway.enabled`；`OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER` 控制面默认为 `1h`，必须至少为 `5m`。`/p/` 与 `/m/` 都经凭据代换端点（Gateway 8446），没有 `OPENGENT_CREDENTIAL_PUBLIC_ADDR` 时实例直接拿到真实 Key、两条路径都不会经过它，所以脚本按目标设置可达的地址：K8s 用 Compose 网络中 gateway 的容器地址，设了 `E2E_K8S_PLATFORM_HOST`（SSH、OpenSandbox 或 Linux 上的 K8s）时用该地址；Docker 目标（使用 `E2E_RUNTIME_IMAGE` 时）的实例经节点出站代理访问端点，而代理在自己的网桥上、访问不到 Compose 网络与宿主机回环，脚本把代换端口单独发布在宿主机默认网桥的网关地址上（`OPENGENT_CREDENTIAL_BIND`，与对象存储相同），公开地址为 `<网关>:<E2E_CREDENTIAL_PORT>`，平台为所有实例隐式放行它。实例使用代换端点之前要先在注册服务（server 8443）兑换实例证书，注册地址同样不能是回环（代理会以 403 拒绝 `CONNECT 127.0.0.1:<E2E_ENROLL_PORT>`，实例随后以 `RUNTIME_NOT_READY`“model credential substitution did not become ready in time”失败），所以同样条件下注册端口也发布在该网关地址上（`OPENGENT_ENROLL_BIND`），`OPENGENT_ENROLL_PUBLIC_ADDR` 为 `<网关>:<E2E_ENROLL_PORT>`，平台同样隐式放行；宿主机网络中的 Node Agent 也经这个地址注册。实例在 Docker 目标上需要的平台地址只有这两个（Tunnel Hub 只用于沙箱目标的实例主动隧道）。`E2E_NODE_EXTERNAL=1`（节点在别处）时这个地址对外部节点不可达，必须同时设置 `E2E_K8S_PLATFORM_HOST`，否则脚本在启动平台前报错退出。用例 `member-model-gateway.spec.ts` 只单独运行，不需要 `E2E_M3`，步骤如下：
 
 1. 租户策略 `instance_model_gateway` 关闭时，新实例用 OpenAI 类型的供应商（没有时用第一个供应商）完成一个回合，请求经 `/p/`。
 2. 租户管理员用同一供应商配置建立自有连接。上游地址就是供应商的 `base_url`，以 `/v1` 结尾也可以。随后依次建立 API Key 账户、模型目录条目，以及只允许本项目的路由组，并发布路由组。
@@ -218,6 +218,10 @@ M5 检查（B4、R9）：与 `E2E_M3=1` 一起设置 `E2E_M5=1` 时，在成员 
 - 两条路径的租户、项目、成员与 `target_scope=tenant` 都正确。
 
 最后在 `llm_usage_*` 表的导出、全库数据导出和 server / gateway 日志中查找提示词与回答里的随机标记，要求出现 0 次。输出只有计数与布尔值。
+
+Docker 目标的清理：脚本让 Node Agent 以 `OPENGENT_NODE_SCOPE=<Compose 项目>` 运行，它创建的实例容器、卷、实例网络与 `opengent-egress` 代理都带 `opengent.scope` 标签；出站代理只接入同一标签的实例网络，主机上其他项目（例如 `make dev` 或此前的运行）遗留的 `og-ins_*-net` 不会被接入，读另一个策略卷的旧代理会被替换（宿主机防火墙的默认拒绝与应急停止仍覆盖全部托管网络）。结束时（不设 `E2E_KEEP=1`）默认先停 Node Agent，再删除带本项目标签的容器、网络与卷，`compose down -v` 之后删除策略卷 `<项目>-egress`；主机上已经没有任何托管实例网络时再删除 nftables 表 `inet opengent`（与 Node Agent 自己的规则相同，否则保留并提示）。排障时设 `E2E_KEEP_INSTANCES=1` 保留这些资源。`CI=true` 或 `E2E_CLEAN_INSTANCES=1` 仍会删除主机上全部 OpenGent 实例（不分项目）。
+
+本机验收备注：OrbStack 的 Kubernetes 上 `kubectl exec` / `kubectl port-forward` 在 shell 设置了代理环境变量（`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 及小写形式，例如指向本机 6152 的代理）时返回 502，去掉这些变量再执行，例如 `env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy kubectl --context orbstack exec …`；`kubectl get` 等普通 API 请求不受影响。
 
 休眠 / 唤醒耗时（G5）：`E2E_BENCH=20` 在验证之后测量每种触发方式（经 Gateway 访问唤醒、`:wake`）各 20 次，并输出 P50 / P95 与阶段拆分（排队、启动到就绪、Runtime 首个响应）。用真实 Runtime 镜像测量时加上 `E2E_RUNTIME_IMAGE=opengent/runtime:<版本>`（`make runtime-image` 构建）与 `E2E_BENCH_PATH=/`，此时跳过依赖替身的验证。测试主机验收（M1b E2）：同时设置 `E2E_RUNTIME_IMAGE` 与 `E2E_ACCEPT=1`，在真实镜像的实例中检查 git、npm、PyPI、Go 模块代理、Debian 源与模型供应商可达，白名单外域名、直连 IP 与元数据地址不可达；`E2E_STATE_FILE`（与 `E2E_KEEP=1` 一起）保留状态文件，之后可对同一环境运行 `E2E_BASE_URL=… OPENGENT_E2E_STATE=… pnpm -C admin-web e2e:live`。其他选项：`E2E_HTTP_PORT`（8080 被占用时）、`E2E_REGISTRY_PORT`（5000 被占用时，例如 macOS 的 AirPlay 接收器）、`E2E_OGCTL`（主机上没有 Go 时使用预先编译的 ogctl），见脚本头部。
 

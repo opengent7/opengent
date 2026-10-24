@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
@@ -595,5 +597,162 @@ func TestEgressImageUpgradeFailureRequiresNetworkReconciliationRetry(t *testing.
 	}
 	if p.egressReconciled {
 		t.Fatal("failed upgrade kept stale reconciled state")
+	}
+}
+
+// TestScopedEgressReplacesAnotherDeploymentsProxyAndSkipsItsNetworks: a node with a Scope (an e2e Compose project on
+// a host that also ran another deployment) replaces a proxy that reads another policy volume even with the same image,
+// labels what it creates with the Scope, and connects the proxy only to its own Scope's instance networks.
+func TestScopedEgressReplacesAnotherDeploymentsProxyAndSkipsItsNetworks(t *testing.T) {
+	var events []string
+	var createdLabels map[string]string
+	var createdMount string
+	writeJSON := func(w http.ResponseWriter, status int, body string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		switch {
+		case r.Method == http.MethodGet && path == "/containers/opengent-egress/json":
+			events = append(events, "inspect-container")
+			// the same image, but the other deployment's proxy: no scope, its own policy volume
+			writeJSON(w, http.StatusOK, `{"Id":"old-id","Config":{"Image":"example.com/opengent-egress:1","Labels":{"opengent.managed":"true","opengent.egress":"true"}},`+
+				`"Mounts":[{"Type":"volume","Name":"opengent-egress","Destination":"/etc/opengent-egress"}],"State":{"Running":true},"NetworkSettings":{"Networks":{}}}`)
+		case r.Method == http.MethodGet && path == "/networks":
+			events = append(events, "list-networks")
+			writeJSON(w, http.StatusOK, `[
+				{"Name":"og-ins_mine-net","Id":"net-mine","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_mine","opengent.tenant_id":"tnt_a","opengent.scope":"opengent-e2e"}},
+				{"Name":"og-ins_dev-net","Id":"net-dev","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_dev","opengent.tenant_id":"tnt_b"}},
+				{"Name":"og-ins_other-net","Id":"net-other","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_other","opengent.tenant_id":"tnt_c","opengent.scope":"other-e2e"}}
+			]`)
+		case r.Method == http.MethodGet && path == "/networks/net-mine":
+			writeJSON(w, http.StatusOK, `{"Name":"og-ins_mine-net","Id":"net-mine","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_mine",`+
+				`"opengent.tenant_id":"tnt_a","opengent.scope":"opengent-e2e"},"IPAM":{"Config":[{"Subnet":"10.215.0.0/28"}]}}`)
+		case r.Method == http.MethodGet && path == "/networks/net-dev":
+			writeJSON(w, http.StatusOK, `{"Name":"og-ins_dev-net","Id":"net-dev","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_dev",`+
+				`"opengent.tenant_id":"tnt_b"},"IPAM":{"Config":[{"Subnet":"10.215.0.16/28"}]}}`)
+		case r.Method == http.MethodGet && path == "/networks/net-other":
+			writeJSON(w, http.StatusOK, `{"Name":"og-ins_other-net","Id":"net-other","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_other",`+
+				`"opengent.tenant_id":"tnt_c","opengent.scope":"other-e2e"},"IPAM":{"Config":[{"Subnet":"10.215.0.32/28"}]}}`)
+		case r.Method == http.MethodGet && path == "/networks/opengent-egress-out":
+			writeJSON(w, http.StatusOK, `{"Name":"opengent-egress-out","Id":"out","Labels":{"opengent.managed":"true","opengent.egress":"true"}}`)
+		case r.Method == http.MethodGet && path == "/images/example.com/opengent-egress:1/json":
+			writeJSON(w, http.StatusOK, `{}`)
+		case r.Method == http.MethodDelete && path == "/containers/opengent-egress":
+			events = append(events, "remove-old-container")
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && path == "/containers/create":
+			var req struct {
+				Labels     map[string]string `json:"Labels"`
+				HostConfig struct {
+					Mounts []struct {
+						Source string `json:"Source"`
+					} `json:"Mounts"`
+				} `json:"HostConfig"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			createdLabels = req.Labels
+			if len(req.HostConfig.Mounts) == 1 {
+				createdMount = req.HostConfig.Mounts[0].Source
+			}
+			events = append(events, "create-new-container")
+			writeJSON(w, http.StatusCreated, `{"Id":"new-id","Warnings":[]}`)
+		case r.Method == http.MethodPost && strings.HasPrefix(path, "/networks/og-ins_") && strings.HasSuffix(path, "/connect"):
+			events = append(events, "connect-"+strings.TrimSuffix(strings.TrimPrefix(path, "/networks/"), "/connect"))
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodPost && path == "/containers/opengent-egress/start":
+			events = append(events, "start-new-container")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			writeJSON(w, http.StatusNotFound, `{"message":"unexpected request"}`)
+		}
+	})
+	p := testProvider(t, h, Options{Scope: "opengent-e2e", Egress: &EgressOptions{
+		Image: "example.com/opengent-egress:1", PolicyDir: "/var/lib/opengent-egress", PolicyVolume: "opengent-e2e-egress",
+	}})
+	if err := p.ensureEgressContainer(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := "[inspect-container list-networks remove-old-container create-new-container connect-og-ins_mine-net start-new-container]"
+	if got := fmt.Sprint(events); got != want {
+		t.Fatalf("Docker operations:\n got %s\nwant %s", got, want)
+	}
+	if createdLabels[LabelScope] != "opengent-e2e" || createdMount != "opengent-e2e-egress" {
+		t.Fatalf("new proxy labels %v, policy mount %q", createdLabels, createdMount)
+	}
+}
+
+func TestEgressContainerCurrent(t *testing.T) {
+	inspect := func(labels map[string]string, mounts ...container.MountPoint) container.InspectResponse {
+		return container.InspectResponse{Config: &container.Config{Labels: labels}, Mounts: mounts}
+	}
+	vol := func(name string) container.MountPoint {
+		return container.MountPoint{Type: mount.TypeVolume, Name: name, Destination: egressPolicyTarget}
+	}
+	bind := container.MountPoint{Type: mount.TypeBind, Source: "/var/lib/opengent-egress", Destination: egressPolicyTarget}
+	unscoped := map[string]string{LabelManaged: "true", LabelEgress: "true"}
+	scoped := map[string]string{LabelManaged: "true", LabelEgress: "true", LabelScope: "opengent-e2e"}
+	for _, c := range []struct {
+		name   string
+		opts   Options
+		insp   container.InspectResponse
+		expect bool
+	}{
+		{"unscoped volume", Options{Egress: &EgressOptions{PolicyVolume: "opengent-egress"}}, inspect(unscoped, vol("opengent-egress")), true},
+		{"unscoped bind", Options{Egress: &EgressOptions{PolicyDir: "/var/lib/opengent-egress"}}, inspect(unscoped, bind), true},
+		{"another volume", Options{Egress: &EgressOptions{PolicyVolume: "opengent-e2e-egress"}}, inspect(unscoped, vol("opengent-egress")), false},
+		{"scoped proxy for an unscoped node", Options{Egress: &EgressOptions{PolicyVolume: "opengent-egress"}}, inspect(scoped, vol("opengent-egress")), false},
+		{"unscoped proxy for a scoped node", Options{Scope: "opengent-e2e", Egress: &EgressOptions{PolicyVolume: "opengent-egress"}}, inspect(unscoped, vol("opengent-egress")), false},
+		{"scoped", Options{Scope: "opengent-e2e", Egress: &EgressOptions{PolicyVolume: "opengent-e2e-egress"}}, inspect(scoped, vol("opengent-e2e-egress")), true},
+		{"no policy mount", Options{Egress: &EgressOptions{PolicyVolume: "opengent-egress"}}, inspect(unscoped), false},
+		{"created mount config wins", Options{Egress: &EgressOptions{PolicyDir: "/var/lib/opengent-egress"}}, container.InspectResponse{
+			Config:     &container.Config{Labels: unscoped},
+			HostConfig: &container.HostConfig{Mounts: []mount.Mount{{Type: mount.TypeBind, Source: "/var/lib/opengent-egress", Target: egressPolicyTarget}}},
+			// a runtime path the daemon reports differently (e.g. through a VM share) doesn't make it stale
+			Mounts: []container.MountPoint{{Type: mount.TypeBind, Source: "/host_mnt/var/lib/opengent-egress", Destination: egressPolicyTarget}},
+		}, true},
+		{"created with another volume", Options{Egress: &EgressOptions{PolicyVolume: "opengent-e2e-egress"}}, container.InspectResponse{
+			Config:     &container.Config{Labels: unscoped},
+			HostConfig: &container.HostConfig{Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: "opengent-egress", Target: egressPolicyTarget}}},
+		}, false},
+	} {
+		p := &Provider{opts: c.opts}
+		if got := p.egressContainerCurrent(c.insp); got != c.expect {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+func TestScopedListAndUsageSkipOtherScopes(t *testing.T) {
+	var inspected []string
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		switch {
+		case r.Method == http.MethodGet && path == "/containers/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[
+				{"Id":"mine","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_mine","opengent.scope":"opengent-e2e"}},
+				{"Id":"dev","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_dev"}}
+			]`))
+		case r.Method == http.MethodGet && path == "/containers/mine/json":
+			inspected = append(inspected, "mine")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"HostConfig":{"NanoCpus":500000000,"Memory":1048576}}`))
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{Scope: "opengent-e2e"})
+	list, err := p.List(context.Background())
+	if err != nil || len(list) != 1 || list[0].InstanceID != "ins_mine" {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	if _, _, running, err := p.RunningUsage(context.Background()); err != nil || running != 1 || fmt.Sprint(inspected) != "[mine]" {
+		t.Fatalf("RunningUsage running=%d inspected=%v err=%v", running, inspected, err)
 	}
 }

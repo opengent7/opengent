@@ -47,6 +47,9 @@ const (
 	LabelTenant   = "opengent.tenant_id"
 	// LabelSpecHash 是生成容器时的规格摘要；规格变化时重建容器（保留卷）。
 	LabelSpecHash = "opengent.spec_hash"
+	// LabelScope 是 Options.Scope：同一台主机上先后运行的不同部署（例如本机开发环境与端到端测试的 Compose 项目）各自的
+	// 资源。未设置 Scope 时不写这个标签，没有该标签的资源属于空 Scope（与引入它之前相同）。
+	LabelScope = "opengent.scope"
 )
 
 // 实例状态（节点观测，与 proto InstanceStatus.state 一致）。
@@ -156,6 +159,10 @@ type Options struct {
 	// Egress 非空时启用出站代理（需求文档 §8.6.7；M1b N2）：每个实例一个隔离网络，实例只能经本节点的出站代理访问外网。
 	// 为空时为本地开发的开放模式（租户网络可以直接出站），生产模式下 Node Agent 拒绝以开放模式启动。
 	Egress *EgressOptions
+	// Scope 非空时写在本 Provider 创建的实例容器、卷、网络与出站代理上（LabelScope）；出站代理只接入同一 Scope 的实例网络，
+	// 实例列表与已分配量也只算同一 Scope 的实例。用于同一主机上先后运行的不同部署（例如端到端测试的 Compose 项目）互不
+	// 接管对方遗留的资源。宿主机防火墙的默认拒绝与应急停止仍覆盖全部托管网络（安全兜底不按 Scope 缩小）。
+	Scope string
 }
 
 // EgressOptions 是出站代理的配置。
@@ -345,9 +352,9 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 		env = append(env, k+"="+v)
 	}
 	sort.Strings(env)
-	labels := map[string]string{
+	labels := p.scoped(map[string]string{
 		LabelManaged: "true", LabelInstance: spec.InstanceID, LabelTenant: spec.TenantID, LabelSpecHash: hash,
-	}
+	})
 	pids := p.opts.PidsLimit
 	restartPolicy := container.RestartPolicy{Name: container.RestartPolicyUnlessStopped}
 	var sysctls map[string]string
@@ -421,7 +428,7 @@ func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID strin
 	if err := p.requireRoutedGatewayPriority(); err != nil {
 		return netip.Addr{}, err
 	}
-	labels := map[string]string{LabelManaged: "true", LabelTenant: tenantID}
+	labels := p.scoped(map[string]string{LabelManaged: "true", LabelTenant: tenantID})
 	opts := managedBridgeNetworkOptions(labels)
 	key, bits := tenantID, tenantSubnetBits
 	if p.opts.Egress != nil {
@@ -607,7 +614,7 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 		gatewayPriorityReady = egressGatewayPriorityReady(insp.Container.NetworkSettings.Networks)
 	}
 	switch {
-	case err == nil && insp.Container.Config.Image == e.Image && gatewayPriorityReady:
+	case err == nil && insp.Container.Config.Image == e.Image && gatewayPriorityReady && p.egressContainerCurrent(insp.Container):
 		if !p.egressReconciled {
 			networks, err := p.managedEgressNetworks(ctx)
 			if err != nil {
@@ -626,7 +633,7 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 		}
 		return nil
 	case err == nil:
-		// 镜像不同，下面在所有前置资源准备完成后替换。
+		// 镜像、策略挂载或 Scope 不同（例如同一主机上另一个部署留下的代理），下面在所有前置资源准备完成后替换。
 	case !errdefs.IsNotFound(err):
 		return fmt.Errorf("inspect %s: %w", egressContainer, err)
 	}
@@ -648,16 +655,16 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 			return fmt.Errorf("remove outdated %s: %w", egressContainer, err)
 		}
 	}
-	policyMount := mount.Mount{Type: mount.TypeBind, Source: e.PolicyDir, Target: "/etc/opengent-egress", ReadOnly: true}
+	policyMount := mount.Mount{Type: mount.TypeBind, Source: e.PolicyDir, Target: egressPolicyTarget, ReadOnly: true}
 	if e.PolicyVolume != "" {
-		policyMount = mount.Mount{Type: mount.TypeVolume, Source: e.PolicyVolume, Target: "/etc/opengent-egress", ReadOnly: true}
+		policyMount = mount.Mount{Type: mount.TypeVolume, Source: e.PolicyVolume, Target: egressPolicyTarget, ReadOnly: true}
 	}
 	_, err = p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: egressContainer,
 		Config: &container.Config{
 			Image:  e.Image,
 			Cmd:    []string{"run", "--proxy-ip", "auto", "--policy-file", "/etc/opengent-egress/policy.json"},
-			Labels: map[string]string{LabelManaged: "true", LabelEgress: "true"},
+			Labels: p.scoped(map[string]string{LabelManaged: "true", LabelEgress: "true"}),
 		},
 		HostConfig: &container.HostConfig{
 			RestartPolicy:  container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
@@ -679,7 +686,7 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 			return fmt.Errorf("inspect conflicting %s: %w", egressContainer, inspectErr)
 		}
 		if conflict.Container.Config.Labels[LabelManaged] != "true" || conflict.Container.Config.Labels[LabelEgress] != "true" ||
-			conflict.Container.Config.Image != e.Image {
+			conflict.Container.Config.Image != e.Image || !p.egressContainerCurrent(conflict.Container) {
 			return fmt.Errorf("container %s was replaced by an unexpected container", egressContainer)
 		}
 	}
@@ -691,6 +698,40 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 		return fmt.Errorf("start %s: %w", egressContainer, err)
 	}
 	return nil
+}
+
+// egressPolicyTarget 是出站代理容器内策略目录的挂载点。
+const egressPolicyTarget = "/etc/opengent-egress"
+
+// egressContainerCurrent 报告已有的出站代理是否按本 Provider 的配置创建：同一 Scope、同一策略来源（卷名或宿主机目录）。
+// 同一主机上另一个部署留下的代理（例如端到端测试与本机开发环境各用自己的策略卷）读的是别的策略文件，必须替换。
+func (p *Provider) egressContainerCurrent(c container.InspectResponse) bool {
+	if c.Config == nil || !p.inScope(c.Config.Labels) || p.opts.Egress == nil {
+		return false
+	}
+	e := p.opts.Egress
+	want := mount.Mount{Type: mount.TypeBind, Source: e.PolicyDir}
+	if e.PolicyVolume != "" {
+		want = mount.Mount{Type: mount.TypeVolume, Source: e.PolicyVolume}
+	}
+	// 先看创建时的配置（原样返回，本 Provider 创建的代理总能匹配，不会反复重建），再看运行时的挂载（其他方式创建的代理）。
+	if c.HostConfig != nil {
+		for _, m := range c.HostConfig.Mounts {
+			if m.Target == egressPolicyTarget {
+				return m.Type == want.Type && m.Source == want.Source
+			}
+		}
+	}
+	for _, m := range c.Mounts {
+		if m.Destination != egressPolicyTarget {
+			continue
+		}
+		if want.Type == mount.TypeVolume {
+			return m.Type == mount.TypeVolume && m.Name == want.Source
+		}
+		return m.Type == mount.TypeBind && m.Source == want.Source
+	}
+	return false
 }
 
 type egressNetwork struct {
@@ -705,6 +746,8 @@ type managedInstanceNetwork struct {
 	subnet     netip.Prefix
 	internal   bool
 	hasIPv6    bool
+	// scope 是网络的 LabelScope（没有时为空）。
+	scope string
 }
 
 func instanceIPv4Subnet(configs []network.IPAMConfig) (netip.Prefix, bool, error) {
@@ -765,6 +808,7 @@ func (p *Provider) managedInstanceNetworks(ctx context.Context) ([]managedInstan
 		}
 		networks = append(networks, managedInstanceNetwork{
 			name: item.Name, instanceID: instanceID, tenantID: tenantID, subnet: subnet, internal: insp.Network.Internal, hasIPv6: hasIPv6,
+			scope: insp.Network.Labels[LabelScope],
 		})
 	}
 	sort.Slice(networks, func(i, j int) bool { return networks[i].name < networks[j].name })
@@ -796,6 +840,19 @@ func (p *Provider) RoutedEgressSubnets(ctx context.Context) ([]netip.Prefix, err
 	return slices.Compact(subnets), nil
 }
 
+// inScope 报告带 labels 的资源是否属于本 Provider 的 Scope（没有 LabelScope 的资源属于空 Scope）。
+func (p *Provider) inScope(labels map[string]string) bool {
+	return labels[LabelScope] == p.opts.Scope
+}
+
+// scoped 在 labels 上写入 Scope（未设置 Scope 时不写），返回 labels。
+func (p *Provider) scoped(labels map[string]string) map[string]string {
+	if p.opts.Scope != "" {
+		labels[LabelScope] = p.opts.Scope
+	}
+	return labels
+}
+
 // managedEgressNetworks 返回由当前 Provider 创建的实例网络及代理固定地址。严格检查标签、名称与 IPAM，
 // 避免在代理重建时接入同名但不属于 OpenGent 的网络。
 func (p *Provider) managedEgressNetworks(ctx context.Context) ([]egressNetwork, error) {
@@ -805,11 +862,16 @@ func (p *Provider) managedEgressNetworks(ctx context.Context) ([]egressNetwork, 
 	}
 	networks := make([]egressNetwork, 0, len(managed))
 	for _, network := range managed {
+		// 安全检查覆盖全部托管网络（不按 Scope 缩小）
 		if (p.opts.Egress == nil || !p.opts.Egress.Routed) && !network.internal {
 			return nil, fmt.Errorf("managed instance network %s has an external route; enable the nftables host firewall before starting the node", network.name)
 		}
 		if !network.internal && network.hasIPv6 {
 			return nil, fmt.Errorf("managed routed instance network %s has IPv6 enabled; stop the instance and recreate its network", network.name)
+		}
+		if network.scope != p.opts.Scope {
+			// 另一个部署（Scope）的实例网络：不接入本节点的代理（宿主机防火墙仍按全部托管网络默认拒绝）
+			continue
 		}
 		networks = append(networks, egressNetwork{
 			name: network.name,
@@ -970,7 +1032,7 @@ func (p *Provider) ensureVolume(ctx context.Context, name string, spec Spec) err
 		return fmt.Errorf("inspect volume %s: %w", name, err)
 	}
 	_, err := p.cli.VolumeCreate(ctx, client.VolumeCreateOptions{
-		Name: name, Labels: map[string]string{LabelManaged: "true", LabelInstance: spec.InstanceID, LabelTenant: spec.TenantID},
+		Name: name, Labels: p.scoped(map[string]string{LabelManaged: "true", LabelInstance: spec.InstanceID, LabelTenant: spec.TenantID}),
 	})
 	if err != nil {
 		return fmt.Errorf("create volume %s: %w", name, err)
@@ -1184,7 +1246,7 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 	out := make([]Status, 0, len(res.Items))
 	for _, c := range res.Items {
 		id := c.Labels[LabelInstance]
-		if id == "" {
+		if id == "" || !p.inScope(c.Labels) {
 			continue
 		}
 		st := StateStopped
@@ -1261,7 +1323,7 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 		return 0, 0, 0, fmt.Errorf("list containers: %w", err)
 	}
 	for _, c := range res.Items {
-		if c.Labels[LabelManaged] != "true" || c.Labels[LabelInstance] == "" {
+		if c.Labels[LabelManaged] != "true" || c.Labels[LabelInstance] == "" || !p.inScope(c.Labels) {
 			continue
 		}
 		insp, err := p.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})

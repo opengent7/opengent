@@ -1,7 +1,7 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-10-21（阶段 1 route PR；此前同日 native / translate PR 与首个 PR：契约、wire、meter）
+> 最后核对：2026-10-24（`translate/effort.go`；此前 2026-10-21 阶段 1 route PR；此前同日 native / translate PR 与首个 PR：契约、wire、meter）
 > 关联代码：server/internal/modelgateway/
 
 `server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/design/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单见 D-076。
@@ -42,6 +42,6 @@
 | `translate/session.go` | `internal/gateway/gateway.go` 的 `conversationID` | 只返回第一条用户消息的 SHA-256 摘要；解析失败返回空串，不对整个正文求哈希；去掉 Gemini |
 | `native/compat.go` | `internal/gateway/gateway.go` 的 `withFields` | 只做 §6.3.2 列出的 `model` 改写；新写 Chat 流式补 `stream_options.include_usage` |
 
-新写（不含上游代码）：根包 `plugin.go` / `errors.go`（`og-model-gateway-plugin-v1` 契约）、`meter/request.go`（`ReadRequestMeta`）、`native/errors.go`（上游错误分类与 `WriteError`）、`wire/wire_test.go`、`meter/meter_test.go`、`translate/translate_test.go`、`native/native_test.go`、`route/route_test.go`、`translate/session_test.go`、`testdata/*.sse`（无真实凭据的夹具，白名单之外的内容带 `SECRET_` 标记）。
+新写（不含上游代码）：根包 `plugin.go` / `errors.go`（`og-model-gateway-plugin-v1` 契约）、`meter/request.go`（`ReadRequestMeta`）、`native/errors.go`（上游错误分类与 `WriteError`）、`wire/wire_test.go`、`meter/meter_test.go`、`translate/translate_test.go`、`native/native_test.go`、`route/route_test.go`、`translate/session_test.go`、`translate/effort.go` / `translate/effort_test.go`（按模型家族限定推理强度，`buildAnthropic` / `buildChat` / `buildResponses` 经它取值，替换上游的 `noXhigh` 与按模型转发原值）、`testdata/*.sse`（无真实凭据的夹具，白名单之外的内容带 `SECRET_` 标记）。
 
 迁入的每个文件头都注明上游路径与提交号。同步上游时按本表逐文件比对，不整包覆盖。

@@ -121,6 +121,10 @@ spec:
             - name: relay-metrics
               containerPort: {{ .Values.gateway.relay.metricsPort | int }}
             {{- end }}
+            {{- if and .Values.modelGateway.enabled (gt (int .Values.modelGateway.metricsPort) 0) }}
+            - name: mg-metrics
+              containerPort: {{ .Values.modelGateway.metricsPort | int }}
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /healthz
