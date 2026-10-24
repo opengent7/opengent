@@ -2296,6 +2296,18 @@ func (r *ModelGatewayPluginsResource) ListPlatform(ctx context.Context, reqEdito
 	return resp.JSON200, nil
 }
 
+// SetTenantDefault 调用 setModelGatewayPluginTenantDefault（POST /platform/model-gateway/plugins/{plugin}:set-tenant-default）。
+func (r *ModelGatewayPluginsResource) SetTenantDefault(ctx context.Context, plugin gen.ModelGatewayPluginPath, body gen.SetModelGatewayPluginTenantDefaultJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPlatformPlugin, error) {
+	resp, err := r.c.raw.SetModelGatewayPluginTenantDefaultWithResponse(ctx, plugin, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ModelProvidersResource 是 ModelProviders 命名空间的接口。
 type ModelProvidersResource struct{ c *Client }
 
@@ -2604,6 +2616,18 @@ func (r *PlatformResource) GetImageBuildSettings(ctx context.Context, reqEditors
 	return resp.JSON200, nil
 }
 
+// GetModelGatewaySettings 调用 getModelGatewaySettings（GET /platform/model-gateway-settings）。
+func (r *PlatformResource) GetModelGatewaySettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewaySettings, error) {
+	resp, err := r.c.raw.GetModelGatewaySettingsWithResponse(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetRelaySettings 调用 getRelaySettings（GET /platform/relay-settings）。
 func (r *PlatformResource) GetRelaySettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.RelaySettings, error) {
 	resp, err := r.c.raw.GetRelaySettingsWithResponse(ctx, reqEditors...)
@@ -2754,6 +2778,18 @@ func (r *PlatformResource) RejectSignupRequest(ctx context.Context, signupReques
 // UpdateImageBuildSettings 调用 updateImageBuildSettings（PUT /platform/image-build-settings）。
 func (r *PlatformResource) UpdateImageBuildSettings(ctx context.Context, body gen.UpdateImageBuildSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ImageBuildSettings, error) {
 	resp, err := r.c.raw.UpdateImageBuildSettingsWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateModelGatewaySettings 调用 updateModelGatewaySettings（PATCH /platform/model-gateway-settings）。
+func (r *PlatformResource) UpdateModelGatewaySettings(ctx context.Context, body gen.UpdateModelGatewaySettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewaySettings, error) {
+	resp, err := r.c.raw.UpdateModelGatewaySettingsWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4256,6 +4292,7 @@ var operationTable = map[string]struct {
 	"getModelGatewayAccount":                 {"GET", "/model-gateway/providers/{provider}/accounts/{account}", false},
 	"getModelGatewayProvider":                {"GET", "/model-gateway/providers/{provider}", false},
 	"getModelGatewayProviderModelSync":       {"GET", "/model-gateway/providers/{provider}/model-sync", false},
+	"getModelGatewaySettings":                {"GET", "/platform/model-gateway-settings", false},
 	"getModelProvider":                       {"GET", "/model-providers/{provider}", false},
 	"getModelRouteGroup":                     {"GET", "/model-route-groups/{route_group}", false},
 	"getModelRouteGroupRevision":             {"GET", "/model-route-groups/{route_group}/revisions/{revision}", false},
@@ -4406,6 +4443,7 @@ var operationTable = map[string]struct {
 	"setLifecyclePolicy":                     {"PUT", "/lifecycle-policies/{level}/{scope_id}", true},
 	"setMemberQuota":                         {"PUT", "/tenants/{tenant}/members/{user}/quota", true},
 	"setMemberQuotaDefaults":                 {"PUT", "/quotas/member-defaults", true},
+	"setModelGatewayPluginTenantDefault":     {"POST", "/platform/model-gateway/plugins/{plugin}:set-tenant-default", true},
 	"setProjectQuota":                        {"PUT", "/projects/{project}/quota", true},
 	"setTargetK8sCredential":                 {"PUT", "/targets/{target}/k8s-credential", true},
 	"setTargetSandboxCredential":             {"PUT", "/targets/{target}/sandbox-credential", true},
@@ -4440,6 +4478,7 @@ var operationTable = map[string]struct {
 	"updateModelCatalogEntry":                {"PATCH", "/model-gateway/providers/{provider}/models/{model}", true},
 	"updateModelGatewayAccount":              {"PATCH", "/model-gateway/providers/{provider}/accounts/{account}", true},
 	"updateModelGatewayProvider":             {"PATCH", "/model-gateway/providers/{provider}", true},
+	"updateModelGatewaySettings":             {"PATCH", "/platform/model-gateway-settings", true},
 	"updateModelProvider":                    {"PATCH", "/model-providers/{provider}", true},
 	"updateModelRouteGroup":                  {"PATCH", "/model-route-groups/{route_group}", true},
 	"updatePlan":                             {"PATCH", "/plans/{plan}", true},

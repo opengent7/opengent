@@ -143,6 +143,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ $mg.enabled | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER
   value: {{ $mg.attemptUnknownAfter | toString | quote }}
+{{- $mismatch := $mg.pluginDigestMismatch | default "fail" }}
+{{- if not (has $mismatch (list "fail" "disable_plugin")) }}
+{{- fail "modelGateway.pluginDigestMismatch must be fail or disable_plugin" }}
+{{- end }}
+- name: OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH
+  value: {{ $mismatch | quote }}
 {{- if $mg.publicURL }}
 {{- if not $mg.enabled }}
 {{- fail "modelGateway.publicURL requires modelGateway.enabled" }}

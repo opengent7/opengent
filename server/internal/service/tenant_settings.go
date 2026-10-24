@@ -29,6 +29,30 @@ type SecurityPolicyOptions struct {
 	Switches RuntimeSwitchOptions
 	// SandboxUpgradeApply 是沙箱目标上 :upgrade 的生效方式（D-084，第 145 项），nil 保持当前值。
 	SandboxUpgradeApply *string
+	// ModelKeyIssuers 与 ModelKeyMemberLimit 是模型 API Key 的签发人范围与每人上限（D-084 第 151 项），nil 保持当前值。
+	ModelKeyIssuers     *string
+	ModelKeyMemberLimit *int
+}
+
+// applyModelKeySwitches 把设置了的签发人范围与每人上限覆盖到当前值上并校验，参数写入审计。
+func (o SecurityPolicyOptions) applyModelKeySwitches(cur domain.ModelKeySwitches, params map[string]any) (domain.ModelKeySwitches, error) {
+	out := cur
+	if o.ModelKeyIssuers != nil {
+		out.ModelVirtualKeyIssuers = *o.ModelKeyIssuers
+	}
+	if o.ModelKeyMemberLimit != nil {
+		if *o.ModelKeyMemberLimit < 1 {
+			// 0 means "the default" only in stored policies; an explicit value must be in range
+			return cur, invalidArgument("model_virtual_key_member_limit", fmt.Errorf("%w: model_virtual_key_member_limit must be between 1 and %d",
+				domain.ErrInvalidModelKeySwitch, domain.MaxVirtualKeyMemberLimit))
+		}
+		out.ModelVirtualKeyMemberLimit = *o.ModelKeyMemberLimit
+	}
+	if err := out.Validate(); err != nil {
+		return cur, invalidArgument(domain.ModelKeySwitchField(err), err)
+	}
+	params["model_virtual_key_issuers"], params["model_virtual_key_member_limit"] = out.ModelVirtualKeyIssuers, out.ModelVirtualKeyMemberLimit
+	return out, nil
 }
 
 // RuntimeSwitchOptions 是安全策略中实例与 Runtime 开关的可选项（domain.RuntimeSwitches），nil 表示保持当前值。
@@ -158,6 +182,9 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			return err
 		}
 		if p.SandboxSwitches, err = applySandboxSwitches(opt.SandboxUpgradeApply, cur.SandboxSwitches, params); err != nil {
+			return err
+		}
+		if p.ModelKeySwitches, err = opt.applyModelKeySwitches(cur.ModelKeySwitches, params); err != nil {
 			return err
 		}
 		if p.BreakGlassApproval != cur.BreakGlassApproval {

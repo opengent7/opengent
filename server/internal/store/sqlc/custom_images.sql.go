@@ -2661,7 +2661,7 @@ SET default_custom_image_id = CASE WHEN $1::boolean THEN $2::text
     standard_image_choice = coalesce($4, standard_image_choice),
     updated_at = now()
 WHERE tenant_id = $5 AND id = $6
-RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice
+RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers
 `
 
 type SetProjectImageSettingsParams struct {
@@ -2699,6 +2699,7 @@ func (q *Queries) SetProjectImageSettings(ctx context.Context, arg SetProjectIma
 		&i.DefaultCustomImageID,
 		&i.MemberImageChoice,
 		&i.StandardImageChoice,
+		&i.ModelKeyIssuers,
 	)
 	return i, err
 }

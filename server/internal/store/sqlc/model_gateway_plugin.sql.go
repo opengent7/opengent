@@ -12,7 +12,7 @@ import (
 )
 
 const getModelGatewayPlugin = `-- name: GetModelGatewayPlugin :one
-SELECT id, plugin_key, platform_status, updated_by, created_at, updated_at FROM model_gateway_plugins WHERE id = $1
+SELECT id, plugin_key, platform_status, updated_by, created_at, updated_at, tenant_default_status FROM model_gateway_plugins WHERE id = $1
 `
 
 func (q *Queries) GetModelGatewayPlugin(ctx context.Context, id string) (ModelGatewayPlugin, error) {
@@ -25,12 +25,13 @@ func (q *Queries) GetModelGatewayPlugin(ctx context.Context, id string) (ModelGa
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TenantDefaultStatus,
 	)
 	return i, err
 }
 
 const getTenantModelGatewayPluginState = `-- name: GetTenantModelGatewayPluginState :one
-SELECT g.id, g.plugin_key, g.platform_status, t.status AS tenant_status
+SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, t.status AS tenant_status
 FROM model_gateway_plugins g
 LEFT JOIN tenant_model_gateway_plugins t ON t.tenant_id = $1 AND t.plugin_id = g.id
 WHERE g.plugin_key = $2
@@ -42,10 +43,11 @@ type GetTenantModelGatewayPluginStateParams struct {
 }
 
 type GetTenantModelGatewayPluginStateRow struct {
-	ID             string
-	PluginKey      string
-	PlatformStatus string
-	TenantStatus   pgtype.Text
+	ID                  string
+	PluginKey           string
+	PlatformStatus      string
+	TenantDefaultStatus string
+	TenantStatus        pgtype.Text
 }
 
 func (q *Queries) GetTenantModelGatewayPluginState(ctx context.Context, arg GetTenantModelGatewayPluginStateParams) (GetTenantModelGatewayPluginStateRow, error) {
@@ -55,6 +57,7 @@ func (q *Queries) GetTenantModelGatewayPluginState(ctx context.Context, arg GetT
 		&i.ID,
 		&i.PluginKey,
 		&i.PlatformStatus,
+		&i.TenantDefaultStatus,
 		&i.TenantStatus,
 	)
 	return i, err
@@ -62,8 +65,11 @@ func (q *Queries) GetTenantModelGatewayPluginState(ctx context.Context, arg GetT
 
 const listPlatformModelGatewayPlugins = `-- name: ListPlatformModelGatewayPlugins :many
 
-SELECT g.id, g.plugin_key, g.platform_status, g.updated_by, g.created_at, g.updated_at,
-       (SELECT count(DISTINCT p.tenant_id) FROM model_gateway_providers p WHERE p.plugin_key = g.plugin_key)::bigint AS tenants_with_connections
+SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, g.updated_by, g.created_at, g.updated_at,
+       (SELECT count(DISTINCT p.tenant_id) FROM model_gateway_providers p WHERE p.plugin_key = g.plugin_key)::bigint AS tenants_with_connections,
+       -- 取默认值的租户数（没有为该插件写过设置）：修改 tenant_default_status 会影响它们（第 91 项）
+       (SELECT count(*) FROM tenants t WHERE t.status <> 'deleting'
+          AND NOT EXISTS (SELECT 1 FROM tenant_model_gateway_plugins s WHERE s.tenant_id = t.id AND s.plugin_id = g.id))::bigint AS tenants_using_default
 FROM model_gateway_plugins g
 ORDER BY g.plugin_key
 `
@@ -72,15 +78,17 @@ type ListPlatformModelGatewayPluginsRow struct {
 	ID                     string
 	PluginKey              string
 	PlatformStatus         string
+	TenantDefaultStatus    string
 	UpdatedBy              pgtype.Text
 	CreatedAt              pgtype.Timestamptz
 	UpdatedAt              pgtype.Timestamptz
 	TenantsWithConnections int64
+	TenantsUsingDefault    int64
 }
 
 // 模型网关插件目录（plan-model-gateway-plugins.md §6.1、§8）：平台允许 / 禁止（model_gateway_plugins，平台表）与租户启用状态
 // （tenant_model_gateway_plugins，租户表，RLS）。manifest 与摘要不在数据库中（modelgateway/catalog）。
-// 超级管理员的平台目录（平台作用域）：每个插件的平台状态，以及有该插件连接的租户数（禁止前评估影响）。
+// 超级管理员的平台目录（平台作用域）：每个插件的平台状态、租户默认值，以及有该插件连接的租户数（禁止前评估影响）。
 func (q *Queries) ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPlatformModelGatewayPluginsRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformModelGatewayPlugins)
 	if err != nil {
@@ -94,10 +102,12 @@ func (q *Queries) ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPl
 			&i.ID,
 			&i.PluginKey,
 			&i.PlatformStatus,
+			&i.TenantDefaultStatus,
 			&i.UpdatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TenantsWithConnections,
+			&i.TenantsUsingDefault,
 		); err != nil {
 			return nil, err
 		}
@@ -110,15 +120,16 @@ func (q *Queries) ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPl
 }
 
 const listTenantModelGatewayPluginStates = `-- name: ListTenantModelGatewayPluginStates :many
-SELECT g.plugin_key, g.platform_status, t.status AS tenant_status
+SELECT g.plugin_key, g.platform_status, g.tenant_default_status, t.status AS tenant_status
 FROM model_gateway_plugins g
 LEFT JOIN tenant_model_gateway_plugins t ON t.tenant_id = $1 AND t.plugin_id = g.id
 `
 
 type ListTenantModelGatewayPluginStatesRow struct {
-	PluginKey      string
-	PlatformStatus string
-	TenantStatus   pgtype.Text
+	PluginKey           string
+	PlatformStatus      string
+	TenantDefaultStatus string
+	TenantStatus        pgtype.Text
 }
 
 // 请求路由与连接写入使用的插件状态（每次请求查库：启停立即生效）。
@@ -131,7 +142,12 @@ func (q *Queries) ListTenantModelGatewayPluginStates(ctx context.Context, tenant
 	items := []ListTenantModelGatewayPluginStatesRow{}
 	for rows.Next() {
 		var i ListTenantModelGatewayPluginStatesRow
-		if err := rows.Scan(&i.PluginKey, &i.PlatformStatus, &i.TenantStatus); err != nil {
+		if err := rows.Scan(
+			&i.PluginKey,
+			&i.PlatformStatus,
+			&i.TenantDefaultStatus,
+			&i.TenantStatus,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -143,7 +159,7 @@ func (q *Queries) ListTenantModelGatewayPluginStates(ctx context.Context, tenant
 }
 
 const listTenantModelGatewayPlugins = `-- name: ListTenantModelGatewayPlugins :many
-SELECT g.id, g.plugin_key, g.platform_status, t.status AS tenant_status, t.updated_by AS tenant_updated_by,
+SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, t.status AS tenant_status, t.updated_by AS tenant_updated_by,
        t.updated_at AS tenant_updated_at,
        (SELECT count(*) FROM model_gateway_providers p
         WHERE p.tenant_id = $1 AND p.plugin_key = g.plugin_key)::bigint AS connection_count
@@ -153,13 +169,14 @@ ORDER BY g.plugin_key
 `
 
 type ListTenantModelGatewayPluginsRow struct {
-	ID              string
-	PluginKey       string
-	PlatformStatus  string
-	TenantStatus    pgtype.Text
-	TenantUpdatedBy pgtype.Text
-	TenantUpdatedAt pgtype.Timestamptz
-	ConnectionCount int64
+	ID                  string
+	PluginKey           string
+	PlatformStatus      string
+	TenantDefaultStatus string
+	TenantStatus        pgtype.Text
+	TenantUpdatedBy     pgtype.Text
+	TenantUpdatedAt     pgtype.Timestamptz
+	ConnectionCount     int64
 }
 
 // 租户的插件目录：平台状态、租户的设置（没有设置时为空，取默认值）与本租户该插件的连接数。
@@ -176,6 +193,7 @@ func (q *Queries) ListTenantModelGatewayPlugins(ctx context.Context, tenantID st
 			&i.ID,
 			&i.PluginKey,
 			&i.PlatformStatus,
+			&i.TenantDefaultStatus,
 			&i.TenantStatus,
 			&i.TenantUpdatedBy,
 			&i.TenantUpdatedAt,
@@ -192,20 +210,26 @@ func (q *Queries) ListTenantModelGatewayPlugins(ctx context.Context, tenantID st
 }
 
 const lockModelGatewayPlugin = `-- name: LockModelGatewayPlugin :one
-SELECT id, plugin_key, platform_status FROM model_gateway_plugins WHERE id = $1 FOR SHARE
+SELECT id, plugin_key, platform_status, tenant_default_status FROM model_gateway_plugins WHERE id = $1 FOR SHARE
 `
 
 type LockModelGatewayPluginRow struct {
-	ID             string
-	PluginKey      string
-	PlatformStatus string
+	ID                  string
+	PluginKey           string
+	PlatformStatus      string
+	TenantDefaultStatus string
 }
 
 // 启停时锁住平台行，与超级管理员的允许 / 禁止串行（禁止之后不会再有租户启用成功）。
 func (q *Queries) LockModelGatewayPlugin(ctx context.Context, id string) (LockModelGatewayPluginRow, error) {
 	row := q.db.QueryRow(ctx, lockModelGatewayPlugin, id)
 	var i LockModelGatewayPluginRow
-	err := row.Scan(&i.ID, &i.PluginKey, &i.PlatformStatus)
+	err := row.Scan(
+		&i.ID,
+		&i.PluginKey,
+		&i.PlatformStatus,
+		&i.TenantDefaultStatus,
+	)
 	return i, err
 }
 
@@ -213,7 +237,7 @@ const setModelGatewayPluginPlatformStatus = `-- name: SetModelGatewayPluginPlatf
 UPDATE model_gateway_plugins
 SET platform_status = $1, updated_by = $2, updated_at = now()
 WHERE id = $3
-RETURNING id, plugin_key, platform_status, updated_by, created_at, updated_at
+RETURNING id, plugin_key, platform_status, updated_by, created_at, updated_at, tenant_default_status
 `
 
 type SetModelGatewayPluginPlatformStatusParams struct {
@@ -232,6 +256,36 @@ func (q *Queries) SetModelGatewayPluginPlatformStatus(ctx context.Context, arg S
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TenantDefaultStatus,
+	)
+	return i, err
+}
+
+const setModelGatewayPluginTenantDefault = `-- name: SetModelGatewayPluginTenantDefault :one
+UPDATE model_gateway_plugins
+SET tenant_default_status = $1, updated_by = $2, updated_at = now()
+WHERE id = $3
+RETURNING id, plugin_key, platform_status, updated_by, created_at, updated_at, tenant_default_status
+`
+
+type SetModelGatewayPluginTenantDefaultParams struct {
+	TenantDefaultStatus string
+	UpdatedBy           pgtype.Text
+	ID                  string
+}
+
+// 租户没有设置过时插件的状态（第 91 项，超级管理员）；已设置过的租户不受影响。
+func (q *Queries) SetModelGatewayPluginTenantDefault(ctx context.Context, arg SetModelGatewayPluginTenantDefaultParams) (ModelGatewayPlugin, error) {
+	row := q.db.QueryRow(ctx, setModelGatewayPluginTenantDefault, arg.TenantDefaultStatus, arg.UpdatedBy, arg.ID)
+	var i ModelGatewayPlugin
+	err := row.Scan(
+		&i.ID,
+		&i.PluginKey,
+		&i.PlatformStatus,
+		&i.UpdatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TenantDefaultStatus,
 	)
 	return i, err
 }

@@ -175,4 +175,34 @@ func TestCustomImageQuotaUsage(t *testing.T) {
 	header := strings.SplitN(raw.text, "\n", 2)[0]
 	require.True(t, strings.HasSuffix(strings.TrimSpace(header), "snapshot_storage_gib_hours,image_build_seconds,image_storage_gib_hours"), header)
 	require.Contains(t, raw.text, buildID+",Image tenant-one,")
+
+	// --- group_by=custom_image（D-084 第 90 项）：只统计两项镜像指标，构建并入所属镜像；实例指标不出现。
+	record(w.p1, "ins_not_an_image", "instance_running_seconds", 3600)
+	r = report(w.adminA, "group_by=custom_image")
+	expect(t, r, http.StatusOK, "")
+	require.Equal(t, "custom_image", r.str("group_by"))
+	rows := map[string]map[string]any{}
+	for _, it := range r.body["items"].([]any) {
+		m := it.(map[string]any)
+		rows[m["key"].(string)] = m
+	}
+	require.Len(t, rows, 2, "one row per image: %v", rows)
+	require.Equal(t, "Image tenant-one", rows[tenantID]["label"])
+	require.Equal(t, float64(180), rows[tenantID]["metrics"].(map[string]any)["image_build_seconds"], "the build is folded into its image")
+	require.Equal(t, 1.5, rows[tenantID]["metrics"].(map[string]any)["image_storage_gib_hours"])
+	require.Equal(t, 0.25, rows[projID]["metrics"].(map[string]any)["image_storage_gib_hours"])
+	tot = r.body["totals"].(map[string]any)
+	require.Equal(t, float64(0), tot["instance_running_seconds"], "instance metrics are not part of the image grouping")
+	// 项目管理员只看到所管理项目的镜像；其他租户 404。
+	r = report(w.memberA, "group_by=custom_image")
+	expect(t, r, http.StatusOK, "")
+	items := r.body["items"].([]any)
+	require.Len(t, items, 1)
+	require.Equal(t, projID, items[0].(map[string]any)["key"])
+	expect(t, c.do(http.MethodGet, "/usage/report?group_by=custom_image", nil, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
+	raw = c.raw(http.MethodGet, "/usage/report/export?group_by=custom_image&from=2026-10-18&to=2026-10-18", bearer(w.adminA), h)
+	require.Equal(t, http.StatusOK, raw.status)
+	require.True(t, strings.HasPrefix(raw.text, "custom_image,label,"), raw.text)
+	require.Contains(t, raw.text, tenantID+",Image tenant-one,")
+	require.NotContains(t, raw.text, "ins_not_an_image")
 }

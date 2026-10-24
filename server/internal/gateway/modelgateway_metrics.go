@@ -29,6 +29,9 @@ const blockedLogEvery = time.Minute
 // 不含 ID、查询串、请求头或正文。
 type ModelGatewayMetrics struct {
 	blocked *prometheus.CounterVec
+	// digestMismatch 是启动时摘要不一致而停用的插件（model_gateway.plugin_digest_mismatch=disable_plugin，D-084 第 92 项），
+	// 每个插件一个取值 1 的序列；标签只取已注册插件的 plugin_key。
+	digestMismatch *prometheus.GaugeVec
 
 	mu   sync.Mutex
 	last map[blockedKey]*blockedLog
@@ -52,6 +55,10 @@ func NewModelGatewayMetrics(clk clock.Clock) *ModelGatewayMetrics {
 			Name: "opengent_model_gateway_endpoint_blocked_total",
 			Help: "Model gateway requests refused with 404 because the endpoint is not an allowed inference endpoint, before authentication and the ledger.",
 		}, []string{"protocol", "method", "path", "entry"}),
+		digestMismatch: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "opengent_model_gateway_plugin_digest_mismatch",
+			Help: "1 for each model gateway plugin disabled at startup because its manifest digest does not match the build (model_gateway.plugin_digest_mismatch=disable_plugin).",
+		}, []string{"plugin_key"}),
 		last: map[blockedKey]*blockedLog{},
 		clk:  clk,
 	}
@@ -59,7 +66,20 @@ func NewModelGatewayMetrics(clk clock.Clock) *ModelGatewayMetrics {
 
 // Register 在 reg 上注册指标（Gateway 的 model_gateway.metrics_listen_addr）。
 func (m *ModelGatewayMetrics) Register(reg prometheus.Registerer) error {
-	return reg.Register(m.blocked)
+	if err := reg.Register(m.blocked); err != nil {
+		return err
+	}
+	return reg.Register(m.digestMismatch)
+}
+
+// PluginDigestMismatch 记录启动时因摘要不一致而停用的插件（m 为 nil 时什么都不做）。
+func (m *ModelGatewayMetrics) PluginDigestMismatch(pluginKeys []string) {
+	if m == nil {
+		return
+	}
+	for _, k := range pluginKeys {
+		m.digestMismatch.WithLabelValues(k).Set(1)
+	}
 }
 
 // endpointBlocked 计数一次被拒的端点，并按 blockedLogEvery 节流写一条 Info 日志（只有协议、方法、路径分桶、入口与实例 ID，

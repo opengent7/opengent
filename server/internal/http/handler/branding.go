@@ -37,6 +37,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 		AllowMCP: req.Body.AllowMcpEndpoint, InstanceGateway: req.Body.InstanceModelGateway,
 		AllowModelVirtualKeys: req.Body.AllowModelVirtualKeys, ModelVirtualKeyMaxTTLDays: req.Body.ModelVirtualKeyMaxTtlDays,
 		Switches: runtimeSwitchOptions(req.Body), SandboxUpgradeApply: (*string)(req.Body.SandboxUpgradeApply),
+		ModelKeyIssuers: strPtr(req.Body.ModelVirtualKeyIssuers), ModelKeyMemberLimit: req.Body.ModelVirtualKeyMemberLimit,
 	})
 	if err != nil {
 		return nil, err
@@ -113,6 +114,13 @@ func withRuntimeSwitches(p gen.TenantSecurityPolicy, r domain.RuntimeSwitches, s
 	p.IdeExtensionGalleryUrl = optString(r.IDEExtensionGalleryURL)
 	p.RebuildSnapshotFallback = enumPtr(gen.TenantSecurityPolicyRebuildSnapshotFallback(r.RebuildSnapshotFallback))
 	p.ModelGatewayUnroutedKeys = enumPtr(gen.TenantSecurityPolicyModelGatewayUnroutedKeys(r.ModelGatewayUnroutedKeys))
+	return p
+}
+
+// withModelKeySwitches 在安全策略的响应中填入模型 API Key 的签发人范围与每人上限（D-084 第 151 项，读取时已规范化）。
+func withModelKeySwitches(p gen.TenantSecurityPolicy, m domain.ModelKeySwitches) gen.TenantSecurityPolicy {
+	p.ModelVirtualKeyIssuers = enumPtr(gen.TenantSecurityPolicyModelVirtualKeyIssuers(m.ModelVirtualKeyIssuers))
+	p.ModelVirtualKeyMemberLimit = &m.ModelVirtualKeyMemberLimit
 	return p
 }
 

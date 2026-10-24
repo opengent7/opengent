@@ -25,6 +25,10 @@ import {
   PluginKindBadge,
 } from "~/features/model-gateway/components/PluginDetails";
 import { platformGatewayPluginsQuery, platformKeys } from "~/features/platform/api";
+import {
+  PluginIntegrityAlert,
+  PluginTenantDefaultField,
+} from "~/features/platform/components/PluginSwitches";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 /**
@@ -117,7 +121,13 @@ function PlatformPluginCard({ plugin }: { plugin: PlatformPlugin }) {
           </Button>
         )}
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-col gap-4">
+        <PluginIntegrityAlert
+          integrity={plugin.integrity}
+          builtDigest={plugin.built_digest}
+          name={name}
+        />
+        <PluginTenantDefaultField plugin={plugin} name={name} />
         <PluginDetails
           pluginKey={plugin.plugin_key}
           manifest={plugin.manifest}

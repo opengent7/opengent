@@ -117,7 +117,12 @@ type Request struct {
 	// ThinkOff is the client turning reasoning off: effort "none" or an
 	// Anthropic request with thinking disabled.
 	ThinkOff bool
-	Parallel *bool // parallel tool calls allowed
+	// EffortRoundDown: when the upstream's family doesn't take Effort and two
+	// levels it takes are equally near, send the lower one (OpenGent, D-084
+	// item 155; the host sets it from the connection or platform setting,
+	// it is not read from the client). The default sends the higher one.
+	EffortRoundDown bool
+	Parallel        *bool // parallel tool calls allowed
 	// CacheKey is the client's prompt_cache_key, which OpenAI routes a
 	// conversation by to where its prompt is cached.
 	CacheKey string

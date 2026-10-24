@@ -95,8 +95,9 @@ def sync_detailed(
     """ 吊销模型 API Key
 
      吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
-    Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
-    错误码：`NOT_FOUND`。
+    Key 返回 `NOT_FOUND`。策略关闭时也可以吊销；签发人范围不限制吊销。个人 API Token 的规则与签发相同。写审计 `revokeMyModelKey`
+    （参数带 `changed`）与 Key 事件 `revoke`。
+    错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 
     Args:
         key (str):  Example: mvk_01jbz3k6x8q2w5e7r9t1y3u5i7.
@@ -136,8 +137,9 @@ def sync(
     """ 吊销模型 API Key
 
      吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
-    Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
-    错误码：`NOT_FOUND`。
+    Key 返回 `NOT_FOUND`。策略关闭时也可以吊销；签发人范围不限制吊销。个人 API Token 的规则与签发相同。写审计 `revokeMyModelKey`
+    （参数带 `changed`）与 Key 事件 `revoke`。
+    错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 
     Args:
         key (str):  Example: mvk_01jbz3k6x8q2w5e7r9t1y3u5i7.
@@ -172,8 +174,9 @@ async def asyncio_detailed(
     """ 吊销模型 API Key
 
      吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
-    Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
-    错误码：`NOT_FOUND`。
+    Key 返回 `NOT_FOUND`。策略关闭时也可以吊销；签发人范围不限制吊销。个人 API Token 的规则与签发相同。写审计 `revokeMyModelKey`
+    （参数带 `changed`）与 Key 事件 `revoke`。
+    错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 
     Args:
         key (str):  Example: mvk_01jbz3k6x8q2w5e7r9t1y3u5i7.
@@ -213,8 +216,9 @@ async def asyncio(
     """ 吊销模型 API Key
 
      吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
-    Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
-    错误码：`NOT_FOUND`。
+    Key 返回 `NOT_FOUND`。策略关闭时也可以吊销；签发人范围不限制吊销。个人 API Token 的规则与签发相同。写审计 `revokeMyModelKey`
+    （参数带 `changed`）与 Key 事件 `revoke`。
+    错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 
     Args:
         key (str):  Example: mvk_01jbz3k6x8q2w5e7r9t1y3u5i7.

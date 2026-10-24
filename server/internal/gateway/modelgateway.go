@@ -422,7 +422,10 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				"backend_protocol", string(c.Protocol))
 		}
 		res, err := plugin.Call(ctx, modelgateway.CallRequest{
-			Upstream: modelgateway.Upstream{BaseURL: rt.BaseURLs[c.ProviderID], Protocol: upstreamProtocol, Model: c.BackendModel, Credential: cred},
+			Upstream: modelgateway.Upstream{
+				BaseURL: rt.BaseURLs[c.ProviderID], Protocol: upstreamProtocol, Model: c.BackendModel, Credential: cred,
+				EffortRoundDown: c.EffortRoundDown,
+			},
 			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: body, Meta: meta,
 			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID,
 		}, cw)

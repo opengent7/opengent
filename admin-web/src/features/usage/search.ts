@@ -9,6 +9,7 @@ export const GROUP_BY = [
   "target",
   "instance_class",
   "target_scope",
+  "custom_image",
 ] as const;
 
 export const USAGE_VIEWS = ["resources", "llm"] as const;

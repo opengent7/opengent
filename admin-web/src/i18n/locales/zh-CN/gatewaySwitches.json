@@ -1,0 +1,57 @@
+{
+  "platformSettings": {
+    "title": "模型网关",
+    "description": "模型 API Key 与协议转换的平台默认做法。默认值与开关出现之前相同。",
+    "newTenantVirtualKeys": "新租户默认允许模型 API Key",
+    "newTenantVirtualKeysHelp": "创建租户（含自助注册）时安全策略“允许签发模型 API Key”的初值；不改变已有租户。",
+    "personalTokens": "允许个人 API Token 管理模型 API Key",
+    "personalTokensHelp": "默认只能以登录会话或服务账号 Key 签发、轮换与吊销，避免长期的个人 Token 派生出模型凭据。",
+    "auditRequests": "审计每个模型 API Key 推理请求",
+    "auditRequestsHelp": "认证成功的每个请求写一条审计（只有成员、项目与 Key，不含令牌、提示词与正文）。审计写入失败的请求会被拒绝；审计表随请求量增长。",
+    "effortRounding": "推理强度取舍方向",
+    "effortRoundingHelp": "上游模型不接受客户端的推理强度、两个最近的取值距离相同时（例如 glm-5.3-flash 上的 medium），取较高或较低的一个。连接可以单独设置。",
+    "effortUp": "取较高的（默认，回答质量优先）",
+    "effortDown": "取较低的（更省 Token、更快）"
+  },
+  "pluginDefault": {
+    "label": "租户默认",
+    "help": "没有为该插件做过设置的租户使用这个状态（{count, plural, =0 {目前没有这样的租户} other {目前 # 个租户}}）；已启用或停用过的租户不受影响。",
+    "enabled": "默认启用",
+    "disabled": "默认停用",
+    "toast": "已更新 {name} 的租户默认值",
+    "confirmTitle": "修改 {name} 的租户默认值？",
+    "confirmEnable": "没有设置过该插件的 {count, plural, =0 {租户} other {# 个租户}}会从下一个请求起可以使用 {name}，并能新建它的连接。外部服务涉及第三方部署与日志行为，请确认已评估。",
+    "confirmDisable": "没有设置过该插件的 {count, plural, =0 {租户} other {# 个租户}}会从下一个请求起停用 {name}：新请求不再经过它的连接，连接与历史保留。"
+  },
+  "integrity": {
+    "title": "摘要校验失败，插件已停用",
+    "description": "控制面启动时 {name} 的 manifest 摘要与构建期记录不一致，部署配置 plugin_digest_mismatch=disable_plugin 让服务照常启动并对所有租户停用该插件。请重新执行 make gen 并发布。",
+    "builtDigest": "构建期摘要",
+    "badge": "摘要不一致"
+  },
+  "modelKeys": {
+    "legend": "模型 API Key",
+    "description": "谁能签发模型 API Key 与每人的数量上限。",
+    "issuers": "谁能签发",
+    "issuersHelp": "只限项目管理员时，项目成员不能在该项目中签发或轮换（服务账号不受限制，吊销不受影响）；项目可以单独设置。",
+    "allMembers": "项目的任何成员（默认）",
+    "projectAdmins": "只限项目管理员",
+    "memberLimit": "每人有效 Key 数上限",
+    "memberLimitHelp": "每个成员（含服务账号）在本租户内同时有效的 Key 数，默认 20；只约束之后的签发。",
+    "memberLimitInvalid": "请输入 1 到 1000 之间的整数。"
+  },
+  "project": {
+    "title": "模型 API Key",
+    "description": "本项目中谁能签发模型 API Key（覆盖租户策略）。",
+    "label": "谁能签发",
+    "inherit": "跟随租户策略（{value}）",
+    "help": "项目管理员可以收紧为“只限项目管理员”；租户策略只限项目管理员时，放开给所有成员需要租户管理员。"
+  },
+  "connection": {
+    "effortRounding": "推理强度取舍方向",
+    "inherit": "跟随平台设置",
+    "up": "取较高的",
+    "down": "取较低的",
+    "help": "上游模型不接受客户端的推理强度、两个最近的取值距离相同时取哪一个；只影响 OpenGent 做的协议转换。"
+  }
+}

@@ -51,7 +51,7 @@ func (a *API) UpdateProject(ctx context.Context, req gen.UpdateProjectRequestObj
 	}
 	in := service.ProjectUpdate{
 		Name: req.Body.Name, Description: req.Body.Description, MemberImageChoice: req.Body.MemberImageChoice,
-		StandardImageChoice: req.Body.StandardImageChoice,
+		StandardImageChoice: req.Body.StandardImageChoice, ModelKeyIssuers: strPtr(req.Body.ModelKeyIssuers),
 	}
 	var err error
 	if in.DefaultCustomImageID, err = nullableID(req.Body.DefaultCustomImageId, "default_custom_image_id"); err != nil {
@@ -74,7 +74,7 @@ func projectDTO(p sqlc.Project, role string, memberCount, instanceCount int64) g
 		Id: p.ID, Slug: p.Slug, Name: p.Name, Description: p.Description,
 		Status: gen.ProjectStatus(p.Status), CreatedAt: p.CreatedAt.Time,
 		MemberCount: memberCount, InstanceCount: instanceCount, MemberImageChoice: &p.MemberImageChoice,
-		StandardImageChoice: &p.StandardImageChoice,
+		StandardImageChoice: &p.StandardImageChoice, ModelKeyIssuers: enumPtr(gen.ProjectModelKeyIssuers(p.ModelKeyIssuers)),
 	}
 	if p.DefaultCustomImageID.Valid {
 		out.DefaultCustomImageId = &p.DefaultCustomImageID.String

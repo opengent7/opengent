@@ -600,17 +600,21 @@ func (q *Queries) UsageProjectLabels(ctx context.Context, arg UsageProjectLabels
 
 const usageReport = `-- name: UsageReport :many
 SELECT (CASE $1::text
-            WHEN 'project' THEN project_id
-            WHEN 'member' THEN user_id
-            WHEN 'instance' THEN instance_id
-            WHEN 'target' THEN target_id
-            WHEN 'target_scope' THEN target_scope
-            ELSE instance_class END)::text AS key,
-       metric, sum(value)::float8 AS total
-FROM usage_records
-WHERE tenant_id = $2 AND period_start >= $3 AND period_start < $4
-  AND ($5::text IS NULL OR project_id = $5)
-  AND ($6::text[] IS NULL OR project_id = ANY($6::text[]))
+            WHEN 'project' THEN r.project_id
+            WHEN 'member' THEN r.user_id
+            WHEN 'instance' THEN r.instance_id
+            WHEN 'target' THEN r.target_id
+            WHEN 'target_scope' THEN r.target_scope
+            WHEN 'custom_image' THEN (CASE WHEN r.metric = 'image_storage_gib_hours' THEN r.instance_id
+                ELSE coalesce((SELECT b.custom_image_id FROM custom_image_builds b
+                               WHERE b.tenant_id = r.tenant_id AND b.id = r.instance_id), r.instance_id) END)
+            ELSE r.instance_class END)::text AS key,
+       r.metric, sum(r.value)::float8 AS total
+FROM usage_records r
+WHERE r.tenant_id = $2 AND r.period_start >= $3 AND r.period_start < $4
+  AND ($5::text IS NULL OR r.project_id = $5)
+  AND ($6::text[] IS NULL OR r.project_id = ANY($6::text[]))
+  AND ($1::text <> 'custom_image' OR r.metric IN ('image_build_seconds', 'image_storage_gib_hours'))
 GROUP BY 1, 2
 `
 
@@ -630,6 +634,8 @@ type UsageReportRow struct {
 }
 
 // 用量报表：按分组维度与指标汇总 [since, until) 内的小时记录；project_ids 非空时只统计这些项目（项目管理员）。
+// custom_image（第 90 项）只统计两项镜像指标，键是自定义镜像 ID：镜像存储记录的 instance_id 就是镜像 ID，镜像构建记录的
+// instance_id 是构建 ID，换成构建所属的镜像（构建已删除时保留构建 ID）。
 func (q *Queries) UsageReport(ctx context.Context, arg UsageReportParams) ([]UsageReportRow, error) {
 	rows, err := q.db.Query(ctx, usageReport,
 		arg.GroupBy,

@@ -443,7 +443,8 @@ func (q *Queries) LocateModelVirtualKey(ctx context.Context, id string) (LocateM
 }
 
 const lockModelKeyIssuer = `-- name: LockModelKeyIssuer :one
-SELECT m.status AS membership_status, u.status AS user_status, p.status AS project_status
+SELECT m.status AS membership_status, u.status AS user_status, p.status AS project_status,
+       m.role AS tenant_role, p.model_key_issuers
 FROM memberships m
 JOIN users u ON u.id = m.user_id
 JOIN projects p ON p.tenant_id = m.tenant_id AND p.id = $1
@@ -461,6 +462,8 @@ type LockModelKeyIssuerRow struct {
 	MembershipStatus string
 	UserStatus       string
 	ProjectStatus    string
+	TenantRole       string
+	ModelKeyIssuers  string
 }
 
 // 签发 / 轮换前锁定签发方的成员关系、账号与项目（FOR SHARE）：与成员停用（UPDATE memberships）、项目归档（UPDATE projects）
@@ -468,7 +471,13 @@ type LockModelKeyIssuerRow struct {
 func (q *Queries) LockModelKeyIssuer(ctx context.Context, arg LockModelKeyIssuerParams) (LockModelKeyIssuerRow, error) {
 	row := q.db.QueryRow(ctx, lockModelKeyIssuer, arg.ProjectID, arg.TenantID, arg.UserID)
 	var i LockModelKeyIssuerRow
-	err := row.Scan(&i.MembershipStatus, &i.UserStatus, &i.ProjectStatus)
+	err := row.Scan(
+		&i.MembershipStatus,
+		&i.UserStatus,
+		&i.ProjectStatus,
+		&i.TenantRole,
+		&i.ModelKeyIssuers,
+	)
 	return i, err
 }
 

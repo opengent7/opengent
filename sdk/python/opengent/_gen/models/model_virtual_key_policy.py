@@ -14,6 +14,7 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.model_virtual_key_policy_issuers import ModelVirtualKeyPolicyIssuers
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -36,6 +37,8 @@ class ModelVirtualKeyPolicy:
             default_ttl_days (int):
             gateway_available (bool): 部署是否开放了实例外推理入口（`model_gateway.enabled` 且配置了 `model_gateway.public_url`）
             endpoints (Union[Unset, ModelGatewayEndpoints]): 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL
+            member_limit (Union[Unset, int]): 租户策略 `model_virtual_key_member_limit`：每个成员在租户内同时有效的 Key 数上限
+            issuers (Union[Unset, ModelVirtualKeyPolicyIssuers]): 租户策略 `model_virtual_key_issuers`（租户默认的签发人范围，项目可以覆盖）
      """
 
     enabled: bool
@@ -43,6 +46,8 @@ class ModelVirtualKeyPolicy:
     default_ttl_days: int
     gateway_available: bool
     endpoints: Union[Unset, 'ModelGatewayEndpoints'] = UNSET
+    member_limit: Union[Unset, int] = UNSET
+    issuers: Union[Unset, ModelVirtualKeyPolicyIssuers] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -63,6 +68,13 @@ class ModelVirtualKeyPolicy:
         if not isinstance(self.endpoints, Unset):
             endpoints = self.endpoints.to_dict()
 
+        member_limit = self.member_limit
+
+        issuers: Union[Unset, str] = UNSET
+        if not isinstance(self.issuers, Unset):
+            issuers = self.issuers.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -74,6 +86,10 @@ class ModelVirtualKeyPolicy:
         })
         if endpoints is not UNSET:
             field_dict["endpoints"] = endpoints
+        if member_limit is not UNSET:
+            field_dict["member_limit"] = member_limit
+        if issuers is not UNSET:
+            field_dict["issuers"] = issuers
 
         return field_dict
 
@@ -101,12 +117,26 @@ class ModelVirtualKeyPolicy:
 
 
 
+        member_limit = d.pop("member_limit", UNSET)
+
+        _issuers = d.pop("issuers", UNSET)
+        issuers: Union[Unset, ModelVirtualKeyPolicyIssuers]
+        if isinstance(_issuers,  Unset):
+            issuers = UNSET
+        else:
+            issuers = ModelVirtualKeyPolicyIssuers(_issuers)
+
+
+
+
         model_virtual_key_policy = cls(
             enabled=enabled,
             max_ttl_days=max_ttl_days,
             default_ttl_days=default_ttl_days,
             gateway_available=gateway_available,
             endpoints=endpoints,
+            member_limit=member_limit,
+            issuers=issuers,
         )
 
 

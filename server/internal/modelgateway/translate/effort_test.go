@@ -153,21 +153,55 @@ func TestEffortFit(t *testing.T) {
 		levels []string
 		in     string
 		want   string
+		// down is the result rounding down (D-084 item 155): only a tie differs
+		down string
 	}{
-		{[]string{"low", "high", "max"}, "medium", "high"}, // a tie goes up
-		{[]string{"low", "high", "max"}, "xhigh", "max"},
-		{[]string{"low", "high", "max"}, "low", "low"},
-		{[]string{"low", "medium", "high"}, "max", "high"},
-		{[]string{"low", "medium", "high"}, "xhigh", "high"},
-		{[]string{"low", "medium", "high", "xhigh"}, "max", "xhigh"},
-		{[]string{"low", "medium", "high"}, "", ""},
-		{[]string{"low", "medium", "high"}, "turbo", "medium"},
+		{[]string{"low", "high", "max"}, "medium", "high", "low"}, // a tie goes up (or down)
+		{[]string{"low", "high", "max"}, "xhigh", "max", "high"},
+		{[]string{"low", "high", "max"}, "low", "low", "low"},
+		{[]string{"low", "medium", "high"}, "max", "high", "high"},
+		{[]string{"low", "medium", "high"}, "xhigh", "high", "high"},
+		{[]string{"low", "medium", "high", "xhigh"}, "max", "xhigh", "xhigh"},
+		{[]string{"low", "medium", "high"}, "", "", ""},
+		{[]string{"low", "medium", "high"}, "turbo", "medium", "medium"},
 	}
 	for _, c := range cases {
 		f := effortFamily{levels: c.levels}
-		if got := f.fit(c.in); got != c.want {
-			t.Errorf("fit(%v, %q) = %q, want %q", c.levels, c.in, got, c.want)
+		if got := f.fit(c.in, false); got != c.want {
+			t.Errorf("fit(%v, %q, up) = %q, want %q", c.levels, c.in, got, c.want)
 		}
+		if got := f.fit(c.in, true); got != c.down {
+			t.Errorf("fit(%v, %q, down) = %q, want %q", c.levels, c.in, got, c.down)
+		}
+	}
+}
+
+// TestEffortRoundDown: with the connection or platform rounding down, Codex's default medium on
+// glm-5.3-flash is sent as low (and xhigh as high); a level the family takes is unchanged either way.
+func TestEffortRoundDown(t *testing.T) {
+	const aMsgs = `"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]`
+	for _, c := range []struct{ effort, model, want string }{
+		{"medium", "glm-5.3-flash", `{"max_tokens":16384,` + aMsgs + `,"model":"glm-5.3-flash","output_config":{"effort":"low"},"stream":true,"thinking":{"budget_tokens":4096,"type":"enabled"}}`},
+		{"xhigh", "glm-5.3-flash", `{"max_tokens":28096,` + aMsgs + `,"model":"glm-5.3-flash","output_config":{"effort":"high"},"stream":true,"thinking":{"budget_tokens":24000,"type":"enabled"}}`},
+		{"medium", "glm-5.3", `{"max_tokens":16384,` + aMsgs + `,"model":"glm-5.3","output_config":{"effort":"medium"},"stream":true,"thinking":{"budget_tokens":10000,"type":"enabled"}}`},
+	} {
+		r, err := ParseRequest(wire.Responses, []byte(`{"model":"codex","input":"hi","stream":true,"reasoning":{"effort":"`+c.effort+`"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.EffortRoundDown = true
+		got, err := BuildRequest(wire.Anthropic, r, c.model, "api.example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != c.want {
+			t.Errorf("%s on %s\n got %s\nwant %s", c.effort, c.model, got, c.want)
+		}
+	}
+	// the client can't ask for it: the flag is not part of any protocol's request
+	r, err := ParseRequest(wire.Responses, []byte(`{"model":"codex","input":"hi","reasoning":{"effort":"medium"},"EffortRoundDown":true,"effort_round_down":true}`))
+	if err != nil || r.EffortRoundDown {
+		t.Fatalf("client set the rounding: %v %v", r.EffortRoundDown, err)
 	}
 }
 

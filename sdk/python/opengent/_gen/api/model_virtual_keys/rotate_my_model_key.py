@@ -119,7 +119,8 @@ def sync_detailed(
 
      本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
     为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-    与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+    与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+    返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
     写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 
@@ -162,7 +163,8 @@ def sync(
 
      本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
     为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-    与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+    与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+    返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
     写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 
@@ -200,7 +202,8 @@ async def asyncio_detailed(
 
      本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
     为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-    与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+    与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+    返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
     写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 
@@ -243,7 +246,8 @@ async def asyncio(
 
      本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
     为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
-    与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+    与签发相同，要求策略开启、仍是项目成员且项目未归档，签发人范围与个人 API Token 的规则也相同。不属于本人或其他租户的 Key
+    返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
     写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 

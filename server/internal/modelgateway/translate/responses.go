@@ -543,7 +543,7 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 	}
 	if r.Effort != "" && !r.ThinkOff {
 		// OpenGent: only a level the model's family takes (effort.go)
-		out["reasoning"] = map[string]any{"effort": openAIEffortFamily(model).fit(r.Effort), "summary": "auto"}
+		out["reasoning"] = map[string]any{"effort": openAIEffortFamily(model).fit(r.Effort, r.EffortRoundDown), "summary": "auto"}
 	} else if r.Thinking && !r.ThinkOff {
 		out["reasoning"] = map[string]any{"summary": "auto"}
 	}

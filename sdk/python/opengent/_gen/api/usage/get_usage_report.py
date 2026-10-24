@@ -146,7 +146,9 @@ def sync_detailed(
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
-            为平台资源池
+            为平台资源池。`custom_image`：只统计
+            `image_build_seconds` 与 `image_storage_gib_hours`，按自定义镜像分组（键为镜像 ID，构建已删除时为构建 ID；标签为镜像名称），
+            其他指标为 0；租户公用镜像没有项目，项目管理员看不到（D-084 第 90 项）。
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
@@ -204,7 +206,9 @@ def sync(
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
-            为平台资源池
+            为平台资源池。`custom_image`：只统计
+            `image_build_seconds` 与 `image_storage_gib_hours`，按自定义镜像分组（键为镜像 ID，构建已删除时为构建 ID；标签为镜像名称），
+            其他指标为 0；租户公用镜像没有项目，项目管理员看不到（D-084 第 90 项）。
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
@@ -257,7 +261,9 @@ async def asyncio_detailed(
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
-            为平台资源池
+            为平台资源池。`custom_image`：只统计
+            `image_build_seconds` 与 `image_storage_gib_hours`，按自定义镜像分组（键为镜像 ID，构建已删除时为构建 ID；标签为镜像名称），
+            其他指标为 0；租户公用镜像没有项目，项目管理员看不到（D-084 第 90 项）。
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
@@ -315,7 +321,9 @@ async def asyncio(
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
-            为平台资源池
+            为平台资源池。`custom_image`：只统计
+            `image_build_seconds` 与 `image_storage_gib_hours`，按自定义镜像分组（键为镜像 ID，构建已删除时为构建 ID；标签为镜像名称），
+            其他指标为 0；租户公用镜像没有项目，项目管理员看不到（D-084 第 90 项）。
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.

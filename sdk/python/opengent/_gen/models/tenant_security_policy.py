@@ -28,6 +28,9 @@ from ..models.tenant_security_policy_min_sandbox_level import (
 from ..models.tenant_security_policy_model_gateway_unrouted_keys import (
     TenantSecurityPolicyModelGatewayUnroutedKeys,
 )
+from ..models.tenant_security_policy_model_virtual_key_issuers import (
+    TenantSecurityPolicyModelVirtualKeyIssuers,
+)
 from ..models.tenant_security_policy_rebuild_snapshot_fallback import (
     TenantSecurityPolicyRebuildSnapshotFallback,
 )
@@ -97,6 +100,11 @@ class TenantSecurityPolicy:
                 从快照恢复（与手动 `:rebuild` 相同，`rebuild_snapshot_fallback` 同样适用），写审计 `rebuildInstance`（`reason=sandbox_image_changed`）；
                 不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。
                 节点型目标（Docker / K8s / SSH）不受影响（启动时就换镜像）。省略时保持当前值。
+            model_virtual_key_issuers (Union[Unset, TenantSecurityPolicyModelVirtualKeyIssuers]): 谁能签发与轮换模型 API Key（虚拟
+                Key）：`all_members`（默认）项目的任何成员都能在该项目中签发；`project_admins` 只有项目管理员
+                与租户管理员可以（服务账号不受限制）。项目可以用 `model_key_issuers` 覆盖。已签发的 Key 不受影响；吊销不受限制。省略时保持当前值。
+            model_virtual_key_member_limit (Union[Unset, int]): 每个成员（含服务账号）在本租户内同时有效的模型 API Key 数上限，默认
+                20；省略时保持当前值。只约束之后的签发，已有的 Key 不吊销。
      """
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
@@ -113,6 +121,8 @@ class TenantSecurityPolicy:
     rebuild_snapshot_fallback: Union[Unset, TenantSecurityPolicyRebuildSnapshotFallback] = UNSET
     model_gateway_unrouted_keys: Union[Unset, TenantSecurityPolicyModelGatewayUnroutedKeys] = UNSET
     sandbox_upgrade_apply: Union[Unset, TenantSecurityPolicySandboxUpgradeApply] = UNSET
+    model_virtual_key_issuers: Union[Unset, TenantSecurityPolicyModelVirtualKeyIssuers] = UNSET
+    model_virtual_key_member_limit: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -166,6 +176,13 @@ class TenantSecurityPolicy:
             sandbox_upgrade_apply = self.sandbox_upgrade_apply.value
 
 
+        model_virtual_key_issuers: Union[Unset, str] = UNSET
+        if not isinstance(self.model_virtual_key_issuers, Unset):
+            model_virtual_key_issuers = self.model_virtual_key_issuers.value
+
+
+        model_virtual_key_member_limit = self.model_virtual_key_member_limit
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -197,6 +214,10 @@ class TenantSecurityPolicy:
             field_dict["model_gateway_unrouted_keys"] = model_gateway_unrouted_keys
         if sandbox_upgrade_apply is not UNSET:
             field_dict["sandbox_upgrade_apply"] = sandbox_upgrade_apply
+        if model_virtual_key_issuers is not UNSET:
+            field_dict["model_virtual_key_issuers"] = model_virtual_key_issuers
+        if model_virtual_key_member_limit is not UNSET:
+            field_dict["model_virtual_key_member_limit"] = model_virtual_key_member_limit
 
         return field_dict
 
@@ -284,6 +305,18 @@ class TenantSecurityPolicy:
 
 
 
+        _model_virtual_key_issuers = d.pop("model_virtual_key_issuers", UNSET)
+        model_virtual_key_issuers: Union[Unset, TenantSecurityPolicyModelVirtualKeyIssuers]
+        if isinstance(_model_virtual_key_issuers,  Unset):
+            model_virtual_key_issuers = UNSET
+        else:
+            model_virtual_key_issuers = TenantSecurityPolicyModelVirtualKeyIssuers(_model_virtual_key_issuers)
+
+
+
+
+        model_virtual_key_member_limit = d.pop("model_virtual_key_member_limit", UNSET)
+
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
@@ -299,6 +332,8 @@ class TenantSecurityPolicy:
             rebuild_snapshot_fallback=rebuild_snapshot_fallback,
             model_gateway_unrouted_keys=model_gateway_unrouted_keys,
             sandbox_upgrade_apply=sandbox_upgrade_apply,
+            model_virtual_key_issuers=model_virtual_key_issuers,
+            model_virtual_key_member_limit=model_virtual_key_member_limit,
         )
 
 

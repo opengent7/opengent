@@ -31,6 +31,10 @@ import { Switch } from "~/components/ui/switch";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
 import {
+  EFFORT_ROUNDINGS,
+  EffortRoundingField,
+} from "~/features/model-gateway/components/EffortRoundingField";
+import {
   type GatewayProvider,
   modelGatewayKeys,
   PLUGIN_KEYS,
@@ -87,6 +91,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       auto_disable_missing: z.boolean(),
       disable_on_empty_list: z.boolean(),
       notify_email: z.boolean(),
+      effort_rounding: z.enum(EFFORT_ROUNDINGS),
     })
     .superRefine((v, ctx) => {
       const issue = (path: string, message: string) =>
@@ -134,6 +139,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       auto_disable_missing: initial?.auto_disable_missing ?? false,
       disable_on_empty_list: initial?.disable_on_empty_list ?? false,
       notify_email: initial?.notify_email ?? false,
+      effort_rounding: initial?.effort_rounding ?? "inherit",
     },
   });
   const pluginKey = useWatch({ control: form.control, name: "plugin_key" });
@@ -167,6 +173,10 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
             // 两个细节开关只在自动停用开启时有意义（服务端在关闭时一并关闭）。
             disable_on_empty_list: v.auto_disable_missing && v.disable_on_empty_list,
             notify_email: v.auto_disable_missing && v.notify_email,
+            effort_rounding:
+              v.effort_rounding !== (initial.effort_rounding ?? "inherit")
+                ? v.effort_rounding
+                : undefined,
             ...(native
               ? { upstream_base_url: changed("upstream_base_url") }
               : {
@@ -195,6 +205,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
           auto_disable_missing: v.auto_disable_missing,
           disable_on_empty_list: v.auto_disable_missing && v.disable_on_empty_list,
           notify_email: v.auto_disable_missing && v.notify_email,
+          effort_rounding: v.effort_rounding === "inherit" ? undefined : v.effort_rounding,
           ...(native
             ? {
                 upstream_provider: v.upstream_provider || undefined,
@@ -457,6 +468,13 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                   )}
                 />
               </Field>
+              <Controller
+                control={form.control}
+                name="effort_rounding"
+                render={({ field }) => (
+                  <EffortRoundingField value={field.value} onChange={field.onChange} />
+                )}
+              />
               <FieldSeparator />
               <FieldSet>
                 <FieldLegend variant="label">{t("modelGateway:modelSync.legend")}</FieldLegend>

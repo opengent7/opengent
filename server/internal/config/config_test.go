@@ -425,3 +425,34 @@ func TestGatewayModelKeyEntryConfig(t *testing.T) {
 		t.Fatalf("bad trusted proxy: %v", err)
 	}
 }
+
+// TestPluginDigestMismatchPolicy: model_gateway.plugin_digest_mismatch defaults to fail on both processes, accepts
+// disable_plugin and rejects anything else (D-083 item 92).
+func TestPluginDigestMismatchPolicy(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	srv, err := LoadServer("")
+	if err != nil || srv.ModelGateway.PluginDigestMismatch != PluginDigestMismatchFail {
+		t.Fatalf("server default: %q, %v", srv.ModelGateway.PluginDigestMismatch, err)
+	}
+	gw, err := LoadGateway("")
+	if err != nil || gw.ModelGateway.PluginDigestMismatch != PluginDigestMismatchFail {
+		t.Fatalf("gateway default: %q, %v", gw.ModelGateway.PluginDigestMismatch, err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH", "disable_plugin")
+	if srv, err = LoadServer(""); err != nil || srv.ModelGateway.PluginDigestMismatch != PluginDigestMismatchDisable {
+		t.Fatalf("server disable_plugin: %q, %v", srv.ModelGateway.PluginDigestMismatch, err)
+	}
+	if gw, err = LoadGateway(""); err != nil || gw.ModelGateway.PluginDigestMismatch != PluginDigestMismatchDisable {
+		t.Fatalf("gateway disable_plugin: %q, %v", gw.ModelGateway.PluginDigestMismatch, err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH", "skip")
+	if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "plugin_digest_mismatch") {
+		t.Fatalf("server invalid value: %v", err)
+	}
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "plugin_digest_mismatch") {
+		t.Fatalf("gateway invalid value: %v", err)
+	}
+}

@@ -286,6 +286,7 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 	}
 	stream := ir.Stream
 	ir.Stream = true // a whole reply is collected from the stream, one decoder for both
+	ir.EffortRoundDown = up.EffortRoundDown
 	model := up.Model
 	if model == "" {
 		model = ir.Model

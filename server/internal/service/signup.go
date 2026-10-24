@@ -242,7 +242,8 @@ func (s *SignupService) provision(ctx context.Context, q *sqlc.Queries, r sqlc.S
 		return sqlc.User{}, fmt.Errorf("load signup plan: %w", err)
 	}
 	tenantID := ids.New(ids.Tenant)
-	if err := insertTenant(ctx, q, tenantID, r.TenantName, r.TenantSlug, plan.ID, r.Locale, "Asia/Shanghai"); err != nil {
+	vkeys, err := insertTenant(ctx, q, tenantID, r.TenantName, r.TenantSlug, plan.ID, r.Locale, "Asia/Shanghai")
+	if err != nil {
 		return sqlc.User{}, err
 	}
 	user, err := q.CreateUser(ctx, sqlc.CreateUserParams{
@@ -265,7 +266,9 @@ func (s *SignupService) provision(ctx context.Context, q *sqlc.Queries, r sqlc.S
 	}
 	return user, s.audit.Record(ctx, q, audit.Entry{
 		TenantID: tenantID, ActorType: actorType, ActorID: actorID, Action: "signupTenant", ResourceType: "tenant", ResourceID: tenantID,
-		Params: map[string]any{"signup_request_id": r.ID, "slug": r.TenantSlug, "plan_id": plan.ID, "admin_user_id": user.ID},
+		Params: map[string]any{
+			"signup_request_id": r.ID, "slug": r.TenantSlug, "plan_id": plan.ID, "admin_user_id": user.ID, "allow_model_virtual_keys": vkeys,
+		},
 	})
 }
 

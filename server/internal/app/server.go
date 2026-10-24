@@ -400,10 +400,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return nil, err
 	}
 	// 模型网关插件目录（plan-model-gateway-plugins.md §6.2）：manifest 与兼容性记录按构建期摘要校验，不一致时拒绝启动（fail closed）。
-	pluginCatalog, err := catalog.Load()
+	// model_gateway.plugin_digest_mismatch=disable_plugin（D-084 第 92 项）时摘要不一致的插件留在目录中、标为 digest_mismatch，
+	// 对所有租户停用，并记 Error 日志。
+	pluginCatalog, err := catalog.LoadWithPolicy(cfg.ModelGateway.PluginDigestMismatch)
 	if err != nil {
 		return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 	}
+	logPluginIntegrityFailures(logger, pluginCatalog)
+	modelGateway.WithPluginIntegrityFailures(catalog.IntegrityFailures(pluginCatalog))
 	lc, err := buildLifecycle(cfg, db, ca, rec, instanceConfig, instanceTunnels.BootstrapEnv, logger)
 	if err != nil {
 		return nil, err

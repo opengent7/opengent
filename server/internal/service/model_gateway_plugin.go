@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,21 +23,27 @@ type ModelGatewayPluginService struct {
 	store Store
 	audit *audit.Recorder
 	byKey map[string]catalog.Entry
+	// failed 是本进程启动时摘要不一致的插件（model_gateway.plugin_digest_mismatch=disable_plugin，D-084 第 92 项）：
+	// 对所有租户不可用（原因 digest_mismatch），不能启用。
+	failed []string
 }
 
-// NewModelGatewayPluginService 创建 ModelGatewayPluginService；entries 是 catalog.Load 的结果（已校验摘要）。
+// NewModelGatewayPluginService 创建 ModelGatewayPluginService；entries 是 catalog.LoadWithPolicy 的结果（已校验摘要，
+// disable_plugin 时可以含摘要不一致的插件）。
 func NewModelGatewayPluginService(s Store, rec *audit.Recorder, entries []catalog.Entry) *ModelGatewayPluginService {
 	byKey := make(map[string]catalog.Entry, len(entries))
 	for _, e := range entries {
 		byKey[e.Manifest.PluginKey] = e
 	}
-	return &ModelGatewayPluginService{store: s, audit: rec, byKey: byKey}
+	return &ModelGatewayPluginService{store: s, audit: rec, byKey: byKey, failed: catalog.IntegrityFailures(entries)}
 }
 
 // TenantGatewayPlugin 是插件的租户视图。
 type TenantGatewayPlugin struct {
-	ID              string
-	Entry           catalog.Entry
+	ID    string
+	Entry catalog.Entry
+	// DefaultStatus 是平台给出的租户默认值（租户没有设置过时的状态，D-084 第 91 项）。
+	DefaultStatus   string
 	PlatformStatus  string
 	Status          string
 	StatusSource    string
@@ -52,8 +59,11 @@ type PlatformGatewayPlugin struct {
 	ID                     string
 	Entry                  catalog.Entry
 	PlatformStatus         string
+	TenantDefaultStatus    string
 	TenantsWithConnections int64
-	UpdatedAt              time.Time
+	// TenantsUsingDefault 是没有为该插件写过设置的租户数（修改租户默认值会影响它们）。
+	TenantsUsingDefault int64
+	UpdatedAt           time.Time
 }
 
 // 租户状态的来源：default 表示租户没有设置过（取 domain.GatewayPluginDefaultStatus）。
@@ -115,7 +125,10 @@ func (s *ModelGatewayPluginService) setTenantStatus(ctx context.Context, id, sta
 		if err != nil {
 			return err
 		}
-		state := domain.GatewayPluginState{Kind: string(entry.Manifest.Kind), PlatformStatus: plugin.PlatformStatus, TenantStatus: cur.TenantStatus.String}
+		state := domain.GatewayPluginState{
+			Kind: string(entry.Manifest.Kind), PlatformStatus: plugin.PlatformStatus, TenantDefault: plugin.TenantDefaultStatus,
+			TenantStatus: cur.TenantStatus.String, IntegrityFailed: !entry.Verified(),
+		}
 		if status == domain.GatewayPluginEnabled {
 			if err := state.CanEnable(); err != nil {
 				return gatewayPluginError(plugin.PluginKey, err)
@@ -157,10 +170,13 @@ func (s *ModelGatewayPluginService) tenantView(r sqlc.ListTenantModelGatewayPlug
 	if !ok {
 		return TenantGatewayPlugin{}, false
 	}
-	state := domain.GatewayPluginState{Kind: string(entry.Manifest.Kind), PlatformStatus: r.PlatformStatus, TenantStatus: r.TenantStatus.String}
+	state := domain.GatewayPluginState{
+		Kind: string(entry.Manifest.Kind), PlatformStatus: r.PlatformStatus, TenantDefault: r.TenantDefaultStatus,
+		TenantStatus: r.TenantStatus.String, IntegrityFailed: !entry.Verified(),
+	}
 	available, reason := state.Available()
 	v := TenantGatewayPlugin{
-		ID: r.ID, Entry: entry, PlatformStatus: r.PlatformStatus, Status: state.TenantStatusOrDefault(),
+		ID: r.ID, Entry: entry, PlatformStatus: r.PlatformStatus, Status: state.TenantStatusOrDefault(), DefaultStatus: state.DefaultStatus(),
 		StatusSource: gatewayPluginSourceDefault, Available: available, Reason: reason,
 		Capabilities:    domain.EffectiveGatewayCapabilities(entry.Declared(), entry.Compatibility.VerifiedCapabilities, state),
 		ConnectionCount: r.ConnectionCount, UpdatedAt: timePtr(r.TenantUpdatedAt),
@@ -185,10 +201,7 @@ func (s *ModelGatewayPluginService) ListPlatformPlugins(ctx context.Context) ([]
 			if !ok {
 				continue
 			}
-			out = append(out, PlatformGatewayPlugin{
-				ID: r.ID, Entry: entry, PlatformStatus: r.PlatformStatus, TenantsWithConnections: r.TenantsWithConnections,
-				UpdatedAt: r.UpdatedAt.Time.UTC(),
-			})
+			out = append(out, platformView(r, entry))
 		}
 		return nil
 	})
@@ -241,13 +254,69 @@ func (s *ModelGatewayPluginService) setPlatformStatus(ctx context.Context, id, s
 		}
 		for _, r := range rows {
 			if r.ID == id {
-				out = PlatformGatewayPlugin{
-					ID: r.ID, Entry: s.byKey[r.PluginKey], PlatformStatus: r.PlatformStatus,
-					TenantsWithConnections: r.TenantsWithConnections, UpdatedAt: r.UpdatedAt.Time.UTC(),
-				}
+				out = platformView(r, s.byKey[r.PluginKey])
 			}
 		}
 		return nil
+	})
+	if err != nil {
+		return PlatformGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
+	}
+	return out, nil
+}
+
+func platformView(r sqlc.ListPlatformModelGatewayPluginsRow, entry catalog.Entry) PlatformGatewayPlugin {
+	state := domain.GatewayPluginState{Kind: string(entry.Manifest.Kind), TenantDefault: r.TenantDefaultStatus}
+	return PlatformGatewayPlugin{
+		ID: r.ID, Entry: entry, PlatformStatus: r.PlatformStatus, TenantDefaultStatus: state.DefaultStatus(),
+		TenantsWithConnections: r.TenantsWithConnections, TenantsUsingDefault: r.TenantsUsingDefault, UpdatedAt: r.UpdatedAt.Time.UTC(),
+	}
+}
+
+// SetPlatformPluginTenantDefault 修改插件的租户默认值（超级管理员，D-084 第 91 项）：没有为该插件写过设置的租户立即按新默认值
+// 启用或停用（下一个请求起生效），已设置过的租户不受影响。幂等，写跨租户审计 setModelGatewayPluginTenantDefault（参数带受影响
+// 的租户数与 changed）。
+func (s *ModelGatewayPluginService) SetPlatformPluginTenantDefault(ctx context.Context, id, status string) (PlatformGatewayPlugin, error) {
+	if !domain.ValidGatewayPluginTenantStatus(status) {
+		return PlatformGatewayPlugin{}, invalidArgument("tenant_default_status", errors.New("tenant_default_status must be enabled or disabled"))
+	}
+	var out PlatformGatewayPlugin
+	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
+		cur, err := q.GetModelGatewayPlugin(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("model gateway plugin")
+		}
+		if err != nil {
+			return err
+		}
+		entry, ok := s.byKey[cur.PluginKey]
+		if !ok {
+			return errs.NotFound("model gateway plugin")
+		}
+		previous := domain.GatewayPluginState{Kind: string(entry.Manifest.Kind), TenantDefault: cur.TenantDefaultStatus}.DefaultStatus()
+		if previous != status || cur.TenantDefaultStatus != status {
+			if _, err := q.SetModelGatewayPluginTenantDefault(ctx, sqlc.SetModelGatewayPluginTenantDefaultParams{
+				ID: id, TenantDefaultStatus: status, UpdatedBy: text(userID),
+			}); err != nil {
+				return err
+			}
+		}
+		rows, err := q.ListPlatformModelGatewayPlugins(ctx)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if r.ID == id {
+				out = platformView(r, entry)
+			}
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "setModelGatewayPluginTenantDefault", ResourceType: "model_gateway_plugin", ResourceID: id,
+			Params: map[string]any{
+				"plugin_key": cur.PluginKey, "tenant_default_status": status, "previous": previous, "changed": previous != status,
+				"tenants_using_default": out.TenantsUsingDefault,
+			},
+		})
 	})
 	if err != nil {
 		return PlatformGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
@@ -260,28 +329,28 @@ func (s *ModelGatewayPluginService) platform(ctx context.Context, fn func(*sqlc.
 }
 
 // checkGatewayPlugin 确认插件对租户可用（新建 / 修改连接之前，在同一事务中）：租户未启用为 MODEL_GATEWAY_PLUGIN_DISABLED，
-// 平台禁止为 MODEL_GATEWAY_PLUGIN_NOT_ALLOWED。
-func checkGatewayPlugin(ctx context.Context, q *sqlc.Queries, tenantID, pluginKey string) error {
+// 平台禁止或本进程摘要校验失败（failed）为 MODEL_GATEWAY_PLUGIN_NOT_ALLOWED。
+func checkGatewayPlugin(ctx context.Context, q *sqlc.Queries, tenantID, pluginKey string, failed []string) error {
 	kind, err := domain.GatewayPluginKind(pluginKey)
 	if err != nil {
 		return gatewayFieldErr(err)
 	}
 	row, err := q.GetTenantModelGatewayPluginState(ctx, sqlc.GetTenantModelGatewayPluginStateParams{TenantID: tenantID, PluginKey: pluginKey})
-	state := domain.GatewayPluginState{Kind: kind}
+	state := domain.GatewayPluginState{Kind: kind, IntegrityFailed: slices.Contains(failed, pluginKey)}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		// not registered on the platform: unavailable (fail closed)
 	case err != nil:
 		return err
 	default:
-		state.PlatformStatus, state.TenantStatus = row.PlatformStatus, row.TenantStatus.String
+		state.PlatformStatus, state.TenantDefault, state.TenantStatus = row.PlatformStatus, row.TenantDefaultStatus, row.TenantStatus.String
 	}
 	return gatewayPluginError(pluginKey, state.CheckAvailable())
 }
 
 // gatewayPluginStates 返回租户每个插件是否可用及不可用的原因（plugin_key → 原因，可用的插件原因为空）；没有登记的插件不在其中，
-// 调用方按不可用处理。
-func gatewayPluginStates(ctx context.Context, q *sqlc.Queries, tenantID string) (map[string]string, error) {
+// 调用方按不可用处理。failed 是本进程摘要校验失败的插件（原因 digest_mismatch）。
+func gatewayPluginStates(ctx context.Context, q *sqlc.Queries, tenantID string, failed []string) (map[string]string, error) {
 	rows, err := q.ListTenantModelGatewayPluginStates(ctx, tenantID)
 	if err != nil {
 		return nil, err
@@ -292,7 +361,10 @@ func gatewayPluginStates(ctx context.Context, q *sqlc.Queries, tenantID string) 
 		if err != nil {
 			continue
 		}
-		_, reason := domain.GatewayPluginState{Kind: kind, PlatformStatus: r.PlatformStatus, TenantStatus: r.TenantStatus.String}.Available()
+		_, reason := domain.GatewayPluginState{
+			Kind: kind, PlatformStatus: r.PlatformStatus, TenantDefault: r.TenantDefaultStatus, TenantStatus: r.TenantStatus.String,
+			IntegrityFailed: slices.Contains(failed, r.PluginKey),
+		}.Available()
 		out[r.PluginKey] = reason
 	}
 	return out, nil

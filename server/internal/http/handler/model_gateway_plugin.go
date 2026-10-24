@@ -16,6 +16,19 @@ type ModelGatewayPluginService interface {
 	ListPlatformPlugins(ctx context.Context) ([]service.PlatformGatewayPlugin, error)
 	AllowPlatformPlugin(ctx context.Context, id string) (service.PlatformGatewayPlugin, error)
 	DenyPlatformPlugin(ctx context.Context, id string) (service.PlatformGatewayPlugin, error)
+	SetPlatformPluginTenantDefault(ctx context.Context, id, status string) (service.PlatformGatewayPlugin, error)
+}
+
+// SetModelGatewayPluginTenantDefault 设置插件的租户默认值（超级管理员，D-084 第 91 项）。
+func (a *API) SetModelGatewayPluginTenantDefault(ctx context.Context, req gen.SetModelGatewayPluginTenantDefaultRequestObject) (gen.SetModelGatewayPluginTenantDefaultResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	p, err := a.ModelGatewayPlugins.SetPlatformPluginTenantDefault(ctx, req.Plugin, string(req.Body.TenantDefaultStatus))
+	if err != nil {
+		return nil, err
+	}
+	return gen.SetModelGatewayPluginTenantDefault200JSONResponse(platformPluginDTO(p)), nil
 }
 
 // ListModelGatewayPlugins 返回本租户的插件目录。
@@ -88,6 +101,8 @@ func tenantPluginDTO(p service.TenantGatewayPlugin) gen.ModelGatewayTenantPlugin
 		Status:         gen.ModelGatewayTenantPluginStatus(p.Status), StatusSource: gen.ModelGatewayTenantPluginStatusSource(p.StatusSource),
 		Available: p.Available, Capabilities: make([]gen.ModelGatewayPluginCapability, 0, len(p.Capabilities)),
 		ConnectionCount: p.ConnectionCount, UpdatedAt: p.UpdatedAt,
+		DefaultStatus: enumPtr(gen.ModelGatewayTenantPluginDefaultStatus(p.DefaultStatus)),
+		Integrity:     enumPtr(gen.ModelGatewayTenantPluginIntegrity(p.Entry.Integrity)),
 	}
 	if p.Reason != "" {
 		r := gen.ModelGatewayTenantPluginUnavailableReason(p.Reason)
@@ -110,6 +125,10 @@ func platformPluginDTO(p service.PlatformGatewayPlugin) gen.ModelGatewayPlatform
 		Manifest: pluginManifestDTO(p.Entry), Compatibility: pluginCompatibilityDTO(p.Entry.Compatibility),
 		PlatformStatus:         gen.ModelGatewayPlatformPluginPlatformStatus(p.PlatformStatus),
 		TenantsWithConnections: p.TenantsWithConnections, UpdatedAt: p.UpdatedAt,
+		TenantDefaultStatus: enumPtr(gen.ModelGatewayPlatformPluginTenantDefaultStatus(p.TenantDefaultStatus)),
+		TenantsUsingDefault: &p.TenantsUsingDefault,
+		Integrity:           enumPtr(gen.ModelGatewayPlatformPluginIntegrity(p.Entry.Integrity)),
+		BuiltDigest:         optString(p.Entry.BuiltDigest),
 	}
 }
 

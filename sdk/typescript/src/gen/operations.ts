@@ -691,6 +691,11 @@ export const operations = {
       path: "/platform/model-gateway/plugins",
       operationId: "listPlatformModelGatewayPlugins",
     },
+    setTenantDefault: {
+      method: "post",
+      path: "/platform/model-gateway/plugins/{plugin}:set-tenant-default",
+      operationId: "setModelGatewayPluginTenantDefault",
+    },
   },
   modelProviders: {
     create: { method: "post", path: "/model-providers", operationId: "createModelProvider" },
@@ -794,6 +799,11 @@ export const operations = {
       path: "/platform/image-build-settings",
       operationId: "getImageBuildSettings",
     },
+    getModelGatewaySettings: {
+      method: "get",
+      path: "/platform/model-gateway-settings",
+      operationId: "getModelGatewaySettings",
+    },
     getRelaySettings: {
       method: "get",
       path: "/platform/relay-settings",
@@ -850,6 +860,11 @@ export const operations = {
       method: "put",
       path: "/platform/image-build-settings",
       operationId: "updateImageBuildSettings",
+    },
+    updateModelGatewaySettings: {
+      method: "patch",
+      path: "/platform/model-gateway-settings",
+      operationId: "updateModelGatewaySettings",
     },
     updateRelaySettings: {
       method: "put",

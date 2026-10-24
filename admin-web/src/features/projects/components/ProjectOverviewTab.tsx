@@ -20,6 +20,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { useCan } from "~/features/access/useCan";
 import { projectKeys } from "~/features/projects/api";
+import { ProjectModelKeysCard } from "~/features/projects/components/ProjectModelKeysCard";
 import { useProjectActions } from "~/features/projects/useProjectActions";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -94,6 +95,7 @@ export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps)
           </CardFooter>
         </form>
       </Card>
+      <ProjectModelKeysCard key={project.model_key_issuers} tenant={tenant} project={project} />
       {canAdmin ? (
         <Card className="border-destructive/30">
           <CardHeader>

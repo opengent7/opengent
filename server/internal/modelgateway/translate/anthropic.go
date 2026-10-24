@@ -330,7 +330,7 @@ func buildAnthropic(r *Request, model string) []byte {
 	}
 	if fam != nil {
 		// the thinking budget follows the level sent, not the one asked
-		effort = fam.fit(effort)
+		effort = fam.fit(effort, r.EffortRoundDown)
 	}
 	// a client that turned reasoning off is sent thinking off, not a low budget (#1636)
 	think := (r.Thinking || effort != "") && !thinkOff

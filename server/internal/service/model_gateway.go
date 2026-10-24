@@ -38,6 +38,14 @@ type ModelGatewayService struct {
 	clock        clock.Clock
 	syncInterval time.Duration
 	logger       *slog.Logger
+	// failedPlugins 是本进程摘要校验失败而停用的插件（D-084 第 92 项）：不能新建 / 修改它们的连接。
+	failedPlugins []string
+}
+
+// WithPluginIntegrityFailures 设置本进程摘要校验失败的插件（plugin_key）；组装时调用一次。
+func (s *ModelGatewayService) WithPluginIntegrityFailures(keys []string) *ModelGatewayService {
+	s.failedPlugins = slices.Clone(keys)
+	return s
 }
 
 // NewModelGatewayService 创建 ModelGatewayService。
@@ -324,6 +332,8 @@ type GatewayProviderInput struct {
 	// DisableOnEmptyList 与 NotifyEmail 细化自动停用（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
 	DisableOnEmptyList *bool
 	NotifyEmail        *bool
+	// EffortRounding 是连接对推理强度取舍方向的覆盖（inherit / up / down，D-084 第 155 项）。
+	EffortRounding *string
 }
 
 func validKeys(in GatewayProviderInput) error {
@@ -343,6 +353,9 @@ func validKeys(in GatewayProviderInput) error {
 		if err := domain.ValidateModelSync(*in.ModelSync); err != nil {
 			return gatewayFieldErr(err)
 		}
+	}
+	if in.EffortRounding != nil && !domain.ValidConnectionEffortRounding(*in.EffortRounding) {
+		return invalidArgument("effort_rounding", errors.New("effort_rounding must be inherit, up or down"))
 	}
 	return nil
 }
@@ -433,7 +446,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	}
 	var out *GatewayProvider
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
-		if err := checkGatewayPlugin(ctx, q, tenantID, spec.PluginKey); err != nil {
+		if err := checkGatewayPlugin(ctx, q, tenantID, spec.PluginKey, s.failedPlugins); err != nil {
 			return err
 		}
 		allowed := []string{}
@@ -477,6 +490,13 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				return err
 			}
 		}
+		if in.EffortRounding != nil && *in.EffortRounding != p.EffortRounding {
+			if p, err = q.SetModelGatewayProviderEffortRounding(ctx, sqlc.SetModelGatewayProviderEffortRoundingParams{
+				TenantID: tenantID, ID: id, EffortRounding: *in.EffortRounding,
+			}); err != nil {
+				return err
+			}
+		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id,
 			Params: map[string]any{
@@ -486,6 +506,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				"allowed_project_ids": allowed, "inference_key_set": inferenceSecret.Valid, "management_key_set": managementSecret.Valid,
 				"model_sync": modelSync, "auto_disable_missing": autoDisable,
 				"disable_on_empty_list": syncOpts.DisableOnEmptyList, "notify_email": syncOpts.NotifyEmail,
+				"effort_rounding": p.EffortRounding,
 			},
 		}); err != nil {
 			return err
@@ -509,7 +530,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			return err
 		}
 		// the plugin is disabled for the tenant (or denied by the platform): the connection is kept but not changed
-		if err := checkGatewayPlugin(ctx, q, tenantID, cur.PluginKey); err != nil {
+		if err := checkGatewayPlugin(ctx, q, tenantID, cur.PluginKey, s.failedPlugins); err != nil {
 			return err
 		}
 		removeManagement := in.ManagementBaseURL != nil && *in.ManagementBaseURL == "" && in.ManagementAPIKey == nil
@@ -624,6 +645,14 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			if p, err = setModelSyncOptions(ctx, q, tenantID, id, syncOpts); err != nil {
 				return err
 			}
+		}
+		if in.EffortRounding != nil && *in.EffortRounding != cur.EffortRounding {
+			if p, err = q.SetModelGatewayProviderEffortRounding(ctx, sqlc.SetModelGatewayProviderEffortRoundingParams{
+				TenantID: tenantID, ID: id, EffortRounding: *in.EffortRounding,
+			}); err != nil {
+				return err
+			}
+			changed["effort_rounding"] = *in.EffortRounding
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: changed,

@@ -17,6 +17,9 @@ from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
 from ..models.model_gateway_provider_conversion import ModelGatewayProviderConversion
+from ..models.model_gateway_provider_effort_rounding import (
+    ModelGatewayProviderEffortRounding,
+)
 from ..models.model_gateway_provider_model_sync import ModelGatewayProviderModelSync
 from ..models.model_gateway_provider_plugin_key import ModelGatewayProviderPluginKey
 from ..models.model_gateway_provider_provider_kind import (
@@ -63,6 +66,10 @@ class ModelGatewayProvider:
             notify_email (bool): 自动停用时另给租户管理员发邮件（默认否；站内通知始终发送） Default: False.
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
+            effort_rounding (Union[Unset, ModelGatewayProviderEffortRounding]): 推理强度的取舍方向（D-084 第 155
+                项）：上游模型家族不接受客户端的推理强度、两个最近的取值距离相同时，`up` 取较高的（例如
+                `glm-5.3-flash` 上 `medium` → `high`），`down` 取较低的（`medium` → `low`，更省 Token、更快）；`inherit`（默认）取平台设置
+                `effort_rounding`（默认 `up`）。只影响 OpenGent 做的协议转换，下一个请求即生效。
             last_synced_at (Union[Unset, datetime.datetime]): 最近一次同步尝试的时间（定期或手动）；从未同步时省略
             last_sync_result (Union[Unset, ModelGatewaySyncResult]): 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway
                 不可达；其余为读取上游模型列表失败的分类，取值与含义同
@@ -91,6 +98,7 @@ class ModelGatewayProvider:
     auto_disable_missing: bool = False
     disable_on_empty_list: bool = False
     notify_email: bool = False
+    effort_rounding: Union[Unset, ModelGatewayProviderEffortRounding] = UNSET
     last_synced_at: Union[Unset, datetime.datetime] = UNSET
     last_sync_result: Union[Unset, ModelGatewaySyncResult] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -146,6 +154,11 @@ class ModelGatewayProvider:
 
         updated_at = self.updated_at.isoformat()
 
+        effort_rounding: Union[Unset, str] = UNSET
+        if not isinstance(self.effort_rounding, Unset):
+            effort_rounding = self.effort_rounding.value
+
+
         last_synced_at: Union[Unset, str] = UNSET
         if not isinstance(self.last_synced_at, Unset):
             last_synced_at = self.last_synced_at.isoformat()
@@ -182,6 +195,8 @@ class ModelGatewayProvider:
             "created_at": created_at,
             "updated_at": updated_at,
         })
+        if effort_rounding is not UNSET:
+            field_dict["effort_rounding"] = effort_rounding
         if last_synced_at is not UNSET:
             field_dict["last_synced_at"] = last_synced_at
         if last_sync_result is not UNSET:
@@ -263,6 +278,16 @@ class ModelGatewayProvider:
 
 
 
+        _effort_rounding = d.pop("effort_rounding", UNSET)
+        effort_rounding: Union[Unset, ModelGatewayProviderEffortRounding]
+        if isinstance(_effort_rounding,  Unset):
+            effort_rounding = UNSET
+        else:
+            effort_rounding = ModelGatewayProviderEffortRounding(_effort_rounding)
+
+
+
+
         _last_synced_at = d.pop("last_synced_at", UNSET)
         last_synced_at: Union[Unset, datetime.datetime]
         if isinstance(_last_synced_at,  Unset):
@@ -306,6 +331,7 @@ class ModelGatewayProvider:
             notify_email=notify_email,
             created_at=created_at,
             updated_at=updated_at,
+            effort_rounding=effort_rounding,
             last_synced_at=last_synced_at,
             last_sync_result=last_sync_result,
         )

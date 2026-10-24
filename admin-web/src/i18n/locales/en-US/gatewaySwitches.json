@@ -1,0 +1,57 @@
+{
+  "platformSettings": {
+    "title": "Model gateway",
+    "description": "Platform defaults for model API keys and protocol conversion. The defaults match the behaviour before these switches existed.",
+    "newTenantVirtualKeys": "Allow model API keys for new tenants",
+    "newTenantVirtualKeysHelp": "Initial value of the security policy “Allow model API keys” when a tenant is created (including self-service signup). Existing tenants are not changed.",
+    "personalTokens": "Let personal API tokens manage model API keys",
+    "personalTokensHelp": "By default keys are issued, rotated and revoked only from a signed-in session or a service account key, so a long-lived personal token can't mint model credentials.",
+    "auditRequests": "Audit every model API key request",
+    "auditRequestsHelp": "Writes one audit record per authenticated request (member, project and key only; never the token, prompt or body). A request whose audit record can't be written is refused; the audit log grows with traffic.",
+    "effortRounding": "Reasoning effort rounding",
+    "effortRoundingHelp": "When the upstream model doesn't accept the client's reasoning effort and two accepted levels are equally near (such as medium on glm-5.3-flash), send the higher or the lower one. Connections can override this.",
+    "effortUp": "Round up (default, favours answer quality)",
+    "effortDown": "Round down (fewer tokens, faster)"
+  },
+  "pluginDefault": {
+    "label": "Tenant default",
+    "help": "Tenants that never configured this plugin use this status ({count, plural, =0 {no such tenants now} one {# tenant now} other {# tenants now}}); tenants that enabled or disabled it keep their setting.",
+    "enabled": "Enabled by default",
+    "disabled": "Disabled by default",
+    "toast": "Updated the tenant default of {name}",
+    "confirmTitle": "Change the tenant default of {name}?",
+    "confirmEnable": "{count, plural, =0 {Tenants} one {# tenant} other {# tenants}} that never configured this plugin can use {name} from the next request and create its connections. External services involve third-party deployments and logging; make sure they have been reviewed.",
+    "confirmDisable": "{count, plural, =0 {Tenants} one {# tenant} other {# tenants}} that never configured this plugin lose {name} from the next request: new requests no longer go through its connections; connections and history are kept."
+  },
+  "integrity": {
+    "title": "Digest check failed: plugin disabled",
+    "description": "When the control plane started, the manifest digest of {name} did not match the build. The deployment setting plugin_digest_mismatch=disable_plugin kept the service running and disabled this plugin for every tenant. Run make gen and release again.",
+    "builtDigest": "Digest at build time",
+    "badge": "Digest mismatch"
+  },
+  "modelKeys": {
+    "legend": "Model API keys",
+    "description": "Who may issue model API keys and how many each member may hold.",
+    "issuers": "Who may issue",
+    "issuersHelp": "With project admins only, project members can't issue or rotate keys in that project (service accounts are not limited; revoking is not affected). Projects can override this.",
+    "allMembers": "Any project member (default)",
+    "projectAdmins": "Project admins only",
+    "memberLimit": "Active keys per member",
+    "memberLimitHelp": "Keys a member (or service account) may hold active in this tenant at once, 20 by default. Applies to future issuance only.",
+    "memberLimitInvalid": "Enter a whole number between 1 and 1000."
+  },
+  "project": {
+    "title": "Model API keys",
+    "description": "Who may issue model API keys in this project (overrides the tenant policy).",
+    "label": "Who may issue",
+    "inherit": "Follow the tenant policy ({value})",
+    "help": "Project admins can tighten this to project admins only; opening it to every member while the tenant policy is project admins only takes a tenant admin."
+  },
+  "connection": {
+    "effortRounding": "Reasoning effort rounding",
+    "inherit": "Follow the platform setting",
+    "up": "Round up",
+    "down": "Round down",
+    "help": "Which level to send when the upstream model doesn't accept the client's reasoning effort and two levels are equally near. Only affects conversion done by OpenGent."
+  }
+}
