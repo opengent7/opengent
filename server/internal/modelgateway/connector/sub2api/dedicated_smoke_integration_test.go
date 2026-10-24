@@ -94,6 +94,9 @@ func TestRealSub2APIDedicatedSmoke(t *testing.T) {
 		len(reqs.Requests[0].Costs) != 2 || reqs.Requests[0].AccountID != accts.Accounts[0].ID {
 		t.Fatalf("requests %+v %v", reqs, err)
 	}
+	smokeReconcile(t, func(rr modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
+		return conn.ReadReconciliation(ctx, target, rr)
+	}, res.BackendTraceID, true)
 	out, _ := json.Marshal([]any{accts, rt, reqs})
 	if strings.Contains(string(out), adminKey) || strings.Contains(string(out), env.key) || strings.Contains(string(out), "client:") {
 		t.Fatalf("a key or the raw request ID reached the results: %s", out)

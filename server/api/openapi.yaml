@@ -8034,6 +8034,91 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /model-gateway/providers/{provider}/reconciliation:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+    get:
+      operationId: getModelGatewayProviderReconciliation
+      tags: [model-gateway]
+      summary: 生成连接的对账报告
+      description: |
+        租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+        `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+        与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+        OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+        Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+        后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+        范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+        尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+        成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+        `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+        `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: 起始日期（UTC，含），默认与结束日期相同；不能早于今天之前 29 天（尝试记录保留 30 天）
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: 结束日期（UTC，含），默认今天；不能晚于今天；范围最多 7 天
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: 对账报告
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayReconciliation"
+              example:
+                ok: true
+                checked_at: "2026-10-25T08:00:00Z"
+                from: "2026-10-25"
+                to: "2026-10-25"
+                report:
+                  source: backend_reported
+                  observed_at: "2026-10-25T08:00:00Z"
+                  unit: usd
+                  compared_since: "2026-10-25T00:00:00Z"
+                  compared_until: "2026-10-25T07:58:00Z"
+                  cost_compared: true
+                  ledger_truncated: false
+                  backend_truncated: false
+                  counts:
+                    ledger_attempts: 3
+                    backend_records: 3
+                    matched: 1
+                    token_mismatch: 1
+                    cost_mismatch: 0
+                    missing_on_backend: 1
+                    missing_in_opengent: 1
+                    untraced: 0
+                    not_billed: 0
+                    not_compared: 0
+                  differences:
+                    - kind: missing_in_opengent
+                      backend_request_id: 9f1c2d3e-0000-4000-8000-000000000003
+                      at: "2026-10-25T07:30:00Z"
+                      model: claude-sonnet-5
+                      backend: { input_tokens: 12, output_tokens: 3, cost: "0.2", actual_cost: "0.3" }
+                  differences_truncated: false
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /model-gateway/providers/{provider}/external-pricing:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -20918,6 +21003,136 @@ components:
           $ref: "#/components/schemas/ModelGatewayBackendUsage"
         requests_error_class:
           $ref: "#/components/schemas/ModelGatewayManagementErrorClass"
+    ModelGatewayReconciliation:
+      type: object
+      required: [ok, checked_at, from, to]
+      properties:
+        ok:
+          type: boolean
+        error_class:
+          $ref: "#/components/schemas/ModelGatewayManagementErrorClass"
+        checked_at:
+          type: string
+          format: date-time
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        report:
+          $ref: "#/components/schemas/ModelGatewayReconciliationReport"
+    ModelGatewayReconciliationReport:
+      allOf:
+        - $ref: "#/components/schemas/ModelGatewayBackendReport"
+        - type: object
+          required: [unit, compared_since, compared_until, cost_compared, ledger_truncated, backend_truncated, counts, differences,
+            differences_truncated]
+          properties:
+            unit:
+              type: string
+              enum: [quota_points, usd]
+              description: 后端金额的单位（New API 额度点数、Sub2API 美元）
+            compared_since:
+              type: string
+              format: date-time
+              description: 参与比较的起点（读取截断时晚于范围的起点）
+            compared_until:
+              type: string
+              format: date-time
+              description: 参与比较的终点（范围的终点，或读取时刻之前 2 分钟：更晚开始的尝试可能还没有写入后端）
+            cost_compared:
+              type: boolean
+              description: 是否比较了费用（后端单位为美元时）
+            ledger_truncated:
+              type: boolean
+            backend_truncated:
+              type: boolean
+            counts:
+              $ref: "#/components/schemas/ModelGatewayReconciliationCounts"
+            differences:
+              type: array
+              items:
+                $ref: "#/components/schemas/ModelGatewayReconciliationDifference"
+            differences_truncated:
+              type: boolean
+    ModelGatewayReconciliationCounts:
+      type: object
+      required: [ledger_attempts, backend_records, matched, token_mismatch, cost_mismatch, missing_on_backend, missing_in_opengent, untraced,
+        not_billed, not_compared]
+      properties:
+        ledger_attempts:
+          type: integer
+          description: 范围内读到的 OpenGent 尝试数
+        backend_records:
+          type: integer
+          description: 范围内读到的后端记录数
+        matched:
+          type: integer
+        token_mismatch:
+          type: integer
+        cost_mismatch:
+          type: integer
+        missing_on_backend:
+          type: integer
+        missing_in_opengent:
+          type: integer
+        untraced:
+          type: integer
+          description: 没有后端请求 ID 的尝试（无法逐条比对）
+        not_billed:
+          type: integer
+          description: 后端没有记录的失败 / 中止 / 未知尝试（后端只记录计费的请求，属于预期）
+        not_compared:
+          type: integer
+          description: 因截断、范围之外开始或刚刚开始而没有参与比较的记录
+    ModelGatewayReconciliationDifference:
+      type: object
+      required: [kind, backend_request_id, at]
+      properties:
+        kind:
+          type: string
+          enum: [missing_on_backend, missing_in_opengent, token_mismatch, cost_mismatch]
+        backend_request_id:
+          type: string
+          description: 后端的请求 ID（OpenGent 尝试记录的 `backend_trace_id`）
+        request_id:
+          type: string
+          description: OpenGent 的请求 ID（`missing_in_opengent` 时省略）
+        attempt_id:
+          type: string
+          description: OpenGent 的尝试 ID（`missing_in_opengent` 时省略）
+        at:
+          type: string
+          format: date-time
+          description: OpenGent 尝试的开始时间，或后端记录的时间（`missing_in_opengent`）
+        model:
+          type: string
+          description: OpenGent 请求的模型（路由组的模型名），或后端记录的模型
+        ledger:
+          $ref: "#/components/schemas/ModelGatewayReconciliationFigures"
+        backend:
+          $ref: "#/components/schemas/ModelGatewayReconciliationFigures"
+    ModelGatewayReconciliationFigures:
+      type: object
+      description: 一边的数字：OpenGent 的 Token 与目录估算费用（美元），或后端上报的 Token、标准费用（美元，Sub2API）与实际扣除（后端单位）。未知的省略。
+      properties:
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+        cache_read_tokens:
+          type: integer
+          format: int64
+        cache_write_tokens:
+          type: integer
+          format: int64
+        cost:
+          type: string
+        actual_cost:
+          type: string
     ModelGatewayExternalPricing:
       type: object
       required: [ok, checked_at]

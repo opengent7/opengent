@@ -50,7 +50,7 @@ const (
 	GatewayManageRoutesRead   = "routes.read"
 	GatewayManageAccountsRead = "accounts.read"
 	GatewayManageScopeProbe   = "scope.probe"
-	// GatewayManageUsageReconcile 不是内部端点的 op：按请求对账的明细随 usage.read 一起读取（能力名）。
+	// GatewayManageUsageReconcile 是对账报告（PR E.6）读取后端请求记录的 op（能力名同名）；usage.read 的请求明细也属于这项能力。
 	GatewayManageUsageReconcile = "usage.reconcile"
 )
 
@@ -58,7 +58,7 @@ const (
 func ValidGatewayManageOp(op string) bool {
 	switch op {
 	case GatewayManageQuotaRead, GatewayManageUsageRead, GatewayManagePricingRead, GatewayManageRoutesRead, GatewayManageAccountsRead,
-		GatewayManageScopeProbe:
+		GatewayManageScopeProbe, GatewayManageUsageReconcile:
 		return true
 	}
 	return false

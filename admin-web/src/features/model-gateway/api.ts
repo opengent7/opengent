@@ -40,6 +40,12 @@ export type ManagementProbeResult = components["schemas"]["ModelGatewayManagemen
 export type ExternalAccounts = components["schemas"]["ModelGatewayExternalAccounts"];
 export type BackendAccount = components["schemas"]["ModelGatewayBackendAccount"];
 export type AccountQuota = components["schemas"]["ModelGatewayAccountQuota"];
+export type Reconciliation = components["schemas"]["ModelGatewayReconciliation"];
+export type ReconciliationReport = components["schemas"]["ModelGatewayReconciliationReport"];
+export type ReconciliationDifference =
+  components["schemas"]["ModelGatewayReconciliationDifference"];
+export type ReconciliationFigures = components["schemas"]["ModelGatewayReconciliationFigures"];
+export type ReconciliationDiffKind = ReconciliationDifference["kind"];
 
 export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
 export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;
@@ -93,7 +99,7 @@ export const modelGatewayKeys = {
   external: (
     tenant: string,
     id: string,
-    kind: "quota" | "usage" | "pricing" | "routes" | "accounts",
+    kind: "quota" | "usage" | "pricing" | "routes" | "accounts" | "reconciliation",
   ) => [...modelGatewayKeys.provider(tenant, id), "external", kind] as const,
   /** 插件目录（平台允许 / 禁止与本租户的启用状态）。 */
   plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
@@ -175,6 +181,19 @@ export const externalAccountsQuery = (tenant: string, id: string) =>
     queryKey: modelGatewayKeys.external(tenant, id, "accounts"),
     queryFn: () => api.modelGateway.getProviderExternalAccounts({ path: { provider: id } }),
     ...externalReadOptions,
+  });
+
+/**
+ * 对账报告（usage.reconcile，PR E.6）：按 UTC 日期范围实时比对后端记录与 OpenGent 账本。只在管理员点击"生成报告"时读取
+ * （调用方控制 enabled，产品决定 166）；离开后不保留（gcTime 0），回到同一范围时重新读取。
+ */
+export const reconciliationQuery = (tenant: string, id: string, from: string, to: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.external(tenant, id, "reconciliation"), from, to],
+    queryFn: () =>
+      api.modelGateway.getProviderReconciliation({ path: { provider: id }, query: { from, to } }),
+    ...externalReadOptions,
+    gcTime: 0,
   });
 
 export const externalPricingQuery = (tenant: string, id: string) =>

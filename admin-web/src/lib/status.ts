@@ -147,6 +147,13 @@ export const STATUS_STYLES = {
     pending: { tone: "info", icon: CircleDashedIcon },
     other: { tone: "neutral", icon: InfoIcon },
   },
+  /** 对账报告中的差异（usage.reconcile，PR E.6）：缺失为错误，数字不一致为警告。 */
+  reconcileDiff: {
+    missing_on_backend: { tone: "error", icon: CircleXIcon },
+    missing_in_opengent: { tone: "error", icon: OctagonAlertIcon },
+    token_mismatch: { tone: "warning", icon: TriangleAlertIcon },
+    cost_mismatch: { tone: "warning", icon: CircleAlertIcon },
+  },
   gatewayAccount: {
     active: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CircleMinusIcon },

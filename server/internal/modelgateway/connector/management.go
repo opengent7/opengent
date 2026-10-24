@@ -103,6 +103,8 @@ type ManagementOps struct {
 	Accounts func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendAccounts, error)
 	// Requests 读取按请求对账的请求明细（usage.reconcile），用于它与 usage.read 级别不同的后端（modelgateway.RequestsPlugin）。
 	Requests func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendRequests, error)
+	// Reconcile 读取对账报告的后端请求记录（usage.reconcile，PR E.6）：范围内的全部记录，分页到 modelgateway.MaxReconcileRequests 条。
+	Reconcile func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget, r modelgateway.ReconcileRange) (modelgateway.BackendRequests, error)
 }
 
 // ManagementClient 是管理请求的 HTTP 客户端：只发允许列表中的请求，10 秒、8 MiB、不跟随重定向；后端错误只按状态码分类，错误正文
@@ -364,6 +366,7 @@ var (
 	_ modelgateway.UserQuotaPlugin  = (*Connector)(nil)
 	_ modelgateway.AccountsPlugin   = (*Connector)(nil)
 	_ modelgateway.RequestsPlugin   = (*Connector)(nil)
+	_ modelgateway.ReconcilePlugin  = (*Connector)(nil)
 )
 
 // managementTarget checks that the Host resolved the target at the tier the manifest gives the capability
@@ -486,6 +489,20 @@ func (c *Connector) ReadRequests(ctx context.Context, t modelgateway.ManagementT
 		return modelgateway.BackendRequests{}, err
 	}
 	return c.backend.Management.Requests(ctx, c.mgmt, t, r)
+}
+
+// ReadReconciliation 见 modelgateway.ReconcilePlugin。
+func (c *Connector) ReadReconciliation(ctx context.Context, t modelgateway.ManagementTarget, r modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
+	if c.backend.Management.Reconcile == nil {
+		return modelgateway.BackendRequests{}, modelgateway.ErrUnsupported
+	}
+	if err := c.managementTarget(modelgateway.CapabilityUsageReconcile, t); err != nil {
+		return modelgateway.BackendRequests{}, err
+	}
+	if !r.Since.Before(r.Until) {
+		return modelgateway.BackendRequests{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	return c.backend.Management.Reconcile(ctx, c.mgmt, t, r)
 }
 
 // AllowedEndpoint 判定 method + path 是否在 connector 的管理允许列表中（测试断言永远不可达的端点不在其中）。

@@ -178,6 +178,7 @@ from ._gen.models.model_gateway_plugin_tenant_default_request import ModelGatewa
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_capabilities import ModelGatewayProviderCapabilities
 from ._gen.models.model_gateway_provider_list import ModelGatewayProviderList
+from ._gen.models.model_gateway_reconciliation import ModelGatewayReconciliation
 from ._gen.models.model_gateway_settings import ModelGatewaySettings
 from ._gen.models.model_gateway_settings_update import ModelGatewaySettingsUpdate
 from ._gen.models.model_gateway_tenant_plugin import ModelGatewayTenantPlugin
@@ -975,6 +976,10 @@ from ._gen.api.model_gateway.get_model_gateway_provider_external_usage import (
 from ._gen.api.model_gateway.get_model_gateway_provider_model_sync import (
     sync_detailed as _get_model_gateway_provider_model_sync_sync,
     asyncio_detailed as _get_model_gateway_provider_model_sync_async,
+)
+from ._gen.api.model_gateway.get_model_gateway_provider_reconciliation import (
+    sync_detailed as _get_model_gateway_provider_reconciliation_sync,
+    asyncio_detailed as _get_model_gateway_provider_reconciliation_async,
 )
 from ._gen.api.model_gateway.list_model_catalog_entries import (
     sync_detailed as _list_model_catalog_entries_sync,
@@ -3539,6 +3544,16 @@ class ModelGatewayResource:
         return _ok(
             _get_model_gateway_provider_model_sync_sync(
                 provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def get_provider_reconciliation(
+        self, provider: str, *, from_: Union[Unset, datetime.date] = UNSET, to: Union[Unset, datetime.date] = UNSET
+    ) -> ModelGatewayReconciliation:
+        """getModelGatewayProviderReconciliation（GET /model-gateway/providers/{provider}/reconciliation）。"""
+        return _ok(
+            _get_model_gateway_provider_reconciliation_sync(
+                provider, client=self._c._raw, from_=from_, to=to, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -7093,6 +7108,16 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_provider_reconciliation(
+        self, provider: str, *, from_: Union[Unset, datetime.date] = UNSET, to: Union[Unset, datetime.date] = UNSET
+    ) -> ModelGatewayReconciliation:
+        """getModelGatewayProviderReconciliation（GET /model-gateway/providers/{provider}/reconciliation）。"""
+        return _ok(
+            await _get_model_gateway_provider_reconciliation_async(
+                provider, client=self._c._raw, from_=from_, to=to, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def list_accounts(
         self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelGatewayAccountList:
@@ -8927,6 +8952,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewayProviderCapabilities": ("GET", "/model-gateway/providers/{provider}/capabilities"),
     "getModelGatewayProviderExternalQuota": ("GET", "/model-gateway/providers/{provider}/external-quota"),
     "getModelGatewayProviderExternalUsage": ("GET", "/model-gateway/providers/{provider}/external-usage"),
+    "getModelGatewayProviderReconciliation": ("GET", "/model-gateway/providers/{provider}/reconciliation"),
     "getModelGatewayProviderExternalPricing": ("GET", "/model-gateway/providers/{provider}/external-pricing"),
     "getModelGatewayProviderExternalAccounts": ("GET", "/model-gateway/providers/{provider}/external-accounts"),
     "getModelGatewayProviderExternalRoutes": ("GET", "/model-gateway/providers/{provider}/external-routes"),

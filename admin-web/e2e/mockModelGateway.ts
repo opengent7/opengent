@@ -300,6 +300,80 @@ function napiExternal(kind: string, p: Provider, requestId: string | null) {
   }
 }
 
+/**
+ * New API（self 级别）的对账报告（usage.reconcile，PR E.6）：后端单位是额度点数，因此不比较费用；差异只有请求 ID、时间、模型与两边的数字。
+ */
+function napiReconciliation(from: string, to: string) {
+  return {
+    ok: true,
+    checked_at: "2026-10-25T08:00:00Z",
+    from,
+    to,
+    report: {
+      ...NAPI_META,
+      unit: "quota_points",
+      compared_since: `${from}T00:00:00Z`,
+      compared_until: `${to}T07:58:00Z`,
+      cost_compared: false,
+      ledger_truncated: false,
+      backend_truncated: false,
+      counts: {
+        ledger_attempts: 4,
+        backend_records: 3,
+        matched: 1,
+        token_mismatch: 1,
+        cost_mismatch: 0,
+        missing_on_backend: 1,
+        missing_in_opengent: 1,
+        untraced: 1,
+        not_billed: 0,
+        not_compared: 0,
+      },
+      differences: [
+        {
+          kind: "token_mismatch",
+          backend_request_id: "20261025NAPIREQ1",
+          request_id: "req_napi_1",
+          attempt_id: "att_napi_1",
+          at: `${to}T07:00:00Z`,
+          model: "gpt-5",
+          ledger: { input_tokens: 700, output_tokens: 290, cost: "0.0035" },
+          backend: { input_tokens: 700, output_tokens: 300, actual_cost: "100" },
+        },
+        {
+          kind: "missing_on_backend",
+          backend_request_id: "20261025NAPIREQ7",
+          request_id: "req_napi_7",
+          attempt_id: "att_napi_7",
+          at: `${to}T06:30:00Z`,
+          model: "gpt-5",
+          ledger: { input_tokens: 10, output_tokens: 5 },
+        },
+        {
+          kind: "missing_in_opengent",
+          backend_request_id: "20261025NAPIREQ9",
+          at: `${to}T06:00:00Z`,
+          model: "gpt-5",
+          backend: { input_tokens: 70, output_tokens: 30, actual_cost: "15" },
+        },
+      ],
+      differences_truncated: false,
+    },
+  };
+}
+
+/** 与服务端 domain.ReconcileDayRange 一致：UTC 日期，结束不晚于今天，起始不晚于结束、不早于今天之前 29 天，范围最多 7 天。 */
+function reconcileRangeError(from: string, to: string): string | null {
+  const day = 86_400_000;
+  const today = Date.parse(new Date().toISOString().slice(0, 10));
+  const end = Date.parse(to);
+  const start = Date.parse(from);
+  if (Number.isNaN(end) || end > today) return "to";
+  if (Number.isNaN(start) || start > end || start < today - 29 * day) return "from";
+  if (end - start > 6 * day) return "to";
+  return null;
+}
+
 /** CLIProxyAPI 在 dedicated 级别上报的账户、额度水位与请求数（只有白名单字段：脱敏标签、供应商、状态）。 */
 const CPA_META = {
   source: "backend_reported",
@@ -933,6 +1007,38 @@ export async function mockModelGateway(
     if ((m = /^GET \/model-gateway\/providers\/([^/]+)\/capabilities$/.exec(key))) {
       const p = state.providers.find((x) => x.id === m![1]);
       return p ? json(200, capsOf(p)) : notFound();
+    }
+    if ((m = /^GET \/model-gateway\/providers\/([^/]+)\/reconciliation$/.exec(key))) {
+      const p = state.providers.find((x) => x.id === m![1]);
+      if (!p) return notFound();
+      const today = new Date().toISOString().slice(0, 10);
+      const to = url.searchParams.get("to") ?? today;
+      const from = url.searchParams.get("from") ?? to;
+      const field = reconcileRangeError(from, to);
+      if (field) {
+        return json(400, {
+          error: {
+            code: "INVALID_ARGUMENT",
+            message: "x",
+            details: { field },
+            request_id: "req_test",
+          },
+        });
+      }
+      state.externalReads.push(`${p.id} reconciliation ${from} ${to}`);
+      const supported = capsOf(p).items.some(
+        (c) => c.capability === "usage.reconcile" && c.status === "supported",
+      );
+      if (!supported || p.plugin_key !== "new-api") {
+        return json(200, {
+          ok: false,
+          error_class: "unsupported",
+          checked_at: "2026-10-25T08:00:00Z",
+          from,
+          to,
+        });
+      }
+      return json(200, napiReconciliation(from, to));
     }
     if (
       (m =

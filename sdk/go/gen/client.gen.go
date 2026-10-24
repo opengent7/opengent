@@ -3711,6 +3711,78 @@ func (e ModelGatewayRateMultiplierKind) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayReconciliationDifferenceKind.
+const (
+	CostMismatch      ModelGatewayReconciliationDifferenceKind = "cost_mismatch"
+	MissingInOpengent ModelGatewayReconciliationDifferenceKind = "missing_in_opengent"
+	MissingOnBackend  ModelGatewayReconciliationDifferenceKind = "missing_on_backend"
+	TokenMismatch     ModelGatewayReconciliationDifferenceKind = "token_mismatch"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayReconciliationDifferenceKind enum.
+func (e ModelGatewayReconciliationDifferenceKind) Valid() bool {
+	switch e {
+	case CostMismatch:
+		return true
+	case MissingInOpengent:
+		return true
+	case MissingOnBackend:
+		return true
+	case TokenMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayReconciliationReportSource.
+const (
+	ModelGatewayReconciliationReportSourceBackendReported ModelGatewayReconciliationReportSource = "backend_reported"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayReconciliationReportSource enum.
+func (e ModelGatewayReconciliationReportSource) Valid() bool {
+	switch e {
+	case ModelGatewayReconciliationReportSourceBackendReported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayReconciliationReportUnit.
+const (
+	ModelGatewayReconciliationReportUnitQuotaPoints ModelGatewayReconciliationReportUnit = "quota_points"
+	ModelGatewayReconciliationReportUnitUsd         ModelGatewayReconciliationReportUnit = "usd"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayReconciliationReportUnit enum.
+func (e ModelGatewayReconciliationReportUnit) Valid() bool {
+	switch e {
+	case ModelGatewayReconciliationReportUnitQuotaPoints:
+		return true
+	case ModelGatewayReconciliationReportUnitUsd:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayReconciliationReportWarnings.
+const (
+	ModelGatewayReconciliationReportWarningsVersionMismatch ModelGatewayReconciliationReportWarnings = "version_mismatch"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayReconciliationReportWarnings enum.
+func (e ModelGatewayReconciliationReportWarnings) Valid() bool {
+	switch e {
+	case ModelGatewayReconciliationReportWarningsVersionMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewaySettingsEffortRounding.
 const (
 	ModelGatewaySettingsEffortRoundingDown ModelGatewaySettingsEffortRounding = "down"
@@ -11265,6 +11337,119 @@ type ModelGatewayRateMultiplier struct {
 // ModelGatewayRateMultiplierKind defines model for ModelGatewayRateMultiplier.Kind.
 type ModelGatewayRateMultiplierKind string
 
+// ModelGatewayReconciliation defines model for ModelGatewayReconciliation.
+type ModelGatewayReconciliation struct {
+	CheckedAt time.Time `json:"checked_at"`
+
+	// ErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
+	From       openapi_types.Date                `json:"from"`
+	Ok         bool                              `json:"ok"`
+	Report     *ModelGatewayReconciliationReport `json:"report,omitempty"`
+	To         openapi_types.Date                `json:"to"`
+}
+
+// ModelGatewayReconciliationCounts defines model for ModelGatewayReconciliationCounts.
+type ModelGatewayReconciliationCounts struct {
+	// BackendRecords 范围内读到的后端记录数
+	BackendRecords int `json:"backend_records"`
+	CostMismatch   int `json:"cost_mismatch"`
+
+	// LedgerAttempts 范围内读到的 OpenGent 尝试数
+	LedgerAttempts    int `json:"ledger_attempts"`
+	Matched           int `json:"matched"`
+	MissingInOpengent int `json:"missing_in_opengent"`
+	MissingOnBackend  int `json:"missing_on_backend"`
+
+	// NotBilled 后端没有记录的失败 / 中止 / 未知尝试（后端只记录计费的请求，属于预期）
+	NotBilled int `json:"not_billed"`
+
+	// NotCompared 因截断、范围之外开始或刚刚开始而没有参与比较的记录
+	NotCompared   int `json:"not_compared"`
+	TokenMismatch int `json:"token_mismatch"`
+
+	// Untraced 没有后端请求 ID 的尝试（无法逐条比对）
+	Untraced int `json:"untraced"`
+}
+
+// ModelGatewayReconciliationDifference defines model for ModelGatewayReconciliationDifference.
+type ModelGatewayReconciliationDifference struct {
+	// At OpenGent 尝试的开始时间，或后端记录的时间（`missing_in_opengent`）
+	At time.Time `json:"at"`
+
+	// AttemptId OpenGent 的尝试 ID（`missing_in_opengent` 时省略）
+	AttemptId *string `json:"attempt_id,omitempty"`
+
+	// Backend 一边的数字：OpenGent 的 Token 与目录估算费用（美元），或后端上报的 Token、标准费用（美元，Sub2API）与实际扣除（后端单位）。未知的省略。
+	Backend *ModelGatewayReconciliationFigures `json:"backend,omitempty"`
+
+	// BackendRequestId 后端的请求 ID（OpenGent 尝试记录的 `backend_trace_id`）
+	BackendRequestId string                                   `json:"backend_request_id"`
+	Kind             ModelGatewayReconciliationDifferenceKind `json:"kind"`
+
+	// Ledger 一边的数字：OpenGent 的 Token 与目录估算费用（美元），或后端上报的 Token、标准费用（美元，Sub2API）与实际扣除（后端单位）。未知的省略。
+	Ledger *ModelGatewayReconciliationFigures `json:"ledger,omitempty"`
+
+	// Model OpenGent 请求的模型（路由组的模型名），或后端记录的模型
+	Model *string `json:"model,omitempty"`
+
+	// RequestId OpenGent 的请求 ID（`missing_in_opengent` 时省略）
+	RequestId *string `json:"request_id,omitempty"`
+}
+
+// ModelGatewayReconciliationDifferenceKind defines model for ModelGatewayReconciliationDifference.Kind.
+type ModelGatewayReconciliationDifferenceKind string
+
+// ModelGatewayReconciliationFigures 一边的数字：OpenGent 的 Token 与目录估算费用（美元），或后端上报的 Token、标准费用（美元，Sub2API）与实际扣除（后端单位）。未知的省略。
+type ModelGatewayReconciliationFigures struct {
+	ActualCost       *string `json:"actual_cost,omitempty"`
+	CacheReadTokens  *int64  `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens *int64  `json:"cache_write_tokens,omitempty"`
+	Cost             *string `json:"cost,omitempty"`
+	InputTokens      *int64  `json:"input_tokens,omitempty"`
+	OutputTokens     *int64  `json:"output_tokens,omitempty"`
+}
+
+// ModelGatewayReconciliationReport defines model for ModelGatewayReconciliationReport.
+type ModelGatewayReconciliationReport struct {
+	BackendTruncated bool `json:"backend_truncated"`
+
+	// BackendVersion 后端报告的版本；读不到时省略
+	BackendVersion *string `json:"backend_version,omitempty"`
+
+	// ComparedSince 参与比较的起点（读取截断时晚于范围的起点）
+	ComparedSince time.Time `json:"compared_since"`
+
+	// ComparedUntil 参与比较的终点（范围的终点，或读取时刻之前 2 分钟：更晚开始的尝试可能还没有写入后端）
+	ComparedUntil time.Time `json:"compared_until"`
+
+	// CostCompared 是否比较了费用（后端单位为美元时）
+	CostCompared         bool                                   `json:"cost_compared"`
+	Counts               ModelGatewayReconciliationCounts       `json:"counts"`
+	Differences          []ModelGatewayReconciliationDifference `json:"differences"`
+	DifferencesTruncated bool                                   `json:"differences_truncated"`
+	LedgerTruncated      bool                                   `json:"ledger_truncated"`
+
+	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
+	ObservedAt time.Time                              `json:"observed_at"`
+	Source     ModelGatewayReconciliationReportSource `json:"source"`
+
+	// Unit 后端金额的单位（New API 额度点数、Sub2API 美元）
+	Unit     ModelGatewayReconciliationReportUnit        `json:"unit"`
+	Warnings *[]ModelGatewayReconciliationReportWarnings `json:"warnings,omitempty"`
+}
+
+// ModelGatewayReconciliationReportSource defines model for ModelGatewayReconciliationReport.Source.
+type ModelGatewayReconciliationReportSource string
+
+// ModelGatewayReconciliationReportUnit 后端金额的单位（New API 额度点数、Sub2API 美元）
+type ModelGatewayReconciliationReportUnit string
+
+// ModelGatewayReconciliationReportWarnings defines model for ModelGatewayReconciliationReport.Warnings.
+type ModelGatewayReconciliationReportWarnings string
+
 // ModelGatewayRouteGroup defines model for ModelGatewayRouteGroup.
 type ModelGatewayRouteGroup struct {
 	// Auto 自动分组（按后端规则选择实际分组，没有固定倍率）
@@ -15881,6 +16066,18 @@ type UpdateModelCatalogEntryParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetModelGatewayProviderReconciliationParams defines parameters for GetModelGatewayProviderReconciliation.
+type GetModelGatewayProviderReconciliationParams struct {
+	// From 起始日期（UTC，含），默认与结束日期相同；不能早于今天之前 29 天（尝试记录保留 30 天）
+	From *openapi_types.Date `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（UTC，含），默认今天；不能晚于今天；范围最多 7 天
+	To *openapi_types.Date `form:"to,omitempty" json:"to,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelGatewayProviderUpstreamModelsParams defines parameters for ListModelGatewayProviderUpstreamModels.
 type ListModelGatewayProviderUpstreamModelsParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -20228,6 +20425,23 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 	UpdateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelGatewayProviderReconciliation 生成连接的对账报告
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+	// `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+	// 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+	// OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+	// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+	// 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+	// 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+	// 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+	// 成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+	// `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+	// `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/reconciliation (the `GetModelGatewayProviderReconciliation` operationId).
+	GetModelGatewayProviderReconciliation(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderReconciliationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListModelGatewayProviderUpstreamModels 读取连接的上游模型目录
 	//
@@ -27458,6 +27672,33 @@ func (c *Client) UpdateModelCatalogEntryWithBody(ctx context.Context, provider M
 // Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 func (c *Client) UpdateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateModelCatalogEntryRequest(c.Server, provider, model, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelGatewayProviderReconciliation 生成连接的对账报告
+//
+// 租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+// `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+// 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+// OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+// 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+// 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+// 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+// 成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+// `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+// `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/reconciliation (the `GetModelGatewayProviderReconciliation` operationId).
+func (c *Client) GetModelGatewayProviderReconciliation(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderReconciliationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayProviderReconciliationRequest(c.Server, provider, params)
 	if err != nil {
 		return nil, err
 	}
@@ -42981,6 +43222,92 @@ func NewUpdateModelCatalogEntryRequestWithBody(server string, provider ModelGate
 	return req, nil
 }
 
+// NewGetModelGatewayProviderReconciliationRequest constructs an http.Request for the GetModelGatewayProviderReconciliation method
+func NewGetModelGatewayProviderReconciliationRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderReconciliationParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/reconciliation", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelGatewayProviderUpstreamModelsRequest constructs an http.Request for the ListModelGatewayProviderUpstreamModels method
 func NewListModelGatewayProviderUpstreamModelsRequest(server string, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams) (*http.Request, error) {
 	var err error
@@ -56289,6 +56616,25 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 	UpdateModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelCatalogEntryResp, error)
+
+	// GetModelGatewayProviderReconciliationWithResponse 生成连接的对账报告
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+	// `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+	// 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+	// OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+	// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+	// 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+	// 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+	// 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+	// 成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+	// `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+	// `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/reconciliation (the `GetModelGatewayProviderReconciliation` operationId).
+	GetModelGatewayProviderReconciliationWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderReconciliationParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderReconciliationResp, error)
 
 	// ListModelGatewayProviderUpstreamModelsWithResponse 读取连接的上游模型目录
 	//
@@ -70566,6 +70912,82 @@ func (r UpdateModelCatalogEntryResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateModelCatalogEntryResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelGatewayProviderReconciliationResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayReconciliation
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON200() *ModelGatewayReconciliation {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayProviderReconciliationResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayProviderReconciliationResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayProviderReconciliationResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayProviderReconciliationResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -86634,6 +87056,31 @@ func (c *ClientWithResponses) UpdateModelCatalogEntryWithResponse(ctx context.Co
 	return ParseUpdateModelCatalogEntryResp(rsp)
 }
 
+// GetModelGatewayProviderReconciliationWithResponse 生成连接的对账报告
+//
+// 租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+// `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+// 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+// OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+// 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+// 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+// 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+// 成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+// `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+// `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/reconciliation (the `GetModelGatewayProviderReconciliation` operationId).
+func (c *ClientWithResponses) GetModelGatewayProviderReconciliationWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderReconciliationParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderReconciliationResp, error) {
+	rsp, err := c.GetModelGatewayProviderReconciliation(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayProviderReconciliationResp(rsp)
+}
+
 // ListModelGatewayProviderUpstreamModelsWithResponse 读取连接的上游模型目录
 //
 // 租户管理员。供发布模型目录条目时选择上游模型 ID（不会自动写入模型目录）。与连接测试（`:test`）一样经 Gateway 的内部端点执行：
@@ -99808,6 +100255,67 @@ func ParseUpdateModelCatalogEntryResp(rsp *http.Response) (*UpdateModelCatalogEn
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelGatewayProviderReconciliationResp parses an HTTP response from a GetModelGatewayProviderReconciliationWithResponse call
+func ParseGetModelGatewayProviderReconciliationResp(rsp *http.Response) (*GetModelGatewayProviderReconciliationResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayProviderReconciliationResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayReconciliation
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

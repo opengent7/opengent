@@ -555,3 +555,74 @@ func TestManagementSelfReads(t *testing.T) {
 		}
 	}
 }
+
+// TestManagementReconcile 覆盖对账报告的后端读取（op usage.reconcile，PR E.6）：请求必须带 [since, until)（不超过 MaxReconcileSpan，其他 op
+// 不能带），否则 400 且不调用后端；New API 在确认了 self 级别时以 PAT 读范围内的消费日志；没有级别时 isolation_required 且不解密管理凭据；
+// Sub2API 的对账是 dedicated，控制面没有确认隔离时 isolation_required。结果与日志中没有凭据与后端的敏感字段。
+func TestManagementReconcile(t *testing.T) {
+	e := newProbeEnv(t)
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	napi := newapitest.New(t, newapitest.Options{
+		Tokens: []string{probeNewAPIKey},
+		Users:  map[int]newapitest.User{42: {Username: "og-acme", Role: 1}},
+		PATs:   map[string]newapitest.PAT{"nap_SELF42": {UserID: 42, Scopes: []string{"profile:read", "usage:read"}}},
+		Logs: []newapitest.LogEntry{
+			{UserID: 42, RequestID: "REQ-IN", CreatedAt: day.Add(time.Hour).Unix(), Type: 2, Model: "gpt-5", TokenName: "SECRET_TOKEN", PromptTokens: 6, CompletionTokens: 3, Quota: 50},
+			{UserID: 42, RequestID: "REQ-OUT", CreatedAt: day.Add(-time.Hour).Unix(), Type: 2},
+		},
+	})
+	s2a := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{probeSub2Key}})
+	parse := func(raw string) *url.URL { u, _ := url.Parse(raw); return u }
+	mgmt := &mapManagement{base: parse(napi.URL), keys: map[string]string{"mgw_self": "nap_SELF42", "mgw_none": "nap_SELF42"}}
+	e.proxy.ModelGateway.Management = mgmt
+	for id, scope := range map[string]string{"mgw_self": "self", "mgw_none": ""} {
+		e.fake.conns[id] = ModelConnectionProbe{PluginKey: newapi.PluginKey, External: true, Active: true, BaseURL: parse(napi.URL + "/v1"), ManagementScope: scope}
+		e.fake.keys[id+"/"] = probeNewAPIKey
+	}
+	e.fake.conns["mgw_s2a"] = ModelConnectionProbe{PluginKey: sub2api.PluginKey, External: true, Active: true, BaseURL: parse(s2a.URL), ManagementScope: "dedicated"}
+	e.fake.keys["mgw_s2a/"] = probeSub2Key
+	c := e.controlClient(t, ControlPlaneComponent)
+	ctx := context.Background()
+	since, until := day, day.Add(24*time.Hour)
+	reconcile := func(id string, since, until *time.Time) ManagementRequest {
+		r := manageReq(domain.GatewayManageUsageReconcile, id)
+		r.Since, r.Until = since, until
+		return r
+	}
+	// invalid requests: 400, nothing read
+	long := since.Add(MaxReconcileSpan + time.Second)
+	usageWithSince := manageReq(domain.GatewayManageUsageRead, "mgw_self")
+	usageWithSince.From, usageWithSince.To, usageWithSince.Since = since.Format(time.DateOnly), since.Format(time.DateOnly), &since
+	for _, req := range []ManagementRequest{reconcile("mgw_self", nil, nil), reconcile("mgw_self", &until, &since), reconcile("mgw_self", &since, &long), usageWithSince} {
+		if _, err := c.ManageModelConnection(ctx, req); !errors.Is(err, ErrModelGatewayUnavailable) {
+			t.Errorf("%+v: %v", req, err)
+		}
+	}
+	if n := len(napi.ManagementRequests()); n != 0 {
+		t.Fatalf("%d backend requests for invalid reconciliations", n)
+	}
+	res, err := c.ManageModelConnection(ctx, reconcile("mgw_self", &since, &until))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK || res.Reconciliation == nil || len(res.Reconciliation.Requests) != 1 || res.Reconciliation.Requests[0].RequestID != "REQ-IN" ||
+		res.Reconciliation.Unit != modelgateway.UnitQuotaPoints {
+		t.Fatalf("reconciliation %+v", res)
+	}
+	raw, _ := json.Marshal(res)
+	calls := mgmt.calls
+	for _, id := range []string{"mgw_none", "mgw_s2a"} {
+		if r, err := c.ManageModelConnection(ctx, reconcile(id, &since, &until)); err != nil || r.ErrorClass != domain.GatewayIsolationRequired {
+			t.Errorf("%s: %+v %v", id, r, err)
+		}
+	}
+	if mgmt.calls != calls || len(s2a.ManagementRequests()) != 0 {
+		t.Fatal("a reconciliation without the tier resolved a credential or reached the backend")
+	}
+	all := string(raw) + e.logs.String()
+	for _, s := range []string{"SECRET_", "nap_", "og-acme", probeNewAPIKey, napi.URL} {
+		if strings.Contains(all, s) {
+			t.Fatalf("%q leaked into results or logs:\n%s", s, all)
+		}
+	}
+}

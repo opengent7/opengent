@@ -602,6 +602,11 @@ type Querier interface {
 	ListInstancesToStop(ctx context.Context, arg ListInstancesToStopParams) ([]AgentInstance, error)
 	// 模式 B 的集群（平台作用域）：控制面定期重新校验凭据，为凭据健康的集群运行调和与组件部署。
 	ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow, error)
+	// 对账报告：后端记录的请求 ID 中，租户账本里有尝试的那些（任何连接、任何时间；llm_attempts_backend_trace 索引）。
+	ListKnownLLMAttemptTraceIDs(ctx context.Context, arg ListKnownLLMAttemptTraceIDsParams) ([]string, error)
+	// 对账报告（PR E.6）：一个外部连接在 [since, until) 内开始的尝试，最近的在前，最多 row_limit 条；该尝试是请求的最后一次尝试时带上请求的
+	// 用量与估算费用（事件在请求结束时写入，按 occurred_at 的范围走 (tenant_id, occurred_at) 索引，结束可晚于开始 6 小时）。只读。
+	ListLLMAttemptsForReconciliation(ctx context.Context, arg ListLLMAttemptsForReconciliationParams) ([]ListLLMAttemptsForReconciliationRow, error)
 	// LLM 请求明细（M6 L，2026-10-23）：[since, until) 内的终态事件，按 (occurred_at, event_id) 倒序游标分页。只有元数据：
 	// 不返回账户、上游响应 ID、价格快照与任何正文。project_ids 非空时只看这些项目（项目管理员），user_id 非空时只看该成员。
 	// 首字节耗时优先取事件本身（与 latency_ms 同一起点），旧事件回退到最后一条尝试；provider_type 是代换路径（没有路由组）的

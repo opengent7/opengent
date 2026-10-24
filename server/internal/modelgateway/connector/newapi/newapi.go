@@ -101,7 +101,7 @@ func Backend() connector.Backend {
 		ManagementEndpoints:  ManagementEndpoints,
 		Management: connector.ManagementOps{
 			Quota: readQuota, ProbeScope: probeScope, Usage: readSelfUsage, Pricing: readPricing, Routes: readRoutes,
-			UserQuota: readUserQuota, Accounts: listAccounts,
+			UserQuota: readUserQuota, Accounts: listAccounts, Reconcile: readReconciliation,
 		},
 		// TraceHeader 是 New API 的请求 ID（middleware/request-id.go，与日志表的 request_id 相同），供按请求对账。
 		TraceHeader: "X-Oneapi-Request-Id",

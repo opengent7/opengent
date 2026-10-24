@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
@@ -31,6 +32,7 @@ type ModelGatewayService interface {
 	ExternalPricing(ctx context.Context, id string) (gateway.ManagementResult, error)
 	ExternalRoutes(ctx context.Context, id string) (gateway.ManagementResult, error)
 	ExternalAccounts(ctx context.Context, id string) (gateway.ManagementResult, error)
+	Reconciliation(ctx context.Context, id string, from, to *time.Time) (*service.ProviderReconciliation, error)
 	CheckManagement(ctx context.Context, id string) (*service.GatewayProvider, error)
 	ListAccounts(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[*service.GatewayAccount], error)
 	GetAccount(ctx context.Context, providerID, id string) (*service.GatewayAccount, error)
@@ -629,4 +631,69 @@ func (a *API) GetModelGatewayProviderExternalAccounts(ctx context.Context, req g
 		}
 	}
 	return gen.GetModelGatewayProviderExternalAccounts200JSONResponse(out), nil
+}
+
+// GetModelGatewayProviderReconciliation 生成连接的对账报告（后端记录与 OpenGent 账本逐条比对，只读）。
+func (a *API) GetModelGatewayProviderReconciliation(ctx context.Context, req gen.GetModelGatewayProviderReconciliationRequestObject) (gen.GetModelGatewayProviderReconciliationResponseObject, error) {
+	var from, to *time.Time
+	if req.Params.From != nil {
+		from = &req.Params.From.Time
+	}
+	if req.Params.To != nil {
+		to = &req.Params.To.Time
+	}
+	rec, err := a.ModelGateway.Reconciliation(ctx, req.Provider, from, to)
+	if err != nil {
+		return nil, err
+	}
+	fromDay, _ := time.Parse(time.DateOnly, rec.From)
+	toDay, _ := time.Parse(time.DateOnly, rec.To)
+	out := gen.ModelGatewayReconciliation{
+		Ok: rec.Result.OK, ErrorClass: managementErrorClass(rec.Result.ErrorClass), CheckedAt: rec.Result.CheckedAt.UTC(),
+		From: openapi_types.Date{Time: fromDay}, To: openapi_types.Date{Time: toDay},
+	}
+	if r := rec.Report; r != nil {
+		rep := gen.ModelGatewayReconciliationReport{
+			Source: gen.ModelGatewayReconciliationReportSource(rec.Meta.Source), ObservedAt: rec.Meta.ObservedAt.UTC(),
+			Unit: gen.ModelGatewayReconciliationReportUnit(rec.Unit), ComparedSince: r.ComparedSince.UTC(), ComparedUntil: r.ComparedUntil.UTC(),
+			CostCompared: r.CostCompared, LedgerTruncated: rec.LedgerTruncated, BackendTruncated: rec.BackendTruncated,
+			DifferencesTruncated: r.DifferencesTruncated,
+			Counts: gen.ModelGatewayReconciliationCounts{
+				LedgerAttempts: r.Counts.LedgerAttempts, BackendRecords: r.Counts.BackendRecords, Matched: r.Counts.Matched,
+				TokenMismatch: r.Counts.TokenMismatch, CostMismatch: r.Counts.CostMismatch, MissingOnBackend: r.Counts.MissingOnBackend,
+				MissingInOpengent: r.Counts.MissingInOpenGent, Untraced: r.Counts.Untraced, NotBilled: r.Counts.NotBilled,
+				NotCompared: r.Counts.NotCompared,
+			},
+			Differences: make([]gen.ModelGatewayReconciliationDifference, 0, len(r.Differences)),
+		}
+		if rec.Meta.BackendVersion != "" {
+			rep.BackendVersion = &rec.Meta.BackendVersion
+		}
+		if len(rec.Meta.Warnings) > 0 {
+			ws := make([]gen.ModelGatewayReconciliationReportWarnings, 0, len(rec.Meta.Warnings))
+			for _, w := range rec.Meta.Warnings {
+				ws = append(ws, gen.ModelGatewayReconciliationReportWarnings(w))
+			}
+			rep.Warnings = &ws
+		}
+		for _, d := range r.Differences {
+			rep.Differences = append(rep.Differences, gen.ModelGatewayReconciliationDifference{
+				Kind: gen.ModelGatewayReconciliationDifferenceKind(d.Kind), BackendRequestId: d.BackendRequestID, At: d.At.UTC(),
+				AttemptId: optStr(d.AttemptID), RequestId: optStr(d.RequestID), Model: optStr(d.Model),
+				Ledger: reconcileFigures(d.Ledger), Backend: reconcileFigures(d.Backend),
+			})
+		}
+		out.Report = &rep
+	}
+	return gen.GetModelGatewayProviderReconciliation200JSONResponse(out), nil
+}
+
+func reconcileFigures(f *domain.ReconcileFigures) *gen.ModelGatewayReconciliationFigures {
+	if f == nil {
+		return nil
+	}
+	return &gen.ModelGatewayReconciliationFigures{
+		InputTokens: f.InputTokens, OutputTokens: f.OutputTokens, CacheReadTokens: f.CacheReadTokens, CacheWriteTokens: f.CacheWriteTokens,
+		Cost: optStr(f.Cost), ActualCost: optStr(f.ActualCost),
+	}
 }

@@ -31,10 +31,11 @@ import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatew
 import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
+import { ReconciliationCard } from "~/features/model-gateway/components/ReconciliationCard";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-export const PROVIDER_TABS = ["accounts", "models", "externalAccounts"] as const;
+export const PROVIDER_TABS = ["accounts", "models", "externalAccounts", "reconciliation"] as const;
 export type ProviderTab = (typeof PROVIDER_TABS)[number];
 
 type ProviderDetailPageProps = {
@@ -94,8 +95,10 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   if (query.isError) return <ErrorAlert error={query.error} />;
   const p = query.data;
   const external = p.provider_kind === "external_connector";
-  // "外部账号"只对外部连接有意义：自有供应商配置回到账户。
-  const tabs = PROVIDER_TABS.filter((x) => external || x !== "externalAccounts");
+  // "外部账号"与"对账"只对外部连接有意义：自有供应商配置回到账户。
+  const tabs = PROVIDER_TABS.filter(
+    (x) => external || (x !== "externalAccounts" && x !== "reconciliation"),
+  );
   const current = tabs.includes(tab) ? tab : "accounts";
   return (
     <>
@@ -146,6 +149,11 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
         {external ? (
           <TabsContent value="externalAccounts" className="pt-4">
             <ExternalAccountsCard tenant={tenant} provider={p} />
+          </TabsContent>
+        ) : null}
+        {external ? (
+          <TabsContent value="reconciliation" className="pt-4">
+            <ReconciliationCard tenant={tenant} provider={p} />
           </TabsContent>
         ) : null}
       </Tabs>

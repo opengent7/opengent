@@ -2197,6 +2197,18 @@ func (r *ModelGatewayResource) GetProviderModelSync(ctx context.Context, provide
 	return resp.JSON200, nil
 }
 
+// GetProviderReconciliation 调用 getModelGatewayProviderReconciliation（GET /model-gateway/providers/{provider}/reconciliation）。
+func (r *ModelGatewayResource) GetProviderReconciliation(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.GetModelGatewayProviderReconciliationParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayReconciliation, error) {
+	resp, err := r.c.raw.GetModelGatewayProviderReconciliationWithResponse(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListAccounts 调用 listModelGatewayAccounts（GET /model-gateway/providers/{provider}/accounts）。
 func (r *ModelGatewayResource) ListAccounts(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.ListModelGatewayAccountsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccountList, error) {
 	resp, err := r.c.raw.ListModelGatewayAccountsWithResponse(ctx, provider, params, reqEditors...)
@@ -4395,6 +4407,7 @@ var operationTable = map[string]struct {
 	"getModelGatewayProviderExternalRoutes":    {"GET", "/model-gateway/providers/{provider}/external-routes", false},
 	"getModelGatewayProviderExternalUsage":     {"GET", "/model-gateway/providers/{provider}/external-usage", false},
 	"getModelGatewayProviderModelSync":         {"GET", "/model-gateway/providers/{provider}/model-sync", false},
+	"getModelGatewayProviderReconciliation":    {"GET", "/model-gateway/providers/{provider}/reconciliation", false},
 	"getModelGatewaySettings":                  {"GET", "/platform/model-gateway-settings", false},
 	"getModelProvider":                         {"GET", "/model-providers/{provider}", false},
 	"getModelRouteGroup":                       {"GET", "/model-route-groups/{route_group}", false},

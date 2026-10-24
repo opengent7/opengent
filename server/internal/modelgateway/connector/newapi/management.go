@@ -354,21 +354,7 @@ func readSelfUsage(ctx context.Context, c *connector.ManagementClient, t modelga
 	if err != nil {
 		return modelgateway.BackendUsage{}, err
 	}
-	var page struct {
-		Total int64 `json:"total"`
-		Items []struct {
-			RequestID        string      `json:"request_id"`
-			CreatedAt        int64       `json:"created_at"`
-			ModelName        string      `json:"model_name"`
-			Group            string      `json:"group"`
-			TokenID          int64       `json:"token_id"`
-			PromptTokens     int64       `json:"prompt_tokens"`
-			CompletionTokens int64       `json:"completion_tokens"`
-			Quota            json.Number `json:"quota"`
-			UseTime          int64       `json:"use_time"`
-			IsStream         bool        `json:"is_stream"`
-		} `json:"items"`
-	}
+	var page logPage
 	if err := bad(dec.Decode(&page)); err != nil {
 		return modelgateway.BackendUsage{}, err
 	}
@@ -377,18 +363,96 @@ func readSelfUsage(ctx context.Context, c *connector.ManagementClient, t modelga
 		if len(out.Requests) == modelgateway.MaxUsageRequests {
 			break
 		}
-		id := modelgateway.CleanTraceID(it.RequestID)
-		if id == "" || it.CreatedAt <= 0 {
-			continue
+		if req, ok := it.request(); ok {
+			out.Requests = append(out.Requests, req)
 		}
-		out.Requests = append(out.Requests, modelgateway.UsageRequest{
-			RequestID: id, CreatedAt: time.Unix(it.CreatedAt, 0).UTC(), Model: modelgateway.CleanLabel(it.ModelName, 256),
-			Group: modelgateway.CleanLabel(it.Group, 64), TokenID: max(it.TokenID, 0), PromptTokens: max(it.PromptTokens, 0),
-			CompletionTokens: max(it.CompletionTokens, 0), Quota: modelgateway.Decimal(it.Quota.String()),
-			UseTimeSeconds: max(it.UseTime, 0), Stream: it.IsStream,
-		})
 	}
 	out.RequestsTruncated = page.Total > int64(len(out.Requests))
+	return out, nil
+}
+
+// logPage is the part of a GET /api/log/self (or /api/log/) page OpenGent keeps.
+type logPage struct {
+	Total int64     `json:"total"`
+	Items []logItem `json:"items"`
+}
+
+// logItem is the allowlisted part of a log row: content, other, ip, username, token_name, channel and the
+// upstream request ID are never decoded.
+type logItem struct {
+	RequestID        string      `json:"request_id"`
+	CreatedAt        int64       `json:"created_at"`
+	ModelName        string      `json:"model_name"`
+	Group            string      `json:"group"`
+	TokenID          int64       `json:"token_id"`
+	PromptTokens     int64       `json:"prompt_tokens"`
+	CompletionTokens int64       `json:"completion_tokens"`
+	Quota            json.Number `json:"quota"`
+	UseTime          int64       `json:"use_time"`
+	IsStream         bool        `json:"is_stream"`
+}
+
+// request projects a log row; a row without a usable request ID or time is skipped.
+func (it logItem) request() (modelgateway.UsageRequest, bool) {
+	id := modelgateway.CleanTraceID(it.RequestID)
+	if id == "" || it.CreatedAt <= 0 {
+		return modelgateway.UsageRequest{}, false
+	}
+	return modelgateway.UsageRequest{
+		RequestID: id, CreatedAt: time.Unix(it.CreatedAt, 0).UTC(), Model: modelgateway.CleanLabel(it.ModelName, 256),
+		Group: modelgateway.CleanLabel(it.Group, 64), TokenID: max(it.TokenID, 0), PromptTokens: max(it.PromptTokens, 0),
+		CompletionTokens: max(it.CompletionTokens, 0), Quota: modelgateway.Decimal(it.Quota.String()),
+		UseTimeSeconds: max(it.UseTime, 0), Stream: it.IsStream,
+	}, true
+}
+
+// logPageSize 是读取日志的页大小（New API 的 GetPageQuery 最多 100）。
+const logPageSize = 100
+
+// readReconciliation reads every consumption log entry in [Since, Until) for the reconciliation report
+// (usage.reconcile, PR E.6): GET /api/log/self (the PAT's user) or, on a dedicated connection, GET /api/log/
+// (every user), type=2, newest first, page by page up to MaxReconcileRequests entries. Entries are de-duplicated
+// by request ID (a log written while paging shifts the pages).
+func readReconciliation(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
+	logPath := LogSelfPath
+	if t.Tier == modelgateway.TierDedicated {
+		logPath = LogAllPath
+	}
+	since, until := r.Since.UTC().Unix(), r.Until.UTC().Unix()-1 // end_timestamp is inclusive
+	out := modelgateway.BackendRequests{Unit: modelgateway.UnitQuotaPoints, Requests: []modelgateway.UsageRequest{}}
+	seen := map[string]bool{}
+	version := ""
+	for page := 1; page <= modelgateway.MaxReconcileRequests/logPageSize; page++ {
+		q := url.Values{
+			"p": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(logPageSize)}, "type": {"2"},
+			"start_timestamp": {strconv.FormatInt(since, 10)}, "end_timestamp": {strconv.FormatInt(until, 10)},
+		}
+		dec, v, err := selfGet(ctx, c, t, logPath, q)
+		if err != nil {
+			return modelgateway.BackendRequests{}, err
+		}
+		if page == 1 {
+			version = v
+		}
+		var p logPage
+		if err := bad(dec.Decode(&p)); err != nil {
+			return modelgateway.BackendRequests{}, err
+		}
+		for _, it := range p.Items {
+			req, ok := it.request()
+			if !ok || seen[req.RequestID] || req.CreatedAt.Unix() < since || req.CreatedAt.Unix() > until {
+				continue
+			}
+			seen[req.RequestID] = true
+			out.Requests = append(out.Requests, req)
+		}
+		if len(p.Items) < logPageSize || int64(page*logPageSize) >= p.Total {
+			out.ReportMeta = c.Meta(version)
+			return out, nil
+		}
+	}
+	// the last page still had more: there are records older than the oldest one read
+	out.ReportMeta, out.Truncated = c.Meta(version), true
 	return out, nil
 }
 

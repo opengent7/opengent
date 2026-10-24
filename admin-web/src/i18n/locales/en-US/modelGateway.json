@@ -50,7 +50,8 @@
   "providerTabs": {
     "accounts": "Accounts",
     "models": "Model catalog",
-    "externalAccounts": "External accounts"
+    "externalAccounts": "External accounts",
+    "reconciliation": "Reconciliation"
   },
   "routeGroupTabs": {
     "members": "Members",
@@ -550,6 +551,7 @@
       "not_offered": "not offered by the backend at the locked version",
       "not_verified": "not implemented or verified yet",
       "tier_unavailable": "the connection lacks the required management tier",
+      "credential_scope_missing": "The management credential lacks a permission this capability needs (New API: api_key:reveal)",
       "tenant_disabled": "plugin not enabled for this tenant",
       "platform_denied": "denied by the platform",
       "digest_mismatch": "digest mismatch",
@@ -705,6 +707,62 @@
       "empty": "The backend has no upstream accounts",
       "truncated": "Many accounts; only the first 500 are shown.",
       "unavailable": "External accounts cannot be read for this connection: {reason}"
+    },
+    "reconcile": {
+      "title": "Reconciliation report",
+      "description": "Compares the backend's per-request records with the OpenGent ledger by backend request ID. Read live when you generate it, never stored or polled; the report is read-only and never corrects the OpenGent ledger, and backend-reported figures are not for settlement.",
+      "unavailable": "A reconciliation report cannot be generated for this connection: {reason}",
+      "from": "From (UTC)",
+      "to": "To (UTC)",
+      "generate": "Generate report",
+      "rangeHelp": "Dates are UTC: at most {days} days, starting within the last {retention} days (attempt records are kept {retention} days).",
+      "hint": "Choose a date range and click “Generate report”. Each report reads the backend live.",
+      "errors": {
+        "required": "Choose a date",
+        "future": "The end date cannot be after today (UTC)",
+        "order": "The start date cannot be after the end date",
+        "tooOld": "The start date cannot be more than {retention} days ago",
+        "tooLong": "The range can be at most {days} days",
+        "server": "Invalid date range: start within the last {retention} days, end no later than today (UTC), at most {days} days"
+      },
+      "countsLabel": "Reconciliation counts",
+      "counts": {
+        "matched": "Matched",
+        "token_mismatch": "Token mismatch",
+        "cost_mismatch": "Cost mismatch",
+        "missing_on_backend": "Missing on backend",
+        "missing_in_opengent": "Missing in OpenGent",
+        "untraced": "No request ID",
+        "not_billed": "Unbilled failed attempts",
+        "not_compared": "Not compared",
+        "ledger_attempts": "OpenGent attempts",
+        "backend_records": "Backend records"
+      },
+      "countsHelp": "No request ID: attempts for which the backend returned no request ID cannot be matched one by one. Unbilled failed attempts: the backend only records billed requests, so this is expected. Not compared: records skipped because a read was truncated, they started outside the range or started just now.",
+      "window": "Compared {since} – {until}",
+      "unit": "Backend amounts in {unit}",
+      "ledgerTruncated": "Many OpenGent attempts; only the period that was read is compared.",
+      "backendTruncated": "Many backend records; only the period that was read is compared.",
+      "costNotCompared": "Costs are not compared: the backend's unit is {unit}, not USD.",
+      "differences": "Differences",
+      "filterKind": "Filter by difference type",
+      "allKinds": "All types",
+      "noneOfKind": "No differences of this type",
+      "noDifferences": "No differences",
+      "noDifferencesHelp": "The compared records agree on both sides.",
+      "differencesTruncated": "Many differences; only the latest 200 are listed. The counts are complete.",
+      "kind": "Type",
+      "time": "Time",
+      "backendRequestId": "Backend request ID",
+      "requestId": "OpenGent request ID",
+      "model": "Model",
+      "ledger": "OpenGent",
+      "backend": "Backend",
+      "tokens": "Input {input} · output {output}",
+      "cache": "Cache read {read} · write {write}",
+      "estimatedCost": "Estimated {cost} USD",
+      "standardCost": "Standard cost {cost} USD",
+      "actualCost": "Actual deduction {cost} {unit}"
     }
   },
   "managementScope": {

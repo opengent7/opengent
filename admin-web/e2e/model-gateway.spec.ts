@@ -301,6 +301,81 @@ test.describe("model gateway administration", () => {
     expect(gw.responses.some((r) => r.includes("nap_personal-token-SECRET"))).toBe(false);
   });
 
+  test("generates a reconciliation report on demand for a New API connection", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+    const napi = (id: string, name: string, self: boolean) =>
+      nativeProvider({
+        id,
+        plugin_key: "new-api",
+        name,
+        provider_kind: "external_connector",
+        upstream_provider: "",
+        inference_base_url: `https://${id}.example.com`,
+        inference_key_last4: "k7q2",
+        ...(self
+          ? {
+              management_base_url: `https://${id}.example.com`,
+              management_key_last4: "mgmt",
+              management_scope: "self" as const,
+              management_result: "ok" as const,
+              management_identity: "42",
+              external_scope_ref: "42",
+            }
+          : {}),
+      });
+    gw.providers.push(
+      napi("mgw_napi", "New API 研发", true),
+      napi("mgw_napi_inf", "New API 推理", false),
+    );
+
+    await page.goto("./t/acme/config/model-gateway/mgw_napi");
+    await page.getByRole("tab", { name: "对账" }).click();
+    await expect(page).toHaveURL(/tab=reconciliation/);
+    const card = page.getByTestId("reconciliation-card");
+    await expect(card).toContainText("从不更正 OpenGent 账本");
+    await expect(card.getByTestId("reconciliation-hint")).toBeVisible();
+    expect(gw.externalReads.filter((r) => r.includes("reconciliation"))).toEqual([]);
+
+    await card.getByRole("button", { name: "生成报告" }).click();
+    const counts = card.getByLabel("对账计数");
+    await expect(counts).toContainText("Token 不一致1");
+    await expect(counts).toContainText("OpenGent 尝试4");
+    await expect(counts).toContainText("后端记录3");
+    await expect(card).toContainText("未比较费用：后端金额单位是额度点数，不是美元。");
+    const table = card.getByRole("table", { name: "差异" });
+    await expect(table.getByRole("row")).toHaveCount(4);
+    const row = table.getByRole("row", { name: /20261025NAPIREQ1/ });
+    await expect(row).toContainText("Token 不一致");
+    await expect(row).toContainText("req_napi_1");
+    await expect(row).toContainText("输入 700 · 输出 290");
+    await expect(row).toContainText("实际扣除 100 额度点数");
+    const today = new Date().toISOString().slice(0, 10);
+    const reconciliations = () => gw.externalReads.filter((r) => r.includes("reconciliation"));
+    expect(reconciliations()).toEqual([`mgw_napi reconciliation ${today} ${today}`]);
+
+    // the filter is client-side; generating again reads the backend again
+    await card.getByRole("combobox", { name: "按差异类型筛选" }).click();
+    await page.getByRole("option", { name: "OpenGent 缺失" }).click();
+    await expect(table.getByRole("row")).toHaveCount(2);
+    await card.getByRole("button", { name: "生成报告" }).click();
+    await expect.poll(() => reconciliations().length).toBe(2);
+
+    // a range longer than 7 days is rejected before any read
+    const weekAgo = new Date(Date.parse(today) - 7 * 86_400_000).toISOString().slice(0, 10);
+    await card.getByLabel("起始日期（UTC）").fill(weekAgo);
+    await expect(card).toContainText("范围最多 7 天");
+    await expect(card.getByRole("button", { name: "生成报告" })).toBeDisabled();
+
+    // without the self tier: the reason, no button and no request
+    await page.goto("./t/acme/config/model-gateway/mgw_napi_inf?tab=reconciliation");
+    await expect(page.getByTestId("reconciliation-unavailable")).toContainText(
+      "连接不具备需要的管理级别",
+    );
+    await expect(page.getByRole("button", { name: "生成报告" })).toHaveCount(0);
+    expect(reconciliations().filter((r) => r.startsWith("mgw_napi_inf"))).toEqual([]);
+  });
+
   test("creates a dedicated CLIProxyAPI connection after typing its name and lists its external accounts", async ({
     page,
   }) => {

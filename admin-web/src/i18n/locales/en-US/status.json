@@ -206,5 +206,11 @@
     "rate_limited": "Rate limited",
     "pending": "Pending",
     "other": "Other"
+  },
+  "reconcileDiff": {
+    "missing_on_backend": "Missing on backend",
+    "missing_in_opengent": "Missing in OpenGent",
+    "token_mismatch": "Token mismatch",
+    "cost_mismatch": "Cost mismatch"
   }
 }

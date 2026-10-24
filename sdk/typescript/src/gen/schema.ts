@@ -4193,6 +4193,42 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/providers/{provider}/reconciliation": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 生成连接的对账报告
+     * @description 租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+     *     `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+     *     与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+     *     OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+     *     Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+     *     后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+     *     范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+     *     尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+     *     成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+     *     `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+     *     `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+     */
+    get: operations["getModelGatewayProviderReconciliation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}/external-pricing": {
     parameters: {
       query?: never;
@@ -10963,6 +10999,90 @@ export interface components {
       checked_at: string;
       usage?: components["schemas"]["ModelGatewayBackendUsage"];
       requests_error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
+    };
+    ModelGatewayReconciliation: {
+      ok: boolean;
+      error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
+      /** Format: date-time */
+      checked_at: string;
+      /** Format: date */
+      from: string;
+      /** Format: date */
+      to: string;
+      report?: components["schemas"]["ModelGatewayReconciliationReport"];
+    };
+    ModelGatewayReconciliationReport: components["schemas"]["ModelGatewayBackendReport"] & {
+      /**
+       * @description 后端金额的单位（New API 额度点数、Sub2API 美元）
+       * @enum {string}
+       */
+      unit: "quota_points" | "usd";
+      /**
+       * Format: date-time
+       * @description 参与比较的起点（读取截断时晚于范围的起点）
+       */
+      compared_since: string;
+      /**
+       * Format: date-time
+       * @description 参与比较的终点（范围的终点，或读取时刻之前 2 分钟：更晚开始的尝试可能还没有写入后端）
+       */
+      compared_until: string;
+      /** @description 是否比较了费用（后端单位为美元时） */
+      cost_compared: boolean;
+      ledger_truncated: boolean;
+      backend_truncated: boolean;
+      counts: components["schemas"]["ModelGatewayReconciliationCounts"];
+      differences: components["schemas"]["ModelGatewayReconciliationDifference"][];
+      differences_truncated: boolean;
+    };
+    ModelGatewayReconciliationCounts: {
+      /** @description 范围内读到的 OpenGent 尝试数 */
+      ledger_attempts: number;
+      /** @description 范围内读到的后端记录数 */
+      backend_records: number;
+      matched: number;
+      token_mismatch: number;
+      cost_mismatch: number;
+      missing_on_backend: number;
+      missing_in_opengent: number;
+      /** @description 没有后端请求 ID 的尝试（无法逐条比对） */
+      untraced: number;
+      /** @description 后端没有记录的失败 / 中止 / 未知尝试（后端只记录计费的请求，属于预期） */
+      not_billed: number;
+      /** @description 因截断、范围之外开始或刚刚开始而没有参与比较的记录 */
+      not_compared: number;
+    };
+    ModelGatewayReconciliationDifference: {
+      /** @enum {string} */
+      kind: "missing_on_backend" | "missing_in_opengent" | "token_mismatch" | "cost_mismatch";
+      /** @description 后端的请求 ID（OpenGent 尝试记录的 `backend_trace_id`） */
+      backend_request_id: string;
+      /** @description OpenGent 的请求 ID（`missing_in_opengent` 时省略） */
+      request_id?: string;
+      /** @description OpenGent 的尝试 ID（`missing_in_opengent` 时省略） */
+      attempt_id?: string;
+      /**
+       * Format: date-time
+       * @description OpenGent 尝试的开始时间，或后端记录的时间（`missing_in_opengent`）
+       */
+      at: string;
+      /** @description OpenGent 请求的模型（路由组的模型名），或后端记录的模型 */
+      model?: string;
+      ledger?: components["schemas"]["ModelGatewayReconciliationFigures"];
+      backend?: components["schemas"]["ModelGatewayReconciliationFigures"];
+    };
+    /** @description 一边的数字：OpenGent 的 Token 与目录估算费用（美元），或后端上报的 Token、标准费用（美元，Sub2API）与实际扣除（后端单位）。未知的省略。 */
+    ModelGatewayReconciliationFigures: {
+      /** Format: int64 */
+      input_tokens?: number;
+      /** Format: int64 */
+      output_tokens?: number;
+      /** Format: int64 */
+      cache_read_tokens?: number;
+      /** Format: int64 */
+      cache_write_tokens?: number;
+      cost?: string;
+      actual_cost?: string;
     };
     ModelGatewayExternalPricing: {
       ok: boolean;
@@ -21414,6 +21534,87 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["ModelGatewayExternalUsage"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayProviderReconciliation: {
+    parameters: {
+      query?: {
+        /** @description 起始日期（UTC，含），默认与结束日期相同；不能早于今天之前 29 天（尝试记录保留 30 天） */
+        from?: string;
+        /** @description 结束日期（UTC，含），默认今天；不能晚于今天；范围最多 7 天 */
+        to?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 对账报告 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "checked_at": "2026-10-25T08:00:00Z",
+           *       "from": "2026-10-25",
+           *       "to": "2026-10-25",
+           *       "report": {
+           *         "source": "backend_reported",
+           *         "observed_at": "2026-10-25T08:00:00Z",
+           *         "unit": "usd",
+           *         "compared_since": "2026-10-25T00:00:00Z",
+           *         "compared_until": "2026-10-25T07:58:00Z",
+           *         "cost_compared": true,
+           *         "ledger_truncated": false,
+           *         "backend_truncated": false,
+           *         "counts": {
+           *           "ledger_attempts": 3,
+           *           "backend_records": 3,
+           *           "matched": 1,
+           *           "token_mismatch": 1,
+           *           "cost_mismatch": 0,
+           *           "missing_on_backend": 1,
+           *           "missing_in_opengent": 1,
+           *           "untraced": 0,
+           *           "not_billed": 0,
+           *           "not_compared": 0
+           *         },
+           *         "differences": [
+           *           {
+           *             "kind": "missing_in_opengent",
+           *             "backend_request_id": "9f1c2d3e-0000-4000-8000-000000000003",
+           *             "at": "2026-10-25T07:30:00Z",
+           *             "model": "claude-sonnet-5",
+           *             "backend": {
+           *               "input_tokens": 12,
+           *               "output_tokens": 3,
+           *               "cost": "0.2",
+           *               "actual_cost": "0.3"
+           *             }
+           *           }
+           *         ],
+           *         "differences_truncated": false
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayReconciliation"];
         };
       };
       400: components["responses"]["Error"];

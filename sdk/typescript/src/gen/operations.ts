@@ -653,6 +653,11 @@ export const operations = {
       path: "/model-gateway/providers/{provider}/model-sync",
       operationId: "getModelGatewayProviderModelSync",
     },
+    getProviderReconciliation: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/reconciliation",
+      operationId: "getModelGatewayProviderReconciliation",
+    },
     listAccounts: {
       method: "get",
       path: "/model-gateway/providers/{provider}/accounts",

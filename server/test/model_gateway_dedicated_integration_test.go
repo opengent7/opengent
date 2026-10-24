@@ -279,6 +279,15 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		!strings.Contains(r.raw(), `"amount":"0.3","cost_basis":"actual"`) || r.body["requests_error_class"] != nil {
 		t.Fatalf("Sub2API usage %s", r.raw())
 	}
+	// the reconciliation report (PR E.6): the group's admin usage against the ledger, which has no attempt of this
+	// connection — the backend's request is missing in OpenGent; the other group's request is not read
+	r = read(s2aID, "reconciliation?from="+now.Add(-time.Hour).Format(time.DateOnly)+"&to="+now.Format(time.DateOnly))
+	if rep, _ := r.body["report"].(map[string]any); r.body["ok"] != true || rep == nil || rep["unit"] != "usd" || rep["cost_compared"] != true ||
+		!strings.Contains(r.raw(), `"missing_in_opengent":1`) || !strings.Contains(r.raw(), `"backend_records":1`) ||
+		!strings.Contains(r.raw(), `"backend_request_id":"33333333-0000-4000-8000-000000000001"`) || strings.Contains(r.raw(), "44444444") ||
+		!strings.Contains(r.raw(), `"cost":"0.2"`) || !strings.Contains(r.raw(), `"actual_cost":"0.3"`) {
+		t.Fatalf("Sub2API reconciliation %s", r.raw())
+	}
 
 	// 5. New API: an administrator's PAT is dedicated; a common user's PAT is not privileged
 	napiConn := func(name, pat string) map[string]any {

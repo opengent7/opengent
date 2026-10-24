@@ -288,6 +288,21 @@ type RequestsPlugin interface {
 	ReadRequests(ctx context.Context, t ManagementTarget, r UsageRange) (BackendRequests, error)
 }
 
+// MaxReconcileRequests 是对账报告（PR E.6）一次最多读取的后端请求记录数（按时间倒序分页读取，到此为止并标注截断）。
+const MaxReconcileRequests = 1000
+
+// ReconcileRange 是对账报告读取后端请求记录的时间范围 [Since, Until)（UTC）。
+type ReconcileRange struct {
+	Since, Until time.Time
+}
+
+// ReconcilePlugin 是提供按请求对账报告（usage.reconcile，PR E.6）的 connector：读取 [Since, Until) 内后端的全部请求记录（最近的在前，
+// 最多 MaxReconcileRequests 条，更多时 Truncated），投影与 usage.reconcile 的请求明细相同（只有白名单字段）。Host 按 manifest 的级别给出
+// ManagementTarget；结果只用于与 OpenGent 账本逐条比对，不写入账本。
+type ReconcilePlugin interface {
+	ReadReconciliation(ctx context.Context, t ManagementTarget, r ReconcileRange) (BackendRequests, error)
+}
+
 // 倍率的种类（RateMultiplier.Kind）。
 const (
 	MultiplierGroup       = "group"

@@ -144,7 +144,8 @@ func TestExternalUsageRange(t *testing.T) {
 			t.Errorf("%v..%v: %s..%s %v", tc.from, tc.to, from, to, err)
 		}
 	}
-	if !ValidGatewayManageOp("usage.read") || !ValidGatewayManageOp("accounts.read") || ValidGatewayManageOp("usage.reconcile") || ValidGatewayManageOp("") {
+	if !ValidGatewayManageOp("usage.read") || !ValidGatewayManageOp("accounts.read") || !ValidGatewayManageOp("usage.reconcile") ||
+		ValidGatewayManageOp("routes.write") || ValidGatewayManageOp("") {
 		t.Fatal("op validation")
 	}
 }

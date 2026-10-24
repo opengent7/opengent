@@ -227,13 +227,42 @@ func (s *ModelGatewayService) ExternalUsage(ctx context.Context, id string, from
 // class without calling the Gateway; otherwise the Gateway reads (UNAVAILABLE without one). Every completed
 // read writes an audit entry with the capability, result class and counts only.
 func (s *ModelGatewayService) externalRead(ctx context.Context, req gateway.ManagementRequest, id, action string) (gateway.ManagementResult, error) {
-	op := req.Op
-	sc, pr, err := scopeAndPrincipal(ctx)
+	call, err := s.externalCall(ctx, req, id)
 	if err != nil {
 		return gateway.ManagementResult{}, err
 	}
-	if err := authz.CanTenant(pr, authz.ModelGatewayManage); err != nil {
+	params := externalReadParams(req.Op, call.res)
+	if req.RequestID != "" || req.TokenName != "" {
+		params["filtered"] = true
+	}
+	if call.shared {
+		params["shared_backend"] = true
+	}
+	if err := s.store.WithScope(ctx, call.scope, func(q *sqlc.Queries) error {
+		return s.audit.Record(ctx, q, audit.Entry{Action: action, ResourceType: "model_gateway_provider", ResourceID: id, Params: params})
+	}); err != nil {
 		return gateway.ManagementResult{}, fmt.Errorf("model gateway: %w", err)
+	}
+	return call.res, nil
+}
+
+// externalCallResult is a completed management call: its result, the caller's tenant scope and whether the
+// cross-tenant uniqueness check stopped a dedicated read.
+type externalCallResult struct {
+	res    gateway.ManagementResult
+	scope  store.Scope
+	shared bool
+}
+
+// externalCall checks the caller and the capability and runs the management call (no audit): see externalRead.
+func (s *ModelGatewayService) externalCall(ctx context.Context, req gateway.ManagementRequest, id string) (externalCallResult, error) {
+	op := req.Op
+	sc, pr, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return externalCallResult{}, err
+	}
+	if err := authz.CanTenant(pr, authz.ModelGatewayManage); err != nil {
+		return externalCallResult{}, fmt.Errorf("model gateway: %w", err)
 	}
 	scope := store.Scope{TenantID: sc.TenantID, UserID: pr.UserID}
 	var capability, reconcile domain.ConnectionCapability
@@ -259,7 +288,7 @@ func (s *ModelGatewayService) externalRead(ctx context.Context, req gateway.Mana
 		}
 		return nil
 	}); err != nil {
-		return gateway.ManagementResult{}, fmt.Errorf("model gateway: %w", err)
+		return externalCallResult{}, fmt.Errorf("model gateway: %w", err)
 	}
 	// a read that would use the global (dedicated) credential: the capability needs dedicated, or a self-tier
 	// capability read on a dedicated connection, or the usage read with dedicated request details (Sub2API). The
@@ -270,7 +299,7 @@ func (s *ModelGatewayService) externalRead(ctx context.Context, req gateway.Mana
 	shared := false
 	if dedicated {
 		if shared, err = s.backendShared(ctx, sc.TenantID, hostKeys); err != nil {
-			return gateway.ManagementResult{}, err
+			return externalCallResult{}, err
 		}
 	}
 	var res gateway.ManagementResult
@@ -283,27 +312,15 @@ func (s *ModelGatewayService) externalRead(ctx context.Context, req gateway.Mana
 		// the Gateway uses the dedicated (global) credential only when the control plane confirmed the isolation now
 		req.Dedicated = dedicated && !shared
 		if s.manager == nil {
-			return gateway.ManagementResult{}, errGatewayTestUnavailable
+			return externalCallResult{}, errGatewayTestUnavailable
 		}
 		req.ConnectionTestRequest = gateway.ConnectionTestRequest{TenantID: sc.TenantID, ProviderID: id}
 		res, err = s.manager.ManageModelConnection(ctx, req)
 		if err := gatewayCallError(err); err != nil {
-			return gateway.ManagementResult{}, err
+			return externalCallResult{}, err
 		}
 	}
-	params := externalReadParams(op, res)
-	if req.RequestID != "" || req.TokenName != "" {
-		params["filtered"] = true
-	}
-	if shared {
-		params["shared_backend"] = true
-	}
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		return s.audit.Record(ctx, q, audit.Entry{Action: action, ResourceType: "model_gateway_provider", ResourceID: id, Params: params})
-	}); err != nil {
-		return gateway.ManagementResult{}, fmt.Errorf("model gateway: %w", err)
-	}
-	return res, nil
+	return externalCallResult{res: res, scope: scope, shared: shared}, nil
 }
 
 // externalReadParams are a read's audit parameters: the capability, the result class, whether the backend
