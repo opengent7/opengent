@@ -28,6 +28,8 @@ func putSandboxUpgradeApply(c *client, w world, token, value string) response {
 // TestSandboxUpgradeApply 覆盖第 145 项：on_rebuild（默认）时运行中实例的 :upgrade 照常重启，沙箱仍运行原镜像，实例接口给出
 // sandbox.upgrade_pending；只有租户管理员能改为 auto_rebuild（写审计）；之后有待生效变更的实例下一次唤醒改为受保护的重建
 // （重建前快照、审计 reason=sandbox_image_changed），运行中实例的 :upgrade 直接返回重建操作，重建后不再提示；跨租户 404。
+// 实例响应的 sandbox.upgrade_apply 在没有待生效变更时也给出生效方式（t3code#56）；改回 on_rebuild 后，所有者自己发起的
+// :rebuild（不带参数）让沙箱换到新镜像。
 func TestSandboxUpgradeApply(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.ObjectStore = config.ObjectStore{Endpoint: "objects.example.test", Secure: true, Bucket: "snapshots", AccessKey: "ak", SecretKey: "sk", Region: "us-east-1", AddressingStyle: config.AddressingVirtual, PresignTTL: time.Hour}
@@ -80,6 +82,13 @@ func TestSandboxUpgradeApply(t *testing.T) {
 		u, _ := sb["upgrade_pending"].(map[string]any)
 		return u
 	}
+	upgradeApply := func(id string) any {
+		t.Helper()
+		g := lp.instance(w.memberA, id)
+		expect(t, g, http.StatusOK, "")
+		sb, _ := g.body["sandbox"].(map[string]any)
+		return sb["upgrade_apply"]
+	}
 	waitOp := func(opID string) {
 		t.Helper()
 		eventually(t, "operation "+opID+" succeeded", func() bool {
@@ -90,6 +99,9 @@ func TestSandboxUpgradeApply(t *testing.T) {
 	id := sessionInstance(t, lp, "upgrade")
 	if u := upgradePending(id); u != nil {
 		t.Fatalf("a new sandbox runs its image: %v", u)
+	}
+	if got := upgradeApply(id); got != "on_rebuild" {
+		t.Fatalf("upgrade_apply before any upgrade: %v", got)
 	}
 
 	// on_rebuild（默认）：:upgrade 照常重启，沙箱仍是原镜像，提示待重建后生效。
@@ -125,6 +137,9 @@ func TestSandboxUpgradeApply(t *testing.T) {
 	}
 	if u := upgradePending(id); u == nil || u["apply"] != "auto_rebuild" {
 		t.Fatalf("hint follows the policy: %v", u)
+	}
+	if got := upgradeApply(id); got != "auto_rebuild" {
+		t.Fatalf("upgrade_apply follows the policy: %v", got)
 	}
 
 	// auto_rebuild：下一次唤醒改为受保护的重建。
@@ -179,6 +194,39 @@ func TestSandboxUpgradeApply(t *testing.T) {
 	if a := latestAudit(t, "upgradeInstance", id, "success"); !strings.Contains(a.params, `"rebuild": true`) && !strings.Contains(a.params, `"rebuild":true`) {
 		t.Fatalf("upgrade audit marks the rebuild: %+v", a)
 	}
+	if got := upgradeApply(id); got != "auto_rebuild" {
+		t.Fatalf("upgrade_apply without a pending change: %v", got)
+	}
+
+	// on_rebuild：所有者自己发起 :rebuild（不带参数，运行中的实例先做重建前快照）后沙箱换到新镜像；其他租户 404。
+	expect(t, putSandboxUpgradeApply(c, w, w.adminA, "on_rebuild"), http.StatusOK, "")
+	fourthImage := fakeDigestImage()
+	fourthRuntime := useDefaultRuntime(t, c, w.super, fourthImage)
+	r = c.do(http.MethodPost, "/instances/"+id+":upgrade", nil, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	if op = r.body["operation"].(map[string]any); op["type"] != "restart" {
+		t.Fatalf("on_rebuild upgrade restarts: %v", op)
+	}
+	waitOp(op["id"].(string))
+	lp.waitState(t, id, "running")
+	if u := upgradePending(id); u == nil || u["apply"] != "on_rebuild" || upgradeApply(id) != "on_rebuild" {
+		t.Fatalf("pending until rebuild: %v", u)
+	}
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":rebuild", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	r = c.do(http.MethodPost, "/instances/"+id+":rebuild", nil, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	if op = r.body["operation"].(map[string]any); op["type"] != "rebuild" {
+		t.Fatalf("owner rebuild: %v", op)
+	}
+	waitOp(op["id"].(string))
+	lp.waitState(t, id, "running")
+	if g := lp.instance(w.memberA, id); g.str("runtime_version_id") != fourthRuntime || lastImage(id) != fourthImage {
+		t.Fatalf("after the owner rebuild: %v (%s)", g.body, lastImage(id))
+	}
+	if u := upgradePending(id); u != nil || upgradeApply(id) != "on_rebuild" {
+		t.Fatalf("no pending upgrade after the owner rebuild: %v", u)
+	}
+	assertCount(t, `SELECT count(*) FROM snapshots WHERE instance_id = $1 AND type = 'pre_rebuild'`, id, 3)
 }
 
 // TestSandboxSessionRestartNotifications 覆盖第 137 项：平台设置只有超级管理员能读写（取值校验、写审计）；提前提醒在强制

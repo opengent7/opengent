@@ -9072,8 +9072,19 @@ export interface components {
        * @enum {string}
        */
       wake: "warm" | "cold";
+      upgrade_apply: components["schemas"]["SandboxUpgradeApply"];
       upgrade_pending?: components["schemas"]["InstanceSandboxUpgrade"];
     };
+    /**
+     * @description 这台沙箱实例上 `:upgrade`（换 Runtime 版本或镜像）的生效方式，即实例所在租户的策略 `sandbox_upgrade_apply`（D-084，
+     *     确认事项 145；与控制器判断是否自动重建时读取的是同一取值）。没有待生效变更时也给出，客户端在发起 `:upgrade` 之前据此提示：
+     *     `on_rebuild` 时变更记在实例上、沙箱继续运行原镜像，要等 `:rebuild`（所有者可以发起）才实际运行，`:upgrade` 对运行中
+     *     实例的重启不会换镜像；`auto_rebuild` 时运行中实例的 `:upgrade` 直接改为受保护的重建（操作类型 `rebuild`），停止或休眠
+     *     的实例在下一次启动、唤醒或重启时重建（不能安全重建时照常启动，见 `sandbox_upgrade_rebuild_skipped`）。
+     * @example on_rebuild
+     * @enum {string}
+     */
+    SandboxUpgradeApply: "on_rebuild" | "auto_rebuild";
     /**
      * @description 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
      *     自定义镜像在目标 Runtime 版本上还没有可用构建时保留当前版本与镜像，变更继续待生效。

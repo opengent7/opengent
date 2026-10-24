@@ -404,8 +404,9 @@ func insertHibernatedInstance(t *testing.T, lp *lifecyclePlatform, target string
 	return id
 }
 
-// TestSandboxInstanceWakeHints 覆盖实例响应中沙箱目标对成员的提示（t3code#48 的缺口）：sandbox.wake 按目标驱动的能力给出
-// （pause → warm，stop → cold），目标不再分配给实例所在项目、成员看不到目标时仍给出，且只有 wake 一项；forced_restart_at
+// TestSandboxInstanceWakeHints 覆盖实例响应中沙箱目标对成员的提示（t3code#48、#56 的缺口）：sandbox.wake 按目标驱动的能力给出
+// （pause → warm，stop → cold），sandbox.upgrade_apply 按租户策略 sandbox_upgrade_apply 给出（没有待生效变更时也给出，
+// 所有者可读，策略修改后跟随）；目标不再分配给实例所在项目、成员看不到目标时仍给出，且只有这两项；forced_restart_at
 // 为 session_deadline 减去部署配置的强制余量；休眠的实例只有 wake。资源池（只有 Docker / K8s）与租户自有 Docker 目标上的
 // 实例不带这些字段；其他租户读取为 404。
 func TestSandboxInstanceWakeHints(t *testing.T) {
@@ -434,7 +435,7 @@ func TestSandboxInstanceWakeHints(t *testing.T) {
 	}
 	// 暂停型驱动：热唤醒；会话上限读到之前没有 forced_restart_at。
 	r := lp.instance(w.memberA, id)
-	if s := sandboxOf(r); s["wake"] != "warm" || len(s) != 1 || r.body["forced_restart_at"] != nil {
+	if s := sandboxOf(r); s["wake"] != "warm" || s["upgrade_apply"] != "on_rebuild" || len(s) != 2 || r.body["forced_restart_at"] != nil {
 		t.Fatalf("pause target: %v", r.body)
 	}
 
@@ -460,9 +461,20 @@ func TestSandboxInstanceWakeHints(t *testing.T) {
 		}
 		return nil
 	}
-	if m := listed(w.memberA, h); m == nil || m["forced_restart_at"] != r.body["forced_restart_at"] || m["sandbox"].(map[string]any)["wake"] != "warm" {
+	if m := listed(w.memberA, h); m == nil || m["forced_restart_at"] != r.body["forced_restart_at"] || m["sandbox"].(map[string]any)["wake"] != "warm" ||
+		m["sandbox"].(map[string]any)["upgrade_apply"] != "on_rebuild" {
 		t.Fatalf("list: %v", m)
 	}
+
+	// sandbox.upgrade_apply 跟随租户策略（与控制器读取的是同一取值），没有待生效变更时 upgrade_pending 仍省略。
+	expect(t, putSandboxUpgradeApply(c, w, w.adminA, "auto_rebuild"), http.StatusOK, "")
+	if s := sandboxOf(lp.instance(w.memberA, id)); s["upgrade_apply"] != "auto_rebuild" || s["upgrade_pending"] != nil {
+		t.Fatalf("upgrade_apply follows the tenant policy: %v", s)
+	}
+	if m := listed(w.memberA, h); m == nil || m["sandbox"].(map[string]any)["upgrade_apply"] != "auto_rebuild" {
+		t.Fatalf("list upgrade_apply: %v", m)
+	}
+	expect(t, putSandboxUpgradeApply(c, w, w.adminA, "on_rebuild"), http.StatusOK, "")
 
 	// 驱动的休眠为停止：冷启动。
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"e2b": stopCaps{f}})
@@ -473,7 +485,7 @@ func TestSandboxInstanceWakeHints(t *testing.T) {
 	// 目标只指定给 p3（成员不在其中）：成员读不到目标，实例仍带唤醒方式，且不带目标的其他信息。
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/visibility", map[string]any{"mode": "projects", "project_ids": []string{w.p3}}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
-	if s := sandboxOf(lp.instance(w.memberA, id)); s["wake"] != "cold" || len(s) != 1 {
+	if s := sandboxOf(lp.instance(w.memberA, id)); s["wake"] != "cold" || s["upgrade_apply"] != "on_rebuild" || len(s) != 2 {
 		t.Fatalf("an unassigned target still gives the wake hint, and nothing else: %v", s)
 	}
 

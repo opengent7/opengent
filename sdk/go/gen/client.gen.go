@@ -4806,6 +4806,24 @@ func (e SandboxTemplateStatus) Valid() bool {
 	}
 }
 
+// Defines values for SandboxUpgradeApply.
+const (
+	SandboxUpgradeApplyAutoRebuild SandboxUpgradeApply = "auto_rebuild"
+	SandboxUpgradeApplyOnRebuild   SandboxUpgradeApply = "on_rebuild"
+)
+
+// Valid indicates whether the value is a known member of the SandboxUpgradeApply enum.
+func (e SandboxUpgradeApply) Valid() bool {
+	switch e {
+	case SandboxUpgradeApplyAutoRebuild:
+		return true
+	case SandboxUpgradeApplyOnRebuild:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ScanPolicyBlockSeverity.
 const (
 	ScanPolicyBlockSeverityCRITICAL ScanPolicyBlockSeverity = "CRITICAL"
@@ -9047,6 +9065,13 @@ type InstanceResources struct {
 // InstanceSandbox 实例所在沙箱平台目标对成员可见的提示（只对位于沙箱目标（`type=sandbox`）上的实例给出，其他实例省略）。按目标驱动的能力
 // 计算，不暴露目标的其他配置：目标未分配给实例所在项目、成员无权查看目标时也给出。实例可见的角色（含所有者）都能读取。
 type InstanceSandbox struct {
+	// UpgradeApply 这台沙箱实例上 `:upgrade`（换 Runtime 版本或镜像）的生效方式，即实例所在租户的策略 `sandbox_upgrade_apply`（D-084，
+	// 确认事项 145；与控制器判断是否自动重建时读取的是同一取值）。没有待生效变更时也给出，客户端在发起 `:upgrade` 之前据此提示：
+	// `on_rebuild` 时变更记在实例上、沙箱继续运行原镜像，要等 `:rebuild`（所有者可以发起）才实际运行，`:upgrade` 对运行中
+	// 实例的重启不会换镜像；`auto_rebuild` 时运行中实例的 `:upgrade` 直接改为受保护的重建（操作类型 `rebuild`），停止或休眠
+	// 的实例在下一次启动、唤醒或重启时重建（不能安全重建时照常启动，见 `sandbox_upgrade_rebuild_skipped`）。
+	UpgradeApply SandboxUpgradeApply `json:"upgrade_apply"`
+
 	// UpgradePending 沙箱仍运行原来的 Runtime 版本或镜像（D-084，确认事项 145）：实例的 `runtime_version_id` / 镜像（或待生效的变更）在
 	// 沙箱重新创建后才实际运行。`apply` 是租户策略 `sandbox_upgrade_apply`：`on_rebuild` 时需要 `:rebuild`，`auto_rebuild`
 	// 时下一次启动、唤醒或重启会自动改为受保护的重建。
@@ -11756,6 +11781,13 @@ type SandboxTemplate struct {
 
 // SandboxTemplateStatus defines model for SandboxTemplate.Status.
 type SandboxTemplateStatus string
+
+// SandboxUpgradeApply 这台沙箱实例上 `:upgrade`（换 Runtime 版本或镜像）的生效方式，即实例所在租户的策略 `sandbox_upgrade_apply`（D-084，
+// 确认事项 145；与控制器判断是否自动重建时读取的是同一取值）。没有待生效变更时也给出，客户端在发起 `:upgrade` 之前据此提示：
+// `on_rebuild` 时变更记在实例上、沙箱继续运行原镜像，要等 `:rebuild`（所有者可以发起）才实际运行，`:upgrade` 对运行中
+// 实例的重启不会换镜像；`auto_rebuild` 时运行中实例的 `:upgrade` 直接改为受保护的重建（操作类型 `rebuild`），停止或休眠
+// 的实例在下一次启动、唤醒或重启时重建（不能安全重建时照常启动，见 `sandbox_upgrade_rebuild_skipped`）。
+type SandboxUpgradeApply string
 
 // ScanPolicy defines model for ScanPolicy.
 type ScanPolicy struct {

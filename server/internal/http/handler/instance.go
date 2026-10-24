@@ -231,7 +231,7 @@ func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes
 		out.SessionDeadline, out.PlannedRestartAt, out.ForcedRestartAt = &d, &p, &f
 	}
 	if t.SandboxWake != "" {
-		out.Sandbox = &gen.InstanceSandbox{Wake: gen.InstanceSandboxWake(t.SandboxWake)}
+		out.Sandbox = &gen.InstanceSandbox{Wake: gen.InstanceSandboxWake(t.SandboxWake), UpgradeApply: gen.SandboxUpgradeApply(t.SandboxUpgradeApply)}
 	}
 	return withSandboxSwitches(out, t)
 }

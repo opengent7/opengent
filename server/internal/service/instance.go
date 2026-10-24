@@ -895,6 +895,10 @@ type InstanceTimes struct {
 	// SandboxWake 是沙箱目标上实例的唤醒方式（sandbox.wake：domain.SandboxWakeWarm / SandboxWakeCold）；不在沙箱目标上
 	// 时为空。只依据目标能力计算，成员无权查看目标时也给出。
 	SandboxWake string
+	// SandboxUpgradeApply 是沙箱目标上实例 :upgrade 的生效方式（sandbox.upgrade_apply：domain.SandboxUpgradeOnRebuild /
+	// SandboxUpgradeAutoRebuild），即租户策略 sandbox_upgrade_apply，与 sandboxUpgradeRebuildDue 读取的是同一取值；与
+	// SandboxWake 同时给出，没有待生效变更时也给出，客户端在 :upgrade 之前据此提示何时生效。
+	SandboxUpgradeApply string
 	// SandboxUpgrade 是沙箱目标上"Runtime 版本或镜像待重建后生效"的提示（sandbox.upgrade_pending，第 145 项）；没有时为 nil。
 	SandboxUpgrade *SandboxUpgradeView
 }
@@ -948,16 +952,16 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.Agent
 					wakes[inst.TargetID.String] = wake
 				}
 				if wake != "" {
-					t := out[inst.ID]
-					t.SandboxWake = wake
-					if sandboxImageOf(inst).UpgradePending() {
-						if upgradeApply == "" {
-							apply, err := tenantSandboxUpgradeApply(ctx, q, inst.TenantID)
-							if err != nil {
-								return err
-							}
-							upgradeApply = apply
+					if upgradeApply == "" {
+						apply, err := tenantSandboxUpgradeApply(ctx, q, inst.TenantID)
+						if err != nil {
+							return err
 						}
+						upgradeApply = apply
+					}
+					t := out[inst.ID]
+					t.SandboxWake, t.SandboxUpgradeApply = wake, upgradeApply
+					if sandboxImageOf(inst).UpgradePending() {
 						t.SandboxUpgrade = &SandboxUpgradeView{Apply: upgradeApply, SandboxRuntimeVersionID: inst.SandboxRuntimeVersionID.String}
 					}
 					out[inst.ID] = t
