@@ -126,6 +126,10 @@ type AgentInstance struct {
 	ImageWarning            []byte
 	SessionDeadline         pgtype.Timestamptz
 	SessionCheckedAt        pgtype.Timestamptz
+	SandboxImage            pgtype.Text
+	SandboxRuntimeVersionID pgtype.Text
+	EgressWarning           []byte
+	SessionWarnedAt         pgtype.Timestamptz
 }
 
 type AgentPlugin struct {
@@ -1011,6 +1015,7 @@ type PlatformSetting struct {
 	SecretEnv           []byte
 	ImageBuildServiceOn bool
 	SandboxDrivers      []byte
+	SandboxInstance     []byte
 }
 
 type Project struct {

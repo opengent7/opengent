@@ -80,6 +80,7 @@ from ._gen.models.desktop_release_list import DesktopReleaseList
 from ._gen.models.effective_lifecycle_policy import EffectiveLifecyclePolicy
 from ._gen.models.egress_block_list import EgressBlockList
 from ._gen.models.egress_preset_list import EgressPresetList
+from ._gen.models.egress_reapply import EgressReapply
 from ._gen.models.egress_rule import EgressRule
 from ._gen.models.egress_rule_approval import EgressRuleApproval
 from ._gen.models.egress_rule_input import EgressRuleInput
@@ -232,6 +233,8 @@ from ._gen.models.sandbox_credential import SandboxCredential
 from ._gen.models.sandbox_credential_input import SandboxCredentialInput
 from ._gen.models.sandbox_driver_list import SandboxDriverList
 from ._gen.models.sandbox_driver_settings import SandboxDriverSettings
+from ._gen.models.sandbox_instance_settings import SandboxInstanceSettings
+from ._gen.models.sandbox_instance_settings_update import SandboxInstanceSettingsUpdate
 from ._gen.models.scope_quota import ScopeQuota
 from ._gen.models.secret import Secret
 from ._gen.models.secret_env_settings import SecretEnvSettings
@@ -1100,6 +1103,10 @@ from ._gen.api.platform.get_sandbox_driver_settings import (
     sync_detailed as _get_sandbox_driver_settings_sync,
     asyncio_detailed as _get_sandbox_driver_settings_async,
 )
+from ._gen.api.platform.get_sandbox_instance_settings import (
+    sync_detailed as _get_sandbox_instance_settings_sync,
+    asyncio_detailed as _get_sandbox_instance_settings_async,
+)
 from ._gen.api.platform.get_secret_env_settings import (
     sync_detailed as _get_secret_env_settings_sync,
     asyncio_detailed as _get_secret_env_settings_async,
@@ -1147,6 +1154,10 @@ from ._gen.api.platform.update_relay_settings import (
 from ._gen.api.platform.update_sandbox_driver_settings import (
     sync_detailed as _update_sandbox_driver_settings_sync,
     asyncio_detailed as _update_sandbox_driver_settings_async,
+)
+from ._gen.api.platform.update_sandbox_instance_settings import (
+    sync_detailed as _update_sandbox_instance_settings_sync,
+    asyncio_detailed as _update_sandbox_instance_settings_async,
 )
 from ._gen.api.platform.update_secret_env_settings import (
     sync_detailed as _update_secret_env_settings_sync,
@@ -1429,6 +1440,10 @@ from ._gen.api.targets.list_target_nodes import (
     asyncio_detailed as _list_target_nodes_async,
 )
 from ._gen.api.targets.list_targets import sync_detailed as _list_targets_sync, asyncio_detailed as _list_targets_async
+from ._gen.api.targets.reapply_target_sandbox_egress import (
+    sync_detailed as _reapply_target_sandbox_egress_sync,
+    asyncio_detailed as _reapply_target_sandbox_egress_async,
+)
 from ._gen.api.targets.set_target_k8_s_credential import (
     sync_detailed as _set_target_k8s_credential_sync,
     asyncio_detailed as _set_target_k8s_credential_async,
@@ -3833,6 +3848,10 @@ class PlatformResource:
         """getSandboxDriverSettings（GET /platform/sandbox-driver-settings）。"""
         return _ok(_get_sandbox_driver_settings_sync(client=self._c._raw))  # type: ignore[return-value]
 
+    def get_sandbox_instance_settings(self) -> SandboxInstanceSettings:
+        """getSandboxInstanceSettings（GET /platform/sandbox-instance-settings）。"""
+        return _ok(_get_sandbox_instance_settings_sync(client=self._c._raw))  # type: ignore[return-value]
+
     def get_secret_env_settings(self) -> SecretEnvSettings:
         """getSecretEnvSettings（GET /platform/secret-env-settings）。"""
         return _ok(_get_secret_env_settings_sync(client=self._c._raw))  # type: ignore[return-value]
@@ -3941,6 +3960,14 @@ class PlatformResource:
         """updateSandboxDriverSettings（PUT /platform/sandbox-driver-settings）。"""
         return _ok(
             _update_sandbox_driver_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
+    def update_sandbox_instance_settings(
+        self, *, body: SandboxInstanceSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
+    ) -> SandboxInstanceSettings:
+        """updateSandboxInstanceSettings（PATCH /platform/sandbox-instance-settings）。"""
+        return _ok(
+            _update_sandbox_instance_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
     def update_secret_env_settings(
@@ -4661,6 +4688,14 @@ class TargetsResource:
     def list_sandbox_drivers(self) -> SandboxDriverList:
         """listSandboxDrivers（GET /sandbox-drivers）。"""
         return _ok(_list_sandbox_drivers_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
+    def reapply_sandbox_egress(self, target: str, *, idempotency_key: Union[Unset, str] = UNSET) -> EgressReapply:
+        """reapplyTargetSandboxEgress（POST /targets/{target}:reapply-egress）。"""
+        return _ok(
+            _reapply_target_sandbox_egress_sync(
+                target, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
 
     def set_k8s_credential(
         self, target: str, *, body: K8SCredentialInput, idempotency_key: Union[Unset, str] = UNSET
@@ -7277,6 +7312,10 @@ class AsyncPlatformResource:
         """getSandboxDriverSettings（GET /platform/sandbox-driver-settings）。"""
         return _ok(await _get_sandbox_driver_settings_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def get_sandbox_instance_settings(self) -> SandboxInstanceSettings:
+        """getSandboxInstanceSettings（GET /platform/sandbox-instance-settings）。"""
+        return _ok(await _get_sandbox_instance_settings_async(client=self._c._raw))  # type: ignore[return-value]
+
     async def get_secret_env_settings(self) -> SecretEnvSettings:
         """getSecretEnvSettings（GET /platform/secret-env-settings）。"""
         return _ok(await _get_secret_env_settings_async(client=self._c._raw))  # type: ignore[return-value]
@@ -7395,6 +7434,16 @@ class AsyncPlatformResource:
         """updateSandboxDriverSettings（PUT /platform/sandbox-driver-settings）。"""
         return _ok(
             await _update_sandbox_driver_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
+    async def update_sandbox_instance_settings(
+        self, *, body: SandboxInstanceSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
+    ) -> SandboxInstanceSettings:
+        """updateSandboxInstanceSettings（PATCH /platform/sandbox-instance-settings）。"""
+        return _ok(
+            await _update_sandbox_instance_settings_async(
+                client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
         )  # type: ignore[return-value]
 
     async def update_secret_env_settings(
@@ -8160,6 +8209,14 @@ class AsyncTargetsResource:
         """listSandboxDrivers（GET /sandbox-drivers）。"""
         return _ok(await _list_sandbox_drivers_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
+    async def reapply_sandbox_egress(self, target: str, *, idempotency_key: Union[Unset, str] = UNSET) -> EgressReapply:
+        """reapplyTargetSandboxEgress（POST /targets/{target}:reapply-egress）。"""
+        return _ok(
+            await _reapply_target_sandbox_egress_async(
+                target, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def set_k8s_credential(
         self, target: str, *, body: K8SCredentialInput, idempotency_key: Union[Unset, str] = UNSET
     ) -> K8SCredential:
@@ -8538,6 +8595,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getTargetSandboxCredential": ("GET", "/targets/{target}/sandbox-credential"),
     "setTargetSandboxCredential": ("PUT", "/targets/{target}/sandbox-credential"),
     "getTargetEgressTranslation": ("GET", "/targets/{target}/egress-translation"),
+    "reapplyTargetSandboxEgress": ("POST", "/targets/{target}:reapply-egress"),
     "verifyTargetSandboxCredential": ("POST", "/targets/{target}/sandbox-credential:verify"),
     "getTargetK8sRbac": ("GET", "/targets/{target}/k8s-rbac"),
     "createRegistrationToken": ("POST", "/targets/{target}/registration-tokens"),
@@ -8677,6 +8735,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listPlatformUsers": ("GET", "/platform/users"),
     "getSecretEnvSettings": ("GET", "/platform/secret-env-settings"),
     "updateSecretEnvSettings": ("PUT", "/platform/secret-env-settings"),
+    "getSandboxInstanceSettings": ("GET", "/platform/sandbox-instance-settings"),
+    "updateSandboxInstanceSettings": ("PATCH", "/platform/sandbox-instance-settings"),
     "createPlatformBrandAsset": ("POST", "/platform/brand-assets"),
     "listDesktopReleases": ("GET", "/desktop-releases"),
     "createDesktopRelease": ("POST", "/desktop-releases"),

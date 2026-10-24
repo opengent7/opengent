@@ -2756,6 +2756,37 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/targets/{target}:reapply-egress": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        target: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 对已有沙箱重新下发出站规则
+     * @description 租户管理员（D-084，确认事项 106）。tunnel 方式的出站规则在沙箱创建时确定、恢复时不重新下发：M7-1 修复之前创建的 E2B
+     *     沙箱仍按域名放行平台地址，`8.8.8.8` 因此对实例放开。这个操作把目标上运行中沙箱的规则整体替换为当前规则（默认拒绝，只按
+     *     IP 放行平台地址；E2B 先把平台主机名固定到沙箱的 `/etc/hosts`），同步执行并逐个实例返回结果，写审计
+     *     `reapplyTargetSandboxEgress`（各结果的数量与已下发的实例）。目前只有 E2B 云（`hosting=saas`，`PUT /sandboxes/{id}/network`）
+     *     支持；E2B Embed、CubeSandbox 与其他驱动返回 `unsupported`，需要重建实例。可以重复执行。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是沙箱目标；出站方式为 `platform` 时 `details.reason=egress_mode_platform`，
+     *     这类目标的规则由出站同步任务调和）。
+     */
+    post: operations["reapplyTargetSandboxEgress"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/targets/{target}/sandbox-credential:verify": {
     parameters: {
       query?: never;
@@ -5601,6 +5632,32 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/sandbox-instance-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 沙箱实例设置
+     * @description 超级管理员（D-084，确认事项 106、137）：沙箱单次运行上限前强制重启的通知范围与提前提醒、控制面启动时是否对已有沙箱
+     *     重新下发 tunnel 方式的出站规则。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getSandboxInstanceSettings"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 修改沙箱实例设置
+     * @description 超级管理员。省略的字段保持当前值；写审计 `updateSandboxInstanceSettings`（修改前后的取值）。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=session_restart_warning_minutes`）。
+     */
+    patch: operations["updateSandboxInstanceSettings"];
+    trace?: never;
+  };
   "/platform/brand-assets": {
     parameters: {
       query?: never;
@@ -5937,7 +5994,10 @@ export interface paths {
      *     `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
      *     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
      *     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
-     *     `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`）
+     *     `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
+     *     `egress_warning` 上）、`platform_session_restart_soon`（平台设置 `session_restart_warning_minutes` 大于 0 时，实例一直不空闲、
+     *     将在 `forced_restart_at` 被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
+     *     `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
      *     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
      *     `target_id`，M7-5））、
      *     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -7370,6 +7430,17 @@ export interface components {
        * @enum {string}
        */
       model_gateway_unrouted_keys?: "allow_member_keys" | "block_all";
+      /**
+       * @description 沙箱平台目标上 `:upgrade` 的生效方式（D-084，确认事项 145）。沙箱只在创建时确定镜像，之后的启动只恢复它：
+       *     `on_rebuild`（默认）时换的 Runtime 版本或自定义镜像记在实例上，沙箱继续运行原镜像，直到 `:rebuild`；实例响应的
+       *     `sandbox.upgrade_pending` 提示"待重建后生效"。`auto_rebuild` 时有待生效变更的沙箱实例在下一次启动、唤醒或重启
+       *     （含运行中实例的 `:upgrade`，返回的操作类型为 `rebuild`）时改为受保护的重建：先做重建前快照，再删除沙箱、以新镜像新建并
+       *     从快照恢复（与手动 `:rebuild` 相同，`rebuild_snapshot_fallback` 同样适用），写审计 `rebuildInstance`（`reason=sandbox_image_changed`）；
+       *     不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。
+       *     节点型目标（Docker / K8s / SSH）不受影响（启动时就换镜像）。省略时保持当前值。
+       * @enum {string}
+       */
+      sandbox_upgrade_apply?: "on_rebuild" | "auto_rebuild";
     };
     BrandAssetUpload: {
       /** @enum {string} */
@@ -7596,6 +7667,50 @@ export interface components {
       bindable_t3code_env_names: string[];
       /** @description 可以放行的 `T3CODE_` 变量名（平台评估过的固定列表） */
       candidates: string[];
+    };
+    SandboxInstanceSettings: {
+      /**
+       * @description 沙箱单次运行上限前的强制重启（实例警告 `platform_session_limit`）除了通知实例所有者，也给租户管理员发站内通知
+       *     （确认事项 137，默认 false）。空闲时的计划内重启只写审计，不通知。
+       */
+      session_restart_notify_tenant_admins: boolean;
+      /**
+       * @description 强制重启前多少分钟提前提醒所有者（实例警告 `platform_session_restart_soon` 与站内通知，每次运行最多一次；确认事项 137）。
+       *     0（默认）为不提醒。提醒时间超过计划内重启窗口时，从窗口开始时提醒。
+       */
+      session_restart_warning_minutes: number;
+      /**
+       * @description 控制面启动约 1 分钟后，对出站方式为 tunnel 的沙箱目标上运行中的沙箱重新下发一次当前的出站规则（与机器详情的
+       *     `reapplyTargetSandboxEgress` 相同，写系统审计；确认事项 106，默认 false）。每次启动都会执行，处理完存量沙箱后可以关闭。
+       */
+      egress_reapply_on_startup: boolean;
+    };
+    SandboxInstanceSettingsUpdate: {
+      session_restart_notify_tenant_admins?: boolean;
+      session_restart_warning_minutes?: number;
+      egress_reapply_on_startup?: boolean;
+    };
+    /** @description 对沙箱目标上已有沙箱重新下发 tunnel 方式出站规则的结果（确认事项 106）。 */
+    EgressReapply: {
+      target_id: string;
+      driver: string;
+      /** @description 驱动能否原地更新已有沙箱的出站规则；false 时全部实例为 `unsupported`，需要重建 */
+      supported: boolean;
+      items: components["schemas"]["EgressReapplyItem"][];
+    };
+    EgressReapplyItem: {
+      instance_id: string;
+      name: string;
+      /** @description 实例当时的状态 */
+      state: string;
+      /**
+       * @description `applied`：已下发；`not_running`：沙箱没有在运行（休眠、停止），规则没有改动，实例运行后再执行一次；
+       *     `unsupported`：该平台或托管方式不能原地更新（E2B Embed、CubeSandbox 等未核实的兼容实现，以及其他驱动），需要重建实例；
+       *     `failed`：下发失败（`message`）。
+       * @enum {string}
+       */
+      status: "applied" | "not_running" | "unsupported" | "failed";
+      message?: string;
     };
     SecretEnvSettingsUpdate: {
       /** @description 放行的 `T3CODE_` 变量名，只能取 `candidates` 中的值 */
@@ -8807,6 +8922,7 @@ export interface components {
       custom_image_build_id?: string;
       pending_image?: components["schemas"]["PendingInstanceImage"];
       image_warning?: components["schemas"]["InstanceImageWarning"];
+      egress_warning?: components["schemas"]["InstanceEgressWarning"];
       /** @description 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`、`IMAGE_PREPARE_FAILED`（沙箱平台准备镜像失败） */
       status_reason: string;
       status_message: string;
@@ -8880,6 +8996,7 @@ export interface components {
        * @enum {string}
        */
       wake: "warm" | "cold";
+      upgrade_pending?: components["schemas"]["InstanceSandboxUpgrade"];
     };
     /**
      * @description 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
@@ -8890,6 +9007,35 @@ export interface components {
       custom_image_id: string | null;
       /** @description 修订以 `when_idle` 发布（第 78 项）：运行中的实例在构建就绪且空闲时由平台重启生效；省略表示下次启动时生效 */
       when_idle?: boolean;
+    };
+    /**
+     * @description 最近一次出站策略警告（D-084，确认事项 117；与 `image_warning` 相同，除了经事件流 `instance.warning` 推送也保存在实例上，离线的
+     *     客户端与不能读审计的角色也能看到原因）。只出现在 `egress=platform` 的沙箱目标上：`egress_policy_fallback`（收紧后的策略
+     *     60 秒内没能下发，实例暂时只能访问平台地址，`reason=tighten_timeout`）、`egress_policy_unenforced`（只放行平台地址的策略也
+     *     没能下发，实例已被停止，`reason=minimal_policy_failed`）。策略重新下发成功（含下次启动时随创建 / 恢复下发）时清除；没有时省略。
+     */
+    InstanceEgressWarning: {
+      /** @enum {string} */
+      code: "egress_policy_fallback" | "egress_policy_unenforced";
+      /**
+       * @description `tighten_timeout` / `minimal_policy_failed`（之后可能增加取值）
+       * @example tighten_timeout
+       */
+      reason: string;
+      target_id?: string;
+      /** Format: date-time */
+      occurred_at: string;
+    };
+    /**
+     * @description 沙箱仍运行原来的 Runtime 版本或镜像（D-084，确认事项 145）：实例的 `runtime_version_id` / 镜像（或待生效的变更）在
+     *     沙箱重新创建后才实际运行。`apply` 是租户策略 `sandbox_upgrade_apply`：`on_rebuild` 时需要 `:rebuild`，`auto_rebuild`
+     *     时下一次启动、唤醒或重启会自动改为受保护的重建。
+     */
+    InstanceSandboxUpgrade: {
+      /** @enum {string} */
+      apply: "on_rebuild" | "auto_rebuild";
+      /** @description 当前沙箱创建时的 Runtime 版本（升级前已有的旧沙箱可能没有记录，省略） */
+      sandbox_runtime_version_id?: string;
     };
     /**
      * @description 最近一次镜像警告（与事件流中的 `instance.warning` 相同，保存在实例上，离线的客户端也能看到）；没有时省略。目前只有
@@ -17719,6 +17865,58 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  reapplyTargetSandboxEgress: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        target: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 逐个实例的结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "driver": "e2b",
+           *       "supported": true,
+           *       "items": [
+           *         {
+           *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "name": "dev",
+           *           "state": "running",
+           *           "status": "applied"
+           *         },
+           *         {
+           *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *           "name": "old",
+           *           "state": "hibernated",
+           *           "status": "not_running"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["EgressReapply"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
   verifyTargetSandboxCredential: {
     parameters: {
       query?: never;
@@ -24565,6 +24763,77 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["SecretEnvSettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  getSandboxInstanceSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 沙箱实例设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "session_restart_notify_tenant_admins": false,
+           *       "session_restart_warning_minutes": 0,
+           *       "egress_reapply_on_startup": false
+           *     }
+           */
+          "application/json": components["schemas"]["SandboxInstanceSettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateSandboxInstanceSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "session_restart_warning_minutes": 15
+         *     }
+         */
+        "application/json": components["schemas"]["SandboxInstanceSettingsUpdate"];
+      };
+    };
+    responses: {
+      /** @description 修改后的设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "session_restart_notify_tenant_admins": false,
+           *       "session_restart_warning_minutes": 15,
+           *       "egress_reapply_on_startup": false
+           *     }
+           */
+          "application/json": components["schemas"]["SandboxInstanceSettings"];
         };
       };
       400: components["responses"]["Error"];

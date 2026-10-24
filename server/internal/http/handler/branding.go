@@ -36,7 +36,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 	}, service.SecurityPolicyOptions{
 		AllowMCP: req.Body.AllowMcpEndpoint, InstanceGateway: req.Body.InstanceModelGateway,
 		AllowModelVirtualKeys: req.Body.AllowModelVirtualKeys, ModelVirtualKeyMaxTTLDays: req.Body.ModelVirtualKeyMaxTtlDays,
-		Switches: runtimeSwitchOptions(req.Body),
+		Switches: runtimeSwitchOptions(req.Body), SandboxUpgradeApply: (*string)(req.Body.SandboxUpgradeApply),
 	})
 	if err != nil {
 		return nil, err
@@ -106,7 +106,8 @@ func runtimeSwitchOptions(b *gen.TenantSecurityPolicy) service.RuntimeSwitchOpti
 }
 
 // withRuntimeSwitches 在安全策略的响应中填入实例与 Runtime 的开关（读取时已规范化，总是有值）。
-func withRuntimeSwitches(p gen.TenantSecurityPolicy, r domain.RuntimeSwitches) gen.TenantSecurityPolicy {
+func withRuntimeSwitches(p gen.TenantSecurityPolicy, r domain.RuntimeSwitches, sb domain.SandboxSwitches) gen.TenantSecurityPolicy {
+	p.SandboxUpgradeApply = enumPtr(gen.TenantSecurityPolicySandboxUpgradeApply(sb.SandboxUpgradeApply))
 	p.IdeTerminalEnv = enumPtr(gen.TenantSecurityPolicyIdeTerminalEnv(r.IDETerminalEnv))
 	p.IdeExtensionMarketplace = enumPtr(gen.TenantSecurityPolicyIdeExtensionMarketplace(r.IDEExtensionMarketplace))
 	p.IdeExtensionGalleryUrl = optString(r.IDEExtensionGalleryURL)

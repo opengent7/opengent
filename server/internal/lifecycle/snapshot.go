@@ -121,7 +121,10 @@ func (c *Controller) drainBeforeSnapshot(ctx context.Context, op sqlc.Operation,
 	return c.setPhase(ctx, op, phaseSnapshotUpload, 0)
 }
 
-func (c *Controller) snapshotEnsured(ctx context.Context, op sqlc.Operation, _ sqlc.AgentInstance) (next, error) {
+func (c *Controller) snapshotEnsured(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	if err := c.claimSandboxImage(ctx, inst); err != nil {
+		return next{}, err
+	}
 	return c.setPhase(ctx, op, phaseSnapshotUpload, 0)
 }
 

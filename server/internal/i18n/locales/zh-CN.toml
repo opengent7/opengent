@@ -371,6 +371,12 @@ other = "实例已在沙箱平台运行上限前重启"
 [notification.platform_session_limit.body]
 other = "实例 {{.Instance}} 所在的沙箱平台限制单次运行时长，上限前的一段时间内实例一直在使用、没有空闲时机，平台已在到达上限前排空并重启实例，避免被沙箱平台直接停止。数据保留；重启时正在运行的回合、终端命令等会中断，请检查后继续。"
 
+[notification.platform_session_restart_soon.title]
+other = "实例即将在沙箱平台运行上限前重启"
+
+[notification.platform_session_restart_soon.body]
+other = "实例 {{.Instance}} 所在的沙箱平台限制单次运行时长。实例一直在使用、没有空闲时机，平台将在到达上限前排空并强制重启实例（时间见实例详情中的强制重启时间）。数据保留；重启时正在运行的回合、终端命令等会中断，请在此之前保存工作，或让实例空闲以便提前完成重启。"
+
 [notification.custom_image_build_failed.title]
 other = "自定义镜像自动重建失败"
 

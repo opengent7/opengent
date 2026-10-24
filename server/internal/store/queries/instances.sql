@@ -95,10 +95,10 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: ClearInstancePlacement :exec
 -- 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。新沙箱按目标当前的平台入口
--- 创建（platform_entry 清空，D-080）。
+-- 创建（platform_entry 清空，D-080）；新沙箱创建时重新记录它运行的镜像（sandbox_image，第 145 项）。
 UPDATE agent_instances
 SET target_id = coalesce(sqlc.narg('target_id'), target_id), node_id = NULL, sandbox_runtime = '', platform_entry = NULL,
-    updated_at = now()
+    sandbox_image = NULL, sandbox_runtime_version_id = NULL, updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: SetInstanceDeleteAfter :exec
@@ -420,7 +420,8 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 -- name: ArchiveInstance :one
 -- 回收完成：释放放置，记录回收快照；保留期截止时间在开始回收时按策略写入（SetArchiveExpiry）。
 UPDATE agent_instances
-SET state = 'archived', node_id = NULL, sandbox_runtime = '', archive_snapshot_id = sqlc.narg('snapshot_id'),
+SET state = 'archived', node_id = NULL, sandbox_runtime = '', sandbox_image = NULL, sandbox_runtime_version_id = NULL,
+    archive_snapshot_id = sqlc.narg('snapshot_id'),
     archive_expires_at = coalesce(archive_expires_at, now() + interval '30 days'), state_changed_at = now(), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;

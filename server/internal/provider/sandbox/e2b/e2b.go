@@ -49,9 +49,7 @@ const (
 //
 // 位置参数是平台主机名的固定解析（"IP 主机名"，见 platformEgress）：沙箱的出站规则只放行 IP、不放行任何 DNS 服务器，
 // 实例靠 /etc/hosts 解析平台地址。只在还没有带标记的行时追加（创建时写入，恢复时保留，内存与文件系统随暂停保存）。
-const startScript = `if [ "$#" -gt 0 ] && ! grep -q ' # opengent-platform$' /etc/hosts 2>/dev/null; then
-  for l in "$@"; do printf '%s # opengent-platform\n' "$l"; done >>/etc/hosts || exit 1
-fi
+const startScript = pinScript + `
 p=/run/opengent-init.pid
 if [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null; then exit 0; fi
 init=/opt/opengent/runtime/og-init
@@ -743,11 +741,16 @@ func envdURL(t sandbox.Target, sess session) (string, error) {
 // E2b-Sandbox-* 请求头路由；入口拒绝请求头路由（CubeProxy 返回 400）且平台给出了沙箱域名时，改按
 // Host <端口>-<沙箱>.<域名> 路由重试一次。
 func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sess session, env map[string]string, pins []string) error {
+	return d.runScript(ctx, t, sess, startScript, env, pins)
+}
+
+// runScript 经 envd 的进程接口以 root 运行脚本（位置参数为 args）并等待其退出。
+func (d *Driver) runScript(ctx context.Context, t sandbox.Target, sess session, script string, env map[string]string, args []string) error {
 	base, err := envdURL(t, sess)
 	if err != nil {
 		return err
 	}
-	args := append([]string{"-c", startScript, "og-start"}, pins...)
+	args = append([]string{"-c", script, "og-start"}, args...)
 	msg, err := json.Marshal(map[string]any{
 		"process": map[string]any{"cmd": "/bin/sh", "args": args, "envs": maps.Clone(env), "cwd": "/"},
 	})

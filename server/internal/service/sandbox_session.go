@@ -28,6 +28,10 @@ import (
 // instance.warning 的 data.code；data 另有 session_deadline、operation_id、target_id）。
 const WarningPlatformSessionLimit = "platform_session_limit"
 
+// WarningPlatformSessionRestartSoon 是"实例一直不空闲，即将被强制重启"的提前提醒（第 137 项，平台设置
+// session_restart_warning_minutes > 0 时；data 另有 forced_restart_at、session_deadline、target_id）。
+const WarningPlatformSessionRestartSoon = "platform_session_restart_soon"
+
 // SessionDeadlines 读取实例当前会话的上限（*sandbox.Router 满足）。
 type SessionDeadlines interface {
 	// SessionDrivers 返回会话有硬上限的驱动名。
@@ -106,6 +110,10 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 		return nil
 	}
 	s.refreshDeadlines(ctx, insts, now)
+	settings, err := s.settings(ctx)
+	if err != nil {
+		return err
+	}
 
 	type candidate struct {
 		inst sqlc.AgentInstance
@@ -120,7 +128,9 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 			forced = append(forced, candidate{inst, dec})
 		case dec.NeedActivity:
 			idle = append(idle, candidate{inst, dec})
+			s.warnBeforeForce(ctx, inst, settings, now)
 		default:
+			s.warnBeforeForce(ctx, inst, settings, now)
 			continue
 		}
 		targets[inst.TargetID.String] = true
@@ -140,7 +150,7 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		started, err := s.restart(ctx, c.inst, c.dec, true, now)
+		started, err := s.restart(ctx, c.inst, c.dec, true, settings, now)
 		if err != nil {
 			s.logger.WarnContext(ctx, "forced session restart failed", "instance_id", c.inst.ID, "tenant_id", c.inst.TenantID, "error", err)
 			continue
@@ -166,7 +176,7 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 			s.logger.DebugContext(ctx, "session restart waits for an idle moment", "instance_id", c.inst.ID, "reason", dec.Reason)
 			continue
 		}
-		started, err := s.restart(ctx, c.inst, dec, false, now)
+		started, err := s.restart(ctx, c.inst, dec, false, settings, now)
 		if err != nil {
 			s.logger.WarnContext(ctx, "planned session restart failed", "instance_id", c.inst.ID, "tenant_id", c.inst.TenantID, "error", err)
 			continue
@@ -267,7 +277,7 @@ func sessionActivity(a runtimeagent.Activity, err error) domain.SessionActivity 
 // restart 在租户作用域的事务中发起系统重启：实例仍是同一次运行、期望状态为运行时才开始；已有进行中的变更类操作时不发起
 // （started 为 false，下一轮再试）。写审计；强制重启另发实例警告并通知所有者。
 func (s *SandboxSessionService) restart(ctx context.Context, inst sqlc.AgentInstance, dec domain.SessionRestartDecision, forced bool,
-	now time.Time,
+	settings domain.SandboxInstanceSettings, now time.Time,
 ) (started bool, err error) {
 	mode := "idle"
 	if forced {
@@ -318,13 +328,74 @@ func (s *SandboxSessionService) restart(ctx context.Context, inst sqlc.AgentInst
 		}); err != nil {
 			return err
 		}
-		return s.notifyOwner(ctx, q, cur, deadline, now)
+		return s.notify(ctx, q, cur, WarningPlatformSessionLimit, deadline, settings.SessionRestartNotifyTenantAdmins, now)
 	})
 	return started, err
 }
 
-// notifyOwner 给实例所有者发站内通知（按所有者的语言）。通知只含实例名与 ID。
-func (s *SandboxSessionService) notifyOwner(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, deadline, now time.Time) error {
+// settings 读取平台的沙箱实例设置（第 137 项：强制重启的通知范围与提前提醒）。
+func (s *SandboxSessionService) settings(ctx context.Context) (domain.SandboxInstanceSettings, error) {
+	var out domain.SandboxInstanceSettings
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		out, err = sandboxInstanceSettings(ctx, q)
+		return err
+	})
+	if err != nil {
+		return out, fmt.Errorf("load sandbox instance settings: %w", err)
+	}
+	return out, nil
+}
+
+// warnBeforeForce 在平台设置了提前提醒（session_restart_warning_minutes > 0，第 137 项）、实例进入强制重启前的提醒窗口时，
+// 提醒所有者一次（每次运行只提醒一次，多副本由 MarkInstanceSessionWarned 去重）：实例警告 platform_session_restart_soon
+// （forced_restart_at、session_deadline、target_id）与站内通知。失败只记录日志。
+func (s *SandboxSessionService) warnBeforeForce(ctx context.Context, inst sqlc.AgentInstance, settings domain.SandboxInstanceSettings, now time.Time) {
+	if settings.SessionRestartWarningMinutes <= 0 || !sessionCurrent(inst) {
+		return
+	}
+	if inst.SessionWarnedAt.Valid && !inst.SessionWarnedAt.Time.Before(inst.StateChangedAt.Time) {
+		return
+	}
+	deadline := inst.SessionDeadline.Time.UTC()
+	_, force := s.opts.Policy.Plan(deadline, inst.ID)
+	if !settings.SessionRestartWarnDue(force, now) {
+		return
+	}
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		n, err := q.MarkInstanceSessionWarned(ctx, sqlc.MarkInstanceSessionWarnedParams{
+			At: ts(now), TenantID: inst.TenantID, ID: inst.ID, StateChangedAt: inst.StateChangedAt,
+		})
+		if err != nil || n == 0 {
+			return err
+		}
+		if err := lifecycle.EmitInstanceWarning(ctx, q, inst, map[string]any{
+			"code": WarningPlatformSessionRestartSoon, "forced_restart_at": force.UTC(), "session_deadline": deadline,
+			"target_id": inst.TargetID.String,
+		}); err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "sandbox-session",
+			Action: "warnInstanceRestart", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{
+				"reason": WarningPlatformSessionRestartSoon, "forced_restart_at": force.UTC(), "session_deadline": deadline,
+				"warning_minutes": settings.SessionRestartWarningMinutes,
+			},
+		}); err != nil {
+			return err
+		}
+		return s.notify(ctx, q, inst, WarningPlatformSessionRestartSoon, deadline, false, now)
+	})
+	if err != nil {
+		s.logger.WarnContext(ctx, "warn before forced session restart", "instance_id", inst.ID, "tenant_id", inst.TenantID, "error", err)
+	}
+}
+
+// notify 给实例所有者（admins 为 true 时另外给租户管理员，第 137 项）发站内通知（按各自的语言）。通知只含实例名与 ID。
+func (s *SandboxSessionService) notify(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, key string, deadline time.Time,
+	admins bool, now time.Time,
+) error {
 	if s.notifier == nil {
 		return nil
 	}
@@ -332,9 +403,18 @@ func (s *SandboxSessionService) notifyOwner(ctx context.Context, q *sqlc.Queries
 	if err != nil {
 		return fmt.Errorf("load instance owner: %w", err)
 	}
-	title, body, err := s.notifier.Render(WarningPlatformSessionLimit, i18n.Resolve(u.Locale.String), map[string]any{"Instance": inst.Name})
-	if err != nil {
-		return err
+	type recipient struct{ id, locale string }
+	to := []recipient{{u.ID, u.Locale.String}}
+	if admins {
+		rows, err := q.ListTenantAdminContacts(ctx, inst.TenantID)
+		if err != nil {
+			return err
+		}
+		for _, a := range rows {
+			if a.ID != u.ID {
+				to = append(to, recipient{a.ID, a.Locale.String})
+			}
+		}
 	}
 	ref, err := json.Marshal(map[string]string{
 		"instance_id": inst.ID, "target_id": inst.TargetID.String, "session_deadline": deadline.Format(time.RFC3339),
@@ -342,10 +422,19 @@ func (s *SandboxSessionService) notifyOwner(ctx context.Context, q *sqlc.Queries
 	if err != nil {
 		return err
 	}
-	return q.CreateNotification(ctx, sqlc.CreateNotificationParams{
-		ID: ids.New(ids.Notification), UserID: u.ID, TenantID: text(inst.TenantID), Type: "instance." + WarningPlatformSessionLimit,
-		Title: title, Body: body, Data: ref, CreatedAt: ts(now),
-	})
+	for _, r := range to {
+		title, body, err := s.notifier.Render(key, i18n.Resolve(r.locale), map[string]any{"Instance": inst.Name})
+		if err != nil {
+			return err
+		}
+		if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
+			ID: ids.New(ids.Notification), UserID: r.id, TenantID: text(inst.TenantID), Type: "instance." + key,
+			Title: title, Body: body, Data: ref, CreatedAt: ts(now),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SessionTimes 返回运行中实例当前会话的上限、计划内重启时间与最迟强制重启时间（实例接口的 session_deadline /

@@ -144,13 +144,23 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 		}
 		out = &UpgradeResult{Instance: inst, WaitingImage: waiting}
 		if inst.State == string(domain.StateRunning) && !waiting {
-			op, cur, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestart, domain.StateRestarting,
-				lifecycle.Actor{UserID: p.UserID}, idempotencyKey)
+			// 沙箱目标上租户要求升级在下一次启动时重建（第 145 项）：改为受保护的重建，否则重启。
+			actor := lifecycle.Actor{UserID: p.UserID}
+			op, cur, rebuilt, err := s.restartAsRebuild(ctx, q, tx, inst, actor, idempotencyKey)
 			if err != nil {
 				return err
 			}
+			if !rebuilt {
+				if op, cur, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestart, domain.StateRestarting,
+					actor, idempotencyKey); err != nil {
+					return err
+				}
+			}
 			out.Instance, out.Operation = cur, &op
 			params["operation_id"] = op.ID
+			if rebuilt {
+				params["rebuild"] = true
+			}
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "upgradeInstance", ResourceType: "instance", ResourceID: inst.ID, Params: params,

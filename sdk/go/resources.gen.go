@@ -2628,6 +2628,18 @@ func (r *PlatformResource) GetSandboxDriverSettings(ctx context.Context, reqEdit
 	return resp.JSON200, nil
 }
 
+// GetSandboxInstanceSettings 调用 getSandboxInstanceSettings（GET /platform/sandbox-instance-settings）。
+func (r *PlatformResource) GetSandboxInstanceSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SandboxInstanceSettings, error) {
+	resp, err := r.c.raw.GetSandboxInstanceSettingsWithResponse(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetSecretEnvSettings 调用 getSecretEnvSettings（GET /platform/secret-env-settings）。
 func (r *PlatformResource) GetSecretEnvSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SecretEnvSettings, error) {
 	resp, err := r.c.raw.GetSecretEnvSettingsWithResponse(ctx, reqEditors...)
@@ -2766,6 +2778,18 @@ func (r *PlatformResource) UpdateRelaySettings(ctx context.Context, body gen.Upd
 // UpdateSandboxDriverSettings 调用 updateSandboxDriverSettings（PUT /platform/sandbox-driver-settings）。
 func (r *PlatformResource) UpdateSandboxDriverSettings(ctx context.Context, body gen.UpdateSandboxDriverSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SandboxDriverSettings, error) {
 	resp, err := r.c.raw.UpdateSandboxDriverSettingsWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateSandboxInstanceSettings 调用 updateSandboxInstanceSettings（PATCH /platform/sandbox-instance-settings）。
+func (r *PlatformResource) UpdateSandboxInstanceSettings(ctx context.Context, body gen.UpdateSandboxInstanceSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SandboxInstanceSettings, error) {
+	resp, err := r.c.raw.UpdateSandboxInstanceSettingsWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3757,6 +3781,18 @@ func (r *TargetsResource) ListSandboxDrivers(ctx context.Context, reqEditors ...
 	return resp.JSON200, nil
 }
 
+// ReapplySandboxEgress 调用 reapplyTargetSandboxEgress（POST /targets/{target}:reapply-egress）。
+func (r *TargetsResource) ReapplySandboxEgress(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*gen.EgressReapply, error) {
+	resp, err := r.c.raw.ReapplyTargetSandboxEgressWithResponse(ctx, target, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // SetK8sCredential 调用 setTargetK8sCredential（PUT /targets/{target}/k8s-credential）。
 func (r *TargetsResource) SetK8sCredential(ctx context.Context, target string, body gen.SetTargetK8sCredentialJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.K8sCredential, error) {
 	resp, err := r.c.raw.SetTargetK8sCredentialWithResponse(ctx, target, nil, body, reqEditors...)
@@ -4234,6 +4270,7 @@ var operationTable = map[string]struct {
 	"getSSHInstall":                          {"GET", "/targets/{target}/ssh-installs/{install}", false},
 	"getSSORoute":                            {"GET", "/auth/sso-route", false},
 	"getSandboxDriverSettings":               {"GET", "/platform/sandbox-driver-settings", false},
+	"getSandboxInstanceSettings":             {"GET", "/platform/sandbox-instance-settings", false},
 	"getSecret":                              {"GET", "/secrets/{secret}", false},
 	"getSecretEnvSettings":                   {"GET", "/platform/secret-env-settings", false},
 	"getServiceAccount":                      {"GET", "/service-accounts/{service_account}", false},
@@ -4337,6 +4374,7 @@ var operationTable = map[string]struct {
 	"publishModelRouteGroup":                 {"POST", "/model-route-groups/{route_group}:publish", true},
 	"publishRuntime":                         {"POST", "/runtimes/{runtime_version}:publish", true},
 	"putTenantSSO":                           {"PUT", "/tenants/{tenant}/sso", true},
+	"reapplyTargetSandboxEgress":             {"POST", "/targets/{target}:reapply-egress", true},
 	"rebuildInstance":                        {"POST", "/instances/{instance}:rebuild", true},
 	"refreshToken":                           {"POST", "/auth/refresh", false},
 	"rejectCustomImageRevision":              {"POST", "/custom-images/{custom_image}/revisions/{revision}:reject", true},
@@ -4409,6 +4447,7 @@ var operationTable = map[string]struct {
 	"updateProjectMember":                    {"PATCH", "/projects/{project}/members/{user}", true},
 	"updateRelaySettings":                    {"PUT", "/platform/relay-settings", true},
 	"updateSandboxDriverSettings":            {"PUT", "/platform/sandbox-driver-settings", true},
+	"updateSandboxInstanceSettings":          {"PATCH", "/platform/sandbox-instance-settings", true},
 	"updateSecret":                           {"PATCH", "/secrets/{secret}", true},
 	"updateSecretEnvSettings":                {"PUT", "/platform/secret-env-settings", true},
 	"updateServiceAccount":                   {"PATCH", "/service-accounts/{service_account}", true},

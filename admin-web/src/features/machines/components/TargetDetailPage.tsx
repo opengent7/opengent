@@ -32,6 +32,7 @@ import { ClusterCard } from "~/features/machines/components/ClusterCard";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { K8sCredentialCard } from "~/features/machines/components/K8sCredentialCard";
 import { SandboxTargetCard } from "~/features/machines/components/SandboxTargetCard";
+import { EgressReapplyCard } from "~/features/machines/components/EgressReapplyCard";
 import { NodesTable } from "~/features/machines/components/NodesTable";
 import { PoolBadge } from "~/features/machines/components/PoolBadge";
 import { TrustedHostBadge } from "~/features/machines/components/TrustedHostBadge";
@@ -147,6 +148,10 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
             {/* 沙箱平台没有节点：只显示平台配置与凭据。 */}
             {query.data.type === "sandbox" ? (
               <SandboxTargetCard tenant={tenant} target={query.data} />
+            ) : null}
+            {/* 对已有沙箱重新下发 tunnel 方式的出站规则（确认事项 106）；platform 方式由同步任务调和。 */}
+            {query.data.type === "sandbox" && query.data.sandbox?.egress_mode !== "platform" ? (
+              <EgressReapplyCard tenant={tenant} targetId={targetId} />
             ) : null}
             {query.data.access_mode !== "api" &&
             query.data.type !== "sandbox" &&

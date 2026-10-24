@@ -5535,6 +5535,52 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /targets/{target}:reapply-egress:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: reapplyTargetSandboxEgress
+      tags: [targets]
+      summary: 对已有沙箱重新下发出站规则
+      description: |
+        租户管理员（D-084，确认事项 106）。tunnel 方式的出站规则在沙箱创建时确定、恢复时不重新下发：M7-1 修复之前创建的 E2B
+        沙箱仍按域名放行平台地址，`8.8.8.8` 因此对实例放开。这个操作把目标上运行中沙箱的规则整体替换为当前规则（默认拒绝，只按
+        IP 放行平台地址；E2B 先把平台主机名固定到沙箱的 `/etc/hosts`），同步执行并逐个实例返回结果，写审计
+        `reapplyTargetSandboxEgress`（各结果的数量与已下发的实例）。目前只有 E2B 云（`hosting=saas`，`PUT /sandboxes/{id}/network`）
+        支持；E2B Embed、CubeSandbox 与其他驱动返回 `unsupported`，需要重建实例。可以重复执行。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是沙箱目标；出站方式为 `platform` 时 `details.reason=egress_mode_platform`，
+        这类目标的规则由出站同步任务调和）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 逐个实例的结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EgressReapply"
+              example:
+                target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: e2b
+                supported: true
+                items:
+                  - {instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7, name: dev, state: running, status: applied}
+                  - {instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i8, name: old, state: hibernated, status: not_running}
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /targets/{target}/sandbox-credential:verify:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -11422,6 +11468,64 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /platform/sandbox-instance-settings:
+    get:
+      operationId: getSandboxInstanceSettings
+      tags: [platform]
+      summary: 沙箱实例设置
+      description: |
+        超级管理员（D-084，确认事项 106、137）：沙箱单次运行上限前强制重启的通知范围与提前提醒、控制面启动时是否对已有沙箱
+        重新下发 tunnel 方式的出站规则。默认值与开关出现之前的行为相同。错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 沙箱实例设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxInstanceSettings"
+              example:
+                session_restart_notify_tenant_admins: false
+                session_restart_warning_minutes: 0
+                egress_reapply_on_startup: false
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateSandboxInstanceSettings
+      tags: [platform]
+      summary: 修改沙箱实例设置
+      description: |
+        超级管理员。省略的字段保持当前值；写审计 `updateSandboxInstanceSettings`（修改前后的取值）。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=session_restart_warning_minutes`）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SandboxInstanceSettingsUpdate"
+            example:
+              session_restart_warning_minutes: 15
+      responses:
+        "200":
+          description: 修改后的设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxInstanceSettings"
+              example:
+                session_restart_notify_tenant_admins: false
+                session_restart_warning_minutes: 15
+                egress_reapply_on_startup: false
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
   /platform/brand-assets:
     post:
       operationId: createPlatformBrandAsset
@@ -12125,7 +12229,10 @@ paths:
         `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
         `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
         `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
-        `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`）
+        `egress_policy_unenforced`（只放行平台地址的策略也没能下发，实例已被停止，`target_id`；两者另带 `reason`，并保存在实例的
+        `egress_warning` 上）、`platform_session_restart_soon`（平台设置 `session_restart_warning_minutes` 大于 0 时，实例一直不空闲、
+        将在 `forced_restart_at` 被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
+        `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
         或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
         `target_id`，M7-5））、
         `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
@@ -15367,6 +15474,17 @@ components:
             （`ANTHROPIC_*`、`OPENAI_*`）都视为托管：绑定时拒绝（`INVALID_ARGUMENT`，`details.reason=managed_model_env`），已有的
             绑定在实例启动时不注入这些变量（密钥文件照常写入）。成员在实例内仍能自行修改 Agent 的配置文件，要真正限制模型访问还需
             出站规则。省略时保持当前值；实例重启后生效。
+        sandbox_upgrade_apply:
+          type: string
+          enum: [on_rebuild, auto_rebuild]
+          description: |
+            沙箱平台目标上 `:upgrade` 的生效方式（D-084，确认事项 145）。沙箱只在创建时确定镜像，之后的启动只恢复它：
+            `on_rebuild`（默认）时换的 Runtime 版本或自定义镜像记在实例上，沙箱继续运行原镜像，直到 `:rebuild`；实例响应的
+            `sandbox.upgrade_pending` 提示"待重建后生效"。`auto_rebuild` 时有待生效变更的沙箱实例在下一次启动、唤醒或重启
+            （含运行中实例的 `:upgrade`，返回的操作类型为 `rebuild`）时改为受保护的重建：先做重建前快照，再删除沙箱、以新镜像新建并
+            从快照恢复（与手动 `:rebuild` 相同，`rebuild_snapshot_fallback` 同样适用），写审计 `rebuildInstance`（`reason=sandbox_image_changed`）；
+            不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。
+            节点型目标（Docker / K8s / SSH）不受影响（启动时就换镜像）。省略时保持当前值。
     BrandAssetUpload:
       type: object
       required: [content_type, data]
@@ -15743,6 +15861,74 @@ components:
           items:
             type: string
           description: 可以放行的 `T3CODE_` 变量名（平台评估过的固定列表）
+    SandboxInstanceSettings:
+      type: object
+      required: [session_restart_notify_tenant_admins, session_restart_warning_minutes, egress_reapply_on_startup]
+      properties:
+        session_restart_notify_tenant_admins:
+          type: boolean
+          description: |
+            沙箱单次运行上限前的强制重启（实例警告 `platform_session_limit`）除了通知实例所有者，也给租户管理员发站内通知
+            （确认事项 137，默认 false）。空闲时的计划内重启只写审计，不通知。
+        session_restart_warning_minutes:
+          type: integer
+          minimum: 0
+          maximum: 240
+          description: |
+            强制重启前多少分钟提前提醒所有者（实例警告 `platform_session_restart_soon` 与站内通知，每次运行最多一次；确认事项 137）。
+            0（默认）为不提醒。提醒时间超过计划内重启窗口时，从窗口开始时提醒。
+        egress_reapply_on_startup:
+          type: boolean
+          description: |
+            控制面启动约 1 分钟后，对出站方式为 tunnel 的沙箱目标上运行中的沙箱重新下发一次当前的出站规则（与机器详情的
+            `reapplyTargetSandboxEgress` 相同，写系统审计；确认事项 106，默认 false）。每次启动都会执行，处理完存量沙箱后可以关闭。
+    SandboxInstanceSettingsUpdate:
+      type: object
+      properties:
+        session_restart_notify_tenant_admins:
+          type: boolean
+        session_restart_warning_minutes:
+          type: integer
+          minimum: 0
+          maximum: 240
+        egress_reapply_on_startup:
+          type: boolean
+    EgressReapply:
+      type: object
+      description: 对沙箱目标上已有沙箱重新下发 tunnel 方式出站规则的结果（确认事项 106）。
+      required: [target_id, driver, supported, items]
+      properties:
+        target_id:
+          type: string
+        driver:
+          type: string
+        supported:
+          type: boolean
+          description: 驱动能否原地更新已有沙箱的出站规则；false 时全部实例为 `unsupported`，需要重建
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EgressReapplyItem"
+    EgressReapplyItem:
+      type: object
+      required: [instance_id, name, state, status]
+      properties:
+        instance_id:
+          type: string
+        name:
+          type: string
+        state:
+          type: string
+          description: 实例当时的状态
+        status:
+          type: string
+          enum: [applied, not_running, unsupported, failed]
+          description: |
+            `applied`：已下发；`not_running`：沙箱没有在运行（休眠、停止），规则没有改动，实例运行后再执行一次；
+            `unsupported`：该平台或托管方式不能原地更新（E2B Embed、CubeSandbox 等未核实的兼容实现，以及其他驱动），需要重建实例；
+            `failed`：下发失败（`message`）。
+        message:
+          type: string
     SecretEnvSettingsUpdate:
       type: object
       required: [bindable_t3code_env_names]
@@ -17730,6 +17916,8 @@ components:
           $ref: "#/components/schemas/PendingInstanceImage"
         image_warning:
           $ref: "#/components/schemas/InstanceImageWarning"
+        egress_warning:
+          $ref: "#/components/schemas/InstanceEgressWarning"
         status_reason:
           type: string
           description: 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`、`IMAGE_PREPARE_FAILED`（沙箱平台准备镜像失败）
@@ -17804,6 +17992,8 @@ components:
             唤醒方式：`cold` 表示目标休眠时停止沙箱（能力 `hibernate=stop`，例如 Daytona、Vercel），唤醒是冷启动——文件保留，
             运行中的进程与终端会重启；`warm` 表示休眠为平台暂停（`hibernate=pause`），唤醒后进程保留。
           example: cold
+        upgrade_pending:
+          $ref: "#/components/schemas/InstanceSandboxUpgrade"
     PendingInstanceImage:
       type: object
       description: |
@@ -17819,6 +18009,41 @@ components:
         when_idle:
           type: boolean
           description: 修订以 `when_idle` 发布（第 78 项）：运行中的实例在构建就绪且空闲时由平台重启生效；省略表示下次启动时生效
+    InstanceEgressWarning:
+      type: object
+      description: |
+        最近一次出站策略警告（D-084，确认事项 117；与 `image_warning` 相同，除了经事件流 `instance.warning` 推送也保存在实例上，离线的
+        客户端与不能读审计的角色也能看到原因）。只出现在 `egress=platform` 的沙箱目标上：`egress_policy_fallback`（收紧后的策略
+        60 秒内没能下发，实例暂时只能访问平台地址，`reason=tighten_timeout`）、`egress_policy_unenforced`（只放行平台地址的策略也
+        没能下发，实例已被停止，`reason=minimal_policy_failed`）。策略重新下发成功（含下次启动时随创建 / 恢复下发）时清除；没有时省略。
+      required: [code, reason, occurred_at]
+      properties:
+        code:
+          type: string
+          enum: [egress_policy_fallback, egress_policy_unenforced]
+        reason:
+          type: string
+          description: "`tighten_timeout` / `minimal_policy_failed`（之后可能增加取值）"
+          example: tighten_timeout
+        target_id:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+    InstanceSandboxUpgrade:
+      type: object
+      description: |
+        沙箱仍运行原来的 Runtime 版本或镜像（D-084，确认事项 145）：实例的 `runtime_version_id` / 镜像（或待生效的变更）在
+        沙箱重新创建后才实际运行。`apply` 是租户策略 `sandbox_upgrade_apply`：`on_rebuild` 时需要 `:rebuild`，`auto_rebuild`
+        时下一次启动、唤醒或重启会自动改为受保护的重建。
+      required: [apply]
+      properties:
+        apply:
+          type: string
+          enum: [on_rebuild, auto_rebuild]
+        sandbox_runtime_version_id:
+          type: string
+          description: 当前沙箱创建时的 Runtime 版本（升级前已有的旧沙箱可能没有记录，省略）
     InstanceImageWarning:
       type: object
       description: |

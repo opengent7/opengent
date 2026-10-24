@@ -32,14 +32,20 @@ type Querier interface {
 	ClaimImageBuild(ctx context.Context, arg ClaimImageBuildParams) (CustomImageBuild, error)
 	// 确定实例沙箱使用的平台入口：已记录时沿用（暂停后恢复、重新拉起同一实例），否则记录给定的入口（目标当前的入口）。
 	ClaimInstancePlatformEntry(ctx context.Context, arg ClaimInstancePlatformEntryParams) (string, error)
+	// 沙箱实例的管理开关（D-084，确认事项 106、117、137、145）。
+	// 记录实例当前沙箱运行的镜像与 Runtime 版本（第 145 项）：在沙箱目标上 Ensure 成功后调用；已有记录时不变（沙箱只在创建时
+	// 确定镜像，之后的启动只恢复它），重建与回收清除放置时清空。不是沙箱目标时不记录。
+	ClaimInstanceSandboxImage(ctx context.Context, arg ClaimInstanceSandboxImageParams) error
 	// 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
 	ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error)
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
 	// 开始恢复归档的实例：不再适用保留期（回收快照保留为普通快照）。
 	ClearInstanceArchive(ctx context.Context, arg ClearInstanceArchiveParams) error
+	// 出站策略重新下发成功后清除警告（没有警告时不改动）。
+	ClearInstanceEgressWarning(ctx context.Context, arg ClearInstanceEgressWarningParams) error
 	// 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。新沙箱按目标当前的平台入口
-	// 创建（platform_entry 清空，D-080）。
+	// 创建（platform_entry 清空，D-080）；新沙箱创建时重新记录它运行的镜像（sandbox_image，第 145 项）。
 	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
 	// 中继证书已签发（在线续期或 opengent-server relay sign）：结束该中继未结束的申请。
@@ -734,6 +740,8 @@ type Querier interface {
 	// 指定机器上节点的架构（创建使用自定义镜像的实例时选择构建平台）。
 	ListTargetNodeArches(ctx context.Context, arg ListTargetNodeArchesParams) ([]string, error)
 	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
+	// 沙箱目标上可能有沙箱的实例（第 106 项：重新下发出站规则）：不含尚未放置、已回收与正在删除的实例。
+	ListTargetSandboxInstances(ctx context.Context, arg ListTargetSandboxInstancesParams) ([]AgentInstance, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
 	ListTenantAdminContacts(ctx context.Context, tenantID string) ([]ListTenantAdminContactsRow, error)
 	// 租户对 Agent 的启用与固定版本（M6 A1）；没有记录的 Agent 按种类取默认值。
@@ -757,6 +765,8 @@ type Querier interface {
 	ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz) ([]Tenant, error)
 	// 经实例主动隧道出站的实例（没有节点、持有实例证书，D-061）：每个实例单独生成策略，发给持有其隧道会话的 Gateway。
 	ListTunnelEgressInstances(ctx context.Context, states []string) ([]ListTunnelEgressInstancesRow, error)
+	// 出站方式为 tunnel 的沙箱目标（第 106 项：启动时重新下发的自动处理）。跨租户，只在平台作用域中调用。
+	ListTunnelEgressTargets(ctx context.Context) ([]ListTunnelEgressTargetsRow, error)
 	// Include completed rows until their instance is purged, so cleanup survives crashes and transitional states.
 	ListUnfinishedRuntimeVerifications(ctx context.Context, arg ListUnfinishedRuntimeVerificationsParams) ([]RuntimeVerification, error)
 	// 平台作用域：失败或被拒绝、还没有通知租户管理员的自动重建（Runtime 发布或拉黑触发）。
@@ -828,6 +838,9 @@ type Querier interface {
 	// 实例不变。
 	MarkImageInstancesForRevision(ctx context.Context, arg MarkImageInstancesForRevisionParams) (int64, error)
 	MarkInstanceSessionRevokePending(ctx context.Context, arg MarkInstanceSessionRevokePendingParams) error
+	// 记录本次会话已提前提醒所有者即将强制重启（第 137 项）：只对仍是同一次运行、本次运行还没有提醒过的实例生效，返回 1 时
+	// 由调用方发出提醒（多副本只发一次）。
+	MarkInstanceSessionWarned(ctx context.Context, arg MarkInstanceSessionWarnedParams) (int64, error)
 	// 授权变化要覆盖当前未占用计算资源但仍保留工作卷的实例；下次启动前必须清理旧 T3 会话。
 	MarkInstanceSessionsForRevocation(ctx context.Context, arg MarkInstanceSessionsForRevocationParams) error
 	MarkInstanceTunnelTokenUsed(ctx context.Context, arg MarkInstanceTunnelTokenUsedParams) error
@@ -970,6 +983,8 @@ type Querier interface {
 	SetImageBuildTag(ctx context.Context, arg SetImageBuildTagParams) error
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
+	// 保存最近一次出站策略警告（第 117 项，domain.InstanceEgressWarning）。
+	SetInstanceEgressWarning(ctx context.Context, arg SetInstanceEgressWarningParams) error
 	// 应用待生效的 Runtime 版本与镜像（控制器在下发 Ensure 前，自定义镜像 CI5）：写入解析出的版本与镜像，清除待生效标记。
 	// 换上自定义镜像时清除镜像警告（image_warning 只描述回退到标准镜像的原因）。
 	SetInstanceImage(ctx context.Context, arg SetInstanceImageParams) (AgentInstance, error)
@@ -1016,6 +1031,8 @@ type Querier interface {
 	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error
 	// 整体替换（domain.SandboxDriverSettings 校验后写入）。
 	SetSandboxDriverSettings(ctx context.Context, sandboxDrivers []byte) ([]byte, error)
+	// 平台的沙箱实例设置（domain.SandboxInstanceSettings），整体替换。
+	SetSandboxInstanceSettings(ctx context.Context, sandboxInstance []byte) (PlatformSetting, error)
 	// 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项），整体替换，由 domain.SecretEnvSettings 校验。
 	SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (PlatformSetting, error)
 	SetServiceAccountUser(ctx context.Context, arg SetServiceAccountUserParams) error

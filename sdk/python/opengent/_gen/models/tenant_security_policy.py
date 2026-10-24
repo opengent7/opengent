@@ -31,6 +31,9 @@ from ..models.tenant_security_policy_model_gateway_unrouted_keys import (
 from ..models.tenant_security_policy_rebuild_snapshot_fallback import (
     TenantSecurityPolicyRebuildSnapshotFallback,
 )
+from ..models.tenant_security_policy_sandbox_upgrade_apply import (
+    TenantSecurityPolicySandboxUpgradeApply,
+)
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="TenantSecurityPolicy")
@@ -86,6 +89,14 @@ class TenantSecurityPolicy:
                 （`ANTHROPIC_*`、`OPENAI_*`）都视为托管：绑定时拒绝（`INVALID_ARGUMENT`，`details.reason=managed_model_env`），已有的
                 绑定在实例启动时不注入这些变量（密钥文件照常写入）。成员在实例内仍能自行修改 Agent 的配置文件，要真正限制模型访问还需
                 出站规则。省略时保持当前值；实例重启后生效。
+            sandbox_upgrade_apply (Union[Unset, TenantSecurityPolicySandboxUpgradeApply]): 沙箱平台目标上 `:upgrade`
+                的生效方式（D-084，确认事项 145）。沙箱只在创建时确定镜像，之后的启动只恢复它：
+                `on_rebuild`（默认）时换的 Runtime 版本或自定义镜像记在实例上，沙箱继续运行原镜像，直到 `:rebuild`；实例响应的
+                `sandbox.upgrade_pending` 提示"待重建后生效"。`auto_rebuild` 时有待生效变更的沙箱实例在下一次启动、唤醒或重启
+                （含运行中实例的 `:upgrade`，返回的操作类型为 `rebuild`）时改为受保护的重建：先做重建前快照，再删除沙箱、以新镜像新建并
+                从快照恢复（与手动 `:rebuild` 相同，`rebuild_snapshot_fallback` 同样适用），写审计 `rebuildInstance`（`reason=sandbox_image_changed`）；
+                不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。
+                节点型目标（Docker / K8s / SSH）不受影响（启动时就换镜像）。省略时保持当前值。
      """
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
@@ -101,6 +112,7 @@ class TenantSecurityPolicy:
     ide_extension_gallery_url: Union[Unset, str] = UNSET
     rebuild_snapshot_fallback: Union[Unset, TenantSecurityPolicyRebuildSnapshotFallback] = UNSET
     model_gateway_unrouted_keys: Union[Unset, TenantSecurityPolicyModelGatewayUnroutedKeys] = UNSET
+    sandbox_upgrade_apply: Union[Unset, TenantSecurityPolicySandboxUpgradeApply] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -149,6 +161,11 @@ class TenantSecurityPolicy:
             model_gateway_unrouted_keys = self.model_gateway_unrouted_keys.value
 
 
+        sandbox_upgrade_apply: Union[Unset, str] = UNSET
+        if not isinstance(self.sandbox_upgrade_apply, Unset):
+            sandbox_upgrade_apply = self.sandbox_upgrade_apply.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -178,6 +195,8 @@ class TenantSecurityPolicy:
             field_dict["rebuild_snapshot_fallback"] = rebuild_snapshot_fallback
         if model_gateway_unrouted_keys is not UNSET:
             field_dict["model_gateway_unrouted_keys"] = model_gateway_unrouted_keys
+        if sandbox_upgrade_apply is not UNSET:
+            field_dict["sandbox_upgrade_apply"] = sandbox_upgrade_apply
 
         return field_dict
 
@@ -255,6 +274,16 @@ class TenantSecurityPolicy:
 
 
 
+        _sandbox_upgrade_apply = d.pop("sandbox_upgrade_apply", UNSET)
+        sandbox_upgrade_apply: Union[Unset, TenantSecurityPolicySandboxUpgradeApply]
+        if isinstance(_sandbox_upgrade_apply,  Unset):
+            sandbox_upgrade_apply = UNSET
+        else:
+            sandbox_upgrade_apply = TenantSecurityPolicySandboxUpgradeApply(_sandbox_upgrade_apply)
+
+
+
+
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
@@ -269,6 +298,7 @@ class TenantSecurityPolicy:
             ide_extension_gallery_url=ide_extension_gallery_url,
             rebuild_snapshot_fallback=rebuild_snapshot_fallback,
             model_gateway_unrouted_keys=model_gateway_unrouted_keys,
+            sandbox_upgrade_apply=sandbox_upgrade_apply,
         )
 
 

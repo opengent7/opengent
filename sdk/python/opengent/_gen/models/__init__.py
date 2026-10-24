@@ -195,6 +195,9 @@ from .egress_block import EgressBlock
 from .egress_block_list import EgressBlockList
 from .egress_preset_list import EgressPresetList
 from .egress_preset_list_items_item import EgressPresetListItemsItem
+from .egress_reapply import EgressReapply
+from .egress_reapply_item import EgressReapplyItem
+from .egress_reapply_item_status import EgressReapplyItemStatus
 from .egress_rule import EgressRule
 from .egress_rule_action import EgressRuleAction
 from .egress_rule_approval import EgressRuleApproval
@@ -260,6 +263,8 @@ from .instance_class_input_sandbox_level import InstanceClassInputSandboxLevel
 from .instance_class_list import InstanceClassList
 from .instance_class_sandbox_level import InstanceClassSandboxLevel
 from .instance_desired_state import InstanceDesiredState
+from .instance_egress_warning import InstanceEgressWarning
+from .instance_egress_warning_code import InstanceEgressWarningCode
 from .instance_ide import InstanceIde
 from .instance_image_warning import InstanceImageWarning
 from .instance_image_warning_code import InstanceImageWarningCode
@@ -267,6 +272,8 @@ from .instance_list import InstanceList
 from .instance_operation import InstanceOperation
 from .instance_resources import InstanceResources
 from .instance_sandbox import InstanceSandbox
+from .instance_sandbox_upgrade import InstanceSandboxUpgrade
+from .instance_sandbox_upgrade_apply import InstanceSandboxUpgradeApply
 from .instance_sandbox_wake import InstanceSandboxWake
 from .instance_secret_binding import InstanceSecretBinding
 from .instance_secret_binding_list import InstanceSecretBindingList
@@ -588,6 +595,8 @@ from .sandbox_driver_settings_hidden_drivers_item import (
     SandboxDriverSettingsHiddenDriversItem,
 )
 from .sandbox_egress_mode import SandboxEgressMode
+from .sandbox_instance_settings import SandboxInstanceSettings
+from .sandbox_instance_settings_update import SandboxInstanceSettingsUpdate
 from .sandbox_platform_entry import SandboxPlatformEntry
 from .sandbox_platform_entry_migration import SandboxPlatformEntryMigration
 from .sandbox_resource_limits import SandboxResourceLimits
@@ -734,6 +743,9 @@ from .tenant_security_policy_model_gateway_unrouted_keys import (
 )
 from .tenant_security_policy_rebuild_snapshot_fallback import (
     TenantSecurityPolicyRebuildSnapshotFallback,
+)
+from .tenant_security_policy_sandbox_upgrade_apply import (
+    TenantSecurityPolicySandboxUpgradeApply,
 )
 from .tenant_status import TenantStatus
 from .tenant_status_change import TenantStatusChange
@@ -982,6 +994,9 @@ __all__ = (
     "EgressBlockList",
     "EgressPresetList",
     "EgressPresetListItemsItem",
+    "EgressReapply",
+    "EgressReapplyItem",
+    "EgressReapplyItemStatus",
     "EgressRule",
     "EgressRuleAction",
     "EgressRuleApproval",
@@ -1035,6 +1050,8 @@ __all__ = (
     "InstanceClassList",
     "InstanceClassSandboxLevel",
     "InstanceDesiredState",
+    "InstanceEgressWarning",
+    "InstanceEgressWarningCode",
     "InstanceIde",
     "InstanceImageWarning",
     "InstanceImageWarningCode",
@@ -1042,6 +1059,8 @@ __all__ = (
     "InstanceOperation",
     "InstanceResources",
     "InstanceSandbox",
+    "InstanceSandboxUpgrade",
+    "InstanceSandboxUpgradeApply",
     "InstanceSandboxWake",
     "InstanceSecretBinding",
     "InstanceSecretBindingList",
@@ -1329,6 +1348,8 @@ __all__ = (
     "SandboxDriverSettings",
     "SandboxDriverSettingsHiddenDriversItem",
     "SandboxEgressMode",
+    "SandboxInstanceSettings",
+    "SandboxInstanceSettingsUpdate",
     "SandboxPlatformEntry",
     "SandboxPlatformEntryMigration",
     "SandboxResourceLimits",
@@ -1448,6 +1469,7 @@ __all__ = (
     "TenantSecurityPolicyMinSandboxLevel",
     "TenantSecurityPolicyModelGatewayUnroutedKeys",
     "TenantSecurityPolicyRebuildSnapshotFallback",
+    "TenantSecurityPolicySandboxUpgradeApply",
     "TenantStatus",
     "TenantStatusChange",
     "TenantUpdate",

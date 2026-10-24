@@ -371,6 +371,12 @@ other = "Instance restarted before the sandbox run limit"
 [notification.platform_session_limit.body]
 other = "The sandbox platform hosting instance {{.Instance}} limits how long a single run can last. The instance stayed busy with no idle moment before the limit, so it was drained and restarted ahead of the limit instead of being stopped by the sandbox platform. Data is kept; turns, terminal commands and other work running at the time were interrupted, so check them before you continue."
 
+[notification.platform_session_restart_soon.title]
+other = "Instance will restart before the sandbox run limit"
+
+[notification.platform_session_restart_soon.body]
+other = "The sandbox platform hosting instance {{.Instance}} limits how long a single run can last. The instance has stayed busy with no idle moment, so it will be drained and restarted before the limit (see the forced restart time in the instance details). Data is kept; turns, terminal commands and other work running at that time will be interrupted, so save your work first, or leave the instance idle so the restart can happen earlier."
+
 [notification.custom_image_build_failed.title]
 other = "Automatic custom image rebuild failed"
 
