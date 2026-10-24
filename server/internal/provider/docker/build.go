@@ -70,7 +70,7 @@ func buildCmd(spec BuildSpec) []string {
 		"--oci-layout", "base=" + buildHome + "/base",
 		"--opt", "context:base=oci-layout://base@" + spec.BaseDigest,
 		"--opt", "platform=" + spec.Platform,
-		"--output", "type=oci,dest=" + buildHome + "/out/image.tar",
+		"--output", "type=oci,dest=" + buildOutputDir + "/image.tar",
 		"--progress", "plain",
 	}
 }
@@ -89,7 +89,7 @@ func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) 
 		return err
 	}
 	name := containerName(spec.BuildID)
-	if _, err := p.cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+	if err := p.removeBuildContainer(ctx, name); err != nil {
 		return fmt.Errorf("remove stale %s: %w", name, err)
 	}
 	netName := p.instanceNetwork(spec.BuildID, spec.TenantID)
@@ -128,7 +128,7 @@ func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) 
 				NanoCPUs: spec.CPUMillis * 1_000_000, Memory: spec.MemoryBytes, MemorySwap: spec.MemoryBytes, PidsLimit: &pids,
 			},
 			Runtime: spec.SandboxRuntime, NetworkMode: container.NetworkMode(netName), DNS: dns,
-			Mounts: append([]mount.Mount{}, p.resolvMounts(ispec)...),
+			Mounts: buildMounts(p.resolvMounts(ispec)),
 		},
 		NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{netName: endpoint}},
 	})
@@ -178,7 +178,7 @@ func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) 
 	if exit != 0 {
 		return fmt.Errorf("%w: builder exited with status %d", ErrBuildFailed, exit)
 	}
-	res, err := p.cli.CopyFromContainer(ctx, name, client.CopyFromContainerOptions{SourcePath: buildHome + "/out/image.tar"})
+	res, err := p.cli.CopyFromContainer(ctx, name, client.CopyFromContainerOptions{SourcePath: buildOutputDir + "/image.tar"})
 	if err != nil {
 		return fmt.Errorf("copy build output from %s: %w", name, err)
 	}
@@ -197,10 +197,29 @@ func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) 
 
 const stopTimeout = 30 * time.Second
 
+// buildOutputDir 是构建容器中 BuildKit 写出产物的目录。
+const buildOutputDir = buildHome + "/out"
+
+// buildMounts 返回构建容器的挂载：产物目录是匿名卷。gVisor（runsc）默认把容器根文件系统的写入放在沙箱内的覆盖层中
+// （--overlay2=root:self），容器退出后 docker cp 读不到这些文件（CI7 测试机验收发现，构建以 BUILD_FAILED 结束）；
+// 卷经 gofer 写到主机，runc 与 gVisor 下都能复制出来。卷随容器删除（removeBuildContainer）。
+func buildMounts(resolv []mount.Mount) []mount.Mount {
+	return append([]mount.Mount{{Type: mount.TypeVolume, Target: buildOutputDir}}, resolv...)
+}
+
+// removeBuildContainer 强制删除构建、冒烟或扫描容器及其匿名卷（产物卷、扫描卷，以及 BuildKit 镜像声明的 VOLUME
+// /home/user/.local/share/buildkit——构建缓存，可达数 GB；不删除时每次构建都在主机上留下一个卷）。容器不存在时不报错。
+func (p *Provider) removeBuildContainer(ctx context.Context, name string) error {
+	if _, err := p.cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !errdefs.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
 // CleanupBuild 删除构建容器、冒烟与扫描容器、冒烟镜像、构建网络与 resolv.conf（幂等）。
 func (p *Provider) CleanupBuild(ctx context.Context, buildID string) error {
 	for _, name := range []string{containerName(buildID), smokeContainer(buildID), scanContainer(buildID)} {
-		if _, err := p.cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+		if err := p.removeBuildContainer(ctx, name); err != nil {
 			return fmt.Errorf("remove build %s: %w", name, err)
 		}
 	}
