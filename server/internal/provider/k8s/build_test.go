@@ -2,11 +2,7 @@ package k8s
 
 import (
 	"context"
-	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,7 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -615,41 +610,5 @@ func TestBuildClientLifecycle(t *testing.T) {
 	}
 	if err := b.Delete(ctx, testBuildID); err != nil {
 		t.Fatalf("delete is idempotent: %v", err)
-	}
-}
-
-func TestWatchForBuildCRD(t *testing.T) {
-	var installed atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/apis/opengent.io/v1alpha1" || !installed.Load() {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"opengent.io/v1alpha1",
-			"resources":[{"name":"agentinstances","namespaced":true,"kind":"AgentInstance","verbs":["get"]},
-			{"name":"imagebuilds","namespaced":true,"kind":"ImageBuild","verbs":["get"]}]}`))
-	}))
-	defer srv.Close()
-	cfg := &rest.Config{Host: srv.URL}
-	if ok, err := ImageBuildsInstalled(cfg); err != nil || ok {
-		t.Fatalf("before install: %v %v", ok, err)
-	}
-	ctx := WatchForBuildCRD(context.Background(), cfg, 10*time.Millisecond)
-	time.Sleep(50 * time.Millisecond)
-	if ctx.Err() != nil {
-		t.Fatal("must keep running while the CRD is missing")
-	}
-	installed.Store(true)
-	select {
-	case <-ctx.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("the watch did not notice the CRD")
-	}
-	if !errors.Is(context.Cause(ctx), ErrBuildCRDInstalled) {
-		t.Fatalf("cause: %v", context.Cause(ctx))
-	}
-	if ok, err := ImageBuildsInstalled(cfg); err != nil || !ok {
-		t.Fatalf("after install: %v %v", ok, err)
 	}
 }

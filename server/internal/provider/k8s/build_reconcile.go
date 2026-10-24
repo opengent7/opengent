@@ -11,7 +11,6 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -53,12 +52,7 @@ func ImageBuildsInstalled(cfg *rest.Config) (bool, error) {
 	return false, nil
 }
 
-// BuildCacheOptions 是构建调和需要的缓存设置：ImageBuild 只在构建命名空间中（RBAC 只授予该命名空间的权限）。
-func BuildCacheOptions() (client.Object, cache.ByObject) {
-	return &v1alpha1.ImageBuild{}, cache.ByObject{Namespaces: map[string]cache.Config{BuildNamespace: {}}}
-}
-
-// SetupBuildReconciler 注册构建调和器（调用方先以 ImageBuildsInstalled 确认集群安装了 CRD）。
+// SetupBuildReconciler 在 mgr 中注册构建调和器（由 BuildController 在确认集群安装了 CRD 并具备权限后调用）。
 func SetupBuildReconciler(mgr ctrl.Manager) error {
 	r := &BuildReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}
 	return ctrl.NewControllerManagedBy(mgr).

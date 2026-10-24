@@ -114,3 +114,14 @@ func TestLoadOGCTLEnv(t *testing.T) {
 		t.Fatalf("ogctl config: %+v", cfg)
 	}
 }
+
+func TestLoadOperatorEnvBuilds(t *testing.T) {
+	for env, want := range map[string]OperatorBuilds{
+		"": OperatorBuildsAuto, "1": OperatorBuildsOn, "true": OperatorBuildsOn, "0": OperatorBuildsOff, "false": OperatorBuildsOff, "maybe": OperatorBuildsAuto,
+	} {
+		t.Setenv("OPENGENT_OPERATOR_BUILDS_ENABLED", env)
+		if got := LoadOperatorEnv().Builds; got != want {
+			t.Errorf("OPENGENT_OPERATOR_BUILDS_ENABLED=%q: got %q, want %q", env, got, want)
+		}
+	}
+}

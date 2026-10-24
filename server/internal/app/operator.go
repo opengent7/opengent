@@ -54,19 +54,11 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		return err
 	}
 	managed := labels.SelectorFromSet(labels.Set{k8s.LabelManagedBy: k8s.ManagedBy})
-	// 自定义镜像构建（CI7a）：集群安装了 ImageBuild CRD 时才缓存与调和它（Chart 升级不会安装新 CRD）。
-	builds, err := k8s.ImageBuildsInstalled(cfg)
-	if err != nil {
-		return err
-	}
-	// 只缓存 OpenGent 管理的 Pod 与 StatefulSet；Secret 不缓存（Operator 没有跨命名空间读取 Secret 的权限）。
+	// 只缓存 OpenGent 管理的 Pod 与 StatefulSet；Secret 不缓存（Operator 没有跨命名空间读取 Secret 的权限）。ImageBuild 不在
+	// 这里缓存：构建调和是可选功能，由 BuildController 以独立的缓存运行（见下）。
 	byObject := map[client.Object]cache.ByObject{
 		&corev1.Pod{}:         {Label: managed},
 		&appsv1.StatefulSet{}: {Label: managed},
-	}
-	if builds {
-		obj, opts := k8s.BuildCacheOptions()
-		byObject[obj] = opts
 	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:                        scheme,
@@ -89,12 +81,15 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		if err := (&k8s.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 			return err
 		}
-		if builds {
-			if err := k8s.SetupBuildReconciler(mgr); err != nil {
-				return err
-			}
-		} else {
-			logger.Info("ImageBuild CRD not installed; this cluster cannot run custom image builds")
+		// 自定义镜像构建（CI7a）：Chart 默认 builds.enabled=false，没有构建命名空间与其中的权限，即使集群装有 ImageBuild CRD
+		// （Chart 总是安装 crds/）也不能监视它。开启或自动时由 BuildController 在条件满足后调和，失败不影响本 manager。
+		if opts.Builds == config.OperatorBuildsOff {
+			logger.Info("custom image builds are disabled on this cluster (builds.enabled=false)")
+		} else if err := mgr.Add(&k8s.BuildController{
+			Config: cfg, Scheme: scheme, Logger: logger.With("component", "image-build-reconciler"),
+			Required: opts.Builds == config.OperatorBuildsOn,
+		}); err != nil {
+			return err
 		}
 	}
 	// 出站代理（M2 N1）：策略写入代理 DaemonSet 读取的 ConfigMap，策略或实例 Pod 地址变化时重写。
@@ -130,17 +125,16 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 	if err := mgr.Add(&operatorTunnel{mgr: mgr, opts: opts, info: info, egress: egress, clientset: clientset, logger: logger}); err != nil {
 		return err
 	}
-	logger.Info("operator starting", "namespace", opts.Namespace, "leader_election", opts.LeaderElection, "tunnel_only", opts.TunnelOnly)
-	if builds || opts.TunnelOnly {
-		return mgr.Start(ctx) // 隧道组件直接读取 API Server，不缓存 ImageBuild
+	logger.Info("operator starting", "namespace", opts.Namespace, "leader_election", opts.LeaderElection, "tunnel_only", opts.TunnelOnly,
+		"builds", buildsMode(opts.Builds))
+	return mgr.Start(ctx)
+}
+
+func buildsMode(b config.OperatorBuilds) string {
+	if b == config.OperatorBuildsAuto {
+		return "auto"
 	}
-	// 之后安装了 ImageBuild CRD 时退出（Pod 由 Deployment 重启），重新启动后缓存与调和构建。
-	wctx := k8s.WatchForBuildCRD(ctx, cfg, k8s.BuildCRDPollInterval)
-	err = mgr.Start(wctx)
-	if errors.Is(context.Cause(wctx), k8s.ErrBuildCRDInstalled) {
-		return k8s.ErrBuildCRDInstalled
-	}
-	return err
+	return string(b)
 }
 
 var skipControllerNameValidation = true
@@ -168,13 +162,16 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 	agent := operator.New(k8s.NewCluster(t.mgr.GetClient()), t.info.NodeInfo, logger)
 	proxyIP := func(ctx context.Context) string { return t.egress.ProxyIP(ctx, t.mgr.GetAPIReader()) }
 	agent.SetEgress(t.egress.SetPolicy, proxyIP)
-	// 自定义镜像构建（CI7a）：两种模式下都由隧道组件受理；构建 Pod 由调和器（Operator 或模式 B 的控制面）创建。
-	agent.SetBuilds(operator.BuildOptions{
-		Cluster:   &k8s.BuildClient{Client: t.mgr.GetClient(), Reader: t.mgr.GetAPIReader(), Clientset: t.clientset},
-		StepImage: t.opts.Image, BuildKitImage: t.opts.BuildKitImage, TrivyImage: t.opts.TrivyImage, ScanJavaDB: t.opts.BuildJavaDB,
-		Egress: t.egress, EgressProxy: proxyIP,
-	})
-	agent.CleanupOrphanBuilds(ctx)
+	// 自定义镜像构建（CI7a）：两种模式下都由隧道组件受理；构建 Pod 由调和器（Operator 或模式 B 的控制面）创建。Chart
+	// builds.enabled=false 时不受理，派发来的构建立即以 PREPARE_FAILED 结束并说明如何开启。
+	if t.opts.Builds != config.OperatorBuildsOff {
+		agent.SetBuilds(operator.BuildOptions{
+			Cluster:   &k8s.BuildClient{Client: t.mgr.GetClient(), Reader: t.mgr.GetAPIReader(), Clientset: t.clientset},
+			StepImage: t.opts.Image, BuildKitImage: t.opts.BuildKitImage, TrivyImage: t.opts.TrivyImage, ScanJavaDB: t.opts.BuildJavaDB,
+			Egress: t.egress, EgressProxy: proxyIP,
+		})
+		agent.CleanupOrphanBuilds(ctx)
+	}
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: id.HubAddr, ServerName: id.ServerName, CA: id.CA, Certs: store,
 		Node: agent.NodeInfo, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -41,7 +42,7 @@ const (
 // 全部已启动，日志来自 logs。
 type fakeBuildCluster struct {
 	mu       sync.Mutex
-	mode     string // ok / fail / stuck / nostart / crd / noresult / forged / cutstream
+	mode     string // ok / fail / stuck / nostart / crd / forbidden / noresult / forged / cutstream
 	ib       *v1alpha1.ImageBuild
 	in       k8s.BuildInputs
 	gets     int
@@ -54,6 +55,9 @@ func (f *fakeBuildCluster) Start(_ context.Context, ib *v1alpha1.ImageBuild, in 
 	defer f.mu.Unlock()
 	if f.mode == "crd" {
 		return k8s.ErrNoBuildCRD
+	}
+	if f.mode == "forbidden" {
+		return fmt.Errorf("%w (no permission to create imagebuilds in namespace %s): %s", k8s.ErrBuildsNotEnabled, k8s.BuildNamespace, k8s.BuildsEnableHint)
 	}
 	f.ib, f.in = ib.DeepCopy(), in
 	return nil
@@ -337,6 +341,8 @@ func TestOperatorBuildFailures(t *testing.T) {
 		{"no result line", "noresult", nil, nil, domain.BuildFailed, domain.BuildErrPublishFailed, "no result"},
 		{"result line with the wrong nonce", "forged", nil, nil, domain.BuildFailed, domain.BuildErrPublishFailed, "no result"},
 		{"CRD missing", "crd", nil, nil, domain.BuildFailed, domain.BuildErrPrepareFailed, "CRD is not installed"},
+		// Chart 默认安装（builds.enabled=false）后以自动模式运行的 Operator：没有构建命名空间中的权限。
+		{"builds not enabled", "forbidden", nil, nil, domain.BuildFailed, domain.BuildErrPrepareFailed, "image builds are not enabled on this cluster (no permission to create imagebuilds"},
 		{"not configured", "ok", func(o *BuildOptions) { o.StepImage = "" }, nil, domain.BuildFailed, domain.BuildErrPrepareFailed, "OPENGENT_OPERATOR_IMAGE"},
 		{
 			"no egress proxy", "ok", func(o *BuildOptions) { o.EgressProxy = func(context.Context) string { return "" } }, nil,
@@ -402,7 +408,9 @@ func TestOperatorNotABuilder(t *testing.T) {
 	a, r := newAgent(newFake())
 	a.buildRetryDelay = time.Millisecond
 	send(a, &tunnelv1.RunImageBuild{BuildId: buildID, TenantId: tenantID})
-	if st := r.finalBuild(t); st.GetPhase() != domain.BuildFailed || st.GetErrorCode() != domain.BuildErrPrepareFailed {
+	// Chart 默认 builds.enabled=false：派发来的构建立即失败，并说明如何开启。
+	if st := r.finalBuild(t); st.GetPhase() != domain.BuildFailed || st.GetErrorCode() != domain.BuildErrPrepareFailed ||
+		!strings.Contains(st.GetMessage(), "image builds are not enabled on this cluster") || !strings.Contains(st.GetMessage(), "builds.enabled=true") {
 		t.Fatalf("status: %+v", st)
 	}
 }

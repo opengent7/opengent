@@ -1,8 +1,8 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
-> 关联代码：deploy/compose/、server/internal/registry/、server/internal/service/registry.go、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
+> 最后核对：2026-10-24（`E2E_MODEL_GATEWAY` 在 Docker 目标上可用：凭据代换端点发布在默认网桥网关上，`OPENGENT_CREDENTIAL_BIND`；`make runtime-image` 的 `RUNTIME_BUILD_ARGS` 与本机代理）。此前 2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
+> 关联代码：deploy/compose/、server/internal/registry/、server/internal/service/registry.go、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、runtime/Dockerfile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
 
@@ -68,6 +68,17 @@ Runtime 版本必须是固定 digest 的镜像引用。本机构建并推送到 
 ```bash
 make runtime-image-push       # 输出 localhost:5000/opengent/runtime@sha256:…
 ```
+
+镜像构建要从 GitHub 发布页下载 code-server、从 npm 源安装 Codex 与 Claude Code（`make t3-fetch` / `make t3-runtime` 先准备 T3 归档）。本机需要代理才能访问它们时，用 `RUNTIME_BUILD_ARGS` 把 Docker 预定义的代理构建参数传给 `docker build`，地址必须是构建容器能访问的宿主机地址，不能写 `127.0.0.1`：
+
+```bash
+# macOS 上的 OrbStack / Docker Desktop：宿主机代理（例如 127.0.0.1:6152）在构建容器中是 host.docker.internal:6152
+make runtime-image RUNTIME_IMAGE=opengent/runtime:<标签> \
+  RUNTIME_BUILD_ARGS='--build-arg HTTPS_PROXY=http://host.docker.internal:6152'
+# Linux：再加 --add-host host.docker.internal:host-gateway，并让代理监听 docker0 可达的地址
+```
+
+只设置 `HTTPS_PROXY`：code-server 与 npm 都走 HTTPS；apt 使用 Debian 的 HTTP 源，经本机代理往往更慢，保持直连（确需代理时再加 `HTTP_PROXY`）。`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 是 Docker 预定义的构建参数，不需要在 Dockerfile 中声明，也不会写入镜像的历史与环境。code-server 的下载仍校验 sha256，代理不影响产物。
 
 超级管理员 `POST /runtimes`（`image` 用 `127.0.0.1:5000/opengent/runtime@sha256:…`，Node Agent 在宿主机网络中拉取），再 `:publish` 与 `:set-default`。租户管理员 `POST /model-providers` 配置 Anthropic 兼容（Claude Code）与 OpenAI Responses 兼容（Codex）的供应商，Key 只写不读；修改后需重启实例生效。
 
@@ -190,12 +201,14 @@ M5 检查（B4、R9）：与 `E2E_M3=1` 一起设置 `E2E_M5=1` 时，在成员 
 
 `E2E_RUNTIME_FEATURES=trusted_issuer` 登记 Runtime 时声明受信签发方（镜像中的 t3 须包含该能力），此时检查要求两次连接得到的都是平台签发的连接断言，否则要求是 og-init 的配对凭据。准备阶段以带原因的强制方式把本次 Runtime 设为默认（验证门禁，M5 V3）。用例实现和本地静态检查不代表真实 Runtime、真实模型、桌面端或 E1 的完整验收已经完成。
 
-模型网关验收（M6 L）：`E2E_MODEL_GATEWAY=1` 需要真实 `E2E_RUNTIME_IMAGE` 与 `E2E_MODEL_PROVIDERS`，Compose 的 `OPENGENT_MODEL_GATEWAY__ENABLED=true` 同时打开控制面与 Gateway 的 `model_gateway.enabled`；`OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER` 控制面默认为 `1h`，必须至少为 `5m`。用例 `member-model-gateway.spec.ts` 只单独运行，不需要 `E2E_M3`，步骤如下：
+模型网关验收（M6 L）：`E2E_MODEL_GATEWAY=1` 需要真实 `E2E_RUNTIME_IMAGE` 与 `E2E_MODEL_PROVIDERS`，Compose 的 `OPENGENT_MODEL_GATEWAY__ENABLED=true` 同时打开控制面与 Gateway 的 `model_gateway.enabled`；`OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER` 控制面默认为 `1h`，必须至少为 `5m`。`/p/` 与 `/m/` 都经凭据代换端点（Gateway 8446），没有 `OPENGENT_CREDENTIAL_PUBLIC_ADDR` 时实例直接拿到真实 Key、两条路径都不会经过它，所以脚本按目标设置可达的地址：K8s 用 Compose 网络中 gateway 的容器地址，设了 `E2E_K8S_PLATFORM_HOST`（SSH、OpenSandbox 或 Linux 上的 K8s）时用该地址；Docker 目标（使用 `E2E_RUNTIME_IMAGE` 时）的实例经节点出站代理访问端点，而代理在自己的网桥上、访问不到 Compose 网络与宿主机回环，脚本把代换端口单独发布在宿主机默认网桥的网关地址上（`OPENGENT_CREDENTIAL_BIND`，与对象存储相同），公开地址为 `<网关>:<E2E_CREDENTIAL_PORT>`，平台为所有实例隐式放行它。`E2E_NODE_EXTERNAL=1`（节点在别处）时这个地址对外部节点不可达，必须同时设置 `E2E_K8S_PLATFORM_HOST`，否则脚本在启动平台前报错退出。用例 `member-model-gateway.spec.ts` 只单独运行，不需要 `E2E_M3`，步骤如下：
 
 1. 租户策略 `instance_model_gateway` 关闭时，新实例用 OpenAI 类型的供应商（没有时用第一个供应商）完成一个回合，请求经 `/p/`。
 2. 租户管理员用同一供应商配置建立自有连接。上游地址就是供应商的 `base_url`，以 `/v1` 结尾也可以。随后依次建立 API Key 账户、模型目录条目，以及只允许本项目的路由组，并发布路由组。
 3. 打开租户策略，再新建一个实例，以路由组的模型名完成一个回合，请求经 `/m/`。
-4. 结束时删除这两个实例、路由组与连接，并关闭策略。
+4. 结束时（成功或失败）删除这两个实例（`/p/` 回合失败时它的实例同样删除），先关闭策略，再停用路由组（已发布的路由组不能直接删除，返回 409 `INVALID_STATE`）后删除，最后删除连接；任一清理步骤失败时用例失败。本用例创建的路由组与连接都以 `e2e-mgw-` 开头，开始时先清理上次中断留下的同名前缀条目，避免它们在策略打开时进入新实例的模型列表、成为默认模型。
+
+模型选择：平台把供应商的模型写成 T3 的自定义模型（显示名就是 slug）。T3 的模型选择器一次只列出一个 Provider 实例（收藏或当前实例，常常是 Codex）的模型，且列表是虚拟化的；只配置 Anthropic 类型供应商时，Claude Code 下的模型（例如 `glm-5.3-flash`）不在初始列表中。用例辅助函数 `pickModel` 因此打开选择器后在搜索框中输入 slug（搜索跨全部 Provider 实例），再点击匹配的选项。
 
 之后脚本在 PostgreSQL 中检查 `llm_usage_events`：
 

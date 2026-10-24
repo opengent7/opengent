@@ -302,7 +302,7 @@ services:
     ports:
       - "${OPENGENT_HTTP_BIND:-127.0.0.1}:${OPENGENT_HTTP_PORT:-8080}:8080"
       - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:${OPENGENT_HUB_PORT:-8444}:8444"
-      - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:${OPENGENT_CREDENTIAL_PORT:-8446}:8446"
+      - "${OPENGENT_CREDENTIAL_BIND:-${OPENGENT_TUNNEL_BIND:-127.0.0.1}}:${OPENGENT_CREDENTIAL_PORT:-8446}:8446"
     volumes:
       - platform:/var/lib/opengent:ro
       - downloads:/srv/opengent/downloads:ro
