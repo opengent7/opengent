@@ -180,6 +180,12 @@ other = "The platform does not allow dedicated management for this plugin, or th
 other = "A connection of another tenant points at the same backend, so dedicated management is not available"
 [error.MODEL_GATEWAY_CAPABILITY_UNAVAILABLE]
 other = "The connection does not have the management capability this operation needs"
+[error.CONTINUATION_EXPIRED]
+other = "This response cannot be continued through the model gateway (it is unknown, expired or was not stored); start a new conversation"
+[error.CONTINUATION_REVOKED]
+other = "The connection or route that served this conversation is no longer available to you; start a new conversation"
+[error.CONTINUATION_UNSUPPORTED]
+other = "This kind of stateful request is not supported through the model gateway"
 [error.IMAGE_IN_USE]
 other = "The custom image is still used by instances"
 [error.BUILD_SERVICE_UNAVAILABLE]

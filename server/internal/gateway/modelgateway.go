@@ -57,6 +57,8 @@ type ModelAttempt struct {
 	AccountID      string
 	RequestedModel string
 	StartedAt      time.Time
+	// Continuation 表示请求继续上游已保存的回复（previous_response_id）：RevisionID 是绑定的发布版本，不是当前发布版本。
+	Continuation bool
 }
 
 // ModelAttemptResult 是一次上游尝试的终态。
@@ -114,6 +116,11 @@ type ModelGateway struct {
 	breaker managementBreaker
 	// Metrics 计数允许列表之外被拒的端点并节流记日志；为 nil 时不计数（只在测试中；应用组装时总是注入）。
 	Metrics *ModelGatewayMetrics
+	// Continuations 保存与解析有状态 continuation 的绑定（Responses 的 previous_response_id，见 modelgateway_continuation.go）；为 nil
+	// 时不登记绑定，带 previous_response_id 的请求一律 CONTINUATION_EXPIRED。
+	Continuations ContinuationResolver
+	// ContinuationTTL 是绑定的有效期（≤ 0 时为 domain.DefaultContinuationTTL）。
+	ContinuationTTL time.Duration
 }
 
 // ModelRouteResolver 为模型网关解析路由（service 层实现）。两个方法都在调用方的租户作用域内查询，每次请求都查库校验，
@@ -133,6 +140,9 @@ type ModelRoute struct {
 	RevisionID   string
 	Strategy     string
 	Members      []route.Member
+	// MemberIndexes 与 Members 一一对应：成员在发布版本快照（members_snapshot）中的序号，continuation 绑定按它找回成员。为空时
+	// 按 Members 的序号。
+	MemberIndexes []int
 	// BaseURLs 是连接 ID → 上游地址（路径接在其后，例如 https://api.anthropic.com + v1/messages）。
 	BaseURLs map[string]*url.URL
 	// AccountLimits 是设置了调度限制的账户（账户 ID → 限制，字段为 nil 时用 ModelGateway.AccountLimits 的默认值）。
@@ -280,6 +290,8 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		attempts            int
 		// wrote 表示插件已向实例写出上游响应（OpenGent 自己写的错误不算首字节）。
 		wrote bool
+		// continuation 表示请求继续上游保存的回复（Responses 的 previous_response_id，按绑定路由）。
+		continuation bool
 	)
 	defer func() {
 		if wrote {
@@ -293,7 +305,8 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			"instance_id", instanceID, "virtual_key_id", mc.VirtualKeyID, "tenant_id", caller.TenantID, "protocol", string(proto), "method", r.Method,
 			"status", status, "outcome", outcome, "error_class", errorClass, "route_group_id", rec.gateway.RouteGroupID,
 			"revision_id", rec.gateway.RevisionID, "provider_id", rec.gateway.ProviderID, "account_id", rec.gateway.AccountID,
-			"attempts", attempts, "usage_status", rec.gateway.UsageStatus, "duration_ms", time.Since(start).Milliseconds())
+			"attempts", attempts, "continuation", continuation, "usage_status", rec.gateway.UsageStatus,
+			"duration_ms", time.Since(start).Milliseconds())
 	}()
 	fail := func(code int, o, class string, e errs.Code, msg string) {
 		status, outcome, errorClass = code, o, class
@@ -327,12 +340,35 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	rec.gateway.RequestedModel = meta.Model
+	// Responses 的上游保存状态（D-085）：previous_response_id 继续上游保存的回复（按绑定路由，见 modelgateway_continuation.go）；
+	// conversation 对象不支持；store 决定回复是否可被继续。Anthropic / Chat 没有服务端状态。
+	var rs meter.ResponsesState
+	if proto == wire.Responses {
+		if rs, err = meter.ReadResponsesState(body); err != nil {
+			fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
+				"the request must be a JSON object naming a model")
+			return
+		}
+		switch {
+		case rs.Conversation:
+			fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported,
+				"conversation objects are not supported through the model gateway; use previous_response_id or send the full input")
+			return
+		case rs.PreviousResponseID != "" && !domain.ValidResponseID(rs.PreviousResponseID):
+			fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationExpired, continuationExpiredMessage)
+			return
+		}
+	}
+	continuation = rs.PreviousResponseID != ""
 
 	var rt ModelRoute
 	switch {
 	case g.Routes == nil || !domain.VirtualKeyAllowsModel(mc.ModelPatterns, meta.Model):
 		// a model outside the virtual key's patterns is as unavailable as an unknown one
 		err = ErrModelRouteNotFound
+	case continuation:
+		// the bound connection and revision only: no other candidate, never the newest revision
+		rt, err = g.continuationRoute(r.Context(), p, mc, meta.Model, rs.PreviousResponseID)
 	default:
 		rt, err = g.Routes.ResolveModelRoute(r.Context(), caller, meta.Model)
 		if err == nil && !domain.VirtualKeyAllowsRouteGroup(mc.RouteGroupIDs, rt.RouteGroupID) {
@@ -340,6 +376,16 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	switch {
+	case errors.Is(err, ErrContinuationNotFound):
+		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationExpired, continuationExpiredMessage)
+		return
+	case errors.Is(err, ErrContinuationRevoked):
+		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeContinuationRevoked, continuationRevokedMessage)
+		return
+	case errors.Is(err, ErrContinuationModelMismatch):
+		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
+			"a continuation must name the model of the response it continues")
+		return
 	case errors.Is(err, ErrModelRouteNotFound):
 		fail(http.StatusNotFound, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeNotFound, "the model is not available to this caller")
 		return
@@ -364,8 +410,13 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			return false
 		}
 		up, _ := candidateProtocol(plugin, m.Conversion, proto, m.Protocol)
-		return up == proto || translate.Supported(proto, up)
+		// a continuation is only understood by the upstream that stored the response: same protocol, no translation
+		return up == proto || (!continuation && translate.Supported(proto, up))
 	})
+	if continuation && len(cands) == 0 {
+		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeContinuationRevoked, continuationRevokedMessage)
+		return
+	}
 	if len(cands) == 0 && len(rt.Skipped) > 0 {
 		// every usable member was skipped because its plugin is disabled for the tenant (or denied by the platform)
 		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorPluginDisabled, errs.CodeModelGatewayPluginDisabled,
@@ -379,10 +430,17 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	}
 	state := p.routeState(caller.TenantID)
 	sticky := ""
-	if len(cands) > 1 {
+	if len(cands) > 1 && !continuation {
 		sticky = route.SessionKey(mc.stickyScope()+"|"+rt.RevisionID, r.Header, translate.PrefixHash(proto, body))
 	}
-	ordered := state.Order(rt.Strategy, rt.RevisionID, cands, sticky)
+	ordered, budget := state.Order(rt.Strategy, rt.RevisionID, cands, sticky), g.attempts()
+	if continuation {
+		// no transparent retry or failover: the bound candidate once (plan §4.4)
+		ordered, budget = cands[:1], 1
+	}
+	// a stored Responses reply can be continued later: bind it to the connection, account and revision that produced it
+	bindable := g.Continuations != nil && proto == wire.Responses && rs.Stored() && strings.Trim(path, "/") == translate.Path(wire.Responses)
+	bindCaller := mc.continuationCaller()
 
 	var (
 		last modelgateway.CallResult
@@ -391,7 +449,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		lastCalled   route.Candidate
 		notPersisted bool
 	)
-	out := state.Dispatch(r.Context(), ordered, g.attempts(), func(ctx context.Context, c route.Candidate) (bool, error) {
+	out := state.Dispatch(r.Context(), ordered, budget, func(ctx context.Context, c route.Candidate) (bool, error) {
 		cred, err := g.Routes.ModelCredential(ctx, caller.TenantID, c.ProviderID, c.AccountID)
 		switch {
 		case errors.Is(err, ErrCredentialDenied):
@@ -414,6 +472,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, InstanceID: instanceID,
 			CallerKind: mc.callerKind(), VirtualKeyID: mc.VirtualKeyID, TargetScope: targetScope(caller), RouteGroupID: rt.RouteGroupID, RevisionID: rt.RevisionID,
 			ProviderID: c.ProviderID, AccountID: c.AccountID, RequestedModel: meta.Model, StartedAt: p.now().UTC(),
+			Continuation: continuation,
 		}
 		if err := g.startAttempt(ctx, p, attempt); err != nil {
 			last = modelgateway.CallResult{}
@@ -434,6 +493,13 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				"plugin_key", c.PluginKey, "provider_id", c.ProviderID, "client_protocol", string(proto),
 				"backend_protocol", string(c.Protocol))
 		}
+		var dst http.ResponseWriter = cw
+		var bw *continuationWriter
+		if bindable && upstreamProtocol == wire.Responses {
+			// only a reply the upstream stored on the same protocol can be continued there (a translated one cannot)
+			bw = &continuationWriter{ResponseWriter: cw, onEnd: func(id string) { g.recordContinuation(ctx, p, bindCaller, rt, c, id) }}
+			dst = bw
+		}
 		res, err := plugin.Call(ctx, modelgateway.CallRequest{
 			Upstream: modelgateway.Upstream{
 				BaseURL: rt.BaseURLs[c.ProviderID], Protocol: upstreamProtocol, Model: c.BackendModel, Credential: cred,
@@ -441,7 +507,11 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			},
 			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: body, Meta: meta,
 			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID,
-		}, cw)
+		}, dst)
+		if bw != nil && !bw.fired && err == nil && res.Complete {
+			// a non-streaming reply (or a stream whose last event was not seen on the way): bind it now
+			g.recordContinuation(ctx, p, bindCaller, rt, c, res.Usage.ResponseID)
+		}
 		last = res
 		if g.Attempts != nil {
 			rec.gateway.FinalAttempt = attemptResult(attempt, res, err, sent, cw.first, p.now())
@@ -460,6 +530,11 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		rec.gateway.ProviderID, rec.gateway.AccountID = out.Last.ProviderID, out.Last.AccountID
 	}
 	usageOf(&rec.gateway, last)
+	if proto == wire.Responses {
+		// a stored Responses reply's ID reads the reply back from the upstream account: the ledger keeps the hash of
+		// every Responses reply's ID (store=false included, one rule for the column)
+		rec.gateway.BackendRequestID = domain.ContinuationRef(rec.gateway.BackendRequestID)
+	}
 	if notPersisted && errors.Is(out.Err, errAttemptNotPersisted) {
 		fail(http.StatusServiceUnavailable, domain.LLMStatusFailed, domain.LLMErrorInternal, errs.CodeUnavailable, "model gateway unavailable")
 		return
@@ -470,10 +545,16 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		native.WriteError(cw, proto, out.Err)
 		status = cw.status
 	}
-	if out.Err == nil && sticky != "" {
+	if out.Err == nil && sticky != "" && !continuation {
 		state.Stick(sticky, out.Last)
 	}
 }
+
+// continuationExpiredMessage / continuationRevokedMessage 是 continuation 被拒绝时的固定文案（不含响应 ID，不区分查不到的原因）。
+const (
+	continuationExpiredMessage = "this response cannot be continued through the model gateway (it is unknown, expired or was not stored); start a new conversation"
+	continuationRevokedMessage = "the connection or route that served this conversation is no longer available; start a new conversation"
+)
 
 // writeEndpointNotFound 拒绝不在允许列表中的模型网关端点（wire.AllowedEndpoint）：404，按协议的错误格式，不鉴权、不记账
 // （调用方先经 ModelGatewayMetrics.endpointBlocked 计数并节流记日志）。

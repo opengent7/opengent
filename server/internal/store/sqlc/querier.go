@@ -133,6 +133,9 @@ type Querier interface {
 	CreateMcpServer(ctx context.Context, arg CreateMcpServerParams) (McpServer, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
 	CreateModelCatalogEntry(ctx context.Context, arg CreateModelCatalogEntryParams) (ModelCatalogEntry, error)
+	// 模型网关有状态 continuation 的绑定（plan-model-gateway-plugins.md §5.2，D-085）。所有查询都带 tenant_id，只保存与比较响应 ID 的哈希。
+	// 登记一次可被继续的回复。同一响应 ID 已有绑定时不改写（上游不应重复使用响应 ID；先登记者有效，其他调用方查不到它）。
+	CreateModelContinuationBinding(ctx context.Context, arg CreateModelContinuationBindingParams) (int64, error)
 	CreateModelGatewayAccount(ctx context.Context, arg CreateModelGatewayAccountParams) (ModelGatewayAccount, error)
 	// 登记一个托管对象；序号由 NextModelGatewayManagedRefSeq 在同一事务中取得（同一连接同时只有一个进行中的操作，唯一约束兜底）。
 	CreateModelGatewayManagedRef(ctx context.Context, arg CreateModelGatewayManagedRefParams) (ModelGatewayManagedRef, error)
@@ -213,6 +216,8 @@ type Querier interface {
 	DeleteLifecyclePolicy(ctx context.Context, arg DeleteLifecyclePolicyParams) (int64, error)
 	DeleteMcpServer(ctx context.Context, arg DeleteMcpServerParams) (int64, error)
 	DeleteModelCatalogEntry(ctx context.Context, arg DeleteModelCatalogEntryParams) (int64, error)
+	// 连接改指向另一个后端（地址或隔离范围变化）或被删除时，明确终止它的 continuation（plan §5.2：不能用原连接 ID 静默指向另一个后端）。
+	DeleteModelContinuationBindingsForProvider(ctx context.Context, arg DeleteModelContinuationBindingsForProviderParams) (int64, error)
 	DeleteModelGatewayAccount(ctx context.Context, arg DeleteModelGatewayAccountParams) (int64, error)
 	DeleteModelGatewayProvider(ctx context.Context, arg DeleteModelGatewayProviderParams) (int64, error)
 	DeleteModelGatewaySecret(ctx context.Context, arg DeleteModelGatewaySecretParams) (int64, error)
@@ -346,6 +351,8 @@ type Querier interface {
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
 	GetMembershipQuota(ctx context.Context, arg GetMembershipQuotaParams) ([]byte, error)
 	GetModelCatalogEntry(ctx context.Context, arg GetModelCatalogEntryParams) (ModelCatalogEntry, error)
+	// 调用方的有效绑定：同一租户、项目、成员与同一实例（instance）或同一虚拟 Key（virtual_key），且未过期。其他调用方的绑定与不存在相同。
+	GetModelContinuationBinding(ctx context.Context, arg GetModelContinuationBindingParams) (GetModelContinuationBindingRow, error)
 	GetModelGatewayAccount(ctx context.Context, arg GetModelGatewayAccountParams) (GetModelGatewayAccountRow, error)
 	// 一次尝试使用的账户凭据：账户与连接都启用，密钥用途是 upstream_credential（只在 Gateway 内存中解密）。
 	GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error)
@@ -921,6 +928,8 @@ type Querier interface {
 	// 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
 	PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
 	PruneLLMAttempts(ctx context.Context, arg PruneLLMAttemptsParams) (int64, error)
+	// 删除已过期的绑定（控制面的用量清理任务，逐租户）。
+	PruneModelContinuationBindings(ctx context.Context, arg PruneModelContinuationBindingsParams) (int64, error)
 	PruneModelUsageEvents(ctx context.Context, arg PruneModelUsageEventsParams) (int64, error)
 	PruneModelUsageHourly(ctx context.Context, arg PruneModelUsageHourlyParams) (int64, error)
 	// 全平台过期清理，仅由平台作用域维护事务调用。

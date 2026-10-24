@@ -147,13 +147,13 @@ DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start < sqlc.arg('b
 -- 调用上游之前写入的尝试记录（M6 L 阶段 1）：状态 dispatching，只有归属、路由与账户等元数据。
 INSERT INTO llm_attempts (
     attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
-    route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at
+    route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at, continuation
 ) VALUES (
     sqlc.arg('attempt_id'), sqlc.arg('tenant_id'), sqlc.arg('request_id'), sqlc.arg('attempt_no'), sqlc.arg('project_id'),
     sqlc.arg('user_id'), sqlc.arg('instance_id'), sqlc.arg('caller_kind'), sqlc.narg('virtual_key_id'), sqlc.arg('target_scope'),
     sqlc.arg('route_group_id'),
     sqlc.arg('revision_id'), sqlc.arg('provider_id'), sqlc.arg('account_id'), sqlc.arg('requested_model'), 'dispatching',
-    sqlc.arg('started_at')
+    sqlc.arg('started_at'), sqlc.arg('continuation')
 );
 
 -- name: FinishLLMAttempt :execrows

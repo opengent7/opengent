@@ -104,6 +104,8 @@ const (
 	// ModelVirtualKeyEvent 是它的签发、轮换、吊销与拒绝事件（只追加）。
 	ModelVirtualKey      Kind = "mvk"
 	ModelVirtualKeyEvent Kind = "mve"
+	// ModelContinuation 是模型网关有状态 continuation 的绑定（Responses 的 previous_response_id → 连接、账户与发布版本，plan §5.2）。
+	ModelContinuation Kind = "mcb"
 	// 自定义镜像（PRD §9.6，D-081）：镜像定义、构建与平台仓库的机器人凭据。修订以（镜像，修订号）标识，没有单独的 ID。
 	CustomImage             Kind = "cim"
 	CustomImageBuild        Kind = "cib"
@@ -124,7 +126,7 @@ var prefixes = map[Kind]bool{
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, ModelRequest: true, LLMUsageHourly: true, LLMAttempt: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
 	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
-	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
+	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, ModelContinuation: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
 	RelayCertRenewal: true,
 }
 

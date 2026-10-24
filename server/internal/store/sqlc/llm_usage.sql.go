@@ -917,13 +917,13 @@ func (q *Queries) PruneModelUsageHourly(ctx context.Context, arg PruneModelUsage
 const startLLMAttempt = `-- name: StartLLMAttempt :exec
 INSERT INTO llm_attempts (
     attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
-    route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at
+    route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at, continuation
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
     $11,
     $12, $13, $14, $15, 'dispatching',
-    $16
+    $16, $17
 )
 `
 
@@ -944,6 +944,7 @@ type StartLLMAttemptParams struct {
 	AccountID      string
 	RequestedModel string
 	StartedAt      pgtype.Timestamptz
+	Continuation   bool
 }
 
 // 调用上游之前写入的尝试记录（M6 L 阶段 1）：状态 dispatching，只有归属、路由与账户等元数据。
@@ -965,6 +966,7 @@ func (q *Queries) StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams
 		arg.AccountID,
 		arg.RequestedModel,
 		arg.StartedAt,
+		arg.Continuation,
 	)
 	return err
 }

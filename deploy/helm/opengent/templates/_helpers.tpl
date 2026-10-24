@@ -186,6 +186,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ $mg.accountMaxRPM | int64 | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__AFFINITY_TTL
   value: {{ $mg.affinityTTL | toString | quote }}
+- name: OPENGENT_MODEL_GATEWAY__CONTINUATION_TTL
+  value: {{ $mg.continuationTTL | default "168h" | toString | quote }}
 {{- if gt (int $mg.metricsPort) 0 }}
 - name: OPENGENT_MODEL_GATEWAY__METRICS_LISTEN_ADDR
   value: 0.0.0.0:{{ $mg.metricsPort | int }}

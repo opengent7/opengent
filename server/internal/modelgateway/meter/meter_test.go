@@ -260,3 +260,66 @@ func TestSniffTruncated(t *testing.T) {
 		})
 	}
 }
+
+// TestReadResponsesState：只读 previous_response_id、store 与 conversation 是否存在；其余内容（含 conversation 的值）不进入结果。
+func TestReadResponsesState(t *testing.T) {
+	stored := true
+	off := false
+	for _, tc := range []struct {
+		body       string
+		want       ResponsesState
+		stateful   bool
+		willBeKept bool
+	}{
+		{`{"model":"m","input":"SECRET_PROMPT"}`, ResponsesState{}, false, true},
+		{`{"model":"m","previous_response_id":"resp_1","input":"SECRET_PROMPT"}`, ResponsesState{PreviousResponseID: "resp_1"}, true, true},
+		{`{"model":"m","previous_response_id":null,"store":true}`, ResponsesState{Store: &stored}, false, true},
+		{`{"model":"m","store":false,"input":[{"role":"user","content":"SECRET_PROMPT"}]}`, ResponsesState{Store: &off}, false, false},
+		{`{"model":"m","conversation":{"id":"SECRET_CONV"}}`, ResponsesState{Conversation: true}, true, true},
+		{`{"model":"m","conversation":"SECRET_CONV"}`, ResponsesState{Conversation: true}, true, true},
+		{`{"model":"m","conversation":null}`, ResponsesState{}, false, true},
+	} {
+		got, err := ReadResponsesState([]byte(tc.body))
+		if err != nil || !reflect.DeepEqual(got, tc.want) || got.Stateful() != tc.stateful || got.Stored() != tc.willBeKept {
+			t.Fatalf("%s: %+v (stateful %v, stored %v), %v", tc.body, got, got.Stateful(), got.Stored(), err)
+		}
+		assertNoLeak(t, got)
+	}
+	for _, bad := range []string{`{"previous_response_id":["SECRET_PROMPT"]}`, `{"store":"SECRET_PROMPT"}`, `SECRET_PROMPT`} {
+		_, err := ReadResponsesState([]byte(bad))
+		if !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("error for %q: %v", bad, err)
+		}
+		assertNoLeak(t, err.Error())
+	}
+}
+
+// TestSniffEnded：Responses 流的终止事件（completed / incomplete）经过时 Ended 给出响应 ID，不清空尚未结束的行；failed 与错误
+// 事件不算可继续的结束；非流式正文从不 Ended。
+func TestSniffEnded(t *testing.T) {
+	created := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_7\",\"model\":\"m\"}}\n\n"
+	for _, tc := range []struct {
+		name, last string
+		ok         bool
+	}{
+		{"completed", "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_7\"}}\n\n", true},
+		{"incomplete", "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_7\"}}\n\n", true},
+		{"failed", "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_7\"}}\n\n", false},
+		{"error", "event: error\ndata: {\"type\":\"error\",\"message\":\"SECRET_ERROR\"}\n\n", false},
+	} {
+		s := NewSniffer(wire.Responses, "text/event-stream")
+		_, _ = s.Write([]byte(created + "data: {\"type\":\"response.output_text.delta\",\"delta\":\"SECRET_"))
+		if id, ok := s.Ended(); ok || id != "resp_7" {
+			t.Fatalf("%s: ended early %q %v", tc.name, id, ok)
+		}
+		_, _ = s.Write([]byte("ANSWER\"}\n\n" + tc.last))
+		if id, ok := s.Ended(); ok != tc.ok || id != "resp_7" {
+			t.Fatalf("%s: Ended() = %q, %v", tc.name, id, ok)
+		}
+	}
+	j := NewSniffer(wire.Responses, "application/json")
+	_, _ = j.Write([]byte(`{"id":"resp_8","object":"response","status":"completed"}`))
+	if _, ok := j.Ended(); ok {
+		t.Fatal("a JSON body never reports Ended")
+	}
+}

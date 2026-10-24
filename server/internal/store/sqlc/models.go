@@ -612,6 +612,7 @@ type LlmAttempt struct {
 	UpdatedAt      pgtype.Timestamptz
 	VirtualKeyID   pgtype.Text
 	BackendTraceID pgtype.Text
+	Continuation   bool
 }
 
 type LlmUsageEvent struct {
@@ -744,6 +745,25 @@ type ModelCatalogEntry struct {
 	UpdatedAt       pgtype.Timestamptz
 	DisabledReason  string
 	DisabledAt      pgtype.Timestamptz
+}
+
+type ModelContinuationBinding struct {
+	ID           string
+	TenantID     string
+	ProjectID    string
+	UserID       string
+	CallerKind   string
+	InstanceID   pgtype.Text
+	VirtualKeyID pgtype.Text
+	ResponseHash string
+	RouteGroupID string
+	RevisionID   string
+	MemberIndex  int32
+	ProviderID   string
+	AccountID    string
+	ExpiresAt    pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type ModelGatewayAccount struct {

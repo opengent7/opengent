@@ -510,6 +510,9 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			KeyRotations: creds,
 			// 允许列表之外被拒的端点：计数（model_gateway.metrics_listen_addr 导出）并节流记日志。
 			Metrics: metrics,
+			// 有状态 continuation（Responses 的 previous_response_id，plan §5.2）：绑定保存在数据库中（多副本共用，只存响应 ID 的哈希），
+			// 继续请求只发往绑定的连接与发布版本；过期的绑定由控制面的用量清理任务删除。
+			Continuations: creds, ContinuationTTL: mg.ContinuationTTL,
 		}
 		logger.Info("model gateway enabled on the credential proxy")
 	}

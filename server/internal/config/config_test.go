@@ -277,8 +277,19 @@ func TestGatewayModelGatewaySwitch(t *testing.T) {
 	if err != nil || !cfg.ModelGateway.Enabled || cfg.ModelGateway.MaxRequestBytes != 1<<20 {
 		t.Fatalf("enabled: %+v, %v", cfg.ModelGateway, err)
 	}
-	if cfg.ModelGateway.MaxAttempts != 3 || cfg.ModelGateway.AffinityTTL != time.Hour || cfg.ModelGateway.AccountMaxConcurrency != 0 {
+	if cfg.ModelGateway.MaxAttempts != 3 || cfg.ModelGateway.AffinityTTL != time.Hour || cfg.ModelGateway.AccountMaxConcurrency != 0 ||
+		cfg.ModelGateway.ContinuationTTL != 7*24*time.Hour {
 		t.Fatalf("routing defaults: %+v", cfg.ModelGateway)
+	}
+	for _, bad := range []string{"30m", "721h"} {
+		t.Setenv("OPENGENT_MODEL_GATEWAY__CONTINUATION_TTL", bad)
+		if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "model_gateway.continuation_ttl") {
+			t.Fatalf("continuation_ttl %s: %v", bad, err)
+		}
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__CONTINUATION_TTL", "720h")
+	if cfg, err := LoadGateway(""); err != nil || cfg.ModelGateway.ContinuationTTL != 720*time.Hour {
+		t.Fatalf("continuation_ttl 720h: %v", err)
 	}
 	t.Setenv("OPENGENT_MODEL_GATEWAY__MAX_ATTEMPTS", "0")
 	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "model_gateway.max_attempts") {

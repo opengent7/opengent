@@ -580,6 +580,8 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		if err != nil {
 			return err
 		}
+		// terminated 是因连接改指向另一个后端而终止的 continuation 绑定数（写入审计）
+		var terminated int64
 		// the plugin is disabled for the tenant (or denied by the platform): the connection is kept but not changed
 		if err := checkGatewayPlugin(ctx, q, tenantID, cur.PluginKey, s.failedPlugins); err != nil {
 			return err
@@ -642,6 +644,15 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 				return errs.New(errs.CodeConflict, "the provider is used by a route group; create a new provider to point to another backend").
 					WithDetails(map[string]any{"field": "inference_base_url"})
 			}
+			// continuations of replies stored by the old backend cannot follow the connection to another backend (plan §5.2):
+			// end them explicitly (they then answer CONTINUATION_EXPIRED) instead of silently sending them elsewhere
+			ended, err := q.DeleteModelContinuationBindingsForProvider(ctx, sqlc.DeleteModelContinuationBindingsForProviderParams{
+				TenantID: tenantID, ProviderID: id,
+			})
+			if err != nil {
+				return err
+			}
+			terminated = ended
 		}
 		allowed := cur.AllowedProjectIds
 		if in.AllowedProjectIDs != nil {
@@ -684,6 +695,9 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		}
 		if !slices.Equal(allowed, cur.AllowedProjectIds) {
 			changed["allowed_project_ids"] = allowed
+		}
+		if terminated > 0 {
+			changed["continuations_terminated"] = terminated
 		}
 		inferenceSecret, managementSecret := cur.InferenceSecretID, cur.ManagementSecretID
 		var orphan string
@@ -830,6 +844,12 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string) err
 		}
 		if inUse {
 			return errs.New(errs.CodeConflict, "the provider is used by a route group")
+		}
+		// bindings of the connection's stored replies go with it (their continuations then answer CONTINUATION_EXPIRED)
+		if _, err := q.DeleteModelContinuationBindingsForProvider(ctx, sqlc.DeleteModelContinuationBindingsForProviderParams{
+			TenantID: tenantID, ProviderID: id,
+		}); err != nil {
+			return err
 		}
 		secrets, err := q.ListModelGatewayAccountSecretIDs(ctx, sqlc.ListModelGatewayAccountSecretIDsParams{TenantID: tenantID, ProviderID: id})
 		if err != nil {

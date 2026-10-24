@@ -31,6 +31,12 @@ import (
 
 func TestModelGatewayManagementReads(t *testing.T) {
 	ctx := context.Background()
+	// other tests in the shared database audit catalog entries of the same public model names: only entries this
+	// test adds count
+	auditBaseline := map[string]int{}
+	for _, s := range []string{"claude-sonnet-5", "37.5"} {
+		auditBaseline[s] = auditParamsContaining(t, s)
+	}
 	const (
 		masterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		napiKey   = "sk-napiMGMTSECRETINFERENCE"
@@ -250,7 +256,7 @@ func TestModelGatewayManagementReads(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"SECRET_", napiKey, napiMgmt, s2aKey, "claude-sonnet-5", "37.5"} {
-		if n := auditParamsContaining(t, s); n != 0 {
+		if n := auditParamsContaining(t, s) - auditBaseline[s]; n != 0 {
 			t.Fatalf("%q in %d audit entries", s, n)
 		}
 	}

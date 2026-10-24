@@ -70,7 +70,7 @@ func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttem
 			ProjectID: a.ProjectID, UserID: a.UserID, InstanceID: a.InstanceID, CallerKind: callerKind,
 			VirtualKeyID: optText(a.VirtualKeyID), TargetScope: a.TargetScope,
 			RouteGroupID: a.RouteGroupID, RevisionID: a.RevisionID, ProviderID: a.ProviderID, AccountID: a.AccountID,
-			RequestedModel: a.RequestedModel, StartedAt: ts(a.StartedAt.UTC()),
+			RequestedModel: a.RequestedModel, StartedAt: ts(a.StartedAt.UTC()), Continuation: a.Continuation,
 		})
 	})
 	if err != nil {
@@ -353,7 +353,7 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 	return n, nil
 }
 
-// PruneUsage 删除超过保留期的模型请求事件与尝试记录（30 天）与小时汇总（13 个月），返回删除的行数。
+// PruneUsage 删除超过保留期的模型请求事件与尝试记录（30 天）、小时汇总（13 个月）与已过期的 continuation 绑定，返回删除的行数。
 func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64, error) {
 	tenants, err := s.tenants(ctx)
 	if err != nil {
@@ -372,7 +372,12 @@ func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64,
 				return err
 			}
 			c, err := q.PruneLLMAttempts(ctx, sqlc.PruneLLMAttemptsParams{TenantID: tenantID, Before: ts(now.Add(-UsageEventRetention))})
-			n = a + b + c
+			if err != nil {
+				return err
+			}
+			// continuation 绑定过期即删除（Gateway 查询时也按失效时间判断，这里只回收存储）
+			d, err := q.PruneModelContinuationBindings(ctx, sqlc.PruneModelContinuationBindingsParams{TenantID: tenantID, Before: ts(now)})
+			n = a + b + c + d
 			return err
 		})
 		if err != nil {

@@ -48,100 +48,110 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		if !domain.ProjectAllowed(g.AllowedProjectIds, caller.ProjectID) {
 			return gateway.ErrModelRouteNotFound
 		}
-		var strategy domain.RouteStrategySnapshot
-		var members []domain.RouteMember
-		if err := json.Unmarshal(g.StrategySnapshot, &strategy); err != nil {
-			return fmt.Errorf("decode strategy of revision %s: %w", g.RevisionID, err)
-		}
-		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
-			return fmt.Errorf("decode members of revision %s: %w", g.RevisionID, err)
-		}
-		out = gateway.ModelRoute{
-			RouteGroupID: g.RouteGroupID, RevisionID: g.RevisionID, Strategy: strategy.Strategy, BaseURLs: map[string]*url.URL{},
-			AccountLimits: map[string]domain.AccountLimits{},
-		}
-		var providerIDs []string
-		for _, m := range members {
-			if !slices.Contains(providerIDs, m.ProviderID) {
-				providerIDs = append(providerIDs, m.ProviderID)
-			}
-		}
-		if len(providerIDs) == 0 {
-			return nil
-		}
-		tid, pids := caller.TenantID, providerIDs
-		providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tid, ProviderIds: pids})
-		if err != nil {
-			return err
-		}
-		entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tid, ProviderIds: pids})
-		if err != nil {
-			return err
-		}
-		accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tid, ProviderIds: pids})
-		if err != nil {
-			return err
-		}
-		plugins, err := gatewayPluginStates(ctx, q, tid, s.failedPlugins)
-		if err != nil {
-			return err
-		}
-		// 推理强度的取舍方向（D-084 第 155 项）：连接覆盖优先，否则取平台设置；每次请求读取，修改立即生效
-		settings, err := modelGatewaySettings(ctx, q)
-		if err != nil {
-			return err
-		}
-		usable := map[string]sqlc.ListModelRouteProvidersRow{}
-		skipped := map[string]gateway.SkippedMember{}
-		for _, p := range providers {
-			if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, caller.ProjectID) {
-				continue
-			}
-			// the plugin is disabled for the tenant or denied by the platform: no new requests through its connections
-			if reason := gatewayPluginReason(plugins, p.PluginKey); reason != "" {
-				skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: reason}
-				continue
-			}
-			usable[p.ID] = p
-			if base, ok := gatewayBaseURL(p); ok {
-				out.BaseURLs[p.ID] = base
-			}
-		}
-		byProvider := map[string][]string{}
-		for _, a := range accounts {
-			byProvider[a.ProviderID] = append(byProvider[a.ProviderID], a.ID)
-			if a.MaxConcurrency.Valid || a.MaxRpm.Valid {
-				out.AccountLimits[a.ID] = domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)}
-			}
-		}
-		for _, m := range members {
-			if skip, ok := skipped[m.ProviderID]; ok {
-				out.Skipped = append(out.Skipped, skip)
-				continue
-			}
-			p, ok := usable[m.ProviderID]
-			entry, served := catalogServes(entries, m)
-			if !ok || !served {
-				continue
-			}
-			member := route.Member{
-				ProviderID: m.ProviderID, PluginKey: p.PluginKey, Conversion: p.Conversion, Protocol: wire.Protocol(m.Protocol), BackendModel: m.BackendModel,
-				Priority: m.Priority, Weight: m.Weight, Accounts: byProvider[m.ProviderID],
-				EffortRoundDown: domain.EffectiveEffortRounding(settings.EffortRounding, p.EffortRounding) == domain.EffortRoundDown,
-			}
-			if p.ProviderKind == domain.GatewayKindExternal {
-				// an external connection's inference credential is on the connection; its accounts are the backend's
-				member.Accounts, member.ConnectionCredential = nil, true
-			}
-			out.Members = append(out.Members, member)
-			out.Prices = append(out.Prices, entryPrice(entry))
-		}
-		return nil
+		out, err = s.buildModelRoute(ctx, q, caller, g.RouteGroupID, g.RevisionID, g.StrategySnapshot, g.MembersSnapshot)
+		return err
 	})
 	if err != nil && !errors.Is(err, gateway.ErrModelRouteNotFound) {
 		return gateway.ModelRoute{}, fmt.Errorf("resolve model route: %w", err)
 	}
 	return out, err
+}
+
+// buildModelRoute 把发布版本的快照解析为路由：成员按连接、目录条目与账户的当前状态过滤（每次请求查库，停用立即生效），带上账户的调度
+// 限制、价格快照与成员在快照中的序号；插件对租户不可用的成员记入 Skipped。调用方已在租户作用域内并校验过路由组。
+func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, caller gateway.Upstream, groupID, revisionID string,
+	strategyRaw, membersRaw []byte,
+) (gateway.ModelRoute, error) {
+	var strategy domain.RouteStrategySnapshot
+	var members []domain.RouteMember
+	if err := json.Unmarshal(strategyRaw, &strategy); err != nil {
+		return gateway.ModelRoute{}, fmt.Errorf("decode strategy of revision %s: %w", revisionID, err)
+	}
+	if err := json.Unmarshal(membersRaw, &members); err != nil {
+		return gateway.ModelRoute{}, fmt.Errorf("decode members of revision %s: %w", revisionID, err)
+	}
+	out := gateway.ModelRoute{
+		RouteGroupID: groupID, RevisionID: revisionID, Strategy: strategy.Strategy, BaseURLs: map[string]*url.URL{},
+		AccountLimits: map[string]domain.AccountLimits{},
+	}
+	var providerIDs []string
+	for _, m := range members {
+		if !slices.Contains(providerIDs, m.ProviderID) {
+			providerIDs = append(providerIDs, m.ProviderID)
+		}
+	}
+	if len(providerIDs) == 0 {
+		return out, nil
+	}
+	tid, pids := caller.TenantID, providerIDs
+	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tid, ProviderIds: pids})
+	if err != nil {
+		return out, err
+	}
+	entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tid, ProviderIds: pids})
+	if err != nil {
+		return out, err
+	}
+	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tid, ProviderIds: pids})
+	if err != nil {
+		return out, err
+	}
+	plugins, err := gatewayPluginStates(ctx, q, tid, s.failedPlugins)
+	if err != nil {
+		return out, err
+	}
+	// 推理强度的取舍方向（D-084 第 155 项）：连接覆盖优先，否则取平台设置；每次请求读取，修改立即生效
+	settings, err := modelGatewaySettings(ctx, q)
+	if err != nil {
+		return out, err
+	}
+	usable := map[string]sqlc.ListModelRouteProvidersRow{}
+	skipped := map[string]gateway.SkippedMember{}
+	for _, p := range providers {
+		if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, caller.ProjectID) {
+			continue
+		}
+		// the plugin is disabled for the tenant or denied by the platform: no new requests through its connections
+		if reason := gatewayPluginReason(plugins, p.PluginKey); reason != "" {
+			skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: reason}
+			continue
+		}
+		usable[p.ID] = p
+		if base, ok := gatewayBaseURL(p); ok {
+			out.BaseURLs[p.ID] = base
+		}
+	}
+	byProvider := map[string][]string{}
+	for _, a := range accounts {
+		byProvider[a.ProviderID] = append(byProvider[a.ProviderID], a.ID)
+		if a.MaxConcurrency.Valid || a.MaxRpm.Valid {
+			out.AccountLimits[a.ID] = domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)}
+		}
+	}
+	for i, m := range members {
+		if skip, ok := skipped[m.ProviderID]; ok {
+			out.Skipped = append(out.Skipped, skip)
+			continue
+		}
+		p, ok := usable[m.ProviderID]
+		entry, served := catalogServes(entries, m)
+		if !ok || !served {
+			continue
+		}
+		member := route.Member{
+			ProviderID: m.ProviderID, PluginKey: p.PluginKey, Conversion: p.Conversion, Protocol: wire.Protocol(m.Protocol), BackendModel: m.BackendModel,
+			Priority: m.Priority, Weight: m.Weight, Accounts: byProvider[m.ProviderID],
+			EffortRoundDown: domain.EffectiveEffortRounding(settings.EffortRounding, p.EffortRounding) == domain.EffortRoundDown,
+		}
+		if p.ProviderKind == domain.GatewayKindExternal {
+			// an external connection's inference credential is on the connection; its accounts are the backend's
+			member.Accounts, member.ConnectionCredential = nil, true
+		}
+		out.Members = append(out.Members, member)
+		out.MemberIndexes = append(out.MemberIndexes, i)
+		out.Prices = append(out.Prices, entryPrice(entry))
+	}
+	return out, nil
 }
 
 // catalogServes finds the enabled catalog entry of the member's connection that publishes its backend
