@@ -44,8 +44,8 @@ class CreateModelGatewayProviderRequest:
         Attributes:
             plugin_key (CreateModelGatewayProviderRequestPluginKey):
             name (str):
-            conversion (Union[Unset, CreateModelGatewayProviderRequestConversion]): 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为
-                `opengent` Default: CreateModelGatewayProviderRequestConversion.OPENGENT.
+            conversion (Union[Unset, CreateModelGatewayProviderRequestConversion]): 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent
+                执行），自有内核只能为 `opengent`
             upstream_provider (Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider]): 自有类型必填
             upstream_base_url (Union[Unset, str]):
             backend_version (Union[Unset, str]):
@@ -68,7 +68,7 @@ class CreateModelGatewayProviderRequest:
 
     plugin_key: CreateModelGatewayProviderRequestPluginKey
     name: str
-    conversion: Union[Unset, CreateModelGatewayProviderRequestConversion] = CreateModelGatewayProviderRequestConversion.OPENGENT
+    conversion: Union[Unset, CreateModelGatewayProviderRequestConversion] = UNSET
     upstream_provider: Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider] = UNSET
     upstream_base_url: Union[Unset, str] = UNSET
     backend_version: Union[Unset, str] = UNSET

@@ -6898,10 +6898,10 @@ export interface components {
        */
       sha256: string;
       /**
-       * @default 100
+       * @description 省略时为 100。
        * @example 25
        */
-      staging_percentage: number;
+      staging_percentage?: number;
     };
     DesktopRelease: components["schemas"]["CreateDesktopReleaseRequest"] & {
       /** @example drl_01j9z3k6x8q2w5e7r9t1y3u5i7 */
@@ -7809,12 +7809,12 @@ export interface components {
       /** @description 缺省使用默认套餐 */
       plan_id?: string;
       /**
-       * @default zh-CN
+       * @description 省略时为 `zh-CN`。
        * @enum {string}
        */
-      default_locale: "zh-CN" | "en-US";
-      /** @default Asia/Shanghai */
-      default_timezone: string;
+      default_locale?: "zh-CN" | "en-US";
+      /** @description 省略时为 `Asia/Shanghai`。 */
+      default_timezone?: string;
       admin: {
         email: string;
         name?: string;
@@ -8085,20 +8085,17 @@ export interface components {
       duration_minutes: number;
     };
     CreateRuntimeRolloutRequest: {
-      /** @default false */
-      force: boolean;
+      /** @description 省略时为 `false`。 */
+      force?: boolean;
       /** @description force=true 时必填；绕过验证门禁并审计 */
       reason?: string;
       runtime_version_id: string;
       /** @enum {string} */
       strategy: "on_next_start" | "when_idle" | "scheduled" | "canary";
-      /**
-       * @description 仅 canary 使用；其他策略为 100
-       * @default 100
-       */
-      canary_percent: number;
-      /** @default 20 */
-      failure_threshold_percent: number;
+      /** @description 省略时为 100。仅 canary 使用；其他策略为 100 */
+      canary_percent?: number;
+      /** @description 省略时为 20。 */
+      failure_threshold_percent?: number;
     };
     PromoteRuntimeRolloutRequest: {
       canary_percent: number;
@@ -8145,8 +8142,8 @@ export interface components {
       next_page_token?: string;
     };
     RuntimeVerificationOverride: {
-      /** @default false */
-      force: boolean;
+      /** @description 省略时为 `false`。 */
+      force?: boolean;
       /** @description force=true 时必须非空，记入审计 */
       reason?: string;
     };
@@ -8329,8 +8326,8 @@ export interface components {
      */
     SSOProtocol: "oidc" | "feishu" | "dingtalk" | "wecom";
     SSOConfigInput: {
-      /** @default oidc */
-      protocol: components["schemas"]["SSOProtocol"];
+      /** @description 省略时为 `oidc`。 */
+      protocol?: components["schemas"]["SSOProtocol"];
       /** @description OIDC 必填；国内协议忽略 */
       issuer?: string;
       /** @description OIDC Client ID；飞书 App ID；钉钉 Client ID（AppKey）；企业微信企业 ID（corpid） */
@@ -8340,8 +8337,8 @@ export interface components {
       /** @description 企业微信必填，自建应用的 AgentId */
       agent_id?: string;
       client_secret?: string;
-      /** @default groups */
-      groups_claim: string;
+      /** @description 省略或为空时为 `groups`。 */
+      groups_claim?: string;
       role_mappings: components["schemas"]["RoleMapping"][];
       /** @enum {string} */
       default_role?: "" | "tenant_admin" | "member" | "auditor";
@@ -8417,16 +8414,15 @@ export interface components {
       /** @enum {string} */
       type: "docker" | "kubernetes" | "ssh" | "sandbox";
       /**
-       * @description `api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
-       * @default agent
+       * @description 省略时为 `agent`。`api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
        * @enum {string}
        */
-      access_mode: "agent" | "api";
+      access_mode?: "agent" | "api";
       /**
-       * @default standard
+       * @description 省略时为 `standard`。
        * @enum {string}
        */
-      min_sandbox_level: "standard" | "gvisor" | "kata";
+      min_sandbox_level?: "standard" | "gvisor" | "kata";
       labels?: {
         [key: string]: string;
       };
@@ -8455,11 +8451,10 @@ export interface components {
       /** @description `saas` 必须为 true：租户管理员确认代码与密钥将进入第三方平台（§8.8.4） */
       acknowledge_data_processing?: boolean;
       /**
-       * @description 实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
-       * @default sandbox
+       * @description 省略时为 `sandbox`。实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
        * @enum {string}
        */
-      egress_policy: "sandbox" | "cluster";
+      egress_policy?: "sandbox" | "cluster";
       /** @description 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http */
       sandbox_url?: string;
       platform_entry?: components["schemas"]["SandboxPlatformEntry"];
@@ -8745,11 +8740,8 @@ export interface components {
       api_server?: string;
       ca_pem?: string;
       token?: string;
-      /**
-       * @description 只在平台以开发模式运行时允许
-       * @default false
-       */
-      insecure_skip_tls_verify: boolean;
+      /** @description 省略时为 `false`。只在平台以开发模式运行时允许 */
+      insecure_skip_tls_verify?: boolean;
     };
     K8sCredentialCheck: {
       /** @description 集群可达且权限齐全 */
@@ -8943,14 +8935,14 @@ export interface components {
       /** Format: int64 */
       disk_bytes: number;
       /**
-       * @default standard
+       * @description 省略时为 `standard`。
        * @enum {string}
        */
-      sandbox_level: "standard" | "gvisor" | "kata";
+      sandbox_level?: "standard" | "gvisor" | "kata";
       allowed_target_types?: ("docker" | "kubernetes" | "ssh")[];
       allowed_project_ids?: string[];
-      /** @default false */
-      default: boolean;
+      /** @description 省略时为 `false`。 */
+      default?: boolean;
     };
     InstanceClassList: {
       items: components["schemas"]["InstanceClass"][];
@@ -9381,8 +9373,8 @@ export interface components {
     SSHInstallRequest: {
       /** @description 主机地址（IP 或域名） */
       host: string;
-      /** @default 22 */
-      port: number;
+      /** @description 省略时为 22。 */
+      port?: number;
       /** @description 登录用户（root 或有免密 sudo 的用户） */
       username: string;
       /** @description PEM / OpenSSH 格式私钥（与 password 二选一）；只写不读 */
@@ -9391,11 +9383,8 @@ export interface components {
       password?: string;
       /** @description 主机密钥指纹（`SHA256:...`）；省略时信任首次连接并记录 */
       host_key_fingerprint?: string;
-      /**
-       * @description 安装完成后保留加密的凭据（重装与升级时使用）
-       * @default false
-       */
-      keep_credential: boolean;
+      /** @description 省略时为 `false`。安装完成后保留加密的凭据（重装与升级时使用） */
+      keep_credential?: boolean;
     };
     SSHInstall: {
       id: string;
@@ -9559,12 +9548,11 @@ export interface components {
      */
     ModelPrice: {
       /**
-       * @description 估算费用统一使用美元；省略时为 USD
-       * @default USD
+       * @description 估算费用统一使用美元；省略时为 `USD`
        * @example USD
        * @enum {string}
        */
-      currency: "USD";
+      currency?: "USD";
       /** @example 3 */
       input_per_mtok: string;
       /** @example 15 */
@@ -10408,11 +10396,10 @@ export interface components {
       /** @enum {string} */
       plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
       /**
-       * @description 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
-       * @default opengent
+       * @description 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent 执行），自有内核只能为 `opengent`
        * @enum {string}
        */
-      conversion: "opengent" | "backend";
+      conversion?: "opengent" | "backend";
       name: string;
       /**
        * @description 自有类型必填

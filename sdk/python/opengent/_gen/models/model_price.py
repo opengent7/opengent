@@ -28,14 +28,14 @@ class ModelPrice:
         Attributes:
             input_per_mtok (str):  Example: 3.
             output_per_mtok (str):  Example: 15.
-            currency (Union[Unset, ModelPriceCurrency]): 估算费用统一使用美元；省略时为 USD Default: ModelPriceCurrency.USD. Example: USD.
+            currency (Union[Unset, ModelPriceCurrency]): 估算费用统一使用美元；省略时为 `USD` Example: USD.
             cache_read_per_mtok (Union[Unset, str]):  Example: 0.3.
             cache_write_per_mtok (Union[Unset, str]):  Example: 3.75.
      """
 
     input_per_mtok: str
     output_per_mtok: str
-    currency: Union[Unset, ModelPriceCurrency] = ModelPriceCurrency.USD
+    currency: Union[Unset, ModelPriceCurrency] = UNSET
     cache_read_per_mtok: Union[Unset, str] = UNSET
     cache_write_per_mtok: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -29,7 +29,7 @@ class K8SCredentialInput:
             api_server (Union[Unset, str]): `kind=token` 时必填，https:// 地址
             ca_pem (Union[Unset, str]):
             token (Union[Unset, str]):
-            insecure_skip_tls_verify (Union[Unset, bool]): 只在平台以开发模式运行时允许 Default: False.
+            insecure_skip_tls_verify (Union[Unset, bool]): 省略时为 `false`。只在平台以开发模式运行时允许
      """
 
     kind: K8SCredentialInputKind
@@ -37,7 +37,7 @@ class K8SCredentialInput:
     api_server: Union[Unset, str] = UNSET
     ca_pem: Union[Unset, str] = UNSET
     token: Union[Unset, str] = UNSET
-    insecure_skip_tls_verify: Union[Unset, bool] = False
+    insecure_skip_tls_verify: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 

@@ -38,17 +38,16 @@ class CreateTenantRequest:
             slug (str): 小写字母、数字与连字符，用于 URL；部分保留字不可用
             admin (CreateTenantRequestAdmin):
             plan_id (Union[Unset, str]): 缺省使用默认套餐
-            default_locale (Union[Unset, CreateTenantRequestDefaultLocale]):  Default:
-                CreateTenantRequestDefaultLocale.ZH_CN.
-            default_timezone (Union[Unset, str]):  Default: 'Asia/Shanghai'.
+            default_locale (Union[Unset, CreateTenantRequestDefaultLocale]): 省略时为 `zh-CN`。
+            default_timezone (Union[Unset, str]): 省略时为 `Asia/Shanghai`。
      """
 
     name: str
     slug: str
     admin: 'CreateTenantRequestAdmin'
     plan_id: Union[Unset, str] = UNSET
-    default_locale: Union[Unset, CreateTenantRequestDefaultLocale] = CreateTenantRequestDefaultLocale.ZH_CN
-    default_timezone: Union[Unset, str] = 'Asia/Shanghai'
+    default_locale: Union[Unset, CreateTenantRequestDefaultLocale] = UNSET
+    default_timezone: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 

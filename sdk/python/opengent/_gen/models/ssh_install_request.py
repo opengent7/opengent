@@ -25,20 +25,20 @@ class SSHInstallRequest:
         Attributes:
             host (str): 主机地址（IP 或域名）
             username (str): 登录用户（root 或有免密 sudo 的用户）
-            port (Union[Unset, int]):  Default: 22.
+            port (Union[Unset, int]): 省略时为 22。
             private_key (Union[Unset, str]): PEM / OpenSSH 格式私钥（与 password 二选一）；只写不读
             password (Union[Unset, str]): 登录密码（与 private_key 二选一）；只写不读
             host_key_fingerprint (Union[Unset, str]): 主机密钥指纹（`SHA256:...`）；省略时信任首次连接并记录
-            keep_credential (Union[Unset, bool]): 安装完成后保留加密的凭据（重装与升级时使用） Default: False.
+            keep_credential (Union[Unset, bool]): 省略时为 `false`。安装完成后保留加密的凭据（重装与升级时使用）
      """
 
     host: str
     username: str
-    port: Union[Unset, int] = 22
+    port: Union[Unset, int] = UNSET
     private_key: Union[Unset, str] = UNSET
     password: Union[Unset, str] = UNSET
     host_key_fingerprint: Union[Unset, str] = UNSET
-    keep_credential: Union[Unset, bool] = False
+    keep_credential: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 

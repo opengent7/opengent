@@ -41,7 +41,7 @@ class CreateDesktopReleaseRequest:
             arch (str):  Example: arm64.
             files (list['DesktopReleaseFile']):
             sha256 (str): 主安装包的 SHA-256 十六进制值。 Example: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.
-            staging_percentage (Union[Unset, int]):  Default: 100. Example: 25.
+            staging_percentage (Union[Unset, int]): 省略时为 100。 Example: 25.
      """
 
     version: str
@@ -50,7 +50,7 @@ class CreateDesktopReleaseRequest:
     arch: str
     files: list['DesktopReleaseFile']
     sha256: str
-    staging_percentage: Union[Unset, int] = 100
+    staging_percentage: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 

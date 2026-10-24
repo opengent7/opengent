@@ -23,11 +23,11 @@ T = TypeVar("T", bound="RuntimeVerificationOverride")
 class RuntimeVerificationOverride:
     """ 
         Attributes:
-            force (Union[Unset, bool]):  Default: False.
+            force (Union[Unset, bool]): 省略时为 `false`。
             reason (Union[Unset, str]): force=true 时必须非空，记入审计
      """
 
-    force: Union[Unset, bool] = False
+    force: Union[Unset, bool] = UNSET
     reason: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

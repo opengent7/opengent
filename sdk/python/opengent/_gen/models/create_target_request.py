@@ -39,10 +39,9 @@ class CreateTargetRequest:
         Attributes:
             name (str):
             type_ (CreateTargetRequestType):
-            access_mode (Union[Unset, CreateTargetRequestAccessMode]): `api`（K8s API 直连）只适用于
-                `kubernetes`；创建后不能修改，同一个集群只能选择一种方式 Default: CreateTargetRequestAccessMode.AGENT.
-            min_sandbox_level (Union[Unset, CreateTargetRequestMinSandboxLevel]):  Default:
-                CreateTargetRequestMinSandboxLevel.STANDARD.
+            access_mode (Union[Unset, CreateTargetRequestAccessMode]): 省略时为 `agent`。`api`（K8s API 直连）只适用于
+                `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
+            min_sandbox_level (Union[Unset, CreateTargetRequestMinSandboxLevel]): 省略时为 `standard`。
             labels (Union[Unset, CreateTargetRequestLabels]):
             sandbox (Union[Unset, SandboxTargetInput]): `type=sandbox` 时必填（需求文档 §8.8.3）。创建后驱动与托管方式不能修改；API Key
                 另行填写（`setTargetSandboxCredential`）。
@@ -50,8 +49,8 @@ class CreateTargetRequest:
 
     name: str
     type_: CreateTargetRequestType
-    access_mode: Union[Unset, CreateTargetRequestAccessMode] = CreateTargetRequestAccessMode.AGENT
-    min_sandbox_level: Union[Unset, CreateTargetRequestMinSandboxLevel] = CreateTargetRequestMinSandboxLevel.STANDARD
+    access_mode: Union[Unset, CreateTargetRequestAccessMode] = UNSET
+    min_sandbox_level: Union[Unset, CreateTargetRequestMinSandboxLevel] = UNSET
     labels: Union[Unset, 'CreateTargetRequestLabels'] = UNSET
     sandbox: Union[Unset, 'SandboxTargetInput'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

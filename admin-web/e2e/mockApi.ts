@@ -2570,6 +2570,9 @@ function platformRoute(
       return invalidState();
     const rollout = {
       ...b,
+      // 与服务端相同：省略时为 100 / 20，非 canary 策略的比例固定为 100。
+      canary_percent: b.strategy === "canary" ? (b.canary_percent ?? 100) : 100,
+      failure_threshold_percent: b.failure_threshold_percent ?? 20,
       id: `rrl_${state.rollouts.length + 1}`,
       status: "active" as const,
       pause_reason: "",

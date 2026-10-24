@@ -28,18 +28,18 @@ class CreateRuntimeRolloutRequest:
         Attributes:
             runtime_version_id (str):
             strategy (CreateRuntimeRolloutRequestStrategy):
-            force (Union[Unset, bool]):  Default: False.
+            force (Union[Unset, bool]): 省略时为 `false`。
             reason (Union[Unset, str]): force=true 时必填；绕过验证门禁并审计
-            canary_percent (Union[Unset, int]): 仅 canary 使用；其他策略为 100 Default: 100.
-            failure_threshold_percent (Union[Unset, int]):  Default: 20.
+            canary_percent (Union[Unset, int]): 省略时为 100。仅 canary 使用；其他策略为 100
+            failure_threshold_percent (Union[Unset, int]): 省略时为 20。
      """
 
     runtime_version_id: str
     strategy: CreateRuntimeRolloutRequestStrategy
-    force: Union[Unset, bool] = False
+    force: Union[Unset, bool] = UNSET
     reason: Union[Unset, str] = UNSET
-    canary_percent: Union[Unset, int] = 100
-    failure_threshold_percent: Union[Unset, int] = 20
+    canary_percent: Union[Unset, int] = UNSET
+    failure_threshold_percent: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 

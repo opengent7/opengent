@@ -42,7 +42,7 @@ class DesktopRelease:
             arch (str):  Example: arm64.
             files (list['DesktopReleaseFile']):
             sha256 (str): 主安装包的 SHA-256 十六进制值。 Example: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.
-            staging_percentage (int):  Default: 100. Example: 25.
+            staging_percentage (int): 省略时为 100。 Example: 25.
             id (str):  Example: drl_01j9z3k6x8q2w5e7r9t1y3u5i7.
             created_by (str):  Example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7.
             created_at (datetime.datetime):
@@ -55,11 +55,11 @@ class DesktopRelease:
     arch: str
     files: list['DesktopReleaseFile']
     sha256: str
+    staging_percentage: int
     id: str
     created_by: str
     created_at: datetime.datetime
     updated_at: datetime.datetime
-    staging_percentage: int = 100
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
