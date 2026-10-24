@@ -63,6 +63,9 @@ type Options struct {
 	// RequestHeaders 返回本次调用要追加到上游请求上的头（外部 connector 用它发请求 / 尝试的关联 ID）；nil 时不追加。
 	// 只能是不透明的元数据：不得包含正文派生的内容与凭据（认证头由 setAuth 写入，这里写的同名头会被覆盖）。
 	RequestHeaders func(req modelgateway.CallRequest) http.Header
+	// TraceHeader 是上游在响应头报告自己请求 ID 的头（外部 connector 声明，如 New API 的 X-Oneapi-Request-Id）；非空时把它的值
+	// （CleanTraceID 清理后）放进 CallResult.BackendTraceID。自有内核为空，不采集。
+	TraceHeader string
 }
 
 // Plugin 是自有内核。它不保存任何请求之间的状态（路由、账户与粘连状态由 Host 按租户持有）。
@@ -73,13 +76,14 @@ type Plugin struct {
 	probe   time.Duration
 	agent   string
 	headers func(modelgateway.CallRequest) http.Header
+	trace   string
 }
 
 var _ modelgateway.Plugin = (*Plugin)(nil)
 
 // New 创建自有内核插件。
 func New(opt Options) *Plugin {
-	p := &Plugin{client: opt.Client, clock: opt.Clock, logger: opt.Logger, probe: opt.ProbeTimeout, agent: opt.UserAgent, headers: opt.RequestHeaders}
+	p := &Plugin{client: opt.Client, clock: opt.Clock, logger: opt.Logger, probe: opt.ProbeTimeout, agent: opt.UserAgent, headers: opt.RequestHeaders, trace: opt.TraceHeader}
 	if p.agent == "" {
 		p.agent = "opengent-model-gateway/" + Version
 	}
@@ -220,7 +224,7 @@ func (p *Plugin) Call(ctx context.Context, req modelgateway.CallRequest, w http.
 // passthrough sends the client's request on the same protocol: the route's model, one credential header,
 // anthropic-version / anthropic-beta as the client sent them; the reply is copied to the client byte for byte
 // as it streams, its usage read on the way (meter).
-func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, w http.ResponseWriter) (modelgateway.CallResult, error) {
+func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, w http.ResponseWriter) (result modelgateway.CallResult, rerr error) {
 	up := req.Upstream
 	method := req.Method
 	if method == "" {
@@ -237,6 +241,7 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 		return modelgateway.CallResult{}, err
 	}
 	defer func() { _ = res.Body.Close() }()
+	defer p.traceInto(&result, res.Header)
 	if res.StatusCode >= http.StatusBadRequest {
 		return modelgateway.CallResult{StatusCode: res.StatusCode}, upstreamError(res, p.clock)
 	}
@@ -273,7 +278,7 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 // translated serves a client of protocol client from an upstream of another protocol: the request is parsed
 // and built again in memory (translate), the upstream always asked to stream, and its reply translated back
 // as a stream or collected whole for a non-streaming client.
-func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req modelgateway.CallRequest, w http.ResponseWriter) (modelgateway.CallResult, error) {
+func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req modelgateway.CallRequest, w http.ResponseWriter) (result modelgateway.CallResult, rerr error) {
 	up := req.Upstream
 	if !translate.Supported(client, up.Protocol) || (req.Method != "" && req.Method != http.MethodPost) ||
 		strings.Trim(req.Path, "/") != translate.Path(client) {
@@ -309,6 +314,7 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 		return modelgateway.CallResult{}, err
 	}
 	defer func() { _ = res.Body.Close() }()
+	defer p.traceInto(&result, res.Header)
 	if res.StatusCode >= http.StatusBadRequest {
 		return modelgateway.CallResult{StatusCode: res.StatusCode}, upstreamError(res, p.clock)
 	}
@@ -355,6 +361,14 @@ func (p *Plugin) streamError(ctx context.Context, err error) error {
 		return modelgateway.NewError(modelgateway.ErrorClientAborted, 0, ctx.Err())
 	}
 	return modelgateway.NewError(modelgateway.ErrorUpstreamStream, http.StatusOK, nil)
+}
+
+// traceInto sets the call's backend trace ID from the upstream's reply headers (Options.TraceHeader), on a
+// success and an error reply alike; it runs as the call returns.
+func (p *Plugin) traceInto(out *modelgateway.CallResult, h http.Header) {
+	if p.trace != "" {
+		out.BackendTraceID = modelgateway.CleanTraceID(h.Get(p.trace))
+	}
 }
 
 // extra is the headers Options.RequestHeaders adds to this call's upstream request (none by default).

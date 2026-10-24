@@ -2002,6 +2002,18 @@ func (r *MembersResource) UpdateTenant(ctx context.Context, tenant gen.TenantPat
 // ModelGatewayResource 是 ModelGateway 命名空间的接口。
 type ModelGatewayResource struct{ c *Client }
 
+// CheckProviderManagement 调用 checkModelGatewayProviderManagement（POST /model-gateway/providers/{provider}:check-management）。
+func (r *ModelGatewayResource) CheckProviderManagement(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
+	resp, err := r.c.raw.CheckModelGatewayProviderManagementWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // CreateAccount 调用 createModelGatewayAccount（POST /model-gateway/providers/{provider}/accounts）。
 func (r *ModelGatewayResource) CreateAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.CreateModelGatewayAccountJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
 	resp, err := r.c.raw.CreateModelGatewayAccountWithResponse(ctx, provider, nil, body, reqEditors...)
@@ -4235,6 +4247,7 @@ var operationTable = map[string]struct {
 	"cancelRuntimeRollout":                   {"POST", "/runtime-rollouts/{rollout}:cancel", true},
 	"changeMyPassword":                       {"PUT", "/me/password", true},
 	"changeTenantPlan":                       {"POST", "/tenants/{tenant}:change-plan", true},
+	"checkModelGatewayProviderManagement":    {"POST", "/model-gateway/providers/{provider}:check-management", true},
 	"connectBreakGlassGrant":                 {"POST", "/break-glass-grants/{grant}:connect", false},
 	"connectInstance":                        {"POST", "/instances/{instance}:connect", false},
 	"cordonNode":                             {"POST", "/targets/{target}/nodes/{node}:cordon", true},

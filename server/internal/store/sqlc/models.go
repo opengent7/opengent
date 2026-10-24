@@ -611,6 +611,7 @@ type LlmAttempt struct {
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
 	VirtualKeyID   pgtype.Text
+	BackendTraceID pgtype.Text
 }
 
 type LlmUsageEvent struct {
@@ -774,36 +775,40 @@ type ModelGatewayPlugin struct {
 }
 
 type ModelGatewayProvider struct {
-	ID                 string
-	TenantID           string
-	PluginKey          string
-	PluginVersion      string
-	ProviderKind       string
-	Name               string
-	UpstreamProvider   string
-	UpstreamBaseUrl    string
-	BackendVersion     string
-	InferenceBaseUrl   string
-	InferenceSecretID  pgtype.Text
-	ManagementBaseUrl  string
-	ManagementSecretID pgtype.Text
-	ExternalScopeRef   string
-	Status             string
-	AllowedProjectIds  []string
-	CreatedBy          pgtype.Text
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	Conversion         string
-	ModelSync          string
-	AutoDisableMissing bool
-	LastSyncedAt       pgtype.Timestamptz
-	LastSyncResult     string
-	LastSyncModels     []byte
-	LastSyncModelsAt   pgtype.Timestamptz
-	LastSyncTruncated  bool
-	DisableOnEmptyList bool
-	NotifyEmail        bool
-	EffortRounding     string
+	ID                  string
+	TenantID            string
+	PluginKey           string
+	PluginVersion       string
+	ProviderKind        string
+	Name                string
+	UpstreamProvider    string
+	UpstreamBaseUrl     string
+	BackendVersion      string
+	InferenceBaseUrl    string
+	InferenceSecretID   pgtype.Text
+	ManagementBaseUrl   string
+	ManagementSecretID  pgtype.Text
+	ExternalScopeRef    string
+	Status              string
+	AllowedProjectIds   []string
+	CreatedBy           pgtype.Text
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	Conversion          string
+	ModelSync           string
+	AutoDisableMissing  bool
+	LastSyncedAt        pgtype.Timestamptz
+	LastSyncResult      string
+	LastSyncModels      []byte
+	LastSyncModelsAt    pgtype.Timestamptz
+	LastSyncTruncated   bool
+	DisableOnEmptyList  bool
+	NotifyEmail         bool
+	EffortRounding      string
+	ManagementScope     string
+	ManagementIdentity  string
+	ManagementCheckedAt pgtype.Timestamptz
+	ManagementResult    string
 }
 
 type ModelProvider struct {

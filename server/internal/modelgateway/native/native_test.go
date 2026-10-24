@@ -741,3 +741,47 @@ func streamBody(client wire.Protocol) string {
 	}
 	return `{"model":"m","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
 }
+
+// TestTraceHeader：声明了 TraceHeader 时，上游在响应头报告的请求 ID（清理后）进入 CallResult.BackendTraceID——成功、错误回复与
+// 跨协议转换都采集；没有声明时（自有内核）不采集；不合法的值（含空格、过长）丢弃。
+func TestTraceHeader(t *testing.T) {
+	const header = "X-Oneapi-Request-Id"
+	body := []byte(`{"model":"m","max_tokens":5,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`)
+	for _, tc := range []struct {
+		name, value, want string
+		status            int
+		client            wire.Protocol
+		declared          bool
+	}{
+		{"success", "20261025abcDEF123", "20261025abcDEF123", http.StatusOK, wire.Anthropic, true},
+		{"error reply", "req-err-1", "req-err-1", http.StatusTooManyRequests, wire.Anthropic, true},
+		{"translated", "req-tr-1", "req-tr-1", http.StatusOK, wire.Chat, true},
+		{"not declared", "20261025abcDEF123", "", http.StatusOK, wire.Anthropic, false},
+		{"with a space", "req 1", "", http.StatusOK, wire.Anthropic, true},
+		{"too long", strings.Repeat("a", modelgateway.MaxTraceIDLength+1), "", http.StatusOK, wire.Anthropic, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ct, reply := "application/json", `{"error":{"type":"rate_limit_error","message":"SECRET_ERROR"}}`
+			if tc.status == http.StatusOK {
+				ct, reply = "text/event-stream", fixture(t, "anthropic_messages.sse")
+			}
+			srv, _ := fakeUpstream(t, tc.status, ct, reply, http.Header{header: {tc.value}})
+			opt := Options{}
+			if tc.declared {
+				opt.TraceHeader = header
+			}
+			b := body
+			if tc.client == wire.Chat {
+				b = []byte(`{"model":"m","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`)
+			} else if tc.status == http.StatusOK {
+				b = []byte(`{"model":"m","max_tokens":5,"stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`)
+			}
+			res, _ := call(context.Background(), t, New(opt), modelgateway.CallRequest{
+				Upstream: upstream(t, srv, wire.Anthropic, ""), Protocol: tc.client, Path: translate.Path(tc.client), Body: b,
+			}, httptest.NewRecorder())
+			if res.BackendTraceID != tc.want {
+				t.Fatalf("trace %q, want %q", res.BackendTraceID, tc.want)
+			}
+		})
+	}
+}

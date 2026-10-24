@@ -199,6 +199,10 @@ func TestCallProtocols(t *testing.T) {
 			if !bytes.Contains(r.Body, []byte("SECRET_PROMPT")) {
 				t.Fatal("the prompt must reach the backend")
 			}
+			// Sub2API's client request ID (X-Client-Request-ID) is kept for reconciliation
+			if res.BackendTraceID != sub2apitest.ClientRequestID(1) {
+				t.Fatalf("backend trace ID %q", res.BackendTraceID)
+			}
 			e.assertNoLeak(t, res)
 		})
 	}

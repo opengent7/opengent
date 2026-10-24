@@ -245,6 +245,44 @@ test.describe("model gateway administration", () => {
     expect(gw.externalReads.filter((r) => r.startsWith("mgw_cpa"))).toEqual([]);
   });
 
+  test("asks for the single-user management level of a New API connection and shows the scope check", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+    await enablePlugin(page, "New API");
+
+    await page.goto("./t/acme/config/model-gateway");
+    await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "类型" }).click();
+    await page.getByRole("option", { name: "New API" }).click();
+    await dialog.getByLabel("名称").fill("New API 研发");
+    await dialog.getByLabel("推理地址").fill("https://napi.example.com");
+    await dialog.getByLabel("推理凭据").fill(INFERENCE_KEY);
+    await dialog.getByLabel("管理地址").fill("https://napi.example.com");
+    await dialog.getByLabel("管理凭据").fill("nap_personal-token-SECRET");
+    await dialog.getByRole("combobox", { name: "管理级别" }).click();
+    await expect(page.getByRole("option", { name: "专属后端" })).toHaveCount(0);
+    await page.getByRole("option", { name: "单用户凭据（New API 普通用户 PAT）" }).click();
+    // the wrong backend user first: the check reports a mismatch
+    await dialog.getByLabel("隔离范围").fill("43");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByRole("heading", { name: "New API 研发" })).toBeVisible();
+    await expect(page.getByText("身份不一致")).toBeVisible();
+    await expect(page.getByText(/令牌属于另一个用户（42）/)).toBeVisible();
+    const created = gw.providers.find((p) => p.name === "New API 研发")!;
+    expect(created.management_scope).toBe("self");
+
+    // fixed on the backend side (here: the reference) and checked again
+    created.external_scope_ref = "42";
+    await page.getByRole("button", { name: "重新核对" }).click();
+    await expect(page.getByText("已确认")).toBeVisible();
+    await expect(page.getByText(/后端身份：用户 42/)).toBeVisible();
+    await expectNoPlaintext(page, "nap_personal-token-SECRET");
+    expect(gw.responses.some((r) => r.includes("nap_personal-token-SECRET"))).toBe(false);
+  });
+
   test("shows the plugin catalog and disables a plugin while keeping its connections", async ({
     page,
   }) => {

@@ -14,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -105,6 +106,7 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 		ErrorClass: optText(r.ErrorClass), StatusCode: pgtype.Int4{Int32: r.StatusCode, Valid: r.StatusCode != 0},
 		Wrote: r.Wrote, FirstByteMs: pgtype.Int8{Int64: r.FirstByteMS, Valid: r.Wrote},
 		LatencyMs: pgtype.Int8{Int64: r.LatencyMS, Valid: true}, FinishedAt: ts(r.FinishedAt.UTC()),
+		BackendTraceID: optText(modelgateway.CleanTraceID(r.BackendTraceID)),
 	})
 	return err
 }

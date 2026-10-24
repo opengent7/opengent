@@ -114,6 +114,10 @@ func TestModelGatewayMixedGroupFailsOverToNewAPI(t *testing.T) {
 		ev.ServedModel != napModel || ev.BackendRequestID != "msg_NAPIFAKE" || ev.RouteGroupID != "mrg_nap" {
 		t.Fatalf("event %+v", ev)
 	}
+	// the final attempt keeps New API's request ID (X-Oneapi-Request-Id) for reconciliation
+	if ev.FinalAttempt == nil || ev.FinalAttempt.BackendTraceID != newapitest.RequestID(1) {
+		t.Fatalf("final attempt %+v", ev.FinalAttempt)
+	}
 	assertNoLeak(t, e, ev, started)
 }
 
@@ -141,7 +145,8 @@ func TestModelGatewayMixedGroupFailsOverFromNewAPI(t *testing.T) {
 			t.Fatalf("event %+v", ev)
 		}
 		started, finished := attempts.snapshot()
-		if len(started) != 2 || started[0].ProviderID != "mgw_nap" || len(finished) == 0 || int(finished[0].StatusCode) != f.Status || finished[0].AttemptID != started[0].AttemptID {
+		if len(started) != 2 || started[0].ProviderID != "mgw_nap" || len(finished) == 0 || int(finished[0].StatusCode) != f.Status || finished[0].AttemptID != started[0].AttemptID ||
+			finished[0].BackendTraceID != newapitest.RequestID(1) {
 			t.Fatalf("%d: attempts %+v %+v", f.Status, started, finished)
 		}
 		if len(fake.Requests()) != 1 {

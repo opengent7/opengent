@@ -66,6 +66,9 @@ type Backend struct {
 	Management ManagementOps
 	// CompatibilityRef 是兼容性记录的引用（manifest 的 backend_compatibility_ref）。
 	CompatibilityRef string
+	// TraceHeader 是后端在响应头报告自己请求 ID 的头（New API X-Oneapi-Request-Id、Sub2API X-Client-Request-ID）；数据通道把它的值
+	// 放进 CallResult.BackendTraceID，Host 记入 llm_attempts.backend_trace_id 供按请求对账。为空时不采集。
+	TraceHeader string
 }
 
 // Options 配置 connector。
@@ -108,6 +111,7 @@ func New(b Backend, opt Options) *Connector {
 		Client: client, Clock: clk, Logger: opt.Logger, ProbeTimeout: opt.ProbeTimeout,
 		UserAgent:      agent,
 		RequestHeaders: correlation,
+		TraceHeader:    b.TraceHeader,
 	})
 	// the management client shares the inference client (same egress, no redirects) and allows only the
 	// backend's own endpoints

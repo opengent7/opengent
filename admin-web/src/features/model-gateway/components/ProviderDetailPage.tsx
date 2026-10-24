@@ -25,6 +25,7 @@ import { CatalogTable } from "~/features/model-gateway/components/CatalogTable";
 import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
 import { ExternalUsageCard } from "~/features/model-gateway/components/ExternalUsageCard";
+import { ManagementScopeStatus } from "~/features/model-gateway/components/ManagementScopeStatus";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
@@ -234,6 +235,10 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
             ) : (
               t("modelGateway:providers.noManagement")
             ),
+          ],
+          [
+            t("modelGateway:providers.fields.managementScope"),
+            <ManagementScopeStatus key="mscope" tenant={tenant} provider={p} />,
           ],
           [t("modelGateway:providers.fields.scopeRef"), p.external_scope_ref || "—"],
           [t("modelGateway:providers.fields.backendVersion"), p.backend_version || "—"],

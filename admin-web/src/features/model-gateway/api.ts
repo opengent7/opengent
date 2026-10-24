@@ -32,6 +32,8 @@ export type ExternalUsage = components["schemas"]["ModelGatewayExternalUsage"];
 export type ExternalPricing = components["schemas"]["ModelGatewayExternalPricing"];
 export type ManagementErrorClass = components["schemas"]["ModelGatewayManagementErrorClass"];
 export type BackendCost = components["schemas"]["ModelGatewayBackendCost"];
+export type ManagementScope = components["schemas"]["ModelGatewayManagementScope"];
+export type ManagementProbeResult = components["schemas"]["ModelGatewayManagementProbeResult"];
 
 export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
 export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;

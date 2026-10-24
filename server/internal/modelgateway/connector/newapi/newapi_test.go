@@ -203,6 +203,10 @@ func TestCallProtocols(t *testing.T) {
 			if !bytes.Contains(r.Body, []byte("SECRET_PROMPT")) {
 				t.Fatal("the prompt must reach the backend")
 			}
+			// New API's request ID (X-Oneapi-Request-Id, the log's request_id) is kept for reconciliation
+			if res.BackendTraceID != newapitest.RequestID(1) {
+				t.Fatalf("backend trace ID %q", res.BackendTraceID)
+			}
 			e.assertNoLeak(t, res)
 		})
 	}
@@ -223,8 +227,8 @@ func TestCallTranslated(t *testing.T) {
 		if r.Path != "/v1/messages" || r.Authorization != "Bearer "+inferenceKey || !r.Stream {
 			t.Fatalf("backend saw %+v", r)
 		}
-		if res.Usage.Input != 31 || res.Usage.Output != 9 {
-			t.Fatalf("usage %+v", res.Usage)
+		if res.Usage.Input != 31 || res.Usage.Output != 9 || res.BackendTraceID != newapitest.RequestID(1) {
+			t.Fatalf("usage %+v trace %q", res.Usage, res.BackendTraceID)
 		}
 		e.assertNoLeak(t, res)
 	}
@@ -277,6 +281,10 @@ func TestCallErrors(t *testing.T) {
 				}
 				if res.Wrote || w.Body.Len() != 0 {
 					t.Fatalf("a failure before the first byte wrote %q", w.Body.String())
+				}
+				// an error reply carries the backend's request ID too; a refused call made no request
+				if want := map[bool]string{true: newapitest.RequestID(len(e.fake.Requests())), false: ""}[tc.status != 0]; res.BackendTraceID != want {
+					t.Fatalf("backend trace ID %q, want %q", res.BackendTraceID, want)
 				}
 				e.assertNoLeak(t, res, err, err.Error())
 			})

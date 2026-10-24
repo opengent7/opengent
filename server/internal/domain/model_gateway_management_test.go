@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -145,5 +146,86 @@ func TestExternalUsageRange(t *testing.T) {
 	}
 	if !ValidGatewayManageOp("usage.read") || ValidGatewayManageOp("accounts.read") || ValidGatewayManageOp("") {
 		t.Fatal("op validation")
+	}
+}
+
+// TestValidateManagementScope 覆盖管理级别的校验：none 总是允许；dedicated 一律拒绝（PR 5 之前）；self 需要外部连接、插件提供 self
+// 级别、管理连接与 external_scope_ref；未知取值拒绝。
+func TestValidateManagementScope(t *testing.T) {
+	ok := ManagementScopeInput{Scope: GatewayManagementScopeSelf, External: true, OfferedTiers: []string{GatewayTierInference, GatewayTierSelf}, HasManagement: true, ScopeRef: "42"}
+	for _, tc := range []struct {
+		name  string
+		edit  func(*ManagementScopeInput)
+		field string
+	}{
+		{"self", func(*ManagementScopeInput) {}, ""},
+		{"none on a native provider", func(in *ManagementScopeInput) { *in = ManagementScopeInput{Scope: GatewayManagementScopeNone} }, ""},
+		{"dedicated", func(in *ManagementScopeInput) { in.Scope = GatewayManagementScopeDedicated }, "management_scope"},
+		{"unknown", func(in *ManagementScopeInput) { in.Scope = "global" }, "management_scope"},
+		{"self on a native provider", func(in *ManagementScopeInput) { in.External = false }, "management_scope"},
+		{"self not offered", func(in *ManagementScopeInput) { in.OfferedTiers = []string{GatewayTierInference, GatewayTierDedicated} }, "management_scope"},
+		{"self without a management connection", func(in *ManagementScopeInput) { in.HasManagement = false }, "management_scope"},
+		{"self without the backend user", func(in *ManagementScopeInput) { in.ScopeRef = "" }, "external_scope_ref"},
+	} {
+		in := ok
+		tc.edit(&in)
+		err := ValidateManagementScope(in)
+		var fe *GatewayFieldError
+		switch {
+		case tc.field == "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case tc.field != "" && (!errors.As(err, &fe) || fe.Field != tc.field):
+			t.Errorf("%s: %v, want a %s error", tc.name, err, tc.field)
+		}
+	}
+}
+
+// TestManagementProbe 覆盖探测结果与已确认的级别：特权用户优先；ID 或用户名与 external_scope_ref 逐字相同为 ok；只有 ok 的 self 才具备
+// self 级别（dedicated 同时具备 self）；失败分类原样保存，空或不合法的为 internal。
+func TestManagementProbe(t *testing.T) {
+	for _, tc := range []struct {
+		id, name   string
+		privileged bool
+		ref, want  string
+	}{
+		{"42", "og-acme", false, "42", GatewayManagementProbeOK},
+		{"42", "og-acme", false, "og-acme", GatewayManagementProbeOK},
+		{"42", "og-acme", false, "43", GatewayManagementProbeIdentityMismatch},
+		{"42", "og-acme", false, "OG-ACME", GatewayManagementProbeIdentityMismatch},
+		{"42", "", false, "", GatewayManagementProbeIdentityMismatch},
+		{"1", "root", true, "1", GatewayManagementProbePrivileged},
+	} {
+		if got := ManagementProbeResult(tc.id, tc.name, tc.privileged, tc.ref); got != tc.want {
+			t.Errorf("%+v: %s", tc, got)
+		}
+	}
+	for _, tc := range []struct {
+		scope, result string
+		tiers         []string
+	}{
+		{GatewayManagementScopeNone, "", []string{GatewayTierInference}},
+		{GatewayManagementScopeSelf, GatewayManagementProbePending, []string{GatewayTierInference}},
+		{GatewayManagementScopeSelf, GatewayManagementProbeIdentityMismatch, []string{GatewayTierInference}},
+		{GatewayManagementScopeSelf, GatewayManagementForbidden, []string{GatewayTierInference}},
+		{GatewayManagementScopeSelf, GatewayManagementProbeOK, []string{GatewayTierInference, GatewayTierSelf}},
+		{GatewayManagementScopeDedicated, GatewayManagementProbeOK, []string{GatewayTierInference, GatewayTierSelf, GatewayTierDedicated}},
+	} {
+		if got := ExternalAvailableTiers(true, tc.scope, tc.result); !slices.Equal(got, tc.tiers) {
+			t.Errorf("%s/%s: %v", tc.scope, tc.result, got)
+		}
+	}
+	if ExternalAvailableTiers(false, GatewayManagementScopeSelf, GatewayManagementProbeOK) != nil {
+		t.Error("a native provider has no management tier")
+	}
+	if ConfirmedManagementScope(GatewayManagementScopeNone, GatewayManagementProbeOK) != "" {
+		t.Error("none is never a confirmed scope")
+	}
+	for class, want := range map[string]string{
+		GatewayManagementForbidden: GatewayManagementForbidden, GatewayTestTimeout: GatewayTestTimeout,
+		"": GatewayTestInternal, GatewayManagementProbeOK: GatewayTestInternal, "Bad Class": GatewayTestInternal,
+	} {
+		if got := ManagementProbeFailure(class); got != want {
+			t.Errorf("failure %q: %s", class, got)
+		}
 	}
 }

@@ -20,6 +20,9 @@ from ..models.create_model_gateway_provider_request_conversion import (
 from ..models.create_model_gateway_provider_request_effort_rounding import (
     CreateModelGatewayProviderRequestEffortRounding,
 )
+from ..models.create_model_gateway_provider_request_management_scope import (
+    CreateModelGatewayProviderRequestManagementScope,
+)
 from ..models.create_model_gateway_provider_request_model_sync import (
     CreateModelGatewayProviderRequestModelSync,
 )
@@ -54,6 +57,11 @@ class CreateModelGatewayProviderRequest:
             management_base_url (Union[Unset, str]):
             management_api_key (Union[Unset, str]): 与 `management_base_url` 同时提供；只写不读，与推理凭据分开保存
             external_scope_ref (Union[Unset, str]):
+            management_scope (Union[Unset, CreateModelGatewayProviderRequestManagementScope]): 管理凭据申请的级别（plan
+                §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
+                （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
+                经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
+                按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
             status (Union[Unset, CreateModelGatewayProviderRequestStatus]):
             allowed_project_ids (Union[Unset, list[str]]):
             model_sync (Union[Unset, CreateModelGatewayProviderRequestModelSync]): 是否定期同步上游模型列表
@@ -77,6 +85,7 @@ class CreateModelGatewayProviderRequest:
     management_base_url: Union[Unset, str] = UNSET
     management_api_key: Union[Unset, str] = UNSET
     external_scope_ref: Union[Unset, str] = UNSET
+    management_scope: Union[Unset, CreateModelGatewayProviderRequestManagementScope] = UNSET
     status: Union[Unset, CreateModelGatewayProviderRequestStatus] = UNSET
     allowed_project_ids: Union[Unset, list[str]] = UNSET
     model_sync: Union[Unset, CreateModelGatewayProviderRequestModelSync] = UNSET
@@ -118,6 +127,11 @@ class CreateModelGatewayProviderRequest:
         management_api_key = self.management_api_key
 
         external_scope_ref = self.external_scope_ref
+
+        management_scope: Union[Unset, str] = UNSET
+        if not isinstance(self.management_scope, Unset):
+            management_scope = self.management_scope.value
+
 
         status: Union[Unset, str] = UNSET
         if not isinstance(self.status, Unset):
@@ -171,6 +185,8 @@ class CreateModelGatewayProviderRequest:
             field_dict["management_api_key"] = management_api_key
         if external_scope_ref is not UNSET:
             field_dict["external_scope_ref"] = external_scope_ref
+        if management_scope is not UNSET:
+            field_dict["management_scope"] = management_scope
         if status is not UNSET:
             field_dict["status"] = status
         if allowed_project_ids is not UNSET:
@@ -234,6 +250,16 @@ class CreateModelGatewayProviderRequest:
 
         external_scope_ref = d.pop("external_scope_ref", UNSET)
 
+        _management_scope = d.pop("management_scope", UNSET)
+        management_scope: Union[Unset, CreateModelGatewayProviderRequestManagementScope]
+        if isinstance(_management_scope,  Unset):
+            management_scope = UNSET
+        else:
+            management_scope = CreateModelGatewayProviderRequestManagementScope(_management_scope)
+
+
+
+
         _status = d.pop("status", UNSET)
         status: Union[Unset, CreateModelGatewayProviderRequestStatus]
         if isinstance(_status,  Unset):
@@ -285,6 +311,7 @@ class CreateModelGatewayProviderRequest:
             management_base_url=management_base_url,
             management_api_key=management_api_key,
             external_scope_ref=external_scope_ref,
+            management_scope=management_scope,
             status=status,
             allowed_project_ids=allowed_project_ids,
             model_sync=model_sync,

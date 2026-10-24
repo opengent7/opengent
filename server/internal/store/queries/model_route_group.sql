@@ -87,7 +87,7 @@ WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slu
 -- name: ListModelRouteProviders :many
 -- 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
 SELECT id, plugin_key, provider_kind, conversion, upstream_provider, upstream_base_url, inference_base_url, status, allowed_project_ids,
-       effort_rounding
+       effort_rounding, management_scope, management_result
 FROM model_gateway_providers
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('provider_ids')::text[]);
 

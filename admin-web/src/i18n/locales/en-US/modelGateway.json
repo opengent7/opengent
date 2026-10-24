@@ -80,7 +80,7 @@
     "compatibleUrlHelp": "An OpenAI-compatible upstream requires a URL.",
     "managementLegend": "Management connection (optional)",
     "managementHelp": "Used to sync accounts and models from the external platform. Provide the URL and credential together; it is stored separately from the inference credential. Clear the URL to remove it.",
-    "scopeRefHelp": "The isolation scope on the external platform reserved for this tenant (for example a dedicated group).",
+    "scopeRefHelp": "The isolation scope in the external platform used by this tenant (for example a dedicated group). With the single-user credential level, enter the New API user ID or username that owns the management credential.",
     "fields": {
       "name": "Name",
       "plugin": "Type",
@@ -98,7 +98,8 @@
       "managementKey": "Management credential",
       "scopeRef": "Isolation scope",
       "backendVersion": "Backend version",
-      "conversion": "Protocol conversion by"
+      "conversion": "Protocol conversion by",
+      "managementScope": "Management level"
     }
   },
   "connectionTest": {
@@ -353,7 +354,9 @@
     "maxRpm": "Enter a whole number from 0 to 10000, or leave it empty to use the platform default.",
     "currency": "Enter a 3-letter ISO 4217 currency code, such as USD.",
     "priceRequired": "Required when setting a price.",
-    "price": "Enter a non-negative number up to 1000000 with at most 10 decimal places."
+    "price": "Enter a non-negative number up to 1000000 with at most 10 decimal places.",
+    "scopeRefSelf": "The single-user credential needs the backend user ID or username that owns the management credential",
+    "managementForScope": "The single-user credential needs a management address and management credential"
   },
   "errors": {
     "providerSave": {
@@ -403,6 +406,10 @@
     },
     "pluginToggle": {
       "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The platform denied this plugin, so it cannot be enabled for this tenant. Contact your platform administrator."
+    },
+    "managementCheck": {
+      "INVALID_STATE": "This connection has no management level to check",
+      "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; the check cannot run now"
     }
   },
   "pluginCatalog": {
@@ -610,6 +617,31 @@
         "effective": "Current effective multiplier"
       },
       "peakWindow": "Peak hours"
+    }
+  },
+  "managementScope": {
+    "scopes": {
+      "none": "Inference credential only",
+      "self": "Single-user credential (New API common-user PAT)",
+      "dedicated": "Dedicated backend"
+    },
+    "help": "The management level decides which backend data can be read. \"Inference credential only\" needs no management credential; the dedicated-backend level (a global management credential) is not available yet.",
+    "selfHelp": "In New API, create a common user just for this connection, sign in to the console as that user and create a personal access token (nap_…, permissions profile, usage, api_key and wallet); enter it as the management credential and that user's ID or username as the isolation scope. After saving, the Gateway checks which user owns the token; the level is enabled only if it matches and the user is not an administrator.",
+    "notOffered": "This type can only read with the inference credential (the dedicated-backend level is not available yet).",
+    "label": "Management level",
+    "identity": "Backend identity: user {id}",
+    "checkedAt": "Checked {time}",
+    "notChecked": "Not checked yet",
+    "recheck": "Check again",
+    "rechecked": "Checked again",
+    "failedReason": "Reason: {reason}",
+    "results": {
+      "pending": "Saved; waiting for the check result.",
+      "ok": "The token belongs to the user named by the isolation scope; the connection has the single-user level.",
+      "identity_mismatch": "The token belongs to another user ({id}), not the isolation scope; the connection has the inference level only.",
+      "privileged_credential": "The token belongs to a New API administrator or root. That is a global credential and cannot be used as a single-user credential.",
+      "unavailable": "The check could not run through the Gateway when saving (the model gateway is off or the Gateway is unreachable). Check again later.",
+      "failed": "The check failed; the connection has the inference level only."
     }
   }
 }

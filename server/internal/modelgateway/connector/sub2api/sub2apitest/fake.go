@@ -22,6 +22,7 @@ package sub2apitest
 import (
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -222,6 +223,12 @@ func (s *Server) Reset() {
 	s.requests = nil
 }
 
+// ClientRequestIDHeader 是 Sub2API 在每个回复上报告请求 ID 的响应头（middleware/client_request_id.go）。
+const ClientRequestIDHeader = "X-Client-Request-ID"
+
+// ClientRequestID 是假后端第 n 个请求（从 1 开始）的请求 ID。
+func ClientRequestID(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	var meta struct {
@@ -236,7 +243,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		AttemptID: r.Header.Get("X-OpenGent-Attempt-Id"), UserAgent: r.Header.Get("User-Agent"),
 		Model: meta.Model, Stream: meta.Stream, Body: raw,
 	})
+	n := len(s.requests)
 	s.mu.Unlock()
+	// middleware.ClientRequestID: every reply carries its client request ID (a UUID in Sub2API)
+	w.Header().Set(ClientRequestIDHeader, ClientRequestID(n))
 
 	path := r.URL.Path
 	switch {

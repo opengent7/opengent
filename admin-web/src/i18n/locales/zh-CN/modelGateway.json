@@ -80,7 +80,7 @@
     "compatibleUrlHelp": "OpenAI 兼容的上游必须填写地址。",
     "managementLegend": "管理连接（可选）",
     "managementHelp": "用于同步外部平台的账户与模型；地址与凭据同时填写，凭据与推理凭据分开保存。清空地址即移除管理连接。",
-    "scopeRefHelp": "外部平台中给本租户使用的隔离范围（例如专用分组）。",
+    "scopeRefHelp": "外部平台中给本租户使用的隔离范围（例如专用分组）。管理级别为\"单用户凭据\"时填写管理凭据所属的 New API 用户 ID 或用户名。",
     "fields": {
       "name": "名称",
       "plugin": "类型",
@@ -98,7 +98,8 @@
       "managementKey": "管理凭据",
       "scopeRef": "隔离范围",
       "backendVersion": "后端版本",
-      "conversion": "协议转换由谁执行"
+      "conversion": "协议转换由谁执行",
+      "managementScope": "管理级别"
     }
   },
   "connectionTest": {
@@ -353,7 +354,9 @@
     "maxRpm": "请输入 0–10000 的整数，或留空使用平台默认值。",
     "currency": "请输入 3 位字母的 ISO 4217 币种代码，例如 USD。",
     "priceRequired": "设置价格时必须填写。",
-    "price": "请输入不超过 1000000 的非负数，最多 10 位小数。"
+    "price": "请输入不超过 1000000 的非负数，最多 10 位小数。",
+    "scopeRefSelf": "单用户凭据需要填写管理凭据所属的后端用户 ID 或用户名",
+    "managementForScope": "单用户凭据需要管理地址与管理凭据"
   },
   "errors": {
     "providerSave": {
@@ -403,6 +406,10 @@
     },
     "pluginToggle": {
       "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "平台禁止了该插件，不能为本租户启用。请联系平台管理员。"
+    },
+    "managementCheck": {
+      "INVALID_STATE": "该连接没有申请管理级别，不需要核对",
+      "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时无法核对"
     }
   },
   "pluginCatalog": {
@@ -610,6 +617,31 @@
         "effective": "当前实际倍率"
       },
       "peakWindow": "高峰时段"
+    }
+  },
+  "managementScope": {
+    "scopes": {
+      "none": "只用推理凭据",
+      "self": "单用户凭据（New API 普通用户 PAT）",
+      "dedicated": "专属后端"
+    },
+    "help": "管理级别决定能读取哪些后端数据。\"只用推理凭据\"不需要管理凭据；专属后端级别（全局管理凭据）暂未开放。",
+    "selfHelp": "在 New API 中为本连接单独建一个普通用户，用该用户登录控制台创建个人访问令牌（nap_…，权限 profile、usage、api_key、wallet），填入管理凭据；\"隔离范围\"填写该用户的 ID 或用户名。保存后会经 Gateway 核对令牌所属的用户，一致且不是管理员时才启用。",
+    "notOffered": "该类型只能使用推理凭据读取（专属后端级别暂未开放）。",
+    "label": "管理级别",
+    "identity": "后端身份：用户 {id}",
+    "checkedAt": "核对于 {time}",
+    "notChecked": "尚未核对",
+    "recheck": "重新核对",
+    "rechecked": "已重新核对",
+    "failedReason": "原因：{reason}",
+    "results": {
+      "pending": "已保存，正在等待核对结果。",
+      "ok": "令牌属于隔离范围指定的用户，连接已具备单用户级别。",
+      "identity_mismatch": "令牌属于另一个用户（{id}），与隔离范围不一致；连接只具备推理级别。",
+      "privileged_credential": "令牌属于 New API 的管理员或 root，是全局凭据，不能作为单用户凭据使用。",
+      "unavailable": "保存时无法经 Gateway 核对（模型网关未开启或 Gateway 不可达），可稍后重新核对。",
+      "failed": "核对失败，连接只具备推理级别。"
     }
   }
 }

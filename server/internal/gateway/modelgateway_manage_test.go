@@ -304,3 +304,123 @@ func TestManagementCredentialResolver(t *testing.T) {
 		t.Fatalf("/m/ resolved %d management credentials", counting.count())
 	}
 }
+
+// mapManagement resolves management credentials from a map (provider → base and key).
+type mapManagement struct {
+	mu    sync.Mutex
+	base  *url.URL
+	keys  map[string]string
+	calls int
+}
+
+func (m *mapManagement) ModelManagementCredential(_ context.Context, tenantID, providerID string) (ManagementCredential, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	key, ok := m.keys[providerID]
+	if !ok || tenantID != "tnt_x" {
+		return ManagementCredential{}, ErrManagementNotConfigured
+	}
+	return ManagementCredential{BaseURL: m.base, Credential: modelgateway.Credential{Value: key}, ScopeRef: "42"}, nil
+}
+
+// TestManagementScopeProbe 覆盖级别探测（scope.probe）：连接申请了 self（尚未确认）时用管理凭据读后端身份——普通用户的 PAT 返回
+// 用户 ID 与用户名、管理员的 PAT 标为特权；没有申请级别、插件不提供 self 级别（Sub2API）、没有管理凭据或解析方时不调用后端；PAT
+// 被拒为 management_forbidden。结果与日志中没有 PAT 与用户的敏感字段；后端只收到 GET /api/user/self。
+func TestManagementScopeProbe(t *testing.T) {
+	e := newProbeEnv(t)
+	napi := newapitest.New(t, newapitest.Options{
+		Users: map[int]newapitest.User{
+			42: {Username: "og-acme", Email: "SECRET_EMAIL", AffCode: "SECRET_AFF", Role: 1},
+			1:  {Username: "root", Email: "SECRET_ROOT_EMAIL", Role: 100},
+		},
+		PATs: map[string]newapitest.PAT{
+			"nap_SELF42": {UserID: 42, Scopes: []string{"profile:read"}},
+			"nap_ROOT1":  {UserID: 1, Scopes: []string{"profile:read"}},
+		},
+	})
+	s2a := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{probeSub2Key}})
+	parse := func(raw string) *url.URL { u, _ := url.Parse(raw); return u }
+	mgmt := &mapManagement{base: parse(napi.URL), keys: map[string]string{
+		"mgw_self": "nap_SELF42", "mgw_root": "nap_ROOT1", "mgw_bad": "nap_UNKNOWN", "mgw_none": "nap_SELF42", "mgw_s2a": "nap_SELF42",
+	}}
+	e.proxy.ModelGateway.Management = mgmt
+	for id, scope := range map[string]string{"mgw_self": "self", "mgw_root": "self", "mgw_bad": "self", "mgw_none": "", "mgw_nokey": "self"} {
+		e.fake.conns[id] = ModelConnectionProbe{PluginKey: newapi.PluginKey, External: true, Active: true, BaseURL: parse(napi.URL), RequestedManagementScope: scope}
+	}
+	e.fake.conns["mgw_s2a"] = ModelConnectionProbe{PluginKey: sub2api.PluginKey, External: true, Active: true, BaseURL: parse(s2a.URL), RequestedManagementScope: "self"}
+	c := e.controlClient(t, ControlPlaneComponent)
+	ctx := context.Background()
+	var bodies []string
+	probe := func(id string) ManagementResult {
+		t.Helper()
+		res, err := c.ManageModelConnection(ctx, manageReq(domain.GatewayManageScopeProbe, id))
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		raw, _ := json.Marshal(res)
+		bodies = append(bodies, string(raw))
+		return res
+	}
+	if res := probe("mgw_self"); !res.OK || res.Identity == nil || *res.Identity != (modelgateway.ScopeIdentity{ID: "42", Name: "og-acme"}) {
+		t.Fatalf("self: %+v", res)
+	}
+	if res := probe("mgw_root"); !res.OK || res.Identity == nil || !res.Identity.Privileged {
+		t.Fatalf("root: %+v", res)
+	}
+	if res := probe("mgw_bad"); res.OK || res.ErrorClass != domain.GatewayManagementForbidden || res.Identity != nil {
+		t.Fatalf("unknown PAT: %+v", res)
+	}
+	n := len(napi.ManagementRequests())
+	calls := mgmt.calls
+	for id, want := range map[string]string{
+		"mgw_none": domain.GatewayTestUnsupported, "mgw_s2a": domain.GatewayTestUnsupported,
+	} {
+		if res := probe(id); res.OK || res.ErrorClass != want {
+			t.Errorf("%s: %+v, want %s", id, res, want)
+		}
+	}
+	if len(napi.ManagementRequests()) != n || len(s2a.Requests()) != 0 || mgmt.calls != calls {
+		t.Fatal("a refused probe resolved a credential or reached a backend")
+	}
+	if res := probe("mgw_nokey"); res.ErrorClass != domain.GatewayManagementNotConfigured {
+		t.Fatalf("no management credential: %+v", res)
+	}
+	e.proxy.ModelGateway.Management = nil
+	if res := probe("mgw_self"); res.ErrorClass != domain.GatewayManagementNotConfigured {
+		t.Fatalf("no resolver: %+v", res)
+	}
+	for _, r := range napi.ManagementRequests() {
+		if r.Method != http.MethodGet || r.Path != newapitest.SelfPath {
+			t.Errorf("New API saw %s %s", r.Method, r.Path)
+		}
+	}
+	all := strings.Join(bodies, "\n") + e.logs.String()
+	for _, s := range []string{"SECRET_", "nap_", napi.URL} {
+		if strings.Contains(all, s) {
+			t.Fatalf("%q leaked into results or logs:\n%s", s, all)
+		}
+	}
+}
+
+// TestManagementBreakerScope：401 熔断凭据的全部操作；403（凭据有效但不允许这个操作）只熔断这一项；级别探测确认凭据后解除。
+func TestManagementBreakerScope(t *testing.T) {
+	var b managementBreaker
+	key := breakerKey("tnt_x", "mgw_a", modelgateway.TierSelf, modelgateway.Credential{Value: "nap_X"})
+	b.tripOn(key, "usage.read", modelgateway.NewError(modelgateway.ErrorManagementForbidden, http.StatusForbidden, nil))
+	if !b.tripped(key, "usage.read") || b.tripped(key, "quota.read") {
+		t.Fatal("a 403 must trip that operation only")
+	}
+	b.tripOn(key, "quota.read", modelgateway.NewError(modelgateway.ErrorManagementForbidden, http.StatusUnauthorized, nil))
+	if !b.tripped(key, "pricing.read") || !b.tripped(key, "usage.read") {
+		t.Fatal("a 401 must trip every operation")
+	}
+	other := breakerKey("tnt_x", "mgw_a", modelgateway.TierSelf, modelgateway.Credential{Value: "nap_Y"})
+	if b.tripped(other, "quota.read") {
+		t.Fatal("another credential is not tripped")
+	}
+	b.reset(key)
+	if b.tripped(key, "usage.read") || b.tripped(key, "quota.read") {
+		t.Fatal("reset must close every breaker of the key")
+	}
+}

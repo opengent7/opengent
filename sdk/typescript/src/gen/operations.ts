@@ -568,6 +568,11 @@ export const operations = {
     },
   },
   modelGateway: {
+    checkProviderManagement: {
+      method: "post",
+      path: "/model-gateway/providers/{provider}:check-management",
+      operationId: "checkModelGatewayProviderManagement",
+    },
     createAccount: {
       method: "post",
       path: "/model-gateway/providers/{provider}/accounts",

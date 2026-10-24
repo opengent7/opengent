@@ -93,6 +93,9 @@ from .create_model_gateway_provider_request_conversion import (
 from .create_model_gateway_provider_request_effort_rounding import (
     CreateModelGatewayProviderRequestEffortRounding,
 )
+from .create_model_gateway_provider_request_management_scope import (
+    CreateModelGatewayProviderRequestManagementScope,
+)
 from .create_model_gateway_provider_request_model_sync import (
     CreateModelGatewayProviderRequestModelSync,
 )
@@ -403,6 +406,8 @@ from .model_gateway_external_pricing import ModelGatewayExternalPricing
 from .model_gateway_external_quota import ModelGatewayExternalQuota
 from .model_gateway_external_usage import ModelGatewayExternalUsage
 from .model_gateway_management_error_class import ModelGatewayManagementErrorClass
+from .model_gateway_management_probe_result import ModelGatewayManagementProbeResult
+from .model_gateway_management_scope import ModelGatewayManagementScope
 from .model_gateway_management_tier import ModelGatewayManagementTier
 from .model_gateway_model_sync import ModelGatewayModelSync
 from .model_gateway_model_sync_auto_disable_skipped import (
@@ -856,6 +861,9 @@ from .update_model_gateway_provider_request_conversion import (
 from .update_model_gateway_provider_request_effort_rounding import (
     UpdateModelGatewayProviderRequestEffortRounding,
 )
+from .update_model_gateway_provider_request_management_scope import (
+    UpdateModelGatewayProviderRequestManagementScope,
+)
 from .update_model_gateway_provider_request_model_sync import (
     UpdateModelGatewayProviderRequestModelSync,
 )
@@ -990,6 +998,7 @@ __all__ = (
     "CreateModelGatewayProviderRequest",
     "CreateModelGatewayProviderRequestConversion",
     "CreateModelGatewayProviderRequestEffortRounding",
+    "CreateModelGatewayProviderRequestManagementScope",
     "CreateModelGatewayProviderRequestModelSync",
     "CreateModelGatewayProviderRequestPluginKey",
     "CreateModelGatewayProviderRequestStatus",
@@ -1262,6 +1271,8 @@ __all__ = (
     "ModelGatewayExternalQuota",
     "ModelGatewayExternalUsage",
     "ModelGatewayManagementErrorClass",
+    "ModelGatewayManagementProbeResult",
+    "ModelGatewayManagementScope",
     "ModelGatewayManagementTier",
     "ModelGatewayModelSync",
     "ModelGatewayModelSyncAutoDisableSkipped",
@@ -1625,6 +1636,7 @@ __all__ = (
     "UpdateModelGatewayProviderRequest",
     "UpdateModelGatewayProviderRequestConversion",
     "UpdateModelGatewayProviderRequestEffortRounding",
+    "UpdateModelGatewayProviderRequestManagementScope",
     "UpdateModelGatewayProviderRequestModelSync",
     "UpdateModelGatewayProviderRequestStatus",
     "UpdateModelProviderRequest",

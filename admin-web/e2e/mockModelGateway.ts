@@ -113,7 +113,11 @@ function providerCapabilities(p: Provider) {
     provider_id: p.id,
     plugin_key: p.plugin_key,
     plugin_version: native ? "1.0.0-magpie.48e59c5b8908" : "1.1.0",
-    available_tiers: native ? [] : ["inference"],
+    available_tiers: native
+      ? []
+      : p.management_scope === "self" && p.management_result === "ok"
+        ? ["inference", "self"]
+        : ["inference"],
     items: [
       ...VERIFIED.map((c) => ({ capability: c, tier: "inference", status: "supported" })),
       ...MANAGEMENT.map((c) => {
@@ -126,6 +130,16 @@ function providerCapabilities(p: Provider) {
       }),
     ],
   };
+}
+
+/**
+ * 级别探测（plan §6.1.1）：假的 New API 上管理 PAT 属于用户 42（普通用户），external_scope_ref 为 42 时 ok，否则身份不一致。
+ */
+function probeManagement(p: Provider, scope: Provider["management_scope"]) {
+  p.management_scope = scope;
+  p.management_identity = "42";
+  p.management_result = p.external_scope_ref === "42" ? "ok" : "identity_mismatch";
+  p.management_checked_at = "2026-10-25T08:00:00Z";
 }
 
 /** Sub2API 推理 Key 上报的额度 / 用量 / 倍率（只有白名单字段）。 */
@@ -260,6 +274,9 @@ export function nativeProvider(over: Partial<Provider> = {}): Provider {
     management_base_url: "",
     management_key_last4: "",
     external_scope_ref: "",
+    management_scope: "none",
+    management_identity: "",
+    management_result: "",
     status: "active",
     allowed_project_ids: [],
     model_sync: "off",
@@ -597,8 +614,20 @@ export async function mockModelGateway(
         disable_on_empty_list: b.auto_disable_missing === true && b.disable_on_empty_list === true,
         notify_email: b.auto_disable_missing === true && b.notify_email === true,
       });
+      if (b.management_scope === "self") probeManagement(p, "self");
       state.providers.push(p);
       return json(201, p);
+    }
+    if ((m = /^POST \/model-gateway\/providers\/([^/:]+):check-management$/.exec(key))) {
+      const p = state.providers.find((x) => x.id === m![1]);
+      if (!p) return notFound();
+      if (p.management_scope === "none") {
+        return json(409, {
+          error: { code: "INVALID_STATE", message: "x", request_id: "req_test" },
+        });
+      }
+      probeManagement(p, p.management_scope);
+      return json(200, p);
     }
     if ((m = /^GET \/model-gateway\/providers\/([^/]+)$/.exec(key))) {
       const p = state.providers.find((x) => x.id === m![1]);

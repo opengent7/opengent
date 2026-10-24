@@ -108,6 +108,14 @@
     "active": "Active",
     "disabled": "Disabled"
   },
+  "managementProbe": {
+    "pending": "Checking",
+    "ok": "Confirmed",
+    "identity_mismatch": "Identity mismatch",
+    "privileged_credential": "Administrator credential",
+    "unavailable": "Could not check",
+    "failed": "Check failed"
+  },
   "gatewayAccount": {
     "active": "Active",
     "disabled": "Disabled",

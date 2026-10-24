@@ -905,6 +905,10 @@ from ._gen.api.members.update_tenant_member import (
     sync_detailed as _update_tenant_member_sync,
     asyncio_detailed as _update_tenant_member_async,
 )
+from ._gen.api.model_gateway.check_model_gateway_provider_management import (
+    sync_detailed as _check_model_gateway_provider_management_sync,
+    asyncio_detailed as _check_model_gateway_provider_management_async,
+)
 from ._gen.api.model_gateway.create_model_catalog_entry import (
     sync_detailed as _create_model_catalog_entry_sync,
     asyncio_detailed as _create_model_catalog_entry_async,
@@ -3339,6 +3343,19 @@ class ModelGatewayResource:
 
     def __init__(self, c: Client) -> None:
         self._c = c
+
+    def check_provider_management(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayProvider:
+        """checkModelGatewayProviderManagement（POST /model-gateway/providers/{provider}:check-management）。"""
+        return _ok(
+            _check_model_gateway_provider_management_sync(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
 
     def create_account(
         self, provider: str, *, body: CreateModelGatewayAccountRequest, idempotency_key: Union[Unset, str] = UNSET
@@ -6834,6 +6851,19 @@ class AsyncModelGatewayResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def check_provider_management(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayProvider:
+        """checkModelGatewayProviderManagement（POST /model-gateway/providers/{provider}:check-management）。"""
+        return _ok(
+            await _check_model_gateway_provider_management_async(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def create_account(
         self, provider: str, *, body: CreateModelGatewayAccountRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> ModelGatewayAccount:
@@ -8794,6 +8824,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deleteModelGatewayProvider": ("DELETE", "/model-gateway/providers/{provider}"),
     "testModelGatewayProvider": ("POST", "/model-gateway/providers/{provider}:test"),
     "listModelGatewayProviderUpstreamModels": ("GET", "/model-gateway/providers/{provider}/upstream-models"),
+    "checkModelGatewayProviderManagement": ("POST", "/model-gateway/providers/{provider}:check-management"),
     "getModelGatewayProviderCapabilities": ("GET", "/model-gateway/providers/{provider}/capabilities"),
     "getModelGatewayProviderExternalQuota": ("GET", "/model-gateway/providers/{provider}/external-quota"),
     "getModelGatewayProviderExternalUsage": ("GET", "/model-gateway/providers/{provider}/external-usage"),

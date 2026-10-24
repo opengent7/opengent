@@ -158,9 +158,11 @@ INSERT INTO llm_attempts (
 
 -- name: FinishLLMAttempt :execrows
 -- 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
+-- backend_trace_id 是外部后端在响应头报告的请求 ID（PR E.3），没有时为空。
 UPDATE llm_attempts SET status = sqlc.arg('status'), error_class = sqlc.arg('error_class'),
     status_code = sqlc.narg('status_code'), wrote = sqlc.arg('wrote'), first_byte_ms = sqlc.narg('first_byte_ms'),
-    latency_ms = sqlc.arg('latency_ms'), finished_at = sqlc.arg('finished_at'), updated_at = now()
+    latency_ms = sqlc.arg('latency_ms'), finished_at = sqlc.arg('finished_at'), backend_trace_id = sqlc.narg('backend_trace_id'),
+    updated_at = now()
 WHERE tenant_id = $1 AND request_id = sqlc.arg('request_id') AND attempt_id = sqlc.arg('attempt_id')
     AND status IN ('dispatching', 'unknown');
 

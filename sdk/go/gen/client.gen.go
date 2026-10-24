@@ -642,6 +642,27 @@ func (e CreateModelGatewayProviderRequestEffortRounding) Valid() bool {
 	}
 }
 
+// Defines values for CreateModelGatewayProviderRequestManagementScope.
+const (
+	CreateModelGatewayProviderRequestManagementScopeDedicated CreateModelGatewayProviderRequestManagementScope = "dedicated"
+	CreateModelGatewayProviderRequestManagementScopeNone      CreateModelGatewayProviderRequestManagementScope = "none"
+	CreateModelGatewayProviderRequestManagementScopeSelf      CreateModelGatewayProviderRequestManagementScope = "self"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestManagementScope enum.
+func (e CreateModelGatewayProviderRequestManagementScope) Valid() bool {
+	switch e {
+	case CreateModelGatewayProviderRequestManagementScopeDedicated:
+		return true
+	case CreateModelGatewayProviderRequestManagementScopeNone:
+		return true
+	case CreateModelGatewayProviderRequestManagementScopeSelf:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateModelGatewayProviderRequestModelSync.
 const (
 	CreateModelGatewayProviderRequestModelSyncOff CreateModelGatewayProviderRequestModelSync = "off"
@@ -2934,21 +2955,123 @@ func (e ModelGatewayManagementErrorClass) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayManagementProbeResult.
+const (
+	ModelGatewayManagementProbeResultAuth                    ModelGatewayManagementProbeResult = "auth"
+	ModelGatewayManagementProbeResultBackendPrecondition     ModelGatewayManagementProbeResult = "backend_precondition"
+	ModelGatewayManagementProbeResultBadRequest              ModelGatewayManagementProbeResult = "bad_request"
+	ModelGatewayManagementProbeResultDisabled                ModelGatewayManagementProbeResult = "disabled"
+	ModelGatewayManagementProbeResultEmpty                   ModelGatewayManagementProbeResult = ""
+	ModelGatewayManagementProbeResultIdentityMismatch        ModelGatewayManagementProbeResult = "identity_mismatch"
+	ModelGatewayManagementProbeResultInternal                ModelGatewayManagementProbeResult = "internal"
+	ModelGatewayManagementProbeResultIsolationRequired       ModelGatewayManagementProbeResult = "isolation_required"
+	ModelGatewayManagementProbeResultManagementForbidden     ModelGatewayManagementProbeResult = "management_forbidden"
+	ModelGatewayManagementProbeResultManagementNotConfigured ModelGatewayManagementProbeResult = "management_not_configured"
+	ModelGatewayManagementProbeResultNoAddress               ModelGatewayManagementProbeResult = "no_address"
+	ModelGatewayManagementProbeResultNoCredential            ModelGatewayManagementProbeResult = "no_credential"
+	ModelGatewayManagementProbeResultOk                      ModelGatewayManagementProbeResult = "ok"
+	ModelGatewayManagementProbeResultPending                 ModelGatewayManagementProbeResult = "pending"
+	ModelGatewayManagementProbeResultPluginUnavailable       ModelGatewayManagementProbeResult = "plugin_unavailable"
+	ModelGatewayManagementProbeResultPrivilegedCredential    ModelGatewayManagementProbeResult = "privileged_credential"
+	ModelGatewayManagementProbeResultRateLimited             ModelGatewayManagementProbeResult = "rate_limited"
+	ModelGatewayManagementProbeResultTimeout                 ModelGatewayManagementProbeResult = "timeout"
+	ModelGatewayManagementProbeResultUnavailable             ModelGatewayManagementProbeResult = "unavailable"
+	ModelGatewayManagementProbeResultUnhealthy               ModelGatewayManagementProbeResult = "unhealthy"
+	ModelGatewayManagementProbeResultUnsupported             ModelGatewayManagementProbeResult = "unsupported"
+	ModelGatewayManagementProbeResultUpstreamHttp            ModelGatewayManagementProbeResult = "upstream_http"
+	ModelGatewayManagementProbeResultUpstreamUnreachable     ModelGatewayManagementProbeResult = "upstream_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayManagementProbeResult enum.
+func (e ModelGatewayManagementProbeResult) Valid() bool {
+	switch e {
+	case ModelGatewayManagementProbeResultAuth:
+		return true
+	case ModelGatewayManagementProbeResultBackendPrecondition:
+		return true
+	case ModelGatewayManagementProbeResultBadRequest:
+		return true
+	case ModelGatewayManagementProbeResultDisabled:
+		return true
+	case ModelGatewayManagementProbeResultEmpty:
+		return true
+	case ModelGatewayManagementProbeResultIdentityMismatch:
+		return true
+	case ModelGatewayManagementProbeResultInternal:
+		return true
+	case ModelGatewayManagementProbeResultIsolationRequired:
+		return true
+	case ModelGatewayManagementProbeResultManagementForbidden:
+		return true
+	case ModelGatewayManagementProbeResultManagementNotConfigured:
+		return true
+	case ModelGatewayManagementProbeResultNoAddress:
+		return true
+	case ModelGatewayManagementProbeResultNoCredential:
+		return true
+	case ModelGatewayManagementProbeResultOk:
+		return true
+	case ModelGatewayManagementProbeResultPending:
+		return true
+	case ModelGatewayManagementProbeResultPluginUnavailable:
+		return true
+	case ModelGatewayManagementProbeResultPrivilegedCredential:
+		return true
+	case ModelGatewayManagementProbeResultRateLimited:
+		return true
+	case ModelGatewayManagementProbeResultTimeout:
+		return true
+	case ModelGatewayManagementProbeResultUnavailable:
+		return true
+	case ModelGatewayManagementProbeResultUnhealthy:
+		return true
+	case ModelGatewayManagementProbeResultUnsupported:
+		return true
+	case ModelGatewayManagementProbeResultUpstreamHttp:
+		return true
+	case ModelGatewayManagementProbeResultUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayManagementScope.
+const (
+	ModelGatewayManagementScopeDedicated ModelGatewayManagementScope = "dedicated"
+	ModelGatewayManagementScopeNone      ModelGatewayManagementScope = "none"
+	ModelGatewayManagementScopeSelf      ModelGatewayManagementScope = "self"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayManagementScope enum.
+func (e ModelGatewayManagementScope) Valid() bool {
+	switch e {
+	case ModelGatewayManagementScopeDedicated:
+		return true
+	case ModelGatewayManagementScopeNone:
+		return true
+	case ModelGatewayManagementScopeSelf:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayManagementTier.
 const (
-	Dedicated ModelGatewayManagementTier = "dedicated"
-	Inference ModelGatewayManagementTier = "inference"
-	Self      ModelGatewayManagementTier = "self"
+	ModelGatewayManagementTierDedicated ModelGatewayManagementTier = "dedicated"
+	ModelGatewayManagementTierInference ModelGatewayManagementTier = "inference"
+	ModelGatewayManagementTierSelf      ModelGatewayManagementTier = "self"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayManagementTier enum.
 func (e ModelGatewayManagementTier) Valid() bool {
 	switch e {
-	case Dedicated:
+	case ModelGatewayManagementTierDedicated:
 		return true
-	case Inference:
+	case ModelGatewayManagementTierInference:
 		return true
-	case Self:
+	case ModelGatewayManagementTierSelf:
 		return true
 	default:
 		return false
@@ -6546,6 +6669,27 @@ func (e UpdateModelGatewayProviderRequestEffortRounding) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelGatewayProviderRequestManagementScope.
+const (
+	UpdateModelGatewayProviderRequestManagementScopeDedicated UpdateModelGatewayProviderRequestManagementScope = "dedicated"
+	UpdateModelGatewayProviderRequestManagementScopeNone      UpdateModelGatewayProviderRequestManagementScope = "none"
+	UpdateModelGatewayProviderRequestManagementScopeSelf      UpdateModelGatewayProviderRequestManagementScope = "self"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestManagementScope enum.
+func (e UpdateModelGatewayProviderRequestManagementScope) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestManagementScopeDedicated:
+		return true
+	case UpdateModelGatewayProviderRequestManagementScopeNone:
+		return true
+	case UpdateModelGatewayProviderRequestManagementScopeSelf:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelGatewayProviderRequestModelSync.
 const (
 	UpdateModelGatewayProviderRequestModelSyncOff UpdateModelGatewayProviderRequestModelSync = "off"
@@ -8201,6 +8345,12 @@ type CreateModelGatewayProviderRequest struct {
 	ManagementApiKey  *string `json:"management_api_key,omitempty"`
 	ManagementBaseUrl *string `json:"management_base_url,omitempty"`
 
+	// ManagementScope 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
+	// （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
+	// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
+	// 按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+	ManagementScope *CreateModelGatewayProviderRequestManagementScope `json:"management_scope,omitempty"`
+
 	// ModelSync 是否定期同步上游模型列表
 	ModelSync *CreateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
 	Name      string                                      `json:"name"`
@@ -8220,6 +8370,12 @@ type CreateModelGatewayProviderRequestConversion string
 
 // CreateModelGatewayProviderRequestEffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
 type CreateModelGatewayProviderRequestEffortRounding string
+
+// CreateModelGatewayProviderRequestManagementScope 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
+// （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
+// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
+// 按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+type CreateModelGatewayProviderRequestManagementScope string
 
 // CreateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
 type CreateModelGatewayProviderRequestModelSync string
@@ -10402,6 +10558,15 @@ type ModelGatewayExternalUsage struct {
 // 后端前置条件未满足（如 Sub2API 合规确认）。
 type ModelGatewayManagementErrorClass string
 
+// ModelGatewayManagementProbeResult 最近一次级别探测的结果：空串为没有申请级别；`pending` 已申请、尚无结果；`ok` 凭据属于 `external_scope_ref` 指定的后端用户且不是
+// 管理员；`identity_mismatch` 凭据属于另一个用户；`privileged_credential` 凭据属于管理员 / root（全局凭据，不能作为 self）；
+// `unavailable` 控制面无法经 Gateway 探测；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时连接具备申请的级别。
+type ModelGatewayManagementProbeResult string
+
+// ModelGatewayManagementScope 连接的管理凭据申请的级别：`none` 只有 inference 级别；`self` 后端只授予一个用户的凭据（New API 普通用户的 PAT），最近一次级别探测
+// `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据（暂不可设置）
+type ModelGatewayManagementScope string
+
 // ModelGatewayManagementTier 管理级别：`inference` 推理凭据读后端的"自身"端点；`self` 后端只授予一个用户的凭据；`dedicated` 全局管理凭据（专属后端）
 type ModelGatewayManagementTier string
 
@@ -10618,7 +10783,7 @@ type ModelGatewayProvider struct {
 	// `effort_rounding`（默认 `up`）。只影响 OpenGent 做的协议转换，下一个请求即生效。
 	EffortRounding *ModelGatewayProviderEffortRounding `json:"effort_rounding,omitempty"`
 
-	// ExternalScopeRef 外部平台的隔离范围引用（例如专用分组）
+	// ExternalScopeRef 外部平台的隔离范围引用（例如专用分组）；管理级别为 `self` 时是管理凭据所属的后端用户（New API 用户 ID 或用户名），级别探测与它比对
 	ExternalScopeRef string `json:"external_scope_ref"`
 	Id               string `json:"id"`
 
@@ -10636,8 +10801,23 @@ type ModelGatewayProvider struct {
 	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
 
 	// ManagementBaseUrl 外部连接的管理地址；为空表示没有管理连接
-	ManagementBaseUrl  string `json:"management_base_url"`
+	ManagementBaseUrl string `json:"management_base_url"`
+
+	// ManagementCheckedAt 最近一次级别探测的时间；没有探测时省略
+	ManagementCheckedAt *time.Time `json:"management_checked_at,omitempty"`
+
+	// ManagementIdentity 最近一次级别探测读到的后端身份（New API 用户 ID，非秘密）；没有探测或没有读到时为空
+	ManagementIdentity string `json:"management_identity"`
 	ManagementKeyLast4 string `json:"management_key_last4"`
+
+	// ManagementResult 最近一次级别探测的结果：空串为没有申请级别；`pending` 已申请、尚无结果；`ok` 凭据属于 `external_scope_ref` 指定的后端用户且不是
+	// 管理员；`identity_mismatch` 凭据属于另一个用户；`privileged_credential` 凭据属于管理员 / root（全局凭据，不能作为 self）；
+	// `unavailable` 控制面无法经 Gateway 探测；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时连接具备申请的级别。
+	ManagementResult ModelGatewayManagementProbeResult `json:"management_result"`
+
+	// ManagementScope 连接的管理凭据申请的级别：`none` 只有 inference 级别；`self` 后端只授予一个用户的凭据（New API 普通用户的 PAT），最近一次级别探测
+	// `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据（暂不可设置）
+	ManagementScope ModelGatewayManagementScope `json:"management_scope"`
 
 	// ModelSync 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6 小时）；同步不新增目录条目
 	ModelSync ModelGatewayProviderModelSync `json:"model_sync"`
@@ -10687,7 +10867,7 @@ type ModelGatewayProviderUpstreamProvider string
 
 // ModelGatewayProviderCapabilities defines model for ModelGatewayProviderCapabilities.
 type ModelGatewayProviderCapabilities struct {
-	// AvailableTiers 连接具备的管理级别（本版本外部连接只有 `inference`；自有内核为空）
+	// AvailableTiers 连接具备的管理级别：外部连接总有 `inference`，管理级别 `self` 且级别探测 `ok` 时另有 `self`；自有内核为空
 	AvailableTiers []ModelGatewayManagementTier              `json:"available_tiers"`
 	Items          []ModelGatewayProviderCapability          `json:"items"`
 	PluginKey      ModelGatewayProviderCapabilitiesPluginKey `json:"plugin_key"`
@@ -13533,6 +13713,12 @@ type UpdateModelGatewayProviderRequest struct {
 	// ManagementBaseUrl 设为空串（且不提供 `management_api_key`）即移除管理连接
 	ManagementBaseUrl *string `json:"management_base_url,omitempty"`
 
+	// ManagementScope 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
+	// （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
+	// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
+	// 按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+	ManagementScope *UpdateModelGatewayProviderRequestManagementScope `json:"management_scope,omitempty"`
+
 	// ModelSync 是否定期同步上游模型列表
 	ModelSync *UpdateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
 	Name      *string                                     `json:"name,omitempty"`
@@ -13548,6 +13734,12 @@ type UpdateModelGatewayProviderRequestConversion string
 
 // UpdateModelGatewayProviderRequestEffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
 type UpdateModelGatewayProviderRequestEffortRounding string
+
+// UpdateModelGatewayProviderRequestManagementScope 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
+// （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
+// 经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
+// 按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+type UpdateModelGatewayProviderRequestManagementScope string
 
 // UpdateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
 type UpdateModelGatewayProviderRequestModelSync string
@@ -15261,6 +15453,15 @@ type UpdateModelCatalogEntryParams struct {
 
 // ListModelGatewayProviderUpstreamModelsParams defines parameters for ListModelGatewayProviderUpstreamModels.
 type ListModelGatewayProviderUpstreamModelsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CheckModelGatewayProviderManagementParams defines parameters for CheckModelGatewayProviderManagement.
+type CheckModelGatewayProviderManagementParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -19303,7 +19504,8 @@ type ClientInterface interface {
 	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-	// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
+	// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
 	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
 	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
@@ -19318,7 +19520,8 @@ type ClientInterface interface {
 	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-	// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
+	// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
 	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
 	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
@@ -19344,7 +19547,8 @@ type ClientInterface interface {
 	// UpdateModelGatewayProviderWithBody 修改模型网关供应商配置或外部连接
 	//
 	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
-	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
+	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
@@ -19358,7 +19562,8 @@ type ClientInterface interface {
 	// UpdateModelGatewayProvider 修改模型网关供应商配置或外部连接
 	//
 	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
-	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
+	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
@@ -19435,8 +19640,9 @@ type ClientInterface interface {
 	// 租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
 	// 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
 	// `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
-	// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
-	// 连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+	// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
+	// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+	// 数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/capabilities (the `GetModelGatewayProviderCapabilities` operationId).
 	GetModelGatewayProviderCapabilities(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -19560,6 +19766,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/upstream-models (the `ListModelGatewayProviderUpstreamModels` operationId).
 	ListModelGatewayProviderUpstreamModels(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CheckModelGatewayProviderManagement 重新探测连接的管理级别
+	//
+	// 租户管理员。保存管理凭据、管理地址、`external_scope_ref` 或管理级别时会自动探测；本接口在后端一侧修复后（例如重新启用用户）手动再探测一次。
+	// 经 Gateway 的内部端点用管理凭据读取凭据所属的后端身份（New API `GET /api/user/self`，只取用户 ID、用户名与角色），与 `external_scope_ref`
+	// 比对，写入 `management_result`、`management_identity`（用户 ID）与 `management_checked_at`；只有 `ok` 时连接具备申请的级别。探测成功会
+	// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `probeModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
+	// `INVALID_STATE`；部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`（结果不变）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、
+	// `INVALID_STATE`、`UNAVAILABLE`。
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:check-management (the `CheckModelGatewayProviderManagement` operationId).
+	CheckModelGatewayProviderManagement(ctx context.Context, provider ModelGatewayProviderPath, params *CheckModelGatewayProviderManagementParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SyncModelGatewayProviderModels 立即同步连接的上游模型列表
 	//
@@ -26191,7 +26409,8 @@ func (c *Client) ListModelGatewayProviders(ctx context.Context, params *ListMode
 // 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
+// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
 // `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
 // `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
@@ -26216,7 +26435,8 @@ func (c *Client) CreateModelGatewayProviderWithBody(ctx context.Context, params 
 // 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
+// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
 // `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
 // `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
@@ -26272,7 +26492,8 @@ func (c *Client) GetModelGatewayProvider(ctx context.Context, provider ModelGate
 // UpdateModelGatewayProviderWithBody 修改模型网关供应商配置或外部连接
 //
 // 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
-// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
+// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 // 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
@@ -26296,7 +26517,8 @@ func (c *Client) UpdateModelGatewayProviderWithBody(ctx context.Context, provide
 // UpdateModelGatewayProvider 修改模型网关供应商配置或外部连接
 //
 // 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
-// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
+// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 // 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
@@ -26453,8 +26675,9 @@ func (c *Client) UpdateModelGatewayAccount(ctx context.Context, provider ModelGa
 // 租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
 // 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
 // `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
-// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
-// 连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
+// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+// 数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 //
 // Corresponds with GET /model-gateway/providers/{provider}/capabilities (the `GetModelGatewayProviderCapabilities` operationId).
 func (c *Client) GetModelGatewayProviderCapabilities(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -26699,6 +26922,28 @@ func (c *Client) UpdateModelCatalogEntry(ctx context.Context, provider ModelGate
 // Corresponds with GET /model-gateway/providers/{provider}/upstream-models (the `ListModelGatewayProviderUpstreamModels` operationId).
 func (c *Client) ListModelGatewayProviderUpstreamModels(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListModelGatewayProviderUpstreamModelsRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckModelGatewayProviderManagement 重新探测连接的管理级别
+//
+// 租户管理员。保存管理凭据、管理地址、`external_scope_ref` 或管理级别时会自动探测；本接口在后端一侧修复后（例如重新启用用户）手动再探测一次。
+// 经 Gateway 的内部端点用管理凭据读取凭据所属的后端身份（New API `GET /api/user/self`，只取用户 ID、用户名与角色），与 `external_scope_ref`
+// 比对，写入 `management_result`、`management_identity`（用户 ID）与 `management_checked_at`；只有 `ok` 时连接具备申请的级别。探测成功会
+// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `probeModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
+// `INVALID_STATE`；部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`（结果不变）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、
+// `INVALID_STATE`、`UNAVAILABLE`。
+//
+// Corresponds with POST /model-gateway/providers/{provider}:check-management (the `CheckModelGatewayProviderManagement` operationId).
+func (c *Client) CheckModelGatewayProviderManagement(ctx context.Context, provider ModelGatewayProviderPath, params *CheckModelGatewayProviderManagementParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckModelGatewayProviderManagementRequest(c.Server, provider, params)
 	if err != nil {
 		return nil, err
 	}
@@ -42058,6 +42303,64 @@ func NewListModelGatewayProviderUpstreamModelsRequest(server string, provider Mo
 	return req, nil
 }
 
+// NewCheckModelGatewayProviderManagementRequest constructs an http.Request for the CheckModelGatewayProviderManagement method
+func NewCheckModelGatewayProviderManagementRequest(server string, provider ModelGatewayProviderPath, params *CheckModelGatewayProviderManagementParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s:check-management", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewSyncModelGatewayProviderModelsRequest constructs an http.Request for the SyncModelGatewayProviderModels method
 func NewSyncModelGatewayProviderModelsRequest(server string, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderModelsParams) (*http.Request, error) {
 	var err error
@@ -54884,7 +55187,8 @@ type ClientWithResponsesInterface interface {
 	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-	// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
+	// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
 	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
 	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
@@ -54899,7 +55203,8 @@ type ClientWithResponsesInterface interface {
 	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-	// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+	// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
+	// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
 	// `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
 	// `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 	//
@@ -54929,7 +55234,8 @@ type ClientWithResponsesInterface interface {
 	// UpdateModelGatewayProviderWithBodyWithResponse 修改模型网关供应商配置或外部连接
 	//
 	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
-	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
+	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
@@ -54943,7 +55249,8 @@ type ClientWithResponsesInterface interface {
 	// UpdateModelGatewayProviderWithResponse 修改模型网关供应商配置或外部连接
 	//
 	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
-	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
+	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
 	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
@@ -55026,8 +55333,9 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
 	// 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
 	// `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
-	// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
-	// 连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+	// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
+	// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+	// 数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -55169,6 +55477,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /model-gateway/providers/{provider}/upstream-models (the `ListModelGatewayProviderUpstreamModels` operationId).
 	ListModelGatewayProviderUpstreamModelsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayProviderUpstreamModelsResp, error)
+
+	// CheckModelGatewayProviderManagementWithResponse 重新探测连接的管理级别
+	//
+	// 租户管理员。保存管理凭据、管理地址、`external_scope_ref` 或管理级别时会自动探测；本接口在后端一侧修复后（例如重新启用用户）手动再探测一次。
+	// 经 Gateway 的内部端点用管理凭据读取凭据所属的后端身份（New API `GET /api/user/self`，只取用户 ID、用户名与角色），与 `external_scope_ref`
+	// 比对，写入 `management_result`、`management_identity`（用户 ID）与 `management_checked_at`；只有 `ok` 时连接具备申请的级别。探测成功会
+	// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `probeModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
+	// `INVALID_STATE`；部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`（结果不变）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、
+	// `INVALID_STATE`、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:check-management (the `CheckModelGatewayProviderManagement` operationId).
+	CheckModelGatewayProviderManagementWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CheckModelGatewayProviderManagementParams, reqEditors ...RequestEditorFn) (*CheckModelGatewayProviderManagementResp, error)
 
 	// SyncModelGatewayProviderModelsWithResponse 立即同步连接的上游模型列表
 	//
@@ -69320,6 +69642,82 @@ func (r ListModelGatewayProviderUpstreamModelsResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListModelGatewayProviderUpstreamModelsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CheckModelGatewayProviderManagementResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayProvider
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckModelGatewayProviderManagementResp) GetJSON200() *ModelGatewayProvider {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CheckModelGatewayProviderManagementResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CheckModelGatewayProviderManagementResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CheckModelGatewayProviderManagementResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CheckModelGatewayProviderManagementResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CheckModelGatewayProviderManagementResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckModelGatewayProviderManagementResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckModelGatewayProviderManagementResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckModelGatewayProviderManagementResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckModelGatewayProviderManagementResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -84696,7 +85094,8 @@ func (c *ClientWithResponses) ListModelGatewayProvidersWithResponse(ctx context.
 // 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
+// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
 // `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
 // `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
@@ -84717,7 +85116,8 @@ func (c *ClientWithResponses) CreateModelGatewayProviderWithBodyWithResponse(ctx
 // 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
 // （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
 // `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-// 地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+// `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
+// 保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
 // `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
 // `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
 //
@@ -84765,7 +85165,8 @@ func (c *ClientWithResponses) GetModelGatewayProviderWithResponse(ctx context.Co
 // UpdateModelGatewayProviderWithBodyWithResponse 修改模型网关供应商配置或外部连接
 //
 // 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
-// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
+// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 // 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
@@ -84785,7 +85186,8 @@ func (c *ClientWithResponses) UpdateModelGatewayProviderWithBodyWithResponse(ctx
 // UpdateModelGatewayProviderWithResponse 修改模型网关供应商配置或外部连接
 //
 // 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
-// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
+// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
 // 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
 // 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
@@ -84916,8 +85318,9 @@ func (c *ClientWithResponses) UpdateModelGatewayAccountWithResponse(ctx context.
 // 租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
 // 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
 // `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
-// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
-// 连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
+// `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+// 数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -85136,6 +85539,26 @@ func (c *ClientWithResponses) ListModelGatewayProviderUpstreamModelsWithResponse
 		return nil, err
 	}
 	return ParseListModelGatewayProviderUpstreamModelsResp(rsp)
+}
+
+// CheckModelGatewayProviderManagementWithResponse 重新探测连接的管理级别
+//
+// 租户管理员。保存管理凭据、管理地址、`external_scope_ref` 或管理级别时会自动探测；本接口在后端一侧修复后（例如重新启用用户）手动再探测一次。
+// 经 Gateway 的内部端点用管理凭据读取凭据所属的后端身份（New API `GET /api/user/self`，只取用户 ID、用户名与角色），与 `external_scope_ref`
+// 比对，写入 `management_result`、`management_identity`（用户 ID）与 `management_checked_at`；只有 `ok` 时连接具备申请的级别。探测成功会
+// 解除该凭据之前因 401 / 403 产生的熔断。写审计 `probeModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
+// `INVALID_STATE`；部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`（结果不变）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、
+// `INVALID_STATE`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}:check-management (the `CheckModelGatewayProviderManagement` operationId).
+func (c *ClientWithResponses) CheckModelGatewayProviderManagementWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CheckModelGatewayProviderManagementParams, reqEditors ...RequestEditorFn) (*CheckModelGatewayProviderManagementResp, error) {
+	rsp, err := c.CheckModelGatewayProviderManagement(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckModelGatewayProviderManagementResp(rsp)
 }
 
 // SyncModelGatewayProviderModelsWithResponse 立即同步连接的上游模型列表
@@ -98170,6 +98593,67 @@ func ParseListModelGatewayProviderUpstreamModelsResp(rsp *http.Response) (*ListM
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCheckModelGatewayProviderManagementResp parses an HTTP response from a CheckModelGatewayProviderManagementWithResponse call
+func ParseCheckModelGatewayProviderManagementResp(rsp *http.Response) (*CheckModelGatewayProviderManagementResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckModelGatewayProviderManagementResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayProvider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

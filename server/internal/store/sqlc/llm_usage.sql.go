@@ -33,25 +33,28 @@ func (q *Queries) DeleteModelUsageHour(ctx context.Context, arg DeleteModelUsage
 const finishLLMAttempt = `-- name: FinishLLMAttempt :execrows
 UPDATE llm_attempts SET status = $2, error_class = $3,
     status_code = $4, wrote = $5, first_byte_ms = $6,
-    latency_ms = $7, finished_at = $8, updated_at = now()
-WHERE tenant_id = $1 AND request_id = $9 AND attempt_id = $10
+    latency_ms = $7, finished_at = $8, backend_trace_id = $9,
+    updated_at = now()
+WHERE tenant_id = $1 AND request_id = $10 AND attempt_id = $11
     AND status IN ('dispatching', 'unknown')
 `
 
 type FinishLLMAttemptParams struct {
-	TenantID    string
-	Status      string
-	ErrorClass  pgtype.Text
-	StatusCode  pgtype.Int4
-	Wrote       bool
-	FirstByteMs pgtype.Int8
-	LatencyMs   pgtype.Int8
-	FinishedAt  pgtype.Timestamptz
-	RequestID   string
-	AttemptID   string
+	TenantID       string
+	Status         string
+	ErrorClass     pgtype.Text
+	StatusCode     pgtype.Int4
+	Wrote          bool
+	FirstByteMs    pgtype.Int8
+	LatencyMs      pgtype.Int8
+	FinishedAt     pgtype.Timestamptz
+	BackendTraceID pgtype.Text
+	RequestID      string
+	AttemptID      string
 }
 
 // 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
+// backend_trace_id 是外部后端在响应头报告的请求 ID（PR E.3），没有时为空。
 func (q *Queries) FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptParams) (int64, error) {
 	result, err := q.db.Exec(ctx, finishLLMAttempt,
 		arg.TenantID,
@@ -62,6 +65,7 @@ func (q *Queries) FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptPara
 		arg.FirstByteMs,
 		arg.LatencyMs,
 		arg.FinishedAt,
+		arg.BackendTraceID,
 		arg.RequestID,
 		arg.AttemptID,
 	)

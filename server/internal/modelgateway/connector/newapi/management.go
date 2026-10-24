@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
@@ -20,10 +21,50 @@ import (
 //     `{"success":false,"message"}`，读取失败为 200 `{"success":false,"message"}`。金额是额度点数（受 QuotaPerUnit 与倍率
 //     影响），`expires_at` 是 Unix 秒（0 为永不过期）。只取额度数字、是否无限与过期时间；令牌名称与模型限制（模型名）丢弃。
 //   - 每个回复都带 X-New-Api-Version（main.go 全局的 middleware.Version），版本门从这里读取，不另调 /api/status。
+//   - GET /api/user/self（self 级别的级别探测，router/api-router.go 的 selfRoute：UserAuth + controller/user.go 的 GetSelf，PAT 需要
+//     profile:read）：管理 PAT 以 Authorization: Bearer nap_… 发出（PAT 不需要 New-Api-User 头，middleware/auth.go 的
+//     classifyDashboardCredential），回复 `{"success":true,"data":{"id","username","display_name","role","status","email",
+//     "group","quota","used_quota","request_count","aff_code",…}}`。探测只取 id、username 与 role（role ≥ 10 为管理员 / root，
+//     common.RoleAdminUser）；其余字段（邮箱、第三方账号 ID、邀请码、设置等）丢弃。PAT 无效 / 过期 / 用户停用 401，缺少 scope 403
+//     `ACCESS_TOKEN_SCOPE_DENIED`。
 
-// ManagementEndpoints 是 New API 管理客户端的允许列表：本版本只有推理令牌的额度读取。
+// ManagementEndpoints 是 New API 管理客户端的允许列表：推理令牌的额度读取与 self 级别的级别探测。
 var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: "/api/usage/token/"},
+	{Method: http.MethodGet, Path: SelfPath},
+}
+
+// SelfPath 是 PAT 所属用户的资料端点（级别探测与 self 级别的钱包额度）。
+const SelfPath = "/api/user/self"
+
+// roleAdminUser 是 New API 管理员的角色值（common.RoleAdminUser；root 为 100）：达到它的用户的 PAT 是全局凭据。
+const roleAdminUser = 10
+
+// maxUsernameLen 是 New API 用户名的长度上限（model.User 的 Username 为 max=20，这里放宽）。
+const maxUsernameLen = 64
+
+// probeScope reads the identity behind the management PAT (GET /api/user/self): the user ID, name and whether
+// the user is an administrator; nothing else from the reply leaves the connector.
+func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.ScopeIdentity, error) {
+	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodGet, Path: SelfPath, Header: connector.BearerHeader(t.Credential)})
+	if err != nil {
+		return modelgateway.ScopeIdentity{}, err
+	}
+	var body struct {
+		Success bool `json:"success"`
+		Data    *struct {
+			ID       int64  `json:"id"`
+			Username string `json:"username"`
+			Role     *int   `json:"role"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(res.Body, &body) != nil || !body.Success || body.Data == nil || body.Data.ID <= 0 || body.Data.Role == nil {
+		return modelgateway.ScopeIdentity{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+	}
+	return modelgateway.ScopeIdentity{
+		ID: strconv.FormatInt(body.Data.ID, 10), Name: modelgateway.CleanLabel(body.Data.Username, maxUsernameLen),
+		Privileged: *body.Data.Role >= roleAdminUser,
+	}, nil
 }
 
 // VersionHeader 是 New API 在每个回复上报告版本的响应头。

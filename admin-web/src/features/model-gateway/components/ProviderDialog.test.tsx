@@ -25,6 +25,9 @@ const EXTERNAL: GatewayProvider = {
   management_base_url: "",
   management_key_last4: "",
   external_scope_ref: "",
+  management_scope: "none",
+  management_identity: "",
+  management_result: "",
   status: "active",
   allowed_project_ids: [],
   model_sync: "off",
@@ -297,4 +300,80 @@ it("keeps the effort rounding out of the request when unchanged", async () => {
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(update).toHaveBeenCalled());
   expect(update.mock.calls[0]?.[0].body.effort_rounding).toBeUndefined();
+});
+
+it("offers the single-user management level for New API only and requires the backend user", async () => {
+  const user = userEvent.setup();
+  const { create } = setup();
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
+  expect(dialog.queryByRole("combobox", { name: "管理级别" })).toBeNull();
+  expect(dialog.getByText(/该类型只能使用推理凭据读取/)).toBeVisible();
+
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "New API" }));
+  await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
+  await user.click(
+    await screen.findByRole("option", { name: "单用户凭据（New API 普通用户 PAT）" }),
+  );
+  expect(dialog.queryByRole("option", { name: "专属后端" })).toBeNull();
+  expect(dialog.getByText(/个人访问令牌/)).toBeVisible();
+  await user.type(dialog.getByLabelText("名称"), "New API 研发");
+  await user.type(dialog.getByLabelText("推理地址"), "https://napi.example.com");
+  await user.type(dialog.getByLabelText("推理凭据"), "sk-napi");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  expect(await dialog.findByText("单用户凭据需要管理地址与管理凭据")).toBeVisible();
+  expect(dialog.getByText("单用户凭据需要填写管理凭据所属的后端用户 ID 或用户名")).toBeVisible();
+  expect(create).not.toHaveBeenCalled();
+
+  await user.type(dialog.getByLabelText("管理地址"), "https://napi.example.com");
+  await user.type(dialog.getByLabelText("管理凭据"), "nap_personal");
+  await user.type(dialog.getByLabelText("隔离范围"), "42");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          plugin_key: "new-api",
+          management_base_url: "https://napi.example.com",
+          management_api_key: "nap_personal",
+          external_scope_ref: "42",
+          management_scope: "self",
+        }),
+      }),
+    ),
+  );
+});
+
+it("sends the management level only when it changes", async () => {
+  const user = userEvent.setup();
+  const selfConn: GatewayProvider = {
+    ...EXTERNAL,
+    plugin_key: "new-api",
+    management_base_url: "https://napi.example.com",
+    management_key_last4: "nal1",
+    external_scope_ref: "42",
+    management_scope: "self",
+    management_identity: "42",
+    management_result: "ok",
+  };
+  const { update } = setup(selfConn);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByRole("combobox", { name: "管理级别" })).toHaveTextContent("单用户凭据");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ management_scope: undefined }) }),
+    ),
+  );
+  await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
+  await user.click(await screen.findByRole("option", { name: "只用推理凭据" }));
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ management_scope: "none" }) }),
+    ),
+  );
 });

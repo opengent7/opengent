@@ -150,6 +150,9 @@ type CallResult struct {
 	StreamFailed bool
 	// Wrote 表示已经向客户端写出了字节：此后 Host 不能再切换上游。
 	Wrote bool
+	// BackendTraceID 是外部后端在响应头报告的请求 ID（connector 声明的头，已清理，CleanTraceID），用于之后按请求对账；没有时为空。
+	// 错误回复上同样采集。
+	BackendTraceID string
 }
 
 // HealthStatus 是插件或上游的健康状态。

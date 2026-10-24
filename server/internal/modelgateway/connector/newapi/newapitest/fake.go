@@ -27,6 +27,7 @@ package newapitest
 import (
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -147,7 +148,40 @@ type Options struct {
 	DisabledTokens []string
 	// Version 是 X-New-Api-Version 报告的版本；为空时为 v1.0.0-rc.44。
 	Version string
+	// Users 是后端用户（按 ID），PATs 是个人访问令牌（nap_…，按令牌原值）：self 级别的端点只接受 PATs 中的令牌。
+	Users map[int]User
+	PATs  map[string]PAT
 }
+
+// User 是后端用户。Email、AffCode、DisplayName 带 SECRET_ 标记时用来断言 connector 丢弃它们。
+type User struct {
+	Username    string
+	DisplayName string
+	Email       string
+	AffCode     string
+	// Role 是 common.Role*：1 普通用户、10 管理员、100 root。
+	Role  int
+	Group string
+	// Quota 是钱包余额（额度点数），UsedQuota 是已用额度。
+	Quota, UsedQuota, RequestCount int64
+	// Disabled 的用户的 PAT 一律 401（AUTH_USER_DISABLED）。
+	Disabled bool
+}
+
+// PAT 是一个个人访问令牌：所属用户与 scope（如 profile:read、usage:read）。
+type PAT struct {
+	UserID  int
+	Scopes  []string
+	Expired bool
+}
+
+// patRoutes 是 self 级别端点需要的 PAT scope（middleware/access_token_routes.go；空串为任何有效 PAT，accessTokenAnyRule）。
+var patRoutes = map[string]string{
+	"GET " + SelfPath: "profile:read",
+}
+
+// SelfPath 是 PAT 所属用户的资料端点。
+const SelfPath = "/api/user/self"
 
 // TokenUsage 是一个令牌的额度（额度点数）：Granted = Remain + Used，Unlimited 时 New API 仍报告两个数。
 type TokenUsage struct {
@@ -235,6 +269,12 @@ func (s *Server) Reset() {
 	s.requests = nil
 }
 
+// RequestIDHeader 是 New API 在每个回复上报告请求 ID 的响应头（middleware/request-id.go，与日志表的 request_id 相同）。
+const RequestIDHeader = "X-Oneapi-Request-Id"
+
+// RequestID 是假后端第 n 个请求（从 1 开始）的请求 ID（New API 的形态：时间戳与随机串）。
+func RequestID(n int) string { return fmt.Sprintf("20261025000000%012dFAKE", n) }
+
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	var meta struct {
@@ -249,13 +289,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		RequestID: r.Header.Get("X-OpenGent-Request-Id"), AttemptID: r.Header.Get("X-OpenGent-Attempt-Id"),
 		UserAgent: r.Header.Get("User-Agent"), Model: meta.Model, Stream: meta.Stream, Body: raw,
 	})
+	n := len(s.requests)
 	s.mu.Unlock()
 	version := s.opt.Version
 	if version == "" {
 		version = "v1.0.0-rc.44"
 	}
 	w.Header().Set("X-New-Api-Version", version)
-	w.Header().Set("X-Oneapi-Request-Id", "20261022000000000000000FAKE")
+	w.Header().Set(RequestIDHeader, RequestID(n))
 
 	path := r.URL.Path
 	switch {
@@ -360,7 +401,65 @@ func (s *Server) token(key string) (string, bool) {
 	return "", false
 }
 
+// patUser follows UserAuth for a PAT (Authorization: Bearer nap_…, no New-Api-User needed): an unknown or
+// expired token or a disabled user is 401, a token without the route's scope 403 (ACCESS_TOKEN_SCOPE_DENIED).
+// ok is false when the reply has been written.
+func (s *Server) patUser(w http.ResponseWriter, r *http.Request) (int, User, bool) {
+	raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	pat, found := s.opt.PATs[raw]
+	user, exists := s.opt.Users[pat.UserID]
+	switch {
+	case !strings.HasPrefix(raw, "nap_") || !found || !exists:
+		writeJSON(w, http.StatusUnauthorized, `{"success":false,"code":"AUTH_UNAUTHORIZED","message":"Unauthorized, invalid access token"}`)
+		return 0, User{}, false
+	case pat.Expired:
+		writeJSON(w, http.StatusUnauthorized, `{"success":false,"code":"ACCESS_TOKEN_EXPIRED","message":"Unauthorized, the access token has expired"}`)
+		return 0, User{}, false
+	case user.Disabled:
+		writeJSON(w, http.StatusUnauthorized, `{"success":false,"code":"AUTH_USER_DISABLED","message":"User has been banned"}`)
+		return 0, User{}, false
+	}
+	if scope := patRoutes[r.Method+" "+r.URL.Path]; scope != "" && !slices.Contains(pat.Scopes, scope) {
+		writeJSON(w, http.StatusForbidden, `{"success":false,"code":"ACCESS_TOKEN_SCOPE_DENIED","message":"The access token lacks the required permission: `+scope+`"}`)
+		return 0, User{}, false
+	}
+	return pat.UserID, user, true
+}
+
+// self follows GetSelf (buildSelfUserData): the whole dashboard DTO, sensitive fields included.
+func (s *Server) self(w http.ResponseWriter, id int, u User) {
+	b, _ := json.Marshal(map[string]any{
+		"success": true, "message": "",
+		"data": map[string]any{
+			"id": id, "username": u.Username, "display_name": u.DisplayName, "has_password": true, "role": u.Role, "status": 1,
+			"email": u.Email, "github_id": "SECRET_GITHUB_ID", "discord_id": "", "oidc_id": "", "wechat_id": "", "telegram_id": "",
+			"group": u.Group, "quota": u.Quota, "used_quota": u.UsedQuota, "request_count": u.RequestCount, "aff_code": u.AffCode,
+			"aff_count": 0, "aff_quota": 0, "aff_history_quota": 0, "inviter_id": 0, "linux_do_id": "", "setting": `{"SECRET_SETTING":1}`,
+			"stripe_customer": "SECRET_STRIPE", "sidebar_modules": "", "permissions": map[string]any{"sidebar_settings": true},
+		},
+	})
+	writeJSON(w, http.StatusOK, string(b))
+}
+
 func (s *Server) management(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	failStatus := s.mfail[r.URL.Path]
+	s.mu.Unlock()
+	if failStatus != 0 {
+		writeJSON(w, failStatus, `{"success":false,"message":"SECRET_MANAGEMENT_ERROR"}`)
+		return
+	}
+	if _, self := patRoutes[r.Method+" "+r.URL.Path]; self {
+		id, u, ok := s.patUser(w, r)
+		if !ok {
+			return
+		}
+		switch r.URL.Path {
+		case SelfPath:
+			s.self(w, id, u)
+		}
+		return
+	}
 	key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if s.opt.ManagementKey == "" || key != s.opt.ManagementKey || r.Header.Get("New-Api-User") == "" {
 		writeJSON(w, http.StatusUnauthorized, `{"success":false,"message":"unauthorized"}`)

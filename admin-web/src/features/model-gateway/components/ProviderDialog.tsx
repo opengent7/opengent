@@ -30,6 +30,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
+import { connectorCompat } from "~/features/model-gateway/connectorCompat";
 import {
   EFFORT_ROUNDINGS,
   EffortRoundingField,
@@ -92,6 +93,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       disable_on_empty_list: z.boolean(),
       notify_email: z.boolean(),
       effort_rounding: z.enum(EFFORT_ROUNDINGS),
+      management_scope: z.enum(["none", "self"]),
     })
     .superRefine((v, ctx) => {
       const issue = (path: string, message: string) =>
@@ -117,6 +119,16 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       if (v.management_base_url !== "" && v.management_api_key === "" && !hadManagement) {
         issue("management_api_key", t("modelGateway:validation.managementKey"));
       }
+      if (v.management_scope === "self" && connectorCompat(v.plugin_key)?.selfTier) {
+        if (v.management_base_url === "") {
+          issue("management_base_url", t("modelGateway:validation.managementForScope"));
+        } else if (v.management_api_key === "" && !hadManagement) {
+          issue("management_api_key", t("modelGateway:validation.managementForScope"));
+        }
+        if (v.external_scope_ref === "") {
+          issue("external_scope_ref", t("modelGateway:validation.scopeRefSelf"));
+        }
+      }
     });
   type Values = z.infer<typeof schema>;
   const form = useForm<Values>({
@@ -140,12 +152,17 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       disable_on_empty_list: initial?.disable_on_empty_list ?? false,
       notify_email: initial?.notify_email ?? false,
       effort_rounding: initial?.effort_rounding ?? "inherit",
+      management_scope: initial?.management_scope === "self" ? "self" : "none",
     },
   });
   const pluginKey = useWatch({ control: form.control, name: "plugin_key" });
   const upstream = useWatch({ control: form.control, name: "upstream_provider" });
   const autoDisable = useWatch({ control: form.control, name: "auto_disable_missing" });
+  const managementScope = useWatch({ control: form.control, name: "management_scope" });
   const native = pluginKey === "opengent";
+  // self 级别只对提供它的插件（New API）可选；dedicated 暂不开放（plan §6.1.1）。
+  const selfTier = connectorCompat(pluginKey)?.selfTier ?? false;
+  const scopeOf = (v: Values) => (selfTier ? v.management_scope : "none");
   const { errors } = form.formState;
 
   const save = useApiMutation({
@@ -189,6 +206,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                   management_api_key: v.management_api_key || undefined,
                   backend_version: changed("backend_version"),
                   external_scope_ref: changed("external_scope_ref"),
+                  management_scope:
+                    scopeOf(v) !== (initial.management_scope ?? "none") ? scopeOf(v) : undefined,
                 }),
           },
         });
@@ -218,6 +237,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                 management_api_key: v.management_api_key || undefined,
                 backend_version: v.backend_version || undefined,
                 external_scope_ref: v.external_scope_ref || undefined,
+                management_scope: scopeOf(v) === "self" ? "self" : undefined,
               }),
         },
       });
@@ -424,6 +444,37 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                       />
                       <FieldError errors={[errors.management_api_key]} />
                     </Field>
+                    {selfTier ? (
+                      <Field>
+                        <FieldLabel>
+                          {t("modelGateway:providers.fields.managementScope")}
+                        </FieldLabel>
+                        <Controller
+                          control={form.control}
+                          name="management_scope"
+                          render={({ field }) => (
+                            <OptionSelect
+                              label={t("modelGateway:providers.fields.managementScope")}
+                              value={field.value}
+                              options={(["none", "self"] as const).map((k) => ({
+                                value: k,
+                                label: t(`modelGateway:managementScope.scopes.${k}`),
+                              }))}
+                              onChange={(k) => field.onChange(k)}
+                            />
+                          )}
+                        />
+                        <FieldDescription>
+                          {managementScope === "self"
+                            ? t("modelGateway:managementScope.selfHelp")
+                            : t("modelGateway:managementScope.help")}
+                        </FieldDescription>
+                      </Field>
+                    ) : (
+                      <FieldDescription>
+                        {t("modelGateway:managementScope.notOffered")}
+                      </FieldDescription>
+                    )}
                   </FieldSet>
                   <Field data-invalid={Boolean(errors.external_scope_ref)}>
                     <FieldLabel htmlFor="mgw-scope">

@@ -112,3 +112,78 @@ func TestReadQuota(t *testing.T) {
 		}
 	}
 }
+
+// selfFake is a New API with a common user (42, PAT with the personal scopes), an administrator (1), a PAT
+// without profile:read, an expired PAT and a disabled user; the users' sensitive fields carry SECRET_ markers.
+func selfFake(t *testing.T) *newapitest.Server {
+	t.Helper()
+	personal := []string{"profile:read", "api_key:read", "usage:read", "wallet:read"}
+	return newapitest.New(t, newapitest.Options{
+		Users: map[int]newapitest.User{
+			42: {Username: "og-acme", DisplayName: "SECRET_DISPLAY_NAME", Email: "SECRET_EMAIL@example.com", AffCode: "SECRET_AFF", Role: 1, Group: "default", Quota: 5000, UsedQuota: 1200, RequestCount: 7},
+			1:  {Username: "root", Email: "SECRET_ROOT_EMAIL", Role: 100},
+			7:  {Username: "gone", Role: 1, Disabled: true},
+		},
+		PATs: map[string]newapitest.PAT{
+			"nap_SELF42": {UserID: 42, Scopes: personal},
+			"nap_ROOT1":  {UserID: 1, Scopes: personal},
+			"nap_NOPROF": {UserID: 42, Scopes: []string{"usage:read"}},
+			"nap_EXPIRE": {UserID: 42, Scopes: personal, Expired: true},
+			"nap_GONE7":  {UserID: 7, Scopes: personal},
+		},
+	})
+}
+
+// TestProbeScope 覆盖 self 级别的级别探测：管理 PAT 以 Bearer 读 GET /api/user/self（不带 New-Api-User），只取用户 ID、用户名与是否
+// 管理员；管理员 / root 的 PAT 标为特权；无效 / 过期 PAT、停用用户（401）与缺少 profile:read（403）为 management_forbidden；inference
+// 级别与后端不提供的级别不探测。结果与日志中没有邮箱等敏感字段，也没有 PAT；只调用允许列表。
+func TestProbeScope(t *testing.T) {
+	var logs bytes.Buffer
+	fake := selfFake(t)
+	conn := newapi.New(connector.Options{Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	base, _ := url.Parse(fake.URL + "/v1")
+	target := func(key string, tier modelgateway.ManagementTier) modelgateway.ManagementTarget {
+		return modelgateway.ManagementTarget{BaseURL: base, Tier: tier, Credential: modelgateway.Credential{Value: key}, ScopeRef: "42"}
+	}
+	ctx := context.Background()
+	id, err := conn.ProbeScope(ctx, target("nap_SELF42", modelgateway.TierSelf))
+	if err != nil || id.ID != "42" || id.Name != "og-acme" || id.Privileged {
+		t.Fatalf("common user: %+v %v", id, err)
+	}
+	reqs := fake.ManagementRequests()
+	if len(reqs) != 1 || reqs[0].Path != newapi.SelfPath || reqs[0].Authorization != "Bearer nap_SELF42" || reqs[0].NewAPIUser != "" {
+		t.Fatalf("requests %+v", reqs)
+	}
+	if id, err := conn.ProbeScope(ctx, target("nap_ROOT1", modelgateway.TierSelf)); err != nil || !id.Privileged || id.ID != "1" {
+		t.Fatalf("root: %+v %v", id, err)
+	}
+	for _, key := range []string{"nap_UNKNOWN", "nap_EXPIRE", "nap_GONE7", "nap_NOPROF", "sk-notapat"} {
+		if _, err := conn.ProbeScope(ctx, target(key, modelgateway.TierSelf)); modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+	n := len(fake.ManagementRequests())
+	for _, tier := range []modelgateway.ManagementTier{modelgateway.TierInference, "other"} {
+		if _, err := conn.ProbeScope(ctx, target("nap_SELF42", tier)); !errors.Is(err, modelgateway.ErrUnsupported) {
+			t.Errorf("tier %s: %v", tier, err)
+		}
+	}
+	if _, err := conn.ProbeScope(ctx, target("", modelgateway.TierSelf)); modelgateway.Classify(err) != modelgateway.ErrorManagementNotConfigured {
+		t.Errorf("no credential: %v", err)
+	}
+	if len(fake.ManagementRequests()) != n {
+		t.Fatal("a refused probe reached the backend")
+	}
+	fake.FailManagement(newapi.SelfPath, http.StatusOK)
+	if _, err := conn.ProbeScope(ctx, target("nap_SELF42", modelgateway.TierSelf)); modelgateway.Classify(err) != modelgateway.ErrorUpstreamHTTP {
+		t.Errorf("success:false: %v", err)
+	}
+	assertAllowlisted(t, fake, conn)
+	raw, _ := json.Marshal(id)
+	all := string(raw) + logs.String() + fmt.Sprintf("%+v", id)
+	for _, s := range []string{"SECRET_", "nap_"} {
+		if strings.Contains(all, s) {
+			t.Fatalf("%q leaked: %s", s, all)
+		}
+	}
+}

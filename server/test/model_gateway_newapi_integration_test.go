@@ -227,7 +227,8 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 		if ledger, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT concat_ws('|', attempt_no, provider_id, account_id, status, error_class, coalesce(status_code::text, '-'))
+		rows, err = tx.Query(ctx, `SELECT concat_ws('|', attempt_no, provider_id, account_id, status, error_class, coalesce(status_code::text, '-'),
+			coalesce(backend_trace_id, '-'))
 			FROM llm_attempts WHERE tenant_id = $1 AND instance_id = $2 ORDER BY started_at, attempt_no`, w.tenantA, inst)
 		if err != nil {
 			return err
@@ -243,13 +244,14 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 		"succeeded|none|" + nativeID + "|" + nativeAccount + "|claude-sonnet-4-5-20250929|complete|1203|87",
 		"succeeded|none|" + napID + "|-|" + napModel + "|complete|31|9",
 	}
+	// New API attempts keep its request ID (X-Oneapi-Request-Id, PR E.3) for reconciliation; native attempts have none
 	wantAttempts := []string{
-		"1|" + napID + "||succeeded|none|200",
-		"1|" + napID + "||succeeded|none|200",
-		"1|" + napID + "||failed|upstream_http|503",
-		"2|" + nativeID + "|" + nativeAccount + "|succeeded|none|200",
-		"1|" + nativeID + "|" + nativeAccount + "|failed|upstream_http|503",
-		"2|" + napID + "||succeeded|none|200",
+		"1|" + napID + "||succeeded|none|200|" + newapitest.RequestID(1),
+		"1|" + napID + "||succeeded|none|200|" + newapitest.RequestID(2),
+		"1|" + napID + "||failed|upstream_http|503|" + newapitest.RequestID(3),
+		"2|" + nativeID + "|" + nativeAccount + "|succeeded|none|200|-",
+		"1|" + nativeID + "|" + nativeAccount + "|failed|upstream_http|503|-",
+		"2|" + napID + "||succeeded|none|200|" + newapitest.RequestID(4),
 	}
 	if strings.Join(ledger, "\n") != strings.Join(wantLedger, "\n") || strings.Join(attempts, "\n") != strings.Join(wantAttempts, "\n") {
 		t.Fatalf("ledger:\n%s\nwant:\n%s\nattempts:\n%s\nwant:\n%s", strings.Join(ledger, "\n"), strings.Join(wantLedger, "\n"),

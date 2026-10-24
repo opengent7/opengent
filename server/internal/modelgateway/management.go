@@ -220,6 +220,23 @@ type BackendPricing struct {
 	PeakWindow   *PeakWindow      `json:"peak_window,omitempty"`
 }
 
+// ScopeIdentity 是级别探测确认的后端身份（plan §6.1.1，PR E.3）：只经 Gateway 内部端点交给控制面，用于与连接的 external_scope_ref
+// 比对；控制面只保存 ID（management_identity），Name 不保存、不记录。
+type ScopeIdentity struct {
+	// ID 是后端用户的 ID（New API 的用户 ID，十进制）。
+	ID string `json:"id"`
+	// Name 是后端用户名（已清理），只用于比对。
+	Name string `json:"name,omitempty"`
+	// Privileged 表示凭据属于后端的管理员 / root 用户：这样的凭据是全局凭据，不能作为 self 级别使用。
+	Privileged bool `json:"privileged"`
+}
+
+// ScopeProbePlugin 是有 self 级别的 connector 的级别探测：用 Host 给出的管理凭据（Tier 为连接申请的级别）读取凭据所属的后端身份，
+// 不读取其他数据。Host 据此确认连接是否具备该级别（身份与 external_scope_ref 一致、不是特权用户）。
+type ScopeProbePlugin interface {
+	ProbeScope(ctx context.Context, t ManagementTarget) (ScopeIdentity, error)
+}
+
 // ManagementPlugin 是外部 connector 的管理通道（plan §6.1.1）：每个方法只用 Host 给出的 ManagementTarget（级别与凭据由 Host
 // 按 manifest 的 CapabilityTiers 解析），返回只含白名单字段的固定类型。connector 只调用自己允许列表中的"方法 + 路径"，
 // 后端错误按状态码分类（不读取、不回显错误正文）；不支持的能力返回 ErrUnsupported。之后的 PR 增加 ListAccounts、ListRoutes、
@@ -267,4 +284,21 @@ func CleanLabel(s string, limit int) string {
 		}
 	}
 	return s
+}
+
+// MaxTraceIDLength 是后端请求 ID（llm_attempts.backend_trace_id）的最大长度。
+const MaxTraceIDLength = 128
+
+// CleanTraceID 清理外部后端在响应头报告的请求 ID：只保留可打印 ASCII（不含空格），最多 MaxTraceIDLength 个字符；否则返回空串。
+func CleanTraceID(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" || len(v) > MaxTraceIDLength {
+		return ""
+	}
+	for _, r := range v {
+		if r < 0x21 || r > 0x7e {
+			return ""
+		}
+	}
+	return v
 }
