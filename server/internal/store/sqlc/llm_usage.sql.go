@@ -73,7 +73,7 @@ func (q *Queries) FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptPara
 
 const insertModelRequest = `-- name: InsertModelRequest :exec
 INSERT INTO llm_usage_events (
-    event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, target_scope,
+    event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
     provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
     usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
@@ -81,15 +81,16 @@ INSERT INTO llm_usage_events (
     first_byte_ms, client_protocol
 ) VALUES (
     $1, 'request_terminal', $1, $2, $3, $4,
-    $5, $6, 'instance', $7, $8,
-    $9, $10, $11, $12,
-    $13, $14, $15, $16,
-    $17, $18,
-    $19, $20, $21, $22, $23,
-    $24, $25, $26, $27,
-    $28, $29, $30, $31,
-    $32, $33, $34, $35,
-    $36
+    $5, $6, $7, $8, $9,
+    $10,
+    $11, $12, $13, $14,
+    $15, $16, $17, $18,
+    $19, $20,
+    $21, $22, $23, $24, $25,
+    $26, $27, $28, $29,
+    $30, $31, $32, $33,
+    $34, $35, $36, $37,
+    $38
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING
 `
 
@@ -100,6 +101,8 @@ type InsertModelRequestParams struct {
 	ProjectID        string
 	UserID           string
 	InstanceID       string
+	CallerKind       string
+	VirtualKeyID     pgtype.Text
 	TargetScope      string
 	ProviderID       pgtype.Text
 	RouteGroupID     pgtype.Text
@@ -136,6 +139,8 @@ type InsertModelRequestParams struct {
 // M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
 // 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
 // 费用（M6 L 阶段 3）：模型网关路径按最终尝试所用目录条目的价格快照估算（cost_status = estimated / unpriced），代换路径为空。
+// 调用方（P1）：caller_kind = instance（实例证书）或 virtual_key（实例外的虚拟 Key，virtual_key_id 指向 Key；没有绑定实例时
+// instance_id 为空字符串）。
 func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) error {
 	_, err := q.db.Exec(ctx, insertModelRequest,
 		arg.RequestID,
@@ -144,6 +149,8 @@ func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequest
 		arg.ProjectID,
 		arg.UserID,
 		arg.InstanceID,
+		arg.CallerKind,
+		arg.VirtualKeyID,
 		arg.TargetScope,
 		arg.ProviderID,
 		arg.RouteGroupID,
@@ -796,13 +803,14 @@ func (q *Queries) PruneModelUsageHourly(ctx context.Context, arg PruneModelUsage
 
 const startLLMAttempt = `-- name: StartLLMAttempt :exec
 INSERT INTO llm_attempts (
-    attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, target_scope,
+    attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
     route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at
 ) VALUES (
     $1, $2, $3, $4, $5,
-    $6, $7, 'instance', $8, $9,
-    $10, $11, $12, $13, 'dispatching',
-    $14
+    $6, $7, $8, $9, $10,
+    $11,
+    $12, $13, $14, $15, 'dispatching',
+    $16
 )
 `
 
@@ -814,6 +822,8 @@ type StartLLMAttemptParams struct {
 	ProjectID      string
 	UserID         string
 	InstanceID     string
+	CallerKind     string
+	VirtualKeyID   pgtype.Text
 	TargetScope    string
 	RouteGroupID   string
 	RevisionID     string
@@ -833,6 +843,8 @@ func (q *Queries) StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams
 		arg.ProjectID,
 		arg.UserID,
 		arg.InstanceID,
+		arg.CallerKind,
+		arg.VirtualKeyID,
 		arg.TargetScope,
 		arg.RouteGroupID,
 		arg.RevisionID,

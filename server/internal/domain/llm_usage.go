@@ -50,6 +50,12 @@ const (
 	LLMUsageComplete = "complete"
 )
 
+// 调用方（caller_kind）：instance 为实例证书（实例内的 Agent），virtual_key 为实例外调用方的虚拟 Key（P1）。
+const (
+	LLMCallerInstance   = "instance"
+	LLMCallerVirtualKey = "virtual_key"
+)
+
 // 执行目标作用域（与 usage_records.target_scope 同义）：资源池实例为 platform。
 const (
 	LLMTargetTenant   = "tenant"

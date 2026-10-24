@@ -33,6 +33,7 @@ type resources struct {
 	ModelGatewayPlugins *ModelGatewayPluginsResource
 	ModelProviders      *ModelProvidersResource
 	ModelRouteGroups    *ModelRouteGroupsResource
+	ModelVirtualKeys    *ModelVirtualKeysResource
 	Plans               *PlansResource
 	Platform            *PlatformResource
 	PoolGrants          *PoolGrantsResource
@@ -75,6 +76,7 @@ func newResources(c *Client) resources {
 		ModelGatewayPlugins: &ModelGatewayPluginsResource{c: c},
 		ModelProviders:      &ModelProvidersResource{c: c},
 		ModelRouteGroups:    &ModelRouteGroupsResource{c: c},
+		ModelVirtualKeys:    &ModelVirtualKeysResource{c: c},
 		Plans:               &PlansResource{c: c},
 		Platform:            &PlatformResource{c: c},
 		PoolGrants:          &PoolGrantsResource{c: c},
@@ -2450,6 +2452,81 @@ func (r *ModelRouteGroupsResource) Update(ctx context.Context, routeGroup gen.Mo
 	return resp.JSON200, nil
 }
 
+// ModelVirtualKeysResource 是 ModelVirtualKeys 命名空间的接口。
+type ModelVirtualKeysResource struct{ c *Client }
+
+// CreateMyModelKey 调用 createMyModelKey（POST /me/model-keys）。
+func (r *ModelVirtualKeysResource) CreateMyModelKey(ctx context.Context, body gen.CreateMyModelKeyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CreatedModelVirtualKey, error) {
+	resp, err := r.c.raw.CreateMyModelKeyWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// List 调用 listModelVirtualKeys（GET /model-gateway/virtual-keys）。
+func (r *ModelVirtualKeysResource) List(ctx context.Context, params *gen.ListModelVirtualKeysParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKeyList, error) {
+	resp, err := r.c.raw.ListModelVirtualKeysWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListMyModelKeys 调用 listMyModelKeys（GET /me/model-keys）。
+func (r *ModelVirtualKeysResource) ListMyModelKeys(ctx context.Context, params *gen.ListMyModelKeysParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKeyList, error) {
+	resp, err := r.c.raw.ListMyModelKeysWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// Revoke 调用 revokeModelVirtualKey（POST /model-gateway/virtual-keys/{key}:revoke）。
+func (r *ModelVirtualKeysResource) Revoke(ctx context.Context, key gen.ModelVirtualKeyPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKey, error) {
+	resp, err := r.c.raw.RevokeModelVirtualKeyWithResponse(ctx, key, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// RevokeMyModelKey 调用 revokeMyModelKey（POST /me/model-keys/{key}:revoke）。
+func (r *ModelVirtualKeysResource) RevokeMyModelKey(ctx context.Context, key gen.ModelVirtualKeyPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKey, error) {
+	resp, err := r.c.raw.RevokeMyModelKeyWithResponse(ctx, key, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// RotateMyModelKey 调用 rotateMyModelKey（POST /me/model-keys/{key}:rotate）。
+func (r *ModelVirtualKeysResource) RotateMyModelKey(ctx context.Context, key gen.ModelVirtualKeyPath, body gen.RotateMyModelKeyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CreatedModelVirtualKey, error) {
+	resp, err := r.c.raw.RotateMyModelKeyWithResponse(ctx, key, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // PlansResource 是 Plans 命名空间的接口。
 type PlansResource struct{ c *Client }
 
@@ -3953,6 +4030,7 @@ var operationTable = map[string]struct {
 	"createModelProvider":                    {"POST", "/model-providers", true},
 	"createModelRouteGroup":                  {"POST", "/model-route-groups", true},
 	"createMyAPIToken":                       {"POST", "/me/api-tokens", false},
+	"createMyModelKey":                       {"POST", "/me/model-keys", false},
 	"createNativeAuthorization":              {"POST", "/auth/native/authorizations", false},
 	"createPlatformBrandAsset":               {"POST", "/platform/brand-assets", true},
 	"createPoolGrant":                        {"POST", "/pool-grants", true},
@@ -4097,8 +4175,10 @@ var operationTable = map[string]struct {
 	"listModelProviders":                     {"GET", "/model-providers", false},
 	"listModelRouteGroupRevisions":           {"GET", "/model-route-groups/{route_group}/revisions", false},
 	"listModelRouteGroups":                   {"GET", "/model-route-groups", false},
+	"listModelVirtualKeys":                   {"GET", "/model-gateway/virtual-keys", false},
 	"listMyAPITokens":                        {"GET", "/me/api-tokens", false},
 	"listMyLlmUsageRequests":                 {"GET", "/me/llm-usage/requests", false},
+	"listMyModelKeys":                        {"GET", "/me/model-keys", false},
 	"listMyNotifications":                    {"GET", "/me/notifications", false},
 	"listMySessions":                         {"GET", "/me/sessions", false},
 	"listPlans":                              {"GET", "/plans", false},
@@ -4160,9 +4240,12 @@ var operationTable = map[string]struct {
 	"retryInstance":                          {"POST", "/instances/{instance}:retry", true},
 	"revokeBreakGlassGrant":                  {"POST", "/break-glass-grants/{grant}:revoke", true},
 	"revokeInvitation":                       {"DELETE", "/tenants/{tenant}/invitations/{invitation}", true},
+	"revokeModelVirtualKey":                  {"POST", "/model-gateway/virtual-keys/{key}:revoke", true},
 	"revokeMyAPIToken":                       {"DELETE", "/me/api-tokens/{token}", true},
+	"revokeMyModelKey":                       {"POST", "/me/model-keys/{key}:revoke", true},
 	"revokeMySession":                        {"DELETE", "/me/sessions/{session}", true},
 	"revokeServiceAccountKey":                {"DELETE", "/service-accounts/{service_account}/keys/{key}", true},
+	"rotateMyModelKey":                       {"POST", "/me/model-keys/{key}:rotate", false},
 	"setCapabilityAssignment":                {"PUT", "/capability-assignments", true},
 	"setDefaultRuntime":                      {"POST", "/runtimes/{runtime_version}:set-default", true},
 	"setEgressPreset":                        {"PUT", "/egress-presets/{preset}", true},

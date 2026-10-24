@@ -62,7 +62,9 @@ func TestVercelSandboxTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": true}, bearer(w.super)), http.StatusOK, "")
-	t.Cleanup(func() { c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": false}, bearer(w.super)) })
+	t.Cleanup(func() {
+		c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": false}, bearer(w.super))
+	})
 
 	body := func(opts map[string]any) map[string]any {
 		return map[string]any{"name": "vercel", "type": "sandbox", "sandbox": map[string]any{
@@ -146,4 +148,3 @@ func TestVercelSandboxTarget(t *testing.T) {
 		t.Fatalf("the purge left the sandbox or its snapshots: %+v %v", f.Get(name), f.Snapshots(name))
 	}
 }
-

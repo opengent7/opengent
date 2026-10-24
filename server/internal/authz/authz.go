@@ -89,6 +89,8 @@ const (
 	ModelGatewayManage TenantAction = "model_gateway.manage"
 	// RouteGroupManage 维护与发布模型网关路由组（§5.5）。项目管理员只读已发布路由组待 §11 确认，确认前只开放租户管理员。
 	RouteGroupManage TenantAction = "model_route_group.manage"
+	// ModelVirtualKeyManage 是查看与吊销本租户全部模型网关虚拟 Key（P1）。
+	ModelVirtualKeyManage TenantAction = "model_virtual_key.manage"
 	// ModelUsageRead 查看全租户的 LLM 用量聚合（plan-model-gateway-plugins.md §5.5、§11 第 5 项）：租户管理员与审计员（只读）。
 	// 项目管理员按 ProjectReadModelUsage 看所管理项目的聚合；成员只经 /me 看自己的用量。费用随可见范围返回。
 	ModelUsageRead TenantAction = "model_usage.read"
@@ -132,6 +134,7 @@ var tenantRules = map[TenantAction]map[string]bool{
 	AgentManage:           {TenantAdmin: true},
 	ModelGatewayManage:    {TenantAdmin: true},
 	RouteGroupManage:      {TenantAdmin: true},
+	ModelVirtualKeyManage: {TenantAdmin: true},
 	ModelUsageRead:        {TenantAdmin: true, Auditor: true},
 	CustomImageManage:     {TenantAdmin: true},
 	CustomImageApprove:    {TenantAdmin: true},

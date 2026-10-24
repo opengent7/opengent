@@ -198,6 +198,11 @@ export const STATUS_STYLES = {
     LOW: { tone: "info", icon: InfoIcon },
     UNKNOWN: { tone: "neutral", icon: CircleDashedIcon },
   },
+  modelVirtualKey: {
+    active: { tone: "success", icon: CircleCheckIcon },
+    expired: { tone: "neutral", icon: CircleMinusIcon },
+    revoked: { tone: "neutral", icon: CircleXIcon },
+  },
   operation: {
     pending: { tone: "progress", icon: LoaderCircleIcon },
     running: { tone: "progress", icon: LoaderCircleIcon },

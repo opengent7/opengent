@@ -49,13 +49,17 @@ type UsageSink interface {
 // ModelRequestEvent 是一次模型请求的终态元数据。只有归属、状态、耗时与字节数：不含请求 / 响应正文、任何请求头的值与
 // 完整路径（ProtocolPath 只是路径类别）。
 type ModelRequestEvent struct {
-	RequestID   string
-	TenantID    string
-	ProjectID   string
-	UserID      string
-	InstanceID  string
-	TargetScope string
-	ProviderID  string
+	RequestID string
+	TenantID  string
+	ProjectID string
+	UserID    string
+	// InstanceID 是实例证书的实例；虚拟 Key 调用没有绑定实例时为空。
+	InstanceID string
+	// CallerKind 为 instance（默认，空值同此）或 virtual_key；VirtualKeyID 是虚拟 Key 调用的 Key。
+	CallerKind   string
+	VirtualKeyID string
+	TargetScope  string
+	ProviderID   string
 	// Status 与 ErrorClass 取 domain.LLMStatus* / domain.LLMError*。
 	Status       string
 	ErrorClass   string
@@ -332,6 +336,7 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 		e.ProviderID = g.ProviderID
 	}
 	e.Price, e.FinalAttempt = g.Price, g.FinalAttempt
+	e.CallerKind, e.VirtualKeyID = g.CallerKind, g.VirtualKeyID
 	e.ClientProtocol = g.ClientProtocol
 	if !m.firstByte.IsZero() {
 		e.FirstByteMS, e.HasFirstByte = max(m.firstByte.Sub(m.start).Milliseconds(), 0), true

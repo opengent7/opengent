@@ -50,7 +50,8 @@
     "appearance": "Appearance",
     "timeZone": "Time zone",
     "changePassword": "Change password",
-    "apiTokens": "API Token"
+    "apiTokens": "API Token",
+    "modelKeys": "Model API keys"
   },
   "timeZone": {
     "title": "Personal time zone",

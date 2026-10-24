@@ -25,6 +25,9 @@ x-platform-env: &platform-env
   OPENGENT_MODEL_GATEWAY__ENABLED: ${OPENGENT_MODEL_GATEWAY__ENABLED:-false}
   # 控制面把超过该时长仍未结束的模型网关尝目标记为 unknown（默认 1 小时，最短 5 分钟）。
   OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER: ${OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER:-1h}
+  # 实例外调用方（模型 API Key，P1）的推理入口，例如 https://models.example.com（该主机需解析到 Gateway 的 HTTP 端口）；
+  # 为空时不提供，成员也不能签发模型 API Key。需要开启模型网关。
+  OPENGENT_MODEL_GATEWAY__PUBLIC_URL: ${OPENGENT_MODEL_GATEWAY__PUBLIC_URL:-}
 
 services:
   postgres:

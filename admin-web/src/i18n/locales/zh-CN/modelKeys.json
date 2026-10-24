@@ -1,0 +1,80 @@
+{
+  "title": "模型 API Key",
+  "description": "在实例之外（本地客户端、脚本、CI）经模型网关调用租户已发布的模型。用量记在你和所选项目名下；Key 只在创建时显示一次。",
+  "tenantTitle": "模型 API Key",
+  "tenantDescription": "成员与服务账号为实例外调用签发的模型 API Key。可以吊销，看不到 Key 本身。",
+  "tenantPolicyOff": "本租户当前未开启模型 API Key（租户设置 → 安全策略），已签发的 Key 都会被拒绝。",
+  "create": "创建模型 API Key",
+  "createDescription": "Key 只显示一次，请在关闭前复制保存。",
+  "revoked": "Key 已吊销",
+  "rotated": "Key 已轮换",
+  "neverUsed": "从未使用",
+  "unnamed": "未命名",
+  "allModels": "全部模型",
+  "allProjects": "全部项目",
+  "selectProject": "选择项目",
+  "noProjects": "没有可用的项目",
+  "projectsLoading": "正在加载项目…",
+  "projectHelp": "只能选择你所在、未归档的项目；请求按该项目可用的路由组解析。",
+  "ttlHelp": "1 至 {max} 天，到期后自动失效。",
+  "patternsHelp": "可选。只允许匹配这些模式的模型名（例如 claude-*），多个用逗号或空格分隔；留空表示该项目可用的全部模型。",
+  "fields": {
+    "tenant": "租户",
+    "name": "名称",
+    "project": "项目",
+    "member": "成员",
+    "token": "Key",
+    "modelPatterns": "模型限制",
+    "status": "状态",
+    "ttlDays": "有效期（天）",
+    "expiresAt": "过期时间",
+    "lastUsed": "最近使用"
+  },
+  "endpoints": {
+    "anthropic": "Anthropic Messages 地址",
+    "anthropicHelp": "例如 Claude Code 的 ANTHROPIC_BASE_URL（Key 写入 ANTHROPIC_AUTH_TOKEN）。",
+    "responses": "OpenAI Responses 地址",
+    "responsesHelp": "例如 Codex 的 base_url（Key 写入 OPENAI_API_KEY）。",
+    "chat": "OpenAI Chat Completions 地址",
+    "chatHelp": "OpenAI 兼容客户端的 Base URL。"
+  },
+  "once": {
+    "title": "保存模型 API Key",
+    "warning": "请立即复制此 Key，关闭后将无法再次查看。在客户端中以 Authorization: Bearer 或 x-api-key 使用。",
+    "copyFailed": "复制失败，请选中后手动复制。"
+  },
+  "unavailable": {
+    "title": "暂时不能创建",
+    "policy": "本租户未开启模型 API Key，请联系租户管理员在租户设置的安全策略中开启。",
+    "gateway": "本平台未开放实例外的模型网关入口，请联系平台管理员。"
+  },
+  "validation": {
+    "project": "请选择项目。",
+    "name": "名称最多 100 个字符。",
+    "ttl": "请输入 1 至 {max} 之间的整数天数。"
+  },
+  "empty": {
+    "title": "暂无模型 API Key",
+    "description": "创建 Key 供本地客户端或脚本调用租户的模型。",
+    "tenantTitle": "暂无模型 API Key",
+    "tenantDescription": "成员与服务账号签发 Key 后会显示在这里。"
+  },
+  "rotate": {
+    "action": "轮换",
+    "title": "轮换模型 API Key",
+    "description": "确认轮换 {name}？将生成新的 Key，旧 Key 立即失效，使用旧 Key 的客户端需要更新。"
+  },
+  "revoke": {
+    "action": "吊销",
+    "title": "吊销模型 API Key",
+    "description": "确认吊销 {name}？使用此 Key 的客户端将立即无法调用模型。",
+    "adminDescription": "确认吊销 {member} 的 {name}？使用此 Key 的客户端将立即无法调用模型。"
+  },
+  "revokedReasons": {
+    "owner": "本人吊销",
+    "tenant_admin": "管理员吊销",
+    "project_member_removed": "已移出项目",
+    "member_disabled": "成员已停用",
+    "project_archived": "项目已归档"
+  }
+}

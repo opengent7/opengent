@@ -175,5 +175,10 @@
     "MEDIUM": "Medium",
     "LOW": "Low",
     "UNKNOWN": "Unknown"
+  },
+  "modelVirtualKey": {
+    "active": "Active",
+    "expired": "Expired",
+    "revoked": "Revoked"
   }
 }

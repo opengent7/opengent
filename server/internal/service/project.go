@@ -341,16 +341,20 @@ func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string)
 			return err
 		}
 		// 归档后不能新建实例，已有实例转 Stopped（需求文档 §6.8.5）。
-		stopped := 0
+		stopped, keys := 0, 0
 		if next == domain.ProjectArchived {
 			if stopped, err = s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: p.TenantID, ProjectID: p.ID},
 				lifecycle.Actor{UserID: currentUserID(ctx)}); err != nil {
 				return err
 			}
+			// 项目的模型网关虚拟 Key 全部吊销（恢复项目不会恢复它们）。
+			if keys, err = RevokeModelVirtualKeysFor(ctx, q, p.TenantID, p.ID, "", domain.VirtualKeyRevokedProjectArchive, currentUserID(ctx)); err != nil {
+				return err
+			}
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: op + "Project", ResourceType: "project", ResourceID: p.ID,
-			Params: map[string]any{"from": p.Status, "to": next, "instances_stopping": stopped},
+			Params: map[string]any{"from": p.Status, "to": next, "instances_stopping": stopped, "model_keys_revoked": keys},
 		})
 	})
 	return out, err
@@ -472,9 +476,14 @@ func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID str
 		if err != nil {
 			return err
 		}
+		// 该成员在该项目中的模型网关虚拟 Key 一并吊销（plan-model-gateway-plugins.md §5.3）。
+		keys, err := RevokeModelVirtualKeysFor(ctx, q, p.TenantID, p.ID, userID, domain.VirtualKeyRevokedProjectRemoval, currentUserID(ctx))
+		if err != nil {
+			return err
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "removeProjectMember", ResourceType: "project", ResourceID: p.ID,
-			Params: map[string]any{"user_id": userID, "instances_stopping": stopped},
+			Params: map[string]any{"user_id": userID, "instances_stopping": stopped, "model_keys_revoked": keys},
 		})
 	})
 }

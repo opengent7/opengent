@@ -61,11 +61,12 @@ func TestCanTenantMatrix(t *testing.T) {
 		AgentManage:           {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		// 模型网关（plan-model-gateway-plugins.md §5.5、§11 第 5、7 项）：审计员不能管理凭据，只读全租户 LLM 用量聚合；
 		// 估算费用随可见范围返回（产品负责人 2026-10-22），不再单独授权。
-		ModelGatewayManage: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
-		RouteGroupManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
-		ModelUsageRead:     {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": allow, "outsider": notFound},
-		TenantChangeStatus: {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
-		TenantSetPlan:      {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
+		ModelGatewayManage:    {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		RouteGroupManage:      {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		ModelVirtualKeyManage: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		ModelUsageRead:        {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": allow, "outsider": notFound},
+		TenantChangeStatus:    {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
+		TenantSetPlan:         {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
 	}
 	for action, row := range want {
 		for name, exp := range row {

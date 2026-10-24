@@ -457,7 +457,9 @@ func TestDaytonaConformance(t *testing.T) {
 	if err := driver.Ensure(ctx, target, req); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = driver.Delete(context.Background(), target, provider.DeleteRequest{Instance: req.Instance}) })
+	t.Cleanup(func() {
+		_ = driver.Delete(context.Background(), target, provider.DeleteRequest{Instance: req.Instance})
+	})
 	out, err := eh.ExecAsAgent(ctx, req.Instance, `awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf`)
 	if ns := strings.TrimSpace(out); err == nil && ns != "" {
 		results, err := providertest.CheckEgress(ctx, eh, req.Instance, []providertest.EgressProbe{{Name: "dns via the sandbox resolver", Kind: egressprobe.KindDNS, Host: ns, Port: 53}})

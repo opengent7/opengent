@@ -29,7 +29,7 @@ func TestRLSLLMAttempts(t *testing.T) {
 	}
 	start := func(scope Scope, tenantID string) error {
 		return s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-			return q.StartLLMAttempt(ctx, sqlc.StartLLMAttemptParams{
+			return q.StartLLMAttempt(ctx, sqlc.StartLLMAttemptParams{CallerKind: "instance",
 				AttemptID: ids.New(ids.LLMAttempt), TenantID: tenantID, RequestID: ids.New(ids.ModelRequest), AttemptNo: 1,
 				ProjectID: "prj_x", UserID: user, InstanceID: "ins_x", TargetScope: "tenant", RouteGroupID: "mrg_x",
 				RevisionID: "mrr_x", ProviderID: "mgw_x", AccountID: "mga_x", RequestedModel: "m",

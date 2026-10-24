@@ -56,7 +56,8 @@ var (
 // StartAttempt 实现 gateway.AttemptRecorder：在尝试所属租户的作用域内写入一条 dispatching 记录（调用上游之前）。外部连接的
 // 尝试没有 OpenGent 账户，account_id 写为空字符串。
 func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttempt) error {
-	if a.TenantID == "" || a.ProjectID == "" || a.UserID == "" || a.InstanceID == "" || a.RequestID == "" || a.AttemptID == "" ||
+	callerKind, ok := llmCallerKind(a.CallerKind, a.InstanceID, a.VirtualKeyID)
+	if !ok || a.TenantID == "" || a.ProjectID == "" || a.UserID == "" || a.RequestID == "" || a.AttemptID == "" ||
 		a.RouteGroupID == "" || a.RevisionID == "" || a.ProviderID == "" || a.RequestedModel == "" ||
 		a.AttemptNo < 1 || a.AttemptNo > math.MaxInt32 || a.StartedAt.IsZero() ||
 		(a.TargetScope != domain.LLMTargetTenant && a.TargetScope != domain.LLMTargetPlatform) {
@@ -65,7 +66,8 @@ func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttem
 	err := s.store.WithScope(ctx, store.Scope{TenantID: a.TenantID}, func(q *sqlc.Queries) error {
 		return q.StartLLMAttempt(ctx, sqlc.StartLLMAttemptParams{
 			AttemptID: a.AttemptID, TenantID: a.TenantID, RequestID: a.RequestID, AttemptNo: int32(a.AttemptNo), //nolint:gosec // 上面已校验 1..MaxInt32
-			ProjectID: a.ProjectID, UserID: a.UserID, InstanceID: a.InstanceID, TargetScope: a.TargetScope,
+			ProjectID: a.ProjectID, UserID: a.UserID, InstanceID: a.InstanceID, CallerKind: callerKind,
+			VirtualKeyID: optText(a.VirtualKeyID), TargetScope: a.TargetScope,
 			RouteGroupID: a.RouteGroupID, RevisionID: a.RevisionID, ProviderID: a.ProviderID, AccountID: a.AccountID,
 			RequestedModel: a.RequestedModel, StartedAt: ts(a.StartedAt.UTC()),
 		})
@@ -107,6 +109,18 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 	return err
 }
 
+// llmCallerKind 校验账本的调用方：实例调用（caller_kind 为空或 instance）必须有实例、不能有虚拟 Key；虚拟 Key 调用必须有
+// Key（实例可选，没有绑定时为空字符串）。
+func llmCallerKind(kind, instanceID, virtualKeyID string) (string, bool) {
+	switch kind {
+	case "", domain.LLMCallerInstance:
+		return domain.LLMCallerInstance, instanceID != "" && virtualKeyID == ""
+	case domain.LLMCallerVirtualKey:
+		return kind, virtualKeyID != ""
+	}
+	return "", false
+}
+
 // MarkUnknownAttempts 把各租户开始早于 now - attempt_unknown_after 仍为 dispatching 的尝试标为 unknown（崩溃恢复，
 // plan §5.4：无法确认结果的尝试待对账，不自动重放），返回标记的条数。由用量汇总的 River 周期任务执行（启动时也执行一次）。
 func (s *LLMUsageService) MarkUnknownAttempts(ctx context.Context, now time.Time) (int64, error) {
@@ -138,7 +152,8 @@ func (s *LLMUsageService) MarkUnknownAttempts(ctx context.Context, now time.Time
 
 // RecordModelRequest 实现 gateway.UsageSink：在事件所属租户的作用域内追加一条终态事件。
 func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.ModelRequestEvent) error {
-	if e.TenantID == "" || e.ProjectID == "" || e.UserID == "" || e.InstanceID == "" || e.RequestID == "" {
+	callerKind, ok := llmCallerKind(e.CallerKind, e.InstanceID, e.VirtualKeyID)
+	if !ok || e.TenantID == "" || e.ProjectID == "" || e.UserID == "" || e.RequestID == "" {
 		return errors.New("model request event without attribution")
 	}
 	if err := domain.ValidateLLMRequest(e.Status, e.ErrorClass, e.Method, e.ProtocolPath, e.TargetScope, e.StatusCode); err != nil {
@@ -180,7 +195,8 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 		}
 		return q.InsertModelRequest(ctx, sqlc.InsertModelRequestParams{
 			RequestID: e.RequestID, AttemptID: optText(attemptID), TenantID: e.TenantID, ProjectID: e.ProjectID, UserID: e.UserID,
-			InstanceID: e.InstanceID, TargetScope: e.TargetScope, ProviderID: optText(e.ProviderID),
+			InstanceID: e.InstanceID, CallerKind: callerKind, VirtualKeyID: optText(e.VirtualKeyID),
+			TargetScope: e.TargetScope, ProviderID: optText(e.ProviderID),
 			RouteGroupID: optText(e.RouteGroupID), RevisionID: optText(e.RevisionID), AccountID: optText(e.AccountID),
 			RequestedModel: optText(e.RequestedModel), ServedModel: optText(e.ServedModel),
 			BackendRequestID: optText(e.BackendRequestID), InputTokens: tokens(e.InputTokens),

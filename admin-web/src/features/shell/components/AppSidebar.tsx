@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
-import { KeyIcon, ShieldIcon } from "lucide-react";
+import { BotIcon, KeyIcon, ShieldIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -187,6 +187,16 @@ function AccountNav() {
             >
               <KeyIcon />
               <span>{t("userMenu.apiTokens")}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              tooltip={t("userMenu.modelKeys")}
+              isActive={pathname === "/account/model-keys"}
+              render={<Link to="/account/model-keys" />}
+            >
+              <BotIcon />
+              <span>{t("userMenu.modelKeys")}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

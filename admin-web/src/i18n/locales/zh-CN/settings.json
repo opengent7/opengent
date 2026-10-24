@@ -115,7 +115,12 @@
     "mcpEndpoint": "允许把实例作为 MCP 端点",
     "mcpEndpointHelp": "开启后，成员可以在客户端为自己的实例生成 MCP 连接，供外部 Agent 调用（只有实例所有者本人，需要个人 API Token）。实例重启后生效；关闭后立即拒绝外部连接。更改会通过站内信和邮件通知租户全体成员。",
     "instanceModelGateway": "实例经模型网关使用模型",
-    "instanceModelGatewayHelp": "开启后，实例内的 Claude Code、Codex 与 Qwen Code 只使用本租户已发布、允许实例所在项目使用的路由组（模型列表为路由组的模型名，实例内只有占位凭据）；没有可用路由组的 Agent 不下发模型，并提示管理员发布路由组。部署或 Runtime 不支持模型网关时同样不下发模型。实例重启后生效。"
+    "instanceModelGatewayHelp": "开启后，实例内的 Claude Code、Codex 与 Qwen Code 只使用本租户已发布、允许实例所在项目使用的路由组（模型列表为路由组的模型名，实例内只有占位凭据）；没有可用路由组的 Agent 不下发模型，并提示管理员发布路由组。部署或 Runtime 不支持模型网关时同样不下发模型。实例重启后生效。",
+    "modelVirtualKeys": "允许签发模型 API Key（虚拟 Key）",
+    "modelVirtualKeysHelp": "开启后，成员与服务账号可以为自己所在的项目签发模型 API Key，在实例之外（本地客户端、脚本、CI）经模型网关调用本租户已发布的路由组，用量记在本人与项目名下。关闭后不能签发与轮换，已签发的 Key 立即被拒绝（重新开启后恢复）。",
+    "modelVirtualKeyMaxTTL": "模型 API Key 最长有效期（天）",
+    "modelVirtualKeyMaxTTLHelp": "签发与轮换时可选的最长有效期（1–365 天），默认 30 天且不超过此值；只约束之后的签发与轮换。",
+    "modelVirtualKeyMaxTTLInvalid": "请输入 1 至 365 之间的整数天数。"
   },
   "plan": {
     "title": "套餐与用量",

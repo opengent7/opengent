@@ -605,6 +605,7 @@ type LlmAttempt struct {
 	FinishedAt     pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	VirtualKeyID   pgtype.Text
 }
 
 type LlmUsageEvent struct {
@@ -856,6 +857,38 @@ type ModelRouteRevision struct {
 	PublishedAt      pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+}
+
+type ModelVirtualKey struct {
+	ID            string
+	TenantID      string
+	UserID        string
+	ProjectID     string
+	InstanceID    pgtype.Text
+	Name          string
+	RouteGroupIds []string
+	ModelPatterns []string
+	SecretHash    string
+	Last4         string
+	ExpiresAt     pgtype.Timestamptz
+	RevokedAt     pgtype.Timestamptz
+	RevokedReason pgtype.Text
+	RevokedBy     pgtype.Text
+	RotatedAt     pgtype.Timestamptz
+	LastUsedAt    pgtype.Timestamptz
+	CreatedBy     pgtype.Text
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type ModelVirtualKeyEvent struct {
+	ID           string
+	TenantID     string
+	VirtualKeyID string
+	Action       string
+	ActorID      pgtype.Text
+	Reason       string
+	CreatedAt    pgtype.Timestamptz
 }
 
 type NativeAuthCode struct {

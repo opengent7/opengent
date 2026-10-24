@@ -56,6 +56,8 @@ var credentialResponseOperations = map[string]bool{
 	"CreateMcpConnection":       true, // returns a one-time MCP connection assertion
 	"OpenInstancePreview":       true, // returns a preview URL carrying a one-time gateway ticket
 	"OpenInstanceIde":           true, // returns an IDE preview URL carrying a one-time gateway ticket
+	"CreateMyModelKey":          true, // returns a model gateway virtual key only at issuance
+	"RotateMyModelKey":          true, // returns the rotated virtual key only once
 }
 
 func idempotencyWrites(store IdempotencyStore, logger *slog.Logger, ops map[string]operation,

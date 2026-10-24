@@ -143,6 +143,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ $mg.enabled | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER
   value: {{ $mg.attemptUnknownAfter | toString | quote }}
+{{- if $mg.publicURL }}
+{{- if not $mg.enabled }}
+{{- fail "modelGateway.publicURL requires modelGateway.enabled" }}
+{{- end }}
+- name: OPENGENT_MODEL_GATEWAY__PUBLIC_URL
+  value: {{ $mg.publicURL | quote }}
+{{- end }}
 {{- if and .full $mg.enabled }}
 - name: OPENGENT_MODEL_GATEWAY__MAX_REQUEST_BYTES
   value: {{ $mg.maxRequestBytes | int64 | toString | quote }}

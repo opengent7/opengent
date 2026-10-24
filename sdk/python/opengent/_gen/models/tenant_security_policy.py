@@ -45,6 +45,9 @@ class TenantSecurityPolicy:
                 OpenAI Responses，Qwen Code 为 OpenAI Chat）判断：实例所在项目有可用的已发布路由组时，该 Agent 改走模型网关（模型
                 列表为这些路由组的模型名，实例内只有占位凭据），没有可用路由组时不下发模型并写 `instance.warning`（`code=no_model_route`）。
                 部署未开启模型网关或 Runtime 不支持时同样不下发模型；不会回退到模型供应商，也不会解密其 Key。运行中的实例重启后生效。
+            allow_model_virtual_keys (Union[Unset, bool]): 是否允许成员与服务账号签发模型网关虚拟 Key（P1，实例外调用方），默认 false；省略时保持当前值。关闭时不能签发与轮换，
+                已签发的 Key 在网关被拒绝（保留，重新开启后恢复，过期与吊销的除外）。
+            model_virtual_key_max_ttl_days (Union[Unset, int]): 虚拟 Key 有效期的上限（天），默认 90；省略时保持当前值。只约束之后的签发与轮换。
      """
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
@@ -53,6 +56,8 @@ class TenantSecurityPolicy:
     break_glass_approval: Union[Unset, TenantSecurityPolicyBreakGlassApproval] = UNSET
     allow_mcp_endpoint: Union[Unset, bool] = UNSET
     instance_model_gateway: Union[Unset, bool] = UNSET
+    allow_model_virtual_keys: Union[Unset, bool] = UNSET
+    model_virtual_key_max_ttl_days: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -75,6 +80,10 @@ class TenantSecurityPolicy:
 
         instance_model_gateway = self.instance_model_gateway
 
+        allow_model_virtual_keys = self.allow_model_virtual_keys
+
+        model_virtual_key_max_ttl_days = self.model_virtual_key_max_ttl_days
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -90,6 +99,10 @@ class TenantSecurityPolicy:
             field_dict["allow_mcp_endpoint"] = allow_mcp_endpoint
         if instance_model_gateway is not UNSET:
             field_dict["instance_model_gateway"] = instance_model_gateway
+        if allow_model_virtual_keys is not UNSET:
+            field_dict["allow_model_virtual_keys"] = allow_model_virtual_keys
+        if model_virtual_key_max_ttl_days is not UNSET:
+            field_dict["model_virtual_key_max_ttl_days"] = model_virtual_key_max_ttl_days
 
         return field_dict
 
@@ -121,6 +134,10 @@ class TenantSecurityPolicy:
 
         instance_model_gateway = d.pop("instance_model_gateway", UNSET)
 
+        allow_model_virtual_keys = d.pop("allow_model_virtual_keys", UNSET)
+
+        model_virtual_key_max_ttl_days = d.pop("model_virtual_key_max_ttl_days", UNSET)
+
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
@@ -128,6 +145,8 @@ class TenantSecurityPolicy:
             break_glass_approval=break_glass_approval,
             allow_mcp_endpoint=allow_mcp_endpoint,
             instance_model_gateway=instance_model_gateway,
+            allow_model_virtual_keys=allow_model_virtual_keys,
+            model_virtual_key_max_ttl_days=model_virtual_key_max_ttl_days,
         )
 
 

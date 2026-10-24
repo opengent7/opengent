@@ -415,6 +415,103 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/me/model-keys": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 我的模型 API Key（虚拟 Key）
+     * @description 调用者本人在当前租户的模型网关虚拟 Key（P1，实例外调用方，plan-model-gateway-plugins.md §5.3），新的在前，游标分页；
+     *     包含已吊销与已过期的 Key（`status`）。不返回令牌与哈希，只有末 4 位。响应带本租户的签发策略与推理入口地址。
+     *     任何租户成员与服务账号都可以调用。错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+     */
+    get: operations["listMyModelKeys"];
+    put?: never;
+    /**
+     * 签发模型 API Key（虚拟 Key）
+     * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+     *     为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
+     *     路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
+     *     - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+     *     - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+     *     - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+     *     - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+     *     - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+     *     - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+     *     - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+     *     - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+     *     写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
+     *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
+     */
+    post: operations["createMyModelKey"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/me/model-keys/{key}:rotate": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        key: components["parameters"]["ModelVirtualKeyPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 轮换模型 API Key
+     * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+     *     为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
+     *     与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+     *     写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
+     *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+     */
+    post: operations["rotateMyModelKey"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/me/model-keys/{key}:revoke": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        key: components["parameters"]["ModelVirtualKeyPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 吊销模型 API Key
+     * @description 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
+     *     Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
+     *     错误码：`NOT_FOUND`。
+     */
+    post: operations["revokeMyModelKey"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/service-accounts": {
     parameters: {
       query?: never;
@@ -4184,6 +4281,57 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/virtual-keys": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 本租户的模型 API Key（虚拟 Key）
+     * @description 租户管理员。本租户全部成员与服务账号的虚拟 Key（新的在前，游标分页），可按项目与成员筛选；不返回令牌与哈希。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listModelVirtualKeys"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/virtual-keys/{key}:revoke": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        key: components["parameters"]["ModelVirtualKeyPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 吊销成员的模型 API Key
+     * @description 租户管理员吊销本租户的任一虚拟 Key，提交后网关的下一个请求即拒绝。幂等。其他租户的 Key 返回 `NOT_FOUND`。
+     *     写审计 `revokeModelVirtualKey`（参数带成员、项目与 `changed`）与 Key 事件 `revoke`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    post: operations["revokeModelVirtualKey"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/platform/model-gateway/plugins": {
     parameters: {
       query?: never;
@@ -6988,6 +7136,13 @@ export interface components {
        *     部署未开启模型网关或 Runtime 不支持时同样不下发模型；不会回退到模型供应商，也不会解密其 Key。运行中的实例重启后生效。
        */
       instance_model_gateway?: boolean;
+      /**
+       * @description 是否允许成员与服务账号签发模型网关虚拟 Key（P1，实例外调用方），默认 false；省略时保持当前值。关闭时不能签发与轮换，
+       *     已签发的 Key 在网关被拒绝（保留，重新开启后恢复，过期与吊销的除外）。
+       */
+      allow_model_virtual_keys?: boolean;
+      /** @description 虚拟 Key 有效期的上限（天），默认 90；省略时保持当前值。只约束之后的签发与轮换。 */
+      model_virtual_key_max_ttl_days?: number;
     };
     BrandAssetUpload: {
       /** @enum {string} */
@@ -9136,6 +9291,88 @@ export interface components {
       /** Format: date-time */
       created_at: string;
     };
+    /** @description 模型网关虚拟 Key（P1）。不含令牌与哈希。 */
+    ModelVirtualKey: {
+      /** @description Key ID（`mvk_` 前缀），也是令牌 `ogvk.<id>.<secret>` 的中间一段；只用于定位，不是凭据 */
+      id: string;
+      name: string;
+      project_id: string;
+      project_name: string;
+      /** @description 所属成员或服务账号（`sa_`） */
+      user_id: string;
+      user_email?: string;
+      user_name?: string;
+      /** @description 绑定的实例；实例删除后 Key 失效 */
+      instance_id?: string;
+      /** @description 允许的路由组；空为不限制 */
+      route_group_ids: string[];
+      /** @description 允许的模型名模式（`path.Match` 语法）；空为不限制 */
+      model_patterns: string[];
+      /** @description 令牌末 4 位 */
+      last4: string;
+      /** @enum {string} */
+      status: "active" | "expired" | "revoked";
+      /** Format: date-time */
+      expires_at: string;
+      /** Format: date-time */
+      revoked_at?: string;
+      /** @enum {string} */
+      revoked_reason?:
+        | "owner"
+        | "tenant_admin"
+        | "project_member_removed"
+        | "member_disabled"
+        | "project_archived";
+      /** Format: date-time */
+      rotated_at?: string;
+      /**
+       * Format: date-time
+       * @description 最近一次认证通过的时间（异步写入，约每分钟最多更新一次）
+       */
+      last_used_at?: string;
+      /** Format: date-time */
+      created_at: string;
+    };
+    CreatedModelVirtualKey: components["schemas"]["ModelVirtualKey"] & {
+      /** @description 令牌 `ogvk.<id>.<secret>`（只在签发与轮换的响应中返回一次） */
+      token: string;
+      endpoints?: components["schemas"]["ModelGatewayEndpoints"];
+    };
+    /** @description 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL */
+    ModelGatewayEndpoints: {
+      /** @description Anthropic Messages（例如 Claude Code 的 `ANTHROPIC_BASE_URL`） */
+      anthropic: string;
+      /** @description OpenAI Chat Completions 的 Base URL */
+      chat: string;
+      /** @description OpenAI Responses 的 Base URL（例如 Codex） */
+      responses: string;
+    };
+    ModelVirtualKeyPolicy: {
+      /** @description 租户安全策略 `allow_model_virtual_keys` */
+      enabled: boolean;
+      max_ttl_days: number;
+      default_ttl_days: number;
+      /** @description 部署是否开放了实例外推理入口（`model_gateway.enabled` 且配置了 `model_gateway.public_url`） */
+      gateway_available: boolean;
+      endpoints?: components["schemas"]["ModelGatewayEndpoints"];
+    };
+    ModelVirtualKeyList: {
+      items: components["schemas"]["ModelVirtualKey"][];
+      next_page_token?: string;
+      policy: components["schemas"]["ModelVirtualKeyPolicy"];
+    };
+    CreateModelVirtualKeyRequest: {
+      project_id: string;
+      name?: string;
+      /** @description 有效期（天）；省略时为 30 天与策略上限中的较小者 */
+      ttl_days?: number;
+      instance_id?: string;
+      route_group_ids?: string[];
+      model_patterns?: string[];
+    };
+    RotateModelVirtualKeyRequest: {
+      ttl_days?: number;
+    };
     CreateApiTokenRequest: {
       name: string;
       scopes: ("read" | "write")[];
@@ -10888,6 +11125,7 @@ export interface components {
     PageSize: number;
     /** @description 上一页响应中的 `next_page_token` */
     PageToken: string;
+    ModelVirtualKeyPath: string;
     /** @description 供应商配置或外部连接 ID */
     ModelGatewayProviderPath: string;
     /** @description 模型网关插件 ID（`mgp_`） */
@@ -11785,6 +12023,183 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listMyModelKeys: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 本人的虚拟 Key */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mvk_01jbz3k6x8q2w5e7r9t1y3u5i7",
+           *           "name": "laptop",
+           *           "project_id": "prj_01jabcdefghjkmnpqrstvwxyz0",
+           *           "project_name": "web",
+           *           "user_id": "usr_01jabcdefghjkmnpqrstvwxyz1",
+           *           "user_email": "alice@example.com",
+           *           "user_name": "Alice",
+           *           "route_group_ids": [],
+           *           "model_patterns": [
+           *             "claude-*"
+           *           ],
+           *           "last4": "k3mP",
+           *           "status": "active",
+           *           "expires_at": "2026-11-23T08:00:00Z",
+           *           "created_at": "2026-10-24T08:00:00Z"
+           *         }
+           *       ],
+           *       "policy": {
+           *         "enabled": true,
+           *         "max_ttl_days": 90,
+           *         "default_ttl_days": 30,
+           *         "gateway_available": true,
+           *         "endpoints": {
+           *           "anthropic": "https://models.example.com/m/anthropic",
+           *           "chat": "https://models.example.com/m/chat/v1",
+           *           "responses": "https://models.example.com/m/responses/v1"
+           *         }
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["ModelVirtualKeyList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createMyModelKey: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "project_id": "prj_01jabcdefghjkmnpqrstvwxyz0",
+         *       "name": "laptop",
+         *       "ttl_days": 30,
+         *       "model_patterns": [
+         *         "claude-*"
+         *       ]
+         *     }
+         */
+        "application/json": components["schemas"]["CreateModelVirtualKeyRequest"];
+      };
+    };
+    responses: {
+      /** @description 已签发（`token` 只在本响应中返回） */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CreatedModelVirtualKey"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  rotateMyModelKey: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        key: components["parameters"]["ModelVirtualKeyPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "ttl_days": 30
+         *     }
+         */
+        "application/json": components["schemas"]["RotateModelVirtualKeyRequest"];
+      };
+    };
+    responses: {
+      /** @description 已轮换（新的 `token` 只在本响应中返回） */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CreatedModelVirtualKey"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  revokeMyModelKey: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        key: components["parameters"]["ModelVirtualKeyPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 吊销后的 Key */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelVirtualKey"];
+        };
       };
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
@@ -19829,6 +20244,68 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ModelGatewayTenantPlugin"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listModelVirtualKeys: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+        project_id?: string;
+        user_id?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 虚拟 Key 列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelVirtualKeyList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  revokeModelVirtualKey: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        key: components["parameters"]["ModelVirtualKeyPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 吊销后的 Key */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelVirtualKey"];
         };
       };
       401: components["responses"]["Error"];

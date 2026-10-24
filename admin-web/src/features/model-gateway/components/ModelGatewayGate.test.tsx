@@ -77,6 +77,7 @@ describe("model gateway role gating", () => {
       "/t/$tenantSlug/config/model-gateway",
       "/t/$tenantSlug/config/route-groups",
       "/t/$tenantSlug/config/model-gateway-plugins",
+      "/t/$tenantSlug/config/model-virtual-keys",
     ]);
   });
 

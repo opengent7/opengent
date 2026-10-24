@@ -89,7 +89,7 @@ const (
 	// PoolGrant 是平台资源池机器的分配（M6 R）。
 	PoolGrant Kind = "pgr"
 	// 模型网关（M6 L 阶段 1，plan-model-gateway-plugins.md §5）：自有供应商配置或外部连接、账户、模型目录条目、
-	// 路由组、路由组成员与路由组发布版本。虚拟 Key 的 mvk_ 在引入对应表时再登记。
+	// 路由组、路由组成员与路由组发布版本。
 	ModelGatewayProvider Kind = "mgw"
 	ModelGatewayAccount  Kind = "mga"
 	ModelCatalogEntry    Kind = "mce"
@@ -98,6 +98,10 @@ const (
 	ModelRouteRevision   Kind = "mrr"
 	// ModelGatewayPlugin 是模型网关插件目录中的一个插件（plan §6.1；平台级，ID 在迁移中固定，见 domain.GatewayPluginIDs）。
 	ModelGatewayPlugin Kind = "mgp"
+	// ModelVirtualKey 是实例外调用方的模型网关虚拟 Key（plan §5.3，P1）：ID 是令牌 ogvk.<id>.<secret> 中非秘密的定位值；
+	// ModelVirtualKeyEvent 是它的签发、轮换、吊销与拒绝事件（只追加）。
+	ModelVirtualKey      Kind = "mvk"
+	ModelVirtualKeyEvent Kind = "mve"
 	// 自定义镜像（PRD §9.6，D-081）：镜像定义、构建与平台仓库的机器人凭据。修订以（镜像，修订号）标识，没有单独的 ID。
 	CustomImage             Kind = "cim"
 	CustomImageBuild        Kind = "cib"
@@ -116,7 +120,7 @@ var prefixes = map[Kind]bool{
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, ModelRequest: true, LLMUsageHourly: true, LLMAttempt: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
 	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
-	ModelRouteRevision: true, ModelGatewayPlugin: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
+	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

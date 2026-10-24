@@ -981,6 +981,54 @@ func (e CreatedApiTokenScopes) Valid() bool {
 	}
 }
 
+// Defines values for CreatedModelVirtualKeyRevokedReason.
+const (
+	CreatedModelVirtualKeyRevokedReasonMemberDisabled       CreatedModelVirtualKeyRevokedReason = "member_disabled"
+	CreatedModelVirtualKeyRevokedReasonOwner                CreatedModelVirtualKeyRevokedReason = "owner"
+	CreatedModelVirtualKeyRevokedReasonProjectArchived      CreatedModelVirtualKeyRevokedReason = "project_archived"
+	CreatedModelVirtualKeyRevokedReasonProjectMemberRemoved CreatedModelVirtualKeyRevokedReason = "project_member_removed"
+	CreatedModelVirtualKeyRevokedReasonTenantAdmin          CreatedModelVirtualKeyRevokedReason = "tenant_admin"
+)
+
+// Valid indicates whether the value is a known member of the CreatedModelVirtualKeyRevokedReason enum.
+func (e CreatedModelVirtualKeyRevokedReason) Valid() bool {
+	switch e {
+	case CreatedModelVirtualKeyRevokedReasonMemberDisabled:
+		return true
+	case CreatedModelVirtualKeyRevokedReasonOwner:
+		return true
+	case CreatedModelVirtualKeyRevokedReasonProjectArchived:
+		return true
+	case CreatedModelVirtualKeyRevokedReasonProjectMemberRemoved:
+		return true
+	case CreatedModelVirtualKeyRevokedReasonTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreatedModelVirtualKeyStatus.
+const (
+	CreatedModelVirtualKeyStatusActive  CreatedModelVirtualKeyStatus = "active"
+	CreatedModelVirtualKeyStatusExpired CreatedModelVirtualKeyStatus = "expired"
+	CreatedModelVirtualKeyStatusRevoked CreatedModelVirtualKeyStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the CreatedModelVirtualKeyStatus enum.
+func (e CreatedModelVirtualKeyStatus) Valid() bool {
+	switch e {
+	case CreatedModelVirtualKeyStatusActive:
+		return true
+	case CreatedModelVirtualKeyStatusExpired:
+		return true
+	case CreatedModelVirtualKeyStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CustomImageScope.
 const (
 	CustomImageScopeProject CustomImageScope = "project"
@@ -3069,6 +3117,54 @@ func (e ModelRouteRevisionStrategy) Valid() bool {
 	case ModelRouteRevisionStrategyOrder:
 		return true
 	case ModelRouteRevisionStrategyWeighted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelVirtualKeyRevokedReason.
+const (
+	ModelVirtualKeyRevokedReasonMemberDisabled       ModelVirtualKeyRevokedReason = "member_disabled"
+	ModelVirtualKeyRevokedReasonOwner                ModelVirtualKeyRevokedReason = "owner"
+	ModelVirtualKeyRevokedReasonProjectArchived      ModelVirtualKeyRevokedReason = "project_archived"
+	ModelVirtualKeyRevokedReasonProjectMemberRemoved ModelVirtualKeyRevokedReason = "project_member_removed"
+	ModelVirtualKeyRevokedReasonTenantAdmin          ModelVirtualKeyRevokedReason = "tenant_admin"
+)
+
+// Valid indicates whether the value is a known member of the ModelVirtualKeyRevokedReason enum.
+func (e ModelVirtualKeyRevokedReason) Valid() bool {
+	switch e {
+	case ModelVirtualKeyRevokedReasonMemberDisabled:
+		return true
+	case ModelVirtualKeyRevokedReasonOwner:
+		return true
+	case ModelVirtualKeyRevokedReasonProjectArchived:
+		return true
+	case ModelVirtualKeyRevokedReasonProjectMemberRemoved:
+		return true
+	case ModelVirtualKeyRevokedReasonTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelVirtualKeyStatus.
+const (
+	ModelVirtualKeyStatusActive  ModelVirtualKeyStatus = "active"
+	ModelVirtualKeyStatusExpired ModelVirtualKeyStatus = "expired"
+	ModelVirtualKeyStatusRevoked ModelVirtualKeyStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the ModelVirtualKeyStatus enum.
+func (e ModelVirtualKeyStatus) Valid() bool {
+	switch e {
+	case ModelVirtualKeyStatusActive:
+		return true
+	case ModelVirtualKeyStatusExpired:
+		return true
+	case ModelVirtualKeyStatusRevoked:
 		return true
 	default:
 		return false
@@ -6823,6 +6919,18 @@ type CreateModelRouteGroupRequest struct {
 // CreateModelRouteGroupRequestStrategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
 type CreateModelRouteGroupRequestStrategy string
 
+// CreateModelVirtualKeyRequest defines model for CreateModelVirtualKeyRequest.
+type CreateModelVirtualKeyRequest struct {
+	InstanceId    *string   `json:"instance_id,omitempty"`
+	ModelPatterns *[]string `json:"model_patterns,omitempty"`
+	Name          *string   `json:"name,omitempty"`
+	ProjectId     string    `json:"project_id"`
+	RouteGroupIds *[]string `json:"route_group_ids,omitempty"`
+
+	// TtlDays 有效期（天）；省略时为 30 天与策略上限中的较小者
+	TtlDays *int `json:"ttl_days,omitempty"`
+}
+
 // CreatePoolGrantRequest defines model for CreatePoolGrantRequest.
 type CreatePoolGrantRequest struct {
 	PlanId   *string `json:"plan_id,omitempty"`
@@ -7009,6 +7117,54 @@ type CreatedApiToken struct {
 
 // CreatedApiTokenScopes defines model for CreatedApiToken.Scopes.
 type CreatedApiTokenScopes string
+
+// CreatedModelVirtualKey defines model for CreatedModelVirtualKey.
+type CreatedModelVirtualKey struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Endpoints 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL
+	Endpoints *ModelGatewayEndpoints `json:"endpoints,omitempty"`
+	ExpiresAt time.Time              `json:"expires_at"`
+
+	// Id Key ID（`mvk_` 前缀），也是令牌 `ogvk.<id>.<secret>` 的中间一段；只用于定位，不是凭据
+	Id string `json:"id"`
+
+	// InstanceId 绑定的实例；实例删除后 Key 失效
+	InstanceId *string `json:"instance_id,omitempty"`
+
+	// Last4 令牌末 4 位
+	Last4 string `json:"last4"`
+
+	// LastUsedAt 最近一次认证通过的时间（异步写入，约每分钟最多更新一次）
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+
+	// ModelPatterns 允许的模型名模式（`path.Match` 语法）；空为不限制
+	ModelPatterns []string                             `json:"model_patterns"`
+	Name          string                               `json:"name"`
+	ProjectId     string                               `json:"project_id"`
+	ProjectName   string                               `json:"project_name"`
+	RevokedAt     *time.Time                           `json:"revoked_at,omitempty"`
+	RevokedReason *CreatedModelVirtualKeyRevokedReason `json:"revoked_reason,omitempty"`
+	RotatedAt     *time.Time                           `json:"rotated_at,omitempty"`
+
+	// RouteGroupIds 允许的路由组；空为不限制
+	RouteGroupIds []string                     `json:"route_group_ids"`
+	Status        CreatedModelVirtualKeyStatus `json:"status"`
+
+	// Token 令牌 `ogvk.<id>.<secret>`（只在签发与轮换的响应中返回一次）
+	Token     string  `json:"token"`
+	UserEmail *string `json:"user_email,omitempty"`
+
+	// UserId 所属成员或服务账号（`sa_`）
+	UserId   string  `json:"user_id"`
+	UserName *string `json:"user_name,omitempty"`
+}
+
+// CreatedModelVirtualKeyRevokedReason defines model for CreatedModelVirtualKey.RevokedReason.
+type CreatedModelVirtualKeyRevokedReason string
+
+// CreatedModelVirtualKeyStatus defines model for CreatedModelVirtualKey.Status.
+type CreatedModelVirtualKeyStatus string
 
 // CustomImage defines model for CustomImage.
 type CustomImage struct {
@@ -8544,6 +8700,18 @@ type ModelGatewayConnectionTestResult struct {
 // `plugin_unavailable` Gateway 没有注册该插件、`internal` Gateway 内部错误。
 type ModelGatewayConnectionTestResultErrorClass string
 
+// ModelGatewayEndpoints 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL
+type ModelGatewayEndpoints struct {
+	// Anthropic Anthropic Messages（例如 Claude Code 的 `ANTHROPIC_BASE_URL`）
+	Anthropic string `json:"anthropic"`
+
+	// Chat OpenAI Chat Completions 的 Base URL
+	Chat string `json:"chat"`
+
+	// Responses OpenAI Responses 的 Base URL（例如 Codex）
+	Responses string `json:"responses"`
+}
+
 // ModelGatewayModelSync 连接的模型同步状态或一次同步的结果（不含上游原始响应、地址与凭据）。
 type ModelGatewayModelSync struct {
 	// Addable 上游有、目录中没有对应 `backend_model` 的模型（按上游顺序）；添加仍需管理员确认
@@ -9009,6 +9177,70 @@ type ModelRouteRevisionStrategy string
 type ModelRouteRevisionList struct {
 	Items         []ModelRouteRevision `json:"items"`
 	NextPageToken *string              `json:"next_page_token,omitempty"`
+}
+
+// ModelVirtualKey 模型网关虚拟 Key（P1）。不含令牌与哈希。
+type ModelVirtualKey struct {
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Id Key ID（`mvk_` 前缀），也是令牌 `ogvk.<id>.<secret>` 的中间一段；只用于定位，不是凭据
+	Id string `json:"id"`
+
+	// InstanceId 绑定的实例；实例删除后 Key 失效
+	InstanceId *string `json:"instance_id,omitempty"`
+
+	// Last4 令牌末 4 位
+	Last4 string `json:"last4"`
+
+	// LastUsedAt 最近一次认证通过的时间（异步写入，约每分钟最多更新一次）
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+
+	// ModelPatterns 允许的模型名模式（`path.Match` 语法）；空为不限制
+	ModelPatterns []string                      `json:"model_patterns"`
+	Name          string                        `json:"name"`
+	ProjectId     string                        `json:"project_id"`
+	ProjectName   string                        `json:"project_name"`
+	RevokedAt     *time.Time                    `json:"revoked_at,omitempty"`
+	RevokedReason *ModelVirtualKeyRevokedReason `json:"revoked_reason,omitempty"`
+	RotatedAt     *time.Time                    `json:"rotated_at,omitempty"`
+
+	// RouteGroupIds 允许的路由组；空为不限制
+	RouteGroupIds []string              `json:"route_group_ids"`
+	Status        ModelVirtualKeyStatus `json:"status"`
+	UserEmail     *string               `json:"user_email,omitempty"`
+
+	// UserId 所属成员或服务账号（`sa_`）
+	UserId   string  `json:"user_id"`
+	UserName *string `json:"user_name,omitempty"`
+}
+
+// ModelVirtualKeyRevokedReason defines model for ModelVirtualKey.RevokedReason.
+type ModelVirtualKeyRevokedReason string
+
+// ModelVirtualKeyStatus defines model for ModelVirtualKey.Status.
+type ModelVirtualKeyStatus string
+
+// ModelVirtualKeyList defines model for ModelVirtualKeyList.
+type ModelVirtualKeyList struct {
+	Items         []ModelVirtualKey     `json:"items"`
+	NextPageToken *string               `json:"next_page_token,omitempty"`
+	Policy        ModelVirtualKeyPolicy `json:"policy"`
+}
+
+// ModelVirtualKeyPolicy defines model for ModelVirtualKeyPolicy.
+type ModelVirtualKeyPolicy struct {
+	DefaultTtlDays int `json:"default_ttl_days"`
+
+	// Enabled 租户安全策略 `allow_model_virtual_keys`
+	Enabled bool `json:"enabled"`
+
+	// Endpoints 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL
+	Endpoints *ModelGatewayEndpoints `json:"endpoints,omitempty"`
+
+	// GatewayAvailable 部署是否开放了实例外推理入口（`model_gateway.enabled` 且配置了 `model_gateway.public_url`）
+	GatewayAvailable bool `json:"gateway_available"`
+	MaxTtlDays       int  `json:"max_ttl_days"`
 }
 
 // NativeAuthorization defines model for NativeAuthorization.
@@ -9676,6 +9908,11 @@ type RoleMapping struct {
 
 // RoleMappingRole defines model for RoleMapping.Role.
 type RoleMappingRole string
+
+// RotateModelVirtualKeyRequest defines model for RotateModelVirtualKeyRequest.
+type RotateModelVirtualKeyRequest struct {
+	TtlDays *int `json:"ttl_days,omitempty"`
+}
 
 // RuntimeFeature Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
 // `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
@@ -10797,6 +11034,10 @@ type TenantSecurityPolicy struct {
 	// AllowMemberCapabilities 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
 	AllowMemberCapabilities bool `json:"allow_member_capabilities"`
 
+	// AllowModelVirtualKeys 是否允许成员与服务账号签发模型网关虚拟 Key（P1，实例外调用方），默认 false；省略时保持当前值。关闭时不能签发与轮换，
+	// 已签发的 Key 在网关被拒绝（保留，重新开启后恢复，过期与吊销的除外）。
+	AllowModelVirtualKeys *bool `json:"allow_model_virtual_keys,omitempty"`
+
 	// BreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
 	// 30 分钟内批准，超时自动拒绝。
 	BreakGlassApproval *TenantSecurityPolicyBreakGlassApproval `json:"break_glass_approval,omitempty"`
@@ -10808,6 +11049,9 @@ type TenantSecurityPolicy struct {
 	// 部署未开启模型网关或 Runtime 不支持时同样不下发模型；不会回退到模型供应商，也不会解密其 Key。运行中的实例重启后生效。
 	InstanceModelGateway *bool                               `json:"instance_model_gateway,omitempty"`
 	MinSandboxLevel      TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
+
+	// ModelVirtualKeyMaxTtlDays 虚拟 Key 有效期的上限（天），默认 90；省略时保持当前值。只约束之后的签发与轮换。
+	ModelVirtualKeyMaxTtlDays *int `json:"model_virtual_key_max_ttl_days,omitempty"`
 }
 
 // TenantSecurityPolicyBreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
@@ -11282,6 +11526,9 @@ type ModelGatewayProviderPath = string
 
 // ModelRouteGroupPath defines model for ModelRouteGroupPath.
 type ModelRouteGroupPath = string
+
+// ModelVirtualKeyPath defines model for ModelVirtualKeyPath.
+type ModelVirtualKeyPath = string
 
 // PageSize defines model for PageSize.
 type PageSize = int
@@ -12430,6 +12677,38 @@ type ListMyLlmUsageRequestsParams struct {
 // ListMyLlmUsageRequestsParamsStatus defines parameters for ListMyLlmUsageRequests.
 type ListMyLlmUsageRequestsParamsStatus string
 
+// ListMyModelKeysParams defines parameters for ListMyModelKeys.
+type ListMyModelKeysParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateMyModelKeyParams defines parameters for CreateMyModelKey.
+type CreateMyModelKeyParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RevokeMyModelKeyParams defines parameters for RevokeMyModelKey.
+type RevokeMyModelKeyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RotateMyModelKeyParams defines parameters for RotateMyModelKey.
+type RotateMyModelKeyParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListMyNotificationsParams defines parameters for ListMyNotifications.
 type ListMyNotificationsParams struct {
 	UnreadOnly *bool     `form:"unread_only,omitempty" json:"unread_only,omitempty"`
@@ -12642,6 +12921,28 @@ type SyncModelGatewayProviderModelsParams struct {
 
 // TestModelGatewayProviderParams defines parameters for TestModelGatewayProvider.
 type TestModelGatewayProviderParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListModelVirtualKeysParams defines parameters for ListModelVirtualKeys.
+type ListModelVirtualKeysParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+	ProjectId *string    `form:"project_id,omitempty" json:"project_id,omitempty"`
+	UserId    *string    `form:"user_id,omitempty" json:"user_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RevokeModelVirtualKeyParams defines parameters for RevokeModelVirtualKey.
+type RevokeModelVirtualKeyParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -14015,6 +14316,12 @@ type UpdateMeJSONRequestBody = UpdateMeRequest
 
 // CreateMyAPITokenJSONRequestBody defines body for CreateMyAPIToken for application/json ContentType.
 type CreateMyAPITokenJSONRequestBody = CreateApiTokenRequest
+
+// CreateMyModelKeyJSONRequestBody defines body for CreateMyModelKey for application/json ContentType.
+type CreateMyModelKeyJSONRequestBody = CreateModelVirtualKeyRequest
+
+// RotateMyModelKeyJSONRequestBody defines body for RotateMyModelKey for application/json ContentType.
+type RotateMyModelKeyJSONRequestBody = RotateModelVirtualKeyRequest
 
 // ChangeMyPasswordJSONRequestBody defines body for ChangeMyPassword for application/json ContentType.
 type ChangeMyPasswordJSONRequestBody = ChangePasswordRequest
@@ -16327,6 +16634,92 @@ type ClientInterface interface {
 	// Corresponds with GET /me/llm-usage/requests (the `ListMyLlmUsageRequests` operationId).
 	ListMyLlmUsageRequests(ctx context.Context, params *ListMyLlmUsageRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListMyModelKeys 我的模型 API Key（虚拟 Key）
+	//
+	// 调用者本人在当前租户的模型网关虚拟 Key（P1，实例外调用方，plan-model-gateway-plugins.md §5.3），新的在前，游标分页；
+	// 包含已吊销与已过期的 Key（`status`）。不返回令牌与哈希，只有末 4 位。响应带本租户的签发策略与推理入口地址。
+	// 任何租户成员与服务账号都可以调用。错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /me/model-keys (the `ListMyModelKeys` operationId).
+	ListMyModelKeys(ctx context.Context, params *ListMyModelKeysParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateMyModelKeyWithBody 签发模型 API Key（虚拟 Key）
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
+	// 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
+	// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+	// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+	// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+	// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+	// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+	// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+	// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+	// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /me/model-keys (the `CreateMyModelKey` operationId).
+	CreateMyModelKeyWithBody(ctx context.Context, params *CreateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateMyModelKey 签发模型 API Key（虚拟 Key）
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
+	// 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
+	// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+	// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+	// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+	// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+	// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+	// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+	// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+	// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /me/model-keys (the `CreateMyModelKey` operationId).
+	CreateMyModelKey(ctx context.Context, params *CreateMyModelKeyParams, body CreateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeMyModelKey 吊销模型 API Key
+	//
+	// 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
+	// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
+	// 错误码：`NOT_FOUND`。
+	//
+	// Corresponds with POST /me/model-keys/{key}:revoke (the `RevokeMyModelKey` operationId).
+	RevokeMyModelKey(ctx context.Context, key ModelVirtualKeyPath, params *RevokeMyModelKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RotateMyModelKeyWithBody 轮换模型 API Key
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
+	// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+	// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /me/model-keys/{key}:rotate (the `RotateMyModelKey` operationId).
+	RotateMyModelKeyWithBody(ctx context.Context, key ModelVirtualKeyPath, params *RotateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RotateMyModelKey 轮换模型 API Key
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
+	// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+	// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /me/model-keys/{key}:rotate (the `RotateMyModelKey` operationId).
+	RotateMyModelKey(ctx context.Context, key ModelVirtualKeyPath, params *RotateMyModelKeyParams, body RotateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListMyNotifications 站内通知
 	//
 	// 当前用户的通知，按时间倒序；同时返回未读总数。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。.
@@ -16663,6 +17056,23 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /model-gateway/providers/{provider}:test (the `TestModelGatewayProvider` operationId).
 	TestModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListModelVirtualKeys 本租户的模型 API Key（虚拟 Key）
+	//
+	// 租户管理员。本租户全部成员与服务账号的虚拟 Key（新的在前，游标分页），可按项目与成员筛选；不返回令牌与哈希。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /model-gateway/virtual-keys (the `ListModelVirtualKeys` operationId).
+	ListModelVirtualKeys(ctx context.Context, params *ListModelVirtualKeysParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeModelVirtualKey 吊销成员的模型 API Key
+	//
+	// 租户管理员吊销本租户的任一虚拟 Key，提交后网关的下一个请求即拒绝。幂等。其他租户的 Key 返回 `NOT_FOUND`。
+	// 写审计 `revokeModelVirtualKey`（参数带成员、项目与 `changed`）与 Key 事件 `revoke`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Corresponds with POST /model-gateway/virtual-keys/{key}:revoke (the `RevokeModelVirtualKey` operationId).
+	RevokeModelVirtualKey(ctx context.Context, key ModelVirtualKeyPath, params *RevokeModelVirtualKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListModelProviders 模型供应商列表
 	//
@@ -22615,6 +23025,152 @@ func (c *Client) ListMyLlmUsageRequests(ctx context.Context, params *ListMyLlmUs
 	return c.Client.Do(req)
 }
 
+// ListMyModelKeys 我的模型 API Key（虚拟 Key）
+//
+// 调用者本人在当前租户的模型网关虚拟 Key（P1，实例外调用方，plan-model-gateway-plugins.md §5.3），新的在前，游标分页；
+// 包含已吊销与已过期的 Key（`status`）。不返回令牌与哈希，只有末 4 位。响应带本租户的签发策略与推理入口地址。
+// 任何租户成员与服务账号都可以调用。错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /me/model-keys (the `ListMyModelKeys` operationId).
+func (c *Client) ListMyModelKeys(ctx context.Context, params *ListMyModelKeysParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMyModelKeysRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateMyModelKeyWithBody 签发模型 API Key（虚拟 Key）
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
+// 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
+// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /me/model-keys (the `CreateMyModelKey` operationId).
+func (c *Client) CreateMyModelKeyWithBody(ctx context.Context, params *CreateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateMyModelKeyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateMyModelKey 签发模型 API Key（虚拟 Key）
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
+// 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
+// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /me/model-keys (the `CreateMyModelKey` operationId).
+func (c *Client) CreateMyModelKey(ctx context.Context, params *CreateMyModelKeyParams, body CreateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateMyModelKeyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeMyModelKey 吊销模型 API Key
+//
+// 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
+// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
+// 错误码：`NOT_FOUND`。
+//
+// Corresponds with POST /me/model-keys/{key}:revoke (the `RevokeMyModelKey` operationId).
+func (c *Client) RevokeMyModelKey(ctx context.Context, key ModelVirtualKeyPath, params *RevokeMyModelKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeMyModelKeyRequest(c.Server, key, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RotateMyModelKeyWithBody 轮换模型 API Key
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
+// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /me/model-keys/{key}:rotate (the `RotateMyModelKey` operationId).
+func (c *Client) RotateMyModelKeyWithBody(ctx context.Context, key ModelVirtualKeyPath, params *RotateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRotateMyModelKeyRequestWithBody(c.Server, key, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RotateMyModelKey 轮换模型 API Key
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
+// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /me/model-keys/{key}:rotate (the `RotateMyModelKey` operationId).
+func (c *Client) RotateMyModelKey(ctx context.Context, key ModelVirtualKeyPath, params *RotateMyModelKeyParams, body RotateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRotateMyModelKeyRequest(c.Server, key, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListMyNotifications 站内通知
 //
 // 当前用户的通知，按时间倒序；同时返回未读总数。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。.
@@ -23292,6 +23848,43 @@ func (c *Client) SyncModelGatewayProviderModels(ctx context.Context, provider Mo
 // Corresponds with POST /model-gateway/providers/{provider}:test (the `TestModelGatewayProvider` operationId).
 func (c *Client) TestModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewTestModelGatewayProviderRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModelVirtualKeys 本租户的模型 API Key（虚拟 Key）
+//
+// 租户管理员。本租户全部成员与服务账号的虚拟 Key（新的在前，游标分页），可按项目与成员筛选；不返回令牌与哈希。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /model-gateway/virtual-keys (the `ListModelVirtualKeys` operationId).
+func (c *Client) ListModelVirtualKeys(ctx context.Context, params *ListModelVirtualKeysParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelVirtualKeysRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeModelVirtualKey 吊销成员的模型 API Key
+//
+// 租户管理员吊销本租户的任一虚拟 Key，提交后网关的下一个请求即拒绝。幂等。其他租户的 Key 返回 `NOT_FOUND`。
+// 写审计 `revokeModelVirtualKey`（参数带成员、项目与 `changed`）与 Key 事件 `revoke`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with POST /model-gateway/virtual-keys/{key}:revoke (the `RevokeModelVirtualKey` operationId).
+func (c *Client) RevokeModelVirtualKey(ctx context.Context, key ModelVirtualKeyPath, params *RevokeModelVirtualKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeModelVirtualKeyRequest(c.Server, key, params)
 	if err != nil {
 		return nil, err
 	}
@@ -36068,6 +36661,256 @@ func NewListMyLlmUsageRequestsRequest(server string, params *ListMyLlmUsageReque
 	return req, nil
 }
 
+// NewListMyModelKeysRequest constructs an http.Request for the ListMyModelKeys method
+func NewListMyModelKeysRequest(server string, params *ListMyModelKeysParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/me/model-keys")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateMyModelKeyRequest calls the generic CreateMyModelKey builder with application/json body
+func NewCreateMyModelKeyRequest(server string, params *CreateMyModelKeyParams, body CreateMyModelKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateMyModelKeyRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateMyModelKeyRequestWithBody constructs an http.Request for the CreateMyModelKey method, with any body, and a specified content type
+func NewCreateMyModelKeyRequestWithBody(server string, params *CreateMyModelKeyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/me/model-keys")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewRevokeMyModelKeyRequest constructs an http.Request for the RevokeMyModelKey method
+func NewRevokeMyModelKeyRequest(server string, key ModelVirtualKeyPath, params *RevokeMyModelKeyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "key", key, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/me/model-keys/%s:revoke", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewRotateMyModelKeyRequest calls the generic RotateMyModelKey builder with application/json body
+func NewRotateMyModelKeyRequest(server string, key ModelVirtualKeyPath, params *RotateMyModelKeyParams, body RotateMyModelKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRotateMyModelKeyRequestWithBody(server, key, params, "application/json", bodyReader)
+}
+
+// NewRotateMyModelKeyRequestWithBody constructs an http.Request for the RotateMyModelKey method, with any body, and a specified content type
+func NewRotateMyModelKeyRequestWithBody(server string, key ModelVirtualKeyPath, params *RotateMyModelKeyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "key", key, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/me/model-keys/%s:rotate", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListMyNotificationsRequest constructs an http.Request for the ListMyNotifications method
 func NewListMyNotificationsRequest(server string, params *ListMyNotificationsParams) (*http.Request, error) {
 	var err error
@@ -37720,6 +38563,167 @@ func NewTestModelGatewayProviderRequest(server string, provider ModelGatewayProv
 	}
 
 	operationPath := fmt.Sprintf("/model-gateway/providers/%s:test", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListModelVirtualKeysRequest constructs an http.Request for the ListModelVirtualKeys method
+func NewListModelVirtualKeysRequest(server string, params *ListModelVirtualKeysParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/virtual-keys")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.UserId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "user_id", *params.UserId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewRevokeModelVirtualKeyRequest constructs an http.Request for the RevokeModelVirtualKey method
+func NewRevokeModelVirtualKeyRequest(server string, key ModelVirtualKeyPath, params *RevokeModelVirtualKeyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "key", key, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/virtual-keys/%s:revoke", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -49354,6 +50358,96 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /me/llm-usage/requests (the `ListMyLlmUsageRequests` operationId).
 	ListMyLlmUsageRequestsWithResponse(ctx context.Context, params *ListMyLlmUsageRequestsParams, reqEditors ...RequestEditorFn) (*ListMyLlmUsageRequestsResp, error)
 
+	// ListMyModelKeysWithResponse 我的模型 API Key（虚拟 Key）
+	//
+	// 调用者本人在当前租户的模型网关虚拟 Key（P1，实例外调用方，plan-model-gateway-plugins.md §5.3），新的在前，游标分页；
+	// 包含已吊销与已过期的 Key（`status`）。不返回令牌与哈希，只有末 4 位。响应带本租户的签发策略与推理入口地址。
+	// 任何租户成员与服务账号都可以调用。错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /me/model-keys (the `ListMyModelKeys` operationId).
+	ListMyModelKeysWithResponse(ctx context.Context, params *ListMyModelKeysParams, reqEditors ...RequestEditorFn) (*ListMyModelKeysResp, error)
+
+	// CreateMyModelKeyWithBodyWithResponse 签发模型 API Key（虚拟 Key）
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
+	// 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
+	// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+	// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+	// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+	// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+	// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+	// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+	// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+	// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /me/model-keys (the `CreateMyModelKey` operationId).
+	CreateMyModelKeyWithBodyWithResponse(ctx context.Context, params *CreateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateMyModelKeyResp, error)
+
+	// CreateMyModelKeyWithResponse 签发模型 API Key（虚拟 Key）
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
+	// 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
+	// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+	// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+	// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+	// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+	// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+	// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+	// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+	// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+	// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /me/model-keys (the `CreateMyModelKey` operationId).
+	CreateMyModelKeyWithResponse(ctx context.Context, params *CreateMyModelKeyParams, body CreateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateMyModelKeyResp, error)
+
+	// RevokeMyModelKeyWithResponse 吊销模型 API Key
+	//
+	// 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
+	// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
+	// 错误码：`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /me/model-keys/{key}:revoke (the `RevokeMyModelKey` operationId).
+	RevokeMyModelKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *RevokeMyModelKeyParams, reqEditors ...RequestEditorFn) (*RevokeMyModelKeyResp, error)
+
+	// RotateMyModelKeyWithBodyWithResponse 轮换模型 API Key
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
+	// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+	// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /me/model-keys/{key}:rotate (the `RotateMyModelKey` operationId).
+	RotateMyModelKeyWithBodyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *RotateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotateMyModelKeyResp, error)
+
+	// RotateMyModelKeyWithResponse 轮换模型 API Key
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
+	// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+	// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
+	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /me/model-keys/{key}:rotate (the `RotateMyModelKey` operationId).
+	RotateMyModelKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *RotateMyModelKeyParams, body RotateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*RotateMyModelKeyResp, error)
+
 	// ListMyNotificationsWithResponse 站内通知
 	//
 	// 当前用户的通知，按时间倒序；同时返回未读总数。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。.
@@ -49732,6 +50826,27 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /model-gateway/providers/{provider}:test (the `TestModelGatewayProvider` operationId).
 	TestModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *TestModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*TestModelGatewayProviderResp, error)
+
+	// ListModelVirtualKeysWithResponse 本租户的模型 API Key（虚拟 Key）
+	//
+	// 租户管理员。本租户全部成员与服务账号的虚拟 Key（新的在前，游标分页），可按项目与成员筛选；不返回令牌与哈希。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/virtual-keys (the `ListModelVirtualKeys` operationId).
+	ListModelVirtualKeysWithResponse(ctx context.Context, params *ListModelVirtualKeysParams, reqEditors ...RequestEditorFn) (*ListModelVirtualKeysResp, error)
+
+	// RevokeModelVirtualKeyWithResponse 吊销成员的模型 API Key
+	//
+	// 租户管理员吊销本租户的任一虚拟 Key，提交后网关的下一个请求即拒绝。幂等。其他租户的 Key 返回 `NOT_FOUND`。
+	// 写审计 `revokeModelVirtualKey`（参数带成员、项目与 `changed`）与 Key 事件 `revoke`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/virtual-keys/{key}:revoke (the `RevokeModelVirtualKey` operationId).
+	RevokeModelVirtualKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *RevokeModelVirtualKeyParams, reqEditors ...RequestEditorFn) (*RevokeModelVirtualKeyResp, error)
 
 	// ListModelProvidersWithResponse 模型供应商列表
 	//
@@ -61332,6 +62447,296 @@ func (r ListMyLlmUsageRequestsResp) ContentType() string {
 	return ""
 }
 
+type ListMyModelKeysResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelVirtualKeyList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMyModelKeysResp) GetJSON200() *ModelVirtualKeyList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListMyModelKeysResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListMyModelKeysResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListMyModelKeysResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMyModelKeysResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMyModelKeysResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMyModelKeysResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMyModelKeysResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateMyModelKeyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *CreatedModelVirtualKey
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateMyModelKeyResp) GetJSON201() *CreatedModelVirtualKey {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateMyModelKeyResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateMyModelKeyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateMyModelKeyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateMyModelKeyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r CreateMyModelKeyResp) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CreateMyModelKeyResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateMyModelKeyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateMyModelKeyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateMyModelKeyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateMyModelKeyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeMyModelKeyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelVirtualKey
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeMyModelKeyResp) GetJSON200() *ModelVirtualKey {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RevokeMyModelKeyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RevokeMyModelKeyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RevokeMyModelKeyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeMyModelKeyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeMyModelKeyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeMyModelKeyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeMyModelKeyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RotateMyModelKeyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CreatedModelVirtualKey
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RotateMyModelKeyResp) GetJSON200() *CreatedModelVirtualKey {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r RotateMyModelKeyResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RotateMyModelKeyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RotateMyModelKeyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RotateMyModelKeyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RotateMyModelKeyResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r RotateMyModelKeyResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r RotateMyModelKeyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RotateMyModelKeyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RotateMyModelKeyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RotateMyModelKeyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListMyNotificationsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -63150,6 +64555,130 @@ func (r TestModelGatewayProviderResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r TestModelGatewayProviderResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListModelVirtualKeysResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelVirtualKeyList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelVirtualKeysResp) GetJSON200() *ModelVirtualKeyList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListModelVirtualKeysResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelVirtualKeysResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelVirtualKeysResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelVirtualKeysResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelVirtualKeysResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelVirtualKeysResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelVirtualKeysResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeModelVirtualKeyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelVirtualKey
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeModelVirtualKeyResp) GetJSON200() *ModelVirtualKey {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RevokeModelVirtualKeyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RevokeModelVirtualKeyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RevokeModelVirtualKeyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeModelVirtualKeyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeModelVirtualKeyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeModelVirtualKeyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeModelVirtualKeyResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -76987,6 +78516,132 @@ func (c *ClientWithResponses) ListMyLlmUsageRequestsWithResponse(ctx context.Con
 	return ParseListMyLlmUsageRequestsResp(rsp)
 }
 
+// ListMyModelKeysWithResponse 我的模型 API Key（虚拟 Key）
+//
+// 调用者本人在当前租户的模型网关虚拟 Key（P1，实例外调用方，plan-model-gateway-plugins.md §5.3），新的在前，游标分页；
+// 包含已吊销与已过期的 Key（`status`）。不返回令牌与哈希，只有末 4 位。响应带本租户的签发策略与推理入口地址。
+// 任何租户成员与服务账号都可以调用。错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /me/model-keys (the `ListMyModelKeys` operationId).
+func (c *ClientWithResponses) ListMyModelKeysWithResponse(ctx context.Context, params *ListMyModelKeysParams, reqEditors ...RequestEditorFn) (*ListMyModelKeysResp, error) {
+	rsp, err := c.ListMyModelKeys(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMyModelKeysResp(rsp)
+}
+
+// CreateMyModelKeyWithBodyWithResponse 签发模型 API Key（虚拟 Key）
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
+// 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
+// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /me/model-keys (the `CreateMyModelKey` operationId).
+func (c *ClientWithResponses) CreateMyModelKeyWithBodyWithResponse(ctx context.Context, params *CreateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateMyModelKeyResp, error) {
+	rsp, err := c.CreateMyModelKeyWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateMyModelKeyResp(rsp)
+}
+
+// CreateMyModelKeyWithResponse 签发模型 API Key（虚拟 Key）
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// 为调用者本人签发一个模型网关虚拟 Key（P1），供实例之外的调用方（桌面端本地模式、脚本、CI）经推理入口调用本租户已发布的
+// 路由组：`Authorization: Bearer ogvk.<id>.<secret>` 或 `x-api-key`。令牌只在本响应中出现一次，数据库只保存哈希。
+// - 租户安全策略 `allow_model_virtual_keys` 必须开启（默认关闭），否则 `PERMISSION_DENIED`（`details.reason=model_virtual_keys_disabled`）。
+// - `project_id` 必填：调用者必须是该项目的成员且项目未归档（否则 `NOT_FOUND`）；请求按该项目可用的路由组解析，用量记在本人与该项目。
+// - 有效期必填语义：`ttl_days` 省略时为 30 天与策略上限中的较小者，不能超过策略 `model_virtual_key_max_ttl_days`（默认 90）。
+// - 可选 `instance_id` 把 Key 绑定到本人在该项目中的一个实例：实例删除后 Key 立即失效。
+// - 可选 `route_group_ids`（本租户的路由组）与 `model_patterns`（`path.Match` 语法，例如 `claude-*`）限制可用模型；空为不限制。
+// - 服务账号以自己的 API Key（`write` 范围）调用即为项目机器人 Key（D-066）；个人 API Token 不能签发（`PERMISSION_DENIED`）。
+// - 部署未开放推理入口（`model_gateway.enabled` 与 `model_gateway.public_url`）时 `UNAVAILABLE`。
+// - 每个成员在租户内最多 20 个有效 Key（`QUOTA_EXCEEDED`）。
+// 写审计 `createMyModelKey`（不含令牌）与 Key 事件 `issue`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`QUOTA_EXCEEDED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /me/model-keys (the `CreateMyModelKey` operationId).
+func (c *ClientWithResponses) CreateMyModelKeyWithResponse(ctx context.Context, params *CreateMyModelKeyParams, body CreateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateMyModelKeyResp, error) {
+	rsp, err := c.CreateMyModelKey(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateMyModelKeyResp(rsp)
+}
+
+// RevokeMyModelKeyWithResponse 吊销模型 API Key
+//
+// 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
+// Key 返回 `NOT_FOUND`。策略关闭时也可以吊销。写审计 `revokeMyModelKey`（参数带 `changed`）与 Key 事件 `revoke`。
+// 错误码：`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /me/model-keys/{key}:revoke (the `RevokeMyModelKey` operationId).
+func (c *ClientWithResponses) RevokeMyModelKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *RevokeMyModelKeyParams, reqEditors ...RequestEditorFn) (*RevokeMyModelKeyResp, error) {
+	rsp, err := c.RevokeMyModelKey(ctx, key, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeMyModelKeyResp(rsp)
+}
+
+// RotateMyModelKeyWithBodyWithResponse 轮换模型 API Key
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
+// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /me/model-keys/{key}:rotate (the `RotateMyModelKey` operationId).
+func (c *ClientWithResponses) RotateMyModelKeyWithBodyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *RotateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotateMyModelKeyResp, error) {
+	rsp, err := c.RotateMyModelKeyWithBody(ctx, key, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRotateMyModelKeyResp(rsp)
+}
+
+// RotateMyModelKeyWithResponse 轮换模型 API Key
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// 为本人的一个未吊销的 Key 生成新的 secret（ID 不变），旧令牌在提交后立即失效；有效期按 `ttl_days` 重新计算（规则同签发）。
+// 与签发相同，要求策略开启、仍是项目成员且项目未归档。不属于本人或其他租户的 Key 返回 `NOT_FOUND`；已吊销 `INVALID_STATE`。
+// 写审计 `rotateMyModelKey` 与 Key 事件 `rotate`。
+// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /me/model-keys/{key}:rotate (the `RotateMyModelKey` operationId).
+func (c *ClientWithResponses) RotateMyModelKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *RotateMyModelKeyParams, body RotateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*RotateMyModelKeyResp, error) {
+	rsp, err := c.RotateMyModelKey(ctx, key, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRotateMyModelKeyResp(rsp)
+}
+
 // ListMyNotificationsWithResponse 站内通知
 //
 // 当前用户的通知，按时间倒序；同时返回未读总数。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。.
@@ -77574,6 +79229,39 @@ func (c *ClientWithResponses) TestModelGatewayProviderWithResponse(ctx context.C
 		return nil, err
 	}
 	return ParseTestModelGatewayProviderResp(rsp)
+}
+
+// ListModelVirtualKeysWithResponse 本租户的模型 API Key（虚拟 Key）
+//
+// 租户管理员。本租户全部成员与服务账号的虚拟 Key（新的在前，游标分页），可按项目与成员筛选；不返回令牌与哈希。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/virtual-keys (the `ListModelVirtualKeys` operationId).
+func (c *ClientWithResponses) ListModelVirtualKeysWithResponse(ctx context.Context, params *ListModelVirtualKeysParams, reqEditors ...RequestEditorFn) (*ListModelVirtualKeysResp, error) {
+	rsp, err := c.ListModelVirtualKeys(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelVirtualKeysResp(rsp)
+}
+
+// RevokeModelVirtualKeyWithResponse 吊销成员的模型 API Key
+//
+// 租户管理员吊销本租户的任一虚拟 Key，提交后网关的下一个请求即拒绝。幂等。其他租户的 Key 返回 `NOT_FOUND`。
+// 写审计 `revokeModelVirtualKey`（参数带成员、项目与 `changed`）与 Key 事件 `revoke`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/virtual-keys/{key}:revoke (the `RevokeModelVirtualKey` operationId).
+func (c *ClientWithResponses) RevokeModelVirtualKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *RevokeModelVirtualKeyParams, reqEditors ...RequestEditorFn) (*RevokeModelVirtualKeyResp, error) {
+	rsp, err := c.RevokeModelVirtualKey(ctx, key, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeModelVirtualKeyResp(rsp)
 }
 
 // ListModelProvidersWithResponse 模型供应商列表
@@ -88405,6 +90093,236 @@ func ParseListMyLlmUsageRequestsResp(rsp *http.Response) (*ListMyLlmUsageRequest
 	return response, nil
 }
 
+// ParseListMyModelKeysResp parses an HTTP response from a ListMyModelKeysWithResponse call
+func ParseListMyModelKeysResp(rsp *http.Response) (*ListMyModelKeysResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMyModelKeysResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelVirtualKeyList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateMyModelKeyResp parses an HTTP response from a CreateMyModelKeyWithResponse call
+func ParseCreateMyModelKeyResp(rsp *http.Response) (*CreateMyModelKeyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateMyModelKeyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest CreatedModelVirtualKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeMyModelKeyResp parses an HTTP response from a RevokeMyModelKeyWithResponse call
+func ParseRevokeMyModelKeyResp(rsp *http.Response) (*RevokeMyModelKeyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeMyModelKeyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelVirtualKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRotateMyModelKeyResp parses an HTTP response from a RotateMyModelKeyWithResponse call
+func ParseRotateMyModelKeyResp(rsp *http.Response) (*RotateMyModelKeyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RotateMyModelKeyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CreatedModelVirtualKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListMyNotificationsResp parses an HTTP response from a ListMyNotificationsWithResponse call
 func ParseListMyNotificationsResp(rsp *http.Response) (*ListMyNotificationsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -89822,6 +91740,100 @@ func ParseTestModelGatewayProviderResp(rsp *http.Response) (*TestModelGatewayPro
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModelVirtualKeysResp parses an HTTP response from a ListModelVirtualKeysWithResponse call
+func ParseListModelVirtualKeysResp(rsp *http.Response) (*ListModelVirtualKeysResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelVirtualKeysResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelVirtualKeyList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeModelVirtualKeyResp parses an HTTP response from a RevokeModelVirtualKeyWithResponse call
+func ParseRevokeModelVirtualKeyResp(rsp *http.Response) (*RevokeModelVirtualKeyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeModelVirtualKeyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelVirtualKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

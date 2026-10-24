@@ -178,6 +178,9 @@ type ServerModelGateway struct {
 	AttemptUnknownAfter time.Duration `koanf:"attempt_unknown_after"`
 	// ModelSyncInterval 是开启了定期同步的连接读取上游模型列表的间隔，默认 6 小时，最短 1 小时。
 	ModelSyncInterval time.Duration `koanf:"model_sync_interval"`
+	// PublicURL 是 Gateway 上实例外调用方的推理入口（虚拟 Key，P1；与 Gateway 读取同一个变量
+	// OPENGENT_MODEL_GATEWAY__PUBLIC_URL）。控制面只用它返回各协议的 Base URL；为空时不能签发虚拟 Key。
+	PublicURL string `koanf:"public_url"`
 }
 
 // Agents 是经审核的 ACP Agent 的制品来源（D-074）。
@@ -483,6 +486,7 @@ var serverDefaults = map[string]any{
 	"registry.robot_rotate_before":           "720h",
 	"model_gateway.attempt_unknown_after":    "1h",
 	"model_gateway.model_sync_interval":      "6h",
+	"model_gateway.public_url":               "",
 	"signup.rate_limit":                      10,
 	"auth.native_redirect_uris":              []string{"opengent://auth/callback"},
 	"http.public_url":                        "http://localhost:8080",
@@ -603,6 +607,10 @@ type ModelGateway struct {
 	AccountMaxRPM int `koanf:"account_max_rpm"`
 	// AffinityTTL 是会话粘连（同一会话固定到上次回答的账户，只在内存中保存会话键的哈希，D-078）的有效期，默认 1 小时。
 	AffinityTTL time.Duration `koanf:"affinity_ttl"`
+	// PublicURL 是实例外调用方（虚拟 Key，P1）的推理入口，例如 https://models.example.com：Gateway HTTP 监听上 Host 为该主机
+	// 的请求只提供 `/m/{protocol}/…`，以虚拟 Key 鉴权。为空（默认）时不提供。需要 model_gateway.enabled 与 http.addr，
+	// 主机不能与 http.env_domain / http.preview_domain 重叠。
+	PublicURL string `koanf:"public_url"`
 }
 
 // Cache 是缓存配置（AGENTS.md §3.4）。
@@ -673,6 +681,7 @@ var gatewayDefaults = map[string]any{
 	"model_gateway.account_max_concurrency": 0,
 	"model_gateway.account_max_rpm":         0,
 	"model_gateway.affinity_ttl":            "1h",
+	"model_gateway.public_url":              "",
 	"relay.connections_per_peer":            2,
 	"relay.max_streams":                     2048,
 	"relay.cert_ttl":                        "2160h",
@@ -765,6 +774,14 @@ func (c *Gateway) Validate() error {
 			c.ModelGateway.AccountMaxConcurrency < 0 || c.ModelGateway.AccountMaxConcurrency > 1000 ||
 			c.ModelGateway.AccountMaxRPM < 0 || c.ModelGateway.AccountMaxRPM > 10000 {
 			errs = append(errs, errors.New("model_gateway.max_attempts must be 1-10, affinity_ttl positive, account_max_concurrency 0-1000 and account_max_rpm 0-10000"))
+		}
+	}
+	if c.ModelGateway.PublicURL != "" {
+		if err := validateModelPublicURL(c.ModelGateway.PublicURL, c.HTTP.EnvDomain, c.HTTP.PreviewDomain); err != nil {
+			errs = append(errs, err)
+		}
+		if !c.ModelGateway.Enabled || c.HTTP.Addr == "" {
+			errs = append(errs, errors.New("model_gateway.public_url requires model_gateway.enabled and http.addr"))
 		}
 	}
 	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
@@ -874,6 +891,11 @@ func (c *Server) Validate() error {
 	if c.ModelGateway.AttemptUnknownAfter < 5*time.Minute {
 		errs = append(errs, errors.New("model_gateway.attempt_unknown_after must be at least 5m"))
 	}
+	if c.ModelGateway.PublicURL != "" {
+		if err := validateModelPublicURL(c.ModelGateway.PublicURL, "", ""); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if c.ModelGateway.ModelSyncInterval < time.Hour {
 		errs = append(errs, errors.New("model_gateway.model_sync_interval must be at least 1h"))
 	}
@@ -970,6 +992,28 @@ func (o ObjectStore) validate() error {
 }
 
 // validatePreviewDomain 校验端口预览域名（M6 P）：合法的 DNS 名，且与实例域名互不包含（Cookie 与路由都按后缀区分）。
+// validateModelPublicURL 校验实例外推理入口：http(s) 地址，只有主机（与可选端口），没有路径、查询与凭据；主机不能落在实例域名
+// 或预览域名之下（这两类主机的请求由实例代理与预览处理）。
+func validateModelPublicURL(raw, env, preview string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("model_gateway.public_url must be an http(s) URL with only a host, such as https://models.example.com")
+	}
+	host := "." + strings.ToLower(u.Hostname())
+	for _, d := range []string{env, preview} {
+		if d != "" && strings.HasSuffix(host, "."+strings.ToLower(d)) {
+			return errors.New("model_gateway.public_url must not be under http.env_domain or http.preview_domain")
+		}
+	}
+	return nil
+}
+
+// ModelGatewayEndpoint 返回实例外推理入口下某一协议路径的地址（public_url 去掉末尾的斜杠后接 path）。
+func ModelGatewayEndpoint(publicURL, path string) string {
+	return strings.TrimSuffix(publicURL, "/") + path
+}
+
 func validatePreviewDomain(preview, env string) error {
 	if preview == "" {
 		return nil

@@ -106,6 +106,11 @@ type SecurityPolicy struct {
 	// InstanceModelGateway 让实例内的 Agent 经模型网关使用租户已发布的路由组（M6 L）；默认关闭。部署也要开启模型网关
 	// （model_gateway.enabled），见 InstanceModelSourceFor。
 	InstanceModelGateway bool `json:"instance_model_gateway"`
+	// AllowModelVirtualKeys 允许成员与服务账号签发模型网关虚拟 Key（实例外调用方，P1）；默认关闭，由租户管理员开启。关闭时
+	// 不能签发与轮换，已签发的 Key 在网关被拒绝（保留，重新开启后恢复，过期与吊销的除外）。
+	AllowModelVirtualKeys bool `json:"allow_model_virtual_keys"`
+	// ModelVirtualKeyMaxTTLDays 是虚拟 Key 有效期的上限（1–365 天，默认 90）。
+	ModelVirtualKeyMaxTTLDays int `json:"model_virtual_key_max_ttl_days"`
 }
 
 // InstanceModelSource 是实例启动配置的模型来源（M6 L）。
@@ -138,6 +143,7 @@ func InstanceModelSourceFor(p SecurityPolicy, deploymentEnabled, runtimeReady bo
 func DefaultSecurityPolicy() SecurityPolicy {
 	return SecurityPolicy{
 		MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
+		ModelVirtualKeyMaxTTLDays: VirtualKeyDefaultMaxTTLDays,
 	}
 }
 
@@ -153,6 +159,9 @@ func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
 	if p.MinSandboxLevel == "" {
 		p.MinSandboxLevel = "standard"
 	}
+	if p.ModelVirtualKeyMaxTTLDays < 1 || p.ModelVirtualKeyMaxTTLDays > VirtualKeyTTLLimitDays {
+		p.ModelVirtualKeyMaxTTLDays = VirtualKeyDefaultMaxTTLDays
+	}
 	return p, nil
 }
 
@@ -160,6 +169,9 @@ func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
 func (p SecurityPolicy) Validate() error {
 	if p.BreakGlassApproval != BreakGlassNotify && p.BreakGlassApproval != BreakGlassOwnerApproval {
 		return ErrInvalidBreakGlassApproval
+	}
+	if p.ModelVirtualKeyMaxTTLDays != 0 && (p.ModelVirtualKeyMaxTTLDays < 1 || p.ModelVirtualKeyMaxTTLDays > VirtualKeyTTLLimitDays) {
+		return ErrVirtualKeyMaxTTL
 	}
 	return ValidateSandboxLevel(p.MinSandboxLevel)
 }
