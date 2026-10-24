@@ -8478,6 +8478,11 @@ type InstanceCapabilitySource string
 // InstanceCapabilityList defines model for InstanceCapabilityList.
 type InstanceCapabilityList struct {
 	Items []InstanceCapability `json:"items"`
+
+	// ManagedOnly 实例是否处于"仅托管条目"模式（PRD §9.8）：为 `true` 时每次同步移除成员自行添加的 Skill、MCP 与插件，只保留 `items` 中的平台条目。
+	// 与 Runtime Agent 同步计划的 `managed_only` 用同一规则计算（目前为租户安全策略 `allow_member_capabilities=false`），
+	// 成员客户端以它为准，不需要读取租户策略。
+	ManagedOnly bool `json:"managed_only"`
 }
 
 // InstanceClass defines model for InstanceClass.
@@ -16756,7 +16761,8 @@ type ClientInterface interface {
 	// ListInstanceCapabilities 实例的 Skill、MCP 与插件
 	//
 	// 实例所有者。返回实例可见的全部条目（被项目停用、停用、拉黑或没有发布版本的不在其中）、来源、生效的下发方式与是否启用：
-	// 成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	// 成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。`managed_only` 表示实例是否只保留平台托管条目
+	// （与同步计划同一规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 	//
 	// Corresponds with GET /instances/{instance}/capabilities (the `ListInstanceCapabilities` operationId).
 	ListInstanceCapabilities(ctx context.Context, instance string, params *ListInstanceCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -22593,7 +22599,8 @@ func (c *Client) CreateBreakGlassGrant(ctx context.Context, instance InstancePat
 // ListInstanceCapabilities 实例的 Skill、MCP 与插件
 //
 // 实例所有者。返回实例可见的全部条目（被项目停用、停用、拉黑或没有发布版本的不在其中）、来源、生效的下发方式与是否启用：
-// 成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+// 成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。`managed_only` 表示实例是否只保留平台托管条目
+// （与同步计划同一规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 //
 // Corresponds with GET /instances/{instance}/capabilities (the `ListInstanceCapabilities` operationId).
 func (c *Client) ListInstanceCapabilities(ctx context.Context, instance string, params *ListInstanceCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -51120,7 +51127,8 @@ type ClientWithResponsesInterface interface {
 	// ListInstanceCapabilitiesWithResponse 实例的 Skill、MCP 与插件
 	//
 	// 实例所有者。返回实例可见的全部条目（被项目停用、停用、拉黑或没有发布版本的不在其中）、来源、生效的下发方式与是否启用：
-	// 成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	// 成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。`managed_only` 表示实例是否只保留平台托管条目
+	// （与同步计划同一规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -79444,7 +79452,8 @@ func (c *ClientWithResponses) CreateBreakGlassGrantWithResponse(ctx context.Cont
 // ListInstanceCapabilitiesWithResponse 实例的 Skill、MCP 与插件
 //
 // 实例所有者。返回实例可见的全部条目（被项目停用、停用、拉黑或没有发布版本的不在其中）、来源、生效的下发方式与是否启用：
-// 成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+// 成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。`managed_only` 表示实例是否只保留平台托管条目
+// （与同步计划同一规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 //
 // Returns a wrapper object for the known response body format(s).
 //

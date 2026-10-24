@@ -90,7 +90,8 @@ def sync_detailed(
     """ 实例的 Skill、MCP 与插件
 
      实例所有者。返回实例可见的全部条目（被项目停用、停用、拉黑或没有发布版本的不在其中）、来源、生效的下发方式与是否启用：
-    成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。`managed_only` 表示实例是否只保留平台托管条目
+    （与同步计划同一规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -127,7 +128,8 @@ def sync(
     """ 实例的 Skill、MCP 与插件
 
      实例所有者。返回实例可见的全部条目（被项目停用、停用、拉黑或没有发布版本的不在其中）、来源、生效的下发方式与是否启用：
-    成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。`managed_only` 表示实例是否只保留平台托管条目
+    （与同步计划同一规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -159,7 +161,8 @@ async def asyncio_detailed(
     """ 实例的 Skill、MCP 与插件
 
      实例所有者。返回实例可见的全部条目（被项目停用、停用、拉黑或没有发布版本的不在其中）、来源、生效的下发方式与是否启用：
-    成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。`managed_only` 表示实例是否只保留平台托管条目
+    （与同步计划同一规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -196,7 +199,8 @@ async def asyncio(
     """ 实例的 Skill、MCP 与插件
 
      实例所有者。返回实例可见的全部条目（被项目停用、停用、拉黑或没有发布版本的不在其中）、来源、生效的下发方式与是否启用：
-    成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。`managed_only` 表示实例是否只保留平台托管条目
+    （与同步计划同一规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         instance (str):  Example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7.

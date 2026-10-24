@@ -48,15 +48,9 @@ func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.Agent
 			return err
 		}
 		out.Revision = revision
-		raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
-		if err != nil {
-			return fmt.Errorf("load security policy: %w", err)
-		}
-		policy, err := domain.ParseSecurityPolicy(raw)
-		if err != nil {
+		if out.ManagedOnly, err = instanceManagedOnly(ctx, q, inst); err != nil {
 			return err
 		}
-		out.ManagedOnly = !policy.AllowMemberCapabilities
 		items, err := instanceCapabilities(ctx, q, inst)
 		if err != nil {
 			return err
@@ -94,6 +88,20 @@ func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.Agent
 		return nil, fmt.Errorf("instance %s capabilities: %w", inst.ID, err)
 	}
 	return out, nil
+}
+
+// instanceManagedOnly 计算实例是否只保留平台托管条目：同步计划与实例条目列表共用，保证成员客户端看到的与 Runtime Agent
+// 执行的一致（domain.SecurityPolicy.CapabilitiesManagedOnly）。
+func instanceManagedOnly(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
+	raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
+	if err != nil {
+		return false, fmt.Errorf("load security policy: %w", err)
+	}
+	policy, err := domain.ParseSecurityPolicy(raw)
+	if err != nil {
+		return false, err
+	}
+	return policy.CapabilitiesManagedOnly(), nil
 }
 
 type delivery struct {

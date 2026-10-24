@@ -49,8 +49,8 @@ type CapabilityService interface {
 
 	ListAssignments(ctx context.Context, projectID string) ([]service.AssignmentView, error)
 	SetAssignment(ctx context.Context, in service.AssignmentInput) (service.AssignmentView, error)
-	ListInstance(ctx context.Context, instanceID string) ([]service.InstanceCapability, error)
-	SetInstance(ctx context.Context, instanceID string, toggles []service.InstanceToggle) ([]service.InstanceCapability, error)
+	ListInstance(ctx context.Context, instanceID string) (service.InstanceCapabilityList, error)
+	SetInstance(ctx context.Context, instanceID string, toggles []service.InstanceToggle) (service.InstanceCapabilityList, error)
 }
 
 // recast 在结构相同（JSON 字段一致）的生成类型与领域类型之间转换。
@@ -560,9 +560,9 @@ func (a *API) SetCapabilityAssignment(ctx context.Context, req gen.SetCapability
 	return gen.SetCapabilityAssignment200JSONResponse(assignmentDTO(v)), nil
 }
 
-func instanceCapabilitiesDTO(vs []service.InstanceCapability) gen.InstanceCapabilityList {
-	out := gen.InstanceCapabilityList{Items: make([]gen.InstanceCapability, 0, len(vs))}
-	for _, v := range vs {
+func instanceCapabilitiesDTO(l service.InstanceCapabilityList) gen.InstanceCapabilityList {
+	out := gen.InstanceCapabilityList{Items: make([]gen.InstanceCapability, 0, len(l.Items)), ManagedOnly: l.ManagedOnly}
+	for _, v := range l.Items {
 		out.Items = append(out.Items, gen.InstanceCapability{
 			CapabilityType: gen.CapabilityType(v.Type), CapabilityId: v.ID, Name: v.Name, Source: gen.InstanceCapabilitySource(v.Source),
 			Mode: gen.CapabilityMode(v.Mode), Enabled: v.Enabled, MemberSet: v.MemberSet, Version: int(v.Version),
