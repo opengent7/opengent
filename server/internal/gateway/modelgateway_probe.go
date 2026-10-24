@@ -53,6 +53,9 @@ type ModelConnectionProbe struct {
 	Protocol wire.Protocol
 	// AccountID 是自有供应商用于测试的账户；没有可用账户时为空。
 	AccountID string
+	// ManagementScope 是连接已确认的管理级别（self / dedicated，plan §6.1.1）；本版本没有记录（PR 3 的迁移），总为空——只有
+	// inference 级别的管理读取可以执行。
+	ManagementScope string
 }
 
 // ConnectionTestRequest 是内部端点（连接测试与模型发现）的请求体：租户与连接 ID（控制面已校验调用者是该租户的管理员）。
@@ -92,7 +95,8 @@ func isControlPlane(leaf *x509.Certificate) bool {
 // serveConnectionTest 处理 ConnectionTestPath：在请求的租户作用域内读取连接（不存在为 404），解密凭据（与 `/m/` 相同的查询与
 // Secret Box 用途校验），以超时调用插件的 ValidateConnection 与 Health，返回分类结果。
 func (p *CredentialProxy) serveConnectionTest(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
-	p.serveInternal(w, r, leaf, func(ctx context.Context, g *ModelGateway, req ConnectionTestRequest, probe ModelConnectionProbe) any {
+	p.serveInternal(w, r, leaf, func(ctx context.Context, g *ModelGateway, mreq ManagementRequest, probe ModelConnectionProbe) any {
+		req := mreq.ConnectionTestRequest
 		res := g.testConnection(ctx, p, req, probe)
 		p.Logger.InfoContext(ctx, "model gateway connection test", "tenant_id", req.TenantID, "provider_id", req.ProviderID,
 			"plugin_key", probe.PluginKey, "ok", res.OK, "error_class", res.ErrorClass, "latency_ms", res.LatencyMS)
@@ -103,7 +107,8 @@ func (p *CredentialProxy) serveConnectionTest(w http.ResponseWriter, r *http.Req
 // serveModelDiscovery 处理 ModelDiscoveryPath：与连接测试相同的连接与凭据解析，以超时调用插件的 ListModels（插件声明了 models
 // 能力时），只返回模型的公开元数据。日志只有数量与分类。
 func (p *CredentialProxy) serveModelDiscovery(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
-	p.serveInternal(w, r, leaf, func(ctx context.Context, g *ModelGateway, req ConnectionTestRequest, probe ModelConnectionProbe) any {
+	p.serveInternal(w, r, leaf, func(ctx context.Context, g *ModelGateway, mreq ManagementRequest, probe ModelConnectionProbe) any {
+		req := mreq.ConnectionTestRequest
 		res := g.discoverModels(ctx, p, req, probe)
 		p.Logger.InfoContext(ctx, "model gateway model discovery", "tenant_id", req.TenantID, "provider_id", req.ProviderID,
 			"plugin_key", probe.PluginKey, "models", len(res.Models), "truncated", res.Truncated, "error_class", res.ErrorClass)
@@ -112,10 +117,11 @@ func (p *CredentialProxy) serveModelDiscovery(w http.ResponseWriter, r *http.Req
 }
 
 // serveInternal 是控制面内部端点的公共部分：模型网关关闭时 404（与未知路径相同）；只接受控制面证书（否则 403）与 POST；
-// 请求体是租户与连接 ID；在该租户的作用域内读取连接，不存在（含其他租户的连接）时为 connectionNotFoundBody 的 404；
-// 然后以 run 的结果作为 JSON 响应。
+// 请求体是租户与连接 ID（管理端点另有操作与参数，valid 校验它们）；在该租户的作用域内读取连接，不存在（含其他租户的连接）时为
+// connectionNotFoundBody 的 404；然后以 run 的结果作为 JSON 响应。
 func (p *CredentialProxy) serveInternal(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate,
-	run func(ctx context.Context, g *ModelGateway, req ConnectionTestRequest, probe ModelConnectionProbe) any,
+	run func(ctx context.Context, g *ModelGateway, req ManagementRequest, probe ModelConnectionProbe) any,
+	valid ...func(ManagementRequest) bool,
 ) {
 	g := p.ModelGateway
 	if g == nil || g.Connections == nil || g.Routes == nil {
@@ -131,10 +137,16 @@ func (p *CredentialProxy) serveInternal(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	var req ConnectionTestRequest
+	var req ManagementRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil || req.TenantID == "" || req.ProviderID == "" {
 		http.Error(w, "tenant_id and provider_id are required", http.StatusBadRequest)
 		return
+	}
+	for _, ok := range valid {
+		if !ok(req) {
+			http.Error(w, "invalid management operation", http.StatusBadRequest)
+			return
+		}
 	}
 	probe, err := g.Connections.ModelConnectionProbe(r.Context(), req.TenantID, req.ProviderID)
 	switch {

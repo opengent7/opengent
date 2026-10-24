@@ -342,6 +342,9 @@ type Querier interface {
 	GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error)
 	// 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
 	GetModelGatewayConnectionCredential(ctx context.Context, arg GetModelGatewayConnectionCredentialParams) (GetModelGatewayConnectionCredentialRow, error)
+	// 外部连接的管理凭据与管理地址（只供 Gateway 管理端点的 self / dedicated 级别读取使用，`/m/` 从不调用）：连接启用，密钥用途是
+	// backend_management，只在 Gateway 内存中解密。
+	GetModelGatewayManagementCredential(ctx context.Context, arg GetModelGatewayManagementCredentialParams) (GetModelGatewayManagementCredentialRow, error)
 	GetModelGatewayPlugin(ctx context.Context, id string) (ModelGatewayPlugin, error)
 	GetModelGatewayProvider(ctx context.Context, arg GetModelGatewayProviderParams) (ModelGatewayProvider, error)
 	GetModelGatewayProviderForUpdate(ctx context.Context, arg GetModelGatewayProviderForUpdateParams) (ModelGatewayProvider, error)

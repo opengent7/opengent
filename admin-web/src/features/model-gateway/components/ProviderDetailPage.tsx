@@ -24,6 +24,7 @@ import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog
 import { CatalogTable } from "~/features/model-gateway/components/CatalogTable";
 import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
+import { ExternalUsageCard } from "~/features/model-gateway/components/ExternalUsageCard";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
@@ -121,6 +122,9 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
       <ConnectorCompatNotice pluginKey={p.plugin_key} />
       <ProviderInfo tenant={tenant} provider={p} />
       <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
+      {p.provider_kind === "external_connector" ? (
+        <ExternalUsageCard tenant={tenant} provider={p} />
+      ) : null}
       <Tabs value={tab} onValueChange={(v) => onTabChange(v as ProviderTab)}>
         <TabsList>
           {PROVIDER_TABS.map((x) => (

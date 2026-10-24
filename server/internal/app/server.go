@@ -407,7 +407,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 	}
 	logPluginIntegrityFailures(logger, pluginCatalog)
-	modelGateway.WithPluginIntegrityFailures(catalog.IntegrityFailures(pluginCatalog))
+	modelGateway.WithPluginIntegrityFailures(catalog.IntegrityFailures(pluginCatalog)).WithPluginCatalog(pluginCatalog)
 	lc, err := buildLifecycle(cfg, db, ca, rec, instanceConfig, instanceTunnels.BootstrapEnv, logger)
 	if err != nil {
 		return nil, err
@@ -669,7 +669,9 @@ func buildModelGateway(cfg *config.Server, db *store.Store, ca *pki.CA, rec *aud
 	if err != nil {
 		return nil, err
 	}
-	return s.WithConnectionTester(gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca)), nil
+	client := gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca)
+	// 管理读取（plan §6.1.1）与连接测试经同一个 Gateway 内部监听
+	return s.WithConnectionTester(client).WithManagementReader(client), nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

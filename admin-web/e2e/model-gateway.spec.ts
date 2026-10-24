@@ -207,6 +207,44 @@ test.describe("model gateway administration", () => {
     await expect(sheet).toContainText("CLIProxy 备用");
   });
 
+  test("shows backend-reported quota and usage for an external connection, not for settlement", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+    const external = (id: string, plugin_key: "sub2api" | "cliproxyapi", name: string) =>
+      nativeProvider({
+        id,
+        plugin_key,
+        name,
+        provider_kind: "external_connector",
+        upstream_provider: "",
+        inference_base_url: `https://${id}.example.com`,
+        inference_key_last4: "k7q2",
+      });
+    gw.providers.push(
+      external("mgw_s2a", "sub2api", "Sub2API 共享"),
+      external("mgw_cpa", "cliproxyapi", "CLIProxy 备用"),
+    );
+
+    await page.goto("./t/acme/config/model-gateway/mgw_s2a");
+    const card = page.getByTestId("external-usage-card");
+    await expect(card.getByText("额度与用量（后端上报，不用于结算）")).toBeVisible();
+    await expect(card.getByTestId("external-quota")).toContainText("37.5 美元");
+    await expect(card.getByTestId("external-usage")).toContainText(
+      "标准费用 10.5 美元 · 实际扣除 5.25 美元",
+    );
+    await expect(card.getByTestId("external-pricing")).toContainText("× 1.2");
+    const badges = card.getByRole("list", { name: "管理能力" });
+    await expect(badges.getByText("外部账户")).toHaveAttribute("title", /需要：专属后端/);
+    expect(gw.externalReads.sort()).toEqual(["mgw_s2a pricing", "mgw_s2a quota", "mgw_s2a usage"]);
+
+    // CLIProxyAPI offers nothing at the inference tier: no backend read at all
+    await page.goto("./t/acme/config/model-gateway/mgw_cpa");
+    await expect(page.getByTestId("external-usage-empty")).toBeVisible();
+    expect(gw.externalReads.filter((r) => r.startsWith("mgw_cpa"))).toEqual([]);
+  });
+
   test("shows the plugin catalog and disables a plugin while keeping its connections", async ({
     page,
   }) => {

@@ -165,11 +165,15 @@ from ._gen.models.model_catalog_entry_list import ModelCatalogEntryList
 from ._gen.models.model_gateway_account import ModelGatewayAccount
 from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
 from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnectionTestResult
+from ._gen.models.model_gateway_external_pricing import ModelGatewayExternalPricing
+from ._gen.models.model_gateway_external_quota import ModelGatewayExternalQuota
+from ._gen.models.model_gateway_external_usage import ModelGatewayExternalUsage
 from ._gen.models.model_gateway_model_sync import ModelGatewayModelSync
 from ._gen.models.model_gateway_platform_plugin import ModelGatewayPlatformPlugin
 from ._gen.models.model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
 from ._gen.models.model_gateway_plugin_tenant_default_request import ModelGatewayPluginTenantDefaultRequest
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
+from ._gen.models.model_gateway_provider_capabilities import ModelGatewayProviderCapabilities
 from ._gen.models.model_gateway_provider_list import ModelGatewayProviderList
 from ._gen.models.model_gateway_settings import ModelGatewaySettings
 from ._gen.models.model_gateway_settings_update import ModelGatewaySettingsUpdate
@@ -936,6 +940,22 @@ from ._gen.api.model_gateway.get_model_gateway_account import (
 from ._gen.api.model_gateway.get_model_gateway_provider import (
     sync_detailed as _get_model_gateway_provider_sync,
     asyncio_detailed as _get_model_gateway_provider_async,
+)
+from ._gen.api.model_gateway.get_model_gateway_provider_capabilities import (
+    sync_detailed as _get_model_gateway_provider_capabilities_sync,
+    asyncio_detailed as _get_model_gateway_provider_capabilities_async,
+)
+from ._gen.api.model_gateway.get_model_gateway_provider_external_pricing import (
+    sync_detailed as _get_model_gateway_provider_external_pricing_sync,
+    asyncio_detailed as _get_model_gateway_provider_external_pricing_async,
+)
+from ._gen.api.model_gateway.get_model_gateway_provider_external_quota import (
+    sync_detailed as _get_model_gateway_provider_external_quota_sync,
+    asyncio_detailed as _get_model_gateway_provider_external_quota_async,
+)
+from ._gen.api.model_gateway.get_model_gateway_provider_external_usage import (
+    sync_detailed as _get_model_gateway_provider_external_usage_sync,
+    asyncio_detailed as _get_model_gateway_provider_external_usage_async,
 )
 from ._gen.api.model_gateway.get_model_gateway_provider_model_sync import (
     sync_detailed as _get_model_gateway_provider_model_sync_sync,
@@ -3418,6 +3438,40 @@ class ModelGatewayResource:
         """getModelGatewayProvider（GET /model-gateway/providers/{provider}）。"""
         return _ok(
             _get_model_gateway_provider_sync(provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    def get_provider_capabilities(self, provider: str) -> ModelGatewayProviderCapabilities:
+        """getModelGatewayProviderCapabilities（GET /model-gateway/providers/{provider}/capabilities）。"""
+        return _ok(
+            _get_model_gateway_provider_capabilities_sync(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def get_provider_external_pricing(self, provider: str) -> ModelGatewayExternalPricing:
+        """getModelGatewayProviderExternalPricing（GET /model-gateway/providers/{provider}/external-pricing）。"""
+        return _ok(
+            _get_model_gateway_provider_external_pricing_sync(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def get_provider_external_quota(self, provider: str) -> ModelGatewayExternalQuota:
+        """getModelGatewayProviderExternalQuota（GET /model-gateway/providers/{provider}/external-quota）。"""
+        return _ok(
+            _get_model_gateway_provider_external_quota_sync(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def get_provider_external_usage(
+        self, provider: str, *, from_: Union[Unset, datetime.date] = UNSET, to: Union[Unset, datetime.date] = UNSET
+    ) -> ModelGatewayExternalUsage:
+        """getModelGatewayProviderExternalUsage（GET /model-gateway/providers/{provider}/external-usage）。"""
+        return _ok(
+            _get_model_gateway_provider_external_usage_sync(
+                provider, client=self._c._raw, from_=from_, to=to, x_open_gent_tenant=self._c._tenant_value()
+            )
         )  # type: ignore[return-value]
 
     def get_provider_model_sync(self, provider: str) -> ModelGatewayModelSync:
@@ -6882,6 +6936,40 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_provider_capabilities(self, provider: str) -> ModelGatewayProviderCapabilities:
+        """getModelGatewayProviderCapabilities（GET /model-gateway/providers/{provider}/capabilities）。"""
+        return _ok(
+            await _get_model_gateway_provider_capabilities_async(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def get_provider_external_pricing(self, provider: str) -> ModelGatewayExternalPricing:
+        """getModelGatewayProviderExternalPricing（GET /model-gateway/providers/{provider}/external-pricing）。"""
+        return _ok(
+            await _get_model_gateway_provider_external_pricing_async(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def get_provider_external_quota(self, provider: str) -> ModelGatewayExternalQuota:
+        """getModelGatewayProviderExternalQuota（GET /model-gateway/providers/{provider}/external-quota）。"""
+        return _ok(
+            await _get_model_gateway_provider_external_quota_async(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def get_provider_external_usage(
+        self, provider: str, *, from_: Union[Unset, datetime.date] = UNSET, to: Union[Unset, datetime.date] = UNSET
+    ) -> ModelGatewayExternalUsage:
+        """getModelGatewayProviderExternalUsage（GET /model-gateway/providers/{provider}/external-usage）。"""
+        return _ok(
+            await _get_model_gateway_provider_external_usage_async(
+                provider, client=self._c._raw, from_=from_, to=to, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_provider_model_sync(self, provider: str) -> ModelGatewayModelSync:
         """getModelGatewayProviderModelSync（GET /model-gateway/providers/{provider}/model-sync）。"""
         return _ok(
@@ -8706,6 +8794,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deleteModelGatewayProvider": ("DELETE", "/model-gateway/providers/{provider}"),
     "testModelGatewayProvider": ("POST", "/model-gateway/providers/{provider}:test"),
     "listModelGatewayProviderUpstreamModels": ("GET", "/model-gateway/providers/{provider}/upstream-models"),
+    "getModelGatewayProviderCapabilities": ("GET", "/model-gateway/providers/{provider}/capabilities"),
+    "getModelGatewayProviderExternalQuota": ("GET", "/model-gateway/providers/{provider}/external-quota"),
+    "getModelGatewayProviderExternalUsage": ("GET", "/model-gateway/providers/{provider}/external-usage"),
+    "getModelGatewayProviderExternalPricing": ("GET", "/model-gateway/providers/{provider}/external-pricing"),
     "syncModelGatewayProviderModels": ("POST", "/model-gateway/providers/{provider}:sync-models"),
     "getModelGatewayProviderModelSync": ("GET", "/model-gateway/providers/{provider}/model-sync"),
     "listModelGatewayAccounts": ("GET", "/model-gateway/providers/{provider}/accounts"),

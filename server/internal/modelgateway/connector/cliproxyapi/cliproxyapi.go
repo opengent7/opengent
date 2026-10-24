@@ -11,8 +11,8 @@
 //     BuildErrorResponseBodyWithError）。分别归为 auth、auth、rate_limited、bad_request、upstream_http；只按状态码与
 //     type / code 分类，message 中的模型名与上游摘要不读取、不回显。
 //   - 管理面 /v8/management（另有兼容的 /v0/management）使用单独的 Management Key（management.secret-key），与推理
-//     Key 分开。本 connector 未实现任何管理操作：accounts.read、oauth、usage.read、models 都是 unsupported
-//     （账户、OAuth 与用量在 CLIProxyAPI 自己的管理面完成），也从不接收管理凭据。
+//     Key 分开。它是全局权限，管理能力全部是 dedicated 级别（CapabilityTiers，plan §6.1.1），在专属后端的隔离条件实现之前
+//     都是 unsupported；本 connector 没有 inference 级别的管理读取，也从不接收管理凭据。
 //
 // 部署前提（plan §2.4）：server.commercial-mode=true、observability.logs.request-log=false、logging-to-file=false，
 // 并把 routing.retry.request-retry 设为 0、max-retry-credentials 设为 1（外层失败切换由 OpenGent 负责）。
@@ -29,7 +29,7 @@ import (
 const PluginKey = "cliproxyapi"
 
 // Version 是 connector 的版本。
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // BackendVersion 是已验证的 CLIProxyAPI 版本（plan §2.1：tag v8.0.36 = 20c9095cac08，镜像
 // eceasy/cli-proxy-api:v8.0.36@sha256:bc25ea627f675e4e3714f48d3b1dd22643e45464dcc1c3c7c5688f51bc6b49fb）。
@@ -45,10 +45,21 @@ func Backend() connector.Backend {
 		CompatibilityRef: "compatibility/cliproxyapi.json",
 		Capabilities:     []string{modelgateway.CapabilityModels},
 		OptionalCapabilities: []string{
-			modelgateway.CapabilityAccountsRead, modelgateway.CapabilityOAuth,
-			modelgateway.CapabilityUsageRead,
+			modelgateway.CapabilityQuotaRead, modelgateway.CapabilityUsageRead, modelgateway.CapabilityAccountsRead,
+			modelgateway.CapabilityTokensIssue, modelgateway.CapabilityOAuth,
 		},
+		CapabilityTiers: CapabilityTiers,
 	}
+}
+
+// CapabilityTiers 是 CLIProxyAPI v8.0.36 的管理能力与级别（plan §6.1.1、§6.4）：只有一个全局管理密钥（/v8/management），能改写
+// 全部配置、OAuth 文件与客户端 Key，因此全部是 dedicated；没有 inference 级别的管理读取。价格、对账与路由不支持；OAuth 暂缓（D6）。
+var CapabilityTiers = map[string]modelgateway.ManagementTier{
+	modelgateway.CapabilityQuotaRead:    modelgateway.TierDedicated,
+	modelgateway.CapabilityUsageRead:    modelgateway.TierDedicated,
+	modelgateway.CapabilityAccountsRead: modelgateway.TierDedicated,
+	modelgateway.CapabilityTokensIssue:  modelgateway.TierDedicated,
+	modelgateway.CapabilityOAuth:        modelgateway.TierDedicated,
 }
 
 // New 创建 CLIProxyAPI connector。

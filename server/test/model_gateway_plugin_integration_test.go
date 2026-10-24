@@ -116,7 +116,8 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 	for _, it := range cpa["capabilities"].([]any) {
 		capability := it.(map[string]any)
 		want := "tenant_disabled"
-		if capability["capability"] == "oauth" || capability["capability"] == "accounts.read" || capability["capability"] == "usage.read" {
+		// CLIProxyAPI's management capabilities are all dedicated-tier and not implemented: not verified
+		if c := capability["capability"]; c != "inference" && c != "health" && c != "models" {
 			want = "not_verified"
 		}
 		if capability["status"] != "unsupported" || capability["reason"] != want {

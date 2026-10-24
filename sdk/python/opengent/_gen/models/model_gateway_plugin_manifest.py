@@ -1,31 +1,41 @@
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    cast,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.model_gateway_plugin_manifest_connection_mode import (
-    ModelGatewayPluginManifestConnectionMode,
+  ModelGatewayPluginManifestConnectionMode,
 )
 from ..models.model_gateway_plugin_manifest_plugin_key import (
-    ModelGatewayPluginManifestPluginKey,
+  ModelGatewayPluginManifestPluginKey,
 )
 from ..models.model_gateway_plugin_manifest_plugin_kind import (
-    ModelGatewayPluginManifestPluginKind,
+  ModelGatewayPluginManifestPluginKind,
 )
 from ..models.model_gateway_plugin_manifest_supported_protocols_item import (
-    ModelGatewayPluginManifestSupportedProtocolsItem,
+  ModelGatewayPluginManifestSupportedProtocolsItem,
 )
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.model_gateway_plugin_manifest_capability_tiers import (
+    ModelGatewayPluginManifestCapabilityTiers,
+  )
+
+
+
+
 
 T = TypeVar("T", bound="ModelGatewayPluginManifest")
 
@@ -48,6 +58,8 @@ class ModelGatewayPluginManifest:
             supported_protocols (list[ModelGatewayPluginManifestSupportedProtocolsItem]):
             backend_compatibility_ref (str):
             backend_versions (list[str]): 外部 connector 锁定的后端版本；自有内核为空
+            capability_tiers (Union[Unset, ModelGatewayPluginManifestCapabilityTiers]): 外部 connector 每项管理能力需要的级别（plan
+                §6.1.1）；不在其中的管理能力该后端不提供
      """
 
     plugin_key: ModelGatewayPluginManifestPluginKey
@@ -62,6 +74,7 @@ class ModelGatewayPluginManifest:
     supported_protocols: list[ModelGatewayPluginManifestSupportedProtocolsItem]
     backend_compatibility_ref: str
     backend_versions: list[str]
+    capability_tiers: Union[Unset, 'ModelGatewayPluginManifestCapabilityTiers'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -69,6 +82,9 @@ class ModelGatewayPluginManifest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_gateway_plugin_manifest_capability_tiers import (
+          ModelGatewayPluginManifestCapabilityTiers,
+        )
         plugin_key = self.plugin_key.value
 
         version = self.version
@@ -106,6 +122,10 @@ class ModelGatewayPluginManifest:
 
 
 
+        capability_tiers: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.capability_tiers, Unset):
+            capability_tiers = self.capability_tiers.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -123,6 +143,8 @@ class ModelGatewayPluginManifest:
             "backend_compatibility_ref": backend_compatibility_ref,
             "backend_versions": backend_versions,
         })
+        if capability_tiers is not UNSET:
+            field_dict["capability_tiers"] = capability_tiers
 
         return field_dict
 
@@ -130,6 +152,9 @@ class ModelGatewayPluginManifest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_gateway_plugin_manifest_capability_tiers import (
+          ModelGatewayPluginManifestCapabilityTiers,
+        )
         d = dict(src_dict)
         plugin_key = ModelGatewayPluginManifestPluginKey(d.pop("plugin_key"))
 
@@ -176,6 +201,16 @@ class ModelGatewayPluginManifest:
         backend_versions = cast(list[str], d.pop("backend_versions"))
 
 
+        _capability_tiers = d.pop("capability_tiers", UNSET)
+        capability_tiers: Union[Unset, ModelGatewayPluginManifestCapabilityTiers]
+        if isinstance(_capability_tiers,  Unset):
+            capability_tiers = UNSET
+        else:
+            capability_tiers = ModelGatewayPluginManifestCapabilityTiers.from_dict(_capability_tiers)
+
+
+
+
         model_gateway_plugin_manifest = cls(
             plugin_key=plugin_key,
             version=version,
@@ -189,6 +224,7 @@ class ModelGatewayPluginManifest:
             supported_protocols=supported_protocols,
             backend_compatibility_ref=backend_compatibility_ref,
             backend_versions=backend_versions,
+            capability_tiers=capability_tiers,
         )
 
 

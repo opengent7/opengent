@@ -13,7 +13,12 @@
 //   - Relay 阶段的错误（controller/relay.go）：/v1/messages 上是 Claude 格式 `{"type":"error","error":{"type","message"}}`
 //     （错误码不出现），其余路径是 OpenAI 格式 `{"error":{"message","type","param","code"}}`；渠道上游的错误按上游状态码透传，
 //     额度不足为 403 `insufficient_user_quota`。
-//   - /api/*（管理面，PAT 或控制台会话 + New-Api-User）：只接受 Options.ManagementKey；用来断言 connector 从不调用它。
+//   - GET /api/usage/token/（router/api-router.go 的 usageRoute：TokenAuthReadOnly + controller/token.go 的 GetTokenUsage）：推理
+//     令牌读自己的额度。中间件按 TokenAuth 的方式截取令牌（去掉 Bearer 与 `sk-`，按 `-` 截取第一段），不存在或被停用 401
+//     `{"success":false,"message"}`；controller 再按 `Bearer <key>` 只去掉 `sk-` 查令牌（不按 `-` 截取），带渠道后缀的令牌在这里
+//     查不到，回 200 `{"success":false,"message"}`。回复中的令牌名称与模型限制带 SECRET_ 标记（connector 必须丢弃）。
+//   - 其余 /api/*（管理面，PAT 或控制台会话 + New-Api-User）：只接受 Options.ManagementKey；用来断言 connector 从不调用它们。
+//   - 每个回复都带 X-New-Api-Version（Options.Version，默认 v1.0.0-rc.44）。
 //   - 错误与流内失败用 Fail 按模型注入（Failure 构造函数），或首字节后中断 / 停住。
 //
 // 答复正文带 SECRET_ 标记，用来断言正文只到达客户端，不进入日志、事件与错误。
@@ -26,6 +31,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -135,7 +141,24 @@ type Options struct {
 	Models []string
 	// Addr 是监听地址；为空时监听回环的随机端口（冒烟测试用它让容器里的真实 New API 把它当作渠道上游）。
 	Addr string
+	// TokenUsage 是 GET /api/usage/token/ 按令牌（与 Tokens 相同的写法）报告的额度；没有登记的令牌报告无限额度、未使用。
+	TokenUsage map[string]TokenUsage
+	// DisabledTokens 是被停用的令牌：推理与额度读取都 401（TokenAuthReadOnly 只拒绝停用的令牌）。
+	DisabledTokens []string
+	// Version 是 X-New-Api-Version 报告的版本；为空时为 v1.0.0-rc.44。
+	Version string
 }
+
+// TokenUsage 是一个令牌的额度（额度点数）：Granted = Remain + Used，Unlimited 时 New API 仍报告两个数。
+type TokenUsage struct {
+	Remain, Used int64
+	Unlimited    bool
+	// ExpiresAt 是 Unix 秒；0 为永不过期（New API 把 -1 报告为 0）。
+	ExpiresAt int64
+}
+
+// TokenUsagePath 是推理令牌读取自身额度的端点。
+const TokenUsagePath = "/api/usage/token/" //nolint:gosec // G101: an endpoint path, not a credential
 
 // Server 是假 New API。
 type Server struct {
@@ -143,13 +166,14 @@ type Server struct {
 	opt      Options
 	mu       sync.Mutex
 	fail     map[string]Failure
+	mfail    map[string]int
 	requests []Request
 }
 
 // New 启动假后端；测试结束时关闭。
 func New(t testing.TB, opt Options) *Server {
 	t.Helper()
-	s := &Server{opt: opt, fail: map[string]Failure{}}
+	s := &Server{opt: opt, fail: map[string]Failure{}, mfail: map[string]int{}}
 	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
 	if opt.Addr != "" {
 		lis, err := net.Listen("tcp", opt.Addr)
@@ -171,11 +195,30 @@ func (s *Server) Fail(model string, f Failure) {
 	s.fail[model] = f
 }
 
+// FailManagement 让管理端点 path（如 TokenUsagePath）以 status 失败（错误体带 SECRET_ 标记）。
+func (s *Server) FailManagement(path string, status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mfail[path] = status
+}
+
 // Recover 清除所有注入的失败。
 func (s *Server) Recover() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.fail)
+	clear(s.mfail)
+}
+
+// ManagementRequests 返回收到的 /api/* 请求（管理面），供测试断言 connector 只调用它允许列表中的端点。
+func (s *Server) ManagementRequests() []Request {
+	var out []Request
+	for _, r := range s.Requests() {
+		if strings.HasPrefix(r.Path, "/api/") {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // Requests 返回收到的请求（按到达顺序）。
@@ -207,11 +250,18 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		UserAgent: r.Header.Get("User-Agent"), Model: meta.Model, Stream: meta.Stream, Body: raw,
 	})
 	s.mu.Unlock()
-	w.Header().Set("X-New-Api-Version", "v1.0.0-rc.44")
+	version := s.opt.Version
+	if version == "" {
+		version = "v1.0.0-rc.44"
+	}
+	w.Header().Set("X-New-Api-Version", version)
 	w.Header().Set("X-Oneapi-Request-Id", "20261022000000000000000FAKE")
 
 	path := r.URL.Path
 	switch {
+	case r.Method == http.MethodGet && path == TokenUsagePath:
+		s.tokenUsage(w, r)
+		return
 	case strings.HasPrefix(path, "/api/"):
 		s.management(w, r)
 		return
@@ -247,15 +297,67 @@ func (s *Server) authenticate(r *http.Request) bool {
 	}
 	key = strings.TrimPrefix(key, "sk-")
 	key, _, _ = strings.Cut(key, "-")
+	token, ok := s.token(key)
+	return ok && !slices.ContainsFunc(s.opt.DisabledTokens, func(t string) bool { return strings.TrimPrefix(t, "sk-") == token })
+}
+
+// tokenUsage follows TokenAuthReadOnly + GetTokenUsage.
+func (s *Server) tokenUsage(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	failStatus := s.mfail[TokenUsagePath]
+	s.mu.Unlock()
+	if failStatus != 0 {
+		writeJSON(w, failStatus, `{"success":false,"message":"SECRET_MANAGEMENT_ERROR"}`)
+		return
+	}
+	auth := r.Header.Get("Authorization")
+	if auth == "" {
+		writeJSON(w, http.StatusUnauthorized, `{"success":false,"message":"未提供令牌"}`)
+		return
+	}
+	key := auth
+	if strings.HasPrefix(key, "Bearer ") || strings.HasPrefix(key, "bearer ") {
+		key = strings.TrimSpace(key[7:])
+	}
+	key = strings.TrimPrefix(key, "sk-")
+	key, _, _ = strings.Cut(key, "-")
+	token, ok := s.token(key)
+	if !ok || slices.ContainsFunc(s.opt.DisabledTokens, func(t string) bool { return strings.TrimPrefix(t, "sk-") == token }) {
+		writeJSON(w, http.StatusUnauthorized, `{"success":false,"message":"无效的令牌"}`)
+		return
+	}
+	// the controller looks the token up again from "Bearer <key>" with only "sk-" removed (no "-" cut)
+	parts := strings.Split(auth, " ")
+	if len(parts) != 2 || strings.ToLower(parts[0]) != "bearer" || strings.TrimPrefix(parts[1], "sk-") != token {
+		writeJSON(w, http.StatusOK, `{"success":false,"message":"获取令牌信息失败"}`)
+		return
+	}
+	u := s.opt.TokenUsage[token]
+	if _, set := s.opt.TokenUsage[token]; !set {
+		u = TokenUsage{Unlimited: true}
+	}
+	b, _ := json.Marshal(map[string]any{
+		"code": true, "message": "ok",
+		"data": map[string]any{
+			"object": "token_usage", "name": "SECRET_TOKEN_NAME", "total_granted": u.Remain + u.Used, "total_used": u.Used,
+			"total_available": u.Remain, "unlimited_quota": u.Unlimited,
+			"model_limits": map[string]bool{"SECRET_MODEL_LIMIT": true}, "model_limits_enabled": false, "expires_at": u.ExpiresAt,
+		},
+	})
+	writeJSON(w, http.StatusOK, string(b))
+}
+
+// token is the registered token (without "sk-") matching key.
+func (s *Server) token(key string) (string, bool) {
 	if key == "" {
-		return false
+		return "", false
 	}
 	for _, t := range s.opt.Tokens {
-		if strings.TrimPrefix(t, "sk-") == key {
-			return true
+		if t = strings.TrimPrefix(t, "sk-"); t == key {
+			return t, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func (s *Server) management(w http.ResponseWriter, r *http.Request) {

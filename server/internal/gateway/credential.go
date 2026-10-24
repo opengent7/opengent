@@ -131,6 +131,8 @@ type RateLimiter interface {
 //   - `POST /internal/model-gateway/test`（ConnectionTestPath）：控制面的模型网关连接测试，只接受控制面的平台组件证书，
 //     见 modelgateway_probe.go；ModelGateway 为 nil 时 404。
 //   - `POST /internal/model-gateway/models`（ModelDiscoveryPath）：控制面读取连接的上游模型目录，鉴权与连接测试相同。
+//   - `POST /internal/model-gateway/manage`（ManagementPath）：控制面经连接插件的管理通道读取后端上报的额度、用量与价格（plan
+//     §6.1.1），鉴权与连接测试相同，见 modelgateway_manage.go。
 //
 // 每次请求都重新校验实例与供应商，供应商变更、解绑与实例停止立即生效；真实 Key 不在请求之外缓存。
 type CredentialProxy struct {
@@ -170,6 +172,10 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == ModelDiscoveryPath {
 		p.serveModelDiscovery(w, r, leaf)
+		return
+	}
+	if r.URL.Path == ManagementPath {
+		p.serveManagement(w, r, leaf)
 		return
 	}
 	instanceID, err := pki.InstanceIDFromCertificate(leaf)

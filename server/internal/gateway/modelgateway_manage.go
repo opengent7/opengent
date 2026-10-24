@@ -1,0 +1,238 @@
+package gateway
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+)
+
+// ManagementPath 是控制面经连接插件的管理通道读取后端上报的额度、用量与价格（plan-model-gateway-plugins.md §6.1.1）时调用的 Gateway
+// 内部端点：与 ConnectionTestPath 同一个监听、同样只接受控制面证书。inference 级别用连接的推理凭据；self / dedicated 级别用管理凭据
+// （ModelManagementResolver），两者都只在 Gateway 内存中解密使用。
+const ManagementPath = "/internal/model-gateway/manage"
+
+// DefaultManagementTimeout 是一次管理读取的上限（connector 的管理客户端另有同样的上限）。
+const DefaultManagementTimeout = 10 * time.Second
+
+// ErrManagementNotConfigured 表示连接没有可用的管理凭据（没有配置、连接停用或密钥用途不符）。
+var ErrManagementNotConfigured = errors.New("model gateway connection has no management credential")
+
+// ManagementRequest 是 ManagementPath 的请求体（连接测试与模型发现只用其中的租户与连接）。Op 取 domain.GatewayManage*；From / To 是
+// usage.read 的 UTC 日期（YYYY-MM-DD，含两端，控制面已校验范围）。
+type ManagementRequest struct {
+	ConnectionTestRequest
+	Op   string `json:"op,omitempty"`
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+}
+
+// ManagementResult 是一次管理读取的结果：只有插件投影后的白名单字段与失败分类，不回显后端原始响应、地址与凭据。失败时
+// ErrorClass 取连接测试的分类或 domain.GatewayManagement* / GatewayIsolationRequired / GatewayBackendPrecondition。
+type ManagementResult struct {
+	OK         bool                         `json:"ok"`
+	ErrorClass string                       `json:"error_class,omitempty"`
+	CheckedAt  time.Time                    `json:"checked_at"`
+	Quota      *modelgateway.BackendQuota   `json:"quota,omitempty"`
+	Usage      *modelgateway.BackendUsage   `json:"usage,omitempty"`
+	Pricing    *modelgateway.BackendPricing `json:"pricing,omitempty"`
+}
+
+// ManagementCredential 是连接的管理凭据与管理地址（明文只在本次调用的内存中）。
+type ManagementCredential struct {
+	BaseURL    *url.URL
+	Credential modelgateway.Credential
+	ScopeRef   string
+}
+
+// ModelManagementResolver 解密外部连接的管理凭据（service 层实现，密钥用途 backend_management）。只有 ManagementPath 使用它：`/m/`
+// 的 ModelRouteResolver 不包含这个方法，推理路径没有任何途径拿到管理凭据。
+type ModelManagementResolver interface {
+	// ModelManagementCredential 在租户作用域内读取连接的管理地址与凭据：连接启用、是外部连接、密钥用途为 backend_management。
+	// 没有时返回 ErrManagementNotConfigured。
+	ModelManagementCredential(ctx context.Context, tenantID, providerID string) (ManagementCredential, error)
+}
+
+// managementBreaker 在后端以 401 / 403 拒绝管理请求后，对同一连接、级别与凭据（只记凭据的 SHA-256 前缀）熔断，直到凭据被更新
+// （摘要不同即不受影响）或进程重启（CLIProxyAPI 对同一 IP 失败 5 次会封 30 分钟，plan §6.1.1）。只在本进程内存中。
+type managementBreaker struct {
+	mu   sync.Mutex
+	open map[string]struct{}
+}
+
+const maxBreakerEntries = 4096
+
+func breakerKey(tenantID, providerID string, tier modelgateway.ManagementTier, cred modelgateway.Credential) string {
+	sum := sha256.Sum256([]byte(cred.Value))
+	return tenantID + "\x00" + providerID + "\x00" + string(tier) + "\x00" + hex.EncodeToString(sum[:16])
+}
+
+func (b *managementBreaker) tripped(key string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, ok := b.open[key]
+	return ok
+}
+
+func (b *managementBreaker) trip(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.open == nil || len(b.open) >= maxBreakerEntries {
+		b.open = map[string]struct{}{}
+	}
+	b.open[key] = struct{}{}
+}
+
+func validManagementRequest(req ManagementRequest) bool {
+	if !domain.ValidGatewayManageOp(req.Op) {
+		return false
+	}
+	if req.Op != domain.GatewayManageUsageRead {
+		return true
+	}
+	from, err1 := time.Parse(time.DateOnly, req.From)
+	to, err2 := time.Parse(time.DateOnly, req.To)
+	return err1 == nil && err2 == nil && !from.After(to) && to.Sub(from) <= 366*24*time.Hour
+}
+
+// serveManagement 处理 ManagementPath：与连接测试相同的鉴权与连接解析，按 manifest 的能力级别取凭据，熔断检查后在超时内调用插件的
+// 管理读取。日志只有操作、级别、结果分类与警告数，不含后端正文、地址、凭据与读取到的数字。
+func (p *CredentialProxy) serveManagement(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
+	p.serveInternal(w, r, leaf, func(ctx context.Context, g *ModelGateway, req ManagementRequest, probe ModelConnectionProbe) any {
+		res, tier := g.manage(ctx, p, req, probe)
+		warnings := 0
+		switch {
+		case res.Quota != nil:
+			warnings = len(res.Quota.Warnings)
+		case res.Usage != nil:
+			warnings = len(res.Usage.Warnings)
+		case res.Pricing != nil:
+			warnings = len(res.Pricing.Warnings)
+		}
+		p.Logger.InfoContext(ctx, "model gateway management read", "tenant_id", req.TenantID, "provider_id", req.ProviderID,
+			"plugin_key", probe.PluginKey, "op", req.Op, "tier", tier, "ok", res.OK, "error_class", res.ErrorClass, "warnings", warnings)
+		return res
+	}, validManagementRequest)
+}
+
+func (g *ModelGateway) managementTimeout() time.Duration {
+	if g.ManagementTimeout <= 0 {
+		return DefaultManagementTimeout
+	}
+	return g.ManagementTimeout
+}
+
+// manage runs one management read: the connection must be active with a registered external plugin that
+// implements the management channel and supports the op; the credential is the inference one for an
+// inference-tier op, else the management one once the connection's management scope covers the tier.
+func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe) (ManagementResult, modelgateway.ManagementTier) {
+	done := func(class string) ManagementResult {
+		return ManagementResult{OK: class == "", ErrorClass: class, CheckedAt: p.now().UTC()}
+	}
+	plugin, ok := g.Plugins[probe.PluginKey]
+	switch {
+	case !probe.Active:
+		return done(domain.GatewayTestDisabled), ""
+	case !ok:
+		return done(domain.GatewayTestPluginUnavailable), ""
+	}
+	mp, ok := plugin.(modelgateway.ManagementPlugin)
+	manifest := plugin.Manifest()
+	tier := manifest.CapabilityTiers[req.Op]
+	if !ok || !probe.External || tier == "" || manifest.CapabilityStatus(req.Op) != modelgateway.CapabilitySupported {
+		return done(domain.GatewayTestUnsupported), tier
+	}
+	ctx, cancel := context.WithTimeout(ctx, g.managementTimeout())
+	defer cancel()
+	target := modelgateway.ManagementTarget{Tier: tier}
+	switch tier {
+	case modelgateway.TierInference:
+		if probe.BaseURL == nil {
+			return done(domain.GatewayTestNoAddress), tier
+		}
+		cred, err := g.Routes.ModelCredential(ctx, req.TenantID, req.ProviderID, "")
+		switch {
+		case errors.Is(err, ErrCredentialDenied):
+			return done(domain.GatewayTestNoCredential), tier
+		case err != nil:
+			p.Logger.ErrorContext(ctx, "load model gateway credential for a management read", "tenant_id", req.TenantID,
+				"provider_id", req.ProviderID, "error", err)
+			return done(domain.GatewayTestInternal), tier
+		}
+		target.BaseURL, target.Credential = probe.BaseURL, cred
+	default:
+		// self / dedicated need the connection's confirmed management scope (dedicated covers self)
+		if probe.ManagementScope != string(modelgateway.TierDedicated) && probe.ManagementScope != string(tier) {
+			return done(domain.GatewayIsolationRequired), tier
+		}
+		if g.Management == nil {
+			return done(domain.GatewayManagementNotConfigured), tier
+		}
+		mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
+		switch {
+		case errors.Is(err, ErrManagementNotConfigured):
+			return done(domain.GatewayManagementNotConfigured), tier
+		case err != nil:
+			p.Logger.ErrorContext(ctx, "load model gateway management credential", "tenant_id", req.TenantID,
+				"provider_id", req.ProviderID, "error", err)
+			return done(domain.GatewayTestInternal), tier
+		}
+		target.BaseURL, target.Credential, target.ScopeRef = mc.BaseURL, mc.Credential, mc.ScopeRef
+	}
+	key := breakerKey(req.TenantID, req.ProviderID, tier, target.Credential)
+	if g.breaker.tripped(key) {
+		return done(domain.GatewayManagementForbidden), tier
+	}
+	res := done("")
+	var err error
+	switch req.Op {
+	case domain.GatewayManageQuotaRead:
+		var q modelgateway.BackendQuota
+		if q, err = mp.ReadQuota(ctx, target); err == nil {
+			res.Quota = &q
+		}
+	case domain.GatewayManageUsageRead:
+		from, _ := time.Parse(time.DateOnly, req.From)
+		to, _ := time.Parse(time.DateOnly, req.To)
+		var u modelgateway.BackendUsage
+		if u, err = mp.ReadUsage(ctx, target, modelgateway.UsageRange{From: from, To: to}); err == nil {
+			res.Usage = &u
+		}
+	case domain.GatewayManagePricingRead:
+		var pr modelgateway.BackendPricing
+		if pr, err = mp.ReadPricing(ctx, target); err == nil {
+			res.Pricing = &pr
+		}
+	}
+	if err != nil {
+		class := managementErrorClass(ctx, err)
+		if class == domain.GatewayManagementForbidden {
+			g.breaker.trip(key)
+		}
+		return done(class), tier
+	}
+	return res, tier
+}
+
+// managementErrorClass maps a management read's error: the read's own deadline is a timeout; the management
+// classes keep their names; a plugin's auth class (a rejected credential) is management_forbidden.
+func managementErrorClass(ctx context.Context, err error) string {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return domain.GatewayTestTimeout
+	}
+	switch c := modelgateway.Classify(err); c {
+	case modelgateway.ErrorManagementForbidden, modelgateway.ErrorAuth:
+		return domain.GatewayManagementForbidden
+	case modelgateway.ErrorManagementNotConfigured, modelgateway.ErrorIsolationRequired, modelgateway.ErrorBackendPrecondition:
+		return string(c)
+	}
+	return testErrorClass(ctx, err)
+}

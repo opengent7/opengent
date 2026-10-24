@@ -106,34 +106,45 @@ func (e *env) assertNoLeak(t *testing.T, values ...any) {
 	}
 }
 
-// TestManifest 覆盖 manifest：三种协议、推理与管理两种凭据用途；数据通道之外只有 models（推理 Key 读 /v1/models）已支持，
-// 其余能力（账户、用量与 Sub2API 的 API Key / group / 订阅窗口 / 费用）都是 unsupported。
+// TestManifest 覆盖 manifest：三种协议、推理与管理两种凭据用途；数据通道之外 models（推理 Key 读 /v1/models）与 inference 级别的
+// quota.read / usage.read / pricing.read（推理 Key 读 /v1/usage 与 /v1/sub2api/billing）已支持；dedicated 级别的对账、账户与
+// 分组为可选、unsupported；推理 Key 签发（0.2.16 不可行）与 OAuth 不提供。
 func TestManifest(t *testing.T) {
 	m := sub2api.New(connector.Options{}).Manifest()
-	if m.PluginKey != "sub2api" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
+	if m.PluginKey != "sub2api" || m.Version != "1.1.0" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
 		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != 3 ||
 		strings.Join(m.BackendVersions, ",") != "0.2.16" ||
 		strings.Join(m.CredentialPurposes, ",") != "backend_inference,backend_management" ||
-		strings.Join(m.Capabilities, ",") != "inference,health,models" {
+		strings.Join(m.Capabilities, ",") != "inference,health,models,quota.read,usage.read,pricing.read" {
 		t.Fatalf("manifest %+v", m)
 	}
-	unsupported := []string{
-		modelgateway.CapabilityAccountsRead, modelgateway.CapabilityOAuth, modelgateway.CapabilityUsageRead,
-		sub2api.CapabilityAPIKeysWrite, sub2api.CapabilityGroupsRead, sub2api.CapabilitySubscriptionsRead, sub2api.CapabilityCostRead,
-		"accounts.write",
-	}
-	for _, c := range unsupported {
-		if got := m.CapabilityStatus(c); got != modelgateway.CapabilityUnsupported {
-			t.Errorf("%s: %s, want unsupported", c, got)
-		}
-	}
-	for _, c := range []string{modelgateway.CapabilityInference, modelgateway.CapabilityHealth, modelgateway.CapabilityModels} {
+	for _, c := range m.Capabilities {
 		if got := m.CapabilityStatus(c); got != modelgateway.CapabilitySupported {
 			t.Errorf("%s: %s", c, got)
 		}
 	}
-	if len(m.OptionalCapabilities) != 6 {
+	for _, c := range []string{modelgateway.CapabilityQuotaRead, modelgateway.CapabilityUsageRead, modelgateway.CapabilityPricingRead} {
+		if m.CapabilityTiers[c] != modelgateway.TierInference {
+			t.Errorf("%s tier %q", c, m.CapabilityTiers[c])
+		}
+	}
+	if len(m.OptionalCapabilities) != 4 {
 		t.Fatalf("optional capabilities %v", m.OptionalCapabilities)
+	}
+	for _, c := range append(m.OptionalCapabilities, modelgateway.CapabilityOAuth, modelgateway.CapabilityTokensIssue, "accounts.write") {
+		if got := m.CapabilityStatus(c); got != modelgateway.CapabilityUnsupported {
+			t.Errorf("%s: %s, want unsupported", c, got)
+		}
+	}
+	for _, c := range m.OptionalCapabilities {
+		if m.CapabilityTiers[c] != modelgateway.TierDedicated {
+			t.Errorf("%s tier %q, want dedicated", c, m.CapabilityTiers[c])
+		}
+	}
+	for _, c := range []string{modelgateway.CapabilityOAuth, modelgateway.CapabilityTokensIssue} {
+		if _, ok := m.CapabilityTiers[c]; ok {
+			t.Errorf("Sub2API 0.2.16 offers no %s", c)
+		}
 	}
 	if _, err := json.Marshal(m); err != nil {
 		t.Fatal(err)

@@ -2101,6 +2101,54 @@ func (r *ModelGatewayResource) GetProvider(ctx context.Context, provider gen.Mod
 	return resp.JSON200, nil
 }
 
+// GetProviderCapabilities 调用 getModelGatewayProviderCapabilities（GET /model-gateway/providers/{provider}/capabilities）。
+func (r *ModelGatewayResource) GetProviderCapabilities(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderCapabilities, error) {
+	resp, err := r.c.raw.GetModelGatewayProviderCapabilitiesWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetProviderExternalPricing 调用 getModelGatewayProviderExternalPricing（GET /model-gateway/providers/{provider}/external-pricing）。
+func (r *ModelGatewayResource) GetProviderExternalPricing(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayExternalPricing, error) {
+	resp, err := r.c.raw.GetModelGatewayProviderExternalPricingWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetProviderExternalQuota 调用 getModelGatewayProviderExternalQuota（GET /model-gateway/providers/{provider}/external-quota）。
+func (r *ModelGatewayResource) GetProviderExternalQuota(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayExternalQuota, error) {
+	resp, err := r.c.raw.GetModelGatewayProviderExternalQuotaWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetProviderExternalUsage 调用 getModelGatewayProviderExternalUsage（GET /model-gateway/providers/{provider}/external-usage）。
+func (r *ModelGatewayResource) GetProviderExternalUsage(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.GetModelGatewayProviderExternalUsageParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayExternalUsage, error) {
+	resp, err := r.c.raw.GetModelGatewayProviderExternalUsageWithResponse(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetProviderModelSync 调用 getModelGatewayProviderModelSync（GET /model-gateway/providers/{provider}/model-sync）。
 func (r *ModelGatewayResource) GetProviderModelSync(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayModelSync, error) {
 	resp, err := r.c.raw.GetModelGatewayProviderModelSyncWithResponse(ctx, provider, nil, reqEditors...)
@@ -4291,6 +4339,10 @@ var operationTable = map[string]struct {
 	"getModelCatalogEntry":                   {"GET", "/model-gateway/providers/{provider}/models/{model}", false},
 	"getModelGatewayAccount":                 {"GET", "/model-gateway/providers/{provider}/accounts/{account}", false},
 	"getModelGatewayProvider":                {"GET", "/model-gateway/providers/{provider}", false},
+	"getModelGatewayProviderCapabilities":    {"GET", "/model-gateway/providers/{provider}/capabilities", false},
+	"getModelGatewayProviderExternalPricing": {"GET", "/model-gateway/providers/{provider}/external-pricing", false},
+	"getModelGatewayProviderExternalQuota":   {"GET", "/model-gateway/providers/{provider}/external-quota", false},
+	"getModelGatewayProviderExternalUsage":   {"GET", "/model-gateway/providers/{provider}/external-usage", false},
 	"getModelGatewayProviderModelSync":       {"GET", "/model-gateway/providers/{provider}/model-sync", false},
 	"getModelGatewaySettings":                {"GET", "/platform/model-gateway-settings", false},
 	"getModelProvider":                       {"GET", "/model-providers/{provider}", false},

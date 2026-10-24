@@ -503,6 +503,9 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			Attempts: llmUsage,
 			// 控制面的连接测试（`/internal/model-gateway/test`，只接受控制面证书）：与 `/m/` 相同的连接与凭据查询。
 			Connections: creds, TestTimeout: gateway.DefaultConnectionTestTimeout,
+			// 控制面的管理读取（`/internal/model-gateway/manage`，plan §6.1.1）：self / dedicated 级别的管理凭据只经这里解密，
+			// `/m/` 的 Routes 不包含该方法。
+			Management: creds, ManagementTimeout: gateway.DefaultManagementTimeout,
 			// 允许列表之外被拒的端点：计数（model_gateway.metrics_listen_addr 导出）并节流记日志。
 			Metrics: metrics,
 		}

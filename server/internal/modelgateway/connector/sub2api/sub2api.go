@@ -19,9 +19,10 @@
 //     rate_limited 与 upstream_http 可切换。
 //   - 流式请求在等待并发槽位时 Sub2API 先回 200 并写 ping 事件，此后的失败（没有可用账户、上游失败）只能以流内错误
 //     事件（Responses 为 response.failed）结束，connector 报 upstream_stream，Host 不再切换。
-//   - 管理面 /api/v1/admin/*（admin JWT 或 Admin API Key，x-api-key）与推理 Key 分开。本 connector 未实现任何管理
-//     操作：API Key / group / account 映射、订阅窗口、后端费用（total_cost / actual_cost / 账号成本）与成员归集都是
-//     unsupported，也从不接收管理凭据；推理 Key 可读的 /v1/usage 与 /v1/sub2api/billing 同样不调用。
+//   - 管理面 /api/v1/admin/*（admin JWT 或 Admin API Key，x-api-key）与推理 Key 分开。管理能力按统一词表与级别声明
+//     （CapabilityTiers，plan §6.1.1）：已实现的是 inference 级别——推理 Key 读 /v1/usage（额度、订阅窗口、余额、用量）与
+//     /v1/sub2api/billing（倍率），见 management.go；dedicated 级别（账户、分组、按请求对账）仍是 unsupported，connector
+//     也不接收管理凭据。
 //
 // 部署前提与正文日志结论见 plan §2.4：Sub2API 0.2.16 在上游错误路径无条件把上游错误正文（前 1000 字节）写入错误级
 // 日志，并经 ops 系统日志落到它自己的 PostgreSQL，没有配置项可以关闭；产品负责人 2026-10-22 接受这一已知情况，
@@ -40,25 +41,24 @@ import (
 const PluginKey = "sub2api"
 
 // Version 是 connector 的版本。
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // BackendVersion 是已验证的 Sub2API 版本（plan §2.1：tag 0.2.16 = 01842576b3d5，镜像
 // weishaw/sub2api:0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c）。
 const BackendVersion = "0.2.16"
 
-// Sub2API 特有的管理能力名（plan §9 阶段 2 第 3 项）。本版本都未实现，只在 manifest 的 optional_capabilities 中声明，
-// 状态为 unsupported。
-const (
-	// CapabilityAPIKeysWrite 是在 Sub2API 中为 OpenGent 连接创建 / 轮换推理 API Key 并绑定 group。
-	CapabilityAPIKeysWrite = "api_keys.write"
-	// CapabilityGroupsRead 是读取 Sub2API 的 group（计费 / 账户池）与其模型白名单。
-	CapabilityGroupsRead = "groups.read"
-	// CapabilitySubscriptionsRead 是读取订阅窗口（日 / 周 / 月限额与已用量）。
-	CapabilitySubscriptionsRead = "subscriptions.read"
-	// CapabilityCostRead 是读取后端费用（total_cost 标准费用、actual_cost 倍率后扣除、账号成本分别映射）并按
-	// OpenGent 成员归集。
-	CapabilityCostRead = "cost.read"
-)
+// CapabilityTiers 是 Sub2API 0.2.16 的管理能力与级别（plan §6.1.1、§6.4）：推理 Key 可读自己的额度、用量与倍率（inference）；
+// 按请求对账、账户、分组读取与路由写入需要 Admin API Key（dedicated，路由写入暂缓）。没有 self 级别（用户只有 JWT，不能保存）；
+// 推理 Key 签发在 0.2.16 不可行，OAuth 不支持。
+var CapabilityTiers = map[string]modelgateway.ManagementTier{
+	modelgateway.CapabilityQuotaRead:      modelgateway.TierInference,
+	modelgateway.CapabilityUsageRead:      modelgateway.TierInference,
+	modelgateway.CapabilityPricingRead:    modelgateway.TierInference,
+	modelgateway.CapabilityUsageReconcile: modelgateway.TierDedicated,
+	modelgateway.CapabilityAccountsRead:   modelgateway.TierDedicated,
+	modelgateway.CapabilityRoutesRead:     modelgateway.TierDedicated,
+	modelgateway.CapabilityRoutesWrite:    modelgateway.TierDedicated,
+}
 
 // Backend 是 Sub2API 的后端描述。
 func Backend() connector.Backend {
@@ -68,11 +68,18 @@ func Backend() connector.Backend {
 		AuthHeader: native.HeaderAuthorization,
 		// CompatibilityRef 是模型网关插件目录（modelgateway/catalog）中的兼容性记录：锁定的后端版本、已验证能力与已知情况。
 		CompatibilityRef: "compatibility/sub2api.json",
-		Capabilities:     []string{modelgateway.CapabilityModels},
-		OptionalCapabilities: []string{
-			modelgateway.CapabilityAccountsRead, modelgateway.CapabilityUsageRead,
-			CapabilityAPIKeysWrite, CapabilityGroupsRead, CapabilitySubscriptionsRead, CapabilityCostRead,
+		// inference 级别的三项读取（推理 Key 读 /v1/usage 与 /v1/sub2api/billing）已实现并验收；dedicated 级别尚未实现。
+		Capabilities: []string{
+			modelgateway.CapabilityModels, modelgateway.CapabilityQuotaRead, modelgateway.CapabilityUsageRead,
+			modelgateway.CapabilityPricingRead,
 		},
+		OptionalCapabilities: []string{
+			modelgateway.CapabilityUsageReconcile, modelgateway.CapabilityAccountsRead, modelgateway.CapabilityRoutesRead,
+			modelgateway.CapabilityRoutesWrite,
+		},
+		CapabilityTiers:     CapabilityTiers,
+		ManagementEndpoints: ManagementEndpoints,
+		Management:          connector.ManagementOps{Quota: readQuota, Usage: readUsage, Pricing: readPricing},
 	}
 }
 

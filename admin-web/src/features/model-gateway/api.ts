@@ -25,6 +25,13 @@ export type PluginManifest = components["schemas"]["ModelGatewayPluginManifest"]
 export type PluginCompatibility = components["schemas"]["ModelGatewayPluginCompatibility"];
 export type PluginCapability = components["schemas"]["ModelGatewayPluginCapability"];
 export type Protocol = CatalogEntry["protocols"][number];
+export type ProviderCapabilities = components["schemas"]["ModelGatewayProviderCapabilities"];
+export type ProviderCapability = components["schemas"]["ModelGatewayProviderCapability"];
+export type ExternalQuota = components["schemas"]["ModelGatewayExternalQuota"];
+export type ExternalUsage = components["schemas"]["ModelGatewayExternalUsage"];
+export type ExternalPricing = components["schemas"]["ModelGatewayExternalPricing"];
+export type ManagementErrorClass = components["schemas"]["ModelGatewayManagementErrorClass"];
+export type BackendCost = components["schemas"]["ModelGatewayBackendCost"];
 
 export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
 export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;
@@ -71,6 +78,12 @@ export const modelGatewayKeys = {
     [...modelGatewayKeys.all(tenant), "route-group", id] as const,
   revisions: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "revisions", id] as const,
+  /** 连接的有效能力（plan §6.1.1）。 */
+  capabilities: (tenant: string, id: string) =>
+    [...modelGatewayKeys.provider(tenant, id), "capabilities"] as const,
+  /** 后端上报的额度 / 用量 / 倍率（实时读取，不缓存在服务端）。 */
+  external: (tenant: string, id: string, kind: "quota" | "usage" | "pricing") =>
+    [...modelGatewayKeys.provider(tenant, id), "external", kind] as const,
   /** 插件目录（平台允许 / 禁止与本租户的启用状态）。 */
   plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
 };
@@ -103,6 +116,41 @@ export const gatewayProviderQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.provider(tenant, id),
     queryFn: () => api.modelGateway.getProvider({ path: { provider: id } }),
+  });
+
+/** 连接的有效能力（只读控制面数据，不调用后端）。 */
+export const providerCapabilitiesQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.capabilities(tenant, id),
+    queryFn: () => api.modelGateway.getProviderCapabilities({ path: { provider: id } }),
+  });
+
+// 后端上报的读取每次都访问外部后端（D9：不轮询，只在管理员打开页面或点击刷新时读取），因此不在窗口聚焦时重新读取、失败不重试。
+const externalReadOptions = {
+  refetchOnWindowFocus: false,
+  retry: false,
+  staleTime: 60_000,
+} as const;
+
+export const externalQuotaQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.external(tenant, id, "quota"),
+    queryFn: () => api.modelGateway.getProviderExternalQuota({ path: { provider: id } }),
+    ...externalReadOptions,
+  });
+
+export const externalUsageQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.external(tenant, id, "usage"),
+    queryFn: () => api.modelGateway.getProviderExternalUsage({ path: { provider: id } }),
+    ...externalReadOptions,
+  });
+
+export const externalPricingQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.external(tenant, id, "pricing"),
+    queryFn: () => api.modelGateway.getProviderExternalPricing({ path: { provider: id } }),
+    ...externalReadOptions,
   });
 
 export const gatewayAccountsQuery = (tenant: string, provider: string, cursor?: string) =>
