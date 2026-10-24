@@ -16,6 +16,7 @@ from attrs import field as _attrs_field
 
 from ..models.sandbox_egress_mode import SandboxEgressMode
 from ..models.sandbox_platform_entry import SandboxPlatformEntry
+from ..models.sandbox_platform_entry_migration import SandboxPlatformEntryMigration
 from ..models.update_target_request_min_sandbox_level import (
   UpdateTargetRequestMinSandboxLevel,
 )
@@ -43,6 +44,9 @@ class UpdateTargetRequest:
             platform_entry (Union[Unset, SandboxPlatformEntry]): 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-
                 080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如
                 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+            platform_entry_migration (Union[Unset, SandboxPlatformEntryMigration]): 修改平台入口后已有实例的处理（确认事项
+                54）。`keep_until_rebuild`（默认）：已有实例在重建前沿用原入口。`rebuild_on_next_wake`：使用另一个入口的实例下一次启动或唤醒时自动改为重建（先做重建前快照，数据从快照恢复，与手动
+                `:rebuild` 相同），新沙箱使用目标当前的入口；没有配置快照存储、或实例有未完成的恢复时按原入口启动并记录实例警告 `platform_entry_rebuild_skipped`
             egress_mode (Union[Unset, SandboxEgressMode]): 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md
                 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway 判定，规则、审批与
                 拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
@@ -65,6 +69,7 @@ class UpdateTargetRequest:
     min_sandbox_level: Union[Unset, UpdateTargetRequestMinSandboxLevel] = UNSET
     labels: Union[Unset, 'UpdateTargetRequestLabels'] = UNSET
     platform_entry: Union[Unset, SandboxPlatformEntry] = UNSET
+    platform_entry_migration: Union[Unset, SandboxPlatformEntryMigration] = UNSET
     egress_mode: Union[Unset, SandboxEgressMode] = UNSET
     acknowledge_egress_losses: Union[Unset, bool] = UNSET
     role: Union[Unset, UpdateTargetRequestRole] = UNSET
@@ -91,6 +96,11 @@ class UpdateTargetRequest:
         platform_entry: Union[Unset, str] = UNSET
         if not isinstance(self.platform_entry, Unset):
             platform_entry = self.platform_entry.value
+
+
+        platform_entry_migration: Union[Unset, str] = UNSET
+        if not isinstance(self.platform_entry_migration, Unset):
+            platform_entry_migration = self.platform_entry_migration.value
 
 
         egress_mode: Union[Unset, str] = UNSET
@@ -120,6 +130,8 @@ class UpdateTargetRequest:
             field_dict["labels"] = labels
         if platform_entry is not UNSET:
             field_dict["platform_entry"] = platform_entry
+        if platform_entry_migration is not UNSET:
+            field_dict["platform_entry_migration"] = platform_entry_migration
         if egress_mode is not UNSET:
             field_dict["egress_mode"] = egress_mode
         if acknowledge_egress_losses is not UNSET:
@@ -169,6 +181,16 @@ class UpdateTargetRequest:
 
 
 
+        _platform_entry_migration = d.pop("platform_entry_migration", UNSET)
+        platform_entry_migration: Union[Unset, SandboxPlatformEntryMigration]
+        if isinstance(_platform_entry_migration,  Unset):
+            platform_entry_migration = UNSET
+        else:
+            platform_entry_migration = SandboxPlatformEntryMigration(_platform_entry_migration)
+
+
+
+
         _egress_mode = d.pop("egress_mode", UNSET)
         egress_mode: Union[Unset, SandboxEgressMode]
         if isinstance(_egress_mode,  Unset):
@@ -198,6 +220,7 @@ class UpdateTargetRequest:
             min_sandbox_level=min_sandbox_level,
             labels=labels,
             platform_entry=platform_entry,
+            platform_entry_migration=platform_entry_migration,
             egress_mode=egress_mode,
             acknowledge_egress_losses=acknowledge_egress_losses,
             role=role,

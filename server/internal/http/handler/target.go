@@ -56,6 +56,9 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 		if sb.PlatformEntry != nil {
 			in.Sandbox.PlatformEntry = string(*sb.PlatformEntry)
 		}
+		if sb.PlatformEntryMigration != nil {
+			in.Sandbox.PlatformEntryMigration = string(*sb.PlatformEntryMigration)
+		}
 		in.Sandbox.Options = sandboxOptionsIn(sb.Options)
 	}
 	v, err := a.Targets.Create(ctx, in)
@@ -98,6 +101,10 @@ func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObjec
 	if req.Body.PlatformEntry != nil {
 		e := string(*req.Body.PlatformEntry)
 		in.PlatformEntry = &e
+	}
+	if req.Body.PlatformEntryMigration != nil {
+		m := string(*req.Body.PlatformEntryMigration)
+		in.PlatformEntryMigration = &m
 	}
 	if req.Body.EgressMode != nil {
 		m := string(*req.Body.EgressMode)
@@ -281,6 +288,8 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			RunningInstances: int(sb.RunningInstances), KeyLast4: sb.KeyLast4, EgressPolicy: gen.SandboxTargetConfigEgressPolicy(sb.EgressPolicy),
 			PlatformEntry: gen.SandboxPlatformEntry(sb.PlatformEntry), RelayAvailable: sb.RelayAvailable,
 			InstancesOnOtherEntry: int(sb.InstancesOnOtherEntry), Options: sandboxOptionsDTO(sb.Options),
+			PlatformEntryMigration: gen.SandboxPlatformEntryMigration(sb.PlatformEntryMigration),
+			PlatformEntryEditable:  sb.PlatformEntryEditable, RelaySelectable: sb.RelaySelectable,
 			Capabilities: sandboxCapabilitiesDTO(sb.Capabilities), Limits: sandboxLimitsDTO(sb.Limits),
 			EgressMode: gen.SandboxEgressMode(sb.EgressMode), EgressModes: egressModesDTO(sb.EgressModes), EgressPending: int(sb.EgressPending),
 		}
@@ -371,7 +380,11 @@ func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRe
 	if err != nil {
 		return nil, err
 	}
-	out := gen.SandboxDriverList{Items: []gen.SandboxDriver{}, RelayAvailable: a.Targets.RelayAvailable()}
+	selectable, err := a.Targets.RelaySelectable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.SandboxDriverList{Items: []gen.SandboxDriver{}, RelayAvailable: a.Targets.RelayAvailable(), RelaySelectable: selectable}
 	for _, d := range drivers {
 		item := gen.SandboxDriver{
 			Driver: gen.SandboxDriverDriver(d.Driver), Hosting: []gen.SandboxDriverHosting{},

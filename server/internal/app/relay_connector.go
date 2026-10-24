@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/relay"
+	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
@@ -71,9 +73,15 @@ func startRelayConnector(ctx context.Context, cfg *config.Gateway, ca *pki.CA, d
 	clk := clock.Real{}
 	reg := prometheus.NewRegistry()
 	log := logger.With("component", "relay-connector")
+	var authorize func(context.Context, relay.RenewalRequest) error
+	if db != nil {
+		// 中继设置 cert_renewal=manual 时续期需要超级管理员批准（确认事项 49）；每次请求时读取设置，修改即时生效。
+		authorize = service.NewRelayRenewalGate(db, clk, replica, log).Authorize
+	}
 	conn, err := relay.NewConnector(relay.ConnectorConfig{
 		Peers: peers, ConnectionsPerPeer: rc.ConnectionsPerPeer, MaxStreams: rc.MaxStreams, Replica: replica,
 		CA: ca, RelayCertTTL: rc.CertTTL, Hub: ls.hub, Credential: ls.credential, EnrollUpstream: rc.EnrollUpstream,
+		AuthorizeRenewal: authorize,
 		OnRenewed: func(ctx context.Context, c relay.CertificateIssued) error {
 			return recordRelayCertificate(ctx, db, clk, auditRenewRelayCertificate, "gateway:"+replica, c)
 		},
@@ -115,12 +123,17 @@ func startRelayConnector(ctx context.Context, cfg *config.Gateway, ca *pki.CA, d
 	}, nil
 }
 
-// recordRelayCertificate 以平台范围写一条中继证书签发的审计（不含证书内容）。
+// recordRelayCertificate 以平台范围写一条中继证书签发的审计（不含证书内容），并结束该中继未结束的续期申请（确认事项 49）。
 func recordRelayCertificate(ctx context.Context, db *store.Store, clk clock.Clock, action, actor string, c relay.CertificateIssued) error {
 	if db == nil {
 		return errors.New("no database for the audit log")
 	}
 	return db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		if _, err := q.CloseRelayCertRenewals(ctx, sqlc.CloseRelayCertRenewalsParams{
+			RelayName: c.Name, IssuedSerial: c.Serial, IssuedNotAfter: pgtype.Timestamptz{Time: c.NotAfter.UTC(), Valid: true},
+		}); err != nil {
+			return err
+		}
 		return audit.NewRecorder(clk).Record(ctx, q, audit.Entry{
 			ActorType: audit.ActorSystem, ActorID: actor, Action: action, ResourceType: "relay", ResourceID: c.Name,
 			Params: map[string]any{"spki_sha256": c.SPKISHA256, "serial": c.Serial, "not_after": c.NotAfter.UTC().Format(time.RFC3339)},

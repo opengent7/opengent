@@ -56,3 +56,10 @@ RETURNING platform_entry::text;
 -- name: GetSandboxTargetEgressMode :one
 -- 实例所在沙箱目标的出站方式（M7-6）；不是沙箱目标时没有行。
 SELECT egress_mode FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2;
+
+-- name: GetInstanceEntryMigration :one
+-- 实例所在沙箱目标当前的平台入口与"修改入口后已有实例的处理"，以及实例沙箱记录的入口（确认事项 54）；不是沙箱目标时没有行。
+SELECT c.platform_entry AS target_entry, c.platform_entry_migration, coalesce(i.platform_entry, '')::text AS instance_entry
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.tenant_id = $1 AND i.id = $2;

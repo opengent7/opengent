@@ -42,6 +42,8 @@ type Querier interface {
 	// 创建（platform_entry 清空，D-080）。
 	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
+	// 中继证书已签发（在线续期或 opengent-server relay sign）：结束该中继未结束的申请。
+	CloseRelayCertRenewals(ctx context.Context, arg CloseRelayCertRenewalsParams) (int64, error)
 	CompleteHTTPIdempotency(ctx context.Context, arg CompleteHTTPIdempotencyParams) (int64, error)
 	// 只有完成当前受保护来源的恢复后才能解除保护。
 	CompleteInstanceRecovery(ctx context.Context, arg CompleteInstanceRecoveryParams) (int64, error)
@@ -176,6 +178,8 @@ type Querier interface {
 	DailyWakeDuration(ctx context.Context, arg DailyWakeDurationParams) ([]DailyWakeDurationRow, error)
 	DecideBreakGlassGrant(ctx context.Context, arg DecideBreakGlassGrantParams) (BreakGlassGrant, error)
 	DecideEgressRequest(ctx context.Context, arg DecideEgressRequestParams) (EgressRuleRequest, error)
+	// 超级管理员批准或驳回待确认的申请；不是 pending 时没有行。
+	DecideRelayCertRenewal(ctx context.Context, arg DecideRelayCertRenewalParams) (RelayCertRenewal, error)
 	DeleteAgentPlugin(ctx context.Context, arg DeleteAgentPluginParams) (int64, error)
 	DeleteCapabilityAssignment(ctx context.Context, arg DeleteCapabilityAssignmentParams) error
 	// 删除条目时一并删除其下发方式与实例开关。
@@ -295,6 +299,8 @@ type Querier interface {
 	// 以及与 Gateway 实例访问（GetInstanceRoute）相同的访问条件：租户与项目状态、所有者的账号与租户成员状态、是否仍是项目成员。
 	// 每次模型请求都查询，成员停用、移出项目与项目归档立即生效（不等实例停止完成）。
 	GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error)
+	// 实例所在沙箱目标当前的平台入口与"修改入口后已有实例的处理"，以及实例沙箱记录的入口（确认事项 54）；不是沙箱目标时没有行。
+	GetInstanceEntryMigration(ctx context.Context, arg GetInstanceEntryMigrationParams) (GetInstanceEntryMigrationRow, error)
 	// 实例所在的节点（节点可能属于平台资源池，M6 R）。
 	GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error)
 	GetInstancePlatformEgress(ctx context.Context, arg GetInstancePlatformEgressParams) (InstancePlatformEgress, error)
@@ -377,6 +383,9 @@ type Querier interface {
 	GetRegistryRobot(ctx context.Context, arg GetRegistryRobotParams) (RegistryRobotCredential, error)
 	// 实例所在目标的类型：本租户目标或平台资源池目标（资源池目标对被分配的租户只读可见）。
 	GetRegistryTargetType(ctx context.Context, arg GetRegistryTargetTypeParams) (string, error)
+	GetRelayCertRenewal(ctx context.Context, id string) (RelayCertRenewal, error)
+	// 公网中继的平台设置与证书续期申请（D-080；确认事项 34/53、49、54 的管理员开关）。
+	GetRelaySettings(ctx context.Context) ([]byte, error)
 	GetRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
 	GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeRolloutInstanceParams) (RuntimeRolloutInstance, error)
 	GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeRolloutProgressParams) (GetRuntimeRolloutProgressRow, error)
@@ -675,6 +684,8 @@ type Querier interface {
 	// 长期未用回收的候选（平台作用域的系统任务，跨租户）：休眠或停止、未钉住，最近活跃时间（访问或创建中较晚者）早于
 	// cutoff。是否到期、发哪一次提醒由调用方按生效策略判定。
 	ListReclaimCandidates(ctx context.Context, arg ListReclaimCandidatesParams) ([]AgentInstance, error)
+	// 续期申请（新的在前）；open_only 只列出未结束的申请。
+	ListRelayCertRenewals(ctx context.Context, arg ListRelayCertRenewalsParams) ([]RelayCertRenewal, error)
 	// 需要续期的实例（M2 U7）：运行中、位于指定驱动的沙箱目标上。跨租户，只在平台作用域中调用。
 	ListRenewableSandboxInstances(ctx context.Context, arg ListRenewableSandboxInstancesParams) ([]ListRenewableSandboxInstancesRow, error)
 	// ---------- 实例接入与 Runtime 升级（CI5，plan-custom-images.md 3.2、3.3） ----------
@@ -968,6 +979,8 @@ type Querier interface {
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)
 	SetModelGatewayPluginPlatformStatus(ctx context.Context, arg SetModelGatewayPluginPlatformStatusParams) (ModelGatewayPlugin, error)
+	// 模型同步的两个开关（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
+	SetModelGatewayProviderSyncOptions(ctx context.Context, arg SetModelGatewayProviderSyncOptionsParams) (ModelGatewayProvider, error)
 	SetModelProviderLegacyKey(ctx context.Context, arg SetModelProviderLegacyKeyParams) error
 	SetModelProviderSecret(ctx context.Context, arg SetModelProviderSecretParams) error
 	SetNodeEgressPolicyHash(ctx context.Context, arg SetNodeEgressPolicyHashParams) error
@@ -985,6 +998,8 @@ type Querier interface {
 	SetProjectImageSettings(ctx context.Context, arg SetProjectImageSettingsParams) (Project, error)
 	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
 	SetReclaimNotice(ctx context.Context, arg SetReclaimNoticeParams) error
+	// 整体替换中继设置（domain.RelaySettings 校验后写入）。
+	SetRelaySettings(ctx context.Context, relay []byte) ([]byte, error)
 	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error
 	SetServiceAccountUser(ctx context.Context, arg SetServiceAccountUserParams) error
 	SetSignupRequestStatus(ctx context.Context, arg SetSignupRequestStatusParams) (SignupRequest, error)
@@ -999,6 +1014,8 @@ type Querier interface {
 	SetTargetSandboxEgressMode(ctx context.Context, arg SetTargetSandboxEgressModeParams) (TargetSandboxConfig, error)
 	// 修改沙箱目标的平台入口（D-080）：只影响之后新建的沙箱。
 	SetTargetSandboxPlatformEntry(ctx context.Context, arg SetTargetSandboxPlatformEntryParams) (TargetSandboxConfig, error)
+	// 修改平台入口后已有实例的处理（确认事项 54）：keep_until_rebuild / rebuild_on_next_wake。
+	SetTargetSandboxPlatformEntryMigration(ctx context.Context, arg SetTargetSandboxPlatformEntryMigrationParams) (TargetSandboxConfig, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
 	SetTenantDefaultCustomImage(ctx context.Context, arg SetTenantDefaultCustomImageParams) error
@@ -1027,6 +1044,8 @@ type Querier interface {
 	// 被拒绝或失败、但已推送产物的构建从不保留（豁免只能在回收前进行）。重新被保留的构建清除标记。
 	// 跨租户的平台清扫任务，在平台作用域下执行。
 	SweepImageBuildReferences(ctx context.Context, now pgtype.Timestamptz) (int64, error)
+	// 租户的套餐是否允许选择公网中继（platform_entry_chooser = by_plan 时使用）。
+	TenantAllowsRelay(ctx context.Context, id string) (bool, error)
 	// 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。
 	TenantAllowsSaaSSandbox(ctx context.Context, id string) (bool, error)
 	// 租户在 since 之后结束的、计入配额的构建耗时（只计手动与修订触发，第 45 项：Runtime 发布触发的自动重建不占配额）。
@@ -1094,6 +1113,9 @@ type Querier interface {
 	UpsertCapabilityAssignment(ctx context.Context, arg UpsertCapabilityAssignmentParams) error
 	UpsertInstanceCapability(ctx context.Context, arg UpsertInstanceCapabilityParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
+	// 登记中继的续期请求（cert_renewal = manual）：没有未结束的申请时新建 pending；已有时累计请求次数。中继的私钥（SPKI）变化时
+	// 已有的批准作废，回到 pending，请求次数从 1 重新计（service 据此写一条新的申请审计）。
+	UpsertRelayCertRenewal(ctx context.Context, arg UpsertRelayCertRenewalParams) (RelayCertRenewal, error)
 	// 记录目标上模板的构建状态（M2 U7）。
 	UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error

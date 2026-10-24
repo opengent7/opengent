@@ -397,7 +397,19 @@
       "requirements": "只支持 Pro / Enterprise team（每次会话最长 24 小时，到达上限时平台停止沙箱，下一次进入时冷启动）。Runtime 镜像会用这个 Token 同步到该 project 的 Vercel Container Registry；休眠为停止，唤醒是冷启动，数据随 Vercel 快照保留（永不过期，只保留最近 1 份）。",
       "regionHelp": "Vercel 区域（例如 iad1、fra1、sin1）；留空时使用 project 的默认区域。快照只在所在区域，创建后不能修改。"
     },
-    "imageSync": "镜像同步到 Vercel Container Registry"
+    "imageSync": "镜像同步到 Vercel Container Registry",
+    "platformEntryLocked": "只有超级管理员可以修改沙箱目标的平台入口（平台的中继设置）。",
+    "relayNotAllowed": "平台的中继设置不允许你为这个租户选择公网中继（只有超级管理员可以，或租户的套餐未开放中继）。",
+    "platformEntryMigration": "修改入口后的已有实例",
+    "platformEntryMigrations": {
+      "keep_until_rebuild": "重建前沿用原入口（默认）",
+      "rebuild_on_next_wake": "下一次启动或唤醒时自动重建"
+    },
+    "platformEntryMigrationHelp": {
+      "keep_until_rebuild": "已有实例继续使用创建沙箱时的入口，直到成员或管理员重建。",
+      "rebuild_on_next_wake": "使用另一个入口的实例下一次启动或唤醒时改为重建：先做重建前快照，再按新入口创建沙箱并从快照恢复数据（与手动重建相同）。没有配置快照存储时按原入口启动并给出实例警告。"
+    },
+    "platformEntryMigrationSaved": "已保存修改入口后的处理方式"
   },
   "sshInstall": {
     "method": "安装方式",

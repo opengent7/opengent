@@ -47,6 +47,9 @@ type SandboxTargetView struct {
 	RelayAvailable bool
 	// InstancesOnOtherEntry 是仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）。
 	InstancesOnOtherEntry int64
+	// PlatformEntryEditable / RelaySelectable 是当前调用者能否修改入口、能否选择中继（中继设置 platform_entry_chooser）。
+	PlatformEntryEditable bool
+	RelaySelectable       bool
 	// Options 是按驱动校验的非机密选项（M7-1）。
 	Options map[string]string
 	// Capabilities 是目标的能力（sandbox.CapabilitiesFor；驱动未注册时为沙箱家族的默认能力）。
@@ -202,6 +205,9 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 	if in.PlatformEntry == domain.PlatformEntryRelay && !s.install.RelayAvailable() {
 		return errRelayNotConfigured()
 	}
+	if err := checkPlatformEntryChoice(ctx, q, sc.tenantID, "", in.PlatformEntry); err != nil {
+		return err
+	}
 	opts := in.Options
 	if opts == nil {
 		opts = map[string]string{}
@@ -216,6 +222,14 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 		SandboxUrl: in.SandboxURL, EgressPolicy: cmp.Or(in.EgressPolicy, domain.SandboxEgressSandbox),
 		PlatformEntry: cmp.Or(in.PlatformEntry, domain.PlatformEntryDirect), Options: optsJSON,
 	})
+	if err != nil {
+		return err
+	}
+	if in.PlatformEntryMigration != "" && in.PlatformEntryMigration != domain.PlatformEntryKeepUntilRebuild {
+		_, err = q.SetTargetSandboxPlatformEntryMigration(ctx, sqlc.SetTargetSandboxPlatformEntryMigrationParams{
+			TenantID: sc.tenantID, TargetID: targetID, PlatformEntryMigration: in.PlatformEntryMigration,
+		})
+	}
 	return err
 }
 
@@ -231,6 +245,9 @@ func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
 	if err := in.Validate(); err != nil {
 		if errors.Is(err, domain.ErrInvalidSandboxOptions) {
 			return invalidArgument("sandbox.options", err)
+		}
+		if errors.Is(err, domain.ErrInvalidPlatformEntryMigration) {
+			return invalidArgument("sandbox.platform_entry_migration", err)
 		}
 		return invalidArgument("sandbox", err)
 	}
@@ -274,8 +291,13 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	if err != nil {
 		return err
 	}
+	editable, selectable, err := s.entryChoices(ctx, q, v.TenantID)
+	if err != nil {
+		return err
+	}
 	d, st := s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")
 	sv := &SandboxTargetView{
+		PlatformEntryEditable: editable, RelaySelectable: selectable,
 		TargetSandboxConfig: cfg, RunningInstances: running, Templates: templates, RelayAvailable: s.install.RelayAvailable(),
 		InstancesOnOtherEntry: other, Options: st.Options, Capabilities: sandbox.CapabilitiesFor(d, st),
 		Limits: sandbox.LimitsFor(d, st, checkedLimits(cfg.CheckResult)), EgressModes: s.egressModes(cfg.Driver), EgressPending: pending,

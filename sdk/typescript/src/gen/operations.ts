@@ -769,6 +769,11 @@ export const operations = {
     list: { method: "get", path: "/plans", operationId: "listPlans" },
   },
   platform: {
+    approveRelayCertRenewal: {
+      method: "post",
+      path: "/platform/relay-cert-renewals/{renewal}:approve",
+      operationId: "approveRelayCertRenewal",
+    },
     approveSignupRequest: {
       method: "post",
       path: "/signup-requests/{signup_request}:approve",
@@ -789,6 +794,11 @@ export const operations = {
       path: "/platform/image-build-settings",
       operationId: "getImageBuildSettings",
     },
+    getRelaySettings: {
+      method: "get",
+      path: "/platform/relay-settings",
+      operationId: "getRelaySettings",
+    },
     getSystemSettings: { method: "get", path: "/settings", operationId: "getSystemSettings" },
     listImageBuilds: {
       method: "get",
@@ -800,12 +810,22 @@ export const operations = {
       path: "/platform/projects",
       operationId: "listPlatformProjects",
     },
+    listRelayCertRenewals: {
+      method: "get",
+      path: "/platform/relay-cert-renewals",
+      operationId: "listRelayCertRenewals",
+    },
     listSignupRequests: {
       method: "get",
       path: "/signup-requests",
       operationId: "listSignupRequests",
     },
     listUsers: { method: "get", path: "/platform/users", operationId: "listPlatformUsers" },
+    rejectRelayCertRenewal: {
+      method: "post",
+      path: "/platform/relay-cert-renewals/{renewal}:reject",
+      operationId: "rejectRelayCertRenewal",
+    },
     rejectSignupRequest: {
       method: "post",
       path: "/signup-requests/{signup_request}:reject",
@@ -815,6 +835,11 @@ export const operations = {
       method: "put",
       path: "/platform/image-build-settings",
       operationId: "updateImageBuildSettings",
+    },
+    updateRelaySettings: {
+      method: "put",
+      path: "/platform/relay-settings",
+      operationId: "updateRelaySettings",
     },
     updateSystemSettings: { method: "put", path: "/settings", operationId: "updateSystemSettings" },
   },

@@ -503,6 +503,12 @@ func (s *InstanceService) beginRunning(ctx context.Context, q *sqlc.Queries, tx 
 	if err := s.checkQuota(ctx, q, project, inst.OwnerID, class, false); err != nil {
 		return sqlc.Operation{}, inst, err
 	}
+	if opType == lifecycle.OpStart || opType == lifecycle.OpWake {
+		// 沙箱目标改了平台入口且要求下一次唤醒时重建（确认事项 54）：改为重建到新入口。
+		if op, cur, ok, err := s.beginEntryRebuild(ctx, q, tx, inst, project, actor, idempotencyKey); err != nil || ok {
+			return op, cur, err
+		}
+	}
 	if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "running"}); err != nil {
 		return sqlc.Operation{}, inst, err
 	}

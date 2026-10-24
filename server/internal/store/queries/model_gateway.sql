@@ -41,6 +41,13 @@ SET name = sqlc.arg('name'),
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetModelGatewayProviderSyncOptions :one
+-- 模型同步的两个开关（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
+UPDATE model_gateway_providers
+SET disable_on_empty_list = sqlc.arg('disable_on_empty_list'), notify_email = sqlc.arg('notify_email'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
 -- name: DeleteModelGatewayProvider :execrows
 DELETE FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2;
 

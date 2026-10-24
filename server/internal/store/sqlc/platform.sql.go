@@ -12,7 +12,7 @@ import (
 )
 
 const getPlatformSettings = `-- name: GetPlatformSettings :one
-SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build FROM platform_settings WHERE id = 'default'
+SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay FROM platform_settings WHERE id = 'default'
 `
 
 func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -27,6 +27,7 @@ func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, err
 		&i.UpdatedAt,
 		&i.Verification,
 		&i.ImageBuild,
+		&i.Relay,
 	)
 	return i, err
 }
@@ -175,7 +176,7 @@ func (q *Queries) ListPlatformUsers(ctx context.Context, arg ListPlatformUsersPa
 }
 
 const setImageBuildSettings = `-- name: SetImageBuildSettings :one
-UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build
+UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay
 `
 
 // 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
@@ -191,6 +192,7 @@ func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) 
 		&i.UpdatedAt,
 		&i.Verification,
 		&i.ImageBuild,
+		&i.Relay,
 	)
 	return i, err
 }
@@ -205,9 +207,10 @@ SET name = coalesce($1, name),
                         ELSE $4::integer END,
     allow_saas_sandbox = coalesce($5, allow_saas_sandbox),
     self_service = coalesce($6, self_service),
+    allow_relay = coalesce($7, allow_relay),
     updated_at = now()
-WHERE id = $7
-RETURNING id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas
+WHERE id = $8
+RETURNING id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas, allow_relay
 `
 
 type UpdatePlanParams struct {
@@ -217,6 +220,7 @@ type UpdatePlanParams struct {
 	MaxProjects      pgtype.Int4
 	AllowSaasSandbox pgtype.Bool
 	SelfService      pgtype.Bool
+	AllowRelay       pgtype.Bool
 	ID               string
 }
 
@@ -230,6 +234,7 @@ func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, e
 		arg.MaxProjects,
 		arg.AllowSaasSandbox,
 		arg.SelfService,
+		arg.AllowRelay,
 		arg.ID,
 	)
 	var i Plan
@@ -246,6 +251,7 @@ func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, e
 		&i.AllowSaasSandbox,
 		&i.SelfService,
 		&i.ImageQuotas,
+		&i.AllowRelay,
 	)
 	return i, err
 }
@@ -254,7 +260,7 @@ const updatePlatformSettings = `-- name: UpdatePlatformSettings :one
 UPDATE platform_settings
 SET branding = $1, default_locale = $2, default_timezone = $3, verification = coalesce($4::jsonb, verification), updated_at = now()
 WHERE id = 'default'
-RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build
+RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay
 `
 
 type UpdatePlatformSettingsParams struct {
@@ -281,6 +287,7 @@ func (q *Queries) UpdatePlatformSettings(ctx context.Context, arg UpdatePlatform
 		&i.UpdatedAt,
 		&i.Verification,
 		&i.ImageBuild,
+		&i.Relay,
 	)
 	return i, err
 }

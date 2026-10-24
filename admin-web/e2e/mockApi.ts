@@ -278,6 +278,9 @@ export type MockState = {
     update_url: string;
   }[];
   agentVersions: Record<string, unknown>[];
+  // 公网中继的平台开关与证书续期申请（确认事项 34/53、49）。
+  relaySettings: components["schemas"]["RelaySettings"];
+  relayRenewals: components["schemas"]["RelayCertRenewal"][];
 };
 
 export const PASSWORD = "correct-horse-battery";
@@ -426,6 +429,12 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       update_url: `/downloads/desktop/${channel}/`,
     })),
     agentVersions: [],
+    relaySettings: {
+      platform_entry_chooser: "tenant_admin",
+      cert_renewal: "auto",
+      relay_available: true,
+    },
+    relayRenewals: [],
     notifications: opts.notifications ?? [],
   };
   const role = ROLE[opts.persona];
@@ -1759,6 +1768,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           },
         ],
         relay_available: true,
+        relay_selectable: true,
       });
     }
     // 沙箱平台凭据（M2 U5）：Key "good-key" 通过校验；当前 Key 健康时失败的新 Key 不替换。
@@ -1914,6 +1924,9 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
                 key_last4: "",
                 relay_available: true,
                 instances_on_other_entry: 0,
+                platform_entry_migration: "keep_until_rebuild",
+                platform_entry_editable: true,
+                relay_selectable: true,
               },
             }
           : {}),
@@ -1950,8 +1963,17 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       if (!x) return error(route, 404, "NOT_FOUND");
       if (tgt[1] === "PATCH") {
         // platform_entry 与 egress_mode（M7-6）属于沙箱配置（D-080）。
-        const { platform_entry, egress_mode, acknowledge_egress_losses, ...rest } =
-          req.postDataJSON() as Record<string, unknown>;
+        const {
+          platform_entry,
+          platform_entry_migration,
+          egress_mode,
+          acknowledge_egress_losses,
+          ...rest
+        } = req.postDataJSON() as Record<string, unknown>;
+        if (platform_entry_migration !== undefined) {
+          state.writes.push({ key, body: { platform_entry_migration } });
+          if (x.sandbox) x.sandbox.platform_entry_migration = platform_entry_migration;
+        }
         if (egress_mode !== undefined) {
           state.writes.push({ key, body: { egress_mode, acknowledge_egress_losses } });
           if (egress_mode === "platform" && acknowledge_egress_losses !== true) {
@@ -2724,6 +2746,26 @@ function platformRoute(
     const policy = state.desktopPolicies.find((p) => p.channel === desktopPolicy[1])!;
     Object.assign(policy, body());
     return ok(policy);
+  }
+  if (key === "GET /platform/relay-settings") return ok(state.relaySettings);
+  if (key === "PUT /platform/relay-settings") {
+    const b = body() as Pick<
+      components["schemas"]["RelaySettings"],
+      "platform_entry_chooser" | "cert_renewal"
+    >;
+    state.relaySettings = { ...state.relaySettings, ...b };
+    return ok(state.relaySettings);
+  }
+  if (key === "GET /platform/relay-cert-renewals") return ok({ items: state.relayRenewals });
+  const renewalAction = /^POST \/platform\/relay-cert-renewals\/([^/:]+):(approve|reject)$/.exec(
+    key,
+  );
+  if (renewalAction) {
+    const r = state.relayRenewals.find((x) => x.id === renewalAction[1]);
+    if (!r) return ok({ error: { code: "NOT_FOUND", message: "not found" } }, 404);
+    r.status = renewalAction[2] === "approve" ? "approved" : "rejected";
+    r.decided_at = now;
+    return ok(r);
   }
   if (key === "GET /settings") {
     return ok({

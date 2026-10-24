@@ -91,6 +91,12 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                 ? "modelGateway:modelSync.autoDisableOn"
                 : "modelGateway:modelSync.autoDisableOff",
             )}
+            {provider.auto_disable_missing && provider.disable_on_empty_list
+              ? t("modelGateway:listSeparator") + t("modelGateway:modelSync.disableOnEmptyOn")
+              : null}
+            {provider.auto_disable_missing && provider.notify_email
+              ? t("modelGateway:listSeparator") + t("modelGateway:modelSync.notifyEmailOn")
+              : null}
           </CardDescription>
         </div>
         <Button variant="outline" size="sm" disabled={sync.isPending} onClick={() => sync.mutate()}>

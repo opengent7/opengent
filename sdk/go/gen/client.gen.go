@@ -488,25 +488,25 @@ func (e CreateDesktopReleaseRequestPlatform) Valid() bool {
 
 // Defines values for CreateMcpConnectionRequestAccess.
 const (
-	ApprovalRequired CreateMcpConnectionRequestAccess = "approval-required"
-	Auto             CreateMcpConnectionRequestAccess = "auto"
-	AutoAcceptEdits  CreateMcpConnectionRequestAccess = "auto-accept-edits"
-	FullAccess       CreateMcpConnectionRequestAccess = "full-access"
-	ReadOnly         CreateMcpConnectionRequestAccess = "read-only"
+	CreateMcpConnectionRequestAccessApprovalRequired CreateMcpConnectionRequestAccess = "approval-required"
+	CreateMcpConnectionRequestAccessAuto             CreateMcpConnectionRequestAccess = "auto"
+	CreateMcpConnectionRequestAccessAutoAcceptEdits  CreateMcpConnectionRequestAccess = "auto-accept-edits"
+	CreateMcpConnectionRequestAccessFullAccess       CreateMcpConnectionRequestAccess = "full-access"
+	CreateMcpConnectionRequestAccessReadOnly         CreateMcpConnectionRequestAccess = "read-only"
 )
 
 // Valid indicates whether the value is a known member of the CreateMcpConnectionRequestAccess enum.
 func (e CreateMcpConnectionRequestAccess) Valid() bool {
 	switch e {
-	case ApprovalRequired:
+	case CreateMcpConnectionRequestAccessApprovalRequired:
 		return true
-	case Auto:
+	case CreateMcpConnectionRequestAccessAuto:
 		return true
-	case AutoAcceptEdits:
+	case CreateMcpConnectionRequestAccessAutoAcceptEdits:
 		return true
-	case FullAccess:
+	case CreateMcpConnectionRequestAccessFullAccess:
 		return true
-	case ReadOnly:
+	case CreateMcpConnectionRequestAccessReadOnly:
 		return true
 	default:
 		return false
@@ -3681,6 +3681,69 @@ func (e PublishAgentVersionRequestChannel) Valid() bool {
 	}
 }
 
+// Defines values for RelayCertRenewalStatus.
+const (
+	RelayCertRenewalStatusApproved RelayCertRenewalStatus = "approved"
+	RelayCertRenewalStatusIssued   RelayCertRenewalStatus = "issued"
+	RelayCertRenewalStatusPending  RelayCertRenewalStatus = "pending"
+	RelayCertRenewalStatusRejected RelayCertRenewalStatus = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the RelayCertRenewalStatus enum.
+func (e RelayCertRenewalStatus) Valid() bool {
+	switch e {
+	case RelayCertRenewalStatusApproved:
+		return true
+	case RelayCertRenewalStatusIssued:
+		return true
+	case RelayCertRenewalStatusPending:
+		return true
+	case RelayCertRenewalStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelaySettingsCertRenewal.
+const (
+	RelaySettingsCertRenewalAuto   RelaySettingsCertRenewal = "auto"
+	RelaySettingsCertRenewalManual RelaySettingsCertRenewal = "manual"
+)
+
+// Valid indicates whether the value is a known member of the RelaySettingsCertRenewal enum.
+func (e RelaySettingsCertRenewal) Valid() bool {
+	switch e {
+	case RelaySettingsCertRenewalAuto:
+		return true
+	case RelaySettingsCertRenewalManual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelaySettingsPlatformEntryChooser.
+const (
+	RelaySettingsPlatformEntryChooserByPlan         RelaySettingsPlatformEntryChooser = "by_plan"
+	RelaySettingsPlatformEntryChooserSuperAdminOnly RelaySettingsPlatformEntryChooser = "super_admin_only"
+	RelaySettingsPlatformEntryChooserTenantAdmin    RelaySettingsPlatformEntryChooser = "tenant_admin"
+)
+
+// Valid indicates whether the value is a known member of the RelaySettingsPlatformEntryChooser enum.
+func (e RelaySettingsPlatformEntryChooser) Valid() bool {
+	switch e {
+	case RelaySettingsPlatformEntryChooserByPlan:
+		return true
+	case RelaySettingsPlatformEntryChooserSuperAdminOnly:
+		return true
+	case RelaySettingsPlatformEntryChooserTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoleMappingRole.
 const (
 	RoleMappingRoleAuditor     RoleMappingRole = "auditor"
@@ -4125,6 +4188,24 @@ func (e SandboxPlatformEntry) Valid() bool {
 	case SandboxPlatformEntryDirect:
 		return true
 	case SandboxPlatformEntryRelay:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SandboxPlatformEntryMigration.
+const (
+	KeepUntilRebuild  SandboxPlatformEntryMigration = "keep_until_rebuild"
+	RebuildOnNextWake SandboxPlatformEntryMigration = "rebuild_on_next_wake"
+)
+
+// Valid indicates whether the value is a known member of the SandboxPlatformEntryMigration enum.
+func (e SandboxPlatformEntryMigration) Valid() bool {
+	switch e {
+	case KeepUntilRebuild:
+		return true
+	case RebuildOnNextWake:
 		return true
 	default:
 		return false
@@ -6847,8 +6928,11 @@ type CreateModelGatewayProviderRequest struct {
 	BackendVersion     *string `json:"backend_version,omitempty"`
 
 	// Conversion 外部连接的协议转换执行方；省略时由 OpenGent 执行，自有内核只能为 `opengent`
-	Conversion       *CreateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
-	ExternalScopeRef *string                                      `json:"external_scope_ref,omitempty"`
+	Conversion *CreateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
+
+	// DisableOnEmptyList 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
+	DisableOnEmptyList *bool   `json:"disable_on_empty_list,omitempty"`
+	ExternalScopeRef   *string `json:"external_scope_ref,omitempty"`
 
 	// InferenceApiKey 外部连接必填；只写不读
 	InferenceApiKey *string `json:"inference_api_key,omitempty"`
@@ -6861,11 +6945,14 @@ type CreateModelGatewayProviderRequest struct {
 	ManagementBaseUrl *string `json:"management_base_url,omitempty"`
 
 	// ModelSync 是否定期同步上游模型列表
-	ModelSync       *CreateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
-	Name            string                                      `json:"name"`
-	PluginKey       CreateModelGatewayProviderRequestPluginKey  `json:"plugin_key"`
-	Status          *CreateModelGatewayProviderRequestStatus    `json:"status,omitempty"`
-	UpstreamBaseUrl *string                                     `json:"upstream_base_url,omitempty"`
+	ModelSync *CreateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
+	Name      string                                      `json:"name"`
+
+	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
+	NotifyEmail     *bool                                      `json:"notify_email,omitempty"`
+	PluginKey       CreateModelGatewayProviderRequestPluginKey `json:"plugin_key"`
+	Status          *CreateModelGatewayProviderRequestStatus   `json:"status,omitempty"`
+	UpstreamBaseUrl *string                                    `json:"upstream_base_url,omitempty"`
 
 	// UpstreamProvider 自有类型必填
 	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
@@ -8726,6 +8813,7 @@ type ModelGatewayModelSync struct {
 
 	// AutoDisableSkipped 只在 `:sync-models` 的响应中：连接开启了自动停用，但上游列表被截断或为空，本次没有自动停用
 	AutoDisableSkipped *ModelGatewayModelSyncAutoDisableSkipped `json:"auto_disable_skipped,omitempty"`
+	DisableOnEmptyList bool                                     `json:"disable_on_empty_list"`
 
 	// DisabledEntries 只在 `:sync-models` 的响应中：本次自动停用的目录条目
 	DisabledEntries *[]ModelGatewaySyncDisabledEntry `json:"disabled_entries,omitempty"`
@@ -8736,6 +8824,7 @@ type ModelGatewayModelSync struct {
 
 	// ModelsCheckedAt 最近一次成功读取上游模型列表的时间（`addable` 依据的列表）；从未成功时省略
 	ModelsCheckedAt *time.Time `json:"models_checked_at,omitempty"`
+	NotifyEmail     bool       `json:"notify_email"`
 
 	// Result 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway 不可达；其余为读取上游模型列表失败的分类，取值与含义同
 	// `ModelGatewayConnectionTestResult.error_class`。只有类别，不含上游正文。
@@ -8885,6 +8974,9 @@ type ModelGatewayProvider struct {
 	Conversion ModelGatewayProviderConversion `json:"conversion"`
 	CreatedAt  time.Time                      `json:"created_at"`
 
+	// DisableOnEmptyList 上游列表为空时也按 `auto_disable_missing` 停用全部启用的条目（默认否：空列表更可能是后端分组 / 令牌配置错误）。列表被截断（多于 500 个）时始终不停用，不可配置
+	DisableOnEmptyList bool `json:"disable_on_empty_list"`
+
 	// ExternalScopeRef 外部平台的隔离范围引用（例如专用分组）
 	ExternalScopeRef string `json:"external_scope_ref"`
 	Id               string `json:"id"`
@@ -8909,6 +9001,9 @@ type ModelGatewayProvider struct {
 	// ModelSync 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6 小时）；同步不新增目录条目
 	ModelSync ModelGatewayProviderModelSync `json:"model_sync"`
 	Name      string                        `json:"name"`
+
+	// NotifyEmail 自动停用时另给租户管理员发邮件（默认否；站内通知始终发送）
+	NotifyEmail bool `json:"notify_email"`
 
 	// PluginKey `opengent` 为自有内核（一方插件），其余为外部 connector
 	PluginKey ModelGatewayProviderPluginKey `json:"plugin_key"`
@@ -9425,6 +9520,9 @@ type PendingInstanceImage struct {
 
 // Plan defines model for Plan.
 type Plan struct {
+	// AllowRelay 本套餐的租户管理员可以为沙箱目标选择公网中继（只在中继设置 `platform_entry_chooser=by_plan` 时生效，默认关闭）
+	AllowRelay *bool `json:"allow_relay,omitempty"`
+
 	// AllowSaasSandbox 是否允许本套餐的租户接入 SaaS 托管的沙箱平台（需求文档 §8.8.4，默认关闭）
 	AllowSaasSandbox *bool `json:"allow_saas_sandbox,omitempty"`
 
@@ -9444,6 +9542,7 @@ type Plan struct {
 
 // PlanUpdate defines model for PlanUpdate.
 type PlanUpdate struct {
+	AllowRelay       *bool `json:"allow_relay,omitempty"`
 	AllowSaasSandbox *bool `json:"allow_saas_sandbox,omitempty"`
 
 	// DefaultQuotas 配额（需求文档 §6.6）。缺少的键表示不限制（或在覆盖中表示不覆盖）。
@@ -9881,6 +9980,61 @@ type RejectCustomImageRevisionRequest struct {
 	Reason string `json:"reason"`
 }
 
+// RelayCertRenewal defines model for RelayCertRenewal.
+type RelayCertRenewal struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// CurrentNotAfter 请求续期时中继当前证书的到期时间；未知时省略
+	CurrentNotAfter *time.Time `json:"current_not_after,omitempty"`
+	DecidedAt       *time.Time `json:"decided_at,omitempty"`
+
+	// DecidedBy 批准或驳回的超级管理员
+	DecidedBy      *string    `json:"decided_by,omitempty"`
+	Id             string     `json:"id"`
+	IssuedNotAfter *time.Time `json:"issued_not_after,omitempty"`
+
+	// IssuedSerial 签发的证书序列号（`issued` 时）
+	IssuedSerial    string    `json:"issued_serial"`
+	LastRequestedAt time.Time `json:"last_requested_at"`
+	RelayName       string    `json:"relay_name"`
+	RequestCount    int       `json:"request_count"`
+
+	// RequestedBy 收到请求的 Gateway 副本（`gateway:<副本>`）
+	RequestedBy string `json:"requested_by"`
+
+	// SpkiSha256 中继私钥的 SPKI 指纹（与 Gateway 配置固定的指纹相同）
+	SpkiSha256 string                 `json:"spki_sha256"`
+	Status     RelayCertRenewalStatus `json:"status"`
+	UpdatedAt  time.Time              `json:"updated_at"`
+}
+
+// RelayCertRenewalStatus defines model for RelayCertRenewal.Status.
+type RelayCertRenewalStatus string
+
+// RelayCertRenewalList defines model for RelayCertRenewalList.
+type RelayCertRenewalList struct {
+	Items         []RelayCertRenewal `json:"items"`
+	NextPageToken *string            `json:"next_page_token,omitempty"`
+}
+
+// RelaySettings 公网中继的平台开关（确认事项 34/53、49）。读取时未保存或无法识别的取值按默认值。
+type RelaySettings struct {
+	// CertRenewal 中继证书在线续期是否需要超级管理员批准
+	CertRenewal RelaySettingsCertRenewal `json:"cert_renewal"`
+
+	// PlatformEntryChooser 谁可以为沙箱目标选择平台入口（`platform_entry`）
+	PlatformEntryChooser RelaySettingsPlatformEntryChooser `json:"platform_entry_chooser"`
+
+	// RelayAvailable 部署是否配置了公网中继地址（`tunnel.relay_entry`）
+	RelayAvailable *bool `json:"relay_available,omitempty"`
+}
+
+// RelaySettingsCertRenewal 中继证书在线续期是否需要超级管理员批准
+type RelaySettingsCertRenewal string
+
+// RelaySettingsPlatformEntryChooser 谁可以为沙箱目标选择平台入口（`platform_entry`）
+type RelaySettingsPlatformEntryChooser string
+
 // RenderCustomImageSpecRequest defines model for RenderCustomImageSpecRequest.
 type RenderCustomImageSpecRequest struct {
 	// Spec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
@@ -10267,6 +10421,9 @@ type SandboxDriverList struct {
 
 	// RelayAvailable 部署是否配置了公网中继地址（`tunnel.relay_entry`），即沙箱目标能否选择 `platform_entry=relay`
 	RelayAvailable bool `json:"relay_available"`
+
+	// RelaySelectable 当前调用者能否选择 `platform_entry=relay`（部署配置了中继，且中继设置 `platform_entry_chooser` 允许，见 `getRelaySettings`）
+	RelaySelectable bool `json:"relay_selectable"`
 }
 
 // SandboxEgressMode 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway 判定，规则、审批与
@@ -10278,6 +10435,9 @@ type SandboxEgressMode string
 
 // SandboxPlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
 type SandboxPlatformEntry string
+
+// SandboxPlatformEntryMigration 修改平台入口后已有实例的处理（确认事项 54）。`keep_until_rebuild`（默认）：已有实例在重建前沿用原入口。`rebuild_on_next_wake`：使用另一个入口的实例下一次启动或唤醒时自动改为重建（先做重建前快照，数据从快照恢复，与手动 `:rebuild` 相同），新沙箱使用目标当前的入口；没有配置快照存储、或实例有未完成的恢复时按原入口启动并记录实例警告 `platform_entry_rebuild_skipped`
+type SandboxPlatformEntryMigration string
 
 // SandboxResourceLimits 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
 type SandboxResourceLimits struct {
@@ -10333,10 +10493,19 @@ type SandboxTargetConfig struct {
 
 	// PlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
 	PlatformEntry SandboxPlatformEntry `json:"platform_entry"`
-	Region        string               `json:"region"`
+
+	// PlatformEntryEditable 当前调用者能否修改 `platform_entry`（中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以）
+	PlatformEntryEditable bool `json:"platform_entry_editable"`
+
+	// PlatformEntryMigration 修改平台入口后已有实例的处理（确认事项 54）。`keep_until_rebuild`（默认）：已有实例在重建前沿用原入口。`rebuild_on_next_wake`：使用另一个入口的实例下一次启动或唤醒时自动改为重建（先做重建前快照，数据从快照恢复，与手动 `:rebuild` 相同），新沙箱使用目标当前的入口；没有配置快照存储、或实例有未完成的恢复时按原入口启动并记录实例警告 `platform_entry_rebuild_skipped`
+	PlatformEntryMigration SandboxPlatformEntryMigration `json:"platform_entry_migration"`
+	Region                 string                        `json:"region"`
 
 	// RelayAvailable 部署是否配置了公网中继地址（`tunnel.relay_entry`）；为 false 时不能选择 `relay`
 	RelayAvailable bool `json:"relay_available"`
+
+	// RelaySelectable 当前调用者能否选择 `relay`：部署配置了中继，且按 `platform_entry_chooser` 有权选择（`by_plan` 时要求套餐 `allow_relay`）
+	RelaySelectable bool `json:"relay_selectable"`
 
 	// RunningInstances 当前占用计算资源的实例数
 	RunningInstances int `json:"running_instances"`
@@ -10390,6 +10559,9 @@ type SandboxTargetInput struct {
 
 	// PlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
 	PlatformEntry *SandboxPlatformEntry `json:"platform_entry,omitempty"`
+
+	// PlatformEntryMigration 修改平台入口后已有实例的处理（确认事项 54）。`keep_until_rebuild`（默认）：已有实例在重建前沿用原入口。`rebuild_on_next_wake`：使用另一个入口的实例下一次启动或唤醒时自动改为重建（先做重建前快照，数据从快照恢复，与手动 `:rebuild` 相同），新沙箱使用目标当前的入口；没有配置快照存储、或实例有未完成的恢复时按原入口启动并记录实例警告 `platform_entry_rebuild_skipped`
+	PlatformEntryMigration *SandboxPlatformEntryMigration `json:"platform_entry_migration,omitempty"`
 
 	// Region 数据驻留地域（`saas` 必填）
 	Region *string `json:"region,omitempty"`
@@ -11223,20 +11395,26 @@ type UpdateModelGatewayProviderRequest struct {
 	BackendVersion     *string `json:"backend_version,omitempty"`
 
 	// Conversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
-	Conversion       *UpdateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
-	ExternalScopeRef *string                                      `json:"external_scope_ref,omitempty"`
-	InferenceApiKey  *string                                      `json:"inference_api_key,omitempty"`
-	InferenceBaseUrl *string                                      `json:"inference_base_url,omitempty"`
-	ManagementApiKey *string                                      `json:"management_api_key,omitempty"`
+	Conversion *UpdateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
+
+	// DisableOnEmptyList 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
+	DisableOnEmptyList *bool   `json:"disable_on_empty_list,omitempty"`
+	ExternalScopeRef   *string `json:"external_scope_ref,omitempty"`
+	InferenceApiKey    *string `json:"inference_api_key,omitempty"`
+	InferenceBaseUrl   *string `json:"inference_base_url,omitempty"`
+	ManagementApiKey   *string `json:"management_api_key,omitempty"`
 
 	// ManagementBaseUrl 设为空串（且不提供 `management_api_key`）即移除管理连接
 	ManagementBaseUrl *string `json:"management_base_url,omitempty"`
 
 	// ModelSync 是否定期同步上游模型列表
-	ModelSync       *UpdateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
-	Name            *string                                     `json:"name,omitempty"`
-	Status          *UpdateModelGatewayProviderRequestStatus    `json:"status,omitempty"`
-	UpstreamBaseUrl *string                                     `json:"upstream_base_url,omitempty"`
+	ModelSync *UpdateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
+	Name      *string                                     `json:"name,omitempty"`
+
+	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
+	NotifyEmail     *bool                                    `json:"notify_email,omitempty"`
+	Status          *UpdateModelGatewayProviderRequestStatus `json:"status,omitempty"`
+	UpstreamBaseUrl *string                                  `json:"upstream_base_url,omitempty"`
 }
 
 // UpdateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
@@ -11357,6 +11535,9 @@ type UpdateTargetRequest struct {
 
 	// PlatformEntry 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
 	PlatformEntry *SandboxPlatformEntry `json:"platform_entry,omitempty"`
+
+	// PlatformEntryMigration 修改平台入口后已有实例的处理（确认事项 54）。`keep_until_rebuild`（默认）：已有实例在重建前沿用原入口。`rebuild_on_next_wake`：使用另一个入口的实例下一次启动或唤醒时自动改为重建（先做重建前快照，数据从快照恢复，与手动 `:rebuild` 相同），新沙箱使用目标当前的入口；没有配置快照存储、或实例有未完成的恢复时按原入口启动并记录实例警告 `platform_entry_rebuild_skipped`
+	PlatformEntryMigration *SandboxPlatformEntryMigration `json:"platform_entry_migration,omitempty"`
 
 	// Role 只有超级管理员可以设置（自定义镜像构建机，CI3）：`builder` 只用于平台资源池租户中的 Docker 机器，这台机器之后只执行
 	// 构建、不再运行实例。
@@ -13157,6 +13338,35 @@ type ListPlatformProjectsParams struct {
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 }
 
+// ListRelayCertRenewalsParams defines parameters for ListRelayCertRenewals.
+type ListRelayCertRenewalsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// OpenOnly 只列出未结束的申请（`pending` / `approved`）
+	OpenOnly *bool `form:"open_only,omitempty" json:"open_only,omitempty"`
+}
+
+// ApproveRelayCertRenewalParams defines parameters for ApproveRelayCertRenewal.
+type ApproveRelayCertRenewalParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// RejectRelayCertRenewalParams defines parameters for RejectRelayCertRenewal.
+type RejectRelayCertRenewalParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// UpdateRelaySettingsParams defines parameters for UpdateRelaySettings.
+type UpdateRelaySettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListPlatformUsersParams defines parameters for ListPlatformUsers.
 type ListPlatformUsersParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
@@ -14373,6 +14583,9 @@ type CreatePlatformBrandAssetJSONRequestBody = BrandAssetUpload
 
 // UpdateImageBuildSettingsJSONRequestBody defines body for UpdateImageBuildSettings for application/json ContentType.
 type UpdateImageBuildSettingsJSONRequestBody = ImageBuildSettings
+
+// UpdateRelaySettingsJSONRequestBody defines body for UpdateRelaySettings for application/json ContentType.
+type UpdateRelaySettingsJSONRequestBody = RelaySettings
 
 // CreatePoolGrantJSONRequestBody defines body for CreatePoolGrant for application/json ContentType.
 type CreatePoolGrantJSONRequestBody = CreatePoolGrantRequest
@@ -17044,7 +17257,8 @@ type ClientInterface interface {
 	// 定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
 	// 目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
 	// 已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
-	// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+	// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知（连接开启 `notify_email` 时另发邮件）。上游列表被截断（多于 500 个）时始终不自动停用；
+	// 为空时只有连接开启 `disable_on_empty_list` 才停用（`auto_disable_skipped`）。
 	// 上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
 	// `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
 	// `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
@@ -17382,6 +17596,64 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /platform/projects (the `ListPlatformProjects` operationId).
 	ListPlatformProjects(ctx context.Context, params *ListPlatformProjectsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListRelayCertRenewals 中继证书续期申请
+	//
+	// 超级管理员：`cert_renewal=manual` 时 Gateway 登记的中继证书续期申请（新的在前）。每个中继同时只有一条未结束的申请
+	// （`pending` / `approved`）；中继每小时重新请求一次，`request_count` 与 `last_requested_at` 随之更新。`current_not_after` 是中继
+	// 当前证书的到期时间，剩余不到 14 天时界面突出显示（运维另按 `opengent_relay_cert_expiry_seconds` 告警）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（分页令牌无效）。
+	//
+	// Corresponds with GET /platform/relay-cert-renewals (the `ListRelayCertRenewals` operationId).
+	ListRelayCertRenewals(ctx context.Context, params *ListRelayCertRenewalsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveRelayCertRenewal 批准中继证书续期
+	//
+	// 超级管理员，写审计 `approveRelayCertRenewal`。中继下一次请求续期时（每小时，或连接器重连时）由 Gateway 签发，签发后申请变为
+	// `issued`。只能批准 `pending` 的申请（否则 `INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+	//
+	// Corresponds with POST /platform/relay-cert-renewals/{renewal}:approve (the `ApproveRelayCertRenewal` operationId).
+	ApproveRelayCertRenewal(ctx context.Context, renewal string, params *ApproveRelayCertRenewalParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RejectRelayCertRenewal 驳回中继证书续期
+	//
+	// 超级管理员，写审计 `rejectRelayCertRenewal`。中继仍会每小时请求，之后登记为新的申请；要永久停用中继，从 Gateway 的
+	// `relay.peers` 中移除它。只能驳回 `pending` 的申请。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+	//
+	// Corresponds with POST /platform/relay-cert-renewals/{renewal}:reject (the `RejectRelayCertRenewal` operationId).
+	RejectRelayCertRenewal(ctx context.Context, renewal string, params *RejectRelayCertRenewalParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetRelaySettings 公网中继设置
+	//
+	// 超级管理员：公网中继（D-080）的平台开关（产品负责人 2026-10-24，确认事项 34/53、49）。`platform_entry_chooser` 决定谁可以为沙箱
+	// 目标选择平台入口：`tenant_admin`（默认，租户管理员）、`super_admin_only`（只有超级管理员可以修改入口）、`by_plan`（套餐
+	// `allow_relay` 为 true 的租户的管理员可以选择中继，改回直连始终允许）。`cert_renewal` 决定中继证书的在线续期：`auto`（默认，
+	// 由收到续期请求的 Gateway 签发并写审计）、`manual`（登记续期申请，超级管理员在 `listRelayCertRenewals` 中批准后，中继下一次
+	// 请求时签发；批准前中继继续使用当前证书）。`relay_available` 只读，表示部署是否配置了中继地址（`tunnel.relay_entry`）。
+	// 错误码：`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /platform/relay-settings (the `GetRelaySettings` operationId).
+	GetRelaySettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateRelaySettingsWithBody 修改公网中继设置
+	//
+	// 超级管理员，整体替换并写审计 `updateRelaySettings`。修改 `platform_entry_chooser` 不影响已选择中继的目标与已有实例，只约束之后的
+	// 修改；改为 `auto` 时已批准或待确认的申请在下一次续期时一并结束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
+	UpdateRelaySettingsWithBody(ctx context.Context, params *UpdateRelaySettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateRelaySettings 修改公网中继设置
+	//
+	// 超级管理员，整体替换并写审计 `updateRelaySettings`。修改 `platform_entry_chooser` 不影响已选择中继的目标与已有实例，只约束之后的
+	// 修改；改为 `auto` 时已批准或待确认的申请在下一次续期时一并结束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
+	UpdateRelaySettings(ctx context.Context, params *UpdateRelaySettingsParams, body UpdateRelaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlatformUsers 全部用户
 	//
@@ -18144,7 +18416,8 @@ type ClientInterface interface {
 	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
 	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes any type of body and a specified content type.
@@ -18157,7 +18430,8 @@ type ClientInterface interface {
 	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
 	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes a body of the `application/json` content type.
@@ -18181,7 +18455,7 @@ type ClientInterface interface {
 
 	// UpdateTargetWithBody 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -18190,7 +18464,7 @@ type ClientInterface interface {
 
 	// UpdateTarget 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -23825,7 +24099,8 @@ func (c *Client) ListModelGatewayProviderUpstreamModels(ctx context.Context, pro
 // 定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
 // 目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
 // 已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
-// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知（连接开启 `notify_email` 时另发邮件）。上游列表被截断（多于 500 个）时始终不自动停用；
+// 为空时只有连接开启 `disable_on_empty_list` 才停用（`auto_disable_skipped`）。
 // 上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
 // `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
 // `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
@@ -24524,6 +24799,124 @@ func (c *Client) DenyModelGatewayPlugin(ctx context.Context, plugin ModelGateway
 // Corresponds with GET /platform/projects (the `ListPlatformProjects` operationId).
 func (c *Client) ListPlatformProjects(ctx context.Context, params *ListPlatformProjectsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListPlatformProjectsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListRelayCertRenewals 中继证书续期申请
+//
+// 超级管理员：`cert_renewal=manual` 时 Gateway 登记的中继证书续期申请（新的在前）。每个中继同时只有一条未结束的申请
+// （`pending` / `approved`）；中继每小时重新请求一次，`request_count` 与 `last_requested_at` 随之更新。`current_not_after` 是中继
+// 当前证书的到期时间，剩余不到 14 天时界面突出显示（运维另按 `opengent_relay_cert_expiry_seconds` 告警）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（分页令牌无效）。
+//
+// Corresponds with GET /platform/relay-cert-renewals (the `ListRelayCertRenewals` operationId).
+func (c *Client) ListRelayCertRenewals(ctx context.Context, params *ListRelayCertRenewalsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListRelayCertRenewalsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveRelayCertRenewal 批准中继证书续期
+//
+// 超级管理员，写审计 `approveRelayCertRenewal`。中继下一次请求续期时（每小时，或连接器重连时）由 Gateway 签发，签发后申请变为
+// `issued`。只能批准 `pending` 的申请（否则 `INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+//
+// Corresponds with POST /platform/relay-cert-renewals/{renewal}:approve (the `ApproveRelayCertRenewal` operationId).
+func (c *Client) ApproveRelayCertRenewal(ctx context.Context, renewal string, params *ApproveRelayCertRenewalParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveRelayCertRenewalRequest(c.Server, renewal, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RejectRelayCertRenewal 驳回中继证书续期
+//
+// 超级管理员，写审计 `rejectRelayCertRenewal`。中继仍会每小时请求，之后登记为新的申请；要永久停用中继，从 Gateway 的
+// `relay.peers` 中移除它。只能驳回 `pending` 的申请。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+//
+// Corresponds with POST /platform/relay-cert-renewals/{renewal}:reject (the `RejectRelayCertRenewal` operationId).
+func (c *Client) RejectRelayCertRenewal(ctx context.Context, renewal string, params *RejectRelayCertRenewalParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRejectRelayCertRenewalRequest(c.Server, renewal, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetRelaySettings 公网中继设置
+//
+// 超级管理员：公网中继（D-080）的平台开关（产品负责人 2026-10-24，确认事项 34/53、49）。`platform_entry_chooser` 决定谁可以为沙箱
+// 目标选择平台入口：`tenant_admin`（默认，租户管理员）、`super_admin_only`（只有超级管理员可以修改入口）、`by_plan`（套餐
+// `allow_relay` 为 true 的租户的管理员可以选择中继，改回直连始终允许）。`cert_renewal` 决定中继证书的在线续期：`auto`（默认，
+// 由收到续期请求的 Gateway 签发并写审计）、`manual`（登记续期申请，超级管理员在 `listRelayCertRenewals` 中批准后，中继下一次
+// 请求时签发；批准前中继继续使用当前证书）。`relay_available` 只读，表示部署是否配置了中继地址（`tunnel.relay_entry`）。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/relay-settings (the `GetRelaySettings` operationId).
+func (c *Client) GetRelaySettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetRelaySettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateRelaySettingsWithBody 修改公网中继设置
+//
+// 超级管理员，整体替换并写审计 `updateRelaySettings`。修改 `platform_entry_chooser` 不影响已选择中继的目标与已有实例，只约束之后的
+// 修改；改为 `auto` 时已批准或待确认的申请在下一次续期时一并结束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
+func (c *Client) UpdateRelaySettingsWithBody(ctx context.Context, params *UpdateRelaySettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateRelaySettingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateRelaySettings 修改公网中继设置
+//
+// 超级管理员，整体替换并写审计 `updateRelaySettings`。修改 `platform_entry_chooser` 不影响已选择中继的目标与已有实例，只约束之后的
+// 修改；改为 `auto` 时已批准或待确认的申请在下一次续期时一并结束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
+func (c *Client) UpdateRelaySettings(ctx context.Context, params *UpdateRelaySettingsParams, body UpdateRelaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateRelaySettingsRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -26135,7 +26528,8 @@ func (c *Client) ListTargets(ctx context.Context, params *ListTargetsParams, req
 // 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
 // 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 // 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes any type of body and a specified content type.
@@ -26158,7 +26552,8 @@ func (c *Client) CreateTargetWithBody(ctx context.Context, params *CreateTargetP
 // 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
 // 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 // 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes a body of the `application/json` content type.
@@ -26212,7 +26607,7 @@ func (c *Client) GetTarget(ctx context.Context, target string, params *GetTarget
 
 // UpdateTargetWithBody 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -26231,7 +26626,7 @@ func (c *Client) UpdateTargetWithBody(ctx context.Context, target string, params
 
 // UpdateTarget 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -40333,6 +40728,264 @@ func NewListPlatformProjectsRequest(server string, params *ListPlatformProjectsP
 	return req, nil
 }
 
+// NewListRelayCertRenewalsRequest constructs an http.Request for the ListRelayCertRenewals method
+func NewListRelayCertRenewalsRequest(server string, params *ListRelayCertRenewalsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/relay-cert-renewals")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.OpenOnly != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "open_only", *params.OpenOnly, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewApproveRelayCertRenewalRequest constructs an http.Request for the ApproveRelayCertRenewal method
+func NewApproveRelayCertRenewalRequest(server string, renewal string, params *ApproveRelayCertRenewalParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "renewal", renewal, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/relay-cert-renewals/%s:approve", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewRejectRelayCertRenewalRequest constructs an http.Request for the RejectRelayCertRenewal method
+func NewRejectRelayCertRenewalRequest(server string, renewal string, params *RejectRelayCertRenewalParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "renewal", renewal, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/relay-cert-renewals/%s:reject", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetRelaySettingsRequest constructs an http.Request for the GetRelaySettings method
+func NewGetRelaySettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/relay-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateRelaySettingsRequest calls the generic UpdateRelaySettings builder with application/json body
+func NewUpdateRelaySettingsRequest(server string, params *UpdateRelaySettingsParams, body UpdateRelaySettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateRelaySettingsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateRelaySettingsRequestWithBody constructs an http.Request for the UpdateRelaySettings method, with any body, and a specified content type
+func NewUpdateRelaySettingsRequestWithBody(server string, params *UpdateRelaySettingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/relay-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListPlatformUsersRequest constructs an http.Request for the ListPlatformUsers method
 func NewListPlatformUsersRequest(server string, params *ListPlatformUsersParams) (*http.Request, error) {
 	var err error
@@ -50810,7 +51463,8 @@ type ClientWithResponsesInterface interface {
 	// 定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
 	// 目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
 	// 已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
-	// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+	// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知（连接开启 `notify_email` 时另发邮件）。上游列表被截断（多于 500 个）时始终不自动停用；
+	// 为空时只有连接开启 `disable_on_empty_list` 才停用（`auto_disable_skipped`）。
 	// 上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
 	// `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
 	// `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
@@ -51190,6 +51844,72 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /platform/projects (the `ListPlatformProjects` operationId).
 	ListPlatformProjectsWithResponse(ctx context.Context, params *ListPlatformProjectsParams, reqEditors ...RequestEditorFn) (*ListPlatformProjectsResp, error)
+
+	// ListRelayCertRenewalsWithResponse 中继证书续期申请
+	//
+	// 超级管理员：`cert_renewal=manual` 时 Gateway 登记的中继证书续期申请（新的在前）。每个中继同时只有一条未结束的申请
+	// （`pending` / `approved`）；中继每小时重新请求一次，`request_count` 与 `last_requested_at` 随之更新。`current_not_after` 是中继
+	// 当前证书的到期时间，剩余不到 14 天时界面突出显示（运维另按 `opengent_relay_cert_expiry_seconds` 告警）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（分页令牌无效）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/relay-cert-renewals (the `ListRelayCertRenewals` operationId).
+	ListRelayCertRenewalsWithResponse(ctx context.Context, params *ListRelayCertRenewalsParams, reqEditors ...RequestEditorFn) (*ListRelayCertRenewalsResp, error)
+
+	// ApproveRelayCertRenewalWithResponse 批准中继证书续期
+	//
+	// 超级管理员，写审计 `approveRelayCertRenewal`。中继下一次请求续期时（每小时，或连接器重连时）由 Gateway 签发，签发后申请变为
+	// `issued`。只能批准 `pending` 的申请（否则 `INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /platform/relay-cert-renewals/{renewal}:approve (the `ApproveRelayCertRenewal` operationId).
+	ApproveRelayCertRenewalWithResponse(ctx context.Context, renewal string, params *ApproveRelayCertRenewalParams, reqEditors ...RequestEditorFn) (*ApproveRelayCertRenewalResp, error)
+
+	// RejectRelayCertRenewalWithResponse 驳回中继证书续期
+	//
+	// 超级管理员，写审计 `rejectRelayCertRenewal`。中继仍会每小时请求，之后登记为新的申请；要永久停用中继，从 Gateway 的
+	// `relay.peers` 中移除它。只能驳回 `pending` 的申请。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /platform/relay-cert-renewals/{renewal}:reject (the `RejectRelayCertRenewal` operationId).
+	RejectRelayCertRenewalWithResponse(ctx context.Context, renewal string, params *RejectRelayCertRenewalParams, reqEditors ...RequestEditorFn) (*RejectRelayCertRenewalResp, error)
+
+	// GetRelaySettingsWithResponse 公网中继设置
+	//
+	// 超级管理员：公网中继（D-080）的平台开关（产品负责人 2026-10-24，确认事项 34/53、49）。`platform_entry_chooser` 决定谁可以为沙箱
+	// 目标选择平台入口：`tenant_admin`（默认，租户管理员）、`super_admin_only`（只有超级管理员可以修改入口）、`by_plan`（套餐
+	// `allow_relay` 为 true 的租户的管理员可以选择中继，改回直连始终允许）。`cert_renewal` 决定中继证书的在线续期：`auto`（默认，
+	// 由收到续期请求的 Gateway 签发并写审计）、`manual`（登记续期申请，超级管理员在 `listRelayCertRenewals` 中批准后，中继下一次
+	// 请求时签发；批准前中继继续使用当前证书）。`relay_available` 只读，表示部署是否配置了中继地址（`tunnel.relay_entry`）。
+	// 错误码：`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/relay-settings (the `GetRelaySettings` operationId).
+	GetRelaySettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetRelaySettingsResp, error)
+
+	// UpdateRelaySettingsWithBodyWithResponse 修改公网中继设置
+	//
+	// 超级管理员，整体替换并写审计 `updateRelaySettings`。修改 `platform_entry_chooser` 不影响已选择中继的目标与已有实例，只约束之后的
+	// 修改；改为 `auto` 时已批准或待确认的申请在下一次续期时一并结束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
+	UpdateRelaySettingsWithBodyWithResponse(ctx context.Context, params *UpdateRelaySettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateRelaySettingsResp, error)
+
+	// UpdateRelaySettingsWithResponse 修改公网中继设置
+	//
+	// 超级管理员，整体替换并写审计 `updateRelaySettings`。修改 `platform_entry_chooser` 不影响已选择中继的目标与已有实例，只约束之后的
+	// 修改；改为 `auto` 时已批准或待确认的申请在下一次续期时一并结束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
+	UpdateRelaySettingsWithResponse(ctx context.Context, params *UpdateRelaySettingsParams, body UpdateRelaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRelaySettingsResp, error)
 
 	// ListPlatformUsersWithResponse 全部用户
 	//
@@ -52032,7 +52752,8 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
 	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -52045,7 +52766,8 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
 	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -52073,7 +52795,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithBodyWithResponse 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -52082,7 +52804,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithResponse 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -66343,6 +67065,323 @@ func (r ListPlatformProjectsResp) ContentType() string {
 	return ""
 }
 
+type ListRelayCertRenewalsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RelayCertRenewalList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListRelayCertRenewalsResp) GetJSON200() *RelayCertRenewalList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListRelayCertRenewalsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListRelayCertRenewalsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListRelayCertRenewalsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListRelayCertRenewalsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListRelayCertRenewalsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListRelayCertRenewalsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListRelayCertRenewalsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveRelayCertRenewalResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RelayCertRenewal
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveRelayCertRenewalResp) GetJSON200() *RelayCertRenewal {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ApproveRelayCertRenewalResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ApproveRelayCertRenewalResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ApproveRelayCertRenewalResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ApproveRelayCertRenewalResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveRelayCertRenewalResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveRelayCertRenewalResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveRelayCertRenewalResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveRelayCertRenewalResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RejectRelayCertRenewalResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RelayCertRenewal
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RejectRelayCertRenewalResp) GetJSON200() *RelayCertRenewal {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RejectRelayCertRenewalResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RejectRelayCertRenewalResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RejectRelayCertRenewalResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RejectRelayCertRenewalResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r RejectRelayCertRenewalResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RejectRelayCertRenewalResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RejectRelayCertRenewalResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RejectRelayCertRenewalResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetRelaySettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RelaySettings
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetRelaySettingsResp) GetJSON200() *RelaySettings {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetRelaySettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetRelaySettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetRelaySettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetRelaySettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetRelaySettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetRelaySettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateRelaySettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RelaySettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateRelaySettingsResp) GetJSON200() *RelaySettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateRelaySettingsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateRelaySettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateRelaySettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateRelaySettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateRelaySettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateRelaySettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateRelaySettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPlatformUsersResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -79202,7 +80241,8 @@ func (c *ClientWithResponses) ListModelGatewayProviderUpstreamModelsWithResponse
 // 定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
 // 目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
 // 已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
-// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+// `autoDisableModelCatalogEntry` 并给租户管理员发站内通知（连接开启 `notify_email` 时另发邮件）。上游列表被截断（多于 500 个）时始终不自动停用；
+// 为空时只有连接开启 `disable_on_empty_list` 才停用（`auto_disable_skipped`）。
 // 上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
 // `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
 // `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
@@ -79803,6 +80843,108 @@ func (c *ClientWithResponses) ListPlatformProjectsWithResponse(ctx context.Conte
 		return nil, err
 	}
 	return ParseListPlatformProjectsResp(rsp)
+}
+
+// ListRelayCertRenewalsWithResponse 中继证书续期申请
+//
+// 超级管理员：`cert_renewal=manual` 时 Gateway 登记的中继证书续期申请（新的在前）。每个中继同时只有一条未结束的申请
+// （`pending` / `approved`）；中继每小时重新请求一次，`request_count` 与 `last_requested_at` 随之更新。`current_not_after` 是中继
+// 当前证书的到期时间，剩余不到 14 天时界面突出显示（运维另按 `opengent_relay_cert_expiry_seconds` 告警）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（分页令牌无效）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/relay-cert-renewals (the `ListRelayCertRenewals` operationId).
+func (c *ClientWithResponses) ListRelayCertRenewalsWithResponse(ctx context.Context, params *ListRelayCertRenewalsParams, reqEditors ...RequestEditorFn) (*ListRelayCertRenewalsResp, error) {
+	rsp, err := c.ListRelayCertRenewals(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListRelayCertRenewalsResp(rsp)
+}
+
+// ApproveRelayCertRenewalWithResponse 批准中继证书续期
+//
+// 超级管理员，写审计 `approveRelayCertRenewal`。中继下一次请求续期时（每小时，或连接器重连时）由 Gateway 签发，签发后申请变为
+// `issued`。只能批准 `pending` 的申请（否则 `INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/relay-cert-renewals/{renewal}:approve (the `ApproveRelayCertRenewal` operationId).
+func (c *ClientWithResponses) ApproveRelayCertRenewalWithResponse(ctx context.Context, renewal string, params *ApproveRelayCertRenewalParams, reqEditors ...RequestEditorFn) (*ApproveRelayCertRenewalResp, error) {
+	rsp, err := c.ApproveRelayCertRenewal(ctx, renewal, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveRelayCertRenewalResp(rsp)
+}
+
+// RejectRelayCertRenewalWithResponse 驳回中继证书续期
+//
+// 超级管理员，写审计 `rejectRelayCertRenewal`。中继仍会每小时请求，之后登记为新的申请；要永久停用中继，从 Gateway 的
+// `relay.peers` 中移除它。只能驳回 `pending` 的申请。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/relay-cert-renewals/{renewal}:reject (the `RejectRelayCertRenewal` operationId).
+func (c *ClientWithResponses) RejectRelayCertRenewalWithResponse(ctx context.Context, renewal string, params *RejectRelayCertRenewalParams, reqEditors ...RequestEditorFn) (*RejectRelayCertRenewalResp, error) {
+	rsp, err := c.RejectRelayCertRenewal(ctx, renewal, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRejectRelayCertRenewalResp(rsp)
+}
+
+// GetRelaySettingsWithResponse 公网中继设置
+//
+// 超级管理员：公网中继（D-080）的平台开关（产品负责人 2026-10-24，确认事项 34/53、49）。`platform_entry_chooser` 决定谁可以为沙箱
+// 目标选择平台入口：`tenant_admin`（默认，租户管理员）、`super_admin_only`（只有超级管理员可以修改入口）、`by_plan`（套餐
+// `allow_relay` 为 true 的租户的管理员可以选择中继，改回直连始终允许）。`cert_renewal` 决定中继证书的在线续期：`auto`（默认，
+// 由收到续期请求的 Gateway 签发并写审计）、`manual`（登记续期申请，超级管理员在 `listRelayCertRenewals` 中批准后，中继下一次
+// 请求时签发；批准前中继继续使用当前证书）。`relay_available` 只读，表示部署是否配置了中继地址（`tunnel.relay_entry`）。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/relay-settings (the `GetRelaySettings` operationId).
+func (c *ClientWithResponses) GetRelaySettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetRelaySettingsResp, error) {
+	rsp, err := c.GetRelaySettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetRelaySettingsResp(rsp)
+}
+
+// UpdateRelaySettingsWithBodyWithResponse 修改公网中继设置
+//
+// 超级管理员，整体替换并写审计 `updateRelaySettings`。修改 `platform_entry_chooser` 不影响已选择中继的目标与已有实例，只约束之后的
+// 修改；改为 `auto` 时已批准或待确认的申请在下一次续期时一并结束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
+func (c *ClientWithResponses) UpdateRelaySettingsWithBodyWithResponse(ctx context.Context, params *UpdateRelaySettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateRelaySettingsResp, error) {
+	rsp, err := c.UpdateRelaySettingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateRelaySettingsResp(rsp)
+}
+
+// UpdateRelaySettingsWithResponse 修改公网中继设置
+//
+// 超级管理员，整体替换并写审计 `updateRelaySettings`。修改 `platform_entry_chooser` 不影响已选择中继的目标与已有实例，只约束之后的
+// 修改；改为 `auto` 时已批准或待确认的申请在下一次续期时一并结束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
+func (c *ClientWithResponses) UpdateRelaySettingsWithResponse(ctx context.Context, params *UpdateRelaySettingsParams, body UpdateRelaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRelaySettingsResp, error) {
+	rsp, err := c.UpdateRelaySettings(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateRelaySettingsResp(rsp)
 }
 
 // ListPlatformUsersWithResponse 全部用户
@@ -81150,7 +82292,8 @@ func (c *ClientWithResponses) ListTargetsWithResponse(ctx context.Context, param
 // 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
 // 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 // 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -81169,7 +82312,8 @@ func (c *ClientWithResponses) CreateTargetWithBodyWithResponse(ctx context.Conte
 // 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
 // 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
 // 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -81215,7 +82359,7 @@ func (c *ClientWithResponses) GetTargetWithResponse(ctx context.Context, target 
 
 // UpdateTargetWithBodyWithResponse 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -81230,7 +82374,7 @@ func (c *ClientWithResponses) UpdateTargetWithBodyWithResponse(ctx context.Conte
 
 // UpdateTargetWithResponse 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -93096,6 +94240,248 @@ func ParseListPlatformProjectsResp(rsp *http.Response) (*ListPlatformProjectsRes
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest PlatformProjectList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListRelayCertRenewalsResp parses an HTTP response from a ListRelayCertRenewalsWithResponse call
+func ParseListRelayCertRenewalsResp(rsp *http.Response) (*ListRelayCertRenewalsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListRelayCertRenewalsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RelayCertRenewalList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveRelayCertRenewalResp parses an HTTP response from a ApproveRelayCertRenewalWithResponse call
+func ParseApproveRelayCertRenewalResp(rsp *http.Response) (*ApproveRelayCertRenewalResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveRelayCertRenewalResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RelayCertRenewal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRejectRelayCertRenewalResp parses an HTTP response from a RejectRelayCertRenewalWithResponse call
+func ParseRejectRelayCertRenewalResp(rsp *http.Response) (*RejectRelayCertRenewalResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RejectRelayCertRenewalResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RelayCertRenewal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetRelaySettingsResp parses an HTTP response from a GetRelaySettingsWithResponse call
+func ParseGetRelaySettingsResp(rsp *http.Response) (*GetRelaySettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetRelaySettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RelaySettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateRelaySettingsResp parses an HTTP response from a UpdateRelaySettingsWithResponse call
+func ParseUpdateRelaySettingsResp(rsp *http.Response) (*UpdateRelaySettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateRelaySettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RelaySettings
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

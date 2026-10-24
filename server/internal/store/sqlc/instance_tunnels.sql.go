@@ -124,6 +124,32 @@ func (q *Queries) GetInstanceCredentialIdentity(ctx context.Context, id string) 
 	return i, err
 }
 
+const getInstanceEntryMigration = `-- name: GetInstanceEntryMigration :one
+SELECT c.platform_entry AS target_entry, c.platform_entry_migration, coalesce(i.platform_entry, '')::text AS instance_entry
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.tenant_id = $1 AND i.id = $2
+`
+
+type GetInstanceEntryMigrationParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetInstanceEntryMigrationRow struct {
+	TargetEntry            string
+	PlatformEntryMigration string
+	InstanceEntry          string
+}
+
+// 实例所在沙箱目标当前的平台入口与"修改入口后已有实例的处理"，以及实例沙箱记录的入口（确认事项 54）；不是沙箱目标时没有行。
+func (q *Queries) GetInstanceEntryMigration(ctx context.Context, arg GetInstanceEntryMigrationParams) (GetInstanceEntryMigrationRow, error) {
+	row := q.db.QueryRow(ctx, getInstanceEntryMigration, arg.TenantID, arg.ID)
+	var i GetInstanceEntryMigrationRow
+	err := row.Scan(&i.TargetEntry, &i.PlatformEntryMigration, &i.InstanceEntry)
+	return i, err
+}
+
 const getInstanceTunnelIdentity = `-- name: GetInstanceTunnelIdentity :one
 SELECT id, tenant_id, target_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1
 `

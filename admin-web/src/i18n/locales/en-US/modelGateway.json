@@ -141,7 +141,7 @@
     "help": "Periodically reads the upstream model list through the Gateway (interval set by the deployment, 6 hours by default). Sync never adds models: new upstream models are listed in the connection's details for you to add.",
     "periodic": "Sync the upstream model list periodically",
     "autoDisable": "Disable models removed upstream",
-    "autoDisableHelp": "When sync finds that the upstream no longer offers a model, the matching catalog entries are disabled (they stop receiving traffic) and tenant admins are notified. They are not re-enabled automatically if the model comes back; enable them manually. Nothing is disabled when the read fails or the upstream list is empty or truncated.",
+    "autoDisableHelp": "When sync finds that the upstream no longer offers a model, the matching catalog entries are disabled (they stop receiving traffic) and tenant admins are notified. They are not re-enabled automatically if the model comes back; enable them manually. Nothing is disabled when the read fails or the upstream list is truncated; an empty list disables nothing unless enabled below.",
     "title": "Model sync",
     "periodicOn": "Periodic sync on",
     "periodicOff": "Periodic sync off (sync manually)",
@@ -165,7 +165,13 @@
     "addableEmpty": "The catalog already contains every upstream model.",
     "truncated": "The upstream has many models; only the first 500 were compared.",
     "add": "Add",
-    "addModel": "Add {model} to the model catalog"
+    "addModel": "Add {model} to the model catalog",
+    "disableOnEmpty": "Also disable when the upstream list is empty",
+    "disableOnEmptyHelp": "Off by default: an empty list more likely means a misconfigured backend group or token. When on, a successful read that returns no models disables every enabled entry. A truncated list (more than 500 models) never disables anything.",
+    "notifyEmail": "Email on auto-disable",
+    "notifyEmailHelp": "An in-app notification always goes to every tenant administrator; when on, the same content is also emailed (requires platform mail).",
+    "disableOnEmptyOn": "disables on an empty list",
+    "notifyEmailOn": "sends email"
   },
   "accounts": {
     "create": "Add account",

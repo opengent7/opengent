@@ -15,6 +15,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.sandbox_platform_entry import SandboxPlatformEntry
+from ..models.sandbox_platform_entry_migration import SandboxPlatformEntryMigration
 from ..models.sandbox_target_input_driver import SandboxTargetInputDriver
 from ..models.sandbox_target_input_egress_policy import SandboxTargetInputEgressPolicy
 from ..models.sandbox_target_input_hosting import SandboxTargetInputHosting
@@ -54,6 +55,9 @@ class SandboxTargetInput:
             platform_entry (Union[Unset, SandboxPlatformEntry]): 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-
                 080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如
                 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
+            platform_entry_migration (Union[Unset, SandboxPlatformEntryMigration]): 修改平台入口后已有实例的处理（确认事项
+                54）。`keep_until_rebuild`（默认）：已有实例在重建前沿用原入口。`rebuild_on_next_wake`：使用另一个入口的实例下一次启动或唤醒时自动改为重建（先做重建前快照，数据从快照恢复，与手动
+                `:rebuild` 相同），新沙箱使用目标当前的入口；没有配置快照存储、或实例有未完成的恢复时按原入口启动并记录实例警告 `platform_entry_rebuild_skipped`
             options (Union[Unset, SandboxTargetOptions]): 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential`
                 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
                 - `opensandbox`：没有选项（省略或空对象）。
@@ -75,6 +79,7 @@ class SandboxTargetInput:
     egress_policy: Union[Unset, SandboxTargetInputEgressPolicy] = SandboxTargetInputEgressPolicy.SANDBOX
     sandbox_url: Union[Unset, str] = UNSET
     platform_entry: Union[Unset, SandboxPlatformEntry] = UNSET
+    platform_entry_migration: Union[Unset, SandboxPlatformEntryMigration] = UNSET
     options: Union[Unset, 'SandboxTargetOptions'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -110,6 +115,11 @@ class SandboxTargetInput:
             platform_entry = self.platform_entry.value
 
 
+        platform_entry_migration: Union[Unset, str] = UNSET
+        if not isinstance(self.platform_entry_migration, Unset):
+            platform_entry_migration = self.platform_entry_migration.value
+
+
         options: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.options, Unset):
             options = self.options.to_dict()
@@ -135,6 +145,8 @@ class SandboxTargetInput:
             field_dict["sandbox_url"] = sandbox_url
         if platform_entry is not UNSET:
             field_dict["platform_entry"] = platform_entry
+        if platform_entry_migration is not UNSET:
+            field_dict["platform_entry_migration"] = platform_entry_migration
         if options is not UNSET:
             field_dict["options"] = options
 
@@ -188,6 +200,16 @@ class SandboxTargetInput:
 
 
 
+        _platform_entry_migration = d.pop("platform_entry_migration", UNSET)
+        platform_entry_migration: Union[Unset, SandboxPlatformEntryMigration]
+        if isinstance(_platform_entry_migration,  Unset):
+            platform_entry_migration = UNSET
+        else:
+            platform_entry_migration = SandboxPlatformEntryMigration(_platform_entry_migration)
+
+
+
+
         _options = d.pop("options", UNSET)
         options: Union[Unset, SandboxTargetOptions]
         if isinstance(_options,  Unset):
@@ -209,6 +231,7 @@ class SandboxTargetInput:
             egress_policy=egress_policy,
             sandbox_url=sandbox_url,
             platform_entry=platform_entry,
+            platform_entry_migration=platform_entry_migration,
             options=options,
         )
 

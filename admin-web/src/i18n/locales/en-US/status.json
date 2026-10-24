@@ -86,6 +86,12 @@
     "rejected": "Rejected",
     "expired": "Expired"
   },
+  "relayRenewal": {
+    "pending": "Pending approval",
+    "approved": "Approved, awaiting issue",
+    "rejected": "Rejected",
+    "issued": "Issued"
+  },
   "verification": {
     "none": "Not verified",
     "pending": "Pending verification",

@@ -94,7 +94,9 @@
     "maxProjects": "Max projects",
     "maxProjectsHelp": "Leave empty for unlimited",
     "saved": "Plan saved",
-    "selfService": "Allow tenants to select this plan"
+    "selfService": "Allow tenants to select this plan",
+    "allowRelay": "Allow the public relay",
+    "allowRelayHelp": "When the relay setting is \"by plan\", administrators of tenants on this plan can select the public relay for sandbox targets."
   },
   "agents": {
     "executable": "Executable {executable}",
@@ -426,5 +428,45 @@
     "empty": "No builds yet",
     "emptyHelp": "Custom image builds of all tenants appear here by creation time.",
     "emptyFiltered": "No builds match the filters"
+  },
+  "relay": {
+    "title": "Public relay",
+    "description": "Platform switches for sandbox targets that reach the platform through the deployment's public relay. Changes only affect later actions; targets already using the relay and existing instances are not changed.",
+    "notConfigured": "This deployment has no public relay address (tunnel.relay_entry), so sandbox targets cannot select the relay yet; these settings apply once it is configured.",
+    "chooser": "Who can choose the platform entry",
+    "choosers": {
+      "tenant_admin": "Tenant administrators (default)",
+      "super_admin_only": "Super administrators only",
+      "by_plan": "By plan"
+    },
+    "chooserHelp": {
+      "tenant_admin": "Tenant administrators choose direct or the public relay on their own sandbox targets.",
+      "super_admin_only": "Only super administrators can change the platform entry of sandbox targets (in either direction); tenant administrators can only view it.",
+      "by_plan": "Administrators of tenants whose plan allows the public relay can select it (the platform pays for relay bandwidth); switching back to direct is always allowed."
+    },
+    "renewal": "Relay certificate renewal",
+    "renewals": {
+      "auto": "Automatic (default)",
+      "manual": "Requires super administrator approval"
+    },
+    "renewalHelp": {
+      "auto": "When a relay certificate has less than a third of its validity left, the Gateway that receives the request issues the renewal and writes an audit entry.",
+      "manual": "Renewal requests are recorded for approval; after approval the relay gets its new certificate on its next request (within an hour). Until then the relay keeps its current certificate and disconnects entirely when it expires."
+    },
+    "renewalsTitle": "Relay certificate renewal requests",
+    "renewalsDescription": "Relays repeat the request every hour. Requests with less than 14 days left are highlighted; operators should also alert on the opengent_relay_cert_expiry_seconds metric.",
+    "renewalsEmpty": "No renewal requests",
+    "urgent": "A relay certificate expires within 14 days and its renewal still awaits approval.",
+    "relayName": "Relay",
+    "status": "Status",
+    "currentNotAfter": "Current certificate expires",
+    "expiresSoon": "Expires soon",
+    "requests": "Requests",
+    "requestCount": "{count, plural, one {# request} other {# requests}}, last {at}",
+    "approve": "Approve renewal",
+    "reject": "Reject",
+    "approveHelp": "After approval, the Gateway issues relay {relay} a new certificate from the platform CA (same private key) on its next renewal request.",
+    "rejectHelp": "Relay {relay} keeps its current certificate and records a new request next time it asks. To retire a relay, remove it from the Gateway's relay.peers.",
+    "decided": "Renewal request updated"
   }
 }

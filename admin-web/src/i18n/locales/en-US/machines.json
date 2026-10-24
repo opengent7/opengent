@@ -397,7 +397,19 @@
       "requirements": "Only Pro / Enterprise teams are supported (sessions last at most 24 hours; at the limit the platform stops the sandbox and the next visit cold-starts it). The Runtime image is copied with this token to the project's Vercel Container Registry. Hibernation stops the sandbox and waking is a cold start; data is kept in Vercel snapshots (never expire, only the latest one is kept).",
       "regionHelp": "Vercel region (for example iad1, fra1, sin1); leave empty to use the project's default region. Snapshots stay in their region, so it cannot be changed later."
     },
-    "imageSync": "Image synced to the Vercel Container Registry"
+    "imageSync": "Image synced to the Vercel Container Registry",
+    "platformEntryLocked": "Only super administrators can change the platform entry of sandbox targets (platform relay setting).",
+    "relayNotAllowed": "The platform's relay setting does not let you select the public relay for this tenant (super administrators only, or the tenant's plan does not include the relay).",
+    "platformEntryMigration": "Existing instances after an entry change",
+    "platformEntryMigrations": {
+      "keep_until_rebuild": "Keep the old entry until rebuilt (default)",
+      "rebuild_on_next_wake": "Rebuild automatically on next start or wake"
+    },
+    "platformEntryMigrationHelp": {
+      "keep_until_rebuild": "Existing instances keep the entry their sandbox was created with until a member or administrator rebuilds them.",
+      "rebuild_on_next_wake": "Instances on the other entry are rebuilt on their next start or wake instead: a pre-rebuild snapshot is taken, then a new sandbox is created on the new entry and restored from it (same as a manual rebuild). Without snapshot storage the instance starts on its old entry and shows an instance warning."
+    },
+    "platformEntryMigrationSaved": "Saved how existing instances handle an entry change"
   },
   "sshInstall": {
     "method": "Installation method",

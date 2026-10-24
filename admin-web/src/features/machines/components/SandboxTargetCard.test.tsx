@@ -36,6 +36,8 @@ it("switches a sandbox target to the public relay", async () => {
       targetId="tgt_e2b"
       current="direct"
       relayAvailable
+      relaySelectable
+      editable
       onOtherEntry={0}
     />,
   );
@@ -61,6 +63,8 @@ it("disables the relay when the deployment has none and counts instances on the 
       targetId="tgt_e2b"
       current="direct"
       relayAvailable={false}
+      relaySelectable={false}
+      editable
       onOtherEntry={3}
     />,
   );
@@ -69,6 +73,44 @@ it("disables the relay when the deployment has none and counts instances on the 
   expect(
     screen.getByText(i18n.t("machines:sandbox.instancesOnOtherEntry", { count: 3 })),
   ).toBeVisible();
+});
+
+it("locks the entry when only super administrators may change it", () => {
+  wrap(
+    <PlatformEntryEditor
+      tenant="acme"
+      targetId="tgt_e2b"
+      current="direct"
+      relayAvailable
+      relaySelectable={false}
+      editable={false}
+      onOtherEntry={0}
+    />,
+  );
+  expect(screen.getByRole("button", { name: relayLabel() })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.platformEntries.direct") }),
+  ).toBeDisabled();
+  expect(screen.getByText(i18n.t("machines:sandbox.platformEntryLocked"))).toBeVisible();
+});
+
+it("explains when the relay is configured but not allowed for the tenant", () => {
+  wrap(
+    <PlatformEntryEditor
+      tenant="acme"
+      targetId="tgt_e2b"
+      current="direct"
+      relayAvailable
+      relaySelectable={false}
+      editable
+      onOtherEntry={0}
+    />,
+  );
+  expect(screen.getByRole("button", { name: relayLabel() })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.platformEntries.direct") }),
+  ).toBeEnabled();
+  expect(screen.getByText(i18n.t("machines:sandbox.relayNotAllowed"))).toBeVisible();
 });
 
 it("shows the private platform address warning without failing the check", () => {
@@ -117,6 +159,9 @@ it("labels a stop-hibernating target with its cold start, limits and driver opti
       platform_entry: "relay",
       relay_available: true,
       instances_on_other_entry: 0,
+      platform_entry_migration: "keep_until_rebuild",
+      platform_entry_editable: true,
+      relay_selectable: true,
       options: { team_id: "team_abc", project_id: "prj_def" },
       egress_mode: "tunnel",
       egress_modes: ["tunnel"],
@@ -179,6 +224,9 @@ it("shows no limits and the pause label for existing drivers", () => {
       platform_entry: "direct",
       relay_available: false,
       instances_on_other_entry: 0,
+      platform_entry_migration: "keep_until_rebuild",
+      platform_entry_editable: true,
+      relay_selectable: false,
       options: {},
       egress_mode: "tunnel",
       egress_modes: ["tunnel"],
@@ -232,6 +280,9 @@ it("shows that a self-hosted E2B target has no session limit (item 136)", () => 
       platform_entry: "direct",
       relay_available: false,
       instances_on_other_entry: 0,
+      platform_entry_migration: "keep_until_rebuild",
+      platform_entry_editable: true,
+      relay_selectable: false,
       options: {},
       egress_mode: "tunnel",
       egress_modes: ["tunnel"],

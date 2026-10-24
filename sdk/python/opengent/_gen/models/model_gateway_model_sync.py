@@ -42,6 +42,8 @@ class ModelGatewayModelSync:
         Attributes:
             model_sync (ModelGatewayModelSyncModelSync):
             auto_disable_missing (bool):
+            disable_on_empty_list (bool):
+            notify_email (bool):
             truncated (bool): 上次成功读取的上游列表多于 500 个模型，只保存了前 500 个（此时不自动停用）
             addable (list['ModelGatewayUpstreamModel']): 上游有、目录中没有对应 `backend_model` 的模型（按上游顺序）；添加仍需管理员确认
             last_synced_at (Union[Unset, datetime.datetime]): 最近一次同步尝试的时间；从未同步时省略
@@ -56,6 +58,8 @@ class ModelGatewayModelSync:
 
     model_sync: ModelGatewayModelSyncModelSync
     auto_disable_missing: bool
+    disable_on_empty_list: bool
+    notify_email: bool
     truncated: bool
     addable: list['ModelGatewayUpstreamModel']
     last_synced_at: Union[Unset, datetime.datetime] = UNSET
@@ -77,6 +81,10 @@ class ModelGatewayModelSync:
         model_sync = self.model_sync.value
 
         auto_disable_missing = self.auto_disable_missing
+
+        disable_on_empty_list = self.disable_on_empty_list
+
+        notify_email = self.notify_email
 
         truncated = self.truncated
 
@@ -120,6 +128,8 @@ class ModelGatewayModelSync:
         field_dict.update({
             "model_sync": model_sync,
             "auto_disable_missing": auto_disable_missing,
+            "disable_on_empty_list": disable_on_empty_list,
+            "notify_email": notify_email,
             "truncated": truncated,
             "addable": addable,
         })
@@ -151,6 +161,10 @@ class ModelGatewayModelSync:
 
 
         auto_disable_missing = d.pop("auto_disable_missing")
+
+        disable_on_empty_list = d.pop("disable_on_empty_list")
+
+        notify_email = d.pop("notify_email")
 
         truncated = d.pop("truncated")
 
@@ -217,6 +231,8 @@ class ModelGatewayModelSync:
         model_gateway_model_sync = cls(
             model_sync=model_sync,
             auto_disable_missing=auto_disable_missing,
+            disable_on_empty_list=disable_on_empty_list,
+            notify_email=notify_email,
             truncated=truncated,
             addable=addable,
             last_synced_at=last_synced_at,

@@ -2547,6 +2547,18 @@ func (r *PlansResource) List(ctx context.Context, reqEditors ...gen.RequestEdito
 // PlatformResource 是 Platform 命名空间的接口。
 type PlatformResource struct{ c *Client }
 
+// ApproveRelayCertRenewal 调用 approveRelayCertRenewal（POST /platform/relay-cert-renewals/{renewal}:approve）。
+func (r *PlatformResource) ApproveRelayCertRenewal(ctx context.Context, renewal string, reqEditors ...gen.RequestEditorFn) (*gen.RelayCertRenewal, error) {
+	resp, err := r.c.raw.ApproveRelayCertRenewalWithResponse(ctx, renewal, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ApproveSignupRequest 调用 approveSignupRequest（POST /signup-requests/{signup_request}:approve）。
 func (r *PlatformResource) ApproveSignupRequest(ctx context.Context, signupRequest string, reqEditors ...gen.RequestEditorFn) (*gen.SignupRequestRecord, error) {
 	resp, err := r.c.raw.ApproveSignupRequestWithResponse(ctx, signupRequest, nil, reqEditors...)
@@ -2592,6 +2604,18 @@ func (r *PlatformResource) GetImageBuildSettings(ctx context.Context, reqEditors
 	return resp.JSON200, nil
 }
 
+// GetRelaySettings 调用 getRelaySettings（GET /platform/relay-settings）。
+func (r *PlatformResource) GetRelaySettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.RelaySettings, error) {
+	resp, err := r.c.raw.GetRelaySettingsWithResponse(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetSystemSettings 调用 getSystemSettings（GET /settings）。
 func (r *PlatformResource) GetSystemSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SystemSettings, error) {
 	resp, err := r.c.raw.GetSystemSettingsWithResponse(ctx, reqEditors...)
@@ -2628,6 +2652,18 @@ func (r *PlatformResource) ListProjects(ctx context.Context, params *gen.ListPla
 	return resp.JSON200, nil
 }
 
+// ListRelayCertRenewals 调用 listRelayCertRenewals（GET /platform/relay-cert-renewals）。
+func (r *PlatformResource) ListRelayCertRenewals(ctx context.Context, params *gen.ListRelayCertRenewalsParams, reqEditors ...gen.RequestEditorFn) (*gen.RelayCertRenewalList, error) {
+	resp, err := r.c.raw.ListRelayCertRenewalsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListSignupRequests 调用 listSignupRequests（GET /signup-requests）。
 func (r *PlatformResource) ListSignupRequests(ctx context.Context, params *gen.ListSignupRequestsParams, reqEditors ...gen.RequestEditorFn) (*struct {
 	Items         []gen.SignupRequestRecord `json:"items"`
@@ -2655,6 +2691,18 @@ func (r *PlatformResource) ListUsers(ctx context.Context, params *gen.ListPlatfo
 	return resp.JSON200, nil
 }
 
+// RejectRelayCertRenewal 调用 rejectRelayCertRenewal（POST /platform/relay-cert-renewals/{renewal}:reject）。
+func (r *PlatformResource) RejectRelayCertRenewal(ctx context.Context, renewal string, reqEditors ...gen.RequestEditorFn) (*gen.RelayCertRenewal, error) {
+	resp, err := r.c.raw.RejectRelayCertRenewalWithResponse(ctx, renewal, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // RejectSignupRequest 调用 rejectSignupRequest（POST /signup-requests/{signup_request}:reject）。
 func (r *PlatformResource) RejectSignupRequest(ctx context.Context, signupRequest string, body gen.RejectSignupRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SignupRequestRecord, error) {
 	resp, err := r.c.raw.RejectSignupRequestWithResponse(ctx, signupRequest, nil, body, reqEditors...)
@@ -2670,6 +2718,18 @@ func (r *PlatformResource) RejectSignupRequest(ctx context.Context, signupReques
 // UpdateImageBuildSettings 调用 updateImageBuildSettings（PUT /platform/image-build-settings）。
 func (r *PlatformResource) UpdateImageBuildSettings(ctx context.Context, body gen.UpdateImageBuildSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ImageBuildSettings, error) {
 	resp, err := r.c.raw.UpdateImageBuildSettingsWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateRelaySettings 调用 updateRelaySettings（PUT /platform/relay-settings）。
+func (r *PlatformResource) UpdateRelaySettings(ctx context.Context, body gen.UpdateRelaySettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RelaySettings, error) {
+	resp, err := r.c.raw.UpdateRelaySettingsWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3996,6 +4056,7 @@ var operationTable = map[string]struct {
 	"approveBreakGlassGrant":                 {"POST", "/break-glass-grants/{grant}:approve", true},
 	"approveCustomImageRevision":             {"POST", "/custom-images/{custom_image}/revisions/{revision}:approve", true},
 	"approveEgressRuleRequest":               {"POST", "/egress-rule-requests/{egress_request}:approve", true},
+	"approveRelayCertRenewal":                {"POST", "/platform/relay-cert-renewals/{renewal}:approve", true},
 	"approveSignupRequest":                   {"POST", "/signup-requests/{signup_request}:approve", true},
 	"archiveInstance":                        {"POST", "/instances/{instance}:archive", true},
 	"archiveProject":                         {"POST", "/projects/{project}:archive", true},
@@ -4120,6 +4181,7 @@ var operationTable = map[string]struct {
 	"getProject":                             {"GET", "/projects/{project}", false},
 	"getProjectQuota":                        {"GET", "/projects/{project}/quota", false},
 	"getPublicBranding":                      {"GET", "/branding", false},
+	"getRelaySettings":                       {"GET", "/platform/relay-settings", false},
 	"getRuntimeRollout":                      {"GET", "/runtime-rollouts/{rollout}", false},
 	"getSSHInstall":                          {"GET", "/targets/{target}/ssh-installs/{install}", false},
 	"getSSORoute":                            {"GET", "/auth/sso-route", false},
@@ -4191,6 +4253,7 @@ var operationTable = map[string]struct {
 	"listProjectImages":                      {"GET", "/projects/{project}/images", false},
 	"listProjectMembers":                     {"GET", "/projects/{project}/members", false},
 	"listProjects":                           {"GET", "/projects", false},
+	"listRelayCertRenewals":                  {"GET", "/platform/relay-cert-renewals", false},
 	"listRuntimeRollouts":                    {"GET", "/runtime-rollouts", false},
 	"listRuntimeVerifications":               {"GET", "/runtimes/{runtime_version}/verifications", false},
 	"listRuntimes":                           {"GET", "/runtimes", false},
@@ -4228,6 +4291,7 @@ var operationTable = map[string]struct {
 	"refreshToken":                           {"POST", "/auth/refresh", false},
 	"rejectCustomImageRevision":              {"POST", "/custom-images/{custom_image}/revisions/{revision}:reject", true},
 	"rejectEgressRuleRequest":                {"POST", "/egress-rule-requests/{egress_request}:reject", true},
+	"rejectRelayCertRenewal":                 {"POST", "/platform/relay-cert-renewals/{renewal}:reject", true},
 	"rejectSignupRequest":                    {"POST", "/signup-requests/{signup_request}:reject", true},
 	"removeProjectMember":                    {"DELETE", "/projects/{project}/members/{user}", true},
 	"renderCustomImageSpec":                  {"POST", "/custom-images:render", true},
@@ -4293,6 +4357,7 @@ var operationTable = map[string]struct {
 	"updatePlan":                             {"PATCH", "/plans/{plan}", true},
 	"updateProject":                          {"PATCH", "/projects/{project}", true},
 	"updateProjectMember":                    {"PATCH", "/projects/{project}/members/{user}", true},
+	"updateRelaySettings":                    {"PUT", "/platform/relay-settings", true},
 	"updateSecret":                           {"PATCH", "/secrets/{secret}", true},
 	"updateServiceAccount":                   {"PATCH", "/service-accounts/{service_account}", true},
 	"updateSkill":                            {"PATCH", "/skills/{skill}", true},

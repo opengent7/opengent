@@ -524,6 +524,12 @@ from .registration_token import RegistrationToken
 from .registry_token import RegistryToken
 from .reject_custom_image_revision_request import RejectCustomImageRevisionRequest
 from .reject_signup_request_body import RejectSignupRequestBody
+from .relay_cert_renewal import RelayCertRenewal
+from .relay_cert_renewal_list import RelayCertRenewalList
+from .relay_cert_renewal_status import RelayCertRenewalStatus
+from .relay_settings import RelaySettings
+from .relay_settings_cert_renewal import RelaySettingsCertRenewal
+from .relay_settings_platform_entry_chooser import RelaySettingsPlatformEntryChooser
 from .render_custom_image_spec_request import RenderCustomImageSpecRequest
 from .render_custom_image_spec_result import RenderCustomImageSpecResult
 from .restore_instance_request import RestoreInstanceRequest
@@ -562,6 +568,7 @@ from .sandbox_driver_hosting_item import SandboxDriverHostingItem
 from .sandbox_driver_list import SandboxDriverList
 from .sandbox_egress_mode import SandboxEgressMode
 from .sandbox_platform_entry import SandboxPlatformEntry
+from .sandbox_platform_entry_migration import SandboxPlatformEntryMigration
 from .sandbox_resource_limits import SandboxResourceLimits
 from .sandbox_target_config import SandboxTargetConfig
 from .sandbox_target_config_driver import SandboxTargetConfigDriver
@@ -1209,6 +1216,12 @@ __all__ = (
     "RegistryToken",
     "RejectCustomImageRevisionRequest",
     "RejectSignupRequestBody",
+    "RelayCertRenewal",
+    "RelayCertRenewalList",
+    "RelayCertRenewalStatus",
+    "RelaySettings",
+    "RelaySettingsCertRenewal",
+    "RelaySettingsPlatformEntryChooser",
     "RenderCustomImageSpecRequest",
     "RenderCustomImageSpecResult",
     "RestoreInstanceRequest",
@@ -1247,6 +1260,7 @@ __all__ = (
     "SandboxDriverList",
     "SandboxEgressMode",
     "SandboxPlatformEntry",
+    "SandboxPlatformEntryMigration",
     "SandboxResourceLimits",
     "SandboxTargetConfig",
     "SandboxTargetConfigDriver",

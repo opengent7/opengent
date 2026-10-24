@@ -32,10 +32,13 @@ class SandboxDriverList:
         Attributes:
             items (list['SandboxDriver']):
             relay_available (bool): 部署是否配置了公网中继地址（`tunnel.relay_entry`），即沙箱目标能否选择 `platform_entry=relay`
+            relay_selectable (bool): 当前调用者能否选择 `platform_entry=relay`（部署配置了中继，且中继设置 `platform_entry_chooser` 允许，见
+                `getRelaySettings`）
      """
 
     items: list['SandboxDriver']
     relay_available: bool
+    relay_selectable: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -53,12 +56,15 @@ class SandboxDriverList:
 
         relay_available = self.relay_available
 
+        relay_selectable = self.relay_selectable
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
             "items": items,
             "relay_available": relay_available,
+            "relay_selectable": relay_selectable,
         })
 
         return field_dict
@@ -81,9 +87,12 @@ class SandboxDriverList:
 
         relay_available = d.pop("relay_available")
 
+        relay_selectable = d.pop("relay_selectable")
+
         sandbox_driver_list = cls(
             items=items,
             relay_available=relay_available,
+            relay_selectable=relay_selectable,
         )
 
 

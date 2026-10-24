@@ -32,6 +32,7 @@ import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
 import { TIME_ZONES } from "~/lib/timezones";
 import { RuntimeVerificationSettingsCard } from "~/features/platform/components/RuntimeVerificationSettingsCard";
+import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
 
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
@@ -60,6 +61,7 @@ export function SystemSettingsPage() {
             key={`verification:${query.data.updated_at}`}
             settings={query.data}
           />
+          <RelaySettingsSection />
           <DesktopReleasesSection />
         </>
       )}

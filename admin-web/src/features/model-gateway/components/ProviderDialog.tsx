@@ -85,6 +85,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       allowed_project_ids: z.array(z.string()).max(200),
       model_sync: z.boolean(),
       auto_disable_missing: z.boolean(),
+      disable_on_empty_list: z.boolean(),
+      notify_email: z.boolean(),
     })
     .superRefine((v, ctx) => {
       const issue = (path: string, message: string) =>
@@ -130,10 +132,13 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       allowed_project_ids: initial?.allowed_project_ids ?? [],
       model_sync: initial?.model_sync === "on",
       auto_disable_missing: initial?.auto_disable_missing ?? false,
+      disable_on_empty_list: initial?.disable_on_empty_list ?? false,
+      notify_email: initial?.notify_email ?? false,
     },
   });
   const pluginKey = useWatch({ control: form.control, name: "plugin_key" });
   const upstream = useWatch({ control: form.control, name: "upstream_provider" });
+  const autoDisable = useWatch({ control: form.control, name: "auto_disable_missing" });
   const native = pluginKey === "opengent";
   const { errors } = form.formState;
 
@@ -159,6 +164,9 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
             allowed_project_ids: v.allowed_project_ids,
             model_sync: v.model_sync ? "on" : "off",
             auto_disable_missing: v.auto_disable_missing,
+            // 两个细节开关只在自动停用开启时有意义（服务端在关闭时一并关闭）。
+            disable_on_empty_list: v.auto_disable_missing && v.disable_on_empty_list,
+            notify_email: v.auto_disable_missing && v.notify_email,
             ...(native
               ? { upstream_base_url: changed("upstream_base_url") }
               : {
@@ -185,6 +193,8 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
           allowed_project_ids: v.allowed_project_ids,
           model_sync: v.model_sync ? "on" : "off",
           auto_disable_missing: v.auto_disable_missing,
+          disable_on_empty_list: v.auto_disable_missing && v.disable_on_empty_list,
+          notify_email: v.auto_disable_missing && v.notify_email,
           ...(native
             ? {
                 upstream_provider: v.upstream_provider || undefined,
@@ -484,6 +494,48 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                   </FieldLabel>
                 </Field>
                 <FieldDescription>{t("modelGateway:modelSync.autoDisableHelp")}</FieldDescription>
+                {autoDisable ? (
+                  <>
+                    <Field orientation="horizontal">
+                      <Controller
+                        control={form.control}
+                        name="disable_on_empty_list"
+                        render={({ field }) => (
+                          <Switch
+                            id="mgw-disable-on-empty"
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                          />
+                        )}
+                      />
+                      <FieldLabel htmlFor="mgw-disable-on-empty">
+                        {t("modelGateway:modelSync.disableOnEmpty")}
+                      </FieldLabel>
+                    </Field>
+                    <FieldDescription>
+                      {t("modelGateway:modelSync.disableOnEmptyHelp")}
+                    </FieldDescription>
+                    <Field orientation="horizontal">
+                      <Controller
+                        control={form.control}
+                        name="notify_email"
+                        render={({ field }) => (
+                          <Switch
+                            id="mgw-notify-email"
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                          />
+                        )}
+                      />
+                      <FieldLabel htmlFor="mgw-notify-email">
+                        {t("modelGateway:modelSync.notifyEmail")}
+                      </FieldLabel>
+                    </Field>
+                    <FieldDescription>
+                      {t("modelGateway:modelSync.notifyEmailHelp")}
+                    </FieldDescription>
+                  </>
+                ) : null}
               </FieldSet>
               <FieldSeparator />
               <Field orientation="horizontal">

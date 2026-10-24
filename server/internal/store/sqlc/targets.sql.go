@@ -629,7 +629,7 @@ func (q *Queries) GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (T
 }
 
 const getTargetSandboxConfig = `-- name: GetTargetSandboxConfig :one
-SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
 `
 
 type GetTargetSandboxConfigParams struct {
@@ -662,12 +662,13 @@ func (q *Queries) GetTargetSandboxConfig(ctx context.Context, arg GetTargetSandb
 		&i.PlatformEntry,
 		&i.Options,
 		&i.EgressMode,
+		&i.PlatformEntryMigration,
 	)
 	return i, err
 }
 
 const getTargetSandboxConfigForUpdate = `-- name: GetTargetSandboxConfigForUpdate :one
-SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE
 `
 
 type GetTargetSandboxConfigForUpdateParams struct {
@@ -701,6 +702,7 @@ func (q *Queries) GetTargetSandboxConfigForUpdate(ctx context.Context, arg GetTa
 		&i.PlatformEntry,
 		&i.Options,
 		&i.EgressMode,
+		&i.PlatformEntryMigration,
 	)
 	return i, err
 }
@@ -726,7 +728,7 @@ const insertTargetSandboxConfig = `-- name: InsertTargetSandboxConfig :one
 INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by,
                                     sandbox_url, egress_policy, platform_entry, options)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration
 `
 
 type InsertTargetSandboxConfigParams struct {
@@ -784,6 +786,7 @@ func (q *Queries) InsertTargetSandboxConfig(ctx context.Context, arg InsertTarge
 		&i.PlatformEntry,
 		&i.Options,
 		&i.EgressMode,
+		&i.PlatformEntryMigration,
 	)
 	return i, err
 }
@@ -1782,7 +1785,7 @@ func (q *Queries) SetTargetK8sCredentialCheck(ctx context.Context, arg SetTarget
 const setTargetSandboxCheck = `-- name: SetTargetSandboxCheck :one
 UPDATE target_sandbox_configs SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration
 `
 
 type SetTargetSandboxCheckParams struct {
@@ -1824,6 +1827,7 @@ func (q *Queries) SetTargetSandboxCheck(ctx context.Context, arg SetTargetSandbo
 		&i.PlatformEntry,
 		&i.Options,
 		&i.EgressMode,
+		&i.PlatformEntryMigration,
 	)
 	return i, err
 }
@@ -1832,7 +1836,7 @@ const setTargetSandboxCredential = `-- name: SetTargetSandboxCredential :one
 UPDATE target_sandbox_configs
 SET credential_enc = $3, key_last4 = $4, check_result = $5, checked_at = $6, healthy = $7, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration
 `
 
 type SetTargetSandboxCredentialParams struct {
@@ -1878,6 +1882,7 @@ func (q *Queries) SetTargetSandboxCredential(ctx context.Context, arg SetTargetS
 		&i.PlatformEntry,
 		&i.Options,
 		&i.EgressMode,
+		&i.PlatformEntryMigration,
 	)
 	return i, err
 }
@@ -1885,7 +1890,7 @@ func (q *Queries) SetTargetSandboxCredential(ctx context.Context, arg SetTargetS
 const setTargetSandboxEgressMode = `-- name: SetTargetSandboxEgressMode :one
 UPDATE target_sandbox_configs SET egress_mode = $3, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration
 `
 
 type SetTargetSandboxEgressModeParams struct {
@@ -1920,6 +1925,7 @@ func (q *Queries) SetTargetSandboxEgressMode(ctx context.Context, arg SetTargetS
 		&i.PlatformEntry,
 		&i.Options,
 		&i.EgressMode,
+		&i.PlatformEntryMigration,
 	)
 	return i, err
 }
@@ -1927,7 +1933,7 @@ func (q *Queries) SetTargetSandboxEgressMode(ctx context.Context, arg SetTargetS
 const setTargetSandboxPlatformEntry = `-- name: SetTargetSandboxPlatformEntry :one
 UPDATE target_sandbox_configs SET platform_entry = $3, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration
 `
 
 type SetTargetSandboxPlatformEntryParams struct {
@@ -1962,6 +1968,50 @@ func (q *Queries) SetTargetSandboxPlatformEntry(ctx context.Context, arg SetTarg
 		&i.PlatformEntry,
 		&i.Options,
 		&i.EgressMode,
+		&i.PlatformEntryMigration,
+	)
+	return i, err
+}
+
+const setTargetSandboxPlatformEntryMigration = `-- name: SetTargetSandboxPlatformEntryMigration :one
+UPDATE target_sandbox_configs SET platform_entry_migration = $3, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration
+`
+
+type SetTargetSandboxPlatformEntryMigrationParams struct {
+	TenantID               string
+	TargetID               string
+	PlatformEntryMigration string
+}
+
+// 修改平台入口后已有实例的处理（确认事项 54）：keep_until_rebuild / rebuild_on_next_wake。
+func (q *Queries) SetTargetSandboxPlatformEntryMigration(ctx context.Context, arg SetTargetSandboxPlatformEntryMigrationParams) (TargetSandboxConfig, error) {
+	row := q.db.QueryRow(ctx, setTargetSandboxPlatformEntryMigration, arg.TenantID, arg.TargetID, arg.PlatformEntryMigration)
+	var i TargetSandboxConfig
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Driver,
+		&i.Hosting,
+		&i.Endpoint,
+		&i.Region,
+		&i.DataProcessor,
+		&i.MaxConcurrency,
+		&i.CredentialEnc,
+		&i.KeyLast4,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.Healthy,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxUrl,
+		&i.EgressPolicy,
+		&i.PlatformEntry,
+		&i.Options,
+		&i.EgressMode,
+		&i.PlatformEntryMigration,
 	)
 	return i, err
 }

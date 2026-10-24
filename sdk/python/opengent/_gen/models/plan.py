@@ -39,6 +39,7 @@ class Plan:
             max_projects (Union[Unset, int]): 项目数上限；缺省表示不限
             allow_saas_sandbox (Union[Unset, bool]): 是否允许本套餐的租户接入 SaaS 托管的沙箱平台（需求文档 §8.8.4，默认关闭）
             self_service (Union[Unset, bool]): 租户管理员可以自行切换到本套餐（需求文档 §6.8.4，M5 T4；不涉及计费）
+            allow_relay (Union[Unset, bool]): 本套餐的租户管理员可以为沙箱目标选择公网中继（只在中继设置 `platform_entry_chooser=by_plan` 时生效，默认关闭）
      """
 
     id: str
@@ -49,6 +50,7 @@ class Plan:
     max_projects: Union[Unset, int] = UNSET
     allow_saas_sandbox: Union[Unset, bool] = UNSET
     self_service: Union[Unset, bool] = UNSET
+    allow_relay: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -73,6 +75,8 @@ class Plan:
 
         self_service = self.self_service
 
+        allow_relay = self.allow_relay
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -89,6 +93,8 @@ class Plan:
             field_dict["allow_saas_sandbox"] = allow_saas_sandbox
         if self_service is not UNSET:
             field_dict["self_service"] = self_service
+        if allow_relay is not UNSET:
+            field_dict["allow_relay"] = allow_relay
 
         return field_dict
 
@@ -117,6 +123,8 @@ class Plan:
 
         self_service = d.pop("self_service", UNSET)
 
+        allow_relay = d.pop("allow_relay", UNSET)
+
         plan = cls(
             id=id,
             key=key,
@@ -126,6 +134,7 @@ class Plan:
             max_projects=max_projects,
             allow_saas_sandbox=allow_saas_sandbox,
             self_service=self_service,
+            allow_relay=allow_relay,
         )
 
 

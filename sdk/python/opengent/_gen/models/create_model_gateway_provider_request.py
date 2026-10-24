@@ -55,6 +55,10 @@ class CreateModelGatewayProviderRequest:
             allowed_project_ids (Union[Unset, list[str]]):
             model_sync (Union[Unset, CreateModelGatewayProviderRequestModelSync]): 是否定期同步上游模型列表
             auto_disable_missing (Union[Unset, bool]): 同步时自动停用上游已没有的模型对应的目录条目
+            disable_on_empty_list (Union[Unset, bool]): 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则
+                `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
+            notify_email (Union[Unset, bool]): 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则
+                `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
      """
 
     plugin_key: CreateModelGatewayProviderRequestPluginKey
@@ -72,6 +76,8 @@ class CreateModelGatewayProviderRequest:
     allowed_project_ids: Union[Unset, list[str]] = UNSET
     model_sync: Union[Unset, CreateModelGatewayProviderRequestModelSync] = UNSET
     auto_disable_missing: Union[Unset, bool] = UNSET
+    disable_on_empty_list: Union[Unset, bool] = UNSET
+    notify_email: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -125,6 +131,10 @@ class CreateModelGatewayProviderRequest:
 
         auto_disable_missing = self.auto_disable_missing
 
+        disable_on_empty_list = self.disable_on_empty_list
+
+        notify_email = self.notify_email
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -158,6 +168,10 @@ class CreateModelGatewayProviderRequest:
             field_dict["model_sync"] = model_sync
         if auto_disable_missing is not UNSET:
             field_dict["auto_disable_missing"] = auto_disable_missing
+        if disable_on_empty_list is not UNSET:
+            field_dict["disable_on_empty_list"] = disable_on_empty_list
+        if notify_email is not UNSET:
+            field_dict["notify_email"] = notify_email
 
         return field_dict
 
@@ -232,6 +246,10 @@ class CreateModelGatewayProviderRequest:
 
         auto_disable_missing = d.pop("auto_disable_missing", UNSET)
 
+        disable_on_empty_list = d.pop("disable_on_empty_list", UNSET)
+
+        notify_email = d.pop("notify_email", UNSET)
+
         create_model_gateway_provider_request = cls(
             plugin_key=plugin_key,
             name=name,
@@ -248,6 +266,8 @@ class CreateModelGatewayProviderRequest:
             allowed_project_ids=allowed_project_ids,
             model_sync=model_sync,
             auto_disable_missing=auto_disable_missing,
+            disable_on_empty_list=disable_on_empty_list,
+            notify_email=notify_email,
         )
 
 
