@@ -49,13 +49,27 @@ const (
 //
 // 位置参数是平台主机名的固定解析（"IP 主机名"，见 platformEgress）：沙箱的出站规则只放行 IP、不放行任何 DNS 服务器，
 // 实例靠 /etc/hosts 解析平台地址。只在还没有带标记的行时追加（创建时写入，恢复时保留，内存与文件系统随暂停保存）。
-const startScript = pinScript + `
+//
+// 账号补齐（accountScript）在启动 og-init 之前执行：Perplexity SPACE 由 OCI 镜像构建模板时用自己的基础系统账号替换
+// /etc/passwd 与 /etc/group，镜像中的 agent（10001）与 og-runtime（10002）条目丢失（M7-2 实测）。og-init 按数字 UID
+// 切换身份不受影响，但按名称查找用户的程序（envd 的进程用户、ssh、Node.js 的 os.userInfo()）会失败。条目已存在（E2B、
+// CubeSandbox）或 UID 已被占用时不改动。
+const startScript = pinScript + accountScript + `
 p=/run/opengent-init.pid
 if [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null; then exit 0; fi
 init=/opt/opengent/runtime/og-init
 if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- "$init"; fi
 setsid "$@" </dev/null >>/var/log/opengent-init.log 2>&1 &
 echo $! >"$p"`
+
+// accountScript 补齐 Runtime 镜像约定的 agent 与 og-runtime 账号（domain.ImageProtectedUsers）：名称与 UID 都不存在时追加。
+const accountScript = `
+og_account() {
+  getent group "$1" >/dev/null 2>&1 || getent group "$2" >/dev/null 2>&1 || echo "$1:x:$2:" >>/etc/group
+  getent passwd "$1" >/dev/null 2>&1 || getent passwd "$2" >/dev/null 2>&1 || echo "$1:x:$2:$2::$3:$4" >>/etc/passwd
+}
+og_account agent 10001 /home/agent /bin/bash
+og_account og-runtime 10002 /nonexistent /usr/sbin/nologin`
 
 // supportedDomains 是 E2B 云的沙箱域名，沙箱流量经统一入口 sandbox.<domain>（与官方 SDK 一致）。
 var supportedDomains = []string{"e2b.app", "e2b.dev", "e2b.pro", "e2b-staging.dev"}
@@ -204,6 +218,17 @@ func (e *apiError) Error() string {
 func notFound(err error) bool {
 	var e *apiError
 	return errors.As(err, &e) && e.Status == http.StatusNotFound
+}
+
+// notImplemented 是兼容实现没有的接口（Perplexity SPACE 的 ECW 对未实现的 E2B 接口返回 501）。
+func notImplemented(err error) bool {
+	var e *apiError
+	return errors.As(err, &e) && e.Status == http.StatusNotImplemented
+}
+
+func unavailable(err error) bool {
+	var e *apiError
+	return errors.As(err, &e) && e.Status == http.StatusServiceUnavailable
 }
 
 func conflict(err error) bool {
@@ -447,23 +472,35 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 		return err
 	}
 	err = d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/pause", nil, nil)
-	if err != nil && !conflict(err) {
+	// Perplexity SPACE 有时在暂停（suspend）已经提交、旧 Pod 还在回收时返回 503（M7-2 实测"sandbox changed before
+	// suspended pod retirement"），暂停随后完成：与 409 一样等待进入 paused（由调用方 ctx 限时）；这期间沙箱可能短暂
+	// 不在"运行中 / 已暂停"的列表中，最多容忍 missingPolls 次查询。
+	if err != nil && !conflict(err) && !unavailable(err) {
 		return err
 	}
-	return d.waitState(ctx, t, r.Instance.ID, "paused")
+	missing := 0
+	if unavailable(err) {
+		missing = missingPolls
+	}
+	return d.waitState(ctx, t, r.Instance.ID, "paused", missing)
 }
 
 // waitState 轮询实例的沙箱直到进入 want。
-func (d *Driver) waitState(ctx context.Context, t sandbox.Target, instanceID, want string) error {
+// missingPolls 是 pause 返回 503 后等待时容忍沙箱不在列表中的查询次数（按 PollInterval，默认约 1 分钟）。
+const missingPolls = 30
+
+func (d *Driver) waitState(ctx context.Context, t sandbox.Target, instanceID, want string, missing int) error {
 	for {
 		s, err := d.find(ctx, t, instanceID)
 		if err != nil {
 			return err
 		}
-		if s == nil {
+		if s == nil && missing <= 0 {
 			return fmt.Errorf("e2b: the sandbox of %s disappeared while waiting for %s", instanceID, want)
 		}
-		if s.State == want {
+		if s == nil {
+			missing--
+		} else if s.State == want {
 			return nil
 		}
 		select {
@@ -559,6 +596,11 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 			Status string `json:"status"`
 		}
 		if err := d.do(ctx, t, http.MethodGet, "/templates/"+url.PathEscape(alias.TemplateID), nil, &tpl); err != nil {
+			if notImplemented(err) {
+				// Perplexity SPACE（ECW）没有模板详情接口；它的别名查询只在模板已发布（最近一次构建成功）时返回 200，
+				// 构建中或失败时返回 404（随后走下面的重新构建）。
+				return name, nil
+			}
 			return "", err
 		}
 		if len(tpl.Builds) == 0 && tpl.Status != "" {
@@ -738,8 +780,8 @@ func envdURL(t sandbox.Target, sess session) (string, error) {
 }
 
 // startInit 经 envd 的进程接口（Connect 协议的服务端流）以 root 运行 startScript 并等待其退出。沙箱流量入口按
-// E2b-Sandbox-* 请求头路由；入口拒绝请求头路由（CubeProxy 返回 400）且平台给出了沙箱域名时，改按
-// Host <端口>-<沙箱>.<域名> 路由重试一次。
+// E2b-Sandbox-* 请求头路由；入口拒绝请求头路由（CubeProxy 返回 400，Perplexity SPACE 的数据面返回 404）且平台给出了
+// 沙箱域名时，改按 Host <端口>-<沙箱>.<域名> 路由重试一次。
 func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sess session, env map[string]string, pins []string) error {
 	return d.runScript(ctx, t, sess, startScript, env, pins)
 }
@@ -761,7 +803,7 @@ func (d *Driver) runScript(ctx context.Context, t sandbox.Target, sess session, 
 	defer cancel()
 	err = d.startProcess(ctx, base, "", sess, msg)
 	var re *routeError
-	if errors.As(err, &re) && re.status == http.StatusBadRequest && sess.Domain != nil && *sess.Domain != "" {
+	if errors.As(err, &re) && (re.status == http.StatusBadRequest || re.status == http.StatusNotFound) && sess.Domain != nil && *sess.Domain != "" {
 		err = d.startProcess(ctx, base, strconv.Itoa(envdPort)+"-"+sess.SandboxID+"."+*sess.Domain, sess, msg)
 	}
 	return err

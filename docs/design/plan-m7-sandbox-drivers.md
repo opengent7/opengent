@@ -1,7 +1,7 @@
 # M7 执行计划：更多沙箱平台驱动与平台侧出站白名单
 
-> 状态：进行中（M7-1、M7-6 已完成；M7-3、M7-4、M7-5、M7-8 离线完成、待真实账号验收，见第八节之后的"M7-1 实施记录""M7-6 实施记录""M7-3 实施记录""M7-4 实施记录""M7-5 实施记录""M7-8 实施记录"）
-> 最后核对：2026-10-24（成员客户端：t3code#48、#49 的冷启动唤醒标注（按实例的 `sandbox.wake`）、单次运行上限与 `forced_restart_at`、`platform_session_limit` 提示，子模块更新到 92e397cef；同日 M7-5 调整：E2B 会话上限只默认用于 E2B 云，自托管默认不限，`e2b` 目标选项 `session_cap`（第 136 项）；同日 M7-8 沙箱目标的自定义镜像：Vercel VCR 推送、Daytona 组织镜像仓库、E2B / CubeSandbox 模板构建凭据、OpenSandbox `image.auth`，按目标能力调度，替身上验证；同日 M7-5 单次运行上限前的计划内重启：驱动 `SessionLimiter`、`domain.DecideSessionRestart`、每分钟的 `sandbox_session_sweep`、实例的 `session_deadline` / `planned_restart_at`；同日 M7-4 Vercel 驱动：按 Vercel 的 OpenAPI 与 `@vercel/sandbox` 3.9.0 实现，替身上通过一致性测试；同日 M7-3 Daytona 驱动：按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 实现，替身上通过一致性测试；同日 M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
+> 状态：进行中（M7-1、M7-2、M7-6 已完成；M7-3、M7-4、M7-5、M7-8 离线完成、待真实账号验收，见第八节之后的"M7-1 实施记录""M7-2 实施记录""M7-6 实施记录""M7-3 实施记录""M7-4 实施记录""M7-5 实施记录""M7-8 实施记录"）
+> 最后核对：2026-10-24（M7-2：SPACE 自托管经 `e2b` 驱动通过一致性测试，方言处理与模板镜像来源限制，见"M7-2 实施记录"；同日成员客户端：t3code#48、#49 的冷启动唤醒标注（按实例的 `sandbox.wake`）、单次运行上限与 `forced_restart_at`、`platform_session_limit` 提示，子模块更新到 92e397cef；同日 M7-5 调整：E2B 会话上限只默认用于 E2B 云，自托管默认不限，`e2b` 目标选项 `session_cap`（第 136 项）；同日 M7-8 沙箱目标的自定义镜像：Vercel VCR 推送、Daytona 组织镜像仓库、E2B / CubeSandbox 模板构建凭据、OpenSandbox `image.auth`，按目标能力调度，替身上验证；同日 M7-5 单次运行上限前的计划内重启：驱动 `SessionLimiter`、`domain.DecideSessionRestart`、每分钟的 `sandbox_session_sweep`、实例的 `session_deadline` / `planned_restart_at`；同日 M7-4 Vercel 驱动：按 Vercel 的 OpenAPI 与 `@vercel/sandbox` 3.9.0 实现，替身上通过一致性测试；同日 M7-3 Daytona 驱动：按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 实现，替身上通过一致性测试；同日 M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
 > 关联代码：server/internal/provider/sandbox/、server/internal/provider/provider.go、server/internal/provider/providertest/、server/internal/lifecycle/provider.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/egress.go、server/internal/domain/egress.go、server/internal/domain/target.go、server/internal/runtimeagent/、server/cmd/og-init/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/provider/providertest/egress_platform.go、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/domain/sandbox_session.go、server/internal/service/sandbox_session.go、server/internal/store/migrations/20261024070000_instance_sandbox_session.sql、server/test/sandbox_session_restart_integration_test.go、admin-web/src/features/instances/components/InstanceDetailPage.tsx、server/internal/provider/sandbox/daytona/registry.go、server/test/sandbox_custom_image_integration_test.go
 
 本文把 PRD §17.1 的 M7（P2 沙箱平台扩展）拆成可执行的任务：Vercel Sandbox 与 Daytona 专用驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）。完成标准：各驱动通过 Provider 一致性测试；`research-sandbox-providers.md` 平台表复核更新（本 PR 已更新）。需求口径以 PRD §8.1、§8.6.7、§8.8 为准，工程约定以 `AGENTS.md` 为准；不变边界见 PRD §8.8.4。
@@ -41,9 +41,9 @@
 | `Hibernate` | `stop`（进程丢失，唤醒为冷启动） | `stop`（容器类沙箱没有暂停，暂停只对 VM 类） | `pause` |
 | `MaxRun` | 24 小时 / 会话（Pro、Enterprise；Hobby 45 分钟，不支持）；停止再恢复即重置 | 0（`autoStopInterval=0` 时不限） | 0（空闲 6 小时自动 suspend，需核对隧道流量是否计为活动） |
 | `UserIsolation` | true（`sudo` 可得 root，待 M7-4 实测 og-init 切换用户） | true（文档称容器内以 root 运行，默认用户 `daytona`，待实测） | true（与 E2B 相同经 envd 以 root 启动） |
-| `Egress` | `tunnel`；`platform` 可选（第五节） | `tunnel`（须 Tier 3+，见下）；`platform` 视红线测试结果 | `tunnel` |
+| `Egress` | `tunnel`；`platform` 可选（第五节） | `tunnel`（须 Tier 3+，见下）；`platform` 视红线测试结果 | `tunnel`（没有网络更新接口，M7-2） |
 | `Hosting` | `saas` | `saas`（BYOC 自定义区域也是 Daytona 托管） | `self-hosted` |
-| `CustomImage` | true（M7-8：控制面拉取后推送到租户 VCR） | true（M7-8：组织镜像仓库条目） | true（M7-8：模板构建的 `fromImageRegistry`；SPACE ECW 是否支持待 M7-2 核实） |
+| `CustomImage` | true（M7-8：控制面拉取后推送到租户 VCR） | true（M7-8：组织镜像仓库条目） | false（M7-2：ECW 拒绝 `fromImageRegistry`，模板镜像只能来自 Docker Hub 公开镜像或登记的 AWS ECR） |
 | 资源上限 | Pro 8 vCPU / 16 GB / 64 GB 盘 | 单沙箱 4 vCPU / 8 GiB / 10 GiB 盘；组织总量按 Tier | 自托管自定 |
 
 ### 3.2 Vercel Sandbox
@@ -72,7 +72,7 @@
 - 开源（Apache-2.0，Rust，`perplexityai/SPACE` 0.8.0），没有公开的托管服务（报道称 CoreWeave、Akamai、Crusoe 将提供，未核实）。只按自托管验证。
 - 部署要求：Linux x86_64、`/dev/kvm`、`/dev/net/tun`、loop 设备、btrfs、可运行特权容器的 Docker；本地 Kind 或参考 EKS。家用测试机上沿用 E2B Embed 的嵌套 KVM 虚拟机。
 - E2B 兼容包装（ECW）：支持创建、列出、连接、超时、刷新、pause（= SPACE suspend）/ resume、模板构建与 envd 兼容的命令 / 文件接口；只对 Python SDK 测试过；拒绝 `volumeMounts`、`allowPublicTraffic=true`、不保存内存的暂停。OCI 的 CMD / ENTRYPOINT 被忽略（不影响：我们经 envd 启动 og-init）。
-- 未核实、需在 M7-2 实测：ECW 是否实现我们用的 `/v3/templates` 构建流程（不实现时作为第三种方言）；`network.allowOut` / `denyOut` 是否生效（**静默忽略即出站不受限**，必须由一致性测试的负向检查发现）；空闲 6 小时 suspend 是否把隧道流量计为活动；模板的私有仓库认证。
+- M7-2 实测结论见"M7-2 实施记录"。原待核实项：ECW 是否实现我们用的 `/v3/templates` 构建流程（不实现时作为第三种方言）；`network.allowOut` / `denyOut` 是否生效（**静默忽略即出站不受限**，必须由一致性测试的负向检查发现）；空闲 6 小时 suspend 是否把隧道流量计为活动；模板的私有仓库认证。
 
 ## 四、框架改动（所有驱动共用）
 
@@ -97,7 +97,7 @@
 | CIDR | `subnets.allow` / `subnets.deny` | `allowOut` / `denyOut` | 最多 10 条 IPv4 | 有 | 有 |
 | 端口 | 不支持（域名规则按 SNI，CIDR 不分端口） | 不支持（域名只在 80 / 443） | 不支持 | 支持 | 未核实 |
 | 拒绝规则 | 只有 CIDR 拒绝，**优先于**所有放行 | 放行优先于拒绝（拒绝不能从放行中挖洞） | 无 | 有（`action: deny`） | 有，拒绝优先 |
-| 运行时更新 | 支持（不重启） | `updateNetwork` 整体替换 | 支持，仅 Tier 3 / 4 | 待核对 | 字段未公开 |
+| 运行时更新 | 支持（不重启） | `updateNetwork` 整体替换 | 支持，仅 Tier 3 / 4 | 待核对 | ECW 不支持（501，M7-2）；创建时可带完整 `NetworkPolicyV1`（元数据 `network.policy`） |
 | DNS | 域名策略同时限制 DNS 解析；`subnets.allow` 会放开 DNS | 列出域名时自动放行 `8.8.8.8` | 未写明 | 出站组件截走 DNS | 网关在 VM 外 |
 | 元数据 / 私有段 | 未写明 → 我们显式 `subnets.deny` | 平台固定拒绝私有与链路本地段（D-062） | 未写明 | 未写明 | 参考部署的 NetworkPolicy 排除私有、CGNAT、链路本地 |
 | 拦截记录 | 无 | 无 | 无 | 无 | 未核实 |
@@ -161,7 +161,7 @@ M7 的实施顺序：**Vercel → E2B**（两者都能运行时更新，红线�
 | --- | --- | --- | --- |
 | M7-0 | 本方案与调研表复核（本 PR） | — | — |
 | M7-1（已完成） | 框架：`Check(ctx, Target)`、`options` 与驱动枚举迁移、`openapi.yaml`、按目标能力 `CapabilitiesFor`、`sandbox.Limits` 与调度过滤、`Hibernate=stop` 的令牌重投与界面标注、`EgressHarness` 并补测存量驱动；E2B DNS 外传修复（第九节） | — | 家用测试机（补测存量） |
-| M7-2 | SPACE 验证：测试机部署 SPACE，`TestE2BConformance` 与出站负向检查，必要的方言处理，文档 | M7-1 的 `EgressHarness` | 家用测试机（嵌套 KVM） |
+| M7-2（已完成） | SPACE 验证：测试机部署 SPACE，`TestE2BConformance` 与出站负向检查，必要的方言处理，文档 | M7-1 的 `EgressHarness` | 家用测试机（嵌套 KVM） |
 | M7-3（离线完成，待真实验收） | Daytona 驱动：snapshot 准备、创建 / 停止 / 启动 / 删除、`autoStopInterval=0`、Tier 检查、og-init 启动方式实测、Admin Web 表单（中英文） | M7-1 | Daytona Tier 3 账号 |
 | M7-4（离线完成，待真实验收） | Vercel 驱动：VCR 镜像同步、持久沙箱与快照保留、og-init 冷启动与 identity tmpfs、续期、清除确认、Admin Web 表单 | M7-1 | Vercel Pro team |
 | M7-5（离线完成，待真实验收） | 单次运行上限轮换（控制器，E2B 与 Vercel 共用） | M7-4（真实验证） | Vercel Pro team |
@@ -184,6 +184,26 @@ M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间
 6. **E2B DNS 外传（第十节第 11 项，原定单独 PR，按实施要求在本 PR 修复）**：E2B 文档（`docs.e2b.dev/network/internet-access`，2026-10-24）写明 allowOut 只要有域名，`8.8.8.8` 的**全部流量**（DNS 与 DoH）自动放行、`denyOut` 去不掉，`dnsServers` 只在有域名规则时生效。旧驱动在平台地址是主机名时把主机名本身放进 allowOut，通道成立（只在平台地址为 IP 时不成立，家用测试机上的 E2B Embed 验证即属此类）。修复：allowOut 只放 IP（主机名在控制面解析为 IPv4，解析不出时不创建沙箱），主机名经 og-init 的启动脚本固定到沙箱 `/etc/hosts`（带 `# opengent-platform` 标记，只在没有时写入）；不使用 `dnsServers`（不列域名时不需要，且兼容实现是否支持未核实）。代价：平台地址的 IP 在沙箱创建后变化时需要重建；修复前创建的沙箱仍带域名规则，直到重建（见 `ops-sandbox-target.md`）。真实 E2B 无账号，未实测；负向检查（含 `8.8.8.8:53`、`1.1.1.1:53`、`8.8.8.8:443` DoH）已加入 `TestE2BConformance`。
 7. **`EgressHarness`**：`providertest.EgressHarness`（`ExecAsAgent` 以 agent 身份在实例内执行、`AllowedAddr` 为正向对照），`Run` 在"Dial 到达 Runtime Agent"之后执行 `DefaultEgressProbes`：云元数据 `169.254.169.254:80`、私有地址 `10.0.0.1:80`、未放行的公网地址 `1.1.1.1:80`、未放行的域名 `example.com:443`、直连 `8.8.8.8:53` / `1.1.1.1:53` 的 DNS 递归、`8.8.8.8:443`（DoH）。"到达"只以对端应答判断（HTTP 有应答字节、TLS 握手完成、DNS 返回带答案的 NOERROR），因为 E2B 文档写明被拒绝的连接在沙箱内也可能显示为已连接；正向对照连不上或实例内没有探测工具时测试失败而不是通过。探测工具：测试镜像带 `og-egress-probe`（`server/test/testdata/egressprobe`），真实 Runtime 镜像用等价的 Node.js 脚本。OpenSandbox 与 E2B 的一致性测试都已接入（仍只在设置环境变量时运行）。
 8. **补测存量驱动的结果**：`TestOpenSandboxConformance`（本机 Linux 测试容器，Docker 后端 release-1.1.1）在原测试配置下**未通过**——实例能直连 `1.1.1.1:80`。原因是 OpenSandbox 服务端 `[egress].mode` 默认 `dns`，出站 sidecar 只按 DNS 过滤域名，不拦截直连 IP；改为 `dns+nft` 后全部负向检查通过（DNS 在两种模式下都被 sidecar 截走、对未放行域名返回 NXDOMAIN）。测试配置、`scripts/e2e-m1a.sh` 与 `ops-sandbox-target.md` 已改为要求 `dns+nft`（`用户待确认下.md` 第 110 项）。E2B 无账号未运行；E2B Embed / CubeSandbox 的补测留到 M7-2（家用测试机）。
+
+## M7-2 实施记录（2026-10-24）
+
+在家用测试机的嵌套 KVM 虚拟机 `e2b-vm`（Ubuntu 24.04，扩到 7 vCPU / 13 GiB / 180 GB）中按 SPACE 文档部署 Kind 参考环境（提交 20d32138，0.8.0；国内网络下为 apt、crates、rustup 与 Docker Hub 换用镜像源，只改测试机上的检出）。`TestE2BConformance` 全部通过，含 M7-1 的全部出站负向检查：SPACE 按 allowOut / denyOut 生成 `NetworkPolicyV1` 并由沙箱外的网关执行，**没有静默忽略网络限制**。运行条件与结果写入 `ops-sandbox-target.md`"Perplexity SPACE（E2B 兼容实现）"与"验证"。
+
+方言处理（`e2b` 驱动，单元测试 `TestSpaceDialect`、`TestAccountScript`）：
+
+1. 数据面只按 Host 路由，请求头路由返回 404：Host 回退的条件从 400 扩到 404（一致性测试的执行工具同样处理）。
+2. 没有模板详情接口（501）：别名可查即已发布，视为就绪。
+3. 由 OCI 镜像构建模板时 `/etc/passwd`、`/etc/group` 被替换为 SPACE 基础系统的账号：启动 og-init 的脚本补齐 agent（10001）与 og-runtime（10002），已有或 UID 被占用时不改动。og-init 按数字 UID 切换不受影响，但按名称查找的程序（envd 的进程用户、ssh、`os.userInfo()`）会失败。
+4. `pause` 在暂停已提交、旧 Pod 回收中时返回 503，随后沙箱可能短暂不在"运行中 / 已暂停"的列表中：与 409 一样等待进入 paused，最多容忍 30 次查询看不到沙箱。
+
+不能在驱动内处理的限制（文档化）：
+
+- **模板镜像来源**：`fromImage` 只接受 Docker Hub 可匿名拉取的镜像或 SPACE 构建服务 `SPACE_BUILDER_ECR_REPOSITORIES` 中登记的 AWS ECR 仓库，平台仓库不可用；`fromImageRegistry` 返回 400，自定义镜像不可用（`用户待确认下.md` 第 156 项）。测试中让构建服务把 Docker Hub 域名解析到测试仓库绕过，生产不可用。驱动对所有 `e2b` 目标声明相同能力，`CustomImage` 没有按 SPACE 关闭：识别 SPACE 需要额外探测，第 156 项确定之前只文档化。
+- 没有 `PUT /sandboxes/{id}/network`（501）：SPACE 目标只能用 tunnel 出站；`sandbox.e2b_platform_egress` 打开时把 SPACE 目标改为 platform 会在恢复时失败（不会静默放开）。
+- 没有 `DELETE /templates/{id}`（501）：自定义镜像模板的清理记为失败并重试。
+- 参考部署的 Kubernetes NetworkPolicy 拒绝私有、CGNAT 与链路本地网段，平台地址必须在这些网段之外（测试用虚拟机上的 `198.18.0.1`）。
+- 环境要求：构建节点 containerd 数据目录至少 52 GiB 可用（OCI 拉取准入写死）；宿主（嵌套时为 L1）时钟源须为 `tsc`，否则 Firecracker 快照恢复缺少 `clock_realtime`，暂停的沙箱无法唤醒。
+- 未核实：空闲 6 小时 suspend 是否把实例主动隧道的流量计为活动（驱动每 5 分钟续期，不依赖它）。
 
 ## M7-6 实施记录（2026-10-24）
 
@@ -338,7 +358,7 @@ M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间
 
 | 风险 | 应对 |
 | --- | --- |
-| 平台静默忽略网络配置（SPACE ECW 未核实、Daytona Tier 差异） | `EgressHarness` 负向检查是注册驱动的前提；驱动创建后读回策略核对 |
+| 平台静默忽略网络配置（SPACE ECW 已实测执行，M7-2；Daytona Tier 差异） | `EgressHarness` 负向检查是注册驱动的前提；驱动创建后读回策略核对 |
 | Vercel 的观察调用意外唤醒休眠沙箱 | M7-4 先核对哪些接口触发恢复；离线测试断言观察路径只用元数据接口 |
 | 24 小时轮换打断长任务 | 只在空闲时轮换，到期前才强制，并通知所有者；大多数实例在此之前已因空闲休眠 |
 | Vercel 快照过期或丢失导致数据丢失 | 快照永不过期；OpenGent 定时快照（M5 P1）作为兜底；租户策略可要求沙箱目标开启定时快照 |

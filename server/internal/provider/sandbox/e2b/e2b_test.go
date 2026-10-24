@@ -10,6 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +41,9 @@ type fakeE2B struct {
 	// cube 模拟 CubeSandbox 的方言：没有 /v3/templates，用 POST /templates 构建，模板详情只有 status。
 	cube      bool
 	cubeBuild map[string]any
+	// space 模拟 Perplexity SPACE 的 ECW：没有模板详情、模板删除与网络更新接口（501），别名只在模板就绪后可查；
+	// 数据面只按 Host <端口>-<沙箱>.<域名> 路由，只有请求头时返回 404。
+	space bool
 	// networks 是 PUT /sandboxes/{id}/network 的请求（M7-6）；networkFails 让它返回 500。events 记录网络更新与进程启动的顺序。
 	networks     []fakeNetwork
 	networkFails bool
@@ -49,6 +55,10 @@ type fakeE2B struct {
 	deleted     []string
 	// lists 是列表接口（GET /v2/sandboxes）的调用次数。
 	lists int
+	// pauseBusy 让 pause 在暂停后返回 503（SPACE：暂停已提交、旧 Pod 还在回收）；hiddenLists 是之后列表中暂时
+	// 看不到该沙箱的次数。
+	pauseBusy   bool
+	hiddenLists int
 }
 
 func (f *fakeE2B) clock() time.Time {
@@ -115,6 +125,9 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.cube {
 			res["domain"] = "cube.app"
 		}
+		if f.space {
+			res["domain"] = "local.e2b.test"
+		}
 		return res
 	}
 	switch {
@@ -131,6 +144,10 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		items := []any{}
 		for _, s := range f.sandboxes {
+			if f.hiddenLists > 0 && want != "" && s.instance == want {
+				f.hiddenLists--
+				continue
+			}
 			if (want == "" || s.instance == want) && (len(states) == 0 || contains(states, s.state)) {
 				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
 			}
@@ -166,6 +183,11 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.state = "paused"
+			if f.pauseBusy {
+				f.hiddenLists = 2
+				writeJSON(http.StatusServiceUnavailable, map[string]any{"code": 503, "message": "sandbox changed before suspended pod retirement"})
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 		case "timeout":
 			f.renewed = append(f.renewed, s.id)
@@ -176,6 +198,10 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 3 && parts[0] == "sandboxes" && parts[2] == "network" && r.Method == http.MethodPut:
 		if _, ok := f.sandboxes[parts[1]]; !ok {
 			notFound()
+			return
+		}
+		if f.space {
+			writeJSON(http.StatusNotImplemented, map[string]any{"code": 501, "message": "This E2B API endpoint is not supported by SPACE ECW"})
 			return
 		}
 		if f.networkFails {
@@ -192,9 +218,11 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(f.sandboxes, parts[1])
 		w.WriteHeader(http.StatusNoContent)
+	case f.space && len(parts) == 2 && parts[0] == "templates":
+		writeJSON(http.StatusNotImplemented, map[string]any{"code": 501, "message": "This E2B API endpoint is not supported by SPACE ECW"})
 	case len(parts) == 3 && parts[0] == "templates" && parts[1] == "aliases":
 		t, ok := f.templates[parts[2]]
-		if !ok {
+		if !ok || f.space && t.status != "ready" {
 			notFound()
 			return
 		}
@@ -303,6 +331,21 @@ func (f *fakeE2B) serveStart(w http.ResponseWriter, r *http.Request) {
 		if !ok || port != "49983" {
 			writeErr := func() { w.WriteHeader(http.StatusBadRequest); _, _ = w.Write([]byte(`{"error":"bad request"}`)) }
 			writeErr()
+			return
+		}
+		id = sid
+	}
+	if f.space {
+		// SPACE 数据面：只认 Host 路由；请求头与 Host 不一致时 400。
+		host, _, _ := strings.Cut(r.Host, ".")
+		port, sid, ok := strings.Cut(host, "-")
+		if !ok || port != "49983" || !strings.HasSuffix(r.Host, ".local.e2b.test") {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":404,"message":"Endpoint not found"}`))
+			return
+		}
+		if h := r.Header.Get("E2b-Sandbox-Id"); h != "" && h != sid {
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		id = sid
@@ -623,6 +666,42 @@ func TestCubeSandboxDialectBuildsTemplatesThroughItsOwnAPI(t *testing.T) {
 	assert.Nil(t, f.cubeBuild, "the ready template is reused")
 }
 
+func TestSpaceDialect(t *testing.T) {
+	f, d, tgt, rec := setup(t)
+	f.space = true
+	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_a")))
+	require.Len(t, f.starts, 1, "og-init is started through Host routing after the header-routed 404")
+	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
+
+	// 别名可查即已发布：没有模板详情接口（501）时直接复用，不再构建。
+	n := len(f.templates)
+	builds := len(f.buildStarts)
+	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_b")))
+	assert.Len(t, f.templates, n)
+	assert.Len(t, f.buildStarts, builds, "the published template is reused")
+	assert.Len(t, f.starts, 2)
+
+	// pause 返回 503 而暂停随后完成：等待进入 paused，不算失败；恢复后数据仍在。
+	f.pauseBusy = true
+	require.NoError(t, d.Stop(context.Background(), tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_a"}}))
+	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_a")))
+	assert.Len(t, f.starts, 3)
+	assert.Zero(t, f.hiddenLists)
+	assert.Len(t, f.created, 2, "the paused sandbox is resumed, not recreated")
+
+	// 容忍次数用完仍看不到沙箱时报错。
+	f.hiddenLists = missingPolls + 5
+	require.ErrorContains(t, d.waitState(context.Background(), tgt, "ins_a", "paused", missingPolls), "disappeared")
+	f.hiddenLists = 1
+	require.ErrorContains(t, d.waitState(context.Background(), tgt, "ins_a", "paused", 0), "disappeared")
+	f.pauseBusy, f.hiddenLists = false, 0
+
+	// 没有网络更新接口：platform 出站的下发失败（启动失败），不会静默成功。
+	err := d.ApplyEgress(context.Background(), tgt, provider.Instance{ID: "ins_b"}, *platformPolicy())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "501")
+}
+
 func TestCubeImageRef(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:5000/a/b:1", cubeImageRef("127.0.0.1:5000/a/b:1"))
 	assert.Equal(t, "registry.example.com/a/b@sha256:1", cubeImageRef("registry.example.com/a/b@sha256:1"))
@@ -807,4 +886,45 @@ func TestApplyEgress(t *testing.T) {
 
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
 	require.ErrorIs(t, d.ApplyEgress(ctx, tgt, inst, *platformPolicy()), sandbox.ErrNoRunningSandbox)
+}
+
+// TestAccountScript 在临时目录中运行账号补齐脚本（/etc 换成临时目录，getent 换成按文件查找的替身）：缺少时追加，已存在或
+// UID 被占用时不改动，重复执行不重复追加。
+func TestAccountScript(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	stub := `getent() { f="` + dir + `/$1"; grep -q "^$2:" "$f" || cut -d: -f3 "$f" | grep -qx "$2"; }
+`
+	script := stub + strings.ReplaceAll(accountScript, "/etc/", dir+"/")
+	run := func(passwd, group string) (string, string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "passwd"), []byte(passwd), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "group"), []byte(group), 0o600))
+		for range 2 {
+			out, err := exec.Command(sh, "-c", script).CombinedOutput() //nolint:gosec // 测试自己组装的脚本
+			require.NoError(t, err, string(out))
+		}
+		p, _ := os.ReadFile(filepath.Join(dir, "passwd")) //nolint:gosec // 测试的临时目录
+		g, _ := os.ReadFile(filepath.Join(dir, "group"))  //nolint:gosec // 测试的临时目录
+		return string(p), string(g)
+	}
+
+	// SPACE：基础系统的账号替换了镜像的账号。
+	p, g := run("root:x:0:0:root:/root:/bin/bash\nuser:x:2000:2000::/home/user:/bin/bash\n", "root:x:0:\nuser:x:2000:\n")
+	assert.Equal(t, "root:x:0:0:root:/root:/bin/bash\nuser:x:2000:2000::/home/user:/bin/bash\n"+
+		"agent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n", p)
+	assert.Equal(t, "root:x:0:\nuser:x:2000:\nagent:x:10001:\nog-runtime:x:10002:\n", g)
+
+	// E2B / CubeSandbox：镜像的账号都在，不改动。
+	full := "root:x:0:0:root:/root:/bin/bash\nagent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n"
+	p, g = run(full, "root:x:0:\nagent:x:10001:\nog-runtime:x:10002:\n")
+	assert.Equal(t, full, p)
+	assert.Equal(t, "root:x:0:\nagent:x:10001:\nog-runtime:x:10002:\n", g)
+
+	// UID 已被其他名称占用：不追加同 UID 的第二个条目。
+	p, _ = run("root:x:0:0:root:/root:/bin/bash\nother:x:10001:10001::/home/other:/bin/sh\n", "root:x:0:\nother:x:10001:\n")
+	assert.NotContains(t, p, "agent:")
+	assert.Contains(t, p, "og-runtime:x:10002:")
 }
