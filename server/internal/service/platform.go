@@ -27,6 +27,8 @@ type DeploymentInfo struct {
 	EnvDomain string
 	// RelayAvailable 表示部署配置了公网中继地址（tunnel.relay_entry，D-080）。
 	RelayAvailable bool
+	// SandboxDrivers 是部署中注册的沙箱驱动（超级管理员选择提供哪些驱动时列出，第 119 / 126 项）。
+	SandboxDrivers []string
 }
 
 // PlatformService 是超级管理员的平台管理（需求文档 §10.2.12、§10.2.14）：系统设置、套餐、跨租户的项目与用户列表。

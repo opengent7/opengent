@@ -130,7 +130,17 @@ var (
 	_ sandbox.TokenDeliverer   = (*Driver)(nil)
 	_ sandbox.TemplatePreparer = (*Driver)(nil)
 	_ sandbox.TemplateRemover  = (*Driver)(nil)
+	_ sandbox.AccountChecker   = (*Driver)(nil)
 )
+
+// AccountWarnings 实现 sandbox.AccountChecker（D-083）：读不到组织的网络分级（第 121 项）与 API Key 缺少 write:registries
+// （第 143 项）默认只提示；目标开启严格校验时按校验失败处理，原因代码就是提示代码。
+func (d *Driver) AccountWarnings() map[string]string {
+	return map[string]string{
+		WarningNetworkTierUnknown: "the Daytona organization's network tier could not be read, so Tier 3 or above cannot be confirmed",
+		WarningRegistryPermission: "the API key lacks " + RegistryPermission + ", so custom images cannot be used on this target",
+	}
+}
 
 // Capabilities 实现 sandbox.Driver：停止后文件系统保留（disk），休眠为停止；Daytona 文档写明容器内以 root 运行，驱动以
 // root 启动 og-init（UserIsolation，待真实账号核对）；单次运行不限（autoStopInterval=0）。

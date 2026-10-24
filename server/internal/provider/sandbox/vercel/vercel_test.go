@@ -598,3 +598,74 @@ func TestErrorMapping(t *testing.T) {
 func TestSandboxName(t *testing.T) {
 	assert.Equal(t, "og-01JABCDEF", SandboxName("ins_01JABCDEF"))
 }
+
+// TestSnapshotRetentionFollowsTargetSettings 覆盖第 99 项的开关：保留份数与过期时间按目标设置创建；设置修改后，下一次 Ensure
+// 把已有沙箱改为新设置；改回默认（永不过期、1 份）同样生效。
+func TestSnapshotRetentionFollowsTargetSettings(t *testing.T) {
+	x := setup(t)
+	ctx := context.Background()
+	req := x.req("ins_01ABC", "ogi_1")
+	x.target.Settings = sandbox.Settings{SnapshotRetention: 3, SnapshotExpiration: 7 * 24 * time.Hour}
+	require.NoError(t, x.d.Ensure(ctx, x.target, req))
+	week := float64((7 * 24 * time.Hour).Milliseconds())
+	body := x.f.Get("og-01ABC").CreateBody
+	assert.InDelta(t, week, body["snapshotExpiration"], 0)
+	assert.Equal(t, map[string]any{"count": float64(3), "deleteEvicted": true, "expiration": week}, body["keepLastSnapshots"])
+	sb := x.f.Get("og-01ABC")
+	assert.Equal(t, 3, sb.KeepLast)
+	assert.Equal(t, int64(week), sb.SnapshotExpiration)
+
+	// 管理员改回默认：下一次启动时核对并改回。
+	x.target.Settings = sandbox.Settings{}
+	require.NoError(t, x.d.Ensure(ctx, x.target, req))
+	sb = x.f.Get("og-01ABC")
+	assert.Equal(t, int64(0), sb.SnapshotExpiration)
+	assert.Equal(t, 1, sb.KeepLast)
+
+	// 默认值下再次启动不再 PATCH。
+	before := countCalls(x.f, "PATCH /v2/sandboxes/og-01ABC")
+	require.NoError(t, x.d.Ensure(ctx, x.target, req))
+	assert.Equal(t, before, countCalls(x.f, "PATCH /v2/sandboxes/og-01ABC"))
+}
+
+// TestShapeMismatch 覆盖第 129 项：默认 round_up 时不排除任何规格；reject 时只接受整数 vCPU（1 或偶数）且每 vCPU 2 GB 的规格。
+func TestShapeMismatch(t *testing.T) {
+	d := &Driver{}
+	reject := sandbox.Target{Settings: sandbox.Settings{RejectResourceShape: true}}
+	odd := provider.Resources{CPUMillis: 1000, MemoryBytes: 6 << 30}
+	if _, bad := d.ShapeMismatch(sandbox.Target{}, odd); bad {
+		t.Fatal("round_up accepts every class")
+	}
+	reason, bad := d.ShapeMismatch(reject, odd)
+	require.True(t, bad)
+	assert.Contains(t, reason, "4 vCPU / 8 GB")
+	for _, ok := range []provider.Resources{
+		{CPUMillis: 1000, MemoryBytes: 2 << 30}, {CPUMillis: 2000, MemoryBytes: 4 << 30}, {CPUMillis: 8000, MemoryBytes: 16 << 30},
+	} {
+		_, bad := d.ShapeMismatch(reject, ok)
+		assert.False(t, bad, "%+v matches the shape", ok)
+	}
+	for _, no := range []provider.Resources{
+		{CPUMillis: 3000, MemoryBytes: 6 << 30}, {CPUMillis: 1500, MemoryBytes: 3 << 30}, {CPUMillis: 2000, MemoryBytes: 2 << 30},
+	} {
+		_, bad := d.ShapeMismatch(reject, no)
+		assert.True(t, bad, "%+v does not match the shape", no)
+	}
+}
+
+// TestStrictPlanCheck 覆盖第 130 项：读不到套餐默认只提示；严格账号校验时为校验失败，原因代码 vercel_plan_unknown。
+func TestStrictPlanCheck(t *testing.T) {
+	x := setup(t)
+	x.f.Plan = ""
+	ctx := context.Background()
+	res := x.d.Check(ctx, x.target)
+	require.True(t, res.OK(), "%+v", res)
+	assert.Contains(t, res.Warnings, WarningPlanUnknown)
+	strict := sandbox.StrictCheck(x.d, sandbox.Settings{StrictAccountChecks: true}, res)
+	assert.False(t, strict.OK())
+	assert.True(t, strings.HasPrefix(strict.Error, WarningPlanUnknown+": "), strict.Error)
+	assert.NotContains(t, strict.Warnings, WarningPlanUnknown)
+	x.f.Plan = "pro"
+	res = x.d.Check(ctx, x.target)
+	assert.True(t, sandbox.StrictCheck(x.d, sandbox.Settings{StrictAccountChecks: true}, res).OK(), "a known plan passes strict checks")
+}

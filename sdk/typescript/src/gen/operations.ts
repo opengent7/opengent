@@ -799,6 +799,11 @@ export const operations = {
       path: "/platform/relay-settings",
       operationId: "getRelaySettings",
     },
+    getSandboxDriverSettings: {
+      method: "get",
+      path: "/platform/sandbox-driver-settings",
+      operationId: "getSandboxDriverSettings",
+    },
     getSecretEnvSettings: {
       method: "get",
       path: "/platform/secret-env-settings",
@@ -845,6 +850,11 @@ export const operations = {
       method: "put",
       path: "/platform/relay-settings",
       operationId: "updateRelaySettings",
+    },
+    updateSandboxDriverSettings: {
+      method: "put",
+      path: "/platform/sandbox-driver-settings",
+      operationId: "updateSandboxDriverSettings",
     },
     updateSecretEnvSettings: {
       method: "put",

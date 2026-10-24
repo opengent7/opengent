@@ -23,6 +23,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
   from ..models.sandbox_target_options import SandboxTargetOptions
+  from ..models.sandbox_target_settings import SandboxTargetSettings
 
 
 
@@ -67,6 +68,15 @@ class SandboxTargetInput:
                 - `daytona`：`region` 可选（为空时使用组织默认区域）。
                 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
                  Example: {'team_id': 'team_abc123', 'project_id': 'prj_def456'}.
+            settings (Union[Unset, SandboxTargetSettings]): 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140 项）。与
+                `options`（沙箱的寻址，创建后不能修改）
+                不同，这些设置可以随时经 `updateTarget` 的 `sandbox_settings` 修改，省略的项保持不变（创建时省略的项为默认值，即确认时的行为）。
+                所有项在请求中都可以省略（没有 schema
+                默认值，便于部分修改）；响应中总是给出全部适用的项：`snapshot_retention`、`snapshot_expiration_days`、`resource_shape` 只用于
+                `vercel`，其他驱动设置它们为
+                `INVALID_ARGUMENT`。
+                 Example: {'strict_account_checks': False, 'custom_images': True, 'snapshot_retention': 1,
+                'snapshot_expiration_days': 0, 'resource_shape': 'round_up'}.
      """
 
     driver: SandboxTargetInputDriver
@@ -81,6 +91,7 @@ class SandboxTargetInput:
     platform_entry: Union[Unset, SandboxPlatformEntry] = UNSET
     platform_entry_migration: Union[Unset, SandboxPlatformEntryMigration] = UNSET
     options: Union[Unset, 'SandboxTargetOptions'] = UNSET
+    settings: Union[Unset, 'SandboxTargetSettings'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -89,6 +100,7 @@ class SandboxTargetInput:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.sandbox_target_options import SandboxTargetOptions
+        from ..models.sandbox_target_settings import SandboxTargetSettings
         driver = self.driver.value
 
         hosting = self.hosting.value
@@ -124,6 +136,10 @@ class SandboxTargetInput:
         if not isinstance(self.options, Unset):
             options = self.options.to_dict()
 
+        settings: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.settings, Unset):
+            settings = self.settings.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -149,6 +165,8 @@ class SandboxTargetInput:
             field_dict["platform_entry_migration"] = platform_entry_migration
         if options is not UNSET:
             field_dict["options"] = options
+        if settings is not UNSET:
+            field_dict["settings"] = settings
 
         return field_dict
 
@@ -157,6 +175,7 @@ class SandboxTargetInput:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.sandbox_target_options import SandboxTargetOptions
+        from ..models.sandbox_target_settings import SandboxTargetSettings
         d = dict(src_dict)
         driver = SandboxTargetInputDriver(d.pop("driver"))
 
@@ -220,6 +239,16 @@ class SandboxTargetInput:
 
 
 
+        _settings = d.pop("settings", UNSET)
+        settings: Union[Unset, SandboxTargetSettings]
+        if isinstance(_settings,  Unset):
+            settings = UNSET
+        else:
+            settings = SandboxTargetSettings.from_dict(_settings)
+
+
+
+
         sandbox_target_input = cls(
             driver=driver,
             hosting=hosting,
@@ -233,6 +262,7 @@ class SandboxTargetInput:
             platform_entry=platform_entry,
             platform_entry_migration=platform_entry_migration,
             options=options,
+            settings=settings,
         )
 
 

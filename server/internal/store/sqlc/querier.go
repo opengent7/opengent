@@ -396,6 +396,9 @@ type Querier interface {
 	// Anonymous login discovery needs an explicit platform scope, like GetTenantBySlug in SSO.loadEnabled.
 	// The domain is globally unique once verified; return no private tenant configuration.
 	GetSSORoute(ctx context.Context, arg GetSSORouteParams) (GetSSORouteRow, error)
+	// 沙箱目标的管理员开关（D-083；用户待确认第 99、119 / 126、121 / 130 / 143、129、140 项）。
+	// 平台提供哪些沙箱驱动（platform_settings 不启用 RLS，任何作用域都能读取）。
+	GetSandboxDriverSettings(ctx context.Context) ([]byte, error)
 	// 实例所在沙箱目标的出站方式（M7-6）；不是沙箱目标时没有行。
 	GetSandboxTargetEgressMode(ctx context.Context, arg GetSandboxTargetEgressModeParams) (string, error)
 	// 实例所在沙箱目标当前的平台入口（D-080）；不是沙箱目标时没有行。
@@ -710,7 +713,7 @@ type Querier interface {
 	// 资源池只接入 Agent 模式的机器，没有模式 B 的集群凭据。调用方先对这些目标加咨询锁。
 	ListSchedulablePoolNodes(ctx context.Context, arg ListSchedulablePoolNodesParams) ([]ListSchedulablePoolNodesRow, error)
 	// 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）；驱动、托管方式、选项与
-	// 最近一次校验结果用于计算单实例资源上限（M7-1）。
+	// 最近一次校验结果用于计算单实例资源上限（M7-1）；设置用于自定义镜像与资源配比过滤（D-083）。
 	ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error)
 	// 定时快照的候选（平台作用域的系统任务，跨租户）：运行中、休眠或停止，创建已超过最短间隔。是否到期由调用方按生效策略判定。
 	ListScheduledSnapshotCandidates(ctx context.Context, arg ListScheduledSnapshotCandidatesParams) ([]AgentInstance, error)
@@ -1011,6 +1014,8 @@ type Querier interface {
 	// 整体替换中继设置（domain.RelaySettings 校验后写入）。
 	SetRelaySettings(ctx context.Context, relay []byte) ([]byte, error)
 	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error
+	// 整体替换（domain.SandboxDriverSettings 校验后写入）。
+	SetSandboxDriverSettings(ctx context.Context, sandboxDrivers []byte) ([]byte, error)
 	// 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项），整体替换，由 domain.SecretEnvSettings 校验。
 	SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (PlatformSetting, error)
 	SetServiceAccountUser(ctx context.Context, arg SetServiceAccountUserParams) error
@@ -1028,6 +1033,8 @@ type Querier interface {
 	SetTargetSandboxPlatformEntry(ctx context.Context, arg SetTargetSandboxPlatformEntryParams) (TargetSandboxConfig, error)
 	// 修改平台入口后已有实例的处理（确认事项 54）：keep_until_rebuild / rebuild_on_next_wake。
 	SetTargetSandboxPlatformEntryMigration(ctx context.Context, arg SetTargetSandboxPlatformEntryMigrationParams) (TargetSandboxConfig, error)
+	// 修改沙箱目标的可修改设置（整体替换为补齐默认值后的设置）；healthy 按新设置重新判断最近一次校验结果（严格账号校验）。
+	SetTargetSandboxSettings(ctx context.Context, arg SetTargetSandboxSettingsParams) (TargetSandboxConfig, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
 	SetTenantDefaultCustomImage(ctx context.Context, arg SetTenantDefaultCustomImageParams) error

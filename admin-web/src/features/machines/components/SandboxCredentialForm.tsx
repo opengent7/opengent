@@ -12,6 +12,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { machineKeys } from "~/features/machines/api";
+import { strictCheckReason } from "~/features/machines/components/SandboxTargetSettingsEditor";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Credential = components["schemas"]["SandboxCredential"];
@@ -113,15 +114,18 @@ export function SandboxCheckResult({ check }: SandboxCheckResultProps) {
     );
   }
   const reason = checkReason(check.error);
+  const strict = strictCheckReason(check.error);
   return (
     <Alert variant="destructive">
       <CircleAlertIcon />
       <AlertTitle>
         {reason
           ? t(`sandbox.checkReasons.${reason}`)
-          : check.reachable
-            ? t("sandbox.checkUnauthorized")
-            : t("sandbox.checkUnreachable")}
+          : strict
+            ? t(`targetSettings.strictReasons.${strict}`)
+            : check.reachable
+              ? t("sandbox.checkUnauthorized")
+              : t("sandbox.checkUnreachable")}
       </AlertTitle>
       {check.error ? (
         <AlertDescription>

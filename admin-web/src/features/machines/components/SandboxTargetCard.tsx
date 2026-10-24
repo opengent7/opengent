@@ -11,6 +11,10 @@ import { machineKeys, tenantHeaders } from "~/features/machines/api";
 import { EgressModeEditor } from "~/features/machines/components/EgressModeEditor";
 import { PlatformEntryMigrationEditor } from "~/features/machines/components/PlatformEntryMigrationEditor";
 import {
+  DriverNotOfferedAlert,
+  SandboxTargetSettingsEditor,
+} from "~/features/machines/components/SandboxTargetSettingsEditor";
+import {
   type PlatformEntry,
   PlatformEntryField,
 } from "~/features/machines/components/PlatformEntryField";
@@ -109,7 +113,9 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
               )}
             </span>
             <span className="text-muted-foreground">
-              {t(customImageHelpKey(sb.driver, sb.capabilities.custom_image))}
+              {sb.settings.custom_images === false
+                ? t("machines:targetSettings.customImagesDisabled")
+                : t(customImageHelpKey(sb.driver, sb.capabilities.custom_image))}
             </span>
           </dd>
           {sb.hosting === "saas" ? (
@@ -140,6 +146,17 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             </>
           ) : null}
         </dl>
+        {sb.driver_offered ? null : (
+          <DriverNotOfferedAlert driver={t(`machines:sandbox.drivers.${sb.driver}`)} />
+        )}
+        <SandboxTargetSettingsEditor
+          key={`settings:${JSON.stringify(sb.settings)}`}
+          tenant={tenant}
+          targetId={target.id}
+          driver={sb.driver}
+          settings={sb.settings}
+          driverCustomImage={sb.capabilities.custom_image || sb.settings.custom_images === false}
+        />
         <PlatformEntryEditor
           key={sb.platform_entry}
           tenant={tenant}

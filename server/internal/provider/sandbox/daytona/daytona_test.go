@@ -538,3 +538,39 @@ func deleted(f *daytonatest.Server, name string) bool {
 	sb := f.ByName(name)
 	return sb == nil || sb.State == "destroying"
 }
+
+// TestStrictAccountChecks 覆盖第 121、143 项的开关：读不到网络分级、API Key 缺少 write:registries 默认只提示（目标可用）；
+// 目标开启严格账号校验时按校验失败处理，原因代码就是提示代码。
+func TestStrictAccountChecks(t *testing.T) {
+	ctx := context.Background()
+	strict := sandbox.Settings{StrictAccountChecks: true}
+	t.Run("tier unknown", func(t *testing.T) {
+		f, d, tgt, _ := setup(t)
+		f.OrgForbidden = true
+		c := d.Check(ctx, tgt)
+		require.True(t, sandbox.StrictCheck(d, sandbox.Settings{}, c).OK())
+		s := sandbox.StrictCheck(d, strict, c)
+		assert.False(t, s.OK())
+		assert.True(t, strings.HasPrefix(s.Error, daytona.WarningNetworkTierUnknown+": "), s.Error)
+	})
+	t.Run("registry permission", func(t *testing.T) {
+		f, d, tgt, _ := setup(t)
+		f.Permissions = []string{"write:sandboxes", "delete:sandboxes", "write:snapshots", "delete:snapshots"}
+		c := d.Check(ctx, tgt)
+		require.True(t, c.OK())
+		require.Contains(t, c.Warnings, daytona.WarningRegistryPermission)
+		s := sandbox.StrictCheck(d, strict, c)
+		assert.False(t, s.OK())
+		assert.True(t, strings.HasPrefix(s.Error, daytona.WarningRegistryPermission+": "), s.Error)
+	})
+	t.Run("expiring key is never strict", func(t *testing.T) {
+		f, d, tgt, _ := setup(t)
+		soon := time.Now().Add(7 * 24 * time.Hour)
+		f.KeyExpiresAt = &soon
+		assert.True(t, sandbox.StrictCheck(d, strict, d.Check(ctx, tgt)).OK())
+	})
+	t.Run("fully confirmed account", func(t *testing.T) {
+		_, d, tgt, _ := setup(t)
+		assert.True(t, sandbox.StrictCheck(d, strict, d.Check(ctx, tgt)).OK())
+	})
+}

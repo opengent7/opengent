@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -541,6 +542,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		ModelVirtualKeys:    service.NewModelVirtualKeyService(db, rec, clk, cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL),
 		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
 			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain, RelayAvailable: install.RelayAvailable(),
+			SandboxDrivers: slices.Sorted(maps.Keys(lc.Sandboxes.Drivers)),
 		}),
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
@@ -711,6 +713,7 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 	}
 	opts.SandboxLimits = router.LimitsFor
 	opts.SandboxCapabilities = router.CapabilitiesOf
+	opts.SandboxShape = router.ShapeMismatch
 	c = lifecycle.NewController(opts)
 	workers := cfg.Lifecycle.Workers
 	if workers <= 0 {

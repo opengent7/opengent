@@ -2616,6 +2616,18 @@ func (r *PlatformResource) GetRelaySettings(ctx context.Context, reqEditors ...g
 	return resp.JSON200, nil
 }
 
+// GetSandboxDriverSettings 调用 getSandboxDriverSettings（GET /platform/sandbox-driver-settings）。
+func (r *PlatformResource) GetSandboxDriverSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SandboxDriverSettings, error) {
+	resp, err := r.c.raw.GetSandboxDriverSettingsWithResponse(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetSecretEnvSettings 调用 getSecretEnvSettings（GET /platform/secret-env-settings）。
 func (r *PlatformResource) GetSecretEnvSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SecretEnvSettings, error) {
 	resp, err := r.c.raw.GetSecretEnvSettingsWithResponse(ctx, reqEditors...)
@@ -2742,6 +2754,18 @@ func (r *PlatformResource) UpdateImageBuildSettings(ctx context.Context, body ge
 // UpdateRelaySettings 调用 updateRelaySettings（PUT /platform/relay-settings）。
 func (r *PlatformResource) UpdateRelaySettings(ctx context.Context, body gen.UpdateRelaySettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RelaySettings, error) {
 	resp, err := r.c.raw.UpdateRelaySettingsWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateSandboxDriverSettings 调用 updateSandboxDriverSettings（PUT /platform/sandbox-driver-settings）。
+func (r *PlatformResource) UpdateSandboxDriverSettings(ctx context.Context, body gen.UpdateSandboxDriverSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SandboxDriverSettings, error) {
+	resp, err := r.c.raw.UpdateSandboxDriverSettingsWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4209,6 +4233,7 @@ var operationTable = map[string]struct {
 	"getRuntimeRollout":                      {"GET", "/runtime-rollouts/{rollout}", false},
 	"getSSHInstall":                          {"GET", "/targets/{target}/ssh-installs/{install}", false},
 	"getSSORoute":                            {"GET", "/auth/sso-route", false},
+	"getSandboxDriverSettings":               {"GET", "/platform/sandbox-driver-settings", false},
 	"getSecret":                              {"GET", "/secrets/{secret}", false},
 	"getSecretEnvSettings":                   {"GET", "/platform/secret-env-settings", false},
 	"getServiceAccount":                      {"GET", "/service-accounts/{service_account}", false},
@@ -4383,6 +4408,7 @@ var operationTable = map[string]struct {
 	"updateProject":                          {"PATCH", "/projects/{project}", true},
 	"updateProjectMember":                    {"PATCH", "/projects/{project}/members/{user}", true},
 	"updateRelaySettings":                    {"PUT", "/platform/relay-settings", true},
+	"updateSandboxDriverSettings":            {"PUT", "/platform/sandbox-driver-settings", true},
 	"updateSecret":                           {"PATCH", "/secrets/{secret}", true},
 	"updateSecretEnvSettings":                {"PUT", "/platform/secret-env-settings", true},
 	"updateServiceAccount":                   {"PATCH", "/service-accounts/{service_account}", true},

@@ -476,5 +476,48 @@
     "errors": {
       "INVALID_STATE": "Instances are still on this machine. Move or delete them before making it a builder."
     }
+  },
+  "targetSettings": {
+    "title": "Target settings",
+    "description": "Can be changed at any time; the defaults are the behaviour the platform confirmed. Changes are audited.",
+    "saved": "Target settings saved",
+    "effect": "Strict account checks apply immediately to the latest check result; other settings affect later scheduling, and Vercel snapshot retention changes on the next start or wake of each instance.",
+    "strictAccountChecks": "Strict account checks",
+    "strictAccountChecksHelp": {
+      "off": "Default: account conditions the platform cannot confirm (Daytona network tier, write:registries, Vercel plan) are only warnings and the target stays schedulable.",
+      "on": "Account conditions that cannot be confirmed fail the check and the target is not ready until they are confirmed or this is turned off."
+    },
+    "strictReasons": {
+      "daytona_network_tier_unknown": "Strict account checks: the Daytona organization's network tier could not be read, so Tier 3 or above is not confirmed",
+      "daytona_registry_permission": "Strict account checks: the Daytona API key lacks write:registries",
+      "vercel_plan_unknown": "Strict account checks: the Vercel team's plan could not be read, so Pro or Enterprise is not confirmed"
+    },
+    "customImages": "Run custom images",
+    "customImagesHelp": {
+      "on": "Default: instances using custom images can be scheduled here or created on this target.",
+      "off": "Instances using custom images are not scheduled here and cannot be created on this target (for example while private registry pulls are unverified on this platform); existing instances are not affected."
+    },
+    "customImagesDisabled": "An administrator turned off custom images on this target: instances using custom images are not scheduled here.",
+    "snapshotRetention": "Snapshots to keep",
+    "snapshotRetentionHelp": "How many recent snapshots each instance's persistent sandbox keeps (1–10, default 1); evicted snapshots are deleted at once. More snapshots cost more Vercel storage.",
+    "snapshotExpirationDays": "Snapshot expiration (days)",
+    "snapshotExpirationDaysHelp": "Days after last use before a snapshot expires (0–365; 0 never expires, the default).",
+    "snapshotExpiryRisk": {
+      "title": "Long-hibernated instances may lose data",
+      "description": "Once its snapshot expires an instance cannot wake and can only be rebuilt from an OpenGent snapshot. Turn on scheduled snapshots as well."
+    },
+    "resourceShape": "Classes that don't match Vercel's shape",
+    "resourceShapes": {
+      "round_up": "Round up (default)",
+      "reject": "Do not schedule here"
+    },
+    "resourceShapeHelp": {
+      "round_up": "Vercel only offers 1 or an even number of vCPUs with 2 GB per vCPU: the smallest shape that fits the class is used, which may be larger (billed per vCPU; quotas still count the class).",
+      "reject": "Classes that don't match are not scheduled here; the instance fails with NO_CAPACITY and the message states the rounded-up resources. Existing instances still start."
+    },
+    "driverNotOffered": {
+      "title": "This driver is no longer offered",
+      "description": "A super administrator stopped offering {{driver}}: it can't be used to connect new targets, but this target and its instances keep working."
+    }
   }
 }

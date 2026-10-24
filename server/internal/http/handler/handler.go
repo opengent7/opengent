@@ -91,6 +91,8 @@ type PlatformService interface {
 	UpdateImageBuildSettings(ctx context.Context, apply func(*domain.ImageBuildSettings)) (domain.ImageBuildSettings, error)
 	GetRelaySettings(ctx context.Context) (service.RelaySettingsView, error)
 	UpdateRelaySettings(ctx context.Context, in domain.RelaySettings) (service.RelaySettingsView, error)
+	GetSandboxDriverSettings(ctx context.Context) (service.SandboxDriverSettingsView, error)
+	UpdateSandboxDriverSettings(ctx context.Context, in domain.SandboxDriverSettings) (service.SandboxDriverSettingsView, error)
 	ListRelayCertRenewals(ctx context.Context, openOnly bool, pageSize int, pageToken string) (*service.RelayCertRenewalPage, error)
 	DecideRelayCertRenewal(ctx context.Context, id string, approve bool) (sqlc.RelayCertRenewal, error)
 	PublicBranding(ctx context.Context) (domain.Branding, string, error)

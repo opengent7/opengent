@@ -27,6 +27,7 @@ if TYPE_CHECKING:
   from ..models.sandbox_check import SandboxCheck
   from ..models.sandbox_resource_limits import SandboxResourceLimits
   from ..models.sandbox_target_options import SandboxTargetOptions
+  from ..models.sandbox_target_settings import SandboxTargetSettings
   from ..models.sandbox_template import SandboxTemplate
 
 
@@ -41,6 +42,16 @@ T = TypeVar("T", bound="SandboxTargetConfig")
 class SandboxTargetConfig:
     """ 
         Attributes:
+            settings (SandboxTargetSettings): 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140 项）。与
+                `options`（沙箱的寻址，创建后不能修改）
+                不同，这些设置可以随时经 `updateTarget` 的 `sandbox_settings` 修改，省略的项保持不变（创建时省略的项为默认值，即确认时的行为）。
+                所有项在请求中都可以省略（没有 schema
+                默认值，便于部分修改）；响应中总是给出全部适用的项：`snapshot_retention`、`snapshot_expiration_days`、`resource_shape` 只用于
+                `vercel`，其他驱动设置它们为
+                `INVALID_ARGUMENT`。
+                 Example: {'strict_account_checks': False, 'custom_images': True, 'snapshot_retention': 1,
+                'snapshot_expiration_days': 0, 'resource_shape': 'round_up'}.
+            driver_offered (bool): 平台是否仍提供该驱动（`getSandboxDriverSettings`）；为 false 时不能再用它新建目标，这个目标与其上的实例照常工作
             egress_mode (SandboxEgressMode): 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway
                 判定，规则、审批与
                 拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
@@ -89,6 +100,8 @@ class SandboxTargetConfig:
                 × 默认规格的模板，其余在首次启动时构建
      """
 
+    settings: 'SandboxTargetSettings'
+    driver_offered: bool
     egress_mode: SandboxEgressMode
     egress_modes: list[SandboxEgressMode]
     egress_pending: int
@@ -124,7 +137,12 @@ class SandboxTargetConfig:
         from ..models.sandbox_check import SandboxCheck
         from ..models.sandbox_resource_limits import SandboxResourceLimits
         from ..models.sandbox_target_options import SandboxTargetOptions
+        from ..models.sandbox_target_settings import SandboxTargetSettings
         from ..models.sandbox_template import SandboxTemplate
+        settings = self.settings.to_dict()
+
+        driver_offered = self.driver_offered
+
         egress_mode = self.egress_mode.value
 
         egress_modes = []
@@ -191,6 +209,8 @@ class SandboxTargetConfig:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
+            "settings": settings,
+            "driver_offered": driver_offered,
             "egress_mode": egress_mode,
             "egress_modes": egress_modes,
             "egress_pending": egress_pending,
@@ -230,8 +250,16 @@ class SandboxTargetConfig:
         from ..models.sandbox_check import SandboxCheck
         from ..models.sandbox_resource_limits import SandboxResourceLimits
         from ..models.sandbox_target_options import SandboxTargetOptions
+        from ..models.sandbox_target_settings import SandboxTargetSettings
         from ..models.sandbox_template import SandboxTemplate
         d = dict(src_dict)
+        settings = SandboxTargetSettings.from_dict(d.pop("settings"))
+
+
+
+
+        driver_offered = d.pop("driver_offered")
+
         egress_mode = SandboxEgressMode(d.pop("egress_mode"))
 
 
@@ -332,6 +360,8 @@ class SandboxTargetConfig:
 
 
         sandbox_target_config = cls(
+            settings=settings,
+            driver_offered=driver_offered,
             egress_mode=egress_mode,
             egress_modes=egress_modes,
             egress_pending=egress_pending,

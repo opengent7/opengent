@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -405,6 +406,8 @@ type SandboxCandidate struct {
 	Running        int64
 	// Limits 是目标上单个实例的资源上限（驱动声明与账号上限中较严者，M7-1）；0 为不限。
 	Limits SandboxLimits
+	// ShapeMismatch 非空表示规格不符合目标要求的资源配比（目标设置 resource_shape=reject，第 129 项），内容为原因。
+	ShapeMismatch string
 }
 
 // SandboxLimits 是沙箱目标上单个实例的资源上限（0 为该项不限）。
@@ -432,62 +435,77 @@ func (l SandboxLimits) Exceeded(s SandboxSpec) []string {
 	return out
 }
 
-// SandboxLimitsError 表示有可用的沙箱目标，但实例规格超出了它们全部的资源上限（M7-1）。它是 ErrNoCapacity 的一种
-// （errors.Is 成立），控制器据此给出具体原因。
+// SandboxLimitsError 表示有可用的沙箱目标，但实例规格超出了它们全部的资源上限（M7-1），或不符合它们要求的资源配比
+// （第 129 项）。它是 ErrNoCapacity 的一种（errors.Is 成立），控制器据此给出具体原因。
 type SandboxLimitsError struct {
 	// Exceeded 是每个被排除目标超出的项（目标 ID → cpu / memory / disk）。
 	Exceeded map[string][]string
+	// Shape 是因资源配比被排除的目标（目标 ID → 原因）。
+	Shape map[string]string
 }
 
 func (e *SandboxLimitsError) Error() string {
-	ids := make([]string, 0, len(e.Exceeded))
-	for id := range e.Exceeded {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	parts := make([]string, 0, len(ids))
-	for _, id := range ids {
+	var parts []string
+	for _, id := range slices.Sorted(maps.Keys(e.Exceeded)) {
 		parts = append(parts, id+" ("+strings.Join(e.Exceeded[id], ", ")+")")
 	}
-	return "the instance class exceeds the per-instance resource limits of every available sandbox target: " + strings.Join(parts, "; ")
+	limits := "the instance class exceeds the per-instance resource limits of every available sandbox target: " + strings.Join(parts, "; ")
+	if len(e.Shape) == 0 {
+		return limits
+	}
+	var shapes []string
+	for _, id := range slices.Sorted(maps.Keys(e.Shape)) {
+		shapes = append(shapes, id+" ("+e.Shape[id]+")")
+	}
+	shape := "the instance class does not match the resource shape required by sandbox targets that reject rounding up: " + strings.Join(shapes, "; ")
+	if len(parts) == 0 {
+		return shape
+	}
+	return limits + "; " + shape
 }
 
 // Unwrap 让 errors.Is(err, ErrNoCapacity) 成立。
 func (e *SandboxLimitsError) Unwrap() error { return ErrNoCapacity }
 
-// PickSandboxTarget 选择凭据健康、未达并发限额且单实例资源上限容得下 spec 的沙箱目标，负载比例最低者优先（相同时按 ID）。
-// 没有可用目标时返回 ErrNoCapacity；可用目标都因资源上限被排除时返回 *SandboxLimitsError（同样满足 ErrNoCapacity）。
+// PickSandboxTarget 选择凭据健康、未达并发限额、单实例资源上限容得下 spec 且资源配比符合要求的沙箱目标，负载比例最低者
+// 优先（相同时按 ID）。没有可用目标时返回 ErrNoCapacity；可用目标都因资源上限或配比被排除时返回 *SandboxLimitsError（同样
+// 满足 ErrNoCapacity）。
 func PickSandboxTarget(cands []SandboxCandidate, spec SandboxSpec) (string, error) {
-	best := -1
-	var exceeded map[string][]string
-	for i, c := range cands {
+	var best *SandboxCandidate
+	excluded := &SandboxLimitsError{}
+	for i := range cands {
+		c := &cands[i]
 		if !c.Healthy || c.MaxConcurrency <= 0 || c.Running >= c.MaxConcurrency {
 			continue
 		}
 		if over := c.Limits.Exceeded(spec); len(over) > 0 {
-			if exceeded == nil {
-				exceeded = map[string][]string{}
+			if excluded.Exceeded == nil {
+				excluded.Exceeded = map[string][]string{}
 			}
-			exceeded[c.TargetID] = over
+			excluded.Exceeded[c.TargetID] = over
 			continue
 		}
-		if best < 0 {
-			best = i
+		if c.ShapeMismatch != "" {
+			if excluded.Shape == nil {
+				excluded.Shape = map[string]string{}
+			}
+			excluded.Shape[c.TargetID] = c.ShapeMismatch
 			continue
 		}
-		b := cands[best]
 		// 比较 Running / MaxConcurrency，交叉相乘避免浮点。
-		if l, r := c.Running*b.MaxConcurrency, b.Running*c.MaxConcurrency; l < r || (l == r && c.TargetID < b.TargetID) {
-			best = i
+		if best == nil {
+			best = c
+		} else if l, r := c.Running*best.MaxConcurrency, best.Running*c.MaxConcurrency; l < r || (l == r && c.TargetID < best.TargetID) {
+			best = c
 		}
 	}
-	if best < 0 {
-		if exceeded != nil {
-			return "", &SandboxLimitsError{Exceeded: exceeded}
+	if best == nil {
+		if excluded.Exceeded != nil || excluded.Shape != nil {
+			return "", excluded
 		}
 		return "", ErrNoCapacity
 	}
-	return cands[best].TargetID, nil
+	return best.TargetID, nil
 }
 
 // kataHandlers 是可以承载 kata 沙箱等级的 CRI handler，按优先顺序：Docker / containerd 的 kata-runtime，

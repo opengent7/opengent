@@ -4275,6 +4275,30 @@ func (e SandboxDriverHosting) Valid() bool {
 	}
 }
 
+// Defines values for SandboxDriverSettingsHiddenDrivers.
+const (
+	SandboxDriverSettingsHiddenDriversDaytona     SandboxDriverSettingsHiddenDrivers = "daytona"
+	SandboxDriverSettingsHiddenDriversE2b         SandboxDriverSettingsHiddenDrivers = "e2b"
+	SandboxDriverSettingsHiddenDriversOpensandbox SandboxDriverSettingsHiddenDrivers = "opensandbox"
+	SandboxDriverSettingsHiddenDriversVercel      SandboxDriverSettingsHiddenDrivers = "vercel"
+)
+
+// Valid indicates whether the value is a known member of the SandboxDriverSettingsHiddenDrivers enum.
+func (e SandboxDriverSettingsHiddenDrivers) Valid() bool {
+	switch e {
+	case SandboxDriverSettingsHiddenDriversDaytona:
+		return true
+	case SandboxDriverSettingsHiddenDriversE2b:
+		return true
+	case SandboxDriverSettingsHiddenDriversOpensandbox:
+		return true
+	case SandboxDriverSettingsHiddenDriversVercel:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SandboxEgressMode.
 const (
 	SandboxEgressModePlatform SandboxEgressMode = "platform"
@@ -4443,6 +4467,24 @@ func (e SandboxTargetInputHosting) Valid() bool {
 	case SandboxTargetInputHostingSaas:
 		return true
 	case SandboxTargetInputHostingSelfHosted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SandboxTargetSettingsResourceShape.
+const (
+	Reject  SandboxTargetSettingsResourceShape = "reject"
+	RoundUp SandboxTargetSettingsResourceShape = "round_up"
+)
+
+// Valid indicates whether the value is a known member of the SandboxTargetSettingsResourceShape enum.
+func (e SandboxTargetSettingsResourceShape) Valid() bool {
+	switch e {
+	case Reject:
+		return true
+	case RoundUp:
 		return true
 	default:
 		return false
@@ -10845,7 +10887,7 @@ type SandboxCheck struct {
 	Authorized bool      `json:"authorized"`
 	CheckedAt  time.Time `json:"checked_at"`
 
-	// Error 校验失败的原因。Daytona 驱动（M7-3）以原因代码开头：`daytona_network_tier`（组织为 Tier 1 / 2，网络限制让沙箱连不上平台）、`daytona_api_key_permissions`、`daytona_organization_suspended`、`daytona_region`。Vercel 驱动（M7-4）：`vercel_plan_hobby`（Hobby 每次会话最长 45 分钟，只支持 Pro / Enterprise）、`vercel_project_not_found`
+	// Error 校验失败的原因。Daytona 驱动（M7-3）以原因代码开头：`daytona_network_tier`（组织为 Tier 1 / 2，网络限制让沙箱连不上平台）、`daytona_api_key_permissions`、`daytona_organization_suspended`、`daytona_region`。Vercel 驱动（M7-4）：`vercel_plan_hobby`（Hobby 每次会话最长 45 分钟，只支持 Pro / Enterprise）、`vercel_project_not_found`。目标开启严格账号校验（`settings.strict_account_checks`）时，账号提示 `daytona_network_tier_unknown`、`daytona_registry_permission`、`vercel_plan_unknown` 改为以该代码开头的失败原因（同时从 `warnings` 中移除）
 	Error *string `json:"error,omitempty"`
 
 	// Limits 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项）
@@ -10906,6 +10948,18 @@ type SandboxDriverList struct {
 	RelaySelectable bool `json:"relay_selectable"`
 }
 
+// SandboxDriverSettings 平台提供哪些沙箱驱动（第 119、126 项）。记录隐藏的驱动：将来新注册的驱动默认提供。读取时忽略未知的驱动名。
+type SandboxDriverSettings struct {
+	// HiddenDrivers 不提供给新目标的驱动（空数组为全部提供，默认）
+	HiddenDrivers []SandboxDriverSettingsHiddenDrivers `json:"hidden_drivers"`
+
+	// RegisteredDrivers 部署中注册的驱动
+	RegisteredDrivers *[]string `json:"registered_drivers,omitempty"`
+}
+
+// SandboxDriverSettingsHiddenDrivers defines model for SandboxDriverSettings.HiddenDrivers.
+type SandboxDriverSettingsHiddenDrivers string
+
 // SandboxEgressMode 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway 判定，规则、审批与
 // 拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
 // 的驱动开放；平台不报告被拦截的连接，拦截记录与"从拦截记录申请放行"不可用，不能精确表达的规则按"失败即收紧"丢弃或收窄
@@ -10934,6 +10988,9 @@ type SandboxTargetConfig struct {
 	Check         *SandboxCheck             `json:"check,omitempty"`
 	DataProcessor string                    `json:"data_processor"`
 	Driver        SandboxTargetConfigDriver `json:"driver"`
+
+	// DriverOffered 平台是否仍提供该驱动（`getSandboxDriverSettings`）；为 false 时不能再用它新建目标，这个目标与其上的实例照常工作
+	DriverOffered bool `json:"driver_offered"`
 
 	// EgressMode 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）。`tunnel`（默认）：出站经实例主动隧道交给 Gateway 判定，规则、审批与
 	// 拦截记录全部可用。`platform`：出站规则翻译为沙箱平台的原生策略、直连互联网（不占 Gateway 带宽），只对 `egress_modes` 含 `platform`
@@ -10993,6 +11050,12 @@ type SandboxTargetConfig struct {
 	// SandboxUrl 沙箱流量入口（`e2b`）；空表示按平台约定推导
 	SandboxUrl *string `json:"sandbox_url,omitempty"`
 
+	// Settings 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140 项）。与 `options`（沙箱的寻址，创建后不能修改）
+	// 不同，这些设置可以随时经 `updateTarget` 的 `sandbox_settings` 修改，省略的项保持不变（创建时省略的项为默认值，即确认时的行为）。
+	// 所有项在请求中都可以省略（没有 schema 默认值，便于部分修改）；响应中总是给出全部适用的项：`snapshot_retention`、`snapshot_expiration_days`、`resource_shape` 只用于 `vercel`，其他驱动设置它们为
+	// `INVALID_ARGUMENT`。
+	Settings SandboxTargetSettings `json:"settings"`
+
 	// Templates 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建
 	Templates *[]SandboxTemplate `json:"templates,omitempty"`
 }
@@ -11048,6 +11111,12 @@ type SandboxTargetInput struct {
 
 	// SandboxUrl 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http
 	SandboxUrl *string `json:"sandbox_url,omitempty"`
+
+	// Settings 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140 项）。与 `options`（沙箱的寻址，创建后不能修改）
+	// 不同，这些设置可以随时经 `updateTarget` 的 `sandbox_settings` 修改，省略的项保持不变（创建时省略的项为默认值，即确认时的行为）。
+	// 所有项在请求中都可以省略（没有 schema 默认值，便于部分修改）；响应中总是给出全部适用的项：`snapshot_retention`、`snapshot_expiration_days`、`resource_shape` 只用于 `vercel`，其他驱动设置它们为
+	// `INVALID_ARGUMENT`。
+	Settings *SandboxTargetSettings `json:"settings,omitempty"`
 }
 
 // SandboxTargetInputDriver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
@@ -11078,6 +11147,32 @@ type SandboxTargetOptions struct {
 	// TeamId `vercel`：Vercel team ID
 	TeamId *string `json:"team_id,omitempty"`
 }
+
+// SandboxTargetSettings 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140 项）。与 `options`（沙箱的寻址，创建后不能修改）
+// 不同，这些设置可以随时经 `updateTarget` 的 `sandbox_settings` 修改，省略的项保持不变（创建时省略的项为默认值，即确认时的行为）。
+// 所有项在请求中都可以省略（没有 schema 默认值，便于部分修改）；响应中总是给出全部适用的项：`snapshot_retention`、`snapshot_expiration_days`、`resource_shape` 只用于 `vercel`，其他驱动设置它们为
+// `INVALID_ARGUMENT`。
+type SandboxTargetSettings struct {
+	// CustomImages 是否在这个目标上运行自定义镜像（驱动支持时默认 true）。为 false 时使用自定义镜像的实例不调度到该目标、也不能指定该目标创建（`capabilities.custom_image` 为 false），例如私有仓库拉取尚未在该平台上验证时；已在该目标上的实例不受影响
+	CustomImages *bool `json:"custom_images,omitempty"`
+
+	// ResourceShape `vercel`：规格不符合 Vercel 固定配比（vCPU 为 1 或偶数、每 vCPU 2 GB 内存）时的处理。`round_up`（默认）：取能同时满足 CPU 与内存的最小配比，可能大于规格（按 vCPU 计费，配额仍按规格计算）。`reject`：这样的规格不调度到该目标（实例失败原因 `NO_CAPACITY`，消息写明会取整成的资源）；已在该目标上的实例照常启动
+	ResourceShape *SandboxTargetSettingsResourceShape `json:"resource_shape,omitempty"`
+
+	// SnapshotExpirationDays `vercel`：快照自最后一次使用起的过期天数，`0`（默认）为永不过期。设置后长期休眠的实例的快照会过期，唤醒失败，数据只能从 OpenGent 快照重建（建议同时开启定时快照）。修改后在实例下一次启动或唤醒时改为新值
+	SnapshotExpirationDays *int `json:"snapshot_expiration_days,omitempty"`
+
+	// SnapshotRetention `vercel`：每个持久沙箱保留的最近快照份数（Vercel `keepLastSnapshots.count`，1–10，默认 1），淘汰的快照立即删除。修改后在实例下一次启动或唤醒时改为新值
+	SnapshotRetention *int `json:"snapshot_retention,omitempty"`
+
+	// StrictAccountChecks 严格账号校验。默认 false：驱动无法确认的账号条件只作为提示（`daytona_network_tier_unknown`、`daytona_registry_permission`、
+	// `vercel_plan_unknown`），目标仍为 ready。为 true 时这些提示按校验失败处理，目标为 `not_ready`，`check.error` 以该提示代码开头；
+	// 修改后立即按最近一次校验结果重新判断（不重新访问平台）。对没有这类提示的驱动（`opensandbox`、`e2b`）没有影响
+	StrictAccountChecks *bool `json:"strict_account_checks,omitempty"`
+}
+
+// SandboxTargetSettingsResourceShape `vercel`：规格不符合 Vercel 固定配比（vCPU 为 1 或偶数、每 vCPU 2 GB 内存）时的处理。`round_up`（默认）：取能同时满足 CPU 与内存的最小配比，可能大于规格（按 vCPU 计费，配额仍按规格计算）。`reject`：这样的规格不调度到该目标（实例失败原因 `NO_CAPACITY`，消息写明会取整成的资源）；已在该目标上的实例照常启动
+type SandboxTargetSettingsResourceShape string
 
 // SandboxTemplate defines model for SandboxTemplate.
 type SandboxTemplate struct {
@@ -12167,6 +12262,12 @@ type UpdateTargetRequest struct {
 	// Role 只有超级管理员可以设置（自定义镜像构建机，CI3）：`builder` 只用于平台资源池租户中的 Docker 机器，这台机器之后只执行
 	// 构建、不再运行实例。
 	Role *UpdateTargetRequestRole `json:"role,omitempty"`
+
+	// SandboxSettings 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140 项）。与 `options`（沙箱的寻址，创建后不能修改）
+	// 不同，这些设置可以随时经 `updateTarget` 的 `sandbox_settings` 修改，省略的项保持不变（创建时省略的项为默认值，即确认时的行为）。
+	// 所有项在请求中都可以省略（没有 schema 默认值，便于部分修改）；响应中总是给出全部适用的项：`snapshot_retention`、`snapshot_expiration_days`、`resource_shape` 只用于 `vercel`，其他驱动设置它们为
+	// `INVALID_ARGUMENT`。
+	SandboxSettings *SandboxTargetSettings `json:"sandbox_settings,omitempty"`
 }
 
 // UpdateTargetRequestMinSandboxLevel defines model for UpdateTargetRequest.MinSandboxLevel.
@@ -13995,6 +14096,12 @@ type UpdateRelaySettingsParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdateSandboxDriverSettingsParams defines parameters for UpdateSandboxDriverSettings.
+type UpdateSandboxDriverSettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // UpdateSecretEnvSettingsParams defines parameters for UpdateSecretEnvSettings.
 type UpdateSecretEnvSettingsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -15220,6 +15327,9 @@ type UpdateImageBuildSettingsJSONRequestBody = ImageBuildSettings
 
 // UpdateRelaySettingsJSONRequestBody defines body for UpdateRelaySettings for application/json ContentType.
 type UpdateRelaySettingsJSONRequestBody = RelaySettings
+
+// UpdateSandboxDriverSettingsJSONRequestBody defines body for UpdateSandboxDriverSettings for application/json ContentType.
+type UpdateSandboxDriverSettingsJSONRequestBody = SandboxDriverSettings
 
 // UpdateSecretEnvSettingsJSONRequestBody defines body for UpdateSecretEnvSettings for application/json ContentType.
 type UpdateSecretEnvSettingsJSONRequestBody = SecretEnvSettingsUpdate
@@ -18325,6 +18435,36 @@ type ClientInterface interface {
 	// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
 	UpdateRelaySettings(ctx context.Context, params *UpdateRelaySettingsParams, body UpdateRelaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetSandboxDriverSettings 平台提供的沙箱驱动
+	//
+	// 超级管理员（D-083；用户待确认第 119、126 项）：哪些已注册的沙箱驱动提供给租户新建目标。默认提供全部已注册的驱动（包括只在替身上
+	// 验证过的 `vercel`、`daytona`）；`hidden_drivers` 中的驱动不出现在 `listSandboxDrivers` 中，新建目标返回 `INVALID_ARGUMENT`
+	// （`details.reason=driver_not_offered`），已有目标与其上的实例照常工作（机器详情 `sandbox.driver_offered=false`）。
+	// `registered_drivers` 只读，是部署中注册的驱动。错误码：`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /platform/sandbox-driver-settings (the `GetSandboxDriverSettings` operationId).
+	GetSandboxDriverSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSandboxDriverSettingsWithBody 修改平台提供的沙箱驱动
+	//
+	// 超级管理员，整体替换并写审计 `updateSandboxDriverSettings`（修改前后的隐藏列表）。`hidden_drivers` 只能是已知的驱动名且不重复
+	// （否则 `INVALID_ARGUMENT`，`details.field=hidden_drivers`）。只约束之后新建的目标。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /platform/sandbox-driver-settings (the `UpdateSandboxDriverSettings` operationId).
+	UpdateSandboxDriverSettingsWithBody(ctx context.Context, params *UpdateSandboxDriverSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSandboxDriverSettings 修改平台提供的沙箱驱动
+	//
+	// 超级管理员，整体替换并写审计 `updateSandboxDriverSettings`（修改前后的隐藏列表）。`hidden_drivers` 只能是已知的驱动名且不重复
+	// （否则 `INVALID_ARGUMENT`，`details.field=hidden_drivers`）。只约束之后新建的目标。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /platform/sandbox-driver-settings (the `UpdateSandboxDriverSettings` operationId).
+	UpdateSandboxDriverSettings(ctx context.Context, params *UpdateSandboxDriverSettingsParams, body UpdateSandboxDriverSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetSecretEnvSettings 密钥环境变量设置
 	//
 	// 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
@@ -18772,8 +18912,8 @@ type ClientInterface interface {
 
 	// ListSandboxDrivers 可用的沙箱平台驱动
 	//
-	// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
-	// （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
+	// 租户管理员。只列出已注册、且超级管理员没有隐藏（`updateSandboxDriverSettings`）的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以
+	// 使用的托管方式，附驱动的默认能力（休眠方式等，接入向导据此标注）与声明的单实例资源上限。
 	// 错误码：`PERMISSION_DENIED`。
 	//
 	// Corresponds with GET /sandbox-drivers (the `ListSandboxDrivers` operationId).
@@ -19123,6 +19263,8 @@ type ClientInterface interface {
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
+	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
 	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes any type of body and a specified content type.
@@ -19137,6 +19279,8 @@ type ClientInterface interface {
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
+	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
 	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes a body of the `application/json` content type.
@@ -19160,7 +19304,7 @@ type ClientInterface interface {
 
 	// UpdateTargetWithBody 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -19169,7 +19313,7 @@ type ClientInterface interface {
 
 	// UpdateTarget 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -25673,6 +25817,66 @@ func (c *Client) UpdateRelaySettings(ctx context.Context, params *UpdateRelaySet
 	return c.Client.Do(req)
 }
 
+// GetSandboxDriverSettings 平台提供的沙箱驱动
+//
+// 超级管理员（D-083；用户待确认第 119、126 项）：哪些已注册的沙箱驱动提供给租户新建目标。默认提供全部已注册的驱动（包括只在替身上
+// 验证过的 `vercel`、`daytona`）；`hidden_drivers` 中的驱动不出现在 `listSandboxDrivers` 中，新建目标返回 `INVALID_ARGUMENT`
+// （`details.reason=driver_not_offered`），已有目标与其上的实例照常工作（机器详情 `sandbox.driver_offered=false`）。
+// `registered_drivers` 只读，是部署中注册的驱动。错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/sandbox-driver-settings (the `GetSandboxDriverSettings` operationId).
+func (c *Client) GetSandboxDriverSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSandboxDriverSettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateSandboxDriverSettingsWithBody 修改平台提供的沙箱驱动
+//
+// 超级管理员，整体替换并写审计 `updateSandboxDriverSettings`（修改前后的隐藏列表）。`hidden_drivers` 只能是已知的驱动名且不重复
+// （否则 `INVALID_ARGUMENT`，`details.field=hidden_drivers`）。只约束之后新建的目标。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /platform/sandbox-driver-settings (the `UpdateSandboxDriverSettings` operationId).
+func (c *Client) UpdateSandboxDriverSettingsWithBody(ctx context.Context, params *UpdateSandboxDriverSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSandboxDriverSettingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateSandboxDriverSettings 修改平台提供的沙箱驱动
+//
+// 超级管理员，整体替换并写审计 `updateSandboxDriverSettings`（修改前后的隐藏列表）。`hidden_drivers` 只能是已知的驱动名且不重复
+// （否则 `INVALID_ARGUMENT`，`details.field=hidden_drivers`）。只约束之后新建的目标。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /platform/sandbox-driver-settings (the `UpdateSandboxDriverSettings` operationId).
+func (c *Client) UpdateSandboxDriverSettings(ctx context.Context, params *UpdateSandboxDriverSettingsParams, body UpdateSandboxDriverSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSandboxDriverSettingsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetSecretEnvSettings 密钥环境变量设置
 //
 // 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
@@ -26630,8 +26834,8 @@ func (c *Client) VerifyRuntime(ctx context.Context, runtimeVersion string, param
 
 // ListSandboxDrivers 可用的沙箱平台驱动
 //
-// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
-// （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
+// 租户管理员。只列出已注册、且超级管理员没有隐藏（`updateSandboxDriverSettings`）的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以
+// 使用的托管方式，附驱动的默认能力（休眠方式等，接入向导据此标注）与声明的单实例资源上限。
 // 错误码：`PERMISSION_DENIED`。
 //
 // Corresponds with GET /sandbox-drivers (the `ListSandboxDrivers` operationId).
@@ -27341,6 +27545,8 @@ func (c *Client) ListTargets(ctx context.Context, params *ListTargetsParams, req
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
+// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
 // 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes any type of body and a specified content type.
@@ -27365,6 +27571,8 @@ func (c *Client) CreateTargetWithBody(ctx context.Context, params *CreateTargetP
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
+// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
 // 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes a body of the `application/json` content type.
@@ -27418,7 +27626,7 @@ func (c *Client) GetTarget(ctx context.Context, target string, params *GetTarget
 
 // UpdateTargetWithBody 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -27437,7 +27645,7 @@ func (c *Client) UpdateTargetWithBody(ctx context.Context, target string, params
 
 // UpdateTarget 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -41805,6 +42013,88 @@ func NewUpdateRelaySettingsRequestWithBody(server string, params *UpdateRelaySet
 	return req, nil
 }
 
+// NewGetSandboxDriverSettingsRequest constructs an http.Request for the GetSandboxDriverSettings method
+func NewGetSandboxDriverSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/sandbox-driver-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateSandboxDriverSettingsRequest calls the generic UpdateSandboxDriverSettings builder with application/json body
+func NewUpdateSandboxDriverSettingsRequest(server string, params *UpdateSandboxDriverSettingsParams, body UpdateSandboxDriverSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateSandboxDriverSettingsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateSandboxDriverSettingsRequestWithBody constructs an http.Request for the UpdateSandboxDriverSettings method, with any body, and a specified content type
+func NewUpdateSandboxDriverSettingsRequestWithBody(server string, params *UpdateSandboxDriverSettingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/sandbox-driver-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewGetSecretEnvSettingsRequest constructs an http.Request for the GetSecretEnvSettings method
 func NewGetSecretEnvSettingsRequest(server string) (*http.Request, error) {
 	var err error
@@ -52845,6 +53135,38 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /platform/relay-settings (the `UpdateRelaySettings` operationId).
 	UpdateRelaySettingsWithResponse(ctx context.Context, params *UpdateRelaySettingsParams, body UpdateRelaySettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRelaySettingsResp, error)
 
+	// GetSandboxDriverSettingsWithResponse 平台提供的沙箱驱动
+	//
+	// 超级管理员（D-083；用户待确认第 119、126 项）：哪些已注册的沙箱驱动提供给租户新建目标。默认提供全部已注册的驱动（包括只在替身上
+	// 验证过的 `vercel`、`daytona`）；`hidden_drivers` 中的驱动不出现在 `listSandboxDrivers` 中，新建目标返回 `INVALID_ARGUMENT`
+	// （`details.reason=driver_not_offered`），已有目标与其上的实例照常工作（机器详情 `sandbox.driver_offered=false`）。
+	// `registered_drivers` 只读，是部署中注册的驱动。错误码：`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /platform/sandbox-driver-settings (the `GetSandboxDriverSettings` operationId).
+	GetSandboxDriverSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSandboxDriverSettingsResp, error)
+
+	// UpdateSandboxDriverSettingsWithBodyWithResponse 修改平台提供的沙箱驱动
+	//
+	// 超级管理员，整体替换并写审计 `updateSandboxDriverSettings`（修改前后的隐藏列表）。`hidden_drivers` 只能是已知的驱动名且不重复
+	// （否则 `INVALID_ARGUMENT`，`details.field=hidden_drivers`）。只约束之后新建的目标。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/sandbox-driver-settings (the `UpdateSandboxDriverSettings` operationId).
+	UpdateSandboxDriverSettingsWithBodyWithResponse(ctx context.Context, params *UpdateSandboxDriverSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSandboxDriverSettingsResp, error)
+
+	// UpdateSandboxDriverSettingsWithResponse 修改平台提供的沙箱驱动
+	//
+	// 超级管理员，整体替换并写审计 `updateSandboxDriverSettings`（修改前后的隐藏列表）。`hidden_drivers` 只能是已知的驱动名且不重复
+	// （否则 `INVALID_ARGUMENT`，`details.field=hidden_drivers`）。只约束之后新建的目标。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /platform/sandbox-driver-settings (the `UpdateSandboxDriverSettings` operationId).
+	UpdateSandboxDriverSettingsWithResponse(ctx context.Context, params *UpdateSandboxDriverSettingsParams, body UpdateSandboxDriverSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSandboxDriverSettingsResp, error)
+
 	// GetSecretEnvSettingsWithResponse 密钥环境变量设置
 	//
 	// 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
@@ -53342,8 +53664,8 @@ type ClientWithResponsesInterface interface {
 
 	// ListSandboxDriversWithResponse 可用的沙箱平台驱动
 	//
-	// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
-	// （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
+	// 租户管理员。只列出已注册、且超级管理员没有隐藏（`updateSandboxDriverSettings`）的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以
+	// 使用的托管方式，附驱动的默认能力（休眠方式等，接入向导据此标注）与声明的单实例资源上限。
 	// 错误码：`PERMISSION_DENIED`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -53725,6 +54047,8 @@ type ClientWithResponsesInterface interface {
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
+	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
 	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -53739,6 +54063,8 @@ type ClientWithResponsesInterface interface {
 	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
+	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
 	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -53766,7 +54092,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithBodyWithResponse 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -53775,7 +54101,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateTargetWithResponse 修改机器
 	//
-	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -68361,6 +68687,123 @@ func (r UpdateRelaySettingsResp) ContentType() string {
 	return ""
 }
 
+type GetSandboxDriverSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SandboxDriverSettings
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSandboxDriverSettingsResp) GetJSON200() *SandboxDriverSettings {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetSandboxDriverSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetSandboxDriverSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSandboxDriverSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSandboxDriverSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSandboxDriverSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSandboxDriverSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateSandboxDriverSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SandboxDriverSettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateSandboxDriverSettingsResp) GetJSON200() *SandboxDriverSettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateSandboxDriverSettingsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateSandboxDriverSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateSandboxDriverSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateSandboxDriverSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateSandboxDriverSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateSandboxDriverSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateSandboxDriverSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetSecretEnvSettingsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -82076,6 +82519,56 @@ func (c *ClientWithResponses) UpdateRelaySettingsWithResponse(ctx context.Contex
 	return ParseUpdateRelaySettingsResp(rsp)
 }
 
+// GetSandboxDriverSettingsWithResponse 平台提供的沙箱驱动
+//
+// 超级管理员（D-083；用户待确认第 119、126 项）：哪些已注册的沙箱驱动提供给租户新建目标。默认提供全部已注册的驱动（包括只在替身上
+// 验证过的 `vercel`、`daytona`）；`hidden_drivers` 中的驱动不出现在 `listSandboxDrivers` 中，新建目标返回 `INVALID_ARGUMENT`
+// （`details.reason=driver_not_offered`），已有目标与其上的实例照常工作（机器详情 `sandbox.driver_offered=false`）。
+// `registered_drivers` 只读，是部署中注册的驱动。错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/sandbox-driver-settings (the `GetSandboxDriverSettings` operationId).
+func (c *ClientWithResponses) GetSandboxDriverSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSandboxDriverSettingsResp, error) {
+	rsp, err := c.GetSandboxDriverSettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSandboxDriverSettingsResp(rsp)
+}
+
+// UpdateSandboxDriverSettingsWithBodyWithResponse 修改平台提供的沙箱驱动
+//
+// 超级管理员，整体替换并写审计 `updateSandboxDriverSettings`（修改前后的隐藏列表）。`hidden_drivers` 只能是已知的驱动名且不重复
+// （否则 `INVALID_ARGUMENT`，`details.field=hidden_drivers`）。只约束之后新建的目标。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/sandbox-driver-settings (the `UpdateSandboxDriverSettings` operationId).
+func (c *ClientWithResponses) UpdateSandboxDriverSettingsWithBodyWithResponse(ctx context.Context, params *UpdateSandboxDriverSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSandboxDriverSettingsResp, error) {
+	rsp, err := c.UpdateSandboxDriverSettingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSandboxDriverSettingsResp(rsp)
+}
+
+// UpdateSandboxDriverSettingsWithResponse 修改平台提供的沙箱驱动
+//
+// 超级管理员，整体替换并写审计 `updateSandboxDriverSettings`（修改前后的隐藏列表）。`hidden_drivers` 只能是已知的驱动名且不重复
+// （否则 `INVALID_ARGUMENT`，`details.field=hidden_drivers`）。只约束之后新建的目标。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/sandbox-driver-settings (the `UpdateSandboxDriverSettings` operationId).
+func (c *ClientWithResponses) UpdateSandboxDriverSettingsWithResponse(ctx context.Context, params *UpdateSandboxDriverSettingsParams, body UpdateSandboxDriverSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSandboxDriverSettingsResp, error) {
+	rsp, err := c.UpdateSandboxDriverSettings(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSandboxDriverSettingsResp(rsp)
+}
+
 // GetSecretEnvSettingsWithResponse 密钥环境变量设置
 //
 // 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
@@ -82879,8 +83372,8 @@ func (c *ClientWithResponses) VerifyRuntimeWithResponse(ctx context.Context, run
 
 // ListSandboxDriversWithResponse 可用的沙箱平台驱动
 //
-// 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
-// （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
+// 租户管理员。只列出已注册、且超级管理员没有隐藏（`updateSandboxDriverSettings`）的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以
+// 使用的托管方式，附驱动的默认能力（休眠方式等，接入向导据此标注）与声明的单实例资源上限。
 // 错误码：`PERMISSION_DENIED`。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -83478,6 +83971,8 @@ func (c *ClientWithResponses) ListTargetsWithResponse(ctx context.Context, param
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
+// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
 // 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -83498,6 +83993,8 @@ func (c *ClientWithResponses) CreateTargetWithBodyWithResponse(ctx context.Conte
 // 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
 // （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
 // `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
+// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
 // 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -83543,7 +84040,7 @@ func (c *ClientWithResponses) GetTargetWithResponse(ctx context.Context, target 
 
 // UpdateTargetWithBodyWithResponse 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -83558,7 +84055,7 @@ func (c *ClientWithResponses) UpdateTargetWithBodyWithResponse(ctx context.Conte
 
 // UpdateTargetWithResponse 修改机器
 //
-// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计 `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -95674,6 +96171,93 @@ func ParseUpdateRelaySettingsResp(rsp *http.Response) (*UpdateRelaySettingsResp,
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest RelaySettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSandboxDriverSettingsResp parses an HTTP response from a GetSandboxDriverSettingsWithResponse call
+func ParseGetSandboxDriverSettingsResp(rsp *http.Response) (*GetSandboxDriverSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSandboxDriverSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SandboxDriverSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateSandboxDriverSettingsResp parses an HTTP response from a UpdateSandboxDriverSettingsWithResponse call
+func ParseUpdateSandboxDriverSettingsResp(rsp *http.Response) (*UpdateSandboxDriverSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateSandboxDriverSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SandboxDriverSettings
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

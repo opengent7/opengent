@@ -34,6 +34,7 @@ import { TIME_ZONES } from "~/lib/timezones";
 import { RuntimeVerificationSettingsCard } from "~/features/platform/components/RuntimeVerificationSettingsCard";
 import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
 import { SecretEnvSettingsCard } from "~/features/platform/components/SecretEnvSettingsCard";
+import { SandboxDriverSettingsCard } from "~/features/platform/components/SandboxDriverSettingsCard";
 
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
@@ -63,6 +64,7 @@ export function SystemSettingsPage() {
             settings={query.data}
           />
           <RelaySettingsSection />
+          <SandboxDriverSettingsCard />
           <SecretEnvSettingsCard />
           <DesktopReleasesSection />
         </>

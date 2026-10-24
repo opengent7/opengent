@@ -504,5 +504,13 @@
     "codexLaunchArgsHelp": "Extra Codex launch arguments from a member's secret (takes effect after the instance restarts). Arguments that enable ChatGPT token sharing or a personal subscription are still dropped. Turning this off stops injecting existing secrets.",
     "genericHelp": "Members can create and bind env secrets with this name.",
     "empty": "No variable names can be allowed."
+  },
+  "sandboxDrivers": {
+    "title": "Sandbox platform drivers",
+    "description": "Which drivers tenants can choose when connecting a new sandbox platform target. All registered drivers are offered by default; turned-off drivers can't be used for new targets, and existing targets keep working. Changes are audited.",
+    "empty": "No sandbox drivers are registered in this deployment.",
+    "verifiedHelp": "Passed the conformance tests on a real platform.",
+    "unverifiedHelp": "Verified only against a test double; the conformance tests on the real platform are pending (see the operations guide). You can turn it off until they pass.",
+    "effect": "Only affects targets connected afterwards."
   }
 }

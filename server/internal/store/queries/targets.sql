@@ -236,8 +236,8 @@ SELECT p.allow_saas_sandbox FROM tenants t JOIN plans p ON p.id = t.plan_id WHER
 
 -- name: ListSchedulableSandboxTargets :many
 -- 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）；驱动、托管方式、选项与
--- 最近一次校验结果用于计算单实例资源上限（M7-1）。
-SELECT c.target_id, c.max_concurrency, c.healthy, c.driver, c.hosting, c.options, c.check_result,
+-- 最近一次校验结果用于计算单实例资源上限（M7-1）；设置用于自定义镜像与资源配比过滤（D-083）。
+SELECT c.target_id, c.max_concurrency, c.healthy, c.driver, c.hosting, c.options, c.settings, c.check_result,
        (SELECT count(*) FROM agent_instances i
         WHERE i.tenant_id = c.tenant_id AND i.target_id = c.target_id AND i.state = ANY(sqlc.arg('running_states')::text[]))::bigint AS running
 FROM target_sandbox_configs c

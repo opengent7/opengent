@@ -371,6 +371,8 @@ type TargetUpdate struct {
 	// EgressMode 是沙箱目标的出站方式（tunnel / platform，M7-6）；改为 platform 需要 AcknowledgeEgressLosses。
 	EgressMode              *string
 	AcknowledgeEgressLosses bool
+	// SandboxSettings 是沙箱目标创建后可以修改的设置（D-083）；只用于沙箱平台目标，省略的项不变。
+	SandboxSettings *domain.SandboxTargetSettingsPatch
 	// Role 与 BuildEnabled 是自定义镜像构建机的设置（CI3 / CI7a），只有超级管理员可以修改：role = builder 只用于平台资源池
 	// 租户中的 Docker 机器与 K8s / K3s 集群；build_enabled 让租户的这类机器兼作本租户的构建机（部署允许时生效）。
 	Role         *string
@@ -454,6 +456,11 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		}
 		if in.EgressMode != nil {
 			if err := s.setSandboxEgressMode(ctx, q, t, *in.EgressMode, changed); err != nil {
+				return err
+			}
+		}
+		if in.SandboxSettings != nil && !in.SandboxSettings.Empty() {
+			if err := s.setSandboxSettings(ctx, q, t, *in.SandboxSettings, changed); err != nil {
 				return err
 			}
 		}
