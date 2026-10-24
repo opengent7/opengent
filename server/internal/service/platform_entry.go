@@ -60,7 +60,14 @@ func (s *TargetService) setSandboxPlatformEntry(ctx context.Context, q *sqlc.Que
 	if _, err := s.install.PlatformEntry(entry); err != nil {
 		return err
 	}
-	_, err := q.SetTargetSandboxPlatformEntry(ctx, sqlc.SetTargetSandboxPlatformEntryParams{
+	cur, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: t.TenantID, TargetID: t.ID})
+	if err != nil {
+		return err
+	}
+	if err := checkPlatformEntryChoice(ctx, q, t.TenantID, cur.PlatformEntry, entry); err != nil {
+		return err
+	}
+	_, err = q.SetTargetSandboxPlatformEntry(ctx, sqlc.SetTargetSandboxPlatformEntryParams{
 		TenantID: t.TenantID, TargetID: t.ID, PlatformEntry: entry,
 	})
 	return err

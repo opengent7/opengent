@@ -149,6 +149,8 @@ type SandboxTargetFieldsProps = {
   drivers: Driver[];
   /** 部署是否配置了公网中继（D-080）。 */
   relayAvailable: boolean;
+  /** 当前用户能否选择中继（中继设置 platform_entry_chooser）；省略时同 relayAvailable。 */
+  relaySelectable?: boolean;
   value: SandboxInput;
   onChange: (v: SandboxInput) => void;
 };
@@ -157,6 +159,7 @@ type SandboxTargetFieldsProps = {
 export function SandboxTargetFields({
   drivers,
   relayAvailable,
+  relaySelectable,
   value,
   onChange,
 }: SandboxTargetFieldsProps) {
@@ -318,6 +321,7 @@ export function SandboxTargetFields({
       <PlatformEntryField
         value={value.platformEntry}
         relayAvailable={relayAvailable}
+        relaySelectable={relaySelectable}
         onChange={(platformEntry) => set({ platformEntry })}
       />
       <Field>

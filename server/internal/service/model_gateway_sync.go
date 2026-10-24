@@ -63,6 +63,9 @@ func (s *ModelGatewayService) log() *slog.Logger {
 type ModelSyncView struct {
 	ModelSync          string
 	AutoDisableMissing bool
+	// DisableOnEmptyList 与 NotifyEmail 是连接的同步细节开关（确认事项 47）。
+	DisableOnEmptyList bool
+	NotifyEmail        bool
 	LastSyncedAt       *time.Time
 	// Result 为空表示从未同步。
 	Result          string
@@ -97,6 +100,7 @@ func modelSyncView(p sqlc.ModelGatewayProvider, catalog []string) *ModelSyncView
 	}
 	v := &ModelSyncView{
 		ModelSync: p.ModelSync, AutoDisableMissing: p.AutoDisableMissing, LastSyncedAt: timePtr(p.LastSyncedAt),
+		DisableOnEmptyList: p.DisableOnEmptyList, NotifyEmail: p.NotifyEmail,
 		Result: p.LastSyncResult, ModelsCheckedAt: timePtr(p.LastSyncModelsAt), Truncated: p.LastSyncTruncated,
 		Addable: []modelgateway.UpstreamModel{},
 	}
@@ -187,8 +191,12 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 		res = gateway.ModelDiscoveryResult{ErrorClass: domain.ModelSyncResultGatewayUnavailable}
 	}
 	now := s.now()
-	var out *ModelSyncView
+	var (
+		out   *ModelSyncView
+		mails []pendingMail
+	)
 	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		mails = nil
 		p, err := loadGatewayProvider(ctx, q, tenantID, id, true)
 		if err != nil {
 			return err
@@ -206,7 +214,8 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 			upstream = append(upstream, m.ID)
 		}
 		plan := domain.PlanModelSync(domain.ModelSyncInput{
-			Upstream: upstream, Truncated: res.Truncated, ErrorClass: res.ErrorClass, AutoDisable: p.AutoDisableMissing, Entries: entries,
+			Upstream: upstream, Truncated: res.Truncated, ErrorClass: res.ErrorClass, AutoDisable: p.AutoDisableMissing,
+			DisableOnEmpty: p.DisableOnEmptyList, Entries: entries,
 		})
 		var modelsRaw []byte
 		if plan.Result == domain.ModelSyncResultOK {
@@ -264,7 +273,7 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 			return err
 		}
 		if len(disabled) > 0 {
-			if err := s.notifyAutoDisabled(ctx, q, tenantID, p, disabled, now); err != nil {
+			if mails, err = s.notifyAutoDisabled(ctx, q, tenantID, p, disabled, now); err != nil {
 				return err
 			}
 		}
@@ -279,22 +288,35 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 	if err != nil {
 		return nil, err
 	}
+	for _, m := range mails {
+		if err := s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data); err != nil {
+			s.log().WarnContext(ctx, "model catalog auto-disable mail not sent", "tenant_id", tenantID, "provider_id", id, "error", err)
+		}
+	}
 	if callErr != nil {
 		return nil, errs.Wrap(errs.CodeUnavailable, errGatewayTestUnavailable.Message, callErr)
 	}
 	return out, nil
 }
 
-// notifyAutoDisabled 给租户管理员发站内通知（同一事务）：哪个连接的哪些目录条目因上游已没有该模型被自动停用。
+// setModelSyncOptions 保存连接的同步细节开关（已由 domain.ResolveModelSyncOptions 校验）。
+func setModelSyncOptions(ctx context.Context, q *sqlc.Queries, tenantID, id string, o domain.ModelSyncOptions) (sqlc.ModelGatewayProvider, error) {
+	return q.SetModelGatewayProviderSyncOptions(ctx, sqlc.SetModelGatewayProviderSyncOptionsParams{
+		TenantID: tenantID, ID: id, DisableOnEmptyList: o.DisableOnEmptyList, NotifyEmail: o.NotifyEmail,
+	})
+}
+
+// notifyAutoDisabled 给租户管理员发站内通知（同一事务）：哪个连接的哪些目录条目因上游已没有该模型被自动停用。连接开启
+// notify_email 时返回事务提交后要发送的邮件（同样的内容）。
 func (s *ModelGatewayService) notifyAutoDisabled(ctx context.Context, q *sqlc.Queries, tenantID string, p sqlc.ModelGatewayProvider,
 	disabled []SyncDisabledEntry, now time.Time,
-) error {
+) ([]pendingMail, error) {
 	if s.notifier == nil {
-		return nil
+		return nil, nil
 	}
 	admins, err := q.ListTenantAdminContacts(ctx, tenantID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	models := make([]string, 0, maxNotifiedModels)
 	for i, d := range disabled {
@@ -309,22 +331,29 @@ func (s *ModelGatewayService) notifyAutoDisabled(ctx context.Context, q *sqlc.Qu
 	}
 	ref, err := json.Marshal(map[string]any{"provider_id": p.ID, "entry_ids": entryIDs})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data := map[string]any{"Provider": p.Name, "Count": len(disabled), "Models": joinModels(models, len(disabled))}
+	var mails []pendingMail
 	for _, a := range admins {
-		title, body, err := s.notifier.Render("model_catalog_auto_disabled", i18n.Resolve(a.Locale.String), data)
+		locale := i18n.Resolve(a.Locale.String)
+		title, body, err := s.notifier.Render("model_catalog_auto_disabled", locale, data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
 			ID: ids.New(ids.Notification), UserID: a.ID, TenantID: text(tenantID), Type: "model_gateway.catalog_auto_disabled",
 			Title: title, Body: body, Data: ref, CreatedAt: ts(now),
 		}); err != nil {
-			return err
+			return nil, err
+		}
+		if p.NotifyEmail && a.Email != "" {
+			mails = append(mails, pendingMail{to: a.Email, locale: locale, key: "model_catalog_auto_disabled", data: map[string]any{
+				"Provider": p.Name, "Count": len(disabled), "Models": data["Models"], "URL": s.notifier.Link("/admin/"),
+			}})
 		}
 	}
-	return nil
+	return mails, nil
 }
 
 func joinModels(models []string, total int) string {

@@ -71,8 +71,10 @@ function PlanCard({ plan }: PlanCardProps) {
   const [maxProjects, setMaxProjects] = useState(plan.max_projects ?? 0);
   const [quotas, setQuotas] = useState(plan.default_quotas);
   const [selfService, setSelfService] = useState(plan.self_service ?? false);
+  const [allowRelay, setAllowRelay] = useState(plan.allow_relay ?? false);
   const dirty =
     selfService !== (plan.self_service ?? false) ||
+    allowRelay !== (plan.allow_relay ?? false) ||
     name !== plan.name ||
     maxProjects !== (plan.max_projects ?? 0) ||
     JSON.stringify(quotas) !== JSON.stringify(plan.default_quotas);
@@ -90,6 +92,7 @@ function PlanCard({ plan }: PlanCardProps) {
           max_projects: maxProjects,
           default_quotas: quotas,
           self_service: selfService,
+          allow_relay: allowRelay,
         },
       }),
     invalidate: [platformKeys.plans()],
@@ -141,6 +144,17 @@ function PlanCard({ plan }: PlanCardProps) {
               onCheckedChange={setSelfService}
             />
           </Field>
+          <Field orientation="horizontal">
+            <FieldLabel htmlFor={`plan-${plan.id}-allow-relay`}>
+              {t("platform:plans.allowRelay")}
+            </FieldLabel>
+            <Switch
+              id={`plan-${plan.id}-allow-relay`}
+              checked={allowRelay}
+              onCheckedChange={setAllowRelay}
+            />
+          </Field>
+          <FieldDescription>{t("platform:plans.allowRelayHelp")}</FieldDescription>
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end pt-4">

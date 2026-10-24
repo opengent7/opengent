@@ -25,6 +25,8 @@ import (
 type DeploymentInfo struct {
 	PublicURL string
 	EnvDomain string
+	// RelayAvailable 表示部署配置了公网中继地址（tunnel.relay_entry，D-080）。
+	RelayAvailable bool
 }
 
 // PlatformService 是超级管理员的平台管理（需求文档 §10.2.12、§10.2.14）：系统设置、套餐、跨租户的项目与用户列表。
@@ -199,6 +201,8 @@ type PlanUpdate struct {
 	AllowSaaSSandbox *bool
 	// SelfService 标记租户管理员可以自选本套餐（M5 T4）。
 	SelfService *bool
+	// AllowRelay 允许本套餐的租户管理员选择公网中继（中继设置 platform_entry_chooser=by_plan 时生效）。
+	AllowRelay *bool
 }
 
 // UpdatePlan 修改套餐（超级管理员），对使用该套餐的租户立即生效。
@@ -230,6 +234,9 @@ func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in Plan
 	}
 	if in.SelfService != nil {
 		arg.SelfService, changed["self_service"] = pgtype.Bool{Bool: *in.SelfService, Valid: true}, *in.SelfService
+	}
+	if in.AllowRelay != nil {
+		arg.AllowRelay, changed["allow_relay"] = pgtype.Bool{Bool: *in.AllowRelay, Valid: true}, *in.AllowRelay
 	}
 	var out sqlc.Plan
 	err := s.platform(ctx, authz.PlatformManagePlans, func(q *sqlc.Queries, _ string) error {

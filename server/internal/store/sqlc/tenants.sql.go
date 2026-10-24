@@ -74,7 +74,7 @@ func (q *Queries) DeleteTenant(ctx context.Context, id string) (int64, error) {
 }
 
 const getDefaultPlan = `-- name: GetDefaultPlan :one
-SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas FROM plans WHERE is_default
+SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas, allow_relay FROM plans WHERE is_default
 `
 
 func (q *Queries) GetDefaultPlan(ctx context.Context) (Plan, error) {
@@ -93,12 +93,13 @@ func (q *Queries) GetDefaultPlan(ctx context.Context) (Plan, error) {
 		&i.AllowSaasSandbox,
 		&i.SelfService,
 		&i.ImageQuotas,
+		&i.AllowRelay,
 	)
 	return i, err
 }
 
 const getPlan = `-- name: GetPlan :one
-SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas FROM plans WHERE id = $1
+SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas, allow_relay FROM plans WHERE id = $1
 `
 
 func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
@@ -117,6 +118,7 @@ func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
 		&i.AllowSaasSandbox,
 		&i.SelfService,
 		&i.ImageQuotas,
+		&i.AllowRelay,
 	)
 	return i, err
 }
@@ -197,7 +199,7 @@ func (q *Queries) GetTenantSecurityPolicy(ctx context.Context, id string) ([]byt
 }
 
 const listPlans = `-- name: ListPlans :many
-SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas FROM plans ORDER BY is_default DESC, key
+SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas, allow_relay FROM plans ORDER BY is_default DESC, key
 `
 
 func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
@@ -222,6 +224,7 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 			&i.AllowSaasSandbox,
 			&i.SelfService,
 			&i.ImageQuotas,
+			&i.AllowRelay,
 		); err != nil {
 			return nil, err
 		}

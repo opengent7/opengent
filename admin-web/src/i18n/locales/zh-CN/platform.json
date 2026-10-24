@@ -94,7 +94,9 @@
     "maxProjects": "项目数上限",
     "maxProjectsHelp": "留空表示不限",
     "saved": "套餐已保存",
-    "selfService": "允许租户自助切换"
+    "selfService": "允许租户自助切换",
+    "allowRelay": "允许公网中继",
+    "allowRelayHelp": "中继设置为“按套餐”时，本套餐租户的管理员可以为沙箱目标选择公网中继。"
   },
   "agents": {
     "executable": "可执行文件 {executable}",
@@ -426,5 +428,45 @@
     "empty": "还没有构建",
     "emptyHelp": "各租户的自定义镜像构建会按创建时间出现在这里。",
     "emptyFiltered": "没有符合条件的构建"
+  },
+  "relay": {
+    "title": "公网中继",
+    "description": "沙箱目标经部署配置的公网中继访问平台时的平台开关。修改只约束之后的操作，已选择中继的目标与已有实例不受影响。",
+    "notConfigured": "本部署没有配置公网中继地址（tunnel.relay_entry），沙箱目标暂时不能选择中继；这里的设置在配置后生效。",
+    "chooser": "谁可以选择平台入口",
+    "choosers": {
+      "tenant_admin": "租户管理员（默认）",
+      "super_admin_only": "只有超级管理员",
+      "by_plan": "按套餐"
+    },
+    "chooserHelp": {
+      "tenant_admin": "租户管理员可以在自己的沙箱目标上选择直连或公网中继。",
+      "super_admin_only": "只有超级管理员可以修改沙箱目标的平台入口（两个方向都限制），租户管理员只能查看。",
+      "by_plan": "套餐开启“允许公网中继”的租户，其管理员可以选择中继（中继带宽由平台承担）；改回直连始终允许。"
+    },
+    "renewal": "中继证书续期",
+    "renewals": {
+      "auto": "自动（默认）",
+      "manual": "需要超级管理员批准"
+    },
+    "renewalHelp": {
+      "auto": "中继证书剩余不到三分之一有效期时，由收到请求的 Gateway 自动签发并写审计。",
+      "manual": "续期请求登记为待批准的申请，批准后中继在下一次请求（最多一小时）时取得新证书；批准前中继继续使用当前证书，证书到期后中继整体断开。"
+    },
+    "renewalsTitle": "中继证书续期申请",
+    "renewalsDescription": "中继每小时重新请求一次。剩余不到 14 天的申请会突出显示；运维还应按指标 opengent_relay_cert_expiry_seconds 配置告警。",
+    "renewalsEmpty": "没有续期申请",
+    "urgent": "有中继证书将在 14 天内到期，续期仍待批准。",
+    "relayName": "中继",
+    "status": "状态",
+    "currentNotAfter": "当前证书到期",
+    "expiresSoon": "即将到期",
+    "requests": "请求",
+    "requestCount": "{count} 次，最近 {at}",
+    "approve": "批准续期",
+    "reject": "驳回",
+    "approveHelp": "批准后，中继 {relay} 下一次请求续期时由 Gateway 用平台 CA 签发新证书（私钥不变）。",
+    "rejectHelp": "驳回后中继 {relay} 继续使用当前证书，并会在下一次请求时登记新的申请。要停用中继，请从 Gateway 的 relay.peers 中移除它。",
+    "decided": "已处理续期申请"
   }
 }

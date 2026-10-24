@@ -346,6 +346,7 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 			params["driver"], params["hosting"], params["endpoint"] = in.Sandbox.Driver, in.Sandbox.Hosting, in.Sandbox.Endpoint
 			params["region"], params["data_processor"] = in.Sandbox.Region, in.Sandbox.DataProcessor
 			params["platform_entry"] = cmp.Or(in.Sandbox.PlatformEntry, domain.PlatformEntryDirect)
+			params["platform_entry_migration"] = cmp.Or(in.Sandbox.PlatformEntryMigration, domain.PlatformEntryKeepUntilRebuild)
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createTarget", ResourceType: "target", ResourceID: t.ID, Params: params,
@@ -365,6 +366,8 @@ type TargetUpdate struct {
 	Labels          map[string]string
 	// PlatformEntry 是沙箱目标的平台入口（direct / relay，D-080）；只用于沙箱平台目标，只影响之后新建的沙箱。
 	PlatformEntry *string
+	// PlatformEntryMigration 是修改入口后已有实例的处理（keep_until_rebuild / rebuild_on_next_wake，确认事项 54）；只用于沙箱平台目标。
+	PlatformEntryMigration *string
 	// EgressMode 是沙箱目标的出站方式（tunnel / platform，M7-6）；改为 platform 需要 AcknowledgeEgressLosses。
 	EgressMode              *string
 	AcknowledgeEgressLosses bool
@@ -407,6 +410,12 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		}
 		changed["platform_entry"] = *in.PlatformEntry
 	}
+	if in.PlatformEntryMigration != nil {
+		if *in.PlatformEntryMigration == "" || domain.ValidatePlatformEntryMigration(*in.PlatformEntryMigration) != nil {
+			return nil, invalidArgument("platform_entry_migration", domain.ErrInvalidPlatformEntryMigration)
+		}
+		changed["platform_entry_migration"] = *in.PlatformEntryMigration
+	}
 	if in.EgressMode != nil {
 		if err := domain.ValidateSandboxEgressMode(*in.EgressMode); err != nil {
 			return nil, invalidArgument("egress_mode", err)
@@ -435,6 +444,11 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		}
 		if in.PlatformEntry != nil {
 			if err := s.setSandboxPlatformEntry(ctx, q, t, *in.PlatformEntry); err != nil {
+				return err
+			}
+		}
+		if in.PlatformEntryMigration != nil {
+			if err := setSandboxPlatformEntryMigration(ctx, q, t, *in.PlatformEntryMigration); err != nil {
 				return err
 			}
 		}

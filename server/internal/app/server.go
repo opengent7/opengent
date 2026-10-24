@@ -534,7 +534,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		ModelGatewayPlugins: service.NewModelGatewayPluginService(db, rec, pluginCatalog),
 		ModelVirtualKeys:    service.NewModelVirtualKeyService(db, rec, clk, cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL),
 		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
-			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain,
+			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain, RelayAvailable: install.RelayAvailable(),
 		}),
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{

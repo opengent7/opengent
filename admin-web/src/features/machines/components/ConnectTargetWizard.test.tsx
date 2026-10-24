@@ -70,6 +70,7 @@ it("creates an SSH target at the standard sandbox level and shows its install co
   vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
     items: [],
     relay_available: false,
+    relay_selectable: false,
   });
   vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
   const create = vi.spyOn(api.targets, "create").mockResolvedValue(target);
@@ -229,7 +230,7 @@ it("connects a resource pool machine in the platform-pool tenant without SSH or 
   };
   const drivers = vi
     .spyOn(api.targets, "listSandboxDrivers")
-    .mockResolvedValue({ items: [], relay_available: false });
+    .mockResolvedValue({ items: [], relay_available: false, relay_selectable: false });
   const projects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
   const create = vi.spyOn(api.targets, "create").mockResolvedValue(target);
   const setVisibility = vi.spyOn(api.targets, "setVisibility");

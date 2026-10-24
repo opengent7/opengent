@@ -1,8 +1,13 @@
 package domain
 
+import "errors"
+
 // 模型目录的定期同步（产品决策 2026-10-23）：连接开启 model_sync 后，控制面按间隔经 Gateway 读取上游模型列表。同步不新增
 // 目录条目（"从上游获取"保持手工确认），只计算"上游有、目录没有"的模型供管理员添加；连接开启 auto_disable_missing 时，把
 // 上游列表中已没有的模型对应的目录条目自动停用。上游重新出现的模型不自动启用。读取失败时不改动任何条目。
+//
+// 产品负责人 2026-10-24（确认事项 47）：两处细节改为连接级开关，默认保持原行为——disable_on_empty_list（上游列表为空时也停用，
+// 默认否）与 notify_email（自动停用时另发邮件，默认否；站内通知始终发送）。列表被截断时不停用，不可配置。
 
 // 连接的定期同步开关。
 const (
@@ -65,7 +70,9 @@ type ModelSyncInput struct {
 	Truncated   bool
 	ErrorClass  string
 	AutoDisable bool
-	Entries     []ModelSyncEntry
+	// DisableOnEmpty 是连接的 disable_on_empty_list：上游列表为空时也停用全部启用的条目。
+	DisableOnEmpty bool
+	Entries        []ModelSyncEntry
 }
 
 // ModelSyncPlan 是一次同步要做的事。
@@ -104,7 +111,7 @@ func PlanModelSync(in ModelSyncInput) ModelSyncPlan {
 	case in.Truncated:
 		plan.Skipped = ModelSyncSkipTruncated
 		return plan
-	case len(in.Upstream) == 0:
+	case len(in.Upstream) == 0 && !in.DisableOnEmpty:
 		plan.Skipped = ModelSyncSkipEmpty
 		return plan
 	}
@@ -138,4 +145,41 @@ func AddableModels(upstream, catalog []string) []string {
 		}
 	}
 	return out
+}
+
+// ModelSyncOptions 是连接的两个模型同步细节开关（确认事项 47）。
+type ModelSyncOptions struct {
+	DisableOnEmptyList bool
+	NotifyEmail        bool
+}
+
+// 模型同步细节开关的校验错误。
+var (
+	ErrModelSyncNeedsAutoDisable = errors.New("requires auto_disable_missing to be enabled")
+	ErrModelSyncMailDisabled     = errors.New("mail is not configured on this deployment")
+)
+
+// ResolveModelSyncOptions 合并请求与当前的开关并校验：两个开关只细化"上游下线自动停用"，自动停用关闭时一并关闭，此时显式
+// 开启返回 ErrModelSyncNeedsAutoDisable；显式开启邮件而部署未配置邮件时返回 ErrModelSyncMailDisabled。返回出错的字段名。
+func ResolveModelSyncOptions(autoDisable bool, cur ModelSyncOptions, disableOnEmpty, notifyEmail *bool, mailEnabled bool) (ModelSyncOptions, string, error) {
+	out := cur
+	if disableOnEmpty != nil {
+		out.DisableOnEmptyList = *disableOnEmpty
+	}
+	if notifyEmail != nil {
+		out.NotifyEmail = *notifyEmail
+	}
+	if !autoDisable {
+		switch {
+		case disableOnEmpty != nil && *disableOnEmpty:
+			return cur, "disable_on_empty_list", ErrModelSyncNeedsAutoDisable
+		case notifyEmail != nil && *notifyEmail:
+			return cur, "notify_email", ErrModelSyncNeedsAutoDisable
+		}
+		return ModelSyncOptions{}, "", nil
+	}
+	if notifyEmail != nil && *notifyEmail && !mailEnabled {
+		return cur, "notify_email", ErrModelSyncMailDisabled
+	}
+	return out, "", nil
 }

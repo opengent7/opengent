@@ -105,7 +105,8 @@ def sync_detailed(
     定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
     目录条目——\"上游有、目录没有\"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
     已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
-    `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+    `autoDisableModelCatalogEntry` 并给租户管理员发站内通知（连接开启 `notify_email` 时另发邮件）。上游列表被截断（多于 500 个）时始终不自动停用；
+    为空时只有连接开启 `disable_on_empty_list` 才停用（`auto_disable_skipped`）。
     上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
     `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
     `gateway_unavailable` 并返回
@@ -152,7 +153,8 @@ def sync(
     定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
     目录条目——\"上游有、目录没有\"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
     已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
-    `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+    `autoDisableModelCatalogEntry` 并给租户管理员发站内通知（连接开启 `notify_email` 时另发邮件）。上游列表被截断（多于 500 个）时始终不自动停用；
+    为空时只有连接开启 `disable_on_empty_list` 才停用（`auto_disable_skipped`）。
     上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
     `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
     `gateway_unavailable` 并返回
@@ -194,7 +196,8 @@ async def asyncio_detailed(
     定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
     目录条目——\"上游有、目录没有\"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
     已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
-    `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+    `autoDisableModelCatalogEntry` 并给租户管理员发站内通知（连接开启 `notify_email` 时另发邮件）。上游列表被截断（多于 500 个）时始终不自动停用；
+    为空时只有连接开启 `disable_on_empty_list` 才停用（`auto_disable_skipped`）。
     上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
     `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
     `gateway_unavailable` 并返回
@@ -241,7 +244,8 @@ async def asyncio(
     定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
     目录条目——\"上游有、目录没有\"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
     已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
-    `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+    `autoDisableModelCatalogEntry` 并给租户管理员发站内通知（连接开启 `notify_email` 时另发邮件）。上游列表被截断（多于 500 个）时始终不自动停用；
+    为空时只有连接开启 `disable_on_empty_list` 才停用（`auto_disable_skipped`）。
     上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
     `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
     `gateway_unavailable` 并返回

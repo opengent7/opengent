@@ -23,6 +23,7 @@ SET name = coalesce(sqlc.narg('name'), name),
                         ELSE sqlc.narg('max_projects')::integer END,
     allow_saas_sandbox = coalesce(sqlc.narg('allow_saas_sandbox'), allow_saas_sandbox),
     self_service = coalesce(sqlc.narg('self_service'), self_service),
+    allow_relay = coalesce(sqlc.narg('allow_relay'), allow_relay),
     updated_at = now()
 WHERE id = sqlc.arg('id')
 RETURNING *;

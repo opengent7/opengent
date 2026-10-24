@@ -494,6 +494,17 @@ other = """你好，
 other = "模型目录条目已自动停用：{{.Provider}}"
 [notification.model_catalog_auto_disabled.body]
 other = "模型同步发现连接「{{.Provider}}」的上游已不再提供 {{.Count}} 个模型（{{.Models}}），对应的模型目录条目已自动停用，不再参与路由。上游重新提供后不会自动启用，请在模型网关的连接详情中确认后手动启用。"
+[mail.model_catalog_auto_disabled.subject]
+other = "模型目录条目已自动停用：{{.Provider}}"
+[mail.model_catalog_auto_disabled.body]
+other = """你好，
+
+模型同步发现连接「{{.Provider}}」的上游已不再提供 {{.Count}} 个模型（{{.Models}}），对应的模型目录条目已自动停用，不再参与路由。
+上游重新提供后不会自动启用，请在管理控制台的模型网关连接详情中确认后手动启用：
+{{.URL}}
+
+这封邮件由连接的"自动停用时发送邮件"设置触发；站内通知同时发送。
+"""
 
 [k8s_warning.custom_image_pull_secret]
 other = "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限（RBAC 清单早于该权限或被改动），使用自定义镜像的实例在该集群上会启动失败（REGISTRY_SECRET_FORBIDDEN）。标准镜像的实例不受影响，机器仍可用。请重新获取并执行该集群的 RBAC 清单（kubectl apply -f）。"

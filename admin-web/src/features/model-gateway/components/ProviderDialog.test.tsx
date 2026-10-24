@@ -29,6 +29,8 @@ const EXTERNAL: GatewayProvider = {
   allowed_project_ids: [],
   model_sync: "off",
   auto_disable_missing: false,
+  disable_on_empty_list: false,
+  notify_email: false,
   created_at: "2026-10-21T08:00:00Z",
   updated_at: "2026-10-21T08:00:00Z",
 };
@@ -82,6 +84,8 @@ it("requires the inference URL and credential for an external connection", async
         allowed_project_ids: [],
         model_sync: "off",
         auto_disable_missing: false,
+        disable_on_empty_list: false,
+        notify_email: false,
         inference_base_url: "https://cpa.example.com",
         inference_api_key: "cpa-inference-key",
         management_base_url: undefined,
@@ -116,6 +120,8 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
         allowed_project_ids: [],
         model_sync: "off",
         auto_disable_missing: false,
+        disable_on_empty_list: false,
+        notify_email: false,
         inference_base_url: undefined,
         inference_api_key: undefined,
         management_base_url: undefined,
@@ -218,5 +224,50 @@ it("turns on periodic model sync and auto-disable for a connection", async () =>
   await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
   expect(update.mock.calls[0]![0].body).toEqual(
     expect.objectContaining({ model_sync: "on", auto_disable_missing: true }),
+  );
+});
+
+it("refines auto-disable with an empty-list switch and email notifications", async () => {
+  const user = userEvent.setup();
+  const { update } = setup(EXTERNAL);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.queryByRole("switch", { name: "上游列表为空时也停用" })).toBeNull();
+  await user.click(dialog.getByRole("switch", { name: "上游下线的模型自动停用" }));
+  const empty = dialog.getByRole("switch", { name: "上游列表为空时也停用" });
+  const email = dialog.getByRole("switch", { name: "自动停用时发送邮件" });
+  expect(empty).not.toBeChecked();
+  expect(email).not.toBeChecked();
+  await user.click(empty);
+  await user.click(email);
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  expect(update.mock.calls[0]![0].body).toEqual(
+    expect.objectContaining({
+      auto_disable_missing: true,
+      disable_on_empty_list: true,
+      notify_email: true,
+    }),
+  );
+});
+
+it("clears the refinements when auto-disable is turned off", async () => {
+  const user = userEvent.setup();
+  const { update } = setup({
+    ...EXTERNAL,
+    auto_disable_missing: true,
+    disable_on_empty_list: true,
+    notify_email: true,
+  });
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByRole("switch", { name: "自动停用时发送邮件" })).toBeChecked();
+  await user.click(dialog.getByRole("switch", { name: "上游下线的模型自动停用" }));
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  expect(update.mock.calls[0]![0].body).toEqual(
+    expect.objectContaining({
+      auto_disable_missing: false,
+      disable_on_empty_list: false,
+      notify_email: false,
+    }),
   );
 });

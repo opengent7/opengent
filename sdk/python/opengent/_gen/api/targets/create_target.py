@@ -116,7 +116,10 @@ def sync_detailed(
      租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
     安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
     按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-    （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+    （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置
+    `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+    `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only`
+    / `relay_not_in_plan`）。
     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:
@@ -159,7 +162,10 @@ def sync(
      租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
     安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
     按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-    （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+    （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置
+    `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+    `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only`
+    / `relay_not_in_plan`）。
     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:
@@ -197,7 +203,10 @@ async def asyncio_detailed(
      租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
     安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
     按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-    （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+    （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置
+    `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+    `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only`
+    / `relay_not_in_plan`）。
     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:
@@ -240,7 +249,10 @@ async def asyncio(
      租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
     安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
     按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-    （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+    （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置
+    `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+    `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only`
+    / `relay_not_in_plan`）。
     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:

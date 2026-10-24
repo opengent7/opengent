@@ -16,6 +16,7 @@ from attrs import field as _attrs_field
 
 from ..models.sandbox_egress_mode import SandboxEgressMode
 from ..models.sandbox_platform_entry import SandboxPlatformEntry
+from ..models.sandbox_platform_entry_migration import SandboxPlatformEntryMigration
 from ..models.sandbox_target_config_driver import SandboxTargetConfigDriver
 from ..models.sandbox_target_config_egress_policy import SandboxTargetConfigEgressPolicy
 from ..models.sandbox_target_config_hosting import SandboxTargetConfigHosting
@@ -75,6 +76,13 @@ class SandboxTargetConfig:
                 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口
             relay_available (bool): 部署是否配置了公网中继地址（`tunnel.relay_entry`）；为 false 时不能选择 `relay`
             instances_on_other_entry (int): 仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）
+            platform_entry_migration (SandboxPlatformEntryMigration): 修改平台入口后已有实例的处理（确认事项
+                54）。`keep_until_rebuild`（默认）：已有实例在重建前沿用原入口。`rebuild_on_next_wake`：使用另一个入口的实例下一次启动或唤醒时自动改为重建（先做重建前快照，数据从快照恢复，与手动
+                `:rebuild` 相同），新沙箱使用目标当前的入口；没有配置快照存储、或实例有未完成的恢复时按原入口启动并记录实例警告 `platform_entry_rebuild_skipped`
+            platform_entry_editable (bool): 当前调用者能否修改 `platform_entry`（中继设置 `platform_entry_chooser=super_admin_only`
+                时只有超级管理员可以）
+            relay_selectable (bool): 当前调用者能否选择 `relay`：部署配置了中继，且按 `platform_entry_chooser` 有权选择（`by_plan` 时要求套餐
+                `allow_relay`）
             check (Union[Unset, SandboxCheck]):
             sandbox_url (Union[Unset, str]): 沙箱流量入口（`e2b`）；空表示按平台约定推导
             templates (Union[Unset, list['SandboxTemplate']]): 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本
@@ -99,6 +107,9 @@ class SandboxTargetConfig:
     platform_entry: SandboxPlatformEntry
     relay_available: bool
     instances_on_other_entry: int
+    platform_entry_migration: SandboxPlatformEntryMigration
+    platform_entry_editable: bool
+    relay_selectable: bool
     check: Union[Unset, 'SandboxCheck'] = UNSET
     sandbox_url: Union[Unset, str] = UNSET
     templates: Union[Unset, list['SandboxTemplate']] = UNSET
@@ -155,6 +166,12 @@ class SandboxTargetConfig:
 
         instances_on_other_entry = self.instances_on_other_entry
 
+        platform_entry_migration = self.platform_entry_migration.value
+
+        platform_entry_editable = self.platform_entry_editable
+
+        relay_selectable = self.relay_selectable
+
         check: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.check, Unset):
             check = self.check.to_dict()
@@ -192,6 +209,9 @@ class SandboxTargetConfig:
             "platform_entry": platform_entry,
             "relay_available": relay_available,
             "instances_on_other_entry": instances_on_other_entry,
+            "platform_entry_migration": platform_entry_migration,
+            "platform_entry_editable": platform_entry_editable,
+            "relay_selectable": relay_selectable,
         })
         if check is not UNSET:
             field_dict["check"] = check
@@ -280,6 +300,15 @@ class SandboxTargetConfig:
 
         instances_on_other_entry = d.pop("instances_on_other_entry")
 
+        platform_entry_migration = SandboxPlatformEntryMigration(d.pop("platform_entry_migration"))
+
+
+
+
+        platform_entry_editable = d.pop("platform_entry_editable")
+
+        relay_selectable = d.pop("relay_selectable")
+
         _check = d.pop("check", UNSET)
         check: Union[Unset, SandboxCheck]
         if isinstance(_check,  Unset):
@@ -321,6 +350,9 @@ class SandboxTargetConfig:
             platform_entry=platform_entry,
             relay_available=relay_available,
             instances_on_other_entry=instances_on_other_entry,
+            platform_entry_migration=platform_entry_migration,
+            platform_entry_editable=platform_entry_editable,
+            relay_selectable=relay_selectable,
             check=check,
             sandbox_url=sandbox_url,
             templates=templates,

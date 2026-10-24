@@ -30,6 +30,8 @@ const PROVIDER: GatewayProvider = {
   allowed_project_ids: [],
   model_sync: "on",
   auto_disable_missing: true,
+  disable_on_empty_list: false,
+  notify_email: false,
   last_synced_at: "2026-10-23T08:00:00Z",
   last_sync_result: "ok",
   created_at: "2026-10-21T08:00:00Z",
@@ -39,6 +41,8 @@ const PROVIDER: GatewayProvider = {
 const STATE: ModelSync = {
   model_sync: "on",
   auto_disable_missing: true,
+  disable_on_empty_list: false,
+  notify_email: false,
   last_synced_at: "2026-10-23T08:00:00Z",
   result: "ok",
   models_checked_at: "2026-10-23T08:00:00Z",
@@ -84,6 +88,8 @@ it("shows the failure class of the last sync and when nothing was read yet", asy
   setup({
     model_sync: "off",
     auto_disable_missing: false,
+    disable_on_empty_list: false,
+    notify_email: false,
     last_synced_at: "2026-10-23T08:00:00Z",
     result: "gateway_unavailable",
     truncated: false,

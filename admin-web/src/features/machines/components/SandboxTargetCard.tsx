@@ -9,6 +9,7 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Spinner } from "~/components/ui/spinner";
 import { machineKeys, tenantHeaders } from "~/features/machines/api";
 import { EgressModeEditor } from "~/features/machines/components/EgressModeEditor";
+import { PlatformEntryMigrationEditor } from "~/features/machines/components/PlatformEntryMigrationEditor";
 import {
   type PlatformEntry,
   PlatformEntryField,
@@ -145,7 +146,15 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
           targetId={target.id}
           current={sb.platform_entry}
           relayAvailable={sb.relay_available}
+          relaySelectable={sb.relay_selectable}
+          editable={sb.platform_entry_editable}
           onOtherEntry={sb.instances_on_other_entry}
+        />
+        <PlatformEntryMigrationEditor
+          key={`migration:${sb.platform_entry_migration}`}
+          tenant={tenant}
+          targetId={target.id}
+          current={sb.platform_entry_migration}
         />
         <EgressModeEditor
           key={sb.egress_mode}
@@ -191,6 +200,8 @@ type PlatformEntryEditorProps = {
   targetId: string;
   current: PlatformEntry;
   relayAvailable: boolean;
+  relaySelectable: boolean;
+  editable: boolean;
   onOtherEntry: number;
 };
 
@@ -202,6 +213,8 @@ export function PlatformEntryEditor({
   targetId,
   current,
   relayAvailable,
+  relaySelectable,
+  editable,
   onOtherEntry,
 }: PlatformEntryEditorProps) {
   const { t } = useTranslation(["machines", "common"]);
@@ -221,6 +234,8 @@ export function PlatformEntryEditor({
       <PlatformEntryField
         value={entry}
         relayAvailable={relayAvailable}
+        relaySelectable={relaySelectable}
+        locked={!editable}
         onChange={setEntry}
         disabled={save.isPending}
       />

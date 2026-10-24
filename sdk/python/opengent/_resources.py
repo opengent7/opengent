@@ -216,6 +216,9 @@ from ._gen.models.registration_token import RegistrationToken
 from ._gen.models.registry_token import RegistryToken
 from ._gen.models.reject_custom_image_revision_request import RejectCustomImageRevisionRequest
 from ._gen.models.reject_signup_request_body import RejectSignupRequestBody
+from ._gen.models.relay_cert_renewal import RelayCertRenewal
+from ._gen.models.relay_cert_renewal_list import RelayCertRenewalList
+from ._gen.models.relay_settings import RelaySettings
 from ._gen.models.render_custom_image_spec_request import RenderCustomImageSpecRequest
 from ._gen.models.render_custom_image_spec_result import RenderCustomImageSpecResult
 from ._gen.models.restore_instance_request import RestoreInstanceRequest
@@ -1066,6 +1069,10 @@ from ._gen.api.model_virtual_keys.rotate_my_model_key import (
     asyncio_detailed as _rotate_my_model_key_async,
 )
 from ._gen.api.plans.list_plans import sync_detailed as _list_plans_sync, asyncio_detailed as _list_plans_async
+from ._gen.api.platform.approve_relay_cert_renewal import (
+    sync_detailed as _approve_relay_cert_renewal_sync,
+    asyncio_detailed as _approve_relay_cert_renewal_async,
+)
 from ._gen.api.platform.approve_signup_request import (
     sync_detailed as _approve_signup_request_sync,
     asyncio_detailed as _approve_signup_request_async,
@@ -1081,6 +1088,10 @@ from ._gen.api.platform.enter_tenant_view import (
 from ._gen.api.platform.get_image_build_settings import (
     sync_detailed as _get_image_build_settings_sync,
     asyncio_detailed as _get_image_build_settings_async,
+)
+from ._gen.api.platform.get_relay_settings import (
+    sync_detailed as _get_relay_settings_sync,
+    asyncio_detailed as _get_relay_settings_async,
 )
 from ._gen.api.platform.get_system_settings import (
     sync_detailed as _get_system_settings_sync,
@@ -1098,9 +1109,17 @@ from ._gen.api.platform.list_platform_users import (
     sync_detailed as _list_platform_users_sync,
     asyncio_detailed as _list_platform_users_async,
 )
+from ._gen.api.platform.list_relay_cert_renewals import (
+    sync_detailed as _list_relay_cert_renewals_sync,
+    asyncio_detailed as _list_relay_cert_renewals_async,
+)
 from ._gen.api.platform.list_signup_requests import (
     sync_detailed as _list_signup_requests_sync,
     asyncio_detailed as _list_signup_requests_async,
+)
+from ._gen.api.platform.reject_relay_cert_renewal import (
+    sync_detailed as _reject_relay_cert_renewal_sync,
+    asyncio_detailed as _reject_relay_cert_renewal_async,
 )
 from ._gen.api.platform.reject_signup_request import (
     sync_detailed as _reject_signup_request_sync,
@@ -1109,6 +1128,10 @@ from ._gen.api.platform.reject_signup_request import (
 from ._gen.api.platform.update_image_build_settings import (
     sync_detailed as _update_image_build_settings_sync,
     asyncio_detailed as _update_image_build_settings_async,
+)
+from ._gen.api.platform.update_relay_settings import (
+    sync_detailed as _update_relay_settings_sync,
+    asyncio_detailed as _update_relay_settings_async,
 )
 from ._gen.api.platform.update_system_settings import (
     sync_detailed as _update_system_settings_sync,
@@ -3759,6 +3782,12 @@ class PlatformResource:
     def __init__(self, c: Client) -> None:
         self._c = c
 
+    def approve_relay_cert_renewal(
+        self, renewal: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RelayCertRenewal:
+        """approveRelayCertRenewal（POST /platform/relay-cert-renewals/{renewal}:approve）。"""
+        return _ok(_approve_relay_cert_renewal_sync(renewal, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
     def approve_signup_request(
         self, signup_request: str, *, idempotency_key: Union[Unset, str] = UNSET
     ) -> SignupRequestRecord:
@@ -3776,6 +3805,10 @@ class PlatformResource:
     def get_image_build_settings(self) -> ImageBuildSettings:
         """getImageBuildSettings（GET /platform/image-build-settings）。"""
         return _ok(_get_image_build_settings_sync(client=self._c._raw))  # type: ignore[return-value]
+
+    def get_relay_settings(self) -> RelaySettings:
+        """getRelaySettings（GET /platform/relay-settings）。"""
+        return _ok(_get_relay_settings_sync(client=self._c._raw))  # type: ignore[return-value]
 
     def get_system_settings(self) -> SystemSettings:
         """getSystemSettings（GET /settings）。"""
@@ -3817,6 +3850,20 @@ class PlatformResource:
             )
         )  # type: ignore[return-value]
 
+    def list_relay_cert_renewals(
+        self,
+        *,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+        open_only: Union[Unset, bool] = UNSET,
+    ) -> RelayCertRenewalList:
+        """listRelayCertRenewals（GET /platform/relay-cert-renewals）。"""
+        return _ok(
+            _list_relay_cert_renewals_sync(
+                client=self._c._raw, page_size=page_size, page_token=page_token, open_only=open_only
+            )
+        )  # type: ignore[return-value]
+
     def list_signup_requests(
         self,
         *,
@@ -3835,6 +3882,12 @@ class PlatformResource:
         """listPlatformUsers（GET /platform/users）。"""
         return _ok(_list_platform_users_sync(client=self._c._raw, q=q, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
 
+    def reject_relay_cert_renewal(
+        self, renewal: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RelayCertRenewal:
+        """rejectRelayCertRenewal（POST /platform/relay-cert-renewals/{renewal}:reject）。"""
+        return _ok(_reject_relay_cert_renewal_sync(renewal, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
     def reject_signup_request(
         self, signup_request: str, *, body: RejectSignupRequestBody, idempotency_key: Union[Unset, str] = UNSET
     ) -> SignupRequestRecord:
@@ -3848,6 +3901,12 @@ class PlatformResource:
     ) -> ImageBuildSettings:
         """updateImageBuildSettings（PUT /platform/image-build-settings）。"""
         return _ok(_update_image_build_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def update_relay_settings(
+        self, *, body: RelaySettings, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RelaySettings:
+        """updateRelaySettings（PUT /platform/relay-settings）。"""
+        return _ok(_update_relay_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def update_system_settings(
         self, *, body: SystemSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
@@ -7137,6 +7196,14 @@ class AsyncPlatformResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def approve_relay_cert_renewal(
+        self, renewal: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RelayCertRenewal:
+        """approveRelayCertRenewal（POST /platform/relay-cert-renewals/{renewal}:approve）。"""
+        return _ok(
+            await _approve_relay_cert_renewal_async(renewal, client=self._c._raw, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
     async def approve_signup_request(
         self, signup_request: str, *, idempotency_key: Union[Unset, str] = UNSET
     ) -> SignupRequestRecord:
@@ -7160,6 +7227,10 @@ class AsyncPlatformResource:
     async def get_image_build_settings(self) -> ImageBuildSettings:
         """getImageBuildSettings（GET /platform/image-build-settings）。"""
         return _ok(await _get_image_build_settings_async(client=self._c._raw))  # type: ignore[return-value]
+
+    async def get_relay_settings(self) -> RelaySettings:
+        """getRelaySettings（GET /platform/relay-settings）。"""
+        return _ok(await _get_relay_settings_async(client=self._c._raw))  # type: ignore[return-value]
 
     async def get_system_settings(self) -> SystemSettings:
         """getSystemSettings（GET /settings）。"""
@@ -7201,6 +7272,20 @@ class AsyncPlatformResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_relay_cert_renewals(
+        self,
+        *,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+        open_only: Union[Unset, bool] = UNSET,
+    ) -> RelayCertRenewalList:
+        """listRelayCertRenewals（GET /platform/relay-cert-renewals）。"""
+        return _ok(
+            await _list_relay_cert_renewals_async(
+                client=self._c._raw, page_size=page_size, page_token=page_token, open_only=open_only
+            )
+        )  # type: ignore[return-value]
+
     async def list_signup_requests(
         self,
         *,
@@ -7223,6 +7308,14 @@ class AsyncPlatformResource:
             await _list_platform_users_async(client=self._c._raw, q=q, page_size=page_size, page_token=page_token)
         )  # type: ignore[return-value]
 
+    async def reject_relay_cert_renewal(
+        self, renewal: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RelayCertRenewal:
+        """rejectRelayCertRenewal（POST /platform/relay-cert-renewals/{renewal}:reject）。"""
+        return _ok(
+            await _reject_relay_cert_renewal_async(renewal, client=self._c._raw, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
     async def reject_signup_request(
         self, signup_request: str, *, body: RejectSignupRequestBody, idempotency_key: Union[Unset, str] = UNSET
     ) -> SignupRequestRecord:
@@ -7240,6 +7333,12 @@ class AsyncPlatformResource:
         return _ok(
             await _update_image_build_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
+
+    async def update_relay_settings(
+        self, *, body: RelaySettings, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RelaySettings:
+        """updateRelaySettings（PUT /platform/relay-settings）。"""
+        return _ok(await _update_relay_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def update_system_settings(
         self, *, body: SystemSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
@@ -8520,6 +8619,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateSystemSettings": ("PUT", "/settings"),
     "getImageBuildSettings": ("GET", "/platform/image-build-settings"),
     "updateImageBuildSettings": ("PUT", "/platform/image-build-settings"),
+    "getRelaySettings": ("GET", "/platform/relay-settings"),
+    "updateRelaySettings": ("PUT", "/platform/relay-settings"),
+    "listRelayCertRenewals": ("GET", "/platform/relay-cert-renewals"),
+    "approveRelayCertRenewal": ("POST", "/platform/relay-cert-renewals/{renewal}:approve"),
+    "rejectRelayCertRenewal": ("POST", "/platform/relay-cert-renewals/{renewal}:reject"),
     "listPlatformImageBuilds": ("GET", "/platform/image-builds"),
     "getPublicBranding": ("GET", "/branding"),
     "streamEvents": ("GET", "/events/stream"),

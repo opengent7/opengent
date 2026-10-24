@@ -68,6 +68,8 @@ type SandboxTarget struct {
 	EgressPolicy string
 	// PlatformEntry 是实例访问平台的入口（PlatformEntryDirect / PlatformEntryRelay，空视为前者；D-080）。
 	PlatformEntry string
+	// PlatformEntryMigration 是修改入口后已有实例的处理（PlatformEntryKeepUntilRebuild / PlatformEntryRebuildOnNextWake，空视为前者）。
+	PlatformEntryMigration string
 	// Options 是按驱动校验的非机密选项（ValidateSandboxOptions；M7-1）。
 	Options map[string]string
 }
@@ -234,6 +236,9 @@ func (t SandboxTarget) Validate() error {
 		}
 	default:
 		return ErrInvalidEgressPolicy
+	}
+	if err := ValidatePlatformEntryMigration(t.PlatformEntryMigration); err != nil {
+		return err
 	}
 	return ValidatePlatformEntry(t.PlatformEntry)
 }

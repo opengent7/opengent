@@ -497,6 +497,71 @@ func TestConnectorRenewsRelayCertificate(t *testing.T) {
 	}
 }
 
+// TestConnectorRenewalAwaitsApproval 覆盖确认事项 49 的人工确认模式：AuthorizeRenewal 返回 ErrRenewalAwaitingApproval 时不签发、
+// 不写审计，中继继续使用当前证书（错误信息说明等待批准），指标记 awaiting_approval；批准后同一请求签发；授权本身失败时也不签发。
+func TestConnectorRenewalAwaitsApproval(t *testing.T) {
+	h := newHarness(t, harnessOpts{certTTL: 2 * time.Minute})
+	leaf := h.certs.Leaf()
+	csr, err := h.certs.CSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		approved bool
+		requests []RenewalRequest
+		issued   int
+	)
+	c, err := NewConnector(ConnectorConfig{
+		CA: h.ca, Peers: []Peer{h.peer()},
+		AuthorizeRenewal: func(_ context.Context, r RenewalRequest) error {
+			requests = append(requests, r)
+			if !approved {
+				return ErrRenewalAwaitingApproval
+			}
+			return nil
+		},
+		OnRenewed: func(context.Context, CertificateIssued) error { issued++; return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.DiscardHandler)
+	sess := &connectorSession{peer: h.peer(), leaf: func() *x509.Certificate { return leaf }}
+	r := c.renew(context.Background(), sess, csr, log)
+	if r.GetError() != ErrRenewalAwaitingApproval.Error() || len(r.GetCertificateDer()) != 0 || issued != 0 {
+		t.Fatalf("pending approval must not issue: %v, issued %d", r, issued)
+	}
+	if len(requests) != 1 || requests[0].Name != "hk-1" || requests[0].SPKISHA256 != pki.SPKIFingerprint(leaf) ||
+		!requests[0].CurrentNotAfter.Equal(leaf.NotAfter) {
+		t.Fatalf("renewal request passed to the authorizer: %+v", requests)
+	}
+	if got := testutil.ToFloat64(c.metrics.renewals.WithLabelValues("hk-1", renewalAwaiting)); got != 1 {
+		t.Fatalf("awaiting_approval metric: %v", got)
+	}
+	// 等待批准不占用续期频率限制：批准后立即签发。
+	approved = true
+	r = c.renew(context.Background(), sess, csr, log)
+	if r.GetError() != "" || len(r.GetCertificateDer()) == 0 || issued != 1 {
+		t.Fatalf("approved renewal: %v, issued %d", r.GetError(), issued)
+	}
+	if got := testutil.ToFloat64(c.metrics.renewals.WithLabelValues("hk-1", renewalIssued)); got != 1 {
+		t.Fatalf("issued metric: %v", got)
+	}
+	if got := testutil.ToFloat64(c.metrics.certExpiry.WithLabelValues("hk-1")); got <= 0 {
+		t.Fatalf("certificate expiry gauge: %v", got)
+	}
+
+	failing, err := NewConnector(ConnectorConfig{CA: h.ca, Peers: []Peer{h.peer()}, AuthorizeRenewal: func(context.Context, RenewalRequest) error {
+		return errors.New("db down")
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := failing.renew(context.Background(), sess, csr, log); r.GetError() == "" || len(r.GetCertificateDer()) != 0 {
+		t.Fatal("a renewal that cannot be authorized must not be issued")
+	}
+}
+
 // fakeRelay 是只用于测试连接器边界情况的中继：控制流由测试直接驱动，记录 OpenData 的第一帧与 Drain。
 type fakeRelay struct {
 	relayv1.UnimplementedRelayServiceServer

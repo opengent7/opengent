@@ -29,6 +29,12 @@ export const STATUS_STYLES = {
     rejected: { tone: "error", icon: CircleXIcon },
     expired: { tone: "neutral", icon: CircleMinusIcon },
   },
+  relayRenewal: {
+    pending: { tone: "warning", icon: CircleDashedIcon },
+    approved: { tone: "info", icon: CircleCheckIcon },
+    rejected: { tone: "neutral", icon: CircleXIcon },
+    issued: { tone: "success", icon: CircleCheckIcon },
+  },
   verification: {
     none: { tone: "neutral", icon: CircleDashedIcon },
     pending: { tone: "info", icon: CircleDashedIcon },

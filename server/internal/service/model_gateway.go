@@ -321,6 +321,9 @@ type GatewayProviderInput struct {
 	// ModelSync 与 AutoDisableMissing 是模型目录的定期同步与"上游已下线自动停用"。
 	ModelSync          *string
 	AutoDisableMissing *bool
+	// DisableOnEmptyList 与 NotifyEmail 细化自动停用（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
+	DisableOnEmptyList *bool
+	NotifyEmail        *bool
 }
 
 func validKeys(in GatewayProviderInput) error {
@@ -424,6 +427,10 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	modelSync := domain.ModelSyncOff
 	assign(&modelSync, in.ModelSync)
 	autoDisable := in.AutoDisableMissing != nil && *in.AutoDisableMissing
+	syncOpts, field, err := domain.ResolveModelSyncOptions(autoDisable, domain.ModelSyncOptions{}, in.DisableOnEmptyList, in.NotifyEmail, s.notifier.MailEnabled())
+	if err != nil {
+		return nil, invalidArgument(field, err)
+	}
 	var out *GatewayProvider
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		if err := checkGatewayPlugin(ctx, q, tenantID, spec.PluginKey); err != nil {
@@ -465,6 +472,11 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		if err != nil {
 			return err
 		}
+		if syncOpts != (domain.ModelSyncOptions{}) {
+			if p, err = setModelSyncOptions(ctx, q, tenantID, id, syncOpts); err != nil {
+				return err
+			}
+		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id,
 			Params: map[string]any{
@@ -473,6 +485,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				"management_base_url": spec.ManagementBaseURL, "external_scope_ref": spec.ExternalScopeRef, "status": status,
 				"allowed_project_ids": allowed, "inference_key_set": inferenceSecret.Valid, "management_key_set": managementSecret.Valid,
 				"model_sync": modelSync, "auto_disable_missing": autoDisable,
+				"disable_on_empty_list": syncOpts.DisableOnEmptyList, "notify_email": syncOpts.NotifyEmail,
 			},
 		}); err != nil {
 			return err
@@ -545,6 +558,17 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		if autoDisable != cur.AutoDisableMissing {
 			changed["auto_disable_missing"] = autoDisable
 		}
+		curOpts := domain.ModelSyncOptions{DisableOnEmptyList: cur.DisableOnEmptyList, NotifyEmail: cur.NotifyEmail}
+		syncOpts, field, err := domain.ResolveModelSyncOptions(autoDisable, curOpts, in.DisableOnEmptyList, in.NotifyEmail, s.notifier.MailEnabled())
+		if err != nil {
+			return invalidArgument(field, err)
+		}
+		if syncOpts.DisableOnEmptyList != curOpts.DisableOnEmptyList {
+			changed["disable_on_empty_list"] = syncOpts.DisableOnEmptyList
+		}
+		if syncOpts.NotifyEmail != curOpts.NotifyEmail {
+			changed["notify_email"] = syncOpts.NotifyEmail
+		}
 		for k, v := range map[string][2]string{
 			"name": {cur.Name, spec.Name}, "conversion": {cur.Conversion, spec.Conversion}, "upstream_base_url": {cur.UpstreamBaseUrl, spec.UpstreamBaseURL},
 			"backend_version": {cur.BackendVersion, spec.BackendVersion}, "inference_base_url": {cur.InferenceBaseUrl, spec.InferenceBaseURL},
@@ -595,6 +619,11 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		}
 		if err := s.deleteGatewaySecrets(ctx, q, tenantID, orphan); err != nil {
 			return err
+		}
+		if syncOpts != curOpts {
+			if p, err = setModelSyncOptions(ctx, q, tenantID, id, syncOpts); err != nil {
+				return err
+			}
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: changed,

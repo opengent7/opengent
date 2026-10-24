@@ -89,6 +89,10 @@ type PlatformService interface {
 	UpdateSettings(ctx context.Context, in service.SystemSettingsUpdate) (*service.SystemSettings, error)
 	GetImageBuildSettings(ctx context.Context) (domain.ImageBuildSettings, error)
 	UpdateImageBuildSettings(ctx context.Context, in domain.ImageBuildSettings) (domain.ImageBuildSettings, error)
+	GetRelaySettings(ctx context.Context) (service.RelaySettingsView, error)
+	UpdateRelaySettings(ctx context.Context, in domain.RelaySettings) (service.RelaySettingsView, error)
+	ListRelayCertRenewals(ctx context.Context, openOnly bool, pageSize int, pageToken string) (*service.RelayCertRenewalPage, error)
+	DecideRelayCertRenewal(ctx context.Context, id string, approve bool) (sqlc.RelayCertRenewal, error)
 	PublicBranding(ctx context.Context) (domain.Branding, string, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
 	UpdatePlan(ctx context.Context, planID string, in service.PlanUpdate) (sqlc.Plan, error)
@@ -198,6 +202,8 @@ type TargetService interface {
 	ListSandboxDrivers(ctx context.Context) ([]service.SandboxDriverView, error)
 	// RelayAvailable 报告沙箱目标能否选择公网中继入口（D-080）。
 	RelayAvailable() bool
+	// RelaySelectable 报告当前调用者能否选择公网中继入口（中继设置 platform_entry_chooser）。
+	RelaySelectable(ctx context.Context) (bool, error)
 	SetSandboxCredential(ctx context.Context, targetID, apiKey string) (*service.SandboxCredentialView, error)
 	GetSandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
 	VerifySandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)

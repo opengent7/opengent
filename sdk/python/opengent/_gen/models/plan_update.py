@@ -36,6 +36,7 @@ class PlanUpdate:
             max_projects (Union[Unset, int]): 项目数上限；0 表示不限
             allow_saas_sandbox (Union[Unset, bool]):
             self_service (Union[Unset, bool]):
+            allow_relay (Union[Unset, bool]):
      """
 
     name: Union[Unset, str] = UNSET
@@ -43,6 +44,7 @@ class PlanUpdate:
     max_projects: Union[Unset, int] = UNSET
     allow_saas_sandbox: Union[Unset, bool] = UNSET
     self_service: Union[Unset, bool] = UNSET
+    allow_relay: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -63,6 +65,8 @@ class PlanUpdate:
 
         self_service = self.self_service
 
+        allow_relay = self.allow_relay
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -78,6 +82,8 @@ class PlanUpdate:
             field_dict["allow_saas_sandbox"] = allow_saas_sandbox
         if self_service is not UNSET:
             field_dict["self_service"] = self_service
+        if allow_relay is not UNSET:
+            field_dict["allow_relay"] = allow_relay
 
         return field_dict
 
@@ -105,12 +111,15 @@ class PlanUpdate:
 
         self_service = d.pop("self_service", UNSET)
 
+        allow_relay = d.pop("allow_relay", UNSET)
+
         plan_update = cls(
             name=name,
             default_quotas=default_quotas,
             max_projects=max_projects,
             allow_saas_sandbox=allow_saas_sandbox,
             self_service=self_service,
+            allow_relay=allow_relay,
         )
 
 

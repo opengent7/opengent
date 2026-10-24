@@ -116,9 +116,14 @@ def sync_detailed(
     """ 修改机器
 
      租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为
-    `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform`
-    需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）
-    。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+    `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置
+    `platform_entry_chooser=super_admin_only`
+    时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan`
+    时套餐不允许中继的租户不能改为
+    `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration`
+    同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
+    ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVAL
+    ID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -161,9 +166,14 @@ def sync(
     """ 修改机器
 
      租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为
-    `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform`
-    需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）
-    。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+    `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置
+    `platform_entry_chooser=super_admin_only`
+    时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan`
+    时套餐不允许中继的租户不能改为
+    `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration`
+    同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
+    ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVAL
+    ID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -201,9 +211,14 @@ async def asyncio_detailed(
     """ 修改机器
 
      租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为
-    `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform`
-    需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）
-    。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+    `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置
+    `platform_entry_chooser=super_admin_only`
+    时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan`
+    时套餐不允许中继的租户不能改为
+    `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration`
+    同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
+    ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVAL
+    ID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -246,9 +261,14 @@ async def asyncio(
     """ 修改机器
 
      租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为
-    `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform`
-    需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）
-    。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+    `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置
+    `platform_entry_chooser=super_admin_only`
+    时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan`
+    时套餐不允许中继的租户不能改为
+    `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration`
+    同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
+    ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVAL
+    ID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.

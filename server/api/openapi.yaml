@@ -4990,7 +4990,8 @@ paths:
         租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
         安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
         按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-        （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+        （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+        `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
         错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -5080,7 +5081,7 @@ paths:
       operationId: updateTarget
       tags: [targets]
       summary: 修改机器
-      description: "租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。"
+      description: "租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。"
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -5353,6 +5354,7 @@ paths:
                       max_memory_bytes: 0
                       max_disk_bytes: 0
                 relay_available: false
+                relay_selectable: false
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -7391,6 +7393,8 @@ paths:
                     allowed_project_ids: []
                     model_sync: "off"
                     auto_disable_missing: false
+                    disable_on_empty_list: false
+                    notify_email: false
                     created_at: "2026-10-21T08:00:00Z"
                     updated_at: "2026-10-21T08:00:00Z"
         "400":
@@ -7452,6 +7456,8 @@ paths:
                 allowed_project_ids: []
                 model_sync: "off"
                 auto_disable_missing: false
+                disable_on_empty_list: false
+                notify_email: false
                 created_at: "2026-10-21T08:00:00Z"
                 updated_at: "2026-10-21T08:00:00Z"
         "400":
@@ -7501,6 +7507,8 @@ paths:
                 allowed_project_ids: []
                 model_sync: "off"
                 auto_disable_missing: false
+                disable_on_empty_list: false
+                notify_email: false
                 created_at: "2026-10-21T08:00:00Z"
                 updated_at: "2026-10-21T08:00:00Z"
         "401":
@@ -7556,6 +7564,8 @@ paths:
                 allowed_project_ids: []
                 model_sync: "off"
                 auto_disable_missing: false
+                disable_on_empty_list: false
+                notify_email: false
                 created_at: "2026-10-21T08:00:00Z"
                 updated_at: "2026-10-21T09:00:00Z"
         "400":
@@ -7679,7 +7689,8 @@ paths:
         定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
         目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
         已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
-        `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+        `autoDisableModelCatalogEntry` 并给租户管理员发站内通知（连接开启 `notify_email` 时另发邮件）。上游列表被截断（多于 500 个）时始终不自动停用；
+        为空时只有连接开启 `disable_on_empty_list` 才停用（`auto_disable_skipped`）。
         上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
         `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
         `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
@@ -7695,6 +7706,8 @@ paths:
               example:
                 model_sync: "on"
                 auto_disable_missing: true
+                disable_on_empty_list: false
+                notify_email: false
                 last_synced_at: "2026-10-23T08:00:00Z"
                 result: ok
                 models_checked_at: "2026-10-23T08:00:00Z"
@@ -7737,6 +7750,8 @@ paths:
               example:
                 model_sync: "on"
                 auto_disable_missing: false
+                disable_on_empty_list: false
+                notify_email: false
                 last_synced_at: "2026-10-23T08:00:00Z"
                 result: timeout
                 models_checked_at: "2026-10-23T02:00:00Z"
@@ -11623,6 +11638,179 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /platform/relay-settings:
+    get:
+      operationId: getRelaySettings
+      tags: [platform]
+      summary: 公网中继设置
+      description: |
+        超级管理员：公网中继（D-080）的平台开关（产品负责人 2026-10-24，确认事项 34/53、49）。`platform_entry_chooser` 决定谁可以为沙箱
+        目标选择平台入口：`tenant_admin`（默认，租户管理员）、`super_admin_only`（只有超级管理员可以修改入口）、`by_plan`（套餐
+        `allow_relay` 为 true 的租户的管理员可以选择中继，改回直连始终允许）。`cert_renewal` 决定中继证书的在线续期：`auto`（默认，
+        由收到续期请求的 Gateway 签发并写审计）、`manual`（登记续期申请，超级管理员在 `listRelayCertRenewals` 中批准后，中继下一次
+        请求时签发；批准前中继继续使用当前证书）。`relay_available` 只读，表示部署是否配置了中继地址（`tunnel.relay_entry`）。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 中继设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelaySettings"
+              example:
+                platform_entry_chooser: tenant_admin
+                cert_renewal: auto
+                relay_available: true
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updateRelaySettings
+      tags: [platform]
+      summary: 修改公网中继设置
+      description: |
+        超级管理员，整体替换并写审计 `updateRelaySettings`。修改 `platform_entry_chooser` 不影响已选择中继的目标与已有实例，只约束之后的
+        修改；改为 `auto` 时已批准或待确认的申请在下一次续期时一并结束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RelaySettings"
+            example:
+              platform_entry_chooser: by_plan
+              cert_renewal: manual
+      responses:
+        "200":
+          description: 修改后的中继设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelaySettings"
+              example:
+                platform_entry_chooser: by_plan
+                cert_renewal: manual
+                relay_available: true
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /platform/relay-cert-renewals:
+    get:
+      operationId: listRelayCertRenewals
+      tags: [platform]
+      summary: 中继证书续期申请
+      description: |
+        超级管理员：`cert_renewal=manual` 时 Gateway 登记的中继证书续期申请（新的在前）。每个中继同时只有一条未结束的申请
+        （`pending` / `approved`）；中继每小时重新请求一次，`request_count` 与 `last_requested_at` 随之更新。`current_not_after` 是中继
+        当前证书的到期时间，剩余不到 14 天时界面突出显示（运维另按 `opengent_relay_cert_expiry_seconds` 告警）。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（分页令牌无效）。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+        - name: open_only
+          in: query
+          required: false
+          description: 只列出未结束的申请（`pending` / `approved`）
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: 续期申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelayCertRenewalList"
+              example:
+                items:
+                  - id: rcr_01hzx3k9q8w2e4r6t8y0u2i4o6
+                    relay_name: relay-1
+                    spki_sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                    status: pending
+                    current_not_after: "2026-11-20T08:00:00Z"
+                    request_count: 3
+                    last_requested_at: "2026-10-24T10:00:00Z"
+                    requested_by: gateway:opengent-gateway-0
+                    issued_serial: ""
+                    created_at: "2026-10-24T08:00:00Z"
+                    updated_at: "2026-10-24T10:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /platform/relay-cert-renewals/{renewal}:approve:
+    parameters:
+      - name: renewal
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: approveRelayCertRenewal
+      tags: [platform]
+      summary: 批准中继证书续期
+      description: |
+        超级管理员，写审计 `approveRelayCertRenewal`。中继下一次请求续期时（每小时，或连接器重连时）由 Gateway 签发，签发后申请变为
+        `issued`。只能批准 `pending` 的申请（否则 `INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 已批准
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelayCertRenewal"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /platform/relay-cert-renewals/{renewal}:reject:
+    parameters:
+      - name: renewal
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: rejectRelayCertRenewal
+      tags: [platform]
+      summary: 驳回中继证书续期
+      description: |
+        超级管理员，写审计 `rejectRelayCertRenewal`。中继仍会每小时请求，之后登记为新的申请；要永久停用中继，从 Gateway 的
+        `relay.peers` 中移除它。只能驳回 `pending` 的申请。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 已驳回
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelayCertRenewal"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /platform/image-builds:
     get:
       operationId: listPlatformImageBuilds
@@ -15143,6 +15331,9 @@ components:
         self_service:
           type: boolean
           description: 租户管理员可以自行切换到本套餐（需求文档 §6.8.4，M5 T4；不涉及计费）
+        allow_relay:
+          type: boolean
+          description: 本套餐的租户管理员可以为沙箱目标选择公网中继（只在中继设置 `platform_entry_chooser=by_plan` 时生效，默认关闭）
 
     PlanUpdate:
       type: object
@@ -15160,6 +15351,8 @@ components:
         allow_saas_sandbox:
           type: boolean
         self_service:
+          type: boolean
+        allow_relay:
           type: boolean
 
     PlatformProject:
@@ -16434,6 +16627,8 @@ components:
           description: "只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http"
         platform_entry:
           $ref: "#/components/schemas/SandboxPlatformEntry"
+        platform_entry_migration:
+          $ref: "#/components/schemas/SandboxPlatformEntryMigration"
         options:
           $ref: "#/components/schemas/SandboxTargetOptions"
 
@@ -16522,9 +16717,15 @@ components:
       default: direct
       description: "实例访问平台（注册服务、Tunnel Hub、凭据代换端点）的入口（D-080）。`direct`（默认）：平台公布的地址（`tunnel.*_public_addr`）。`relay`：部署配置的公网中继地址（`tunnel.relay_entry`），用于平台不能对公网开放、而沙箱平台（例如 E2B 云）只允许访问公网地址时；部署未配置中继时返回 `INVALID_STATE`（`details.reason=relay_not_configured`）。只影响之后新建的沙箱，已有实例在重建前沿用原入口"
 
+    SandboxPlatformEntryMigration:
+      type: string
+      enum: [keep_until_rebuild, rebuild_on_next_wake]
+      default: keep_until_rebuild
+      description: "修改平台入口后已有实例的处理（确认事项 54）。`keep_until_rebuild`（默认）：已有实例在重建前沿用原入口。`rebuild_on_next_wake`：使用另一个入口的实例下一次启动或唤醒时自动改为重建（先做重建前快照，数据从快照恢复，与手动 `:rebuild` 相同），新沙箱使用目标当前的入口；没有配置快照存储、或实例有未完成的恢复时按原入口启动并记录实例警告 `platform_entry_rebuild_skipped`"
+
     SandboxTargetConfig:
       type: object
-      required: [driver, hosting, endpoint, region, data_processor, max_concurrency, running_instances, key_last4, egress_policy, platform_entry, relay_available, instances_on_other_entry, options, capabilities, limits, egress_mode, egress_modes, egress_pending]
+      required: [driver, hosting, endpoint, region, data_processor, max_concurrency, running_instances, key_last4, egress_policy, platform_entry, relay_available, instances_on_other_entry, options, capabilities, limits, egress_mode, egress_modes, egress_pending, platform_entry_migration, platform_entry_editable, relay_selectable]
       properties:
         egress_mode:
           $ref: "#/components/schemas/SandboxEgressMode"
@@ -16579,6 +16780,14 @@ components:
         instances_on_other_entry:
           type: integer
           description: 仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）
+        platform_entry_migration:
+          $ref: "#/components/schemas/SandboxPlatformEntryMigration"
+        platform_entry_editable:
+          type: boolean
+          description: 当前调用者能否修改 `platform_entry`（中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以）
+        relay_selectable:
+          type: boolean
+          description: 当前调用者能否选择 `relay`：部署配置了中继，且按 `platform_entry_chooser` 有权选择（`by_plan` 时要求套餐 `allow_relay`）
         templates:
           type: array
           description: 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建
@@ -16679,7 +16888,7 @@ components:
 
     SandboxDriverList:
       type: object
-      required: [items, relay_available]
+      required: [items, relay_available, relay_selectable]
       properties:
         items:
           type: array
@@ -16688,6 +16897,9 @@ components:
         relay_available:
           type: boolean
           description: 部署是否配置了公网中继地址（`tunnel.relay_entry`），即沙箱目标能否选择 `platform_entry=relay`
+        relay_selectable:
+          type: boolean
+          description: 当前调用者能否选择 `platform_entry=relay`（部署配置了中继，且中继设置 `platform_entry_chooser` 允许，见 `getRelaySettings`）
 
     EgressTranslation:
       type: object
@@ -16874,6 +17086,8 @@ components:
             type: string
         platform_entry:
           $ref: "#/components/schemas/SandboxPlatformEntry"
+        platform_entry_migration:
+          $ref: "#/components/schemas/SandboxPlatformEntryMigration"
         egress_mode:
           $ref: "#/components/schemas/SandboxEgressMode"
         acknowledge_egress_losses:
@@ -18584,7 +18798,7 @@ components:
       description: 模型网关的自有供应商配置或外部模型网关连接（plan-model-gateway-plugins.md §5.1）。凭据只返回末 4 位。
       required: [id, plugin_key, provider_kind, plugin_version, name, conversion, upstream_provider, upstream_base_url, backend_version,
         inference_base_url, inference_key_last4, management_base_url, management_key_last4, external_scope_ref, status,
-        allowed_project_ids, model_sync, auto_disable_missing, created_at, updated_at]
+        allowed_project_ids, model_sync, auto_disable_missing, disable_on_empty_list, notify_email, created_at, updated_at]
       properties:
         id:
           type: string
@@ -18646,6 +18860,14 @@ components:
           type: boolean
           default: false
           description: 同步时把上游已没有的模型对应的目录条目自动停用（上游重新出现时不自动启用）
+        disable_on_empty_list:
+          type: boolean
+          default: false
+          description: 上游列表为空时也按 `auto_disable_missing` 停用全部启用的条目（默认否：空列表更可能是后端分组 / 令牌配置错误）。列表被截断（多于 500 个）时始终不停用，不可配置
+        notify_email:
+          type: boolean
+          default: false
+          description: 自动停用时另给租户管理员发邮件（默认否；站内通知始终发送）
         last_synced_at:
           type: string
           format: date-time
@@ -18934,12 +19156,16 @@ components:
     ModelGatewayModelSync:
       type: object
       description: 连接的模型同步状态或一次同步的结果（不含上游原始响应、地址与凭据）。
-      required: [model_sync, auto_disable_missing, truncated, addable]
+      required: [model_sync, auto_disable_missing, disable_on_empty_list, notify_email, truncated, addable]
       properties:
         model_sync:
           type: string
           enum: ["off", "on"]
         auto_disable_missing:
+          type: boolean
+        disable_on_empty_list:
+          type: boolean
+        notify_email:
           type: boolean
         last_synced_at:
           type: string
@@ -19047,6 +19273,12 @@ components:
         auto_disable_missing:
           type: boolean
           description: 同步时自动停用上游已没有的模型对应的目录条目
+        disable_on_empty_list:
+          type: boolean
+          description: 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
+        notify_email:
+          type: boolean
+          description: 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
     UpdateModelGatewayProviderRequest:
       type: object
       properties:
@@ -19094,6 +19326,12 @@ components:
         auto_disable_missing:
           type: boolean
           description: 同步时自动停用上游已没有的模型对应的目录条目
+        disable_on_empty_list:
+          type: boolean
+          description: 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
+        notify_email:
+          type: boolean
+          description: 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
     ModelGatewayAccount:
       type: object
       required: [id, provider_id, account_label, auth_kind, status, credential_last4, external_account_ref, limits, created_at, updated_at]
@@ -20841,6 +21079,79 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PlatformImageBuild"
+        next_page_token:
+          type: string
+    RelaySettings:
+      type: object
+      description: 公网中继的平台开关（确认事项 34/53、49）。读取时未保存或无法识别的取值按默认值。
+      required: [platform_entry_chooser, cert_renewal]
+      properties:
+        platform_entry_chooser:
+          type: string
+          enum: [tenant_admin, super_admin_only, by_plan]
+          default: tenant_admin
+          description: 谁可以为沙箱目标选择平台入口（`platform_entry`）
+        cert_renewal:
+          type: string
+          enum: [auto, manual]
+          default: auto
+          description: 中继证书在线续期是否需要超级管理员批准
+        relay_available:
+          type: boolean
+          readOnly: true
+          description: 部署是否配置了公网中继地址（`tunnel.relay_entry`）
+    RelayCertRenewal:
+      type: object
+      required: [id, relay_name, spki_sha256, status, request_count, last_requested_at, requested_by, issued_serial, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        relay_name:
+          type: string
+        spki_sha256:
+          type: string
+          description: 中继私钥的 SPKI 指纹（与 Gateway 配置固定的指纹相同）
+        status:
+          type: string
+          enum: [pending, approved, rejected, issued]
+        current_not_after:
+          type: string
+          format: date-time
+          description: 请求续期时中继当前证书的到期时间；未知时省略
+        request_count:
+          type: integer
+        last_requested_at:
+          type: string
+          format: date-time
+        requested_by:
+          type: string
+          description: 收到请求的 Gateway 副本（`gateway:<副本>`）
+        decided_by:
+          type: string
+          description: 批准或驳回的超级管理员
+        decided_at:
+          type: string
+          format: date-time
+        issued_serial:
+          type: string
+          description: 签发的证书序列号（`issued` 时）
+        issued_not_after:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    RelayCertRenewalList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RelayCertRenewal"
         next_page_token:
           type: string
     ImageBuildSettings:

@@ -86,6 +86,12 @@
     "rejected": "已拒绝",
     "expired": "已过期"
   },
+  "relayRenewal": {
+    "pending": "待批准",
+    "approved": "已批准，待签发",
+    "rejected": "已驳回",
+    "issued": "已签发"
+  },
   "verification": {
     "none": "未验证",
     "pending": "等待验证",

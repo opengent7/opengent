@@ -85,6 +85,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
+		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail,
 	})
 	if err != nil {
 		return nil, err
@@ -112,6 +113,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
+		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail,
 	})
 	if err != nil {
 		return nil, err
@@ -211,6 +213,7 @@ func syncResult(r string) *gen.ModelGatewaySyncResult {
 func modelSyncDTO(v *service.ModelSyncView) gen.ModelGatewayModelSync {
 	out := gen.ModelGatewayModelSync{
 		ModelSync: gen.ModelGatewayModelSyncModelSync(v.ModelSync), AutoDisableMissing: v.AutoDisableMissing,
+		DisableOnEmptyList: v.DisableOnEmptyList, NotifyEmail: v.NotifyEmail,
 		LastSyncedAt: v.LastSyncedAt, Result: syncResult(v.Result), ModelsCheckedAt: v.ModelsCheckedAt, Truncated: v.Truncated,
 		Addable: upstreamModelsDTO(gateway.ModelDiscoveryResult{Models: v.Addable}).Items,
 	}
@@ -366,6 +369,7 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		ExternalScopeRef: p.ExternalScopeRef, Status: gen.ModelGatewayProviderStatus(p.Status),
 		AllowedProjectIds: nonNil(p.AllowedProjectIds), CreatedAt: p.CreatedAt.Time.UTC(), UpdatedAt: p.UpdatedAt.Time.UTC(),
 		ModelSync: gen.ModelGatewayProviderModelSync(p.ModelSync), AutoDisableMissing: p.AutoDisableMissing,
+		DisableOnEmptyList: p.DisableOnEmptyList, NotifyEmail: p.NotifyEmail,
 		LastSyncedAt: utcPtr(p.LastSyncedAt), LastSyncResult: syncResult(p.LastSyncResult),
 	}
 }

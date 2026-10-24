@@ -37,6 +37,8 @@ const (
 	relayHelloTimeout = 10 * time.Second
 	// enrollDialTimeout 是连接控制面注册服务的上限，必须小于中继的 open_timeout（默认 10 秒）。
 	enrollDialTimeout = 5 * time.Second
+	// renewalExpiryAlert 是续期等待批准时记 Error 日志的剩余有效期（与运维告警阈值一致）。
+	renewalExpiryAlert = 14 * 24 * time.Hour
 	// minRenewInterval 是同一中继两次签发之间的最短间隔：被攻破的中继不能无限请求签发。
 	minRenewInterval = 10 * time.Minute
 	// maxClientAddrLen 限制中继声明的沙箱地址（不可信）进入日志的长度。
@@ -69,6 +71,25 @@ type CertificateIssued struct {
 	NotAfter   time.Time
 }
 
+// RenewalRequest 描述中继的一次续期请求（交给 AuthorizeRenewal，不含 CSR 内容）。
+type RenewalRequest struct {
+	Name       string
+	SPKISHA256 string
+	// CurrentNotAfter 是中继当前证书的到期时间（握手时取得；未知时为零值）。
+	CurrentNotAfter time.Time
+}
+
+// ErrRenewalAwaitingApproval 表示续期需要超级管理员批准、尚未批准（中继设置 cert_renewal=manual）。中继继续使用当前证书，
+// 每小时重新请求。
+var ErrRenewalAwaitingApproval = errors.New("relay certificate renewal awaits approval by a super administrator")
+
+// 续期结果（指标 opengent_gateway_relay_renewals_total 的 result 标签）。
+const (
+	renewalIssued   = "issued"
+	renewalRefused  = "refused"
+	renewalAwaiting = "awaiting_approval"
+)
+
 // ConnectorConfig 是 Gateway 内中继连接器的配置。
 type ConnectorConfig struct {
 	Peers []Peer
@@ -89,6 +110,9 @@ type ConnectorConfig struct {
 	Credential *Listener
 	// EnrollUpstream 是控制面注册服务的地址（host:port），注册流量原样透传；为空时拒绝注册的 Open。
 	EnrollUpstream string
+	// AuthorizeRenewal 在校验 CSR 之后、签发之前调用（确认事项 49）：返回 ErrRenewalAwaitingApproval 时登记待批准、不签发；
+	// 返回其他错误时同样不签发。为 nil 时直接签发（auto）。
+	AuthorizeRenewal func(ctx context.Context, r RenewalRequest) error
 	// OnRenewed 在续期签发之后、把证书交给中继之前调用（写审计）；返回错误时不交付证书。
 	OnRenewed func(ctx context.Context, c CertificateIssued) error
 	// Registerer 注册连接器指标；为空时使用私有的 Registry。
@@ -332,6 +356,9 @@ func (c *Connector) addSession(s *connectorSession) {
 	c.lastSession = c.cfg.Clock.Now()
 	c.mu.Unlock()
 	c.metrics.sessions.WithLabelValues(s.peer.Name).Inc()
+	if leaf := s.leaf(); leaf != nil {
+		c.metrics.certExpiry.WithLabelValues(s.peer.Name).Set(leaf.NotAfter.Sub(c.cfg.Clock.Now()).Seconds())
+	}
 }
 
 func (c *Connector) removeSession(s *connectorSession) {
@@ -584,10 +611,15 @@ func clientAddrLabel(s string) string {
 func (c *Connector) renew(ctx context.Context, s *connectorSession, csrDER []byte, log *slog.Logger) *relayv1.RenewResponse {
 	refuse := func(reason string) *relayv1.RenewResponse {
 		log.WarnContext(ctx, "relay certificate renewal refused", "reason", reason)
+		c.metrics.renewals.WithLabelValues(s.peer.Name, renewalRefused).Inc()
 		return &relayv1.RenewResponse{Error: reason}
 	}
 	now := c.cfg.Clock.Now()
-	if leaf := s.leaf(); leaf != nil && leaf.NotAfter.Sub(now) > leaf.NotAfter.Sub(leaf.NotBefore)/2 {
+	leaf := s.leaf()
+	if leaf != nil {
+		c.metrics.certExpiry.WithLabelValues(s.peer.Name).Set(leaf.NotAfter.Sub(now).Seconds())
+	}
+	if leaf != nil && leaf.NotAfter.Sub(now) > leaf.NotAfter.Sub(leaf.NotBefore)/2 {
 		return refuse("renewal is not due yet")
 	}
 	csr, err := x509.ParseCertificateRequest(csrDER)
@@ -597,6 +629,26 @@ func (c *Connector) renew(ctx context.Context, s *connectorSession, csrDER []byt
 	fp, err := pki.PublicKeySPKIFingerprint(csr.PublicKey)
 	if err != nil || fp != normalizeFingerprint(s.peer.SPKISHA256) {
 		return refuse("CSR public key does not match the pinned relay key")
+	}
+	if c.cfg.AuthorizeRenewal != nil {
+		req := RenewalRequest{Name: s.peer.Name, SPKISHA256: fp}
+		if leaf != nil {
+			req.CurrentNotAfter = leaf.NotAfter
+		}
+		if err := c.cfg.AuthorizeRenewal(ctx, req); err != nil {
+			if !errors.Is(err, ErrRenewalAwaitingApproval) {
+				log.ErrorContext(ctx, "authorize relay certificate renewal", "error", err)
+				return refuse("renewal could not be authorized")
+			}
+			c.metrics.renewals.WithLabelValues(s.peer.Name, renewalAwaiting).Inc()
+			// 批准前中继继续使用当前证书；临近到期时提高日志级别，提醒超级管理员在 Admin Web 中批准。
+			if leaf != nil && leaf.NotAfter.Sub(now) < renewalExpiryAlert {
+				log.ErrorContext(ctx, "relay certificate expires soon and its renewal awaits approval", "expires_at", leaf.NotAfter)
+			} else {
+				log.WarnContext(ctx, "relay certificate renewal awaits approval")
+			}
+			return &relayv1.RenewResponse{Error: ErrRenewalAwaitingApproval.Error()}
+		}
 	}
 	c.mu.Lock()
 	if last, ok := c.lastRenew[s.peer.Name]; ok && now.Sub(last) < minRenewInterval {
@@ -620,6 +672,7 @@ func (c *Connector) renew(ctx context.Context, s *connectorSession, csrDER []byt
 		}
 	}
 	log.InfoContext(ctx, "relay certificate renewed", "serial", issued.Serial, "expires_at", issued.NotAfter)
+	c.metrics.renewals.WithLabelValues(s.peer.Name, renewalIssued).Inc()
 	return &relayv1.RenewResponse{CertificateDer: cert.Raw}
 }
 
@@ -628,6 +681,9 @@ type connectorMetrics struct {
 	sessions *prometheus.GaugeVec
 	streams  *prometheus.GaugeVec
 	opens    *prometheus.CounterVec
+	// renewals 是中继证书续期请求的结果；certExpiry 是连接器看到的中继证书剩余有效期（握手与续期时更新）。
+	renewals   *prometheus.CounterVec
+	certExpiry *prometheus.GaugeVec
 }
 
 func newConnectorMetrics(reg prometheus.Registerer, peers []Peer) (*connectorMetrics, error) {
@@ -641,14 +697,23 @@ func newConnectorMetrics(reg prometheus.Registerer, peers []Peer) (*connectorMet
 		opens: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "opengent_gateway_relay_open_total", Help: "Open requests from relays by service and result.",
 		}, []string{"service", "result"}),
+		renewals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "opengent_gateway_relay_renewals_total", Help: "Relay certificate renewal requests by relay and result (issued, refused, awaiting_approval).",
+		}, []string{"peer", "result"}),
+		certExpiry: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "opengent_gateway_relay_cert_expiry_seconds", Help: "Remaining validity of each relay's certificate as seen by this Gateway replica.",
+		}, []string{"peer"}),
 	}
-	for _, col := range []prometheus.Collector{m.sessions, m.streams, m.opens} {
+	for _, col := range []prometheus.Collector{m.sessions, m.streams, m.opens, m.renewals, m.certExpiry} {
 		if err := reg.Register(col); err != nil {
 			return nil, fmt.Errorf("register relay connector metrics: %w", err)
 		}
 	}
 	for _, p := range peers {
 		m.sessions.WithLabelValues(p.Name)
+		for _, r := range []string{renewalIssued, renewalRefused, renewalAwaiting} {
+			m.renewals.WithLabelValues(p.Name, r)
+		}
 	}
 	for _, svc := range publicServices {
 		m.streams.WithLabelValues(serviceLabel(svc))

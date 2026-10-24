@@ -308,6 +308,7 @@ export function ConnectTargetWizard({
           <SandboxTargetFields
             drivers={driverList}
             relayAvailable={drivers.data?.relay_available ?? false}
+            relaySelectable={drivers.data?.relay_selectable ?? false}
             value={sandbox}
             onChange={setSandbox}
           />

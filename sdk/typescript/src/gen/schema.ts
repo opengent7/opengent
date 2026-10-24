@@ -2528,7 +2528,8 @@ export interface paths {
      * @description 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
      *     安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
      *     按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-     *     （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+     *     （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
+     *     `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
      *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
      */
     post: operations["createTarget"];
@@ -2566,7 +2567,7 @@ export interface paths {
     head?: never;
     /**
      * 修改机器
-     * @description 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+     * @description 租户管理员。`platform_entry` 只用于沙箱平台目标（其他类型为 `INVALID_ARGUMENT`），只影响之后新建的沙箱；选择 `relay` 而部署未配置中继地址时为 `INVALID_STATE`（`details.reason=relay_not_configured`）。中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以修改入口（`PERMISSION_DENIED`，`details.reason=platform_entry_super_admin_only`）；`by_plan` 时套餐不允许中继的租户不能改为 `relay`（`PERMISSION_DENIED`，`details.reason=relay_not_in_plan`）。`platform_entry_migration` 同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INVALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
      */
     patch: operations["updateTarget"];
     trace?: never;
@@ -4021,7 +4022,8 @@ export interface paths {
      *     定期同步：经 Gateway 的内部端点读取上游模型列表（同 `upstream-models`），记录 `last_synced_at` 与 `last_sync_result`。同步**不新增**
      *     目录条目——"上游有、目录没有"的模型在 `addable` 中列出，由管理员确认后添加；连接开启 `auto_disable_missing` 时，把仍启用、但上游列表中
      *     已没有对应 `backend_model` 的目录条目设为停用（`disabled_reason: upstream_missing`，停用的条目不再参与路由），每个条目写一条审计
-     *     `autoDisableModelCatalogEntry` 并给租户管理员发站内通知。上游列表被截断（多于 500 个）或为空时不自动停用（`auto_disable_skipped`）。
+     *     `autoDisableModelCatalogEntry` 并给租户管理员发站内通知（连接开启 `notify_email` 时另发邮件）。上游列表被截断（多于 500 个）时始终不自动停用；
+     *     为空时只有连接开启 `disable_on_empty_list` 才停用（`auto_disable_skipped`）。
      *     上游重新出现的模型不会自动启用。读取失败也是 `200`（`result` 为失败分类），不改动任何目录条目。写审计
      *     `syncModelGatewayProviderModels`（参数只有结果与数量）。部署未开启模型网关时返回 `UNAVAILABLE`；Gateway 不可达时记录
      *     `gateway_unavailable` 并返回 `UNAVAILABLE`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
@@ -5689,6 +5691,105 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/relay-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 公网中继设置
+     * @description 超级管理员：公网中继（D-080）的平台开关（产品负责人 2026-10-24，确认事项 34/53、49）。`platform_entry_chooser` 决定谁可以为沙箱
+     *     目标选择平台入口：`tenant_admin`（默认，租户管理员）、`super_admin_only`（只有超级管理员可以修改入口）、`by_plan`（套餐
+     *     `allow_relay` 为 true 的租户的管理员可以选择中继，改回直连始终允许）。`cert_renewal` 决定中继证书的在线续期：`auto`（默认，
+     *     由收到续期请求的 Gateway 签发并写审计）、`manual`（登记续期申请，超级管理员在 `listRelayCertRenewals` 中批准后，中继下一次
+     *     请求时签发；批准前中继继续使用当前证书）。`relay_available` 只读，表示部署是否配置了中继地址（`tunnel.relay_entry`）。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getRelaySettings"];
+    /**
+     * 修改公网中继设置
+     * @description 超级管理员，整体替换并写审计 `updateRelaySettings`。修改 `platform_entry_chooser` 不影响已选择中继的目标与已有实例，只约束之后的
+     *     修改；改为 `auto` 时已批准或待确认的申请在下一次续期时一并结束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    put: operations["updateRelaySettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/relay-cert-renewals": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 中继证书续期申请
+     * @description 超级管理员：`cert_renewal=manual` 时 Gateway 登记的中继证书续期申请（新的在前）。每个中继同时只有一条未结束的申请
+     *     （`pending` / `approved`）；中继每小时重新请求一次，`request_count` 与 `last_requested_at` 随之更新。`current_not_after` 是中继
+     *     当前证书的到期时间，剩余不到 14 天时界面突出显示（运维另按 `opengent_relay_cert_expiry_seconds` 告警）。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（分页令牌无效）。
+     */
+    get: operations["listRelayCertRenewals"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/relay-cert-renewals/{renewal}:approve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        renewal: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 批准中继证书续期
+     * @description 超级管理员，写审计 `approveRelayCertRenewal`。中继下一次请求续期时（每小时，或连接器重连时）由 Gateway 签发，签发后申请变为
+     *     `issued`。只能批准 `pending` 的申请（否则 `INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     */
+    post: operations["approveRelayCertRenewal"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/relay-cert-renewals/{renewal}:reject": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        renewal: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 驳回中继证书续期
+     * @description 超级管理员，写审计 `rejectRelayCertRenewal`。中继仍会每小时请求，之后登记为新的申请；要永久停用中继，从 Gateway 的
+     *     `relay.peers` 中移除它。只能驳回 `pending` 的申请。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     */
+    post: operations["rejectRelayCertRenewal"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/platform/image-builds": {
     parameters: {
       query?: never;
@@ -7286,6 +7387,8 @@ export interface components {
       allow_saas_sandbox?: boolean;
       /** @description 租户管理员可以自行切换到本套餐（需求文档 §6.8.4，M5 T4；不涉及计费） */
       self_service?: boolean;
+      /** @description 本套餐的租户管理员可以为沙箱目标选择公网中继（只在中继设置 `platform_entry_chooser=by_plan` 时生效，默认关闭） */
+      allow_relay?: boolean;
     };
     PlanUpdate: {
       name?: string;
@@ -7294,6 +7397,7 @@ export interface components {
       max_projects?: number;
       allow_saas_sandbox?: boolean;
       self_service?: boolean;
+      allow_relay?: boolean;
     };
     PlatformProject: {
       id: string;
@@ -8027,6 +8131,7 @@ export interface components {
       /** @description 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http */
       sandbox_url?: string;
       platform_entry?: components["schemas"]["SandboxPlatformEntry"];
+      platform_entry_migration?: components["schemas"]["SandboxPlatformEntryMigration"];
       options?: components["schemas"]["SandboxTargetOptions"];
     };
     /**
@@ -8098,6 +8203,12 @@ export interface components {
      * @enum {string}
      */
     SandboxPlatformEntry: "direct" | "relay";
+    /**
+     * @description 修改平台入口后已有实例的处理（确认事项 54）。`keep_until_rebuild`（默认）：已有实例在重建前沿用原入口。`rebuild_on_next_wake`：使用另一个入口的实例下一次启动或唤醒时自动改为重建（先做重建前快照，数据从快照恢复，与手动 `:rebuild` 相同），新沙箱使用目标当前的入口；没有配置快照存储、或实例有未完成的恢复时按原入口启动并记录实例警告 `platform_entry_rebuild_skipped`
+     * @default keep_until_rebuild
+     * @enum {string}
+     */
+    SandboxPlatformEntryMigration: "keep_until_rebuild" | "rebuild_on_next_wake";
     SandboxTargetConfig: {
       egress_mode: components["schemas"]["SandboxEgressMode"];
       /** @description 驱动支持的出站方式（所有驱动支持 `tunnel`） */
@@ -8132,6 +8243,11 @@ export interface components {
       relay_available: boolean;
       /** @description 仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口） */
       instances_on_other_entry: number;
+      platform_entry_migration: components["schemas"]["SandboxPlatformEntryMigration"];
+      /** @description 当前调用者能否修改 `platform_entry`（中继设置 `platform_entry_chooser=super_admin_only` 时只有超级管理员可以） */
+      platform_entry_editable: boolean;
+      /** @description 当前调用者能否选择 `relay`：部署配置了中继，且按 `platform_entry_chooser` 有权选择（`by_plan` 时要求套餐 `allow_relay`） */
+      relay_selectable: boolean;
       /** @description 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建 */
       templates?: components["schemas"]["SandboxTemplate"][];
     };
@@ -8190,6 +8306,8 @@ export interface components {
       items: components["schemas"]["SandboxDriver"][];
       /** @description 部署是否配置了公网中继地址（`tunnel.relay_entry`），即沙箱目标能否选择 `platform_entry=relay` */
       relay_available: boolean;
+      /** @description 当前调用者能否选择 `platform_entry=relay`（部署配置了中继，且中继设置 `platform_entry_chooser` 允许，见 `getRelaySettings`） */
+      relay_selectable: boolean;
     };
     /** @description 沙箱目标的原生出站策略预览（M7-6，`getTargetEgressTranslation`） */
     EgressTranslation: {
@@ -8316,6 +8434,7 @@ export interface components {
         [key: string]: string;
       };
       platform_entry?: components["schemas"]["SandboxPlatformEntry"];
+      platform_entry_migration?: components["schemas"]["SandboxPlatformEntryMigration"];
       egress_mode?: components["schemas"]["SandboxEgressMode"];
       /**
        * @description 改为 `egress_mode=platform` 时必须为 true：租户管理员确认翻译损失（`getTargetEgressTranslation`），以及该目标上不再有拦截记录与
@@ -9477,6 +9596,16 @@ export interface components {
        */
       auto_disable_missing: boolean;
       /**
+       * @description 上游列表为空时也按 `auto_disable_missing` 停用全部启用的条目（默认否：空列表更可能是后端分组 / 令牌配置错误）。列表被截断（多于 500 个）时始终不停用，不可配置
+       * @default false
+       */
+      disable_on_empty_list: boolean;
+      /**
+       * @description 自动停用时另给租户管理员发邮件（默认否；站内通知始终发送）
+       * @default false
+       */
+      notify_email: boolean;
+      /**
        * Format: date-time
        * @description 最近一次同步尝试的时间（定期或手动）；从未同步时省略
        */
@@ -9705,6 +9834,8 @@ export interface components {
       /** @enum {string} */
       model_sync: "off" | "on";
       auto_disable_missing: boolean;
+      disable_on_empty_list: boolean;
+      notify_email: boolean;
       /**
        * Format: date-time
        * @description 最近一次同步尝试的时间；从未同步时省略
@@ -9772,6 +9903,10 @@ export interface components {
       model_sync?: "off" | "on";
       /** @description 同步时自动停用上游已没有的模型对应的目录条目 */
       auto_disable_missing?: boolean;
+      /** @description 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭） */
+      disable_on_empty_list?: boolean;
+      /** @description 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭） */
+      notify_email?: boolean;
     };
     UpdateModelGatewayProviderRequest: {
       /**
@@ -9798,6 +9933,10 @@ export interface components {
       model_sync?: "off" | "on";
       /** @description 同步时自动停用上游已没有的模型对应的目录条目 */
       auto_disable_missing?: boolean;
+      /** @description 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭） */
+      disable_on_empty_list?: boolean;
+      /** @description 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭） */
+      notify_email?: boolean;
     };
     ModelGatewayAccount: {
       id: string;
@@ -10761,6 +10900,57 @@ export interface components {
     };
     PlatformImageBuildList: {
       items: components["schemas"]["PlatformImageBuild"][];
+      next_page_token?: string;
+    };
+    /** @description 公网中继的平台开关（确认事项 34/53、49）。读取时未保存或无法识别的取值按默认值。 */
+    RelaySettings: {
+      /**
+       * @description 谁可以为沙箱目标选择平台入口（`platform_entry`）
+       * @default tenant_admin
+       * @enum {string}
+       */
+      platform_entry_chooser: "tenant_admin" | "super_admin_only" | "by_plan";
+      /**
+       * @description 中继证书在线续期是否需要超级管理员批准
+       * @default auto
+       * @enum {string}
+       */
+      cert_renewal: "auto" | "manual";
+      /** @description 部署是否配置了公网中继地址（`tunnel.relay_entry`） */
+      readonly relay_available?: boolean;
+    };
+    RelayCertRenewal: {
+      id: string;
+      relay_name: string;
+      /** @description 中继私钥的 SPKI 指纹（与 Gateway 配置固定的指纹相同） */
+      spki_sha256: string;
+      /** @enum {string} */
+      status: "pending" | "approved" | "rejected" | "issued";
+      /**
+       * Format: date-time
+       * @description 请求续期时中继当前证书的到期时间；未知时省略
+       */
+      current_not_after?: string;
+      request_count: number;
+      /** Format: date-time */
+      last_requested_at: string;
+      /** @description 收到请求的 Gateway 副本（`gateway:<副本>`） */
+      requested_by: string;
+      /** @description 批准或驳回的超级管理员 */
+      decided_by?: string;
+      /** Format: date-time */
+      decided_at?: string;
+      /** @description 签发的证书序列号（`issued` 时） */
+      issued_serial: string;
+      /** Format: date-time */
+      issued_not_after?: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    RelayCertRenewalList: {
+      items: components["schemas"]["RelayCertRenewal"][];
       next_page_token?: string;
     };
     ImageBuildSettings: {
@@ -17012,7 +17202,8 @@ export interface operations {
            *           }
            *         }
            *       ],
-           *       "relay_available": false
+           *       "relay_available": false,
+           *       "relay_selectable": false
            *     }
            */
           "application/json": components["schemas"]["SandboxDriverList"];
@@ -19159,6 +19350,8 @@ export interface operations {
            *           "allowed_project_ids": [],
            *           "model_sync": "off",
            *           "auto_disable_missing": false,
+           *           "disable_on_empty_list": false,
+           *           "notify_email": false,
            *           "created_at": "2026-10-21T08:00:00Z",
            *           "updated_at": "2026-10-21T08:00:00Z"
            *         }
@@ -19226,6 +19419,8 @@ export interface operations {
            *       "allowed_project_ids": [],
            *       "model_sync": "off",
            *       "auto_disable_missing": false,
+           *       "disable_on_empty_list": false,
+           *       "notify_email": false,
            *       "created_at": "2026-10-21T08:00:00Z",
            *       "updated_at": "2026-10-21T08:00:00Z"
            *     }
@@ -19281,6 +19476,8 @@ export interface operations {
            *       "allowed_project_ids": [],
            *       "model_sync": "off",
            *       "auto_disable_missing": false,
+           *       "disable_on_empty_list": false,
+           *       "notify_email": false,
            *       "created_at": "2026-10-21T08:00:00Z",
            *       "updated_at": "2026-10-21T08:00:00Z"
            *     }
@@ -19375,6 +19572,8 @@ export interface operations {
            *       "allowed_project_ids": [],
            *       "model_sync": "off",
            *       "auto_disable_missing": false,
+           *       "disable_on_empty_list": false,
+           *       "notify_email": false,
            *       "created_at": "2026-10-21T08:00:00Z",
            *       "updated_at": "2026-10-21T09:00:00Z"
            *     }
@@ -19503,6 +19702,8 @@ export interface operations {
            * @example {
            *       "model_sync": "on",
            *       "auto_disable_missing": true,
+           *       "disable_on_empty_list": false,
+           *       "notify_email": false,
            *       "last_synced_at": "2026-10-23T08:00:00Z",
            *       "result": "ok",
            *       "models_checked_at": "2026-10-23T08:00:00Z",
@@ -19556,6 +19757,8 @@ export interface operations {
            * @example {
            *       "model_sync": "on",
            *       "auto_disable_missing": false,
+           *       "disable_on_empty_list": false,
+           *       "notify_email": false,
            *       "last_synced_at": "2026-10-23T08:00:00Z",
            *       "result": "timeout",
            *       "models_checked_at": "2026-10-23T02:00:00Z",
@@ -24361,6 +24564,184 @@ export interface operations {
       400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
+    };
+  };
+  getRelaySettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 中继设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "platform_entry_chooser": "tenant_admin",
+           *       "cert_renewal": "auto",
+           *       "relay_available": true
+           *     }
+           */
+          "application/json": components["schemas"]["RelaySettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateRelaySettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "platform_entry_chooser": "by_plan",
+         *       "cert_renewal": "manual"
+         *     }
+         */
+        "application/json": components["schemas"]["RelaySettings"];
+      };
+    };
+    responses: {
+      /** @description 修改后的中继设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "platform_entry_chooser": "by_plan",
+           *       "cert_renewal": "manual",
+           *       "relay_available": true
+           *     }
+           */
+          "application/json": components["schemas"]["RelaySettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  listRelayCertRenewals: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+        /** @description 只列出未结束的申请（`pending` / `approved`） */
+        open_only?: boolean;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 续期申请 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "rcr_01hzx3k9q8w2e4r6t8y0u2i4o6",
+           *           "relay_name": "relay-1",
+           *           "spki_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+           *           "status": "pending",
+           *           "current_not_after": "2026-11-20T08:00:00Z",
+           *           "request_count": 3,
+           *           "last_requested_at": "2026-10-24T10:00:00Z",
+           *           "requested_by": "gateway:opengent-gateway-0",
+           *           "issued_serial": "",
+           *           "created_at": "2026-10-24T08:00:00Z",
+           *           "updated_at": "2026-10-24T10:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["RelayCertRenewalList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  approveRelayCertRenewal: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        renewal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已批准 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RelayCertRenewal"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  rejectRelayCertRenewal: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        renewal: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已驳回 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RelayCertRenewal"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   listPlatformImageBuilds: {

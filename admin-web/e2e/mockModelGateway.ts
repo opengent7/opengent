@@ -113,6 +113,8 @@ export function nativeProvider(over: Partial<Provider> = {}): Provider {
     allowed_project_ids: [],
     model_sync: "off",
     auto_disable_missing: false,
+    disable_on_empty_list: false,
+    notify_email: false,
     created_at: NOW,
     updated_at: NOW,
     ...over,
@@ -420,6 +422,8 @@ export async function mockModelGateway(
         allowed_project_ids: (b.allowed_project_ids as string[]) ?? [],
         model_sync: b.model_sync === "on" ? "on" : "off",
         auto_disable_missing: b.auto_disable_missing === true,
+        disable_on_empty_list: b.auto_disable_missing === true && b.disable_on_empty_list === true,
+        notify_email: b.auto_disable_missing === true && b.notify_email === true,
       });
       state.providers.push(p);
       return json(201, p);
@@ -434,6 +438,8 @@ export async function mockModelGateway(
       return json(200, {
         model_sync: p.model_sync,
         auto_disable_missing: p.auto_disable_missing,
+        disable_on_empty_list: p.disable_on_empty_list,
+        notify_email: p.notify_email,
         truncated: false,
         addable: [],
       });

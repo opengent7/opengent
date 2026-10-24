@@ -795,6 +795,8 @@ type ModelGatewayProvider struct {
 	LastSyncModels     []byte
 	LastSyncModelsAt   pgtype.Timestamptz
 	LastSyncTruncated  bool
+	DisableOnEmptyList bool
+	NotifyEmail        bool
 }
 
 type ModelProvider struct {
@@ -992,6 +994,7 @@ type Plan struct {
 	AllowSaasSandbox bool
 	SelfService      bool
 	ImageQuotas      []byte
+	AllowRelay       bool
 }
 
 type PlatformSetting struct {
@@ -1003,6 +1006,7 @@ type PlatformSetting struct {
 	UpdatedAt       pgtype.Timestamptz
 	Verification    []byte
 	ImageBuild      []byte
+	Relay           []byte
 }
 
 type Project struct {
@@ -1054,6 +1058,23 @@ type RegistryRobotCredential struct {
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
 	SecretEnc  []byte
+}
+
+type RelayCertRenewal struct {
+	ID              string
+	RelayName       string
+	SpkiSha256      string
+	Status          string
+	CurrentNotAfter pgtype.Timestamptz
+	RequestCount    int32
+	LastRequestedAt pgtype.Timestamptz
+	RequestedBy     string
+	DecidedBy       pgtype.Text
+	DecidedAt       pgtype.Timestamptz
+	IssuedSerial    string
+	IssuedNotAfter  pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
 }
 
 type RiverJob struct {
@@ -1372,27 +1393,28 @@ type TargetProjectAssignment struct {
 }
 
 type TargetSandboxConfig struct {
-	TargetID       string
-	TenantID       string
-	Driver         string
-	Hosting        string
-	Endpoint       string
-	Region         string
-	DataProcessor  string
-	MaxConcurrency int32
-	CredentialEnc  []byte
-	KeyLast4       string
-	CheckResult    []byte
-	CheckedAt      pgtype.Timestamptz
-	Healthy        bool
-	CreatedBy      pgtype.Text
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
-	SandboxUrl     string
-	EgressPolicy   string
-	PlatformEntry  string
-	Options        []byte
-	EgressMode     string
+	TargetID               string
+	TenantID               string
+	Driver                 string
+	Hosting                string
+	Endpoint               string
+	Region                 string
+	DataProcessor          string
+	MaxConcurrency         int32
+	CredentialEnc          []byte
+	KeyLast4               string
+	CheckResult            []byte
+	CheckedAt              pgtype.Timestamptz
+	Healthy                bool
+	CreatedBy              pgtype.Text
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	SandboxUrl             string
+	EgressPolicy           string
+	PlatformEntry          string
+	Options                []byte
+	EgressMode             string
+	PlatformEntryMigration string
 }
 
 type TargetSshInstall struct {

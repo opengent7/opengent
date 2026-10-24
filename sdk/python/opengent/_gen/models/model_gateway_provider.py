@@ -58,6 +58,9 @@ class ModelGatewayProvider:
             model_sync (ModelGatewayProviderModelSync): 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6
                 小时）；同步不新增目录条目 Default: ModelGatewayProviderModelSync.OFF.
             auto_disable_missing (bool): 同步时把上游已没有的模型对应的目录条目自动停用（上游重新出现时不自动启用） Default: False.
+            disable_on_empty_list (bool): 上游列表为空时也按 `auto_disable_missing` 停用全部启用的条目（默认否：空列表更可能是后端分组 / 令牌配置错误）。列表被截断（多于 500
+                个）时始终不停用，不可配置 Default: False.
+            notify_email (bool): 自动停用时另给租户管理员发邮件（默认否；站内通知始终发送） Default: False.
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
             last_synced_at (Union[Unset, datetime.datetime]): 最近一次同步尝试的时间（定期或手动）；从未同步时省略
@@ -86,6 +89,8 @@ class ModelGatewayProvider:
     conversion: ModelGatewayProviderConversion = ModelGatewayProviderConversion.OPENGENT
     model_sync: ModelGatewayProviderModelSync = ModelGatewayProviderModelSync.OFF
     auto_disable_missing: bool = False
+    disable_on_empty_list: bool = False
+    notify_email: bool = False
     last_synced_at: Union[Unset, datetime.datetime] = UNSET
     last_sync_result: Union[Unset, ModelGatewaySyncResult] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -133,6 +138,10 @@ class ModelGatewayProvider:
 
         auto_disable_missing = self.auto_disable_missing
 
+        disable_on_empty_list = self.disable_on_empty_list
+
+        notify_email = self.notify_email
+
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
@@ -168,6 +177,8 @@ class ModelGatewayProvider:
             "allowed_project_ids": allowed_project_ids,
             "model_sync": model_sync,
             "auto_disable_missing": auto_disable_missing,
+            "disable_on_empty_list": disable_on_empty_list,
+            "notify_email": notify_email,
             "created_at": created_at,
             "updated_at": updated_at,
         })
@@ -238,6 +249,10 @@ class ModelGatewayProvider:
 
         auto_disable_missing = d.pop("auto_disable_missing")
 
+        disable_on_empty_list = d.pop("disable_on_empty_list")
+
+        notify_email = d.pop("notify_email")
+
         created_at = isoparse(d.pop("created_at"))
 
 
@@ -287,6 +302,8 @@ class ModelGatewayProvider:
             allowed_project_ids=allowed_project_ids,
             model_sync=model_sync,
             auto_disable_missing=auto_disable_missing,
+            disable_on_empty_list=disable_on_empty_list,
+            notify_email=notify_email,
             created_at=created_at,
             updated_at=updated_at,
             last_synced_at=last_synced_at,
