@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-10-14（M3 R-B）
+> 最后核对：2026-10-24（制品构建：运行时外部依赖不经锁文件安装导致的 `ERR_PNPM_UNUSED_PATCH`；此前 2026-10-14，M3 R-B）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、t3code/、.gitmodules、runtime/Dockerfile
 
 ## 仓库布局
@@ -66,5 +66,6 @@ Runtime 镜像安装从私有镜像源码构建的 `t3`（含平台模式等改�
    DOCKER_HOST=ssh://<amd64 主机> make t3-runtime T3_PLATFORM=linux/amd64  # 或任意 amd64 Docker
    ```
    归档写到 `runtime/.build/t3-archive/t3-<上游标签>.og-<提交>-linux-{x64,arm64}.tar.gz`；同时生成用户 Web（`OPENGENT_REMOTE=1` 构建的 Web 客户端，带 OpenGent 图标、不含 source map）`t3-web-opengent-<版本>.tar.gz`，与架构无关。构建容器需要访问 npm、Debian、crates.io 与 raw.githubusercontent.com；本机网络需要代理时设置 `T3_BUILD_PROXY`（构建容器能访问的地址，只用于许可证数据与 crates.io 的下载）。
+   CLI 归档的运行时外部依赖（node-pty 等）在归档阶段按 `apps/server/package.json` 的版本范围重新安装，不使用锁文件。node-pty 发布新的预发布版本后，`^1.2.0-beta.15` 会解析到新版本，pnpm 因 `node-pty@1.2.0-beta.15` 补丁未被使用而失败（`ERR_PNPM_UNUSED_PATCH`，2026-10-24 遇到）。在 t3code 中把 node-pty 固定为锁文件中的版本（分支 `fix/cli-archive-pin-node-pty`）合并之前，构建这类提交时在临时的构建 Dockerfile 副本中、归档步骤之前把该版本范围改为精确版本，不修改已提交的 Dockerfile。
 2. `docker login registry.cn-hangzhou.aliyuncs.com` 后执行 `make t3-publish`，发布 `registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交前 10 位>`（只含归档文件的 scratch 镜像：两种架构的 CLI 归档与用户 Web）。Gateway 镜像以 `--build-arg T3_ARTIFACT=<该制品镜像>` 取出用户 Web（`make dev` 按子模块提交自动设置）。
 3. CI 与其他环境不需要私有源码仓库的权限：`make t3-fetch` 按主仓库记录的子模块提交（`git ls-tree`）拉取制品并放到 `runtime/.build/t3-archive`，随后 `make runtime-image` 安装它。镜像中 `/opt/t3/SOURCE` 记录 t3 的来源。
