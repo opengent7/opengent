@@ -258,10 +258,22 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 	w.WriteHeader(res.StatusCode)
 	out := modelgateway.CallResult{StatusCode: res.StatusCode, Wrote: true}
 	sniff := meter.NewSniffer(up.Protocol, ct)
-	cerr := copyFlush(w, io.TeeReader(res.Body, sniff))
+	var settled func() bool
+	if sse {
+		settled = sniff.Settled
+	}
+	delivered, cerr := copyFlush(ctx, w, io.TeeReader(res.Body, sniff), settled)
 	out.Usage = sniff.Usage()
 	out.StreamFailed = sniff.Failed()
-	out.Complete = cerr == nil && (!sse || sniff.Whole())
+	if cerr != nil && delivered && !out.StreamFailed {
+		// the reply's end and its usage had already reached the client when the copy failed: the client
+		// closed the stream as soon as it had the last event (Codex does, after response.completed), before
+		// the upstream's own end ([DONE], EOF) was read. The reply was served whole, not aborted.
+		cerr = nil
+		out.Complete = true
+	} else {
+		out.Complete = cerr == nil && (!sse || sniff.Whole())
+	}
 	switch {
 	case cerr != nil && ctx.Err() != nil:
 		return out, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, ctx.Err())
@@ -472,23 +484,30 @@ func joinUnder(base *url.URL, rest, query string) (*url.URL, bool) {
 }
 
 // copyFlush copies the reply to the client, flushing each chunk as it comes so a stream reaches the client as
-// it streams. A write that fails (the client gone) ends it.
-func copyFlush(w http.ResponseWriter, r io.Reader) error {
+// it streams. A write that fails (the client gone) ends it. delivered reports whether settled (nil: never)
+// said the reply's end was in what had been written and flushed to a client still there — its request
+// (ctx) not yet ended when the chunk was written — before the copy failed: a client that went away after
+// that had the whole reply.
+func copyFlush(ctx context.Context, w http.ResponseWriter, r io.Reader, settled func() bool) (delivered bool, err error) {
 	rc := http.NewResponseController(w)
 	buf := make([]byte, copyChunk)
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
+			live := ctx.Err() == nil
 			if _, werr := w.Write(buf[:n]); werr != nil {
-				return werr
+				return delivered, werr
 			}
-			_ = rc.Flush()
+			ferr := rc.Flush()
+			if !delivered && settled != nil && live && (ferr == nil || errors.Is(ferr, http.ErrNotSupported)) {
+				delivered = settled()
+			}
 		}
 		if errors.Is(err, io.EOF) {
-			return nil
+			return delivered, nil
 		}
 		if err != nil {
-			return err
+			return delivered, err
 		}
 	}
 }

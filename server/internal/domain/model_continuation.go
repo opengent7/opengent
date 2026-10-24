@@ -16,8 +16,10 @@ const (
 	// MinContinuationTTL / MaxContinuationTTL 是配置 model_gateway.continuation_ttl 的取值范围；上限是上游保存回复的期限。
 	MinContinuationTTL = time.Hour
 	MaxContinuationTTL = 30 * 24 * time.Hour
-	// MaxResponseIDLen 是 previous_response_id 的长度上限；更长的不是任何上游的响应 ID，按请求不合法拒绝。
-	MaxResponseIDLen = 256
+	// MaxResponseIDLen 是响应 ID（previous_response_id 与登记绑定的回复 ID）的长度上限，只防滥用：绑定只保存哈希，长度不影响
+	// 存储。中继的 Responses ID 可以很长（实测 425 字符，内含编码的路由信息），上限留足余量；更长的 previous_response_id 按
+	// 请求不合法拒绝，更长的回复 ID 不登记（Gateway 记 Debug 日志，不含 ID）。
+	MaxResponseIDLen = 4096
 	// continuationHashDomain 让绑定的哈希只在这里有意义（与其他用途的 SHA-256 摘要不可互换）。
 	continuationHashDomain = "opengent-model-continuation-v1\x00"
 	// ContinuationRefPrefix 是账本 backend_request_id 中响应 ID 哈希的前缀（可被继续的 Responses 回复不保存响应 ID 原文）。

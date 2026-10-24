@@ -113,9 +113,18 @@ func (rt ModelRoute) memberIndex(member int) int {
 }
 
 // recordContinuation 登记 c 在 rt 下产生的、响应 ID 为 id 的回复的绑定；失败只记 Warn（之后继续它的请求得到 CONTINUATION_EXPIRED），
-// 日志不含响应 ID 与哈希。脱离请求取消（客户端在回复结束后立即断开也登记）。
+// 日志不含响应 ID 与哈希。ID 不能用作 previous_response_id（domain.ValidResponseID：超过 domain.MaxResponseIDLen、含空白或控制
+// 字符）时不登记，只记 Debug（ID 的长度）。脱离请求取消（客户端在回复结束后立即断开也登记）。
 func (g *ModelGateway) recordContinuation(ctx context.Context, p *CredentialProxy, caller ContinuationCaller, rt ModelRoute, c route.Candidate, id string) {
-	if g.Continuations == nil || !domain.ValidResponseID(id) {
+	if g.Continuations == nil || id == "" {
+		return
+	}
+	if !domain.ValidResponseID(id) {
+		// the reply cannot be continued through the gateway (continuing it gets CONTINUATION_EXPIRED); only the
+		// ID's length goes into the log, never the ID or its hash
+		p.Logger.DebugContext(ctx, "model continuation not recorded: response id unusable", "tenant_id", caller.TenantID,
+			"route_group_id", rt.RouteGroupID, "provider_id", c.ProviderID, "response_id_len", len(id),
+			"max_response_id_len", domain.MaxResponseIDLen)
 		return
 	}
 	now := p.now().UTC()

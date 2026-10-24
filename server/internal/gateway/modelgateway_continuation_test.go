@@ -1,10 +1,12 @@
 package gateway
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -91,10 +93,22 @@ func (f *fakeContinuations) all() []ContinuationBinding {
 // respSeen is what the fake Responses upstream saw: the account key and the continuation it was asked for.
 type respSeen struct{ key, previous string }
 
-// respUpstream is a fake OpenAI Responses upstream: every reply has a new response ID (resp_N); the account
-// whose key is in fail answers 429. Streams end with response.completed, JSON bodies are whole responses.
-func respUpstream(t *testing.T, fail map[string]bool) (*httptest.Server, chan respSeen) {
+// respOptions shape the fake Responses upstream.
+type respOptions struct {
+	// fail: the accounts (by key) that answer 429
+	fail map[string]bool
+	// id is the nth reply's response ID; resp_FAKE%04d when nil
+	id func(n int64) string
+	// hold keeps a stream open after response.completed until the Gateway's request to it ends: the relay's
+	// [DONE] and EOF are never read before the client goes
+	hold bool
+}
+
+// respUpstream is a fake OpenAI Responses upstream: every reply has a new response ID (resp_N, or opt.id); the
+// account whose key is in opt.fail answers 429. Streams end with response.completed, JSON bodies are whole responses.
+func respUpstream(t *testing.T, opt respOptions) (*httptest.Server, chan respSeen) {
 	t.Helper()
+	fail := opt.fail
 	var n atomic.Int64
 	seen := make(chan respSeen, 16)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -113,6 +127,9 @@ func respUpstream(t *testing.T, fail map[string]bool) (*httptest.Server, chan re
 			return
 		}
 		id := fmt.Sprintf("resp_FAKE%04d", n.Add(1))
+		if opt.id != nil {
+			id = opt.id(n.Load())
+		}
 		usage := `{"input_tokens":5,"output_tokens":2,"total_tokens":7}`
 		if !b.Stream {
 			w.Header().Set("Content-Type", "application/json")
@@ -124,6 +141,14 @@ func respUpstream(t *testing.T, fail map[string]bool) (*httptest.Server, chan re
 		_, _ = fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":%q,\"model\":\"gpt-x\"}}\n\n", id)
 		_, _ = io.WriteString(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"SECRET_ANSWER\"}\n\n")
 		_, _ = fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":%q,\"model\":\"gpt-x\",\"usage\":%s}}\n\n", id, usage)
+		if opt.hold {
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		}
 	}))
 	t.Cleanup(srv.Close)
 	return srv, seen
@@ -168,7 +193,12 @@ type contEnv struct {
 
 func newContinuationEnv(t *testing.T, upstreamProtocol wire.Protocol, fail map[string]bool) contEnv {
 	t.Helper()
-	up, seen := respUpstream(t, fail)
+	return newContinuationEnvWith(t, upstreamProtocol, respOptions{fail: fail})
+}
+
+func newContinuationEnvWith(t *testing.T, upstreamProtocol wire.Protocol, opt respOptions) contEnv {
+	t.Helper()
+	up, seen := respUpstream(t, opt)
 	e := newCredEnv(t, up, false)
 	base, _ := url.Parse(up.URL)
 	conts := &fakeContinuations{bindings: map[string]ContinuationBinding{}, protocol: wire.Responses, base: base}
@@ -438,5 +468,100 @@ func TestContinuationWriterBindsBeforeTheLastEvent(t *testing.T) {
 	_, _ = io.WriteString(jw, `{"id":"resp_9","status":"completed"}`)
 	if len(none) != 0 || !jw.off {
 		t.Fatalf("bound %v (json off %v)", none, jw.off)
+	}
+}
+
+// TestModelGatewayClientLeavesAfterResponseCompleted 复现 2026-10-25 真实模型运行中的竞态：Codex 收到 response.completed 后立即关闭
+// 流，而中继在其后才发出 [DONE] 并关闭（这里上游一直保持到 Gateway 放弃对它的请求，Gateway 必然在读到上游结尾之前看到客户端
+// 断开）。完整的回复与用量已经送达：账本与尝试都是 succeeded、用量 complete（不是 aborted / partial），绑定照常登记。
+func TestModelGatewayClientLeavesAfterResponseCompleted(t *testing.T) {
+	e := newContinuationEnvWith(t, wire.Responses, respOptions{hold: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, e.srv.URL+"/m/responses/v1/responses", strings.NewReader(respBody("")))
+	req.Header.Set("X-Api-Key", "og-ph-placeholder")
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd := bufio.NewReader(resp.Body)
+	for completed := false; ; {
+		line, err := rd.ReadString('\n')
+		if err != nil {
+			t.Fatalf("stream ended before response.completed: %v", err)
+		}
+		completed = completed || strings.HasPrefix(line, "event: response.completed")
+		if completed && line == "\n" {
+			break // the whole terminal event is here: leave, as Codex does
+		}
+	}
+	cancel()
+	_ = resp.Body.Close()
+	ev := nextEvent(t, e.sink)
+	fin := ev.FinalAttempt
+	if ev.Status != domain.LLMStatusSucceeded || ev.ErrorClass != domain.LLMErrorNone || ev.ClientAborted ||
+		ev.UsageStatus != domain.LLMUsageComplete || ev.InputTokens != 5 || ev.OutputTokens != 2 ||
+		fin == nil || fin.Status != domain.LLMStatusSucceeded || fin.ErrorClass != domain.LLMErrorNone {
+		t.Fatalf("event %+v, final attempt %+v", ev, fin)
+	}
+	if got := e.conts.all(); len(got) != 1 || got[0].ResponseHash != domain.ContinuationHash("resp_FAKE0001") {
+		t.Fatalf("bindings %+v", got)
+	}
+	assertNoLeak(t, e.credEnv, ev)
+}
+
+// TestModelGatewayLongResponseIDs：中继的 Responses ID 可以很长（实测 425 字符）。这样的回复（流式与非流式）照常登记绑定，带它的
+// previous_response_id 能继续、只发往绑定的账户；账本只有哈希。超过 domain.MaxResponseIDLen 的回复 ID 不登记，只记一条 Debug
+// 日志（只有长度，不含 ID 与哈希）。
+func TestModelGatewayLongResponseIDs(t *testing.T) {
+	long := func(n int64) string { return fmt.Sprintf("resp_%s%04d", strings.Repeat("A", 416), n) }
+	if len(long(1)) != 425 {
+		t.Fatalf("id length %d", len(long(1)))
+	}
+	e := newContinuationEnvWith(t, wire.Responses, respOptions{id: long})
+	for i, body := range []string{respBody(""), `{"model":"gpt-slug","input":"SECRET_PROMPT"}`} {
+		if s, raw := mgPost(t, e.credEnv, "/m/responses/v1/responses", body); s != http.StatusOK {
+			t.Fatalf("reply %d: %d %s", i+1, s, raw)
+		}
+		<-e.seen
+		if ev := nextEvent(t, e.sink); ev.BackendRequestID != domain.ContinuationRef(long(int64(i+1))) {
+			t.Fatalf("ledger response id %q, want the hash of the long id", ev.BackendRequestID)
+		}
+	}
+	if got := e.conts.all(); len(got) != 2 {
+		t.Fatalf("bindings %+v, want both long-id replies", got)
+	}
+	for i := int64(1); i <= 2; i++ {
+		s, raw := mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody(fmt.Sprintf(`,"previous_response_id":%q`, long(i))))
+		if s != http.StatusOK {
+			t.Fatalf("continuing reply %d: %d %s", i, s, raw)
+		}
+		if got := <-e.seen; got.previous != long(i) || got.key != mgKeyA {
+			t.Fatalf("continuation reached %+v", got)
+		}
+		if ev := nextEvent(t, e.sink); ev.Status != domain.LLMStatusSucceeded {
+			t.Fatalf("continuation event %+v", ev)
+		}
+	}
+	if strings.Contains(e.logs.String(), long(1)[:64]) {
+		t.Fatalf("a response id reached the logs: %s", e.logs.String())
+	}
+
+	tooLong := func(n int64) string {
+		return fmt.Sprintf("resp_%s%04d", strings.Repeat("B", domain.MaxResponseIDLen), n)
+	}
+	o := newContinuationEnvWith(t, wire.Responses, respOptions{id: tooLong})
+	o.proxy.Logger = slog.New(slog.NewTextHandler(o.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	if s, raw := mgPost(t, o.credEnv, "/m/responses/v1/responses", respBody("")); s != http.StatusOK {
+		t.Fatalf("over-long id reply: %d %s", s, raw)
+	}
+	_ = nextEvent(t, o.sink)
+	logs := o.logs.String()
+	if got := o.conts.all(); len(got) != 0 {
+		t.Fatalf("an over-long id was bound: %+v", got)
+	}
+	if !strings.Contains(logs, "model continuation not recorded") || !strings.Contains(logs, fmt.Sprintf("response_id_len=%d", len(tooLong(1)))) ||
+		strings.Contains(logs, "BBBBBBBB") || strings.Contains(logs, domain.ContinuationHash(tooLong(1))) {
+		t.Fatalf("logs: %s", logs)
 	}
 }

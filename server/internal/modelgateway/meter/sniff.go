@@ -38,6 +38,14 @@ type Sniffer struct {
 	// failed: an explicit error event went by; a terminal event can end
 	// the stream successfully or with a failure despite its HTTP 200.
 	failed bool
+	// OpenGent: final: the reply's end went by whole — a terminal event
+	// read to the end of its data (message_stop, response.completed /
+	// response.incomplete, [DONE]) or a Chat finish_reason with the usage
+	// (Settled); closing: the event in progress is named as a terminal one
+	// (its data may be too big to read), final once its blank line comes.
+	final, closing bool
+	// metered: a usage block went by (Chat's final chunk carries it)
+	metered bool
 }
 
 // NewSniffer creates a Sniffer for a reply of the given protocol and Content-Type.
@@ -76,6 +84,8 @@ func (s *Sniffer) Write(b []byte) (int, error) {
 func (s *Sniffer) line(line []byte) {
 	if len(line) == 0 {
 		s.flushEvent()
+		s.final = s.final || s.closing
+		s.closing = false
 		return
 	}
 	if rest, ok := bytes.CutPrefix(line, []byte("event:")); ok && lastEvent(string(bytes.TrimSpace(rest))) {
@@ -83,6 +93,8 @@ func (s *Sniffer) line(line []byte) {
 		switch string(bytes.TrimSpace(rest)) {
 		case "error", "response.failed":
 			s.failed = true
+		default:
+			s.closing = true
 		}
 	}
 	if rest, ok := bytes.CutPrefix(line, []byte("data:")); ok {
@@ -117,7 +129,7 @@ func present(v json.RawMessage) bool {
 
 func (s *Sniffer) parse(b []byte) {
 	if s.sse && string(b) == "[DONE]" {
-		s.ended = true
+		s.ended, s.final = true, true
 		return
 	}
 	var t struct {
@@ -128,6 +140,7 @@ func (s *Sniffer) parse(b []byte) {
 		switch {
 		case lastEvent(t.Type):
 			s.ended = true
+			s.final = s.final || (t.Type != "error" && t.Type != "response.failed")
 		case t.Type == "":
 			s.ended = s.ended || present(t.Error) // a Chat stream's error
 		}
@@ -154,7 +167,11 @@ func (s *Sniffer) parse(b []byte) {
 			}
 			if v.Usage != nil {
 				s.u.add(v.Usage.usage())
+				s.metered = true
 			}
+			// OpenGent: a Chat stream's reply is whole once its finish_reason and its usage went by ([DONE] only
+			// follows them; Settled)
+			s.final = s.final || (s.sse && s.u.Stop != "" && s.metered)
 		}
 	case wire.Responses:
 		var v struct {
@@ -271,6 +288,17 @@ func (s *Sniffer) Usage() Usage {
 	u := s.u
 	u.Served = s.served
 	return u
+}
+
+// Settled reports, without draining what is still buffered, whether the reply's end has gone by whole and
+// without an error event: a terminal event read to the end of its data — Anthropic message_stop (after the
+// usage of message_start / message_delta), Responses response.completed / response.incomplete (which carry
+// the usage), Chat [DONE] — or a Chat chunk's finish_reason together with the usage. Everything the reply
+// and its metering need is then in what has gone by; whatever happens to the connection afterwards (the
+// client closing it at once, as Codex does after response.completed) does not make the reply partial. Only
+// meaningful for an SSE reply; call it between writes, with the bytes it has seen already written on.
+func (s *Sniffer) Settled() bool {
+	return s.sse && s.final && !s.failed
 }
 
 // Ended reports, without draining what is still buffered, whether the stream's last event has gone by

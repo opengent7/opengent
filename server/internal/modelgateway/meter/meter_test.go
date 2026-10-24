@@ -109,7 +109,7 @@ func TestUsageFieldsAreAllowListed(t *testing.T) {
 	}
 	for f := range reflect.TypeFor[Sniffer]().Fields() {
 		// 除未完成的行 / 事件缓冲外，Sniffer 只保存白名单值与标志。
-		if !slices.Contains([]string{"proto", "sse", "buf", "data", "over", "u", "served", "ended", "failed"}, f.Name) {
+		if !slices.Contains([]string{"proto", "sse", "buf", "data", "over", "u", "served", "ended", "failed", "final", "closing", "metered"}, f.Name) {
 			t.Errorf("Sniffer.%s is new: check it keeps only allow-listed values", f.Name)
 		}
 	}
@@ -321,5 +321,53 @@ func TestSniffEnded(t *testing.T) {
 	_, _ = j.Write([]byte(`{"id":"resp_8","object":"response","status":"completed"}`))
 	if _, ok := j.Ended(); ok {
 		t.Fatal("a JSON body never reports Ended")
+	}
+}
+
+// TestSniffSettled：Settled 只在回复的结尾完整经过时为真——终止事件的数据已读完（Anthropic message_stop、Responses
+// response.completed / response.incomplete、Chat [DONE]），或 Chat 的 finish_reason 与用量都已经过；只有事件名、错误事件、
+// 没有用量的 finish_reason 都不算。逐字节与整段喂入结果相同。
+func TestSniffSettled(t *testing.T) {
+	anthropic := string(fixture(t, "anthropic_messages.sse"))
+	chat := string(fixture(t, "openai_chat_completions.sse"))
+	responses := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n" +
+		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n\n"
+	before := func(s, marker string) string { return s[:strings.Index(s, marker)] }
+	chatFinish := before(chat, `data: {"id":"chatcmpl-FAKEFIXTURE","object":"chat.completion.chunk","created":1761000000,"model":"gpt-5-2025-08-07","choices":[],"usage"`)
+	cases := []struct {
+		name   string
+		proto  wire.Protocol
+		stream string
+		want   bool
+	}{
+		{"anthropic whole", wire.Anthropic, anthropic, true},
+		{"anthropic before message_stop", wire.Anthropic, before(anthropic, "event: message_stop"), false},
+		{"anthropic message_stop name only", wire.Anthropic, before(anthropic, "event: message_stop") + "event: message_stop\n", false},
+		{"anthropic error", wire.Anthropic, before(anthropic, "event: message_delta") + "event: error\ndata: {\"type\":\"error\",\"error\":{}}\n\n", false},
+		{"responses completed", wire.Responses, responses, true},
+		{"responses incomplete", wire.Responses, strings.ReplaceAll(responses, "response.completed", "response.incomplete"), true},
+		{"responses failed", wire.Responses, strings.ReplaceAll(responses, "response.completed", "response.failed"), false},
+		{"responses before completed", wire.Responses, before(responses, "event: response.completed"), false},
+		{"responses oversized completed", wire.Responses, before(responses, "event: response.completed") +
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"pad\":\"" + strings.Repeat("x", maxSSEEvent) + "\"}\n\n", true},
+		{"chat whole", wire.Chat, chat, true},
+		{"chat finish and usage", wire.Chat, before(chat, "data: [DONE]"), true},
+		{"chat finish without usage", wire.Chat, chatFinish, false},
+		{"chat error", wire.Chat, "data: {\"error\":{\"message\":\"x\"}}\n\ndata: [DONE]\n\n", false},
+	}
+	for _, tc := range cases {
+		for _, chunk := range []int{1, 13, len(tc.stream)} {
+			if chunk == 1 && len(tc.stream) > 1<<16 {
+				continue
+			}
+			s := NewSniffer(tc.proto, "text/event-stream")
+			feed(s, []byte(tc.stream), chunk)
+			if got := s.Settled(); got != tc.want {
+				t.Errorf("%s (chunk %d): Settled %v, want %v", tc.name, chunk, got, tc.want)
+			}
+		}
+	}
+	if NewSniffer(wire.Responses, "application/json").Settled() {
+		t.Fatal("a JSON body is never Settled")
 	}
 }
