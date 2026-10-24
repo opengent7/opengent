@@ -145,8 +145,8 @@ func (h *e2bHarness) run(ctx context.Context, inst provider.Instance, cmd string
 		return "", err
 	}
 	out, status, err := h.runOnce(ctx, id, "", sess.EnvdAccessToken, cmd)
-	if status == http.StatusBadRequest && sess.Domain != "" {
-		// CubeProxy 只认 Host 路由（与驱动相同的回退）。
+	if (status == http.StatusBadRequest || status == http.StatusNotFound) && sess.Domain != "" {
+		// CubeProxy（400）与 Perplexity SPACE 的数据面（404）只认 Host 路由（与驱动相同的回退）。
 		out, _, err = h.runOnce(ctx, id, "49983-"+id+"."+sess.Domain, sess.EnvdAccessToken, cmd)
 	}
 	return out, err
@@ -227,7 +227,7 @@ func (h *e2bHarness) ReadFile(ctx context.Context, inst provider.Instance, path 
 	return h.run(ctx, inst, "cat "+path)
 }
 
-// TestE2BConformance 对 E2B 协议的平台（E2B Embed、CubeSandbox）运行 Provider 一致性测试（M2 U7）：由 Runtime 镜像构建
+// TestE2BConformance 对 E2B 协议的平台（E2B Embed、CubeSandbox、Perplexity SPACE 的 ECW）运行 Provider 一致性测试（M2 U7）：由 Runtime 镜像构建
 // 模板，沙箱经 envd 以 root 启动 og-init，Runtime Agent 以实例证书经实例主动隧道连入，Dial 经隧道到达其控制端口；暂停后
 // 数据保留、恢复后家目录与 Workspace 完整；删除后沙箱不存在；实例内直连云元数据、私有地址、未放行的地址与域名、外部
 // DNS 解析器（8.8.8.8、1.1.1.1）与 DoH 都被拦截（M7-1 EgressHarness）。需要可用的平台，通过环境变量指定：
