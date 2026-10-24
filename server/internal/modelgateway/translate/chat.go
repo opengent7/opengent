@@ -376,10 +376,14 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 	if len(r.Stop) > 0 {
 		out["stop"] = r.Stop
 	}
+	// OpenGent: only a level the model's family takes (effort.go)
+	fam := openAIEffortFamily(model)
 	if r.ThinkOff && r.Effort == "" {
-		out["reasoning_effort"] = "none"
+		if fam.off != "" {
+			out["reasoning_effort"] = fam.off
+		}
 	} else if r.Effort != "" && !r.ThinkOff {
-		out["reasoning_effort"] = r.Effort
+		out["reasoning_effort"] = fam.fit(r.Effort)
 	}
 	if len(r.Tools) > 0 {
 		var tools []map[string]any

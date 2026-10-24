@@ -620,6 +620,9 @@ type ModelGateway struct {
 	// TrustedProxies 是推理入口前的可信反向代理（Ingress / 负载均衡）的 IP 或 CIDR：只有来自它们的请求才采信
 	// X-Forwarded-For（取最右侧的非可信地址）作为客户端 IP。为空时客户端 IP 是连接的对端地址。
 	TrustedProxies []string `koanf:"trusted_proxies"`
+	// MetricsListenAddr 非空时在该地址（host:port）提供模型网关的 /metrics（Prometheus，例如允许列表之外被拒的端点计数）。
+	// 只在内部网络开放，不要对外。为空（默认）时不提供。
+	MetricsListenAddr string `koanf:"metrics_listen_addr"`
 }
 
 // Cache 是缓存配置（AGENTS.md §3.4）。
@@ -693,6 +696,7 @@ var gatewayDefaults = map[string]any{
 	"model_gateway.public_url":                "",
 	"model_gateway.public_ip_rate_limit":      1200,
 	"model_gateway.public_auth_failure_limit": 30,
+	"model_gateway.metrics_listen_addr":       "",
 	"relay.connections_per_peer":              2,
 	"relay.max_streams":                       2048,
 	"relay.cert_ttl":                          "2160h",
@@ -798,6 +802,13 @@ func (c *Gateway) Validate() error {
 	}
 	if c.ModelGateway.PublicIPRateLimit < 0 || c.ModelGateway.PublicAuthFailureLimit < 0 {
 		errs = append(errs, errors.New("model_gateway.public_ip_rate_limit and model_gateway.public_auth_failure_limit must not be negative"))
+	}
+	if a := c.ModelGateway.MetricsListenAddr; a != "" {
+		if _, _, err := net.SplitHostPort(a); err != nil {
+			errs = append(errs, fmt.Errorf("model_gateway.metrics_listen_addr must be host:port: %w", err))
+		} else if !c.ModelGateway.Enabled {
+			errs = append(errs, errors.New("model_gateway.metrics_listen_addr requires model_gateway.enabled"))
+		}
 	}
 	for _, p := range c.ModelGateway.TrustedProxies {
 		if _, err := ParseIPOrCIDR(p); err != nil {

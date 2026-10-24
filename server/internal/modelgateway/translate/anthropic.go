@@ -202,13 +202,6 @@ func adaptiveOnly(model string) bool {
 	return ok && (major > 4 || major == 4 && minor >= 6)
 }
 
-// noXhigh is a Claude that thinks only adaptively but has no xhigh effort,
-// Opus and Sonnet 4.6, so it is asked max in its place.
-func noXhigh(model string) bool {
-	major, minor, ok := claudeVersionOf(model)
-	return ok && major == 4 && minor == 6
-}
-
 // claudeVersionOf is a Claude model's version as claudeVersion reads it;
 // ok is false for a model it doesn't read as a Claude.
 func claudeVersionOf(model string) (major, minor int, ok bool) {
@@ -327,9 +320,21 @@ func buildAnthropic(r *Request, model string) []byte {
 	if maxTokens <= 0 {
 		maxTokens = 16384
 	}
+	// OpenGent: the effort a model takes in output_config.effort is its
+	// family's (effort.go); one it doesn't take is never sent
+	fam := anthropicEffortFamily(model)
+	effort, thinkOff := r.Effort, r.ThinkOff
+	if thinkOff && fam != nil && fam.alwaysThinks {
+		// a model that always thinks can't be turned off: it is asked to think least
+		effort, thinkOff = fam.levels[0], false
+	}
+	if fam != nil {
+		// the thinking budget follows the level sent, not the one asked
+		effort = fam.fit(effort)
+	}
 	// a client that turned reasoning off is sent thinking off, not a low budget (#1636)
-	think := (r.Thinking || r.Effort != "") && !r.ThinkOff
-	if r.ThinkOff {
+	think := (r.Thinking || effort != "") && !thinkOff
+	if thinkOff {
 		out["thinking"] = map[string]any{"type": "disabled"}
 	}
 	if think && adaptiveOnly(model) {
@@ -337,13 +342,10 @@ func buildAnthropic(r *Request, model string) []byte {
 		// (display "omitted" by default), and a Chat or Responses client
 		// that asked to reason would see none of it
 		out["thinking"] = map[string]any{"type": "adaptive", "display": "summarized"}
-		if e := r.Effort; e != "" {
-			if e == "xhigh" && noXhigh(model) {
-				e = "max"
-			}
-			out["output_config"] = map[string]any{"effort": e}
+		if effort != "" && fam != nil {
+			out["output_config"] = map[string]any{"effort": effort}
 		}
-	} else if budget := budgetOf(r.Effort); think && (r.MaxTokens <= 0 || r.MaxTokens > 2048) {
+	} else if budget := budgetOf(effort); think && (r.MaxTokens <= 0 || r.MaxTokens > 2048) {
 		if r.MaxTokens > 0 {
 			// the client's cap is what the model can write: the budget fits
 			// under it, leaving room for the answer
@@ -352,8 +354,8 @@ func buildAnthropic(r *Request, model string) []byte {
 			maxTokens = budget + 4096
 		}
 		out["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
-		if r.Effort != "" && effortInOutputConfig.MatchString(model) {
-			out["output_config"] = map[string]any{"effort": r.Effort}
+		if effort != "" && fam != nil {
+			out["output_config"] = map[string]any{"effort": effort}
 		}
 	} else if r.Temp != nil {
 		out["temperature"] = *r.Temp

@@ -99,6 +99,8 @@ type ModelGateway struct {
 	Connections ModelConnectionResolver
 	// TestTimeout 是一次连接测试的上限（≤ 0 时为 DefaultConnectionTestTimeout）。
 	TestTimeout time.Duration
+	// Metrics 计数允许列表之外被拒的端点并节流记日志；为 nil 时不计数（只在测试中；应用组装时总是注入）。
+	Metrics *ModelGatewayMetrics
 }
 
 // ModelRouteResolver 为模型网关解析路由（service 层实现）。两个方法都在调用方的租户作用域内查询，每次请求都查库校验，
@@ -203,7 +205,9 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	}
 	if !wire.AllowedEndpoint(proto, r.Method, path) {
 		// only the inference endpoints: batches, files, fine-tuning… would reach other members' data in the
-		// tenant's shared upstream account. Refused before authentication and any upstream call.
+		// tenant's shared upstream account. Refused before authentication and any upstream call; counted and
+		// logged (throttled) so operators see what is refused.
+		p.ModelGateway.Metrics.endpointBlocked(p.Logger, proto, r.Method, path, entryInstance, instanceID)
 		writeEndpointNotFound(w, proto)
 		return
 	}
@@ -455,7 +459,8 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-// writeEndpointNotFound 拒绝不在允许列表中的模型网关端点（wire.AllowedEndpoint）：404，按协议的错误格式，不鉴权、不记账。
+// writeEndpointNotFound 拒绝不在允许列表中的模型网关端点（wire.AllowedEndpoint）：404，按协议的错误格式，不鉴权、不记账
+// （调用方先经 ModelGatewayMetrics.endpointBlocked 计数并节流记日志）。
 func writeEndpointNotFound(w http.ResponseWriter, proto wire.Protocol) {
 	wire.WriteError(w, proto, http.StatusNotFound, errs.CodeNotFound, "this endpoint is not available through the model gateway")
 }

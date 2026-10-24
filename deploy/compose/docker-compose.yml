@@ -258,7 +258,7 @@ services:
       OPENGENT_IMAGE_BUILD__TRIVY_DB_REPOSITORY: ${OPENGENT_IMAGE_BUILD_TRIVY_DB_REPOSITORY-mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2}
       OPENGENT_IMAGE_BUILD__TRIVY_JAVA_DB_REPOSITORY: ${OPENGENT_IMAGE_BUILD_TRIVY_JAVA_DB_REPOSITORY-mirror.gcr.io/aquasec/trivy-java-db:1,ghcr.io/aquasecurity/trivy-java-db:1}
     ports:
-      - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:${OPENGENT_ENROLL_PORT:-8443}:8443"
+      - "${OPENGENT_ENROLL_BIND:-${OPENGENT_TUNNEL_BIND:-127.0.0.1}}:${OPENGENT_ENROLL_PORT:-8443}:8443"
     volumes:
       - platform:/var/lib/opengent
       - registry-auth:/var/lib/opengent-registry
@@ -334,6 +334,9 @@ services:
       OPENGENT_NODE_EGRESS_DIR: /var/lib/opengent-egress
       OPENGENT_NODE_EGRESS_VOLUME: ${OPENGENT_EGRESS_VOLUME:-opengent-egress}
       OPENGENT_NODE_HOST_FIREWALL: ${OPENGENT_NODE_HOST_FIREWALL:-nftables}
+      # 本节点资源的作用域标签（opengent.scope）：同一主机上先后运行的另一套平台（例如端到端测试的 Compose 项目）
+      # 不接管对方的实例网络与出站代理。默认为空（与未设置之前相同）。
+      OPENGENT_NODE_SCOPE: ${OPENGENT_NODE_SCOPE:-}
       OPENGENT_NODE_DEV: ${OPENGENT_NODE_DEV:-0}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

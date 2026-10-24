@@ -72,6 +72,7 @@ func (e *ModelKeyEntry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !wire.AllowedEndpoint(proto, r.Method, path) {
+		p.ModelGateway.Metrics.endpointBlocked(p.Logger, proto, r.Method, path, entryVirtualKey, "")
 		writeEndpointNotFound(w, proto)
 		return
 	}

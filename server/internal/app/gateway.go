@@ -11,6 +11,9 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -114,6 +117,13 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		defer stopCred()
 		credErr = errc
 		modelProxy = proxy
+		if addr := cfg.ModelGateway.MetricsListenAddr; addr != "" && proxy.ModelGateway != nil {
+			stopMetrics, err := serveModelGatewayMetrics(proxy.ModelGateway.Metrics, addr, logger.With("component", "model-gateway-metrics"))
+			if err != nil {
+				return err
+			}
+			defer stopMetrics()
+		}
 	}
 	if cfg.Relay.Enabled() {
 		// 先于 Hub 与代换端点停止（defer 后进先出）：退出时先排空中继会话，再关闭本地服务。
@@ -480,10 +490,40 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			Attempts: llmUsage,
 			// 控制面的连接测试（`/internal/model-gateway/test`，只接受控制面证书）：与 `/m/` 相同的连接与凭据查询。
 			Connections: creds, TestTimeout: gateway.DefaultConnectionTestTimeout,
+			// 允许列表之外被拒的端点：计数（model_gateway.metrics_listen_addr 导出）并节流记日志。
+			Metrics: gateway.NewModelGatewayMetrics(clk),
 		}
 		logger.Info("model gateway enabled on the credential proxy")
 	}
 	return proxy, nil
+}
+
+// serveModelGatewayMetrics 在 addr 上以独立的 Registry 提供模型网关的 /metrics（model_gateway.metrics_listen_addr，只在内部
+// 网络开放）。返回停止函数。
+func serveModelGatewayMetrics(m *gateway.ModelGatewayMetrics, addr string, logger *slog.Logger) (func(), error) {
+	reg := prometheus.NewRegistry()
+	if err := m.Register(reg); err != nil {
+		return nil, fmt.Errorf("register model gateway metrics: %w", err)
+	}
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		logger.Info("model gateway metrics listening", "addr", lis.Addr().String())
+		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Warn("model gateway metrics listener stopped", "error", err)
+		}
+	}()
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}, nil
 }
 
 // serveCredentialProxy 在 tunnel.credential_listen_addr 上以 mTLS 提供 proxy。
