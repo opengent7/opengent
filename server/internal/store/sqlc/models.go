@@ -130,6 +130,7 @@ type AgentInstance struct {
 	SandboxRuntimeVersionID pgtype.Text
 	EgressWarning           []byte
 	SessionWarnedAt         pgtype.Timestamptz
+	RebuildWarning          []byte
 }
 
 type AgentPlugin struct {

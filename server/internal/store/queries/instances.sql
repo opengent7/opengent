@@ -263,6 +263,16 @@ RETURNING *;
 UPDATE operations SET rebuild_fallback_allowed = sqlc.arg('allowed'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
+-- name: SetInstanceRebuildWarning :exec
+-- 保存最近一次重建数据保护的结果（D-079，domain.InstanceRebuildWarning；与 instance.warning 事件同一事务）。
+UPDATE agent_instances SET rebuild_warning = sqlc.arg('rebuild_warning'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ClearInstanceRebuildWarning :exec
+-- 发起新的重建或重建成功时清除（没有时不改动）。
+UPDATE agent_instances SET rebuild_warning = NULL, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND rebuild_warning IS NOT NULL;
+
 -- name: GetOperation :one
 SELECT * FROM operations WHERE tenant_id = $1 AND id = $2;
 

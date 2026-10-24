@@ -27,12 +27,12 @@ class VerifySignupBody:
     """ 
         Attributes:
             token (str):
-            refresh_token_delivery (Union[Unset, VerifySignupBodyRefreshTokenDelivery]): `approved` 时 Refresh Token
-                的下发方式，与登录相同：Web 端用 `cookie`，其他客户端用 `body`。 Default: VerifySignupBodyRefreshTokenDelivery.COOKIE.
+            refresh_token_delivery (Union[Unset, VerifySignupBodyRefreshTokenDelivery]): 省略时为 `cookie`。`approved` 时 Refresh
+                Token 的下发方式，与登录相同：Web 端用 `cookie`，其他客户端用 `body`。
      """
 
     token: str
-    refresh_token_delivery: Union[Unset, VerifySignupBodyRefreshTokenDelivery] = VerifySignupBodyRefreshTokenDelivery.COOKIE
+    refresh_token_delivery: Union[Unset, VerifySignupBodyRefreshTokenDelivery] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 

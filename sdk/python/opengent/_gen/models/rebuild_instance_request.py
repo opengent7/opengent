@@ -28,8 +28,8 @@ class RebuildInstanceRequest:
             snapshot_id (Union[Unset, str]):
                 恢复的快照（必须属于该实例且可用）；省略时使用重建前快照。恢复失败后重试沿用受保护的原恢复来源，不能改用部分恢复的数据或其他快照。选择历史快照时仍须先备份当前可读取的数据。
             target_id (Union[Unset, str]): 重建到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标
-            skip_snapshot (Union[Unset, bool]): 不创建重建前快照；仅用于继续已有受保护来源的恢复，或原实例未放置/不可达而无法读取当前数据的场景。已放置且非 Unavailable
-                的普通实例禁止跳过，返回 INVALID_STATE。无法读取原数据时仅能恢复到已有可用快照的时间点。 Default: False.
+            skip_snapshot (Union[Unset, bool]): 省略时为 false。不创建重建前快照；仅用于继续已有受保护来源的恢复，或原实例未放置/不可达而无法读取当前数据的场景。已放置且非
+                Unavailable 的普通实例禁止跳过，返回 INVALID_STATE。无法读取原数据时仅能恢复到已有可用快照的时间点。
             confirm_snapshot_fallback (Union[Unset, bool]): 省略时为 false。确认：原为 `failed` 的沙箱做不出重建前快照时，可以从 `snapshot_id`
                 或最近一份可用快照恢复到新的一组卷（快照之后的写入
                 留在原卷中）。租户策略 `rebuild_snapshot_fallback=require_confirmation` 时必须带上它才会回退，否则操作以
@@ -39,7 +39,7 @@ class RebuildInstanceRequest:
     runtime_version_id: Union[Unset, str] = UNSET
     snapshot_id: Union[Unset, str] = UNSET
     target_id: Union[Unset, str] = UNSET
-    skip_snapshot: Union[Unset, bool] = False
+    skip_snapshot: Union[Unset, bool] = UNSET
     confirm_snapshot_fallback: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

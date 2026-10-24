@@ -23,6 +23,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
   from ..models.instance_egress_warning import InstanceEgressWarning
   from ..models.instance_image_warning import InstanceImageWarning
+  from ..models.instance_rebuild_warning import InstanceRebuildWarning
   from ..models.instance_resources import InstanceResources
   from ..models.instance_sandbox import InstanceSandbox
   from ..models.pending_instance_image import PendingInstanceImage
@@ -72,6 +73,14 @@ class Instance:
                 客户端与不能读审计的角色也能看到原因）。只出现在 `egress=platform` 的沙箱目标上：`egress_policy_fallback`（收紧后的策略
                 60 秒内没能下发，实例暂时只能访问平台地址，`reason=tighten_timeout`）、`egress_policy_unenforced`（只放行平台地址的策略也
                 没能下发，实例已被停止，`reason=minimal_policy_failed`）。策略重新下发成功（含下次启动时随创建 / 恢复下发）时清除；没有时省略。
+            rebuild_warning (Union[Unset, InstanceRebuildWarning]): 最近一次重建数据保护的结果（D-079，t3code#57；与
+                `image_warning`、`egress_warning` 相同，除了经事件流 `instance.warning`
+                推送也保存在实例上，离线的客户端也能看到）。重建被拒绝、没有删除任何数据时写入（操作与实例原因为 `DATA_NOT_PROTECTED` 或
+                `SNAPSHOT_FALLBACK_NOT_CONFIRMED`）：`reason=confirmation_required` 表示可以从 `snapshot_id`（完成于
+                `snapshot_completed_at`）
+                恢复到新的一组卷，客户端据此提示"从某时刻的快照恢复"，确认后再次 `:rebuild` 并带 `confirm_snapshot_fallback=true`
+                （快照之后的写入留在原卷中）；`no_snapshot`（没有可恢复的快照）与 `volumes_not_retained`（目标删除沙箱时无法保留原卷）需要
+                管理员人工导出或修复。发起新的重建（任何入口）或重建成功时清除；没有时省略。实例可见的角色（含所有者）都能读取。
             delete_after (Union[Unset, datetime.datetime]): 处于 `delete_pending` 时，宽限期到期的时间
             keep_awake_until (Union[Unset, datetime.datetime]): 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
             last_active_at (Union[Unset, datetime.datetime]): 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
@@ -116,6 +125,7 @@ class Instance:
     pending_image: Union[Unset, 'PendingInstanceImage'] = UNSET
     image_warning: Union[Unset, 'InstanceImageWarning'] = UNSET
     egress_warning: Union[Unset, 'InstanceEgressWarning'] = UNSET
+    rebuild_warning: Union[Unset, 'InstanceRebuildWarning'] = UNSET
     delete_after: Union[Unset, datetime.datetime] = UNSET
     keep_awake_until: Union[Unset, datetime.datetime] = UNSET
     last_active_at: Union[Unset, datetime.datetime] = UNSET
@@ -135,6 +145,7 @@ class Instance:
     def to_dict(self) -> dict[str, Any]:
         from ..models.instance_egress_warning import InstanceEgressWarning
         from ..models.instance_image_warning import InstanceImageWarning
+        from ..models.instance_rebuild_warning import InstanceRebuildWarning
         from ..models.instance_resources import InstanceResources
         from ..models.instance_sandbox import InstanceSandbox
         from ..models.pending_instance_image import PendingInstanceImage
@@ -187,6 +198,10 @@ class Instance:
         egress_warning: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.egress_warning, Unset):
             egress_warning = self.egress_warning.to_dict()
+
+        rebuild_warning: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.rebuild_warning, Unset):
+            rebuild_warning = self.rebuild_warning.to_dict()
 
         delete_after: Union[Unset, str] = UNSET
         if not isinstance(self.delete_after, Unset):
@@ -263,6 +278,8 @@ class Instance:
             field_dict["image_warning"] = image_warning
         if egress_warning is not UNSET:
             field_dict["egress_warning"] = egress_warning
+        if rebuild_warning is not UNSET:
+            field_dict["rebuild_warning"] = rebuild_warning
         if delete_after is not UNSET:
             field_dict["delete_after"] = delete_after
         if keep_awake_until is not UNSET:
@@ -292,6 +309,7 @@ class Instance:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.instance_egress_warning import InstanceEgressWarning
         from ..models.instance_image_warning import InstanceImageWarning
+        from ..models.instance_rebuild_warning import InstanceRebuildWarning
         from ..models.instance_resources import InstanceResources
         from ..models.instance_sandbox import InstanceSandbox
         from ..models.pending_instance_image import PendingInstanceImage
@@ -375,6 +393,16 @@ class Instance:
             egress_warning = UNSET
         else:
             egress_warning = InstanceEgressWarning.from_dict(_egress_warning)
+
+
+
+
+        _rebuild_warning = d.pop("rebuild_warning", UNSET)
+        rebuild_warning: Union[Unset, InstanceRebuildWarning]
+        if isinstance(_rebuild_warning,  Unset):
+            rebuild_warning = UNSET
+        else:
+            rebuild_warning = InstanceRebuildWarning.from_dict(_rebuild_warning)
 
 
 
@@ -502,6 +530,7 @@ class Instance:
             pending_image=pending_image,
             image_warning=image_warning,
             egress_warning=egress_warning,
+            rebuild_warning=rebuild_warning,
             delete_after=delete_after,
             keep_awake_until=keep_awake_until,
             last_active_at=last_active_at,

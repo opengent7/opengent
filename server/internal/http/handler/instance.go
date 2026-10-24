@@ -270,6 +270,7 @@ func instanceDTO(i sqlc.AgentInstance) gen.Instance {
 		}
 	}
 	out.EgressWarning = egressWarningDTO(i.EgressWarning)
+	out.RebuildWarning = rebuildWarningDTO(i.RebuildWarning)
 	if i.TargetID.Valid {
 		out.TargetId = &i.TargetID.String
 	}
@@ -480,4 +481,24 @@ func (a *API) UpgradeInstance(ctx context.Context, req gen.UpgradeInstanceReques
 	op := operationDTO(*out.Operation)
 	resp.Operation = &op
 	return gen.UpgradeInstance202JSONResponse(resp), nil
+}
+
+// rebuildWarningDTO 返回实例上保存的重建保护结果（t3code#57；没有或无法解析时为 nil）。
+func rebuildWarningDTO(raw []byte) *gen.InstanceRebuildWarning {
+	w, err := domain.ParseRebuildWarning(raw)
+	if err != nil || w == nil {
+		return nil
+	}
+	out := &gen.InstanceRebuildWarning{Code: gen.InstanceRebuildWarningCode(w.Code), Reason: w.Reason, OccurredAt: w.OccurredAt.UTC()}
+	if w.SnapshotID != "" {
+		out.SnapshotId = &w.SnapshotID
+	}
+	if w.SnapshotCompletedAt != nil {
+		at := w.SnapshotCompletedAt.UTC()
+		out.SnapshotCompletedAt = &at
+	}
+	if w.OperationID != "" {
+		out.OperationId = &w.OperationID
+	}
+	return out
 }

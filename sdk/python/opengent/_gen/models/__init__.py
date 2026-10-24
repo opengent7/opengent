@@ -273,6 +273,8 @@ from .instance_image_warning import InstanceImageWarning
 from .instance_image_warning_code import InstanceImageWarningCode
 from .instance_list import InstanceList
 from .instance_operation import InstanceOperation
+from .instance_rebuild_warning import InstanceRebuildWarning
+from .instance_rebuild_warning_code import InstanceRebuildWarningCode
 from .instance_resources import InstanceResources
 from .instance_sandbox import InstanceSandbox
 from .instance_sandbox_upgrade import InstanceSandboxUpgrade
@@ -1092,6 +1094,8 @@ __all__ = (
     "InstanceImageWarningCode",
     "InstanceList",
     "InstanceOperation",
+    "InstanceRebuildWarning",
+    "InstanceRebuildWarningCode",
     "InstanceResources",
     "InstanceSandbox",
     "InstanceSandboxUpgrade",
