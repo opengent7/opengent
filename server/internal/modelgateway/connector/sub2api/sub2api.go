@@ -80,7 +80,7 @@ func Backend() connector.Backend {
 		ManagementEndpoints:  ManagementEndpoints,
 		Management: connector.ManagementOps{
 			Quota: readQuota, Usage: readUsage, Pricing: readPricing, ProbeScope: probeScope, Accounts: listAccounts,
-			Routes: readRoutes, Requests: readRequests,
+			Routes: readRoutes, Requests: readRequests, Reconcile: readReconciliation,
 		},
 		// TraceHeader 是 Sub2API 的请求 ID（响应头 X-Client-Request-ID），供之后按请求对账（dedicated 级别的管理员用量）。
 		TraceHeader: "X-Client-Request-ID",

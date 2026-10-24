@@ -171,6 +171,8 @@ from ._gen.models.model_gateway_external_quota import ModelGatewayExternalQuota
 from ._gen.models.model_gateway_external_routes import ModelGatewayExternalRoutes
 from ._gen.models.model_gateway_external_usage import ModelGatewayExternalUsage
 from ._gen.models.model_gateway_model_sync import ModelGatewayModelSync
+from ._gen.models.model_gateway_operation import ModelGatewayOperation
+from ._gen.models.model_gateway_operation_list import ModelGatewayOperationList
 from ._gen.models.model_gateway_platform_plugin import ModelGatewayPlatformPlugin
 from ._gen.models.model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
 from ._gen.models.model_gateway_plugin_dedicated_management_request import ModelGatewayPluginDedicatedManagementRequest
@@ -178,6 +180,7 @@ from ._gen.models.model_gateway_plugin_tenant_default_request import ModelGatewa
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_capabilities import ModelGatewayProviderCapabilities
 from ._gen.models.model_gateway_provider_list import ModelGatewayProviderList
+from ._gen.models.model_gateway_reconciliation import ModelGatewayReconciliation
 from ._gen.models.model_gateway_settings import ModelGatewaySettings
 from ._gen.models.model_gateway_settings_update import ModelGatewaySettingsUpdate
 from ._gen.models.model_gateway_tenant_plugin import ModelGatewayTenantPlugin
@@ -944,6 +947,10 @@ from ._gen.api.model_gateway.get_model_gateway_account import (
     sync_detailed as _get_model_gateway_account_sync,
     asyncio_detailed as _get_model_gateway_account_async,
 )
+from ._gen.api.model_gateway.get_model_gateway_operation import (
+    sync_detailed as _get_model_gateway_operation_sync,
+    asyncio_detailed as _get_model_gateway_operation_async,
+)
 from ._gen.api.model_gateway.get_model_gateway_provider import (
     sync_detailed as _get_model_gateway_provider_sync,
     asyncio_detailed as _get_model_gateway_provider_async,
@@ -976,6 +983,10 @@ from ._gen.api.model_gateway.get_model_gateway_provider_model_sync import (
     sync_detailed as _get_model_gateway_provider_model_sync_sync,
     asyncio_detailed as _get_model_gateway_provider_model_sync_async,
 )
+from ._gen.api.model_gateway.get_model_gateway_provider_reconciliation import (
+    sync_detailed as _get_model_gateway_provider_reconciliation_sync,
+    asyncio_detailed as _get_model_gateway_provider_reconciliation_async,
+)
 from ._gen.api.model_gateway.list_model_catalog_entries import (
     sync_detailed as _list_model_catalog_entries_sync,
     asyncio_detailed as _list_model_catalog_entries_async,
@@ -984,6 +995,10 @@ from ._gen.api.model_gateway.list_model_gateway_accounts import (
     sync_detailed as _list_model_gateway_accounts_sync,
     asyncio_detailed as _list_model_gateway_accounts_async,
 )
+from ._gen.api.model_gateway.list_model_gateway_provider_operations import (
+    sync_detailed as _list_model_gateway_provider_operations_sync,
+    asyncio_detailed as _list_model_gateway_provider_operations_async,
+)
 from ._gen.api.model_gateway.list_model_gateway_provider_upstream_models import (
     sync_detailed as _list_model_gateway_provider_upstream_models_sync,
     asyncio_detailed as _list_model_gateway_provider_upstream_models_async,
@@ -991,6 +1006,10 @@ from ._gen.api.model_gateway.list_model_gateway_provider_upstream_models import 
 from ._gen.api.model_gateway.list_model_gateway_providers import (
     sync_detailed as _list_model_gateway_providers_sync,
     asyncio_detailed as _list_model_gateway_providers_async,
+)
+from ._gen.api.model_gateway.rotate_model_gateway_provider_inference_key import (
+    sync_detailed as _rotate_model_gateway_provider_inference_key_sync,
+    asyncio_detailed as _rotate_model_gateway_provider_inference_key_async,
 )
 from ._gen.api.model_gateway.sync_model_gateway_provider_models import (
     sync_detailed as _sync_model_gateway_provider_models_sync,
@@ -3466,6 +3485,14 @@ class ModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    def get_operation(self, operation: str) -> ModelGatewayOperation:
+        """getModelGatewayOperation（GET /model-gateway/operations/{operation}）。"""
+        return _ok(
+            _get_model_gateway_operation_sync(
+                operation, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def get_provider(self, provider: str) -> ModelGatewayProvider:
         """getModelGatewayProvider（GET /model-gateway/providers/{provider}）。"""
         return _ok(
@@ -3542,6 +3569,16 @@ class ModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    def get_provider_reconciliation(
+        self, provider: str, *, from_: Union[Unset, datetime.date] = UNSET, to: Union[Unset, datetime.date] = UNSET
+    ) -> ModelGatewayReconciliation:
+        """getModelGatewayProviderReconciliation（GET /model-gateway/providers/{provider}/reconciliation）。"""
+        return _ok(
+            _get_model_gateway_provider_reconciliation_sync(
+                provider, client=self._c._raw, from_=from_, to=to, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def list_accounts(
         self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelGatewayAccountList:
@@ -3570,6 +3607,20 @@ class ModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    def list_provider_operations(
+        self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelGatewayOperationList:
+        """listModelGatewayProviderOperations（GET /model-gateway/providers/{provider}/operations）。"""
+        return _ok(
+            _list_model_gateway_provider_operations_sync(
+                provider,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     def list_provider_upstream_models(self, provider: str) -> ModelGatewayUpstreamModelList:
         """listModelGatewayProviderUpstreamModels（GET /model-gateway/providers/{provider}/upstream-models）。"""
         return _ok(
@@ -3587,6 +3638,19 @@ class ModelGatewayResource:
                 client=self._c._raw,
                 page_size=page_size,
                 page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def rotate_provider_inference_key(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayOperation:
+        """rotateModelGatewayProviderInferenceKey（POST /model-gateway/providers/{provider}:rotate-inference-key）。"""
+        return _ok(
+            _rotate_model_gateway_provider_inference_key_sync(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
@@ -7015,6 +7079,14 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_operation(self, operation: str) -> ModelGatewayOperation:
+        """getModelGatewayOperation（GET /model-gateway/operations/{operation}）。"""
+        return _ok(
+            await _get_model_gateway_operation_async(
+                operation, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_provider(self, provider: str) -> ModelGatewayProvider:
         """getModelGatewayProvider（GET /model-gateway/providers/{provider}）。"""
         return _ok(
@@ -7093,6 +7165,16 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_provider_reconciliation(
+        self, provider: str, *, from_: Union[Unset, datetime.date] = UNSET, to: Union[Unset, datetime.date] = UNSET
+    ) -> ModelGatewayReconciliation:
+        """getModelGatewayProviderReconciliation（GET /model-gateway/providers/{provider}/reconciliation）。"""
+        return _ok(
+            await _get_model_gateway_provider_reconciliation_async(
+                provider, client=self._c._raw, from_=from_, to=to, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def list_accounts(
         self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelGatewayAccountList:
@@ -7121,6 +7203,20 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_provider_operations(
+        self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelGatewayOperationList:
+        """listModelGatewayProviderOperations（GET /model-gateway/providers/{provider}/operations）。"""
+        return _ok(
+            await _list_model_gateway_provider_operations_async(
+                provider,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def list_provider_upstream_models(self, provider: str) -> ModelGatewayUpstreamModelList:
         """listModelGatewayProviderUpstreamModels（GET /model-gateway/providers/{provider}/upstream-models）。"""
         return _ok(
@@ -7138,6 +7234,19 @@ class AsyncModelGatewayResource:
                 client=self._c._raw,
                 page_size=page_size,
                 page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def rotate_provider_inference_key(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayOperation:
+        """rotateModelGatewayProviderInferenceKey（POST /model-gateway/providers/{provider}:rotate-inference-key）。"""
+        return _ok(
+            await _rotate_model_gateway_provider_inference_key_async(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
@@ -8927,6 +9036,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewayProviderCapabilities": ("GET", "/model-gateway/providers/{provider}/capabilities"),
     "getModelGatewayProviderExternalQuota": ("GET", "/model-gateway/providers/{provider}/external-quota"),
     "getModelGatewayProviderExternalUsage": ("GET", "/model-gateway/providers/{provider}/external-usage"),
+    "getModelGatewayProviderReconciliation": ("GET", "/model-gateway/providers/{provider}/reconciliation"),
     "getModelGatewayProviderExternalPricing": ("GET", "/model-gateway/providers/{provider}/external-pricing"),
     "getModelGatewayProviderExternalAccounts": ("GET", "/model-gateway/providers/{provider}/external-accounts"),
     "getModelGatewayProviderExternalRoutes": ("GET", "/model-gateway/providers/{provider}/external-routes"),
@@ -8942,6 +9052,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelCatalogEntry": ("GET", "/model-gateway/providers/{provider}/models/{model}"),
     "updateModelCatalogEntry": ("PATCH", "/model-gateway/providers/{provider}/models/{model}"),
     "deleteModelCatalogEntry": ("DELETE", "/model-gateway/providers/{provider}/models/{model}"),
+    "rotateModelGatewayProviderInferenceKey": ("POST", "/model-gateway/providers/{provider}:rotate-inference-key"),
+    "listModelGatewayProviderOperations": ("GET", "/model-gateway/providers/{provider}/operations"),
+    "getModelGatewayOperation": ("GET", "/model-gateway/operations/{operation}"),
     "listModelGatewayPlugins": ("GET", "/model-gateway/plugins"),
     "enableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:enable"),
     "disableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:disable"),

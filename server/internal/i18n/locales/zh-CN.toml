@@ -178,6 +178,8 @@ other = "平台禁止了该模型网关插件"
 other = "平台没有允许该插件使用专属后端级别的管理，或连接指向平台自带的后端"
 [error.MODEL_GATEWAY_BACKEND_SHARED]
 other = "其他租户的连接指向同一个后端，不能使用专属后端级别的管理"
+[error.MODEL_GATEWAY_CAPABILITY_UNAVAILABLE]
+other = "连接当前不具备该操作需要的管理能力"
 [error.IMAGE_IN_USE]
 other = "该自定义镜像仍被实例使用"
 [error.BUILD_SERVICE_UNAVAILABLE]

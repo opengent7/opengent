@@ -31,8 +31,9 @@ import (
 //     只保留格式固定的水位信号；邮箱、id_token、account、project_id、path、status_message、note、文件名等丢弃。
 //   - quota.read：同一端点的 quota / model_quotas（上游响应头的水位，只有 claude、codex、devin 有）。usage.read：同一端点的成功 /
 //     失败次数（进程启动以来，内存中）；不调用 /observability/usage/*（含按客户端 Key 的用量与队列弹出）。
-//   - 永远不可达（不在允许列表中）：/credentials/download、/plugins/*、/requests/api-call、/config.yaml 与 /config/*、
-//     /observability/logs*、/observability/usage/*、/oauth/*。
+//   - tokens.issue（PR E.7）：GET / PUT /config/access/api-keys（见 tokens.go）。
+//   - 永远不可达（不在允许列表中）：/credentials/download、/plugins/*、/requests/api-call、/config.yaml 与 /config/* 中除客户端 Key 列表
+//     之外的一切（含上游 Key 的 /config/api-keys 与管理密钥设置）、/observability/logs*、/observability/usage/*、/oauth/*。
 
 // CredentialsPath 是凭据列表端点。
 const CredentialsPath = "/v8/management/credentials" //nolint:gosec // G101: an endpoint path, not a credential
@@ -40,8 +41,13 @@ const CredentialsPath = "/v8/management/credentials" //nolint:gosec // G101: an 
 // VersionHeader 是 CLIProxyAPI 在管理回复上报告版本的响应头。
 const VersionHeader = "X-CPA-VERSION"
 
-// ManagementEndpoints 是 CLIProxyAPI 管理客户端的允许列表：只有凭据列表（只读）。
-var ManagementEndpoints = []connector.Endpoint{{Method: http.MethodGet, Path: CredentialsPath}}
+// ManagementEndpoints 是 CLIProxyAPI 管理客户端的允许列表：凭据列表（只读）与客户端推理 Key 列表的读取与整体替换（托管轮换，
+// tokens.issue，带 If-Match）。
+var ManagementEndpoints = []connector.Endpoint{
+	{Method: http.MethodGet, Path: CredentialsPath},
+	{Method: http.MethodGet, Path: APIKeysPath},
+	{Method: http.MethodPut, Path: APIKeysPath},
+}
 
 // pageSize 与 maxPages：分页读取凭据列表，最多 modelgateway.MaxBackendAccounts 个。
 const (
@@ -247,7 +253,13 @@ var neverReachable = []connector.Endpoint{
 	{Method: http.MethodPost, Path: "/v8/management/requests/api-call"},
 	{Method: http.MethodGet, Path: "/v8/management/config.yaml"},
 	{Method: http.MethodGet, Path: "/v8/management/config"},
-	{Method: http.MethodGet, Path: "/v8/management/config/access/api-keys"},
+	{Method: http.MethodPut, Path: "/v8/management/config"},
+	{Method: http.MethodPut, Path: "/v8/management/config.yaml"},
+	{Method: http.MethodPatch, Path: "/v8/management/config/access"},
+	{Method: http.MethodPatch, Path: APIKeysPath},
+	{Method: http.MethodDelete, Path: APIKeysPath},
+	{Method: http.MethodGet, Path: "/v8/management/config/api-keys"},
+	{Method: http.MethodGet, Path: "/v8/management/config/remote-management"},
 	{Method: http.MethodGet, Path: "/v8/management/observability/logs"},
 	{Method: http.MethodGet, Path: "/v8/management/observability/usage/api-keys"},
 	{Method: http.MethodGet, Path: "/v8/management/observability/usage/queue"},

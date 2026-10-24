@@ -60,6 +60,9 @@ const (
 	// 冲突，不给出是哪个租户）。
 	CodeModelGatewayDedicatedNotAllowed Code = "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED"
 	CodeModelGatewayBackendShared       Code = "MODEL_GATEWAY_BACKEND_SHARED"
+	// CodeModelGatewayCapabilityUnavailable 表示连接当前不具备操作需要的管理能力（PR E.7 托管轮换推理 Key：tokens.issue）；
+	// details.capability 为能力，details.reason 为原因（not_offered、tier_unavailable、credential_scope_missing、shared_backend…）。
+	CodeModelGatewayCapabilityUnavailable Code = "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE"
 
 	// CodeInstanceWakeFailed 表示访问触发的唤醒没有成功（配额不足、项目已归档、节点离线、拉取镜像失败等，需求文档 §7.4）。
 	CodeInstanceWakeFailed Code = "INSTANCE_WAKE_FAILED"
@@ -91,10 +94,11 @@ var statusByCode = map[Code]int{
 	CodePayloadTooLarge:  http.StatusRequestEntityTooLarge,
 
 	// 模型网关插件目录：插件状态与请求冲突。
-	CodeModelGatewayPluginDisabled:      http.StatusConflict,
-	CodeModelGatewayPluginNotAllowed:    http.StatusConflict,
-	CodeModelGatewayDedicatedNotAllowed: http.StatusConflict,
-	CodeModelGatewayBackendShared:       http.StatusConflict,
+	CodeModelGatewayPluginDisabled:        http.StatusConflict,
+	CodeModelGatewayPluginNotAllowed:      http.StatusConflict,
+	CodeModelGatewayDedicatedNotAllowed:   http.StatusConflict,
+	CodeModelGatewayBackendShared:         http.StatusConflict,
+	CodeModelGatewayCapabilityUnavailable: http.StatusConflict,
 
 	// 修改密码时当前密码错误用 400 而不是 401，避免客户端误以为令牌过期而反复刷新。
 	CodeInvalidCredentials:      http.StatusUnauthorized,

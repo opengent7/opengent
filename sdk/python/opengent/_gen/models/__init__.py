@@ -426,6 +426,11 @@ from .model_gateway_model_sync_auto_disable_skipped import (
     ModelGatewayModelSyncAutoDisableSkipped,
 )
 from .model_gateway_model_sync_model_sync import ModelGatewayModelSyncModelSync
+from .model_gateway_operation import ModelGatewayOperation
+from .model_gateway_operation_list import ModelGatewayOperationList
+from .model_gateway_operation_status import ModelGatewayOperationStatus
+from .model_gateway_operation_type import ModelGatewayOperationType
+from .model_gateway_operation_warnings_item import ModelGatewayOperationWarningsItem
 from .model_gateway_peak_window import ModelGatewayPeakWindow
 from .model_gateway_platform_plugin import ModelGatewayPlatformPlugin
 from .model_gateway_platform_plugin_integrity import ModelGatewayPlatformPluginIntegrity
@@ -497,6 +502,19 @@ from .model_gateway_quota_signal import ModelGatewayQuotaSignal
 from .model_gateway_quota_window import ModelGatewayQuotaWindow
 from .model_gateway_rate_multiplier import ModelGatewayRateMultiplier
 from .model_gateway_rate_multiplier_kind import ModelGatewayRateMultiplierKind
+from .model_gateway_reconciliation import ModelGatewayReconciliation
+from .model_gateway_reconciliation_counts import ModelGatewayReconciliationCounts
+from .model_gateway_reconciliation_difference import (
+    ModelGatewayReconciliationDifference,
+)
+from .model_gateway_reconciliation_difference_kind import (
+    ModelGatewayReconciliationDifferenceKind,
+)
+from .model_gateway_reconciliation_figures import ModelGatewayReconciliationFigures
+from .model_gateway_reconciliation_report import ModelGatewayReconciliationReport
+from .model_gateway_reconciliation_report_unit import (
+    ModelGatewayReconciliationReportUnit,
+)
 from .model_gateway_route_group import ModelGatewayRouteGroup
 from .model_gateway_settings import ModelGatewaySettings
 from .model_gateway_settings_effort_rounding import ModelGatewaySettingsEffortRounding
@@ -1305,6 +1323,11 @@ __all__ = (
     "ModelGatewayModelSync",
     "ModelGatewayModelSyncAutoDisableSkipped",
     "ModelGatewayModelSyncModelSync",
+    "ModelGatewayOperation",
+    "ModelGatewayOperationList",
+    "ModelGatewayOperationStatus",
+    "ModelGatewayOperationType",
+    "ModelGatewayOperationWarningsItem",
     "ModelGatewayPeakWindow",
     "ModelGatewayPlatformPlugin",
     "ModelGatewayPlatformPluginIntegrity",
@@ -1346,6 +1369,13 @@ __all__ = (
     "ModelGatewayQuotaWindow",
     "ModelGatewayRateMultiplier",
     "ModelGatewayRateMultiplierKind",
+    "ModelGatewayReconciliation",
+    "ModelGatewayReconciliationCounts",
+    "ModelGatewayReconciliationDifference",
+    "ModelGatewayReconciliationDifferenceKind",
+    "ModelGatewayReconciliationFigures",
+    "ModelGatewayReconciliationReport",
+    "ModelGatewayReconciliationReportUnit",
     "ModelGatewayRouteGroup",
     "ModelGatewaySettings",
     "ModelGatewaySettingsEffortRounding",

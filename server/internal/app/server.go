@@ -416,6 +416,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	// 模型目录定期同步（River 周期任务，部署未开启模型网关时什么也不做）。
 	modelGateway.WithModelSync(notifier, clk, cfg.ModelGateway.ModelSyncInterval, logger.With("component", "model-sync"))
 	lc.Controller.SetModelSyncSweeper(modelGateway)
+	// 托管轮换推理 Key（PR E.7）：操作与 River 任务在同一事务中写入，任务经 Gateway 执行轮换。
+	modelGateway.WithOperationQueue(lc.Queue)
+	lc.Controller.SetModelGatewayOperator(modelGateway)
 	// 平台内置镜像仓库（自定义镜像 CI2）：实例拉取凭据、token 接口；构建产物回收只在构建服务开启时运行。
 	registrySvc, err := buildRegistry(cfg, db, box, rec, clk, logger.With("component", "registry"))
 	if err != nil {

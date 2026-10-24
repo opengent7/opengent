@@ -594,25 +594,7 @@ func readRequests(ctx context.Context, c *connector.ManagementClient, t modelgat
 	if err != nil {
 		return modelgateway.BackendRequests{}, err
 	}
-	var p struct {
-		Total int64 `json:"total"`
-		Items []struct {
-			RequestID           string      `json:"request_id"`
-			CreatedAt           time.Time   `json:"created_at"`
-			Model               string      `json:"model"`
-			GroupID             *int64      `json:"group_id"`
-			APIKeyID            int64       `json:"api_key_id"`
-			AccountID           int64       `json:"account_id"`
-			InputTokens         int64       `json:"input_tokens"`
-			OutputTokens        int64       `json:"output_tokens"`
-			CacheCreationTokens int64       `json:"cache_creation_tokens"`
-			CacheReadTokens     int64       `json:"cache_read_tokens"`
-			TotalCost           json.Number `json:"total_cost"`
-			ActualCost          json.Number `json:"actual_cost"`
-			Stream              bool        `json:"stream"`
-			DurationMS          *int64      `json:"duration_ms"`
-		} `json:"items"`
-	}
+	var p usagePage
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if dec.Decode(&p) != nil {
@@ -625,34 +607,114 @@ func readRequests(ctx context.Context, c *connector.ManagementClient, t modelgat
 		if len(out.Requests) == modelgateway.MaxUsageRequests {
 			break
 		}
-		rid := modelgateway.CleanTraceID(strings.TrimPrefix(it.RequestID, clientRequestPrefix))
-		if rid == "" || it.CreatedAt.IsZero() {
-			continue
+		if req, ok := it.request(); ok {
+			out.Requests = append(out.Requests, req)
 		}
-		req := modelgateway.UsageRequest{
-			RequestID: rid, CreatedAt: it.CreatedAt.UTC(), Model: modelgateway.CleanLabel(it.Model, 256),
-			TokenID: max(it.APIKeyID, 0), PromptTokens: max(it.InputTokens, 0), CompletionTokens: max(it.OutputTokens, 0),
-			CacheReadTokens: max(it.CacheReadTokens, 0), CacheWriteTokens: max(it.CacheCreationTokens, 0), Stream: it.Stream,
-		}
-		if it.GroupID != nil {
-			req.Group = strconv.FormatInt(*it.GroupID, 10)
-		}
-		if it.AccountID > 0 {
-			req.AccountID = modelgateway.AccountRef(strconv.FormatInt(it.AccountID, 10))
-		}
-		if it.DurationMS != nil && *it.DurationMS > 0 {
-			req.DurationMS = *it.DurationMS
-			req.UseTimeSeconds = *it.DurationMS / 1000
-		}
-		if v := modelgateway.Decimal(it.TotalCost.String()); v != "" {
-			req.Costs = append(req.Costs, modelgateway.BackendCost{Basis: modelgateway.CostBasisStandard, Amount: v})
-		}
-		if v := modelgateway.Decimal(it.ActualCost.String()); v != "" {
-			req.Costs = append(req.Costs, modelgateway.BackendCost{Basis: modelgateway.CostBasisActual, Amount: v})
-		}
-		out.Requests = append(out.Requests, req)
 	}
 	out.Truncated = p.Total > int64(len(out.Requests))
+	return out, nil
+}
+
+// usagePage is the part of a GET /api/v1/admin/usage page OpenGent keeps.
+type usagePage struct {
+	Total int64        `json:"total"`
+	Items []usageEntry `json:"items"`
+}
+
+// usageEntry is the allowlisted part of an admin usage record: user_id, ip_address, user_agent, session_id, the
+// upstream request ID, the itemized costs and the account object are never decoded.
+type usageEntry struct {
+	RequestID           string      `json:"request_id"`
+	CreatedAt           time.Time   `json:"created_at"`
+	Model               string      `json:"model"`
+	GroupID             *int64      `json:"group_id"`
+	APIKeyID            int64       `json:"api_key_id"`
+	AccountID           int64       `json:"account_id"`
+	InputTokens         int64       `json:"input_tokens"`
+	OutputTokens        int64       `json:"output_tokens"`
+	CacheCreationTokens int64       `json:"cache_creation_tokens"`
+	CacheReadTokens     int64       `json:"cache_read_tokens"`
+	TotalCost           json.Number `json:"total_cost"`
+	ActualCost          json.Number `json:"actual_cost"`
+	Stream              bool        `json:"stream"`
+	DurationMS          *int64      `json:"duration_ms"`
+}
+
+// request projects a usage record (the request ID without the client: prefix); one without a usable request
+// ID or time is skipped.
+func (it usageEntry) request() (modelgateway.UsageRequest, bool) {
+	rid := modelgateway.CleanTraceID(strings.TrimPrefix(it.RequestID, clientRequestPrefix))
+	if rid == "" || it.CreatedAt.IsZero() {
+		return modelgateway.UsageRequest{}, false
+	}
+	req := modelgateway.UsageRequest{
+		RequestID: rid, CreatedAt: it.CreatedAt.UTC(), Model: modelgateway.CleanLabel(it.Model, 256),
+		TokenID: max(it.APIKeyID, 0), PromptTokens: max(it.InputTokens, 0), CompletionTokens: max(it.OutputTokens, 0),
+		CacheReadTokens: max(it.CacheReadTokens, 0), CacheWriteTokens: max(it.CacheCreationTokens, 0), Stream: it.Stream,
+	}
+	if it.GroupID != nil {
+		req.Group = strconv.FormatInt(*it.GroupID, 10)
+	}
+	if it.AccountID > 0 {
+		req.AccountID = modelgateway.AccountRef(strconv.FormatInt(it.AccountID, 10))
+	}
+	if it.DurationMS != nil && *it.DurationMS > 0 {
+		req.DurationMS = *it.DurationMS
+		req.UseTimeSeconds = *it.DurationMS / 1000
+	}
+	if v := modelgateway.Decimal(it.TotalCost.String()); v != "" {
+		req.Costs = append(req.Costs, modelgateway.BackendCost{Basis: modelgateway.CostBasisStandard, Amount: v})
+	}
+	if v := modelgateway.Decimal(it.ActualCost.String()); v != "" {
+		req.Costs = append(req.Costs, modelgateway.BackendCost{Basis: modelgateway.CostBasisActual, Amount: v})
+	}
+	return req, true
+}
+
+// reconcilePageSize 是对账读取管理员用量的页大小（Sub2API 的 ParsePagination 最多 1000）。
+const reconcilePageSize = 200
+
+// readReconciliation reads every usage record of the connection's group in [Since, Until) for the
+// reconciliation report (usage.reconcile, PR E.6): GET /api/v1/admin/usage?group_id=…, UTC dates covering the
+// range (the records outside it are dropped), newest first, page by page up to MaxReconcileRequests records,
+// de-duplicated by request ID.
+func readReconciliation(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
+	id, ok := groupID(t)
+	if !ok {
+		return modelgateway.BackendRequests{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	since, until := r.Since.UTC(), r.Until.UTC()
+	out := modelgateway.BackendRequests{Unit: modelgateway.UnitUSD, Requests: []modelgateway.UsageRequest{}}
+	seen := map[string]bool{}
+	for page := 1; page <= modelgateway.MaxReconcileRequests/reconcilePageSize; page++ {
+		data, _, err := adminGet(ctx, c, t, AdminUsagePath, url.Values{
+			"group_id": {id}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(reconcilePageSize)}, "sort_by": {"created_at"},
+			"sort_order": {"desc"}, "timezone": {"UTC"}, "start_date": {since.Format(time.DateOnly)},
+			"end_date": {until.Add(-time.Nanosecond).Format(time.DateOnly)},
+		})
+		if err != nil {
+			return modelgateway.BackendRequests{}, err
+		}
+		var p usagePage
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber()
+		if dec.Decode(&p) != nil {
+			return modelgateway.BackendRequests{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, 0, nil)
+		}
+		for _, it := range p.Items {
+			req, ok := it.request()
+			if !ok || seen[req.RequestID] || req.CreatedAt.Before(since) || !req.CreatedAt.Before(until) {
+				continue
+			}
+			seen[req.RequestID] = true
+			out.Requests = append(out.Requests, req)
+		}
+		if len(p.Items) < reconcilePageSize || int64(page*reconcilePageSize) >= p.Total {
+			out.ReportMeta = c.Meta(backendVersion(ctx, c, t.BaseURL))
+			return out, nil
+		}
+	}
+	out.ReportMeta, out.Truncated = c.Meta(backendVersion(ctx, c, t.BaseURL)), true
 	return out, nil
 }
 

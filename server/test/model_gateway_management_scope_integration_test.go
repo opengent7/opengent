@@ -312,9 +312,12 @@ func TestModelGatewayManagementScope(t *testing.T) {
 
 	// 7. the backend saw only allowlisted management calls (the PAT on the self endpoints, the inference token on
 	// its quota); audit has the scope and result only; nothing sensitive in responses, Gateway logs, audit or the database
-	allowed := newapi.New(connector.Options{}).ManagementEndpoints()
+	conn := newapi.New(connector.Options{})
 	for _, req := range napi.ManagementRequests() {
-		if req.Method != http.MethodGet || !slices.Contains(allowed, connector.Endpoint{Method: req.Method, Path: req.Path}) || req.NewAPIUser != "" ||
+		if req.Method == http.MethodPost && req.Path == "/api/token/0/key" {
+			continue // the probe's api_key:reveal check (PR E.7): token ID 0, never a real token
+		}
+		if req.Method != http.MethodGet || !conn.AllowedEndpoint(req.Method, req.Path) || req.NewAPIUser != "" ||
 			(req.Path == newapitest.TokenUsagePath) != (req.Authorization == "Bearer "+napiKey) {
 			t.Fatalf("New API saw %+v", req)
 		}

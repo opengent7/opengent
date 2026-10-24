@@ -13,13 +13,20 @@
 //     一律 403，计数在成功或封禁过期时清零）。每个管理回复都带 X-CPA-VERSION。GET /v8/management/credentials 按 ListAuthFiles 回复
 //     凭据列表（page / page_size 分页），邮箱、id_token 声明、account（API Key 原文）、project_id、path、status_message、note 等带
 //     SECRET_ 标记。
+//   - GET / PUT /v8/management/config/access/api-keys（ConfigV8，托管轮换推理 Key）：GET 回 access.api-keys（字符串数组）与强 ETag；PUT 以
+//     整个数组替换列表，带 If-Match 时与当前 ETag 比较（不同为 412 precondition_failed，回当前 ETag），正文不是 JSON 字符串数组为 400；
+//     成功后新的列表在 Options.ReloadDelay 之后才对推理生效（异步重新加载）。ConflictWrites 让之后若干次 PUT 前列表被"另一个写入者"
+//     改动（ETag 漂移，412）；FailConfigWrite 让下一次 PUT 以给定状态失败。其余 /config 路径回带 SECRET_ 标记的配置。
 //   - 错误与流内失败用 Fail 按模型注入：状态码与 CLIProxyAPI 的错误体（Failure 构造函数），或首字节后中断 / 停住。
 //
 // 答复正文带 SECRET_ 标记，用来断言正文只到达客户端，不进入日志、事件与错误。
 package cliproxyapitest
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -119,6 +126,8 @@ type Options struct {
 	Models []string
 	// Addr 是监听地址；为空时监听回环的随机端口（冒烟测试用它让容器里的真实 CLIProxyAPI 把它当作上游）。
 	Addr string
+	// ReloadDelay 是 PUT access.api-keys 之后新列表对推理生效的延迟（CLIProxyAPI 保存后异步重新加载配置）。
+	ReloadDelay time.Duration
 }
 
 // Credential 是一个上游凭据（coreauth.Auth 的列表视图）。Email 与 Account 之外的敏感字段由假后端填入 SECRET_ 标记。
@@ -152,6 +161,97 @@ type Server struct {
 	failures    int
 	bannedUntil time.Time
 	bans        int
+	// keys is access.api-keys as saved (ETag over it and rev); active is what inference checks, applied after
+	// ReloadDelay.
+	keys, active   []string
+	rev            int
+	activeAt       time.Time
+	pending        []string
+	conflictWrites int
+	failWrite      int
+}
+
+// ConflictWrites 让之后 n 次 PUT access.api-keys 之前列表被另一个写入者改动（ETag 漂移，PUT 412）。
+func (s *Server) ConflictWrites(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.conflictWrites = n
+}
+
+// FailConfigWrite 让下一次 PUT access.api-keys 以 status 失败（不写入）。
+func (s *Server) FailConfigWrite(status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failWrite = status
+}
+
+// APIKeys 返回当前保存的 access.api-keys。
+func (s *Server) APIKeys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.keys...)
+}
+
+// SetAPIKeys 直接改写 access.api-keys（测试准备；立即对推理生效）。
+func (s *Server) SetAPIKeys(keys []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.keys, s.active, s.pending = append([]string(nil), keys...), append([]string(nil), keys...), nil
+	s.rev++
+}
+
+// activeKeys is the key list inference checks (the saved one once ReloadDelay passed).
+func (s *Server) activeKeys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending != nil && !time.Now().Before(s.activeAt) {
+		s.active, s.pending = s.pending, nil
+	}
+	return s.active
+}
+
+func (s *Server) etagLocked() string {
+	sum := sha256.Sum256([]byte(strings.Join(s.keys, "\n") + "#" + strconv.Itoa(s.rev)))
+	return `"` + hex.EncodeToString(sum[:]) + `"`
+}
+
+// apiKeys follows ConfigV8 for /config/access/api-keys (GET and PUT with an optional If-Match).
+func (s *Server) apiKeys(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.Method == http.MethodGet {
+		w.Header().Set("ETag", s.etagLocked())
+		b, _ := json.Marshal(s.keys)
+		writeJSON(w, http.StatusOK, string(b))
+		return
+	}
+	if s.conflictWrites > 0 {
+		// another writer saved since the caller's read
+		s.conflictWrites--
+		s.rev++
+	}
+	if st := s.failWrite; st != 0 {
+		s.failWrite = 0
+		writeJSON(w, st, `{"error":"write_failed","message":"SECRET_WRITE_ERROR"}`)
+		return
+	}
+	if v := r.Header.Values("If-Match"); len(v) > 0 && strings.TrimSpace(strings.Join(v, ",")) != s.etagLocked() {
+		w.Header().Set("ETag", s.etagLocked())
+		writeJSON(w, http.StatusPreconditionFailed, `{"error":"precondition_failed"}`)
+		return
+	}
+	var keys []string
+	if err := json.NewDecoder(r.Body).Decode(&keys); err != nil {
+		writeJSON(w, http.StatusBadRequest, `{"error":"invalid_body"}`)
+		return
+	}
+	s.keys, s.pending, s.activeAt = keys, append([]string(nil), keys...), time.Now().Add(s.opt.ReloadDelay)
+	if s.pending == nil {
+		s.pending = []string{}
+	}
+	s.rev++
+	w.Header().Set("ETag", s.etagLocked())
+	writeJSON(w, http.StatusOK, `{"status":"ok","config-version":8}`)
 }
 
 // Bans 返回发生过的封禁次数（测试断言 connector 从不让后端封禁 Gateway 的地址）。
@@ -176,6 +276,7 @@ func (s *Server) ManagementRequests() []Request {
 func New(t testing.TB, opt Options) *Server {
 	t.Helper()
 	s := &Server{opt: opt, fail: map[string]Failure{}}
+	s.keys, s.active = append([]string(nil), opt.InferenceKeys...), append([]string(nil), opt.InferenceKeys...)
 	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
 	if opt.Addr != "" {
 		lis, err := net.Listen("tcp", opt.Addr)
@@ -220,6 +321,7 @@ func (s *Server) Reset() {
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 	var meta struct {
 		Model  string `json:"model"`
 		Stream bool   `json:"stream"`
@@ -275,7 +377,7 @@ func (s *Server) authenticate(r *http.Request) (int, string) {
 			continue
 		}
 		sent = true
-		for _, k := range s.opt.InferenceKeys {
+		for _, k := range s.activeKeys() {
 			if c == k {
 				return 0, ""
 			}
@@ -304,6 +406,10 @@ func (s *Server) management(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials" {
 		s.credentials(w, r)
+		return
+	}
+	if (r.Method == http.MethodGet || r.Method == http.MethodPut) && r.URL.Path == "/v8/management/config/access/api-keys" {
+		s.apiKeys(w, r)
 		return
 	}
 	writeJSON(w, http.StatusOK, `{"SECRET_CONFIG":"api-keys: [SECRET_CLIENT_KEY]"}`)

@@ -97,11 +97,14 @@ export function ExternalUsageCard({ tenant, provider }: ExternalUsageCardProps) 
           <Button
             variant="outline"
             size="sm"
-            onClick={() =>
-              qc.invalidateQueries({
-                queryKey: [...modelGatewayKeys.provider(tenant, provider.id), "external"],
-              })
-            }
+            onClick={() => {
+              // 只重读本卡片的四项；对账报告只在管理员点击生成时读取（产品决定 166）。
+              for (const kind of ["quota", "usage", "pricing", "routes"] as const) {
+                void qc.invalidateQueries({
+                  queryKey: modelGatewayKeys.external(tenant, provider.id, kind),
+                });
+              }
+            }}
           >
             <RefreshCwIcon data-icon="inline-start" />
             {t("modelGateway:external.refresh")}

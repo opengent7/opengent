@@ -4,8 +4,8 @@ package catalog
 
 // builtDigests 是构建期计算的插件摘要（plugin_key → manifest 与兼容性记录的规范 JSON 的 SHA-256）。
 var builtDigests = map[string]string{
-	"cliproxyapi": "sha256:05047cb7747ca468d57b7fe4934f60de4c0a1ec6c39e55eec844445586439d44",
-	"new-api":     "sha256:67d757b4346203991c06e630dead393f79218e3af3c3da582d8b0b38de5b1df8",
+	"cliproxyapi": "sha256:86619466f8d061c3f5f3e403268eee170412488b5ebac52f2004dd1c5f30931a",
+	"new-api":     "sha256:41aba1e84fb9ebd981005a4cd70f0c8f28833d23415cfca18cfea14ef1f6dc13",
 	"opengent":    "sha256:7238361f7674167e60a285a018431b8b136860720f8b86e76943b33ea21a42bb",
 	"sub2api":     "sha256:5fc5a4726efe7b72cf45f1d07bd23a71e16b330cc199bf96b30987ce440000be",
 }

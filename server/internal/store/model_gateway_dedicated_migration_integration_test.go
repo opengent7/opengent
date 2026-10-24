@@ -73,14 +73,18 @@ func TestModelGatewayDedicatedMigration(t *testing.T) {
 	}))
 
 	// the existing connection: no attestation, keys generated; the switch is off for every plugin
-	must(s.WithScope(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries) error {
-		p, err := q.GetModelGatewayProvider(ctx, sqlc.GetModelGatewayProviderParams{TenantID: tenantA, ID: cpaA})
-		if err != nil {
+	must(s.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		// raw SQL: the generated row type follows the newest schema (later migrations add columns)
+		var attestedAt pgtype.Timestamptz
+		var attestedBy, inferenceKey, managementKey pgtype.Text
+		var backendKey string
+		if err := tx.QueryRow(ctx, `SELECT dedicated_attested_at, dedicated_attested_by, inference_host_key, management_host_key,
+			management_backend_key FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2`, tenantA, cpaA).
+			Scan(&attestedAt, &attestedBy, &inferenceKey, &managementKey, &backendKey); err != nil {
 			return err
 		}
-		if p.DedicatedAttestedAt.Valid || p.DedicatedAttestedBy.Valid || p.InferenceHostKey.String != "cpa.example.com:443" ||
-			p.ManagementHostKey.String != "" || p.ManagementBackendKey != "" {
-			t.Errorf("upgraded connection %+v", p)
+		if attestedAt.Valid || attestedBy.Valid || inferenceKey.String != "cpa.example.com:443" || managementKey.String != "" || backendKey != "" {
+			t.Errorf("upgraded connection %v %v %q %q %q", attestedAt, attestedBy, inferenceKey.String, managementKey.String, backendKey)
 		}
 		states, err := q.ListTenantModelGatewayPluginStates(ctx, tenantA)
 		for _, st := range states {

@@ -177,3 +177,21 @@ DELETE FROM llm_attempts WHERE tenant_id = $1 AND started_at < sqlc.arg('before'
 -- name: ListModelUsageTenants :many
 -- 汇总与清理任务逐租户执行（平台作用域只用于列出租户；账本查询都在租户作用域内）。
 SELECT id FROM tenants ORDER BY id;
+
+-- name: ListLLMAttemptsForReconciliation :many
+-- 对账报告（PR E.6）：一个外部连接在 [since, until) 内开始的尝试，最近的在前，最多 row_limit 条；该尝试是请求的最后一次尝试时带上请求的
+-- 用量与估算费用（事件在请求结束时写入，按 occurred_at 的范围走 (tenant_id, occurred_at) 索引，结束可晚于开始 6 小时）。只读。
+SELECT a.attempt_id, a.request_id, a.backend_trace_id, a.status, a.started_at, a.requested_model,
+       e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.cost_amount, e.cost_currency, e.cost_status
+FROM llm_attempts a
+LEFT JOIN llm_usage_events e ON e.tenant_id = a.tenant_id AND e.attempt_id = a.attempt_id
+     AND e.occurred_at >= sqlc.arg('since')::timestamptz AND e.occurred_at < sqlc.arg('until')::timestamptz + interval '6 hours'
+WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.provider_id = sqlc.arg('provider_id')
+  AND a.started_at >= sqlc.arg('since')::timestamptz AND a.started_at < sqlc.arg('until')::timestamptz
+ORDER BY a.started_at DESC, a.attempt_id DESC
+LIMIT sqlc.arg('row_limit');
+
+-- name: ListKnownLLMAttemptTraceIDs :many
+-- 对账报告：后端记录的请求 ID 中，租户账本里有尝试的那些（任何连接、任何时间；llm_attempts_backend_trace 索引）。
+SELECT DISTINCT backend_trace_id::text FROM llm_attempts
+WHERE tenant_id = sqlc.arg('tenant_id') AND backend_trace_id = ANY(sqlc.arg('trace_ids')::text[]);

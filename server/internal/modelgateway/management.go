@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/url"
 	"regexp"
 	"slices"
@@ -102,6 +103,8 @@ type ManagementTarget struct {
 	Credential Credential
 	// ScopeRef 是连接的隔离范围引用（external_scope_ref，如 Sub2API 的 group），inference 级别不使用。
 	ScopeRef string
+	// KeySalt 是托管轮换中 Key 摘要的盐（连接 ID，ManagedKeyHash）；读取不使用。
+	KeySalt string
 }
 
 // Covers 判定以级别 t 执行的目标能否用于需要级别 need 的能力：同级，或 dedicated 覆盖 self（全局凭据能读一个用户能读的一切；
@@ -288,6 +291,21 @@ type RequestsPlugin interface {
 	ReadRequests(ctx context.Context, t ManagementTarget, r UsageRange) (BackendRequests, error)
 }
 
+// MaxReconcileRequests 是对账报告（PR E.6）一次最多读取的后端请求记录数（按时间倒序分页读取，到此为止并标注截断）。
+const MaxReconcileRequests = 1000
+
+// ReconcileRange 是对账报告读取后端请求记录的时间范围 [Since, Until)（UTC）。
+type ReconcileRange struct {
+	Since, Until time.Time
+}
+
+// ReconcilePlugin 是提供按请求对账报告（usage.reconcile，PR E.6）的 connector：读取 [Since, Until) 内后端的全部请求记录（最近的在前，
+// 最多 MaxReconcileRequests 条，更多时 Truncated），投影与 usage.reconcile 的请求明细相同（只有白名单字段）。Host 按 manifest 的级别给出
+// ManagementTarget；结果只用于与 OpenGent 账本逐条比对，不写入账本。
+type ReconcilePlugin interface {
+	ReadReconciliation(ctx context.Context, t ManagementTarget, r ReconcileRange) (BackendRequests, error)
+}
+
 // 倍率的种类（RateMultiplier.Kind）。
 const (
 	MultiplierGroup       = "group"
@@ -391,6 +409,9 @@ type ScopeIdentity struct {
 	// BackendAddress 是后端自己报告的对外地址（New API /api/status 的 server_address、Sub2API 公开设置的 api_base_url；已清理），
 	// 控制面把它的主机作为后端身份参与 dedicated 的跨租户唯一性检查（经不同 DNS 名指向同一后端时也能发现）；读不到时为空。
 	BackendAddress string `json:"backend_address,omitempty"`
+	// Grants 是探测另外确认的凭据权限（GrantTokenIssue）：探测只用不改变后端状态的请求确认（New API 以令牌 ID 0 调用 Key 读取端点，
+	// 缺少 api_key:reveal 时 403，有时后端回答令牌不存在）。
+	Grants []string `json:"grants,omitempty"`
 }
 
 // ScopeProbePlugin 是有 self 级别的 connector 的级别探测：用 Host 给出的管理凭据（Tier 为连接申请的级别）读取凭据所属的后端身份，
@@ -590,4 +611,51 @@ func CleanTraceID(v string) string {
 		}
 	}
 	return v
+}
+
+// 托管轮换推理 Key（tokens.issue，plan §6.1.1、§9 阶段 2 第 6.7 项 PR E.7）：Host 编排"登记 → 新建 → 推理探测验证 → 存入 Secret Box → 删除旧
+// Key"，每一步之间把托管对象登记到 model_gateway_managed_refs；connector 只实现与后端相关的三步，只动 Host 交给它的对象。
+
+// ErrBackendTokenNotFound 表示在后端找不到连接当前的推理 Key（CLIProxyAPI 的 access.api-keys 中没有它，New API 的令牌不属于管理 PAT 的
+// 用户）：轮换在新建任何东西之前停止。
+var ErrBackendTokenNotFound = errors.New("the connection's inference key is not found on the backend")
+
+// ErrBackendTokenAmbiguous 表示后端有多个对象与连接当前的推理 Key 对应（New API 同名且脱敏 Key 相同的令牌），轮换在新建任何东西之前停止。
+var ErrBackendTokenAmbiguous = errors.New("more than one backend token matches the connection's inference key")
+
+// BackendTokenRef 是后端的一个推理 Key 对象（只有非秘密的标识）：ExternalID 是后端的对象 ID（New API 令牌 ID，十进制），KeyHash 是 Key 的
+// 摘要（ManagedKeyHash，CLIProxyAPI 的 access.api-keys 只有 Key 本身），Name 是后端的名称（New API 令牌名；托管新建的为
+// opengent-<连接>-<序号>）。Template 是新建继任者时沿用的非秘密设置（New API 令牌的分组、额度、有效期、模型与 IP 限制，后端原样的 JSON），
+// 只在一次轮换的内存中使用，不登记、不返回。
+type BackendTokenRef struct {
+	ExternalID string
+	KeyHash    string
+	Name       string
+	Template   []byte
+}
+
+// TokenIssuerPlugin 是提供 tokens.issue 的 connector（Host 按 manifest 的级别给出 ManagementTarget；ManagementTarget.KeySalt 是 Key 摘要的盐，
+// 即连接 ID）。写操作有版本门：后端报告的版本不是锁定版本时返回 backend_precondition（connector.WriteAllowed），不做任何写入。
+type TokenIssuerPlugin interface {
+	// CurrentToken 找到连接当前推理 Key（current）在后端对应的对象；找不到为 ErrBackendTokenNotFound。只读。
+	CurrentToken(ctx context.Context, t ManagementTarget, current Credential) (BackendTokenRef, error)
+	// IssueToken 在后端新建名为 name 的推理 Key（沿用 like 的设置），返回对象与 Key（明文只在本次调用的内存中）。record 在能标识新对象时
+	// 立即调用（CLIProxyAPI 在写入之前给出摘要，New API 在新建之后给出令牌 ID），Host 据此登记，使中途失败的对象之后能被清理；record
+	// 返回错误时不再继续。同名对象已存在时（之前中断的同一次新建）沿用它。
+	IssueToken(ctx context.Context, t ManagementTarget, name string, like BackendTokenRef, record func(BackendTokenRef) error) (BackendTokenRef, Credential, error)
+	// RevokeToken 删除 ref 对应的后端对象（只删 Host 登记过的对象）；对象已不存在时成功（幂等）。
+	RevokeToken(ctx context.Context, t ManagementTarget, ref BackendTokenRef) error
+}
+
+// GrantTokenIssue 是级别探测确认的凭据权限（ScopeIdentity.Grants）：管理凭据可以托管轮换推理 Key（New API PAT 有 api_key:reveal，产品决定
+// 159）。
+const GrantTokenIssue = "tokens.issue"
+
+// ManagedKeyHash 是托管对象中推理 Key 的摘要（加连接 ID 为盐的 SHA-256，十六进制）：只用于在后端的 Key 列表中找到同一个 Key，不能还原 Key。
+func ManagedKeyHash(salt, key string) string {
+	if key == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("og-managed-key\x00" + salt + "\x00" + key))
+	return hex.EncodeToString(sum[:])
 }

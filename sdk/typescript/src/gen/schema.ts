@@ -4193,6 +4193,42 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/providers/{provider}/reconciliation": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 生成连接的对账报告
+     * @description 租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+     *     `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+     *     与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+     *     OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+     *     Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+     *     后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+     *     范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+     *     尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+     *     成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+     *     `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+     *     `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+     */
+    get: operations["getModelGatewayProviderReconciliation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}/external-pricing": {
     parameters: {
       query?: never;
@@ -4483,6 +4519,94 @@ export interface paths {
      * @description 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     patch: operations["updateModelCatalogEntry"];
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}:rotate-inference-key": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 托管轮换外部连接的推理 Key
+     * @description 租户管理员。连接必须具备能力 `tokens.issue`（CLIProxyAPI：`dedicated` 级别的管理密钥；New API：`self` 级别的普通用户 PAT，另需勾选
+     *     `api_key:reveal`，级别探测确认后才具备，产品决定 159；Sub2API 0.2.16 不提供），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`
+     *     （`details.reason` 为能力不可用的原因，或 `shared_backend`：跨租户唯一性检查发现冲突）。写入一个操作（`202`，`pending`）并放入后台任务；
+     *     同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
+     *     `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
+     *     （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
+     *     探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+     *     可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
+     *     `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
+     *     （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
+     */
+    post: operations["rotateModelGatewayProviderInferenceKey"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}/operations": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 连接的异步操作
+     * @description 租户管理员。连接的托管轮换等操作，最近的在前（游标分页）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（page_token）。
+     */
+    get: operations["listModelGatewayProviderOperations"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/operations/{operation}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 模型网关操作 ID */
+        operation: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 读取模型网关的异步操作
+     * @description 租户管理员。读取托管轮换等操作的状态（Admin Web 在操作结束前轮询它）。不在本租户的操作为 `404`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["getModelGatewayOperation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   "/model-gateway/plugins": {
@@ -7226,6 +7350,7 @@ export interface components {
       | "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED"
       | "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED"
       | "MODEL_GATEWAY_BACKEND_SHARED"
+      | "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE"
       | "IMAGE_SPEC_INVALID"
       | "IMAGE_IN_USE"
       | "BUILD_SERVICE_UNAVAILABLE"
@@ -10675,13 +10800,15 @@ export interface components {
       /** @enum {string} */
       status: "supported" | "unsupported";
       /**
-       * @description `unsupported` 的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、本租户未启用插件、平台禁止、摘要不一致、连接已停用
+       * @description `unsupported` 的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、管理凭据缺少能力另需的权限（New API 的
+       *     `tokens.issue` 需要 PAT 勾选 `api_key:reveal`，级别探测确认）、本租户未启用插件、平台禁止、摘要不一致、连接已停用
        * @enum {string}
        */
       reason?:
         | "not_offered"
         | "not_verified"
         | "tier_unavailable"
+        | "credential_scope_missing"
         | "tenant_disabled"
         | "platform_denied"
         | "digest_mismatch"
@@ -10964,6 +11091,90 @@ export interface components {
       usage?: components["schemas"]["ModelGatewayBackendUsage"];
       requests_error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
     };
+    ModelGatewayReconciliation: {
+      ok: boolean;
+      error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
+      /** Format: date-time */
+      checked_at: string;
+      /** Format: date */
+      from: string;
+      /** Format: date */
+      to: string;
+      report?: components["schemas"]["ModelGatewayReconciliationReport"];
+    };
+    ModelGatewayReconciliationReport: components["schemas"]["ModelGatewayBackendReport"] & {
+      /**
+       * @description 后端金额的单位（New API 额度点数、Sub2API 美元）
+       * @enum {string}
+       */
+      unit: "quota_points" | "usd";
+      /**
+       * Format: date-time
+       * @description 参与比较的起点（读取截断时晚于范围的起点）
+       */
+      compared_since: string;
+      /**
+       * Format: date-time
+       * @description 参与比较的终点（范围的终点，或读取时刻之前 2 分钟：更晚开始的尝试可能还没有写入后端）
+       */
+      compared_until: string;
+      /** @description 是否比较了费用（后端单位为美元时） */
+      cost_compared: boolean;
+      ledger_truncated: boolean;
+      backend_truncated: boolean;
+      counts: components["schemas"]["ModelGatewayReconciliationCounts"];
+      differences: components["schemas"]["ModelGatewayReconciliationDifference"][];
+      differences_truncated: boolean;
+    };
+    ModelGatewayReconciliationCounts: {
+      /** @description 范围内读到的 OpenGent 尝试数 */
+      ledger_attempts: number;
+      /** @description 范围内读到的后端记录数 */
+      backend_records: number;
+      matched: number;
+      token_mismatch: number;
+      cost_mismatch: number;
+      missing_on_backend: number;
+      missing_in_opengent: number;
+      /** @description 没有后端请求 ID 的尝试（无法逐条比对） */
+      untraced: number;
+      /** @description 后端没有记录的失败 / 中止 / 未知尝试（后端只记录计费的请求，属于预期） */
+      not_billed: number;
+      /** @description 因截断、范围之外开始或刚刚开始而没有参与比较的记录 */
+      not_compared: number;
+    };
+    ModelGatewayReconciliationDifference: {
+      /** @enum {string} */
+      kind: "missing_on_backend" | "missing_in_opengent" | "token_mismatch" | "cost_mismatch";
+      /** @description 后端的请求 ID（OpenGent 尝试记录的 `backend_trace_id`） */
+      backend_request_id: string;
+      /** @description OpenGent 的请求 ID（`missing_in_opengent` 时省略） */
+      request_id?: string;
+      /** @description OpenGent 的尝试 ID（`missing_in_opengent` 时省略） */
+      attempt_id?: string;
+      /**
+       * Format: date-time
+       * @description OpenGent 尝试的开始时间，或后端记录的时间（`missing_in_opengent`）
+       */
+      at: string;
+      /** @description OpenGent 请求的模型（路由组的模型名），或后端记录的模型 */
+      model?: string;
+      ledger?: components["schemas"]["ModelGatewayReconciliationFigures"];
+      backend?: components["schemas"]["ModelGatewayReconciliationFigures"];
+    };
+    /** @description 一边的数字：OpenGent 的 Token 与目录估算费用（美元），或后端上报的 Token、标准费用（美元，Sub2API）与实际扣除（后端单位）。未知的省略。 */
+    ModelGatewayReconciliationFigures: {
+      /** Format: int64 */
+      input_tokens?: number;
+      /** Format: int64 */
+      output_tokens?: number;
+      /** Format: int64 */
+      cache_read_tokens?: number;
+      /** Format: int64 */
+      cache_write_tokens?: number;
+      cost?: string;
+      actual_cost?: string;
+    };
     ModelGatewayExternalPricing: {
       ok: boolean;
       error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
@@ -11082,6 +11293,37 @@ export interface components {
       id: string;
       backend_model: string;
       model_slug: string;
+    };
+    /** @description 外部连接的异步操作（托管轮换推理 Key）。只有状态、失败代码与警告，没有 Key。 */
+    ModelGatewayOperation: {
+      id: string;
+      provider_id: string;
+      /** @enum {string} */
+      type: "rotate_inference_key";
+      /** @enum {string} */
+      status: "pending" | "running" | "succeeded" | "failed";
+      /**
+       * @description 失败代码（成功时为空串）：`old_key_not_found`（后端找不到连接当前的推理 Key）、`old_key_ambiguous`、`version_mismatch`（后端版本不是
+       *     锁定版本，不写入）、`verification_failed`（新 Key 的推理探测没有通过）、`connection_changed`（轮换期间推理 Key 被修改）、`interrupted`
+       *     （执行中断）、`capability_unavailable`、`unavailable`（Gateway 不可达），或管理读取的失败分类（`management_forbidden`、
+       *     `backend_precondition`、`upstream_http`、`timeout`、`isolation_required`…）。任何失败时旧 Key 照常可用。
+       */
+      error_code: string;
+      /**
+       * @description `old_key_not_revoked`：新 Key 已生效，但删除旧 Key 失败（旧 Key 仍可用，下次轮换重试删除）；`cleanup_pending`：失败留下的托管 Key
+       *     没有清理掉（下次轮换重试）。
+       */
+      warnings: ("old_key_not_revoked" | "cleanup_pending")[];
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      started_at?: string;
+      /** Format: date-time */
+      finished_at?: string;
+    };
+    ModelGatewayOperationList: {
+      items: components["schemas"]["ModelGatewayOperation"][];
+      next_page_token?: string;
     };
     ModelGatewayProviderList: {
       items: components["schemas"]["ModelGatewayProvider"][];
@@ -21423,6 +21665,87 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  getModelGatewayProviderReconciliation: {
+    parameters: {
+      query?: {
+        /** @description 起始日期（UTC，含），默认与结束日期相同；不能早于今天之前 29 天（尝试记录保留 30 天） */
+        from?: string;
+        /** @description 结束日期（UTC，含），默认今天；不能晚于今天；范围最多 7 天 */
+        to?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 对账报告 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "checked_at": "2026-10-25T08:00:00Z",
+           *       "from": "2026-10-25",
+           *       "to": "2026-10-25",
+           *       "report": {
+           *         "source": "backend_reported",
+           *         "observed_at": "2026-10-25T08:00:00Z",
+           *         "unit": "usd",
+           *         "compared_since": "2026-10-25T00:00:00Z",
+           *         "compared_until": "2026-10-25T07:58:00Z",
+           *         "cost_compared": true,
+           *         "ledger_truncated": false,
+           *         "backend_truncated": false,
+           *         "counts": {
+           *           "ledger_attempts": 3,
+           *           "backend_records": 3,
+           *           "matched": 1,
+           *           "token_mismatch": 1,
+           *           "cost_mismatch": 0,
+           *           "missing_on_backend": 1,
+           *           "missing_in_opengent": 1,
+           *           "untraced": 0,
+           *           "not_billed": 0,
+           *           "not_compared": 0
+           *         },
+           *         "differences": [
+           *           {
+           *             "kind": "missing_in_opengent",
+           *             "backend_request_id": "9f1c2d3e-0000-4000-8000-000000000003",
+           *             "at": "2026-10-25T07:30:00Z",
+           *             "model": "claude-sonnet-5",
+           *             "backend": {
+           *               "input_tokens": 12,
+           *               "output_tokens": 3,
+           *               "cost": "0.2",
+           *               "actual_cost": "0.3"
+           *             }
+           *           }
+           *         ],
+           *         "differences_truncated": false
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayReconciliation"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
   getModelGatewayProviderExternalPricing: {
     parameters: {
       query?: never;
@@ -22202,6 +22525,143 @@ export interface operations {
         };
       };
       400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  rotateModelGatewayProviderInferenceKey: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已受理的轮换操作 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "op_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "type": "rotate_inference_key",
+           *       "status": "pending",
+           *       "error_code": "",
+           *       "warnings": [],
+           *       "created_at": "2026-10-25T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayOperation"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  listModelGatewayProviderOperations: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 操作 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "op_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "type": "rotate_inference_key",
+           *           "status": "succeeded",
+           *           "error_code": "",
+           *           "warnings": [],
+           *           "created_at": "2026-10-25T08:00:00Z",
+           *           "started_at": "2026-10-25T08:00:01Z",
+           *           "finished_at": "2026-10-25T08:00:04Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayOperationList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayOperation: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 模型网关操作 ID */
+        operation: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 操作 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "op_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "type": "rotate_inference_key",
+           *       "status": "failed",
+           *       "error_code": "verification_failed",
+           *       "warnings": [],
+           *       "created_at": "2026-10-25T08:00:00Z",
+           *       "started_at": "2026-10-25T08:00:01Z",
+           *       "finished_at": "2026-10-25T08:00:25Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayOperation"];
+        };
+      };
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];

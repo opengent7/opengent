@@ -68,6 +68,11 @@ var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: AllGroupsPath},
 	{Method: http.MethodGet, Path: DataAllPath},
 	{Method: http.MethodGet, Path: LogAllPath},
+	// 托管轮换推理令牌（tokens.issue，PR E.7，tokens.go）与级别探测的 api_key:reveal 确认（令牌 ID 0）。
+	{Method: http.MethodGet, Path: TokenSearchPath},
+	{Method: http.MethodPost, Path: TokenCreatePath},
+	{Method: http.MethodPost, Path: TokenKeyPath},
+	{Method: http.MethodDelete, Path: TokenDeletePath},
 }
 
 // dedicated 级别（PR E.5，管理员 PAT：role ≥ 10，scope profile:read 用于级别探测，channel:read、group:read、log:read 用于读取；这些是
@@ -115,7 +120,8 @@ const roleAdminUser = 10
 const maxUsernameLen = 64
 
 // probeScope reads the identity behind the management PAT (GET /api/user/self): the user ID, name and whether
-// the user is an administrator; nothing else from the reply leaves the connector.
+// the user is an administrator; nothing else from the reply leaves the connector. It also confirms whether the PAT
+// has api_key:reveal (probeReveal, the tokens.issue grant, product decision 159).
 func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.ScopeIdentity, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodGet, Path: SelfPath, Header: connector.BearerHeader(t.Credential)})
 	if err != nil {
@@ -138,6 +144,9 @@ func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgatew
 	}
 	if t.Tier == modelgateway.TierDedicated {
 		id.BackendAddress = serverAddress(ctx, c, t.BaseURL)
+	}
+	if probeReveal(ctx, c, t) {
+		id.Grants = []string{modelgateway.GrantTokenIssue}
 	}
 	return id, nil
 }
@@ -354,21 +363,7 @@ func readSelfUsage(ctx context.Context, c *connector.ManagementClient, t modelga
 	if err != nil {
 		return modelgateway.BackendUsage{}, err
 	}
-	var page struct {
-		Total int64 `json:"total"`
-		Items []struct {
-			RequestID        string      `json:"request_id"`
-			CreatedAt        int64       `json:"created_at"`
-			ModelName        string      `json:"model_name"`
-			Group            string      `json:"group"`
-			TokenID          int64       `json:"token_id"`
-			PromptTokens     int64       `json:"prompt_tokens"`
-			CompletionTokens int64       `json:"completion_tokens"`
-			Quota            json.Number `json:"quota"`
-			UseTime          int64       `json:"use_time"`
-			IsStream         bool        `json:"is_stream"`
-		} `json:"items"`
-	}
+	var page logPage
 	if err := bad(dec.Decode(&page)); err != nil {
 		return modelgateway.BackendUsage{}, err
 	}
@@ -377,18 +372,96 @@ func readSelfUsage(ctx context.Context, c *connector.ManagementClient, t modelga
 		if len(out.Requests) == modelgateway.MaxUsageRequests {
 			break
 		}
-		id := modelgateway.CleanTraceID(it.RequestID)
-		if id == "" || it.CreatedAt <= 0 {
-			continue
+		if req, ok := it.request(); ok {
+			out.Requests = append(out.Requests, req)
 		}
-		out.Requests = append(out.Requests, modelgateway.UsageRequest{
-			RequestID: id, CreatedAt: time.Unix(it.CreatedAt, 0).UTC(), Model: modelgateway.CleanLabel(it.ModelName, 256),
-			Group: modelgateway.CleanLabel(it.Group, 64), TokenID: max(it.TokenID, 0), PromptTokens: max(it.PromptTokens, 0),
-			CompletionTokens: max(it.CompletionTokens, 0), Quota: modelgateway.Decimal(it.Quota.String()),
-			UseTimeSeconds: max(it.UseTime, 0), Stream: it.IsStream,
-		})
 	}
 	out.RequestsTruncated = page.Total > int64(len(out.Requests))
+	return out, nil
+}
+
+// logPage is the part of a GET /api/log/self (or /api/log/) page OpenGent keeps.
+type logPage struct {
+	Total int64     `json:"total"`
+	Items []logItem `json:"items"`
+}
+
+// logItem is the allowlisted part of a log row: content, other, ip, username, token_name, channel and the
+// upstream request ID are never decoded.
+type logItem struct {
+	RequestID        string      `json:"request_id"`
+	CreatedAt        int64       `json:"created_at"`
+	ModelName        string      `json:"model_name"`
+	Group            string      `json:"group"`
+	TokenID          int64       `json:"token_id"`
+	PromptTokens     int64       `json:"prompt_tokens"`
+	CompletionTokens int64       `json:"completion_tokens"`
+	Quota            json.Number `json:"quota"`
+	UseTime          int64       `json:"use_time"`
+	IsStream         bool        `json:"is_stream"`
+}
+
+// request projects a log row; a row without a usable request ID or time is skipped.
+func (it logItem) request() (modelgateway.UsageRequest, bool) {
+	id := modelgateway.CleanTraceID(it.RequestID)
+	if id == "" || it.CreatedAt <= 0 {
+		return modelgateway.UsageRequest{}, false
+	}
+	return modelgateway.UsageRequest{
+		RequestID: id, CreatedAt: time.Unix(it.CreatedAt, 0).UTC(), Model: modelgateway.CleanLabel(it.ModelName, 256),
+		Group: modelgateway.CleanLabel(it.Group, 64), TokenID: max(it.TokenID, 0), PromptTokens: max(it.PromptTokens, 0),
+		CompletionTokens: max(it.CompletionTokens, 0), Quota: modelgateway.Decimal(it.Quota.String()),
+		UseTimeSeconds: max(it.UseTime, 0), Stream: it.IsStream,
+	}, true
+}
+
+// logPageSize 是读取日志的页大小（New API 的 GetPageQuery 最多 100）。
+const logPageSize = 100
+
+// readReconciliation reads every consumption log entry in [Since, Until) for the reconciliation report
+// (usage.reconcile, PR E.6): GET /api/log/self (the PAT's user) or, on a dedicated connection, GET /api/log/
+// (every user), type=2, newest first, page by page up to MaxReconcileRequests entries. Entries are de-duplicated
+// by request ID (a log written while paging shifts the pages).
+func readReconciliation(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
+	logPath := LogSelfPath
+	if t.Tier == modelgateway.TierDedicated {
+		logPath = LogAllPath
+	}
+	since, until := r.Since.UTC().Unix(), r.Until.UTC().Unix()-1 // end_timestamp is inclusive
+	out := modelgateway.BackendRequests{Unit: modelgateway.UnitQuotaPoints, Requests: []modelgateway.UsageRequest{}}
+	seen := map[string]bool{}
+	version := ""
+	for page := 1; page <= modelgateway.MaxReconcileRequests/logPageSize; page++ {
+		q := url.Values{
+			"p": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(logPageSize)}, "type": {"2"},
+			"start_timestamp": {strconv.FormatInt(since, 10)}, "end_timestamp": {strconv.FormatInt(until, 10)},
+		}
+		dec, v, err := selfGet(ctx, c, t, logPath, q)
+		if err != nil {
+			return modelgateway.BackendRequests{}, err
+		}
+		if page == 1 {
+			version = v
+		}
+		var p logPage
+		if err := bad(dec.Decode(&p)); err != nil {
+			return modelgateway.BackendRequests{}, err
+		}
+		for _, it := range p.Items {
+			req, ok := it.request()
+			if !ok || seen[req.RequestID] || req.CreatedAt.Unix() < since || req.CreatedAt.Unix() > until {
+				continue
+			}
+			seen[req.RequestID] = true
+			out.Requests = append(out.Requests, req)
+		}
+		if len(p.Items) < logPageSize || int64(page*logPageSize) >= p.Total {
+			out.ReportMeta = c.Meta(version)
+			return out, nil
+		}
+	}
+	// the last page still had more: there are records older than the oldest one read
+	out.ReportMeta, out.Truncated = c.Meta(version), true
 	return out, nil
 }
 
@@ -646,11 +719,17 @@ func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgat
 	return out, nil
 }
 
-// neverReachable are paths that must never be in the allowlist (tests assert it): revealing a stored inference
-// token or a channel key, writing channels, groups or options.
+// neverReachable are paths that must never be in the allowlist (tests assert it): revealing tokens in bulk or a
+// channel key, updating or batch-deleting tokens, creating access tokens, writing channels, groups or options.
+// Revealing one token (POST /api/token/{id}/key) is allowed for the managed rotation only.
 var neverReachable = []connector.Endpoint{
-	{Method: http.MethodPost, Path: "/api/token/1/key"},
 	{Method: http.MethodPost, Path: "/api/token/batch/keys"},
+	{Method: http.MethodPost, Path: "/api/token/batch"},
+	{Method: http.MethodPut, Path: "/api/token/"},
+	{Method: http.MethodGet, Path: "/api/token/"},
+	{Method: http.MethodGet, Path: "/api/token/1"},
+	{Method: http.MethodPost, Path: "/api/token/x/key"},
+	{Method: http.MethodPost, Path: "/api/user/access_tokens"},
 	{Method: http.MethodPost, Path: "/api/channel/1/key"},
 	{Method: http.MethodGet, Path: "/api/channel/1"},
 	{Method: http.MethodPost, Path: ChannelsPath},

@@ -29,6 +29,8 @@
 package newapitest
 
 import (
+	"bytes"
+	"cmp"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -172,6 +174,10 @@ type Options struct {
 	AllGroups     []string
 	EnabledModels []string
 	ServerAddress string
+	// TokenRecords 是带归属与名称的推理令牌（托管轮换的令牌端点，tokens.go）；它们与 Tokens 一样可用于推理。MaxUserTokens 是每个用户的
+	// 令牌数上限（0 不限）。
+	TokenRecords  []TokenRecord
+	MaxUserTokens int
 }
 
 // Channel 是一个渠道（model.Channel）。名称之外的敏感字段（base_url、other、remark、channel_info 的停用原因等）在回复中带 SECRET_ 标记。
@@ -300,12 +306,20 @@ type Server struct {
 	fail     map[string]Failure
 	mfail    map[string]int
 	requests []Request
+	// records are the owned tokens (tokens.go); tokenFail injects one failure per token route.
+	records     []TokenRecord
+	nextTokenID int
+	tokenFail   map[string]int
 }
 
 // New 启动假后端；测试结束时关闭。
 func New(t testing.TB, opt Options) *Server {
 	t.Helper()
-	s := &Server{opt: opt, fail: map[string]Failure{}, mfail: map[string]int{}}
+	s := &Server{opt: opt, fail: map[string]Failure{}, mfail: map[string]int{}, tokenFail: map[string]int{}}
+	s.records = slices.Clone(opt.TokenRecords)
+	for _, t := range s.records {
+		s.nextTokenID = max(s.nextTokenID, t.ID)
+	}
 	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
 	if opt.Addr != "" {
 		lis, err := net.Listen("tcp", opt.Addr)
@@ -375,6 +389,7 @@ func RequestID(n int) string { return fmt.Sprintf("20261025000000%012dFAKE", n) 
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 	var meta struct {
 		Model  string `json:"model"`
 		Stream bool   `json:"stream"`
@@ -478,7 +493,7 @@ func (s *Server) tokenUsage(w http.ResponseWriter, r *http.Request) {
 	b, _ := json.Marshal(map[string]any{
 		"code": true, "message": "ok",
 		"data": map[string]any{
-			"object": "token_usage", "name": "SECRET_TOKEN_NAME", "total_granted": u.Remain + u.Used, "total_used": u.Used,
+			"object": "token_usage", "name": cmp.Or(s.recordName(token), "SECRET_TOKEN_NAME"), "total_granted": u.Remain + u.Used, "total_used": u.Used,
 			"total_available": u.Remain, "unlimited_quota": u.Unlimited,
 			"model_limits": map[string]bool{"SECRET_MODEL_LIMIT": true}, "model_limits_enabled": false, "expires_at": u.ExpiresAt,
 		},
@@ -486,10 +501,13 @@ func (s *Server) tokenUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, string(b))
 }
 
-// token is the registered token (without "sk-") matching key.
+// token is the registered token (without "sk-") matching key: one of Options.Tokens or an owned record.
 func (s *Server) token(key string) (string, bool) {
 	if key == "" {
 		return "", false
+	}
+	if s.recordByKey(key) >= 0 {
+		return key, true
 	}
 	for _, t := range s.opt.Tokens {
 		if t = strings.TrimPrefix(t, "sk-"); t == key {
@@ -553,6 +571,14 @@ func (s *Server) management(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && r.URL.Path == StatusPath {
 		s.status(w)
+		return
+	}
+	if op, id := tokenOp(r); op != "" {
+		user, _, ok := s.patUserScope(w, r, tokenRoutes[op])
+		if !ok {
+			return
+		}
+		s.tokens(w, r, op, id, user)
 		return
 	}
 	if scope, admin := adminRoutes[r.Method+" "+r.URL.Path]; admin {

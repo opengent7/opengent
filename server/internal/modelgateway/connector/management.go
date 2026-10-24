@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -103,6 +104,12 @@ type ManagementOps struct {
 	Accounts func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendAccounts, error)
 	// Requests 读取按请求对账的请求明细（usage.reconcile），用于它与 usage.read 级别不同的后端（modelgateway.RequestsPlugin）。
 	Requests func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendRequests, error)
+	// Reconcile 读取对账报告的后端请求记录（usage.reconcile，PR E.6）：范围内的全部记录，分页到 modelgateway.MaxReconcileRequests 条。
+	Reconcile func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget, r modelgateway.ReconcileRange) (modelgateway.BackendRequests, error)
+	// CurrentToken / IssueToken / RevokeToken 是托管轮换推理 Key 的三步（tokens.issue，PR E.7，modelgateway.TokenIssuerPlugin）。
+	CurrentToken func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget, current modelgateway.Credential) (modelgateway.BackendTokenRef, error)
+	IssueToken   func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget, name string, like modelgateway.BackendTokenRef, record func(modelgateway.BackendTokenRef) error) (modelgateway.BackendTokenRef, modelgateway.Credential, error)
+	RevokeToken  func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget, ref modelgateway.BackendTokenRef) error
 }
 
 // ManagementClient 是管理请求的 HTTP 客户端：只发允许列表中的请求，10 秒、8 MiB、不跟随重定向；后端错误只按状态码分类，错误正文
@@ -127,12 +134,14 @@ type hostFailures struct {
 // ErrAuthFailureLimit 表示同一后端地址连续被拒的管理请求达到上限（AuthFailureLimit），请求没有发出。
 var ErrAuthFailureLimit = errors.New("management requests to this backend address are paused after repeated rejected credentials")
 
-// ManagementRequest 是一次管理请求。Header 只放认证头（由读取实现按后端要求写入），其他请求头由客户端统一设置。
+// ManagementRequest 是一次管理请求。Header 只放认证头与写操作的前置条件（If-Match，由实现按后端要求写入），其他请求头由客户端统一
+// 设置。Body 是写操作的 JSON 正文（不记录、不进入错误）；为 nil 时不带正文。
 type ManagementRequest struct {
 	Method string
 	Path   string
 	Query  url.Values
 	Header http.Header
+	Body   []byte
 }
 
 // ManagementResponse 是一次成功（2xx）的管理响应：状态、响应头与正文（最多 MaxManagementBody 字节）。
@@ -225,12 +234,19 @@ func (c *ManagementClient) Do(ctx context.Context, base *url.URL, req Management
 	}
 	ctx, cancel := context.WithTimeout(ctx, ManagementTimeout)
 	defer cancel()
-	r, err := http.NewRequestWithContext(ctx, req.Method, target.String(), nil)
+	var payload io.Reader
+	if req.Body != nil {
+		payload = bytes.NewReader(req.Body)
+	}
+	r, err := http.NewRequestWithContext(ctx, req.Method, target.String(), payload)
 	if err != nil {
 		return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorInternal, 0, nil)
 	}
 	for k, v := range req.Header {
 		r.Header[http.CanonicalHeaderKey(k)] = slices.Clone(v)
+	}
+	if req.Body != nil {
+		r.Header.Set("Content-Type", "application/json")
 	}
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("User-Agent", c.agent)
@@ -340,12 +356,16 @@ func VersionMatches(observed string, locked []string) bool {
 	return false
 }
 
-// WriteAllowed 是写操作的版本门（D7）：只有后端报告锁定版本时允许写；读不到版本或版本不同时拒绝（backend_precondition）。
+// ErrVersionMismatch 表示后端报告的版本不是锁定版本（或读不到），写操作被版本门拒绝（D7）。
+var ErrVersionMismatch = errors.New("backend version is not a locked version")
+
+// WriteAllowed 是写操作的版本门（D7）：只有后端报告锁定版本时允许写；读不到版本或版本不同时拒绝（backend_precondition，包装
+// ErrVersionMismatch）。
 func WriteAllowed(observed string, locked []string) error {
 	if VersionMatches(observed, locked) {
 		return nil
 	}
-	return modelgateway.NewError(modelgateway.ErrorBackendPrecondition, 0, fmt.Errorf("backend version %q is not a locked version", modelgateway.CleanVersion(observed)))
+	return modelgateway.NewError(modelgateway.ErrorBackendPrecondition, 0, fmt.Errorf("%w: %q", ErrVersionMismatch, modelgateway.CleanVersion(observed)))
 }
 
 // BearerHeader 是只含 Authorization: Bearer 的请求头。
@@ -358,12 +378,14 @@ func BearerHeader(cred modelgateway.Credential) http.Header {
 }
 
 var (
-	_ modelgateway.ManagementPlugin = (*Connector)(nil)
-	_ modelgateway.ScopeProbePlugin = (*Connector)(nil)
-	_ modelgateway.RoutesPlugin     = (*Connector)(nil)
-	_ modelgateway.UserQuotaPlugin  = (*Connector)(nil)
-	_ modelgateway.AccountsPlugin   = (*Connector)(nil)
-	_ modelgateway.RequestsPlugin   = (*Connector)(nil)
+	_ modelgateway.ManagementPlugin  = (*Connector)(nil)
+	_ modelgateway.ScopeProbePlugin  = (*Connector)(nil)
+	_ modelgateway.RoutesPlugin      = (*Connector)(nil)
+	_ modelgateway.UserQuotaPlugin   = (*Connector)(nil)
+	_ modelgateway.AccountsPlugin    = (*Connector)(nil)
+	_ modelgateway.RequestsPlugin    = (*Connector)(nil)
+	_ modelgateway.ReconcilePlugin   = (*Connector)(nil)
+	_ modelgateway.TokenIssuerPlugin = (*Connector)(nil)
 )
 
 // managementTarget checks that the Host resolved the target at the tier the manifest gives the capability
@@ -486,6 +508,79 @@ func (c *Connector) ReadRequests(ctx context.Context, t modelgateway.ManagementT
 		return modelgateway.BackendRequests{}, err
 	}
 	return c.backend.Management.Requests(ctx, c.mgmt, t, r)
+}
+
+// ReadReconciliation 见 modelgateway.ReconcilePlugin。
+func (c *Connector) ReadReconciliation(ctx context.Context, t modelgateway.ManagementTarget, r modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
+	if c.backend.Management.Reconcile == nil {
+		return modelgateway.BackendRequests{}, modelgateway.ErrUnsupported
+	}
+	if err := c.managementTarget(modelgateway.CapabilityUsageReconcile, t); err != nil {
+		return modelgateway.BackendRequests{}, err
+	}
+	if !r.Since.Before(r.Until) {
+		return modelgateway.BackendRequests{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	return c.backend.Management.Reconcile(ctx, c.mgmt, t, r)
+}
+
+// tokenTarget checks a token-issuance target: tokens.issue at its manifest tier, an address, a credential and the
+// key salt (the connection ID).
+func (c *Connector) tokenTarget(t modelgateway.ManagementTarget) error {
+	if err := c.managementTarget(modelgateway.CapabilityTokensIssue, t); err != nil {
+		return err
+	}
+	if t.KeySalt == "" {
+		return modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	return nil
+}
+
+// CurrentToken 见 modelgateway.TokenIssuerPlugin。
+func (c *Connector) CurrentToken(ctx context.Context, t modelgateway.ManagementTarget, current modelgateway.Credential) (modelgateway.BackendTokenRef, error) {
+	if c.backend.Management.CurrentToken == nil {
+		return modelgateway.BackendTokenRef{}, modelgateway.ErrUnsupported
+	}
+	if err := c.tokenTarget(t); err != nil {
+		return modelgateway.BackendTokenRef{}, err
+	}
+	if current.Value == "" {
+		return modelgateway.BackendTokenRef{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	return c.backend.Management.CurrentToken(ctx, c.mgmt, t, current)
+}
+
+// IssueToken 见 modelgateway.TokenIssuerPlugin。
+func (c *Connector) IssueToken(ctx context.Context, t modelgateway.ManagementTarget, name string, like modelgateway.BackendTokenRef, record func(modelgateway.BackendTokenRef) error) (modelgateway.BackendTokenRef, modelgateway.Credential, error) {
+	if c.backend.Management.IssueToken == nil {
+		return modelgateway.BackendTokenRef{}, modelgateway.Credential{}, modelgateway.ErrUnsupported
+	}
+	if err := c.tokenTarget(t); err != nil {
+		return modelgateway.BackendTokenRef{}, modelgateway.Credential{}, err
+	}
+	if name == "" || record == nil {
+		return modelgateway.BackendTokenRef{}, modelgateway.Credential{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	ref, cred, err := c.backend.Management.IssueToken(ctx, c.mgmt, t, name, like, record)
+	if err != nil {
+		return ref, modelgateway.Credential{}, err
+	}
+	cred.Header = c.backend.AuthHeader
+	return ref, cred, nil
+}
+
+// RevokeToken 见 modelgateway.TokenIssuerPlugin。
+func (c *Connector) RevokeToken(ctx context.Context, t modelgateway.ManagementTarget, ref modelgateway.BackendTokenRef) error {
+	if c.backend.Management.RevokeToken == nil {
+		return modelgateway.ErrUnsupported
+	}
+	if err := c.tokenTarget(t); err != nil {
+		return err
+	}
+	if ref.ExternalID == "" && ref.KeyHash == "" && ref.Name == "" {
+		return modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	return c.backend.Management.RevokeToken(ctx, c.mgmt, t, ref)
 }
 
 // AllowedEndpoint 判定 method + path 是否在 connector 的管理允许列表中（测试断言永远不可达的端点不在其中）。

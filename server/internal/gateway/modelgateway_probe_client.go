@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pki"
 )
 
@@ -38,7 +39,8 @@ func NewConnectionTestClient(addr, serverName string, cert tls.Certificate, ca *
 	}
 	return &ConnectionTestClient{
 		base: "https://" + addr,
-		http: &http.Client{Transport: tr, Timeout: connectionTestClientTimeout},
+		// each call bounds itself (post's timeout): a reconciliation read takes longer than a test
+		http: &http.Client{Transport: tr},
 	}
 }
 
@@ -46,7 +48,7 @@ func NewConnectionTestClient(addr, serverName string, cert tls.Certificate, ca *
 // 网关时返回包装了 ErrModelGatewayUnavailable 的错误。
 func (c *ConnectionTestClient) TestModelConnection(ctx context.Context, tenantID, providerID string) (ConnectionTestResult, error) {
 	var out ConnectionTestResult
-	if err := c.post(ctx, ConnectionTestPath, connReq(tenantID, providerID), 4<<10, &out); err != nil {
+	if err := c.post(ctx, ConnectionTestPath, connReq(tenantID, providerID), 4<<10, connectionTestClientTimeout, &out); err != nil {
 		return ConnectionTestResult{}, err
 	}
 	return out, nil
@@ -55,7 +57,7 @@ func (c *ConnectionTestClient) TestModelConnection(ctx context.Context, tenantID
 // ListUpstreamModels 请 Gateway 读取租户连接的上游模型目录（ModelDiscoveryPath），错误同 TestModelConnection。
 func (c *ConnectionTestClient) ListUpstreamModels(ctx context.Context, tenantID, providerID string) (ModelDiscoveryResult, error) {
 	var out ModelDiscoveryResult
-	if err := c.post(ctx, ModelDiscoveryPath, connReq(tenantID, providerID), 1<<20, &out); err != nil {
+	if err := c.post(ctx, ModelDiscoveryPath, connReq(tenantID, providerID), 1<<20, connectionTestClientTimeout, &out); err != nil {
 		return ModelDiscoveryResult{}, err
 	}
 	return out, nil
@@ -64,7 +66,14 @@ func (c *ConnectionTestClient) ListUpstreamModels(ctx context.Context, tenantID,
 // ManageModelConnection 请 Gateway 经连接插件的管理通道读取后端上报的数据（ManagementPath），错误同 TestModelConnection。
 func (c *ConnectionTestClient) ManageModelConnection(ctx context.Context, req ManagementRequest) (ManagementResult, error) {
 	var out ManagementResult
-	if err := c.post(ctx, ManagementPath, req, 2<<20, &out); err != nil {
+	timeout := connectionTestClientTimeout
+	switch req.Op {
+	case domain.GatewayManageUsageReconcile:
+		timeout = ReconcileTimeout + 5*time.Second
+	case domain.GatewayManageTokensRotate:
+		timeout = RotationTimeout + 15*time.Second
+	}
+	if err := c.post(ctx, ManagementPath, req, 4<<20, timeout, &out); err != nil {
 		return ManagementResult{}, err
 	}
 	return out, nil
@@ -76,7 +85,9 @@ func connReq(tenantID, providerID string) ManagementRequest {
 
 // post sends the request (tenant, connection and, for management, the op) to one of the Gateway's internal endpoints and decodes its answer (at
 // most limit bytes) into out.
-func (c *ConnectionTestClient) post(ctx context.Context, path string, in ManagementRequest, limit int64, out any) error {
+func (c *ConnectionTestClient) post(ctx context.Context, path string, in ManagementRequest, limit int64, timeout time.Duration, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	body, err := json.Marshal(in)
 	if err != nil {
 		return err

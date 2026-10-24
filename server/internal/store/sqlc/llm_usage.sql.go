@@ -459,6 +459,115 @@ func (q *Queries) LatestModelUsageHour(ctx context.Context, tenantID string) (pg
 	return period_start, err
 }
 
+const listKnownLLMAttemptTraceIDs = `-- name: ListKnownLLMAttemptTraceIDs :many
+SELECT DISTINCT backend_trace_id::text FROM llm_attempts
+WHERE tenant_id = $1 AND backend_trace_id = ANY($2::text[])
+`
+
+type ListKnownLLMAttemptTraceIDsParams struct {
+	TenantID string
+	TraceIds []string
+}
+
+// 对账报告：后端记录的请求 ID 中，租户账本里有尝试的那些（任何连接、任何时间；llm_attempts_backend_trace 索引）。
+func (q *Queries) ListKnownLLMAttemptTraceIDs(ctx context.Context, arg ListKnownLLMAttemptTraceIDsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listKnownLLMAttemptTraceIDs, arg.TenantID, arg.TraceIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var backend_trace_id string
+		if err := rows.Scan(&backend_trace_id); err != nil {
+			return nil, err
+		}
+		items = append(items, backend_trace_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLLMAttemptsForReconciliation = `-- name: ListLLMAttemptsForReconciliation :many
+SELECT a.attempt_id, a.request_id, a.backend_trace_id, a.status, a.started_at, a.requested_model,
+       e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.cost_amount, e.cost_currency, e.cost_status
+FROM llm_attempts a
+LEFT JOIN llm_usage_events e ON e.tenant_id = a.tenant_id AND e.attempt_id = a.attempt_id
+     AND e.occurred_at >= $1::timestamptz AND e.occurred_at < $2::timestamptz + interval '6 hours'
+WHERE a.tenant_id = $3 AND a.provider_id = $4
+  AND a.started_at >= $1::timestamptz AND a.started_at < $2::timestamptz
+ORDER BY a.started_at DESC, a.attempt_id DESC
+LIMIT $5
+`
+
+type ListLLMAttemptsForReconciliationParams struct {
+	Since      pgtype.Timestamptz
+	Until      pgtype.Timestamptz
+	TenantID   string
+	ProviderID string
+	RowLimit   int32
+}
+
+type ListLLMAttemptsForReconciliationRow struct {
+	AttemptID        string
+	RequestID        string
+	BackendTraceID   pgtype.Text
+	Status           string
+	StartedAt        pgtype.Timestamptz
+	RequestedModel   string
+	InputTokens      pgtype.Int8
+	OutputTokens     pgtype.Int8
+	CacheReadTokens  pgtype.Int8
+	CacheWriteTokens pgtype.Int8
+	CostAmount       pgtype.Numeric
+	CostCurrency     pgtype.Text
+	CostStatus       pgtype.Text
+}
+
+// 对账报告（PR E.6）：一个外部连接在 [since, until) 内开始的尝试，最近的在前，最多 row_limit 条；该尝试是请求的最后一次尝试时带上请求的
+// 用量与估算费用（事件在请求结束时写入，按 occurred_at 的范围走 (tenant_id, occurred_at) 索引，结束可晚于开始 6 小时）。只读。
+func (q *Queries) ListLLMAttemptsForReconciliation(ctx context.Context, arg ListLLMAttemptsForReconciliationParams) ([]ListLLMAttemptsForReconciliationRow, error) {
+	rows, err := q.db.Query(ctx, listLLMAttemptsForReconciliation,
+		arg.Since,
+		arg.Until,
+		arg.TenantID,
+		arg.ProviderID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLLMAttemptsForReconciliationRow{}
+	for rows.Next() {
+		var i ListLLMAttemptsForReconciliationRow
+		if err := rows.Scan(
+			&i.AttemptID,
+			&i.RequestID,
+			&i.BackendTraceID,
+			&i.Status,
+			&i.StartedAt,
+			&i.RequestedModel,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
+			&i.CostAmount,
+			&i.CostCurrency,
+			&i.CostStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLLMUsageRequests = `-- name: ListLLMUsageRequests :many
 SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
        e.input_tokens, e.output_tokens, e.cache_read_tokens, e.usage_status, e.status, e.error_class, e.status_code,

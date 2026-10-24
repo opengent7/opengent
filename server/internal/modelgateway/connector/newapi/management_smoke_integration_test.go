@@ -221,6 +221,9 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 		t.Fatalf("usage by the trace ID: %+v %v", u.Requests, err)
 	}
 	t.Logf("reconciled request: %+v", u.Requests[0])
+	smokeReconcile(t, func(rr modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
+		return conn.ReadReconciliation(ctx, self, rr)
+	}, res.BackendTraceID, false)
 
 	// New API writes the hourly aggregates (/api/data/self) every DataExportInterval minutes (default 5): with
 	// OPENGENT_NEWAPI_SMOKE_DATA_WAIT (a duration) the smoke waits for the call to show up in them

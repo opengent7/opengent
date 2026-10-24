@@ -134,6 +134,10 @@ type Querier interface {
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
 	CreateModelCatalogEntry(ctx context.Context, arg CreateModelCatalogEntryParams) (ModelCatalogEntry, error)
 	CreateModelGatewayAccount(ctx context.Context, arg CreateModelGatewayAccountParams) (ModelGatewayAccount, error)
+	// 登记一个托管对象；序号由 NextModelGatewayManagedRefSeq 在同一事务中取得（同一连接同时只有一个进行中的操作，唯一约束兜底）。
+	CreateModelGatewayManagedRef(ctx context.Context, arg CreateModelGatewayManagedRefParams) (ModelGatewayManagedRef, error)
+	// 托管轮换推理 Key（plan-model-gateway-plugins.md §6.1.1，PR E.7）：外部连接的异步操作与托管对象。所有查询都带 tenant_id。
+	CreateModelGatewayOperation(ctx context.Context, arg CreateModelGatewayOperationParams) (ModelGatewayOperation, error)
 	CreateModelGatewayProvider(ctx context.Context, arg CreateModelGatewayProviderParams) (ModelGatewayProvider, error)
 	// 模型网关用途的租户级 api_key 密钥（只经模型网关接口维护，密钥接口看不到）。
 	CreateModelGatewaySecret(ctx context.Context, arg CreateModelGatewaySecretParams) (Secret, error)
@@ -257,6 +261,8 @@ type Querier interface {
 	// 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
 	// backend_trace_id 是外部后端在响应头报告的请求 ID（PR E.3），没有时为空。
 	FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptParams) (int64, error)
+	// 结束操作（succeeded / failed），只改进行中的操作。
+	FinishModelGatewayOperation(ctx context.Context, arg FinishModelGatewayOperationParams) (ModelGatewayOperation, error)
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
 	// 结束安装：不保留凭据时同时删除密文。
 	FinishSSHInstall(ctx context.Context, arg FinishSSHInstallParams) error
@@ -264,6 +270,8 @@ type Querier interface {
 	GetActiveApiTokenUser(ctx context.Context, arg GetActiveApiTokenUserParams) (GetActiveApiTokenUserRow, error)
 	// Gateway 授权：申请人持有该实例生效中且未到期的授权；只读分享另要求被分享人仍是该项目的成员。
 	GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error)
+	// 连接进行中的操作（同一连接同时只有一个）。
+	GetActiveModelGatewayOperation(ctx context.Context, arg GetActiveModelGatewayOperationParams) (ModelGatewayOperation, error)
 	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
 	// 当前使用的凭据：最晚过期、未吊销的一个（轮换后旧凭据保留到过期）。
 	GetActiveRegistryRobot(ctx context.Context, arg GetActiveRegistryRobotParams) (RegistryRobotCredential, error)
@@ -343,12 +351,15 @@ type Querier interface {
 	GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error)
 	// 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
 	GetModelGatewayConnectionCredential(ctx context.Context, arg GetModelGatewayConnectionCredentialParams) (GetModelGatewayConnectionCredentialRow, error)
+	// 轮换开始时连接推理密钥的版本（密钥 ID 与最近一次修改的时间）：存入新 Key 时只在它没有变化时写入。
+	GetModelGatewayInferenceSecretVersion(ctx context.Context, arg GetModelGatewayInferenceSecretVersionParams) (GetModelGatewayInferenceSecretVersionRow, error)
 	// 外部连接的管理凭据与管理地址（只供 Gateway 管理端点的 self / dedicated 级别读取使用，`/m/` 从不调用）：连接启用，密钥用途是
 	// backend_management，只在 Gateway 内存中解密。
 	GetModelGatewayManagementCredential(ctx context.Context, arg GetModelGatewayManagementCredentialParams) (GetModelGatewayManagementCredentialRow, error)
 	// 探测开始前的快照：级别、隔离范围引用、管理地址与管理凭据（ID 与最近一次轮换的时间）。RecordModelGatewayManagementProbe 只在这些
 	// 都没有变化时写入结果，探测期间被修改的连接由那次修改自己的探测负责。
 	GetModelGatewayManagementProbeState(ctx context.Context, arg GetModelGatewayManagementProbeStateParams) (GetModelGatewayManagementProbeStateRow, error)
+	GetModelGatewayOperation(ctx context.Context, arg GetModelGatewayOperationParams) (ModelGatewayOperation, error)
 	GetModelGatewayPlugin(ctx context.Context, id string) (ModelGatewayPlugin, error)
 	GetModelGatewayProvider(ctx context.Context, arg GetModelGatewayProviderParams) (ModelGatewayProvider, error)
 	GetModelGatewayProviderForUpdate(ctx context.Context, arg GetModelGatewayProviderForUpdateParams) (ModelGatewayProvider, error)
@@ -602,6 +613,11 @@ type Querier interface {
 	ListInstancesToStop(ctx context.Context, arg ListInstancesToStopParams) ([]AgentInstance, error)
 	// 模式 B 的集群（平台作用域）：控制面定期重新校验凭据，为凭据健康的集群运行调和与组件部署。
 	ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow, error)
+	// 对账报告：后端记录的请求 ID 中，租户账本里有尝试的那些（任何连接、任何时间；llm_attempts_backend_trace 索引）。
+	ListKnownLLMAttemptTraceIDs(ctx context.Context, arg ListKnownLLMAttemptTraceIDsParams) ([]string, error)
+	// 对账报告（PR E.6）：一个外部连接在 [since, until) 内开始的尝试，最近的在前，最多 row_limit 条；该尝试是请求的最后一次尝试时带上请求的
+	// 用量与估算费用（事件在请求结束时写入，按 occurred_at 的范围走 (tenant_id, occurred_at) 索引，结束可晚于开始 6 小时）。只读。
+	ListLLMAttemptsForReconciliation(ctx context.Context, arg ListLLMAttemptsForReconciliationParams) ([]ListLLMAttemptsForReconciliationRow, error)
 	// LLM 请求明细（M6 L，2026-10-23）：[since, until) 内的终态事件，按 (occurred_at, event_id) 倒序游标分页。只有元数据：
 	// 不返回账户、上游响应 ID、价格快照与任何正文。project_ids 非空时只看这些项目（项目管理员），user_id 非空时只看该成员。
 	// 首字节耗时优先取事件本身（与 latency_ms 同一起点），旧事件回退到最后一条尝试；provider_type 是代换路径（没有路由组）的
@@ -622,6 +638,9 @@ type Querier interface {
 	ListModelCatalogEntriesForSync(ctx context.Context, arg ListModelCatalogEntriesForSyncParams) ([]ListModelCatalogEntriesForSyncRow, error)
 	ListModelGatewayAccountSecretIDs(ctx context.Context, arg ListModelGatewayAccountSecretIDsParams) ([]string, error)
 	ListModelGatewayAccounts(ctx context.Context, arg ListModelGatewayAccountsParams) ([]ListModelGatewayAccountsRow, error)
+	ListModelGatewayManagedRefs(ctx context.Context, arg ListModelGatewayManagedRefsParams) ([]ModelGatewayManagedRef, error)
+	// 连接的操作，最近的在前（游标：created_at、id）。
+	ListModelGatewayProviderOperations(ctx context.Context, arg ListModelGatewayProviderOperationsParams) ([]ModelGatewayOperation, error)
 	// 模型网关：自有供应商配置 / 外部连接、账户与模型目录（M6 L 阶段 1，plan-model-gateway-plugins.md §5.1）。
 	ListModelGatewayProviders(ctx context.Context, arg ListModelGatewayProvidersParams) ([]ModelGatewayProvider, error)
 	ListModelProviderEndpoints(ctx context.Context, tenantID string) ([]ListModelProviderEndpointsRow, error)
@@ -885,6 +904,7 @@ type Querier interface {
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
 	NextCapabilitySyncRevision(ctx context.Context) (int64, error)
 	NextCustomImageRevision(ctx context.Context, arg NextCustomImageRevisionParams) (int32, error)
+	NextModelGatewayManagedRefSeq(ctx context.Context, arg NextModelGatewayManagedRefSeqParams) (int32, error)
 	NextModelRouteRevisionNo(ctx context.Context, arg NextModelRouteRevisionNoParams) (int32, error)
 	NextSkillVersion(ctx context.Context, arg NextSkillVersionParams) (int32, error)
 	// 调用方持有实例锁。只接受本实例的可用快照；已有来源不可被重试覆盖。
@@ -930,7 +950,8 @@ type Querier interface {
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
 	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error
 	// 写入一次级别探测的结果（不改 updated_at：这是状态，不是配置修改）。快照之后连接的级别、引用、管理地址或凭据变了则不写（0 行）。
-	// management_backend_key 是 dedicated 级别时后端报告的对外地址的比较键（其他级别为空）。
+	// management_backend_key 是 dedicated 级别时后端报告的对外地址的比较键（其他级别为空）；management_grants 是探测另外确认的凭据权限
+	// （PR E.7：tokens.issue）。
 	RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error)
 	// 记录一次同步尝试。models 为空（失败）时保留上一次成功读取的模型列表与时间。
 	RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error)
@@ -978,6 +999,8 @@ type Querier interface {
 	// 账号停用时吊销该用户的全部 API Token。
 	RevokeUserApiTokens(ctx context.Context, userID string) error
 	RotateModelGatewaySecret(ctx context.Context, arg RotateModelGatewaySecretParams) (Secret, error)
+	// 把轮换后的新 Key（密文）写入连接的推理密钥：只在密钥自轮换开始后没有被修改时写入（管理员同时手动修改了 Key 则 0 行）。
+	RotateModelGatewaySecretIfUnchanged(ctx context.Context, arg RotateModelGatewaySecretIfUnchangedParams) (int64, error)
 	// 轮换：换成新的 secret（旧令牌立即失效），重设过期时间。只能轮换未吊销的 Key。
 	RotateModelVirtualKey(ctx context.Context, arg RotateModelVirtualKeyParams) (ModelVirtualKey, error)
 	SecretHasBindings(ctx context.Context, arg SecretHasBindingsParams) (bool, error)
@@ -1107,6 +1130,8 @@ type Querier interface {
 	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
 	// 调用上游之前写入的尝试记录（M6 L 阶段 1）：状态 dispatching，只有归属、路由与账户等元数据。
 	StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams) error
+	// pending → running（phase rotating）；已经开始或结束的操作不变（0 行）。
+	StartModelGatewayOperation(ctx context.Context, arg StartModelGatewayOperationParams) (ModelGatewayOperation, error)
 	StartSSHInstall(ctx context.Context, arg StartSSHInstallParams) error
 	// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
 	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)
@@ -1152,6 +1177,7 @@ type Querier interface {
 	UpdateModelCatalogEntry(ctx context.Context, arg UpdateModelCatalogEntryParams) (ModelCatalogEntry, error)
 	// set_limits 为真时整体替换两个调度限制（为空表示使用配置的默认值）。
 	UpdateModelGatewayAccount(ctx context.Context, arg UpdateModelGatewayAccountParams) (ModelGatewayAccount, error)
+	UpdateModelGatewayManagedRef(ctx context.Context, arg UpdateModelGatewayManagedRefParams) (int64, error)
 	// 整体写入合并后的可变字段（service 先合并再校验字段组合）。plugin_key、provider_kind、upstream_provider 不可修改。
 	UpdateModelGatewayProvider(ctx context.Context, arg UpdateModelGatewayProviderParams) (ModelGatewayProvider, error)
 	UpdateModelProvider(ctx context.Context, arg UpdateModelProviderParams) (ModelProvider, error)

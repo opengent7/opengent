@@ -53,7 +53,7 @@ RETURNING *;
 -- 探测状态复位（pending 或空），身份与后端报告的对外地址清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
 UPDATE model_gateway_providers
 SET management_scope = sqlc.arg('management_scope'), management_identity = '', management_result = sqlc.arg('management_result'),
-    management_checked_at = NULL, management_backend_key = '', updated_at = now()
+    management_checked_at = NULL, management_backend_key = '', management_grants = '{}', updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
@@ -68,10 +68,12 @@ WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('id');
 
 -- name: RecordModelGatewayManagementProbe :execrows
 -- 写入一次级别探测的结果（不改 updated_at：这是状态，不是配置修改）。快照之后连接的级别、引用、管理地址或凭据变了则不写（0 行）。
--- management_backend_key 是 dedicated 级别时后端报告的对外地址的比较键（其他级别为空）。
+-- management_backend_key 是 dedicated 级别时后端报告的对外地址的比较键（其他级别为空）；management_grants 是探测另外确认的凭据权限
+-- （PR E.7：tokens.issue）。
 UPDATE model_gateway_providers p
 SET management_identity = sqlc.arg('management_identity'), management_result = sqlc.arg('management_result'),
-    management_checked_at = sqlc.arg('management_checked_at'), management_backend_key = sqlc.arg('management_backend_key')
+    management_checked_at = sqlc.arg('management_checked_at'), management_backend_key = sqlc.arg('management_backend_key'),
+    management_grants = sqlc.arg('management_grants')::text[]
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('id')
   AND p.management_scope = sqlc.arg('management_scope') AND p.external_scope_ref = sqlc.arg('external_scope_ref')
   AND p.management_base_url = sqlc.arg('management_base_url') AND p.management_secret_id = sqlc.arg('management_secret_id')::text

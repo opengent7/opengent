@@ -46,6 +46,8 @@ type ModelGatewayService struct {
 	failedPlugins []string
 	// bundledKeys 是平台自带的 Sub2API 的地址比较键（WithBundledBackends）。
 	bundledKeys []string
+	// opQueue 放入推进模型网关操作（托管轮换推理 Key）的任务（WithOperationQueue）。
+	opQueue ModelGatewayOperationQueue
 }
 
 // WithPluginIntegrityFailures 设置本进程摘要校验失败的插件（plugin_key）；组装时调用一次。

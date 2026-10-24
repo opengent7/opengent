@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,9 +23,8 @@ import (
 // assertAllowlisted fails the test on any management request the fake received outside the connector's allowlist.
 func assertAllowlisted(t *testing.T, fake *newapitest.Server, conn *connector.Connector) {
 	t.Helper()
-	allowed := conn.ManagementEndpoints()
 	for _, r := range fake.ManagementRequests() {
-		if !slices.Contains(allowed, connector.Endpoint{Method: r.Method, Path: r.Path}) {
+		if !conn.AllowedEndpoint(r.Method, r.Path) {
 			t.Errorf("management request outside the allowlist: %s %s", r.Method, r.Path)
 		}
 	}
@@ -151,9 +149,11 @@ func TestProbeScope(t *testing.T) {
 	if err != nil || id.ID != "42" || id.Name != "og-acme" || id.Privileged {
 		t.Fatalf("common user: %+v %v", id, err)
 	}
+	// the identity, then the api_key:reveal check (token ID 0; the personal scopes lack it: no grant)
 	reqs := fake.ManagementRequests()
-	if len(reqs) != 1 || reqs[0].Path != newapi.SelfPath || reqs[0].Authorization != "Bearer nap_SELF42" || reqs[0].NewAPIUser != "" {
-		t.Fatalf("requests %+v", reqs)
+	if len(reqs) != 2 || reqs[0].Path != newapi.SelfPath || reqs[0].Authorization != "Bearer nap_SELF42" || reqs[0].NewAPIUser != "" ||
+		reqs[1].Method != http.MethodPost || reqs[1].Path != "/api/token/0/key" || len(id.Grants) != 0 {
+		t.Fatalf("requests %+v grants %v", reqs, id.Grants)
 	}
 	if id, err := conn.ProbeScope(ctx, target("nap_ROOT1", modelgateway.TierSelf)); err != nil || !id.Privileged || id.ID != "1" {
 		t.Fatalf("root: %+v %v", id, err)

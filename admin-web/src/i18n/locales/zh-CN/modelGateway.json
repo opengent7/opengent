@@ -50,7 +50,8 @@
   "providerTabs": {
     "accounts": "账户",
     "models": "模型目录",
-    "externalAccounts": "外部账号"
+    "externalAccounts": "外部账号",
+    "reconciliation": "对账"
   },
   "routeGroupTabs": {
     "members": "成员",
@@ -421,6 +422,14 @@
     },
     "dedicated": {
       "bundled_backend": "该连接指向平台自带的 Sub2API，只能使用推理级别，不能使用专属后端级别。"
+    },
+    "keyRotation": {
+      "OPERATION_IN_PROGRESS": "该连接已有轮换正在进行，请等待它结束。",
+      "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时不能轮换。"
+    },
+    "capability": {
+      "reason": "该连接不具备这项能力：{reason}",
+      "shared_backend": "其他租户的连接指向同一后端，不能使用这项能力。"
     }
   },
   "pluginCatalog": {
@@ -509,7 +518,7 @@
   "compat": {
     "supportedTitle": "兼容版本",
     "version": "已验证的后端版本：{version}。其他版本未经验证。",
-    "unsupported": "账户管理、OAuth 与签发推理 Key 不经此连接提供；后端上报的额度、用量与倍率见下方\"额度与用量\"（只读，不用于结算）。模型列表可在添加模型时从上游获取。",
+    "unsupported": "连接可用的管理能力见下方\"额度与用量\"中的能力徽标（取决于插件与管理级别）；后端上报的数字只读，不用于结算。模型列表可在添加模型时从上游获取。",
     "known": {
       "cliproxyapi": "已知：上游出错时 CLIProxyAPI 会把上游错误文本写到它自己的标准输出（无配置可关）。建议按部署条件关闭请求日志与日志文件。",
       "new-api": "已知：上游出错时 New API 会把上游错误消息与非 JSON 错误体写到它自己的标准输出（无配置可关）；提示词与回答不写入。建议 DEBUG=false、ERROR_LOG_ENABLED=false。",
@@ -550,6 +559,7 @@
       "not_offered": "后端在锁定版本上不提供",
       "not_verified": "尚未实现或未验收",
       "tier_unavailable": "连接不具备需要的管理级别",
+      "credential_scope_missing": "管理令牌缺少该能力需要的权限（New API 需勾选 api_key:reveal）",
       "tenant_disabled": "本租户未启用插件",
       "platform_denied": "平台禁止",
       "digest_mismatch": "摘要不一致",
@@ -705,6 +715,62 @@
       "empty": "后端没有上游账户",
       "truncated": "账户较多，只显示前 500 个。",
       "unavailable": "该连接不能读取外部账号：{reason}"
+    },
+    "reconcile": {
+      "title": "对账报告",
+      "description": "按后端请求 ID 逐条比对后端的请求记录与 OpenGent 账本。点击生成时实时读取，不保存、不轮询；报告只读，从不更正 OpenGent 账本，后端上报的数字不用于结算。",
+      "unavailable": "该连接不能生成对账报告：{reason}",
+      "from": "起始日期（UTC）",
+      "to": "结束日期（UTC）",
+      "generate": "生成报告",
+      "rangeHelp": "日期按 UTC 计算：范围最多 {days} 天，起始日期最早为 {retention} 天内（尝试记录保留 {retention} 天）。",
+      "hint": "选择日期范围后点击“生成报告”。每次生成都会实时读取后端。",
+      "errors": {
+        "required": "请选择日期",
+        "future": "结束日期不能晚于今天（UTC）",
+        "order": "起始日期不能晚于结束日期",
+        "tooOld": "起始日期不能早于 {retention} 天前",
+        "tooLong": "范围最多 {days} 天",
+        "server": "日期范围无效：起始日期最早为 {retention} 天内，结束日期不晚于今天（UTC），范围最多 {days} 天"
+      },
+      "countsLabel": "对账计数",
+      "counts": {
+        "matched": "一致",
+        "token_mismatch": "Token 不一致",
+        "cost_mismatch": "费用不一致",
+        "missing_on_backend": "后端缺失",
+        "missing_in_opengent": "OpenGent 缺失",
+        "untraced": "无请求 ID",
+        "not_billed": "未计费的失败尝试",
+        "not_compared": "未参与比较",
+        "ledger_attempts": "OpenGent 尝试",
+        "backend_records": "后端记录"
+      },
+      "countsHelp": "无请求 ID：后端没有返回请求 ID 的尝试，无法逐条比对；未计费的失败尝试：后端只记录计费的请求，属于预期；未参与比较：因读取截断、在范围之外开始或刚刚开始而没有比较的记录。",
+      "window": "比较范围 {since} – {until}",
+      "unit": "后端金额单位：{unit}",
+      "ledgerTruncated": "OpenGent 尝试较多，只比较了读到的时间段。",
+      "backendTruncated": "后端记录较多，只比较了读到的时间段。",
+      "costNotCompared": "未比较费用：后端金额单位是{unit}，不是美元。",
+      "differences": "差异",
+      "filterKind": "按差异类型筛选",
+      "allKinds": "全部类型",
+      "noneOfKind": "没有该类型的差异",
+      "noDifferences": "没有差异",
+      "noDifferencesHelp": "参与比较的记录两边一致。",
+      "differencesTruncated": "差异较多，只列出最近 200 条；计数是完整的。",
+      "kind": "类型",
+      "time": "时间",
+      "backendRequestId": "后端请求 ID",
+      "requestId": "OpenGent 请求 ID",
+      "model": "模型",
+      "ledger": "OpenGent",
+      "backend": "后端",
+      "tokens": "输入 {input} · 输出 {output}",
+      "cache": "缓存读取 {read} · 写入 {write}",
+      "estimatedCost": "估算 {cost} 美元",
+      "standardCost": "标准费用 {cost} 美元",
+      "actualCost": "实际扣除 {cost} {unit}"
     }
   },
   "managementScope": {
@@ -741,5 +807,43 @@
     "attestationLabel": "输入连接名确认",
     "attestationHelp": "输入“{name}”，确认该后端只服务本租户。确认人与时间会被记录。",
     "attested": "由 {by} 于 {time} 确认后端只服务本租户"
+  },
+  "keyRotation": {
+    "title": "推理 Key 轮换",
+    "description": "平台在后端创建新的推理 Key，用推理探测验证后保存，再删除旧 Key。任何一步失败时旧 Key 照常可用，半途创建的 Key 会被清理。新 Key 从不显示。",
+    "rotate": "轮换推理 Key",
+    "unavailable": "该连接不能轮换推理 Key：{reason}",
+    "accepted": "已开始轮换 {name} 的推理 Key",
+    "confirmTitle": "轮换 {name} 的推理 Key？",
+    "confirmIntro": "平台将依次：",
+    "steps": {
+      "create": "在后端创建新的推理 Key（名称为 opengent-<连接>-<序号>）",
+      "verify": "用新 Key 发起推理探测验证",
+      "store": "加密保存新 Key 并开始使用",
+      "revoke": "删除旧 Key"
+    },
+    "confirmSafety": "任何一步失败时旧 Key 照常可用，半途创建的 Key 会被清理。新 Key 不会显示给任何人。",
+    "latest": "最近一次轮换",
+    "never": "还没有轮换过推理 Key",
+    "startedAt": "开始于 {time}",
+    "finishedAt": "结束于 {time}",
+    "running": "正在创建并验证新 Key…",
+    "succeeded": "新 Key 已生效，推理凭据已更新。",
+    "failed": "轮换失败：{reason}。旧 Key 照常可用。",
+    "warnings": {
+      "old_key_not_revoked": "新 Key 已生效，但旧 Key 没能删除（旧 Key 仍可用），下次轮换时重试删除。",
+      "cleanup_pending": "失败留下的 Key 没有清理掉，下次轮换时重试清理。"
+    },
+    "errorCodes": {
+      "old_key_not_found": "后端找不到连接当前使用的推理 Key",
+      "old_key_ambiguous": "后端有多个 Key 与当前推理 Key 匹配，无法确定要替换哪一个",
+      "version_mismatch": "后端版本不是锁定版本，未做任何修改",
+      "verification_failed": "新 Key 没有通过推理探测",
+      "connection_changed": "轮换期间连接的推理凭据被修改",
+      "interrupted": "执行中断",
+      "capability_unavailable": "连接不再具备轮换能力",
+      "unavailable": "Gateway 不可达",
+      "unknown": "未知原因（{code}）"
+    }
   }
 }

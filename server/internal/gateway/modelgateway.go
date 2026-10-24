@@ -106,6 +106,10 @@ type ModelGateway struct {
 	Management ModelManagementResolver
 	// ManagementTimeout 是一次管理读取的上限（≤ 0 时为 DefaultManagementTimeout）。
 	ManagementTimeout time.Duration
+	// KeyRotations 是托管轮换推理 Key（op tokens.rotate，PR E.7）读写的托管对象与推理密钥；为 nil 时轮换为 unsupported。
+	KeyRotations ModelKeyRotationStore
+	// RotationVerifyWindow 是新 Key 推理探测的重试时间（≤ 0 时为 DefaultRotationVerifyWindow）。
+	RotationVerifyWindow time.Duration
 	// breaker 在后端拒绝管理凭据后熔断（见 managementBreaker）。
 	breaker managementBreaker
 	// Metrics 计数允许列表之外被拒的端点并节流记日志；为 nil 时不计数（只在测试中；应用组装时总是注入）。

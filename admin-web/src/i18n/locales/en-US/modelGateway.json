@@ -50,7 +50,8 @@
   "providerTabs": {
     "accounts": "Accounts",
     "models": "Model catalog",
-    "externalAccounts": "External accounts"
+    "externalAccounts": "External accounts",
+    "reconciliation": "Reconciliation"
   },
   "routeGroupTabs": {
     "members": "Members",
@@ -421,6 +422,14 @@
     },
     "dedicated": {
       "bundled_backend": "The connection points at the Sub2API bundled with the platform and can use the inference level only, not the dedicated level."
+    },
+    "keyRotation": {
+      "OPERATION_IN_PROGRESS": "A rotation of this connection is already in progress; wait for it to finish.",
+      "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; rotation is not possible right now."
+    },
+    "capability": {
+      "reason": "This connection lacks the capability: {reason}",
+      "shared_backend": "A connection of another tenant points at the same backend, so this capability is not available."
     }
   },
   "pluginCatalog": {
@@ -509,7 +518,7 @@
   "compat": {
     "supportedTitle": "Compatible version",
     "version": "Verified backend version: {version}. Other versions are not verified.",
-    "unsupported": "Account management, OAuth and inference key issuing are not offered through this connection; backend-reported quota, usage and multipliers are under \"Quota and usage\" below (read-only, not for settlement). Models can be fetched from the backend when adding them.",
+    "unsupported": "The management capabilities available to the connection are shown as badges under \"Quota and usage\" below (they depend on the plugin and the management tier); backend-reported figures are read-only and not for settlement. Models can be fetched from the backend when adding them.",
     "known": {
       "cliproxyapi": "Known: on upstream errors CLIProxyAPI writes the upstream error text to its own stdout (cannot be turned off). Keep request logging and log files off as recommended.",
       "new-api": "Known: on upstream errors New API writes upstream error messages and non-JSON error bodies to its own stdout (cannot be turned off); prompts and answers are not written. DEBUG=false and ERROR_LOG_ENABLED=false are recommended.",
@@ -550,6 +559,7 @@
       "not_offered": "not offered by the backend at the locked version",
       "not_verified": "not implemented or verified yet",
       "tier_unavailable": "the connection lacks the required management tier",
+      "credential_scope_missing": "The management credential lacks a permission this capability needs (New API: api_key:reveal)",
       "tenant_disabled": "plugin not enabled for this tenant",
       "platform_denied": "denied by the platform",
       "digest_mismatch": "digest mismatch",
@@ -705,6 +715,62 @@
       "empty": "The backend has no upstream accounts",
       "truncated": "Many accounts; only the first 500 are shown.",
       "unavailable": "External accounts cannot be read for this connection: {reason}"
+    },
+    "reconcile": {
+      "title": "Reconciliation report",
+      "description": "Compares the backend's per-request records with the OpenGent ledger by backend request ID. Read live when you generate it, never stored or polled; the report is read-only and never corrects the OpenGent ledger, and backend-reported figures are not for settlement.",
+      "unavailable": "A reconciliation report cannot be generated for this connection: {reason}",
+      "from": "From (UTC)",
+      "to": "To (UTC)",
+      "generate": "Generate report",
+      "rangeHelp": "Dates are UTC: at most {days} days, starting within the last {retention} days (attempt records are kept {retention} days).",
+      "hint": "Choose a date range and click “Generate report”. Each report reads the backend live.",
+      "errors": {
+        "required": "Choose a date",
+        "future": "The end date cannot be after today (UTC)",
+        "order": "The start date cannot be after the end date",
+        "tooOld": "The start date cannot be more than {retention} days ago",
+        "tooLong": "The range can be at most {days} days",
+        "server": "Invalid date range: start within the last {retention} days, end no later than today (UTC), at most {days} days"
+      },
+      "countsLabel": "Reconciliation counts",
+      "counts": {
+        "matched": "Matched",
+        "token_mismatch": "Token mismatch",
+        "cost_mismatch": "Cost mismatch",
+        "missing_on_backend": "Missing on backend",
+        "missing_in_opengent": "Missing in OpenGent",
+        "untraced": "No request ID",
+        "not_billed": "Unbilled failed attempts",
+        "not_compared": "Not compared",
+        "ledger_attempts": "OpenGent attempts",
+        "backend_records": "Backend records"
+      },
+      "countsHelp": "No request ID: attempts for which the backend returned no request ID cannot be matched one by one. Unbilled failed attempts: the backend only records billed requests, so this is expected. Not compared: records skipped because a read was truncated, they started outside the range or started just now.",
+      "window": "Compared {since} – {until}",
+      "unit": "Backend amounts in {unit}",
+      "ledgerTruncated": "Many OpenGent attempts; only the period that was read is compared.",
+      "backendTruncated": "Many backend records; only the period that was read is compared.",
+      "costNotCompared": "Costs are not compared: the backend's unit is {unit}, not USD.",
+      "differences": "Differences",
+      "filterKind": "Filter by difference type",
+      "allKinds": "All types",
+      "noneOfKind": "No differences of this type",
+      "noDifferences": "No differences",
+      "noDifferencesHelp": "The compared records agree on both sides.",
+      "differencesTruncated": "Many differences; only the latest 200 are listed. The counts are complete.",
+      "kind": "Type",
+      "time": "Time",
+      "backendRequestId": "Backend request ID",
+      "requestId": "OpenGent request ID",
+      "model": "Model",
+      "ledger": "OpenGent",
+      "backend": "Backend",
+      "tokens": "Input {input} · output {output}",
+      "cache": "Cache read {read} · write {write}",
+      "estimatedCost": "Estimated {cost} USD",
+      "standardCost": "Standard cost {cost} USD",
+      "actualCost": "Actual deduction {cost} {unit}"
     }
   },
   "managementScope": {
@@ -741,5 +807,43 @@
     "attestationLabel": "Type the connection name to confirm",
     "attestationHelp": "Type \"{name}\" to confirm that the backend serves this tenant only. Who confirmed and when is recorded.",
     "attested": "{by} confirmed at {time} that the backend serves this tenant only"
+  },
+  "keyRotation": {
+    "title": "Inference key rotation",
+    "description": "The platform creates a new inference key on the backend, verifies it with an inference probe, stores it, then deletes the old key. If any step fails the old key keeps working and a partially created key is cleaned up. The new key is never shown.",
+    "rotate": "Rotate inference key",
+    "unavailable": "The inference key of this connection cannot be rotated: {reason}",
+    "accepted": "Started rotating the inference key of {name}",
+    "confirmTitle": "Rotate the inference key of {name}?",
+    "confirmIntro": "The platform will:",
+    "steps": {
+      "create": "Create a new inference key on the backend (named opengent-<connection>-<seq>)",
+      "verify": "Verify the new key with an inference probe",
+      "store": "Store the new key encrypted and start using it",
+      "revoke": "Delete the old key"
+    },
+    "confirmSafety": "If any step fails the old key keeps working and a partially created key is cleaned up. The new key is never shown to anyone.",
+    "latest": "Latest rotation",
+    "never": "The inference key has not been rotated yet",
+    "startedAt": "Started {time}",
+    "finishedAt": "Finished {time}",
+    "running": "Creating and verifying the new key…",
+    "succeeded": "The new key is active and the inference credential is updated.",
+    "failed": "Rotation failed: {reason}. The old key keeps working.",
+    "warnings": {
+      "old_key_not_revoked": "The new key is active, but the old key could not be deleted (it still works); deletion is retried on the next rotation.",
+      "cleanup_pending": "A key left by a failure was not cleaned up; cleanup is retried on the next rotation."
+    },
+    "errorCodes": {
+      "old_key_not_found": "The backend cannot find the inference key the connection uses",
+      "old_key_ambiguous": "Several backend keys match the current inference key, so the one to replace is unclear",
+      "version_mismatch": "The backend version is not the locked version; nothing was changed",
+      "verification_failed": "The new key failed the inference probe",
+      "connection_changed": "The connection's inference credential was changed during the rotation",
+      "interrupted": "The rotation was interrupted",
+      "capability_unavailable": "The connection no longer has the rotation capability",
+      "unavailable": "The Gateway is unreachable",
+      "unknown": "unknown reason ({code})"
+    }
   }
 }

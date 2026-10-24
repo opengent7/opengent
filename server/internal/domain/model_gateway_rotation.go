@@ -1,0 +1,79 @@
+package domain
+
+import "strconv"
+
+// 托管轮换推理 Key（plan-model-gateway-plugins.md §6.1.1、§9 阶段 2 第 6.7 项，PR E.7）：外部连接的异步操作、托管对象与失败代码。
+
+// GatewayManageTokensRotate 是 Gateway 内部端点上执行一次托管轮换的 op（写操作，不是读取；能力名为 tokens.issue）。
+const GatewayManageTokensRotate = "tokens.rotate"
+
+// GatewayCapabilityTokensIssue 是托管轮换推理 Key 的能力名。
+const GatewayCapabilityTokensIssue = "tokens.issue"
+
+// 外部连接的异步操作（model_gateway_operations）。
+const (
+	GatewayOperationRotateInferenceKey = "rotate_inference_key"
+
+	GatewayOperationPending   = "pending"
+	GatewayOperationRunning   = "running"
+	GatewayOperationSucceeded = "succeeded"
+	GatewayOperationFailed    = "failed"
+
+	GatewayOperationPhaseRotating = "rotating"
+	GatewayOperationPhaseDone     = "done"
+)
+
+// 托管对象（model_gateway_managed_refs）的来源与状态。
+const (
+	ManagedRefAdopted = "adopted"
+	ManagedRefIssued  = "issued"
+
+	ManagedRefCreating       = "creating"
+	ManagedRefActive         = "active"
+	ManagedRefRevoking       = "revoking"
+	ManagedRefRevoked        = "revoked"
+	ManagedRefFailed         = "failed"
+	ManagedRefCleanupPending = "cleanup_pending"
+	ManagedRefDetached       = "detached"
+)
+
+// 轮换失败的代码（操作的 error_code）：在管理读取的失败分类（management_forbidden、backend_precondition、upstream_http、timeout…）之外。
+const (
+	// RotationOldKeyNotFound：在后端找不到连接当前的推理 Key（New API 的令牌不属于管理 PAT 的用户等），没有新建任何东西。
+	RotationOldKeyNotFound = "old_key_not_found"
+	// RotationOldKeyAmbiguous：后端有多个对象与当前的推理 Key 对应，没有新建任何东西。
+	RotationOldKeyAmbiguous = "old_key_ambiguous"
+	// RotationVersionMismatch：后端报告的版本不是锁定版本，写操作拒绝（产品决定 164），没有写入。
+	RotationVersionMismatch = "version_mismatch"
+	// RotationVerificationFailed：新 Key 的推理探测没有通过；新 Key 已清理，旧 Key 照常使用。
+	RotationVerificationFailed = "verification_failed"
+	// RotationConnectionChanged：轮换期间连接的推理 Key 被修改（或连接被停用 / 删除）；新 Key 已清理，不覆盖管理员的修改。
+	RotationConnectionChanged = "connection_changed"
+	// RotationInterrupted：执行轮换的进程中断（控制面重启后发现操作停在执行中），结果不确定；遗留的新 Key 在下次轮换时清理。
+	RotationInterrupted = "interrupted"
+	// RotationCapabilityUnavailable：执行时连接已不具备 tokens.issue（级别、插件、隔离条件或凭据权限变化）。
+	RotationCapabilityUnavailable = "capability_unavailable"
+)
+
+// 轮换的警告（操作的 warnings）。
+const (
+	// RotationWarnOldKeyNotRevoked：新 Key 已生效，但删除旧 Key 失败；旧 Key 仍可用，下次轮换重试删除。
+	RotationWarnOldKeyNotRevoked = "old_key_not_revoked"
+	// RotationWarnCleanupPending：之前失败留下的托管对象没有清理掉，下次轮换重试。
+	RotationWarnCleanupPending = "cleanup_pending"
+)
+
+// ManagedTokenName 是托管新建的推理 Key 在后端的名称（幂等命名：同一个托管对象总是同一个名字）。
+func ManagedTokenName(providerID string, seq int32) string {
+	return "opengent-" + providerID + "-" + strconv.Itoa(int(seq))
+}
+
+// GatewayCapabilityReasonCredentialScopeMissing 是能力需要管理凭据另有的权限、级别探测没有确认时的原因（New API 的 PAT 没有勾
+// api_key:reveal，产品决定 159）。
+const GatewayCapabilityReasonCredentialScopeMissing = "credential_scope_missing" //nolint:gosec // G101: a reason code, not a credential
+
+// CapabilityGrantRequired 判定插件的能力是否另需级别探测确认的凭据权限（model_gateway_providers.management_grants）：New API 的
+// tokens.issue 需要 PAT 有 api_key:reveal。
+func CapabilityGrantRequired(pluginKey, capability string) bool {
+	return pluginKey == GatewayPluginNewAPI && capability == GatewayCapabilityTokensIssue
+}

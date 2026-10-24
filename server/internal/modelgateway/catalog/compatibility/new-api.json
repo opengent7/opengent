@@ -20,7 +20,8 @@
     "usage.reconcile",
     "pricing.read",
     "accounts.read",
-    "routes.read"
+    "routes.read",
+    "tokens.issue"
   ],
   "known_issues": [
     {

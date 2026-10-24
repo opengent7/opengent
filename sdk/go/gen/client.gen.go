@@ -3243,6 +3243,63 @@ func (e ModelGatewayModelSyncModelSync) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayOperationStatus.
+const (
+	ModelGatewayOperationStatusFailed    ModelGatewayOperationStatus = "failed"
+	ModelGatewayOperationStatusPending   ModelGatewayOperationStatus = "pending"
+	ModelGatewayOperationStatusRunning   ModelGatewayOperationStatus = "running"
+	ModelGatewayOperationStatusSucceeded ModelGatewayOperationStatus = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayOperationStatus enum.
+func (e ModelGatewayOperationStatus) Valid() bool {
+	switch e {
+	case ModelGatewayOperationStatusFailed:
+		return true
+	case ModelGatewayOperationStatusPending:
+		return true
+	case ModelGatewayOperationStatusRunning:
+		return true
+	case ModelGatewayOperationStatusSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayOperationType.
+const (
+	RotateInferenceKey ModelGatewayOperationType = "rotate_inference_key"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayOperationType enum.
+func (e ModelGatewayOperationType) Valid() bool {
+	switch e {
+	case RotateInferenceKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayOperationWarnings.
+const (
+	CleanupPending   ModelGatewayOperationWarnings = "cleanup_pending"
+	OldKeyNotRevoked ModelGatewayOperationWarnings = "old_key_not_revoked"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayOperationWarnings enum.
+func (e ModelGatewayOperationWarnings) Valid() bool {
+	switch e {
+	case CleanupPending:
+		return true
+	case OldKeyNotRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayPlatformPluginIntegrity.
 const (
 	ModelGatewayPlatformPluginIntegrityDigestMismatch ModelGatewayPlatformPluginIntegrity = "digest_mismatch"
@@ -3632,19 +3689,22 @@ func (e ModelGatewayProviderCapabilitiesPluginKey) Valid() bool {
 
 // Defines values for ModelGatewayProviderCapabilityReason.
 const (
-	ModelGatewayProviderCapabilityReasonConnectionDisabled ModelGatewayProviderCapabilityReason = "connection_disabled"
-	ModelGatewayProviderCapabilityReasonDigestMismatch     ModelGatewayProviderCapabilityReason = "digest_mismatch"
-	ModelGatewayProviderCapabilityReasonNotOffered         ModelGatewayProviderCapabilityReason = "not_offered"
-	ModelGatewayProviderCapabilityReasonNotVerified        ModelGatewayProviderCapabilityReason = "not_verified"
-	ModelGatewayProviderCapabilityReasonPlatformDenied     ModelGatewayProviderCapabilityReason = "platform_denied"
-	ModelGatewayProviderCapabilityReasonTenantDisabled     ModelGatewayProviderCapabilityReason = "tenant_disabled"
-	ModelGatewayProviderCapabilityReasonTierUnavailable    ModelGatewayProviderCapabilityReason = "tier_unavailable"
+	ModelGatewayProviderCapabilityReasonConnectionDisabled     ModelGatewayProviderCapabilityReason = "connection_disabled"
+	ModelGatewayProviderCapabilityReasonCredentialScopeMissing ModelGatewayProviderCapabilityReason = "credential_scope_missing"
+	ModelGatewayProviderCapabilityReasonDigestMismatch         ModelGatewayProviderCapabilityReason = "digest_mismatch"
+	ModelGatewayProviderCapabilityReasonNotOffered             ModelGatewayProviderCapabilityReason = "not_offered"
+	ModelGatewayProviderCapabilityReasonNotVerified            ModelGatewayProviderCapabilityReason = "not_verified"
+	ModelGatewayProviderCapabilityReasonPlatformDenied         ModelGatewayProviderCapabilityReason = "platform_denied"
+	ModelGatewayProviderCapabilityReasonTenantDisabled         ModelGatewayProviderCapabilityReason = "tenant_disabled"
+	ModelGatewayProviderCapabilityReasonTierUnavailable        ModelGatewayProviderCapabilityReason = "tier_unavailable"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayProviderCapabilityReason enum.
 func (e ModelGatewayProviderCapabilityReason) Valid() bool {
 	switch e {
 	case ModelGatewayProviderCapabilityReasonConnectionDisabled:
+		return true
+	case ModelGatewayProviderCapabilityReasonCredentialScopeMissing:
 		return true
 	case ModelGatewayProviderCapabilityReasonDigestMismatch:
 		return true
@@ -3705,6 +3765,78 @@ func (e ModelGatewayRateMultiplierKind) Valid() bool {
 	case ModelGatewayRateMultiplierKindResolved:
 		return true
 	case ModelGatewayRateMultiplierKindUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayReconciliationDifferenceKind.
+const (
+	CostMismatch      ModelGatewayReconciliationDifferenceKind = "cost_mismatch"
+	MissingInOpengent ModelGatewayReconciliationDifferenceKind = "missing_in_opengent"
+	MissingOnBackend  ModelGatewayReconciliationDifferenceKind = "missing_on_backend"
+	TokenMismatch     ModelGatewayReconciliationDifferenceKind = "token_mismatch"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayReconciliationDifferenceKind enum.
+func (e ModelGatewayReconciliationDifferenceKind) Valid() bool {
+	switch e {
+	case CostMismatch:
+		return true
+	case MissingInOpengent:
+		return true
+	case MissingOnBackend:
+		return true
+	case TokenMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayReconciliationReportSource.
+const (
+	ModelGatewayReconciliationReportSourceBackendReported ModelGatewayReconciliationReportSource = "backend_reported"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayReconciliationReportSource enum.
+func (e ModelGatewayReconciliationReportSource) Valid() bool {
+	switch e {
+	case ModelGatewayReconciliationReportSourceBackendReported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayReconciliationReportUnit.
+const (
+	ModelGatewayReconciliationReportUnitQuotaPoints ModelGatewayReconciliationReportUnit = "quota_points"
+	ModelGatewayReconciliationReportUnitUsd         ModelGatewayReconciliationReportUnit = "usd"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayReconciliationReportUnit enum.
+func (e ModelGatewayReconciliationReportUnit) Valid() bool {
+	switch e {
+	case ModelGatewayReconciliationReportUnitQuotaPoints:
+		return true
+	case ModelGatewayReconciliationReportUnitUsd:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayReconciliationReportWarnings.
+const (
+	ModelGatewayReconciliationReportWarningsVersionMismatch ModelGatewayReconciliationReportWarnings = "version_mismatch"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayReconciliationReportWarnings enum.
+func (e ModelGatewayReconciliationReportWarnings) Valid() bool {
+	switch e {
+	case ModelGatewayReconciliationReportWarningsVersionMismatch:
 		return true
 	default:
 		return false
@@ -10918,6 +11050,42 @@ type ModelGatewayModelSyncAutoDisableSkipped string
 // ModelGatewayModelSyncModelSync defines model for ModelGatewayModelSync.ModelSync.
 type ModelGatewayModelSyncModelSync string
 
+// ModelGatewayOperation 外部连接的异步操作（托管轮换推理 Key）。只有状态、失败代码与警告，没有 Key。
+type ModelGatewayOperation struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// ErrorCode 失败代码（成功时为空串）：`old_key_not_found`（后端找不到连接当前的推理 Key）、`old_key_ambiguous`、`version_mismatch`（后端版本不是
+	// 锁定版本，不写入）、`verification_failed`（新 Key 的推理探测没有通过）、`connection_changed`（轮换期间推理 Key 被修改）、`interrupted`
+	// （执行中断）、`capability_unavailable`、`unavailable`（Gateway 不可达），或管理读取的失败分类（`management_forbidden`、
+	// `backend_precondition`、`upstream_http`、`timeout`、`isolation_required`…）。任何失败时旧 Key 照常可用。
+	ErrorCode  string                      `json:"error_code"`
+	FinishedAt *time.Time                  `json:"finished_at,omitempty"`
+	Id         string                      `json:"id"`
+	ProviderId string                      `json:"provider_id"`
+	StartedAt  *time.Time                  `json:"started_at,omitempty"`
+	Status     ModelGatewayOperationStatus `json:"status"`
+	Type       ModelGatewayOperationType   `json:"type"`
+
+	// Warnings `old_key_not_revoked`：新 Key 已生效，但删除旧 Key 失败（旧 Key 仍可用，下次轮换重试删除）；`cleanup_pending`：失败留下的托管 Key
+	// 没有清理掉（下次轮换重试）。
+	Warnings []ModelGatewayOperationWarnings `json:"warnings"`
+}
+
+// ModelGatewayOperationStatus defines model for ModelGatewayOperation.Status.
+type ModelGatewayOperationStatus string
+
+// ModelGatewayOperationType defines model for ModelGatewayOperation.Type.
+type ModelGatewayOperationType string
+
+// ModelGatewayOperationWarnings defines model for ModelGatewayOperation.Warnings.
+type ModelGatewayOperationWarnings string
+
+// ModelGatewayOperationList defines model for ModelGatewayOperationList.
+type ModelGatewayOperationList struct {
+	Items         []ModelGatewayOperation `json:"items"`
+	NextPageToken *string                 `json:"next_page_token,omitempty"`
+}
+
 // ModelGatewayPeakWindow defines model for ModelGatewayPeakWindow.
 type ModelGatewayPeakWindow struct {
 	End      string  `json:"end"`
@@ -11216,7 +11384,8 @@ type ModelGatewayProviderCapability struct {
 	// Capability 数据通道能力（`inference`、`health`、`models`）或管理能力词表中的一项
 	Capability string `json:"capability"`
 
-	// Reason `unsupported` 的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、本租户未启用插件、平台禁止、摘要不一致、连接已停用
+	// Reason `unsupported` 的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、管理凭据缺少能力另需的权限（New API 的
+	// `tokens.issue` 需要 PAT 勾选 `api_key:reveal`，级别探测确认）、本租户未启用插件、平台禁止、摘要不一致、连接已停用
 	Reason *ModelGatewayProviderCapabilityReason `json:"reason,omitempty"`
 	Status ModelGatewayProviderCapabilityStatus  `json:"status"`
 
@@ -11224,7 +11393,8 @@ type ModelGatewayProviderCapability struct {
 	Tier *ModelGatewayManagementTier `json:"tier,omitempty"`
 }
 
-// ModelGatewayProviderCapabilityReason `unsupported` 的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、本租户未启用插件、平台禁止、摘要不一致、连接已停用
+// ModelGatewayProviderCapabilityReason `unsupported` 的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、管理凭据缺少能力另需的权限（New API 的
+// `tokens.issue` 需要 PAT 勾选 `api_key:reveal`，级别探测确认）、本租户未启用插件、平台禁止、摘要不一致、连接已停用
 type ModelGatewayProviderCapabilityReason string
 
 // ModelGatewayProviderCapabilityStatus defines model for ModelGatewayProviderCapability.Status.
@@ -11264,6 +11434,119 @@ type ModelGatewayRateMultiplier struct {
 
 // ModelGatewayRateMultiplierKind defines model for ModelGatewayRateMultiplier.Kind.
 type ModelGatewayRateMultiplierKind string
+
+// ModelGatewayReconciliation defines model for ModelGatewayReconciliation.
+type ModelGatewayReconciliation struct {
+	CheckedAt time.Time `json:"checked_at"`
+
+	// ErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
+	From       openapi_types.Date                `json:"from"`
+	Ok         bool                              `json:"ok"`
+	Report     *ModelGatewayReconciliationReport `json:"report,omitempty"`
+	To         openapi_types.Date                `json:"to"`
+}
+
+// ModelGatewayReconciliationCounts defines model for ModelGatewayReconciliationCounts.
+type ModelGatewayReconciliationCounts struct {
+	// BackendRecords 范围内读到的后端记录数
+	BackendRecords int `json:"backend_records"`
+	CostMismatch   int `json:"cost_mismatch"`
+
+	// LedgerAttempts 范围内读到的 OpenGent 尝试数
+	LedgerAttempts    int `json:"ledger_attempts"`
+	Matched           int `json:"matched"`
+	MissingInOpengent int `json:"missing_in_opengent"`
+	MissingOnBackend  int `json:"missing_on_backend"`
+
+	// NotBilled 后端没有记录的失败 / 中止 / 未知尝试（后端只记录计费的请求，属于预期）
+	NotBilled int `json:"not_billed"`
+
+	// NotCompared 因截断、范围之外开始或刚刚开始而没有参与比较的记录
+	NotCompared   int `json:"not_compared"`
+	TokenMismatch int `json:"token_mismatch"`
+
+	// Untraced 没有后端请求 ID 的尝试（无法逐条比对）
+	Untraced int `json:"untraced"`
+}
+
+// ModelGatewayReconciliationDifference defines model for ModelGatewayReconciliationDifference.
+type ModelGatewayReconciliationDifference struct {
+	// At OpenGent 尝试的开始时间，或后端记录的时间（`missing_in_opengent`）
+	At time.Time `json:"at"`
+
+	// AttemptId OpenGent 的尝试 ID（`missing_in_opengent` 时省略）
+	AttemptId *string `json:"attempt_id,omitempty"`
+
+	// Backend 一边的数字：OpenGent 的 Token 与目录估算费用（美元），或后端上报的 Token、标准费用（美元，Sub2API）与实际扣除（后端单位）。未知的省略。
+	Backend *ModelGatewayReconciliationFigures `json:"backend,omitempty"`
+
+	// BackendRequestId 后端的请求 ID（OpenGent 尝试记录的 `backend_trace_id`）
+	BackendRequestId string                                   `json:"backend_request_id"`
+	Kind             ModelGatewayReconciliationDifferenceKind `json:"kind"`
+
+	// Ledger 一边的数字：OpenGent 的 Token 与目录估算费用（美元），或后端上报的 Token、标准费用（美元，Sub2API）与实际扣除（后端单位）。未知的省略。
+	Ledger *ModelGatewayReconciliationFigures `json:"ledger,omitempty"`
+
+	// Model OpenGent 请求的模型（路由组的模型名），或后端记录的模型
+	Model *string `json:"model,omitempty"`
+
+	// RequestId OpenGent 的请求 ID（`missing_in_opengent` 时省略）
+	RequestId *string `json:"request_id,omitempty"`
+}
+
+// ModelGatewayReconciliationDifferenceKind defines model for ModelGatewayReconciliationDifference.Kind.
+type ModelGatewayReconciliationDifferenceKind string
+
+// ModelGatewayReconciliationFigures 一边的数字：OpenGent 的 Token 与目录估算费用（美元），或后端上报的 Token、标准费用（美元，Sub2API）与实际扣除（后端单位）。未知的省略。
+type ModelGatewayReconciliationFigures struct {
+	ActualCost       *string `json:"actual_cost,omitempty"`
+	CacheReadTokens  *int64  `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens *int64  `json:"cache_write_tokens,omitempty"`
+	Cost             *string `json:"cost,omitempty"`
+	InputTokens      *int64  `json:"input_tokens,omitempty"`
+	OutputTokens     *int64  `json:"output_tokens,omitempty"`
+}
+
+// ModelGatewayReconciliationReport defines model for ModelGatewayReconciliationReport.
+type ModelGatewayReconciliationReport struct {
+	BackendTruncated bool `json:"backend_truncated"`
+
+	// BackendVersion 后端报告的版本；读不到时省略
+	BackendVersion *string `json:"backend_version,omitempty"`
+
+	// ComparedSince 参与比较的起点（读取截断时晚于范围的起点）
+	ComparedSince time.Time `json:"compared_since"`
+
+	// ComparedUntil 参与比较的终点（范围的终点，或读取时刻之前 2 分钟：更晚开始的尝试可能还没有写入后端）
+	ComparedUntil time.Time `json:"compared_until"`
+
+	// CostCompared 是否比较了费用（后端单位为美元时）
+	CostCompared         bool                                   `json:"cost_compared"`
+	Counts               ModelGatewayReconciliationCounts       `json:"counts"`
+	Differences          []ModelGatewayReconciliationDifference `json:"differences"`
+	DifferencesTruncated bool                                   `json:"differences_truncated"`
+	LedgerTruncated      bool                                   `json:"ledger_truncated"`
+
+	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
+	ObservedAt time.Time                              `json:"observed_at"`
+	Source     ModelGatewayReconciliationReportSource `json:"source"`
+
+	// Unit 后端金额的单位（New API 额度点数、Sub2API 美元）
+	Unit     ModelGatewayReconciliationReportUnit        `json:"unit"`
+	Warnings *[]ModelGatewayReconciliationReportWarnings `json:"warnings,omitempty"`
+}
+
+// ModelGatewayReconciliationReportSource defines model for ModelGatewayReconciliationReport.Source.
+type ModelGatewayReconciliationReportSource string
+
+// ModelGatewayReconciliationReportUnit 后端金额的单位（New API 额度点数、Sub2API 美元）
+type ModelGatewayReconciliationReportUnit string
+
+// ModelGatewayReconciliationReportWarnings defines model for ModelGatewayReconciliationReport.Warnings.
+type ModelGatewayReconciliationReportWarnings string
 
 // ModelGatewayRouteGroup defines model for ModelGatewayRouteGroup.
 type ModelGatewayRouteGroup struct {
@@ -15671,6 +15954,12 @@ type RevokeMySessionParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// GetModelGatewayOperationParams defines parameters for GetModelGatewayOperation.
+type GetModelGatewayOperationParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelGatewayPluginsParams defines parameters for ListModelGatewayPlugins.
 type ListModelGatewayPluginsParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -15881,6 +16170,29 @@ type UpdateModelCatalogEntryParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListModelGatewayProviderOperationsParams defines parameters for ListModelGatewayProviderOperations.
+type ListModelGatewayProviderOperationsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelGatewayProviderReconciliationParams defines parameters for GetModelGatewayProviderReconciliation.
+type GetModelGatewayProviderReconciliationParams struct {
+	// From 起始日期（UTC，含），默认与结束日期相同；不能早于今天之前 29 天（尝试记录保留 30 天）
+	From *openapi_types.Date `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（UTC，含），默认今天；不能晚于今天；范围最多 7 天
+	To *openapi_types.Date `form:"to,omitempty" json:"to,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelGatewayProviderUpstreamModelsParams defines parameters for ListModelGatewayProviderUpstreamModels.
 type ListModelGatewayProviderUpstreamModelsParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -15889,6 +16201,15 @@ type ListModelGatewayProviderUpstreamModelsParams struct {
 
 // CheckModelGatewayProviderManagementParams defines parameters for CheckModelGatewayProviderManagement.
 type CheckModelGatewayProviderManagementParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RotateModelGatewayProviderInferenceKeyParams defines parameters for RotateModelGatewayProviderInferenceKey.
+type RotateModelGatewayProviderInferenceKeyParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -19898,6 +20219,13 @@ type ClientInterface interface {
 	// Corresponds with DELETE /me/sessions/{session} (the `RevokeMySession` operationId).
 	RevokeMySession(ctx context.Context, session string, params *RevokeMySessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetModelGatewayOperation 读取模型网关的异步操作
+	//
+	// 租户管理员。读取托管轮换等操作的状态（Admin Web 在操作结束前轮询它）。不在本租户的操作为 `404`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with GET /model-gateway/operations/{operation} (the `GetModelGatewayOperation` operationId).
+	GetModelGatewayOperation(ctx context.Context, operation string, params *GetModelGatewayOperationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListModelGatewayPlugins 本租户的模型网关插件目录
 	//
 	// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
@@ -20229,6 +20557,30 @@ type ClientInterface interface {
 	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 	UpdateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListModelGatewayProviderOperations 连接的异步操作
+	//
+	// 租户管理员。连接的托管轮换等操作，最近的在前（游标分页）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（page_token）。.
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/operations (the `ListModelGatewayProviderOperations` operationId).
+	ListModelGatewayProviderOperations(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderOperationsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelGatewayProviderReconciliation 生成连接的对账报告
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+	// `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+	// 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+	// OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+	// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+	// 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+	// 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+	// 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+	// 成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+	// `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+	// `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/reconciliation (the `GetModelGatewayProviderReconciliation` operationId).
+	GetModelGatewayProviderReconciliation(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderReconciliationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListModelGatewayProviderUpstreamModels 读取连接的上游模型目录
 	//
 	// 租户管理员。供发布模型目录条目时选择上游模型 ID（不会自动写入模型目录）。与连接测试（`:test`）一样经 Gateway 的内部端点执行：
@@ -20253,6 +20605,23 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /model-gateway/providers/{provider}:check-management (the `CheckModelGatewayProviderManagement` operationId).
 	CheckModelGatewayProviderManagement(ctx context.Context, provider ModelGatewayProviderPath, params *CheckModelGatewayProviderManagementParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RotateModelGatewayProviderInferenceKey 托管轮换外部连接的推理 Key
+	//
+	// 租户管理员。连接必须具备能力 `tokens.issue`（CLIProxyAPI：`dedicated` 级别的管理密钥；New API：`self` 级别的普通用户 PAT，另需勾选
+	// `api_key:reveal`，级别探测确认后才具备，产品决定 159；Sub2API 0.2.16 不提供），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`
+	// （`details.reason` 为能力不可用的原因，或 `shared_backend`：跨租户唯一性检查发现冲突）。写入一个操作（`202`，`pending`）并放入后台任务；
+	// 同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
+	// `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
+	// （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
+	// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+	// 可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
+	// `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
+	// （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:rotate-inference-key (the `RotateModelGatewayProviderInferenceKey` operationId).
+	RotateModelGatewayProviderInferenceKey(ctx context.Context, provider ModelGatewayProviderPath, params *RotateModelGatewayProviderInferenceKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SyncModelGatewayProviderModels 立即同步连接的上游模型列表
 	//
@@ -26827,6 +27196,23 @@ func (c *Client) RevokeMySession(ctx context.Context, session string, params *Re
 	return c.Client.Do(req)
 }
 
+// GetModelGatewayOperation 读取模型网关的异步操作
+//
+// 租户管理员。读取托管轮换等操作的状态（Admin Web 在操作结束前轮询它）。不在本租户的操作为 `404`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with GET /model-gateway/operations/{operation} (the `GetModelGatewayOperation` operationId).
+func (c *Client) GetModelGatewayOperation(ctx context.Context, operation string, params *GetModelGatewayOperationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayOperationRequest(c.Server, operation, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListModelGatewayPlugins 本租户的模型网关插件目录
 //
 // 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
@@ -27468,6 +27854,50 @@ func (c *Client) UpdateModelCatalogEntry(ctx context.Context, provider ModelGate
 	return c.Client.Do(req)
 }
 
+// ListModelGatewayProviderOperations 连接的异步操作
+//
+// 租户管理员。连接的托管轮换等操作，最近的在前（游标分页）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（page_token）。.
+//
+// Corresponds with GET /model-gateway/providers/{provider}/operations (the `ListModelGatewayProviderOperations` operationId).
+func (c *Client) ListModelGatewayProviderOperations(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderOperationsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelGatewayProviderOperationsRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelGatewayProviderReconciliation 生成连接的对账报告
+//
+// 租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+// `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+// 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+// OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+// 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+// 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+// 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+// 成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+// `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+// `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/reconciliation (the `GetModelGatewayProviderReconciliation` operationId).
+func (c *Client) GetModelGatewayProviderReconciliation(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderReconciliationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayProviderReconciliationRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListModelGatewayProviderUpstreamModels 读取连接的上游模型目录
 //
 // 租户管理员。供发布模型目录条目时选择上游模型 ID（不会自动写入模型目录）。与连接测试（`:test`）一样经 Gateway 的内部端点执行：
@@ -27503,6 +27933,33 @@ func (c *Client) ListModelGatewayProviderUpstreamModels(ctx context.Context, pro
 // Corresponds with POST /model-gateway/providers/{provider}:check-management (the `CheckModelGatewayProviderManagement` operationId).
 func (c *Client) CheckModelGatewayProviderManagement(ctx context.Context, provider ModelGatewayProviderPath, params *CheckModelGatewayProviderManagementParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCheckModelGatewayProviderManagementRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RotateModelGatewayProviderInferenceKey 托管轮换外部连接的推理 Key
+//
+// 租户管理员。连接必须具备能力 `tokens.issue`（CLIProxyAPI：`dedicated` 级别的管理密钥；New API：`self` 级别的普通用户 PAT，另需勾选
+// `api_key:reveal`，级别探测确认后才具备，产品决定 159；Sub2API 0.2.16 不提供），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`
+// （`details.reason` 为能力不可用的原因，或 `shared_backend`：跨租户唯一性检查发现冲突）。写入一个操作（`202`，`pending`）并放入后台任务；
+// 同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
+// `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
+// （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
+// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+// 可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
+// `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
+// （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
+//
+// Corresponds with POST /model-gateway/providers/{provider}:rotate-inference-key (the `RotateModelGatewayProviderInferenceKey` operationId).
+func (c *Client) RotateModelGatewayProviderInferenceKey(ctx context.Context, provider ModelGatewayProviderPath, params *RotateModelGatewayProviderInferenceKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRotateModelGatewayProviderInferenceKeyRequest(c.Server, provider, params)
 	if err != nil {
 		return nil, err
 	}
@@ -41406,6 +41863,53 @@ func NewRevokeMySessionRequest(server string, session string, params *RevokeMySe
 	return req, nil
 }
 
+// NewGetModelGatewayOperationRequest constructs an http.Request for the GetModelGatewayOperation method
+func NewGetModelGatewayOperationRequest(server string, operation string, params *GetModelGatewayOperationParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "operation", operation, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/operations/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelGatewayPluginsRequest constructs an http.Request for the ListModelGatewayPlugins method
 func NewListModelGatewayPluginsRequest(server string, params *ListModelGatewayPluginsParams) (*http.Request, error) {
 	var err error
@@ -42981,6 +43485,178 @@ func NewUpdateModelCatalogEntryRequestWithBody(server string, provider ModelGate
 	return req, nil
 }
 
+// NewListModelGatewayProviderOperationsRequest constructs an http.Request for the ListModelGatewayProviderOperations method
+func NewListModelGatewayProviderOperationsRequest(server string, provider ModelGatewayProviderPath, params *ListModelGatewayProviderOperationsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/operations", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetModelGatewayProviderReconciliationRequest constructs an http.Request for the GetModelGatewayProviderReconciliation method
+func NewGetModelGatewayProviderReconciliationRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderReconciliationParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/reconciliation", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelGatewayProviderUpstreamModelsRequest constructs an http.Request for the ListModelGatewayProviderUpstreamModels method
 func NewListModelGatewayProviderUpstreamModelsRequest(server string, provider ModelGatewayProviderPath, params *ListModelGatewayProviderUpstreamModelsParams) (*http.Request, error) {
 	var err error
@@ -43045,6 +43721,64 @@ func NewCheckModelGatewayProviderManagementRequest(server string, provider Model
 	}
 
 	operationPath := fmt.Sprintf("/model-gateway/providers/%s:check-management", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewRotateModelGatewayProviderInferenceKeyRequest constructs an http.Request for the RotateModelGatewayProviderInferenceKey method
+func NewRotateModelGatewayProviderInferenceKeyRequest(server string, provider ModelGatewayProviderPath, params *RotateModelGatewayProviderInferenceKeyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s:rotate-inference-key", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -55921,6 +56655,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /me/sessions/{session} (the `RevokeMySession` operationId).
 	RevokeMySessionWithResponse(ctx context.Context, session string, params *RevokeMySessionParams, reqEditors ...RequestEditorFn) (*RevokeMySessionResp, error)
 
+	// GetModelGatewayOperationWithResponse 读取模型网关的异步操作
+	//
+	// 租户管理员。读取托管轮换等操作的状态（Admin Web 在操作结束前轮询它）。不在本租户的操作为 `404`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/operations/{operation} (the `GetModelGatewayOperation` operationId).
+	GetModelGatewayOperationWithResponse(ctx context.Context, operation string, params *GetModelGatewayOperationParams, reqEditors ...RequestEditorFn) (*GetModelGatewayOperationResp, error)
+
 	// ListModelGatewayPluginsWithResponse 本租户的模型网关插件目录
 	//
 	// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
@@ -56290,6 +57033,34 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
 	UpdateModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelCatalogEntryResp, error)
 
+	// ListModelGatewayProviderOperationsWithResponse 连接的异步操作
+	//
+	// 租户管理员。连接的托管轮换等操作，最近的在前（游标分页）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（page_token）。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/operations (the `ListModelGatewayProviderOperations` operationId).
+	ListModelGatewayProviderOperationsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderOperationsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayProviderOperationsResp, error)
+
+	// GetModelGatewayProviderReconciliationWithResponse 生成连接的对账报告
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+	// `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+	// 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+	// OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+	// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+	// 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+	// 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+	// 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+	// 成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+	// `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+	// `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/reconciliation (the `GetModelGatewayProviderReconciliation` operationId).
+	GetModelGatewayProviderReconciliationWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderReconciliationParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderReconciliationResp, error)
+
 	// ListModelGatewayProviderUpstreamModelsWithResponse 读取连接的上游模型目录
 	//
 	// 租户管理员。供发布模型目录条目时选择上游模型 ID（不会自动写入模型目录）。与连接测试（`:test`）一样经 Gateway 的内部端点执行：
@@ -56318,6 +57089,25 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /model-gateway/providers/{provider}:check-management (the `CheckModelGatewayProviderManagement` operationId).
 	CheckModelGatewayProviderManagementWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CheckModelGatewayProviderManagementParams, reqEditors ...RequestEditorFn) (*CheckModelGatewayProviderManagementResp, error)
+
+	// RotateModelGatewayProviderInferenceKeyWithResponse 托管轮换外部连接的推理 Key
+	//
+	// 租户管理员。连接必须具备能力 `tokens.issue`（CLIProxyAPI：`dedicated` 级别的管理密钥；New API：`self` 级别的普通用户 PAT，另需勾选
+	// `api_key:reveal`，级别探测确认后才具备，产品决定 159；Sub2API 0.2.16 不提供），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`
+	// （`details.reason` 为能力不可用的原因，或 `shared_backend`：跨租户唯一性检查发现冲突）。写入一个操作（`202`，`pending`）并放入后台任务；
+	// 同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
+	// `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
+	// （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
+	// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+	// 可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
+	// `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
+	// （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:rotate-inference-key (the `RotateModelGatewayProviderInferenceKey` operationId).
+	RotateModelGatewayProviderInferenceKeyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *RotateModelGatewayProviderInferenceKeyParams, reqEditors ...RequestEditorFn) (*RotateModelGatewayProviderInferenceKeyResp, error)
 
 	// SyncModelGatewayProviderModelsWithResponse 立即同步连接的上游模型列表
 	//
@@ -68861,6 +69651,68 @@ func (r RevokeMySessionResp) ContentType() string {
 	return ""
 }
 
+type GetModelGatewayOperationResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayOperation
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayOperationResp) GetJSON200() *ModelGatewayOperation {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayOperationResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayOperationResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayOperationResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayOperationResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayOperationResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayOperationResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayOperationResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListModelGatewayPluginsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -70572,6 +71424,151 @@ func (r UpdateModelCatalogEntryResp) ContentType() string {
 	return ""
 }
 
+type ListModelGatewayProviderOperationsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayOperationList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelGatewayProviderOperationsResp) GetJSON200() *ModelGatewayOperationList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListModelGatewayProviderOperationsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelGatewayProviderOperationsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelGatewayProviderOperationsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListModelGatewayProviderOperationsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelGatewayProviderOperationsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelGatewayProviderOperationsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelGatewayProviderOperationsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelGatewayProviderOperationsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelGatewayProviderReconciliationResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayReconciliation
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON200() *ModelGatewayReconciliation {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetModelGatewayProviderReconciliationResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayProviderReconciliationResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayProviderReconciliationResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayProviderReconciliationResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayProviderReconciliationResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListModelGatewayProviderUpstreamModelsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -70711,6 +71708,82 @@ func (r CheckModelGatewayProviderManagementResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CheckModelGatewayProviderManagementResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RotateModelGatewayProviderInferenceKeyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ModelGatewayOperation
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r RotateModelGatewayProviderInferenceKeyResp) GetJSON202() *ModelGatewayOperation {
+	return r.JSON202
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RotateModelGatewayProviderInferenceKeyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RotateModelGatewayProviderInferenceKeyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RotateModelGatewayProviderInferenceKeyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RotateModelGatewayProviderInferenceKeyResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r RotateModelGatewayProviderInferenceKeyResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r RotateModelGatewayProviderInferenceKeyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RotateModelGatewayProviderInferenceKeyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RotateModelGatewayProviderInferenceKeyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RotateModelGatewayProviderInferenceKeyResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -86079,6 +87152,21 @@ func (c *ClientWithResponses) RevokeMySessionWithResponse(ctx context.Context, s
 	return ParseRevokeMySessionResp(rsp)
 }
 
+// GetModelGatewayOperationWithResponse 读取模型网关的异步操作
+//
+// 租户管理员。读取托管轮换等操作的状态（Admin Web 在操作结束前轮询它）。不在本租户的操作为 `404`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/operations/{operation} (the `GetModelGatewayOperation` operationId).
+func (c *ClientWithResponses) GetModelGatewayOperationWithResponse(ctx context.Context, operation string, params *GetModelGatewayOperationParams, reqEditors ...RequestEditorFn) (*GetModelGatewayOperationResp, error) {
+	rsp, err := c.GetModelGatewayOperation(ctx, operation, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayOperationResp(rsp)
+}
+
 // ListModelGatewayPluginsWithResponse 本租户的模型网关插件目录
 //
 // 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
@@ -86634,6 +87722,46 @@ func (c *ClientWithResponses) UpdateModelCatalogEntryWithResponse(ctx context.Co
 	return ParseUpdateModelCatalogEntryResp(rsp)
 }
 
+// ListModelGatewayProviderOperationsWithResponse 连接的异步操作
+//
+// 租户管理员。连接的托管轮换等操作，最近的在前（游标分页）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（page_token）。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/operations (the `ListModelGatewayProviderOperations` operationId).
+func (c *ClientWithResponses) ListModelGatewayProviderOperationsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayProviderOperationsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayProviderOperationsResp, error) {
+	rsp, err := c.ListModelGatewayProviderOperations(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelGatewayProviderOperationsResp(rsp)
+}
+
+// GetModelGatewayProviderReconciliationWithResponse 生成连接的对账报告
+//
+// 租户管理员。经 Gateway 实时读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`：New API 需要 `self` 级别，读 PAT 所属用户的消费日志
+// `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
+// 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
+// OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
+// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+// 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
+// 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
+// 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
+// 成员、项目与实例。只读：**从不更正 OpenGent 账本**，不写入后端，不缓存、不轮询。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是
+// `200`。写审计 `getModelGatewayProviderReconciliation`（参数只有能力、结果分类、天数、各项计数与是否截断）。错误码：`INVALID_ARGUMENT`（日期范围）、
+// `PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/reconciliation (the `GetModelGatewayProviderReconciliation` operationId).
+func (c *ClientWithResponses) GetModelGatewayProviderReconciliationWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderReconciliationParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderReconciliationResp, error) {
+	rsp, err := c.GetModelGatewayProviderReconciliation(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayProviderReconciliationResp(rsp)
+}
+
 // ListModelGatewayProviderUpstreamModelsWithResponse 读取连接的上游模型目录
 //
 // 租户管理员。供发布模型目录条目时选择上游模型 ID（不会自动写入模型目录）。与连接测试（`:test`）一样经 Gateway 的内部端点执行：
@@ -86673,6 +87801,31 @@ func (c *ClientWithResponses) CheckModelGatewayProviderManagementWithResponse(ct
 		return nil, err
 	}
 	return ParseCheckModelGatewayProviderManagementResp(rsp)
+}
+
+// RotateModelGatewayProviderInferenceKeyWithResponse 托管轮换外部连接的推理 Key
+//
+// 租户管理员。连接必须具备能力 `tokens.issue`（CLIProxyAPI：`dedicated` 级别的管理密钥；New API：`self` 级别的普通用户 PAT，另需勾选
+// `api_key:reveal`，级别探测确认后才具备，产品决定 159；Sub2API 0.2.16 不提供），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`
+// （`details.reason` 为能力不可用的原因，或 `shared_backend`：跨租户唯一性检查发现冲突）。写入一个操作（`202`，`pending`）并放入后台任务；
+// 同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
+// `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
+// （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
+// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+// 可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
+// `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
+// （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}:rotate-inference-key (the `RotateModelGatewayProviderInferenceKey` operationId).
+func (c *ClientWithResponses) RotateModelGatewayProviderInferenceKeyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *RotateModelGatewayProviderInferenceKeyParams, reqEditors ...RequestEditorFn) (*RotateModelGatewayProviderInferenceKeyResp, error) {
+	rsp, err := c.RotateModelGatewayProviderInferenceKey(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRotateModelGatewayProviderInferenceKeyResp(rsp)
 }
 
 // SyncModelGatewayProviderModelsWithResponse 立即同步连接的上游模型列表
@@ -98469,6 +99622,53 @@ func ParseRevokeMySessionResp(rsp *http.Response) (*RevokeMySessionResp, error) 
 	return response, nil
 }
 
+// ParseGetModelGatewayOperationResp parses an HTTP response from a GetModelGatewayOperationWithResponse call
+func ParseGetModelGatewayOperationResp(rsp *http.Response) (*GetModelGatewayOperationResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayOperationResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayOperation
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListModelGatewayPluginsResp parses an HTTP response from a ListModelGatewayPluginsWithResponse call
 func ParseListModelGatewayPluginsResp(rsp *http.Response) (*ListModelGatewayPluginsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -99814,6 +101014,121 @@ func ParseUpdateModelCatalogEntryResp(rsp *http.Response) (*UpdateModelCatalogEn
 	return response, nil
 }
 
+// ParseListModelGatewayProviderOperationsResp parses an HTTP response from a ListModelGatewayProviderOperationsWithResponse call
+func ParseListModelGatewayProviderOperationsResp(rsp *http.Response) (*ListModelGatewayProviderOperationsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelGatewayProviderOperationsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayOperationList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelGatewayProviderReconciliationResp parses an HTTP response from a GetModelGatewayProviderReconciliationWithResponse call
+func ParseGetModelGatewayProviderReconciliationResp(rsp *http.Response) (*GetModelGatewayProviderReconciliationResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayProviderReconciliationResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayReconciliation
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListModelGatewayProviderUpstreamModelsResp parses an HTTP response from a ListModelGatewayProviderUpstreamModelsWithResponse call
 func ParseListModelGatewayProviderUpstreamModelsResp(rsp *http.Response) (*ListModelGatewayProviderUpstreamModelsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -99888,6 +101203,67 @@ func ParseCheckModelGatewayProviderManagementResp(rsp *http.Response) (*CheckMod
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRotateModelGatewayProviderInferenceKeyResp parses an HTTP response from a RotateModelGatewayProviderInferenceKeyWithResponse call
+func ParseRotateModelGatewayProviderInferenceKeyResp(rsp *http.Response) (*RotateModelGatewayProviderInferenceKeyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RotateModelGatewayProviderInferenceKeyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ModelGatewayOperation
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

@@ -178,6 +178,8 @@ other = "The model gateway plugin is denied by the platform"
 other = "The platform does not allow dedicated management for this plugin, or the connection points at a backend bundled with the platform"
 [error.MODEL_GATEWAY_BACKEND_SHARED]
 other = "A connection of another tenant points at the same backend, so dedicated management is not available"
+[error.MODEL_GATEWAY_CAPABILITY_UNAVAILABLE]
+other = "The connection does not have the management capability this operation needs"
 [error.IMAGE_IN_USE]
 other = "The custom image is still used by instances"
 [error.BUILD_SERVICE_UNAVAILABLE]

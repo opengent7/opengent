@@ -26,15 +26,17 @@ import { ConnectionTestButton } from "~/features/model-gateway/components/Connec
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
 import { ExternalAccountsCard } from "~/features/model-gateway/components/ExternalAccountsCard";
 import { ExternalUsageCard } from "~/features/model-gateway/components/ExternalUsageCard";
+import { KeyRotationCard } from "~/features/model-gateway/components/KeyRotationCard";
 import { ManagementScopeStatus } from "~/features/model-gateway/components/ManagementScopeStatus";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
+import { ReconciliationCard } from "~/features/model-gateway/components/ReconciliationCard";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-export const PROVIDER_TABS = ["accounts", "models", "externalAccounts"] as const;
+export const PROVIDER_TABS = ["accounts", "models", "externalAccounts", "reconciliation"] as const;
 export type ProviderTab = (typeof PROVIDER_TABS)[number];
 
 type ProviderDetailPageProps = {
@@ -94,8 +96,10 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   if (query.isError) return <ErrorAlert error={query.error} />;
   const p = query.data;
   const external = p.provider_kind === "external_connector";
-  // "外部账号"只对外部连接有意义：自有供应商配置回到账户。
-  const tabs = PROVIDER_TABS.filter((x) => external || x !== "externalAccounts");
+  // "外部账号"与"对账"只对外部连接有意义：自有供应商配置回到账户。
+  const tabs = PROVIDER_TABS.filter(
+    (x) => external || (x !== "externalAccounts" && x !== "reconciliation"),
+  );
   const current = tabs.includes(tab) ? tab : "accounts";
   return (
     <>
@@ -127,6 +131,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
       </div>
       <ConnectorCompatNotice pluginKey={p.plugin_key} />
       <ProviderInfo tenant={tenant} provider={p} />
+      {external ? <KeyRotationCard tenant={tenant} provider={p} /> : null}
       <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
       {external ? <ExternalUsageCard tenant={tenant} provider={p} /> : null}
       <Tabs value={current} onValueChange={(v) => onTabChange(v as ProviderTab)}>
@@ -146,6 +151,11 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
         {external ? (
           <TabsContent value="externalAccounts" className="pt-4">
             <ExternalAccountsCard tenant={tenant} provider={p} />
+          </TabsContent>
+        ) : null}
+        {external ? (
+          <TabsContent value="reconciliation" className="pt-4">
+            <ReconciliationCard tenant={tenant} provider={p} />
           </TabsContent>
         ) : null}
       </Tabs>

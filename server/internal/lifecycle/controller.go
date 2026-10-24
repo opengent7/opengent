@@ -213,6 +213,7 @@ type Controller struct {
 	nodeSettings        NodeSettingsSyncer
 	usage               UsageRoller
 	modelSync           ModelSyncSweeper
+	modelGatewayOps     ModelGatewayOperator
 	imageGC             ImageGCSweeper
 	imageBuild          ImageBuildSweeper
 	registryAuth        func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
@@ -224,6 +225,14 @@ type Controller struct {
 type ModelSyncSweeper interface {
 	SweepModelSync(ctx context.Context, now time.Time) error
 }
+
+// ModelGatewayOperator 推进模型网关外部连接的异步操作（托管轮换推理 Key，PR E.7，由 service 层实现）。返回错误时任务重试。
+type ModelGatewayOperator interface {
+	AdvanceModelGatewayOperation(ctx context.Context, tenantID, operationID string) error
+}
+
+// SetModelGatewayOperator 设置模型网关异步操作的执行方（应用组装时注入）。
+func (c *Controller) SetModelGatewayOperator(o ModelGatewayOperator) { c.modelGatewayOps = o }
 
 // SetModelSyncSweeper 设置模型目录定期同步（应用组装时注入）。
 func (c *Controller) SetModelSyncSweeper(s ModelSyncSweeper) { c.modelSync = s }

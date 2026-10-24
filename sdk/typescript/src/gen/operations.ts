@@ -613,6 +613,11 @@ export const operations = {
       path: "/model-gateway/providers/{provider}/models/{model}",
       operationId: "getModelCatalogEntry",
     },
+    getOperation: {
+      method: "get",
+      path: "/model-gateway/operations/{operation}",
+      operationId: "getModelGatewayOperation",
+    },
     getProvider: {
       method: "get",
       path: "/model-gateway/providers/{provider}",
@@ -653,6 +658,11 @@ export const operations = {
       path: "/model-gateway/providers/{provider}/model-sync",
       operationId: "getModelGatewayProviderModelSync",
     },
+    getProviderReconciliation: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/reconciliation",
+      operationId: "getModelGatewayProviderReconciliation",
+    },
     listAccounts: {
       method: "get",
       path: "/model-gateway/providers/{provider}/accounts",
@@ -663,6 +673,11 @@ export const operations = {
       path: "/model-gateway/providers/{provider}/models",
       operationId: "listModelCatalogEntries",
     },
+    listProviderOperations: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/operations",
+      operationId: "listModelGatewayProviderOperations",
+    },
     listProviders: {
       method: "get",
       path: "/model-gateway/providers",
@@ -672,6 +687,11 @@ export const operations = {
       method: "get",
       path: "/model-gateway/providers/{provider}/upstream-models",
       operationId: "listModelGatewayProviderUpstreamModels",
+    },
+    rotateProviderInferenceKey: {
+      method: "post",
+      path: "/model-gateway/providers/{provider}:rotate-inference-key",
+      operationId: "rotateModelGatewayProviderInferenceKey",
     },
     syncProviderModels: {
       method: "post",

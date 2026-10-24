@@ -16,7 +16,8 @@ export type GatewayErrorContext =
   | "routeGroupDelete"
   | "publish"
   | "pluginToggle"
-  | "managementCheck";
+  | "managementCheck"
+  | "keyRotation";
 
 /**
  * 模型网关页面的错误文案：按操作与错误码取 modelGateway:errors.<context>.<CODE>，没有专门文案时用通用的错误码文案
@@ -34,6 +35,17 @@ export function gatewayErrorMessage(err: unknown, context: GatewayErrorContext):
     err.details.reason === "bundled_backend"
   ) {
     return i18n.t("modelGateway:errors.dedicated.bundled_backend");
+  }
+  // 能力不可用：按 details.reason 说明（能力的不可用原因，或其他租户指向同一后端）。
+  if (err.code === "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE") {
+    const reason = typeof err.details.reason === "string" ? err.details.reason : "";
+    if (reason === "shared_backend") return i18n.t("modelGateway:errors.capability.shared_backend");
+    const reasonKey = `modelGateway:external.reasons.${reason}`;
+    if (reason && i18n.exists(reasonKey)) {
+      return i18n.t("modelGateway:errors.capability.reason", {
+        reason: i18n.t(reasonKey as never),
+      });
+    }
   }
   const key = `modelGateway:errors.${context}.${err.code}`;
   return i18n.exists(key) ? i18n.t(key as never) : errorMessage(err);
