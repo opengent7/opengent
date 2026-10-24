@@ -36,7 +36,9 @@ if [ "$PURGE" -eq 1 ]; then
   done
   if [ -f "${DATA_DIR}/systemd-instances.json" ]; then
     getent passwd | awk -F: '$1 ~ /^og-[a-z0-9]+(-rt)?$/ && $3 >= 200000 {print $1}' | xargs -r -n1 userdel 2>/dev/null || true
-    rm -rf "${DATA_DIR}/instances" "${DATA_DIR}/runtimes" "${DATA_DIR}/systemd-instances.json" /var/lib/opengent-egress
+    # runtimes-unreferenced.json：展平 rootfs 回收记录的未引用起始时间（provider/systemd/rootfs_gc.go）。
+    rm -rf "${DATA_DIR}/instances" "${DATA_DIR}/runtimes" "${DATA_DIR}/systemd-instances.json" \
+      "${DATA_DIR}/runtimes-unreferenced.json" /var/lib/opengent-egress
     # 安装时为 SELinux 添加的 fcontext 规则（见 install-node.sh）。
     if command -v semanage >/dev/null && semanage fcontext -l -C 2>/dev/null | grep -qF "${DATA_DIR%/}/runtimes(/.*)?"; then
       semanage fcontext -d "${DATA_DIR%/}/runtimes(/.*)?" || true
