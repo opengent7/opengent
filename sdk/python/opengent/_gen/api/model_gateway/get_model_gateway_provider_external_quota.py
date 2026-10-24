@@ -99,7 +99,8 @@ def sync_detailed(
      租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
     （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
     `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
-    （`GET /v1/usage`，美元）。结果标注
+    （`GET /v1/usage`，美元）；CLIProxyAPI（`dedicated`）为各上游账户从上游响应头观察到的额度水位（`scope: accounts`、`unit:
+    signals`）。结果标注
     `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
     白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
     `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -144,7 +145,8 @@ def sync(
      租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
     （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
     `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
-    （`GET /v1/usage`，美元）。结果标注
+    （`GET /v1/usage`，美元）；CLIProxyAPI（`dedicated`）为各上游账户从上游响应头观察到的额度水位（`scope: accounts`、`unit:
+    signals`）。结果标注
     `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
     白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
     `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -184,7 +186,8 @@ async def asyncio_detailed(
      租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
     （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
     `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
-    （`GET /v1/usage`，美元）。结果标注
+    （`GET /v1/usage`，美元）；CLIProxyAPI（`dedicated`）为各上游账户从上游响应头观察到的额度水位（`scope: accounts`、`unit:
+    signals`）。结果标注
     `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
     白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
     `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -229,7 +232,8 @@ async def asyncio(
      租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
     （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
     `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
-    （`GET /v1/usage`，美元）。结果标注
+    （`GET /v1/usage`，美元）；CLIProxyAPI（`dedicated`）为各上游账户从上游响应头观察到的额度水位（`scope: accounts`、`unit:
+    signals`）。结果标注
     `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
     白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
     `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带

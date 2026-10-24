@@ -61,6 +61,8 @@ class ModelGatewayPlatformPlugin:
             tenant_default_status (Union[Unset, ModelGatewayPlatformPluginTenantDefaultStatus]): 租户没有设置过时插件的状态（出厂时自有内核
                 `enabled`、外部 connector `disabled`）
             tenants_using_default (Union[Unset, int]): 没有为该插件写过设置、取 `tenant_default_status` 的租户数（修改默认值会影响它们）
+            allow_dedicated_management (Union[Unset, bool]): 是否允许该插件的连接使用专属后端级别（`dedicated`）的管理（默认否）
+            dedicated_connections (Union[Unset, int]): 申请了 `dedicated` 级别的连接数（禁止后它们失去该级别）
             integrity (Union[Unset, ModelGatewayPlatformPluginIntegrity]): manifest 摘要校验（同租户视图）；`digest_mismatch` 时
                 `manifest.sha256` 是本进程计算的摘要
             built_digest (Union[Unset, str]): `digest_mismatch` 时构建期记录的摘要（没有记录时省略）
@@ -75,6 +77,8 @@ class ModelGatewayPlatformPlugin:
     updated_at: datetime.datetime
     tenant_default_status: Union[Unset, ModelGatewayPlatformPluginTenantDefaultStatus] = UNSET
     tenants_using_default: Union[Unset, int] = UNSET
+    allow_dedicated_management: Union[Unset, bool] = UNSET
+    dedicated_connections: Union[Unset, int] = UNSET
     integrity: Union[Unset, ModelGatewayPlatformPluginIntegrity] = UNSET
     built_digest: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -109,6 +113,10 @@ class ModelGatewayPlatformPlugin:
 
         tenants_using_default = self.tenants_using_default
 
+        allow_dedicated_management = self.allow_dedicated_management
+
+        dedicated_connections = self.dedicated_connections
+
         integrity: Union[Unset, str] = UNSET
         if not isinstance(self.integrity, Unset):
             integrity = self.integrity.value
@@ -132,6 +140,10 @@ class ModelGatewayPlatformPlugin:
             field_dict["tenant_default_status"] = tenant_default_status
         if tenants_using_default is not UNSET:
             field_dict["tenants_using_default"] = tenants_using_default
+        if allow_dedicated_management is not UNSET:
+            field_dict["allow_dedicated_management"] = allow_dedicated_management
+        if dedicated_connections is not UNSET:
+            field_dict["dedicated_connections"] = dedicated_connections
         if integrity is not UNSET:
             field_dict["integrity"] = integrity
         if built_digest is not UNSET:
@@ -189,6 +201,10 @@ class ModelGatewayPlatformPlugin:
 
         tenants_using_default = d.pop("tenants_using_default", UNSET)
 
+        allow_dedicated_management = d.pop("allow_dedicated_management", UNSET)
+
+        dedicated_connections = d.pop("dedicated_connections", UNSET)
+
         _integrity = d.pop("integrity", UNSET)
         integrity: Union[Unset, ModelGatewayPlatformPluginIntegrity]
         if isinstance(_integrity,  Unset):
@@ -211,6 +227,8 @@ class ModelGatewayPlatformPlugin:
             updated_at=updated_at,
             tenant_default_status=tenant_default_status,
             tenants_using_default=tenants_using_default,
+            allow_dedicated_management=allow_dedicated_management,
+            dedicated_connections=dedicated_connections,
             integrity=integrity,
             built_digest=built_digest,
         )

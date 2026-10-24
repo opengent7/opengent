@@ -623,6 +623,11 @@ export const operations = {
       path: "/model-gateway/providers/{provider}/capabilities",
       operationId: "getModelGatewayProviderCapabilities",
     },
+    getProviderExternalAccounts: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/external-accounts",
+      operationId: "getModelGatewayProviderExternalAccounts",
+    },
     getProviderExternalPricing: {
       method: "get",
       path: "/model-gateway/providers/{provider}/external-pricing",
@@ -720,6 +725,11 @@ export const operations = {
       method: "get",
       path: "/platform/model-gateway/plugins",
       operationId: "listPlatformModelGatewayPlugins",
+    },
+    setDedicatedManagement: {
+      method: "post",
+      path: "/platform/model-gateway/plugins/{plugin}:set-dedicated-management",
+      operationId: "setModelGatewayPluginDedicatedManagement",
     },
     setTenantDefault: {
       method: "post",

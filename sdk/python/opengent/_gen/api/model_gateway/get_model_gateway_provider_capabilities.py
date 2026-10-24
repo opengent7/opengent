@@ -97,7 +97,8 @@ def sync_detailed(
     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier`
     是能力需要的
     级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
-    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 另需平台允许该插件的
+    专属管理、租户已确认且连接不指向平台自带的后端（具备时同时具备 `self`）。只读控制面
     数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 
     Args:
@@ -140,7 +141,8 @@ def sync(
     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier`
     是能力需要的
     级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
-    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 另需平台允许该插件的
+    专属管理、租户已确认且连接不指向平台自带的后端（具备时同时具备 `self`）。只读控制面
     数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 
     Args:
@@ -178,7 +180,8 @@ async def asyncio_detailed(
     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier`
     是能力需要的
     级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
-    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 另需平台允许该插件的
+    专属管理、租户已确认且连接不指向平台自带的后端（具备时同时具备 `self`）。只读控制面
     数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 
     Args:
@@ -221,7 +224,8 @@ async def asyncio(
     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier`
     是能力需要的
     级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
-    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 另需平台允许该插件的
+    专属管理、租户已确认且连接不指向平台自带的后端（具备时同时具备 `self`）。只读控制面
     数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 
     Args:

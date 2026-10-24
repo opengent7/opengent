@@ -24,6 +24,7 @@ import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog
 import { CatalogTable } from "~/features/model-gateway/components/CatalogTable";
 import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
+import { ExternalAccountsCard } from "~/features/model-gateway/components/ExternalAccountsCard";
 import { ExternalUsageCard } from "~/features/model-gateway/components/ExternalUsageCard";
 import { ManagementScopeStatus } from "~/features/model-gateway/components/ManagementScopeStatus";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
@@ -33,7 +34,7 @@ import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderK
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-export const PROVIDER_TABS = ["accounts", "models"] as const;
+export const PROVIDER_TABS = ["accounts", "models", "externalAccounts"] as const;
 export type ProviderTab = (typeof PROVIDER_TABS)[number];
 
 type ProviderDetailPageProps = {
@@ -92,6 +93,10 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   }
   if (query.isError) return <ErrorAlert error={query.error} />;
   const p = query.data;
+  const external = p.provider_kind === "external_connector";
+  // "外部账号"只对外部连接有意义：自有供应商配置回到账户。
+  const tabs = PROVIDER_TABS.filter((x) => external || x !== "externalAccounts");
+  const current = tabs.includes(tab) ? tab : "accounts";
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -123,12 +128,10 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
       <ConnectorCompatNotice pluginKey={p.plugin_key} />
       <ProviderInfo tenant={tenant} provider={p} />
       <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
-      {p.provider_kind === "external_connector" ? (
-        <ExternalUsageCard tenant={tenant} provider={p} />
-      ) : null}
-      <Tabs value={tab} onValueChange={(v) => onTabChange(v as ProviderTab)}>
+      {external ? <ExternalUsageCard tenant={tenant} provider={p} /> : null}
+      <Tabs value={current} onValueChange={(v) => onTabChange(v as ProviderTab)}>
         <TabsList>
-          {PROVIDER_TABS.map((x) => (
+          {tabs.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`modelGateway:providerTabs.${x}`)}
             </TabsTrigger>
@@ -140,6 +143,11 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
         <TabsContent value="models" className="pt-4">
           <CatalogTable tenant={tenant} provider={p} />
         </TabsContent>
+        {external ? (
+          <TabsContent value="externalAccounts" className="pt-4">
+            <ExternalAccountsCard tenant={tenant} provider={p} />
+          </TabsContent>
+        ) : null}
       </Tabs>
       {editing ? (
         <ProviderDialog tenant={tenant} initial={p} onClose={() => setEditing(false)} />

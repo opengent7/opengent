@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
@@ -28,11 +31,15 @@ import (
 //     分组 / 用户 / 生效倍率与高峰时段；简单模式 404。
 //   - GET /api/v1/settings/public（无需认证，按 IP 限流）：只读 `data.version` 做版本门，不带任何凭据。
 
-// ManagementEndpoints 是 Sub2API 管理客户端的允许列表：本版本只有推理 Key 可读的两个端点与公开设置（版本）。
+// ManagementEndpoints 是 Sub2API 管理客户端的允许列表：推理 Key 可读的两个端点、公开设置（版本与对外地址），与 dedicated 级别的
+// 三个管理员只读端点（账户列表、分组、用量）。
 var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: "/v1/usage"},
 	{Method: http.MethodGet, Path: "/v1/sub2api/billing"},
 	{Method: http.MethodGet, Path: "/api/v1/settings/public"},
+	{Method: http.MethodGet, Path: AdminAccountsPath},
+	{Method: http.MethodGet, Path: AdminGroupPath},
+	{Method: http.MethodGet, Path: AdminUsagePath},
 }
 
 // maxUsageDays 是 /v1/usage 的 days 上限（handler/usage_handler.go 的 maxAPIKeyDailyUsageDays）。
@@ -309,3 +316,361 @@ func utc(t *time.Time) *time.Time {
 	v := t.UTC()
 	return &v
 }
+
+// dedicated 级别（PR E.5）：Admin API Key（`x-api-key`，server/middleware/admin_auth.go 的 validateAdminAPIKey；不匹配或没有配置时
+// 401 `INVALID_ADMIN_KEY`）是整个后端的凭据，只在连接满足专属后端的隔离条件时由 Host 交给这些读取。所有 /api/v1/admin/* 经
+// AdminComplianceGuard：管理员未接受合规承诺时 423 `ADMIN_COMPLIANCE_ACK_REQUIRED`（backend_precondition）。回复包在
+// `{"code":0,"message":"success","data":…}` 中，分页数据为 `{items, total, page, page_size, pages}`。连接的 external_scope_ref 是该
+// 连接的推理 Key 所属分组的 ID：
+//
+//   - 级别探测：GET /api/v1/admin/groups/{id}（分组存在即确认凭据与范围；404 为分组不存在，身份为空），另读公开设置的 api_base_url
+//     作为后端身份。
+//   - accounts.read：GET /api/v1/admin/accounts?group=<分组>&lite=true（分页，page_size 最多 1000），只保留摘要后的 ID、脱敏名称、
+//     平台、类型、状态、可调度、限流 / 过载 / 临时不可调度的结束时间与过期时间；notes、credentials、credentials_status、extra、
+//     error_message、temp_unschedulable_reason、proxy、parent_email、custom_base_url 与额度设置丢弃。
+//   - routes.read：GET /api/v1/admin/groups/{id}——分组名、平台、状态、倍率与模型白名单（启用时）；描述、i18n、利润控制、model_pricing、
+//     模型路由与图片 / 视频价格丢弃。
+//   - usage.reconcile：GET /api/v1/admin/usage?group_id=<分组>（按时间倒序最近 100 条，start_date / end_date 按 timezone=UTC、
+//     request_id 筛选）。方案写的是按 api_key_id 筛选，但连接只有推理 Key 本身、不知道它在 Sub2API 中的 ID（/v1/usage 不返回），
+//     找 ID 需要列出分组的 Key（回复带 Key 原文），所以按连接的分组筛选——专属后端上分组只服务本租户。usage 的 request_id 是
+//     `client:<X-Client-Request-ID>`（gateway_usage_billing.go 的 resolveUsageBillingRequestID），返回时去掉前缀，与
+//     llm_attempts.backend_trace_id 相同；筛选时加上前缀。保留请求 ID、时间、模型、分组、Key ID、输入 / 输出 / 缓存 Token、
+//     total_cost（standard）与 actual_cost（actual）、服务该请求的账户（摘要）、耗时与是否流式；user_id、ip_address、user_agent、
+//     session_id、上游请求 ID、各分项费用与账户名丢弃。
+//   - 永远不可达：prompt-audit、settings（含 admin-api-key）、users（含余额）、ops、accounts 的写操作与凭据。
+
+// dedicated 级别的端点。
+const (
+	AdminAccountsPath = "/api/v1/admin/accounts"
+	AdminGroupPath    = "/api/v1/admin/groups/" + connector.IDSegment
+	AdminUsagePath    = "/api/v1/admin/usage"
+)
+
+// adminPageSize 是管理员分页读取的页大小（Sub2API 的 ParsePagination 最多 1000）。
+const adminPageSize = 100
+
+func adminHeader(cred modelgateway.Credential) http.Header {
+	h := http.Header{}
+	if cred.Value != "" {
+		h.Set("x-api-key", cred.Value)
+	}
+	return h
+}
+
+// groupID is the connection's Sub2API group (external_scope_ref): a positive decimal ID.
+func groupID(t modelgateway.ManagementTarget) (string, bool) {
+	ref := strings.TrimSpace(t.ScopeRef)
+	n, err := strconv.ParseInt(ref, 10, 64)
+	return strconv.FormatInt(n, 10), err == nil && n > 0 && ref == strconv.FormatInt(n, 10)
+}
+
+// adminGet makes one admin read and returns the reply's data.
+func adminGet(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, path string, q url.Values) (json.RawMessage, int, error) {
+	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodGet, Path: path, Query: q, Header: adminHeader(t.Credential)})
+	if err != nil {
+		return nil, res.Status, err
+	}
+	var env struct {
+		Code *int            `json:"code"`
+		Data json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(res.Body, &env) != nil || env.Code == nil || *env.Code != 0 || len(env.Data) == 0 {
+		return nil, res.Status, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+	}
+	return env.Data, res.Status, nil
+}
+
+type adminGroup struct {
+	ID             int64        `json:"id"`
+	Name           string       `json:"name"`
+	Platform       string       `json:"platform"`
+	Status         string       `json:"status"`
+	RateMultiplier *json.Number `json:"rate_multiplier"`
+	ModelAllowlist *struct {
+		Enabled bool     `json:"enabled"`
+		Models  []string `json:"models"`
+	} `json:"model_allowlist"`
+}
+
+func readGroup(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (adminGroup, error) {
+	id, ok := groupID(t)
+	if !ok {
+		return adminGroup{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	data, _, err := adminGet(ctx, c, t, "/api/v1/admin/groups/"+id, nil)
+	if err != nil {
+		return adminGroup{}, err
+	}
+	var g adminGroup
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if dec.Decode(&g) != nil || strconv.FormatInt(g.ID, 10) != id {
+		return adminGroup{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, 0, nil)
+	}
+	return g, nil
+}
+
+// publicAddress reads the backend's own public address (api_base_url in the public settings, no credential).
+func publicAddress(ctx context.Context, c *connector.ManagementClient, base *url.URL) string {
+	res, err := c.Do(ctx, base, connector.ManagementRequest{Method: http.MethodGet, Path: "/api/v1/settings/public"})
+	if err != nil {
+		return ""
+	}
+	var body struct {
+		Data struct {
+			APIBaseURL string `json:"api_base_url"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(res.Body, &body) != nil {
+		return ""
+	}
+	return modelgateway.CleanLabel(body.Data.APIBaseURL, 256)
+}
+
+// probeScope confirms the Admin API Key and the connection's group (GET /api/v1/admin/groups/{id}): the key is
+// the backend's global credential; a missing group answers an empty identity (the control plane records a
+// mismatch), not an error.
+func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.ScopeIdentity, error) {
+	if t.Tier != modelgateway.TierDedicated {
+		return modelgateway.ScopeIdentity{}, modelgateway.ErrUnsupported
+	}
+	id := modelgateway.ScopeIdentity{Privileged: true}
+	g, err := readGroup(ctx, c, t)
+	var me *modelgateway.Error
+	switch {
+	case errors.As(err, &me) && me.StatusCode == http.StatusNotFound:
+	case err != nil:
+		return modelgateway.ScopeIdentity{}, err
+	default:
+		id.ID = strconv.FormatInt(g.ID, 10)
+	}
+	id.BackendAddress = publicAddress(ctx, c, t.BaseURL)
+	return id, nil
+}
+
+// readRoutes reads the connection's group as the admin sees it (routes.read): name, platform, status, the
+// group multiplier and the model allowlist when enabled.
+func readRoutes(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendRoutes, error) {
+	g, err := readGroup(ctx, c, t)
+	if err != nil {
+		return modelgateway.BackendRoutes{}, err
+	}
+	rg := modelgateway.RouteGroup{
+		Name: modelgateway.CleanLabel(g.Name, 64), Platform: modelgateway.CleanLabel(g.Platform, 32), Status: modelgateway.CleanLabel(g.Status, 32),
+	}
+	if rg.Name == "" {
+		rg.Name = strconv.FormatInt(g.ID, 10)
+	}
+	if g.RateMultiplier != nil {
+		rg.Ratio = modelgateway.Decimal(g.RateMultiplier.String())
+	}
+	out := modelgateway.BackendRoutes{
+		ReportMeta: c.Meta(backendVersion(ctx, c, t.BaseURL)), Groups: []modelgateway.RouteGroup{rg}, Models: []string{},
+	}
+	if g.ModelAllowlist != nil && g.ModelAllowlist.Enabled {
+		seen := map[string]bool{}
+		for _, m := range g.ModelAllowlist.Models {
+			name := modelgateway.CleanLabel(m, 256)
+			if name == "" || seen[name] {
+				continue
+			}
+			if len(out.Models) == modelgateway.MaxRouteModels {
+				out.ModelsTruncated = true
+				break
+			}
+			seen[name] = true
+			out.Models = append(out.Models, name)
+		}
+	}
+	return out, nil
+}
+
+type adminAccount struct {
+	ID                     int64      `json:"id"`
+	Name                   string     `json:"name"`
+	Platform               string     `json:"platform"`
+	Type                   string     `json:"type"`
+	Status                 string     `json:"status"`
+	Schedulable            *bool      `json:"schedulable"`
+	RateLimitResetAt       *time.Time `json:"rate_limit_reset_at"`
+	OverloadUntil          *time.Time `json:"overload_until"`
+	TempUnschedulableUntil *time.Time `json:"temp_unschedulable_until"`
+	ExpiresAt              *int64     `json:"expires_at"`
+}
+
+func accountStatus(a adminAccount, now time.Time) string {
+	switch a.Status {
+	case "disabled":
+		return modelgateway.AccountStatusDisabled
+	case "error":
+		return modelgateway.AccountStatusError
+	case "active":
+	default:
+		return modelgateway.AccountStatusOther
+	}
+	switch {
+	case a.RateLimitResetAt != nil && a.RateLimitResetAt.After(now):
+		return modelgateway.AccountStatusRateLimited
+	case (a.OverloadUntil != nil && a.OverloadUntil.After(now)) || (a.TempUnschedulableUntil != nil && a.TempUnschedulableUntil.After(now)):
+		return modelgateway.AccountStatusUnavailable
+	}
+	return modelgateway.AccountStatusActive
+}
+
+// listAccounts reads the accounts of the connection's group (accounts.read), page by page up to
+// MaxBackendAccounts.
+func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendAccounts, error) {
+	id, ok := groupID(t)
+	if !ok {
+		return modelgateway.BackendAccounts{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	out := modelgateway.BackendAccounts{Accounts: []modelgateway.BackendAccount{}}
+	now := c.Now()
+	for page := 1; ; page++ {
+		data, _, err := adminGet(ctx, c, t, AdminAccountsPath, url.Values{
+			"group": {id}, "lite": {"true"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(adminPageSize)},
+			"sort_by": {"name"}, "sort_order": {"asc"},
+		})
+		if err != nil {
+			return modelgateway.BackendAccounts{}, err
+		}
+		var p struct {
+			Items []adminAccount `json:"items"`
+			Total int64          `json:"total"`
+		}
+		if json.Unmarshal(data, &p) != nil {
+			return modelgateway.BackendAccounts{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, 0, nil)
+		}
+		for _, a := range p.Items {
+			if len(out.Accounts) == modelgateway.MaxBackendAccounts {
+				out.Truncated = true
+				break
+			}
+			ref := modelgateway.AccountRef(strconv.FormatInt(a.ID, 10))
+			if a.ID <= 0 {
+				continue
+			}
+			acc := modelgateway.BackendAccount{
+				ID: ref, Label: modelgateway.MaskLabel(a.Name), Provider: modelgateway.CleanLabel(a.Platform, 32),
+				Type: modelgateway.CleanLabel(a.Type, 32), Status: accountStatus(a, now), Schedulable: a.Schedulable,
+				RateLimitResetAt: utc(a.RateLimitResetAt), OverloadUntil: utc(a.OverloadUntil), NextRetryAfter: utc(a.TempUnschedulableUntil),
+			}
+			if a.ExpiresAt != nil && *a.ExpiresAt > 0 {
+				at := time.Unix(*a.ExpiresAt, 0).UTC()
+				acc.ExpiresAt = &at
+			}
+			out.Accounts = append(out.Accounts, acc)
+		}
+		if out.Truncated || len(p.Items) == 0 || int64(page*adminPageSize) >= p.Total {
+			break
+		}
+	}
+	out.ReportMeta = c.Meta(backendVersion(ctx, c, t.BaseURL))
+	return out, nil
+}
+
+// clientRequestPrefix is the prefix Sub2API puts before the client request ID in its usage records.
+const clientRequestPrefix = "client:"
+
+// readRequests reads the latest usage records of the connection's group over the range (usage.reconcile).
+func readRequests(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendRequests, error) {
+	id, ok := groupID(t)
+	if !ok {
+		return modelgateway.BackendRequests{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	q := url.Values{
+		"group_id": {id}, "page": {"1"}, "page_size": {strconv.Itoa(modelgateway.MaxUsageRequests)}, "sort_by": {"created_at"},
+		"sort_order": {"desc"}, "timezone": {"UTC"}, "start_date": {r.From.UTC().Format(time.DateOnly)},
+		"end_date": {r.To.UTC().Format(time.DateOnly)},
+	}
+	if r.RequestID != "" {
+		rid := r.RequestID
+		if !strings.Contains(rid, ":") {
+			rid = clientRequestPrefix + rid
+		}
+		q.Set("request_id", rid)
+	}
+	data, _, err := adminGet(ctx, c, t, AdminUsagePath, q)
+	if err != nil {
+		return modelgateway.BackendRequests{}, err
+	}
+	var p struct {
+		Total int64 `json:"total"`
+		Items []struct {
+			RequestID           string      `json:"request_id"`
+			CreatedAt           time.Time   `json:"created_at"`
+			Model               string      `json:"model"`
+			GroupID             *int64      `json:"group_id"`
+			APIKeyID            int64       `json:"api_key_id"`
+			AccountID           int64       `json:"account_id"`
+			InputTokens         int64       `json:"input_tokens"`
+			OutputTokens        int64       `json:"output_tokens"`
+			CacheCreationTokens int64       `json:"cache_creation_tokens"`
+			CacheReadTokens     int64       `json:"cache_read_tokens"`
+			TotalCost           json.Number `json:"total_cost"`
+			ActualCost          json.Number `json:"actual_cost"`
+			Stream              bool        `json:"stream"`
+			DurationMS          *int64      `json:"duration_ms"`
+		} `json:"items"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if dec.Decode(&p) != nil {
+		return modelgateway.BackendRequests{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, 0, nil)
+	}
+	out := modelgateway.BackendRequests{
+		ReportMeta: c.Meta(backendVersion(ctx, c, t.BaseURL)), Unit: modelgateway.UnitUSD, Requests: []modelgateway.UsageRequest{},
+	}
+	for _, it := range p.Items {
+		if len(out.Requests) == modelgateway.MaxUsageRequests {
+			break
+		}
+		rid := modelgateway.CleanTraceID(strings.TrimPrefix(it.RequestID, clientRequestPrefix))
+		if rid == "" || it.CreatedAt.IsZero() {
+			continue
+		}
+		req := modelgateway.UsageRequest{
+			RequestID: rid, CreatedAt: it.CreatedAt.UTC(), Model: modelgateway.CleanLabel(it.Model, 256),
+			TokenID: max(it.APIKeyID, 0), PromptTokens: max(it.InputTokens, 0), CompletionTokens: max(it.OutputTokens, 0),
+			CacheReadTokens: max(it.CacheReadTokens, 0), CacheWriteTokens: max(it.CacheCreationTokens, 0), Stream: it.Stream,
+		}
+		if it.GroupID != nil {
+			req.Group = strconv.FormatInt(*it.GroupID, 10)
+		}
+		if it.AccountID > 0 {
+			req.AccountID = modelgateway.AccountRef(strconv.FormatInt(it.AccountID, 10))
+		}
+		if it.DurationMS != nil && *it.DurationMS > 0 {
+			req.DurationMS = *it.DurationMS
+			req.UseTimeSeconds = *it.DurationMS / 1000
+		}
+		if v := modelgateway.Decimal(it.TotalCost.String()); v != "" {
+			req.Costs = append(req.Costs, modelgateway.BackendCost{Basis: modelgateway.CostBasisStandard, Amount: v})
+		}
+		if v := modelgateway.Decimal(it.ActualCost.String()); v != "" {
+			req.Costs = append(req.Costs, modelgateway.BackendCost{Basis: modelgateway.CostBasisActual, Amount: v})
+		}
+		out.Requests = append(out.Requests, req)
+	}
+	out.Truncated = p.Total > int64(len(out.Requests))
+	return out, nil
+}
+
+// neverReachable are admin paths that must never be in the allowlist (tests assert it).
+var neverReachable = []connector.Endpoint{
+	{Method: http.MethodGet, Path: "/api/v1/admin/settings"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/settings/admin-api-key"},
+	{Method: http.MethodPost, Path: "/api/v1/admin/settings/admin-api-key/regenerate"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/prompt-audit/records"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/users"},
+	{Method: http.MethodPost, Path: "/api/v1/admin/users/1/balance"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/accounts/1"},
+	{Method: http.MethodPut, Path: "/api/v1/admin/accounts/1"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/groups/1/api-keys"},
+	{Method: http.MethodPut, Path: "/api/v1/admin/groups/1"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/ops/system-logs"},
+	{Method: http.MethodGet, Path: "/api/v1/admin/groups/x"},
+}
+
+// NeverReachable 返回永远不可达的管理端点（测试断言它们不在允许列表中）。
+func NeverReachable() []connector.Endpoint { return slices.Clone(neverReachable) }

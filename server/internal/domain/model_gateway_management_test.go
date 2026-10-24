@@ -144,13 +144,13 @@ func TestExternalUsageRange(t *testing.T) {
 			t.Errorf("%v..%v: %s..%s %v", tc.from, tc.to, from, to, err)
 		}
 	}
-	if !ValidGatewayManageOp("usage.read") || ValidGatewayManageOp("accounts.read") || ValidGatewayManageOp("") {
+	if !ValidGatewayManageOp("usage.read") || !ValidGatewayManageOp("accounts.read") || ValidGatewayManageOp("usage.reconcile") || ValidGatewayManageOp("") {
 		t.Fatal("op validation")
 	}
 }
 
-// TestValidateManagementScope 覆盖管理级别的校验：none 总是允许；dedicated 一律拒绝（PR 5 之前）；self 需要外部连接、插件提供 self
-// 级别、管理连接与 external_scope_ref；未知取值拒绝。
+// TestValidateManagementScope 覆盖管理级别的校验：none 总是允许；self 需要外部连接、插件提供 self 级别、管理连接与 external_scope_ref；
+// dedicated 需要外部连接、插件提供 dedicated 级别与管理连接，Sub2API 另需数字分组 ID；未知取值拒绝。
 func TestValidateManagementScope(t *testing.T) {
 	ok := ManagementScopeInput{Scope: GatewayManagementScopeSelf, External: true, OfferedTiers: []string{GatewayTierInference, GatewayTierSelf}, HasManagement: true, ScopeRef: "42"}
 	for _, tc := range []struct {
@@ -160,7 +160,25 @@ func TestValidateManagementScope(t *testing.T) {
 	}{
 		{"self", func(*ManagementScopeInput) {}, ""},
 		{"none on a native provider", func(in *ManagementScopeInput) { *in = ManagementScopeInput{Scope: GatewayManagementScopeNone} }, ""},
-		{"dedicated", func(in *ManagementScopeInput) { in.Scope = GatewayManagementScopeDedicated }, "management_scope"},
+		{"dedicated not offered", func(in *ManagementScopeInput) { in.Scope = GatewayManagementScopeDedicated }, "management_scope"},
+		{"dedicated", func(in *ManagementScopeInput) {
+			in.Scope, in.OfferedTiers = GatewayManagementScopeDedicated, []string{GatewayTierDedicated}
+		}, ""},
+		{"dedicated without a management connection", func(in *ManagementScopeInput) {
+			in.Scope, in.OfferedTiers, in.HasManagement = GatewayManagementScopeDedicated, []string{GatewayTierDedicated}, false
+		}, "management_scope"},
+		{"dedicated on a native provider", func(in *ManagementScopeInput) {
+			in.Scope, in.OfferedTiers, in.External = GatewayManagementScopeDedicated, []string{GatewayTierDedicated}, false
+		}, "management_scope"},
+		{"dedicated Sub2API group", func(in *ManagementScopeInput) {
+			in.Scope, in.OfferedTiers, in.ScopeRefRequired = GatewayManagementScopeDedicated, []string{GatewayTierDedicated}, true
+		}, ""},
+		{"dedicated Sub2API without a group", func(in *ManagementScopeInput) {
+			in.Scope, in.OfferedTiers, in.ScopeRefRequired, in.ScopeRef = GatewayManagementScopeDedicated, []string{GatewayTierDedicated}, true, ""
+		}, "external_scope_ref"},
+		{"dedicated Sub2API with a group name", func(in *ManagementScopeInput) {
+			in.Scope, in.OfferedTiers, in.ScopeRefRequired, in.ScopeRef = GatewayManagementScopeDedicated, []string{GatewayTierDedicated}, true, "vip"
+		}, "external_scope_ref"},
 		{"unknown", func(in *ManagementScopeInput) { in.Scope = "global" }, "management_scope"},
 		{"self on a native provider", func(in *ManagementScopeInput) { in.External = false }, "management_scope"},
 		{"self not offered", func(in *ManagementScopeInput) { in.OfferedTiers = []string{GatewayTierInference, GatewayTierDedicated} }, "management_scope"},
@@ -210,11 +228,12 @@ func TestManagementProbe(t *testing.T) {
 		{GatewayManagementScopeSelf, GatewayManagementProbeOK, []string{GatewayTierInference, GatewayTierSelf}},
 		{GatewayManagementScopeDedicated, GatewayManagementProbeOK, []string{GatewayTierInference, GatewayTierSelf, GatewayTierDedicated}},
 	} {
-		if got := ExternalAvailableTiers(true, tc.scope, tc.result); !slices.Equal(got, tc.tiers) {
+		st := ManagementScopeState{Scope: tc.scope, Result: tc.result, DedicatedAllowed: true, Attested: true}
+		if got := ExternalAvailableTiers(true, st.Effective()); !slices.Equal(got, tc.tiers) {
 			t.Errorf("%s/%s: %v", tc.scope, tc.result, got)
 		}
 	}
-	if ExternalAvailableTiers(false, GatewayManagementScopeSelf, GatewayManagementProbeOK) != nil {
+	if ExternalAvailableTiers(false, GatewayManagementScopeSelf) != nil {
 		t.Error("a native provider has no management tier")
 	}
 	if ConfirmedManagementScope(GatewayManagementScopeNone, GatewayManagementProbeOK) != "" {
@@ -226,6 +245,92 @@ func TestManagementProbe(t *testing.T) {
 	} {
 		if got := ManagementProbeFailure(class); got != want {
 			t.Errorf("failure %q: %s", class, got)
+		}
+	}
+}
+
+// TestDedicatedIsolation 覆盖 dedicated 级别的隔离条件：探测 ok 之外还要平台开关、租户确认、不是平台自带的后端，任一不满足时连接只有
+// inference 级别（全局凭据不降级当作 self）；self 不受这些条件影响。
+func TestDedicatedIsolation(t *testing.T) {
+	full := ManagementScopeState{Scope: GatewayManagementScopeDedicated, Result: GatewayManagementProbeOK, DedicatedAllowed: true, Attested: true}
+	if full.Effective() != GatewayManagementScopeDedicated {
+		t.Fatal(full.Effective())
+	}
+	for name, edit := range map[string]func(*ManagementScopeState){
+		"switch off":     func(s *ManagementScopeState) { s.DedicatedAllowed = false },
+		"no attestation": func(s *ManagementScopeState) { s.Attested = false },
+		"bundled":        func(s *ManagementScopeState) { s.Bundled = true },
+		"probe shared":   func(s *ManagementScopeState) { s.Result = GatewayManagementProbeSharedBackend },
+		"not privileged": func(s *ManagementScopeState) { s.Result = GatewayManagementProbeNotPrivileged },
+	} {
+		st := full
+		edit(&st)
+		if got := st.Effective(); got != "" {
+			t.Errorf("%s: %q", name, got)
+		}
+		if tiers := ExternalAvailableTiers(true, st.Effective()); !slices.Equal(tiers, []string{GatewayTierInference}) {
+			t.Errorf("%s: %v", name, tiers)
+		}
+	}
+	self := ManagementScopeState{Scope: GatewayManagementScopeSelf, Result: GatewayManagementProbeOK}
+	if self.Effective() != GatewayManagementScopeSelf {
+		t.Fatal("self does not need the dedicated conditions")
+	}
+	for _, tc := range []struct {
+		privileged      bool
+		id, ref         string
+		bundled, shared bool
+		want            string
+	}{
+		{true, "", "", false, false, GatewayManagementProbeOK},
+		{true, "7", "7", false, false, GatewayManagementProbeOK},
+		{false, "1", "", false, false, GatewayManagementProbeNotPrivileged},
+		{true, "", "7", false, false, GatewayManagementProbeIdentityMismatch},
+		{true, "7", "7", true, true, GatewayManagementProbeBundledBackend},
+		{true, "7", "7", false, true, GatewayManagementProbeSharedBackend},
+	} {
+		if got := DedicatedProbeResult(tc.privileged, tc.id, tc.ref, tc.bundled, tc.shared); got != tc.want {
+			t.Errorf("%+v: %s", tc, got)
+		}
+	}
+	for in, want := range map[string]bool{"acme": true, " acme ": true, "Acme": false, "": false, "acm": false} {
+		if ValidDedicatedAttestation(in, "acme") != want {
+			t.Errorf("attestation %q", in)
+		}
+	}
+}
+
+// backendHostKeyCases 是主机比较键的用例（迁移的集成测试 TestModelGatewayDedicatedMigration 用同样的用例比对 SQL 函数 og_backend_host_key）。
+var backendHostKeyCases = map[string]string{ //nolint:gosec // G101: URLs with a fake userinfo, not credentials
+	"https://API.Example.com/v1":             "api.example.com:443",
+	"https://api.example.com.:8443/x":        "api.example.com:8443",
+	"http://api.example.com":                 "api.example.com:80",
+	"HTTPS://user:pw@api.example.com/":       "api.example.com:443",
+	"https://[2001:db8::1]:9000/v1":          "[2001:db8::1]:9000",
+	"http://10.0.0.5:":                       "10.0.0.5:80",
+	"https://api.example.com?x=1":            "api.example.com:443",
+	"https://api.example.com#frag":           "api.example.com:443",
+	"":                                       "",
+	"api.example.com":                        "",
+	"https://":                               "",
+	"https://./":                             "",
+	"ftp://files.example.com/a":              "files.example.com:80",
+	"https://sub2api:8080":                   "sub2api:8080",
+	"http://opengent-sub2api.ns.svc:8080/v1": "opengent-sub2api.ns.svc:8080",
+}
+
+func TestBackendHostKey(t *testing.T) {
+	for in, want := range backendHostKeyCases {
+		if got := BackendHostKey(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"http://localhost:3000": "", "http://127.0.0.1": "", "https://[::1]:8443": "", "http://0.0.0.0": "", "http://app.localhost": "",
+		"https://newapi.example.com": "newapi.example.com:443", "": "",
+	} {
+		if got := BackendIdentityKey(in); got != want {
+			t.Errorf("identity %q: %q", in, got)
 		}
 	}
 }

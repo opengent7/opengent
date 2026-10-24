@@ -62,7 +62,40 @@ var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: GroupsPath},
 	{Method: http.MethodGet, Path: UserModelsPath},
 	{Method: http.MethodGet, Path: PricingPath},
+	{Method: http.MethodGet, Path: StatusPath},
+	{Method: http.MethodGet, Path: ChannelsPath},
+	{Method: http.MethodGet, Path: EnabledModelsPath},
+	{Method: http.MethodGet, Path: AllGroupsPath},
+	{Method: http.MethodGet, Path: DataAllPath},
+	{Method: http.MethodGet, Path: LogAllPath},
 }
+
+// dedicated 级别（PR E.5，管理员 PAT：role ≥ 10，scope profile:read 用于级别探测，channel:read、group:read、log:read 用于读取；这些是
+// 全局权限，只在连接满足专属后端的隔离条件时由 Host 交给读取）。依据 v1.0.0-rc.44：
+//
+//   - 级别探测：GET /api/user/self 的角色必须是管理员 / root（否则结果为 not_privileged）；另读无需认证的 GET /api/status 的
+//     server_address（管理员设置的对外地址，默认 http://localhost:3000）作为后端身份。
+//   - accounts.read：GET /api/channel/（channel:read，router/channel-router.go，controller/channel.go 的 GetAllChannels，分页 p /
+//     page_size，回复 `{success, data:{items, total, page, page_size, type_counts}}`；Key 已被 Omit("key") 与 clearChannelInfo 去掉）。
+//     只保留摘要后的 ID、脱敏名称、渠道类型（已知类型的名称，否则 type_<n>）、状态（1 启用、2 手动停用、3 自动停用）与分组；
+//     base_url、other、other_info、models、model_mapping、settings、header / param override、remark、tag、余额、test_model、
+//     openai_organization 与 channel_info（含停用原因）丢弃。POST /api/channel/:id/key（root + 安全验证）永远不可达。
+//   - routes.read：GET /api/group/（group:read，全部分组名，没有倍率）与 GET /api/channel/models_enabled（channel:read，启用渠道中的
+//     模型名）。
+//   - usage.read / usage.reconcile：GET /api/data/（log:read，全部用户按小时、按模型的聚合，username 丢弃）与 GET /api/log/（log:read，
+//     全部用户的日志，与 self 的投影相同：username、ip、content、other、channel、token_name 等丢弃）。专属后端只服务本租户，全部用户即
+//     本租户的用量。
+//   - pricing.read 与 self 相同（/api/pricing，管理员 PAT 看到管理员可用分组的定价）。
+
+// dedicated 级别的端点。
+const (
+	StatusPath        = "/api/status"
+	ChannelsPath      = "/api/channel/"
+	EnabledModelsPath = "/api/channel/models_enabled"
+	AllGroupsPath     = "/api/group/"
+	DataAllPath       = "/api/data/"
+	LogAllPath        = "/api/log/"
+)
 
 // self 级别的端点。
 const (
@@ -99,10 +132,32 @@ func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgatew
 	if json.Unmarshal(res.Body, &body) != nil || !body.Success || body.Data == nil || body.Data.ID <= 0 || body.Data.Role == nil {
 		return modelgateway.ScopeIdentity{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
 	}
-	return modelgateway.ScopeIdentity{
+	id := modelgateway.ScopeIdentity{
 		ID: strconv.FormatInt(body.Data.ID, 10), Name: modelgateway.CleanLabel(body.Data.Username, maxUsernameLen),
 		Privileged: *body.Data.Role >= roleAdminUser,
-	}, nil
+	}
+	if t.Tier == modelgateway.TierDedicated {
+		id.BackendAddress = serverAddress(ctx, c, t.BaseURL)
+	}
+	return id, nil
+}
+
+// serverAddress reads the address the backend's administrator configured as its public address (GET /api/status,
+// no credential); an unset or unreadable one is empty.
+func serverAddress(ctx context.Context, c *connector.ManagementClient, base *url.URL) string {
+	res, err := c.Do(ctx, base, connector.ManagementRequest{Method: http.MethodGet, Path: StatusPath})
+	if err != nil {
+		return ""
+	}
+	var body struct {
+		Data struct {
+			ServerAddress string `json:"server_address"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(res.Body, &body) != nil {
+		return ""
+	}
+	return modelgateway.CleanLabel(body.Data.ServerAddress, 256)
 }
 
 // VersionHeader 是 New API 在每个回复上报告版本的响应头。
@@ -229,7 +284,12 @@ func (f figures) usage() modelgateway.UsageFigures {
 func readSelfUsage(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendUsage, error) {
 	start, end := dayRange(r)
 	span := url.Values{"start_timestamp": {strconv.FormatInt(start, 10)}, "end_timestamp": {strconv.FormatInt(end, 10)}}
-	dec, version, err := selfGet(ctx, c, t, DataSelfPath, span)
+	dataPath, logPath := DataSelfPath, LogSelfPath
+	if t.Tier == modelgateway.TierDedicated {
+		// the administrator's PAT on a dedicated backend: every user's aggregates and logs (log:read)
+		dataPath, logPath = DataAllPath, LogAllPath
+	}
+	dec, version, err := selfGet(ctx, c, t, dataPath, span)
 	if err != nil {
 		return modelgateway.BackendUsage{}, err
 	}
@@ -290,7 +350,7 @@ func readSelfUsage(ctx context.Context, c *connector.ManagementClient, t modelga
 	if r.TokenName != "" {
 		q.Set("token_name", r.TokenName)
 	}
-	dec, _, err = selfGet(ctx, c, t, LogSelfPath, q)
+	dec, _, err = selfGet(ctx, c, t, logPath, q)
 	if err != nil {
 		return modelgateway.BackendUsage{}, err
 	}
@@ -335,6 +395,9 @@ func readSelfUsage(ctx context.Context, c *connector.ManagementClient, t modelga
 // readRoutes reads the groups the PAT's user may use with their ratios (GET /api/user/self/groups) and the
 // models enabled in those groups (GET /api/user/models).
 func readRoutes(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendRoutes, error) {
+	if t.Tier == modelgateway.TierDedicated {
+		return readAllRoutes(ctx, c, t)
+	}
 	dec, version, err := selfGet(ctx, c, t, GroupsPath, nil)
 	if err != nil {
 		return modelgateway.BackendRoutes{}, err
@@ -463,3 +526,141 @@ func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgate
 	}
 	return out, nil
 }
+
+// readAllRoutes reads every group name (GET /api/group/, no ratios) and the models of the enabled channels
+// (GET /api/channel/models_enabled) with the administrator's PAT.
+func readAllRoutes(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendRoutes, error) {
+	dec, version, err := selfGet(ctx, c, t, AllGroupsPath, nil)
+	if err != nil {
+		return modelgateway.BackendRoutes{}, err
+	}
+	var names []string
+	if err := bad(dec.Decode(&names)); err != nil {
+		return modelgateway.BackendRoutes{}, err
+	}
+	out := modelgateway.BackendRoutes{ReportMeta: c.Meta(version), Groups: []modelgateway.RouteGroup{}, Models: []string{}}
+	slices.Sort(names)
+	for _, n := range slices.Compact(names) {
+		if name := modelgateway.CleanLabel(n, 64); name != "" {
+			out.Groups = append(out.Groups, modelgateway.RouteGroup{Name: name})
+		}
+	}
+	dec, _, err = selfGet(ctx, c, t, EnabledModelsPath, nil)
+	if err != nil {
+		return modelgateway.BackendRoutes{}, err
+	}
+	var models []string
+	if err := bad(dec.Decode(&models)); err != nil {
+		return modelgateway.BackendRoutes{}, err
+	}
+	seen := map[string]bool{}
+	for _, m := range models {
+		name := modelgateway.CleanLabel(m, 256)
+		if name == "" || seen[name] {
+			continue
+		}
+		if len(out.Models) == modelgateway.MaxRouteModels {
+			out.ModelsTruncated = true
+			break
+		}
+		seen[name] = true
+		out.Models = append(out.Models, name)
+	}
+	return out, nil
+}
+
+// channelTypes names the channel types of v1.0.0-rc.44 (constant/channel.go) that matter for model traffic;
+// others are reported as type_<n>.
+var channelTypes = map[int]string{
+	1: "openai", 3: "azure", 4: "ollama", 8: "custom", 14: "anthropic", 15: "baidu", 16: "zhipu", 17: "ali", 20: "openrouter",
+	23: "tencent", 24: "gemini", 25: "moonshot", 26: "zhipu_v4", 27: "perplexity", 33: "aws", 34: "cohere", 35: "minimax",
+	40: "siliconflow", 41: "vertex_ai", 42: "mistral", 43: "deepseek", 45: "volcengine", 48: "xai", 57: "codex",
+	58: "advanced_custom", 59: "sub2api", 60: "new_api", 62: "vllm", 63: "sglang",
+}
+
+func channelType(t int) string {
+	if name, ok := channelTypes[t]; ok {
+		return name
+	}
+	return "type_" + strconv.Itoa(t)
+}
+
+// channelPageSize 与 maxChannelPages：分页读取渠道列表，最多 modelgateway.MaxBackendAccounts 个。
+const (
+	channelPageSize = 100
+	maxChannelPages = modelgateway.MaxBackendAccounts / channelPageSize
+)
+
+// listAccounts reads the backend's channels with the administrator's PAT (accounts.read, channel:read).
+func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendAccounts, error) {
+	out := modelgateway.BackendAccounts{Accounts: []modelgateway.BackendAccount{}}
+	version := ""
+	for page := 1; page <= maxChannelPages; page++ {
+		dec, v, err := selfGet(ctx, c, t, ChannelsPath, url.Values{"p": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(channelPageSize)}})
+		if err != nil {
+			return modelgateway.BackendAccounts{}, err
+		}
+		version = v
+		var p struct {
+			Total int64 `json:"total"`
+			Items []struct {
+				ID     int64  `json:"id"`
+				Type   int    `json:"type"`
+				Status int    `json:"status"`
+				Name   string `json:"name"`
+				Group  string `json:"group"`
+			} `json:"items"`
+		}
+		if err := bad(dec.Decode(&p)); err != nil {
+			return modelgateway.BackendAccounts{}, err
+		}
+		for _, ch := range p.Items {
+			if ch.ID <= 0 {
+				continue
+			}
+			acc := modelgateway.BackendAccount{
+				ID: modelgateway.AccountRef(strconv.FormatInt(ch.ID, 10)), Label: modelgateway.MaskLabel(ch.Name), Provider: channelType(ch.Type),
+				Status: modelgateway.AccountStatusOther,
+			}
+			switch ch.Status {
+			case 1:
+				acc.Status = modelgateway.AccountStatusActive
+			case 2:
+				acc.Status = modelgateway.AccountStatusDisabled
+			case 3:
+				acc.Status = modelgateway.AccountStatusError
+			}
+			for _, g := range strings.Split(ch.Group, ",") {
+				if name := modelgateway.CleanLabel(g, 64); name != "" && !slices.Contains(acc.Groups, name) {
+					acc.Groups = append(acc.Groups, name)
+				}
+			}
+			out.Accounts = append(out.Accounts, acc)
+		}
+		if len(p.Items) == 0 || int64(page*channelPageSize) >= p.Total {
+			out.ReportMeta = c.Meta(version)
+			return out, nil
+		}
+	}
+	out.ReportMeta, out.Truncated = c.Meta(version), true
+	return out, nil
+}
+
+// neverReachable are paths that must never be in the allowlist (tests assert it): revealing a stored inference
+// token or a channel key, writing channels, groups or options.
+var neverReachable = []connector.Endpoint{
+	{Method: http.MethodPost, Path: "/api/token/1/key"},
+	{Method: http.MethodPost, Path: "/api/token/batch/keys"},
+	{Method: http.MethodPost, Path: "/api/channel/1/key"},
+	{Method: http.MethodGet, Path: "/api/channel/1"},
+	{Method: http.MethodPost, Path: ChannelsPath},
+	{Method: http.MethodPut, Path: ChannelsPath},
+	{Method: http.MethodPost, Path: "/api/prefill_group/"},
+	{Method: http.MethodPut, Path: "/api/option/"},
+	{Method: http.MethodGet, Path: "/api/option/"},
+	{Method: http.MethodGet, Path: "/api/user/"},
+	{Method: http.MethodGet, Path: "/api/log/export"},
+}
+
+// NeverReachable 返回永远不可达的管理端点（测试断言它们不在允许列表中）。
+func NeverReachable() []connector.Endpoint { return slices.Clone(neverReachable) }

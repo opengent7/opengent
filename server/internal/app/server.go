@@ -407,7 +407,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 	}
 	logPluginIntegrityFailures(logger, pluginCatalog)
-	modelGateway.WithPluginIntegrityFailures(catalog.IntegrityFailures(pluginCatalog)).WithPluginCatalog(pluginCatalog)
+	modelGateway.WithPluginIntegrityFailures(catalog.IntegrityFailures(pluginCatalog)).WithPluginCatalog(pluginCatalog).
+		WithBundledBackends(cfg.ModelGateway.BundledSub2APIURLs)
 	lc, err := buildLifecycle(cfg, db, ca, rec, instanceConfig, instanceTunnels.BootstrapEnv, logger)
 	if err != nil {
 		return nil, err

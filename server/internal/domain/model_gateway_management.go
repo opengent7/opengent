@@ -1,8 +1,11 @@
 package domain
 
 import (
+	"net"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -41,17 +44,21 @@ const (
 
 // 管理读取（内部端点的 op 与审计参数中的 capability）。GatewayManageScopeProbe 不是能力：它是保存管理凭据后的级别探测（PR E.3）。
 const (
-	GatewayManageQuotaRead   = "quota.read"
-	GatewayManageUsageRead   = "usage.read"
-	GatewayManagePricingRead = "pricing.read"
-	GatewayManageRoutesRead  = "routes.read"
-	GatewayManageScopeProbe  = "scope.probe"
+	GatewayManageQuotaRead    = "quota.read"
+	GatewayManageUsageRead    = "usage.read"
+	GatewayManagePricingRead  = "pricing.read"
+	GatewayManageRoutesRead   = "routes.read"
+	GatewayManageAccountsRead = "accounts.read"
+	GatewayManageScopeProbe   = "scope.probe"
+	// GatewayManageUsageReconcile 不是内部端点的 op：按请求对账的明细随 usage.read 一起读取（能力名）。
+	GatewayManageUsageReconcile = "usage.reconcile"
 )
 
 // ValidGatewayManageOp 判定内部端点 op 的取值。
 func ValidGatewayManageOp(op string) bool {
 	switch op {
-	case GatewayManageQuotaRead, GatewayManageUsageRead, GatewayManagePricingRead, GatewayManageRoutesRead, GatewayManageScopeProbe:
+	case GatewayManageQuotaRead, GatewayManageUsageRead, GatewayManagePricingRead, GatewayManageRoutesRead, GatewayManageAccountsRead,
+		GatewayManageScopeProbe:
 		return true
 	}
 	return false
@@ -78,6 +85,14 @@ const (
 	GatewayManagementProbePrivileged = "privileged_credential"
 	// GatewayManagementProbeUnavailable：控制面无法经 Gateway 探测（部署未开启模型网关或 Gateway 不可达）。
 	GatewayManagementProbeUnavailable = "unavailable"
+	// GatewayManagementProbeNotPrivileged：dedicated 级别的凭据不是后端的全局管理凭据（New API 普通用户的 PAT）。
+	GatewayManagementProbeNotPrivileged = "not_privileged"
+	// GatewayManagementProbeSharedBackend：dedicated 级别的跨租户唯一性检查发现其他租户的连接指向同一后端（管理 / 推理地址的主机或
+	// 后端报告的对外地址相同）。只给出是否冲突，不给出是哪个租户。
+	GatewayManagementProbeSharedBackend = "shared_backend"
+	// GatewayManagementProbeBundledBackend：连接指向平台自带的 Sub2API（部署配置 model_gateway.bundled_sub2api_urls）：租户连接只到
+	// inference 级别（产品决定 165）。
+	GatewayManagementProbeBundledBackend = "bundled_backend"
 )
 
 // ValidGatewayManagementScope 判定管理级别的取值。
@@ -95,17 +110,28 @@ type ManagementScopeInput struct {
 	// HasManagement 表示连接有管理连接（管理地址与凭据）；ScopeRef 是 external_scope_ref。
 	HasManagement bool
 	ScopeRef      string
+	// ScopeRefRequired 表示插件的 dedicated 级别需要 external_scope_ref（DedicatedScopeRefRequired）。
+	ScopeRefRequired bool
 }
 
-// ValidateManagementScope 校验连接的管理级别：none 总是允许；dedicated 在平台开关、租户确认与唯一性检查（plan §6.1.1 PR 5）实现之前
-// 一律拒绝；self 要求外部连接、插件提供 self 级别、有管理连接，并给出 external_scope_ref（后端用户的 ID 或用户名，探测时比对）。
+// ValidateManagementScope 校验连接的管理级别：none 总是允许；self 要求外部连接、插件提供 self 级别、有管理连接，并给出
+// external_scope_ref（后端用户的 ID 或用户名，探测时比对）；dedicated 要求外部连接、插件提供 dedicated 级别与管理连接，Sub2API 另要求
+// external_scope_ref 是连接分组的数字 ID（DedicatedScopeRefRequired）。dedicated 的平台开关、租户确认与唯一性检查由调用方另行校验
+// （需要数据库与部署配置）。
 func ValidateManagementScope(in ManagementScopeInput) error {
 	switch in.Scope {
 	case GatewayManagementScopeNone:
 		return nil
 	case GatewayManagementScopeDedicated:
-		return gatewayErr("management_scope", "dedicated is not available yet: it needs the platform's per-plugin switch, the tenant's "+
-			"attestation that the backend serves this tenant only and the uniqueness check")
+		switch {
+		case !in.External || !slices.Contains(in.OfferedTiers, GatewayTierDedicated):
+			return gatewayErr("management_scope", "dedicated is not offered by this plugin")
+		case !in.HasManagement:
+			return gatewayErr("management_scope", "dedicated needs a management connection (management_base_url and management_api_key)")
+		case in.ScopeRefRequired && !positiveDecimal(in.ScopeRef):
+			return gatewayErr("external_scope_ref", "is required for the dedicated management scope (the ID of the connection's group on the backend)")
+		}
+		return nil
 	case GatewayManagementScopeSelf:
 	default:
 		return gatewayErr("management_scope", "must be none, self or dedicated")
@@ -119,6 +145,97 @@ func ValidateManagementScope(in ManagementScopeInput) error {
 		return gatewayErr("external_scope_ref", "is required for the self management scope (the backend user's ID or username)")
 	}
 	return nil
+}
+
+func positiveDecimal(s string) bool {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == s
+}
+
+// DedicatedScopeRefRequired 判定插件的 dedicated 级别是否需要 external_scope_ref（Sub2API：读取都限定在连接的分组上）。
+func DedicatedScopeRefRequired(pluginKey string) bool { return pluginKey == GatewayPluginSub2API }
+
+// ValidDedicatedAttestation 判定租户管理员的确认：输入的连接名与连接名逐字相同（去掉首尾空白）。
+func ValidDedicatedAttestation(attestation, name string) bool {
+	a := strings.TrimSpace(attestation)
+	return a != "" && a == strings.TrimSpace(name)
+}
+
+// DedicatedProbeResult 是 dedicated 级别读到后端身份后的探测结果：凭据必须是全局管理凭据（否则 not_privileged）；需要分组的后端
+// （scopeRef 不为空）身份须与之相同（identity_mismatch）；连接指向平台自带的 Sub2API 为 bundled_backend；跨租户唯一性检查冲突为
+// shared_backend；否则 ok。
+func DedicatedProbeResult(privileged bool, id, scopeRef string, bundled, shared bool) string {
+	switch {
+	case !privileged:
+		return GatewayManagementProbeNotPrivileged
+	case scopeRef != "" && id != scopeRef:
+		return GatewayManagementProbeIdentityMismatch
+	case bundled:
+		return GatewayManagementProbeBundledBackend
+	case shared:
+		return GatewayManagementProbeSharedBackend
+	}
+	return GatewayManagementProbeOK
+}
+
+// ManagementScopeState 是计算连接有效管理级别的输入：申请的级别与最近一次探测结果之外，dedicated 还要求平台对该插件打开"允许专属管理"
+// （DedicatedAllowed）、租户管理员已确认（Attested）且连接不指向平台自带的 Sub2API（Bundled，只有控制面知道部署配置）。
+type ManagementScopeState struct {
+	Scope, Result              string
+	DedicatedAllowed, Attested bool
+	Bundled                    bool
+}
+
+// Effective 是连接当前具备的管理级别：self / dedicated 或空（只有 inference）。dedicated 的隔离条件不满足时为空——全局凭据不能降级当作
+// self 使用。
+func (s ManagementScopeState) Effective() string {
+	c := ConfirmedManagementScope(s.Scope, s.Result)
+	if c == GatewayManagementScopeDedicated && (!s.DedicatedAllowed || !s.Attested || s.Bundled) {
+		return ""
+	}
+	return c
+}
+
+var hostKeyRE = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*)://(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)(?::([0-9]*))?`)
+
+// BackendHostKey 归一后端地址的主机（跨租户唯一性检查的比较键）：`主机:端口`，主机小写、去掉末尾的点，没有端口时按协议取 443 / 80；
+// 不是 `协议://主机` 形式或主机为空时返回空串。与迁移中的 SQL 函数 og_backend_host_key 逐字相同（生成列 inference_host_key /
+// management_host_key 用它），集成测试比对两者。DNS 别名、不同端口或 IP 与域名并存时得到不同的键：唯一性检查是尽力而为。
+func BackendHostKey(raw string) string {
+	m := hostKeyRE.FindStringSubmatch(raw)
+	if m == nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimRight(m[2], "."))
+	if host == "" {
+		return ""
+	}
+	port := m[3]
+	if port == "" {
+		port = "80"
+		if strings.EqualFold(m[1], "https") {
+			port = "443"
+		}
+	}
+	return host + ":" + port
+}
+
+// BackendIdentityKey 是后端报告的对外地址（New API server_address、Sub2API api_base_url）的比较键：同 BackendHostKey，但回环地址、
+// localhost 与未设置的默认值不能标识后端，返回空串。
+func BackendIdentityKey(address string) string {
+	key := BackendHostKey(address)
+	if key == "" {
+		return ""
+	}
+	host := key[:strings.LastIndex(key, ":")]
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return ""
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return ""
+	}
+	return key
 }
 
 // ManagementProbeResult 是一次成功读取到后端身份后的探测结果：特权用户（管理员 / root）的凭据为 privileged_credential；身份的 ID
@@ -256,14 +373,14 @@ func EffectiveConnectionCapabilities(in ConnectionCapabilityInput, dataPlane, ma
 	return out
 }
 
-// ExternalAvailableTiers 是连接具备的管理级别：外部连接总有推理凭据（inference）；连接已确认的管理级别（ConfirmedManagementScope）
+// ExternalAvailableTiers 是连接具备的管理级别：外部连接总有推理凭据（inference）；连接当前具备的管理级别（ManagementScopeState.Effective）
 // 另加该级别——dedicated 包含 self（全局凭据能读一个用户能读的一切）。自有内核没有外部管理级别。
-func ExternalAvailableTiers(external bool, scope, result string) []string {
+func ExternalAvailableTiers(external bool, effective string) []string {
 	if !external {
 		return nil
 	}
 	tiers := []string{GatewayTierInference}
-	switch ConfirmedManagementScope(scope, result) {
+	switch effective {
 	case GatewayManagementScopeSelf:
 		tiers = append(tiers, GatewayTierSelf)
 	case GatewayManagementScopeDedicated:

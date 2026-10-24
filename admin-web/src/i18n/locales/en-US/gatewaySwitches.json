@@ -53,5 +53,14 @@
     "up": "Round up",
     "down": "Round down",
     "help": "Which level to send when the upstream model doesn't accept the client's reasoning effort and two levels are equally near. Only affects conversion done by OpenGent."
+  },
+  "dedicated": {
+    "label": "Allow dedicated management",
+    "help": "Lets external connections of this plugin use the dedicated-backend level (the backend's global management credential). Tenant admins must still confirm that the backend serves their tenant only, and the platform checks that no other tenant's connection points at the same backend. Off by default. {count, plural, =0 {No connection requests this level now.} one {# connection requests this level now.} other {# connections request this level now.}}",
+    "toastOn": "Allowed dedicated management for {name}",
+    "toastOff": "Turned off dedicated management for {name}",
+    "confirmTitle": "Turn off dedicated management for {name}?",
+    "confirmDescription": "{count, plural, =0 {No connection requests the dedicated level now.} one {# connection loses the dedicated level from the next request: reads return \"isolation required\" and the Gateway no longer uses its global management credential; the setting is kept and comes back when this is turned on again.} other {# connections lose the dedicated level from the next request: reads return \"isolation required\" and the Gateway no longer uses their global management credentials; the settings are kept and come back when this is turned on again.}}",
+    "confirmLabel": "Turn off"
   }
 }

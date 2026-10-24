@@ -263,7 +263,9 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 			Active:   p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == "",
 			Protocol: probeProtocol(p),
 			// the management tier the connection has (a confirmed scope) and the one it asks for (for the scope probe)
-			ManagementScope: domain.ConfirmedManagementScope(p.ManagementScope, p.ManagementResult),
+			ManagementScope: domain.ManagementScopeState{
+				Scope: p.ManagementScope, Result: p.ManagementResult, DedicatedAllowed: p.DedicatedAllowed, Attested: p.DedicatedAttested,
+			}.Effective(),
 		}
 		if p.ManagementScope != domain.GatewayManagementScopeNone {
 			out.RequestedManagementScope = p.ManagementScope

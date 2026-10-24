@@ -26,6 +26,7 @@ import {
 } from "~/features/model-gateway/components/PluginDetails";
 import { platformGatewayPluginsQuery, platformKeys } from "~/features/platform/api";
 import {
+  PluginDedicatedManagementField,
   PluginIntegrityAlert,
   PluginTenantDefaultField,
 } from "~/features/platform/components/PluginSwitches";
@@ -128,6 +129,7 @@ function PlatformPluginCard({ plugin }: { plugin: PlatformPlugin }) {
           name={name}
         />
         <PluginTenantDefaultField plugin={plugin} name={name} />
+        <PluginDedicatedManagementField plugin={plugin} name={name} />
         <PluginDetails
           pluginKey={plugin.plugin_key}
           manifest={plugin.manifest}

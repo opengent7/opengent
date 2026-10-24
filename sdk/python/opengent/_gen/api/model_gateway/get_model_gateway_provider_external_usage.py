@@ -138,7 +138,12 @@ def sync_detailed(
     100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与
     OpenGent
     尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
-    `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+    `request_id` / `token_name` 筛选请求明细。连接具备 `dedicated` 级别时：New API 改读全部用户的聚合与日志（`GET /api/data/`、
+    `GET /api/log/`，管理员 PAT 的 `log:read`）；Sub2API 另用 Admin API Key 读连接分组最近 100 条管理员用量作为请求明细（请求 ID 去掉
+    `client:` 前缀后与 `backend_trace_id` 相同，`total_cost` / `actual_cost` 分列为 `costs`，失败时
+    `requests_error_class`，不影响用量）；
+    CLIProxyAPI（只有 dedicated）只有按凭据的成功 / 失败请求数（`unit: requests`、`period: since_restart`）。日期范围 `from` /
+    `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
     `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
     结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 
@@ -194,7 +199,12 @@ def sync(
     100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与
     OpenGent
     尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
-    `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+    `request_id` / `token_name` 筛选请求明细。连接具备 `dedicated` 级别时：New API 改读全部用户的聚合与日志（`GET /api/data/`、
+    `GET /api/log/`，管理员 PAT 的 `log:read`）；Sub2API 另用 Admin API Key 读连接分组最近 100 条管理员用量作为请求明细（请求 ID 去掉
+    `client:` 前缀后与 `backend_trace_id` 相同，`total_cost` / `actual_cost` 分列为 `costs`，失败时
+    `requests_error_class`，不影响用量）；
+    CLIProxyAPI（只有 dedicated）只有按凭据的成功 / 失败请求数（`unit: requests`、`period: since_restart`）。日期范围 `from` /
+    `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
     `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
     结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 
@@ -245,7 +255,12 @@ async def asyncio_detailed(
     100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与
     OpenGent
     尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
-    `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+    `request_id` / `token_name` 筛选请求明细。连接具备 `dedicated` 级别时：New API 改读全部用户的聚合与日志（`GET /api/data/`、
+    `GET /api/log/`，管理员 PAT 的 `log:read`）；Sub2API 另用 Admin API Key 读连接分组最近 100 条管理员用量作为请求明细（请求 ID 去掉
+    `client:` 前缀后与 `backend_trace_id` 相同，`total_cost` / `actual_cost` 分列为 `costs`，失败时
+    `requests_error_class`，不影响用量）；
+    CLIProxyAPI（只有 dedicated）只有按凭据的成功 / 失败请求数（`unit: requests`、`period: since_restart`）。日期范围 `from` /
+    `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
     `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
     结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 
@@ -301,7 +316,12 @@ async def asyncio(
     100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与
     OpenGent
     尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
-    `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+    `request_id` / `token_name` 筛选请求明细。连接具备 `dedicated` 级别时：New API 改读全部用户的聚合与日志（`GET /api/data/`、
+    `GET /api/log/`，管理员 PAT 的 `log:read`）；Sub2API 另用 Admin API Key 读连接分组最近 100 条管理员用量作为请求明细（请求 ID 去掉
+    `client:` 前缀后与 `backend_trace_id` 相同，`total_cost` / `actual_cost` 分列为 `costs`，失败时
+    `requests_error_class`，不影响用量）；
+    CLIProxyAPI（只有 dedicated）只有按凭据的成功 / 失败请求数（`unit: requests`、`period: since_restart`）。日期范围 `from` /
+    `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
     `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
     结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
 

@@ -21,8 +21,8 @@
 //     事件（Responses 为 response.failed）结束，connector 报 upstream_stream，Host 不再切换。
 //   - 管理面 /api/v1/admin/*（admin JWT 或 Admin API Key，x-api-key）与推理 Key 分开。管理能力按统一词表与级别声明
 //     （CapabilityTiers，plan §6.1.1）：已实现的是 inference 级别——推理 Key 读 /v1/usage（额度、订阅窗口、余额、用量）与
-//     /v1/sub2api/billing（倍率），见 management.go；dedicated 级别（账户、分组、按请求对账）仍是 unsupported，connector
-//     也不接收管理凭据。
+//     /v1/sub2api/billing（倍率），与 dedicated 级别——Admin API Key 读连接分组的账户、分组与管理员用量（按请求对账），只在
+//     连接满足专属后端的隔离条件时由 Host 交给这些读取，见 management.go。
 //
 // 部署前提与正文日志结论见 plan §2.4：Sub2API 0.2.16 在上游错误路径无条件把上游错误正文（前 1000 字节）写入错误级
 // 日志，并经 ops 系统日志落到它自己的 PostgreSQL，没有配置项可以关闭；产品负责人 2026-10-22 接受这一已知情况，
@@ -41,7 +41,7 @@ import (
 const PluginKey = "sub2api"
 
 // Version 是 connector 的版本。
-const Version = "1.1.0"
+const Version = "1.2.0"
 
 // BackendVersion 是已验证的 Sub2API 版本（plan §2.1：tag 0.2.16 = 01842576b3d5，镜像
 // weishaw/sub2api:0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c）。
@@ -68,18 +68,20 @@ func Backend() connector.Backend {
 		AuthHeader: native.HeaderAuthorization,
 		// CompatibilityRef 是模型网关插件目录（modelgateway/catalog）中的兼容性记录：锁定的后端版本、已验证能力与已知情况。
 		CompatibilityRef: "compatibility/sub2api.json",
-		// inference 级别的三项读取（推理 Key 读 /v1/usage 与 /v1/sub2api/billing）已实现并验收；dedicated 级别尚未实现。
+		// inference 级别的三项读取（推理 Key 读 /v1/usage 与 /v1/sub2api/billing）与 dedicated 级别的三项读取（Admin API Key 读
+		// 连接分组的账户、分组与管理员用量）已实现并验收；路由写入暂缓。
 		Capabilities: []string{
 			modelgateway.CapabilityModels, modelgateway.CapabilityQuotaRead, modelgateway.CapabilityUsageRead,
-			modelgateway.CapabilityPricingRead,
+			modelgateway.CapabilityPricingRead, modelgateway.CapabilityUsageReconcile, modelgateway.CapabilityAccountsRead,
+			modelgateway.CapabilityRoutesRead,
 		},
-		OptionalCapabilities: []string{
-			modelgateway.CapabilityUsageReconcile, modelgateway.CapabilityAccountsRead, modelgateway.CapabilityRoutesRead,
-			modelgateway.CapabilityRoutesWrite,
+		OptionalCapabilities: []string{modelgateway.CapabilityRoutesWrite},
+		CapabilityTiers:      CapabilityTiers,
+		ManagementEndpoints:  ManagementEndpoints,
+		Management: connector.ManagementOps{
+			Quota: readQuota, Usage: readUsage, Pricing: readPricing, ProbeScope: probeScope, Accounts: listAccounts,
+			Routes: readRoutes, Requests: readRequests,
 		},
-		CapabilityTiers:     CapabilityTiers,
-		ManagementEndpoints: ManagementEndpoints,
-		Management:          connector.ManagementOps{Quota: readQuota, Usage: readUsage, Pricing: readPricing},
 		// TraceHeader 是 Sub2API 的请求 ID（响应头 X-Client-Request-ID），供之后按请求对账（dedicated 级别的管理员用量）。
 		TraceHeader: "X-Client-Request-ID",
 	}

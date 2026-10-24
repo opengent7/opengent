@@ -128,6 +128,17 @@ func envOr(name, def string) string {
 // and an inference key bound to the group (test preparation only: the connector never uses the admin API).
 func smokeSetup(ctx context.Context, t *testing.T, base, upstreamURL, upstreamKey string) string {
 	t.Helper()
+	return smokeSetupFull(ctx, t, base, upstreamURL, upstreamKey).key
+}
+
+// smokeEnv is what the smoke setup created: the inference key, its group, and the admin's session token.
+type smokeEnv struct {
+	key, group, token string
+}
+
+// smokeSetupFull is smokeSetup returning the group and the admin's session token as well.
+func smokeSetupFull(ctx context.Context, t *testing.T, base, upstreamURL, upstreamKey string) smokeEnv {
+	t.Helper()
 	var token string
 	api := func(method, p string, in any) map[string]any {
 		t.Helper()
@@ -174,5 +185,5 @@ func smokeSetup(ctx context.Context, t *testing.T, base, upstreamURL, upstreamKe
 	if key == "" {
 		t.Fatalf("no key in %v", k)
 	}
-	return key
+	return smokeEnv{key: key, group: fmt.Sprint(gid), token: token}
 }

@@ -19,6 +19,7 @@
     "usage.read",
     "usage.reconcile",
     "pricing.read",
+    "accounts.read",
     "routes.read"
   ],
   "known_issues": [

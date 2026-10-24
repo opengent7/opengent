@@ -30,6 +30,7 @@ type ModelGatewayService interface {
 	ExternalUsage(ctx context.Context, id string, from, to *time.Time, f service.ExternalUsageFilter) (gateway.ManagementResult, error)
 	ExternalPricing(ctx context.Context, id string) (gateway.ManagementResult, error)
 	ExternalRoutes(ctx context.Context, id string) (gateway.ManagementResult, error)
+	ExternalAccounts(ctx context.Context, id string) (gateway.ManagementResult, error)
 	CheckManagement(ctx context.Context, id string) (*service.GatewayProvider, error)
 	ListAccounts(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[*service.GatewayAccount], error)
 	GetAccount(ctx context.Context, providerID, id string) (*service.GatewayAccount, error)
@@ -92,7 +93,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
 		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
-		ManagementScope: strPtr(b.ManagementScope),
+		ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
 	})
 	if err != nil {
 		return nil, err
@@ -121,7 +122,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
 		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
-		ManagementScope: strPtr(b.ManagementScope),
+		ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
 	})
 	if err != nil {
 		return nil, err
@@ -383,6 +384,7 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		ManagementScope:    gen.ModelGatewayManagementScope(p.ManagementScope),
 		ManagementIdentity: p.ManagementIdentity, ManagementResult: probeResult(p.ManagementResult),
 		ManagementCheckedAt: utcPtr(p.ManagementCheckedAt),
+		DedicatedAttestedAt: utcPtr(p.DedicatedAttestedAt), DedicatedAttestedBy: optStr(p.DedicatedAttestedBy.String),
 	}
 }
 
@@ -572,7 +574,10 @@ func (a *API) GetModelGatewayProviderExternalUsage(ctx context.Context, req gen.
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ModelGatewayExternalUsage{Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC()}
+	out := gen.ModelGatewayExternalUsage{
+		Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC(),
+		RequestsErrorClass: managementErrorClass(res.RequestsErrorClass),
+	}
 	if res.Usage != nil {
 		if out.Usage, err = remarshal[gen.ModelGatewayBackendUsage](res.Usage); err != nil {
 			return nil, err
@@ -609,4 +614,19 @@ func (a *API) GetModelGatewayProviderExternalRoutes(ctx context.Context, req gen
 		}
 	}
 	return gen.GetModelGatewayProviderExternalRoutes200JSONResponse(out), nil
+}
+
+// GetModelGatewayProviderExternalAccounts 经 Gateway 读取后端的上游账户（dedicated）。
+func (a *API) GetModelGatewayProviderExternalAccounts(ctx context.Context, req gen.GetModelGatewayProviderExternalAccountsRequestObject) (gen.GetModelGatewayProviderExternalAccountsResponseObject, error) {
+	res, err := a.ModelGateway.ExternalAccounts(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ModelGatewayExternalAccounts{Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC()}
+	if res.Accounts != nil {
+		if out.Accounts, err = remarshal[gen.ModelGatewayBackendAccounts](res.Accounts); err != nil {
+			return nil, err
+		}
+	}
+	return gen.GetModelGatewayProviderExternalAccounts200JSONResponse(out), nil
 }

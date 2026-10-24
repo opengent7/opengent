@@ -18,6 +18,7 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import {
+  type AccountQuota,
   type BackendCost,
   type ExternalPricing,
   type ExternalQuota,
@@ -256,6 +257,14 @@ function QuotaView({ result }: { result: ExternalQuota }) {
   const { t } = useTranslation("modelGateway");
   const q = result.quota;
   if (!q) return null;
+  if (q.scope === "accounts") {
+    return (
+      <div className="flex flex-col gap-2" data-testid="external-quota">
+        <AccountQuotas accounts={q.accounts ?? []} truncated={q.accounts_truncated ?? false} />
+        <Meta report={q} />
+      </div>
+    );
+  }
   const unit = t(`external.units.${q.unit}`);
   const amount = (v?: string) => (v ? `${v} ${unit}` : "—");
   const rows: [string, ReactNode][] = [
@@ -306,6 +315,50 @@ function QuotaView({ result }: { result: ExternalQuota }) {
   );
 }
 
+/** 各上游账户的额度水位（CLIProxyAPI，dedicated）：脱敏标签、供应商与上游响应头的原始水位（名称 = 值），按模型的另列。 */
+function AccountQuotas({ accounts, truncated }: { accounts: AccountQuota[]; truncated: boolean }) {
+  const { t } = useTranslation("modelGateway");
+  const signals = (list: { name: string; value: string }[]) =>
+    list.map((x) => `${x.name}=${x.value}`).join(t("listSeparator"));
+  return (
+    <div className="flex flex-col gap-2" data-testid="external-account-quotas">
+      <p className="text-xs font-medium">{t("external.quota.accountsTitle")}</p>
+      {accounts.length === 0 ? (
+        <p className="text-muted-foreground">{t("external.quota.noAccounts")}</p>
+      ) : (
+        <Table aria-label={t("external.quota.accountsTitle")}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("external.quota.account")}</TableHead>
+              <TableHead>{t("external.quota.provider")}</TableHead>
+              <TableHead>{t("external.quota.signals")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {accounts.map((a) => (
+              <TableRow key={a.account_id}>
+                <TableCell className="font-mono text-xs">{a.label || "—"}</TableCell>
+                <TableCell>{a.provider || "—"}</TableCell>
+                <TableCell className="font-mono text-xs break-all">
+                  {signals(a.signals) || "—"}
+                  {(a.models ?? []).map((m) => (
+                    <span key={m.model} className="block">
+                      {m.model}: {signals(m.signals)}
+                    </span>
+                  ))}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {truncated ? (
+        <p className="text-xs text-muted-foreground">{t("external.quota.accountsTruncated")}</p>
+      ) : null}
+    </div>
+  );
+}
+
 function costText(
   costs: BackendCost[] | undefined,
   unit: string,
@@ -333,14 +386,21 @@ function UsageView({ result, requestId, onFilter, reconcile }: UsageViewProps) {
       <Rows
         rows={u.totals.map((x) => [
           t(`external.usage.periods.${x.period}`),
-          t("external.usage.figures", {
-            requests: formatNumber(x.requests),
-            tokens: formatNumber(x.total_tokens),
-            cost: costText(x.costs, unit, tt),
-          }),
+          u.request_counts_only
+            ? t("external.usage.requestCounts", {
+                requests: formatNumber(x.requests),
+                failed: formatNumber(x.failed_requests ?? 0),
+              })
+            : t("external.usage.figures", {
+                requests: formatNumber(x.requests),
+                tokens: formatNumber(x.total_tokens),
+                cost: costText(x.costs, unit, tt),
+              }),
         ])}
       />
-      {u.models.length > 0 ? (
+      {u.request_counts_only ? (
+        <p className="text-xs text-muted-foreground">{t("external.usage.requestCountsOnly")}</p>
+      ) : u.models.length > 0 ? (
         <div className="flex flex-col gap-1">
           <p className="text-xs text-muted-foreground">
             {t("external.usage.models", { from: u.from, to: u.to })}
@@ -371,6 +431,13 @@ function UsageView({ result, requestId, onFilter, reconcile }: UsageViewProps) {
           onFilter={onFilter}
         />
       ) : null}
+      {result.requests_error_class ? (
+        <p className="text-xs text-destructive" role="status">
+          {t("external.requests.error", {
+            reason: t(`external.classes.${result.requests_error_class}`),
+          })}
+        </p>
+      ) : null}
       <Meta report={u} />
     </div>
   );
@@ -384,7 +451,10 @@ type RequestsViewProps = {
   onFilter: (requestId: string) => void;
 };
 
-/** 后端日志中的最近请求（usage.reconcile）：只有请求 ID、时间、模型、分组、Token、扣除额度、耗时与是否流式；可按请求 ID 筛选。 */
+/**
+ * 后端日志中的最近请求（usage.reconcile）：只有请求 ID、时间、模型、分组、Token、扣除额度或按口径分列的费用、耗时与是否流式（Sub2API
+ * 另有缓存 Token 与服务该请求的账户摘要）；可按请求 ID 筛选。
+ */
 function RequestsView({ requests, truncated, unit, requestId, onFilter }: RequestsViewProps) {
   const { t } = useTranslation("modelGateway");
   const [draft, setDraft] = useState(requestId);
@@ -450,19 +520,38 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
                     input: formatNumber(r.prompt_tokens),
                     output: formatNumber(r.completion_tokens),
                   })}
+                  {r.cache_read_tokens || r.cache_write_tokens ? (
+                    <span className="block text-xs text-muted-foreground">
+                      {t("external.requests.cache", {
+                        read: formatNumber(r.cache_read_tokens ?? 0),
+                        write: formatNumber(r.cache_write_tokens ?? 0),
+                      })}
+                    </span>
+                  ) : null}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {r.quota ? `${r.quota} ${unit}` : "—"}
+                  {r.costs?.length
+                    ? costText(r.costs, unit, (b) => t(`external.costBasis.${b}`))
+                    : r.quota
+                      ? `${r.quota} ${unit}`
+                      : "—"}
+                  {r.account_id ? (
+                    <span className="block font-mono text-xs text-muted-foreground">
+                      {t("external.requests.account", { id: r.account_id })}
+                    </span>
+                  ) : null}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {t(
-                    r.is_stream
-                      ? "external.requests.useTimeStream"
-                      : "external.requests.useTimeValue",
-                    {
-                      n: r.use_time_seconds,
-                    },
-                  )}
+                  {r.duration_ms
+                    ? t("external.requests.durationValue", { n: formatNumber(r.duration_ms) })
+                    : t(
+                        r.is_stream
+                          ? "external.requests.useTimeStream"
+                          : "external.requests.useTimeValue",
+                        {
+                          n: r.use_time_seconds,
+                        },
+                      )}
                 </TableCell>
               </TableRow>
             ))}
@@ -557,7 +646,13 @@ function RoutesView({ result }: { result: ExternalRoutes }) {
         <Rows
           rows={r.groups.map((g) => [
             g.name,
-            g.auto ? t("external.routes.auto") : g.ratio ? `× ${g.ratio}` : "—",
+            [
+              g.auto ? t("external.routes.auto") : g.ratio ? `× ${g.ratio}` : "—",
+              g.platform ? t("external.routes.platform", { platform: g.platform }) : null,
+              g.status ? t("external.routes.status", { status: g.status }) : null,
+            ]
+              .filter(Boolean)
+              .join(t("listSeparator")),
           ])}
         />
       ) : (

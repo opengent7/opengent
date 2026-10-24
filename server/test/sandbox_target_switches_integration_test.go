@@ -162,7 +162,9 @@ func TestSandboxTargetSettingsAPI(t *testing.T) {
 		}
 		return c.do(http.MethodPost, "/targets", map[string]any{"name": name, "type": "sandbox", "sandbox": sb}, bearer(w.adminA), h)
 	}
-	settingsOf := func(r response) map[string]any { return r.body["sandbox"].(map[string]any)["settings"].(map[string]any) }
+	settingsOf := func(r response) map[string]any {
+		return r.body["sandbox"].(map[string]any)["settings"].(map[string]any)
+	}
 
 	r := create("defaults", nil)
 	expect(t, r, http.StatusCreated, "")

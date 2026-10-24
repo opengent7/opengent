@@ -874,6 +874,9 @@ type Querier interface {
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
 	// 目录条目是否被路由组草稿成员或当前发布版本引用（删除条目前检查）。
 	ModelCatalogEntryInUse(ctx context.Context, arg ModelCatalogEntryInUseParams) (bool, error)
+	// 跨租户唯一性检查（PR E.5，平台作用域、只读事务）：其他租户是否有连接的推理地址、管理地址的主机或后端报告的对外地址落在给定的比较键中。
+	// 只返回是否冲突，不返回是哪个租户或哪个连接。
+	ModelGatewayBackendSharedAcrossTenants(ctx context.Context, arg ModelGatewayBackendSharedAcrossTenantsParams) (bool, error)
 	// 连接是否被路由组草稿成员或当前发布版本引用（删除连接、修改外部连接身份前检查，§5.2）。
 	ModelGatewayProviderInUse(ctx context.Context, arg ModelGatewayProviderInUseParams) (bool, error)
 	// 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
@@ -927,6 +930,7 @@ type Querier interface {
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
 	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error
 	// 写入一次级别探测的结果（不改 updated_at：这是状态，不是配置修改）。快照之后连接的级别、引用、管理地址或凭据变了则不写（0 行）。
+	// management_backend_key 是 dedicated 级别时后端报告的对外地址的比较键（其他级别为空）。
 	RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error)
 	// 记录一次同步尝试。models 为空（失败）时保留上一次成功读取的模型列表与时间。
 	RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error)
@@ -1020,13 +1024,17 @@ type Querier interface {
 	// 三级配额的管理（M1b 任务 G3）。
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)
+	// 超级管理员按插件允许 / 禁止专属后端级别的管理（PR E.5，默认禁止）。
+	SetModelGatewayPluginDedicatedManagement(ctx context.Context, arg SetModelGatewayPluginDedicatedManagementParams) (ModelGatewayPlugin, error)
 	SetModelGatewayPluginPlatformStatus(ctx context.Context, arg SetModelGatewayPluginPlatformStatusParams) (ModelGatewayPlugin, error)
 	// 租户没有设置过时插件的状态（第 91 项，超级管理员）；已设置过的租户不受影响。
 	SetModelGatewayPluginTenantDefault(ctx context.Context, arg SetModelGatewayPluginTenantDefaultParams) (ModelGatewayPlugin, error)
+	// 租户管理员对 dedicated 级别的确认（PR E.5）：确认人与时间；离开 dedicated 时两者都清空。
+	SetModelGatewayProviderDedicatedAttestation(ctx context.Context, arg SetModelGatewayProviderDedicatedAttestationParams) (ModelGatewayProvider, error)
 	// 连接对推理强度取舍方向的覆盖（inherit / up / down）。
 	SetModelGatewayProviderEffortRounding(ctx context.Context, arg SetModelGatewayProviderEffortRoundingParams) (ModelGatewayProvider, error)
 	// 连接的管理级别（plan §6.1.1，PR E.3）与探测状态：修改级别、管理凭据、管理地址或隔离范围引用时与连接的其他字段在同一事务中写入，
-	// 探测状态复位（pending 或空），身份清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
+	// 探测状态复位（pending 或空），身份与后端报告的对外地址清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
 	SetModelGatewayProviderManagementScope(ctx context.Context, arg SetModelGatewayProviderManagementScopeParams) (ModelGatewayProvider, error)
 	// 模型同步的两个开关（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
 	SetModelGatewayProviderSyncOptions(ctx context.Context, arg SetModelGatewayProviderSyncOptionsParams) (ModelGatewayProvider, error)

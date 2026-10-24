@@ -50,10 +50,10 @@ RETURNING *;
 
 -- name: SetModelGatewayProviderManagementScope :one
 -- 连接的管理级别（plan §6.1.1，PR E.3）与探测状态：修改级别、管理凭据、管理地址或隔离范围引用时与连接的其他字段在同一事务中写入，
--- 探测状态复位（pending 或空），身份清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
+-- 探测状态复位（pending 或空），身份与后端报告的对外地址清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
 UPDATE model_gateway_providers
 SET management_scope = sqlc.arg('management_scope'), management_identity = '', management_result = sqlc.arg('management_result'),
-    management_checked_at = NULL, updated_at = now()
+    management_checked_at = NULL, management_backend_key = '', updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
@@ -61,21 +61,39 @@ RETURNING *;
 -- 探测开始前的快照：级别、隔离范围引用、管理地址与管理凭据（ID 与最近一次轮换的时间）。RecordModelGatewayManagementProbe 只在这些
 -- 都没有变化时写入结果，探测期间被修改的连接由那次修改自己的探测负责。
 SELECT p.management_scope, p.external_scope_ref, p.management_base_url, p.management_secret_id::text AS management_secret_id,
-       s.updated_at AS secret_updated_at
+       s.updated_at AS secret_updated_at, p.plugin_key, p.inference_host_key, p.management_host_key
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('id');
 
 -- name: RecordModelGatewayManagementProbe :execrows
 -- 写入一次级别探测的结果（不改 updated_at：这是状态，不是配置修改）。快照之后连接的级别、引用、管理地址或凭据变了则不写（0 行）。
+-- management_backend_key 是 dedicated 级别时后端报告的对外地址的比较键（其他级别为空）。
 UPDATE model_gateway_providers p
 SET management_identity = sqlc.arg('management_identity'), management_result = sqlc.arg('management_result'),
-    management_checked_at = sqlc.arg('management_checked_at')
+    management_checked_at = sqlc.arg('management_checked_at'), management_backend_key = sqlc.arg('management_backend_key')
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('id')
   AND p.management_scope = sqlc.arg('management_scope') AND p.external_scope_ref = sqlc.arg('external_scope_ref')
   AND p.management_base_url = sqlc.arg('management_base_url') AND p.management_secret_id = sqlc.arg('management_secret_id')::text
   AND EXISTS (SELECT 1 FROM secrets s WHERE s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
                                        AND s.updated_at = sqlc.arg('secret_updated_at'));
+
+-- name: SetModelGatewayProviderDedicatedAttestation :one
+-- 租户管理员对 dedicated 级别的确认（PR E.5）：确认人与时间；离开 dedicated 时两者都清空。
+UPDATE model_gateway_providers
+SET dedicated_attested_by = sqlc.narg('dedicated_attested_by'), dedicated_attested_at = sqlc.narg('dedicated_attested_at'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: ModelGatewayBackendSharedAcrossTenants :one
+-- 跨租户唯一性检查（PR E.5，平台作用域、只读事务）：其他租户是否有连接的推理地址、管理地址的主机或后端报告的对外地址落在给定的比较键中。
+-- 只返回是否冲突，不返回是哪个租户或哪个连接。
+SELECT EXISTS (
+    SELECT 1 FROM model_gateway_providers o
+    WHERE o.tenant_id <> sqlc.arg('tenant_id')
+      AND (o.inference_host_key = ANY(sqlc.arg('keys')::text[]) OR o.management_host_key = ANY(sqlc.arg('keys')::text[])
+           OR o.management_backend_key = ANY(sqlc.arg('keys')::text[]))
+)::boolean AS shared;
 
 -- name: DeleteModelGatewayProvider :execrows
 DELETE FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2;

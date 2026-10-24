@@ -165,6 +165,7 @@ from ._gen.models.model_catalog_entry_list import ModelCatalogEntryList
 from ._gen.models.model_gateway_account import ModelGatewayAccount
 from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
 from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnectionTestResult
+from ._gen.models.model_gateway_external_accounts import ModelGatewayExternalAccounts
 from ._gen.models.model_gateway_external_pricing import ModelGatewayExternalPricing
 from ._gen.models.model_gateway_external_quota import ModelGatewayExternalQuota
 from ._gen.models.model_gateway_external_routes import ModelGatewayExternalRoutes
@@ -172,6 +173,7 @@ from ._gen.models.model_gateway_external_usage import ModelGatewayExternalUsage
 from ._gen.models.model_gateway_model_sync import ModelGatewayModelSync
 from ._gen.models.model_gateway_platform_plugin import ModelGatewayPlatformPlugin
 from ._gen.models.model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
+from ._gen.models.model_gateway_plugin_dedicated_management_request import ModelGatewayPluginDedicatedManagementRequest
 from ._gen.models.model_gateway_plugin_tenant_default_request import ModelGatewayPluginTenantDefaultRequest
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_capabilities import ModelGatewayProviderCapabilities
@@ -950,6 +952,10 @@ from ._gen.api.model_gateway.get_model_gateway_provider_capabilities import (
     sync_detailed as _get_model_gateway_provider_capabilities_sync,
     asyncio_detailed as _get_model_gateway_provider_capabilities_async,
 )
+from ._gen.api.model_gateway.get_model_gateway_provider_external_accounts import (
+    sync_detailed as _get_model_gateway_provider_external_accounts_sync,
+    asyncio_detailed as _get_model_gateway_provider_external_accounts_async,
+)
 from ._gen.api.model_gateway.get_model_gateway_provider_external_pricing import (
     sync_detailed as _get_model_gateway_provider_external_pricing_sync,
     asyncio_detailed as _get_model_gateway_provider_external_pricing_async,
@@ -1029,6 +1035,10 @@ from ._gen.api.model_gateway_plugins.list_model_gateway_plugins import (
 from ._gen.api.model_gateway_plugins.list_platform_model_gateway_plugins import (
     sync_detailed as _list_platform_model_gateway_plugins_sync,
     asyncio_detailed as _list_platform_model_gateway_plugins_async,
+)
+from ._gen.api.model_gateway_plugins.set_model_gateway_plugin_dedicated_management import (
+    sync_detailed as _set_model_gateway_plugin_dedicated_management_sync,
+    asyncio_detailed as _set_model_gateway_plugin_dedicated_management_async,
 )
 from ._gen.api.model_gateway_plugins.set_model_gateway_plugin_tenant_default import (
     sync_detailed as _set_model_gateway_plugin_tenant_default_sync,
@@ -3470,6 +3480,14 @@ class ModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    def get_provider_external_accounts(self, provider: str) -> ModelGatewayExternalAccounts:
+        """getModelGatewayProviderExternalAccounts（GET /model-gateway/providers/{provider}/external-accounts）。"""
+        return _ok(
+            _get_model_gateway_provider_external_accounts_sync(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def get_provider_external_pricing(self, provider: str) -> ModelGatewayExternalPricing:
         """getModelGatewayProviderExternalPricing（GET /model-gateway/providers/{provider}/external-pricing）。"""
         return _ok(
@@ -3691,6 +3709,20 @@ class ModelGatewayPluginsResource:
     def list_platform(self) -> ModelGatewayPlatformPluginList:
         """listPlatformModelGatewayPlugins（GET /platform/model-gateway/plugins）。"""
         return _ok(_list_platform_model_gateway_plugins_sync(client=self._c._raw))  # type: ignore[return-value]
+
+    def set_dedicated_management(
+        self,
+        plugin: str,
+        *,
+        body: ModelGatewayPluginDedicatedManagementRequest,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> ModelGatewayPlatformPlugin:
+        """setModelGatewayPluginDedicatedManagement（POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management）。"""
+        return _ok(
+            _set_model_gateway_plugin_dedicated_management_sync(
+                plugin, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
 
     def set_tenant_default(
         self, plugin: str, *, body: ModelGatewayPluginTenantDefaultRequest, idempotency_key: Union[Unset, str] = UNSET
@@ -6999,6 +7031,14 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_provider_external_accounts(self, provider: str) -> ModelGatewayExternalAccounts:
+        """getModelGatewayProviderExternalAccounts（GET /model-gateway/providers/{provider}/external-accounts）。"""
+        return _ok(
+            await _get_model_gateway_provider_external_accounts_async(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_provider_external_pricing(self, provider: str) -> ModelGatewayExternalPricing:
         """getModelGatewayProviderExternalPricing（GET /model-gateway/providers/{provider}/external-pricing）。"""
         return _ok(
@@ -7224,6 +7264,20 @@ class AsyncModelGatewayPluginsResource:
     async def list_platform(self) -> ModelGatewayPlatformPluginList:
         """listPlatformModelGatewayPlugins（GET /platform/model-gateway/plugins）。"""
         return _ok(await _list_platform_model_gateway_plugins_async(client=self._c._raw))  # type: ignore[return-value]
+
+    async def set_dedicated_management(
+        self,
+        plugin: str,
+        *,
+        body: ModelGatewayPluginDedicatedManagementRequest,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> ModelGatewayPlatformPlugin:
+        """setModelGatewayPluginDedicatedManagement（POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management）。"""
+        return _ok(
+            await _set_model_gateway_plugin_dedicated_management_async(
+                plugin, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
 
     async def set_tenant_default(
         self, plugin: str, *, body: ModelGatewayPluginTenantDefaultRequest, idempotency_key: Union[Unset, str] = UNSET
@@ -8874,6 +8928,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewayProviderExternalQuota": ("GET", "/model-gateway/providers/{provider}/external-quota"),
     "getModelGatewayProviderExternalUsage": ("GET", "/model-gateway/providers/{provider}/external-usage"),
     "getModelGatewayProviderExternalPricing": ("GET", "/model-gateway/providers/{provider}/external-pricing"),
+    "getModelGatewayProviderExternalAccounts": ("GET", "/model-gateway/providers/{provider}/external-accounts"),
     "getModelGatewayProviderExternalRoutes": ("GET", "/model-gateway/providers/{provider}/external-routes"),
     "syncModelGatewayProviderModels": ("POST", "/model-gateway/providers/{provider}:sync-models"),
     "getModelGatewayProviderModelSync": ("GET", "/model-gateway/providers/{provider}/model-sync"),
@@ -8895,6 +8950,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listPlatformModelGatewayPlugins": ("GET", "/platform/model-gateway/plugins"),
     "allowModelGatewayPlugin": ("POST", "/platform/model-gateway/plugins/{plugin}:allow"),
     "setModelGatewayPluginTenantDefault": ("POST", "/platform/model-gateway/plugins/{plugin}:set-tenant-default"),
+    "setModelGatewayPluginDedicatedManagement": (
+        "POST",
+        "/platform/model-gateway/plugins/{plugin}:set-dedicated-management",
+    ),
     "getModelGatewaySettings": ("GET", "/platform/model-gateway-settings"),
     "updateModelGatewaySettings": ("PATCH", "/platform/model-gateway-settings"),
     "denyModelGatewayPlugin": ("POST", "/platform/model-gateway/plugins/{plugin}:deny"),

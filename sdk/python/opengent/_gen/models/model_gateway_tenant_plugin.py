@@ -75,6 +75,7 @@ class ModelGatewayTenantPlugin:
                 `model_gateway.plugin_digest_mismatch=disable_plugin` 时出现，表示控制面
                 启动时该插件的摘要与构建期记录不一致，插件对所有租户停用（D-084 第 92 项）
             unavailable_reason (Union[Unset, ModelGatewayTenantPluginUnavailableReason]):
+            allow_dedicated_management (Union[Unset, bool]): 平台是否允许该插件的连接使用专属后端级别（`dedicated`）的管理（超级管理员按插件设置，默认否）
             updated_at (Union[Unset, datetime.datetime]): 本租户最近一次设置的时间；没有设置过时省略
      """
 
@@ -91,6 +92,7 @@ class ModelGatewayTenantPlugin:
     default_status: Union[Unset, ModelGatewayTenantPluginDefaultStatus] = UNSET
     integrity: Union[Unset, ModelGatewayTenantPluginIntegrity] = UNSET
     unavailable_reason: Union[Unset, ModelGatewayTenantPluginUnavailableReason] = UNSET
+    allow_dedicated_management: Union[Unset, bool] = UNSET
     updated_at: Union[Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -146,6 +148,8 @@ class ModelGatewayTenantPlugin:
             unavailable_reason = self.unavailable_reason.value
 
 
+        allow_dedicated_management = self.allow_dedicated_management
+
         updated_at: Union[Unset, str] = UNSET
         if not isinstance(self.updated_at, Unset):
             updated_at = self.updated_at.isoformat()
@@ -171,6 +175,8 @@ class ModelGatewayTenantPlugin:
             field_dict["integrity"] = integrity
         if unavailable_reason is not UNSET:
             field_dict["unavailable_reason"] = unavailable_reason
+        if allow_dedicated_management is not UNSET:
+            field_dict["allow_dedicated_management"] = allow_dedicated_management
         if updated_at is not UNSET:
             field_dict["updated_at"] = updated_at
 
@@ -264,6 +270,8 @@ class ModelGatewayTenantPlugin:
 
 
 
+        allow_dedicated_management = d.pop("allow_dedicated_management", UNSET)
+
         _updated_at = d.pop("updated_at", UNSET)
         updated_at: Union[Unset, datetime.datetime]
         if isinstance(_updated_at,  Unset):
@@ -288,6 +296,7 @@ class ModelGatewayTenantPlugin:
             default_status=default_status,
             integrity=integrity,
             unavailable_reason=unavailable_reason,
+            allow_dedicated_management=allow_dedicated_management,
             updated_at=updated_at,
         )
 

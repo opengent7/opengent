@@ -17,6 +17,7 @@ type ModelGatewayPluginService interface {
 	AllowPlatformPlugin(ctx context.Context, id string) (service.PlatformGatewayPlugin, error)
 	DenyPlatformPlugin(ctx context.Context, id string) (service.PlatformGatewayPlugin, error)
 	SetPlatformPluginTenantDefault(ctx context.Context, id, status string) (service.PlatformGatewayPlugin, error)
+	SetPlatformPluginDedicatedManagement(ctx context.Context, id string, allow bool) (service.PlatformGatewayPlugin, error)
 }
 
 // SetModelGatewayPluginTenantDefault 设置插件的租户默认值（超级管理员，D-084 第 91 项）。
@@ -93,6 +94,18 @@ func (a *API) DenyModelGatewayPlugin(ctx context.Context, req gen.DenyModelGatew
 	return gen.DenyModelGatewayPlugin200JSONResponse(platformPluginDTO(p)), nil
 }
 
+// SetModelGatewayPluginDedicatedManagement 允许或禁止插件的专属后端级别管理（超级管理员，PR E.5）。
+func (a *API) SetModelGatewayPluginDedicatedManagement(ctx context.Context, req gen.SetModelGatewayPluginDedicatedManagementRequestObject) (gen.SetModelGatewayPluginDedicatedManagementResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	p, err := a.ModelGatewayPlugins.SetPlatformPluginDedicatedManagement(ctx, req.Plugin, req.Body.AllowDedicatedManagement)
+	if err != nil {
+		return nil, err
+	}
+	return gen.SetModelGatewayPluginDedicatedManagement200JSONResponse(platformPluginDTO(p)), nil
+}
+
 func tenantPluginDTO(p service.TenantGatewayPlugin) gen.ModelGatewayTenantPlugin {
 	out := gen.ModelGatewayTenantPlugin{
 		Id: p.ID, PluginKey: gen.ModelGatewayTenantPluginPluginKey(p.Entry.Manifest.PluginKey),
@@ -101,8 +114,9 @@ func tenantPluginDTO(p service.TenantGatewayPlugin) gen.ModelGatewayTenantPlugin
 		Status:         gen.ModelGatewayTenantPluginStatus(p.Status), StatusSource: gen.ModelGatewayTenantPluginStatusSource(p.StatusSource),
 		Available: p.Available, Capabilities: make([]gen.ModelGatewayPluginCapability, 0, len(p.Capabilities)),
 		ConnectionCount: p.ConnectionCount, UpdatedAt: p.UpdatedAt,
-		DefaultStatus: enumPtr(gen.ModelGatewayTenantPluginDefaultStatus(p.DefaultStatus)),
-		Integrity:     enumPtr(gen.ModelGatewayTenantPluginIntegrity(p.Entry.Integrity)),
+		DefaultStatus:            enumPtr(gen.ModelGatewayTenantPluginDefaultStatus(p.DefaultStatus)),
+		Integrity:                enumPtr(gen.ModelGatewayTenantPluginIntegrity(p.Entry.Integrity)),
+		AllowDedicatedManagement: &p.AllowDedicatedManagement,
 	}
 	if p.Reason != "" {
 		r := gen.ModelGatewayTenantPluginUnavailableReason(p.Reason)
@@ -125,10 +139,11 @@ func platformPluginDTO(p service.PlatformGatewayPlugin) gen.ModelGatewayPlatform
 		Manifest: pluginManifestDTO(p.Entry), Compatibility: pluginCompatibilityDTO(p.Entry.Compatibility),
 		PlatformStatus:         gen.ModelGatewayPlatformPluginPlatformStatus(p.PlatformStatus),
 		TenantsWithConnections: p.TenantsWithConnections, UpdatedAt: p.UpdatedAt,
-		TenantDefaultStatus: enumPtr(gen.ModelGatewayPlatformPluginTenantDefaultStatus(p.TenantDefaultStatus)),
-		TenantsUsingDefault: &p.TenantsUsingDefault,
-		Integrity:           enumPtr(gen.ModelGatewayPlatformPluginIntegrity(p.Entry.Integrity)),
-		BuiltDigest:         optString(p.Entry.BuiltDigest),
+		TenantDefaultStatus:      enumPtr(gen.ModelGatewayPlatformPluginTenantDefaultStatus(p.TenantDefaultStatus)),
+		TenantsUsingDefault:      &p.TenantsUsingDefault,
+		Integrity:                enumPtr(gen.ModelGatewayPlatformPluginIntegrity(p.Entry.Integrity)),
+		BuiltDigest:              optString(p.Entry.BuiltDigest),
+		AllowDedicatedManagement: &p.AllowDedicatedManagement, DedicatedConnections: &p.DedicatedConnections,
 	}
 }
 

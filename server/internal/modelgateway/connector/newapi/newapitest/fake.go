@@ -165,7 +165,43 @@ type Options struct {
 	// Pricing 是 GET /api/pricing 的模型；PricingDisabled 时定价模块关闭（非 root 403）。
 	Pricing         []PricedModel
 	PricingDisabled bool
+	// dedicated 级别（管理员 PAT，AdminAuth + scope）：Channels 是渠道（GET /api/channel/），AllGroups 是全部分组名（GET /api/group/），
+	// EnabledModels 是启用渠道中的模型（GET /api/channel/models_enabled）；GET /api/data/ 与 GET /api/log/ 读全部用户的 QuotaData 与
+	// Logs。ServerAddress 是 GET /api/status（无需认证）的 server_address，为空时为默认的 http://localhost:3000。
+	Channels      []Channel
+	AllGroups     []string
+	EnabledModels []string
+	ServerAddress string
 }
+
+// Channel 是一个渠道（model.Channel）。名称之外的敏感字段（base_url、other、remark、channel_info 的停用原因等）在回复中带 SECRET_ 标记。
+type Channel struct {
+	ID     int
+	Type   int
+	Status int
+	Name   string
+	Group  string
+}
+
+// adminRoutes 是 dedicated 级别端点需要的 PAT scope（middleware/access_token_routes.go 与 router/channel-router.go 的权限），
+// 这些路由另需管理员角色（AdminAuth：role < 10 为 403 AUTH_INSUFFICIENT_PRIVILEGE）。
+var adminRoutes = map[string]string{
+	"GET " + ChannelsPath:      "channel:read",
+	"GET " + EnabledModelsPath: "channel:read",
+	"GET " + AllGroupsPath:     "group:read",
+	"GET " + DataAllPath:       "log:read",
+	"GET " + LogAllPath:        "log:read",
+}
+
+// dedicated 级别的端点与无需认证的状态端点。
+const (
+	ChannelsPath      = "/api/channel/"
+	EnabledModelsPath = "/api/channel/models_enabled"
+	AllGroupsPath     = "/api/group/"
+	DataAllPath       = "/api/data/"
+	LogAllPath        = "/api/log/"
+	StatusPath        = "/api/status"
+)
 
 // LogEntry 是日志表的一行（model.Log）。Type 2 为消费日志。
 type LogEntry struct {
@@ -467,6 +503,10 @@ func (s *Server) token(key string) (string, bool) {
 // expired token or a disabled user is 401, a token without the route's scope 403 (ACCESS_TOKEN_SCOPE_DENIED).
 // ok is false when the reply has been written.
 func (s *Server) patUser(w http.ResponseWriter, r *http.Request) (int, User, bool) {
+	return s.patUserScope(w, r, patRoutes[r.Method+" "+r.URL.Path])
+}
+
+func (s *Server) patUserScope(w http.ResponseWriter, r *http.Request, scope string) (int, User, bool) {
 	raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	pat, found := s.opt.PATs[raw]
 	user, exists := s.opt.Users[pat.UserID]
@@ -481,7 +521,7 @@ func (s *Server) patUser(w http.ResponseWriter, r *http.Request) (int, User, boo
 		writeJSON(w, http.StatusUnauthorized, `{"success":false,"code":"AUTH_USER_DISABLED","message":"User has been banned"}`)
 		return 0, User{}, false
 	}
-	if scope := patRoutes[r.Method+" "+r.URL.Path]; scope != "" && !slices.Contains(pat.Scopes, scope) {
+	if scope != "" && !slices.Contains(pat.Scopes, scope) {
 		writeJSON(w, http.StatusForbidden, `{"success":false,"code":"ACCESS_TOKEN_SCOPE_DENIED","message":"The access token lacks the required permission: `+scope+`"}`)
 		return 0, User{}, false
 	}
@@ -509,6 +549,33 @@ func (s *Server) management(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if failStatus != 0 {
 		writeJSON(w, failStatus, `{"success":false,"message":"SECRET_MANAGEMENT_ERROR"}`)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == StatusPath {
+		s.status(w)
+		return
+	}
+	if scope, admin := adminRoutes[r.Method+" "+r.URL.Path]; admin {
+		_, u, ok := s.patUserScope(w, r, scope)
+		if !ok {
+			return
+		}
+		if u.Role < 10 {
+			writeJSON(w, http.StatusForbidden, `{"success":false,"code":"AUTH_INSUFFICIENT_PRIVILEGE","message":"Unauthorized, insufficient privileges"}`)
+			return
+		}
+		switch r.URL.Path {
+		case ChannelsPath:
+			s.channels(w, r)
+		case EnabledModelsPath:
+			writeData(w, s.opt.EnabledModels)
+		case AllGroupsPath:
+			writeData(w, s.opt.AllGroups)
+		case DataAllPath:
+			s.dataSelf(w, r, 0, User{})
+		case LogAllPath:
+			s.logSelf(w, r, 0, User{})
+		}
 		return
 	}
 	if _, self := patRoutes[r.Method+" "+r.URL.Path]; self {
@@ -691,11 +758,15 @@ func (s *Server) dataSelf(w http.ResponseWriter, r *http.Request, id int, u User
 	start, end := queryInt(r, "start_timestamp"), queryInt(r, "end_timestamp")
 	out := []map[string]any{}
 	for _, q := range s.opt.QuotaData {
-		if q.UserID != id || q.CreatedAt < start || q.CreatedAt > end {
+		if (id != 0 && q.UserID != id) || q.CreatedAt < start || q.CreatedAt > end {
 			continue
 		}
+		name := u.Username
+		if id == 0 {
+			name = s.opt.Users[q.UserID].Username + "SECRET_USERNAME"
+		}
 		out = append(out, map[string]any{
-			"id": 0, "user_id": id, "username": u.Username, "model_name": q.Model, "created_at": q.CreatedAt,
+			"id": 0, "user_id": q.UserID, "username": name, "model_name": q.Model, "created_at": q.CreatedAt,
 			"use_group": "", "token_id": 0, "channel_id": 0, "node_name": "", "token_used": q.TokenUsed, "count": q.Count, "quota": q.Quota,
 		})
 	}
@@ -715,7 +786,7 @@ func (s *Server) logSelf(w http.ResponseWriter, r *http.Request, id int, u User)
 	size = min(size, 100)
 	var match []LogEntry
 	for _, l := range s.opt.Logs {
-		if l.UserID != id || (typ != 0 && int64(l.Type) != typ) || (start != 0 && l.CreatedAt < start) || (end != 0 && l.CreatedAt > end) ||
+		if (id != 0 && l.UserID != id) || (typ != 0 && int64(l.Type) != typ) || (start != 0 && l.CreatedAt < start) || (end != 0 && l.CreatedAt > end) ||
 			(q.Get("request_id") != "" && l.RequestID != q.Get("request_id")) || (q.Get("token_name") != "" && l.TokenName != q.Get("token_name")) {
 			continue
 		}
@@ -727,8 +798,8 @@ func (s *Server) logSelf(w http.ResponseWriter, r *http.Request, id int, u User)
 	items := []map[string]any{}
 	for i, l := range match[from:to] {
 		items = append(items, map[string]any{
-			"id": from + i + 1, "user_id": id, "created_at": l.CreatedAt, "type": l.Type,
-			"content": "SECRET_LOG_CONTENT model ratio 2.5", "username": u.Username, "token_name": l.TokenName,
+			"id": from + i + 1, "user_id": l.UserID, "created_at": l.CreatedAt, "type": l.Type,
+			"content": "SECRET_LOG_CONTENT model ratio 2.5", "username": u.Username + "SECRET_USERNAME", "token_name": l.TokenName,
 			"model_name": l.Model, "quota": l.Quota, "prompt_tokens": l.PromptTokens, "completion_tokens": l.CompletionTokens,
 			"use_time": l.UseTime, "is_stream": l.Stream, "channel": 3, "channel_name": "", "token_id": l.TokenID, "group": l.Group,
 			"ip": "SECRET_IP", "request_id": l.RequestID, "upstream_request_id": "SECRET_UPSTREAM_REQUEST_ID",
@@ -784,4 +855,40 @@ func (s *Server) pricing(w http.ResponseWriter, u User) {
 		"usable_group": usable, "supported_endpoint": map[string]any{}, "auto_groups": []string{}, "pricing_version": "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
 	writeJSON(w, http.StatusOK, string(b))
+}
+
+// status follows GetStatus: public, the configured server address among many other settings.
+func (s *Server) status(w http.ResponseWriter) {
+	addr := s.opt.ServerAddress
+	if addr == "" {
+		addr = "http://localhost:3000"
+	}
+	writeData(w, map[string]any{
+		"version": "v1.0.0-rc.44", "system_name": "New API", "server_address": addr, "github_client_id": "SECRET_GITHUB_CLIENT",
+		"footer_html": "SECRET_FOOTER", "quota_per_unit": 500000,
+	})
+}
+
+// channels follows GetAllChannels: paginated (p, page_size), the key omitted (Omit("key") + clearChannelInfo), every
+// other column present (base_url, other, remark… carry SECRET_ markers).
+func (s *Server) channels(w http.ResponseWriter, r *http.Request) {
+	page, size := max(queryInt(r, "p"), 1), queryInt(r, "page_size")
+	if size <= 0 {
+		size = 20
+	}
+	from := min(int((page-1)*size), len(s.opt.Channels))
+	to := min(from+int(size), len(s.opt.Channels))
+	items := []map[string]any{}
+	for _, c := range s.opt.Channels[from:to] {
+		items = append(items, map[string]any{
+			"id": c.ID, "type": c.Type, "key": "", "openai_organization": "SECRET_ORG", "test_model": "SECRET_TEST_MODEL", "status": c.Status,
+			"name": c.Name, "weight": 0, "created_time": 1761000000, "test_time": 0, "response_time": 120, "base_url": "https://SECRET_BASE_URL",
+			"other": "SECRET_OTHER", "balance": 12.5, "balance_updated_time": 0, "models": "gpt-5,SECRET_MODEL_LIST", "group": c.Group,
+			"used_quota": 100, "model_mapping": `{"SECRET_MAPPING":"x"}`, "priority": 0, "auto_ban": 1, "other_info": "SECRET_OTHER_INFO",
+			"tag": "SECRET_TAG", "remark": "SECRET_REMARK", "header_override": `{"Authorization":"SECRET_HEADER"}`,
+			"channel_info": map[string]any{"is_multi_key": false, "multi_key_disabled_reason": map[string]string{"0": "SECRET_DISABLED_REASON"}},
+			"settings":     `{"SECRET_SETTINGS":1}`,
+		})
+	}
+	writeData(w, map[string]any{"items": items, "total": len(s.opt.Channels), "page": page, "page_size": size, "type_counts": map[string]int{}})
 }

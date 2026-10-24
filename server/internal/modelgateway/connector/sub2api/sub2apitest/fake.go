@@ -6,8 +6,13 @@
 //   - 推理鉴权（server/middleware/api_key_auth.go）：依次取 Authorization: Bearer、x-api-key、x-goog-api-key；
 //     ?key= / ?api_key= 400 `api_key_in_query_deprecated`；都没有 401 `API_KEY_REQUIRED`，不认识 401
 //     `INVALID_API_KEY`。鉴权中间件的错误体是顶层 `{"code","message"}`。
-//   - /api/v1/admin/* 只接受 Admin API Key（x-api-key）或 admin JWT（Authorization: Bearer），推理 Key 401
-//     `INVALID_ADMIN_KEY` / `UNAUTHORIZED`。
+//   - /api/v1/admin/* 只接受 Admin API Key（x-api-key，server/middleware/admin_auth.go；不匹配或没有配置 401 `INVALID_ADMIN_KEY`）或
+//     admin JWT（Authorization: Bearer，这里一律 401 `UNAUTHORIZED`）；之后经 AdminComplianceGuard：Options.ComplianceRequired 时
+//     423 `ADMIN_COMPLIANCE_ACK_REQUIRED`。dedicated 级别用到的三个只读端点按源码回复（`{"code":0,"message":"success","data":…}`）：
+//     GET /api/v1/admin/accounts（group、lite、page / page_size 分页）、GET /api/v1/admin/groups/:id（不存在 404）、
+//     GET /api/v1/admin/usage（group_id、request_id、start_date / end_date、page_size，最近的在前）；notes、credentials、
+//     credentials_status、extra、error_message、temp_unschedulable_reason、proxy、ip_address、user_agent、上游请求 ID、利润控制等带
+//     SECRET_ 标记。公开设置另有 api_base_url（Options.APIBaseURL）。
 //   - 推理 Key 可读的管理端点（handler/gateway_handler.go 的 Usage、gateway_key_billing.go 的 KeyBillingInfo）：GET /v1/usage
 //     按 Options.UsageMode 回 quota_limited / 订阅 / 钱包余额三种形状，带 usage{today,total}、daily_usage（按 days）与
 //     model_stats（每项带 account_cost）；GET /v1/sub2api/billing 回 sub2api.key_billing（schema_version 1）。planName 带
@@ -130,6 +135,44 @@ type Options struct {
 	Version string
 	// SimpleMode 模拟简单模式：GET /v1/sub2api/billing 404。
 	SimpleMode bool
+	// ComplianceRequired 模拟管理员尚未接受合规承诺：/api/v1/admin/* 一律 423。
+	ComplianceRequired bool
+	// Groups、Accounts 与 UsageLogs 是管理员端点的数据；APIBaseURL 是公开设置的 api_base_url。
+	Groups     []AdminGroup
+	Accounts   []AdminAccount
+	UsageLogs  []AdminUsage
+	APIBaseURL string
+}
+
+// AdminGroup 是一个分组（dto.AdminGroup 的白名单之外字段由假后端填入 SECRET_ 标记）。
+type AdminGroup struct {
+	ID             int64
+	Name, Platform string
+	RateMultiplier float64
+	Models         []string
+}
+
+// AdminAccount 是一个上游账户（dto.AccountListItem）。
+type AdminAccount struct {
+	ID                   int64
+	Name, Platform, Type string
+	Status               string
+	Schedulable          bool
+	RateLimitResetAt     *time.Time
+	GroupIDs             []int64
+}
+
+// AdminUsage 是一条用量记录（dto.AdminUsageLog）。RequestID 是 X-Client-Request-ID（假后端按源码加上 `client:` 前缀）。
+type AdminUsage struct {
+	RequestID                    string
+	CreatedAt                    time.Time
+	GroupID, APIKeyID, AccountID int64
+	Model                        string
+	InputTokens, OutputTokens    int64
+	CacheRead, CacheCreation     int64
+	TotalCost, ActualCost        float64
+	DurationMS                   int64
+	Stream                       bool
 }
 
 // GET /v1/usage 的三种回复。
@@ -308,15 +351,136 @@ func (s *Server) authenticate(r *http.Request) (int, string) {
 }
 
 func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
-	if key := r.Header.Get("X-Api-Key"); key != "" {
-		if s.opt.AdminKey == "" || key != s.opt.AdminKey {
-			writeJSON(w, http.StatusUnauthorized, codeBody("INVALID_ADMIN_KEY"))
-			return
-		}
-		writeJSON(w, http.StatusOK, `{"code":0,"message":"success","data":{"items":[]}}`)
+	key := r.Header.Get("X-Api-Key")
+	switch {
+	case key == "":
+		writeJSON(w, http.StatusUnauthorized, codeBody("UNAUTHORIZED"))
+		return
+	case s.opt.AdminKey == "" || key != s.opt.AdminKey:
+		writeJSON(w, http.StatusUnauthorized, codeBody("INVALID_ADMIN_KEY"))
+		return
+	case s.opt.ComplianceRequired:
+		writeJSON(w, http.StatusLocked, `{"code":"ADMIN_COMPLIANCE_ACK_REQUIRED","message":"administrator compliance acknowledgement is required"}`)
 		return
 	}
-	writeJSON(w, http.StatusUnauthorized, codeBody("UNAUTHORIZED"))
+	if s.managementFailure(w, r.URL.Path) {
+		return
+	}
+	path := r.URL.Path
+	switch {
+	case r.Method == http.MethodGet && path == "/api/v1/admin/accounts":
+		s.adminAccounts(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/v1/admin/groups/") && !strings.Contains(strings.TrimPrefix(path, "/api/v1/admin/groups/"), "/"):
+		s.adminGroup(w, strings.TrimPrefix(path, "/api/v1/admin/groups/"))
+	case r.Method == http.MethodGet && path == "/api/v1/admin/usage":
+		s.adminUsage(w, r)
+	default:
+		writeJSON(w, http.StatusOK, `{"code":0,"message":"success","data":{"SECRET_ADMIN_API_KEY":"admin-SECRET"}}`)
+	}
+}
+
+func adminData(w http.ResponseWriter, data any) {
+	b, _ := json.Marshal(map[string]any{"code": 0, "message": "success", "data": data})
+	writeJSON(w, http.StatusOK, string(b))
+}
+
+func paginated(r *http.Request, total int) (int, int, int) {
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
+	page = max(page, 1)
+	if size <= 0 || size > 1000 {
+		size = 20
+	}
+	from := min((page-1)*size, total)
+	return page, size, from
+}
+
+// adminAccounts follows AccountHandler.List with lite=true: the group filter, pagination, every list item field.
+func (s *Server) adminAccounts(w http.ResponseWriter, r *http.Request) {
+	group, _ := strconv.ParseInt(r.URL.Query().Get("group"), 10, 64)
+	var match []AdminAccount
+	for _, a := range s.opt.Accounts {
+		if group == 0 || slices.Contains(a.GroupIDs, group) {
+			match = append(match, a)
+		}
+	}
+	page, size, from := paginated(r, len(match))
+	to := min(from+size, len(match))
+	items := []map[string]any{}
+	for _, a := range match[from:to] {
+		items = append(items, map[string]any{
+			"id": a.ID, "name": a.Name, "notes": "SECRET_NOTES", "platform": a.Platform, "type": a.Type,
+			"credentials": map[string]any{"base_url": "https://SECRET_BASE_URL"}, "credentials_status": map[string]bool{"has_SECRET_TOKEN": true},
+			"extra": map[string]any{"email": "SECRET_EXTRA_EMAIL"}, "proxy_id": nil, "concurrency": 3, "priority": 1, "rate_multiplier": 1,
+			"status": a.Status, "error_message": "SECRET_ERROR_MESSAGE upstream said no", "last_used_at": nil, "expires_at": nil,
+			"auto_pause_on_expired": false, "created_at": time.Now().UTC(), "updated_at": time.Now().UTC(), "schedulable": a.Schedulable,
+			"rate_limited_at": nil, "rate_limit_reset_at": a.RateLimitResetAt, "overload_until": nil, "temp_unschedulable_until": nil,
+			"temp_unschedulable_reason": "SECRET_TEMP_REASON", "session_window_start": nil, "session_window_end": nil,
+			"session_window_status": "", "parent_email": "SECRET_PARENT_EMAIL", "group_ids": a.GroupIDs, "current_concurrency": 0,
+		})
+	}
+	adminData(w, map[string]any{"items": items, "total": len(match), "page": page, "page_size": size, "pages": 1})
+}
+
+// adminGroup follows GroupHandler.GetByID (dto.GroupFromServiceAdmin); a missing group is 404.
+func (s *Server) adminGroup(w http.ResponseWriter, raw string) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, `{"code":400,"message":"Invalid group ID"}`)
+		return
+	}
+	for _, g := range s.opt.Groups {
+		if g.ID != id {
+			continue
+		}
+		adminData(w, map[string]any{
+			"id": g.ID, "name": g.Name, "description": "SECRET_GROUP_DESCRIPTION", "platform": g.Platform, "rate_multiplier": g.RateMultiplier,
+			"is_exclusive": true, "status": "active", "subscription_type": "standard", "profit_control_enabled": true,
+			"profit_min_margin": 0.31337, "model_pricing": []map[string]any{{"model": "SECRET_PRICING_MODEL"}},
+			"model_routing": map[string]any{"SECRET_ROUTE": []int{1}}, "model_allowlist": map[string]any{"enabled": len(g.Models) > 0, "models": g.Models},
+			"i18n": map[string]any{"zh": map[string]string{"description": "SECRET_I18N"}}, "account_count": 2,
+		})
+		return
+	}
+	writeJSON(w, http.StatusNotFound, `{"code":"GROUP_NOT_FOUND","message":"group not found"}`)
+}
+
+// adminUsage follows UsageHandler.List: group_id / request_id / date filters, newest first, every AdminUsageLog field.
+func (s *Server) adminUsage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	group, _ := strconv.ParseInt(q.Get("group_id"), 10, 64)
+	var start, end time.Time
+	if v, err := time.Parse(time.DateOnly, q.Get("start_date")); err == nil {
+		start = v
+	}
+	if v, err := time.Parse(time.DateOnly, q.Get("end_date")); err == nil {
+		end = v.AddDate(0, 0, 1)
+	}
+	var match []AdminUsage
+	for _, u := range s.opt.UsageLogs {
+		if (group != 0 && u.GroupID != group) || (q.Get("request_id") != "" && "client:"+u.RequestID != q.Get("request_id")) ||
+			(!start.IsZero() && u.CreatedAt.Before(start)) || (!end.IsZero() && !u.CreatedAt.Before(end)) {
+			continue
+		}
+		match = append(match, u)
+	}
+	slices.SortStableFunc(match, func(a, b AdminUsage) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	page, size, from := paginated(r, len(match))
+	to := min(from+size, len(match))
+	items := []map[string]any{}
+	for _, u := range match[from:to] {
+		gid := u.GroupID
+		items = append(items, map[string]any{
+			"id": 1, "user_id": 99, "api_key_id": u.APIKeyID, "account_id": u.AccountID, "request_id": "client:" + u.RequestID,
+			"model": u.Model, "group_id": &gid, "input_tokens": u.InputTokens, "output_tokens": u.OutputTokens,
+			"cache_creation_tokens": u.CacheCreation, "cache_read_tokens": u.CacheRead, "input_cost": 0.1, "total_cost": u.TotalCost,
+			"actual_cost": u.ActualCost, "rate_multiplier": 1.5, "stream": u.Stream, "duration_ms": u.DurationMS,
+			"user_agent": "SECRET_USER_AGENT", "ip_address": "SECRET_IP", "session_id": "SECRET_SESSION",
+			"upstream_request_id": "SECRET_UPSTREAM_REQUEST", "account": map[string]any{"id": u.AccountID, "name": "SECRET_ACCOUNT_NAME"},
+			"created_at": u.CreatedAt,
+		})
+	}
+	adminData(w, map[string]any{"items": items, "total": len(match), "page": page, "page_size": size, "pages": 1})
 }
 
 func (s *Server) models(w http.ResponseWriter) {
@@ -442,7 +606,7 @@ func (s *Server) publicSettings(w http.ResponseWriter) {
 		version = "0.2.16"
 	}
 	b, _ := json.Marshal(map[string]any{"code": 0, "message": "success", "data": map[string]any{
-		"site_name": "SECRET_SITE_NAME", "version": version, "server_timezone": "Asia/Shanghai",
+		"site_name": "SECRET_SITE_NAME", "version": version, "server_timezone": "Asia/Shanghai", "api_base_url": s.opt.APIBaseURL,
 	}})
 	writeJSON(w, http.StatusOK, string(b))
 }

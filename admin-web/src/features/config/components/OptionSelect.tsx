@@ -10,7 +10,7 @@ import {
 type OptionSelectProps = {
   label: string;
   value: string | undefined;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; disabled?: boolean }[];
   onChange: (v: string) => void;
   placeholder?: string;
   disabled?: boolean;
@@ -42,7 +42,7 @@ export function OptionSelect({
       <SelectContent>
         <SelectGroup>
           {options.map((o) => (
-            <SelectItem key={o.value} value={o.value}>
+            <SelectItem key={o.value} value={o.value} disabled={o.disabled}>
               {o.label}
             </SelectItem>
           ))}

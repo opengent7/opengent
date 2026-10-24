@@ -263,7 +263,11 @@ test.describe("model gateway administration", () => {
     await dialog.getByLabel("管理地址").fill("https://napi.example.com");
     await dialog.getByLabel("管理凭据").fill("nap_personal-token-SECRET");
     await dialog.getByRole("combobox", { name: "管理级别" }).click();
-    await expect(page.getByRole("option", { name: "专属后端" })).toHaveCount(0);
+    // the platform has not allowed dedicated management for New API here
+    await expect(page.getByRole("option", { name: "专属后端" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await page.getByRole("option", { name: "单用户凭据（New API 普通用户 PAT）" }).click();
     // the wrong backend user first: the check reports a mismatch
     await dialog.getByLabel("隔离范围").fill("43");
@@ -295,6 +299,86 @@ test.describe("model gateway administration", () => {
     await expect(card.getByTestId("external-routes")).toContainText("claude-sonnet-5");
     await expectNoPlaintext(page, "nap_personal-token-SECRET");
     expect(gw.responses.some((r) => r.includes("nap_personal-token-SECRET"))).toBe(false);
+  });
+
+  test("creates a dedicated CLIProxyAPI connection after typing its name and lists its external accounts", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+    gw.plugins.cliproxyapi.allow_dedicated_management = true;
+    await enablePlugin(page, "CLIProxyAPI");
+
+    await page.goto("./t/acme/config/model-gateway");
+    await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "类型" }).click();
+    await page.getByRole("option", { name: "CLIProxyAPI" }).click();
+    await dialog.getByLabel("名称").fill("cpa-dedicated");
+    await dialog.getByLabel("推理地址").fill("https://cpa.example.com");
+    await dialog.getByLabel("推理凭据").fill(INFERENCE_KEY);
+    await dialog.getByLabel("管理地址").fill("https://cpa.example.com");
+    await dialog.getByLabel("管理凭据").fill("cpa-management-SECRET");
+    await dialog.getByRole("combobox", { name: "管理级别" }).click();
+    await page.getByRole("option", { name: "专属后端" }).click();
+    await expect(dialog.getByTestId("dedicated-warning")).toContainText(
+      "全局管理凭据可以控制整个后端",
+    );
+    const save = dialog.getByRole("button", { name: "保存" });
+    await expect(save).toBeDisabled();
+    await dialog.getByLabel("输入连接名确认").fill("cpa-dedicated");
+    await expect(save).toBeEnabled();
+    await save.click();
+
+    await expect(page.getByRole("heading", { name: "cpa-dedicated" })).toBeVisible();
+    const created = gw.providers.find((p) => p.name === "cpa-dedicated")!;
+    expect(created.management_scope).toBe("dedicated");
+    expect(
+      gw.writes.find((w) => w.key === "POST /model-gateway/providers")?.body.dedicated_attestation,
+    ).toBe("cpa-dedicated");
+    await expect(page.getByTestId("dedicated-attestation")).toContainText("usr_admin");
+    // the quota card shows account watermarks and request counts
+    const card = page.getByTestId("external-usage-card");
+    await expect(card.getByTestId("external-account-quotas")).toContainText(
+      "x-codex-primary-used-percent=45",
+    );
+    await expect(card.getByTestId("external-usage")).toContainText("9 次请求 · 其中失败 2 次");
+
+    await page.getByRole("tab", { name: "外部账号" }).click();
+    const accounts = page.getByTestId("external-accounts-card");
+    const table = accounts.getByRole("table", { name: "外部账号（后端上报）" });
+    await expect(table).toContainText("d***@e***.com");
+    await expect(table).toContainText("codex");
+    await expect(table).toContainText("暂不可用");
+    // decision 161: no ids, types or counts
+    await expect(table).not.toContainText("3f2a9c0d1e4b5a67");
+    await expect(table).not.toContainText("api_key");
+    expect(gw.externalReads).toContain(`${created.id} accounts`);
+    await expectNoPlaintext(page, "cpa-management-SECRET");
+    expect(gw.responses.some((r) => r.includes("cpa-management-SECRET"))).toBe(false);
+  });
+
+  test("super admins allow dedicated management per plugin and confirm turning it off", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "superAdmin" });
+    const gw = await mockModelGateway(page, { persona: "superAdmin" });
+    await page.goto("./platform/model-gateway-plugins");
+    await expect(
+      page.getByTestId("plugin-opengent").getByRole("switch", { name: "允许专属管理" }),
+    ).toHaveCount(0);
+    const cpa = page.getByTestId("plugin-cliproxyapi");
+    const toggle = cpa.getByRole("switch", { name: "允许专属管理" });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    expect(gw.plugins.cliproxyapi.allow_dedicated_management).toBe(true);
+    await toggle.click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm).toContainText("关闭 CLIProxyAPI 的专属后端管理？");
+    await confirm.getByRole("button", { name: "关闭" }).click();
+    await expect(toggle).not.toBeChecked();
+    expect(gw.plugins.cliproxyapi.allow_dedicated_management).toBe(false);
   });
 
   test("shows the plugin catalog and disables a plugin while keeping its connections", async ({

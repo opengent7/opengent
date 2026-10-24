@@ -21,6 +21,8 @@ type PluginState = {
   /** D-084 第 91、92 项：租户默认值（缺省为出厂值）与摘要校验结果（缺省 verified）。 */
   tenant_default_status?: "enabled" | "disabled";
   integrity?: "verified" | "digest_mismatch";
+  /** PR E.5：平台按插件的"允许专属管理"（缺省 false）。 */
+  allow_dedicated_management?: boolean;
 };
 
 /**
@@ -88,9 +90,23 @@ const TIERS: Record<Exclude<PluginKey, "opengent">, Record<string, Tier>> = {
   },
 };
 const IMPLEMENTED: Record<Exclude<PluginKey, "opengent">, string[]> = {
-  cliproxyapi: [],
-  "new-api": ["quota.read", "usage.read", "usage.reconcile", "pricing.read", "routes.read"],
-  sub2api: ["quota.read", "usage.read", "pricing.read"],
+  cliproxyapi: ["quota.read", "usage.read", "accounts.read"],
+  "new-api": [
+    "quota.read",
+    "usage.read",
+    "usage.reconcile",
+    "pricing.read",
+    "accounts.read",
+    "routes.read",
+  ],
+  sub2api: [
+    "quota.read",
+    "usage.read",
+    "pricing.read",
+    "usage.reconcile",
+    "accounts.read",
+    "routes.read",
+  ],
 };
 const MANAGEMENT = [
   "quota.read",
@@ -104,8 +120,11 @@ const MANAGEMENT = [
   "oauth",
 ];
 
-/** 连接的有效能力（与服务端 domain.EffectiveConnectionCapabilities 一致的简化版本：插件已启用、连接启用）。 */
-function providerCapabilities(p: Provider) {
+/**
+ * 连接的有效能力（与服务端 domain.EffectiveConnectionCapabilities 一致的简化版本：插件已启用、连接启用）。dedicated 级别要求探测 ok、
+ * 平台允许该插件的专属管理且租户已确认（dedicatedAllowed）。
+ */
+function providerCapabilities(p: Provider, dedicatedAllowed = false) {
   const native = p.plugin_key === "opengent";
   const tiers = native ? {} : TIERS[p.plugin_key as Exclude<PluginKey, "opengent">];
   const implemented = native ? [] : IMPLEMENTED[p.plugin_key as Exclude<PluginKey, "opengent">];
@@ -113,7 +132,12 @@ function providerCapabilities(p: Provider) {
     ? []
     : p.management_scope === "self" && p.management_result === "ok"
       ? ["inference", "self"]
-      : ["inference"];
+      : p.management_scope === "dedicated" &&
+          p.management_result === "ok" &&
+          dedicatedAllowed &&
+          p.dedicated_attested_at
+        ? ["inference", "self", "dedicated"]
+        : ["inference"];
   return {
     provider_id: p.id,
     plugin_key: p.plugin_key,
@@ -145,6 +169,13 @@ function providerCapabilities(p: Provider) {
  */
 function probeManagement(p: Provider, scope: Provider["management_scope"]) {
   p.management_scope = scope;
+  if (scope === "dedicated") {
+    // a global management credential: no backend user to compare
+    p.management_identity = "";
+    p.management_result = "ok";
+    p.management_checked_at = "2026-10-25T08:00:00Z";
+    return;
+  }
   p.management_identity = "42";
   p.management_result = p.external_scope_ref === "42" ? "ok" : "identity_mismatch";
   p.management_checked_at = "2026-10-25T08:00:00Z";
@@ -268,6 +299,83 @@ function napiExternal(kind: string, p: Provider, requestId: string | null) {
       };
   }
 }
+
+/** CLIProxyAPI 在 dedicated 级别上报的账户、额度水位与请求数（只有白名单字段：脱敏标签、供应商、状态）。 */
+const CPA_META = {
+  source: "backend_reported",
+  observed_at: "2026-10-25T08:00:00Z",
+  backend_version: "v8.0.36",
+};
+const CPA_EXTERNAL = {
+  accounts: {
+    ok: true,
+    checked_at: "2026-10-25T08:00:00Z",
+    accounts: {
+      ...CPA_META,
+      accounts: [
+        {
+          id: "3f2a9c0d1e4b5a67",
+          label: "d***@e***.com",
+          provider: "codex",
+          type: "oauth",
+          status: "active",
+          success_requests: 7,
+          failed_requests: 2,
+        },
+        {
+          id: "9b1c7d2e3f4a5b60",
+          label: "cl***ey",
+          provider: "claude",
+          type: "api_key",
+          status: "unavailable",
+        },
+      ],
+    },
+  },
+  quota: {
+    ok: true,
+    checked_at: "2026-10-25T08:00:00Z",
+    quota: {
+      ...CPA_META,
+      scope: "accounts",
+      unit: "signals",
+      unlimited: false,
+      accounts: [
+        {
+          account_id: "3f2a9c0d1e4b5a67",
+          label: "d***@e***.com",
+          provider: "codex",
+          signals: [{ name: "x-codex-primary-used-percent", value: "45" }],
+        },
+      ],
+    },
+  },
+  usage: {
+    ok: true,
+    checked_at: "2026-10-25T08:00:00Z",
+    usage: {
+      ...CPA_META,
+      unit: "requests",
+      request_counts_only: true,
+      from: "2026-09-26",
+      to: "2026-10-25",
+      totals: [
+        {
+          period: "since_restart",
+          requests: 9,
+          failed_requests: 2,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          total_tokens: 0,
+        },
+      ],
+      daily: [],
+      models: [],
+    },
+  },
+};
 
 /** Sub2API 推理 Key 上报的额度 / 用量 / 倍率（只有白名单字段）。 */
 const BACKEND_META = {
@@ -564,6 +672,7 @@ export async function mockModelGateway(
       connection_count: state.providers.filter((p) => p.plugin_key === key).length,
       default_status: tenantDefault(key),
       integrity: st.integrity ?? "verified",
+      allow_dedicated_management: st.allow_dedicated_management ?? false,
     };
   };
   const tenantDefault = (key: PluginKey) =>
@@ -578,7 +687,17 @@ export async function mockModelGateway(
     tenant_default_status: tenantDefault(key),
     tenants_using_default: 2,
     integrity: state.plugins[key].integrity ?? "verified",
+    allow_dedicated_management: state.plugins[key].allow_dedicated_management ?? false,
+    dedicated_connections: state.providers.filter(
+      (p) => p.plugin_key === key && p.management_scope === "dedicated",
+    ).length,
   });
+  const capsOf = (p: Provider) =>
+    providerCapabilities(
+      p,
+      p.plugin_key !== "opengent" &&
+        (state.plugins[p.plugin_key].allow_dedicated_management ?? false),
+    );
   const pluginByID = (pid: string) =>
     (Object.keys(PLUGIN_IDS) as PluginKey[]).find((k) => PLUGIN_IDS[k] === pid);
   const id = (prefix: string) => `${prefix}_${++seq}`;
@@ -672,6 +791,17 @@ export async function mockModelGateway(
       return json(200, platformPlugin(k));
     }
 
+    // 允许专属管理（PR E.5）。
+    if (
+      (m = /^POST \/platform\/model-gateway\/plugins\/([^/:]+):set-dedicated-management$/.exec(key))
+    ) {
+      const k = pluginByID(m[1]!);
+      if (!k) return notFound();
+      const b = body() as { allow_dedicated_management: boolean };
+      state.plugins[k].allow_dedicated_management = b.allow_dedicated_management;
+      return json(200, platformPlugin(k));
+    }
+
     // 租户默认值（D-084 第 91 项）：没有设置过的租户随之改变。
     if ((m = /^POST \/platform\/model-gateway\/plugins\/([^/:]+):set-tenant-default$/.exec(key))) {
       const k = pluginByID(m[1]!);
@@ -721,6 +851,28 @@ export async function mockModelGateway(
         return json(409, { error: { code, message: "x", request_id: "req_test" } });
       }
       const native = b.plugin_key === "opengent";
+      if (b.management_scope === "dedicated") {
+        if (!state.plugins[b.plugin_key as PluginKey].allow_dedicated_management) {
+          return json(409, {
+            error: {
+              code: "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED",
+              message: "x",
+              details: { reason: "platform_disallowed" },
+              request_id: "req_test",
+            },
+          });
+        }
+        if (b.dedicated_attestation !== b.name) {
+          return json(400, {
+            error: {
+              code: "INVALID_ARGUMENT",
+              message: "x",
+              details: { field: "dedicated_attestation" },
+              request_id: "req_test",
+            },
+          });
+        }
+      }
       const p: Provider = nativeProvider({
         id: id("mgw"),
         plugin_key: b.plugin_key as Provider["plugin_key"],
@@ -742,6 +894,11 @@ export async function mockModelGateway(
         notify_email: b.auto_disable_missing === true && b.notify_email === true,
       });
       if (b.management_scope === "self") probeManagement(p, "self");
+      if (b.management_scope === "dedicated") {
+        p.dedicated_attested_at = "2026-10-25T08:00:00Z";
+        p.dedicated_attested_by = "usr_admin";
+        probeManagement(p, "dedicated");
+      }
       state.providers.push(p);
       return json(201, p);
     }
@@ -775,12 +932,13 @@ export async function mockModelGateway(
     // 管理通道（plan §6.1.1）：有效能力与后端上报的读取（记录在 llmRequests 之外的 externalReads 中）。
     if ((m = /^GET \/model-gateway\/providers\/([^/]+)\/capabilities$/.exec(key))) {
       const p = state.providers.find((x) => x.id === m![1]);
-      return p ? json(200, providerCapabilities(p)) : notFound();
+      return p ? json(200, capsOf(p)) : notFound();
     }
     if (
-      (m = /^GET \/model-gateway\/providers\/([^/]+)\/external-(quota|usage|pricing|routes)$/.exec(
-        key,
-      ))
+      (m =
+        /^GET \/model-gateway\/providers\/([^/]+)\/external-(quota|usage|pricing|routes|accounts)$/.exec(
+          key,
+        ))
     ) {
       const p = state.providers.find((x) => x.id === m![1]);
       if (!p) return notFound();
@@ -791,8 +949,9 @@ export async function mockModelGateway(
         usage: "usage.read",
         pricing: "pricing.read",
         routes: "routes.read",
+        accounts: "accounts.read",
       }[m[2] as "quota"];
-      const supported = providerCapabilities(p).items.some(
+      const supported = capsOf(p).items.some(
         (c) => c.capability === cap && c.status === "supported",
       );
       if (!supported) {
@@ -803,6 +962,9 @@ export async function mockModelGateway(
         });
       }
       if (p.plugin_key === "new-api") return json(200, napiExternal(m[2]!, p, requestId));
+      if (p.plugin_key === "cliproxyapi") {
+        return json(200, CPA_EXTERNAL[m[2] as keyof typeof CPA_EXTERNAL]);
+      }
       return json(200, EXTERNAL[m[2] as keyof typeof EXTERNAL]);
     }
     if ((m = /^(GET|POST) \/model-gateway\/providers\/([^/]+)\/accounts$/.exec(key))) {

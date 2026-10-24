@@ -174,6 +174,10 @@ other = "The custom image spec is invalid"
 other = "The model gateway plugin is not enabled for this tenant; enable it under Model gateway plugins first"
 [error.MODEL_GATEWAY_PLUGIN_NOT_ALLOWED]
 other = "The model gateway plugin is denied by the platform"
+[error.MODEL_GATEWAY_DEDICATED_NOT_ALLOWED]
+other = "The platform does not allow dedicated management for this plugin, or the connection points at a backend bundled with the platform"
+[error.MODEL_GATEWAY_BACKEND_SHARED]
+other = "A connection of another tenant points at the same backend, so dedicated management is not available"
 [error.IMAGE_IN_USE]
 other = "The custom image is still used by instances"
 [error.BUILD_SERVICE_UNAVAILABLE]

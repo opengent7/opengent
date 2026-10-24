@@ -6,8 +6,13 @@
 //   - 推理鉴权（internal/access/config_access/provider.go）：依次取 Authorization（Bearer）、X-Goog-Api-Key、
 //     X-Api-Key、?key=、?auth_token=；都没有 401 `{"error":"Missing API key"}`，不在 access.api-keys 中 401
 //     `{"error":"Invalid API key"}`。
-//   - GET /healthz 不鉴权；/v8/management/* 与 /v0/management/* 只接受管理 Key（Authorization: Bearer 或
-//     X-Management-Key），推理 Key 401。
+//   - GET /healthz 不鉴权；/v8/management/* 与 /v0/management/* 按 internal/api/handlers/management/handler.go 的
+//     AuthenticateManagementKey 鉴权：管理 Key 取自 Authorization（Bearer）或 X-Management-Key，与 MANAGEMENT_PASSWORD（明文，
+//     Options.ManagementKey）或 remote-management.secret-key（bcrypt，Options.ManagementKeyHash）比对；远程管理关闭时 403
+//     `remote management disabled`（不计失败）；缺少或错误的 Key 401 并计一次失败，同一客户端连续 5 次失败封禁 30 分钟（封禁期间
+//     一律 403，计数在成功或封禁过期时清零）。每个管理回复都带 X-CPA-VERSION。GET /v8/management/credentials 按 ListAuthFiles 回复
+//     凭据列表（page / page_size 分页），邮箱、id_token 声明、account（API Key 原文）、project_id、path、status_message、note 等带
+//     SECRET_ 标记。
 //   - 错误与流内失败用 Fail 按模型注入：状态码与 CLIProxyAPI 的错误体（Failure 构造函数），或首字节后中断 / 停住。
 //
 // 答复正文带 SECRET_ 标记，用来断言正文只到达客户端，不进入日志、事件与错误。
@@ -20,9 +25,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 //go:embed testdata/*.sse
@@ -96,13 +105,41 @@ type Request struct {
 type Options struct {
 	// InferenceKeys 是 access.api-keys。
 	InferenceKeys []string
-	// ManagementKey 是 management.secret-key（为空时管理接口 404，与 CLIProxyAPI 一致）。
-	ManagementKey string
+	// ManagementKey 是 MANAGEMENT_PASSWORD（明文）；ManagementKeyHash 是 remote-management.secret-key（bcrypt 摘要）。两者都为空时
+	// 管理接口 404（管理路由没有启用）。
+	ManagementKey     string
+	ManagementKeyHash string
+	// RemoteManagementDisabled 模拟非本机客户端在 remote-management.allow-remote 关闭时的 403（不计失败）。
+	RemoteManagementDisabled bool
+	// Credentials 是 GET /v8/management/credentials 列出的凭据。
+	Credentials []Credential
+	// Version 是 X-CPA-VERSION；为空时为 v8.0.36。
+	Version string
 	// Models 是登记的模型（别名）；为空时接受任何模型。
 	Models []string
 	// Addr 是监听地址；为空时监听回环的随机端口（冒烟测试用它让容器里的真实 CLIProxyAPI 把它当作上游）。
 	Addr string
 }
+
+// Credential 是一个上游凭据（coreauth.Auth 的列表视图）。Email 与 Account 之外的敏感字段由假后端填入 SECRET_ 标记。
+type Credential struct {
+	ID, Name, Provider, Label, Status string
+	Disabled, Unavailable             bool
+	// AccountType 是 oauth / api_key；Account 是邮箱（oauth）或 API Key 原文（api_key）。
+	AccountType, Account string
+	Success, Failed      int64
+	// QuotaSignals 与 ModelQuotas 是从上游响应头观察到的水位（claude / codex / devin）。
+	QuotaSignals map[string]string
+	ModelQuotas  map[string]map[string]string
+	NextRetry    time.Time
+	LastRefresh  time.Time
+}
+
+// MaxManagementFailures 与 BanDuration 是 CLIProxyAPI 的封禁规则（连续 5 次失败封禁 30 分钟）。
+const (
+	MaxManagementFailures = 5
+	BanDuration           = 30 * time.Minute
+)
 
 // Server 是假 CLIProxyAPI。
 type Server struct {
@@ -111,6 +148,28 @@ type Server struct {
 	mu       sync.Mutex
 	fail     map[string]Failure
 	requests []Request
+	// failures / bannedUntil follow AuthenticateManagementKey for the single test client.
+	failures    int
+	bannedUntil time.Time
+	bans        int
+}
+
+// Bans 返回发生过的封禁次数（测试断言 connector 从不让后端封禁 Gateway 的地址）。
+func (s *Server) Bans() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bans
+}
+
+// ManagementRequests 返回收到的管理请求（/v8/management 与 /v0/management）。
+func (s *Server) ManagementRequests() []Request {
+	var out []Request
+	for _, r := range s.Requests() {
+		if strings.HasPrefix(r.Path, "/v8/management") || strings.HasPrefix(r.Path, "/v0/management") {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // New 启动假后端；测试结束时关闭。
@@ -229,19 +288,131 @@ func (s *Server) authenticate(r *http.Request) (int, string) {
 }
 
 func (s *Server) management(w http.ResponseWriter, r *http.Request) {
-	if s.opt.ManagementKey == "" {
+	if s.opt.ManagementKey == "" && s.opt.ManagementKeyHash == "" {
 		http.NotFound(w, r)
 		return
 	}
-	key := r.Header.Get("X-Management-Key")
-	if key == "" {
-		key = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	version := s.opt.Version
+	if version == "" {
+		version = "v8.0.36"
 	}
-	if key != s.opt.ManagementKey {
-		writeJSON(w, http.StatusUnauthorized, `{"error":"invalid management key"}`)
+	w.Header().Set("X-CPA-VERSION", version)
+	if status, msg := s.authenticateManagement(r); status != 0 {
+		b, _ := json.Marshal(map[string]string{"error": msg})
+		writeJSON(w, status, string(b))
 		return
 	}
-	writeJSON(w, http.StatusOK, `{"files":[]}`)
+	if r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials" {
+		s.credentials(w, r)
+		return
+	}
+	writeJSON(w, http.StatusOK, `{"SECRET_CONFIG":"api-keys: [SECRET_CLIENT_KEY]"}`)
+}
+
+// authenticateManagement follows AuthenticateManagementKey for a non-local client.
+func (s *Server) authenticateManagement(r *http.Request) (int, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if !s.bannedUntil.IsZero() {
+		if now.Before(s.bannedUntil) {
+			return http.StatusForbidden, "IP banned due to too many failed attempts. Try again in 30m0s"
+		}
+		s.bannedUntil, s.failures = time.Time{}, 0
+	}
+	if s.opt.RemoteManagementDisabled {
+		return http.StatusForbidden, "remote management disabled"
+	}
+	provided := ""
+	if parts := strings.SplitN(r.Header.Get("Authorization"), " ", 2); len(parts) == 2 && strings.EqualFold(parts[0], "bearer") {
+		provided = parts[1]
+	} else if ah := r.Header.Get("Authorization"); ah != "" {
+		provided = ah
+	}
+	if provided == "" {
+		provided = r.Header.Get("X-Management-Key")
+	}
+	fail := func(msg string) (int, string) {
+		s.failures++
+		if s.failures >= MaxManagementFailures {
+			s.bannedUntil, s.failures = now.Add(BanDuration), 0
+			s.bans++
+		}
+		return http.StatusUnauthorized, msg
+	}
+	switch {
+	case provided == "":
+		return fail("missing management key")
+	case s.opt.ManagementKey != "" && provided == s.opt.ManagementKey:
+	case s.opt.ManagementKeyHash != "" && bcrypt.CompareHashAndPassword([]byte(s.opt.ManagementKeyHash), []byte(provided)) == nil:
+	default:
+		return fail("invalid management key")
+	}
+	s.failures = 0
+	return 0, ""
+}
+
+// credentials follows ListAuthFiles (buildAuthFileEntry): paginated with page / page_size, every field an entry
+// has, sensitive ones with SECRET_ markers.
+func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
+	paged := page > 0 || size > 0
+	page, size = max(page, 1), max(size, 0)
+	if size == 0 {
+		size = 50
+	}
+	all := s.opt.Credentials
+	from, to := 0, len(all)
+	if paged {
+		from = min((page-1)*size, len(all))
+		to = min(from+size, len(all))
+	}
+	files := []map[string]any{}
+	for i, c := range all[from:to] {
+		e := map[string]any{
+			"id": c.ID, "auth_index": from + i, "name": c.Name, "type": c.Provider, "provider": c.Provider, "label": c.Label,
+			"status": c.Status, "status_message": "SECRET_STATUS_MESSAGE refresh token revoked", "disabled": c.Disabled,
+			"unavailable": c.Unavailable, "runtime_only": false, "source": "file", "size": 1024, "success": c.Success, "failed": c.Failed,
+			"recent_requests": []any{}, "path": "/root/.cli-proxy-api/SECRET_PATH-" + c.Name, "project_id": "SECRET_PROJECT",
+			"note": "SECRET_NOTE", "priority": 1, "email": "SECRET_EMAIL@example.com",
+			"id_token": map[string]any{"chatgpt_account_id": "SECRET_CLAIM_ACCOUNT", "plan_type": "SECRET_CLAIM_PLAN"},
+			"quota":    map[string]any{"observed_at": time.Now().UTC(), "signals": c.QuotaSignals},
+		}
+		if c.AccountType != "" {
+			e["account_type"], e["account"] = c.AccountType, c.Account
+		}
+		if len(c.ModelQuotas) > 0 {
+			mq := map[string]any{}
+			for m, sig := range c.ModelQuotas {
+				mq[m] = map[string]any{"observed_at": time.Now().UTC(), "signals": sig}
+			}
+			e["model_quotas"] = mq
+		}
+		if !c.NextRetry.IsZero() {
+			e["next_retry_after"] = c.NextRetry
+		}
+		if !c.LastRefresh.IsZero() {
+			e["last_refresh"] = c.LastRefresh
+		}
+		files = append(files, e)
+	}
+	out := map[string]any{"observed_at": time.Now().UTC(), "files": files}
+	if paged {
+		out["total"], out["page"], out["page_size"], out["has_more"] = len(all), page, size, to < len(all)
+	}
+	b, _ := json.Marshal(out)
+	writeJSON(w, http.StatusOK, string(b))
+}
+
+// HashKey 返回管理 Key 的 bcrypt 摘要（remote-management.secret-key 的写法）。
+func HashKey(t testing.TB, key string) string {
+	t.Helper()
+	h, err := bcrypt.GenerateFromPassword([]byte(key), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(h)
 }
 
 func (s *Server) models(w http.ResponseWriter) {

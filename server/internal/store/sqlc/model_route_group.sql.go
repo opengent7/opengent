@@ -574,10 +574,13 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 }
 
 const listModelRouteProviders = `-- name: ListModelRouteProviders :many
-SELECT id, plugin_key, provider_kind, conversion, upstream_provider, upstream_base_url, inference_base_url, status, allowed_project_ids,
-       effort_rounding, management_scope, management_result
-FROM model_gateway_providers
-WHERE tenant_id = $1 AND id = ANY($2::text[])
+SELECT p.id, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url, p.inference_base_url, p.status,
+       p.allowed_project_ids, p.effort_rounding, p.management_scope, p.management_result,
+       -- dedicated 级别的隔离条件（PR E.5）：平台开关与租户确认
+       (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
+       coalesce((SELECT g.allow_dedicated_management FROM model_gateway_plugins g WHERE g.plugin_key = p.plugin_key), false)::boolean AS dedicated_allowed
+FROM model_gateway_providers p
+WHERE p.tenant_id = $1 AND p.id = ANY($2::text[])
 `
 
 type ListModelRouteProvidersParams struct {
@@ -598,6 +601,8 @@ type ListModelRouteProvidersRow struct {
 	EffortRounding    string
 	ManagementScope   string
 	ManagementResult  string
+	DedicatedAttested bool
+	DedicatedAllowed  bool
 }
 
 // 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
@@ -623,6 +628,8 @@ func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRout
 			&i.EffortRounding,
 			&i.ManagementScope,
 			&i.ManagementResult,
+			&i.DedicatedAttested,
+			&i.DedicatedAllowed,
 		); err != nil {
 			return nil, err
 		}

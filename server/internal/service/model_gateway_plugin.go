@@ -52,6 +52,8 @@ type TenantGatewayPlugin struct {
 	Capabilities    []domain.GatewayCapability
 	ConnectionCount int64
 	UpdatedAt       *time.Time
+	// AllowDedicatedManagement 是平台是否允许该插件的连接使用专属后端级别的管理（PR E.5，默认否）。
+	AllowDedicatedManagement bool
 }
 
 // PlatformGatewayPlugin 是插件的平台视图（超级管理员）。
@@ -64,6 +66,9 @@ type PlatformGatewayPlugin struct {
 	// TenantsUsingDefault 是没有为该插件写过设置的租户数（修改租户默认值会影响它们）。
 	TenantsUsingDefault int64
 	UpdatedAt           time.Time
+	// AllowDedicatedManagement 与 DedicatedConnections：平台是否允许专属后端级别的管理，以及申请了该级别的连接数（PR E.5）。
+	AllowDedicatedManagement bool
+	DedicatedConnections     int64
 }
 
 // 租户状态的来源：default 表示租户没有设置过（取 domain.GatewayPluginDefaultStatus）。
@@ -179,7 +184,7 @@ func (s *ModelGatewayPluginService) tenantView(r sqlc.ListTenantModelGatewayPlug
 		ID: r.ID, Entry: entry, PlatformStatus: r.PlatformStatus, Status: state.TenantStatusOrDefault(), DefaultStatus: state.DefaultStatus(),
 		StatusSource: gatewayPluginSourceDefault, Available: available, Reason: reason,
 		Capabilities:    domain.EffectiveGatewayCapabilities(entry.Declared(), entry.Compatibility.VerifiedCapabilities, state),
-		ConnectionCount: r.ConnectionCount, UpdatedAt: timePtr(r.TenantUpdatedAt),
+		ConnectionCount: r.ConnectionCount, UpdatedAt: timePtr(r.TenantUpdatedAt), AllowDedicatedManagement: r.AllowDedicatedManagement,
 	}
 	if r.TenantStatus.Valid {
 		v.StatusSource = gatewayPluginSourceTenant
@@ -270,6 +275,7 @@ func platformView(r sqlc.ListPlatformModelGatewayPluginsRow, entry catalog.Entry
 	return PlatformGatewayPlugin{
 		ID: r.ID, Entry: entry, PlatformStatus: r.PlatformStatus, TenantDefaultStatus: state.DefaultStatus(),
 		TenantsWithConnections: r.TenantsWithConnections, TenantsUsingDefault: r.TenantsUsingDefault, UpdatedAt: r.UpdatedAt.Time.UTC(),
+		AllowDedicatedManagement: r.AllowDedicatedManagement, DedicatedConnections: r.DedicatedConnections,
 	}
 }
 
@@ -315,6 +321,61 @@ func (s *ModelGatewayPluginService) SetPlatformPluginTenantDefault(ctx context.C
 			Params: map[string]any{
 				"plugin_key": cur.PluginKey, "tenant_default_status": status, "previous": previous, "changed": previous != status,
 				"tenants_using_default": out.TenantsUsingDefault,
+			},
+		})
+	})
+	if err != nil {
+		return PlatformGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
+	}
+	return out, nil
+}
+
+// SetPlatformPluginDedicatedManagement 允许或禁止插件的连接使用专属后端级别（dedicated）的管理（超级管理员，PR E.5，默认禁止）：
+// 禁止后已保存为 dedicated 的连接保留设置，但从下一个请求起不再具备 dedicated 级别（读取为 isolation_required，Gateway 不解密全局
+// 凭据）。只对提供 dedicated 级别的插件有意义（其余为 INVALID_ARGUMENT）。幂等，写跨租户审计 setModelGatewayPluginDedicatedManagement
+// （参数带 previous、changed 与申请了 dedicated 的连接数）。
+func (s *ModelGatewayPluginService) SetPlatformPluginDedicatedManagement(ctx context.Context, id string, allow bool) (PlatformGatewayPlugin, error) {
+	var out PlatformGatewayPlugin
+	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
+		cur, err := q.GetModelGatewayPlugin(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("model gateway plugin")
+		}
+		if err != nil {
+			return err
+		}
+		entry, ok := s.byKey[cur.PluginKey]
+		if !ok {
+			return errs.NotFound("model gateway plugin")
+		}
+		offered := false
+		for _, t := range entry.Manifest.CapabilityTiers {
+			offered = offered || string(t) == domain.GatewayTierDedicated
+		}
+		if !offered {
+			return invalidArgument("allow_dedicated_management", errors.New("the plugin offers no dedicated management"))
+		}
+		if cur.AllowDedicatedManagement != allow {
+			if _, err := q.SetModelGatewayPluginDedicatedManagement(ctx, sqlc.SetModelGatewayPluginDedicatedManagementParams{
+				ID: id, AllowDedicatedManagement: allow, UpdatedBy: text(userID),
+			}); err != nil {
+				return err
+			}
+		}
+		rows, err := q.ListPlatformModelGatewayPlugins(ctx)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if r.ID == id {
+				out = platformView(r, entry)
+			}
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "setModelGatewayPluginDedicatedManagement", ResourceType: "model_gateway_plugin", ResourceID: id,
+			Params: map[string]any{
+				"plugin_key": cur.PluginKey, "allow_dedicated_management": allow, "previous": cur.AllowDedicatedManagement,
+				"changed": cur.AllowDedicatedManagement != allow, "dedicated_connections": out.DedicatedConnections,
 			},
 		})
 	})

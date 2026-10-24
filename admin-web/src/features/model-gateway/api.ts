@@ -37,6 +37,9 @@ export type UsageRequest = components["schemas"]["ModelGatewayUsageRequest"];
 export type ModelPricing = components["schemas"]["ModelGatewayModelPricing"];
 export type ManagementScope = components["schemas"]["ModelGatewayManagementScope"];
 export type ManagementProbeResult = components["schemas"]["ModelGatewayManagementProbeResult"];
+export type ExternalAccounts = components["schemas"]["ModelGatewayExternalAccounts"];
+export type BackendAccount = components["schemas"]["ModelGatewayBackendAccount"];
+export type AccountQuota = components["schemas"]["ModelGatewayAccountQuota"];
 
 export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
 export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;
@@ -87,8 +90,11 @@ export const modelGatewayKeys = {
   capabilities: (tenant: string, id: string) =>
     [...modelGatewayKeys.provider(tenant, id), "capabilities"] as const,
   /** 后端上报的额度 / 用量 / 倍率（实时读取，不缓存在服务端）。 */
-  external: (tenant: string, id: string, kind: "quota" | "usage" | "pricing" | "routes") =>
-    [...modelGatewayKeys.provider(tenant, id), "external", kind] as const,
+  external: (
+    tenant: string,
+    id: string,
+    kind: "quota" | "usage" | "pricing" | "routes" | "accounts",
+  ) => [...modelGatewayKeys.provider(tenant, id), "external", kind] as const,
   /** 插件目录（平台允许 / 禁止与本租户的启用状态）。 */
   plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
 };
@@ -160,6 +166,14 @@ export const externalRoutesQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.external(tenant, id, "routes"),
     queryFn: () => api.modelGateway.getProviderExternalRoutes({ path: { provider: id } }),
+    ...externalReadOptions,
+  });
+
+/** 后端的上游账户（accounts.read，dedicated 级别）：只有脱敏标签、供应商与状态等白名单字段。 */
+export const externalAccountsQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.external(tenant, id, "accounts"),
+    queryFn: () => api.modelGateway.getProviderExternalAccounts({ path: { provider: id } }),
     ...externalReadOptions,
   });
 

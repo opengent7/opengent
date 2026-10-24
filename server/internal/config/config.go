@@ -185,6 +185,10 @@ type ServerModelGateway struct {
 	// OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH，D-084 第 92 项）：fail（默认）拒绝启动；disable_plugin 照常启动，
 	// 该插件在目录中标为 digest_mismatch、对所有租户停用。
 	PluginDigestMismatch string `koanf:"plugin_digest_mismatch"`
+	// BundledSub2APIURLs 是平台自带的 Sub2API（Compose profile sub2api、Helm sub2api.enabled）在集群 / Compose 网络中的地址，逗号分隔
+	// （OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS，Compose 与 Helm 在启用时设置）。推理或管理地址的主机与其中之一相同的连接不能使用
+	// dedicated 级别（产品决定 165：平台自带的 Sub2API 的 Admin API Key 不交给租户）。为空表示没有平台自带的 Sub2API。
+	BundledSub2APIURLs []string `koanf:"bundled_sub2api_urls"`
 }
 
 // 插件摘要不一致时的处理（model_gateway.plugin_digest_mismatch，取值与 modelgateway/catalog 的 Mismatch* 相同）。
@@ -549,7 +553,7 @@ func LoadServer(configFile string) (*Server, error) {
 func load(defaults map[string]any, configFile string, out any) error {
 	return loadPrefixed(defaults, configFile, "OPENGENT_", func(key, value string) (string, any) {
 		if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" ||
-			key == "model_gateway.trusted_proxies" {
+			key == "model_gateway.trusted_proxies" || key == "model_gateway.bundled_sub2api_urls" {
 			return key, splitList(value)
 		}
 		if key == "relay.peers" {
@@ -957,6 +961,11 @@ func (c *Server) Validate() error {
 	}
 	if !validPluginDigestMismatch(c.ModelGateway.PluginDigestMismatch) {
 		errs = append(errs, errors.New("model_gateway.plugin_digest_mismatch must be fail or disable_plugin"))
+	}
+	for _, raw := range c.ModelGateway.BundledSub2APIURLs {
+		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			errs = append(errs, fmt.Errorf("model_gateway.bundled_sub2api_urls: %q is not an http(s) URL", raw))
+		}
 	}
 	switch c.Mode {
 	case ModeDevelopment:

@@ -62,12 +62,15 @@ class ModelGatewayProvider:
             external_scope_ref (str): 外部平台的隔离范围引用（例如专用分组）；管理级别为 `self` 时是管理凭据所属的后端用户（New API 用户 ID 或用户名），级别探测与它比对
             management_scope (ModelGatewayManagementScope): 连接的管理凭据申请的级别：`none` 只有 inference 级别；`self` 后端只授予一个用户的凭据（New API
                 普通用户的 PAT），最近一次级别探测
-                `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据（暂不可设置）
+                `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据，最近一次探测 `ok`、平台允许该插件的专属管理、租户已确认且不指向平台自带的后端时
+                连接具备 dedicated（含 self）级别
             management_identity (str): 最近一次级别探测读到的后端身份（New API 用户 ID，非秘密）；没有探测或没有读到时为空
             management_result (ModelGatewayManagementProbeResult): 最近一次级别探测的结果：空串为没有申请级别；`pending` 已申请、尚无结果；`ok` 凭据属于
                 `external_scope_ref` 指定的后端用户且不是
                 管理员；`identity_mismatch` 凭据属于另一个用户；`privileged_credential` 凭据属于管理员 / root（全局凭据，不能作为 self）；
-                `unavailable` 控制面无法经 Gateway 探测；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时连接具备申请的级别。
+                `unavailable` 控制面无法经 Gateway 探测；dedicated 级别另有 `not_privileged`（凭据不是全局管理凭据）、`shared_backend`（其他租户的
+                连接指向同一后端）、`bundled_backend`（平台自带的 Sub2API）；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时
+                连接具备申请的级别。
             status (ModelGatewayProviderStatus):
             allowed_project_ids (list[str]): 可用的项目；空表示全部项目
             model_sync (ModelGatewayProviderModelSync): 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6
@@ -79,6 +82,8 @@ class ModelGatewayProvider:
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
             management_checked_at (Union[Unset, datetime.datetime]): 最近一次级别探测的时间；没有探测时省略
+            dedicated_attested_at (Union[Unset, datetime.datetime]): 租户管理员确认该后端只服务本租户（`dedicated`）的时间；没有确认时省略
+            dedicated_attested_by (Union[Unset, str]): 确认人的用户 ID；没有确认时省略
             effort_rounding (Union[Unset, ModelGatewayProviderEffortRounding]): 推理强度的取舍方向（D-084 第 155
                 项）：上游模型家族不接受客户端的推理强度、两个最近的取值距离相同时，`up` 取较高的（例如
                 `glm-5.3-flash` 上 `medium` → `high`），`down` 取较低的（`medium` → `low`，更省 Token、更快）；`inherit`（默认）取平台设置
@@ -115,6 +120,8 @@ class ModelGatewayProvider:
     disable_on_empty_list: bool = False
     notify_email: bool = False
     management_checked_at: Union[Unset, datetime.datetime] = UNSET
+    dedicated_attested_at: Union[Unset, datetime.datetime] = UNSET
+    dedicated_attested_by: Union[Unset, str] = UNSET
     effort_rounding: Union[Unset, ModelGatewayProviderEffortRounding] = UNSET
     last_synced_at: Union[Unset, datetime.datetime] = UNSET
     last_sync_result: Union[Unset, ModelGatewaySyncResult] = UNSET
@@ -181,6 +188,12 @@ class ModelGatewayProvider:
         if not isinstance(self.management_checked_at, Unset):
             management_checked_at = self.management_checked_at.isoformat()
 
+        dedicated_attested_at: Union[Unset, str] = UNSET
+        if not isinstance(self.dedicated_attested_at, Unset):
+            dedicated_attested_at = self.dedicated_attested_at.isoformat()
+
+        dedicated_attested_by = self.dedicated_attested_by
+
         effort_rounding: Union[Unset, str] = UNSET
         if not isinstance(self.effort_rounding, Unset):
             effort_rounding = self.effort_rounding.value
@@ -227,6 +240,10 @@ class ModelGatewayProvider:
         })
         if management_checked_at is not UNSET:
             field_dict["management_checked_at"] = management_checked_at
+        if dedicated_attested_at is not UNSET:
+            field_dict["dedicated_attested_at"] = dedicated_attested_at
+        if dedicated_attested_by is not UNSET:
+            field_dict["dedicated_attested_by"] = dedicated_attested_by
         if effort_rounding is not UNSET:
             field_dict["effort_rounding"] = effort_rounding
         if last_synced_at is not UNSET:
@@ -332,6 +349,18 @@ class ModelGatewayProvider:
 
 
 
+        _dedicated_attested_at = d.pop("dedicated_attested_at", UNSET)
+        dedicated_attested_at: Union[Unset, datetime.datetime]
+        if isinstance(_dedicated_attested_at,  Unset):
+            dedicated_attested_at = UNSET
+        else:
+            dedicated_attested_at = isoparse(_dedicated_attested_at)
+
+
+
+
+        dedicated_attested_by = d.pop("dedicated_attested_by", UNSET)
+
         _effort_rounding = d.pop("effort_rounding", UNSET)
         effort_rounding: Union[Unset, ModelGatewayProviderEffortRounding]
         if isinstance(_effort_rounding,  Unset):
@@ -389,6 +418,8 @@ class ModelGatewayProvider:
             created_at=created_at,
             updated_at=updated_at,
             management_checked_at=management_checked_at,
+            dedicated_attested_at=dedicated_attested_at,
+            dedicated_attested_by=dedicated_attested_by,
             effort_rounding=effort_rounding,
             last_synced_at=last_synced_at,
             last_sync_result=last_sync_result,

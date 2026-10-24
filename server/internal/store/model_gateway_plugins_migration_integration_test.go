@@ -132,7 +132,8 @@ func TestModelGatewayPluginsMigration(t *testing.T) {
 	}
 
 	// 之后的查询按最新的表结构生成：继续前进到 20261024180000（D-084 第 91 项的租户默认值列），回填为原来的固定默认值。
-	if _, err := migrator.UpTo(ctx, 20261024180000); err != nil {
+	// (and to 20261025030000 for allow_dedicated_management, read by the plugin state queries)
+	if _, err := migrator.UpTo(ctx, 20261025030000); err != nil {
 		t.Fatal(err)
 	}
 	var defaults []string

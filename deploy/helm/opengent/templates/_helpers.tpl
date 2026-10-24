@@ -149,6 +149,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 - name: OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH
   value: {{ $mismatch | quote }}
+{{- if .root.Values.sub2api.enabled }}
+{{- $s2a := printf "%s-sub2api" (include "opengent.fullname" .root) }}
+{{- $ns := .root.Release.Namespace }}
+{{/* 平台自带的 Sub2API：指向它的租户连接不能使用专属后端级别的管理（产品决定 165）；列出 Service 的各种写法。 */}}
+- name: OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS
+  value: {{ printf "http://%s:8080,http://%s.%s:8080,http://%s.%s.svc:8080,http://%s.%s.svc.cluster.local:8080" $s2a $s2a $ns $s2a $ns $s2a $ns | quote }}
+{{- end }}
 {{- if $mg.publicURL }}
 {{- if not $mg.enabled }}
 {{- fail "modelGateway.publicURL requires modelGateway.enabled" }}

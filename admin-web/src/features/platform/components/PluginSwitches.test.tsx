@@ -7,6 +7,7 @@ import { api } from "~/api/client";
 import type { PlatformPlugin } from "~/features/model-gateway/api";
 import {
   builtInTenantDefault,
+  PluginDedicatedManagementField,
   PluginIntegrityAlert,
   PluginTenantDefaultField,
 } from "~/features/platform/components/PluginSwitches";
@@ -70,4 +71,70 @@ it("shows the digest mismatch only when the plugin failed its check", () => {
   );
   expect(screen.getByTestId("plugin-digest-mismatch")).toHaveTextContent("摘要校验失败");
   expect(screen.getByText(/sha256:abc/)).toBeVisible();
+});
+
+const EXTERNAL_DEDICATED = {
+  ...PLUGIN,
+  manifest: {
+    plugin_kind: "external_connector",
+    capability_tiers: { "accounts.read": "dedicated" },
+  },
+  allow_dedicated_management: false,
+  dedicated_connections: 0,
+} as unknown as PlatformPlugin;
+
+it("turns dedicated management on directly and asks before turning it off", async () => {
+  const user = userEvent.setup();
+  const set = vi
+    .spyOn(api.modelGatewayPlugins, "setDedicatedManagement")
+    .mockResolvedValue(EXTERNAL_DEDICATED);
+  const { rerender } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PluginDedicatedManagementField plugin={EXTERNAL_DEDICATED} name="CLIProxyAPI" />
+    </QueryClientProvider>,
+  );
+  const toggle = screen.getByRole("switch", { name: "允许专属管理" });
+  expect(toggle).not.toBeChecked();
+  expect(screen.getByText(/目前没有连接申请该级别/)).toBeVisible();
+  await user.click(toggle);
+  await waitFor(() =>
+    expect(set).toHaveBeenCalledWith({
+      path: { plugin: PLUGIN.id },
+      body: { allow_dedicated_management: true },
+    }),
+  );
+  rerender(
+    <QueryClientProvider client={new QueryClient()}>
+      <PluginDedicatedManagementField
+        plugin={{
+          ...EXTERNAL_DEDICATED,
+          allow_dedicated_management: true,
+          dedicated_connections: 2,
+        }}
+        name="CLIProxyAPI"
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("switch", { name: "允许专属管理" }));
+  expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+    "2 个连接会从下一个请求起失去专属后端级别",
+  );
+  expect(set).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole("button", { name: "关闭" }));
+  await waitFor(() =>
+    expect(set).toHaveBeenLastCalledWith({
+      path: { plugin: PLUGIN.id },
+      body: { allow_dedicated_management: false },
+    }),
+  );
+});
+
+it("does not offer dedicated management for a plugin without the dedicated level", () => {
+  wrap(
+    <PluginDedicatedManagementField
+      plugin={{ ...PLUGIN, manifest: { plugin_kind: "native" } } as unknown as PlatformPlugin}
+      name="OpenGent"
+    />,
+  );
+  expect(screen.queryByRole("switch")).toBeNull();
 });

@@ -105,9 +105,11 @@ func TestModelGatewayManagementReads(t *testing.T) {
 		m := it.(map[string]any)
 		caps[m["capability"].(string)] = m
 	}
-	if r.str("plugin_version") != "1.1.0" || len(caps) != 12 || caps["quota.read"]["status"] != "supported" || caps["quota.read"]["tier"] != "inference" ||
+	// the dedicated-tier capabilities are implemented (PR E.5) but the connection has no dedicated scope
+	if r.str("plugin_version") != "1.2.0" || len(caps) != 12 || caps["quota.read"]["status"] != "supported" || caps["quota.read"]["tier"] != "inference" ||
 		caps["usage.read"]["status"] != "supported" || caps["pricing.read"]["status"] != "supported" ||
-		caps["accounts.read"]["reason"] != "not_verified" || caps["accounts.read"]["tier"] != "dedicated" ||
+		caps["accounts.read"]["reason"] != "tier_unavailable" || caps["accounts.read"]["tier"] != "dedicated" ||
+		caps["routes.write"]["reason"] != "not_verified" ||
 		caps["tokens.issue"]["reason"] != "not_offered" || caps["inference"]["status"] != "supported" {
 		t.Fatalf("sub2api capabilities %s", r.raw())
 	}
@@ -127,7 +129,8 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	expect(t, read(s2aID, "external-quota"), http.StatusServiceUnavailable, "UNAVAILABLE")
 	r = read(cpaID, "external-quota")
 	expect(t, r, http.StatusOK, "")
-	if r.body["ok"] != false || r.str("error_class") != "unsupported" {
+	// CLIProxyAPI's quota is dedicated-tier (PR E.5); the connection has no management connection at all
+	if r.body["ok"] != false || r.str("error_class") != "management_not_configured" {
 		t.Fatalf("cliproxyapi quota %s", r.raw())
 	}
 

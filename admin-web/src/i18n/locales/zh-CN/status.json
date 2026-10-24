@@ -114,7 +114,10 @@
     "identity_mismatch": "身份不一致",
     "privileged_credential": "管理员凭据",
     "unavailable": "无法探测",
-    "failed": "探测失败"
+    "failed": "探测失败",
+    "not_privileged": "非全局凭据",
+    "shared_backend": "后端被共享",
+    "bundled_backend": "平台自带后端"
   },
   "gatewayAccount": {
     "active": "可用",
@@ -194,5 +197,14 @@
     "active": "有效",
     "expired": "已过期",
     "revoked": "已吊销"
+  },
+  "externalAccount": {
+    "active": "可用",
+    "disabled": "已停用",
+    "error": "错误",
+    "unavailable": "暂不可用",
+    "rate_limited": "被限流",
+    "pending": "等待中",
+    "other": "其他"
   }
 }

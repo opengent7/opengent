@@ -34,6 +34,9 @@ x-platform-env: &platform-env
   OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES: ${OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES:-}
   # 插件 manifest 摘要不一致时：fail（默认）拒绝启动；disable_plugin 照常启动并对所有租户停用该插件（D-084 第 92 项）。
   OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH: ${OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH:-fail}
+  # 平台自带的 Sub2API（profile sub2api）在 Compose 网络中的地址：指向它的租户连接不能使用专属后端级别（dedicated）的管理，
+  # Admin API Key 不交给租户（产品决定 165）。逗号分隔；没有启用该 profile 时也无害（主机名 sub2api 只解析到自带的服务）。
+  OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS: ${OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS:-http://sub2api:8080}
 
 services:
   postgres:

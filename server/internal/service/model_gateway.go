@@ -44,6 +44,8 @@ type ModelGatewayService struct {
 	logger       *slog.Logger
 	// failedPlugins 是本进程摘要校验失败而停用的插件（D-084 第 92 项）：不能新建 / 修改它们的连接。
 	failedPlugins []string
+	// bundledKeys 是平台自带的 Sub2API 的地址比较键（WithBundledBackends）。
+	bundledKeys []string
 }
 
 // WithPluginIntegrityFailures 设置本进程摘要校验失败的插件（plugin_key）；组装时调用一次。
@@ -338,8 +340,11 @@ type GatewayProviderInput struct {
 	NotifyEmail        *bool
 	// EffortRounding 是连接对推理强度取舍方向的覆盖（inherit / up / down，D-084 第 155 项）。
 	EffortRounding *string
-	// ManagementScope 是管理凭据申请的级别（none / self / dedicated，plan §6.1.1 PR E.3）；dedicated 暂不可设置。
+	// ManagementScope 是管理凭据申请的级别（none / self / dedicated，plan §6.1.1 PR E.3、E.5）。
 	ManagementScope *string
+	// DedicatedAttestation 是租户管理员为 dedicated 级别输入的连接名（确认"该后端只服务本租户"，PR E.5）：申请 dedicated、或 dedicated
+	// 连接修改推理 / 管理地址时必须给出，且与连接名相同。
+	DedicatedAttestation *string
 }
 
 func validKeys(in GatewayProviderInput) error {
@@ -446,8 +451,15 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	if err := domain.ValidateManagementScope(domain.ManagementScopeInput{
 		Scope: mscope, External: kind == domain.GatewayKindExternal, OfferedTiers: s.offeredTiers(spec.PluginKey),
 		HasManagement: in.ManagementAPIKey != nil, ScopeRef: spec.ExternalScopeRef,
+		ScopeRefRequired: domain.DedicatedScopeRefRequired(spec.PluginKey),
 	}); err != nil {
 		return nil, gatewayFieldErr(err)
+	}
+	dedicated := mscope == domain.GatewayManagementScopeDedicated
+	if dedicated {
+		if err := s.dedicatedPrecheck(derefString(in.DedicatedAttestation), spec.Name, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
+			return nil, err
+		}
 	}
 	status := domain.GatewayStatusActive
 	assign(&status, in.Status)
@@ -462,6 +474,11 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		if err := checkGatewayPlugin(ctx, q, tenantID, spec.PluginKey, s.failedPlugins); err != nil {
 			return err
+		}
+		if dedicated {
+			if err := s.dedicatedAllowed(ctx, q, tenantID, spec.PluginKey, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
+				return err
+			}
 		}
 		allowed := []string{}
 		if in.AllowedProjectIDs != nil {
@@ -518,6 +535,13 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				return err
 			}
 		}
+		if dedicated {
+			if p, err = q.SetModelGatewayProviderDedicatedAttestation(ctx, sqlc.SetModelGatewayProviderDedicatedAttestationParams{
+				TenantID: tenantID, ID: id, DedicatedAttestedBy: text(userID), DedicatedAttestedAt: ts(s.now().UTC()),
+			}); err != nil {
+				return err
+			}
+		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id,
 			Params: map[string]any{
@@ -527,7 +551,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				"allowed_project_ids": allowed, "inference_key_set": inferenceSecret.Valid, "management_key_set": managementSecret.Valid,
 				"model_sync": modelSync, "auto_disable_missing": autoDisable,
 				"disable_on_empty_list": syncOpts.DisableOnEmptyList, "notify_email": syncOpts.NotifyEmail,
-				"effort_rounding": p.EffortRounding, "management_scope": mscope,
+				"effort_rounding": p.EffortRounding, "management_scope": mscope, "dedicated_attested": dedicated,
 			},
 		}); err != nil {
 			return err
@@ -582,14 +606,30 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			if err := domain.ValidateManagementScope(domain.ManagementScopeInput{
 				Scope: mscope, External: cur.ProviderKind == domain.GatewayKindExternal, OfferedTiers: s.offeredTiers(cur.PluginKey),
 				HasManagement: spec.HasManagementKey, ScopeRef: spec.ExternalScopeRef,
+				ScopeRefRequired: domain.DedicatedScopeRefRequired(cur.PluginKey),
 			}); err != nil {
 				return gatewayFieldErr(err)
 			}
 		}
+		dedicated := mscope == domain.GatewayManagementScopeDedicated
+		// the attestation is typed again when the connection becomes dedicated or a dedicated connection points
+		// at another address; leaving dedicated clears it
+		attest := dedicated && (cur.ManagementScope != mscope || spec.InferenceBaseURL != cur.InferenceBaseUrl ||
+			spec.ManagementBaseURL != cur.ManagementBaseUrl || in.DedicatedAttestation != nil)
+		clearAttest := !dedicated && cur.DedicatedAttestedAt.Valid
+		if attest {
+			if err := s.dedicatedPrecheck(derefString(in.DedicatedAttestation), spec.Name, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
+				return err
+			}
+			if err := s.dedicatedAllowed(ctx, q, tenantID, cur.PluginKey, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
+				return err
+			}
+		}
 		// a requested scope is probed again whenever what it rests on changes (the scope, the management key,
-		// address or the backend identity it must match); none clears the probe state
+		// address or the backend identity it must match; for dedicated also the inference address and a new
+		// attestation); none clears the probe state
 		reprobe = mscope != domain.GatewayManagementScopeNone && (mscope != cur.ManagementScope || in.ManagementAPIKey != nil ||
-			spec.ManagementBaseURL != cur.ManagementBaseUrl || spec.ExternalScopeRef != cur.ExternalScopeRef)
+			spec.ManagementBaseURL != cur.ManagementBaseUrl || spec.ExternalScopeRef != cur.ExternalScopeRef || attest)
 		clearProbe := mscope == domain.GatewayManagementScopeNone && (cur.ManagementScope != mscope || cur.ManagementResult != "")
 		if spec.UpstreamBaseURL != cur.UpstreamBaseUrl || spec.InferenceBaseURL != cur.InferenceBaseUrl || spec.ExternalScopeRef != cur.ExternalScopeRef {
 			inUse, err := q.ModelGatewayProviderInUse(ctx, sqlc.ModelGatewayProviderInUseParams{TenantID: tenantID, ProviderID: id})
@@ -708,6 +748,18 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 				changed["management_scope"] = mscope
 			}
 		}
+		if attest || clearAttest {
+			by, at := pgtype.Text{}, pgtype.Timestamptz{}
+			if attest {
+				by, at = text(userID), ts(s.now().UTC())
+			}
+			if p, err = q.SetModelGatewayProviderDedicatedAttestation(ctx, sqlc.SetModelGatewayProviderDedicatedAttestationParams{
+				TenantID: tenantID, ID: id, DedicatedAttestedBy: by, DedicatedAttestedAt: at,
+			}); err != nil {
+				return err
+			}
+			changed["dedicated_attested"] = attest
+		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: changed,
 		}); err != nil {
@@ -720,6 +772,47 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		return out, err
 	}
 	return s.probeAfterSave(ctx, out)
+}
+
+// dedicatedPrecheck checks a request for the dedicated scope before the save: the tenant admin typed the
+// connection's name (the attestation that the backend serves this tenant only), and the connection does not
+// point at the platform-bundled Sub2API (decision 165).
+func (s *ModelGatewayService) dedicatedPrecheck(attestation, name, inferenceURL, managementURL string) error {
+	if !domain.ValidDedicatedAttestation(attestation, name) {
+		return invalidArgument("dedicated_attestation", errors.New("type the connection's name to confirm that the backend serves this tenant only"))
+	}
+	if s.bundledHost(domain.BackendHostKey(inferenceURL), domain.BackendHostKey(managementURL)) {
+		return errs.New(errs.CodeModelGatewayDedicatedNotAllowed, "the connection points at the backend bundled with the platform").
+			WithDetails(map[string]any{"reason": domain.GatewayManagementProbeBundledBackend})
+	}
+	return nil
+}
+
+// dedicatedAllowed checks inside the save transaction that the platform allows dedicated management for the
+// plugin, then runs the cross-tenant uniqueness check on the connection's addresses (a boolean only).
+func (s *ModelGatewayService) dedicatedAllowed(ctx context.Context, q *sqlc.Queries, tenantID, pluginKey, inferenceURL, managementURL string) error {
+	row, err := q.GetTenantModelGatewayPluginState(ctx, sqlc.GetTenantModelGatewayPluginStateParams{TenantID: tenantID, PluginKey: pluginKey})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if !row.AllowDedicatedManagement {
+		return errs.New(errs.CodeModelGatewayDedicatedNotAllowed, "the platform does not allow dedicated management for this plugin").
+			WithDetails(map[string]any{"reason": "platform_disallowed", "plugin_key": pluginKey})
+	}
+	var keys []string
+	for _, k := range []string{domain.BackendHostKey(inferenceURL), domain.BackendHostKey(managementURL)} {
+		if k != "" && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	shared, err := s.backendShared(ctx, tenantID, keys)
+	if err != nil {
+		return err
+	}
+	if shared {
+		return errs.New(errs.CodeModelGatewayBackendShared, "a connection of another tenant points at the same backend")
+	}
+	return nil
 }
 
 // DeleteProvider 删除供应商配置或外部连接及其账户、模型目录与凭据；被路由组草稿或当前发布版本引用时返回 CONFLICT。

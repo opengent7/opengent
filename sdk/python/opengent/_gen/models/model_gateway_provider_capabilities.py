@@ -38,7 +38,7 @@ class ModelGatewayProviderCapabilities:
             plugin_key (ModelGatewayProviderCapabilitiesPluginKey):
             plugin_version (str):
             available_tiers (list[ModelGatewayManagementTier]): 连接具备的管理级别：外部连接总有 `inference`，管理级别 `self` 且级别探测 `ok` 时另有
-                `self`；自有内核为空
+                `self`，`dedicated` 满足隔离条件时另有 `self` 与 `dedicated`；自有内核为空
             items (list['ModelGatewayProviderCapability']):
      """
 

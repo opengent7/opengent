@@ -38,18 +38,26 @@ type ManagementRequest struct {
 	// RequestID / TokenName 筛选 usage.read 的请求明细（后端提供时）。
 	RequestID string `json:"request_id,omitempty"`
 	TokenName string `json:"token_name,omitempty"`
+	// Dedicated 表示控制面在这次调用前确认了连接满足专属后端的隔离条件（平台开关、租户确认、不是平台自带的后端、跨租户唯一性检查
+	// 无冲突）。为 false 时 Gateway 不以 dedicated 级别解密管理凭据（isolation_required），即使连接已确认该级别——控制面掌握 Gateway
+	// 不知道的部署配置与跨租户数据。
+	Dedicated bool `json:"dedicated,omitempty"`
 }
 
 // ManagementResult 是一次管理读取的结果：只有插件投影后的白名单字段与失败分类，不回显后端原始响应、地址与凭据。失败时
 // ErrorClass 取连接测试的分类或 domain.GatewayManagement* / GatewayIsolationRequired / GatewayBackendPrecondition。
 type ManagementResult struct {
-	OK         bool                         `json:"ok"`
-	ErrorClass string                       `json:"error_class,omitempty"`
-	CheckedAt  time.Time                    `json:"checked_at"`
-	Quota      *modelgateway.BackendQuota   `json:"quota,omitempty"`
-	Usage      *modelgateway.BackendUsage   `json:"usage,omitempty"`
-	Pricing    *modelgateway.BackendPricing `json:"pricing,omitempty"`
-	Routes     *modelgateway.BackendRoutes  `json:"routes,omitempty"`
+	OK         bool                          `json:"ok"`
+	ErrorClass string                        `json:"error_class,omitempty"`
+	CheckedAt  time.Time                     `json:"checked_at"`
+	Quota      *modelgateway.BackendQuota    `json:"quota,omitempty"`
+	Usage      *modelgateway.BackendUsage    `json:"usage,omitempty"`
+	Pricing    *modelgateway.BackendPricing  `json:"pricing,omitempty"`
+	Routes     *modelgateway.BackendRoutes   `json:"routes,omitempty"`
+	Accounts   *modelgateway.BackendAccounts `json:"accounts,omitempty"`
+	// RequestsErrorClass 是 usage.read 另读请求明细（usage.reconcile 级别不同的后端，modelgateway.RequestsPlugin）失败的分类；
+	// 不影响用量本身。
+	RequestsErrorClass string `json:"requests_error_class,omitempty"`
 	// UserQuota 是 quota.read 在连接确认了 self 级别时另用管理凭据读到的后端用户钱包额度（modelgateway.UserQuotaPlugin）；读取失败时
 	// 为空、UserQuotaErrorClass 给出分类，不影响 Quota。
 	UserQuota           *modelgateway.BackendQuota `json:"user_quota,omitempty"`
@@ -159,6 +167,8 @@ func (p *CredentialProxy) serveManagement(w http.ResponseWriter, r *http.Request
 			warnings = len(res.Pricing.Warnings)
 		case res.Routes != nil:
 			warnings = len(res.Routes.Warnings)
+		case res.Accounts != nil:
+			warnings = len(res.Accounts.Warnings)
 		}
 		p.Logger.InfoContext(ctx, "model gateway management read", "tenant_id", req.TenantID, "provider_id", req.ProviderID,
 			"plugin_key", probe.PluginKey, "op", req.Op, "tier", tier, "ok", res.OK, "error_class", res.ErrorClass, "warnings", warnings)
@@ -215,9 +225,17 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 		}
 		target.BaseURL, target.Credential = probe.BaseURL, cred
 	default:
-		// self / dedicated need the connection's confirmed management scope (dedicated covers self)
+		// self / dedicated need the connection's confirmed management scope (dedicated covers self: a dedicated
+		// connection reads a self-tier capability with its global credential, and the connector uses the
+		// backend's global endpoints)
 		if probe.ManagementScope != string(modelgateway.TierDedicated) && probe.ManagementScope != string(tier) {
 			return done(domain.GatewayIsolationRequired), tier
+		}
+		if probe.ManagementScope == string(modelgateway.TierDedicated) {
+			target.Tier = modelgateway.TierDedicated
+			if !req.Dedicated {
+				return done(domain.GatewayIsolationRequired), tier
+			}
 		}
 		if g.Management == nil {
 			return done(domain.GatewayManagementNotConfigured), tier
@@ -233,7 +251,7 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 		}
 		target.BaseURL, target.Credential, target.ScopeRef = mc.BaseURL, mc.Credential, mc.ScopeRef
 	}
-	key := breakerKey(req.TenantID, req.ProviderID, tier, target.Credential)
+	key := breakerKey(req.TenantID, req.ProviderID, target.Tier, target.Credential)
 	if g.breaker.tripped(key, req.Op) {
 		return done(domain.GatewayManagementForbidden), tier
 	}
@@ -267,6 +285,15 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 		if rt, err = rp.ReadRoutes(ctx, target); err == nil {
 			res.Routes = &rt
 		}
+	case domain.GatewayManageAccountsRead:
+		ap, ok := plugin.(modelgateway.AccountsPlugin)
+		if !ok {
+			return done(domain.GatewayTestUnsupported), tier
+		}
+		var ac modelgateway.BackendAccounts
+		if ac, err = ap.ListAccounts(ctx, target); err == nil {
+			res.Accounts = &ac
+		}
 	}
 	if err != nil {
 		class := managementErrorClass(ctx, err)
@@ -278,7 +305,57 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 	if req.Op == domain.GatewayManageQuotaRead {
 		g.userQuota(ctx, p, req, probe, plugin, &res)
 	}
+	if req.Op == domain.GatewayManageUsageRead {
+		g.requests(ctx, p, req, probe, plugin, tier, &res)
+	}
 	return res, tier
+}
+
+// requests adds the request details to a usage read when usage.reconcile needs another tier than usage.read
+// (Sub2API: the usage of the inference key, the details from the admin usage at the dedicated tier) and the
+// connection has it: a separate read with the management credential, its own breaker and failure class; it
+// never changes the usage figures.
+func (g *ModelGateway) requests(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe, plugin modelgateway.Plugin, usageTier modelgateway.ManagementTier, res *ManagementResult) {
+	rp, ok := plugin.(modelgateway.RequestsPlugin)
+	manifest := plugin.Manifest()
+	tier := manifest.CapabilityTiers[modelgateway.CapabilityUsageReconcile]
+	if !ok || res.Usage == nil || tier == "" || tier == usageTier || manifest.CapabilityStatus(modelgateway.CapabilityUsageReconcile) != modelgateway.CapabilitySupported ||
+		g.Management == nil {
+		return
+	}
+	// only the dedicated tier is offered this way today
+	if tier != modelgateway.TierDedicated || probe.ManagementScope != string(modelgateway.TierDedicated) || !req.Dedicated {
+		return
+	}
+	mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
+	switch {
+	case errors.Is(err, ErrManagementNotConfigured):
+		res.RequestsErrorClass = domain.GatewayManagementNotConfigured
+		return
+	case err != nil:
+		p.Logger.ErrorContext(ctx, "load model gateway management credential for the request details", "tenant_id", req.TenantID,
+			"provider_id", req.ProviderID, "error", err)
+		res.RequestsErrorClass = domain.GatewayTestInternal
+		return
+	}
+	target := modelgateway.ManagementTarget{BaseURL: mc.BaseURL, Tier: tier, Credential: mc.Credential, ScopeRef: mc.ScopeRef}
+	const op = "usage.reconcile"
+	key := breakerKey(req.TenantID, req.ProviderID, tier, target.Credential)
+	if g.breaker.tripped(key, op) {
+		res.RequestsErrorClass = domain.GatewayManagementForbidden
+		return
+	}
+	from, _ := time.Parse(time.DateOnly, req.From)
+	to, _ := time.Parse(time.DateOnly, req.To)
+	br, err := rp.ReadRequests(ctx, target, modelgateway.UsageRange{From: from, To: to, RequestID: req.RequestID, TokenName: req.TokenName})
+	if err != nil {
+		res.RequestsErrorClass = managementErrorClass(ctx, err)
+		if res.RequestsErrorClass == domain.GatewayManagementForbidden {
+			g.breaker.tripOn(key, op, err)
+		}
+		return
+	}
+	res.Usage.Requests, res.Usage.RequestsTruncated = br.Requests, br.Truncated
 }
 
 // userQuota adds the backend user's wallet to a quota read when the connection has a confirmed self scope and

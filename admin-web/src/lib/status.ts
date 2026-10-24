@@ -133,6 +133,19 @@ export const STATUS_STYLES = {
     privileged_credential: { tone: "error", icon: OctagonAlertIcon },
     unavailable: { tone: "warning", icon: TriangleAlertIcon },
     failed: { tone: "error", icon: CircleAlertIcon },
+    not_privileged: { tone: "error", icon: CircleXIcon },
+    shared_backend: { tone: "error", icon: OctagonAlertIcon },
+    bundled_backend: { tone: "warning", icon: OctagonAlertIcon },
+  },
+  /** 外部后端的上游账户（accounts.read，dedicated，产品决定 161：只显示状态）。 */
+  externalAccount: {
+    active: { tone: "success", icon: CircleCheckIcon },
+    disabled: { tone: "neutral", icon: CircleMinusIcon },
+    error: { tone: "error", icon: CircleAlertIcon },
+    unavailable: { tone: "warning", icon: CirclePauseIcon },
+    rate_limited: { tone: "warning", icon: TriangleAlertIcon },
+    pending: { tone: "info", icon: CircleDashedIcon },
+    other: { tone: "neutral", icon: InfoIcon },
   },
   gatewayAccount: {
     active: { tone: "success", icon: CircleCheckIcon },
