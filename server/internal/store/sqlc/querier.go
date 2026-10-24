@@ -988,6 +988,8 @@ type Querier interface {
 	SetOperationIdempotencyFingerprint(ctx context.Context, arg SetOperationIdempotencyFingerprintParams) error
 	// 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
 	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)
+	// 重建发起时固定能否回退到历史快照（租户策略 rebuild_snapshot_fallback 与请求的 confirm_snapshot_fallback，待确认第 30 项）。
+	SetOperationRebuildFallbackAllowed(ctx context.Context, arg SetOperationRebuildFallbackAllowedParams) error
 	// 快照与重建的参数，在开始操作的同一事务中写入。
 	SetOperationSnapshotParams(ctx context.Context, arg SetOperationSnapshotParamsParams) (Operation, error)
 	// 记录（或清除）待生效的镜像变更：{"custom_image_id": "cim_…"} 或 {"custom_image_id": null}（换回标准镜像）。
@@ -1001,6 +1003,8 @@ type Querier interface {
 	// 整体替换中继设置（domain.RelaySettings 校验后写入）。
 	SetRelaySettings(ctx context.Context, relay []byte) ([]byte, error)
 	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error
+	// 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项），整体替换，由 domain.SecretEnvSettings 校验。
+	SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (PlatformSetting, error)
 	SetServiceAccountUser(ctx context.Context, arg SetServiceAccountUserParams) error
 	SetSignupRequestStatus(ctx context.Context, arg SetSignupRequestStatusParams) (SignupRequest, error)
 	SetSnapshotFormat(ctx context.Context, arg SetSnapshotFormatParams) error

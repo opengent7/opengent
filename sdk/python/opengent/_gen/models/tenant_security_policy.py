@@ -16,8 +16,20 @@ from attrs import field as _attrs_field
 from ..models.tenant_security_policy_break_glass_approval import (
     TenantSecurityPolicyBreakGlassApproval,
 )
+from ..models.tenant_security_policy_ide_extension_marketplace import (
+    TenantSecurityPolicyIdeExtensionMarketplace,
+)
+from ..models.tenant_security_policy_ide_terminal_env import (
+    TenantSecurityPolicyIdeTerminalEnv,
+)
 from ..models.tenant_security_policy_min_sandbox_level import (
     TenantSecurityPolicyMinSandboxLevel,
+)
+from ..models.tenant_security_policy_model_gateway_unrouted_keys import (
+    TenantSecurityPolicyModelGatewayUnroutedKeys,
+)
+from ..models.tenant_security_policy_rebuild_snapshot_fallback import (
+    TenantSecurityPolicyRebuildSnapshotFallback,
 )
 from ..types import UNSET, Unset
 
@@ -48,6 +60,32 @@ class TenantSecurityPolicy:
             allow_model_virtual_keys (Union[Unset, bool]): 是否允许成员与服务账号签发模型网关虚拟 Key（P1，实例外调用方），默认 false；省略时保持当前值。关闭时不能签发与轮换，
                 已签发的 Key 在网关被拒绝（保留，重新开启后恢复，过期与吊销的除外）。
             model_virtual_key_max_ttl_days (Union[Unset, int]): 虚拟 Key 有效期的上限（天），默认 90；省略时保持当前值。只约束之后的签发与轮换。
+            ide_terminal_env (Union[Unset, TenantSecurityPolicyIdeTerminalEnv]): 浏览器 IDE（code-server，M6 C17）终端的环境变量（待确认第 29
+                项①）：`proxy_only`（默认）只带出站代理变量，终端里的
+                `claude` / `codex` 不能使用平台模型；`inherit_t3` 让 IDE 继承 T3 的环境（平台下发的模型配置、绑定的 env 密钥等，
+                终端里能直接使用平台模型，但这些变量多一个进程可见）。省略时保持当前值。在下一次打开 IDE 时生效（设置变化时正在运行的
+                code-server 会重启）；Runtime 不支持时打开 IDE 返回 `INVALID_STATE`（`details.reason=runtime_upgrade_required`）。
+            ide_extension_marketplace (Union[Unset, TenantSecurityPolicyIdeExtensionMarketplace]): code-server 的扩展市场（待确认第 29
+                项③）：`default`（默认，Open VSX）、`disabled`（扩展视图中不能搜索与安装市场扩展；
+                仍可安装本地 VSIX 文件，不是安全边界）、`custom`（`ide_extension_gallery_url` 指定的 Open VSX 兼容市场）。扩展下载照常
+                按实例的出站规则访问，自定义市场的域名需要在出站规则中放行。省略时保持当前值；生效方式与 `ide_terminal_env` 相同。
+            ide_extension_gallery_url (Union[Unset, str]): `ide_extension_marketplace=custom` 时必填：Open VSX 兼容市场的根地址（如
+                `https://open-vsx.example.com`），必须为
+                `https`，不能带用户信息、查询参数或片段；平台据此拼出 `/vscode/gallery`、`/vscode/item` 与 `/vscode/unpkg/…`。
+                省略时保持当前值；传空字符串清除。
+                 Example: https://open-vsx.example.com.
+            rebuild_snapshot_fallback (Union[Unset, TenantSecurityPolicyRebuildSnapshotFallback]): 原为 `failed` 的 OpenSandbox
+                沙箱重建、重建前快照做不出来时（待确认第 30 项，D-079）：`auto_restore_latest`（默认）自动
+                从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（`rebuild_from_earlier_snapshot`）；`require_confirmation` 时操作
+                以 `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败、不删除任何数据（实例警告 `rebuild_data_not_protected`，`reason=confirmation_required`，
+                附将要使用的 `snapshot_id`），成员需再次发起 `:rebuild` 并带 `confirm_snapshot_fallback=true` 才从历史快照恢复。
+                省略时保持当前值；在之后发起的重建中生效。
+            model_gateway_unrouted_keys (Union[Unset, TenantSecurityPolicyModelGatewayUnroutedKeys]):
+                `instance_model_gateway` 开启后，没有可用路由组的协议（待确认第 31 项）：`allow_member_keys`（默认）不算平台托管，成员
+                仍可绑定该协议的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 等 env 密钥自行使用；`block_all` 把全部模型变量
+                （`ANTHROPIC_*`、`OPENAI_*`）都视为托管：绑定时拒绝（`INVALID_ARGUMENT`，`details.reason=managed_model_env`），已有的
+                绑定在实例启动时不注入这些变量（密钥文件照常写入）。成员在实例内仍能自行修改 Agent 的配置文件，要真正限制模型访问还需
+                出站规则。省略时保持当前值；实例重启后生效。
      """
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
@@ -58,6 +96,11 @@ class TenantSecurityPolicy:
     instance_model_gateway: Union[Unset, bool] = UNSET
     allow_model_virtual_keys: Union[Unset, bool] = UNSET
     model_virtual_key_max_ttl_days: Union[Unset, int] = UNSET
+    ide_terminal_env: Union[Unset, TenantSecurityPolicyIdeTerminalEnv] = UNSET
+    ide_extension_marketplace: Union[Unset, TenantSecurityPolicyIdeExtensionMarketplace] = UNSET
+    ide_extension_gallery_url: Union[Unset, str] = UNSET
+    rebuild_snapshot_fallback: Union[Unset, TenantSecurityPolicyRebuildSnapshotFallback] = UNSET
+    model_gateway_unrouted_keys: Union[Unset, TenantSecurityPolicyModelGatewayUnroutedKeys] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -84,6 +127,28 @@ class TenantSecurityPolicy:
 
         model_virtual_key_max_ttl_days = self.model_virtual_key_max_ttl_days
 
+        ide_terminal_env: Union[Unset, str] = UNSET
+        if not isinstance(self.ide_terminal_env, Unset):
+            ide_terminal_env = self.ide_terminal_env.value
+
+
+        ide_extension_marketplace: Union[Unset, str] = UNSET
+        if not isinstance(self.ide_extension_marketplace, Unset):
+            ide_extension_marketplace = self.ide_extension_marketplace.value
+
+
+        ide_extension_gallery_url = self.ide_extension_gallery_url
+
+        rebuild_snapshot_fallback: Union[Unset, str] = UNSET
+        if not isinstance(self.rebuild_snapshot_fallback, Unset):
+            rebuild_snapshot_fallback = self.rebuild_snapshot_fallback.value
+
+
+        model_gateway_unrouted_keys: Union[Unset, str] = UNSET
+        if not isinstance(self.model_gateway_unrouted_keys, Unset):
+            model_gateway_unrouted_keys = self.model_gateway_unrouted_keys.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -103,6 +168,16 @@ class TenantSecurityPolicy:
             field_dict["allow_model_virtual_keys"] = allow_model_virtual_keys
         if model_virtual_key_max_ttl_days is not UNSET:
             field_dict["model_virtual_key_max_ttl_days"] = model_virtual_key_max_ttl_days
+        if ide_terminal_env is not UNSET:
+            field_dict["ide_terminal_env"] = ide_terminal_env
+        if ide_extension_marketplace is not UNSET:
+            field_dict["ide_extension_marketplace"] = ide_extension_marketplace
+        if ide_extension_gallery_url is not UNSET:
+            field_dict["ide_extension_gallery_url"] = ide_extension_gallery_url
+        if rebuild_snapshot_fallback is not UNSET:
+            field_dict["rebuild_snapshot_fallback"] = rebuild_snapshot_fallback
+        if model_gateway_unrouted_keys is not UNSET:
+            field_dict["model_gateway_unrouted_keys"] = model_gateway_unrouted_keys
 
         return field_dict
 
@@ -138,6 +213,48 @@ class TenantSecurityPolicy:
 
         model_virtual_key_max_ttl_days = d.pop("model_virtual_key_max_ttl_days", UNSET)
 
+        _ide_terminal_env = d.pop("ide_terminal_env", UNSET)
+        ide_terminal_env: Union[Unset, TenantSecurityPolicyIdeTerminalEnv]
+        if isinstance(_ide_terminal_env,  Unset):
+            ide_terminal_env = UNSET
+        else:
+            ide_terminal_env = TenantSecurityPolicyIdeTerminalEnv(_ide_terminal_env)
+
+
+
+
+        _ide_extension_marketplace = d.pop("ide_extension_marketplace", UNSET)
+        ide_extension_marketplace: Union[Unset, TenantSecurityPolicyIdeExtensionMarketplace]
+        if isinstance(_ide_extension_marketplace,  Unset):
+            ide_extension_marketplace = UNSET
+        else:
+            ide_extension_marketplace = TenantSecurityPolicyIdeExtensionMarketplace(_ide_extension_marketplace)
+
+
+
+
+        ide_extension_gallery_url = d.pop("ide_extension_gallery_url", UNSET)
+
+        _rebuild_snapshot_fallback = d.pop("rebuild_snapshot_fallback", UNSET)
+        rebuild_snapshot_fallback: Union[Unset, TenantSecurityPolicyRebuildSnapshotFallback]
+        if isinstance(_rebuild_snapshot_fallback,  Unset):
+            rebuild_snapshot_fallback = UNSET
+        else:
+            rebuild_snapshot_fallback = TenantSecurityPolicyRebuildSnapshotFallback(_rebuild_snapshot_fallback)
+
+
+
+
+        _model_gateway_unrouted_keys = d.pop("model_gateway_unrouted_keys", UNSET)
+        model_gateway_unrouted_keys: Union[Unset, TenantSecurityPolicyModelGatewayUnroutedKeys]
+        if isinstance(_model_gateway_unrouted_keys,  Unset):
+            model_gateway_unrouted_keys = UNSET
+        else:
+            model_gateway_unrouted_keys = TenantSecurityPolicyModelGatewayUnroutedKeys(_model_gateway_unrouted_keys)
+
+
+
+
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
@@ -147,6 +264,11 @@ class TenantSecurityPolicy:
             instance_model_gateway=instance_model_gateway,
             allow_model_virtual_keys=allow_model_virtual_keys,
             model_virtual_key_max_ttl_days=model_virtual_key_max_ttl_days,
+            ide_terminal_env=ide_terminal_env,
+            ide_extension_marketplace=ide_extension_marketplace,
+            ide_extension_gallery_url=ide_extension_gallery_url,
+            rebuild_snapshot_fallback=rebuild_snapshot_fallback,
+            model_gateway_unrouted_keys=model_gateway_unrouted_keys,
         )
 
 

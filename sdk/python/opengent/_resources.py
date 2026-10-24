@@ -233,6 +233,8 @@ from ._gen.models.sandbox_credential_input import SandboxCredentialInput
 from ._gen.models.sandbox_driver_list import SandboxDriverList
 from ._gen.models.scope_quota import ScopeQuota
 from ._gen.models.secret import Secret
+from ._gen.models.secret_env_settings import SecretEnvSettings
+from ._gen.models.secret_env_settings_update import SecretEnvSettingsUpdate
 from ._gen.models.secret_list import SecretList
 from ._gen.models.service_account import ServiceAccount
 from ._gen.models.set_capability_assignment_request import SetCapabilityAssignmentRequest
@@ -1093,6 +1095,10 @@ from ._gen.api.platform.get_relay_settings import (
     sync_detailed as _get_relay_settings_sync,
     asyncio_detailed as _get_relay_settings_async,
 )
+from ._gen.api.platform.get_secret_env_settings import (
+    sync_detailed as _get_secret_env_settings_sync,
+    asyncio_detailed as _get_secret_env_settings_async,
+)
 from ._gen.api.platform.get_system_settings import (
     sync_detailed as _get_system_settings_sync,
     asyncio_detailed as _get_system_settings_async,
@@ -1132,6 +1138,10 @@ from ._gen.api.platform.update_image_build_settings import (
 from ._gen.api.platform.update_relay_settings import (
     sync_detailed as _update_relay_settings_sync,
     asyncio_detailed as _update_relay_settings_async,
+)
+from ._gen.api.platform.update_secret_env_settings import (
+    sync_detailed as _update_secret_env_settings_sync,
+    asyncio_detailed as _update_secret_env_settings_async,
 )
 from ._gen.api.platform.update_system_settings import (
     sync_detailed as _update_system_settings_sync,
@@ -3810,6 +3820,10 @@ class PlatformResource:
         """getRelaySettings（GET /platform/relay-settings）。"""
         return _ok(_get_relay_settings_sync(client=self._c._raw))  # type: ignore[return-value]
 
+    def get_secret_env_settings(self) -> SecretEnvSettings:
+        """getSecretEnvSettings（GET /platform/secret-env-settings）。"""
+        return _ok(_get_secret_env_settings_sync(client=self._c._raw))  # type: ignore[return-value]
+
     def get_system_settings(self) -> SystemSettings:
         """getSystemSettings（GET /settings）。"""
         return _ok(_get_system_settings_sync(client=self._c._raw))  # type: ignore[return-value]
@@ -3907,6 +3921,12 @@ class PlatformResource:
     ) -> RelaySettings:
         """updateRelaySettings（PUT /platform/relay-settings）。"""
         return _ok(_update_relay_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def update_secret_env_settings(
+        self, *, body: SecretEnvSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
+    ) -> SecretEnvSettings:
+        """updateSecretEnvSettings（PUT /platform/secret-env-settings）。"""
+        return _ok(_update_secret_env_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def update_system_settings(
         self, *, body: SystemSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
@@ -7232,6 +7252,10 @@ class AsyncPlatformResource:
         """getRelaySettings（GET /platform/relay-settings）。"""
         return _ok(await _get_relay_settings_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def get_secret_env_settings(self) -> SecretEnvSettings:
+        """getSecretEnvSettings（GET /platform/secret-env-settings）。"""
+        return _ok(await _get_secret_env_settings_async(client=self._c._raw))  # type: ignore[return-value]
+
     async def get_system_settings(self) -> SystemSettings:
         """getSystemSettings（GET /settings）。"""
         return _ok(await _get_system_settings_async(client=self._c._raw))  # type: ignore[return-value]
@@ -7339,6 +7363,14 @@ class AsyncPlatformResource:
     ) -> RelaySettings:
         """updateRelaySettings（PUT /platform/relay-settings）。"""
         return _ok(await _update_relay_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def update_secret_env_settings(
+        self, *, body: SecretEnvSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
+    ) -> SecretEnvSettings:
+        """updateSecretEnvSettings（PUT /platform/secret-env-settings）。"""
+        return _ok(
+            await _update_secret_env_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
 
     async def update_system_settings(
         self, *, body: SystemSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
@@ -8610,6 +8642,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "enterTenantView": ("POST", "/tenants/{tenant}:enter-view"),
     "listPlatformProjects": ("GET", "/platform/projects"),
     "listPlatformUsers": ("GET", "/platform/users"),
+    "getSecretEnvSettings": ("GET", "/platform/secret-env-settings"),
+    "updateSecretEnvSettings": ("PUT", "/platform/secret-env-settings"),
     "createPlatformBrandAsset": ("POST", "/platform/brand-assets"),
     "listDesktopReleases": ("GET", "/desktop-releases"),
     "createDesktopRelease": ("POST", "/desktop-releases"),

@@ -30,12 +30,17 @@ class RebuildInstanceRequest:
             target_id (Union[Unset, str]): 重建到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标
             skip_snapshot (Union[Unset, bool]): 不创建重建前快照；仅用于继续已有受保护来源的恢复，或原实例未放置/不可达而无法读取当前数据的场景。已放置且非 Unavailable
                 的普通实例禁止跳过，返回 INVALID_STATE。无法读取原数据时仅能恢复到已有可用快照的时间点。 Default: False.
+            confirm_snapshot_fallback (Union[Unset, bool]): 省略时为 false。确认：原为 `failed` 的沙箱做不出重建前快照时，可以从 `snapshot_id`
+                或最近一份可用快照恢复到新的一组卷（快照之后的写入
+                留在原卷中）。租户策略 `rebuild_snapshot_fallback=require_confirmation` 时必须带上它才会回退，否则操作以
+                `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败；`auto_restore_latest`（默认）时不需要。仍会先尝试创建重建前快照。
      """
 
     runtime_version_id: Union[Unset, str] = UNSET
     snapshot_id: Union[Unset, str] = UNSET
     target_id: Union[Unset, str] = UNSET
     skip_snapshot: Union[Unset, bool] = False
+    confirm_snapshot_fallback: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -51,6 +56,8 @@ class RebuildInstanceRequest:
 
         skip_snapshot = self.skip_snapshot
 
+        confirm_snapshot_fallback = self.confirm_snapshot_fallback
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -64,6 +71,8 @@ class RebuildInstanceRequest:
             field_dict["target_id"] = target_id
         if skip_snapshot is not UNSET:
             field_dict["skip_snapshot"] = skip_snapshot
+        if confirm_snapshot_fallback is not UNSET:
+            field_dict["confirm_snapshot_fallback"] = confirm_snapshot_fallback
 
         return field_dict
 
@@ -80,11 +89,14 @@ class RebuildInstanceRequest:
 
         skip_snapshot = d.pop("skip_snapshot", UNSET)
 
+        confirm_snapshot_fallback = d.pop("confirm_snapshot_fallback", UNSET)
+
         rebuild_instance_request = cls(
             runtime_version_id=runtime_version_id,
             snapshot_id=snapshot_id,
             target_id=target_id,
             skip_snapshot=skip_snapshot,
+            confirm_snapshot_fallback=confirm_snapshot_fallback,
         )
 
 

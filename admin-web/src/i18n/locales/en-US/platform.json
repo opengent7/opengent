@@ -468,5 +468,12 @@
     "approveHelp": "After approval, the Gateway issues relay {relay} a new certificate from the platform CA (same private key) on its next renewal request.",
     "rejectHelp": "Relay {relay} keeps its current certificate and records a new request next time it asks. To retire a relay, remove it from the Gateway's relay.peers.",
     "decided": "Renewal request updated"
+  },
+  "secretEnv": {
+    "title": "Secret environment variables",
+    "description": "T3CODE_ variables change T3's own behavior, so env secrets can't use them by default. Allow a reviewed name here to let members, projects and tenants set it.",
+    "codexLaunchArgsHelp": "Extra Codex launch arguments from a member's secret (takes effect after the instance restarts). Arguments that enable ChatGPT token sharing or a personal subscription are still dropped. Turning this off stops injecting existing secrets.",
+    "genericHelp": "Members can create and bind env secrets with this name.",
+    "empty": "No variable names can be allowed."
   }
 }

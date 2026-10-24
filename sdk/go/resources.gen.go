@@ -2616,6 +2616,18 @@ func (r *PlatformResource) GetRelaySettings(ctx context.Context, reqEditors ...g
 	return resp.JSON200, nil
 }
 
+// GetSecretEnvSettings 调用 getSecretEnvSettings（GET /platform/secret-env-settings）。
+func (r *PlatformResource) GetSecretEnvSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SecretEnvSettings, error) {
+	resp, err := r.c.raw.GetSecretEnvSettingsWithResponse(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetSystemSettings 调用 getSystemSettings（GET /settings）。
 func (r *PlatformResource) GetSystemSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SystemSettings, error) {
 	resp, err := r.c.raw.GetSystemSettingsWithResponse(ctx, reqEditors...)
@@ -2730,6 +2742,18 @@ func (r *PlatformResource) UpdateImageBuildSettings(ctx context.Context, body ge
 // UpdateRelaySettings 调用 updateRelaySettings（PUT /platform/relay-settings）。
 func (r *PlatformResource) UpdateRelaySettings(ctx context.Context, body gen.UpdateRelaySettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RelaySettings, error) {
 	resp, err := r.c.raw.UpdateRelaySettingsWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateSecretEnvSettings 调用 updateSecretEnvSettings（PUT /platform/secret-env-settings）。
+func (r *PlatformResource) UpdateSecretEnvSettings(ctx context.Context, body gen.UpdateSecretEnvSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SecretEnvSettings, error) {
+	resp, err := r.c.raw.UpdateSecretEnvSettingsWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4186,6 +4210,7 @@ var operationTable = map[string]struct {
 	"getSSHInstall":                          {"GET", "/targets/{target}/ssh-installs/{install}", false},
 	"getSSORoute":                            {"GET", "/auth/sso-route", false},
 	"getSecret":                              {"GET", "/secrets/{secret}", false},
+	"getSecretEnvSettings":                   {"GET", "/platform/secret-env-settings", false},
 	"getServiceAccount":                      {"GET", "/service-accounts/{service_account}", false},
 	"getSignupOptions":                       {"GET", "/auth/signup-options", false},
 	"getSkill":                               {"GET", "/skills/{skill}", false},
@@ -4359,6 +4384,7 @@ var operationTable = map[string]struct {
 	"updateProjectMember":                    {"PATCH", "/projects/{project}/members/{user}", true},
 	"updateRelaySettings":                    {"PUT", "/platform/relay-settings", true},
 	"updateSecret":                           {"PATCH", "/secrets/{secret}", true},
+	"updateSecretEnvSettings":                {"PUT", "/platform/secret-env-settings", true},
 	"updateServiceAccount":                   {"PATCH", "/service-accounts/{service_account}", true},
 	"updateSkill":                            {"PATCH", "/skills/{skill}", true},
 	"updateSystemSettings":                   {"PUT", "/settings", true},

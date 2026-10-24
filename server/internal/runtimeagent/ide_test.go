@@ -42,8 +42,45 @@ func TestStartIDE(t *testing.T) {
 	h.init.mu.Lock()
 	last := h.init.reqs[len(h.init.reqs)-1]
 	h.init.mu.Unlock()
-	if last.Op != oginit.OpStartIDE || last.Env["HTTPS_PROXY"] != "http://egress:3128" || last.Env["OPENAI_API_KEY"] != "" {
+	if last.Op != oginit.OpStartIDE || last.Env["HTTPS_PROXY"] != "http://egress:3128" || last.Env["OPENAI_API_KEY"] != "" ||
+		last.IDE == nil || *last.IDE != (oginit.IDEOptions{}) {
 		t.Fatalf("start_ide request: %+v", last)
+	}
+
+	// 租户的 IDE 设置（待确认第 29 项①③）：inherit_t3 带上 T3 的全部环境，扩展市场原样交给 og-init。
+	body, _ = json.Marshal(IDEOptions{TerminalEnv: IDETerminalInheritT3, ExtensionMarketplace: "custom", ExtensionGalleryURL: "https://vsx.example.com"})
+	if code := do(t, platform, http.MethodPost, base+"/v1/ide", body); code != http.StatusOK {
+		t.Fatalf("start ide with options: %d", code)
+	}
+	h.init.mu.Lock()
+	last = h.init.reqs[len(h.init.reqs)-1]
+	h.init.mu.Unlock()
+	if last.Env["OPENAI_API_KEY"] != "sk-test" || last.Env["HTTPS_PROXY"] != "http://egress:3128" || last.IDE == nil ||
+		*last.IDE != (oginit.IDEOptions{InheritEnv: true, Marketplace: "custom", GalleryURL: "https://vsx.example.com"}) {
+		t.Fatalf("start_ide with options: %+v", last)
+	}
+	// 不合法的设置：400，不调用 og-init。
+	n := len(h.init.reqs)
+	for _, bad := range []string{`{"terminal_env":"all"}`, `{"extension_marketplace":"custom","extension_gallery_url":"http://x"}`, `{`} {
+		if code := do(t, platform, http.MethodPost, base+"/v1/ide", []byte(bad)); code != http.StatusBadRequest {
+			t.Fatalf("%s: %d", bad, code)
+		}
+	}
+	h.init.mu.Lock()
+	defer h.init.mu.Unlock()
+	if len(h.init.reqs) != n {
+		t.Fatal("invalid IDE settings must not reach og-init")
+	}
+}
+
+func TestIDEOptionsDefaults(t *testing.T) {
+	for o, want := range map[IDEOptions]bool{
+		{}: true, {TerminalEnv: IDETerminalProxyOnly, ExtensionMarketplace: "default"}: true,
+		{TerminalEnv: IDETerminalInheritT3}: false, {ExtensionMarketplace: "disabled"}: false,
+	} {
+		if o.Defaults() != want {
+			t.Errorf("%+v: %v", o, !want)
+		}
 	}
 }
 

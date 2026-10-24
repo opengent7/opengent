@@ -534,6 +534,9 @@ type StatusResponse struct {
 	// ModelGateway 表示本 Runtime Agent 能把模型网关条目（adapter.ModelProvider.Gateway）指向回环端点的 `/m/{protocol}`
 	// （M6 L）；与代换端点同时配置。旧版不报告，控制面不下发网关条目。
 	ModelGateway bool `json:"model_gateway,omitempty"`
+	// IDEOptions 表示 POST /v1/ide 接受租户安全策略的 IDE 设置（终端环境、扩展市场，产品负责人 2026-10-24）；旧版不报告，
+	// 设置不是默认值时控制面不打开 IDE。
+	IDEOptions bool `json:"ide_options,omitempty"`
 	// SnapshotFormats 是支持的快照格式（M2 S6；旧版 Runtime 不报告，只支持格式 1）。
 	SnapshotFormats []int `json:"snapshot_formats,omitempty"`
 	// RestoreProtocol is advertised only when the connected og-init supports safe staged restores.
@@ -545,7 +548,7 @@ type StatusResponse struct {
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	out := StatusResponse{
 		Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState(),
-		ModelGateway:    a.cfg.CredentialEndpoint != "" && a.mdl != nil,
+		ModelGateway: a.cfg.CredentialEndpoint != "" && a.mdl != nil, IDEOptions: true,
 		SnapshotFormats: []int{snapshot.FormatV1, snapshot.FormatV2},
 	}
 	if acp := a.acp.Load(); acp != nil {

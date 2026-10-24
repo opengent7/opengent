@@ -198,5 +198,29 @@
     "switch": "Switch plan",
     "confirm": "Switch to {plan}? Plan quotas apply immediately and existing quota overrides remain.",
     "changed": "Plan changed"
+  },
+  "runtimeSwitches": {
+    "title": "Instance and runtime behavior",
+    "description": "Choose between the platform defaults and the alternatives for the IDE, sandbox rebuilds and the model gateway. The defaults keep the existing behavior.",
+    "ideTerminalEnv": "IDE terminal environment",
+    "ideTerminalProxyOnly": "Proxy settings only (default)",
+    "ideTerminalInheritT3": "Same environment as T3",
+    "ideTerminalEnvHelp": "With the T3 environment, claude / codex in the browser IDE terminal can use the platform's models and bound env secrets, but these variables are visible to one more process. Applies the next time the IDE is opened (a running IDE restarts); instances on an older Runtime can't open the IDE until it is upgraded.",
+    "ideMarketplace": "IDE extension marketplace",
+    "ideMarketplaceDefault": "Open VSX (default)",
+    "ideMarketplaceDisabled": "Disabled",
+    "ideMarketplaceCustom": "Custom marketplace",
+    "ideMarketplaceHelp": "Extension downloads still follow the instance's egress rules; allow a custom marketplace's domain there. Disabling the marketplace hides search and install in the IDE but members can still install local VSIX files.",
+    "ideGalleryURL": "Marketplace URL",
+    "ideGalleryURLHelp": "Root URL of an Open VSX-compatible registry (https).",
+    "ideGalleryURLInvalid": "Enter an https URL without query string or fragment.",
+    "rebuildFallback": "When a failed sandbox can't be backed up before rebuild",
+    "rebuildFallbackAuto": "Restore the latest snapshot automatically (default)",
+    "rebuildFallbackConfirm": "Require the member to confirm",
+    "rebuildFallbackHelp": "Applies to self-hosted OpenSandbox targets. The old volumes are always kept. With confirmation required the rebuild stops without deleting anything, and the member rebuilds again and confirms restoring the earlier snapshot.",
+    "unroutedKeys": "Model gateway: protocols without a route group",
+    "unroutedAllow": "Members may bind their own keys (default)",
+    "unroutedBlock": "Block all model variables",
+    "unroutedKeysHelp": "Only applies when instances use the model gateway. Blocking treats every ANTHROPIC_* / OPENAI_* variable as managed: members can't bind them, and existing bindings are not injected after the instance restarts. Members can still edit agent config files in the instance; use egress rules to restrict model access."
   }
 }

@@ -198,5 +198,29 @@
     "switch": "切换套餐",
     "confirm": "切换到 {plan}？套餐配额将立即生效，已有的配额覆盖保持不变。",
     "changed": "套餐已切换"
+  },
+  "runtimeSwitches": {
+    "title": "实例与 Runtime 行为",
+    "description": "在平台默认做法与替代做法之间选择：浏览器 IDE、沙箱重建与模型网关。默认值保持原有行为。",
+    "ideTerminalEnv": "IDE 终端的环境变量",
+    "ideTerminalProxyOnly": "只带代理设置（默认）",
+    "ideTerminalInheritT3": "与 T3 相同的环境",
+    "ideTerminalEnvHelp": "继承 T3 的环境后，浏览器 IDE 终端里的 claude / codex 能直接使用平台模型与绑定的 env 密钥，但这些变量多一个进程可见。下次打开 IDE 时生效（正在运行的 IDE 会重启）；旧版 Runtime 的实例需要升级后才能打开 IDE。",
+    "ideMarketplace": "IDE 扩展市场",
+    "ideMarketplaceDefault": "Open VSX（默认）",
+    "ideMarketplaceDisabled": "关闭",
+    "ideMarketplaceCustom": "自定义市场",
+    "ideMarketplaceHelp": "扩展下载仍按实例的出站规则访问，自定义市场的域名需要在出站规则中放行。关闭后 IDE 中不能搜索与安装市场扩展，但成员仍可安装本地 VSIX 文件。",
+    "ideGalleryURL": "市场地址",
+    "ideGalleryURLHelp": "Open VSX 兼容市场的根地址（https）。",
+    "ideGalleryURLInvalid": "请输入不带查询参数与片段的 https 地址。",
+    "rebuildFallback": "失败的沙箱重建前做不出快照时",
+    "rebuildFallbackAuto": "自动从最近的快照恢复（默认）",
+    "rebuildFallbackConfirm": "需要成员确认",
+    "rebuildFallbackHelp": "适用于自托管 OpenSandbox 目标，原卷始终保留。需要确认时重建会停止且不删除任何数据，成员再次发起重建并确认后才从历史快照恢复。",
+    "unroutedKeys": "模型网关：没有路由组的协议",
+    "unroutedAllow": "成员可以绑定自带的 Key（默认）",
+    "unroutedBlock": "拦截全部模型变量",
+    "unroutedKeysHelp": "只在实例经模型网关使用模型时生效。拦截后全部 ANTHROPIC_* / OPENAI_* 变量都视为平台托管：成员不能绑定，已有的绑定在实例重启后不再注入。成员仍可在实例内修改 Agent 的配置文件，要真正限制模型访问请配合出站规则。"
   }
 }

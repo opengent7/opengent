@@ -189,6 +189,9 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		case s.EnvName == "":
 		case protected[s.EnvName]:
 			out.Warnings = append(out.Warnings, fmt.Sprintf("secret %s not injected as %s: the variable is managed by the platform model configuration", s.FileName, s.EnvName))
+		case s.EnvName == codex.LaunchArgsEnv && codex.TokenSharingLaunchArgs(s.Value):
+			// 平台放行了 T3CODE_CODEX_LAUNCH_ARGS（待确认第 46 项），但不能借它启用个人订阅（R8）。
+			out.Warnings = append(out.Warnings, fmt.Sprintf("secret %s not injected as %s: personal subscription launch arguments are not allowed", s.FileName, s.EnvName))
 		default:
 			out.Env[s.EnvName] = s.Value
 		}

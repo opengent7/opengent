@@ -324,6 +324,7 @@ func (a *API) RebuildInstance(ctx context.Context, req gen.RebuildInstanceReques
 	if b := req.Body; b != nil {
 		in.SnapshotID, in.TargetID, in.SkipSnapshot = deref(b.SnapshotId), deref(b.TargetId), deref(b.SkipSnapshot)
 		in.RuntimeVersionID = deref(b.RuntimeVersionId)
+		in.ConfirmSnapshotFallback = deref(b.ConfirmSnapshotFallback)
 	}
 	out, err := a.Instances.Rebuild(ctx, req.Instance, in)
 	if err != nil {

@@ -27,6 +27,12 @@ import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import {
+  galleryURLValid,
+  RuntimeSwitchesFields,
+  switchesDirty,
+  withSwitchDefaults,
+} from "~/features/settings/components/RuntimeSwitchesFields";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -38,7 +44,7 @@ const LEVELS = ["standard", "gvisor", "kata"] as const;
 /**
  * 安全策略（需求文档 §6.8.5）：最低沙箱等级、是否允许成员自行添加 Skill / MCP、是否允许直接注入模型 Key（D-057）、
  * 受控访问审批方式、是否允许把实例作为 MCP 端点（M6 M，D-073）、实例是否经模型网关使用已发布路由组（M6 L）、
- * 是否允许签发模型网关虚拟 Key 及其有效期上限（P1）。
+ * 是否允许签发模型网关虚拟 Key 及其有效期上限（P1）；实例与 Runtime 的可选行为见 RuntimeSwitchesFields。
  */
 export function SecurityCard({ tenant }: SecurityCardProps) {
   const { t } = useTranslation(["settings", "common"]);
@@ -50,6 +56,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     instance_model_gateway: tenant.security_policy.instance_model_gateway ?? false,
     allow_model_virtual_keys: tenant.security_policy.allow_model_virtual_keys ?? false,
     model_virtual_key_max_ttl_days: tenant.security_policy.model_virtual_key_max_ttl_days ?? 90,
+    ...withSwitchDefaults(tenant.security_policy),
   });
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
@@ -62,7 +69,9 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     p.allow_mcp_endpoint !== (tenant.security_policy.allow_mcp_endpoint ?? false) ||
     p.instance_model_gateway !== (tenant.security_policy.instance_model_gateway ?? false) ||
     p.allow_model_virtual_keys !== (tenant.security_policy.allow_model_virtual_keys ?? false) ||
-    Number(maxTTL) !== (tenant.security_policy.model_virtual_key_max_ttl_days ?? 90);
+    Number(maxTTL) !== (tenant.security_policy.model_virtual_key_max_ttl_days ?? 90) ||
+    switchesDirty(p, tenant.security_policy);
+  const switchesValid = galleryURLValid(p);
   const save = useApiMutation({
     mutationFn: () =>
       api.tenants.setSecurityPolicy({
@@ -224,11 +233,12 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
                 : t("settings:security.modelVirtualKeyMaxTTLInvalid")}
             </FieldDescription>
           </Field>
+          <RuntimeSwitchesFields value={p} onChange={(next) => setP({ ...p, ...next })} />
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end pt-4">
         <Button
-          disabled={!dirty || !maxTTLValid || save.isPending}
+          disabled={!dirty || !maxTTLValid || !switchesValid || save.isPending}
           onClick={() => {
             setError(null);
             save.mutate(undefined, { onError: setError });

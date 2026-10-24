@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -258,9 +259,13 @@ func deref(p *string) string {
 
 // Create 新建密钥。
 func (s *SecretService) Create(ctx context.Context, in SecretInput) (sqlc.Secret, error) {
+	allowedT3, err := s.bindableT3Env(ctx, deref(in.EnvName))
+	if err != nil {
+		return sqlc.Secret{}, err
+	}
 	spec, err := domain.SecretSpec{
 		Scope: in.Scope, Type: in.Type, Name: deref(in.Name), EnvName: deref(in.EnvName), FileName: deref(in.FileName),
-	}.Normalize()
+	}.NormalizeAllowing(allowedT3)
 	if err != nil {
 		return sqlc.Secret{}, secretFieldErr(err)
 	}
@@ -314,6 +319,27 @@ func (s *SecretService) Create(ctx context.Context, in SecretInput) (sqlc.Secret
 	})
 	if err != nil {
 		return sqlc.Secret{}, fmt.Errorf("create secret: %w", err)
+	}
+	return out, nil
+}
+
+// bindableT3Env 返回平台放行给 env 密钥的 T3CODE_ 变量名（待确认第 46 项）；变量名不使用该前缀时不读取。
+func (s *SecretService) bindableT3Env(ctx context.Context, envName string) ([]string, error) {
+	if !strings.HasPrefix(envName, "T3CODE_") {
+		return nil, nil
+	}
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		set, err := secretEnvSettings(ctx, q)
+		out = set.BindableT3CodeEnvNames
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load secret env settings: %w", err)
 	}
 	return out, nil
 }
@@ -386,7 +412,19 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 		if in.FileName != nil {
 			spec.FileName = *in.FileName
 		}
-		if spec, err = spec.Normalize(); err != nil {
+		var allowedT3 []string
+		if strings.HasPrefix(spec.EnvName, "T3CODE_") {
+			set, err := secretEnvSettings(ctx, q)
+			if err != nil {
+				return err
+			}
+			// 撤销放行后，已有的密钥仍可以修改名称与描述（变量名不变），只是不能再绑定与注入。
+			allowedT3 = set.BindableT3CodeEnvNames
+			if spec.EnvName == cur.EnvName {
+				allowedT3 = append(allowedT3, cur.EnvName)
+			}
+		}
+		if spec, err = spec.NormalizeAllowing(allowedT3); err != nil {
 			return secretFieldErr(err)
 		}
 		if spec.EnvName != cur.EnvName || spec.FileName != cur.FileName {
@@ -598,12 +636,17 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 	if len(ids) > 50 {
 		return invalidArgument("secret_ids", errors.New("at most 50 secrets"))
 	}
-	var managed []string
+	var managed, allowedT3 []string
 	if len(ids) > 0 {
 		var err error
 		if managed, err = managedModelTypes(ctx, q, inst); err != nil {
 			return err
 		}
+		set, err := secretEnvSettings(ctx, q)
+		if err != nil {
+			return err
+		}
+		allowedT3 = set.BindableT3CodeEnvNames
 	}
 	envs, files := map[string]bool{}, map[string]bool{}
 	for _, id := range ids {
@@ -622,6 +665,11 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 			return invalidArgument("secret_ids", fmt.Errorf("secret %s is not available to this instance", id))
 		}
 		if r.Type == domain.SecretTypeEnv {
+			if domain.ReservedT3EnvName(r.EnvName, allowedT3) {
+				// 平台撤销了放行（待确认第 46 项）：已有的密钥不能再绑定。
+				return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("secret %s sets %s, which the platform does not allow members to set", id, r.EnvName)).
+					WithDetails(map[string]any{"field": "secret_ids", "reason": "reserved_env_name", "env_name": r.EnvName})
+			}
 			if err := domain.ValidBindingEnvName(r.EnvName, managed); err != nil {
 				return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("secret %s sets %s, which the platform manages for this instance's agents", id, r.EnvName)).
 					WithDetails(map[string]any{"field": "secret_ids", "reason": "managed_model_env", "env_name": r.EnvName})
@@ -649,12 +697,21 @@ func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	var allowedT3 []string
+	if len(rows) > 0 {
+		set, err := secretEnvSettings(ctx, q)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		allowedT3 = set.BindableT3CodeEnvNames
+	}
 	for _, r := range rows {
 		ok, err := usableFor(ctx, q, inst, r)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if !ok {
+		// 平台撤销了 T3CODE_ 变量名的放行（待确认第 46 项）：跳过，不注入也不写密钥文件。
+		if !ok || (r.Type == domain.SecretTypeEnv && domain.ReservedT3EnvName(r.EnvName, allowedT3)) {
 			skipped = append(skipped, r.ID)
 			continue
 		}

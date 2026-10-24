@@ -259,5 +259,11 @@
     "nextStart": "将在下次启动时生效",
     "confirmRunning": "将 {name} 升级到 Runtime {version} 并立即重启？",
     "confirmNextStart": "将 {name} 升级到 Runtime {version}？将在下次启动时生效。"
+  },
+  "rebuildFallback": {
+    "title": "从更早的快照恢复？",
+    "description": "{name} 的当前数据无法备份。再次重建会把最近的快照恢复到一组新卷；快照之后的改动留在原卷中，原卷会保留，可由管理员导出。",
+    "confirm": "从快照恢复",
+    "failed": "{name} 需要确认后才能从更早的快照恢复"
   }
 }

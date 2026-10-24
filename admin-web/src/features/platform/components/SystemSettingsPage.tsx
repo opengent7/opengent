@@ -33,6 +33,7 @@ import { LOCALES } from "~/i18n";
 import { TIME_ZONES } from "~/lib/timezones";
 import { RuntimeVerificationSettingsCard } from "~/features/platform/components/RuntimeVerificationSettingsCard";
 import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
+import { SecretEnvSettingsCard } from "~/features/platform/components/SecretEnvSettingsCard";
 
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
@@ -62,6 +63,7 @@ export function SystemSettingsPage() {
             settings={query.data}
           />
           <RelaySettingsSection />
+          <SecretEnvSettingsCard />
           <DesktopReleasesSection />
         </>
       )}

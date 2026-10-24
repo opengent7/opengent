@@ -3515,6 +3515,9 @@ export interface paths {
      *     原为 `failed` 的沙箱实例无法创建重建前快照、而目标能保留持久卷时（自托管 OpenSandbox），从 `snapshot_id` 或最近一份可用快照
      *     恢复到新的一组卷，原卷不删除（发出 `instance.warning` `rebuild_from_earlier_snapshot`）；没有可用快照、或原沙箱的卷会随它删除时
      *     拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
+     *     租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true` 时操作与
+     *     实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_required`，
+     *     `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
      *     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
      *     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
      *     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -3709,6 +3712,8 @@ export interface paths {
      *     （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
      *     （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
      *     平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+     *     租户安全策略的 `ide_terminal_env` / `ide_extension_marketplace` 不是默认值而实例的 Runtime Agent 不支持这些设置时返回
+     *     `INVALID_STATE`（`details.reason=runtime_upgrade_required`，升级实例的 Runtime 后可用），不启动 code-server。
      *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_UNAVAILABLE`、`UNAVAILABLE`。
      */
     post: operations["openInstanceIde"];
@@ -5551,6 +5556,36 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/secret-env-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 密钥环境变量设置
+     * @description 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
+     *     T3 自身的行为），这里只能从 `candidates` 中放行；`candidates` 是平台评估过、不涉及 T3 鉴权、监听地址、遥测与平台托管配置的
+     *     变量名（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`），平台下发的 `T3CODE_` 变量永远不能放行。默认不放行任何变量名。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getSecretEnvSettings"];
+    /**
+     * 修改密钥环境变量设置
+     * @description 超级管理员，整体替换放行的 `T3CODE_` 变量名（只能取 `candidates` 中的值，写审计）。放行后成员可以新建该变量名的 env 密钥并
+     *     绑定到实例，实例重启后注入 T3 进程环境；撤销放行后已有的密钥不能再绑定，已绑定的在实例启动时跳过（`useInstanceSecrets` 审计的
+     *     `skipped_secret_ids`）。Runtime Agent 仍会丢弃启用 ChatGPT Token Sharing（个人订阅）的 Codex 启动参数。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`details.field=bindable_t3code_env_names`）。
+     */
+    put: operations["updateSecretEnvSettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/platform/brand-assets": {
     parameters: {
       query?: never;
@@ -5850,7 +5885,8 @@ export interface paths {
      *     `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
      *     `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
      *     `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
-     *     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained`）、
+     *     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
+     *     `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`））、
      *     `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
      *     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
      *     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
@@ -7244,6 +7280,46 @@ export interface components {
       allow_model_virtual_keys?: boolean;
       /** @description 虚拟 Key 有效期的上限（天），默认 90；省略时保持当前值。只约束之后的签发与轮换。 */
       model_virtual_key_max_ttl_days?: number;
+      /**
+       * @description 浏览器 IDE（code-server，M6 C17）终端的环境变量（待确认第 29 项①）：`proxy_only`（默认）只带出站代理变量，终端里的
+       *     `claude` / `codex` 不能使用平台模型；`inherit_t3` 让 IDE 继承 T3 的环境（平台下发的模型配置、绑定的 env 密钥等，
+       *     终端里能直接使用平台模型，但这些变量多一个进程可见）。省略时保持当前值。在下一次打开 IDE 时生效（设置变化时正在运行的
+       *     code-server 会重启）；Runtime 不支持时打开 IDE 返回 `INVALID_STATE`（`details.reason=runtime_upgrade_required`）。
+       * @enum {string}
+       */
+      ide_terminal_env?: "proxy_only" | "inherit_t3";
+      /**
+       * @description code-server 的扩展市场（待确认第 29 项③）：`default`（默认，Open VSX）、`disabled`（扩展视图中不能搜索与安装市场扩展；
+       *     仍可安装本地 VSIX 文件，不是安全边界）、`custom`（`ide_extension_gallery_url` 指定的 Open VSX 兼容市场）。扩展下载照常
+       *     按实例的出站规则访问，自定义市场的域名需要在出站规则中放行。省略时保持当前值；生效方式与 `ide_terminal_env` 相同。
+       * @enum {string}
+       */
+      ide_extension_marketplace?: "default" | "disabled" | "custom";
+      /**
+       * @description `ide_extension_marketplace=custom` 时必填：Open VSX 兼容市场的根地址（如 `https://open-vsx.example.com`），必须为
+       *     `https`，不能带用户信息、查询参数或片段；平台据此拼出 `/vscode/gallery`、`/vscode/item` 与 `/vscode/unpkg/…`。
+       *     省略时保持当前值；传空字符串清除。
+       * @example https://open-vsx.example.com
+       */
+      ide_extension_gallery_url?: string;
+      /**
+       * @description 原为 `failed` 的 OpenSandbox 沙箱重建、重建前快照做不出来时（待确认第 30 项，D-079）：`auto_restore_latest`（默认）自动
+       *     从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（`rebuild_from_earlier_snapshot`）；`require_confirmation` 时操作
+       *     以 `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败、不删除任何数据（实例警告 `rebuild_data_not_protected`，`reason=confirmation_required`，
+       *     附将要使用的 `snapshot_id`），成员需再次发起 `:rebuild` 并带 `confirm_snapshot_fallback=true` 才从历史快照恢复。
+       *     省略时保持当前值；在之后发起的重建中生效。
+       * @enum {string}
+       */
+      rebuild_snapshot_fallback?: "auto_restore_latest" | "require_confirmation";
+      /**
+       * @description `instance_model_gateway` 开启后，没有可用路由组的协议（待确认第 31 项）：`allow_member_keys`（默认）不算平台托管，成员
+       *     仍可绑定该协议的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 等 env 密钥自行使用；`block_all` 把全部模型变量
+       *     （`ANTHROPIC_*`、`OPENAI_*`）都视为托管：绑定时拒绝（`INVALID_ARGUMENT`，`details.reason=managed_model_env`），已有的
+       *     绑定在实例启动时不注入这些变量（密钥文件照常写入）。成员在实例内仍能自行修改 Agent 的配置文件，要真正限制模型访问还需
+       *     出站规则。省略时保持当前值；实例重启后生效。
+       * @enum {string}
+       */
+      model_gateway_unrouted_keys?: "allow_member_keys" | "block_all";
     };
     BrandAssetUpload: {
       /** @enum {string} */
@@ -7460,6 +7536,16 @@ export interface components {
       /** @enum {string} */
       default_locale: "zh-CN" | "en-US";
       default_timezone: string;
+    };
+    SecretEnvSettings: {
+      /** @description 已放行、env 密钥可以使用的 `T3CODE_` 变量名（默认空） */
+      bindable_t3code_env_names: string[];
+      /** @description 可以放行的 `T3CODE_` 变量名（平台评估过的固定列表） */
+      candidates: string[];
+    };
+    SecretEnvSettingsUpdate: {
+      /** @description 放行的 `T3CODE_` 变量名，只能取 `candidates` 中的值 */
+      bindable_t3code_env_names: string[];
     };
     PublicBranding: {
       branding: components["schemas"]["Branding"];
@@ -8917,6 +9003,12 @@ export interface components {
        * @default false
        */
       skip_snapshot: boolean;
+      /**
+       * @description 省略时为 false。确认：原为 `failed` 的沙箱做不出重建前快照时，可以从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（快照之后的写入
+       *     留在原卷中）。租户策略 `rebuild_snapshot_fallback=require_confirmation` 时必须带上它才会回退，否则操作以
+       *     `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败；`auto_restore_latest`（默认）时不需要。仍会先尝试创建重建前快照。
+       */
+      confirm_snapshot_fallback?: boolean;
     };
     ArchiveInstanceRequest: {
       reason: string;
@@ -10262,7 +10354,7 @@ export interface components {
       name: string;
       /** @enum {string} */
       type: "env" | "file" | "api_key";
-      /** @description `env` 类型必填，形如 `GH_TOKEN`；不能使用 `OPENGENT_`、`T3CODE_` 前缀与 `PATH`、`HOME` 等保留名 */
+      /** @description `env` 类型必填，形如 `GH_TOKEN`；不能使用 `OPENGENT_`、`T3CODE_` 前缀与 `PATH`、`HOME` 等保留名（超级管理员在 `/platform/secret-env-settings` 放行的 `T3CODE_` 变量名除外） */
       env_name?: string;
       /** @description 缺省为 `name` */
       file_name?: string;
@@ -24127,6 +24219,83 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["PlatformUserList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  getSecretEnvSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 密钥环境变量设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "bindable_t3code_env_names": [],
+           *       "candidates": [
+           *         "T3CODE_CODEX_LAUNCH_ARGS"
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["SecretEnvSettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateSecretEnvSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "bindable_t3code_env_names": [
+         *         "T3CODE_CODEX_LAUNCH_ARGS"
+         *       ]
+         *     }
+         */
+        "application/json": components["schemas"]["SecretEnvSettingsUpdate"];
+      };
+    };
+    responses: {
+      /** @description 修改后的设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "bindable_t3code_env_names": [
+           *         "T3CODE_CODEX_LAUNCH_ARGS"
+           *       ],
+           *       "candidates": [
+           *         "T3CODE_CODEX_LAUNCH_ARGS"
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["SecretEnvSettings"];
         };
       };
       400: components["responses"]["Error"];

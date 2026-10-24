@@ -26,6 +26,10 @@ const (
 // ReasonDataNotProtected 表示重建会删除未保全的数据而被拒绝：没有删除任何数据，原资源与卷保持不动。
 const ReasonDataNotProtected = "DATA_NOT_PROTECTED"
 
+// ReasonSnapshotFallbackNotConfirmed 表示做不出重建前快照、可以从历史快照恢复，但租户要求确认（rebuild_snapshot_fallback=
+// require_confirmation，待确认第 30 项）而这次重建没有确认：没有删除任何数据，再次发起并带 confirm_snapshot_fallback 后回退。
+const ReasonSnapshotFallbackNotConfirmed = "SNAPSHOT_FALLBACK_NOT_CONFIRMED"
+
 // 重建数据保护的实例警告代码（instance.warning 的 data.code）。
 const (
 	// WarningRebuildDataNotProtected：重建被拒绝，原沙箱与卷保持不动；需要管理员人工导出或修复（data.reason、data.message）。
@@ -72,7 +76,7 @@ func (c *Controller) rebuildMustKeepData(ctx context.Context, op sqlc.Operation,
 
 // rebuildCaptureFailed 处理重建前快照未完成（打包、上传、启动或 Runtime Agent 不可达）。此时没有删除任何数据。
 func (c *Controller) rebuildCaptureFailed(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, code, msg string) (next, error) {
-	in := domain.RebuildCaptureInput{From: domain.InstanceState(op.ResumeState)}
+	in := domain.RebuildCaptureInput{From: domain.InstanceState(op.ResumeState), RequireConfirmation: !op.RebuildFallbackAllowed}
 	var fallback sqlc.Snapshot
 	if in.From == domain.StateFailed {
 		in.KeepsData = c.keepsData(ctx, inst)
@@ -109,6 +113,20 @@ func (c *Controller) rebuildCaptureFailed(ctx context.Context, op sqlc.Operation
 					"code": WarningRebuildDataNotProtected, "reason": "no_snapshot", "message": code + ": " + msg,
 				})
 			})
+	case domain.RebuildCaptureNeedsConfirmation:
+		c.o.Logger.WarnContext(ctx, "rebuild stopped: falling back to an earlier snapshot needs confirmation",
+			"instance_id", inst.ID, "operation_id", op.ID, "snapshot_id", fallback.ID, "reason", code, "message", msg)
+		warning := map[string]any{
+			"code": WarningRebuildDataNotProtected, "reason": "confirmation_required", "snapshot_id": fallback.ID,
+			"message": code + ": " + msg,
+		}
+		if fallback.CompletedAt.Valid {
+			warning["snapshot_completed_at"] = fallback.CompletedAt.Time.UTC().Format(time.RFC3339)
+		}
+		return c.failWith(ctx, op, inst, ReasonSnapshotFallbackNotConfirmed,
+			"the instance data could not be backed up; rebuild again with confirm_snapshot_fallback to restore snapshot "+fallback.ID+
+				" into fresh volumes (nothing was deleted; "+code+": "+msg+")",
+			func(q *sqlc.Queries) error { return EmitInstanceWarning(ctx, q, inst, warning) })
 	}
 	if op.SnapshotID.Valid {
 		if snap, err := c.loadSnapshot(ctx, op.TenantID, op.SnapshotID.String); err == nil && snap.Status != "available" {

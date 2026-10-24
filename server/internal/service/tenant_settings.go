@@ -25,6 +25,43 @@ import (
 type SecurityPolicyOptions struct {
 	AllowMCP, InstanceGateway, AllowModelVirtualKeys *bool
 	ModelVirtualKeyMaxTTLDays                        *int
+	// Switches 是实例与 Runtime 的可选行为（产品负责人 2026-10-24），nil 的项保持当前值。
+	Switches RuntimeSwitchOptions
+}
+
+// RuntimeSwitchOptions 是安全策略中实例与 Runtime 开关的可选项（domain.RuntimeSwitches），nil 表示保持当前值。
+type RuntimeSwitchOptions struct {
+	IDETerminalEnv, IDEExtensionMarketplace, IDEExtensionGalleryURL *string
+	RebuildSnapshotFallback, ModelGatewayUnroutedKeys               *string
+}
+
+// apply 把设置了的项覆盖到当前值上，校验合并后的结果并规范化市场地址；参数写入审计。
+func (o RuntimeSwitchOptions) apply(cur domain.RuntimeSwitches, params map[string]any) (domain.RuntimeSwitches, error) {
+	out := cur
+	for _, f := range []struct {
+		in  *string
+		dst *string
+	}{
+		{o.IDETerminalEnv, &out.IDETerminalEnv},
+		{o.IDEExtensionMarketplace, &out.IDEExtensionMarketplace},
+		{o.IDEExtensionGalleryURL, &out.IDEExtensionGalleryURL},
+		{o.RebuildSnapshotFallback, &out.RebuildSnapshotFallback},
+		{o.ModelGatewayUnroutedKeys, &out.ModelGatewayUnroutedKeys},
+	} {
+		if f.in != nil {
+			*f.dst = *f.in
+		}
+	}
+	if err := out.Validate(); err != nil {
+		return cur, invalidArgument(domain.RuntimeSwitchField(err), err)
+	}
+	if out.IDEExtensionGalleryURL != "" {
+		out.IDEExtensionGalleryURL, _ = domain.NormalizeGalleryURL(out.IDEExtensionGalleryURL) // Validate 已校验
+	}
+	params["ide_terminal_env"], params["ide_extension_marketplace"] = out.IDETerminalEnv, out.IDEExtensionMarketplace
+	params["ide_extension_gallery_url"], params["rebuild_snapshot_fallback"] = out.IDEExtensionGalleryURL, out.RebuildSnapshotFallback
+	params["model_gateway_unrouted_keys"] = out.ModelGatewayUnroutedKeys
+	return out, nil
 }
 
 // SetBranding 整体替换当前租户的品牌（租户管理员，需求文档 §6.8.5）。Logo 必须是本租户上传的素材。
@@ -115,6 +152,9 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		}
 		params["allow_model_virtual_keys"] = p.AllowModelVirtualKeys
 		params["model_virtual_key_max_ttl_days"] = p.ModelVirtualKeyMaxTTLDays
+		if p.RuntimeSwitches, err = opt.Switches.apply(cur.RuntimeSwitches, params); err != nil {
+			return err
+		}
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
 			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",
 				map[string]any{"OwnerApproval": p.BreakGlassApproval == domain.BreakGlassOwnerApproval}); err != nil {

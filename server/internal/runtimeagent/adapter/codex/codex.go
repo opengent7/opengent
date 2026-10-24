@@ -2,6 +2,8 @@
 package codex
 
 import (
+	"strings"
+
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
@@ -46,4 +48,16 @@ func Provider(p adapter.ModelProvider) *capsync.CodexProvider {
 		cp.Model = p.Models[0].Slug
 	}
 	return cp
+}
+
+// LaunchArgsEnv 是覆盖 Codex 启动参数的 T3 变量。平台默认不允许 env 密钥使用它；超级管理员放行后（待确认第 46 项）成员的
+// 值照常注入，但启用 ChatGPT Token Sharing 的参数被丢弃（TokenSharingLaunchArgs）。
+const LaunchArgsEnv = "T3CODE_CODEX_LAUNCH_ARGS"
+
+// TokenSharingLaunchArgs 判断 Codex 启动参数是否启用 ChatGPT Token Sharing（个人订阅）或指向 OpenAI 官方地址：平台模式下
+// 实例内禁止个人订阅登录（AGENTS.md §3.6，R8），与 t3code 平台模式的 hasCodexTokenSharingLaunchArgs 判断一致。
+func TokenSharingLaunchArgs(args string) bool {
+	a := strings.ToLower(args)
+	return strings.Contains(a, "openai_token_sharing") || strings.Contains(a, "access_token") ||
+		strings.Contains(a, "chatgpt") || strings.Contains(a, "https://api.openai.com/v1")
 }

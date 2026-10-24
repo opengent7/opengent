@@ -252,6 +252,54 @@ func TestSandboxRebuildNeverLosesData(t *testing.T) {
 		park(id)
 	})
 
+	// 租户要求确认（rebuild_snapshot_fallback=require_confirmation，待确认第 30 项）：不自动回退，操作以
+	// SNAPSHOT_FALLBACK_NOT_CONFIRMED 失败、不删除任何东西；再次发起并带 confirm_snapshot_fallback 后才从快照恢复到新卷。
+	t.Run("require confirmation before restoring an earlier snapshot", func(t *testing.T) {
+		setFallback := func(v string) {
+			t.Helper()
+			r := c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+				"min_sandbox_level": "standard", "allow_member_capabilities": true, "rebuild_snapshot_fallback": v,
+			}, bearer(w.adminA))
+			expect(t, r, http.StatusOK, "")
+			if r.body["security_policy"].(map[string]any)["rebuild_snapshot_fallback"] != v {
+				t.Fatalf("policy: %v", r.body)
+			}
+		}
+		setFallback("require_confirmation")
+		defer setFallback("auto_restore_latest")
+		id, snap := newFailed("confirm", true)
+		rt.snapshotFails.Store(true)
+		defer rt.snapshotFails.Store(false)
+		r := rebuild(id, nil)
+		op := waitOp(opOf(r)["id"].(string), "failed")
+		if op.str("error_code") != "SNAPSHOT_FALLBACK_NOT_CONFIRMED" {
+			t.Fatalf("operation: %v", op.body)
+		}
+		inst := lp.waitState(t, id, "failed")
+		if inst.str("status_reason") != "SNAPSHOT_FALLBACK_NOT_CONFIRMED" {
+			t.Fatalf("instance: %v", inst.body)
+		}
+		if dels := platform.deleteCalls(id); len(dels) != 0 || generation(id) != 0 || hasRecovery(id) {
+			t.Fatalf("an unconfirmed rebuild changed data: deletes %+v generation %d", dels, generation(id))
+		}
+		wn := hasWarning(id, "rebuild_data_not_protected")
+		if wn == nil || wn["reason"] != "confirmation_required" || wn["snapshot_id"] != snap || wn["snapshot_completed_at"] == nil {
+			t.Fatalf("warning: %v", warnings(id))
+		}
+		// 确认后：与默认策略相同，从快照恢复到新的一组卷，原卷只删计算资源。
+		r = rebuild(id, map[string]any{"confirm_snapshot_fallback": true})
+		op = waitOp(opOf(r)["id"].(string), "succeeded")
+		lp.waitState(t, id, "running")
+		dels := platform.deleteCalls(id)
+		if op.str("restore_snapshot_id") != snap || len(dels) != 1 || !dels[0].KeepData || generation(id) != 1 {
+			t.Fatalf("confirmed rebuild: op %v deletes %+v generation %d", op.body, dels, generation(id))
+		}
+		if auditParamsContaining(t, `"confirm_snapshot_fallback": true`) == 0 && auditParamsContaining(t, `"confirm_snapshot_fallback":true`) == 0 {
+			t.Fatal("the confirmation must be audited")
+		}
+		park(id)
+	})
+
 	t.Run("unreachable without a snapshot: refused, nothing deleted", func(t *testing.T) {
 		id, _ := newFailed("nosnapshot", false)
 		rt.snapshotFails.Store(true)

@@ -13,6 +13,9 @@ const (
 	// RebuildCaptureFallback 表示从已有的可用快照恢复到新的一组持久卷；原卷保持不动（只删除计算资源），之后的写入仍在
 	// 原卷中，可人工找回。
 	RebuildCaptureFallback
+	// RebuildCaptureNeedsConfirmation 表示可以回退但租户要求确认（rebuild_snapshot_fallback=require_confirmation，待确认第
+	// 30 项）而这次重建没有确认：操作失败（SNAPSHOT_FALLBACK_NOT_CONFIRMED），不删除任何数据；成员再次发起并确认后才回退。
+	RebuildCaptureNeedsConfirmation
 )
 
 // RebuildCaptureInput 是判断所需的事实。
@@ -23,6 +26,8 @@ type RebuildCaptureInput struct {
 	KeepsData bool
 	// HasSnapshot 表示有可恢复的快照（显式指定的，或实例最近一份可用快照）。
 	HasSnapshot bool
+	// RequireConfirmation 表示回退需要确认而这次重建没有确认（操作上的 rebuild_fallback_allowed 为 false）。
+	RequireConfirmation bool
 }
 
 // DecideRebuildCapture 决定重建前快照失败后的处理。只有已失败（Failed）的实例才可能"无法读取"：其他状态下快照失败多为
@@ -33,6 +38,8 @@ func DecideRebuildCapture(in RebuildCaptureInput) RebuildCaptureOutcome {
 		return RebuildCaptureFail
 	case !in.HasSnapshot:
 		return RebuildCaptureRefuse
+	case in.RequireConfirmation:
+		return RebuildCaptureNeedsConfirmation
 	}
 	return RebuildCaptureFallback
 }

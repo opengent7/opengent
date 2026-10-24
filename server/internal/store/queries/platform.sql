@@ -11,6 +11,10 @@ RETURNING *;
 -- 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
 UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING *;
 
+-- name: SetSecretEnvSettings :one
+-- 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项），整体替换，由 domain.SecretEnvSettings 校验。
+UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING *;
+
 -- name: UpdatePlan :one
 -- 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。配额拆成 default_quotas 与 image_quotas 两列
 -- （domain.Quotas.PlanColumns），两者同时写入。

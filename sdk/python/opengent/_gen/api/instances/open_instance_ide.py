@@ -111,6 +111,8 @@ def sync_detailed(
     （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
     （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
     平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+    租户安全策略的 `ide_terminal_env` / `ide_extension_marketplace` 不是默认值而实例的 Runtime Agent 不支持这些设置时返回
+    `INVALID_STATE`（`details.reason=runtime_upgrade_required`，升级实例的 Runtime 后可用），不启动 code-server。
     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_U
     NAVAILABLE`、`UNAVAILABLE`。
 
@@ -156,6 +158,8 @@ def sync(
     （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
     （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
     平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+    租户安全策略的 `ide_terminal_env` / `ide_extension_marketplace` 不是默认值而实例的 Runtime Agent 不支持这些设置时返回
+    `INVALID_STATE`（`details.reason=runtime_upgrade_required`，升级实例的 Runtime 后可用），不启动 code-server。
     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_U
     NAVAILABLE`、`UNAVAILABLE`。
 
@@ -196,6 +200,8 @@ async def asyncio_detailed(
     （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
     （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
     平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+    租户安全策略的 `ide_terminal_env` / `ide_extension_marketplace` 不是默认值而实例的 Runtime Agent 不支持这些设置时返回
+    `INVALID_STATE`（`details.reason=runtime_upgrade_required`，升级实例的 Runtime 后可用），不启动 code-server。
     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_U
     NAVAILABLE`、`UNAVAILABLE`。
 
@@ -241,6 +247,8 @@ async def asyncio(
     （已在运行时直接复用；没有连接 30 分钟后自动退出，工作区为 `/workspace`，用户数据在家目录的持久卷上），然后按端口预览
     （`openInstancePreview`）签发同样的一次性票据与预览地址：60 秒内打开后 Gateway 建立 `og_pv` Cookie 并跳转到 IDE 首页。
     平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`；实例内无法启动 code-server 时返回 `INSTANCE_UNAVAILABLE`。
+    租户安全策略的 `ide_terminal_env` / `ide_extension_marketplace` 不是默认值而实例的 Runtime Agent 不支持这些设置时返回
+    `INVALID_STATE`（`details.reason=runtime_upgrade_required`，升级实例的 Runtime 后可用），不启动 code-server。
     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`、`INSTANCE_U
     NAVAILABLE`、`UNAVAILABLE`。
 
