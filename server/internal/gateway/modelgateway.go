@@ -99,6 +99,13 @@ type ModelGateway struct {
 	Connections ModelConnectionResolver
 	// TestTimeout 是一次连接测试的上限（≤ 0 时为 DefaultConnectionTestTimeout）。
 	TestTimeout time.Duration
+	// Management 解密外部连接的管理凭据（只供管理端点 ManagementPath 的 self / dedicated 级别使用；`/m/` 不经过它）；为 nil 时这些
+	// 级别为 management_not_configured。
+	Management ModelManagementResolver
+	// ManagementTimeout 是一次管理读取的上限（≤ 0 时为 DefaultManagementTimeout）。
+	ManagementTimeout time.Duration
+	// breaker 在后端拒绝管理凭据后熔断（见 managementBreaker）。
+	breaker managementBreaker
 	// Metrics 计数允许列表之外被拒的端点并节流记日志；为 nil 时不计数（只在测试中；应用组装时总是注入）。
 	Metrics *ModelGatewayMetrics
 }

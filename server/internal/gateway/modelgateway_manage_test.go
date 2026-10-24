@@ -1,0 +1,306 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi/cliproxyapitest"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api/sub2apitest"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+)
+
+func manageReq(op, provider string) ManagementRequest {
+	return ManagementRequest{ConnectionTestRequest: ConnectionTestRequest{TenantID: "tnt_x", ProviderID: provider}, Op: op}
+}
+
+// TestManagementRequiresControlPlaneCertificate：管理端点与连接测试一样只接受控制面证书；操作必须是已开放的读取，usage.read 要有
+// 合法的日期范围（否则 400，不读取连接、不调用后端）。
+func TestManagementRequiresControlPlaneCertificate(t *testing.T) {
+	e := newProbeEnv(t)
+	s2a := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{probeSub2Key}})
+	base, _ := url.Parse(s2a.URL)
+	e.fake.conns["mgw_s2a"] = ModelConnectionProbe{PluginKey: sub2api.PluginKey, External: true, Active: true, BaseURL: base}
+	e.fake.keys["mgw_s2a/"] = probeSub2Key
+	do := func(body string, control bool) int {
+		cert := e.cert
+		if control {
+			var err error
+			if cert, err = e.ca.IssuePlatformClient(ControlPlaneComponent, time.Hour); err != nil {
+				t.Fatal(err)
+			}
+		}
+		resp, err := e.clientWith(cert).Post(e.srv.URL+ManagementPath, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if st := do(`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"quota.read"}`, false); st != http.StatusForbidden {
+		t.Fatalf("instance certificate: %d", st)
+	}
+	for _, body := range []string{
+		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a"}`,
+		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"accounts.read"}`,
+		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"usage.read"}`,
+		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"usage.read","from":"2026-10-10","to":"2026-10-01"}`,
+	} {
+		if st := do(body, true); st != http.StatusBadRequest {
+			t.Errorf("%s: %d", body, st)
+		}
+	}
+	if n := len(s2a.Requests()); n != 0 {
+		t.Fatalf("%d backend requests", n)
+	}
+	if _, err := e.controlClient(t, ControlPlaneComponent).ManageModelConnection(context.Background(),
+		ManagementRequest{ConnectionTestRequest: ConnectionTestRequest{TenantID: "tnt_other", ProviderID: "mgw_s2a"}, Op: "quota.read"}); !errors.Is(err, ErrModelConnectionNotFound) {
+		t.Fatalf("other tenant: %v", err)
+	}
+}
+
+// TestManagementReads 覆盖 inference 级别的读取经三个 connector 的假后端：New API 令牌额度、Sub2API 额度 / 用量 / 倍率；CLIProxyAPI
+// 与自有内核没有这些读取（unsupported），New API 的用量是 self 级别（unsupported）；停用与未注册插件不发请求。结果、日志中没有
+// 凭据与后端的敏感字段；后端只收到允许列表中的请求。
+func TestManagementReads(t *testing.T) {
+	e := newProbeEnv(t)
+	napi := newapitest.New(t, newapitest.Options{
+		Tokens:     []string{probeNewAPIKey},
+		TokenUsage: map[string]newapitest.TokenUsage{probeNewAPIKey: {Remain: 70, Used: 30}},
+	})
+	s2a := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{probeSub2Key}})
+	cpa := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{probeCPAKey}})
+	parse := func(raw string) *url.URL { u, _ := url.Parse(raw); return u }
+	e.fake.conns["mgw_napi"] = ModelConnectionProbe{PluginKey: newapi.PluginKey, External: true, Active: true, BaseURL: parse(napi.URL + "/v1")}
+	e.fake.conns["mgw_s2a"] = ModelConnectionProbe{PluginKey: sub2api.PluginKey, External: true, Active: true, BaseURL: parse(s2a.URL)}
+	e.fake.conns["mgw_cpa"] = ModelConnectionProbe{PluginKey: cliproxyapi.PluginKey, External: true, Active: true, BaseURL: parse(cpa.URL)}
+	e.fake.conns["mgw_native"] = ModelConnectionProbe{PluginKey: native.PluginKey, Active: true, BaseURL: probeNative(t, 0), Protocol: wire.Anthropic, AccountID: "mga_a"}
+	e.fake.conns["mgw_off"] = ModelConnectionProbe{PluginKey: sub2api.PluginKey, External: true, BaseURL: parse(s2a.URL)}
+	e.fake.conns["mgw_unknown"] = ModelConnectionProbe{PluginKey: "other", External: true, Active: true, BaseURL: parse(s2a.URL)}
+	e.fake.keys["mgw_napi/"], e.fake.keys["mgw_s2a/"], e.fake.keys["mgw_cpa/"] = probeNewAPIKey, probeSub2Key, probeCPAKey
+	e.fake.keys["mgw_off/"], e.fake.keys["mgw_unknown/"], e.fake.keys["mgw_native/mga_a"] = probeSub2Key, probeSub2Key, probeNativeKey
+	c := e.controlClient(t, ControlPlaneComponent)
+	ctx := context.Background()
+	var bodies []string
+	read := func(req ManagementRequest) ManagementResult {
+		t.Helper()
+		res, err := c.ManageModelConnection(ctx, req)
+		if err != nil {
+			t.Fatalf("%+v: %v", req, err)
+		}
+		raw, _ := json.Marshal(res)
+		bodies = append(bodies, string(raw))
+		return res
+	}
+	q := read(manageReq(domain.GatewayManageQuotaRead, "mgw_napi"))
+	if !q.OK || q.Quota == nil || q.Quota.Scope != "token" || q.Quota.Used != "30" || q.Quota.Limit != "100" || q.Quota.Source != "backend_reported" {
+		t.Fatalf("new api quota %+v", q)
+	}
+	q = read(manageReq(domain.GatewayManageQuotaRead, "mgw_s2a"))
+	if !q.OK || q.Quota == nil || q.Quota.Scope != "key" || q.Quota.Unit != "usd" || q.Quota.Remaining != "37.5" {
+		t.Fatalf("sub2api quota %+v", q)
+	}
+	today := time.Now().UTC().Format(time.DateOnly)
+	ur := manageReq(domain.GatewayManageUsageRead, "mgw_s2a")
+	ur.From, ur.To = today, today
+	u := read(ur)
+	if !u.OK || u.Usage == nil || len(u.Usage.Daily) != 1 || len(u.Usage.Totals) != 2 || u.Quota != nil {
+		t.Fatalf("sub2api usage %+v", u)
+	}
+	p := read(manageReq(domain.GatewayManagePricingRead, "mgw_s2a"))
+	if !p.OK || p.Pricing == nil || len(p.Pricing.Multipliers) == 0 {
+		t.Fatalf("sub2api pricing %+v", p)
+	}
+	for _, tc := range []struct {
+		req  ManagementRequest
+		want string
+	}{
+		{manageReq(domain.GatewayManageQuotaRead, "mgw_cpa"), domain.GatewayTestUnsupported},
+		{manageReq(domain.GatewayManageQuotaRead, "mgw_native"), domain.GatewayTestUnsupported},
+		{manageReq(domain.GatewayManagePricingRead, "mgw_napi"), domain.GatewayTestUnsupported},
+		{manageReq(domain.GatewayManageQuotaRead, "mgw_off"), domain.GatewayTestDisabled},
+		{manageReq(domain.GatewayManageQuotaRead, "mgw_unknown"), domain.GatewayTestPluginUnavailable},
+	} {
+		if res := read(tc.req); res.OK || res.ErrorClass != tc.want {
+			t.Errorf("%s %s: %+v, want %s", tc.req.ProviderID, tc.req.Op, res, tc.want)
+		}
+	}
+	if n := len(cpa.Requests()); n != 0 {
+		t.Fatalf("CLIProxyAPI saw %d requests", n)
+	}
+	for _, r := range napi.ManagementRequests() {
+		if r.Method != http.MethodGet || r.Path != newapitest.TokenUsagePath {
+			t.Errorf("New API saw %s %s", r.Method, r.Path)
+		}
+	}
+	allowed := sub2api.New(connector.Options{}).ManagementEndpoints()
+	for _, r := range s2a.ManagementRequests() {
+		if !slices.Contains(allowed, connector.Endpoint{Method: r.Method, Path: r.Path}) {
+			t.Errorf("Sub2API saw %s %s", r.Method, r.Path)
+		}
+	}
+	all := strings.Join(bodies, "\n") + e.logs.String()
+	for _, s := range []string{"SECRET_", probeNewAPIKey, probeSub2Key, probeCPAKey, napi.URL, s2a.URL} {
+		if strings.Contains(all, s) {
+			t.Fatalf("%q leaked into results or logs:\n%s", s, all)
+		}
+	}
+	if !strings.Contains(e.logs.String(), "model gateway management read") {
+		t.Fatal("no management log line")
+	}
+}
+
+// TestManagementBreaker：后端以 401 拒绝凭据后，同一连接的同一凭据不再调用（management_forbidden，后端收不到请求），直到凭据被
+// 更新（新凭据照常读取）。
+func TestManagementBreaker(t *testing.T) {
+	e := newProbeEnv(t)
+	s2a := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{probeSub2Key, probeSub2Key + "-ROTATED"}})
+	base, _ := url.Parse(s2a.URL)
+	e.fake.conns["mgw_s2a"] = ModelConnectionProbe{PluginKey: sub2api.PluginKey, External: true, Active: true, BaseURL: base}
+	e.fake.keys["mgw_s2a/"] = probeSub2Key
+	c := e.controlClient(t, ControlPlaneComponent)
+	ctx := context.Background()
+	s2a.FailManagement(sub2apitest.UsagePath, http.StatusUnauthorized)
+	res, err := c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_s2a"))
+	if err != nil || res.ErrorClass != domain.GatewayManagementForbidden {
+		t.Fatalf("first read: %+v %v", res, err)
+	}
+	s2a.Recover()
+	n := len(s2a.Requests())
+	for range 3 {
+		res, err = c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_s2a"))
+		if err != nil || res.ErrorClass != domain.GatewayManagementForbidden {
+			t.Fatalf("tripped read: %+v %v", res, err)
+		}
+	}
+	if len(s2a.Requests()) != n {
+		t.Fatal("the breaker let a request through")
+	}
+	e.fake.keys["mgw_s2a/"] = probeSub2Key + "-ROTATED"
+	if res, err = c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_s2a")); err != nil || !res.OK {
+		t.Fatalf("after the key update: %+v %v", res, err)
+	}
+}
+
+// dedicatedPlugin offers quota.read at the dedicated tier and records the target it is called with.
+type dedicatedPlugin struct {
+	modelgateway.Plugin
+	mu      sync.Mutex
+	targets []modelgateway.ManagementTarget
+}
+
+func (p *dedicatedPlugin) Manifest() modelgateway.Manifest {
+	return modelgateway.Manifest{
+		PluginKey: "dedicated-test", Kind: modelgateway.KindExternalConnector,
+		Capabilities:    []string{modelgateway.CapabilityInference, modelgateway.CapabilityQuotaRead},
+		CapabilityTiers: map[string]modelgateway.ManagementTier{modelgateway.CapabilityQuotaRead: modelgateway.TierDedicated},
+	}
+}
+
+func (p *dedicatedPlugin) ReadQuota(_ context.Context, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.targets = append(p.targets, t)
+	return modelgateway.BackendQuota{ReportMeta: modelgateway.ReportMeta{Source: modelgateway.SourceBackendReported}, Scope: "key"}, nil
+}
+
+func (p *dedicatedPlugin) ReadUsage(context.Context, modelgateway.ManagementTarget, modelgateway.UsageRange) (modelgateway.BackendUsage, error) {
+	return modelgateway.BackendUsage{}, modelgateway.ErrUnsupported
+}
+
+func (p *dedicatedPlugin) ReadPricing(context.Context, modelgateway.ManagementTarget) (modelgateway.BackendPricing, error) {
+	return modelgateway.BackendPricing{}, modelgateway.ErrUnsupported
+}
+
+// countingManagement counts management credential resolutions (the /m/ path must never make one).
+type countingManagement struct {
+	mu    sync.Mutex
+	calls int
+	err   error
+}
+
+func (m *countingManagement) ModelManagementCredential(_ context.Context, tenantID, _ string) (ManagementCredential, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	if m.err != nil || tenantID != "tnt_x" {
+		return ManagementCredential{}, ErrManagementNotConfigured
+	}
+	u, _ := url.Parse("https://mgmt.example.com")
+	return ManagementCredential{BaseURL: u, Credential: modelgateway.Credential{Value: "SECRET_MANAGEMENT_KEY"}, ScopeRef: "grp-1"}, nil
+}
+
+func (m *countingManagement) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls
+}
+
+// TestManagementCredentialResolver：self / dedicated 级别的读取只有在连接确认了对应的管理级别后才解密管理凭据（本版本连接没有记录
+// 级别：isolation_required，不解密）；没有管理凭据为 management_not_configured；推理路径（ModelRouteResolver）的接口不含管理凭据的
+// 方法，`/m/` 请求从不解析管理凭据。
+func TestManagementCredentialResolver(t *testing.T) {
+	if _, ok := reflect.TypeFor[ModelRouteResolver]().MethodByName("ModelManagementCredential"); ok {
+		t.Fatal("the /m/ resolver can reach the management credential")
+	}
+	e := newProbeEnv(t)
+	plugin := &dedicatedPlugin{}
+	mgmt := &countingManagement{}
+	e.proxy.ModelGateway.Plugins["dedicated-test"] = plugin
+	e.proxy.ModelGateway.Management = mgmt
+	inference, _ := url.Parse("https://inference.example.com")
+	e.fake.conns["mgw_d"] = ModelConnectionProbe{PluginKey: "dedicated-test", External: true, Active: true, BaseURL: inference}
+	e.fake.keys["mgw_d/"] = "SECRET_INFERENCE_KEY"
+	c := e.controlClient(t, ControlPlaneComponent)
+	ctx := context.Background()
+	res, err := c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_d"))
+	if err != nil || res.ErrorClass != domain.GatewayIsolationRequired || mgmt.count() != 0 {
+		t.Fatalf("no management scope: %+v %v (%d resolutions)", res, err, mgmt.count())
+	}
+	e.fake.conns["mgw_d"] = ModelConnectionProbe{PluginKey: "dedicated-test", External: true, Active: true, BaseURL: inference, ManagementScope: "dedicated"}
+	res, err = c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_d"))
+	if err != nil || !res.OK || mgmt.count() != 1 || len(plugin.targets) != 1 {
+		t.Fatalf("dedicated scope: %+v %v", res, err)
+	}
+	if tg := plugin.targets[0]; tg.Credential.Value != "SECRET_MANAGEMENT_KEY" || tg.BaseURL.Host != "mgmt.example.com" || tg.Tier != modelgateway.TierDedicated || tg.ScopeRef != "grp-1" {
+		t.Fatalf("target %+v", tg)
+	}
+	mgmt.err = ErrManagementNotConfigured
+	if res, _ = c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_d")); res.ErrorClass != domain.GatewayManagementNotConfigured {
+		t.Fatalf("no management credential: %+v", res)
+	}
+	e.proxy.ModelGateway.Management = nil
+	if res, _ = c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_d")); res.ErrorClass != domain.GatewayManagementNotConfigured {
+		t.Fatalf("no resolver: %+v", res)
+	}
+	if strings.Contains(e.logs.String(), "SECRET_") {
+		t.Fatal("a credential reached the logs")
+	}
+
+	// /m/ through a mixed group (native + CLIProxyAPI) never resolves a management credential
+	me, _, _, _, _ := newMixedEnv(t, wire.Anthropic, false, true)
+	counting := &countingManagement{}
+	me.proxy.ModelGateway.Management = counting
+	if status, raw := mgPost(t, me, "/m/anthropic/v1/messages", mgPrompt); status != http.StatusOK {
+		t.Fatalf("/m/: %d %s", status, raw)
+	}
+	if counting.count() != 0 {
+		t.Fatalf("/m/ resolved %d management credentials", counting.count())
+	}
+}

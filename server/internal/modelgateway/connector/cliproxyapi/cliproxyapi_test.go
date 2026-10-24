@@ -119,10 +119,25 @@ func TestManifest(t *testing.T) {
 		modelgateway.CapabilityInference: modelgateway.CapabilitySupported, modelgateway.CapabilityHealth: modelgateway.CapabilitySupported,
 		modelgateway.CapabilityModels: modelgateway.CapabilitySupported, modelgateway.CapabilityAccountsRead: modelgateway.CapabilityUnsupported,
 		modelgateway.CapabilityOAuth: modelgateway.CapabilityUnsupported, modelgateway.CapabilityUsageRead: modelgateway.CapabilityUnsupported,
+		modelgateway.CapabilityQuotaRead: modelgateway.CapabilityUnsupported, modelgateway.CapabilityTokensIssue: modelgateway.CapabilityUnsupported,
 		"accounts.write": modelgateway.CapabilityUnsupported,
 	} {
 		if got := m.CapabilityStatus(c); got != want {
 			t.Errorf("%s: %s, want %s", c, got, want)
+		}
+	}
+	// one global management key: every management capability is dedicated; pricing, reconciliation and routes are not offered
+	if m.Version != "1.1.0" || len(m.CapabilityTiers) != 5 || len(m.OptionalCapabilities) != 5 {
+		t.Fatalf("version %s tiers %v optional %v", m.Version, m.CapabilityTiers, m.OptionalCapabilities)
+	}
+	for c, tier := range m.CapabilityTiers {
+		if tier != modelgateway.TierDedicated {
+			t.Errorf("%s tier %s", c, tier)
+		}
+	}
+	for _, c := range []string{modelgateway.CapabilityPricingRead, modelgateway.CapabilityUsageReconcile, modelgateway.CapabilityRoutesRead, modelgateway.CapabilityRoutesWrite} {
+		if _, ok := m.CapabilityTiers[c]; ok {
+			t.Errorf("CLIProxyAPI offers no %s", c)
 		}
 	}
 	if _, err := json.Marshal(m); err != nil {

@@ -2595,6 +2595,231 @@ func (e ModelGatewayAccountStatus) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayBackendCostCostBasis.
+const (
+	ModelGatewayBackendCostCostBasisActual   ModelGatewayBackendCostCostBasis = "actual"
+	ModelGatewayBackendCostCostBasisStandard ModelGatewayBackendCostCostBasis = "standard"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendCostCostBasis enum.
+func (e ModelGatewayBackendCostCostBasis) Valid() bool {
+	switch e {
+	case ModelGatewayBackendCostCostBasisActual:
+		return true
+	case ModelGatewayBackendCostCostBasisStandard:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendPricingSource.
+const (
+	ModelGatewayBackendPricingSourceBackendReported ModelGatewayBackendPricingSource = "backend_reported"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendPricingSource enum.
+func (e ModelGatewayBackendPricingSource) Valid() bool {
+	switch e {
+	case ModelGatewayBackendPricingSourceBackendReported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendPricingWarnings.
+const (
+	ModelGatewayBackendPricingWarningsVersionMismatch ModelGatewayBackendPricingWarnings = "version_mismatch"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendPricingWarnings enum.
+func (e ModelGatewayBackendPricingWarnings) Valid() bool {
+	switch e {
+	case ModelGatewayBackendPricingWarningsVersionMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendQuotaKeyStatus.
+const (
+	ModelGatewayBackendQuotaKeyStatusActive    ModelGatewayBackendQuotaKeyStatus = "active"
+	ModelGatewayBackendQuotaKeyStatusDisabled  ModelGatewayBackendQuotaKeyStatus = "disabled"
+	ModelGatewayBackendQuotaKeyStatusExhausted ModelGatewayBackendQuotaKeyStatus = "exhausted"
+	ModelGatewayBackendQuotaKeyStatusExpired   ModelGatewayBackendQuotaKeyStatus = "expired"
+	ModelGatewayBackendQuotaKeyStatusOther     ModelGatewayBackendQuotaKeyStatus = "other"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendQuotaKeyStatus enum.
+func (e ModelGatewayBackendQuotaKeyStatus) Valid() bool {
+	switch e {
+	case ModelGatewayBackendQuotaKeyStatusActive:
+		return true
+	case ModelGatewayBackendQuotaKeyStatusDisabled:
+		return true
+	case ModelGatewayBackendQuotaKeyStatusExhausted:
+		return true
+	case ModelGatewayBackendQuotaKeyStatusExpired:
+		return true
+	case ModelGatewayBackendQuotaKeyStatusOther:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendQuotaScope.
+const (
+	ModelGatewayBackendQuotaScopeBalance      ModelGatewayBackendQuotaScope = "balance"
+	ModelGatewayBackendQuotaScopeKey          ModelGatewayBackendQuotaScope = "key"
+	ModelGatewayBackendQuotaScopeSubscription ModelGatewayBackendQuotaScope = "subscription"
+	ModelGatewayBackendQuotaScopeToken        ModelGatewayBackendQuotaScope = "token"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendQuotaScope enum.
+func (e ModelGatewayBackendQuotaScope) Valid() bool {
+	switch e {
+	case ModelGatewayBackendQuotaScopeBalance:
+		return true
+	case ModelGatewayBackendQuotaScopeKey:
+		return true
+	case ModelGatewayBackendQuotaScopeSubscription:
+		return true
+	case ModelGatewayBackendQuotaScopeToken:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendQuotaSource.
+const (
+	ModelGatewayBackendQuotaSourceBackendReported ModelGatewayBackendQuotaSource = "backend_reported"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendQuotaSource enum.
+func (e ModelGatewayBackendQuotaSource) Valid() bool {
+	switch e {
+	case ModelGatewayBackendQuotaSourceBackendReported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendQuotaUnit.
+const (
+	ModelGatewayBackendQuotaUnitQuotaPoints ModelGatewayBackendQuotaUnit = "quota_points"
+	ModelGatewayBackendQuotaUnitUsd         ModelGatewayBackendQuotaUnit = "usd"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendQuotaUnit enum.
+func (e ModelGatewayBackendQuotaUnit) Valid() bool {
+	switch e {
+	case ModelGatewayBackendQuotaUnitQuotaPoints:
+		return true
+	case ModelGatewayBackendQuotaUnitUsd:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendQuotaWarnings.
+const (
+	ModelGatewayBackendQuotaWarningsVersionMismatch ModelGatewayBackendQuotaWarnings = "version_mismatch"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendQuotaWarnings enum.
+func (e ModelGatewayBackendQuotaWarnings) Valid() bool {
+	switch e {
+	case ModelGatewayBackendQuotaWarningsVersionMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendReportSource.
+const (
+	ModelGatewayBackendReportSourceBackendReported ModelGatewayBackendReportSource = "backend_reported"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendReportSource enum.
+func (e ModelGatewayBackendReportSource) Valid() bool {
+	switch e {
+	case ModelGatewayBackendReportSourceBackendReported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendReportWarnings.
+const (
+	ModelGatewayBackendReportWarningsVersionMismatch ModelGatewayBackendReportWarnings = "version_mismatch"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendReportWarnings enum.
+func (e ModelGatewayBackendReportWarnings) Valid() bool {
+	switch e {
+	case ModelGatewayBackendReportWarningsVersionMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendUsageSource.
+const (
+	ModelGatewayBackendUsageSourceBackendReported ModelGatewayBackendUsageSource = "backend_reported"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendUsageSource enum.
+func (e ModelGatewayBackendUsageSource) Valid() bool {
+	switch e {
+	case ModelGatewayBackendUsageSourceBackendReported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendUsageUnit.
+const (
+	ModelGatewayBackendUsageUnitQuotaPoints ModelGatewayBackendUsageUnit = "quota_points"
+	ModelGatewayBackendUsageUnitUsd         ModelGatewayBackendUsageUnit = "usd"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendUsageUnit enum.
+func (e ModelGatewayBackendUsageUnit) Valid() bool {
+	switch e {
+	case ModelGatewayBackendUsageUnitQuotaPoints:
+		return true
+	case ModelGatewayBackendUsageUnitUsd:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendUsageWarnings.
+const (
+	ModelGatewayBackendUsageWarningsVersionMismatch ModelGatewayBackendUsageWarnings = "version_mismatch"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendUsageWarnings enum.
+func (e ModelGatewayBackendUsageWarnings) Valid() bool {
+	switch e {
+	case ModelGatewayBackendUsageWarningsVersionMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayConnectionTestResultErrorClass.
 const (
 	ModelGatewayConnectionTestResultErrorClassAuth                ModelGatewayConnectionTestResultErrorClass = "auth"
@@ -2640,6 +2865,90 @@ func (e ModelGatewayConnectionTestResultErrorClass) Valid() bool {
 	case ModelGatewayConnectionTestResultErrorClassUpstreamHttp:
 		return true
 	case ModelGatewayConnectionTestResultErrorClassUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayManagementErrorClass.
+const (
+	ModelGatewayManagementErrorClassAuth                    ModelGatewayManagementErrorClass = "auth"
+	ModelGatewayManagementErrorClassBackendPrecondition     ModelGatewayManagementErrorClass = "backend_precondition"
+	ModelGatewayManagementErrorClassBadRequest              ModelGatewayManagementErrorClass = "bad_request"
+	ModelGatewayManagementErrorClassDisabled                ModelGatewayManagementErrorClass = "disabled"
+	ModelGatewayManagementErrorClassInternal                ModelGatewayManagementErrorClass = "internal"
+	ModelGatewayManagementErrorClassIsolationRequired       ModelGatewayManagementErrorClass = "isolation_required"
+	ModelGatewayManagementErrorClassManagementForbidden     ModelGatewayManagementErrorClass = "management_forbidden"
+	ModelGatewayManagementErrorClassManagementNotConfigured ModelGatewayManagementErrorClass = "management_not_configured"
+	ModelGatewayManagementErrorClassNoAddress               ModelGatewayManagementErrorClass = "no_address"
+	ModelGatewayManagementErrorClassNoCredential            ModelGatewayManagementErrorClass = "no_credential"
+	ModelGatewayManagementErrorClassPluginUnavailable       ModelGatewayManagementErrorClass = "plugin_unavailable"
+	ModelGatewayManagementErrorClassRateLimited             ModelGatewayManagementErrorClass = "rate_limited"
+	ModelGatewayManagementErrorClassTimeout                 ModelGatewayManagementErrorClass = "timeout"
+	ModelGatewayManagementErrorClassUnhealthy               ModelGatewayManagementErrorClass = "unhealthy"
+	ModelGatewayManagementErrorClassUnsupported             ModelGatewayManagementErrorClass = "unsupported"
+	ModelGatewayManagementErrorClassUpstreamHttp            ModelGatewayManagementErrorClass = "upstream_http"
+	ModelGatewayManagementErrorClassUpstreamUnreachable     ModelGatewayManagementErrorClass = "upstream_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayManagementErrorClass enum.
+func (e ModelGatewayManagementErrorClass) Valid() bool {
+	switch e {
+	case ModelGatewayManagementErrorClassAuth:
+		return true
+	case ModelGatewayManagementErrorClassBackendPrecondition:
+		return true
+	case ModelGatewayManagementErrorClassBadRequest:
+		return true
+	case ModelGatewayManagementErrorClassDisabled:
+		return true
+	case ModelGatewayManagementErrorClassInternal:
+		return true
+	case ModelGatewayManagementErrorClassIsolationRequired:
+		return true
+	case ModelGatewayManagementErrorClassManagementForbidden:
+		return true
+	case ModelGatewayManagementErrorClassManagementNotConfigured:
+		return true
+	case ModelGatewayManagementErrorClassNoAddress:
+		return true
+	case ModelGatewayManagementErrorClassNoCredential:
+		return true
+	case ModelGatewayManagementErrorClassPluginUnavailable:
+		return true
+	case ModelGatewayManagementErrorClassRateLimited:
+		return true
+	case ModelGatewayManagementErrorClassTimeout:
+		return true
+	case ModelGatewayManagementErrorClassUnhealthy:
+		return true
+	case ModelGatewayManagementErrorClassUnsupported:
+		return true
+	case ModelGatewayManagementErrorClassUpstreamHttp:
+		return true
+	case ModelGatewayManagementErrorClassUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayManagementTier.
+const (
+	Dedicated ModelGatewayManagementTier = "dedicated"
+	Inference ModelGatewayManagementTier = "inference"
+	Self      ModelGatewayManagementTier = "self"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayManagementTier enum.
+func (e ModelGatewayManagementTier) Valid() bool {
+	switch e {
+	case Dedicated:
+		return true
+	case Inference:
+		return true
+	case Self:
 		return true
 	default:
 		return false
@@ -3045,6 +3354,111 @@ func (e ModelGatewayProviderUpstreamProvider) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayProviderCapabilitiesPluginKey.
+const (
+	ModelGatewayProviderCapabilitiesPluginKeyCliproxyapi ModelGatewayProviderCapabilitiesPluginKey = "cliproxyapi"
+	ModelGatewayProviderCapabilitiesPluginKeyNewApi      ModelGatewayProviderCapabilitiesPluginKey = "new-api"
+	ModelGatewayProviderCapabilitiesPluginKeyOpengent    ModelGatewayProviderCapabilitiesPluginKey = "opengent"
+	ModelGatewayProviderCapabilitiesPluginKeySub2api     ModelGatewayProviderCapabilitiesPluginKey = "sub2api"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderCapabilitiesPluginKey enum.
+func (e ModelGatewayProviderCapabilitiesPluginKey) Valid() bool {
+	switch e {
+	case ModelGatewayProviderCapabilitiesPluginKeyCliproxyapi:
+		return true
+	case ModelGatewayProviderCapabilitiesPluginKeyNewApi:
+		return true
+	case ModelGatewayProviderCapabilitiesPluginKeyOpengent:
+		return true
+	case ModelGatewayProviderCapabilitiesPluginKeySub2api:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderCapabilityReason.
+const (
+	ModelGatewayProviderCapabilityReasonConnectionDisabled ModelGatewayProviderCapabilityReason = "connection_disabled"
+	ModelGatewayProviderCapabilityReasonDigestMismatch     ModelGatewayProviderCapabilityReason = "digest_mismatch"
+	ModelGatewayProviderCapabilityReasonNotOffered         ModelGatewayProviderCapabilityReason = "not_offered"
+	ModelGatewayProviderCapabilityReasonNotVerified        ModelGatewayProviderCapabilityReason = "not_verified"
+	ModelGatewayProviderCapabilityReasonPlatformDenied     ModelGatewayProviderCapabilityReason = "platform_denied"
+	ModelGatewayProviderCapabilityReasonTenantDisabled     ModelGatewayProviderCapabilityReason = "tenant_disabled"
+	ModelGatewayProviderCapabilityReasonTierUnavailable    ModelGatewayProviderCapabilityReason = "tier_unavailable"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderCapabilityReason enum.
+func (e ModelGatewayProviderCapabilityReason) Valid() bool {
+	switch e {
+	case ModelGatewayProviderCapabilityReasonConnectionDisabled:
+		return true
+	case ModelGatewayProviderCapabilityReasonDigestMismatch:
+		return true
+	case ModelGatewayProviderCapabilityReasonNotOffered:
+		return true
+	case ModelGatewayProviderCapabilityReasonNotVerified:
+		return true
+	case ModelGatewayProviderCapabilityReasonPlatformDenied:
+		return true
+	case ModelGatewayProviderCapabilityReasonTenantDisabled:
+		return true
+	case ModelGatewayProviderCapabilityReasonTierUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderCapabilityStatus.
+const (
+	ModelGatewayProviderCapabilityStatusSupported   ModelGatewayProviderCapabilityStatus = "supported"
+	ModelGatewayProviderCapabilityStatusUnsupported ModelGatewayProviderCapabilityStatus = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderCapabilityStatus enum.
+func (e ModelGatewayProviderCapabilityStatus) Valid() bool {
+	switch e {
+	case ModelGatewayProviderCapabilityStatusSupported:
+		return true
+	case ModelGatewayProviderCapabilityStatusUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayRateMultiplierKind.
+const (
+	ModelGatewayRateMultiplierKindAppliedPeak ModelGatewayRateMultiplierKind = "applied_peak"
+	ModelGatewayRateMultiplierKindEffective   ModelGatewayRateMultiplierKind = "effective"
+	ModelGatewayRateMultiplierKindGroup       ModelGatewayRateMultiplierKind = "group"
+	ModelGatewayRateMultiplierKindPeak        ModelGatewayRateMultiplierKind = "peak"
+	ModelGatewayRateMultiplierKindResolved    ModelGatewayRateMultiplierKind = "resolved"
+	ModelGatewayRateMultiplierKindUser        ModelGatewayRateMultiplierKind = "user"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayRateMultiplierKind enum.
+func (e ModelGatewayRateMultiplierKind) Valid() bool {
+	switch e {
+	case ModelGatewayRateMultiplierKindAppliedPeak:
+		return true
+	case ModelGatewayRateMultiplierKindEffective:
+		return true
+	case ModelGatewayRateMultiplierKindGroup:
+		return true
+	case ModelGatewayRateMultiplierKindPeak:
+		return true
+	case ModelGatewayRateMultiplierKindResolved:
+		return true
+	case ModelGatewayRateMultiplierKindUser:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewaySettingsEffortRounding.
 const (
 	ModelGatewaySettingsEffortRoundingDown ModelGatewaySettingsEffortRounding = "down"
@@ -3318,6 +3732,24 @@ func (e ModelGatewayUpstreamModelListErrorClass) Valid() bool {
 	case ModelGatewayUpstreamModelListErrorClassUpstreamHttp:
 		return true
 	case ModelGatewayUpstreamModelListErrorClassUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayUsageTotalPeriod.
+const (
+	AllTime ModelGatewayUsageTotalPeriod = "all_time"
+	Today   ModelGatewayUsageTotalPeriod = "today"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayUsageTotalPeriod enum.
+func (e ModelGatewayUsageTotalPeriod) Valid() bool {
+	switch e {
+	case AllTime:
+		return true
+	case Today:
 		return true
 	default:
 		return false
@@ -9782,6 +10214,120 @@ type ModelGatewayAccountList struct {
 	NextPageToken *string               `json:"next_page_token,omitempty"`
 }
 
+// ModelGatewayBackendCost defines model for ModelGatewayBackendCost.
+type ModelGatewayBackendCost struct {
+	// Amount 后端原值的十进制字符串（单位见 `unit`）
+	Amount string `json:"amount"`
+
+	// CostBasis 费用口径：`standard` 标准费用、`actual` 倍率后实际扣除（Sub2API），不混加
+	CostBasis ModelGatewayBackendCostCostBasis `json:"cost_basis"`
+}
+
+// ModelGatewayBackendCostCostBasis 费用口径：`standard` 标准费用、`actual` 倍率后实际扣除（Sub2API），不混加
+type ModelGatewayBackendCostCostBasis string
+
+// ModelGatewayBackendPricing defines model for ModelGatewayBackendPricing.
+type ModelGatewayBackendPricing struct {
+	// BackendVersion 后端报告的版本；读不到时省略
+	BackendVersion *string                      `json:"backend_version,omitempty"`
+	BillingScope   string                       `json:"billing_scope"`
+	Multipliers    []ModelGatewayRateMultiplier `json:"multipliers"`
+
+	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
+	ObservedAt time.Time                             `json:"observed_at"`
+	PeakWindow *ModelGatewayPeakWindow               `json:"peak_window,omitempty"`
+	Source     ModelGatewayBackendPricingSource      `json:"source"`
+	Warnings   *[]ModelGatewayBackendPricingWarnings `json:"warnings,omitempty"`
+}
+
+// ModelGatewayBackendPricingSource defines model for ModelGatewayBackendPricing.Source.
+type ModelGatewayBackendPricingSource string
+
+// ModelGatewayBackendPricingWarnings defines model for ModelGatewayBackendPricing.Warnings.
+type ModelGatewayBackendPricingWarnings string
+
+// ModelGatewayBackendQuota defines model for ModelGatewayBackendQuota.
+type ModelGatewayBackendQuota struct {
+	// BackendVersion 后端报告的版本；读不到时省略
+	BackendVersion *string                            `json:"backend_version,omitempty"`
+	ExpiresAt      *time.Time                         `json:"expires_at,omitempty"`
+	KeyStatus      *ModelGatewayBackendQuotaKeyStatus `json:"key_status,omitempty"`
+	Limit          *string                            `json:"limit,omitempty"`
+
+	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
+	ObservedAt time.Time `json:"observed_at"`
+	Remaining  *string   `json:"remaining,omitempty"`
+
+	// Scope 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API）
+	Scope  ModelGatewayBackendQuotaScope  `json:"scope"`
+	Source ModelGatewayBackendQuotaSource `json:"source"`
+
+	// Unit 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元
+	Unit      ModelGatewayBackendQuotaUnit        `json:"unit"`
+	Unlimited bool                                `json:"unlimited"`
+	Used      *string                             `json:"used,omitempty"`
+	Warnings  *[]ModelGatewayBackendQuotaWarnings `json:"warnings,omitempty"`
+	Windows   *[]ModelGatewayQuotaWindow          `json:"windows,omitempty"`
+}
+
+// ModelGatewayBackendQuotaKeyStatus defines model for ModelGatewayBackendQuota.KeyStatus.
+type ModelGatewayBackendQuotaKeyStatus string
+
+// ModelGatewayBackendQuotaScope 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API）
+type ModelGatewayBackendQuotaScope string
+
+// ModelGatewayBackendQuotaSource defines model for ModelGatewayBackendQuota.Source.
+type ModelGatewayBackendQuotaSource string
+
+// ModelGatewayBackendQuotaUnit 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元
+type ModelGatewayBackendQuotaUnit string
+
+// ModelGatewayBackendQuotaWarnings defines model for ModelGatewayBackendQuota.Warnings.
+type ModelGatewayBackendQuotaWarnings string
+
+// ModelGatewayBackendReport 后端上报结果的公共字段：来源恒为 `backend_reported`（不用于结算，不进入 OpenGent 账本）。
+type ModelGatewayBackendReport struct {
+	// BackendVersion 后端报告的版本；读不到时省略
+	BackendVersion *string `json:"backend_version,omitempty"`
+
+	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
+	ObservedAt time.Time                            `json:"observed_at"`
+	Source     ModelGatewayBackendReportSource      `json:"source"`
+	Warnings   *[]ModelGatewayBackendReportWarnings `json:"warnings,omitempty"`
+}
+
+// ModelGatewayBackendReportSource defines model for ModelGatewayBackendReport.Source.
+type ModelGatewayBackendReportSource string
+
+// ModelGatewayBackendReportWarnings defines model for ModelGatewayBackendReport.Warnings.
+type ModelGatewayBackendReportWarnings string
+
+// ModelGatewayBackendUsage defines model for ModelGatewayBackendUsage.
+type ModelGatewayBackendUsage struct {
+	// BackendVersion 后端报告的版本；读不到时省略
+	BackendVersion *string                  `json:"backend_version,omitempty"`
+	Daily          []ModelGatewayUsageDay   `json:"daily"`
+	From           openapi_types.Date       `json:"from"`
+	Models         []ModelGatewayUsageModel `json:"models"`
+
+	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
+	ObservedAt time.Time                           `json:"observed_at"`
+	Source     ModelGatewayBackendUsageSource      `json:"source"`
+	To         openapi_types.Date                  `json:"to"`
+	Totals     []ModelGatewayUsageTotal            `json:"totals"`
+	Unit       ModelGatewayBackendUsageUnit        `json:"unit"`
+	Warnings   *[]ModelGatewayBackendUsageWarnings `json:"warnings,omitempty"`
+}
+
+// ModelGatewayBackendUsageSource defines model for ModelGatewayBackendUsage.Source.
+type ModelGatewayBackendUsageSource string
+
+// ModelGatewayBackendUsageUnit defines model for ModelGatewayBackendUsage.Unit.
+type ModelGatewayBackendUsageUnit string
+
+// ModelGatewayBackendUsageWarnings defines model for ModelGatewayBackendUsage.Warnings.
+type ModelGatewayBackendUsageWarnings string
+
 // ModelGatewayConnectionTestResult 连接测试结果（只有分类与耗时，不含上游正文、地址与凭据）。
 type ModelGatewayConnectionTestResult struct {
 	CheckedAt time.Time `json:"checked_at"`
@@ -9814,6 +10360,50 @@ type ModelGatewayEndpoints struct {
 	// Responses OpenAI Responses 的 Base URL（例如 Codex）
 	Responses string `json:"responses"`
 }
+
+// ModelGatewayExternalPricing defines model for ModelGatewayExternalPricing.
+type ModelGatewayExternalPricing struct {
+	CheckedAt time.Time `json:"checked_at"`
+
+	// ErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
+	Ok         bool                              `json:"ok"`
+	Pricing    *ModelGatewayBackendPricing       `json:"pricing,omitempty"`
+}
+
+// ModelGatewayExternalQuota defines model for ModelGatewayExternalQuota.
+type ModelGatewayExternalQuota struct {
+	CheckedAt time.Time `json:"checked_at"`
+
+	// ErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
+	Ok         bool                              `json:"ok"`
+	Quota      *ModelGatewayBackendQuota         `json:"quota,omitempty"`
+}
+
+// ModelGatewayExternalUsage defines model for ModelGatewayExternalUsage.
+type ModelGatewayExternalUsage struct {
+	CheckedAt time.Time `json:"checked_at"`
+
+	// ErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
+	Ok         bool                              `json:"ok"`
+	Usage      *ModelGatewayBackendUsage         `json:"usage,omitempty"`
+}
+
+// ModelGatewayManagementErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+// 后端前置条件未满足（如 Sub2API 合规确认）。
+type ModelGatewayManagementErrorClass string
+
+// ModelGatewayManagementTier 管理级别：`inference` 推理凭据读后端的"自身"端点；`self` 后端只授予一个用户的凭据；`dedicated` 全局管理凭据（专属后端）
+type ModelGatewayManagementTier string
 
 // ModelGatewayModelSync 连接的模型同步状态或一次同步的结果（不含上游原始响应、地址与凭据）。
 type ModelGatewayModelSync struct {
@@ -9849,6 +10439,13 @@ type ModelGatewayModelSyncAutoDisableSkipped string
 
 // ModelGatewayModelSyncModelSync defines model for ModelGatewayModelSync.ModelSync.
 type ModelGatewayModelSyncModelSync string
+
+// ModelGatewayPeakWindow defines model for ModelGatewayPeakWindow.
+type ModelGatewayPeakWindow struct {
+	End      string  `json:"end"`
+	Start    string  `json:"start"`
+	Timezone *string `json:"timezone,omitempty"`
+}
 
 // ModelGatewayPlatformPlugin 插件的平台视图（超级管理员）。
 type ModelGatewayPlatformPlugin struct {
@@ -9951,7 +10548,10 @@ type ModelGatewayPluginManifest struct {
 	BackendVersions []string `json:"backend_versions"`
 
 	// Capabilities 声明并在当前版本可用的能力
-	Capabilities       []string                                 `json:"capabilities"`
+	Capabilities []string `json:"capabilities"`
+
+	// CapabilityTiers 外部 connector 每项管理能力需要的级别（plan §6.1.1）；不在其中的管理能力该后端不提供
+	CapabilityTiers    *map[string]ModelGatewayManagementTier   `json:"capability_tiers,omitempty"`
 	ConnectionMode     ModelGatewayPluginManifestConnectionMode `json:"connection_mode"`
 	ContractVersion    string                                   `json:"contract_version"`
 	CredentialPurposes []string                                 `json:"credential_purposes"`
@@ -10085,11 +10685,64 @@ type ModelGatewayProviderStatus string
 // ModelGatewayProviderUpstreamProvider 自有类型的上游供应商；外部连接为空
 type ModelGatewayProviderUpstreamProvider string
 
+// ModelGatewayProviderCapabilities defines model for ModelGatewayProviderCapabilities.
+type ModelGatewayProviderCapabilities struct {
+	// AvailableTiers 连接具备的管理级别（本版本外部连接只有 `inference`；自有内核为空）
+	AvailableTiers []ModelGatewayManagementTier              `json:"available_tiers"`
+	Items          []ModelGatewayProviderCapability          `json:"items"`
+	PluginKey      ModelGatewayProviderCapabilitiesPluginKey `json:"plugin_key"`
+	PluginVersion  string                                    `json:"plugin_version"`
+	ProviderId     string                                    `json:"provider_id"`
+}
+
+// ModelGatewayProviderCapabilitiesPluginKey defines model for ModelGatewayProviderCapabilities.PluginKey.
+type ModelGatewayProviderCapabilitiesPluginKey string
+
+// ModelGatewayProviderCapability defines model for ModelGatewayProviderCapability.
+type ModelGatewayProviderCapability struct {
+	// Capability 数据通道能力（`inference`、`health`、`models`）或管理能力词表中的一项
+	Capability string `json:"capability"`
+
+	// Reason `unsupported` 的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、本租户未启用插件、平台禁止、摘要不一致、连接已停用
+	Reason *ModelGatewayProviderCapabilityReason `json:"reason,omitempty"`
+	Status ModelGatewayProviderCapabilityStatus  `json:"status"`
+
+	// Tier 管理级别：`inference` 推理凭据读后端的"自身"端点；`self` 后端只授予一个用户的凭据；`dedicated` 全局管理凭据（专属后端）
+	Tier *ModelGatewayManagementTier `json:"tier,omitempty"`
+}
+
+// ModelGatewayProviderCapabilityReason `unsupported` 的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、本租户未启用插件、平台禁止、摘要不一致、连接已停用
+type ModelGatewayProviderCapabilityReason string
+
+// ModelGatewayProviderCapabilityStatus defines model for ModelGatewayProviderCapability.Status.
+type ModelGatewayProviderCapabilityStatus string
+
 // ModelGatewayProviderList defines model for ModelGatewayProviderList.
 type ModelGatewayProviderList struct {
 	Items         []ModelGatewayProvider `json:"items"`
 	NextPageToken *string                `json:"next_page_token,omitempty"`
 }
+
+// ModelGatewayQuotaWindow defines model for ModelGatewayQuotaWindow.
+type ModelGatewayQuotaWindow struct {
+	// Limit 上限（后端原值的十进制字符串）；没有上限时省略
+	Limit     *string    `json:"limit,omitempty"`
+	Remaining *string    `json:"remaining,omitempty"`
+	ResetAt   *time.Time `json:"reset_at,omitempty"`
+	Used      *string    `json:"used,omitempty"`
+
+	// Window 窗口（Sub2API 的 `5h` / `1d` / `7d` 速率窗口，或订阅的 `daily` / `weekly` / `monthly`）
+	Window string `json:"window"`
+}
+
+// ModelGatewayRateMultiplier defines model for ModelGatewayRateMultiplier.
+type ModelGatewayRateMultiplier struct {
+	Kind  ModelGatewayRateMultiplierKind `json:"kind"`
+	Value string                         `json:"value"`
+}
+
+// ModelGatewayRateMultiplierKind defines model for ModelGatewayRateMultiplier.Kind.
+type ModelGatewayRateMultiplierKind string
 
 // ModelGatewaySettings 模型网关的平台设置（D-084）。
 type ModelGatewaySettings struct {
@@ -10224,6 +10877,56 @@ type ModelGatewayUpstreamModelList struct {
 
 // ModelGatewayUpstreamModelListErrorClass 读取失败的分类，成功时省略；取值与含义同 `ModelGatewayConnectionTestResult.error_class`（插件没有 models 能力时为 `unsupported`）。
 type ModelGatewayUpstreamModelListErrorClass string
+
+// ModelGatewayUsageDay defines model for ModelGatewayUsageDay.
+type ModelGatewayUsageDay struct {
+	CacheReadTokens  int64                      `json:"cache_read_tokens"`
+	CacheWriteTokens int64                      `json:"cache_write_tokens"`
+	Costs            *[]ModelGatewayBackendCost `json:"costs,omitempty"`
+	Date             openapi_types.Date         `json:"date"`
+	InputTokens      int64                      `json:"input_tokens"`
+	OutputTokens     int64                      `json:"output_tokens"`
+	Requests         int64                      `json:"requests"`
+	TotalTokens      int64                      `json:"total_tokens"`
+}
+
+// ModelGatewayUsageFigures defines model for ModelGatewayUsageFigures.
+type ModelGatewayUsageFigures struct {
+	CacheReadTokens  int64                      `json:"cache_read_tokens"`
+	CacheWriteTokens int64                      `json:"cache_write_tokens"`
+	Costs            *[]ModelGatewayBackendCost `json:"costs,omitempty"`
+	InputTokens      int64                      `json:"input_tokens"`
+	OutputTokens     int64                      `json:"output_tokens"`
+	Requests         int64                      `json:"requests"`
+	TotalTokens      int64                      `json:"total_tokens"`
+}
+
+// ModelGatewayUsageModel defines model for ModelGatewayUsageModel.
+type ModelGatewayUsageModel struct {
+	CacheReadTokens  int64                      `json:"cache_read_tokens"`
+	CacheWriteTokens int64                      `json:"cache_write_tokens"`
+	Costs            *[]ModelGatewayBackendCost `json:"costs,omitempty"`
+	InputTokens      int64                      `json:"input_tokens"`
+	Model            string                     `json:"model"`
+	OutputTokens     int64                      `json:"output_tokens"`
+	Requests         int64                      `json:"requests"`
+	TotalTokens      int64                      `json:"total_tokens"`
+}
+
+// ModelGatewayUsageTotal defines model for ModelGatewayUsageTotal.
+type ModelGatewayUsageTotal struct {
+	CacheReadTokens  int64                        `json:"cache_read_tokens"`
+	CacheWriteTokens int64                        `json:"cache_write_tokens"`
+	Costs            *[]ModelGatewayBackendCost   `json:"costs,omitempty"`
+	InputTokens      int64                        `json:"input_tokens"`
+	OutputTokens     int64                        `json:"output_tokens"`
+	Period           ModelGatewayUsageTotalPeriod `json:"period"`
+	Requests         int64                        `json:"requests"`
+	TotalTokens      int64                        `json:"total_tokens"`
+}
+
+// ModelGatewayUsageTotalPeriod defines model for ModelGatewayUsageTotal.Period.
+type ModelGatewayUsageTotalPeriod string
 
 // ModelPrice 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
 // 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
@@ -14476,6 +15179,36 @@ type UpdateModelGatewayAccountParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetModelGatewayProviderCapabilitiesParams defines parameters for GetModelGatewayProviderCapabilities.
+type GetModelGatewayProviderCapabilitiesParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelGatewayProviderExternalPricingParams defines parameters for GetModelGatewayProviderExternalPricing.
+type GetModelGatewayProviderExternalPricingParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelGatewayProviderExternalQuotaParams defines parameters for GetModelGatewayProviderExternalQuota.
+type GetModelGatewayProviderExternalQuotaParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelGatewayProviderExternalUsageParams defines parameters for GetModelGatewayProviderExternalUsage.
+type GetModelGatewayProviderExternalUsageParams struct {
+	// From 起始日期（UTC，含），默认结束日期前 29 天；不能早于今天之前 89 天
+	From *openapi_types.Date `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（UTC，含），默认今天；不能晚于今天
+	To *openapi_types.Date `form:"to,omitempty" json:"to,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetModelGatewayProviderModelSyncParams defines parameters for GetModelGatewayProviderModelSync.
 type GetModelGatewayProviderModelSyncParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -18696,6 +19429,52 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
 	UpdateModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, body UpdateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelGatewayProviderCapabilities 读取连接的有效能力
+	//
+	// 租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
+	// 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
+	// `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
+	// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
+	// 连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/capabilities (the `GetModelGatewayProviderCapabilities` operationId).
+	GetModelGatewayProviderCapabilities(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelGatewayProviderExternalPricing 读取后端上报的价格与倍率
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
+	// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
+	// `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
+	// `NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/external-pricing (the `GetModelGatewayProviderExternalPricing` operationId).
+	GetModelGatewayProviderExternalPricing(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalPricingParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelGatewayProviderExternalQuota 读取后端上报的额度
+	//
+	// 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
+	// （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+	// `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
+	// 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
+	// `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
+	// `warnings: [version_mismatch]`。后端以 401 / 403 拒绝凭据后同一凭据熔断（`management_forbidden`），直到凭据被更新。写审计
+	// `getModelGatewayProviderExternalQuota`（参数只有能力、结果分类与数量）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/external-quota (the `GetModelGatewayProviderExternalQuota` operationId).
+	GetModelGatewayProviderExternalQuota(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalQuotaParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelGatewayProviderExternalUsage 读取后端上报的用量
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
+	// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
+	// `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
+	// 只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
+	// `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/external-usage (the `GetModelGatewayProviderExternalUsage` operationId).
+	GetModelGatewayProviderExternalUsage(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetModelGatewayProviderModelSync 连接的模型同步状态
 	//
@@ -25659,6 +26438,92 @@ func (c *Client) UpdateModelGatewayAccountWithBody(ctx context.Context, provider
 // Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
 func (c *Client) UpdateModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, body UpdateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateModelGatewayAccountRequest(c.Server, provider, account, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelGatewayProviderCapabilities 读取连接的有效能力
+//
+// 租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
+// 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
+// `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
+// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
+// 连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/capabilities (the `GetModelGatewayProviderCapabilities` operationId).
+func (c *Client) GetModelGatewayProviderCapabilities(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayProviderCapabilitiesRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelGatewayProviderExternalPricing 读取后端上报的价格与倍率
+//
+// 租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
+// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
+// `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
+// `NOT_FOUND`、`UNAVAILABLE`。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/external-pricing (the `GetModelGatewayProviderExternalPricing` operationId).
+func (c *Client) GetModelGatewayProviderExternalPricing(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalPricingParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayProviderExternalPricingRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelGatewayProviderExternalQuota 读取后端上报的额度
+//
+// 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
+// （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+// `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
+// 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
+// `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
+// `warnings: [version_mismatch]`。后端以 401 / 403 拒绝凭据后同一凭据熔断（`management_forbidden`），直到凭据被更新。写审计
+// `getModelGatewayProviderExternalQuota`（参数只有能力、结果分类与数量）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/external-quota (the `GetModelGatewayProviderExternalQuota` operationId).
+func (c *Client) GetModelGatewayProviderExternalQuota(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalQuotaParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayProviderExternalQuotaRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelGatewayProviderExternalUsage 读取后端上报的用量
+//
+// 租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
+// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
+// `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
+// 只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
+// `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/external-usage (the `GetModelGatewayProviderExternalUsage` operationId).
+func (c *Client) GetModelGatewayProviderExternalUsage(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayProviderExternalUsageRequest(c.Server, provider, params)
 	if err != nil {
 		return nil, err
 	}
@@ -40518,6 +41383,233 @@ func NewUpdateModelGatewayAccountRequestWithBody(server string, provider ModelGa
 	return req, nil
 }
 
+// NewGetModelGatewayProviderCapabilitiesRequest constructs an http.Request for the GetModelGatewayProviderCapabilities method
+func NewGetModelGatewayProviderCapabilitiesRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/capabilities", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetModelGatewayProviderExternalPricingRequest constructs an http.Request for the GetModelGatewayProviderExternalPricing method
+func NewGetModelGatewayProviderExternalPricingRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalPricingParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/external-pricing", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetModelGatewayProviderExternalQuotaRequest constructs an http.Request for the GetModelGatewayProviderExternalQuota method
+func NewGetModelGatewayProviderExternalQuotaRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalQuotaParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/external-quota", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetModelGatewayProviderExternalUsageRequest constructs an http.Request for the GetModelGatewayProviderExternalUsage method
+func NewGetModelGatewayProviderExternalUsageRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalUsageParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/external-usage", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetModelGatewayProviderModelSyncRequest constructs an http.Request for the GetModelGatewayProviderModelSync method
 func NewGetModelGatewayProviderModelSyncRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderModelSyncParams) (*http.Request, error) {
 	var err error
@@ -53928,6 +55020,60 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
 	UpdateModelGatewayAccountWithResponse(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, body UpdateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayAccountResp, error)
+
+	// GetModelGatewayProviderCapabilitiesWithResponse 读取连接的有效能力
+	//
+	// 租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
+	// 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
+	// `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
+	// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
+	// 连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/capabilities (the `GetModelGatewayProviderCapabilities` operationId).
+	GetModelGatewayProviderCapabilitiesWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderCapabilitiesResp, error)
+
+	// GetModelGatewayProviderExternalPricingWithResponse 读取后端上报的价格与倍率
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
+	// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
+	// `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
+	// `NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/external-pricing (the `GetModelGatewayProviderExternalPricing` operationId).
+	GetModelGatewayProviderExternalPricingWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalPricingParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalPricingResp, error)
+
+	// GetModelGatewayProviderExternalQuotaWithResponse 读取后端上报的额度
+	//
+	// 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
+	// （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+	// `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
+	// 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
+	// `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
+	// `warnings: [version_mismatch]`。后端以 401 / 403 拒绝凭据后同一凭据熔断（`management_forbidden`），直到凭据被更新。写审计
+	// `getModelGatewayProviderExternalQuota`（参数只有能力、结果分类与数量）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/external-quota (the `GetModelGatewayProviderExternalQuota` operationId).
+	GetModelGatewayProviderExternalQuotaWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalQuotaParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalQuotaResp, error)
+
+	// GetModelGatewayProviderExternalUsageWithResponse 读取后端上报的用量
+	//
+	// 租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
+	// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
+	// `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
+	// 只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
+	// `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/external-usage (the `GetModelGatewayProviderExternalUsage` operationId).
+	GetModelGatewayProviderExternalUsageWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalUsageParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalUsageResp, error)
 
 	// GetModelGatewayProviderModelSyncWithResponse 连接的模型同步状态
 	//
@@ -67429,6 +68575,282 @@ func (r UpdateModelGatewayAccountResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateModelGatewayAccountResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelGatewayProviderCapabilitiesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayProviderCapabilities
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayProviderCapabilitiesResp) GetJSON200() *ModelGatewayProviderCapabilities {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayProviderCapabilitiesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayProviderCapabilitiesResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayProviderCapabilitiesResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayProviderCapabilitiesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayProviderCapabilitiesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayProviderCapabilitiesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayProviderCapabilitiesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelGatewayProviderExternalPricingResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayExternalPricing
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayProviderExternalPricingResp) GetJSON200() *ModelGatewayExternalPricing {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayProviderExternalPricingResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayProviderExternalPricingResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayProviderExternalPricingResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetModelGatewayProviderExternalPricingResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayProviderExternalPricingResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayProviderExternalPricingResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayProviderExternalPricingResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayProviderExternalPricingResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelGatewayProviderExternalQuotaResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayExternalQuota
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayProviderExternalQuotaResp) GetJSON200() *ModelGatewayExternalQuota {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayProviderExternalQuotaResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayProviderExternalQuotaResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayProviderExternalQuotaResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetModelGatewayProviderExternalQuotaResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayProviderExternalQuotaResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayProviderExternalQuotaResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayProviderExternalQuotaResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayProviderExternalQuotaResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelGatewayProviderExternalUsageResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayExternalUsage
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayProviderExternalUsageResp) GetJSON200() *ModelGatewayExternalUsage {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetModelGatewayProviderExternalUsageResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayProviderExternalUsageResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayProviderExternalUsageResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayProviderExternalUsageResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetModelGatewayProviderExternalUsageResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayProviderExternalUsageResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayProviderExternalUsageResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayProviderExternalUsageResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayProviderExternalUsageResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -83489,6 +84911,84 @@ func (c *ClientWithResponses) UpdateModelGatewayAccountWithResponse(ctx context.
 	return ParseUpdateModelGatewayAccountResp(rsp)
 }
 
+// GetModelGatewayProviderCapabilitiesWithResponse 读取连接的有效能力
+//
+// 租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
+// 启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
+// `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
+// 级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
+// 连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/capabilities (the `GetModelGatewayProviderCapabilities` operationId).
+func (c *ClientWithResponses) GetModelGatewayProviderCapabilitiesWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderCapabilitiesResp, error) {
+	rsp, err := c.GetModelGatewayProviderCapabilities(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayProviderCapabilitiesResp(rsp)
+}
+
+// GetModelGatewayProviderExternalPricingWithResponse 读取后端上报的价格与倍率
+//
+// 租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
+// （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
+// `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
+// `NOT_FOUND`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/external-pricing (the `GetModelGatewayProviderExternalPricing` operationId).
+func (c *ClientWithResponses) GetModelGatewayProviderExternalPricingWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalPricingParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalPricingResp, error) {
+	rsp, err := c.GetModelGatewayProviderExternalPricing(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayProviderExternalPricingResp(rsp)
+}
+
+// GetModelGatewayProviderExternalQuotaWithResponse 读取后端上报的额度
+//
+// 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
+// （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+// `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
+// 白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
+// `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
+// `warnings: [version_mismatch]`。后端以 401 / 403 拒绝凭据后同一凭据熔断（`management_forbidden`），直到凭据被更新。写审计
+// `getModelGatewayProviderExternalQuota`（参数只有能力、结果分类与数量）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/external-quota (the `GetModelGatewayProviderExternalQuota` operationId).
+func (c *ClientWithResponses) GetModelGatewayProviderExternalQuotaWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalQuotaParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalQuotaResp, error) {
+	rsp, err := c.GetModelGatewayProviderExternalQuota(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayProviderExternalQuotaResp(rsp)
+}
+
+// GetModelGatewayProviderExternalUsageWithResponse 读取后端上报的用量
+//
+// 租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
+// （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
+// `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
+// 只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
+// `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/external-usage (the `GetModelGatewayProviderExternalUsage` operationId).
+func (c *ClientWithResponses) GetModelGatewayProviderExternalUsageWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalUsageParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderExternalUsageResp, error) {
+	rsp, err := c.GetModelGatewayProviderExternalUsage(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayProviderExternalUsageResp(rsp)
+}
+
 // GetModelGatewayProviderModelSyncWithResponse 连接的模型同步状态
 //
 // 租户管理员。返回上次同步的时间与结果，以及按上次成功读取的上游模型列表实时计算的"上游有、目录没有"的模型（`addable`，按上游顺序）：
@@ -96087,6 +97587,222 @@ func ParseUpdateModelGatewayAccountResp(rsp *http.Response) (*UpdateModelGateway
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelGatewayProviderCapabilitiesResp parses an HTTP response from a GetModelGatewayProviderCapabilitiesWithResponse call
+func ParseGetModelGatewayProviderCapabilitiesResp(rsp *http.Response) (*GetModelGatewayProviderCapabilitiesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayProviderCapabilitiesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayProviderCapabilities
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelGatewayProviderExternalPricingResp parses an HTTP response from a GetModelGatewayProviderExternalPricingWithResponse call
+func ParseGetModelGatewayProviderExternalPricingResp(rsp *http.Response) (*GetModelGatewayProviderExternalPricingResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayProviderExternalPricingResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayExternalPricing
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelGatewayProviderExternalQuotaResp parses an HTTP response from a GetModelGatewayProviderExternalQuotaWithResponse call
+func ParseGetModelGatewayProviderExternalQuotaResp(rsp *http.Response) (*GetModelGatewayProviderExternalQuotaResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayProviderExternalQuotaResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayExternalQuota
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelGatewayProviderExternalUsageResp parses an HTTP response from a GetModelGatewayProviderExternalUsageWithResponse call
+func ParseGetModelGatewayProviderExternalUsageResp(rsp *http.Response) (*GetModelGatewayProviderExternalUsageResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayProviderExternalUsageResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayExternalUsage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

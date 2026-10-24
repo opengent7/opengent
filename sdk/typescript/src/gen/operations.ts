@@ -613,6 +613,26 @@ export const operations = {
       path: "/model-gateway/providers/{provider}",
       operationId: "getModelGatewayProvider",
     },
+    getProviderCapabilities: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/capabilities",
+      operationId: "getModelGatewayProviderCapabilities",
+    },
+    getProviderExternalPricing: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/external-pricing",
+      operationId: "getModelGatewayProviderExternalPricing",
+    },
+    getProviderExternalQuota: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/external-quota",
+      operationId: "getModelGatewayProviderExternalQuota",
+    },
+    getProviderExternalUsage: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/external-usage",
+      operationId: "getModelGatewayProviderExternalUsage",
+    },
     getProviderModelSync: {
       method: "get",
       path: "/model-gateway/providers/{provider}/model-sync",

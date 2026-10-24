@@ -491,11 +491,125 @@
   "compat": {
     "supportedTitle": "兼容版本",
     "version": "已验证的后端版本：{version}。其他版本未经验证。",
-    "unsupported": "不支持经此连接管理账户、用量与费用，请在外部平台维护（模型列表可在添加模型时从上游获取）。",
+    "unsupported": "账户管理、OAuth 与签发推理 Key 不经此连接提供；后端上报的额度、用量与倍率见下方\"额度与用量\"（只读，不用于结算）。模型列表可在添加模型时从上游获取。",
     "known": {
       "cliproxyapi": "已知：上游出错时 CLIProxyAPI 会把上游错误文本写到它自己的标准输出（无配置可关）。建议按部署条件关闭请求日志与日志文件。",
       "new-api": "已知：上游出错时 New API 会把上游错误消息与非 JSON 错误体写到它自己的标准输出（无配置可关）；提示词与回答不写入。建议 DEBUG=false、ERROR_LOG_ENABLED=false。",
       "sub2api": "已知：上游出错时 Sub2API 会把上游错误文本写到它自己的标准输出与 ops_system_logs 表（无配置可关）；提示词与回答不写入。Sub2API 由运维方按需启用（Compose profile sub2api / Helm sub2api.enabled）。"
+    }
+  },
+  "external": {
+    "title": "额度与用量（后端上报，不用于结算）",
+    "description": "打开页面时经 Gateway 实时读取外部后端自己上报的数字，按后端的原始单位显示；不计入 OpenGent 账本、不分摊到成员。",
+    "refresh": "重新读取",
+    "capabilitiesLabel": "管理能力",
+    "empty": "该连接在当前管理级别没有可读取的后端数据（只有推理凭据时，CLIProxyAPI 没有可读项；New API 只能读令牌额度）。",
+    "observedAt": "读取于 {time}",
+    "backendVersion": "后端版本 {version}",
+    "versionMismatch": "后端版本与锁定版本不同，数字仅供参考",
+    "capabilities": {
+      "quota.read": "额度",
+      "usage.read": "用量",
+      "usage.reconcile": "对账",
+      "pricing.read": "价格 / 倍率",
+      "accounts.read": "外部账户",
+      "routes.read": "分组 / 路由",
+      "routes.write": "修改路由",
+      "tokens.issue": "签发推理 Key",
+      "oauth": "OAuth 登录"
+    },
+    "tiers": {
+      "inference": "推理凭据",
+      "self": "单用户凭据",
+      "dedicated": "专属后端",
+      "none": "不提供"
+    },
+    "badge": {
+      "supported": "可用（{tier}）",
+      "unsupported": "不可用：{reason}（需要：{tier}）"
+    },
+    "reasons": {
+      "not_offered": "后端在锁定版本上不提供",
+      "not_verified": "尚未实现或未验收",
+      "tier_unavailable": "连接不具备需要的管理级别",
+      "tenant_disabled": "本租户未启用插件",
+      "platform_denied": "平台禁止",
+      "digest_mismatch": "摘要不一致",
+      "connection_disabled": "连接已停用"
+    },
+    "classes": {
+      "auth": "凭据被拒绝",
+      "rate_limited": "被后端限流",
+      "upstream_http": "后端返回了错误状态",
+      "upstream_unreachable": "无法连接后端",
+      "timeout": "读取超时（10 秒）",
+      "bad_request": "后端拒绝了请求",
+      "unsupported": "该连接不支持此项读取",
+      "unhealthy": "后端不健康",
+      "disabled": "连接或插件已停用",
+      "no_credential": "没有可用凭据",
+      "no_address": "没有可用的后端地址",
+      "plugin_unavailable": "Gateway 没有该插件",
+      "internal": "Gateway 内部错误",
+      "management_not_configured": "需要管理凭据，连接没有配置",
+      "management_forbidden": "后端拒绝了凭据；更新凭据前不再读取",
+      "isolation_required": "需要单用户或专属后端的隔离条件",
+      "backend_precondition": "后端的前置条件未满足"
+    },
+    "units": {
+      "quota_points": "额度点数",
+      "usd": "美元"
+    },
+    "costBasis": {
+      "standard": "标准费用",
+      "actual": "实际扣除"
+    },
+    "keyStatus": {
+      "active": "正常",
+      "disabled": "已停用",
+      "expired": "已过期",
+      "exhausted": "额度用尽",
+      "other": "其他"
+    },
+    "quota": {
+      "title": "额度",
+      "scope": "归属",
+      "scopes": {
+        "token": "推理令牌",
+        "key": "推理 Key",
+        "subscription": "分组订阅",
+        "balance": "钱包余额"
+      },
+      "limit": "上限",
+      "unlimited": "不限",
+      "used": "已用",
+      "remaining": "剩余",
+      "keyStatus": "Key 状态",
+      "expiresAt": "过期时间",
+      "window": "窗口 {window}",
+      "windowValue": "已用 {used} / 上限 {limit}"
+    },
+    "usage": {
+      "title": "用量",
+      "periods": {
+        "today": "今天",
+        "all_time": "全部"
+      },
+      "figures": "{requests} 次请求 · {tokens} Token · {cost}",
+      "models": "按模型（{from} 至 {to}）",
+      "noModels": "范围内没有按模型的用量"
+    },
+    "pricing": {
+      "title": "价格与倍率",
+      "kinds": {
+        "group": "分组倍率",
+        "user": "用户倍率",
+        "resolved": "生效倍率（不含高峰）",
+        "peak": "高峰倍率",
+        "applied_peak": "当前高峰系数",
+        "effective": "当前实际倍率"
+      },
+      "peakWindow": "高峰时段"
     }
   }
 }

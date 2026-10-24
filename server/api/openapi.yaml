@@ -7780,6 +7780,198 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /model-gateway/providers/{provider}/capabilities:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+    get:
+      operationId: getModelGatewayProviderCapabilities
+      tags: [model-gateway]
+      summary: 读取连接的有效能力
+      description: |
+        租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
+        启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
+        `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
+        级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
+        连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+      responses:
+        "200":
+          description: 有效能力
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProviderCapabilities"
+              example:
+                provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7
+                plugin_key: sub2api
+                plugin_version: "1.1.0"
+                available_tiers: [inference]
+                items:
+                  - { capability: inference, tier: inference, status: supported }
+                  - { capability: quota.read, tier: inference, status: supported }
+                  - { capability: accounts.read, tier: dedicated, status: unsupported, reason: not_verified }
+                  - { capability: oauth, status: unsupported, reason: not_offered }
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/providers/{provider}/external-quota:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+    get:
+      operationId: getModelGatewayProviderExternalQuota
+      tags: [model-gateway]
+      summary: 读取后端上报的额度
+      description: |
+        租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
+        （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+        `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
+        白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
+        `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
+        `warnings: [version_mismatch]`。后端以 401 / 403 拒绝凭据后同一凭据熔断（`management_forbidden`），直到凭据被更新。写审计
+        `getModelGatewayProviderExternalQuota`（参数只有能力、结果分类与数量）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+      responses:
+        "200":
+          description: 后端上报的额度
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayExternalQuota"
+              example:
+                ok: true
+                checked_at: "2026-10-25T08:00:00Z"
+                quota:
+                  source: backend_reported
+                  observed_at: "2026-10-25T08:00:00Z"
+                  backend_version: "0.2.16"
+                  scope: key
+                  unit: usd
+                  unlimited: false
+                  limit: "50"
+                  used: "12.5"
+                  remaining: "37.5"
+                  key_status: active
+                  windows:
+                    - { window: 5h, limit: "5", used: "1.25", remaining: "3.75", reset_at: "2026-10-25T11:00:00Z" }
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/providers/{provider}/external-usage:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+    get:
+      operationId: getModelGatewayProviderExternalUsage
+      tags: [model-gateway]
+      summary: 读取后端上报的用量
+      description: |
+        租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
+        （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
+        `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
+        只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
+        `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: 起始日期（UTC，含），默认结束日期前 29 天；不能早于今天之前 89 天
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: 结束日期（UTC，含），默认今天；不能晚于今天
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: 后端上报的用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayExternalUsage"
+              example:
+                ok: true
+                checked_at: "2026-10-25T08:00:00Z"
+                usage:
+                  source: backend_reported
+                  observed_at: "2026-10-25T08:00:00Z"
+                  unit: usd
+                  from: "2026-10-19"
+                  to: "2026-10-25"
+                  totals:
+                    - period: today
+                      requests: 3
+                      input_tokens: 300
+                      output_tokens: 30
+                      cache_read_tokens: 150
+                      cache_write_tokens: 15
+                      total_tokens: 495
+                      costs: [{ cost_basis: standard, amount: "0.75" }, { cost_basis: actual, amount: "0.375" }]
+                  daily: []
+                  models: []
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/providers/{provider}/external-pricing:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+    get:
+      operationId: getModelGatewayProviderExternalPricing
+      tags: [model-gateway]
+      summary: 读取后端上报的价格与倍率
+      description: |
+        租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
+        （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
+        `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
+        `NOT_FOUND`、`UNAVAILABLE`。
+      responses:
+        "200":
+          description: 后端上报的倍率
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayExternalPricing"
+              example:
+                ok: true
+                checked_at: "2026-10-25T08:00:00Z"
+                pricing:
+                  source: backend_reported
+                  observed_at: "2026-10-25T08:00:00Z"
+                  billing_scope: token
+                  multipliers: [{ kind: group, value: "1.5" }, { kind: effective, value: "1.2" }]
+                  peak_window: { start: "09:00", end: "18:00", timezone: Asia/Shanghai }
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /model-gateway/providers/{provider}:sync-models:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -8291,7 +8483,7 @@ paths:
                       sha256: "sha256:84c9494a2afabece1d959ee24ec6e45422d0866ef35eccfedf53c37028c01c43"
                       connection_mode: external_service
                       capabilities: [inference, health, models]
-                      optional_capabilities: [accounts.read, oauth, usage.read]
+                      optional_capabilities: [quota.read, usage.read, accounts.read, tokens.issue, oauth]
                       credential_purposes: [backend_inference, backend_management]
                       supported_protocols: [chat, responses, anthropic]
                       backend_compatibility_ref: compatibility/cliproxyapi.json
@@ -19680,6 +19872,11 @@ components:
           description: 外部 connector 锁定的后端版本；自有内核为空
           items:
             type: string
+        capability_tiers:
+          type: object
+          description: 外部 connector 每项管理能力需要的级别（plan §6.1.1）；不在其中的管理能力该后端不提供
+          additionalProperties:
+            $ref: "#/components/schemas/ModelGatewayManagementTier"
     ModelGatewayPluginCompatibility:
       type: object
       description: 插件的兼容性记录（manifest 的 `backend_compatibility_ref`）：来源、锁定的后端版本、已验证能力与已知情况。
@@ -19966,6 +20163,289 @@ components:
           type: integer
           format: int64
           description: 上游声明的上下文长度；没有声明时省略
+    # ---- 外部连接的管理通道（plan-model-gateway-plugins.md §6.1.1）----
+    ModelGatewayManagementTier:
+      type: string
+      description: 管理级别：`inference` 推理凭据读后端的"自身"端点；`self` 后端只授予一个用户的凭据；`dedicated` 全局管理凭据（专属后端）
+      enum: [inference, self, dedicated]
+    ModelGatewayProviderCapability:
+      type: object
+      required: [capability, status]
+      properties:
+        capability:
+          type: string
+          description: 数据通道能力（`inference`、`health`、`models`）或管理能力词表中的一项
+        tier:
+          $ref: "#/components/schemas/ModelGatewayManagementTier"
+        status:
+          type: string
+          enum: [supported, unsupported]
+        reason:
+          type: string
+          enum: [not_offered, not_verified, tier_unavailable, tenant_disabled, platform_denied, digest_mismatch, connection_disabled]
+          description: |
+            `unsupported` 的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、本租户未启用插件、平台禁止、摘要不一致、连接已停用
+    ModelGatewayProviderCapabilities:
+      type: object
+      required: [provider_id, plugin_key, plugin_version, available_tiers, items]
+      properties:
+        provider_id:
+          type: string
+        plugin_key:
+          type: string
+          enum: [opengent, cliproxyapi, new-api, sub2api]
+        plugin_version:
+          type: string
+        available_tiers:
+          type: array
+          description: 连接具备的管理级别（本版本外部连接只有 `inference`；自有内核为空）
+          items:
+            $ref: "#/components/schemas/ModelGatewayManagementTier"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayProviderCapability"
+    ModelGatewayManagementErrorClass:
+      type: string
+      description: |
+        管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+        凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+        后端前置条件未满足（如 Sub2API 合规确认）。
+      enum: [auth, rate_limited, upstream_http, upstream_unreachable, timeout, bad_request, unsupported, unhealthy, disabled,
+        no_credential, no_address, plugin_unavailable, internal, management_not_configured, management_forbidden, isolation_required,
+        backend_precondition]
+    ModelGatewayBackendReport:
+      type: object
+      description: 后端上报结果的公共字段：来源恒为 `backend_reported`（不用于结算，不进入 OpenGent 账本）。
+      required: [source, observed_at]
+      properties:
+        source:
+          type: string
+          enum: [backend_reported]
+        observed_at:
+          type: string
+          format: date-time
+          description: Gateway 读取的时间（实时读取，不缓存）
+        backend_version:
+          type: string
+          description: 后端报告的版本；读不到时省略
+        warnings:
+          type: array
+          items:
+            type: string
+            enum: [version_mismatch]
+    ModelGatewayQuotaWindow:
+      type: object
+      required: [window]
+      properties:
+        window:
+          type: string
+          description: 窗口（Sub2API 的 `5h` / `1d` / `7d` 速率窗口，或订阅的 `daily` / `weekly` / `monthly`）
+        limit:
+          type: string
+          description: 上限（后端原值的十进制字符串）；没有上限时省略
+        used:
+          type: string
+        remaining:
+          type: string
+        reset_at:
+          type: string
+          format: date-time
+    ModelGatewayBackendQuota:
+      allOf:
+        - $ref: "#/components/schemas/ModelGatewayBackendReport"
+        - type: object
+          required: [scope, unit, unlimited]
+          properties:
+            scope:
+              type: string
+              enum: [token, key, subscription, balance]
+              description: 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API）
+            unit:
+              type: string
+              enum: [quota_points, usd]
+              description: 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元
+            unlimited:
+              type: boolean
+            limit:
+              type: string
+            used:
+              type: string
+            remaining:
+              type: string
+            expires_at:
+              type: string
+              format: date-time
+            key_status:
+              type: string
+              enum: [active, disabled, expired, exhausted, other]
+            windows:
+              type: array
+              items:
+                $ref: "#/components/schemas/ModelGatewayQuotaWindow"
+    ModelGatewayBackendCost:
+      type: object
+      required: [cost_basis, amount]
+      properties:
+        cost_basis:
+          type: string
+          enum: [standard, actual]
+          description: 费用口径：`standard` 标准费用、`actual` 倍率后实际扣除（Sub2API），不混加
+        amount:
+          type: string
+          description: 后端原值的十进制字符串（单位见 `unit`）
+    ModelGatewayUsageFigures:
+      type: object
+      required: [requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens]
+      properties:
+        requests:
+          type: integer
+          format: int64
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+        cache_read_tokens:
+          type: integer
+          format: int64
+        cache_write_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        costs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayBackendCost"
+    ModelGatewayUsageTotal:
+      allOf:
+        - $ref: "#/components/schemas/ModelGatewayUsageFigures"
+        - type: object
+          required: [period]
+          properties:
+            period:
+              type: string
+              enum: [today, all_time]
+    ModelGatewayUsageDay:
+      allOf:
+        - $ref: "#/components/schemas/ModelGatewayUsageFigures"
+        - type: object
+          required: [date]
+          properties:
+            date:
+              type: string
+              format: date
+    ModelGatewayUsageModel:
+      allOf:
+        - $ref: "#/components/schemas/ModelGatewayUsageFigures"
+        - type: object
+          required: [model]
+          properties:
+            model:
+              type: string
+    ModelGatewayBackendUsage:
+      allOf:
+        - $ref: "#/components/schemas/ModelGatewayBackendReport"
+        - type: object
+          required: [unit, from, to, totals, daily, models]
+          properties:
+            unit:
+              type: string
+              enum: [quota_points, usd]
+            from:
+              type: string
+              format: date
+            to:
+              type: string
+              format: date
+            totals:
+              type: array
+              items:
+                $ref: "#/components/schemas/ModelGatewayUsageTotal"
+            daily:
+              type: array
+              items:
+                $ref: "#/components/schemas/ModelGatewayUsageDay"
+            models:
+              type: array
+              items:
+                $ref: "#/components/schemas/ModelGatewayUsageModel"
+    ModelGatewayRateMultiplier:
+      type: object
+      required: [kind, value]
+      properties:
+        kind:
+          type: string
+          enum: [group, user, resolved, peak, applied_peak, effective]
+        value:
+          type: string
+    ModelGatewayPeakWindow:
+      type: object
+      required: [start, end]
+      properties:
+        start:
+          type: string
+        end:
+          type: string
+        timezone:
+          type: string
+    ModelGatewayBackendPricing:
+      allOf:
+        - $ref: "#/components/schemas/ModelGatewayBackendReport"
+        - type: object
+          required: [billing_scope, multipliers]
+          properties:
+            billing_scope:
+              type: string
+            multipliers:
+              type: array
+              items:
+                $ref: "#/components/schemas/ModelGatewayRateMultiplier"
+            peak_window:
+              $ref: "#/components/schemas/ModelGatewayPeakWindow"
+    ModelGatewayExternalQuota:
+      type: object
+      required: [ok, checked_at]
+      properties:
+        ok:
+          type: boolean
+        error_class:
+          $ref: "#/components/schemas/ModelGatewayManagementErrorClass"
+        checked_at:
+          type: string
+          format: date-time
+        quota:
+          $ref: "#/components/schemas/ModelGatewayBackendQuota"
+    ModelGatewayExternalUsage:
+      type: object
+      required: [ok, checked_at]
+      properties:
+        ok:
+          type: boolean
+        error_class:
+          $ref: "#/components/schemas/ModelGatewayManagementErrorClass"
+        checked_at:
+          type: string
+          format: date-time
+        usage:
+          $ref: "#/components/schemas/ModelGatewayBackendUsage"
+    ModelGatewayExternalPricing:
+      type: object
+      required: [ok, checked_at]
+      properties:
+        ok:
+          type: boolean
+        error_class:
+          $ref: "#/components/schemas/ModelGatewayManagementErrorClass"
+        checked_at:
+          type: string
+          format: date-time
+        pricing:
+          $ref: "#/components/schemas/ModelGatewayBackendPricing"
+    # ---- 外部连接的管理通道结束 ----
     ModelGatewaySyncResult:
       type: string
       description: |

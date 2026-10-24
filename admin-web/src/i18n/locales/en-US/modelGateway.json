@@ -491,11 +491,125 @@
   "compat": {
     "supportedTitle": "Compatible version",
     "version": "Verified backend version: {version}. Other versions are not verified.",
-    "unsupported": "Accounts, usage and cost cannot be managed through this connection; maintain them on the external platform (the model list can be fetched from upstream when adding a model).",
+    "unsupported": "Account management, OAuth and inference key issuing are not offered through this connection; backend-reported quota, usage and multipliers are under \"Quota and usage\" below (read-only, not for settlement). Models can be fetched from the backend when adding them.",
     "known": {
       "cliproxyapi": "Known: on upstream errors CLIProxyAPI writes the upstream error text to its own stdout (cannot be turned off). Keep request logging and log files off as recommended.",
       "new-api": "Known: on upstream errors New API writes upstream error messages and non-JSON error bodies to its own stdout (cannot be turned off); prompts and answers are not written. DEBUG=false and ERROR_LOG_ENABLED=false are recommended.",
       "sub2api": "Known: on upstream errors Sub2API writes the upstream error text to its own stdout and its ops_system_logs table (cannot be turned off); prompts and answers are not written. Sub2API is deployed on demand by the operator (Compose profile sub2api / Helm sub2api.enabled)."
+    }
+  },
+  "external": {
+    "title": "Quota and usage (backend reported, not for settlement)",
+    "description": "Read live through the Gateway from the external backend's own figures when you open this page, in the backend's own units; never added to the OpenGent ledger or split across members.",
+    "refresh": "Read again",
+    "capabilitiesLabel": "Management capabilities",
+    "empty": "Nothing can be read from this backend at the connection's management tier (with only an inference credential CLIProxyAPI offers nothing and New API only the token quota).",
+    "observedAt": "Read at {time}",
+    "backendVersion": "backend version {version}",
+    "versionMismatch": "the backend version differs from the locked version; figures are indicative",
+    "capabilities": {
+      "quota.read": "Quota",
+      "usage.read": "Usage",
+      "usage.reconcile": "Reconciliation",
+      "pricing.read": "Pricing / multipliers",
+      "accounts.read": "External accounts",
+      "routes.read": "Groups / routes",
+      "routes.write": "Route changes",
+      "tokens.issue": "Inference key issuing",
+      "oauth": "OAuth sign-in"
+    },
+    "tiers": {
+      "inference": "inference credential",
+      "self": "single-user credential",
+      "dedicated": "dedicated backend",
+      "none": "not offered"
+    },
+    "badge": {
+      "supported": "Available ({tier})",
+      "unsupported": "Unavailable: {reason} (needs: {tier})"
+    },
+    "reasons": {
+      "not_offered": "not offered by the backend at the locked version",
+      "not_verified": "not implemented or verified yet",
+      "tier_unavailable": "the connection lacks the required management tier",
+      "tenant_disabled": "plugin not enabled for this tenant",
+      "platform_denied": "denied by the platform",
+      "digest_mismatch": "digest mismatch",
+      "connection_disabled": "connection disabled"
+    },
+    "classes": {
+      "auth": "Credential rejected",
+      "rate_limited": "Rate-limited by the backend",
+      "upstream_http": "The backend returned an error status",
+      "upstream_unreachable": "Cannot reach the backend",
+      "timeout": "Read timed out (10 s)",
+      "bad_request": "The backend rejected the request",
+      "unsupported": "This connection does not support this read",
+      "unhealthy": "The backend is unhealthy",
+      "disabled": "The connection or plugin is disabled",
+      "no_credential": "No usable credential",
+      "no_address": "No usable backend address",
+      "plugin_unavailable": "The Gateway does not have this plugin",
+      "internal": "Gateway internal error",
+      "management_not_configured": "Needs a management credential; none is configured",
+      "management_forbidden": "The backend rejected the credential; no further reads until it is updated",
+      "isolation_required": "Needs the single-user or dedicated-backend isolation conditions",
+      "backend_precondition": "A backend precondition is not met"
+    },
+    "units": {
+      "quota_points": "quota points",
+      "usd": "USD"
+    },
+    "costBasis": {
+      "standard": "standard",
+      "actual": "actual charged"
+    },
+    "keyStatus": {
+      "active": "Active",
+      "disabled": "Disabled",
+      "expired": "Expired",
+      "exhausted": "Quota exhausted",
+      "other": "Other"
+    },
+    "quota": {
+      "title": "Quota",
+      "scope": "Scope",
+      "scopes": {
+        "token": "Inference token",
+        "key": "Inference key",
+        "subscription": "Group subscription",
+        "balance": "Wallet balance"
+      },
+      "limit": "Limit",
+      "unlimited": "Unlimited",
+      "used": "Used",
+      "remaining": "Remaining",
+      "keyStatus": "Key status",
+      "expiresAt": "Expires",
+      "window": "Window {window}",
+      "windowValue": "{used} used / {limit} limit"
+    },
+    "usage": {
+      "title": "Usage",
+      "periods": {
+        "today": "Today",
+        "all_time": "All time"
+      },
+      "figures": "{requests} requests · {tokens} tokens · {cost}",
+      "models": "By model ({from} to {to})",
+      "noModels": "No per-model usage in the range"
+    },
+    "pricing": {
+      "title": "Pricing and multipliers",
+      "kinds": {
+        "group": "Group multiplier",
+        "user": "User multiplier",
+        "resolved": "Resolved multiplier (no peak)",
+        "peak": "Peak multiplier",
+        "applied_peak": "Current peak factor",
+        "effective": "Current effective multiplier"
+      },
+      "peakWindow": "Peak hours"
     }
   }
 }

@@ -108,36 +108,48 @@ func (e *env) assertNoLeak(t *testing.T, values ...any) {
 	}
 }
 
-// TestManifest 覆盖 manifest：models（推理令牌读 /v1/models）已支持；其余 §6.5 管理与计量能力都声明为可选、状态
-// unsupported，每项都有将来需要的 PAT scope。
+// TestManifest 覆盖 manifest：models（推理令牌读 /v1/models）与 inference 级别的 quota.read（推理令牌读 /api/usage/token/）已
+// 支持；其余词表能力声明为可选、状态 unsupported，每项都有级别，self / dedicated 级别的每项都有将来需要的 PAT scope；OAuth 不提供。
 func TestManifest(t *testing.T) {
 	m := newapi.New(connector.Options{}).Manifest()
-	if m.PluginKey != "new-api" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
+	if m.PluginKey != "new-api" || m.Version != "1.1.0" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
 		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != 3 ||
 		strings.Join(m.BackendVersions, ",") != "v1.0.0-rc.44" ||
 		strings.Join(m.CredentialPurposes, ",") != "backend_inference,backend_management" ||
-		strings.Join(m.Capabilities, ",") != "inference,health,models" {
+		strings.Join(m.Capabilities, ",") != "inference,health,models,quota.read" {
 		t.Fatalf("manifest %+v", m)
 	}
-	for _, c := range []string{modelgateway.CapabilityInference, modelgateway.CapabilityHealth, modelgateway.CapabilityModels} {
+	for _, c := range m.Capabilities {
 		if got := m.CapabilityStatus(c); got != modelgateway.CapabilitySupported {
 			t.Errorf("%s: %s", c, got)
 		}
 	}
-	if len(m.OptionalCapabilities) != 9 {
+	if len(m.OptionalCapabilities) != 7 {
 		t.Fatalf("optional %v", m.OptionalCapabilities)
 	}
-	for _, c := range append(m.OptionalCapabilities, modelgateway.CapabilityOAuth, modelgateway.CapabilityAccountsRead, "accounts.write") {
+	if m.CapabilityTiers[modelgateway.CapabilityQuotaRead] != modelgateway.TierInference {
+		t.Fatalf("quota.read tier %q", m.CapabilityTiers[modelgateway.CapabilityQuotaRead])
+	}
+	if _, ok := m.CapabilityTiers[modelgateway.CapabilityOAuth]; ok {
+		t.Fatal("New API offers no OAuth")
+	}
+	for _, c := range append(m.OptionalCapabilities, modelgateway.CapabilityOAuth, "accounts.write") {
 		if got := m.CapabilityStatus(c); got != modelgateway.CapabilityUnsupported {
 			t.Errorf("%s: %s, want unsupported", c, got)
 		}
-		if _, ok := newapi.ManagementScopes[c]; !ok && strings.Contains(strings.Join(m.OptionalCapabilities, ","), c) {
+	}
+	for _, c := range m.OptionalCapabilities {
+		tier, ok := m.CapabilityTiers[c]
+		if !ok || !modelgateway.ValidTier(tier) {
+			t.Errorf("%s has no tier", c)
+		}
+		if _, ok := newapi.ManagementScopes[c]; tier != modelgateway.TierInference && !ok {
 			t.Errorf("%s has no PAT scope", c)
 		}
 	}
 	for c, scopes := range newapi.ManagementScopes {
 		for _, s := range scopes {
-			if s == "api_key:reveal" || s == "option:write" {
+			if s == newapi.RevealScope || s == "option:write" {
 				t.Errorf("%s asks for %s", c, s)
 			}
 		}

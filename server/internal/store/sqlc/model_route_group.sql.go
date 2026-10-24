@@ -222,6 +222,40 @@ func (q *Queries) GetModelGatewayConnectionCredential(ctx context.Context, arg G
 	return i, err
 }
 
+const getModelGatewayManagementCredential = `-- name: GetModelGatewayManagementCredential :one
+SELECT s.id AS secret_id, s.value_enc, p.management_base_url, p.external_scope_ref
+FROM model_gateway_providers p
+JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
+WHERE p.tenant_id = $1 AND p.id = $2
+  AND p.provider_kind = 'external_connector' AND p.status = 'active' AND s.purpose = 'backend_management'
+`
+
+type GetModelGatewayManagementCredentialParams struct {
+	TenantID   string
+	ProviderID string
+}
+
+type GetModelGatewayManagementCredentialRow struct {
+	SecretID          string
+	ValueEnc          []byte
+	ManagementBaseUrl string
+	ExternalScopeRef  string
+}
+
+// 外部连接的管理凭据与管理地址（只供 Gateway 管理端点的 self / dedicated 级别读取使用，`/m/` 从不调用）：连接启用，密钥用途是
+// backend_management，只在 Gateway 内存中解密。
+func (q *Queries) GetModelGatewayManagementCredential(ctx context.Context, arg GetModelGatewayManagementCredentialParams) (GetModelGatewayManagementCredentialRow, error) {
+	row := q.db.QueryRow(ctx, getModelGatewayManagementCredential, arg.TenantID, arg.ProviderID)
+	var i GetModelGatewayManagementCredentialRow
+	err := row.Scan(
+		&i.SecretID,
+		&i.ValueEnc,
+		&i.ManagementBaseUrl,
+		&i.ExternalScopeRef,
+	)
+	return i, err
+}
+
 const getModelRouteGroup = `-- name: GetModelRouteGroup :one
 SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at FROM model_route_groups WHERE tenant_id = $1 AND id = $2
 `

@@ -297,3 +297,37 @@ func probeProtocol(p sqlc.ListModelRouteProvidersRow) wire.Protocol {
 		return wire.Chat
 	}
 }
+
+var _ gateway.ModelManagementResolver = (*CredentialService)(nil)
+
+// ModelManagementCredential 实现 gateway.ModelManagementResolver（plan §6.1.1）：在租户作用域内读取外部连接的管理地址与管理凭据
+// 密文（连接启用、密钥用途为 backend_management），以 Secret Box 按密钥的用途绑定解密。只有 Gateway 的管理端点调用它；`/m/` 的
+// ModelRouteResolver 不包含此方法，ModelCredential 也只解密推理（backend_inference）与账户（upstream_credential）用途的密钥，
+// 推理路径拿不到管理凭据。管理地址按推理地址的规则校验（http / https 且有主机）。明文只返回给本次调用，不缓存、不记录。
+func (s *CredentialService) ModelManagementCredential(ctx context.Context, tenantID, providerID string) (gateway.ManagementCredential, error) {
+	var row sqlc.GetModelGatewayManagementCredentialRow
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		var err error
+		row, err = q.GetModelGatewayManagementCredential(ctx, sqlc.GetModelGatewayManagementCredentialParams{
+			TenantID: tenantID, ProviderID: providerID,
+		})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return gateway.ManagementCredential{}, gateway.ErrManagementNotConfigured
+	}
+	if err != nil {
+		return gateway.ManagementCredential{}, fmt.Errorf("load management credential of %s: %w", providerID, err)
+	}
+	base, err := url.Parse(row.ManagementBaseUrl)
+	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
+		return gateway.ManagementCredential{}, gateway.ErrManagementNotConfigured
+	}
+	key, err := s.box.Open(row.ValueEnc, secretPurpose(tenantID, row.SecretID))
+	if err != nil {
+		return gateway.ManagementCredential{}, fmt.Errorf("decrypt management credential of %s: %w", providerID, err)
+	}
+	out := gateway.ManagementCredential{BaseURL: base, Credential: modelgateway.Credential{Value: string(key)}, ScopeRef: row.ExternalScopeRef}
+	clear(key)
+	return out, nil
+}

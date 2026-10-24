@@ -6,7 +6,8 @@
 //   - 外部后端是独立部署的服务，OpenGent 不链接其代码，只经它的推理 API（HTTP）调用；它的内部账户池、订阅刷新与
 //     协议转换留在后端。
 //   - 推理只用连接的推理凭据（Host 解密后经 Upstream.Credential 交给本次调用，只在 Gateway 内存中）；管理凭据与
-//     管理通道不经过 Call / Health / ValidateConnection，管理能力单独声明，未实现的一律是 unsupported。
+//     管理通道不经过 Call / Health / ValidateConnection。管理能力按统一词表与级别声明（Backend.CapabilityTiers，plan §6.1.1），
+//     经 ManagementPlugin 的方法与带允许列表的管理客户端执行（management.go），未实现的一律是 unsupported。
 //   - 数据通道复用自有内核（native）的 HTTP 发送、同协议直通、流式复制与 meter 计量；Host 给出的上游协议
 //     （Upstream.Protocol）与客户端协议不同时的正文转换在 modelgateway/translate（D-078），connector 本身不读、不改正文。
 //     连接的 conversion=backend 时 Host 把客户端协议作为上游协议（manifest 声明支持时），由后端转换。
@@ -18,6 +19,7 @@ package connector
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -55,6 +57,13 @@ type Backend struct {
 	OptionalCapabilities []string
 	// AuthHeader 是推理凭据写入的请求头（native.HeaderAuthorization / HeaderXAPIKey / HeaderAPIKey），不由管理员选择。
 	AuthHeader string
+	// CapabilityTiers 是后端在锁定版本上提供的管理能力（modelgateway.ManagementCapabilities 中的名称）与各自需要的级别
+	// （plan §6.1.1）；写进 manifest。
+	CapabilityTiers map[string]modelgateway.ManagementTier
+	// ManagementEndpoints 是管理客户端的"方法 + 路径"允许列表；列表之外的请求在发出前拒绝。
+	ManagementEndpoints []Endpoint
+	// Management 是已实现的管理读取；为 nil 的项是 unsupported。
+	Management ManagementOps
 	// CompatibilityRef 是兼容性记录的引用（manifest 的 backend_compatibility_ref）。
 	CompatibilityRef string
 }
@@ -76,6 +85,7 @@ type Options struct {
 type Connector struct {
 	backend Backend
 	data    *native.Plugin
+	mgmt    *ManagementClient
 }
 
 var (
@@ -85,12 +95,26 @@ var (
 
 // New 创建 connector。
 func New(b Backend, opt Options) *Connector {
+	client := opt.Client
+	if client == nil {
+		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	clk := opt.Clock
+	if clk == nil {
+		clk = clock.Real{}
+	}
+	agent := "opengent-model-gateway-connector/" + b.PluginKey + "/" + b.Version
 	data := native.New(native.Options{
-		Client: opt.Client, Clock: opt.Clock, Logger: opt.Logger, ProbeTimeout: opt.ProbeTimeout,
-		UserAgent:      "opengent-model-gateway-connector/" + b.PluginKey + "/" + b.Version,
+		Client: client, Clock: clk, Logger: opt.Logger, ProbeTimeout: opt.ProbeTimeout,
+		UserAgent:      agent,
 		RequestHeaders: correlation,
 	})
-	return &Connector{backend: b, data: data}
+	// the management client shares the inference client (same egress, no redirects) and allows only the
+	// backend's own endpoints
+	mgmt := &ManagementClient{
+		http: client, allow: slices.Clone(b.ManagementEndpoints), agent: agent, locked: slices.Clone(b.BackendVersions), clock: clk.Now,
+	}
+	return &Connector{backend: b, data: data, mgmt: mgmt}
 }
 
 // correlation is the Host's request and attempt IDs as headers for the backend.
@@ -115,7 +139,7 @@ func (c *Connector) Manifest() modelgateway.Manifest {
 		Capabilities: caps, OptionalCapabilities: slices.Clone(b.OptionalCapabilities),
 		CredentialPurposes: []string{PurposeBackendInference, PurposeBackendManagement},
 		SupportedProtocols: slices.Clone(b.Protocols), BackendCompatibilityRef: b.CompatibilityRef,
-		BackendVersions: slices.Clone(b.BackendVersions),
+		BackendVersions: slices.Clone(b.BackendVersions), CapabilityTiers: maps.Clone(b.CapabilityTiers),
 	}
 }
 

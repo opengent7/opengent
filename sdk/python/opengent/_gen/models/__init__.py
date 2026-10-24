@@ -380,16 +380,36 @@ from .model_gateway_account_auth_kind import ModelGatewayAccountAuthKind
 from .model_gateway_account_limits import ModelGatewayAccountLimits
 from .model_gateway_account_list import ModelGatewayAccountList
 from .model_gateway_account_status import ModelGatewayAccountStatus
+from .model_gateway_backend_cost import ModelGatewayBackendCost
+from .model_gateway_backend_cost_cost_basis import ModelGatewayBackendCostCostBasis
+from .model_gateway_backend_pricing import ModelGatewayBackendPricing
+from .model_gateway_backend_quota import ModelGatewayBackendQuota
+from .model_gateway_backend_quota_key_status import ModelGatewayBackendQuotaKeyStatus
+from .model_gateway_backend_quota_scope import ModelGatewayBackendQuotaScope
+from .model_gateway_backend_quota_unit import ModelGatewayBackendQuotaUnit
+from .model_gateway_backend_report import ModelGatewayBackendReport
+from .model_gateway_backend_report_source import ModelGatewayBackendReportSource
+from .model_gateway_backend_report_warnings_item import (
+    ModelGatewayBackendReportWarningsItem,
+)
+from .model_gateway_backend_usage import ModelGatewayBackendUsage
+from .model_gateway_backend_usage_unit import ModelGatewayBackendUsageUnit
 from .model_gateway_connection_test_result import ModelGatewayConnectionTestResult
 from .model_gateway_connection_test_result_error_class import (
     ModelGatewayConnectionTestResultErrorClass,
 )
 from .model_gateway_endpoints import ModelGatewayEndpoints
+from .model_gateway_external_pricing import ModelGatewayExternalPricing
+from .model_gateway_external_quota import ModelGatewayExternalQuota
+from .model_gateway_external_usage import ModelGatewayExternalUsage
+from .model_gateway_management_error_class import ModelGatewayManagementErrorClass
+from .model_gateway_management_tier import ModelGatewayManagementTier
 from .model_gateway_model_sync import ModelGatewayModelSync
 from .model_gateway_model_sync_auto_disable_skipped import (
     ModelGatewayModelSyncAutoDisableSkipped,
 )
 from .model_gateway_model_sync_model_sync import ModelGatewayModelSyncModelSync
+from .model_gateway_peak_window import ModelGatewayPeakWindow
 from .model_gateway_platform_plugin import ModelGatewayPlatformPlugin
 from .model_gateway_platform_plugin_integrity import ModelGatewayPlatformPluginIntegrity
 from .model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
@@ -409,6 +429,9 @@ from .model_gateway_plugin_compatibility import ModelGatewayPluginCompatibility
 from .model_gateway_plugin_known_issue import ModelGatewayPluginKnownIssue
 from .model_gateway_plugin_locked_version import ModelGatewayPluginLockedVersion
 from .model_gateway_plugin_manifest import ModelGatewayPluginManifest
+from .model_gateway_plugin_manifest_capability_tiers import (
+    ModelGatewayPluginManifestCapabilityTiers,
+)
 from .model_gateway_plugin_manifest_connection_mode import (
     ModelGatewayPluginManifestConnectionMode,
 )
@@ -429,6 +452,17 @@ from .model_gateway_plugin_tenant_default_request_tenant_default_status import (
     ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus,
 )
 from .model_gateway_provider import ModelGatewayProvider
+from .model_gateway_provider_capabilities import ModelGatewayProviderCapabilities
+from .model_gateway_provider_capabilities_plugin_key import (
+    ModelGatewayProviderCapabilitiesPluginKey,
+)
+from .model_gateway_provider_capability import ModelGatewayProviderCapability
+from .model_gateway_provider_capability_reason import (
+    ModelGatewayProviderCapabilityReason,
+)
+from .model_gateway_provider_capability_status import (
+    ModelGatewayProviderCapabilityStatus,
+)
 from .model_gateway_provider_conversion import ModelGatewayProviderConversion
 from .model_gateway_provider_effort_rounding import ModelGatewayProviderEffortRounding
 from .model_gateway_provider_list import ModelGatewayProviderList
@@ -439,6 +473,9 @@ from .model_gateway_provider_status import ModelGatewayProviderStatus
 from .model_gateway_provider_upstream_provider import (
     ModelGatewayProviderUpstreamProvider,
 )
+from .model_gateway_quota_window import ModelGatewayQuotaWindow
+from .model_gateway_rate_multiplier import ModelGatewayRateMultiplier
+from .model_gateway_rate_multiplier_kind import ModelGatewayRateMultiplierKind
 from .model_gateway_settings import ModelGatewaySettings
 from .model_gateway_settings_effort_rounding import ModelGatewaySettingsEffortRounding
 from .model_gateway_settings_update import ModelGatewaySettingsUpdate
@@ -469,6 +506,11 @@ from .model_gateway_upstream_model_list import ModelGatewayUpstreamModelList
 from .model_gateway_upstream_model_list_error_class import (
     ModelGatewayUpstreamModelListErrorClass,
 )
+from .model_gateway_usage_day import ModelGatewayUsageDay
+from .model_gateway_usage_figures import ModelGatewayUsageFigures
+from .model_gateway_usage_model import ModelGatewayUsageModel
+from .model_gateway_usage_total import ModelGatewayUsageTotal
+from .model_gateway_usage_total_period import ModelGatewayUsageTotalPeriod
 from .model_price import ModelPrice
 from .model_price_currency import ModelPriceCurrency
 from .model_provider import ModelProvider
@@ -1201,12 +1243,30 @@ __all__ = (
     "ModelGatewayAccountLimits",
     "ModelGatewayAccountList",
     "ModelGatewayAccountStatus",
+    "ModelGatewayBackendCost",
+    "ModelGatewayBackendCostCostBasis",
+    "ModelGatewayBackendPricing",
+    "ModelGatewayBackendQuota",
+    "ModelGatewayBackendQuotaKeyStatus",
+    "ModelGatewayBackendQuotaScope",
+    "ModelGatewayBackendQuotaUnit",
+    "ModelGatewayBackendReport",
+    "ModelGatewayBackendReportSource",
+    "ModelGatewayBackendReportWarningsItem",
+    "ModelGatewayBackendUsage",
+    "ModelGatewayBackendUsageUnit",
     "ModelGatewayConnectionTestResult",
     "ModelGatewayConnectionTestResultErrorClass",
     "ModelGatewayEndpoints",
+    "ModelGatewayExternalPricing",
+    "ModelGatewayExternalQuota",
+    "ModelGatewayExternalUsage",
+    "ModelGatewayManagementErrorClass",
+    "ModelGatewayManagementTier",
     "ModelGatewayModelSync",
     "ModelGatewayModelSyncAutoDisableSkipped",
     "ModelGatewayModelSyncModelSync",
+    "ModelGatewayPeakWindow",
     "ModelGatewayPlatformPlugin",
     "ModelGatewayPlatformPluginIntegrity",
     "ModelGatewayPlatformPluginList",
@@ -1220,6 +1280,7 @@ __all__ = (
     "ModelGatewayPluginKnownIssue",
     "ModelGatewayPluginLockedVersion",
     "ModelGatewayPluginManifest",
+    "ModelGatewayPluginManifestCapabilityTiers",
     "ModelGatewayPluginManifestConnectionMode",
     "ModelGatewayPluginManifestPluginKey",
     "ModelGatewayPluginManifestPluginKind",
@@ -1228,6 +1289,11 @@ __all__ = (
     "ModelGatewayPluginTenantDefaultRequest",
     "ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus",
     "ModelGatewayProvider",
+    "ModelGatewayProviderCapabilities",
+    "ModelGatewayProviderCapabilitiesPluginKey",
+    "ModelGatewayProviderCapability",
+    "ModelGatewayProviderCapabilityReason",
+    "ModelGatewayProviderCapabilityStatus",
     "ModelGatewayProviderConversion",
     "ModelGatewayProviderEffortRounding",
     "ModelGatewayProviderList",
@@ -1236,6 +1302,9 @@ __all__ = (
     "ModelGatewayProviderProviderKind",
     "ModelGatewayProviderStatus",
     "ModelGatewayProviderUpstreamProvider",
+    "ModelGatewayQuotaWindow",
+    "ModelGatewayRateMultiplier",
+    "ModelGatewayRateMultiplierKind",
     "ModelGatewaySettings",
     "ModelGatewaySettingsEffortRounding",
     "ModelGatewaySettingsUpdate",
@@ -1254,6 +1323,11 @@ __all__ = (
     "ModelGatewayUpstreamModel",
     "ModelGatewayUpstreamModelList",
     "ModelGatewayUpstreamModelListErrorClass",
+    "ModelGatewayUsageDay",
+    "ModelGatewayUsageFigures",
+    "ModelGatewayUsageModel",
+    "ModelGatewayUsageTotal",
+    "ModelGatewayUsageTotalPeriod",
     "ModelPrice",
     "ModelPriceCurrency",
     "ModelProvider",

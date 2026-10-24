@@ -40,6 +40,8 @@ export type GatewayMockState = {
   llmRequests: { path: string; params: Record<string, string> }[];
   /** 插件目录：与服务端默认值一致，自有内核启用，外部 connector 未启用。 */
   plugins: Record<PluginKey, PluginState>;
+  /** 后端上报的读取（"连接 ID 种类"），供用例断言不支持的能力不读取。 */
+  externalReads: string[];
 };
 
 const PLUGIN_IDS: Record<PluginKey, string> = {
@@ -55,6 +57,151 @@ const LOCKED: Partial<Record<PluginKey, string>> = {
 };
 const VERIFIED = ["inference", "health", "models"];
 
+/** 外部连接的管理能力与级别（plan §6.1.1，与服务端 connector 的 CapabilityTiers 一致；只列出 inference 级别已实现的读取为可用）。 */
+type Tier = "inference" | "self" | "dedicated";
+const TIERS: Record<Exclude<PluginKey, "opengent">, Record<string, Tier>> = {
+  cliproxyapi: {
+    "quota.read": "dedicated",
+    "usage.read": "dedicated",
+    "accounts.read": "dedicated",
+    "tokens.issue": "dedicated",
+    oauth: "dedicated",
+  },
+  "new-api": {
+    "quota.read": "inference",
+    "usage.read": "self",
+    "usage.reconcile": "self",
+    "pricing.read": "self",
+    "accounts.read": "dedicated",
+    "routes.read": "self",
+    "routes.write": "dedicated",
+    "tokens.issue": "self",
+  },
+  sub2api: {
+    "quota.read": "inference",
+    "usage.read": "inference",
+    "pricing.read": "inference",
+    "usage.reconcile": "dedicated",
+    "accounts.read": "dedicated",
+    "routes.read": "dedicated",
+    "routes.write": "dedicated",
+  },
+};
+const IMPLEMENTED: Record<Exclude<PluginKey, "opengent">, string[]> = {
+  cliproxyapi: [],
+  "new-api": ["quota.read"],
+  sub2api: ["quota.read", "usage.read", "pricing.read"],
+};
+const MANAGEMENT = [
+  "quota.read",
+  "usage.read",
+  "usage.reconcile",
+  "pricing.read",
+  "accounts.read",
+  "routes.read",
+  "routes.write",
+  "tokens.issue",
+  "oauth",
+];
+
+/** 连接的有效能力（与服务端 domain.EffectiveConnectionCapabilities 一致的简化版本：插件已启用、连接启用）。 */
+function providerCapabilities(p: Provider) {
+  const native = p.plugin_key === "opengent";
+  const tiers = native ? {} : TIERS[p.plugin_key as Exclude<PluginKey, "opengent">];
+  const implemented = native ? [] : IMPLEMENTED[p.plugin_key as Exclude<PluginKey, "opengent">];
+  return {
+    provider_id: p.id,
+    plugin_key: p.plugin_key,
+    plugin_version: native ? "1.0.0-magpie.48e59c5b8908" : "1.1.0",
+    available_tiers: native ? [] : ["inference"],
+    items: [
+      ...VERIFIED.map((c) => ({ capability: c, tier: "inference", status: "supported" })),
+      ...MANAGEMENT.map((c) => {
+        const tier = (tiers as Record<string, Tier>)[c];
+        if (!tier) return { capability: c, status: "unsupported", reason: "not_offered" };
+        if (!implemented.includes(c)) {
+          return { capability: c, tier, status: "unsupported", reason: "not_verified" };
+        }
+        return { capability: c, tier, status: "supported" };
+      }),
+    ],
+  };
+}
+
+/** Sub2API 推理 Key 上报的额度 / 用量 / 倍率（只有白名单字段）。 */
+const BACKEND_META = {
+  source: "backend_reported",
+  observed_at: "2026-10-25T08:00:00Z",
+  backend_version: "0.2.16",
+};
+const EXTERNAL = {
+  quota: {
+    ok: true,
+    checked_at: "2026-10-25T08:00:00Z",
+    quota: {
+      ...BACKEND_META,
+      scope: "key",
+      unit: "usd",
+      unlimited: false,
+      limit: "50",
+      used: "12.5",
+      remaining: "37.5",
+      key_status: "active",
+      windows: [{ window: "5h", limit: "5", used: "1.25", remaining: "3.75" }],
+    },
+  },
+  usage: {
+    ok: true,
+    checked_at: "2026-10-25T08:00:00Z",
+    usage: {
+      ...BACKEND_META,
+      unit: "usd",
+      from: "2026-09-26",
+      to: "2026-10-25",
+      totals: [
+        {
+          period: "all_time",
+          requests: 42,
+          input_tokens: 4200,
+          output_tokens: 420,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          total_tokens: 4620,
+          costs: [
+            { cost_basis: "standard", amount: "10.5" },
+            { cost_basis: "actual", amount: "5.25" },
+          ],
+        },
+      ],
+      daily: [],
+      models: [
+        {
+          model: "claude-sonnet-5",
+          requests: 7,
+          input_tokens: 700,
+          output_tokens: 70,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          total_tokens: 770,
+          costs: [{ cost_basis: "actual", amount: "0.875" }],
+        },
+      ],
+    },
+  },
+  pricing: {
+    ok: true,
+    checked_at: "2026-10-25T08:00:00Z",
+    pricing: {
+      ...BACKEND_META,
+      billing_scope: "token",
+      multipliers: [
+        { kind: "group", value: "1.5" },
+        { kind: "effective", value: "1.2" },
+      ],
+    },
+  },
+};
+
 function pluginCatalog(key: PluginKey): Pick<TenantPlugin, "manifest" | "compatibility"> {
   const native = key === "opengent";
   const locked = LOCKED[key];
@@ -68,6 +215,7 @@ function pluginCatalog(key: PluginKey): Pick<TenantPlugin, "manifest" | "compati
       connection_mode: native ? "bundled" : "external_service",
       capabilities: VERIFIED,
       optional_capabilities: native ? [] : ["accounts.read", "oauth", "usage.read"],
+      ...(native ? {} : { capability_tiers: TIERS[key] }),
       credential_purposes: native
         ? ["upstream_credential"]
         : ["backend_inference", "backend_management"],
@@ -233,6 +381,7 @@ export async function mockModelGateway(
     writes: [],
     responses: [],
     llmRequests: [],
+    externalReads: [],
     plugins: {
       opengent: { status: "enabled", status_source: "default", platform_status: "allowed" },
       cliproxyapi: { status: "disabled", status_source: "default", platform_status: "allowed" },
@@ -466,6 +615,32 @@ export async function mockModelGateway(
         truncated: false,
         addable: [],
       });
+    }
+    // 管理通道（plan §6.1.1）：有效能力与后端上报的读取（记录在 llmRequests 之外的 externalReads 中）。
+    if ((m = /^GET \/model-gateway\/providers\/([^/]+)\/capabilities$/.exec(key))) {
+      const p = state.providers.find((x) => x.id === m![1]);
+      return p ? json(200, providerCapabilities(p)) : notFound();
+    }
+    if (
+      (m = /^GET \/model-gateway\/providers\/([^/]+)\/external-(quota|usage|pricing)$/.exec(key))
+    ) {
+      const p = state.providers.find((x) => x.id === m![1]);
+      if (!p) return notFound();
+      state.externalReads.push(`${p.id} ${m[2]}`);
+      const cap = { quota: "quota.read", usage: "usage.read", pricing: "pricing.read" }[
+        m[2] as "quota"
+      ];
+      const supported = providerCapabilities(p).items.some(
+        (c) => c.capability === cap && c.status === "supported",
+      );
+      if (!supported) {
+        return json(200, {
+          ok: false,
+          error_class: "unsupported",
+          checked_at: "2026-10-25T08:00:00Z",
+        });
+      }
+      return json(200, EXTERNAL[m[2] as keyof typeof EXTERNAL]);
     }
     if ((m = /^(GET|POST) \/model-gateway\/providers\/([^/]+)\/accounts$/.exec(key))) {
       const pid = m[2]!;

@@ -38,7 +38,7 @@ const (
 )
 
 // 插件能力名（manifest 的 capabilities，plan §6.1）。数据通道的 inference / health 是契约的最小要求；其余是可选的
-// 管理或计量能力，没有在 Capabilities 中声明的一律视为 unsupported（不以空列表或 0 伪装成功）。
+// 管理或计量能力（词表与级别见 management.go），没有在 Capabilities 中声明的一律视为 unsupported（不以空列表或 0 伪装成功）。
 const (
 	CapabilityInference    = "inference"
 	CapabilityHealth       = "health"
@@ -69,6 +69,9 @@ type Manifest struct {
 	BackendCompatibilityRef string          `json:"backend_compatibility_ref,omitempty"`
 	// BackendVersions 是外部 connector 已验证的后端版本（tag）；native 为空。
 	BackendVersions []string `json:"backend_versions,omitempty"`
+	// CapabilityTiers 是外部 connector 的每项管理能力（ManagementCapabilities 中后端提供的）需要的级别（plan §6.1.1）；
+	// 不在其中的管理能力该后端在锁定版本上不提供。数据通道能力不在其中（级别总是 inference）。
+	CapabilityTiers map[string]ManagementTier `json:"capability_tiers,omitempty"`
 }
 
 // CapabilityStatus 返回能力的状态：只有 Capabilities 中声明的是 supported；OptionalCapabilities 是尚未逐格验收的

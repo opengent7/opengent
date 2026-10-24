@@ -11,9 +11,10 @@
 //     没有可用渠道（含未知模型）503 `model_not_found`；渠道上游的错误按上游状态码透传（429、5xx 等）；连不上渠道 500
 //     `do_request_failed`。分别归为 auth、auth、auth、upstream_http、按状态、upstream_http；只按状态码与 type / code 分类，
 //     message 中的模型名、额度与上游原文不读取、不回显。
-//   - 管理面 /api/*（PAT `nap_…` 或控制台会话，另需 New-Api-User 头）与推理令牌分开。本 connector 未实现任何管理操作：
-//     §6.5 的 Token / group / channel 映射、quota 与倍率归一、日志对账在 manifest 中都是 unsupported（ManagementScopes
-//     记录每项将来需要申请的 PAT scope），也从不接收管理凭据。
+//   - 管理面 /api/*（PAT `nap_…` 或控制台会话，另需 New-Api-User 头）与推理令牌分开。管理能力按统一词表与级别声明
+//     （CapabilityTiers，plan §6.1.1）：已实现的只有 inference 级别的 quota.read——推理令牌读 GET /api/usage/token/
+//     （management.go）；self / dedicated 级别的用量、对账、价格、分组、渠道与令牌签发在 manifest 中仍是 unsupported
+//     （ManagementScopes 记录每项将来需要申请的 PAT scope），connector 也不接收管理凭据。
 //
 // 部署前提（plan §2.4）：DEBUG=false（DEBUG 时请求正文整段写日志）、ERROR_LOG_ENABLED=false（错误日志表会保存上游错误
 // 原文）、`--log-dir=` 不写日志文件，内层重试 RetryTimes=0（外层失败切换由 OpenGent 负责）；关闭 DEBUG 后仍有错误路径把
@@ -31,37 +32,41 @@ import (
 const PluginKey = "new-api"
 
 // Version 是 connector 的版本。
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // BackendVersion 是已验证的 New API 版本（plan §2.1：tag v1.0.0-rc.44 = 633b4c5b190d，镜像
 // calciumion/new-api:v1.0.0-rc.44@sha256:67bf271602177ff31bbb4b34f20d5f33003d3108514bd23412cff66498c05a84）。
 const BackendVersion = "v1.0.0-rc.44"
 
-// New API 的管理与计量能力（plan §6.5）：本版本都未实现，manifest 中为 unsupported。
-const (
-	CapabilityChannelsRead  = "channels.read"
-	CapabilityGroupsRead    = "groups.read"
-	CapabilityTokensManage  = "tokens.manage"
-	CapabilityChannelsWrite = "channels.write"
-	CapabilityChannelsOp    = "channels.operate"
-	CapabilityGroupsWrite   = "groups.write"
-	CapabilityLogsRead      = "logs.read"
-	CapabilityQuotaRead     = "quota.read"
-)
-
-// ManagementScopes 是每项管理能力将来需要的 New API PAT scope（plan §6.5，按启用的操作最小申请，不申请整表权限；
-// 全局倍率与重试配置是 root-only 的 option:write，不作为插件能力）。models（自动发现）不需要 PAT：推理令牌的
-// GET /v1/models 已列出令牌可用的模型，只是尚未接入目录，状态同样是 unsupported。
+// ManagementScopes 是 self / dedicated 级别的每项管理能力将来需要的 New API PAT scope（plan §6.5、§6.1.1；v1.0.0-rc.44 的
+// middleware/access_token_routes.go），按启用的操作最小申请，不申请整表权限；空列表表示任何 PAT 都可（accessTokenAnyRule）。
+// inference 级别的 quota.read 用推理令牌，不需要 PAT。api_key:reveal 不在其中：托管轮换才需要，且只在租户专属的普通用户 PAT
+// 上可选申请（D2，RevealScope）。全局倍率与重试配置是 root-only 的 option:write，不作为插件能力。
 var ManagementScopes = map[string][]string{
-	CapabilityChannelsRead:           {"channel:read"},
-	CapabilityGroupsRead:             {"group:read"},
-	modelgateway.CapabilityUsageRead: {"usage:read"},
-	CapabilityLogsRead:               {"log:read"},
-	CapabilityQuotaRead:              {"usage:read"},
-	CapabilityTokensManage:           {"api_key:read", "api_key:write"},
-	CapabilityChannelsWrite:          {"channel:write", "channel:sensitive_write"},
-	CapabilityChannelsOp:             {"channel:operate"},
-	CapabilityGroupsWrite:            {"group:write"},
+	modelgateway.CapabilityUsageRead:      {"usage:read"},
+	modelgateway.CapabilityUsageReconcile: {"usage:read"},
+	modelgateway.CapabilityPricingRead:    {},
+	modelgateway.CapabilityRoutesRead:     {"profile:read"},
+	modelgateway.CapabilityAccountsRead:   {"channel:read"},
+	modelgateway.CapabilityRoutesWrite:    {"channel:write", "group:write"},
+	modelgateway.CapabilityTokensIssue:    {"api_key:read", "api_key:write"},
+}
+
+// RevealScope 是读取已存推理令牌明文的 scope（POST /api/token/:id/key）：只有托管轮换需要，默认不申请（D2）。
+const RevealScope = "api_key:reveal"
+
+// CapabilityTiers 是 New API v1.0.0-rc.44 的管理能力与级别（plan §6.1.1、§6.4）：推理令牌可读自己的额度（quota.read）；用量、
+// 对账、价格、分组与令牌签发需要普通用户的 PAT（self）；渠道读取与路由写入需要管理员 PAT（dedicated，路由写入暂缓）。不支持
+// OAuth。
+var CapabilityTiers = map[string]modelgateway.ManagementTier{
+	modelgateway.CapabilityQuotaRead:      modelgateway.TierInference,
+	modelgateway.CapabilityUsageRead:      modelgateway.TierSelf,
+	modelgateway.CapabilityUsageReconcile: modelgateway.TierSelf,
+	modelgateway.CapabilityPricingRead:    modelgateway.TierSelf,
+	modelgateway.CapabilityAccountsRead:   modelgateway.TierDedicated,
+	modelgateway.CapabilityRoutesRead:     modelgateway.TierSelf,
+	modelgateway.CapabilityRoutesWrite:    modelgateway.TierDedicated,
+	modelgateway.CapabilityTokensIssue:    modelgateway.TierSelf,
 }
 
 // Backend 是 New API 的后端描述。
@@ -72,12 +77,16 @@ func Backend() connector.Backend {
 		AuthHeader: native.HeaderAuthorization,
 		// CompatibilityRef 是模型网关插件目录（modelgateway/catalog）中的兼容性记录：锁定的后端版本、已验证能力与已知情况。
 		CompatibilityRef: "compatibility/new-api.json",
-		Capabilities:     []string{modelgateway.CapabilityModels},
+		// quota.read（inference 级别，推理令牌读 /api/usage/token/）已实现并验收；其余管理能力尚未实现。
+		Capabilities: []string{modelgateway.CapabilityModels, modelgateway.CapabilityQuotaRead},
 		OptionalCapabilities: []string{
-			CapabilityChannelsRead, CapabilityGroupsRead, modelgateway.CapabilityUsageRead,
-			CapabilityLogsRead, CapabilityQuotaRead, CapabilityTokensManage, CapabilityChannelsWrite, CapabilityChannelsOp,
-			CapabilityGroupsWrite,
+			modelgateway.CapabilityUsageRead, modelgateway.CapabilityUsageReconcile, modelgateway.CapabilityPricingRead,
+			modelgateway.CapabilityAccountsRead, modelgateway.CapabilityRoutesRead, modelgateway.CapabilityRoutesWrite,
+			modelgateway.CapabilityTokensIssue,
 		},
+		CapabilityTiers:     CapabilityTiers,
+		ManagementEndpoints: ManagementEndpoints,
+		Management:          connector.ManagementOps{Quota: readQuota},
 	}
 }
 

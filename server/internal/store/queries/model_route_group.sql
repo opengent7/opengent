@@ -121,3 +121,12 @@ FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.inference_secret_id
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')
   AND p.provider_kind = 'external_connector' AND p.status = 'active' AND s.purpose = 'backend_inference';
+
+-- name: GetModelGatewayManagementCredential :one
+-- 外部连接的管理凭据与管理地址（只供 Gateway 管理端点的 self / dedicated 级别读取使用，`/m/` 从不调用）：连接启用，密钥用途是
+-- backend_management，只在 Gateway 内存中解密。
+SELECT s.id AS secret_id, s.value_enc, p.management_base_url, p.external_scope_ref
+FROM model_gateway_providers p
+JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
+WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')
+  AND p.provider_kind = 'external_connector' AND p.status = 'active' AND s.purpose = 'backend_management';

@@ -16,6 +16,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -33,6 +34,9 @@ type ModelGatewayService struct {
 	audit  *audit.Recorder
 	box    *secret.Box
 	tester ModelConnectionTester
+	// 管理通道（plan §6.1.1）：Gateway 上的管理读取与插件目录（计算连接的有效能力）。
+	manager ModelManagementReader
+	catalog map[string]catalog.Entry
 	// 模型目录定期同步（WithModelSync）。
 	notifier     *notify.Notifier
 	clock        clock.Clock

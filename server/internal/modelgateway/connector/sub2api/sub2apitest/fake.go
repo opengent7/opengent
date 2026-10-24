@@ -8,6 +8,10 @@
 //     `INVALID_API_KEY`。鉴权中间件的错误体是顶层 `{"code","message"}`。
 //   - /api/v1/admin/* 只接受 Admin API Key（x-api-key）或 admin JWT（Authorization: Bearer），推理 Key 401
 //     `INVALID_ADMIN_KEY` / `UNAUTHORIZED`。
+//   - 推理 Key 可读的管理端点（handler/gateway_handler.go 的 Usage、gateway_key_billing.go 的 KeyBillingInfo）：GET /v1/usage
+//     按 Options.UsageMode 回 quota_limited / 订阅 / 钱包余额三种形状，带 usage{today,total}、daily_usage（按 days）与
+//     model_stats（每项带 account_cost）；GET /v1/sub2api/billing 回 sub2api.key_billing（schema_version 1）。planName 带
+//     SECRET_ 标记（分组名，connector 必须丢弃）。GET /api/v1/settings/public 无需认证，回 data.version（Options.Version）。
 //   - 错误与流内失败用 Fail 按模型注入：Failure 的构造函数给出 Sub2API 各类错误的状态码、type / code 与错误体格式
 //     （/v1/messages 为 Anthropic 格式，/v1/chat/completions 为 `{"error":{"type","message"}}`，/v1/responses 为
 //     `{"error":{"code","message"}}`）；流式的失败包括等待并发槽位时先回 200 + ping 再以流内错误结束、首字节后中断与停住。
@@ -23,9 +27,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 //go:embed testdata/*.sse
@@ -117,7 +123,27 @@ type Options struct {
 	Models []string
 	// Addr 是监听地址；为空时监听回环的随机端口（冒烟测试用它让容器里的真实 Sub2API 把它当作上游）。
 	Addr string
+	// UsageMode 选择 GET /v1/usage 的回复：UsageQuotaLimited（默认）、UsageSubscription、UsageBalance。
+	UsageMode string
+	// Version 是公开设置报告的版本；为空时为 0.2.16。
+	Version string
+	// SimpleMode 模拟简单模式：GET /v1/sub2api/billing 404。
+	SimpleMode bool
 }
+
+// GET /v1/usage 的三种回复。
+const (
+	UsageQuotaLimited = "quota_limited"
+	UsageSubscription = "subscription"
+	UsageBalance      = "balance"
+)
+
+// 推理 Key 可读的管理端点与公开设置。
+const (
+	UsagePath          = "/v1/usage"
+	BillingPath        = "/v1/sub2api/billing"
+	PublicSettingsPath = "/api/v1/settings/public"
+)
 
 // Server 是假 Sub2API。
 type Server struct {
@@ -125,13 +151,14 @@ type Server struct {
 	opt      Options
 	mu       sync.Mutex
 	fail     map[string]Failure
+	mfail    map[string]int
 	requests []Request
 }
 
 // New 启动假后端；测试结束时关闭。
 func New(t testing.TB, opt Options) *Server {
 	t.Helper()
-	s := &Server{opt: opt, fail: map[string]Failure{}}
+	s := &Server{opt: opt, fail: map[string]Failure{}, mfail: map[string]int{}}
 	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
 	if opt.Addr != "" {
 		lis, err := net.Listen("tcp", opt.Addr)
@@ -153,11 +180,32 @@ func (s *Server) Fail(model string, f Failure) {
 	s.fail[model] = f
 }
 
+// FailManagement 让管理端点 path（UsagePath、BillingPath 或 PublicSettingsPath）以 status 失败（错误体带 SECRET_ 标记）。
+func (s *Server) FailManagement(path string, status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mfail[path] = status
+}
+
 // Recover 清除所有注入的失败。
 func (s *Server) Recover() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.fail)
+	clear(s.mfail)
+}
+
+// ManagementRequests 返回收到的非推理请求（推理的三个 POST 与 GET /v1/models 之外的全部），供测试断言 connector 只调用它允许
+// 列表中的端点。
+func (s *Server) ManagementRequests() []Request {
+	var out []Request
+	for _, r := range s.Requests() {
+		inference := r.Method == http.MethodPost && (r.Path == "/v1/messages" || r.Path == "/v1/chat/completions" || r.Path == "/v1/responses")
+		if !inference && (r.Method != http.MethodGet || r.Path != "/v1/models") {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // Requests 返回收到的请求（按到达顺序）。
@@ -195,6 +243,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case path == "/health":
 		writeJSON(w, http.StatusOK, `{"status":"ok"}`)
 		return
+	case r.Method == http.MethodGet && path == PublicSettingsPath:
+		s.publicSettings(w)
+		return
 	case strings.HasPrefix(path, "/api/v1/admin"):
 		s.admin(w, r)
 		return
@@ -209,6 +260,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && path == "/v1/models":
 		s.models(w)
+	case r.Method == http.MethodGet && path == UsagePath:
+		s.usage(w, r)
+	case r.Method == http.MethodGet && path == BillingPath:
+		s.billing(w)
 	case r.Method == http.MethodPost && (path == "/v1/chat/completions" || path == "/v1/responses" || path == "/v1/messages"):
 		s.infer(w, r, path, meta.Model, meta.Stream)
 	default:
@@ -353,6 +408,117 @@ func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model strin
 			return
 		}
 	}
+}
+
+func (s *Server) managementFailure(w http.ResponseWriter, path string) bool {
+	s.mu.Lock()
+	status := s.mfail[path]
+	s.mu.Unlock()
+	if status == 0 {
+		return false
+	}
+	writeJSON(w, status, codeBody("SECRET_MANAGEMENT_ERROR"))
+	return true
+}
+
+// publicSettings follows SettingHandler.GetPublicSettings (response.Success): only the fields a client may read
+// without logging in; OpenGent reads data.version.
+func (s *Server) publicSettings(w http.ResponseWriter) {
+	if s.managementFailure(w, PublicSettingsPath) {
+		return
+	}
+	version := s.opt.Version
+	if version == "" {
+		version = "0.2.16"
+	}
+	b, _ := json.Marshal(map[string]any{"code": 0, "message": "success", "data": map[string]any{
+		"site_name": "SECRET_SITE_NAME", "version": version, "server_timezone": "Asia/Shanghai",
+	}})
+	writeJSON(w, http.StatusOK, string(b))
+}
+
+// usageFigures is one usage block of GET /v1/usage (cost: standard, actual_cost: after multipliers).
+func usageFigures(requests int64, cost, actual float64) map[string]any {
+	return map[string]any{
+		"requests": requests, "input_tokens": requests * 100, "output_tokens": requests * 10, "cache_creation_tokens": requests * 5,
+		"cache_read_tokens": requests * 50, "total_tokens": requests * 165, "cost": cost, "actual_cost": actual,
+	}
+}
+
+// usage follows GatewayHandler.Usage: the mode's quota fields plus usage, daily_usage (days, ending today in the
+// timezone) and model_stats.
+func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
+	if s.managementFailure(w, UsagePath) {
+		return
+	}
+	q := r.URL.Query()
+	days := 30
+	if v := q.Get("days"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 || n > 90 {
+			writeJSON(w, http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"Invalid days, allowed range is 1-90"}}`)
+			return
+		}
+		days = n
+	}
+	today := time.Now().UTC()
+	daily := make([]map[string]any, 0, days)
+	for i := days - 1; i >= 0; i-- {
+		d := usageFigures(int64(i+1), 0.25*float64(i+1), 0.125*float64(i+1))
+		d["date"] = today.AddDate(0, 0, -i).Format(time.DateOnly)
+		d["cache_write_tokens"] = d["cache_creation_tokens"]
+		delete(d, "cache_creation_tokens")
+		daily = append(daily, d)
+	}
+	model := usageFigures(7, 1.75, 0.875)
+	model["model"], model["account_cost"] = "claude-sonnet-5", 0.5
+	resp := map[string]any{
+		"usage": map[string]any{
+			"today": usageFigures(3, 0.75, 0.375), "total": usageFigures(42, 10.5, 5.25),
+			"average_duration_ms": 1234.5, "rpm": 2, "tpm": 300,
+		},
+		"daily_usage": daily, "model_stats": []any{model},
+	}
+	reset := today.Add(3 * time.Hour).Truncate(time.Second)
+	switch s.opt.UsageMode {
+	case UsageSubscription:
+		resp["mode"], resp["isValid"], resp["planName"], resp["unit"], resp["remaining"] = "unrestricted", true, "SECRET_PLAN_NAME", "USD", 7.5
+		resp["subscription"] = map[string]any{
+			"daily_usage_usd": 2.5, "weekly_usage_usd": 12.5, "monthly_usage_usd": 40, "daily_limit_usd": 10, "weekly_limit_usd": nil,
+			"monthly_limit_usd": 100, "weekly_window_start": today.Format(time.RFC3339), "expires_at": today.AddDate(0, 1, 0).Format(time.RFC3339),
+		}
+	case UsageBalance:
+		resp["mode"], resp["isValid"], resp["planName"], resp["remaining"], resp["unit"], resp["balance"] = "unrestricted", true, "钱包余额", 88.25, "USD", 88.25
+	default:
+		resp["mode"], resp["isValid"], resp["status"] = "quota_limited", true, "active"
+		resp["quota"] = map[string]any{"limit": 50, "used": 12.5, "remaining": 37.5, "unit": "USD"}
+		resp["remaining"], resp["unit"] = 37.5, "USD"
+		resp["rate_limits"] = []any{map[string]any{
+			"window": "5h", "limit": 5, "used": 1.25, "remaining": 3.75, "window_start": today.Format(time.RFC3339), "reset_at": reset.Format(time.RFC3339),
+		}}
+		resp["expires_at"], resp["days_until_expiry"] = today.AddDate(0, 0, 9).Truncate(time.Second).Format(time.RFC3339), 9
+	}
+	b, _ := json.Marshal(resp)
+	writeJSON(w, http.StatusOK, string(b))
+}
+
+// billing follows KeyBillingInfo (schema_version 1); simple mode 404.
+func (s *Server) billing(w http.ResponseWriter) {
+	if s.managementFailure(w, BillingPath) {
+		return
+	}
+	if s.opt.SimpleMode {
+		writeJSON(w, http.StatusNotFound, `{"type":"error","error":{"type":"not_found_error","message":"Billing information is not supported in simple mode"}}`)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	b, _ := json.Marshal(map[string]any{
+		"object": "sub2api.key_billing", "schema_version": 1, "billing_scope": "token", "group_rate_multiplier": 1.5,
+		"user_rate_multiplier": 1.2, "resolved_rate_multiplier": 1.2, "peak_rate_enabled": true, "peak_start": "09:00",
+		"peak_end": "18:00", "peak_rate_multiplier": 2, "applied_peak_multiplier": 1, "effective_rate_multiplier": 1.2,
+		"timezone": "Asia/Shanghai", "observed_at": time.Now().UTC().Format(time.RFC3339),
+	})
+	writeJSON(w, http.StatusOK, string(b))
 }
 
 // codeBody is the auth / billing middleware's error body (middleware.AbortWithError).

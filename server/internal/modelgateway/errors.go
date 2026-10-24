@@ -31,6 +31,17 @@ const (
 	ErrorUnsupported ErrorClass = "unsupported"
 	// ErrorInternal 表示插件内部错误。
 	ErrorInternal ErrorClass = "internal"
+
+	// 管理通道（plan §6.1.1）的分类，只出现在管理读取 / 写入中，从不用于推理的失败切换。
+
+	// ErrorManagementNotConfigured 表示能力需要管理凭据，而连接没有配置。
+	ErrorManagementNotConfigured ErrorClass = "management_not_configured"
+	// ErrorManagementForbidden 表示后端拒绝了管理请求的凭据（401 / 403）；Host 随即对该凭据熔断，直到凭据被更新。
+	ErrorManagementForbidden ErrorClass = "management_forbidden"
+	// ErrorIsolationRequired 表示能力需要 self / dedicated 级别，而连接不满足对应的隔离条件。
+	ErrorIsolationRequired ErrorClass = "isolation_required"
+	// ErrorBackendPrecondition 表示后端的前置条件未满足（如 Sub2API 423 合规确认、412 ETag 漂移、409）。
+	ErrorBackendPrecondition ErrorClass = "backend_precondition"
 )
 
 // Retryable 表示首字节之前可以换一个上游重试。

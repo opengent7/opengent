@@ -4057,6 +4057,128 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/providers/{provider}/capabilities": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 读取连接的有效能力
+     * @description 租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
+     *     启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
+     *     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
+     *     级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
+     *     连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+     */
+    get: operations["getModelGatewayProviderCapabilities"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}/external-quota": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 读取后端上报的额度
+     * @description 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
+     *     （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+     *     `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
+     *     白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
+     *     `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
+     *     `warnings: [version_mismatch]`。后端以 401 / 403 拒绝凭据后同一凭据熔断（`management_forbidden`），直到凭据被更新。写审计
+     *     `getModelGatewayProviderExternalQuota`（参数只有能力、结果分类与数量）。部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+     */
+    get: operations["getModelGatewayProviderExternalQuota"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}/external-usage": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 读取后端上报的用量
+     * @description 租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
+     *     （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
+     *     `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
+     *     只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
+     *     `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+     */
+    get: operations["getModelGatewayProviderExternalUsage"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}/external-pricing": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 读取后端上报的价格与倍率
+     * @description 租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
+     *     （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
+     *     `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
+     *     `NOT_FOUND`、`UNAVAILABLE`。
+     */
+    get: operations["getModelGatewayProviderExternalPricing"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}:sync-models": {
     parameters: {
       query?: never;
@@ -10103,6 +10225,10 @@ export interface components {
       backend_compatibility_ref: string;
       /** @description 外部 connector 锁定的后端版本；自有内核为空 */
       backend_versions: string[];
+      /** @description 外部 connector 每项管理能力需要的级别（plan §6.1.1）；不在其中的管理能力该后端不提供 */
+      capability_tiers?: {
+        [key: string]: components["schemas"]["ModelGatewayManagementTier"];
+      };
     };
     /** @description 插件的兼容性记录（manifest 的 `backend_compatibility_ref`）：来源、锁定的后端版本、已验证能力与已知情况。 */
     ModelGatewayPluginCompatibility: {
@@ -10331,6 +10457,189 @@ export interface components {
        * @description 上游声明的上下文长度；没有声明时省略
        */
       context_tokens?: number;
+    };
+    /**
+     * @description 管理级别：`inference` 推理凭据读后端的"自身"端点；`self` 后端只授予一个用户的凭据；`dedicated` 全局管理凭据（专属后端）
+     * @enum {string}
+     */
+    ModelGatewayManagementTier: "inference" | "self" | "dedicated";
+    ModelGatewayProviderCapability: {
+      /** @description 数据通道能力（`inference`、`health`、`models`）或管理能力词表中的一项 */
+      capability: string;
+      tier?: components["schemas"]["ModelGatewayManagementTier"];
+      /** @enum {string} */
+      status: "supported" | "unsupported";
+      /**
+       * @description `unsupported` 的原因：插件在锁定版本上不提供、尚未实现或未验收、连接不具备需要的级别、本租户未启用插件、平台禁止、摘要不一致、连接已停用
+       * @enum {string}
+       */
+      reason?:
+        | "not_offered"
+        | "not_verified"
+        | "tier_unavailable"
+        | "tenant_disabled"
+        | "platform_denied"
+        | "digest_mismatch"
+        | "connection_disabled";
+    };
+    ModelGatewayProviderCapabilities: {
+      provider_id: string;
+      /** @enum {string} */
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      plugin_version: string;
+      /** @description 连接具备的管理级别（本版本外部连接只有 `inference`；自有内核为空） */
+      available_tiers: components["schemas"]["ModelGatewayManagementTier"][];
+      items: components["schemas"]["ModelGatewayProviderCapability"][];
+    };
+    /**
+     * @description 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+     *     凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+     *     后端前置条件未满足（如 Sub2API 合规确认）。
+     * @enum {string}
+     */
+    ModelGatewayManagementErrorClass:
+      | "auth"
+      | "rate_limited"
+      | "upstream_http"
+      | "upstream_unreachable"
+      | "timeout"
+      | "bad_request"
+      | "unsupported"
+      | "unhealthy"
+      | "disabled"
+      | "no_credential"
+      | "no_address"
+      | "plugin_unavailable"
+      | "internal"
+      | "management_not_configured"
+      | "management_forbidden"
+      | "isolation_required"
+      | "backend_precondition";
+    /** @description 后端上报结果的公共字段：来源恒为 `backend_reported`（不用于结算，不进入 OpenGent 账本）。 */
+    ModelGatewayBackendReport: {
+      /** @enum {string} */
+      source: "backend_reported";
+      /**
+       * Format: date-time
+       * @description Gateway 读取的时间（实时读取，不缓存）
+       */
+      observed_at: string;
+      /** @description 后端报告的版本；读不到时省略 */
+      backend_version?: string;
+      warnings?: "version_mismatch"[];
+    };
+    ModelGatewayQuotaWindow: {
+      /** @description 窗口（Sub2API 的 `5h` / `1d` / `7d` 速率窗口，或订阅的 `daily` / `weekly` / `monthly`） */
+      window: string;
+      /** @description 上限（后端原值的十进制字符串）；没有上限时省略 */
+      limit?: string;
+      used?: string;
+      remaining?: string;
+      /** Format: date-time */
+      reset_at?: string;
+    };
+    ModelGatewayBackendQuota: components["schemas"]["ModelGatewayBackendReport"] & {
+      /**
+       * @description 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API）
+       * @enum {string}
+       */
+      scope: "token" | "key" | "subscription" | "balance";
+      /**
+       * @description 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元
+       * @enum {string}
+       */
+      unit: "quota_points" | "usd";
+      unlimited: boolean;
+      limit?: string;
+      used?: string;
+      remaining?: string;
+      /** Format: date-time */
+      expires_at?: string;
+      /** @enum {string} */
+      key_status?: "active" | "disabled" | "expired" | "exhausted" | "other";
+      windows?: components["schemas"]["ModelGatewayQuotaWindow"][];
+    };
+    ModelGatewayBackendCost: {
+      /**
+       * @description 费用口径：`standard` 标准费用、`actual` 倍率后实际扣除（Sub2API），不混加
+       * @enum {string}
+       */
+      cost_basis: "standard" | "actual";
+      /** @description 后端原值的十进制字符串（单位见 `unit`） */
+      amount: string;
+    };
+    ModelGatewayUsageFigures: {
+      /** Format: int64 */
+      requests: number;
+      /** Format: int64 */
+      input_tokens: number;
+      /** Format: int64 */
+      output_tokens: number;
+      /** Format: int64 */
+      cache_read_tokens: number;
+      /** Format: int64 */
+      cache_write_tokens: number;
+      /** Format: int64 */
+      total_tokens: number;
+      costs?: components["schemas"]["ModelGatewayBackendCost"][];
+    };
+    ModelGatewayUsageTotal: components["schemas"]["ModelGatewayUsageFigures"] & {
+      /** @enum {string} */
+      period: "today" | "all_time";
+    };
+    ModelGatewayUsageDay: components["schemas"]["ModelGatewayUsageFigures"] & {
+      /** Format: date */
+      date: string;
+    };
+    ModelGatewayUsageModel: components["schemas"]["ModelGatewayUsageFigures"] & {
+      model: string;
+    };
+    ModelGatewayBackendUsage: components["schemas"]["ModelGatewayBackendReport"] & {
+      /** @enum {string} */
+      unit: "quota_points" | "usd";
+      /** Format: date */
+      from: string;
+      /** Format: date */
+      to: string;
+      totals: components["schemas"]["ModelGatewayUsageTotal"][];
+      daily: components["schemas"]["ModelGatewayUsageDay"][];
+      models: components["schemas"]["ModelGatewayUsageModel"][];
+    };
+    ModelGatewayRateMultiplier: {
+      /** @enum {string} */
+      kind: "group" | "user" | "resolved" | "peak" | "applied_peak" | "effective";
+      value: string;
+    };
+    ModelGatewayPeakWindow: {
+      start: string;
+      end: string;
+      timezone?: string;
+    };
+    ModelGatewayBackendPricing: components["schemas"]["ModelGatewayBackendReport"] & {
+      billing_scope: string;
+      multipliers: components["schemas"]["ModelGatewayRateMultiplier"][];
+      peak_window?: components["schemas"]["ModelGatewayPeakWindow"];
+    };
+    ModelGatewayExternalQuota: {
+      ok: boolean;
+      error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
+      /** Format: date-time */
+      checked_at: string;
+      quota?: components["schemas"]["ModelGatewayBackendQuota"];
+    };
+    ModelGatewayExternalUsage: {
+      ok: boolean;
+      error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
+      /** Format: date-time */
+      checked_at: string;
+      usage?: components["schemas"]["ModelGatewayBackendUsage"];
+    };
+    ModelGatewayExternalPricing: {
+      ok: boolean;
+      error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
+      /** Format: date-time */
+      checked_at: string;
+      pricing?: components["schemas"]["ModelGatewayBackendPricing"];
     };
     /**
      * @description 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway 不可达；其余为读取上游模型列表失败的分类，取值与含义同
@@ -20426,6 +20735,253 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  getModelGatewayProviderCapabilities: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 有效能力 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "plugin_key": "sub2api",
+           *       "plugin_version": "1.1.0",
+           *       "available_tiers": [
+           *         "inference"
+           *       ],
+           *       "items": [
+           *         {
+           *           "capability": "inference",
+           *           "tier": "inference",
+           *           "status": "supported"
+           *         },
+           *         {
+           *           "capability": "quota.read",
+           *           "tier": "inference",
+           *           "status": "supported"
+           *         },
+           *         {
+           *           "capability": "accounts.read",
+           *           "tier": "dedicated",
+           *           "status": "unsupported",
+           *           "reason": "not_verified"
+           *         },
+           *         {
+           *           "capability": "oauth",
+           *           "status": "unsupported",
+           *           "reason": "not_offered"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayProviderCapabilities"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayProviderExternalQuota: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 后端上报的额度 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "checked_at": "2026-10-25T08:00:00Z",
+           *       "quota": {
+           *         "source": "backend_reported",
+           *         "observed_at": "2026-10-25T08:00:00Z",
+           *         "backend_version": "0.2.16",
+           *         "scope": "key",
+           *         "unit": "usd",
+           *         "unlimited": false,
+           *         "limit": "50",
+           *         "used": "12.5",
+           *         "remaining": "37.5",
+           *         "key_status": "active",
+           *         "windows": [
+           *           {
+           *             "window": "5h",
+           *             "limit": "5",
+           *             "used": "1.25",
+           *             "remaining": "3.75",
+           *             "reset_at": "2026-10-25T11:00:00Z"
+           *           }
+           *         ]
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayExternalQuota"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayProviderExternalUsage: {
+    parameters: {
+      query?: {
+        /** @description 起始日期（UTC，含），默认结束日期前 29 天；不能早于今天之前 89 天 */
+        from?: string;
+        /** @description 结束日期（UTC，含），默认今天；不能晚于今天 */
+        to?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 后端上报的用量 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "checked_at": "2026-10-25T08:00:00Z",
+           *       "usage": {
+           *         "source": "backend_reported",
+           *         "observed_at": "2026-10-25T08:00:00Z",
+           *         "unit": "usd",
+           *         "from": "2026-10-19",
+           *         "to": "2026-10-25",
+           *         "totals": [
+           *           {
+           *             "period": "today",
+           *             "requests": 3,
+           *             "input_tokens": 300,
+           *             "output_tokens": 30,
+           *             "cache_read_tokens": 150,
+           *             "cache_write_tokens": 15,
+           *             "total_tokens": 495,
+           *             "costs": [
+           *               {
+           *                 "cost_basis": "standard",
+           *                 "amount": "0.75"
+           *               },
+           *               {
+           *                 "cost_basis": "actual",
+           *                 "amount": "0.375"
+           *               }
+           *             ]
+           *           }
+           *         ],
+           *         "daily": [],
+           *         "models": []
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayExternalUsage"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayProviderExternalPricing: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 后端上报的倍率 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "checked_at": "2026-10-25T08:00:00Z",
+           *       "pricing": {
+           *         "source": "backend_reported",
+           *         "observed_at": "2026-10-25T08:00:00Z",
+           *         "billing_scope": "token",
+           *         "multipliers": [
+           *           {
+           *             "kind": "group",
+           *             "value": "1.5"
+           *           },
+           *           {
+           *             "kind": "effective",
+           *             "value": "1.2"
+           *           }
+           *         ],
+           *         "peak_window": {
+           *           "start": "09:00",
+           *           "end": "18:00",
+           *           "timezone": "Asia/Shanghai"
+           *         }
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayExternalPricing"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
   syncModelGatewayProviderModels: {
     parameters: {
       query?: never;
@@ -21072,9 +21628,11 @@ export interface operations {
            *               "models"
            *             ],
            *             "optional_capabilities": [
+           *               "quota.read",
+           *               "usage.read",
            *               "accounts.read",
-           *               "oauth",
-           *               "usage.read"
+           *               "tokens.issue",
+           *               "oauth"
            *             ],
            *             "credential_purposes": [
            *               "backend_inference",

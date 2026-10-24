@@ -25,6 +25,10 @@ type ModelGatewayService interface {
 	ListUpstreamModels(ctx context.Context, id string) (gateway.ModelDiscoveryResult, error)
 	SyncModels(ctx context.Context, id string) (*service.ModelSyncView, error)
 	GetModelSync(ctx context.Context, id string) (*service.ModelSyncView, error)
+	ProviderCapabilities(ctx context.Context, id string) (*service.ProviderCapabilities, error)
+	ExternalQuota(ctx context.Context, id string) (gateway.ManagementResult, error)
+	ExternalUsage(ctx context.Context, id string, from, to *time.Time) (gateway.ManagementResult, error)
+	ExternalPricing(ctx context.Context, id string) (gateway.ManagementResult, error)
 	ListAccounts(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[*service.GatewayAccount], error)
 	GetAccount(ctx context.Context, providerID, id string) (*service.GatewayAccount, error)
 	CreateAccount(ctx context.Context, providerID string, in service.GatewayAccountInput) (*service.GatewayAccount, error)
@@ -448,4 +452,111 @@ func optStr(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// GetModelGatewayProviderCapabilities 返回连接的有效能力（只读控制面数据）。
+func (a *API) GetModelGatewayProviderCapabilities(ctx context.Context, req gen.GetModelGatewayProviderCapabilitiesRequestObject) (gen.GetModelGatewayProviderCapabilitiesResponseObject, error) {
+	c, err := a.ModelGateway.ProviderCapabilities(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ModelGatewayProviderCapabilities{
+		ProviderId: c.ProviderID, PluginKey: gen.ModelGatewayProviderCapabilitiesPluginKey(c.PluginKey), PluginVersion: c.PluginVersion,
+		AvailableTiers: make([]gen.ModelGatewayManagementTier, 0, len(c.AvailableTiers)),
+		Items:          make([]gen.ModelGatewayProviderCapability, 0, len(c.Items)),
+	}
+	for _, t := range c.AvailableTiers {
+		out.AvailableTiers = append(out.AvailableTiers, gen.ModelGatewayManagementTier(t))
+	}
+	for _, it := range c.Items {
+		item := gen.ModelGatewayProviderCapability{Capability: it.Name, Status: gen.ModelGatewayProviderCapabilityStatus(it.Status)}
+		if it.Tier != "" {
+			tier := gen.ModelGatewayManagementTier(it.Tier)
+			item.Tier = &tier
+		}
+		if it.Reason != "" {
+			reason := gen.ModelGatewayProviderCapabilityReason(it.Reason)
+			item.Reason = &reason
+		}
+		out.Items = append(out.Items, item)
+	}
+	return gen.GetModelGatewayProviderCapabilities200JSONResponse(out), nil
+}
+
+// managementErrorClass maps a management read's class to the API enum (unknown classes are internal).
+func managementErrorClass(class string) *gen.ModelGatewayManagementErrorClass {
+	if class == "" {
+		return nil
+	}
+	c := gen.ModelGatewayManagementErrorClass(class)
+	if !c.Valid() {
+		c = gen.ModelGatewayManagementErrorClassInternal
+	}
+	return &c
+}
+
+// remarshal converts a projected management result (white-listed fields only) to its API type; both share the
+// JSON field names.
+func remarshal[T any](in any) (*T, error) {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	var out T
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetModelGatewayProviderExternalQuota 经 Gateway 读取后端上报的额度。
+func (a *API) GetModelGatewayProviderExternalQuota(ctx context.Context, req gen.GetModelGatewayProviderExternalQuotaRequestObject) (gen.GetModelGatewayProviderExternalQuotaResponseObject, error) {
+	res, err := a.ModelGateway.ExternalQuota(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ModelGatewayExternalQuota{Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC()}
+	if res.Quota != nil {
+		if out.Quota, err = remarshal[gen.ModelGatewayBackendQuota](res.Quota); err != nil {
+			return nil, err
+		}
+	}
+	return gen.GetModelGatewayProviderExternalQuota200JSONResponse(out), nil
+}
+
+// GetModelGatewayProviderExternalUsage 经 Gateway 读取后端上报的用量。
+func (a *API) GetModelGatewayProviderExternalUsage(ctx context.Context, req gen.GetModelGatewayProviderExternalUsageRequestObject) (gen.GetModelGatewayProviderExternalUsageResponseObject, error) {
+	var from, to *time.Time
+	if req.Params.From != nil {
+		from = &req.Params.From.Time
+	}
+	if req.Params.To != nil {
+		to = &req.Params.To.Time
+	}
+	res, err := a.ModelGateway.ExternalUsage(ctx, req.Provider, from, to)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ModelGatewayExternalUsage{Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC()}
+	if res.Usage != nil {
+		if out.Usage, err = remarshal[gen.ModelGatewayBackendUsage](res.Usage); err != nil {
+			return nil, err
+		}
+	}
+	return gen.GetModelGatewayProviderExternalUsage200JSONResponse(out), nil
+}
+
+// GetModelGatewayProviderExternalPricing 经 Gateway 读取后端上报的价格与倍率。
+func (a *API) GetModelGatewayProviderExternalPricing(ctx context.Context, req gen.GetModelGatewayProviderExternalPricingRequestObject) (gen.GetModelGatewayProviderExternalPricingResponseObject, error) {
+	res, err := a.ModelGateway.ExternalPricing(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ModelGatewayExternalPricing{Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC()}
+	if res.Pricing != nil {
+		if out.Pricing, err = remarshal[gen.ModelGatewayBackendPricing](res.Pricing); err != nil {
+			return nil, err
+		}
+	}
+	return gen.GetModelGatewayProviderExternalPricing200JSONResponse(out), nil
 }

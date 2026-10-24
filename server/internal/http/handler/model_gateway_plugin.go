@@ -134,8 +134,17 @@ func platformPluginDTO(p service.PlatformGatewayPlugin) gen.ModelGatewayPlatform
 
 func pluginManifestDTO(e catalog.Entry) gen.ModelGatewayPluginManifest {
 	m := e.Manifest
+	var tiers *map[string]gen.ModelGatewayManagementTier
+	if len(m.CapabilityTiers) > 0 {
+		t := make(map[string]gen.ModelGatewayManagementTier, len(m.CapabilityTiers))
+		for k, v := range m.CapabilityTiers {
+			t[k] = gen.ModelGatewayManagementTier(v)
+		}
+		tiers = &t
+	}
 	return gen.ModelGatewayPluginManifest{
-		PluginKey: gen.ModelGatewayPluginManifestPluginKey(m.PluginKey), Version: m.Version,
+		CapabilityTiers: tiers,
+		PluginKey:       gen.ModelGatewayPluginManifestPluginKey(m.PluginKey), Version: m.Version,
 		PluginKind: gen.ModelGatewayPluginManifestPluginKind(m.Kind), ContractVersion: m.ContractVersion, Sha256: m.SHA256,
 		ConnectionMode:          gen.ModelGatewayPluginManifestConnectionMode(m.ConnectionMode),
 		Capabilities:            nonNil(m.Capabilities),
