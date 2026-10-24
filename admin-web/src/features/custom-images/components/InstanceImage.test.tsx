@@ -128,6 +128,22 @@ describe("InstanceImage", () => {
     expect(screen.getByRole("link", { name: "Java 21" })).toHaveAttribute("href", "/acme/cim_java");
     expect(screen.getByRole("link", { name: "cib_9" })).toHaveAttribute("href", "/acme/cib_9");
     expect(screen.getByText("待生效：Go")).toBeVisible();
+    expect(screen.queryByText("空闲时由平台重启生效")).toBeNull();
+  });
+
+  it("marks a revision published with when_idle", () => {
+    wrap(
+      <InstanceImage
+        tenant="acme"
+        instance={inst({
+          custom_image_id: "cim_java",
+          pending_image: { custom_image_id: "cim_java", when_idle: true },
+        })}
+        imageName={names}
+      />,
+    );
+    expect(screen.getByText("待生效：Java 21")).toBeVisible();
+    expect(screen.getByText("空闲时由平台重启生效")).toBeVisible();
   });
 });
 

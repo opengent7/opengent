@@ -18,6 +18,7 @@ import {
   IMAGE_SCOPES,
   IMAGE_STATUSES,
 } from "~/features/custom-images/api";
+import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import type { CustomImageFilters } from "~/features/custom-images/search";
 import { useCanApproveImages, useCanCreateImage } from "~/features/custom-images/useImageAccess";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -171,6 +172,7 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
           ) : null
         }
       />
+      <ImageReadOnlyNote />
       {canApprove && awaiting.length > 0 && !filters.approval ? (
         <Alert>
           <ClipboardCheckIcon />

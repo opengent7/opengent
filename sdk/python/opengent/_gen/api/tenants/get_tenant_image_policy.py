@@ -85,7 +85,9 @@ def sync_detailed(
      自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
     （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
     `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
-    项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    项目管理员可读。镜像开关（2026-10-24）：待审批修订能否先构建、疑似密钥检测范围、在线验证频率、租户公用镜像是否必须
+    验证、Runtime 被拉黑时的处理与等待时长、`:upgrade` 时镜像未就绪的处理、修订发布的生效方式；`effective_switches` 是叠加
+    平台限制（`switch_floor`）后实际执行的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         tenant (str):  Example: acme.
@@ -121,7 +123,9 @@ def sync(
      自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
     （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
     `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
-    项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    项目管理员可读。镜像开关（2026-10-24）：待审批修订能否先构建、疑似密钥检测范围、在线验证频率、租户公用镜像是否必须
+    验证、Runtime 被拉黑时的处理与等待时长、`:upgrade` 时镜像未就绪的处理、修订发布的生效方式；`effective_switches` 是叠加
+    平台限制（`switch_floor`）后实际执行的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         tenant (str):  Example: acme.
@@ -152,7 +156,9 @@ async def asyncio_detailed(
      自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
     （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
     `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
-    项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    项目管理员可读。镜像开关（2026-10-24）：待审批修订能否先构建、疑似密钥检测范围、在线验证频率、租户公用镜像是否必须
+    验证、Runtime 被拉黑时的处理与等待时长、`:upgrade` 时镜像未就绪的处理、修订发布的生效方式；`effective_switches` 是叠加
+    平台限制（`switch_floor`）后实际执行的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         tenant (str):  Example: acme.
@@ -188,7 +194,9 @@ async def asyncio(
      自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
     （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
     `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
-    项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    项目管理员可读。镜像开关（2026-10-24）：待审批修订能否先构建、疑似密钥检测范围、在线验证频率、租户公用镜像是否必须
+    验证、Runtime 被拉黑时的处理与等待时长、`:upgrade` 时镜像未就绪的处理、修订发布的生效方式；`effective_switches` 是叠加
+    平台限制（`switch_floor`）后实际执行的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         tenant (str):  Example: acme.

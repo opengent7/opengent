@@ -33,6 +33,8 @@ const (
 	BuildErrScanBlocked        = "IMAGE_SCAN_BLOCKED"
 	BuildErrScanFailed         = "IMAGE_SCAN_FAILED"
 	BuildErrVerificationFailed = "IMAGE_VERIFICATION_FAILED"
+	// BuildErrVerificationNotConfigured：租户策略要求租户公用镜像必须在线验证，而镜像没有设置验证项目（第 65 项）。
+	BuildErrVerificationNotConfigured = "VERIFICATION_NOT_CONFIGURED"
 )
 
 // BuildDispatched 报告构建是否已派发到构建机且尚未结束（占用租户并发与构建机容量）。

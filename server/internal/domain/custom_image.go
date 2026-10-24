@@ -135,11 +135,34 @@ type ImagePolicy struct {
 	ScanBlockUnfixed bool `json:"scan_block_unfixed"`
 	// AllowScanWaiver 表示租户管理员可以带原因豁免扫描阻断（默认 true；平台下限可以禁止）。
 	AllowScanWaiver bool `json:"allow_scan_waiver"`
+
+	// ---- 镜像开关（2026-10-24，image_switches.go）：默认值是已确认的行为 ----
+
+	// BuildBeforeApproval：待审批的项目自用镜像修订能否先构建（默认 true，第 50 项）。
+	BuildBeforeApproval bool `json:"build_before_approval"`
+	// SecretScanScope：疑似密钥检测的范围（默认 files_env_run，第 52 项）。
+	SecretScanScope string `json:"secret_scan_scope"`
+	// VerificationMode：在线验证频率（默认 first_build_per_revision，第 42 项；不能比平台下限宽松）。
+	VerificationMode string `json:"verification_mode"`
+	// RequireTenantImageVerification：租户公用镜像没有验证项目时拒绝需要验证的构建（默认 false：跳过，第 65 项）。
+	RequireTenantImageVerification bool `json:"require_tenant_image_verification"`
+	// BlockedRuntimeAction / BlockedRuntimeGraceHours：Runtime 被拉黑时的处理与等待时长（默认 fallback / 24，第 41 项）。
+	BlockedRuntimeAction     string `json:"blocked_runtime_action"`
+	BlockedRuntimeGraceHours int    `json:"blocked_runtime_grace_hours"`
+	// UpgradeWhenImageNotReady：:upgrade 时镜像未就绪的处理（默认 error，第 76 项）。
+	UpgradeWhenImageNotReady string `json:"upgrade_when_image_not_ready"`
+	// RevisionRollout：修订发布后实例换到新构建的方式（默认 on_next_start，第 78 项）。
+	RevisionRollout string `json:"revision_rollout"`
 }
 
 // DefaultImagePolicy 返回租户镜像策略的默认值。
 func DefaultImagePolicy() ImagePolicy {
-	return ImagePolicy{RequireProjectApproval: true, ScanBlockSeverity: SeverityCritical, AllowScanWaiver: true}
+	return ImagePolicy{
+		RequireProjectApproval: true, ScanBlockSeverity: SeverityCritical, AllowScanWaiver: true,
+		BuildBeforeApproval: true, SecretScanScope: SecretScanFilesEnvRun, VerificationMode: VerificationModeFirstBuild,
+		BlockedRuntimeAction: BlockedRuntimeFallback, BlockedRuntimeGraceHours: DefaultBlockedRuntimeGraceHours,
+		UpgradeWhenImageNotReady: UpgradeImageNotReadyError, RevisionRollout: RevisionRolloutOnNextStart,
+	}
 }
 
 // ErrInvalidImagePolicy 表示镜像策略 JSON 无效。
@@ -159,6 +182,7 @@ func ParseImagePolicy(raw []byte) (ImagePolicy, error) {
 	if !ValidBlockSeverity(p.ScanBlockSeverity) {
 		return ImagePolicy{}, fmt.Errorf("%w: invalid scan_block_severity %q", ErrInvalidImagePolicy, p.ScanBlockSeverity)
 	}
+	p.normalizeSwitches()
 	return p, nil
 }
 
@@ -187,6 +211,22 @@ type ImageBuildSettings struct {
 	ScanMinBlockSeverity string `json:"scan_min_block_severity"`
 	// ScanBlockUnfixed 为真时所有租户都阻断没有修复版本的漏洞（平台下限，默认 false）。
 	ScanBlockUnfixed bool `json:"scan_block_unfixed"`
+
+	// ---- 镜像开关（2026-10-24，image_switches.go）：默认值是已确认的行为 ----
+
+	// VerificationMinMode：租户在线验证频率的下限（默认 first_build_per_revision，第 42 项）。
+	VerificationMinMode string `json:"verification_min_mode"`
+	// AllowBlockedRuntimeStay / BlockedRuntimeMaxGraceHours：租户能否选择拉黑时保留原版本、等待时长上限（默认 false / 24，第 41 项）。
+	AllowBlockedRuntimeStay     bool `json:"allow_blocked_runtime_stay"`
+	BlockedRuntimeMaxGraceHours int  `json:"blocked_runtime_max_grace_hours"`
+	// SuperAdminTenantImageAccess：超级管理员在租户视图中对自定义镜像的权限（默认 full，第 64 项）。
+	SuperAdminTenantImageAccess string `json:"super_admin_tenant_image_access"`
+	// AuditRegistryTokens：逐次审计仓库令牌签发（默认 false，第 57 项）。
+	AuditRegistryTokens bool `json:"audit_registry_tokens"`
+	// NotifyExistingK8sWarnings：构建服务开启后对已存在的 K8s 凭据告警补发一次通知（默认 false，第 88 项）。
+	NotifyExistingK8sWarnings bool `json:"notify_existing_k8s_warnings"`
+	// NodeImageGC：节点侧镜像回收阈值（第 78 项）。
+	NodeImageGC NodeImageGC `json:"node_image_gc"`
 }
 
 // DefaultImageBuildSettings 返回平台默认的构建设置（plan 4.5、第 45 项）。
@@ -195,6 +235,8 @@ func DefaultImageBuildSettings() ImageBuildSettings {
 		MaxConcurrentPerTenant: 1, BuildTimeoutMinutes: 30, TotalTimeoutMinutes: 45,
 		CPUCores: 2, MemoryGiB: 4, DiskGiB: 20, MaxAddedGiB: 4, LogMiB: 10, LogRetentionDays: 30,
 		Platforms: []string{PlatformAMD64}, AllowScanWaiver: true, ScanMinBlockSeverity: SeverityCritical,
+		VerificationMinMode: VerificationModeFirstBuild, BlockedRuntimeMaxGraceHours: DefaultBlockedRuntimeGraceHours,
+		SuperAdminTenantImageAccess: SuperAdminImageAccessFull, NodeImageGC: DefaultNodeImageGC(),
 	}
 }
 
@@ -211,6 +253,7 @@ func ParseImageBuildSettings(raw []byte) (ImageBuildSettings, error) {
 			return ImageBuildSettings{}, fmt.Errorf("%w: %w", ErrInvalidImageBuildSettings, err)
 		}
 	}
+	s.normalizeSwitches()
 	return s, s.Validate()
 }
 
@@ -241,7 +284,7 @@ func (s ImageBuildSettings) Validate() error {
 		}
 		seen[p] = true
 	}
-	return nil
+	return s.validateSwitches()
 }
 
 // ---------- 规范 v1 ----------
@@ -420,8 +463,13 @@ func (s CustomImageSpec) Hash() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Validate 按 plan 2.2 的规则逐项校验，返回全部违规（顺序固定）；为空表示通过。
-func (s CustomImageSpec) Validate() []SpecViolation {
+// Validate 按 plan 2.2 的规则逐项校验，返回全部违规（顺序固定）；为空表示通过。疑似密钥检测覆盖文件内容、环境变量值与
+// 构建命令（默认范围）。
+func (s CustomImageSpec) Validate() []SpecViolation { return s.ValidateScope(SecretScanFilesEnvRun) }
+
+// ValidateScope 与 Validate 相同，secretScope 为 files_only 时疑似密钥只检测文件内容（租户镜像策略 secret_scan_scope，第 52 项）。
+func (s CustomImageSpec) ValidateScope(secretScope string) []SpecViolation {
+	envAndRun := secretScope != SecretScanFilesOnly
 	var v []SpecViolation
 	add := func(field, format string, args ...any) {
 		v = append(v, SpecViolation{Field: field, Message: fmt.Sprintf(format, args...)})
@@ -463,7 +511,7 @@ func (s CustomImageSpec) Validate() []SpecViolation {
 			add(f, "value must be at most %d bytes", maxEnvValueBytes)
 		case !utf8.ValidString(val) || strings.ContainsRune(val, 0):
 			add(f, "value must be valid UTF-8 without NUL")
-		case LooksLikeSecret(val):
+		case envAndRun && LooksLikeSecret(val):
 			add(f, "value looks like a secret; inject secrets at runtime with platform secrets")
 		}
 	}
@@ -524,7 +572,7 @@ func (s CustomImageSpec) Validate() []SpecViolation {
 			add(f, "must be at most %d bytes", maxRunBytes)
 		case !utf8.ValidString(cmd) || strings.ContainsRune(cmd, 0):
 			add(f, "must be valid UTF-8 without NUL")
-		case LooksLikeSecret(cmd):
+		case envAndRun && LooksLikeSecret(cmd):
 			add(f, "command looks like it contains a secret; private registries are not supported in v1")
 		}
 	}
@@ -601,7 +649,13 @@ var ErrSpecViolations = errors.New("custom image spec has violations")
 // 封口重新设置 USER 与 ENTRYPOINT：规范没有对应的指令，封口是纵深防御；不设置 WORKDIR / CMD，使镜像配置与
 // Runtime 镜像保持一致（重新设置 ENTRYPOINT 会清空继承的 CMD，与 Runtime 镜像相同）。
 func RenderCustomImage(spec CustomImageSpec) (RenderedImage, []SpecViolation, error) {
-	if v := spec.Validate(); len(v) > 0 {
+	return RenderCustomImageWith(spec, SecretScanFilesEnvRun)
+}
+
+// RenderCustomImageWith 与 RenderCustomImage 相同，按 secretScope 检测疑似密钥（第 52 项）。构建机重新渲染以核对 Dockerfile
+// 摘要时使用 files_only（总要检测的范围）：规范已由控制面按租户策略校验，构建机不能因为租户放宽的检测拒绝构建。
+func RenderCustomImageWith(spec CustomImageSpec, secretScope string) (RenderedImage, []SpecViolation, error) {
+	if v := spec.ValidateScope(secretScope); len(v) > 0 {
 		return RenderedImage{}, v, ErrSpecViolations
 	}
 	s := spec.Normalize()

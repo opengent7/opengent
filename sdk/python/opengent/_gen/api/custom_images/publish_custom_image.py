@@ -120,7 +120,8 @@ def sync_detailed(
     （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
     否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
     项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-    `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+    `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+    `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 
     Args:
         custom_image (str):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -167,7 +168,8 @@ def sync(
     （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
     否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
     项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-    `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+    `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+    `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 
     Args:
         custom_image (str):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -209,7 +211,8 @@ async def asyncio_detailed(
     （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
     否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
     项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-    `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+    `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+    `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 
     Args:
         custom_image (str):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -256,7 +259,8 @@ async def asyncio(
     （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
     否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
     项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-    `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+    `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+    `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
 
     Args:
         custom_image (str):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.

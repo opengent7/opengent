@@ -25,13 +25,13 @@ type CustomImageService interface {
 	GetBuild(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
 	CancelBuild(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
 	OpenBuildLogs(ctx context.Context, buildID string, follow bool) (*service.BuildLogReader, error)
-	Publish(ctx context.Context, id string, revision int32) (service.CustomImageView, error)
+	Publish(ctx context.Context, id string, revision int32, rollout string) (service.CustomImageView, error)
 	Deprecate(ctx context.Context, id string) (service.CustomImageView, error)
 	GetScan(ctx context.Context, buildID, severity, layer string) (service.CustomImageScanReport, error)
 	WaiveScan(ctx context.Context, buildID, reason string) (service.CustomImageBuildView, error)
 	Rescan(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
 	GetImagePolicy(ctx context.Context) (service.TenantImagePolicyView, error)
-	SetImagePolicy(ctx context.Context, p domain.ImagePolicy) (service.TenantImagePolicyView, error)
+	SetImagePolicy(ctx context.Context, apply func(*domain.ImagePolicy)) (service.TenantImagePolicyView, error)
 	ListProjectImages(ctx context.Context, projectID string) (service.ProjectImages, error)
 }
 

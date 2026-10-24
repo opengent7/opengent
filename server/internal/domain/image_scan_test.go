@@ -152,19 +152,30 @@ func TestRescanAndVerificationRules(t *testing.T) {
 		}
 	}
 	for _, c := range []struct {
+		mode     string
 		trigger  string
 		verified bool
 		want     bool
 	}{
-		{BuildTriggerManual, false, true},
-		{BuildTriggerRevision, false, true},
-		{BuildTriggerRescan, false, true},
-		{BuildTriggerManual, true, false},
-		{BuildTriggerRuntimePublished, false, false},
-		{BuildTriggerRuntimeBlocked, false, false},
+		// first_build_per_revision（默认，第 42 项）。
+		{VerificationModeFirstBuild, BuildTriggerManual, false, true},
+		{VerificationModeFirstBuild, BuildTriggerRevision, false, true},
+		{VerificationModeFirstBuild, BuildTriggerRescan, false, true},
+		{VerificationModeFirstBuild, BuildTriggerManual, true, false},
+		{VerificationModeFirstBuild, BuildTriggerRuntimePublished, false, false},
+		{VerificationModeFirstBuild, BuildTriggerRuntimeBlocked, false, false},
+		// every_build：自动重建、重新扫描与已验证修订的构建都验证。
+		{VerificationModeEveryBuild, BuildTriggerManual, true, true},
+		{VerificationModeEveryBuild, BuildTriggerRuntimePublished, true, true},
+		{VerificationModeEveryBuild, BuildTriggerRuntimeBlocked, false, true},
+		{VerificationModeEveryBuild, BuildTriggerRescan, true, true},
+		// never：都不验证。
+		{VerificationModeNever, BuildTriggerManual, false, false},
+		{VerificationModeNever, BuildTriggerRescan, false, false},
+		{VerificationModeNever, BuildTriggerRuntimePublished, false, false},
 	} {
-		if got := VerificationRequired(c.trigger, c.verified); got != c.want {
-			t.Errorf("VerificationRequired(%s, %v) = %v", c.trigger, c.verified, got)
+		if got := VerificationRequired(c.mode, c.trigger, c.verified); got != c.want {
+			t.Errorf("VerificationRequired(%s, %s, %v) = %v", c.mode, c.trigger, c.verified, got)
 		}
 	}
 	if v, ok := ResolveImageVerifier(ImageVerifier{ProjectID: "prj_a", OwnerID: "usr_a", InstanceClass: "c"}, "prj_b", "usr_b"); !ok || v.ProjectID != "prj_a" {

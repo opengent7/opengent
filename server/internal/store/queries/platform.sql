@@ -7,6 +7,11 @@ SET branding = $1, default_locale = $2, default_timezone = $3, verification = co
 WHERE id = 'default'
 RETURNING *;
 
+-- name: SetImageBuildServiceOn :execrows
+-- 记录本次启动时构建服务是否开启（第 88 项）；只在取值变化时更新，返回 1 的副本负责由关闭变为开启时的补发通知。
+UPDATE platform_settings SET image_build_service_on = sqlc.arg('on')::boolean, updated_at = now()
+WHERE id = 'default' AND image_build_service_on IS DISTINCT FROM sqlc.arg('on')::boolean;
+
 -- name: SetImageBuildSettings :one
 -- 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
 UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING *;

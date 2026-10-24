@@ -131,11 +131,13 @@ def sync_detailed(
 
      为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
     返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-    （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime
+    （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+    `build_before_approval=false`
+    时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime
     版本与架构已有进行中的构建时返回
     `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
     权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-    `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+    `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 
     Args:
         custom_image (str):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -179,11 +181,13 @@ def sync(
 
      为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
     返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-    （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime
+    （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+    `build_before_approval=false`
+    时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime
     版本与架构已有进行中的构建时返回
     `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
     权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-    `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+    `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 
     Args:
         custom_image (str):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -222,11 +226,13 @@ async def asyncio_detailed(
 
      为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
     返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-    （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime
+    （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+    `build_before_approval=false`
+    时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime
     版本与架构已有进行中的构建时返回
     `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
     权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-    `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+    `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 
     Args:
         custom_image (str):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -270,11 +276,13 @@ async def asyncio(
 
      为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
     返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-    （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime
+    （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+    `build_before_approval=false`
+    时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime
     版本与架构已有进行中的构建时返回
     `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
     权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-    `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+    `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 
     Args:
         custom_image (str):  Example: cim_01j9z3k6x8q2w5e7r9t1y3u5i7.

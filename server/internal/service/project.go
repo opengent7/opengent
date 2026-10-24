@@ -153,6 +153,8 @@ type ProjectUpdate struct {
 	DefaultCustomImageID *string
 	// MemberImageChoice 是成员能否在创建实例与 :upgrade 时选择镜像。
 	MemberImageChoice *bool
+	// StandardImageChoice 是成员能否在创建实例时显式选择平台标准镜像（第 77 项）。
+	StandardImageChoice *bool
 }
 
 // Update 修改项目（项目管理员或租户管理员）。
@@ -179,7 +181,7 @@ func (s *ProjectService) Update(ctx context.Context, projectID string, in Projec
 		if out, err = q.UpdateProject(ctx, arg); err != nil {
 			return err
 		}
-		if in.DefaultCustomImageID != nil || in.MemberImageChoice != nil {
+		if in.DefaultCustomImageID != nil || in.MemberImageChoice != nil || in.StandardImageChoice != nil {
 			set := sqlc.SetProjectImageSettingsParams{TenantID: p.TenantID, ID: p.ID}
 			if in.DefaultCustomImageID != nil {
 				set.SetDefault = true
@@ -194,6 +196,10 @@ func (s *ProjectService) Update(ctx context.Context, projectID string, in Projec
 			if in.MemberImageChoice != nil {
 				set.MemberImageChoice = pgtype.Bool{Bool: *in.MemberImageChoice, Valid: true}
 				changed["member_image_choice"] = *in.MemberImageChoice
+			}
+			if in.StandardImageChoice != nil {
+				set.StandardImageChoice = pgtype.Bool{Bool: *in.StandardImageChoice, Valid: true}
+				changed["standard_image_choice"] = *in.StandardImageChoice
 			}
 			if out, err = q.SetProjectImageSettings(ctx, set); err != nil {
 				return err

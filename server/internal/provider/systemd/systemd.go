@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/pkg/netns"
@@ -94,6 +95,9 @@ type Provider struct {
 	pullMu    sync.RWMutex
 	recs      map[string]record
 	stateFile string
+	// rootfsTTL 是展平 rootfs 不再被引用后保留的时间（纳秒，0 表示 RootfsUnreferencedTTL）；可由控制面下发的节点设置随时
+	// 替换（第 78 项）。
+	rootfsTTL atomic.Int64
 }
 
 // New 创建 Provider，读取已有的分配记录。

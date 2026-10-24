@@ -235,7 +235,8 @@
     "IMAGE_SMOKE_FAILED": "Smoke check failed",
     "IMAGE_SCAN_BLOCKED": "Blocked by the vulnerability scan",
     "IMAGE_SCAN_FAILED": "Vulnerability scan failed",
-    "IMAGE_VERIFICATION_FAILED": "Online verification failed"
+    "IMAGE_VERIFICATION_FAILED": "Online verification failed",
+    "VERIFICATION_NOT_CONFIGURED": "No verification project is set for this tenant-wide image"
   },
   "errors": {
     "save": {
@@ -290,6 +291,11 @@
     },
     "update": {
       "INVALID_ARGUMENT": "Invalid settings: the verification project must be able to use the image and the owner must be a member of it."
+    },
+    "reasons": {
+      "build_before_approval_disabled": "The tenant image policy requires approval before building. Ask a tenant admin to approve the revision first.",
+      "standard_image_choice_disabled": "This project does not let members explicitly choose the platform standard image.",
+      "super_admin_read_only": "Super admins have read-only access to custom images in tenant views; custom images and the image policy cannot be changed."
     }
   },
   "sourceBuild": "source {id}",
@@ -381,8 +387,11 @@
     "action": "Publish",
     "title": "Publish revision {n}",
     "description": "Members can then choose {name}; instances use the successful builds of revision r{n} on each Runtime version.",
-    "replaceDescription": "The published revision of {name} changes from r{current} to r{n}. Existing instances switch on their next start or rebuild (with instance support).",
+    "replaceDescription": "The published revision of {name} changes from r{current} to r{n}.",
     "done": "Revision {n} published",
+    "rollout": "When instances using this image switch to the new revision",
+    "rolloutHelp": "Defaults to the tenant image policy ({policy}). Pinned instances are never restarted by the platform.",
+    "rolloutFollowPolicy": "If you leave this unset, the tenant image policy applies. Pinned instances are never restarted by the platform.",
     "openBuild": "Open build {id}"
   },
   "deprecate": {
@@ -457,11 +466,64 @@
     "waiverAllowed": "waivers allowed",
     "waiverForbidden": "waivers forbidden"
   },
+  "imageSwitches": {
+    "title": "Build & rollout",
+    "description": "Building before approval, secret detection, online verification, handling of blocked Runtimes and of upgrades when the image is not ready, and how new revisions roll out.",
+    "floorTitle": "Platform limits",
+    "floorHelp": "Set by super admins; tenant switches cannot be looser:",
+    "floorSummary": "verification at least \"{mode}\" · {stay, select, yes {staying on the old version allowed} other {staying on the old version not allowed}} · wait at most {hours} h",
+    "effective": "Enforced:",
+    "effectiveSummary": "verification \"{mode}\" · on block: {action} · wait {hours} h",
+    "buildBeforeApproval": "Pending revisions can be built before approval",
+    "buildBeforeApprovalHelp": "Lets approvers review the build and scan results. When off, project image revisions can be built or rescanned only after approval.",
+    "secretScanScope": "Suspected secret detection",
+    "secretScanScopes": {
+      "files_env_run": "Files, environment and commands",
+      "files_only": "Files only"
+    },
+    "secretScanScopeHelp": "Specs with suspected secrets are rejected. File contents are always checked.",
+    "verificationMode": "Online verification",
+    "verificationModes": {
+      "never": "Never",
+      "first_build_per_revision": "First build per revision",
+      "every_build": "Every build"
+    },
+    "verificationModeHelp": "Creates a verification instance from the artifact for a self-check (counts against quota). \"Every build\" includes automatic rebuilds and rescans. Options looser than the platform floor are disabled.",
+    "requireTenantVerification": "Tenant-wide images must have a verification project",
+    "requireTenantVerificationHelp": "When on, builds of tenant-wide images without a verification project that need online verification are rejected (cannot be published); when off, verification is skipped.",
+    "blockedAction": "When a Runtime is blocked",
+    "blockedActions": {
+      "fallback": "Fall back to standard image",
+      "stay": "Stay on old version"
+    },
+    "blockedActionHelp": "If the custom image has no ready build on the recommended version: fall back to the platform standard image of that version, or stay on the blocked version until the image is fixed.",
+    "stayNotAllowed": "The platform does not allow staying on the old version.",
+    "graceHours": "Wait before falling back (hours)",
+    "graceHoursHelp": "Waits for the build on the recommended version, up to {max} hours; a failed build falls back immediately.",
+    "graceHoursRange": "Must be an integer between {min} and {max}",
+    "upgradeNotReady": "Upgrade when the image is not ready",
+    "upgradeNotReadyOptions": {
+      "error": "Return an error",
+      "wait": "Mark pending and build"
+    },
+    "upgradeNotReadyHelp": "When a Runtime upgrade targets a version without a ready build of the image: reject it, or record it as pending and queue a build that applies on the next start.",
+    "revisionRollout": "After publishing a revision",
+    "rollouts": {
+      "on_next_start": "Switch on next start",
+      "when_idle": "Restart when idle"
+    },
+    "revisionRolloutHelp": "When instances using the image switch to builds of the new revision; \"Restart when idle\" lets the platform restart idle instances (except pinned ones). Can be chosen per publish."
+  },
+  "readOnly": {
+    "title": "Read-only",
+    "description": "Super admins have read-only access to custom images in tenant views: you can view images, builds and the image policy but not change them. Sign in as a tenant admin of this tenant to make changes."
+  },
   "instanceImage": {
     "standard": "Platform standard image",
     "buildLink": "Build {id}",
     "pendingStandard": "Pending: back to the standard image",
     "pendingImage": "Pending: {name}",
+    "pendingWhenIdle": "applied by a platform restart when idle",
     "switchingTitle": "Switches to the platform standard image on next start",
     "switchingHelp": "The instance has a pending change back to the platform standard image. Data on persistent volumes is kept.",
     "unavailableTitle": "Custom image unavailable; falling back to the standard image",
@@ -491,6 +553,9 @@
     "noDefault": "Not set (use the tenant default)",
     "memberChoice": "Members may choose the image",
     "memberChoiceHelp": "When off, only project admins and tenant admins can choose an image when creating or upgrading instances; members get the default.",
+    "standardChoice": "Members may choose the platform standard image",
+    "standardChoiceHelp": "When the project or tenant has a default image, members can explicitly use the platform standard image when creating instances.",
+    "standardChoiceNeedsMember": "Takes effect only when members may choose the image.",
     "saved": "Image settings saved",
     "availableTitle": "Available images",
     "availableDescription": "Published images this project can use: tenant-wide images available to this project and this project's own images.",

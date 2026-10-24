@@ -19,6 +19,8 @@ const (
 	ImageSourceProject  = "project_default"
 	ImageSourceTenant   = "tenant_default"
 	ImageSourceStandard = "standard"
+	// ImageSourceMemberStandard：显式选择平台标准镜像，不使用项目 / 租户默认镜像（第 77 项）。
+	ImageSourceMemberStandard = "member_standard"
 )
 
 // 镜像不能被选择的原因（INVALID_ARGUMENT 的 details.reason，以及被跳过的默认镜像）。
@@ -53,6 +55,9 @@ func (o ImageOption) Unselectable() string {
 // ErrImageChoiceDisabled 表示项目不允许成员选择镜像（项目管理员与租户管理员不受限制）。
 var ErrImageChoiceDisabled = errors.New("the project does not allow members to choose an image")
 
+// ErrStandardImageChoiceDisabled 表示项目不允许成员显式选择平台标准镜像（第 77 项；项目管理员与租户管理员不受限制）。
+var ErrStandardImageChoiceDisabled = errors.New("the project does not allow members to choose the standard image")
+
 // ImageNotSelectableError 表示显式选择的镜像不能使用。
 type ImageNotSelectableError struct {
 	ImageID, Reason string
@@ -70,6 +75,10 @@ type ImageRequest struct {
 	ChoiceAllowed  bool
 	ProjectDefault *ImageOption
 	TenantDefault  *ImageOption
+	// Standard 表示请求显式选择平台标准镜像（use_standard_image，第 77 项）；StandardAllowed：项目允许成员选择标准镜像，
+	// 或调用者是项目管理员 / 租户管理员。
+	Standard        bool
+	StandardAllowed bool
 }
 
 // SkippedImage 是解析时被跳过的默认镜像（写入审计，便于解释为什么用了下一级）。
@@ -87,6 +96,17 @@ type ImageSelection struct {
 // SelectInstanceImage 按 plan 3.2 的顺序选择镜像：显式选择（必须可选，且项目允许成员选择）→ 项目默认 → 租户默认 →
 // 标准镜像。默认镜像不可选时（弃用、取消发布、不再对项目可用）跳过并记录原因，不让成员因管理员的设置无法创建实例。
 func SelectInstanceImage(r ImageRequest) (ImageSelection, error) {
+	if r.Standard {
+		// 显式选择标准镜像：没有可用的默认镜像时与不选择相同（总是允许）；有默认镜像时要求允许选择标准镜像（第 77 项）。
+		def, err := SelectInstanceImage(ImageRequest{ProjectDefault: r.ProjectDefault, TenantDefault: r.TenantDefault})
+		if err != nil || def.ImageID == "" {
+			return def, err
+		}
+		if !r.StandardAllowed {
+			return ImageSelection{}, ErrStandardImageChoiceDisabled
+		}
+		return ImageSelection{Source: ImageSourceMemberStandard}, nil
+	}
 	if r.Explicit != nil {
 		if !r.ChoiceAllowed {
 			return ImageSelection{}, ErrImageChoiceDisabled
@@ -236,6 +256,8 @@ func compareStrings(a, b string) int {
 // PendingImage 是 agent_instances.pending_image：CustomImageID 为 nil 表示换回平台标准镜像。
 type PendingImage struct {
 	CustomImageID *string `json:"custom_image_id"`
+	// WhenIdle 表示运行中的实例在构建就绪且空闲时由平台重启生效（修订发布的 when_idle，第 78 项）；否则下次启动生效。
+	WhenIdle bool `json:"when_idle,omitempty"`
 }
 
 // ParsePendingImage 解析 pending_image；为空或 JSON null 时返回 nil（没有待生效的镜像变更）。
@@ -329,7 +351,8 @@ func PlanPendingApply(currentRuntime, pendingRuntime string, pendingRuntimeUsabl
 
 // ---------- 构建就绪判断（升级、发布计划与拉黑回退） ----------
 
-// BlockedImageFallbackAfter 是 Runtime 被拉黑后等待自定义镜像在推荐版本上重建的时长；超过后回退到标准镜像（第 41 项）。
+// BlockedImageFallbackAfter 是 Runtime 被拉黑后等待自定义镜像在推荐版本上重建的默认时长；超过后回退到标准镜像（第 41 项，
+// 租户可以在平台上限内修改，见 BlockedImagePolicy）。
 const BlockedImageFallbackAfter = 24 * time.Hour
 
 // 自定义镜像在目标 Runtime 上的就绪判断结果。
@@ -361,12 +384,24 @@ type ImageBuildState struct {
 
 // DecideImageUpgrade 判断使用自定义镜像的实例能否升级到目标 Runtime（plan 3.3）：就绪则继续；构建进行中则等待；没有
 // 构建时排队（构建服务关闭时无法构建）；构建失败时普通发布计划等待（已通知租户管理员）。blocked 为真表示当前 Runtime
-// 已被拉黑（强制升级）：构建失败、构建服务不可用或等待超过 BlockedImageFallbackAfter 时回退到标准镜像。
-func DecideImageUpgrade(st ImageBuildState, buildService, blocked bool, waitingSince, now time.Time) (action, reason string) {
+// 已被拉黑（强制升级）：构建失败、构建服务不可用或等待超过 policy.Grace（默认 BlockedImageFallbackAfter）时回退到标准
+// 镜像；租户选择 stay（第 41 项，平台允许时）时这些情况都改为等待，直到镜像在推荐版本上有可用构建。
+func DecideImageUpgrade(st ImageBuildState, buildService, blocked bool, policy BlockedImagePolicy, waitingSince, now time.Time) (action, reason string) {
+	action, reason = decideImageUpgrade(st, buildService, blocked, policy.Grace, waitingSince, now)
+	if action == ImageActionFallback && policy.Stay {
+		return ImageActionWait, ""
+	}
+	return action, reason
+}
+
+func decideImageUpgrade(st ImageBuildState, buildService, blocked bool, grace time.Duration, waitingSince, now time.Time) (action, reason string) {
 	if st.Ready {
 		return ImageActionReady, ""
 	}
-	timedOut := blocked && !waitingSince.IsZero() && now.Sub(waitingSince) >= BlockedImageFallbackAfter
+	if grace <= 0 {
+		grace = BlockedImageFallbackAfter
+	}
+	timedOut := blocked && !waitingSince.IsZero() && now.Sub(waitingSince) >= grace
 	switch {
 	case BuildInProgress(st.LatestStatus):
 		if timedOut {

@@ -111,8 +111,9 @@ def sync_detailed(
      用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
     源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
     或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
-    构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
-    `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+    构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。租户策略 `build_before_approval=false` 时待审批修订的构建
+    不能重新扫描（`IMAGE_APPROVAL_REQUIRED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+    `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 
     Args:
         build (str):  Example: cib_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -154,8 +155,9 @@ def sync(
      用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
     源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
     或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
-    构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
-    `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+    构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。租户策略 `build_before_approval=false` 时待审批修订的构建
+    不能重新扫描（`IMAGE_APPROVAL_REQUIRED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+    `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 
     Args:
         build (str):  Example: cib_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -192,8 +194,9 @@ async def asyncio_detailed(
      用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
     源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
     或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
-    构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
-    `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+    构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。租户策略 `build_before_approval=false` 时待审批修订的构建
+    不能重新扫描（`IMAGE_APPROVAL_REQUIRED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+    `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 
     Args:
         build (str):  Example: cib_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -235,8 +238,9 @@ async def asyncio(
      用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
     源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
     或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
-    构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
-    `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+    构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。租户策略 `build_before_approval=false` 时待审批修订的构建
+    不能重新扫描（`IMAGE_APPROVAL_REQUIRED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+    `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
 
     Args:
         build (str):  Example: cib_01j9z3k6x8q2w5e7r9t1y3u5i7.

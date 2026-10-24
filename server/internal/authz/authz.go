@@ -229,6 +229,22 @@ func CanChooseCustomImage(p Principal, projectRole string, memberChoice bool) er
 	return nil
 }
 
+// CanChooseStandardImage 判定能否在创建实例时显式选择平台标准镜像（不使用项目 / 租户默认镜像，第 77 项）：项目管理员与
+// 租户管理员总是可以（与选择自定义镜像相同）；项目成员要求项目同时允许选择镜像（memberChoice）与选择标准镜像（standardChoice）。
+func CanChooseStandardImage(p Principal, projectRole string, memberChoice, standardChoice bool) error {
+	if err := CanProject(p, projectRole, ProjectCreateInstance); err != nil {
+		return err
+	}
+	if memberChoice && standardChoice {
+		return nil
+	}
+	if err := CanProject(p, projectRole, ProjectUpdate); err != nil {
+		return errs.New(errs.CodePermissionDenied, "the project does not allow members to choose the standard image").
+			WithDetails(map[string]any{"field": "use_standard_image", "reason": "standard_image_choice_disabled"})
+	}
+	return nil
+}
+
 func denied(action string) error {
 	return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": action})
 }

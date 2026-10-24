@@ -37,6 +37,7 @@ func (a *API) ListProjectImages(ctx context.Context, req gen.ListProjectImagesRe
 	}
 	out := gen.ProjectImageList{
 		Items: make([]gen.ProjectImage, 0, len(v.Items)), MemberImageChoice: v.MemberImageChoice, CanChoose: v.CanChoose,
+		StandardImageChoice: v.StandardImageChoice, CanChooseStandard: v.CanChooseStandard,
 		ProjectDefaultCustomImageId: optString(v.ProjectDefault), TenantDefaultCustomImageId: optString(v.TenantDefault),
 	}
 	out.EffectiveDefault.CustomImageId = optString(v.EffectiveDefault)

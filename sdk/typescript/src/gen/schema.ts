@@ -1393,7 +1393,8 @@ export interface paths {
      * 项目可选的镜像
      * @description 项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
      *     本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
-     *     （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+     *     （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择；`can_choose_standard`
+     *     表示能否显式选择平台标准镜像（`createInstance` 的 `use_standard_image`）。
      *     错误码：`NOT_FOUND`（项目不可见）。
      */
     get: operations["listProjectImages"];
@@ -2302,14 +2303,19 @@ export interface paths {
      * @description 自定义镜像的租户策略（plan-custom-images.md 3.1、6.1）：项目自用镜像的修订是否需要租户管理员审批；漏洞扫描的阻断阈值
      *     （新增层中达到该严重级别的漏洞阻断，`NONE` 表示不阻断）、是否连没有修复版本的漏洞也阻断、是否允许租户管理员豁免。
      *     `effective` 是叠加平台下限（`platform_floor`，超级管理员设置，租户不能放宽）后实际执行的扫描策略。租户管理员可读写，
-     *     项目管理员可读。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     *     项目管理员可读。镜像开关（2026-10-24）：待审批修订能否先构建、疑似密钥检测范围、在线验证频率、租户公用镜像是否必须
+     *     验证、Runtime 被拉黑时的处理与等待时长、`:upgrade` 时镜像未就绪的处理、修订发布的生效方式；`effective_switches` 是叠加
+     *     平台限制（`switch_floor`）后实际执行的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
      */
     get: operations["getTenantImagePolicy"];
     /**
      * 设置租户镜像策略
      * @description 租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
      *     `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-     *     完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     *     完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+     *     平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+     *     在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     put: operations["setTenantImagePolicy"];
     post?: never;
@@ -3105,6 +3111,9 @@ export interface paths {
      *     （`details.reason=member_image_choice_disabled`）；镜像不可选时 `INVALID_ARGUMENT`（`details.reason`）；指定的机器不能
      *     运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的 `capabilities.custom_image`）。
      *     沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+     *     `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+     *     同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+     *     与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
      */
     post: operations["createInstance"];
     delete?: never;
@@ -3314,6 +3323,9 @@ export interface paths {
      *     目标版本上必须有可用构建，否则 `IMAGE_NOT_READY`（`details.build_status`）；项目不允许成员选择镜像时换到其他镜像返回
      *     `PERMISSION_DENIED`；实例所在的机器不能运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`）。
      *     沙箱目标上已创建的沙箱不随版本或镜像变更重建：新的版本与镜像在沙箱重新创建（`:rebuild`）后才实际运行。
+     *     租户镜像策略 `upgrade_when_image_not_ready=wait`（第 76 项）时，镜像在目标版本上没有可用构建不返回 `IMAGE_NOT_READY`：版本与
+     *     镜像记为待生效、按需排队构建（不计构建分钟），返回 `200` 且 `waiting_image=true`（运行中的实例不重启）；构建就绪后在下次
+     *     启动时生效。
      *     错误码：`NOT_FOUND`（实例、版本或镜像）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布、镜像不可选）、`INVALID_STATE`
      *     （已是该版本与镜像、当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`、`IMAGE_NOT_READY`。
      */
@@ -5711,12 +5723,16 @@ export interface paths {
      * @description 超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
      *     是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
      *     阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+     *     镜像开关（2026-10-24）：在线验证频率下限、租户能否在 Runtime 被拉黑时保留原版本及等待上限、超级管理员在租户视图中的
+     *     权限、仓库令牌的逐次审计、构建服务开启后补发 K8s 凭据告警通知、节点侧镜像回收阈值；旧数据中没有的项取默认值。
      *     错误码：`PERMISSION_DENIED`。
      */
     get: operations["getImageBuildSettings"];
     /**
      * 修改镜像构建设置
-     * @description 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     * @description 超级管理员，整体替换；限额必须为正，整次构建不短于构建步骤。镜像开关（`verification_min_mode` 到 `node_image_gc`）可以省略，
+     *     省略的项保持当前值。修改写审计；节点回收阈值在 30 秒内下发到在线的 Docker / SSH 节点。下限提高后，已保存的租户策略中
+     *     更宽松的项在执行时按下限处理。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
      */
     put: operations["updateImageBuildSettings"];
     post?: never;
@@ -6314,10 +6330,11 @@ export interface paths {
      * 构建自定义镜像
      * @description 为指定修订（缺省为已发布修订，没有时为最新修订）与 Runtime 版本（缺省为平台默认版本，必须是已发布版本）排队一次构建，
      *     返回 `202` 与排队中的构建。构建在构建机上按租户并发上限（默认 1）依次执行，进度见构建详情与日志；本月构建分钟配额
-     *     （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
+     *     （`image_build_minutes`）用尽时返回 `QUOTA_EXCEEDED`。被驳回的修订不能构建（`INVALID_STATE`）；租户策略
+     *     `build_before_approval=false` 时待审批的修订不能构建（`IMAGE_APPROVAL_REQUIRED`，`details.reason=build_before_approval_disabled`）；同一修订、Runtime 版本与架构已有进行中的构建时返回
      *     `CONFLICT`（`details.build_id`）。部署未开启镜像构建（`image_build.enabled`，默认关闭）时返回 `BUILD_SERVICE_UNAVAILABLE`。
      *     权限同创建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、
-     *     `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`。
+     *     `QUOTA_EXCEEDED`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
      */
     post: operations["buildCustomImage"];
     delete?: never;
@@ -6347,7 +6364,8 @@ export interface paths {
      *     （或已豁免）与在线验证（或不需要验证）——没有时，最近一次构建被扫描策略拒绝返回 `IMAGE_SCAN_BLOCKED`（`details.build_id`），
      *     否则返回 `IMAGE_NOT_READY`（`details.build_status` 为最近一次构建的状态，没有构建时为空）。权限同修改镜像（项目自用镜像的
      *     项目管理员可以发布已批准的修订）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`IMAGE_APPROVAL_REQUIRED`、
-     *     `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。
+     *     `IMAGE_NOT_READY`、`IMAGE_SCAN_BLOCKED`。使用该镜像的实例记为待生效：`rollout`（缺省为租户策略 `revision_rollout`）为
+     *     `on_next_start` 时下次启动生效，`when_idle` 时运行中的实例在构建就绪且空闲后由平台重启生效（固定的实例除外）。
      */
     post: operations["publishCustomImage"];
     delete?: never;
@@ -6646,8 +6664,9 @@ export interface paths {
      * @description 用构建机上当前的漏洞库重新扫描已推送的产物（不重建），返回 `202` 与新的构建记录（`trigger = rescan`，`source_build_id` 指向
      *     源构建，产物相同）。新记录按当前策略判定，通过后与普通构建一样成功；在线验证沿用修订已有的结果。适用于扫描失败（漏洞库不可用）
      *     或被阻断的构建，以及已成功的构建。产物尚未推送或已回收的构建返回 `INVALID_STATE`；同一修订、Runtime 版本与架构已有进行中的
-     *     构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
-     *     `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`。
+     *     构建时返回 `CONFLICT`。不计入构建分钟配额。权限同构建列表。租户策略 `build_before_approval=false` 时待审批修订的构建
+     *     不能重新扫描（`IMAGE_APPROVAL_REQUIRED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、
+     *     `CONFLICT`、`BUILD_SERVICE_UNAVAILABLE`、`IMAGE_APPROVAL_REQUIRED`。
      */
     post: operations["rescanCustomImageBuild"];
     delete?: never;
@@ -7382,6 +7401,8 @@ export interface components {
       default_custom_image_id?: string;
       /** @description 项目成员能否在创建实例与 `:upgrade` 时选择镜像（项目管理员与租户管理员总是可以） */
       member_image_choice?: boolean;
+      /** @description 项目或租户设置了默认镜像时，项目成员能否在创建实例时显式选择平台标准镜像（默认 false，第 77 项） */
+      standard_image_choice?: boolean;
     };
     ProjectUpdate: {
       name?: string;
@@ -7393,6 +7414,8 @@ export interface components {
       default_custom_image_id?: string | null;
       /** @description 是否允许项目成员选择镜像 */
       member_image_choice?: boolean;
+      /** @description 是否允许项目成员在创建实例时显式选择平台标准镜像（第 77 项） */
+      standard_image_choice?: boolean;
     };
     ProjectList: {
       items: components["schemas"]["Project"][];
@@ -8797,6 +8820,8 @@ export interface components {
     PendingInstanceImage: {
       /** @description 目标自定义镜像；null 表示换回平台标准镜像 */
       custom_image_id: string | null;
+      /** @description 修订以 `when_idle` 发布（第 78 项）：运行中的实例在构建就绪且空闲时由平台重启生效；省略表示下次启动时生效 */
+      when_idle?: boolean;
     };
     /**
      * @description 最近一次镜像警告（与事件流中的 `instance.warning` 相同，保存在实例上，离线的客户端也能看到）；没有时省略。目前只有
@@ -8950,6 +8975,11 @@ export interface components {
        *     都没有（或已不可选）时使用平台标准镜像（plan-custom-images.md 3.2）。
        */
       custom_image_id?: string;
+      /**
+       * @description 显式选择平台标准镜像、不使用项目 / 租户默认镜像（第 77 项）：项目成员要求项目开启 `standard_image_choice`（与
+       *     `member_image_choice`）；不能与 `custom_image_id` 同时给出
+       */
+      use_standard_image?: boolean;
       /** @description 绑定的密钥（规则同 `setInstanceSecretBindings`） */
       secret_ids?: string[];
     };
@@ -9443,6 +9473,8 @@ export interface components {
     UpgradeInstanceResponse: {
       instance: components["schemas"]["Instance"];
       operation?: components["schemas"]["Operation"];
+      /** @description 镜像在目标版本上的构建尚未就绪，变更已记为待生效（租户策略 `upgrade_when_image_not_ready=wait`） */
+      waiting_image?: boolean;
     };
     DeleteTenantRequest: {
       /** @description 租户的 slug，用于确认 */
@@ -10860,6 +10892,11 @@ export interface components {
     };
     PublishCustomImageRequest: {
       revision: number;
+      /**
+       * @description 使用该镜像的实例换到新构建的方式（省略时取租户镜像策略 `revision_rollout`，第 78 项）
+       * @enum {string}
+       */
+      rollout?: "on_next_start" | "when_idle";
     };
     WaiveCustomImageBuildScanRequest: {
       reason: string;
@@ -10927,6 +10964,43 @@ export interface components {
       scan_block_unfixed: boolean;
       /** @description 允许租户管理员带原因豁免扫描阻断（默认 true） */
       allow_scan_waiver: boolean;
+      /** @description 待审批的项目自用镜像修订能否先构建（默认 true，供审批人查看构建与扫描结果；false 时批准后才能构建，第 50 项） */
+      build_before_approval?: boolean;
+      /**
+       * @description 规范中疑似密钥检测的范围（默认 `files_env_run`：文件内容、环境变量值与构建命令；`files_only` 只检测文件内容，第 52 项）
+       * @enum {string}
+       */
+      secret_scan_scope?: "files_env_run" | "files_only";
+      /**
+       * @description 在线验证的频率（默认 `first_build_per_revision`：每个修订的首个构建；`every_build` 包括自动重建与重新扫描；`never`
+       *     不做在线验证，第 42 项）。不能比平台下限 `verification_min_mode` 宽松。
+       * @enum {string}
+       */
+      verification_mode?: "first_build_per_revision" | "every_build" | "never";
+      /**
+       * @description 租户公用镜像没有设置验证项目时是否拒绝需要在线验证的构建（默认 false：跳过在线验证；true 时构建以
+       *     `VERIFICATION_NOT_CONFIGURED` 被拒绝，修订不能发布，第 65 项）
+       */
+      require_tenant_image_verification?: boolean;
+      /**
+       * @description Runtime 被拉黑而自定义镜像在推荐版本上没有可用构建时（默认 `fallback`：回退到推荐版本的标准镜像；`stay` 保留在被拉黑
+       *     的版本上直到镜像修好，只有平台允许时可选，第 41 项）
+       * @enum {string}
+       */
+      blocked_runtime_action?: "fallback" | "stay";
+      /** @description 回退前等待推荐版本构建就绪的小时数（默认 24，不超过平台上限 `blocked_runtime_max_grace_hours`；构建失败时立即回退） */
+      blocked_runtime_grace_hours?: number;
+      /**
+       * @description `:upgrade` 时镜像在目标版本上没有可用构建（默认 `error`：返回 `IMAGE_NOT_READY`；`wait` 记为待生效并排队构建，构建就绪
+       *     后在下次启动时生效，第 76 项）
+       * @enum {string}
+       */
+      upgrade_when_image_not_ready?: "error" | "wait";
+      /**
+       * @description 发布新修订后使用该镜像的实例何时换到新构建（默认 `on_next_start`；`when_idle` 运行中的实例空闲时重启生效，第 78 项）
+       * @enum {string}
+       */
+      revision_rollout?: "on_next_start" | "when_idle";
     };
     TenantImagePolicyView: {
       require_project_approval: boolean;
@@ -10936,6 +11010,36 @@ export interface components {
       allow_scan_waiver: boolean;
       effective: components["schemas"]["ScanPolicy"];
       platform_floor: components["schemas"]["ScanPolicy"];
+      build_before_approval: boolean;
+      /** @enum {string} */
+      secret_scan_scope: "files_env_run" | "files_only";
+      /** @enum {string} */
+      verification_mode: "first_build_per_revision" | "every_build" | "never";
+      require_tenant_image_verification: boolean;
+      /** @enum {string} */
+      blocked_runtime_action: "fallback" | "stay";
+      blocked_runtime_grace_hours: number;
+      /** @enum {string} */
+      upgrade_when_image_not_ready: "error" | "wait";
+      /** @enum {string} */
+      revision_rollout: "on_next_start" | "when_idle";
+      effective_switches: components["schemas"]["ImagePolicySwitches"];
+      switch_floor: components["schemas"]["ImagePolicySwitchFloor"];
+    };
+    /** @description 叠加平台下限后实际执行的在线验证频率与拉黑处理 */
+    ImagePolicySwitches: {
+      /** @enum {string} */
+      verification_mode: "first_build_per_revision" | "every_build" | "never";
+      /** @enum {string} */
+      blocked_runtime_action: "fallback" | "stay";
+      blocked_runtime_grace_hours: number;
+    };
+    /** @description 平台对租户镜像开关的限制（超级管理员在镜像构建设置中设置） */
+    ImagePolicySwitchFloor: {
+      /** @enum {string} */
+      verification_min_mode: "first_build_per_revision" | "every_build" | "never";
+      allow_blocked_runtime_stay: boolean;
+      blocked_runtime_max_grace_hours: number;
     };
     /** @description 跨租户构建队列中的一项（只含元数据） */
     PlatformImageBuild: {
@@ -11065,6 +11169,37 @@ export interface components {
       scan_min_block_severity: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
       /** @description 平台下限：为 true 时所有租户都阻断没有修复版本的漏洞 */
       scan_block_unfixed: boolean;
+      /**
+       * @description 平台下限：租户在线验证频率不能比它宽松（默认 `first_build_per_revision`；`never` 允许租户关闭在线验证）
+       * @enum {string}
+       */
+      verification_min_mode?: "first_build_per_revision" | "every_build" | "never";
+      /** @description 平台下限：是否允许租户选择 Runtime 被拉黑时保留原版本（`stay`，默认 false） */
+      allow_blocked_runtime_stay?: boolean;
+      /** @description 平台下限：租户回退等待时长的上限（小时，默认 24） */
+      blocked_runtime_max_grace_hours?: number;
+      /**
+       * @description 超级管理员在租户视图中对自定义镜像的权限（默认 `full`：与租户管理员相同；`read_only` 时服务端拒绝其自定义镜像与租户镜像
+       *     策略的写操作，本身是该租户管理员的超级管理员不受影响，第 64 项）
+       * @enum {string}
+       */
+      super_admin_tenant_image_access?: "full" | "read_only";
+      /** @description 是否逐次审计平台仓库令牌的签发（默认 false：只写 Debug 日志，第 57 项） */
+      audit_registry_tokens?: boolean;
+      /** @description 构建服务从关闭变为开启时，对已存在的 K8s 凭据告警 `custom_image_pull_secret` 补发一次通知（默认 false，第 88 项） */
+      notify_existing_k8s_warnings?: boolean;
+      node_image_gc?: components["schemas"]["NodeImageGCSettings"];
+    };
+    /** @description 节点侧镜像回收阈值（第 78 项），经隧道下发到 Docker / SSH 节点，下一轮回收（每小时）生效 */
+    NodeImageGCSettings: {
+      /** @description Docker 节点：最近使用后至少保留的分钟数（默认 60） */
+      min_idle_minutes: number;
+      /** @description Docker 节点：未使用超过该小时数的租户镜像删除（默认 168） */
+      max_idle_hours: number;
+      /** @description Docker 节点：未使用的租户镜像合计上限（GiB，默认 20；超过时按最近使用时间从旧到新删除） */
+      max_cache_gib: number;
+      /** @description SSH 节点：展平 rootfs 不再被任何实例引用后保留的小时数（默认 24） */
+      rootfs_unreferenced_hours: number;
     };
     RegistryToken: {
       /** @description 仓库令牌（JWT） */
@@ -11102,6 +11237,10 @@ export interface components {
       };
       member_image_choice: boolean;
       can_choose: boolean;
+      /** @description 项目是否允许成员显式选择平台标准镜像（第 77 项） */
+      standard_image_choice: boolean;
+      /** @description 调用者能否在创建实例时显式选择平台标准镜像（`use_standard_image`） */
+      can_choose_standard: boolean;
     };
     CustomImage: {
       id: string;
@@ -14177,7 +14316,9 @@ export interface operations {
            *         "source": "project_default"
            *       },
            *       "member_image_choice": true,
-           *       "can_choose": true
+           *       "can_choose": true,
+           *       "standard_image_choice": false,
+           *       "can_choose_standard": false
            *     }
            */
           "application/json": components["schemas"]["ProjectImageList"];
@@ -16374,6 +16515,24 @@ export interface operations {
            *         "block_severity": "CRITICAL",
            *         "block_unfixed": false,
            *         "allow_waiver": true
+           *       },
+           *       "build_before_approval": true,
+           *       "secret_scan_scope": "files_env_run",
+           *       "verification_mode": "first_build_per_revision",
+           *       "require_tenant_image_verification": false,
+           *       "blocked_runtime_action": "fallback",
+           *       "blocked_runtime_grace_hours": 24,
+           *       "upgrade_when_image_not_ready": "error",
+           *       "revision_rollout": "on_next_start",
+           *       "effective_switches": {
+           *         "verification_mode": "first_build_per_revision",
+           *         "blocked_runtime_action": "fallback",
+           *         "blocked_runtime_grace_hours": 24
+           *       },
+           *       "switch_floor": {
+           *         "verification_min_mode": "first_build_per_revision",
+           *         "allow_blocked_runtime_stay": false,
+           *         "blocked_runtime_max_grace_hours": 24
            *       }
            *     }
            */
@@ -16405,7 +16564,15 @@ export interface operations {
          *       "require_project_approval": true,
          *       "scan_block_severity": "HIGH",
          *       "scan_block_unfixed": false,
-         *       "allow_scan_waiver": true
+         *       "allow_scan_waiver": true,
+         *       "build_before_approval": true,
+         *       "secret_scan_scope": "files_env_run",
+         *       "verification_mode": "first_build_per_revision",
+         *       "require_tenant_image_verification": false,
+         *       "blocked_runtime_action": "fallback",
+         *       "blocked_runtime_grace_hours": 24,
+         *       "upgrade_when_image_not_ready": "error",
+         *       "revision_rollout": "on_next_start"
          *     }
          */
         "application/json": components["schemas"]["TenantImagePolicy"];
@@ -16433,6 +16600,24 @@ export interface operations {
            *         "block_severity": "CRITICAL",
            *         "block_unfixed": false,
            *         "allow_waiver": true
+           *       },
+           *       "build_before_approval": true,
+           *       "secret_scan_scope": "files_env_run",
+           *       "verification_mode": "first_build_per_revision",
+           *       "require_tenant_image_verification": false,
+           *       "blocked_runtime_action": "fallback",
+           *       "blocked_runtime_grace_hours": 24,
+           *       "upgrade_when_image_not_ready": "error",
+           *       "revision_rollout": "on_next_start",
+           *       "effective_switches": {
+           *         "verification_mode": "first_build_per_revision",
+           *         "blocked_runtime_action": "fallback",
+           *         "blocked_runtime_grace_hours": 24
+           *       },
+           *       "switch_floor": {
+           *         "verification_min_mode": "first_build_per_revision",
+           *         "allow_blocked_runtime_stay": false,
+           *         "blocked_runtime_max_grace_hours": 24
            *       }
            *     }
            */
@@ -24657,7 +24842,19 @@ export interface operations {
            *       ],
            *       "allow_scan_waiver": true,
            *       "scan_min_block_severity": "CRITICAL",
-           *       "scan_block_unfixed": false
+           *       "scan_block_unfixed": false,
+           *       "verification_min_mode": "first_build_per_revision",
+           *       "allow_blocked_runtime_stay": false,
+           *       "blocked_runtime_max_grace_hours": 24,
+           *       "super_admin_tenant_image_access": "full",
+           *       "audit_registry_tokens": false,
+           *       "notify_existing_k8s_warnings": false,
+           *       "node_image_gc": {
+           *         "min_idle_minutes": 60,
+           *         "max_idle_hours": 168,
+           *         "max_cache_gib": 20,
+           *         "rootfs_unreferenced_hours": 24
+           *       }
            *     }
            */
           "application/json": components["schemas"]["ImageBuildSettings"];
@@ -24695,7 +24892,19 @@ export interface operations {
          *       ],
          *       "allow_scan_waiver": true,
          *       "scan_min_block_severity": "CRITICAL",
-         *       "scan_block_unfixed": false
+         *       "scan_block_unfixed": false,
+         *       "verification_min_mode": "first_build_per_revision",
+         *       "allow_blocked_runtime_stay": false,
+         *       "blocked_runtime_max_grace_hours": 24,
+         *       "super_admin_tenant_image_access": "full",
+         *       "audit_registry_tokens": false,
+         *       "notify_existing_k8s_warnings": false,
+         *       "node_image_gc": {
+         *         "min_idle_minutes": 60,
+         *         "max_idle_hours": 168,
+         *         "max_cache_gib": 20,
+         *         "rootfs_unreferenced_hours": 24
+         *       }
          *     }
          */
         "application/json": components["schemas"]["ImageBuildSettings"];
@@ -24724,7 +24933,19 @@ export interface operations {
            *       ],
            *       "allow_scan_waiver": true,
            *       "scan_min_block_severity": "CRITICAL",
-           *       "scan_block_unfixed": false
+           *       "scan_block_unfixed": false,
+           *       "verification_min_mode": "first_build_per_revision",
+           *       "allow_blocked_runtime_stay": false,
+           *       "blocked_runtime_max_grace_hours": 24,
+           *       "super_admin_tenant_image_access": "full",
+           *       "audit_registry_tokens": false,
+           *       "notify_existing_k8s_warnings": false,
+           *       "node_image_gc": {
+           *         "min_idle_minutes": 60,
+           *         "max_idle_hours": 168,
+           *         "max_cache_gib": 20,
+           *         "rootfs_unreferenced_hours": 24
+           *       }
            *     }
            */
           "application/json": components["schemas"]["ImageBuildSettings"];
@@ -26246,7 +26467,8 @@ export interface operations {
       content: {
         /**
          * @example {
-         *       "revision": 2
+         *       "revision": 2,
+         *       "rollout": "when_idle"
          *     }
          */
         "application/json": components["schemas"]["PublishCustomImageRequest"];

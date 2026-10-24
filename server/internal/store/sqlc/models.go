@@ -999,16 +999,17 @@ type Plan struct {
 }
 
 type PlatformSetting struct {
-	ID              string
-	Branding        []byte
-	DefaultLocale   string
-	DefaultTimezone string
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	Verification    []byte
-	ImageBuild      []byte
-	Relay           []byte
-	SecretEnv       []byte
+	ID                  string
+	Branding            []byte
+	DefaultLocale       string
+	DefaultTimezone     string
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	Verification        []byte
+	ImageBuild          []byte
+	Relay               []byte
+	SecretEnv           []byte
+	ImageBuildServiceOn bool
 }
 
 type Project struct {
@@ -1025,6 +1026,7 @@ type Project struct {
 	UpdatedAt              pgtype.Timestamptz
 	DefaultCustomImageID   pgtype.Text
 	MemberImageChoice      bool
+	StandardImageChoice    bool
 }
 
 type ProjectMember struct {
@@ -1375,6 +1377,7 @@ type TargetNode struct {
 	FirewallSequence   int64
 	FirewallStatus     string
 	Cluster            []byte
+	NodeSettingsHash   string
 }
 
 type TargetPoolGrant struct {

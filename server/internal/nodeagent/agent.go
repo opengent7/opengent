@@ -75,6 +75,9 @@ type Agent struct {
 	// 与实例策略合并后写入代理的策略文件（受 egressMu 保护）。
 	builds      *buildRunner
 	buildEgress map[string]buildEgressEntry
+
+	// imageGC 应用控制面下发的节点镜像回收阈值（第 78 项）；为空时忽略。
+	imageGC func(ImageGCPolicy)
 }
 
 // EnsureGate 把防火墙检查、容器启动与故障隔离串行化。镜像拉取和容器创建不持有安全门，
@@ -232,6 +235,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), time.Minute)
 		defer cancel()
 		a.applyEgress(ctx, m.EgressPolicy)
+		return
+	case *tunnelv1.ControlMessage_NodeSettings:
+		a.applyNodeSettings(m.NodeSettings)
 		return
 	default:
 		a.logger.Warn("ignoring unknown control message", "type", typeName(msg))

@@ -22,6 +22,8 @@ type ConfirmDialogProps = {
   description: ReactNode;
   /** Inline feedback outside the description's paragraph, for retryable failures. */
   error?: ReactNode;
+  /** 确认前的附加选项（放在描述之后）。 */
+  children?: ReactNode;
   confirmLabel: string;
   /** 破坏性操作用 destructive。 */
   destructive?: boolean;
@@ -37,6 +39,7 @@ export function ConfirmDialog({
   title,
   description,
   error,
+  children,
   confirmLabel,
   destructive,
   typeToConfirm,
@@ -70,6 +73,7 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {children}
         {error}
         {typeToConfirm !== undefined ? (
           <Field>

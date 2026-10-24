@@ -133,6 +133,10 @@ def sync_detailed(
     运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的
     `capabilities.custom_image`）。
     沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+    `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+    同时开启 `member_image_choice` 与 `standard_image_choice`，否则
+    `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+    与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -184,6 +188,10 @@ def sync(
     运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的
     `capabilities.custom_image`）。
     沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+    `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+    同时开启 `member_image_choice` 与 `standard_image_choice`，否则
+    `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+    与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -230,6 +238,10 @@ async def asyncio_detailed(
     运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的
     `capabilities.custom_image`）。
     沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+    `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+    同时开启 `member_image_choice` 与 `standard_image_choice`，否则
+    `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+    与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -281,6 +293,10 @@ async def asyncio(
     运行自定义镜像时 `INVALID_ARGUMENT`（`details.reason=custom_image_unsupported`；沙箱目标按驱动的
     `capabilities.custom_image`）。
     沙箱目标在创建沙箱前为镜像准备镜像副本 / snapshot / 模板，失败时实例以 `IMAGE_PREPARE_FAILED` 失败（`status_message` 带原因）。
+    `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
+    同时开启 `member_image_choice` 与 `standard_image_choice`，否则
+    `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
+    与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.

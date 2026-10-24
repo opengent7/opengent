@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -206,8 +207,9 @@ type Provider struct {
 	// net.ipv6.* sysctl，Docker 设置它们会让容器创建失败；内核没有 IPv6 也就不存在 IPv6 绕行。
 	kernelWithoutIPv6 bool
 	// imageUse 与 imagePolicy 用于租户镜像的 LRU 回收（自定义镜像 CI5，image_cache.go）。
-	imageUse    imageUse
-	imagePolicy ImageCachePolicy
+	imageUse imageUse
+	// imagePolicy 可由控制面下发的节点设置随时替换（第 78 项），与回收并发读取。
+	imagePolicy atomic.Pointer[ImageCachePolicy]
 	// imageFilter 进一步限定回收的镜像（测试只回收自己创建的镜像）。
 	imageFilter func(refs []string) bool
 }

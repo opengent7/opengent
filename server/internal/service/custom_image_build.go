@@ -638,7 +638,7 @@ func (s *CustomImageService) CancelBuild(ctx context.Context, buildID string) (C
 		notify string
 	)
 	now := s.now()
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
+	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		b, err := s.loadManagedBuild(ctx, q, a, buildID)
 		if err != nil {
 			return err

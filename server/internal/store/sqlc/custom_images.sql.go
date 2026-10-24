@@ -1895,7 +1895,8 @@ func (q *Queries) ListResolvableImageBuilds(ctx context.Context, arg ListResolva
 }
 
 const listTenantImageDefaults = `-- name: ListTenantImageDefaults :one
-SELECT t.default_custom_image_id AS tenant_default, p.default_custom_image_id AS project_default, p.member_image_choice
+SELECT t.default_custom_image_id AS tenant_default, p.default_custom_image_id AS project_default, p.member_image_choice,
+       p.standard_image_choice
 FROM tenants t JOIN projects p ON p.tenant_id = t.id
 WHERE t.id = $1 AND p.id = $2
 `
@@ -1906,16 +1907,22 @@ type ListTenantImageDefaultsParams struct {
 }
 
 type ListTenantImageDefaultsRow struct {
-	TenantDefault     pgtype.Text
-	ProjectDefault    pgtype.Text
-	MemberImageChoice bool
+	TenantDefault       pgtype.Text
+	ProjectDefault      pgtype.Text
+	MemberImageChoice   bool
+	StandardImageChoice bool
 }
 
-// 租户默认镜像与项目的默认镜像、成员是否可选（创建实例时解析）。
+// 租户默认镜像与项目的默认镜像、成员是否可选、成员能否显式选择标准镜像（创建实例时解析）。
 func (q *Queries) ListTenantImageDefaults(ctx context.Context, arg ListTenantImageDefaultsParams) (ListTenantImageDefaultsRow, error) {
 	row := q.db.QueryRow(ctx, listTenantImageDefaults, arg.TenantID, arg.ProjectID)
 	var i ListTenantImageDefaultsRow
-	err := row.Scan(&i.TenantDefault, &i.ProjectDefault, &i.MemberImageChoice)
+	err := row.Scan(
+		&i.TenantDefault,
+		&i.ProjectDefault,
+		&i.MemberImageChoice,
+		&i.StandardImageChoice,
+	)
 	return i, err
 }
 
@@ -2021,6 +2028,90 @@ func (q *Queries) ListUntaggedImageBuilds(ctx context.Context, maxRows int32) ([
 	return items, nil
 }
 
+const listWhenIdleImageInstances = `-- name: ListWhenIdleImageInstances :many
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at FROM agent_instances i
+WHERE (i.tenant_id = $1 OR app_platform_scope()) AND i.state = 'running'
+  AND i.pending_image IS NOT NULL AND (i.pending_image ->> 'when_idle')::boolean IS TRUE
+  AND i.id > $2 ORDER BY i.id LIMIT $3
+`
+
+type ListWhenIdleImageInstancesParams struct {
+	TenantID string
+	AfterID  string
+	MaxRows  int32
+}
+
+// 平台作用域：带 when_idle 待生效镜像变更的运行中实例（修订发布的 when_idle，第 78 项），按 ID 分页。
+func (q *Queries) ListWhenIdleImageInstances(ctx context.Context, arg ListWhenIdleImageInstancesParams) ([]AgentInstance, error) {
+	rows, err := q.db.Query(ctx, listWhenIdleImageInstances, arg.TenantID, arg.AfterID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentInstance{}
+	for rows.Next() {
+		var i AgentInstance
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.State,
+			&i.DesiredState,
+			&i.TargetID,
+			&i.NodeID,
+			&i.InstanceClass,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.DiskBytes,
+			&i.RuntimeVersionID,
+			&i.Image,
+			&i.SandboxRuntime,
+			&i.ActualState,
+			&i.ActualDetail,
+			&i.StatusReason,
+			&i.StatusMessage,
+			&i.DeleteAfter,
+			&i.Pinned,
+			&i.LastActiveAt,
+			&i.StateChangedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SandboxLevel,
+			&i.KeepAwakeUntil,
+			&i.SessionRevokeVersion,
+			&i.ActualStateChangedAt,
+			&i.NodeRecoveryAttempts,
+			&i.NodeRecoveryNotBefore,
+			&i.TunnelCertSerial,
+			&i.SnapshotKey,
+			&i.ReclaimNoticeRef,
+			&i.ReclaimNoticeDay,
+			&i.ReclaimNoticeAt,
+			&i.ArchiveSnapshotID,
+			&i.ArchiveExpiresAt,
+			&i.PendingRuntimeVersionID,
+			&i.NextScheduledRunAt,
+			&i.DataGeneration,
+			&i.CustomImageID,
+			&i.CustomImageBuildID,
+			&i.PendingImage,
+			&i.PlatformEntry,
+			&i.ImageWarning,
+			&i.SessionDeadline,
+			&i.SessionCheckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markImageBuildFailureNotified = `-- name: MarkImageBuildFailureNotified :execrows
 UPDATE custom_image_builds SET failure_notified_at = now()
 WHERE tenant_id = $1 AND id = $2 AND failure_notified_at IS NULL
@@ -2040,21 +2131,26 @@ func (q *Queries) MarkImageBuildFailureNotified(ctx context.Context, arg MarkIma
 }
 
 const markImageInstancesForRevision = `-- name: MarkImageInstancesForRevision :execrows
-UPDATE agent_instances i SET pending_image = jsonb_build_object('custom_image_id', i.custom_image_id), updated_at = now()
-WHERE i.tenant_id = $1 AND i.custom_image_id = $2 AND i.pending_image IS NULL
+UPDATE agent_instances i
+SET pending_image = jsonb_build_object('custom_image_id', i.custom_image_id)
+                    || CASE WHEN $1::boolean THEN '{"when_idle": true}'::jsonb ELSE '{}'::jsonb END,
+    updated_at = now()
+WHERE i.tenant_id = $2 AND i.custom_image_id = $3 AND i.pending_image IS NULL
   AND i.state <> 'purged'
   AND NOT EXISTS (SELECT 1 FROM runtime_verifications v WHERE v.tenant_id = i.tenant_id AND v.instance_id = i.id)
 `
 
 type MarkImageInstancesForRevisionParams struct {
+	WhenIdle      bool
 	TenantID      string
 	CustomImageID pgtype.Text
 }
 
-// 修订发布后，使用该镜像的实例在下次启动时换到新修订的构建（plan 3.3"修订变更"，on-next-start）。已有待生效镜像变更的
-// 实例与镜像验证实例不变。
+// 修订发布后，使用该镜像的实例在下次启动时换到新修订的构建（plan 3.3"修订变更"，on-next-start）；when_idle 为真时（第 78 项）
+// 待生效标记带 when_idle，运行中的实例在构建就绪且空闲时由发布计划的周期任务重启生效。已有待生效镜像变更的实例与镜像验证
+// 实例不变。
 func (q *Queries) MarkImageInstancesForRevision(ctx context.Context, arg MarkImageInstancesForRevisionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markImageInstancesForRevision, arg.TenantID, arg.CustomImageID)
+	result, err := q.db.Exec(ctx, markImageInstancesForRevision, arg.WhenIdle, arg.TenantID, arg.CustomImageID)
 	if err != nil {
 		return 0, err
 	}
@@ -2558,25 +2654,28 @@ UPDATE projects
 SET default_custom_image_id = CASE WHEN $1::boolean THEN $2::text
                                    ELSE default_custom_image_id END,
     member_image_choice = coalesce($3, member_image_choice),
+    standard_image_choice = coalesce($4, standard_image_choice),
     updated_at = now()
-WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice
+WHERE tenant_id = $5 AND id = $6
+RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice
 `
 
 type SetProjectImageSettingsParams struct {
 	SetDefault           bool
 	DefaultCustomImageID pgtype.Text
 	MemberImageChoice    pgtype.Bool
+	StandardImageChoice  pgtype.Bool
 	TenantID             string
 	ID                   string
 }
 
-// 项目默认镜像与是否允许成员选择（set_default 为假时不改默认镜像）。
+// 项目默认镜像、是否允许成员选择与选择标准镜像（set_default 为假时不改默认镜像）。
 func (q *Queries) SetProjectImageSettings(ctx context.Context, arg SetProjectImageSettingsParams) (Project, error) {
 	row := q.db.QueryRow(ctx, setProjectImageSettings,
 		arg.SetDefault,
 		arg.DefaultCustomImageID,
 		arg.MemberImageChoice,
+		arg.StandardImageChoice,
 		arg.TenantID,
 		arg.ID,
 	)
@@ -2595,6 +2694,7 @@ func (q *Queries) SetProjectImageSettings(ctx context.Context, arg SetProjectIma
 		&i.UpdatedAt,
 		&i.DefaultCustomImageID,
 		&i.MemberImageChoice,
+		&i.StandardImageChoice,
 	)
 	return i, err
 }

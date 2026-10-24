@@ -16,6 +16,7 @@ import type {
 } from "~/features/custom-images/api";
 import { BuildScanTab } from "~/features/custom-images/components/BuildScanTab";
 import type { FindingSearch } from "~/features/custom-images/search";
+import { DEFAULT_IMAGE_SWITCHES } from "~/test/imagePolicy";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn(), navigate: vi.fn() }));
 
@@ -111,6 +112,7 @@ function policy(floor: ScanPolicy = ALLOW, effective: ScanPolicy = ALLOW): Tenan
     allow_scan_waiver: effective.allow_waiver,
     effective,
     platform_floor: floor,
+    ...DEFAULT_IMAGE_SWITCHES,
   };
 }
 

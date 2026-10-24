@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-24（`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
+> 最后核对：2026-10-24（自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -56,7 +56,7 @@
 | `BUILD_SERVICE_UNAVAILABLE` | 503 | 部署没有开启镜像构建服务（`image_build.enabled`） | — |
 | `IMAGE_NOT_READY` | 409 | 发布修订时，修订在已发布的 Runtime 版本上还没有成功的构建（扫描、验证尚未通过或构建失败） | `revision`、`build_status`（最近一次构建的状态，没有构建时为空）、`build_id` |
 | `IMAGE_SCAN_BLOCKED` | 409 | 发布修订时，最近一次构建被漏洞扫描策略阻断（可由租户管理员豁免，或重新扫描） | `revision`、`build_id` |
-| `IMAGE_APPROVAL_REQUIRED` | 409 | 项目自用镜像的修订还没有被租户管理员批准，不能发布 | `revision`、`approval_status` |
+| `IMAGE_APPROVAL_REQUIRED` | 409 | 项目自用镜像的修订还没有被租户管理员批准，不能发布；租户镜像策略关闭"审批前可构建"时也不能构建或重新扫描 | `revision`、`approval_status`、`reason`（`build_before_approval_disabled`） |
 
 ## 实例操作失败原因
 

@@ -106,7 +106,10 @@ def sync_detailed(
 
      租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
     `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-    完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+    完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+    平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+    在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
@@ -147,7 +150,10 @@ def sync(
 
      租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
     `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-    完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+    完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+    平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+    在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
@@ -183,7 +189,10 @@ async def asyncio_detailed(
 
      租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
     `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-    完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+    完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+    平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+    在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.
@@ -224,7 +233,10 @@ async def asyncio(
 
      租户管理员，整体替换。比平台下限宽松的设置（阈值高于下限、下限要求阻断无修复版本的漏洞或禁止豁免时打开对应项）返回
     `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）；平台下限之后被提高时，执行时取两者中更严格的一方。只对之后
-    完成的扫描生效，已判定的构建不变（可重新扫描）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+    完成的扫描生效，已判定的构建不变（可重新扫描）。镜像开关可以省略，省略的项保持当前值；在线验证频率比平台下限宽松、
+    平台不允许时选择 `stay`、等待时长超过平台上限同样返回 `INVALID_ARGUMENT`（`details.field` 与 `details.floor`）。超级管理员
+    在平台设置为 `read_only` 时返回 `PERMISSION_DENIED`（`details.reason=super_admin_read_only`）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         tenant (str):  Example: acme.

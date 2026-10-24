@@ -31,6 +31,8 @@ import {
   type TenantImagePolicy,
   type TenantImagePolicyView,
 } from "~/features/custom-images/api";
+import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
+import { ImageSwitchesFields } from "~/features/custom-images/components/ImageSwitchesFields";
 import { PolicySummary } from "~/features/custom-images/components/PolicySummary";
 import { imageErrorMessage } from "~/features/custom-images/errors";
 import {
@@ -39,6 +41,13 @@ import {
   clampToFloor,
   thresholdAllowed,
 } from "~/features/custom-images/scan";
+import {
+  clampSwitchesToFloor,
+  graceHoursValid,
+  switchesOf,
+  type TenantImageSwitches,
+} from "~/features/custom-images/switches";
+import { useImageReadOnly } from "~/features/custom-images/useImageAccess";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type ImagePolicyCardProps = { tenant: string };
@@ -46,6 +55,7 @@ type ImagePolicyCardProps = { tenant: string };
 /**
  * 租户镜像策略（plan-custom-images.md 3.1、6.1）：项目自用镜像修订是否需要审批、扫描的阻断阈值、是否阻断无修复版本的漏洞、
  * 是否允许豁免。平台下限由超级管理员设置，比下限宽松的选项不可选（服务端同样拒绝），并显示叠加后实际执行的策略。
+ * 镜像开关（"构建与发布"）在 ImageSwitchesFields 中，与扫描策略一起保存。
  */
 export function ImagePolicyCard({ tenant }: ImagePolicyCardProps) {
   const { t } = useTranslation("customImages");
@@ -71,12 +81,15 @@ export function ImagePolicyCard({ tenant }: ImagePolicyCardProps) {
   );
 }
 
-function toPolicy(v: TenantImagePolicyView): TenantImagePolicy {
+type PolicyState = TenantImagePolicy & TenantImageSwitches;
+
+function toPolicy(v: TenantImagePolicyView): PolicyState {
   return {
     require_project_approval: v.require_project_approval,
     scan_block_severity: v.scan_block_severity,
     scan_block_unfixed: v.scan_block_unfixed,
     allow_scan_waiver: v.allow_scan_waiver,
+    ...switchesOf(v),
   };
 }
 
@@ -86,9 +99,13 @@ function PolicyForm({ tenant, view }: PolicyFormProps) {
   const { t } = useTranslation(["customImages", "common", "settings"]);
   const floor = view.platform_floor;
   const saved = toPolicy(view);
-  const [p, setP] = useState(() => clampToFloor(saved, floor));
+  const readOnly = useImageReadOnly();
+  const [p, setP] = useState(() =>
+    clampSwitchesToFloor(clampToFloor(saved, floor), view.switch_floor),
+  );
   const [error, setError] = useState<unknown>(null);
   const dirty = JSON.stringify(p) !== JSON.stringify(saved);
+  const valid = graceHoursValid(p.blocked_runtime_grace_hours, view.switch_floor);
   const save = useApiMutation({
     mutationFn: () => api.tenants.setImagePolicy({ path: { tenant }, body: p }),
     invalidate: [customImageKeys.policy(tenant)],
@@ -99,6 +116,7 @@ function PolicyForm({ tenant, view }: PolicyFormProps) {
     <>
       <CardContent>
         <FieldGroup>
+          <ImageReadOnlyNote />
           {error ? <ErrorAlert error={error} message={imageErrorMessage(error, "policy")} /> : null}
           <Alert>
             <AlertTitle>{t("customImages:imagePolicy.floorTitle")}</AlertTitle>
@@ -115,6 +133,7 @@ function PolicyForm({ tenant, view }: PolicyFormProps) {
             <Switch
               id="image-policy-approval"
               checked={p.require_project_approval}
+              disabled={readOnly}
               onCheckedChange={(c) => setP({ ...p, require_project_approval: c })}
             />
             <FieldContent>
@@ -133,6 +152,7 @@ function PolicyForm({ tenant, view }: PolicyFormProps) {
               size="sm"
               aria-label={t("customImages:imagePolicy.threshold")}
               value={[p.scan_block_severity]}
+              disabled={readOnly}
               onValueChange={(v) =>
                 v[0] && setP({ ...p, scan_block_severity: v[0] as BlockThreshold })
               }
@@ -159,6 +179,7 @@ function PolicyForm({ tenant, view }: PolicyFormProps) {
             help={t("customImages:imagePolicy.unfixedHelp")}
             checked={p.scan_block_unfixed}
             locked={floor.block_unfixed}
+            disabled={readOnly}
             onChange={(c) => setP({ ...p, scan_block_unfixed: c })}
           />
           <FloorSwitch
@@ -167,13 +188,21 @@ function PolicyForm({ tenant, view }: PolicyFormProps) {
             help={t("customImages:imagePolicy.waiverHelp")}
             checked={p.allow_scan_waiver}
             locked={!floor.allow_waiver}
+            disabled={readOnly}
             onChange={(c) => setP({ ...p, allow_scan_waiver: c })}
+          />
+          <ImageSwitchesFields
+            value={p}
+            floor={view.switch_floor}
+            effective={view.effective_switches}
+            disabled={readOnly}
+            onChange={(patch) => setP({ ...p, ...patch })}
           />
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end pt-4">
         <Button
-          disabled={!dirty || save.isPending}
+          disabled={!dirty || !valid || readOnly || save.isPending}
           onClick={() => {
             setError(null);
             save.mutate(undefined, { onError: setError });
@@ -194,14 +223,15 @@ type FloorSwitchProps = {
   checked: boolean;
   /** 平台下限要求当前取值（不能改为更宽松的一方）。 */
   locked: boolean;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
 };
 
-function FloorSwitch({ id, label, help, checked, locked, onChange }: FloorSwitchProps) {
+function FloorSwitch({ id, label, help, checked, locked, disabled, onChange }: FloorSwitchProps) {
   const { t } = useTranslation("customImages");
   return (
-    <Field orientation="horizontal" data-disabled={locked || undefined}>
-      <Switch id={id} checked={checked} disabled={locked} onCheckedChange={onChange} />
+    <Field orientation="horizontal" data-disabled={locked || disabled || undefined}>
+      <Switch id={id} checked={checked} disabled={locked || disabled} onCheckedChange={onChange} />
       <FieldContent>
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         <FieldDescription>

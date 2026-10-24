@@ -257,6 +257,8 @@
     "empty": "No published Runtime versions",
     "pending": "Pending: {version}",
     "nextStart": "Will take effect on next start",
+    "waitingImage": "Takes effect once the image is ready",
+    "waitingImageHelp": "The image has no ready build on the target version yet; a build is queued and the change applies on the next start after it is ready. Running instances are not restarted.",
     "confirmRunning": "Upgrade {name} to Runtime {version} and restart it now?",
     "confirmNextStart": "Upgrade {name} to Runtime {version}? It will take effect on next start."
   },

@@ -638,6 +638,8 @@ type Querier interface {
 	// 节点宿主重启后，恢复控制面仍期望运行、但节点报告已停止且没有进行中操作的实例。
 	// 调用方先用 GetNodeByID 解析租户，再在租户作用域事务中执行本查询。
 	ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRecoveryInstancesParams) ([]AgentInstance, error)
+	// 需要下发节点设置（镜像回收阈值，第 78 项）的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
+	ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error)
 	ListNodesForTargets(ctx context.Context, arg ListNodesForTargetsParams) ([]TargetNode, error)
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
 	// 实例中不再被任何快照引用的 pack（删除快照后回收）。
@@ -734,7 +736,7 @@ type Querier interface {
 	// 租户对 Agent 的启用与固定版本（M6 A1）；没有记录的 Agent 按种类取默认值。
 	ListTenantAgents(ctx context.Context, tenantID string) ([]TenantAgent, error)
 	ListTenantDomains(ctx context.Context, arg ListTenantDomainsParams) ([]TenantDomain, error)
-	// 租户默认镜像与项目的默认镜像、成员是否可选（创建实例时解析）。
+	// 租户默认镜像与项目的默认镜像、成员是否可选、成员能否显式选择标准镜像（创建实例时解析）。
 	ListTenantImageDefaults(ctx context.Context, arg ListTenantImageDefaultsParams) (ListTenantImageDefaultsRow, error)
 	// 请求路由与连接写入使用的插件状态（每次请求查库：启停立即生效）。
 	ListTenantModelGatewayPluginStates(ctx context.Context, tenantID string) ([]ListTenantModelGatewayPluginStatesRow, error)
@@ -766,6 +768,8 @@ type Querier interface {
 	// 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
 	// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目；再加上分配给该租户（或其套餐）的平台资源池机器（M6 R）。
 	ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error)
+	// 平台作用域：带 when_idle 待生效镜像变更的运行中实例（修订发布的 when_idle，第 78 项），按 ID 分页。
+	ListWhenIdleImageInstances(ctx context.Context, arg ListWhenIdleImageInstancesParams) ([]AgentInstance, error)
 	// 模型网关虚拟 Key（P1，plan-model-gateway-plugins.md §5.3）。除 LocateModelVirtualKey 外都在租户作用域内执行，WHERE 带 tenant_id。
 	// 鉴权第一段（plan §5.3）：Gateway 在一次只读的平台作用域短事务中按 Key ID 等值定位所属租户。只返回 id 与 tenant_id，
 	// 不读取哈希、限制或任何其他租户资源；不提供列表、模糊或可选过滤。定位命中不代表认证成功。
@@ -816,8 +820,9 @@ type Querier interface {
 	MarkImageBuildFailureNotified(ctx context.Context, arg MarkImageBuildFailureNotifiedParams) (int64, error)
 	// 先标记再删除 manifest：只回收仍未被引用的构建（与清扫之间实例可能刚开始引用它），标记后不会再被实例选中。
 	MarkImageBuildPruned(ctx context.Context, arg MarkImageBuildPrunedParams) (int64, error)
-	// 修订发布后，使用该镜像的实例在下次启动时换到新修订的构建（plan 3.3"修订变更"，on-next-start）。已有待生效镜像变更的
-	// 实例与镜像验证实例不变。
+	// 修订发布后，使用该镜像的实例在下次启动时换到新修订的构建（plan 3.3"修订变更"，on-next-start）；when_idle 为真时（第 78 项）
+	// 待生效标记带 when_idle，运行中的实例在构建就绪且空闲时由发布计划的周期任务重启生效。已有待生效镜像变更的实例与镜像验证
+	// 实例不变。
 	MarkImageInstancesForRevision(ctx context.Context, arg MarkImageInstancesForRevisionParams) (int64, error)
 	MarkInstanceSessionRevokePending(ctx context.Context, arg MarkInstanceSessionRevokePendingParams) error
 	// 授权变化要覆盖当前未占用计算资源但仍保留工作卷的实例；下次启动前必须清理旧 T3 会话。
@@ -955,6 +960,8 @@ type Querier interface {
 	// ---------- 扫描、验证与发布（CI4，plan-custom-images.md 第六节） ----------
 	// 记录构建机上报的扫描结果与规范化时去掉的文件（构建刚结束为 built，或重新扫描的构建）。
 	SetImageBuildScan(ctx context.Context, arg SetImageBuildScanParams) (CustomImageBuild, error)
+	// 记录本次启动时构建服务是否开启（第 88 项）；只在取值变化时更新，返回 1 的副本负责由关闭变为开启时的补发通知。
+	SetImageBuildServiceOn(ctx context.Context, on bool) (int64, error)
 	// 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
 	SetImageBuildSettings(ctx context.Context, imageBuild []byte) (PlatformSetting, error)
 	SetImageBuildTag(ctx context.Context, arg SetImageBuildTagParams) error
@@ -985,6 +992,7 @@ type Querier interface {
 	SetModelProviderSecret(ctx context.Context, arg SetModelProviderSecretParams) error
 	SetNodeEgressPolicyHash(ctx context.Context, arg SetNodeEgressPolicyHashParams) error
 	SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingParams) (TargetNode, error)
+	SetNodeSettingsHash(ctx context.Context, arg SetNodeSettingsHashParams) error
 	SetOperationIdempotencyFingerprint(ctx context.Context, arg SetOperationIdempotencyFingerprintParams) error
 	// 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
 	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)
@@ -996,7 +1004,7 @@ type Querier interface {
 	// 记录换到自定义镜像的变更时清除镜像警告。
 	SetPendingImage(ctx context.Context, arg SetPendingImageParams) (AgentInstance, error)
 	SetPendingRuntime(ctx context.Context, arg SetPendingRuntimeParams) (AgentInstance, error)
-	// 项目默认镜像与是否允许成员选择（set_default 为假时不改默认镜像）。
+	// 项目默认镜像、是否允许成员选择与选择标准镜像（set_default 为假时不改默认镜像）。
 	SetProjectImageSettings(ctx context.Context, arg SetProjectImageSettingsParams) (Project, error)
 	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
 	SetReclaimNotice(ctx context.Context, arg SetReclaimNoticeParams) error

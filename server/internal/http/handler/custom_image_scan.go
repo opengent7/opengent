@@ -15,7 +15,11 @@ func (a *API) PublishCustomImage(ctx context.Context, req gen.PublishCustomImage
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	v, err := a.CustomImages.Publish(ctx, req.CustomImage, revisionNumber(req.Body.Revision))
+	rollout := ""
+	if req.Body.Rollout != nil {
+		rollout = string(*req.Body.Rollout)
+	}
+	v, err := a.CustomImages.Publish(ctx, req.CustomImage, revisionNumber(req.Body.Revision), rollout)
 	if err != nil {
 		return nil, err
 	}
@@ -94,10 +98,27 @@ func scanPolicyDTO(p domain.ScanPolicy) gen.ScanPolicy {
 }
 
 func tenantImagePolicyDTO(v service.TenantImagePolicyView) gen.TenantImagePolicyView {
+	p := v.Policy
 	return gen.TenantImagePolicyView{
-		RequireProjectApproval: v.Policy.RequireProjectApproval, ScanBlockSeverity: gen.TenantImagePolicyViewScanBlockSeverity(v.Policy.ScanBlockSeverity),
-		ScanBlockUnfixed: v.Policy.ScanBlockUnfixed, AllowScanWaiver: v.Policy.AllowScanWaiver,
+		RequireProjectApproval: p.RequireProjectApproval, ScanBlockSeverity: gen.TenantImagePolicyViewScanBlockSeverity(p.ScanBlockSeverity),
+		ScanBlockUnfixed: p.ScanBlockUnfixed, AllowScanWaiver: p.AllowScanWaiver,
 		Effective: scanPolicyDTO(v.Effective), PlatformFloor: scanPolicyDTO(v.Floor),
+		// 镜像开关（2026-10-24）。
+		BuildBeforeApproval: p.BuildBeforeApproval, SecretScanScope: gen.TenantImagePolicyViewSecretScanScope(p.SecretScanScope),
+		VerificationMode: gen.TenantImagePolicyViewVerificationMode(p.VerificationMode), RequireTenantImageVerification: p.RequireTenantImageVerification,
+		BlockedRuntimeAction: gen.TenantImagePolicyViewBlockedRuntimeAction(p.BlockedRuntimeAction), BlockedRuntimeGraceHours: p.BlockedRuntimeGraceHours,
+		UpgradeWhenImageNotReady: gen.TenantImagePolicyViewUpgradeWhenImageNotReady(p.UpgradeWhenImageNotReady),
+		RevisionRollout:          gen.TenantImagePolicyViewRevisionRollout(p.RevisionRollout),
+		EffectiveSwitches: gen.ImagePolicySwitches{
+			VerificationMode:         gen.ImagePolicySwitchesVerificationMode(v.Switches.VerificationMode),
+			BlockedRuntimeAction:     gen.ImagePolicySwitchesBlockedRuntimeAction(v.Switches.BlockedRuntimeAction),
+			BlockedRuntimeGraceHours: v.Switches.BlockedRuntimeGraceHours,
+		},
+		SwitchFloor: gen.ImagePolicySwitchFloor{
+			VerificationMinMode:         gen.ImagePolicySwitchFloorVerificationMinMode(v.SwitchMin.VerificationMinMode),
+			AllowBlockedRuntimeStay:     v.SwitchMin.AllowBlockedRuntimeStay,
+			BlockedRuntimeMaxGraceHours: v.SwitchMin.BlockedRuntimeMaxGraceHours,
+		},
 	}
 }
 
@@ -116,9 +137,18 @@ func (a *API) SetTenantImagePolicy(ctx context.Context, req gen.SetTenantImagePo
 		return nil, errInvalidBody
 	}
 	b := req.Body
-	v, err := a.CustomImages.SetImagePolicy(ctx, domain.ImagePolicy{
-		RequireProjectApproval: b.RequireProjectApproval, ScanBlockSeverity: string(b.ScanBlockSeverity),
-		ScanBlockUnfixed: b.ScanBlockUnfixed, AllowScanWaiver: b.AllowScanWaiver,
+	v, err := a.CustomImages.SetImagePolicy(ctx, func(p *domain.ImagePolicy) {
+		p.RequireProjectApproval, p.ScanBlockSeverity = b.RequireProjectApproval, string(b.ScanBlockSeverity)
+		p.ScanBlockUnfixed, p.AllowScanWaiver = b.ScanBlockUnfixed, b.AllowScanWaiver
+		// 镜像开关：省略时保持当前值。
+		setIf(&p.BuildBeforeApproval, b.BuildBeforeApproval)
+		setEnumIf(&p.SecretScanScope, b.SecretScanScope)
+		setEnumIf(&p.VerificationMode, b.VerificationMode)
+		setIf(&p.RequireTenantImageVerification, b.RequireTenantImageVerification)
+		setEnumIf(&p.BlockedRuntimeAction, b.BlockedRuntimeAction)
+		setIf(&p.BlockedRuntimeGraceHours, b.BlockedRuntimeGraceHours)
+		setEnumIf(&p.UpgradeWhenImageNotReady, b.UpgradeWhenImageNotReady)
+		setEnumIf(&p.RevisionRollout, b.RevisionRollout)
 	})
 	if err != nil {
 		return nil, err
@@ -127,12 +157,22 @@ func (a *API) SetTenantImagePolicy(ctx context.Context, req gen.SetTenantImagePo
 }
 
 func imageBuildSettingsDTO(s domain.ImageBuildSettings) gen.ImageBuildSettings {
+	verificationMin := gen.ImageBuildSettingsVerificationMinMode(s.VerificationMinMode)
+	access := gen.ImageBuildSettingsSuperAdminTenantImageAccess(s.SuperAdminTenantImageAccess)
 	out := gen.ImageBuildSettings{
 		MaxConcurrentPerTenant: s.MaxConcurrentPerTenant, BuildTimeoutMinutes: s.BuildTimeoutMinutes, TotalTimeoutMinutes: s.TotalTimeoutMinutes,
 		CpuCores: s.CPUCores, MemoryGib: s.MemoryGiB, DiskGib: s.DiskGiB, MaxAddedGib: s.MaxAddedGiB, LogMib: s.LogMiB,
 		LogRetentionDays: s.LogRetentionDays, AllowScanWaiver: s.AllowScanWaiver,
 		ScanMinBlockSeverity: gen.ImageBuildSettingsScanMinBlockSeverity(s.ScanMinBlockSeverity), ScanBlockUnfixed: s.ScanBlockUnfixed,
 		Platforms: make([]gen.ImageBuildSettingsPlatforms, 0, len(s.Platforms)),
+		// 镜像开关（2026-10-24）：响应总是返回。
+		VerificationMinMode: &verificationMin, AllowBlockedRuntimeStay: &s.AllowBlockedRuntimeStay,
+		BlockedRuntimeMaxGraceHours: &s.BlockedRuntimeMaxGraceHours, SuperAdminTenantImageAccess: &access,
+		AuditRegistryTokens: &s.AuditRegistryTokens, NotifyExistingK8sWarnings: &s.NotifyExistingK8sWarnings,
+		NodeImageGc: &gen.NodeImageGCSettings{
+			MinIdleMinutes: s.NodeImageGC.MinIdleMinutes, MaxIdleHours: s.NodeImageGC.MaxIdleHours,
+			MaxCacheGib: s.NodeImageGC.MaxCacheGiB, RootfsUnreferencedHours: s.NodeImageGC.RootfsUnreferencedHours,
+		},
 	}
 	for _, p := range s.Platforms {
 		out.Platforms = append(out.Platforms, gen.ImageBuildSettingsPlatforms(p))
@@ -155,18 +195,45 @@ func (a *API) UpdateImageBuildSettings(ctx context.Context, req gen.UpdateImageB
 		return nil, errInvalidBody
 	}
 	b := req.Body
-	in := domain.ImageBuildSettings{
-		MaxConcurrentPerTenant: b.MaxConcurrentPerTenant, BuildTimeoutMinutes: b.BuildTimeoutMinutes, TotalTimeoutMinutes: b.TotalTimeoutMinutes,
-		CPUCores: b.CpuCores, MemoryGiB: b.MemoryGib, DiskGiB: b.DiskGib, MaxAddedGiB: b.MaxAddedGib, LogMiB: b.LogMib,
-		LogRetentionDays: b.LogRetentionDays, AllowScanWaiver: b.AllowScanWaiver,
-		ScanMinBlockSeverity: string(b.ScanMinBlockSeverity), ScanBlockUnfixed: b.ScanBlockUnfixed,
-	}
-	for _, p := range b.Platforms {
-		in.Platforms = append(in.Platforms, string(p))
-	}
-	s, err := a.Platform.UpdateImageBuildSettings(ctx, in)
+	s, err := a.Platform.UpdateImageBuildSettings(ctx, func(in *domain.ImageBuildSettings) {
+		in.MaxConcurrentPerTenant, in.BuildTimeoutMinutes, in.TotalTimeoutMinutes = b.MaxConcurrentPerTenant, b.BuildTimeoutMinutes, b.TotalTimeoutMinutes
+		in.CPUCores, in.MemoryGiB, in.DiskGiB, in.MaxAddedGiB, in.LogMiB = b.CpuCores, b.MemoryGib, b.DiskGib, b.MaxAddedGib, b.LogMib
+		in.LogRetentionDays, in.AllowScanWaiver = b.LogRetentionDays, b.AllowScanWaiver
+		in.ScanMinBlockSeverity, in.ScanBlockUnfixed = string(b.ScanMinBlockSeverity), b.ScanBlockUnfixed
+		in.Platforms = nil
+		for _, p := range b.Platforms {
+			in.Platforms = append(in.Platforms, string(p))
+		}
+		// 镜像开关：省略时保持当前值。
+		setEnumIf(&in.VerificationMinMode, b.VerificationMinMode)
+		setIf(&in.AllowBlockedRuntimeStay, b.AllowBlockedRuntimeStay)
+		setIf(&in.BlockedRuntimeMaxGraceHours, b.BlockedRuntimeMaxGraceHours)
+		setEnumIf(&in.SuperAdminTenantImageAccess, b.SuperAdminTenantImageAccess)
+		setIf(&in.AuditRegistryTokens, b.AuditRegistryTokens)
+		setIf(&in.NotifyExistingK8sWarnings, b.NotifyExistingK8sWarnings)
+		if gc := b.NodeImageGc; gc != nil {
+			in.NodeImageGC = domain.NodeImageGC{
+				MinIdleMinutes: gc.MinIdleMinutes, MaxIdleHours: gc.MaxIdleHours, MaxCacheGiB: gc.MaxCacheGib,
+				RootfsUnreferencedHours: gc.RootfsUnreferencedHours,
+			}
+		}
+	})
 	if err != nil {
 		return nil, err
 	}
 	return gen.UpdateImageBuildSettings200JSONResponse(imageBuildSettingsDTO(s)), nil
+}
+
+// setIf 在接口给出字段时覆盖当前值（省略的镜像开关保持当前值）。
+func setIf[T any](dst *T, v *T) {
+	if v != nil {
+		*dst = *v
+	}
+}
+
+// setEnumIf 与 setIf 相同，用于生成的字符串枚举类型。
+func setEnumIf[E ~string](dst *string, v *E) {
+	if v != nil {
+		*dst = string(*v)
+	}
 }

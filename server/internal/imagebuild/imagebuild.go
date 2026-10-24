@@ -56,7 +56,8 @@ func RenderContext(spec []byte, dockerfileSHA256, dir string) error {
 	if err != nil {
 		return Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "invalid spec: %v", err)
 	}
-	rendered, _, err := domain.RenderCustomImage(s)
+	// 疑似密钥只按总要检测的范围（文件内容）核对：环境变量值与构建命令的检测是租户策略（第 52 项），已由控制面执行。
+	rendered, _, err := domain.RenderCustomImageWith(s, domain.SecretScanFilesOnly)
 	if err != nil {
 		return Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "render spec: %v", err)
 	}

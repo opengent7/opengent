@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -21,6 +21,18 @@ const SETTINGS: components["schemas"]["ImageBuildSettings"] = {
   allow_scan_waiver: true,
   scan_min_block_severity: "CRITICAL",
   scan_block_unfixed: false,
+  verification_min_mode: "first_build_per_revision",
+  allow_blocked_runtime_stay: false,
+  blocked_runtime_max_grace_hours: 24,
+  super_admin_tenant_image_access: "full",
+  audit_registry_tokens: false,
+  notify_existing_k8s_warnings: false,
+  node_image_gc: {
+    min_idle_minutes: 60,
+    max_idle_hours: 168,
+    max_cache_gib: 20,
+    rootfs_unreferenced_hours: 24,
+  },
 };
 
 beforeEach(() => {
@@ -80,4 +92,74 @@ it("validates limits before saving", async () => {
   expect(screen.getByText("必须是正整数")).toBeVisible();
   await user.click(screen.getByRole("checkbox", { name: "linux/amd64" }));
   expect(screen.getByText("至少选择一个架构")).toBeVisible();
+});
+
+it("saves the tenant switch limits, access, audit and node image GC", async () => {
+  const user = userEvent.setup();
+  const save = vi
+    .spyOn(api.platform, "updateImageBuildSettings")
+    .mockImplementation(async ({ body }) => body);
+  setup();
+  const limits = await screen.findByRole("group", { name: "在线验证频率下限" });
+  await user.click(within(limits).getByRole("button", { name: "每次构建" }));
+  await user.click(screen.getByRole("switch", { name: "允许租户在 Runtime 被拉黑时保留原版本" }));
+  const grace = screen.getByLabelText("回退等待上限（小时）");
+  await user.clear(grace);
+  await user.type(grace, "721");
+  expect(screen.getByText("必须是 1–720 之间的整数")).toBeVisible();
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  await user.clear(grace);
+  await user.type(grace, "72");
+  await user.click(screen.getByRole("button", { name: "只读" }));
+  await user.click(screen.getByRole("switch", { name: "逐次审计仓库令牌的签发" }));
+  await user.click(screen.getByRole("switch", { name: "开启构建服务时补发 K8s 凭据告警" }));
+  const cache = screen.getByLabelText("Docker：未使用镜像合计上限（GiB）");
+  await user.clear(cache);
+  await user.type(cache, "20000");
+  expect(screen.getByText("必须是 1–10240 之间的整数")).toBeVisible();
+  await user.clear(cache);
+  await user.type(cache, "50");
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      body: {
+        ...SETTINGS,
+        verification_min_mode: "every_build",
+        allow_blocked_runtime_stay: true,
+        blocked_runtime_max_grace_hours: 72,
+        super_admin_tenant_image_access: "read_only",
+        audit_registry_tokens: true,
+        notify_existing_k8s_warnings: true,
+        node_image_gc: { ...SETTINGS.node_image_gc!, max_cache_gib: 50 },
+      },
+    }),
+  );
+});
+
+it("fills defaults for switches missing from older settings", async () => {
+  const user = userEvent.setup();
+  const legacy = { ...SETTINGS };
+  for (const k of [
+    "verification_min_mode",
+    "allow_blocked_runtime_stay",
+    "blocked_runtime_max_grace_hours",
+    "super_admin_tenant_image_access",
+    "audit_registry_tokens",
+    "notify_existing_k8s_warnings",
+    "node_image_gc",
+  ] as const)
+    delete legacy[k];
+  vi.spyOn(api.platform, "getImageBuildSettings").mockResolvedValue(legacy);
+  const save = vi
+    .spyOn(api.platform, "updateImageBuildSettings")
+    .mockImplementation(async ({ body }) => body);
+  setup();
+  expect(await screen.findByLabelText("Docker：最近使用后至少保留（分钟）")).toHaveValue(60);
+  // 只补齐默认值不算修改。
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  await user.click(screen.getByRole("switch", { name: "逐次审计仓库令牌的签发" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({ body: { ...SETTINGS, audit_registry_tokens: true } }),
+  );
 });

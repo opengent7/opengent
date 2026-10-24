@@ -76,6 +76,8 @@ def sync_detailed(
      超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
     是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
     阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+    镜像开关（2026-10-24）：在线验证频率下限、租户能否在 Runtime 被拉黑时保留原版本及等待上限、超级管理员在租户视图中的
+    权限、仓库令牌的逐次审计、构建服务开启后补发 K8s 凭据告警通知、节点侧镜像回收阈值；旧数据中没有的项取默认值。
     错误码：`PERMISSION_DENIED`。
 
     Raises:
@@ -107,6 +109,8 @@ def sync(
      超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
     是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
     阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+    镜像开关（2026-10-24）：在线验证频率下限、租户能否在 Runtime 被拉黑时保留原版本及等待上限、超级管理员在租户视图中的
+    权限、仓库令牌的逐次审计、构建服务开启后补发 K8s 凭据告警通知、节点侧镜像回收阈值；旧数据中没有的项取默认值。
     错误码：`PERMISSION_DENIED`。
 
     Raises:
@@ -133,6 +137,8 @@ async def asyncio_detailed(
      超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
     是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
     阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+    镜像开关（2026-10-24）：在线验证频率下限、租户能否在 Runtime 被拉黑时保留原版本及等待上限、超级管理员在租户视图中的
+    权限、仓库令牌的逐次审计、构建服务开启后补发 K8s 凭据告警通知、节点侧镜像回收阈值；旧数据中没有的项取默认值。
     错误码：`PERMISSION_DENIED`。
 
     Raises:
@@ -164,6 +170,8 @@ async def asyncio(
      超级管理员：自定义镜像构建的平台设置（plan-custom-images.md 4.5、6.1），租户不能提高限额。扫描下限：`scan_min_block_severity`
     是租户阻断阈值的上限（租户只能设置相同或更严格的阈值，`NONE` 表示允许租户不阻断）；`scan_block_unfixed` 为 true 时所有租户都
     阻断没有修复版本的漏洞；`allow_scan_waiver` 为 false 时任何租户都不能豁免。总开关是部署配置 `image_build.enabled`。
+    镜像开关（2026-10-24）：在线验证频率下限、租户能否在 Runtime 被拉黑时保留原版本及等待上限、超级管理员在租户视图中的
+    权限、仓库令牌的逐次审计、构建服务开启后补发 K8s 凭据告警通知、节点侧镜像回收阈值；旧数据中没有的项取默认值。
     错误码：`PERMISSION_DENIED`。
 
     Raises:

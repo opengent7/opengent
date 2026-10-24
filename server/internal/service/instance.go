@@ -44,6 +44,9 @@ type InstanceService struct {
 	// sandboxCaps 返回沙箱目标的能力（按驱动）：判断能否运行自定义镜像（M7-8）与实例响应的唤醒方式（sandbox.wake）。
 	// 为空时沙箱目标都不能运行自定义镜像，实例响应不带 sandbox。
 	sandboxCaps SandboxCapabilities
+	// buildEnabled / enqueueBuild 由 SetImageBuilds 注入（构建服务开启时）：:upgrade 等待镜像构建（第 76 项）。
+	buildEnabled bool
+	enqueueBuild func(context.Context) error
 }
 
 // SandboxCapabilities 返回沙箱目标的能力；目标不是 tenantID 的沙箱目标时 ok 为 false（TargetService.SandboxCapabilities）。
@@ -295,6 +298,8 @@ type CreateInstanceInput struct {
 	OwnerID string
 	// CustomImageID 是成员显式选择的自定义镜像（CI5）；为空时按项目默认 → 租户默认 → 平台标准镜像解析。
 	CustomImageID string
+	// UseStandardImage 显式选择平台标准镜像、不使用默认镜像（第 77 项），不能与 CustomImageID 同时设置。
+	UseStandardImage bool
 	// customImage 让实例直接使用指定的构建产物（镜像验证，CI4），跳过解析。
 	customImage *instanceCustomImage
 }
@@ -317,6 +322,9 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 	if err := validIdempotencyKey(in.IdempotencyKey); err != nil {
 		return nil, err
 	}
+	if in.UseStandardImage && in.CustomImageID != "" {
+		return nil, invalidArgument("use_standard_image", errors.New("cannot be combined with custom_image_id"))
+	}
 	ownerID := p.UserID
 	switch {
 	case ids.IsServiceAccount(p.UserID):
@@ -332,7 +340,8 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		Name, ProjectID, InstanceClass, TargetID, OwnerID string
 		SecretIDs                                         []string
 		CustomImageID                                     string `json:",omitempty"`
-	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID})
+		UseStandardImage                                  bool   `json:",omitempty"`
+	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID, in.UseStandardImage})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		return s.createInTx(ctx, q, tx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, p, in, ownerID, "", lifecycle.Actor{UserID: p.UserID}, name, fingerprint, &out)
@@ -1035,7 +1044,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 	// Runtime 版本（runtimeID）与构建，不参与解析。
 	var resolved createImageResult
 	if in.customImage == nil && runtimeID == "" {
-		if resolved, err = resolveCreateImage(ctx, q, p, role, project, in.CustomImageID, in.TargetID, rv); err != nil {
+		if resolved, err = resolveCreateImage(ctx, q, p, role, project, in.CustomImageID, in.UseStandardImage, in.TargetID, rv); err != nil {
 			return err
 		}
 		if resolved.image != nil && targetType != "" {

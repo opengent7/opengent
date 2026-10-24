@@ -386,7 +386,8 @@ func renderBuildContext(m *tunnelv1.RunImageBuild, dir string) error {
 	if err != nil {
 		return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "invalid spec: %v", err)
 	}
-	rendered, _, err := domain.RenderCustomImage(spec)
+	// 疑似密钥只按总要检测的范围（文件内容）核对：环境变量值与构建命令的检测是租户策略（第 52 项），已由控制面执行。
+	rendered, _, err := domain.RenderCustomImageWith(spec, domain.SecretScanFilesOnly)
 	if err != nil {
 		return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "render spec: %v", err)
 	}

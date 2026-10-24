@@ -207,6 +207,7 @@ type Controller struct {
 	snapshotSched       SnapshotScheduler
 	runtimeRollout      RuntimeRolloutSweeper
 	egress              EgressSyncer
+	nodeSettings        NodeSettingsSyncer
 	usage               UsageRoller
 	modelSync           ModelSyncSweeper
 	imageGC             ImageGCSweeper
@@ -268,6 +269,14 @@ type EgressRetrySyncer interface {
 
 // SetEgressSyncer 设置出站策略下发（应用组装时注入）。
 func (c *Controller) SetEgressSyncer(s EgressSyncer) { c.egress = s }
+
+// NodeSettingsSyncer 把平台的节点设置（镜像回收阈值，自定义镜像开关第 78 项）下发到在线节点，与出站策略同一个周期任务执行。
+type NodeSettingsSyncer interface {
+	SyncNodeSettings(ctx context.Context, now time.Time) error
+}
+
+// SetNodeSettingsSyncer 设置节点设置的下发（应用组装时注入）。
+func (c *Controller) SetNodeSettingsSyncer(s NodeSettingsSyncer) { c.nodeSettings = s }
 
 type configEntry struct {
 	opts  ConfigOptions

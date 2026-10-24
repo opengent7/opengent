@@ -416,6 +416,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	targets.SetNotifier(notifier, logger.With("component", "targets"))
 	// K8s 凭据告警 custom_image_pull_secret 只影响自定义镜像：构建服务关闭时不通知（告警仍写审计、仍在接口中返回，第 86 项）。
 	targets.SetCustomImagesEnabled(buildOn)
+	// 构建服务由关闭变为开启时，按平台设置对已存在的 K8s 凭据告警补发一次通知（第 88 项，默认不补发）。
+	if n, err := targets.RecordImageBuildService(ctx, buildOn); err != nil {
+		logger.WarnContext(ctx, "record image build service state", "error", err)
+	} else if n > 0 {
+		logger.InfoContext(ctx, "notified existing kubernetes credential warnings after enabling the image build service", "targets", n)
+	}
 	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点；M2 U6 起）。
 	lc.Sandboxes.Lookup = targets.SandboxTarget
 	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点）：OpenSandbox（M2 U6）。实例只能访问
@@ -563,6 +569,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Sandboxes.Egress, lc.Sandboxes.EgressApplied = egressSvc.PlatformEgressFor, egressSvc.RecordPlatformEgress
 	targets.SetEgressTranslator(egressSvc)
 	lc.Controller.SetEgressSyncer(egressSvc)
+	// 节点设置（镜像回收阈值，第 78 项）与出站策略同一个周期任务下发。
+	lc.Controller.SetNodeSettingsSyncer(service.NewNodeSettingsSyncer(db, lc.Controller, logger.With("component", "node-settings")))
 	if buildOn {
 		builds := service.NewImageBuildService(db, rec, clk, service.ImageBuildConfig{
 			RequireSandbox: cfg.ImageBuild.RequireSandboxedBuilders, AllowTenantBuilders: cfg.ImageBuild.AllowTenantBuilders,
@@ -571,6 +579,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}, lc.Nodes, registrySvc, egressSvc, logger.With("component", "image-build"))
 		customImages.SetBuilds(builds, lc.Queue.EnqueueImageBuildSweepNow)
 		runtimeRollouts.SetImageBuilds(true, lc.Queue.EnqueueImageBuildSweepNow)
+		// :upgrade 等待镜像构建（租户镜像策略 upgrade_when_image_not_ready = wait，第 76 项）需要构建服务。
+		instances.SetImageBuilds(true, lc.Queue.EnqueueImageBuildSweepNow)
 		lc.Controller.SetImageBuildSweeper(builds)
 	}
 	lc.Controller.SetCapabilitySource(caps.InstancePayload)

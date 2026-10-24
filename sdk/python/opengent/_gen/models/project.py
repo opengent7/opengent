@@ -40,6 +40,7 @@ class Project:
                 据此决定项目管理员可见的项目（需求文档 §10.1）。
             default_custom_image_id (Union[Unset, str]): 项目默认镜像（自定义镜像，plan-custom-images.md 3.2）；未设置时省略
             member_image_choice (Union[Unset, bool]): 项目成员能否在创建实例与 `:upgrade` 时选择镜像（项目管理员与租户管理员总是可以）
+            standard_image_choice (Union[Unset, bool]): 项目或租户设置了默认镜像时，项目成员能否在创建实例时显式选择平台标准镜像（默认 false，第 77 项）
      """
 
     id: str
@@ -53,6 +54,7 @@ class Project:
     my_role: Union[Unset, ProjectMyRole] = UNSET
     default_custom_image_id: Union[Unset, str] = UNSET
     member_image_choice: Union[Unset, bool] = UNSET
+    standard_image_choice: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -85,6 +87,8 @@ class Project:
 
         member_image_choice = self.member_image_choice
 
+        standard_image_choice = self.standard_image_choice
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -104,6 +108,8 @@ class Project:
             field_dict["default_custom_image_id"] = default_custom_image_id
         if member_image_choice is not UNSET:
             field_dict["member_image_choice"] = member_image_choice
+        if standard_image_choice is not UNSET:
+            field_dict["standard_image_choice"] = standard_image_choice
 
         return field_dict
 
@@ -148,6 +154,8 @@ class Project:
 
         member_image_choice = d.pop("member_image_choice", UNSET)
 
+        standard_image_choice = d.pop("standard_image_choice", UNSET)
+
         project = cls(
             id=id,
             slug=slug,
@@ -160,6 +168,7 @@ class Project:
             my_role=my_role,
             default_custom_image_id=default_custom_image_id,
             member_image_choice=member_image_choice,
+            standard_image_choice=standard_image_choice,
         )
 
 

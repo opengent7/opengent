@@ -162,6 +162,32 @@ func TestCanInstance(t *testing.T) {
 	}
 }
 
+func TestCanChooseStandardImage(t *testing.T) {
+	tests := []struct {
+		principal, role         string
+		memberChoice, stdChoice bool
+		want                    outcome
+	}{
+		{"member", ProjectMember, true, true, allow},
+		{"member", ProjectMember, true, false, forbid}, // 默认：成员不能显式选择标准镜像（第 77 项）
+		{"member", ProjectMember, false, true, forbid},
+		{"member", ProjectMember, false, false, forbid},
+		{"member", ProjectAdmin, false, false, allow},
+		{"tenant_admin", "", false, false, allow},
+		{"member", "", true, true, notFound},
+		{"outsider", "", true, true, notFound},
+	}
+	for _, tc := range tests {
+		err := CanChooseStandardImage(principals[tc.principal], tc.role, tc.memberChoice, tc.stdChoice)
+		if got := outcomeOf(err); got != tc.want {
+			t.Errorf("%s+%q member=%v standard=%v: got %s, want %s", tc.principal, tc.role, tc.memberChoice, tc.stdChoice, got, tc.want)
+		}
+		if tc.want == forbid && errs.From(err).Details["reason"] != "standard_image_choice_disabled" {
+			t.Errorf("forbidden reason: %v", errs.From(err).Details)
+		}
+	}
+}
+
 func TestCanChooseCustomImage(t *testing.T) {
 	tests := []struct {
 		principal, role string

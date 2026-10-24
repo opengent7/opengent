@@ -116,7 +116,7 @@ func (u *imageUse) forget(refs []string) {
 	}
 }
 
-// SetImageCachePolicy 设置租户镜像的回收策略（零值字段取默认值）。
+// SetImageCachePolicy 设置租户镜像的回收策略（零值字段取默认值）。可与回收并发调用（控制面下发的节点设置，第 78 项）。
 func (p *Provider) SetImageCachePolicy(policy ImageCachePolicy) {
 	def := DefaultImageCachePolicy()
 	if policy.MaxBytes == 0 {
@@ -128,7 +128,7 @@ func (p *Provider) SetImageCachePolicy(policy ImageCachePolicy) {
 	if policy.MaxIdle == 0 {
 		policy.MaxIdle = def.MaxIdle
 	}
-	p.imagePolicy = policy
+	p.imagePolicy.Store(&policy)
 }
 
 // PruneImages 删除不再使用的租户镜像（LRU，见 ImageCachePolicy），返回删除的镜像 ID。被容器使用的镜像 Docker 会拒绝删除
@@ -156,9 +156,9 @@ func (p *Provider) PruneImages(ctx context.Context, now time.Time) ([]string, er
 		refsOf[img.ID] = refs
 		cached = append(cached, CachedImage{ID: img.ID, Size: img.Size, LastUsed: p.imageUse.lastUsed(refs), InUse: used[img.ID]})
 	}
-	policy := p.imagePolicy
-	if policy == (ImageCachePolicy{}) {
-		policy = DefaultImageCachePolicy()
+	policy := DefaultImageCachePolicy()
+	if cur := p.imagePolicy.Load(); cur != nil {
+		policy = *cur
 	}
 	var removed []string
 	for _, id := range SelectImagesToPrune(cached, now, policy) {

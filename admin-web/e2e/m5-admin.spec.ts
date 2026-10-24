@@ -38,6 +38,31 @@ for (const [id, name, state] of [
   });
 }
 
+test("upgrade waits for the custom image build when the tenant policy says so", async ({
+  page,
+}) => {
+  const api = await mockApi(page, { persona: "tenantAdmin" });
+  api.runtimes[0]!.is_default = false;
+  Object.assign(api.runtimes[1]!, { status: "published", is_default: true });
+  // 租户镜像策略 upgrade_when_image_not_ready=wait（第 76 项）：运行中的实例不重启，返回 200 与 waiting_image。
+  await page.route("**/api/v1/instances/ins_bob-dev:upgrade", (route) => {
+    const instance = api.instances.find((x) => x.id === "ins_bob-dev")!;
+    instance.pending_runtime_version_id = "rtv_2";
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ instance, waiting_image: true }),
+    });
+  });
+  await page.goto("./t/acme/instances/ins_bob-dev");
+  await page.getByRole("button", { name: "升级 Runtime" }).click();
+  await page.getByRole("button", { name: "继续", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "确定", exact: true }).click();
+  await expect(page.getByText("镜像就绪后生效", { exact: true })).toBeVisible();
+  await expect(page.getByText(/已排队构建；就绪后在下次启动时生效/)).toBeVisible();
+  await expect(page.getByText("bob-dev 的 Runtime 已升级", { exact: true })).toHaveCount(0);
+});
+
 test("upgrade hides when no published alternative exists", async ({ page }) => {
   await mockApi(page, { persona: "tenantAdmin" });
   await page.goto("./t/acme/instances/ins_bob-old");

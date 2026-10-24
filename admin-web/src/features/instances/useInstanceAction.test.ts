@@ -195,6 +195,29 @@ describe("Runtime upgrade responses", () => {
     );
   });
 
+  it("explains that the change waits for the image build", async () => {
+    mocks.upgrade.mockResolvedValue({
+      instance: { id: "ins_1", pending_runtime_version_id: "rtv_2" },
+      waiting_image: true,
+    });
+    const { result } = renderHook(() => useInstanceAction("acme"));
+    await act(() =>
+      result.current(
+        "upgrade",
+        { id: "ins_1", name: "Development" },
+        { runtimeVersionId: "rtv_2" },
+      ),
+    );
+    expect(mocks.waitForOperation).not.toHaveBeenCalled();
+    expect(mocks.toastAdd).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "info",
+        title: "镜像就绪后生效",
+        description: expect.stringContaining("已排队构建"),
+      }),
+    );
+  });
+
   it("tracks the restart operation for asynchronous upgrades", async () => {
     mocks.upgrade.mockResolvedValue({ operation: { id: "op_upgrade", status: "running" } });
     const { result } = renderHook(() => useInstanceAction("acme"));

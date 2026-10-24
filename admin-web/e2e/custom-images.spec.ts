@@ -122,8 +122,18 @@ test.describe("custom images", () => {
     await page.getByRole("tab", { name: "修订" }).click();
     await revision.getByRole("button", { name: "发布" }).click();
     dialog = page.getByRole("alertdialog", { name: "发布修订 1" });
+    // 生效方式默认取租户镜像策略（下次启动时切换），可以在发布时单独选择（第 78 项）。
+    const rollout = dialog.getByRole("group", { name: "使用该镜像的实例何时换到新修订" });
+    await expect(rollout.getByRole("button", { name: "下次启动时切换" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await rollout.getByRole("button", { name: "空闲时重启切换" }).click();
     await dialog.getByRole("button", { name: "发布" }).click();
     await expect(dialog).toBeHidden();
+    expect(
+      images.writes.findLast((w) => w.key === `POST /custom-images/${image.id}:publish`)?.body,
+    ).toEqual({ revision: 1, rollout: "when_idle" });
     await expect(page.getByText("已发布 r1")).toBeVisible();
     await expect(targets.getByRole("row", { name: /rt-1\.4\.0/ })).toContainText(build.id);
     await expect(revision.getByRole("button", { name: "发布" })).toHaveCount(0);
@@ -189,7 +199,52 @@ test.describe("custom images", () => {
       scan_block_severity: "MEDIUM",
       scan_block_unfixed: false,
       allow_scan_waiver: false,
+      build_before_approval: true,
+      secret_scan_scope: "files_env_run",
+      verification_mode: "first_build_per_revision",
+      require_tenant_image_verification: false,
+      blocked_runtime_action: "fallback",
+      blocked_runtime_grace_hours: 24,
+      upgrade_when_image_not_ready: "error",
+      revision_rollout: "on_next_start",
     });
+  });
+
+  test("tenant image switches stay within the platform limits", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const images = await mockCustomImages(page);
+    images.policy.switch_floor = {
+      verification_min_mode: "first_build_per_revision",
+      allow_blocked_runtime_stay: true,
+      blocked_runtime_max_grace_hours: 48,
+    };
+    await page.goto("./t/acme/settings?tab=images");
+    const switches = page.getByRole("group", { name: "构建与发布" });
+    await expect(switches.getByRole("button", { name: "不验证" })).toBeDisabled();
+    await switches.getByRole("switch", { name: "待审批的修订可以先构建" }).click();
+    await switches.getByRole("button", { name: "每次构建" }).click();
+    await switches.getByRole("button", { name: "保留原版本" }).click();
+    await switches.getByLabel("回退前等待（小时）").fill("72");
+    await expect(switches.getByText("必须是 1–48 之间的整数")).toBeVisible();
+    await switches.getByLabel("回退前等待（小时）").fill("36");
+    await switches.getByRole("button", { name: "记为待生效并构建" }).click();
+    await switches.getByRole("button", { name: "空闲时重启切换" }).click();
+    const policy = page.getByRole("region", { name: "自定义镜像策略" });
+    await policy.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByText("设置已保存")).toBeVisible();
+    expect(
+      images.writes.find((w) => w.key === "PUT /tenants/acme/image-policy")?.body,
+    ).toMatchObject({
+      build_before_approval: false,
+      verification_mode: "every_build",
+      blocked_runtime_action: "stay",
+      blocked_runtime_grace_hours: 36,
+      upgrade_when_image_not_ready: "wait",
+      revision_rollout: "when_idle",
+    });
+    await expect(
+      switches.getByText("在线验证“每次构建” · 拉黑时保留原版本 · 等待 36 小时"),
+    ).toBeVisible();
   });
 
   test("the tenant default image applies to projects without a default", async ({ page }) => {
@@ -211,6 +266,15 @@ test.describe("custom images", () => {
     await page.goto("./t/acme/projects/prj_web?tab=images");
     await expect(page.getByText(`新实例默认使用：${image.name}`)).toBeVisible();
     await expect(page.getByText("项目没有设置默认镜像，沿用租户默认镜像。")).toBeVisible();
+
+    // 允许成员显式选择平台标准镜像（第 77 项）：只提交改动的字段。
+    await page.getByRole("switch", { name: "允许成员选择平台标准镜像" }).click();
+    await page.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByText("镜像设置已保存")).toBeVisible();
+    expect(images.writes.findLast((w) => w.key === "PATCH /projects/prj_web")?.body).toEqual({
+      standard_image_choice: true,
+    });
+    await expect(page.getByRole("switch", { name: "允许成员选择平台标准镜像" })).toBeChecked();
   });
 
   test("super admins set image build limits and the scan floor", async ({ page }) => {
@@ -226,6 +290,38 @@ test.describe("custom images", () => {
     expect(
       images.writes.find((w) => w.key === "PUT /platform/image-build-settings")?.body,
     ).toMatchObject({ max_concurrent_per_tenant: 2, scan_min_block_severity: "HIGH" });
+
+    // 镜像开关：租户开关的平台限制、超级管理员权限与审计、节点镜像回收。
+    await page
+      .getByRole("group", { name: "在线验证频率下限" })
+      .getByRole("button", { name: "每次构建" })
+      .click();
+    await page.getByRole("switch", { name: "允许租户在 Runtime 被拉黑时保留原版本" }).click();
+    await page.getByLabel("回退等待上限（小时）").fill("72");
+    await page.getByRole("button", { name: "只读" }).click();
+    await page.getByRole("switch", { name: "逐次审计仓库令牌的签发" }).click();
+    await page.getByLabel("SSH：rootfs 不再被引用后保留（小时）").fill("0");
+    await expect(page.getByText("必须是 1–8760 之间的整数")).toBeVisible();
+    await expect(page.getByRole("button", { name: "保存" })).toBeDisabled();
+    await page.getByLabel("SSH：rootfs 不再被引用后保留（小时）").fill("48");
+    await page.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByText("设置已保存").first()).toBeVisible();
+    expect(
+      images.writes.findLast((w) => w.key === "PUT /platform/image-build-settings")?.body,
+    ).toMatchObject({
+      verification_min_mode: "every_build",
+      allow_blocked_runtime_stay: true,
+      blocked_runtime_max_grace_hours: 72,
+      super_admin_tenant_image_access: "read_only",
+      audit_registry_tokens: true,
+      notify_existing_k8s_warnings: false,
+      node_image_gc: {
+        min_idle_minutes: 60,
+        max_idle_hours: 168,
+        max_cache_gib: 20,
+        rootfs_unreferenced_hours: 48,
+      },
+    });
 
     // 跨租户构建队列：按状态分组筛选（同步到 URL），只显示元数据与错误码。
     seedBlockedImage(images);
@@ -308,6 +404,30 @@ test.describe("custom images", () => {
     await page.goto("./t/acme/instances/ins_fell-back");
     await expect(page.getByText("已回退到平台标准镜像")).toBeVisible();
     await expect(page.getByText(/重建失败/)).toBeVisible();
+  });
+
+  test("super admins outside the tenant are read-only when the platform says so", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "superAdmin" });
+    const images = await mockCustomImages(page);
+    images.buildSettings.super_admin_tenant_image_access = "read_only";
+    const { image } = seedBlockedImage(images);
+    await page.goto("./t/acme/config/custom-images");
+    await expect(page.getByText("只读", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "新建镜像" })).toHaveCount(0);
+
+    // 镜像详情：构建可以查看，但没有构建、弃用、删除与设置。
+    await page.goto(`./t/acme/config/custom-images/${image.id}?tab=builds`);
+    await expect(page.getByRole("row", { name: /cib_seed/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "构建", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "设置" })).toHaveCount(0);
+
+    // 租户镜像策略：表单只读。
+    await page.goto("./t/acme/settings?tab=images");
+    const policy = page.getByRole("region", { name: "自定义镜像策略" });
+    await expect(policy.getByText("只读", { exact: true })).toBeVisible();
+    await expect(policy.getByRole("button", { name: "保存" })).toBeDisabled();
   });
 
   test("project admins see the menu but cannot create tenant-wide images", async ({ page }) => {

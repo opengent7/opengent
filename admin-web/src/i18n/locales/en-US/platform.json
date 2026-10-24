@@ -404,10 +404,39 @@
     "blockUnfixedHelp": "When on, tenants cannot limit blocking to vulnerabilities with a fix.",
     "allowWaiver": "Allow tenants to waive scan blocks",
     "allowWaiverHelp": "When off, no tenant can waive a blocked build.",
+    "switchFloor": "Tenant switch limits",
+    "switchFloorHelp": "Switches in tenant image policies cannot be looser; after tightening, looser existing tenant settings are enforced at the limit.",
+    "verificationMinMode": "Minimum online verification",
+    "verificationMinModeHelp": "Tenants can only choose the same or more frequent verification; \"Never\" lets tenants turn verification off.",
+    "allowBlockedStay": "Allow tenants to stay on a blocked Runtime",
+    "allowBlockedStayHelp": "When off, instances whose custom image is not rebuilt in time always fall back to the standard image of the recommended version.",
+    "maxGraceHours": "Maximum fallback wait (hours)",
+    "maxGraceHoursHelp": "Tenants cannot wait longer than this before falling back.",
+    "accessAudit": "Access & audit",
+    "accessAuditHelp": "Super admin access in tenant views, registry token auditing and notifications.",
+    "superAdminAccess": "Super admin image access in tenant views",
+    "superAdminAccessOptions": {
+      "full": "Same as tenant admins",
+      "read_only": "Read-only"
+    },
+    "superAdminAccessHelp": "When read-only, super admins cannot change custom images or the image policy of tenants; super admins who are tenant admins of that tenant are not affected.",
+    "auditRegistryTokens": "Audit every registry token issued",
+    "auditRegistryTokensHelp": "When off, only debug logs are written. When on, every issuance is audited, which can be a lot of entries.",
+    "notifyK8sWarnings": "Notify existing K8s credential warnings when enabling builds",
+    "notifyK8sWarningsHelp": "When the build service changes from disabled to enabled, send one notification for existing K8s pull credential warnings.",
+    "nodeGC": "Node image GC",
+    "nodeGCHelp": "Thresholds delivered to Docker and SSH nodes; applied at the next hourly collection.",
+    "nodeGCFields": {
+      "min_idle_minutes": "Docker: keep after last use (minutes)",
+      "max_idle_hours": "Docker: delete when unused for (hours)",
+      "max_cache_gib": "Docker: unused images limit (GiB)",
+      "rootfs_unreferenced_hours": "SSH: keep unreferenced rootfs (hours)"
+    },
     "errors": {
       "positive": "Must be a positive integer",
       "totalShorter": "Cannot be shorter than the build step timeout",
-      "platforms": "Choose at least one architecture"
+      "platforms": "Choose at least one architecture",
+      "range": "Must be an integer between {min} and {max}"
     }
   },
   "imageBuildQueue": {

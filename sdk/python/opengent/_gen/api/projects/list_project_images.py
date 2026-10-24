@@ -84,7 +84,8 @@ def sync_detailed(
 
      项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
     本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
-    （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+    （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择；`can_choose_standard`
+    表示能否显式选择平台标准镜像（`createInstance` 的 `use_standard_image`）。
     错误码：`NOT_FOUND`（项目不可见）。
 
     Args:
@@ -123,7 +124,8 @@ def sync(
 
      项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
     本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
-    （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+    （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择；`can_choose_standard`
+    表示能否显式选择平台标准镜像（`createInstance` 的 `use_standard_image`）。
     错误码：`NOT_FOUND`（项目不可见）。
 
     Args:
@@ -157,7 +159,8 @@ async def asyncio_detailed(
 
      项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
     本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
-    （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+    （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择；`can_choose_standard`
+    表示能否显式选择平台标准镜像（`createInstance` 的 `use_standard_image`）。
     错误码：`NOT_FOUND`（项目不可见）。
 
     Args:
@@ -196,7 +199,8 @@ async def asyncio(
 
      项目成员可见（plan-custom-images.md 3.2）：本项目可选的自定义镜像（已发布、未弃用的租户公用镜像——可用项目为空或包含
     本项目——与本项目的项目自用镜像），配置的项目默认与租户默认镜像，以及不显式选择时实际使用的镜像
-    （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择。
+    （`effective_default`，省略 `custom_image_id` 表示平台标准镜像）。`can_choose` 表示调用者能否显式选择；`can_choose_standard`
+    表示能否显式选择平台标准镜像（`createInstance` 的 `use_standard_image`）。
     错误码：`NOT_FOUND`（项目不可见）。
 
     Args:
