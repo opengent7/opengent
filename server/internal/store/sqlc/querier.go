@@ -766,6 +766,13 @@ type Querier interface {
 	LockInstanceTunnelTokenByHash(ctx context.Context, tokenHash string) (InstanceTunnelToken, error)
 	// 启停时锁住平台行，与超级管理员的允许 / 禁止串行（禁止之后不会再有租户启用成功）。
 	LockModelGatewayPlugin(ctx context.Context, id string) (LockModelGatewayPluginRow, error)
+	// 签发 / 轮换前锁定签发方的成员关系、账号与项目（FOR SHARE）：与成员停用（UPDATE memberships）、项目归档（UPDATE projects）
+	// 串行，后提交的一方能看到先提交的结果——吊销在锁之后才执行，不会漏掉并发签发的 Key。
+	LockModelKeyIssuer(ctx context.Context, arg LockModelKeyIssuerParams) (LockModelKeyIssuerRow, error)
+	// 签发方的项目成员关系（FOR SHARE，与移出项目的 DELETE 串行）。
+	LockModelKeyProjectMember(ctx context.Context, arg LockModelKeyProjectMemberParams) (string, error)
+	// 服务账号签发方的当前状态与 scope（FOR SHARE，与修改服务账号的 FOR UPDATE 串行）。
+	LockModelKeyServiceAccount(ctx context.Context, arg LockModelKeyServiceAccountParams) (LockModelKeyServiceAccountRow, error)
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)

@@ -18380,7 +18380,7 @@ components:
           format: date-time
         revoked_reason:
           type: string
-          enum: [owner, tenant_admin, project_member_removed, member_disabled, project_archived]
+          enum: [owner, tenant_admin, project_member_removed, member_disabled, project_archived, scope_reduced]
         rotated_at:
           type: string
           format: date-time

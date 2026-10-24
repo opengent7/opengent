@@ -9322,7 +9322,8 @@ export interface components {
         | "tenant_admin"
         | "project_member_removed"
         | "member_disabled"
-        | "project_archived";
+        | "project_archived"
+        | "scope_reduced";
       /** Format: date-time */
       rotated_at?: string;
       /**

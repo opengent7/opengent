@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
+	"github.com/opengent7/opengent/server/internal/ratelimit"
 )
 
 const testVirtualKey = "ogvk.mvk_01jbz3k6x8q2w5e7r9t1y3u5i7.SECRET_VK_0000000000000000000000000000000"
@@ -183,5 +186,138 @@ func TestGatewayRoutesModelKeyHost(t *testing.T) {
 		if rec.Code != want {
 			t.Fatalf("%s: %d", host, rec.Code)
 		}
+	}
+}
+
+// TestModelGatewayEndpointAllowlist: both entry points (instance certificate `/m/` and the virtual key entry)
+// refuse every method + path but the inference endpoints before authenticating or calling the upstream — the
+// tenant's shared upstream account must not expose batches, files, fine-tuning or stored responses.
+func TestModelGatewayEndpointAllowlist(t *testing.T) {
+	e, routes, seen, _ := newModelGatewayEnv(t, wire.Anthropic, nil)
+	keys := &fakeKeys{touched: make(chan string, 64), caller: ModelCaller{
+		Upstream:     Upstream{TenantID: "tnt_x", ProjectID: "prj_x", UserID: "usr_x", TargetScope: "tenant"},
+		VirtualKeyID: "mvk_01jbz3k6x8q2w5e7r9t1y3u5i7",
+	}}
+	entry := httptest.NewServer(&ModelKeyEntry{Proxy: e.proxy, Keys: keys})
+	t.Cleanup(entry.Close)
+	denied := []struct{ method, path string }{
+		{http.MethodGet, "/m/anthropic/v1/messages/batches"},
+		{http.MethodPost, "/m/anthropic/v1/messages/batches"},
+		{http.MethodGet, "/m/anthropic/v1/messages/batches/msgbatch_1/results"},
+		{http.MethodGet, "/m/anthropic/v1/messages"},
+		{http.MethodPost, "/m/anthropic/v1/files"},
+		{http.MethodPost, "/m/anthropic/v1//messages"},
+		{http.MethodPost, "/m/anthropic/v1/messages/"},
+		{http.MethodPost, "/m/anthropic//v1/messages"},
+		{http.MethodGet, "/m/chat/v1/files"},
+		{http.MethodDelete, "/m/chat/v1/files/file_1"},
+		{http.MethodPost, "/m/chat/v1/fine_tuning/jobs"},
+		{http.MethodPost, "/m/chat/v1/batches"},
+		{http.MethodGet, "/m/chat/v1/models"},
+		{http.MethodGet, "/m/responses/v1/responses/resp_1"},
+		{http.MethodDelete, "/m/responses/v1/responses/resp_1"},
+		{http.MethodPost, "/m/responses/v1/responses/resp_1/cancel"},
+	}
+	send := func(c *http.Client, base, method, path string, hdr map[string]string) int {
+		t.Helper()
+		req, _ := http.NewRequest(method, base+path, strings.NewReader(mgPrompt))
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	for _, d := range denied {
+		if code := send(e.client, e.srv.URL, d.method, d.path, map[string]string{"X-Api-Key": "og-ph-placeholder"}); code != http.StatusNotFound {
+			t.Errorf("instance %s %s: %d", d.method, d.path, code)
+		}
+		if code := send(http.DefaultClient, entry.URL, d.method, d.path, map[string]string{"Authorization": "Bearer " + testVirtualKey}); code != http.StatusNotFound {
+			t.Errorf("virtual key %s %s: %d", d.method, d.path, code)
+		}
+	}
+	if len(seen) != 0 || len(routes.calls) != 0 || len(keys.tokens) != 0 {
+		t.Fatalf("denied endpoints reached the upstream (%d), routing (%d) or key authentication (%d)", len(seen), len(routes.calls), len(keys.tokens))
+	}
+	// the inference endpoint itself still works on both
+	if code := send(e.client, e.srv.URL, http.MethodPost, "/m/anthropic/v1/messages", map[string]string{"X-Api-Key": "og-ph-placeholder"}); code != http.StatusOK {
+		t.Fatalf("instance inference: %d", code)
+	}
+	if code := send(http.DefaultClient, entry.URL, http.MethodPost, "/m/anthropic/v1/messages", map[string]string{"Authorization": "Bearer " + testVirtualKey}); code != http.StatusOK {
+		t.Fatalf("virtual key inference: %d", code)
+	}
+}
+
+// TestModelKeyEntryLimitsUnauthenticatedLoad: before any key lookup the entry limits requests per client IP and,
+// after too many failed authentications from an IP, answers 429 without touching the database until the window
+// ends. Both apply to any key alike (nothing about a key's existence leaks); other IPs are unaffected.
+func TestModelKeyEntryLimitsUnauthenticatedLoad(t *testing.T) {
+	e, _, _, _ := newModelGatewayEnv(t, wire.Anthropic, nil)
+	keys := &fakeKeys{touched: make(chan string, 64), caller: ModelCaller{
+		Upstream:     Upstream{TenantID: "tnt_x", ProjectID: "prj_x", UserID: "usr_x", TargetScope: "tenant"},
+		VirtualKeyID: "mvk_01jbz3k6x8q2w5e7r9t1y3u5i7",
+	}}
+	clk := clocktest.New(time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC))
+	_, proxies, _ := net.ParseCIDR("10.0.0.0/8")
+	entry := &ModelKeyEntry{
+		Proxy: e.proxy, Keys: keys, TrustedProxies: []*net.IPNet{proxies},
+		Failures: ratelimit.NewMemory(3, time.Minute, clk), IPLimiter: ratelimit.NewMemory(10, time.Minute, clk),
+	}
+	call := func(remote, xff, token string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/m/anthropic/v1/messages", strings.NewReader(mgPrompt))
+		req.RemoteAddr = remote + ":5000"
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		entry.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	wrong := "ogvk.mvk_01jbz3k6x8q2w5e7r9t1y3u5i7.WRONG"
+	for i := range 3 {
+		if code := call("203.0.113.7", "", wrong); code != http.StatusUnauthorized {
+			t.Fatalf("failure %d: %d", i, code)
+		}
+	}
+	tried := len(keys.tokens)
+	// the IP used up its failure budget: even a valid key gets 429 without a lookup
+	if code := call("203.0.113.7", "", testVirtualKey); code != http.StatusTooManyRequests {
+		t.Fatalf("blocked IP: %d", code)
+	}
+	if len(keys.tokens) != tried {
+		t.Fatal("a blocked IP must not reach key authentication")
+	}
+	// another client behind the trusted proxy is its own IP; a spoofed left-most hop is ignored
+	if code := call("10.1.2.3", "203.0.113.7, 198.51.100.9", testVirtualKey); code != http.StatusOK {
+		t.Fatalf("other client behind the proxy: %d", code)
+	}
+	if code := call("10.1.2.3", "198.51.100.9, 203.0.113.7", testVirtualKey); code != http.StatusTooManyRequests {
+		t.Fatalf("the blocked client behind the proxy: %d", code)
+	}
+	// an untrusted peer's X-Forwarded-For is ignored
+	if code := call("198.51.100.20", "203.0.113.7", testVirtualKey); code != http.StatusOK {
+		t.Fatalf("untrusted forwarded-for: %d", code)
+	}
+	clk.Advance(time.Minute)
+	if code := call("203.0.113.7", "", testVirtualKey); code != http.StatusOK {
+		t.Fatalf("after the window: %d", code)
+	}
+	// the per-IP request limit applies before authentication too (failures not counted here)
+	entry.Failures = nil
+	for range 10 {
+		call("192.0.2.1", "", wrong)
+	}
+	before := len(keys.tokens)
+	if code := call("192.0.2.1", "", testVirtualKey); code != http.StatusTooManyRequests {
+		t.Fatalf("per-IP request limit: %d", code)
+	}
+	if len(keys.tokens) != before {
+		t.Fatal("a rate-limited request must not reach key authentication")
 	}
 }

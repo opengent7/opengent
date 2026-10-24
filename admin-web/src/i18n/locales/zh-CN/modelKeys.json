@@ -75,6 +75,7 @@
     "tenant_admin": "管理员吊销",
     "project_member_removed": "已移出项目",
     "member_disabled": "成员已停用",
-    "project_archived": "项目已归档"
+    "project_archived": "项目已归档",
+    "scope_reduced": "服务账号权限已收窄"
   }
 }

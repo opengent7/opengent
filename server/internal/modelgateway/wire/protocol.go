@@ -38,3 +38,30 @@ func ParseProtocol(s string) (Protocol, bool) {
 func (p Protocol) EndsWithEvent() bool {
 	return p == Anthropic || p == Responses
 }
+
+// inferenceEndpoints 是模型网关 `/m/{protocol}/…` 允许的端点（协议段之后的路径，只允许 POST）：只有推理与计 Token 这类
+// 按请求的 model 路由、不读取供应商账户内其他数据的端点。Batches、Files、Fine-tuning、模型列表、已存 Responses 的读取 / 删除
+// 等都不开放——上游凭据是租户的共享账户，这些端点会暴露或改动其他成员的数据。Claude Code 只用 messages 与
+// messages/count_tokens；Codex 用 responses（远程压缩时 responses/compact）；Qwen Code 等用 chat/completions。
+var inferenceEndpoints = map[Protocol][]string{
+	Anthropic: {"v1/messages", "v1/messages/count_tokens"},
+	Chat:      {"v1/chat/completions"},
+	Responses: {"v1/responses", "v1/responses/compact"},
+}
+
+// InferenceEndpoints 返回协议允许的端点路径（用于文档与测试）。
+func InferenceEndpoints(p Protocol) []string { return append([]string(nil), inferenceEndpoints[p]...) }
+
+// AllowedEndpoint 报告 method + path（协议段之后、已解码的路径，不含查询串）是否是该协议允许的推理端点。路径必须与允许的
+// 端点逐字相同（不接受多余的斜杠、`.` / `..`、大小写变化或后缀），其他一律在调用上游之前拒绝。
+func AllowedEndpoint(p Protocol, method, path string) bool {
+	if method != "POST" {
+		return false
+	}
+	for _, e := range inferenceEndpoints[p] {
+		if path == e {
+			return true
+		}
+	}
+	return false
+}

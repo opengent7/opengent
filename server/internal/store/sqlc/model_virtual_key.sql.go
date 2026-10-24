@@ -442,6 +442,78 @@ func (q *Queries) LocateModelVirtualKey(ctx context.Context, id string) (LocateM
 	return i, err
 }
 
+const lockModelKeyIssuer = `-- name: LockModelKeyIssuer :one
+SELECT m.status AS membership_status, u.status AS user_status, p.status AS project_status
+FROM memberships m
+JOIN users u ON u.id = m.user_id
+JOIN projects p ON p.tenant_id = m.tenant_id AND p.id = $1
+WHERE m.tenant_id = $2 AND m.user_id = $3
+FOR SHARE OF m, u, p
+`
+
+type LockModelKeyIssuerParams struct {
+	ProjectID string
+	TenantID  string
+	UserID    string
+}
+
+type LockModelKeyIssuerRow struct {
+	MembershipStatus string
+	UserStatus       string
+	ProjectStatus    string
+}
+
+// 签发 / 轮换前锁定签发方的成员关系、账号与项目（FOR SHARE）：与成员停用（UPDATE memberships）、项目归档（UPDATE projects）
+// 串行，后提交的一方能看到先提交的结果——吊销在锁之后才执行，不会漏掉并发签发的 Key。
+func (q *Queries) LockModelKeyIssuer(ctx context.Context, arg LockModelKeyIssuerParams) (LockModelKeyIssuerRow, error) {
+	row := q.db.QueryRow(ctx, lockModelKeyIssuer, arg.ProjectID, arg.TenantID, arg.UserID)
+	var i LockModelKeyIssuerRow
+	err := row.Scan(&i.MembershipStatus, &i.UserStatus, &i.ProjectStatus)
+	return i, err
+}
+
+const lockModelKeyProjectMember = `-- name: LockModelKeyProjectMember :one
+SELECT role FROM project_members
+WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3
+FOR SHARE
+`
+
+type LockModelKeyProjectMemberParams struct {
+	TenantID  string
+	ProjectID string
+	UserID    string
+}
+
+// 签发方的项目成员关系（FOR SHARE，与移出项目的 DELETE 串行）。
+func (q *Queries) LockModelKeyProjectMember(ctx context.Context, arg LockModelKeyProjectMemberParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockModelKeyProjectMember, arg.TenantID, arg.ProjectID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
+const lockModelKeyServiceAccount = `-- name: LockModelKeyServiceAccount :one
+SELECT status, scopes FROM service_accounts WHERE tenant_id = $1 AND id = $2 FOR SHARE
+`
+
+type LockModelKeyServiceAccountParams struct {
+	TenantID string
+	ID       string
+}
+
+type LockModelKeyServiceAccountRow struct {
+	Status string
+	Scopes []string
+}
+
+// 服务账号签发方的当前状态与 scope（FOR SHARE，与修改服务账号的 FOR UPDATE 串行）。
+func (q *Queries) LockModelKeyServiceAccount(ctx context.Context, arg LockModelKeyServiceAccountParams) (LockModelKeyServiceAccountRow, error) {
+	row := q.db.QueryRow(ctx, lockModelKeyServiceAccount, arg.TenantID, arg.ID)
+	var i LockModelKeyServiceAccountRow
+	err := row.Scan(&i.Status, &i.Scopes)
+	return i, err
+}
+
 const revokeModelVirtualKey = `-- name: RevokeModelVirtualKey :one
 UPDATE model_virtual_keys SET revoked_at = $1, revoked_reason = $2,
     revoked_by = $3, updated_at = $1

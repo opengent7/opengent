@@ -38,6 +38,8 @@ const (
 	VirtualKeyRevokedProjectRemoval = "project_member_removed"
 	VirtualKeyRevokedMemberDisabled = "member_disabled"
 	VirtualKeyRevokedProjectArchive = "project_archived"
+	// VirtualKeyRevokedScopeReduced 是服务账号的 scope 被收窄（失去任一 scope）时吊销其 Key。
+	VirtualKeyRevokedScopeReduced = "scope_reduced"
 )
 
 // 网关鉴权第二段的拒绝原因（写入 model_virtual_key_events.reason 与日志；对调用方一律是同一个认证失败）。

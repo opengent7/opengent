@@ -22,7 +22,7 @@ CREATE TABLE model_virtual_keys (
     expires_at      timestamptz NOT NULL,
     revoked_at      timestamptz,
     revoked_reason  text CHECK (revoked_reason IN (
-        'owner', 'tenant_admin', 'project_member_removed', 'member_disabled', 'project_archived')),
+        'owner', 'tenant_admin', 'project_member_removed', 'member_disabled', 'project_archived', 'scope_reduced')),
     revoked_by      text REFERENCES users (id) ON DELETE SET NULL,
     rotated_at      timestamptz,
     last_used_at    timestamptz,

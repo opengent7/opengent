@@ -127,3 +127,41 @@ func TestEndsWithEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowedEndpoint(t *testing.T) {
+	for _, c := range []struct {
+		p      Protocol
+		method string
+		path   string
+		want   bool
+	}{
+		{Anthropic, "POST", "v1/messages", true},
+		{Anthropic, "POST", "v1/messages/count_tokens", true},
+		{Chat, "POST", "v1/chat/completions", true},
+		{Responses, "POST", "v1/responses", true},
+		{Responses, "POST", "v1/responses/compact", true},
+		{Anthropic, "GET", "v1/messages", false},
+		{Anthropic, "POST", "v1/messages/batches", false},
+		{Anthropic, "GET", "v1/messages/batches/msgbatch_1/results", false},
+		{Anthropic, "POST", "v1/files", false},
+		{Anthropic, "POST", "v1/messages/", false},
+		{Anthropic, "POST", "/v1/messages", false},
+		{Anthropic, "POST", "v1//messages", false},
+		{Anthropic, "POST", "v1/./messages", false},
+		{Anthropic, "POST", "V1/Messages", false},
+		{Anthropic, "POST", "v1/chat/completions", false},
+		{Chat, "GET", "v1/files", false},
+		{Chat, "DELETE", "v1/files/file_1", false},
+		{Chat, "POST", "v1/fine_tuning/jobs", false},
+		{Chat, "POST", "v1/batches", false},
+		{Chat, "GET", "v1/models", false},
+		{Responses, "GET", "v1/responses/resp_1", false},
+		{Responses, "DELETE", "v1/responses/resp_1", false},
+		{Responses, "POST", "v1/responses/resp_1/cancel", false},
+		{Responses, "POST", "v1/files", false},
+	} {
+		if got := AllowedEndpoint(c.p, c.method, c.path); got != c.want {
+			t.Errorf("%s %s %s = %v", c.p, c.method, c.path, got)
+		}
+	}
+}

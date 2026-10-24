@@ -54,6 +54,19 @@ func (m *Memory) Allow(key string) (bool, time.Duration) {
 	return true, 0
 }
 
+// Blocked 报告键在当前窗口内是否已用完额度（不计数）；用完时返回距离窗口重置的时长。用于"失败次数"这类只在失败时
+// 计数（Allow）、每次请求先检查的场景。
+func (m *Memory) Blocked(key string) (bool, time.Duration) {
+	now := m.clock.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.windows[key]
+	if !ok || now.Sub(w.start) >= m.period || w.count < m.limit {
+		return false, 0
+	}
+	return true, w.start.Add(m.period).Sub(now)
+}
+
 func (m *Memory) sweep(now time.Time) {
 	for k, w := range m.windows {
 		if now.Sub(w.start) >= m.period {

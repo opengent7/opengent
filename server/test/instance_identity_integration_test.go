@@ -380,7 +380,7 @@ func TestCredentialSubstitution(t *testing.T) {
 	if s := call(fresh, providerID); s != http.StatusForbidden {
 		t.Fatalf("stopped instance: %d", s)
 	}
-	if s := callPath(fresh, "/m/chat/chat/completions"); s != http.StatusForbidden {
+	if s := callPath(fresh, "/m/chat/v1/chat/completions"); s != http.StatusForbidden {
 		t.Fatalf("model gateway for a stopped instance: %d", s)
 	}
 }

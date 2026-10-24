@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -219,22 +220,39 @@ func (s *ModelVirtualKeyService) requireIssuable(policy domain.SecurityPolicy) e
 	return nil
 }
 
-// requireProjectMember 校验 userID 仍是项目成员且项目未归档；否则与不存在相同（NOT_FOUND）。
-func requireProjectMember(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userID string) error {
-	p, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID})
+// lockIssuer 在签发 / 轮换的事务中锁定并校验签发方（FOR SHARE）：成员关系与账号启用、仍是项目成员、项目未归档；服务账号
+// 还要求自身启用且仍有 write scope。锁与成员停用、移出项目、项目归档、修改服务账号的写入串行：它们在写入之后才执行吊销，
+// 因此要么本次签发看到它们的结果而失败，要么它们的吊销看到本次签发的 Key（不会留下漏网的 Key）。不在项目中与项目不存在
+// 相同（NOT_FOUND）。
+func lockIssuer(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userID string) error {
+	row, err := q.LockModelKeyIssuer(ctx, sqlc.LockModelKeyIssuerParams{TenantID: tenantID, ProjectID: projectID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.NotFound("project")
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: tenantID, ProjectID: projectID, UserID: userID}); errors.Is(err, pgx.ErrNoRows) {
+	if row.MembershipStatus != "active" || row.UserStatus != "active" {
+		return errs.New(errs.CodePermissionDenied, "the account is disabled")
+	}
+	if _, err := q.LockModelKeyProjectMember(ctx, sqlc.LockModelKeyProjectMemberParams{
+		TenantID: tenantID, ProjectID: projectID, UserID: userID,
+	}); errors.Is(err, pgx.ErrNoRows) {
 		return errs.NotFound("project")
 	} else if err != nil {
 		return err
 	}
-	if p.Status != domain.ProjectActive {
-		return errs.New(errs.CodeInvalidState, "project is "+p.Status).WithDetails(map[string]any{"status": p.Status})
+	if row.ProjectStatus != domain.ProjectActive {
+		return errs.New(errs.CodeInvalidState, "project is "+row.ProjectStatus).WithDetails(map[string]any{"status": row.ProjectStatus})
+	}
+	if ids.IsServiceAccount(userID) {
+		sa, err := q.LockModelKeyServiceAccount(ctx, sqlc.LockModelKeyServiceAccountParams{TenantID: tenantID, ID: userID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (sa.Status != "active" || !slices.Contains(sa.Scopes, ScopeWrite))) {
+			return errs.New(errs.CodePermissionDenied, "the service account is disabled or lacks the write scope")
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -286,7 +304,7 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 		if err != nil {
 			return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "ttl_days", "max": policy.ModelVirtualKeyMaxTTLDays})
 		}
-		if err := requireProjectMember(ctx, q, tenantID, in.ProjectID, userID); err != nil {
+		if err := lockIssuer(ctx, q, tenantID, in.ProjectID, userID); err != nil {
 			return err
 		}
 		if in.InstanceID != "" {
@@ -381,7 +399,7 @@ func (s *ModelVirtualKeyService) RotateMine(ctx context.Context, keyID string, t
 		if err != nil {
 			return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "ttl_days", "max": policy.ModelVirtualKeyMaxTTLDays})
 		}
-		if err := requireProjectMember(ctx, q, tenantID, k.ProjectID, userID); err != nil {
+		if err := lockIssuer(ctx, q, tenantID, k.ProjectID, userID); err != nil {
 			return err
 		}
 		rec, err := q.RotateModelVirtualKey(ctx, sqlc.RotateModelVirtualKeyParams{
@@ -499,13 +517,24 @@ type ModelVirtualKeyAuthService struct {
 	touchEvery time.Duration
 
 	mu sync.Mutex
-	// denied 限制拒绝事件的写入频率（Key + 原因 → 上次写入时间），避免持有 Key ID 的一方刷写事件表。
+	// denied 限制拒绝事件与日志的写入频率（Key + 原因 → 上次写入时间），避免持有 Key ID 的一方刷写事件表与日志。
 	denied map[string]time.Time
+	// unknown 是最近定位不到的 Key ID（→ 到期时间）：短时间内重复的未知 ID 不再查库。只缓存"不存在"，从不缓存认证成功，
+	// 因此不影响吊销与删除的生效时机；新签发的 Key ID 是新生成的 ULID，不会出现在这里。
+	unknown map[string]time.Time
 }
+
+// unknownKeyTTL 是未知 Key ID 的负缓存时长；maxUnknownKeys 是负缓存的条目上限（满了整体清空）。
+const (
+	unknownKeyTTL  = 30 * time.Second
+	maxUnknownKeys = 10_000
+)
 
 // NewModelVirtualKeyAuthService 创建 ModelVirtualKeyAuthService。
 func NewModelVirtualKeyAuthService(s Store, c clock.Clock, logger *slog.Logger) *ModelVirtualKeyAuthService {
-	return &ModelVirtualKeyAuthService{store: s, clock: c, logger: logger, touchEvery: time.Minute, denied: map[string]time.Time{}}
+	return &ModelVirtualKeyAuthService{
+		store: s, clock: c, logger: logger, touchEvery: time.Minute, denied: map[string]time.Time{}, unknown: map[string]time.Time{},
+	}
 }
 
 var _ gateway.VirtualKeyAuthenticator = (*ModelVirtualKeyAuthService)(nil)
@@ -526,13 +555,17 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 	if !ok {
 		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
 	}
+	if s.knownAbsent(keyID) {
+		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
+	}
 	var loc sqlc.LocateModelVirtualKeyRow
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
 		loc, err = q.LocateModelVirtualKey(ctx, keyID)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
+		s.rememberAbsent(keyID)
 		s.logger.DebugContext(ctx, "model virtual key denied", "virtual_key_id", keyID, "reason", domain.VirtualKeyDenyMalformedOrAbsent)
 		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
 	}
@@ -560,7 +593,10 @@ func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID
 	}
 	policy, err := domain.ParseSecurityPolicy(row.SecurityPolicy)
 	if err != nil {
-		return gateway.ModelCaller{}, err
+		// a corrupt stored policy is a server-side problem: the caller still gets the uniform denial
+		s.logger.ErrorContext(ctx, "parse tenant security policy for a model virtual key", "tenant_id", tenantID,
+			"virtual_key_id", keyID, "error", err)
+		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
 	}
 	state := domain.VirtualKeyAuthState{
 		SecretMatches: auth.VirtualKeyMatches(token, row.SecretHash), Revoked: row.RevokedAt.Valid, ExpiresAt: row.ExpiresAt.Time,
@@ -581,9 +617,30 @@ func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID
 	}, nil
 }
 
-// recordDeny 写一条 deny 事件（同一 Key 同一原因每分钟最多一条）并记 Info 日志。日志与事件不含令牌与哈希。
+// knownAbsent 报告 keyID 是否在未知 Key 的负缓存中（未到期）。
+func (s *ModelVirtualKeyAuthService) knownAbsent(keyID string) bool {
+	now := s.clock.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.unknown[keyID]
+	if ok && now.After(until) {
+		delete(s.unknown, keyID)
+		return false
+	}
+	return ok
+}
+
+func (s *ModelVirtualKeyAuthService) rememberAbsent(keyID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.unknown) >= maxUnknownKeys {
+		s.unknown = map[string]time.Time{}
+	}
+	s.unknown[keyID] = s.clock.Now().Add(unknownKeyTTL)
+}
+
+// recordDeny 写一条 deny 事件并记 Info 日志（同一 Key 同一原因每分钟最多一次）。日志与事件不含令牌与哈希。
 func (s *ModelVirtualKeyAuthService) recordDeny(ctx context.Context, tenantID, keyID, reason string) {
-	s.logger.InfoContext(ctx, "model virtual key denied", "tenant_id", tenantID, "virtual_key_id", keyID, "reason", reason)
 	now := s.clock.Now()
 	k := keyID + "|" + reason
 	s.mu.Lock()
@@ -596,6 +653,7 @@ func (s *ModelVirtualKeyAuthService) recordDeny(ctx context.Context, tenantID, k
 	}
 	s.denied[k] = now
 	s.mu.Unlock()
+	s.logger.InfoContext(ctx, "model virtual key denied", "tenant_id", tenantID, "virtual_key_id", keyID, "reason", reason)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {

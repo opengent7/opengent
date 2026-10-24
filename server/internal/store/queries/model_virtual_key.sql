@@ -112,3 +112,23 @@ WHERE k.tenant_id = sqlc.arg('tenant_id') AND k.id = sqlc.arg('id');
 -- name: CountTenantRouteGroups :one
 -- 给定 ID 中属于本租户的路由组数（签发时校验路由组限制）。
 SELECT count(*) FROM model_route_groups WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
+
+-- name: LockModelKeyIssuer :one
+-- 签发 / 轮换前锁定签发方的成员关系、账号与项目（FOR SHARE）：与成员停用（UPDATE memberships）、项目归档（UPDATE projects）
+-- 串行，后提交的一方能看到先提交的结果——吊销在锁之后才执行，不会漏掉并发签发的 Key。
+SELECT m.status AS membership_status, u.status AS user_status, p.status AS project_status
+FROM memberships m
+JOIN users u ON u.id = m.user_id
+JOIN projects p ON p.tenant_id = m.tenant_id AND p.id = sqlc.arg('project_id')
+WHERE m.tenant_id = sqlc.arg('tenant_id') AND m.user_id = sqlc.arg('user_id')
+FOR SHARE OF m, u, p;
+
+-- name: LockModelKeyProjectMember :one
+-- 签发方的项目成员关系（FOR SHARE，与移出项目的 DELETE 串行）。
+SELECT role FROM project_members
+WHERE tenant_id = sqlc.arg('tenant_id') AND project_id = sqlc.arg('project_id') AND user_id = sqlc.arg('user_id')
+FOR SHARE;
+
+-- name: LockModelKeyServiceAccount :one
+-- 服务账号签发方的当前状态与 scope（FOR SHARE，与修改服务账号的 FOR UPDATE 串行）。
+SELECT status, scopes FROM service_accounts WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') FOR SHARE;

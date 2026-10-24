@@ -227,7 +227,11 @@ func TestModelVirtualKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := httptest.NewServer(app.NewModelKeyEntry(proxy, db, clock.Real{}, logger))
+	entryHandler, err := app.NewModelKeyEntry(gcfg.ModelGateway, proxy, db, clock.Real{}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := httptest.NewServer(entryHandler)
 	defer entry.Close()
 	const body = `{"model":"claude-vk","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
 	call := func(token string, hdr ...[2]string) (int, string) {
@@ -340,6 +344,33 @@ func TestModelVirtualKeys(t *testing.T) {
 	}
 	_ = drain()
 
+	// 只开放推理端点：合法的 Key 也不能经入口访问 Batches、Files、Fine-tuning 与已存的 Responses。
+	for _, d := range []struct{ method, path string }{
+		{http.MethodGet, "/m/anthropic/v1/messages/batches"},
+		{http.MethodPost, "/m/anthropic/v1/messages/batches"},
+		{http.MethodGet, "/m/anthropic/v1/messages/batches/msgbatch_1/results"},
+		{http.MethodGet, "/m/chat/v1/files"},
+		{http.MethodDelete, "/m/chat/v1/files/file_1"},
+		{http.MethodPost, "/m/chat/v1/fine_tuning/jobs"},
+		{http.MethodGet, "/m/responses/v1/responses/resp_1"},
+		{http.MethodGet, "/m/anthropic/v1/messages"},
+	} {
+		req, _ := http.NewRequest(d.method, entry.URL+d.path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tokenA)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s %s: %d", d.method, d.path, resp.StatusCode)
+		}
+	}
+	if n := drain(); n != 0 {
+		t.Fatalf("non-inference endpoints reached the upstream %d times", n)
+	}
+
 	// 未知 ID、错误 secret、跨租户拼接、格式错误：一律同一个 401。
 	secretA, secretB := strings.Split(tokenA, ".")[2], strings.Split(tokenB, ".")[2]
 	unknown, _, _, _ := auth.NewVirtualKeyToken(ids.New(ids.ModelVirtualKey))
@@ -369,7 +400,7 @@ func TestModelVirtualKeys(t *testing.T) {
 		t.Fatalf("authenticate: %v", err)
 	}
 	scopes := rs.used()
-	if len(scopes) != 2 || !scopes[0].Platform || scopes[0].TenantID != "" || scopes[1].Platform || scopes[1].TenantID != w.tenantA {
+	if len(scopes) != 2 || !scopes[0].Platform || !scopes[0].ReadOnly || scopes[0].TenantID != "" || scopes[1].Platform || scopes[1].TenantID != w.tenantA {
 		t.Fatalf("scopes: %+v", scopes)
 	}
 	r = c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1, "name": "race"}, bearer(w.memberA), h)
@@ -387,6 +418,36 @@ func TestModelVirtualKeys(t *testing.T) {
 	if _, err := keys.AuthenticateVirtualKey(ctx, raceToken); err != gateway.ErrVirtualKeyDenied {
 		t.Fatalf("deleted between locate and verify: %v", err)
 	}
+
+	// 未知 ID 的负缓存：第二次不再查库；从不缓存成功（每次都有两段查询）。
+	rs.hook = nil
+	before := len(rs.used())
+	if _, err := keys.AuthenticateVirtualKey(ctx, unknown); err != gateway.ErrVirtualKeyDenied {
+		t.Fatalf("unknown: %v", err)
+	}
+	if _, err := keys.AuthenticateVirtualKey(ctx, unknown); err != gateway.ErrVirtualKeyDenied {
+		t.Fatalf("unknown again: %v", err)
+	}
+	if n := len(rs.used()) - before; n != 1 {
+		t.Fatalf("an unknown id is looked up %d times within the negative cache window", n)
+	}
+	before = len(rs.used())
+	for range 2 {
+		if _, err := keys.AuthenticateVirtualKey(ctx, tokenA); err != nil {
+			t.Fatalf("valid key: %v", err)
+		}
+	}
+	if n := len(rs.used()) - before; n != 4 {
+		t.Fatalf("a valid key must be looked up and verified every time, got %d transactions", n)
+	}
+	// 读到无法解析的安全策略时仍是统一的拒绝（服务端记错误日志）。
+	var policyRaw []byte
+	scan(t, store.Scope{Platform: true}, `SELECT security_policy FROM tenants WHERE id = $1`, []any{w.tenantA}, &policyRaw)
+	execSQL(t, store.Scope{Platform: true}, `UPDATE tenants SET security_policy = '"broken"'::jsonb WHERE id = $1`, w.tenantA)
+	if _, err := keys.AuthenticateVirtualKey(ctx, tokenA); err != gateway.ErrVirtualKeyDenied {
+		t.Fatalf("broken policy: %v", err)
+	}
+	execSQL(t, store.Scope{Platform: true}, `UPDATE tenants SET security_policy = $2 WHERE id = $1`, w.tenantA, policyRaw)
 
 	// 连接作用域复用：单连接的连接池，认证后同一连接上没有残留的平台作用域，无作用域读不到 Key，租户 B 读不到 A 的 Key。
 	one, err := store.Open(ctx, db.Pool().Config().ConnString(), 1, "opengent_app")
@@ -537,5 +598,142 @@ func execSQL(t *testing.T, scope store.Scope, query string, args ...any) {
 		return err
 	}); err != nil {
 		t.Fatalf("%s: %v", query, err)
+	}
+}
+
+// vkClient starts a control plane with the model gateway entry configured and turns model API keys on for tenant A.
+func vkClient(t *testing.T) (*client, world) {
+	t.Helper()
+	c := newClient(t, func(cfg *config.Server) {
+		cfg.Secrets.MasterKey = vkMasterKey
+		cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL = true, vkPublicURL
+	})
+	w := setupWorld(t, c)
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "allow_model_virtual_keys": true,
+	}, bearer(w.adminA)), http.StatusOK, "")
+	return c, w
+}
+
+func keyStatus(t *testing.T, tenantID, keyID string) (revoked bool, reason string) {
+	t.Helper()
+	scan(t, store.Scope{TenantID: tenantID}, `SELECT revoked_at IS NOT NULL, coalesce(revoked_reason, '') FROM model_virtual_keys WHERE id = $1`,
+		[]any{keyID}, &revoked, &reason)
+	return revoked, reason
+}
+
+// 服务账号的 Key 与成员相同地永久吊销：移出项目（修改项目范围）、收窄 scope、停用；之后重新启用或恢复都不会恢复。
+// 失去 write scope 的服务账号也不能再签发。
+func TestModelVirtualKeyServiceAccountRevocation(t *testing.T) {
+	c, w := vkClient(t)
+	h := tenantHeader(w.slugA)
+	r := c.do(http.MethodPost, "/service-accounts", map[string]any{
+		"name": "bot", "role": "project_member", "project_ids": []string{w.p1, w.p2}, "scopes": []string{"read", "write"},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	saID := r.str("id")
+	r = c.do(http.MethodPost, "/service-accounts/"+saID+"/keys", map[string]any{"name": "k", "expires_in_days": 1}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	saKey := r.str("token")
+	issue := func(project string) string {
+		t.Helper()
+		r := c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": project}, bearer(saKey), h)
+		expect(t, r, http.StatusCreated, "")
+		return r.str("id")
+	}
+	patch := func(body map[string]any) {
+		t.Helper()
+		expect(t, c.do(http.MethodPatch, "/service-accounts/"+saID, body, bearer(w.adminA), h), http.StatusOK, "")
+	}
+
+	// 移出 p2：p2 的 Key 吊销，p1 的保留。
+	k1, k2 := issue(w.p1), issue(w.p2)
+	patch(map[string]any{"project_ids": []string{w.p1}})
+	if revoked, reason := keyStatus(t, w.tenantA, k2); !revoked || reason != "project_member_removed" {
+		t.Fatalf("key of the removed project: %v %q", revoked, reason)
+	}
+	if revoked, _ := keyStatus(t, w.tenantA, k1); revoked {
+		t.Fatal("the key of the remaining project must stay")
+	}
+	// 收窄 scope：全部吊销；只读的服务账号不能签发。
+	patch(map[string]any{"scopes": []string{"read"}})
+	if revoked, reason := keyStatus(t, w.tenantA, k1); !revoked || reason != "scope_reduced" {
+		t.Fatalf("after narrowing the scopes: %v %q", revoked, reason)
+	}
+	expect(t, c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1}, bearer(saKey), h), http.StatusForbidden, "PERMISSION_DENIED")
+	// 恢复 write 不会恢复已吊销的 Key；停用后全部吊销，重新启用也不恢复。
+	patch(map[string]any{"scopes": []string{"read", "write"}})
+	if revoked, _ := keyStatus(t, w.tenantA, k1); !revoked {
+		t.Fatal("restoring the scope must not restore the key")
+	}
+	k3 := issue(w.p1)
+	patch(map[string]any{"status": "disabled"})
+	if revoked, reason := keyStatus(t, w.tenantA, k3); !revoked || reason != "member_disabled" {
+		t.Fatalf("after disabling: %v %q", revoked, reason)
+	}
+	patch(map[string]any{"status": "active"})
+	if revoked, _ := keyStatus(t, w.tenantA, k3); !revoked {
+		t.Fatal("re-enabling must not restore the key")
+	}
+}
+
+// 签发与吊销的竞态：签发与移出项目 / 停用成员并发执行时，结束后该成员在该项目中没有有效的 Key（签发锁定成员关系与项目
+// 成员行，吊销在写入之后执行，两者串行）。
+func TestModelVirtualKeyIssueRevokeRace(t *testing.T) {
+	c, w := vkClient(t)
+	h := tenantHeader(w.slugA)
+	memberID := mustUserID(t, c, w.memberA)
+	active := func() int {
+		t.Helper()
+		var n int
+		scan(t, store.Scope{TenantID: w.tenantA}, `SELECT count(*) FROM model_virtual_keys
+			WHERE tenant_id = $1 AND user_id = $2 AND project_id = $3 AND revoked_at IS NULL`, []any{w.tenantA, memberID, w.p1}, &n)
+		return n
+	}
+	for i := range 15 {
+		if i > 0 {
+			expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{"user_id": memberID, "role": "project_member"},
+				bearer(w.adminA), h), http.StatusCreated, "")
+		}
+		var wg sync.WaitGroup
+		created := make(chan int, 4)
+		for range 3 {
+			wg.Go(func() {
+				created <- c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1}, bearer(w.memberA), h).status
+			})
+		}
+		wg.Go(func() {
+			if r := c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.adminA), h); r.status != http.StatusNoContent {
+				t.Errorf("remove member: %d %v", r.status, r.body)
+			}
+		})
+		wg.Wait()
+		close(created)
+		for code := range created {
+			if code != http.StatusCreated && code != http.StatusNotFound {
+				t.Fatalf("issue during removal: %d", code)
+			}
+		}
+		if n := active(); n != 0 {
+			t.Fatalf("round %d: %d active keys survived the removal", i, n)
+		}
+	}
+	// 成员停用与签发并发：同样不留下有效的 Key。
+	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{"user_id": memberID, "role": "project_member"},
+		bearer(w.adminA), h), http.StatusCreated, "")
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			_ = c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1}, bearer(w.memberA), h)
+		})
+	}
+	wg.Go(func() {
+		if r := c.do(http.MethodPatch, "/tenants/"+w.slugA+"/members/"+memberID, map[string]any{"status": "disabled"}, bearer(w.adminA)); r.status != http.StatusOK {
+			t.Errorf("disable member: %d %v", r.status, r.body)
+		}
+	})
+	wg.Wait()
+	if n := active(); n != 0 {
+		t.Fatalf("%d active keys survived disabling the member", n)
 	}
 }

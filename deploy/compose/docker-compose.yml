@@ -28,6 +28,10 @@ x-platform-env: &platform-env
   # 实例外调用方（模型 API Key，P1）的推理入口，例如 https://models.example.com（该主机需解析到 Gateway 的 HTTP 端口）；
   # 为空时不提供，成员也不能签发模型 API Key。需要开启模型网关。
   OPENGENT_MODEL_GATEWAY__PUBLIC_URL: ${OPENGENT_MODEL_GATEWAY__PUBLIC_URL:-}
+  # 推理入口鉴权之前按客户端 IP 的限流（每分钟请求数与鉴权失败数，0 为不限）与前置反向代理（逗号分隔的 IP / CIDR）。
+  OPENGENT_MODEL_GATEWAY__PUBLIC_IP_RATE_LIMIT: ${OPENGENT_MODEL_GATEWAY__PUBLIC_IP_RATE_LIMIT:-1200}
+  OPENGENT_MODEL_GATEWAY__PUBLIC_AUTH_FAILURE_LIMIT: ${OPENGENT_MODEL_GATEWAY__PUBLIC_AUTH_FAILURE_LIMIT:-30}
+  OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES: ${OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES:-}
 
 services:
   postgres:

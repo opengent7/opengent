@@ -149,6 +149,16 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 - name: OPENGENT_MODEL_GATEWAY__PUBLIC_URL
   value: {{ $mg.publicURL | quote }}
+{{- if .full }}
+- name: OPENGENT_MODEL_GATEWAY__PUBLIC_IP_RATE_LIMIT
+  value: {{ $mg.publicIPRateLimit | int64 | toString | quote }}
+- name: OPENGENT_MODEL_GATEWAY__PUBLIC_AUTH_FAILURE_LIMIT
+  value: {{ $mg.publicAuthFailureLimit | int64 | toString | quote }}
+{{- with $mg.trustedProxies }}
+- name: OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES
+  value: {{ join "," . | quote }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if and .full $mg.enabled }}
 - name: OPENGENT_MODEL_GATEWAY__MAX_REQUEST_BYTES

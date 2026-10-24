@@ -248,7 +248,9 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 			return nil, fmt.Errorf("model_gateway.public_url: %w", err)
 		}
 		opts.ModelKeyHost = u.Hostname()
-		opts.ModelKeys = NewModelKeyEntry(deps.ModelProxy, deps.DB, clock.Real{}, logger.With("component", "model-key-entry"))
+		if opts.ModelKeys, err = NewModelKeyEntry(cfg.ModelGateway, deps.ModelProxy, deps.DB, clock.Real{}, logger.With("component", "model-key-entry")); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.HTTP.RegistryURL != "" {
 		if opts.Registry, err = url.Parse(cfg.HTTP.RegistryURL); err != nil {
@@ -399,15 +401,30 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 }
 
 // NewModelKeyEntry 组装实例外推理入口（虚拟 Key，P1）：以 proxy 的模型网关路由与记账，虚拟 Key 由 service 层两段鉴权。
-func NewModelKeyEntry(proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, logger *slog.Logger) http.Handler {
+// 鉴权之前按客户端 IP 限流（model_gateway.public_ip_rate_limit）并限制每个 IP 的鉴权失败次数（public_auth_failure_limit）。
+func NewModelKeyEntry(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, logger *slog.Logger) (http.Handler, error) {
 	if proxy == nil || proxy.ModelGateway == nil {
-		return http.NotFoundHandler()
+		return http.NotFoundHandler(), nil
 	}
 	keyProxy := *proxy
 	// 按 Key 限流（与实例的限流分开计数，同样每分钟 600 次）。
 	keyProxy.Limiter = ratelimit.NewMemory(credentialRateLimit, time.Minute, clk)
 	keyProxy.Logger = logger
-	return &gateway.ModelKeyEntry{Proxy: &keyProxy, Keys: service.NewModelVirtualKeyAuthService(db, clk, logger)}
+	entry := &gateway.ModelKeyEntry{Proxy: &keyProxy, Keys: service.NewModelVirtualKeyAuthService(db, clk, logger)}
+	if mg.PublicIPRateLimit > 0 {
+		entry.IPLimiter = ratelimit.NewMemory(mg.PublicIPRateLimit, time.Minute, clk)
+	}
+	if mg.PublicAuthFailureLimit > 0 {
+		entry.Failures = ratelimit.NewMemory(mg.PublicAuthFailureLimit, time.Minute, clk)
+	}
+	for _, p := range mg.TrustedProxies {
+		n, err := config.ParseIPOrCIDR(p)
+		if err != nil {
+			return nil, fmt.Errorf("model_gateway.trusted_proxies: %w", err)
+		}
+		entry.TrustedProxies = append(entry.TrustedProxies, n)
+	}
+	return entry, nil
 }
 
 // NewCredentialProxy 组装代换端点与（开启时）模型网关。

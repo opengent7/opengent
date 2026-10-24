@@ -987,6 +987,7 @@ const (
 	CreatedModelVirtualKeyRevokedReasonOwner                CreatedModelVirtualKeyRevokedReason = "owner"
 	CreatedModelVirtualKeyRevokedReasonProjectArchived      CreatedModelVirtualKeyRevokedReason = "project_archived"
 	CreatedModelVirtualKeyRevokedReasonProjectMemberRemoved CreatedModelVirtualKeyRevokedReason = "project_member_removed"
+	CreatedModelVirtualKeyRevokedReasonScopeReduced         CreatedModelVirtualKeyRevokedReason = "scope_reduced"
 	CreatedModelVirtualKeyRevokedReasonTenantAdmin          CreatedModelVirtualKeyRevokedReason = "tenant_admin"
 )
 
@@ -1000,6 +1001,8 @@ func (e CreatedModelVirtualKeyRevokedReason) Valid() bool {
 	case CreatedModelVirtualKeyRevokedReasonProjectArchived:
 		return true
 	case CreatedModelVirtualKeyRevokedReasonProjectMemberRemoved:
+		return true
+	case CreatedModelVirtualKeyRevokedReasonScopeReduced:
 		return true
 	case CreatedModelVirtualKeyRevokedReasonTenantAdmin:
 		return true
@@ -3129,6 +3132,7 @@ const (
 	ModelVirtualKeyRevokedReasonOwner                ModelVirtualKeyRevokedReason = "owner"
 	ModelVirtualKeyRevokedReasonProjectArchived      ModelVirtualKeyRevokedReason = "project_archived"
 	ModelVirtualKeyRevokedReasonProjectMemberRemoved ModelVirtualKeyRevokedReason = "project_member_removed"
+	ModelVirtualKeyRevokedReasonScopeReduced         ModelVirtualKeyRevokedReason = "scope_reduced"
 	ModelVirtualKeyRevokedReasonTenantAdmin          ModelVirtualKeyRevokedReason = "tenant_admin"
 )
 
@@ -3142,6 +3146,8 @@ func (e ModelVirtualKeyRevokedReason) Valid() bool {
 	case ModelVirtualKeyRevokedReasonProjectArchived:
 		return true
 	case ModelVirtualKeyRevokedReasonProjectMemberRemoved:
+		return true
+	case ModelVirtualKeyRevokedReasonScopeReduced:
 		return true
 	case ModelVirtualKeyRevokedReasonTenantAdmin:
 		return true

@@ -348,3 +348,64 @@ func TestLoadServerRegistry(t *testing.T) {
 		t.Fatal("bad namespace accepted")
 	}
 }
+
+func TestValidateModelPublicURL(t *testing.T) {
+	reserved := []string{"https://opengent.example.com", "t3code://app"}
+	for raw, ok := range map[string]bool{
+		"https://models.example.com":             true,
+		"https://models.example.com/":            true,
+		"https://models.example.com:8443":        true,
+		"http://models.example.com":              false,
+		"https://models.example.com/v1":          false,
+		"https://u:p@models.example.com":         false,
+		"https://models.example.com?x=1":         false,
+		"ftp://models.example.com":               false,
+		"https://opengent.example.com":           false,
+		"https://OPENGENT.example.com:443":       false,
+		"https://ins_x.env.example.com":          false,
+		"https://env.example.com":                false,
+		"https://8080-ins_x.preview.example.com": false,
+	} {
+		err := validateModelPublicURL(raw, false, "env.example.com", "preview.example.com", reserved)
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+	if err := validateModelPublicURL("http://models.localhost:8080", true, "env.localhost", "", nil); err != nil {
+		t.Fatalf("http is allowed in development mode: %v", err)
+	}
+}
+
+func TestGatewayModelKeyEntryConfig(t *testing.T) {
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	t.Setenv("OPENGENT_HTTP__ADDR", ":8080")
+	t.Setenv("OPENGENT_HTTP__CONTROL_PLANE_URL", "http://server:8081")
+	t.Setenv("OPENGENT_HTTP__ENV_DOMAIN", "")
+	t.Setenv("OPENGENT_MODEL_GATEWAY__ENABLED", "true")
+	t.Setenv("OPENGENT_TUNNEL__CREDENTIAL_LISTEN_ADDR", ":8446")
+	t.Setenv("OPENGENT_MODEL_GATEWAY__PUBLIC_URL", "https://models.example.com")
+	cfg, err := LoadGateway("")
+	if err != nil || cfg.ModelGateway.PublicIPRateLimit != 1200 || cfg.ModelGateway.PublicAuthFailureLimit != 30 {
+		t.Fatalf("defaults: %+v, %v", cfg.ModelGateway, err)
+	}
+	t.Setenv("OPENGENT_HTTP__ALLOWED_ORIGINS", "https://models.example.com")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "own host") {
+		t.Fatalf("model host equal to a console origin: %v", err)
+	}
+	t.Setenv("OPENGENT_HTTP__ALLOWED_ORIGINS", "")
+	t.Setenv("OPENGENT_MODEL_GATEWAY__PUBLIC_URL", "http://models.example.com")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("http outside development mode: %v", err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__PUBLIC_URL", "https://models.example.com")
+	t.Setenv("OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES", "10.0.0.0/8, 192.168.1.1")
+	if cfg, err := LoadGateway(""); err != nil || len(cfg.ModelGateway.TrustedProxies) != 2 {
+		t.Fatalf("trusted proxies list: %v %v", cfg, err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES", "10.0.0.0/8,not-an-ip")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "trusted_proxies") {
+		t.Fatalf("bad trusted proxy: %v", err)
+	}
+}

@@ -75,6 +75,7 @@
     "tenant_admin": "Revoked by an admin",
     "project_member_removed": "Removed from the project",
     "member_disabled": "Member disabled",
-    "project_archived": "Project archived"
+    "project_archived": "Project archived",
+    "scope_reduced": "Service account scope reduced"
   }
 }

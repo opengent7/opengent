@@ -260,7 +260,7 @@ P0 策略：`order` 按 priority，按 §4.4 执行受限 failover。P1 再增�
 >
 > 因此下表的 `model_virtual_keys` 推迟到 P1，只服务实例之外的调用方（桌面端本地模式接入平台模型、服务账号脚本等）；`instance_id` 对这些 Key 可空。下文的令牌格式与鉴权两段规则在实现 P1 时适用。
 >
-> 2026-10-24 实施（P1）：表、令牌格式与两段鉴权按本节实现，语义合并到 `docs/runtime/arch-model-gateway.md`“虚拟 Key”。与本节的差异：入口是 Gateway HTTP 监听上 `model_gateway.public_url` 的主机（独立主机名，只有 `/m/{protocol}/…`），不另开端口；Key 由成员（或服务账号）在自己所在的项目中签发，`instance_id` 可选绑定本人实例（实例删除后失效），不要求“实例绑定”；默认 30 天、上限由租户策略 `model_virtual_key_max_ttl_days`（默认 90）决定；租户策略 `allow_model_virtual_keys` 默认关闭（`用户待确认下.md`）。第一段定位不写审计记录（每次请求一条审计过多），拒绝写入 `model_virtual_key_events`（`deny` + 原因，节流），成功请求由账本（`caller_kind = virtual_key`、`virtual_key_id`）记录；未知 Key 无法归属租户，只记 Debug 日志。不缓存定位与校验结果，撤销没有延迟窗口。
+> 2026-10-24 实施（P1）：表、令牌格式与两段鉴权按本节实现，语义合并到 `docs/runtime/arch-model-gateway.md`“虚拟 Key”。与本节的差异：入口是 Gateway HTTP 监听上 `model_gateway.public_url` 的主机（独立主机名，只有 `/m/{protocol}/…`），不另开端口；Key 由成员（或服务账号）在自己所在的项目中签发，`instance_id` 可选绑定本人实例（实例删除后失效），不要求“实例绑定”；默认 30 天、上限由租户策略 `model_virtual_key_max_ttl_days`（默认 90）决定；租户策略 `allow_model_virtual_keys` 默认关闭（`用户待确认下.md`）。第一段定位不写审计记录（每次请求一条审计过多），拒绝写入 `model_virtual_key_events`（`deny` + 原因，节流），成功请求由账本（`caller_kind = virtual_key`、`virtual_key_id`）记录；未知 Key 无法归属租户，只记 Debug 日志。不缓存定位与校验结果，撤销没有延迟窗口。安全评审后（同日）补充：`/m/` 两个入口都只开放推理端点（允许列表，`用户待确认下.md`）；入口鉴权前按客户端 IP 限流与限制鉴权失败次数，未知 ID 负缓存 30 秒（只缓存不存在）；定位事务只读；服务账号停用、移出项目、收窄 scope 时吊销其 Key；签发以 `FOR SHARE` 锁定签发方，与吊销串行。
 
 
 | 实体 | 关键字段 | 规则 |

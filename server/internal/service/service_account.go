@@ -13,6 +13,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -319,6 +320,10 @@ func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, 
 				return err
 			}
 		}
+		keys, err := revokeServiceAccountModelKeys(ctx, q, sc, id, cur, cfg)
+		if err != nil {
+			return err
+		}
 		if out, err = s.view(ctx, q, sc.tenantID, id); err != nil {
 			return err
 		}
@@ -326,10 +331,39 @@ func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, 
 			Action: "updateServiceAccount", ResourceType: "service_account", ResourceID: id,
 			Params: map[string]any{
 				"name": cfg.name, "role": cfg.role, "project_ids": cfg.projectIDs, "scopes": cfg.scopes, "status": cfg.status,
+				"model_keys_revoked": keys,
 			},
 		})
 	})
 	return out, err
+}
+
+// revokeServiceAccountModelKeys 吊销服务账号失去资格的模型网关虚拟 Key（与成员相同，永久吊销）：停用时全部吊销；收窄 scope
+// （失去任一 scope）时全部吊销；移出的项目（包括改为租户管理员角色而没有项目）中的 Key 吊销。在本事务修改了成员关系、项目
+// 成员与服务账号之后执行，与并发签发的行锁串行（lockIssuer），不会漏掉。返回吊销的数量。
+func revokeServiceAccountModelKeys(ctx context.Context, q *sqlc.Queries, sc tenantScope, id string, cur SAView, cfg normalized) (int, error) {
+	reason := ""
+	switch {
+	case cfg.status != "active" && cur.Status == "active":
+		reason = domain.VirtualKeyRevokedMemberDisabled
+	case slices.ContainsFunc(cur.Scopes, func(s string) bool { return !slices.Contains(cfg.scopes, s) }):
+		reason = domain.VirtualKeyRevokedScopeReduced
+	}
+	if reason != "" {
+		return RevokeModelVirtualKeysFor(ctx, q, sc.tenantID, "", id, reason, sc.userID)
+	}
+	total := 0
+	for _, p := range cur.ProjectIds {
+		if slices.Contains(cfg.projectIDs, p) {
+			continue
+		}
+		n, err := RevokeModelVirtualKeysFor(ctx, q, sc.tenantID, p, id, domain.VirtualKeyRevokedProjectRemoval, sc.userID)
+		if err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	return total, nil
 }
 
 func checkProjects(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {

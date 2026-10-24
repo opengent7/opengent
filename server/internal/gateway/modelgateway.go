@@ -201,6 +201,12 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		http.NotFound(w, r)
 		return
 	}
+	if !wire.AllowedEndpoint(proto, r.Method, path) {
+		// only the inference endpoints: batches, files, fine-tuning… would reach other members' data in the
+		// tenant's shared upstream account. Refused before authentication and any upstream call.
+		writeEndpointNotFound(w, proto)
+		return
+	}
 	if !p.allow(w, instanceID, proto) {
 		return
 	}
@@ -447,6 +453,11 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	if out.Err == nil && sticky != "" {
 		state.Stick(sticky, out.Last)
 	}
+}
+
+// writeEndpointNotFound 拒绝不在允许列表中的模型网关端点（wire.AllowedEndpoint）：404，按协议的错误格式，不鉴权、不记账。
+func writeEndpointNotFound(w http.ResponseWriter, proto wire.Protocol) {
+	wire.WriteError(w, proto, http.StatusNotFound, errs.CodeNotFound, "this endpoint is not available through the model gateway")
 }
 
 // startAttempt 在调用上游之前写入尝试记录（带超时；客户端断开时随请求取消，此时不再调用上游）。Attempts 为 nil 时不记录。
