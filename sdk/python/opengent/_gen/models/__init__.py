@@ -583,6 +583,10 @@ from .sandbox_driver import SandboxDriver
 from .sandbox_driver_driver import SandboxDriverDriver
 from .sandbox_driver_hosting_item import SandboxDriverHostingItem
 from .sandbox_driver_list import SandboxDriverList
+from .sandbox_driver_settings import SandboxDriverSettings
+from .sandbox_driver_settings_hidden_drivers_item import (
+    SandboxDriverSettingsHiddenDriversItem,
+)
 from .sandbox_egress_mode import SandboxEgressMode
 from .sandbox_platform_entry import SandboxPlatformEntry
 from .sandbox_platform_entry_migration import SandboxPlatformEntryMigration
@@ -596,6 +600,8 @@ from .sandbox_target_input_driver import SandboxTargetInputDriver
 from .sandbox_target_input_egress_policy import SandboxTargetInputEgressPolicy
 from .sandbox_target_input_hosting import SandboxTargetInputHosting
 from .sandbox_target_options import SandboxTargetOptions
+from .sandbox_target_settings import SandboxTargetSettings
+from .sandbox_target_settings_resource_shape import SandboxTargetSettingsResourceShape
 from .sandbox_template import SandboxTemplate
 from .sandbox_template_status import SandboxTemplateStatus
 from .scan_policy import ScanPolicy
@@ -1320,6 +1326,8 @@ __all__ = (
     "SandboxDriverDriver",
     "SandboxDriverHostingItem",
     "SandboxDriverList",
+    "SandboxDriverSettings",
+    "SandboxDriverSettingsHiddenDriversItem",
     "SandboxEgressMode",
     "SandboxPlatformEntry",
     "SandboxPlatformEntryMigration",
@@ -1333,6 +1341,8 @@ __all__ = (
     "SandboxTargetInputEgressPolicy",
     "SandboxTargetInputHosting",
     "SandboxTargetOptions",
+    "SandboxTargetSettings",
+    "SandboxTargetSettingsResourceShape",
     "SandboxTemplate",
     "SandboxTemplateStatus",
     "ScanPolicy",

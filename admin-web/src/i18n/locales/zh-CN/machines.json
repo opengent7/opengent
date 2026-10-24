@@ -476,5 +476,48 @@
     "errors": {
       "INVALID_STATE": "机器上仍有实例，迁移或删除后再设为构建机。"
     }
+  },
+  "targetSettings": {
+    "title": "目标设置",
+    "description": "创建后可以随时修改；默认值就是平台确认的行为。修改写审计。",
+    "saved": "目标设置已保存",
+    "effect": "严格账号校验按最近一次校验结果立即生效；其余设置影响之后的调度，Vercel 的快照保留在实例下一次启动或唤醒时改为新值。",
+    "strictAccountChecks": "严格账号校验",
+    "strictAccountChecksHelp": {
+      "off": "默认：平台无法确认的账号条件（Daytona 网络分级、write:registries 权限，Vercel 套餐）只作为提示，目标仍可调度。",
+      "on": "无法确认的账号条件按校验失败处理，目标为不可用（not_ready），直到条件确认或关闭此项。"
+    },
+    "strictReasons": {
+      "daytona_network_tier_unknown": "严格账号校验：读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上",
+      "daytona_registry_permission": "严格账号校验：Daytona API Key 缺少 write:registries",
+      "vercel_plan_unknown": "严格账号校验：读不到 Vercel team 的套餐，无法确认为 Pro 或 Enterprise"
+    },
+    "customImages": "运行自定义镜像",
+    "customImagesHelp": {
+      "on": "默认：使用自定义镜像的实例可以调度到这里，也可以指定这台机器创建。",
+      "off": "使用自定义镜像的实例不会调度到这里，也不能指定这台机器创建（例如私有仓库拉取尚未在该平台上验证）；已有实例不受影响。"
+    },
+    "customImagesDisabled": "管理员已关闭这台机器的自定义镜像：使用自定义镜像的实例不会调度到这里。",
+    "snapshotRetention": "保留快照份数",
+    "snapshotRetentionHelp": "每个实例的持久沙箱保留最近几份快照（1–10，默认 1），淘汰的快照立即删除。份数越多，Vercel 存储费用越高。",
+    "snapshotExpirationDays": "快照过期天数",
+    "snapshotExpirationDaysHelp": "快照自最后一次使用起多少天后过期（0–365，0 为永不过期，默认）。",
+    "snapshotExpiryRisk": {
+      "title": "长期休眠的实例可能丢失数据",
+      "description": "快照过期后实例无法唤醒，数据只能从 OpenGent 快照重建。建议同时开启定时快照。"
+    },
+    "resourceShape": "规格与 Vercel 配比不符时",
+    "resourceShapes": {
+      "round_up": "向上取整（默认）",
+      "reject": "不调度到这里"
+    },
+    "resourceShapeHelp": {
+      "round_up": "Vercel 只支持 1 或偶数个 vCPU、每 vCPU 2 GB 内存：取能满足规格的最小配比，可能大于规格（按 vCPU 计费，配额仍按规格计算）。",
+      "reject": "不符合配比的规格不调度到这里，实例失败原因为容量不足（NO_CAPACITY），并写明会取整成的资源；已有实例照常启动。"
+    },
+    "driverNotOffered": {
+      "title": "平台已不再提供这个驱动",
+      "description": "超级管理员已停止提供 {{driver}}：不能再用它接入新机器，这台机器与其上的实例照常工作。"
+    }
   }
 }

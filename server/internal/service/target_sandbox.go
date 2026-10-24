@@ -59,6 +59,10 @@ type SandboxTargetView struct {
 	// EgressModes 是驱动支持的出站方式（M7-6）；EgressPending 是原生出站策略未能下发的运行中实例数。
 	EgressModes   []string
 	EgressPending int64
+	// Settings 是目标创建后可以修改的设置（D-083，已补齐默认值）。
+	Settings domain.SandboxTargetSettings
+	// DriverOffered 为 false 表示超级管理员已不再提供该驱动（第 119 / 126 项）：不能再用它新建目标，这个目标照常工作。
+	DriverOffered bool
 }
 
 // SandboxDriverView 是可用的驱动、当前租户可用的托管方式，以及驱动的默认能力与声明的资源上限（接入向导据此标注）。
@@ -128,7 +132,7 @@ func sandboxConfigTarget(cfg sqlc.TargetSandboxConfig, apiKey string) sandbox.Ta
 	return sandbox.Target{
 		ID: cfg.TargetID, TenantID: cfg.TenantID, Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint, APIKey: apiKey,
 		Options: sandboxOptions(cfg.Options), SandboxURL: cfg.SandboxUrl, ClusterEgress: cfg.EgressPolicy == domain.SandboxEgressCluster,
-		EgressMode: cfg.EgressMode,
+		EgressMode: cfg.EgressMode, Settings: sandbox.SettingsFrom(domain.ParseSandboxTargetSettings(cfg.Settings)),
 	}
 }
 
@@ -159,7 +163,8 @@ func sandboxCredentialPurpose(tenantID, targetID string) string {
 	return "target_sandbox_credential:" + tenantID + ":" + targetID
 }
 
-// ListSandboxDrivers 返回已注册的驱动；套餐未开放 SaaS 时不列出 saas 托管方式（租户管理员）。
+// ListSandboxDrivers 返回已注册且平台提供的驱动（超级管理员隐藏的驱动不列出，第 119 / 126 项）；套餐未开放 SaaS 时不列出
+// saas 托管方式（租户管理员）。
 func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriverView, error) {
 	var out []SandboxDriverView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
@@ -167,9 +172,15 @@ func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriver
 		if err != nil {
 			return err
 		}
+		offering, err := sandboxDriverSettings(ctx, q)
+		if err != nil {
+			return err
+		}
 		names := make([]string, 0, len(s.sandboxDrivers))
 		for name := range s.sandboxDrivers {
-			names = append(names, name)
+			if offering.Offered(name) {
+				names = append(names, name)
+			}
 		}
 		sort.Strings(names)
 		for _, name := range names {
@@ -192,6 +203,9 @@ func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriver
 
 // createSandboxConfig 在创建目标的事务中保存沙箱配置：驱动必须已注册；SaaS 托管需要套餐开放（§8.8.4）。
 func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries, sc tenantScope, targetID string, in domain.SandboxTarget) error {
+	if err := checkDriverOffered(ctx, q, in.Driver); err != nil {
+		return err
+	}
 	if in.Hosting == domain.SandboxSaaS {
 		allowed, err := q.TenantAllowsSaaSSandbox(ctx, sc.tenantID)
 		if err != nil {
@@ -229,8 +243,20 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 		_, err = q.SetTargetSandboxPlatformEntryMigration(ctx, sqlc.SetTargetSandboxPlatformEntryMigrationParams{
 			TenantID: sc.tenantID, TargetID: targetID, PlatformEntryMigration: in.PlatformEntryMigration,
 		})
+		if err != nil {
+			return err
+		}
 	}
-	return err
+	if !in.Settings.Empty() {
+		// 新目标还没有凭据（healthy 为 false），只保存设置。
+		body, err := json.Marshal(in.ResolvedSettings())
+		if err != nil {
+			return err
+		}
+		_, err = q.SetTargetSandboxSettings(ctx, sqlc.SetTargetSandboxSettingsParams{TenantID: sc.tenantID, TargetID: targetID, Settings: body})
+		return err
+	}
+	return nil
 }
 
 // SetSessionRestartWindow 设置计划内重启的窗口（部署配置 sandbox.session_restart_window，M7-5）：e2b 目标的 session_cap
@@ -248,6 +274,9 @@ func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
 		}
 		if errors.Is(err, domain.ErrInvalidPlatformEntryMigration) {
 			return invalidArgument("sandbox.platform_entry_migration", err)
+		}
+		if errors.Is(err, domain.ErrInvalidSandboxSettings) {
+			return invalidArgument("sandbox.settings", err)
 		}
 		return invalidArgument("sandbox", err)
 	}
@@ -295,17 +324,22 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	if err != nil {
 		return err
 	}
+	offering, err := sandboxDriverSettings(ctx, q)
+	if err != nil {
+		return err
+	}
 	d, st := s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")
 	sv := &SandboxTargetView{
 		PlatformEntryEditable: editable, RelaySelectable: selectable,
 		TargetSandboxConfig: cfg, RunningInstances: running, Templates: templates, RelayAvailable: s.install.RelayAvailable(),
 		InstancesOnOtherEntry: other, Options: st.Options, Capabilities: sandbox.CapabilitiesFor(d, st),
 		Limits: sandbox.LimitsFor(d, st, checkedLimits(cfg.CheckResult)), EgressModes: s.egressModes(cfg.Driver), EgressPending: pending,
+		Settings: domain.ParseSandboxTargetSettings(cfg.Settings), DriverOffered: offering.Offered(cfg.Driver),
 	}
 	if cfg.CheckedAt.Valid {
 		var c provider.SandboxCheck
 		if json.Unmarshal(cfg.CheckResult, &c) == nil {
-			c = displayedCheck(c, cfg.PlatformEntry)
+			c = s.effectiveCheck(cfg, displayedCheck(c, cfg.PlatformEntry))
 			sv.Check = &c
 		}
 	}
@@ -364,7 +398,8 @@ func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiK
 		if err != nil {
 			return err
 		}
-		res := s.checkSandbox(ctx, cfg, apiKey)
+		raw := s.checkSandbox(ctx, cfg, apiKey)
+		res := s.effectiveCheck(cfg, raw)
 		if cfg.Healthy && !res.OK() {
 			return errs.New(errs.CodeInvalidArgument, "the new API key failed the check; the current key is kept").
 				WithDetails(map[string]any{"field": "api_key", "check": res})
@@ -373,7 +408,8 @@ func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiK
 		if err != nil {
 			return err
 		}
-		check, _ := json.Marshal(res)
+		// 保存驱动的原始结果（严格账号校验在读取时按当前设置判断，设置可以随时改回），healthy 按当前设置。
+		check, _ := json.Marshal(raw)
 		row, err := q.SetTargetSandboxCredential(ctx, sqlc.SetTargetSandboxCredentialParams{
 			TenantID: sc.tenantID, TargetID: targetID, CredentialEnc: enc, KeyLast4: last4(apiKey), CheckResult: check,
 			CheckedAt: ts(res.CheckedAt), Healthy: res.OK(),
@@ -409,7 +445,7 @@ func (s *TargetService) GetSandboxCredential(ctx context.Context, targetID strin
 		}
 		var c provider.SandboxCheck
 		_ = json.Unmarshal(cfg.CheckResult, &c)
-		out = &SandboxCredentialView{KeyLast4: cfg.KeyLast4, Check: displayedCheck(c, cfg.PlatformEntry), UpdatedAt: cfg.UpdatedAt.Time}
+		out = &SandboxCredentialView{KeyLast4: cfg.KeyLast4, Check: s.effectiveCheck(cfg, displayedCheck(c, cfg.PlatformEntry)), UpdatedAt: cfg.UpdatedAt.Time}
 		return nil
 	})
 	return out, err
@@ -430,8 +466,9 @@ func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID st
 		if err != nil {
 			return fmt.Errorf("decrypt sandbox credential of %s: %w", targetID, err)
 		}
-		res := s.checkSandbox(ctx, cfg, string(key))
-		check, _ := json.Marshal(res)
+		raw := s.checkSandbox(ctx, cfg, string(key))
+		res := s.effectiveCheck(cfg, raw)
+		check, _ := json.Marshal(raw)
 		row, err := q.SetTargetSandboxCheck(ctx, sqlc.SetTargetSandboxCheckParams{
 			TenantID: sc.tenantID, TargetID: targetID, CheckResult: check, CheckedAt: ts(res.CheckedAt), Healthy: res.OK(),
 		})

@@ -120,6 +120,10 @@ def sync_detailed(
     `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
     `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only`
     / `relay_not_in_plan`）。
+    超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`
+    、
+    `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为
+    `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:
@@ -166,6 +170,10 @@ def sync(
     `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
     `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only`
     / `relay_not_in_plan`）。
+    超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`
+    、
+    `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为
+    `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:
@@ -207,6 +215,10 @@ async def asyncio_detailed(
     `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
     `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only`
     / `relay_not_in_plan`）。
+    超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`
+    、
+    `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为
+    `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:
@@ -253,6 +265,10 @@ async def asyncio(
     `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
     `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only`
     / `relay_not_in_plan`）。
+    超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`
+    、
+    `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为
+    `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:

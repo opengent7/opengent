@@ -80,8 +80,8 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, SandboxDriverList]]:
     """ 可用的沙箱平台驱动
 
-     租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
-    （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
+     租户管理员。只列出已注册、且超级管理员没有隐藏（`updateSandboxDriverSettings`）的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以
+    使用的托管方式，附驱动的默认能力（休眠方式等，接入向导据此标注）与声明的单实例资源上限。
     错误码：`PERMISSION_DENIED`。
 
     Args:
@@ -115,8 +115,8 @@ def sync(
 ) -> Optional[Union[ErrorBody, SandboxDriverList]]:
     """ 可用的沙箱平台驱动
 
-     租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
-    （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
+     租户管理员。只列出已注册、且超级管理员没有隐藏（`updateSandboxDriverSettings`）的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以
+    使用的托管方式，附驱动的默认能力（休眠方式等，接入向导据此标注）与声明的单实例资源上限。
     错误码：`PERMISSION_DENIED`。
 
     Args:
@@ -145,8 +145,8 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, SandboxDriverList]]:
     """ 可用的沙箱平台驱动
 
-     租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
-    （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
+     租户管理员。只列出已注册、且超级管理员没有隐藏（`updateSandboxDriverSettings`）的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以
+    使用的托管方式，附驱动的默认能力（休眠方式等，接入向导据此标注）与声明的单实例资源上限。
     错误码：`PERMISSION_DENIED`。
 
     Args:
@@ -180,8 +180,8 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, SandboxDriverList]]:
     """ 可用的沙箱平台驱动
 
-     租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式，附驱动的默认能力
-    （休眠方式等，接入向导据此标注）与声明的单实例资源上限。
+     租户管理员。只列出已注册、且超级管理员没有隐藏（`updateSandboxDriverSettings`）的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以
+    使用的托管方式，附驱动的默认能力（休眠方式等，接入向导据此标注）与声明的单实例资源上限。
     错误码：`PERMISSION_DENIED`。
 
     Args:

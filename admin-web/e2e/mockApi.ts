@@ -281,6 +281,8 @@ export type MockState = {
   // 公网中继的平台开关与证书续期申请（确认事项 34/53、49）。
   relaySettings: components["schemas"]["RelaySettings"];
   relayRenewals: components["schemas"]["RelayCertRenewal"][];
+  // 平台提供的沙箱驱动（D-083，第 119 / 126 项）。
+  sandboxDriverSettings: components["schemas"]["SandboxDriverSettings"];
 };
 
 export const PASSWORD = "correct-horse-battery";
@@ -435,6 +437,10 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       relay_available: true,
     },
     relayRenewals: [],
+    sandboxDriverSettings: {
+      hidden_drivers: [],
+      registered_drivers: ["daytona", "e2b", "opensandbox", "vercel"],
+    },
     notifications: opts.notifications ?? [],
   };
   const role = ROLE[opts.persona];
@@ -1925,6 +1931,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
                 relay_available: true,
                 instances_on_other_entry: 0,
                 platform_entry_migration: "keep_until_rebuild",
+                settings: { strict_account_checks: false, custom_images: true },
+                driver_offered: true,
                 platform_entry_editable: true,
                 relay_selectable: true,
               },
@@ -1968,8 +1976,19 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           platform_entry_migration,
           egress_mode,
           acknowledge_egress_losses,
+          sandbox_settings,
           ...rest
         } = req.postDataJSON() as Record<string, unknown>;
+        // 目标设置（D-083）：省略的项不变。
+        if (sandbox_settings !== undefined) {
+          state.writes.push({ key, body: { sandbox_settings } });
+          if (x.sandbox) {
+            x.sandbox.settings = {
+              ...(x.sandbox.settings as Record<string, unknown>),
+              ...(sandbox_settings as Record<string, unknown>),
+            };
+          }
+        }
         if (platform_entry_migration !== undefined) {
           state.writes.push({ key, body: { platform_entry_migration } });
           if (x.sandbox) x.sandbox.platform_entry_migration = platform_entry_migration;
@@ -2755,6 +2774,12 @@ function platformRoute(
     >;
     state.relaySettings = { ...state.relaySettings, ...b };
     return ok(state.relaySettings);
+  }
+  if (key === "GET /platform/sandbox-driver-settings") return ok(state.sandboxDriverSettings);
+  if (key === "PUT /platform/sandbox-driver-settings") {
+    const b = body() as Pick<components["schemas"]["SandboxDriverSettings"], "hidden_drivers">;
+    state.sandboxDriverSettings = { ...state.sandboxDriverSettings, ...b };
+    return ok(state.sandboxDriverSettings);
   }
   if (key === "GET /platform/relay-cert-renewals") return ok({ items: state.relayRenewals });
   const renewalAction = /^POST \/platform\/relay-cert-renewals\/([^/:]+):(approve|reject)$/.exec(

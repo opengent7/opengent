@@ -120,6 +120,9 @@ type Options struct {
 	// SandboxCapabilities 返回沙箱目标的能力（M7-8：sandbox.Router.CapabilitiesOf）：使用自定义镜像的实例只调度到
 	// CustomImage 为 true 的沙箱目标。为空时自定义镜像不调度到沙箱目标。t 不含 API Key。
 	SandboxCapabilities func(t sandbox.Target) provider.Capabilities
+	// SandboxShape 报告规格是否不符合沙箱目标要求的资源配比（第 129 项：sandbox.Router.ShapeMismatch，目标设置
+	// resource_shape=reject 时）；不符合的目标不调度，原因写进 NO_CAPACITY 的消息。为空时不按配比过滤。t 不含 API Key。
+	SandboxShape func(t sandbox.Target, res provider.Resources) (string, bool)
 	// TunnelBootstrap 签发实例证书的引导环境变量（一次性令牌与注册服务地址，§8.8.3；M2 V1）；tunnel 为 true 时
 	// （access=instance-tunnel）还包含 Tunnel Hub 地址与建立实例主动隧道的标记。每次下发 Ensure 签发一个新令牌；为空时
 	// 没有节点的目标无法启动，节点型目标没有实例证书。平台未配置注册地址时返回 ErrIdentityUnconfigured。
@@ -887,7 +890,8 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 	}
 	var limitsErr *domain.SandboxLimitsError
 	if errors.As(err, &limitsErr) {
-		// 自有机器没有容量，可用的沙箱目标又都容不下这个规格（M7-1）：原因码不变，消息写明超出的上限。
+		// 自有机器没有容量，可用的沙箱目标又都容不下这个规格（M7-1）或规格不符合它们要求的资源配比（第 129 项）：原因码不变，
+		// 消息写明超出的上限或配比。
 		return c.fail(ctx, op, inst, ReasonNoCapacity, "no available node has enough free capacity for this instance, and "+limitsErr.Error())
 	}
 	if errors.Is(err, domain.ErrNoCapacity) {
@@ -917,7 +921,10 @@ func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc
 	for _, r := range rows {
 		opts := map[string]string{}
 		_ = json.Unmarshal(r.Options, &opts)
-		st := sandbox.Target{ID: r.TargetID, TenantID: inst.TenantID, Driver: r.Driver, Hosting: r.Hosting, Options: opts}
+		st := sandbox.Target{
+			ID: r.TargetID, TenantID: inst.TenantID, Driver: r.Driver, Hosting: r.Hosting, Options: opts,
+			Settings: sandbox.SettingsFrom(domain.ParseSandboxTargetSettings(r.Settings)),
+		}
 		if inst.CustomImageID.Valid {
 			if c.o.SandboxCapabilities == nil || !c.o.SandboxCapabilities(st).CustomImage {
 				continue
@@ -935,6 +942,12 @@ func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc
 			_ = json.Unmarshal(r.CheckResult, &check)
 			l := c.o.SandboxLimits(st, check.Limits)
 			cand.Limits = domain.SandboxLimits{MaxCPUMillis: l.MaxCPUMillis, MaxMemoryBytes: l.MaxMemoryBytes, MaxDiskBytes: l.MaxDiskBytes}
+		}
+		if c.o.SandboxShape != nil {
+			res := provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
+			if reason, mismatch := c.o.SandboxShape(st, res); mismatch {
+				cand.ShapeMismatch = reason
+			}
 		}
 		cands = append(cands, cand)
 	}

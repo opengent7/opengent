@@ -2,8 +2,8 @@
 // team（Hobby 每次会话最长 45 分钟，不满足常驻实例），凭据为 Vercel Access Token，目标选项 team_id、project_id 必填、
 // region 可选。
 //
-// 映射：每个实例一个持久沙箱（名称 og-<实例 ULID>，项目内唯一），创建时设 persistent、快照永不过期（snapshotExpiration=0）
-// 并只保留最近 1 份；休眠为停止（平台自动快照文件系统，进程与内存丢失），唤醒为恢复（GET …?resume=true，冷启动）。镜像
+// 映射：每个实例一个持久沙箱（名称 og-<实例 ULID>，项目内唯一），创建时设 persistent，快照的过期时间与保留份数按目标设置
+// （默认永不过期 snapshotExpiration=0、只保留最近 1 份，D-083 第 99 项）；休眠为停止（平台自动快照文件系统，进程与内存丢失），唤醒为恢复（GET …?resume=true，冷启动）。镜像
 // 只能来自租户自己的 VCR（见 image.go），平台不执行 ENTRYPOINT，因此每次创建或恢复后经命令接口：先以 root 把
 // /var/lib/opengent-runtime 挂为 tmpfs（实例证书私钥不进入 Vercel 的快照，冷启动后重新注册），再以 root 分离启动 og-init，
 // 引导令牌只在该命令的环境中传入（恢复时平台重放创建参数，创建时的令牌早已失效）；Router 随后另把令牌写入 TokenFile。
@@ -125,6 +125,8 @@ var (
 	_ sandbox.EgressApplier    = (*Driver)(nil)
 	_ sandbox.SessionLimiter   = (*Driver)(nil)
 	_ sandbox.TemplateRemover  = (*Driver)(nil)
+	_ sandbox.AccountChecker   = (*Driver)(nil)
+	_ sandbox.ShapeFitter      = (*Driver)(nil)
 )
 
 // Capabilities 实现 sandbox.Driver：持久化为平台快照、休眠为停止（唤醒为冷启动）、每次会话最长 24 小时。
@@ -328,8 +330,8 @@ func (d *Driver) create(ctx context.Context, t sandbox.Target, name string, r pr
 	body := map[string]any{
 		"name": name, "projectId": t.Options[OptionProjectID], "image": image,
 		"resources": map[string]any{"vcpus": cpus, "memory": mem},
-		"timeout":   d.ttl().Milliseconds(), "persistent": true, "snapshotExpiration": 0,
-		"keepLastSnapshots": map[string]any{"count": 1, "deleteEvicted": true},
+		"timeout":   d.ttl().Milliseconds(), "persistent": true, "snapshotExpiration": t.Settings.SnapshotExpiration.Milliseconds(),
+		"keepLastSnapshots": keepLastBody(t.Settings),
 		"networkPolicy":     pol,
 		"tags":              map[string]string{tagInstance: r.Instance.ID, tagTenant: r.Instance.TenantID},
 	}
@@ -398,23 +400,53 @@ func (d *Driver) resume(ctx context.Context, t sandbox.Target, name string, s *s
 	}
 }
 
-// keepRetention 核对沙箱的快照保留策略（持久、永不过期、只保留最近 1 份），不一致时改回（例如在 Vercel 控制台被修改），
-// 改不回时启动失败：过期的快照会让长期休眠的实例丢数据。应答中没有这些字段时无法核对，不阻止启动。
+// keepRetention 核对沙箱的快照保留策略（持久；过期时间与保留份数按目标设置，默认永不过期、只保留最近 1 份，第 99 项），
+// 不一致时改回（例如在 Vercel 控制台被修改，或管理员修改了目标设置），改不回时启动失败：与设置不符的过期时间会让长期休眠的
+// 实例丢数据。应答中没有这些字段时无法核对，不阻止启动。
 func (d *Driver) keepRetention(ctx context.Context, t sandbox.Target, name string, s *sandboxResponse) error {
 	sb := s.Sandbox
-	drift := (sb.Persistent != nil && !*sb.Persistent) || (sb.SnapshotExpiration != nil && *sb.SnapshotExpiration != 0) ||
-		(sb.KeepLastSnapshots != nil && (sb.KeepLastSnapshots.Count != 1 ||
-			(sb.KeepLastSnapshots.Expiration != nil && *sb.KeepLastSnapshots.Expiration != 0)))
+	exp := t.Settings.SnapshotExpiration.Milliseconds()
+	drift := (sb.Persistent != nil && !*sb.Persistent) || (sb.SnapshotExpiration != nil && *sb.SnapshotExpiration != exp) ||
+		(sb.KeepLastSnapshots != nil && (sb.KeepLastSnapshots.Count != t.Settings.Retention() ||
+			(sb.KeepLastSnapshots.Expiration != nil && *sb.KeepLastSnapshots.Expiration != exp)))
 	if !drift {
 		return nil
 	}
-	body := map[string]any{
-		"persistent": true, "snapshotExpiration": 0, "keepLastSnapshots": map[string]any{"count": 1, "deleteEvicted": true},
-	}
+	body := map[string]any{"persistent": true, "snapshotExpiration": exp, "keepLastSnapshots": keepLastBody(t.Settings)}
 	if err := d.do(ctx, t, http.MethodPatch, "/v2/sandboxes/"+url.PathEscape(name), url.Values{"projectId": {t.Options[OptionProjectID]}}, body, nil); err != nil {
 		return fmt.Errorf("vercel: restore the snapshot retention of sandbox %s: %w", name, err)
 	}
 	return nil
+}
+
+// keepLastBody 返回 keepLastSnapshots：保留份数按目标设置（默认 1），淘汰的快照立即删除；设置了过期时间时保留的快照同样按它过期
+// （省略时 Vercel 使用 snapshotExpiration，显式写出便于核对）。
+func keepLastBody(s sandbox.Settings) map[string]any {
+	out := map[string]any{"count": s.Retention(), "deleteEvicted": true}
+	if s.SnapshotExpiration > 0 {
+		out["expiration"] = s.SnapshotExpiration.Milliseconds()
+	}
+	return out
+}
+
+// AccountWarnings 实现 sandbox.AccountChecker：读不到 team 的套餐时无法确认不是 Hobby（第 130 项）。
+func (d *Driver) AccountWarnings() map[string]string {
+	return map[string]string{
+		WarningPlanUnknown: "the Vercel team's plan could not be read, so it cannot be confirmed to be Pro or Enterprise",
+	}
+}
+
+// ShapeMismatch 实现 sandbox.ShapeFitter（第 129 项）：目标设置为拒绝时，CPU 不是整数个 vCPU（1 或偶数）或内存不等于每
+// vCPU 2 GB 的规格不调度到该目标；默认向上取整（vcpus）。
+func (d *Driver) ShapeMismatch(t sandbox.Target, res provider.Resources) (string, bool) {
+	if !t.Settings.RejectResourceShape {
+		return "", false
+	}
+	cpus, mem := vcpus(res)
+	if cpus*1000 == res.CPUMillis && mem<<20 == res.MemoryBytes {
+		return "", false
+	}
+	return fmt.Sprintf("vercel requires 1 or an even number of vCPUs with 2 GB per vCPU; this class would round up to %d vCPU / %d GB", cpus, mem/1024), true
 }
 
 // Stop 实现 sandbox.Driver：停止当前会话（持久沙箱自动快照文件系统）并等待沙箱进入 stopped。没有沙箱或已停止时视为

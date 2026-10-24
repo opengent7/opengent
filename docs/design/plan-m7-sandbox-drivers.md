@@ -330,6 +330,10 @@ M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间
 | E2B / CubeSandbox：构建请求带凭据、标准镜像不带、回收与仍被使用 | `TestCustomImageTemplateCarriesRegistryCredentials`、`TestCubeSandboxCustomImageTemplateCarriesRegistryCredentials` | E2B 云 / Embed、CubeSandbox 上的真实拉取 |
 | OpenSandbox：`image.auth` 只放机器人凭据 | `TestCustomImageUsesImageAuth` | Docker / Kubernetes 后端的真实拉取 |
 
+## 管理员开关（D-083，2026-10-24）
+
+确认事项第 99、119 / 126、121 / 130 / 143、129、140 项改为管理员开关，默认值保持上述实施记录中的行为：平台设置 `sandbox_drivers`（隐藏的驱动不能用于新目标）与目标设置 `settings`（`strict_account_checks`、`custom_images`，Vercel 的 `snapshot_retention`、`snapshot_expiration_days`、`resource_shape`）。这些开关需要在创建后调整，因此没有放进创建后不可修改的 `options`，而是单独的可修改列；语义见 `arch-provider.md`"目标设置与平台提供的驱动"，运维说明见 `ops-sandbox-target.md`"管理员开关"。
+
 ## 九、风险
 
 | 风险 | 应对 |

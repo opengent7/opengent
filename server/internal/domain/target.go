@@ -72,6 +72,17 @@ type SandboxTarget struct {
 	PlatformEntryMigration string
 	// Options 是按驱动校验的非机密选项（ValidateSandboxOptions；M7-1）。
 	Options map[string]string
+	// Settings 是创建时指定的可修改设置（D-083，省略的项为默认值；SandboxTargetSettings）。
+	Settings SandboxTargetSettingsPatch
+}
+
+// ResolvedSettings 返回创建时的设置（默认值叠加 Settings；Validate 之后调用）。
+func (t SandboxTarget) ResolvedSettings() SandboxTargetSettings {
+	s, err := DefaultSandboxTargetSettings().Apply(t.Driver, t.Settings)
+	if err != nil {
+		return DefaultSandboxTargetSettings()
+	}
+	return s
 }
 
 // 沙箱目标的平台入口（D-080）：实例访问注册服务、Tunnel Hub 与凭据代换端点时使用平台公布的地址，或部署配置的公网中继地址。
@@ -220,6 +231,9 @@ func (t SandboxTarget) Validate() error {
 		return ErrSandboxSaaSPlainHTTP
 	}
 	if err := ValidateSandboxOptions(t.Driver, t.Options); err != nil {
+		return err
+	}
+	if _, err := DefaultSandboxTargetSettings().Apply(t.Driver, t.Settings); err != nil {
 		return err
 	}
 	if t.Hosting == SandboxSaaS && (strings.TrimSpace(t.Region) == "" || strings.TrimSpace(t.DataProcessor) == "" || !t.Acknowledged) {

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 )
 
@@ -33,6 +34,77 @@ type Target struct {
 	ClusterEgress bool
 	// EgressMode 是目标的出站方式（M7-6：tunnel 默认 / platform）；只有实现 EgressApplier 的驱动能使用 platform。
 	EgressMode string
+	// Settings 是目标创建后可以修改的设置（D-083；零值即默认值）。
+	Settings Settings
+}
+
+// Settings 是目标的可修改设置在驱动侧的形态（domain.SandboxTargetSettings，SettingsFrom 转换）。零值就是确认时的默认行为，
+// 只构造 Target 而不读取设置的调用方（测试、驱动列表）因此得到默认值。
+type Settings struct {
+	// StrictAccountChecks：驱动声明的账号提示（AccountChecker）按校验失败处理（第 121 / 130 / 143 项）。
+	StrictAccountChecks bool
+	// CustomImagesOff：目标不运行自定义镜像（第 140 项；CapabilitiesFor 把 CustomImage 置为 false）。
+	CustomImagesOff bool
+	// SnapshotRetention 是保留的最近快照份数，0 表示 1（第 99 项，Vercel）。
+	SnapshotRetention int
+	// SnapshotExpiration 是快照过期时间，0 表示永不过期（第 99 项，Vercel）。
+	SnapshotExpiration time.Duration
+	// RejectResourceShape：规格不符合平台固定配比时不调度到该目标（第 129 项，ShapeFitter），默认向上取整。
+	RejectResourceShape bool
+}
+
+// SettingsFrom 把目标设置转换为驱动侧的形态。
+func SettingsFrom(s domain.SandboxTargetSettings) Settings {
+	return Settings{
+		StrictAccountChecks: s.StrictAccountChecks, CustomImagesOff: !s.CustomImages, SnapshotRetention: s.SnapshotRetention,
+		SnapshotExpiration:  time.Duration(s.SnapshotExpirationDays) * 24 * time.Hour,
+		RejectResourceShape: s.ResourceShape == domain.SandboxResourceShapeReject,
+	}
+}
+
+// Retention 返回保留的最近快照份数（至少 1）。
+func (s Settings) Retention() int { return max(s.SnapshotRetention, 1) }
+
+// AccountChecker 由校验时可能"无法确认账号条件"的驱动实现（D-083；第 121、130、143 项）：AccountWarnings 返回这类提示代码
+// 与说明。目标开启严格校验（Settings.StrictAccountChecks）时，这些提示按校验失败处理（StrictCheck），原因代码不变。
+type AccountChecker interface {
+	AccountWarnings() map[string]string
+}
+
+// StrictCheck 按目标设置处理校验结果：开启严格校验且驱动实现 AccountChecker 时，把第一个出现的账号提示（按代码排序）改为
+// 校验失败（Error 以提示代码开头），并从提示中移除；校验已经失败时不变。结果只用于判断与展示，保存的仍是驱动的原始结果，
+// 设置可以随时改回。
+func StrictCheck(d any, s Settings, c provider.SandboxCheck) provider.SandboxCheck {
+	ac, ok := d.(AccountChecker)
+	if !ok || !s.StrictAccountChecks || c.Error != "" {
+		return c
+	}
+	msgs := ac.AccountWarnings()
+	codes := make([]string, 0, len(msgs))
+	for code := range msgs {
+		if slices.Contains(c.Warnings, code) {
+			codes = append(codes, code)
+		}
+	}
+	if len(codes) == 0 {
+		return c
+	}
+	slices.Sort(codes)
+	c.Error = codes[0] + ": strict account checks are on: " + msgs[codes[0]]
+	warnings := make([]string, 0, len(c.Warnings))
+	for _, w := range c.Warnings {
+		if w != codes[0] {
+			warnings = append(warnings, w)
+		}
+	}
+	c.Warnings = warnings
+	return c
+}
+
+// ShapeFitter 由资源只能取固定配比的驱动实现（第 129 项，Vercel：每 vCPU 2 GB、vCPU 为 1 或偶数）：目标设置为拒绝
+// （Settings.RejectResourceShape）且规格不符合配比时，ShapeMismatch 返回说明（例如会取整成的资源），调度器不选择该目标。
+type ShapeFitter interface {
+	ShapeMismatch(t Target, res provider.Resources) (reason string, mismatch bool)
 }
 
 // 恢复沙箱时补发的引导令牌（M2 U6）。有的平台恢复时重新创建容器（OpenSandbox 的 Kubernetes 后端：暂停把容器提交为镜像
@@ -150,6 +222,10 @@ func CapabilitiesFor(d Driver, t Target) provider.Capabilities {
 	}
 	if c.Hibernate == "" {
 		c.Hibernate = provider.HibernatePause
+	}
+	if t.Settings.CustomImagesOff {
+		// 管理员关闭了该目标的自定义镜像（第 140 项，例如私有仓库拉取尚未在该平台上验证）。
+		c.CustomImage = false
 	}
 	return c
 }
@@ -285,6 +361,16 @@ func (r *Router) CapabilitiesFor(ctx context.Context, inst provider.Instance) (p
 		return provider.Capabilities{}, fmt.Errorf("sandbox driver %s is not available", t.Driver)
 	}
 	return CapabilitiesFor(d, t), nil
+}
+
+// ShapeMismatch 返回规格是否不符合目标要求的资源配比（调度过滤用，第 129 项；t 不需要 API Key）。驱动未注册或不实现
+// ShapeFitter 时总是符合。
+func (r *Router) ShapeMismatch(t Target, res provider.Resources) (string, bool) {
+	sf, ok := r.Drivers[t.Driver].(ShapeFitter)
+	if !ok {
+		return "", false
+	}
+	return sf.ShapeMismatch(t, res)
 }
 
 // LimitsFor 返回目标上单个实例的资源上限（调度过滤用；t 不需要 API Key）。驱动未注册时不限（这样的目标也不会被调度：

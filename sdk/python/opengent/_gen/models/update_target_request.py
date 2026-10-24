@@ -24,6 +24,7 @@ from ..models.update_target_request_role import UpdateTargetRequestRole
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.sandbox_target_settings import SandboxTargetSettings
   from ..models.update_target_request_labels import UpdateTargetRequestLabels
 
 
@@ -63,6 +64,15 @@ class UpdateTargetRequest:
                 构建、不再运行实例。
             build_enabled (Union[Unset, bool]): 只有超级管理员可以设置：让这台 Docker 租户机器兼作本租户的构建机（只在部署允许
                 `image_build.allow_tenant_builders` 时生效）。
+            sandbox_settings (Union[Unset, SandboxTargetSettings]): 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140
+                项）。与 `options`（沙箱的寻址，创建后不能修改）
+                不同，这些设置可以随时经 `updateTarget` 的 `sandbox_settings` 修改，省略的项保持不变（创建时省略的项为默认值，即确认时的行为）。
+                所有项在请求中都可以省略（没有 schema
+                默认值，便于部分修改）；响应中总是给出全部适用的项：`snapshot_retention`、`snapshot_expiration_days`、`resource_shape` 只用于
+                `vercel`，其他驱动设置它们为
+                `INVALID_ARGUMENT`。
+                 Example: {'strict_account_checks': False, 'custom_images': True, 'snapshot_retention': 1,
+                'snapshot_expiration_days': 0, 'resource_shape': 'round_up'}.
      """
 
     name: Union[Unset, str] = UNSET
@@ -74,6 +84,7 @@ class UpdateTargetRequest:
     acknowledge_egress_losses: Union[Unset, bool] = UNSET
     role: Union[Unset, UpdateTargetRequestRole] = UNSET
     build_enabled: Union[Unset, bool] = UNSET
+    sandbox_settings: Union[Unset, 'SandboxTargetSettings'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -81,6 +92,7 @@ class UpdateTargetRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.sandbox_target_settings import SandboxTargetSettings
         from ..models.update_target_request_labels import UpdateTargetRequestLabels
         name = self.name
 
@@ -117,6 +129,10 @@ class UpdateTargetRequest:
 
         build_enabled = self.build_enabled
 
+        sandbox_settings: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.sandbox_settings, Unset):
+            sandbox_settings = self.sandbox_settings.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -140,6 +156,8 @@ class UpdateTargetRequest:
             field_dict["role"] = role
         if build_enabled is not UNSET:
             field_dict["build_enabled"] = build_enabled
+        if sandbox_settings is not UNSET:
+            field_dict["sandbox_settings"] = sandbox_settings
 
         return field_dict
 
@@ -147,6 +165,7 @@ class UpdateTargetRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.sandbox_target_settings import SandboxTargetSettings
         from ..models.update_target_request_labels import UpdateTargetRequestLabels
         d = dict(src_dict)
         name = d.pop("name", UNSET)
@@ -215,6 +234,16 @@ class UpdateTargetRequest:
 
         build_enabled = d.pop("build_enabled", UNSET)
 
+        _sandbox_settings = d.pop("sandbox_settings", UNSET)
+        sandbox_settings: Union[Unset, SandboxTargetSettings]
+        if isinstance(_sandbox_settings,  Unset):
+            sandbox_settings = UNSET
+        else:
+            sandbox_settings = SandboxTargetSettings.from_dict(_sandbox_settings)
+
+
+
+
         update_target_request = cls(
             name=name,
             min_sandbox_level=min_sandbox_level,
@@ -225,6 +254,7 @@ class UpdateTargetRequest:
             acknowledge_egress_losses=acknowledge_egress_losses,
             role=role,
             build_enabled=build_enabled,
+            sandbox_settings=sandbox_settings,
         )
 
 

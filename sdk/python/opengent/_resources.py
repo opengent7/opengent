@@ -231,6 +231,7 @@ from ._gen.models.runtime_version import RuntimeVersion
 from ._gen.models.sandbox_credential import SandboxCredential
 from ._gen.models.sandbox_credential_input import SandboxCredentialInput
 from ._gen.models.sandbox_driver_list import SandboxDriverList
+from ._gen.models.sandbox_driver_settings import SandboxDriverSettings
 from ._gen.models.scope_quota import ScopeQuota
 from ._gen.models.secret import Secret
 from ._gen.models.secret_env_settings import SecretEnvSettings
@@ -1095,6 +1096,10 @@ from ._gen.api.platform.get_relay_settings import (
     sync_detailed as _get_relay_settings_sync,
     asyncio_detailed as _get_relay_settings_async,
 )
+from ._gen.api.platform.get_sandbox_driver_settings import (
+    sync_detailed as _get_sandbox_driver_settings_sync,
+    asyncio_detailed as _get_sandbox_driver_settings_async,
+)
 from ._gen.api.platform.get_secret_env_settings import (
     sync_detailed as _get_secret_env_settings_sync,
     asyncio_detailed as _get_secret_env_settings_async,
@@ -1138,6 +1143,10 @@ from ._gen.api.platform.update_image_build_settings import (
 from ._gen.api.platform.update_relay_settings import (
     sync_detailed as _update_relay_settings_sync,
     asyncio_detailed as _update_relay_settings_async,
+)
+from ._gen.api.platform.update_sandbox_driver_settings import (
+    sync_detailed as _update_sandbox_driver_settings_sync,
+    asyncio_detailed as _update_sandbox_driver_settings_async,
 )
 from ._gen.api.platform.update_secret_env_settings import (
     sync_detailed as _update_secret_env_settings_sync,
@@ -3820,6 +3829,10 @@ class PlatformResource:
         """getRelaySettings（GET /platform/relay-settings）。"""
         return _ok(_get_relay_settings_sync(client=self._c._raw))  # type: ignore[return-value]
 
+    def get_sandbox_driver_settings(self) -> SandboxDriverSettings:
+        """getSandboxDriverSettings（GET /platform/sandbox-driver-settings）。"""
+        return _ok(_get_sandbox_driver_settings_sync(client=self._c._raw))  # type: ignore[return-value]
+
     def get_secret_env_settings(self) -> SecretEnvSettings:
         """getSecretEnvSettings（GET /platform/secret-env-settings）。"""
         return _ok(_get_secret_env_settings_sync(client=self._c._raw))  # type: ignore[return-value]
@@ -3921,6 +3934,14 @@ class PlatformResource:
     ) -> RelaySettings:
         """updateRelaySettings（PUT /platform/relay-settings）。"""
         return _ok(_update_relay_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def update_sandbox_driver_settings(
+        self, *, body: SandboxDriverSettings, idempotency_key: Union[Unset, str] = UNSET
+    ) -> SandboxDriverSettings:
+        """updateSandboxDriverSettings（PUT /platform/sandbox-driver-settings）。"""
+        return _ok(
+            _update_sandbox_driver_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
 
     def update_secret_env_settings(
         self, *, body: SecretEnvSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
@@ -7252,6 +7273,10 @@ class AsyncPlatformResource:
         """getRelaySettings（GET /platform/relay-settings）。"""
         return _ok(await _get_relay_settings_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def get_sandbox_driver_settings(self) -> SandboxDriverSettings:
+        """getSandboxDriverSettings（GET /platform/sandbox-driver-settings）。"""
+        return _ok(await _get_sandbox_driver_settings_async(client=self._c._raw))  # type: ignore[return-value]
+
     async def get_secret_env_settings(self) -> SecretEnvSettings:
         """getSecretEnvSettings（GET /platform/secret-env-settings）。"""
         return _ok(await _get_secret_env_settings_async(client=self._c._raw))  # type: ignore[return-value]
@@ -7363,6 +7388,14 @@ class AsyncPlatformResource:
     ) -> RelaySettings:
         """updateRelaySettings（PUT /platform/relay-settings）。"""
         return _ok(await _update_relay_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def update_sandbox_driver_settings(
+        self, *, body: SandboxDriverSettings, idempotency_key: Union[Unset, str] = UNSET
+    ) -> SandboxDriverSettings:
+        """updateSandboxDriverSettings（PUT /platform/sandbox-driver-settings）。"""
+        return _ok(
+            await _update_sandbox_driver_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
 
     async def update_secret_env_settings(
         self, *, body: SecretEnvSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
@@ -8655,6 +8688,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateImageBuildSettings": ("PUT", "/platform/image-build-settings"),
     "getRelaySettings": ("GET", "/platform/relay-settings"),
     "updateRelaySettings": ("PUT", "/platform/relay-settings"),
+    "getSandboxDriverSettings": ("GET", "/platform/sandbox-driver-settings"),
+    "updateSandboxDriverSettings": ("PUT", "/platform/sandbox-driver-settings"),
     "listRelayCertRenewals": ("GET", "/platform/relay-cert-renewals"),
     "approveRelayCertRenewal": ("POST", "/platform/relay-cert-renewals/{renewal}:approve"),
     "rejectRelayCertRenewal": ("POST", "/platform/relay-cert-renewals/{renewal}:reject"),

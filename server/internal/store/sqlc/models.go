@@ -1010,6 +1010,7 @@ type PlatformSetting struct {
 	Relay               []byte
 	SecretEnv           []byte
 	ImageBuildServiceOn bool
+	SandboxDrivers      []byte
 }
 
 type Project struct {
@@ -1420,6 +1421,7 @@ type TargetSandboxConfig struct {
 	Options                []byte
 	EgressMode             string
 	PlatformEntryMigration string
+	Settings               []byte
 }
 
 type TargetSshInstall struct {

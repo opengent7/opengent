@@ -60,6 +60,7 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 			in.Sandbox.PlatformEntryMigration = string(*sb.PlatformEntryMigration)
 		}
 		in.Sandbox.Options = sandboxOptionsIn(sb.Options)
+		in.Sandbox.Settings = sandboxSettingsIn(sb.Settings)
 	}
 	v, err := a.Targets.Create(ctx, in)
 	if err != nil {
@@ -116,6 +117,10 @@ func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObjec
 		in.Role = &r
 	}
 	in.BuildEnabled = req.Body.BuildEnabled
+	if req.Body.SandboxSettings != nil {
+		p := sandboxSettingsIn(req.Body.SandboxSettings)
+		in.SandboxSettings = &p
+	}
 	v, err := a.Targets.Update(ctx, req.Target, in)
 	if err != nil {
 		return nil, err
@@ -292,6 +297,7 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			PlatformEntryEditable:  sb.PlatformEntryEditable, RelaySelectable: sb.RelaySelectable,
 			Capabilities: sandboxCapabilitiesDTO(sb.Capabilities), Limits: sandboxLimitsDTO(sb.Limits),
 			EgressMode: gen.SandboxEgressMode(sb.EgressMode), EgressModes: egressModesDTO(sb.EgressModes), EgressPending: int(sb.EgressPending),
+			Settings: sandboxSettingsDTO(sb.Driver, sb.Settings), DriverOffered: sb.DriverOffered,
 		}
 		if sb.Check != nil {
 			c := sandboxCheckDTO(*sb.Check)

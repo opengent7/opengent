@@ -40,7 +40,10 @@ class SandboxCheck:
             checked_at (datetime.datetime):
             error (Union[Unset, str]): 校验失败的原因。Daytona 驱动（M7-3）以原因代码开头：`daytona_network_tier`（组织为 Tier 1 /
                 2，网络限制让沙箱连不上平台）、`daytona_api_key_permissions`、`daytona_organization_suspended`、`daytona_region`。Vercel
-                驱动（M7-4）：`vercel_plan_hobby`（Hobby 每次会话最长 45 分钟，只支持 Pro / Enterprise）、`vercel_project_not_found`
+                驱动（M7-4）：`vercel_plan_hobby`（Hobby 每次会话最长 45 分钟，只支持 Pro /
+                Enterprise）、`vercel_project_not_found`。目标开启严格账号校验（`settings.strict_account_checks`）时，账号提示
+                `daytona_network_tier_unknown`、`daytona_registry_permission`、`vercel_plan_unknown` 改为以该代码开头的失败原因（同时从 `warnings`
+                中移除）
             warnings (Union[Unset, list[SandboxCheckWarningsItem]]): 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona`
                 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona
                 的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona

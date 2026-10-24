@@ -176,6 +176,8 @@ it("labels the VCR image sync record instead of template resources", () => {
       relay_available: false,
       instances_on_other_entry: 0,
       platform_entry_migration: "keep_until_rebuild",
+      settings: { strict_account_checks: false, custom_images: true },
+      driver_offered: true,
       platform_entry_editable: true,
       relay_selectable: false,
       options: { team_id: "team_abc", project_id: "prj_def", region: "fra1" },
