@@ -1439,6 +1439,9 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		}); err != nil {
 			return err
 		}
+		if err := clearRebuildWarningOnSuccess(ctx, q, op, inst, status); err != nil {
+			return err
+		}
 		switch cur.DesiredState {
 		case "stopped":
 			_, _, err = Begin(ctx, q, tx, c.queue, cur, OpStop, domain.StateStopping, Actor{System: true}, "")
@@ -1452,6 +1455,14 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	}
 	c.o.Logger.InfoContext(ctx, "instance running", "instance_id", inst.ID, "operation_id", op.ID)
 	return finished, nil
+}
+
+// clearRebuildWarningOnSuccess 在重建成功时清除实例上保存的重建保护结果（t3code#57）。发起重建时已经清除过，这里兜底。
+func clearRebuildWarningOnSuccess(ctx context.Context, q *sqlc.Queries, op sqlc.Operation, inst sqlc.AgentInstance, status string) error {
+	if op.Type != OpRebuild || status != OpStatusSucceeded {
+		return nil
+	}
+	return q.ClearInstanceRebuildWarning(ctx, sqlc.ClearInstanceRebuildWarningParams{TenantID: inst.TenantID, ID: inst.ID})
 }
 
 // stopped 完成停止类操作：停止后为 Stopped，休眠后为 Hibernated；删除（释放计算资源）后保持 DeletePending，
@@ -1493,6 +1504,9 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
 			TenantID: op.TenantID, ID: op.ID, Status: status, ErrorCode: code, ErrorMessage: msg,
 		}); err != nil {
+			return err
+		}
+		if err := clearRebuildWarningOnSuccess(ctx, q, op, inst, status); err != nil {
 			return err
 		}
 		if op.Type == OpHibernate && cur.DesiredState == "stopped" {

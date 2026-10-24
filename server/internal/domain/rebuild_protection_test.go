@@ -1,6 +1,10 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestDecideRebuildCapture(t *testing.T) {
 	tests := []struct {
@@ -36,5 +40,43 @@ func TestDecideRebuildCapture(t *testing.T) {
 				t.Fatalf("DecideRebuildCapture(%+v) = %v, want %v", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestRebuildWarningRoundTrip 覆盖 t3code#57：保存的重建保护结果可以读回（时间为 UTC，快照时间可选），空值与没有代码的值
+// 读成 nil，未知键被忽略。
+func TestRebuildWarningRoundTrip(t *testing.T) {
+	at := time.Date(2026, 10, 24, 9, 30, 0, 0, time.FixedZone("CST", 8*3600))
+	snapAt := at.Add(-time.Hour)
+	raw := MarshalRebuildWarning(InstanceRebuildWarning{
+		Code: "rebuild_data_not_protected", Reason: RebuildWarningConfirmationRequired, SnapshotID: "snp_1",
+		SnapshotCompletedAt: &snapAt, OperationID: "op_1", OccurredAt: at,
+	})
+	if !strings.Contains(string(raw), `"snapshot_completed_at":"2026-10-24T00:30:00Z"`) || !strings.Contains(string(raw), `"occurred_at":"2026-10-24T01:30:00Z"`) {
+		t.Fatalf("times are not stored in UTC: %s", raw)
+	}
+	w, err := ParseRebuildWarning(raw)
+	if err != nil || w == nil || w.Code != "rebuild_data_not_protected" || w.Reason != RebuildWarningConfirmationRequired ||
+		w.SnapshotID != "snp_1" || w.OperationID != "op_1" || !w.OccurredAt.Equal(at) || w.SnapshotCompletedAt == nil ||
+		!w.SnapshotCompletedAt.Equal(snapAt) {
+		t.Fatalf("round trip = %+v, %v", w, err)
+	}
+	raw = MarshalRebuildWarning(InstanceRebuildWarning{Code: "rebuild_data_not_protected", Reason: RebuildWarningNoSnapshot, OccurredAt: at})
+	if strings.Contains(string(raw), "snapshot_") {
+		t.Fatalf("empty snapshot fields must be omitted: %s", raw)
+	}
+	if w, err := ParseRebuildWarning(raw); err != nil || w == nil || w.SnapshotCompletedAt != nil || w.SnapshotID != "" {
+		t.Fatalf("no-snapshot warning = %+v, %v", w, err)
+	}
+	for _, raw := range []string{"", "  ", "null", "{}", `{"reason":"no_snapshot"}`} {
+		if w, err := ParseRebuildWarning([]byte(raw)); err != nil || w != nil {
+			t.Fatalf("ParseRebuildWarning(%q) = %+v, %v; want nil", raw, w, err)
+		}
+	}
+	if w, err := ParseRebuildWarning([]byte(`{"code":"rebuild_data_not_protected","reason":"r","future":true}`)); err != nil || w == nil {
+		t.Fatalf("unknown keys must be ignored: %+v, %v", w, err)
+	}
+	if _, err := ParseRebuildWarning([]byte(`{`)); err == nil {
+		t.Fatal("invalid JSON must be reported")
 	}
 }

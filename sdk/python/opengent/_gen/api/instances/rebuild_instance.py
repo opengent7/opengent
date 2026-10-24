@@ -140,7 +140,8 @@ def sync_detailed(
     时操作与
     实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_r
     equired`，
-    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
+    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。被拒绝的结果（含快照与完成时间）同时保存在实例的
+    `rebuild_warning` 上，发起新的重建或重建成功时清除。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -199,7 +200,8 @@ def sync(
     时操作与
     实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_r
     equired`，
-    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
+    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。被拒绝的结果（含快照与完成时间）同时保存在实例的
+    `rebuild_warning` 上，发起新的重建或重建成功时清除。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -253,7 +255,8 @@ async def asyncio_detailed(
     时操作与
     实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_r
     equired`，
-    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
+    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。被拒绝的结果（含快照与完成时间）同时保存在实例的
+    `rebuild_warning` 上，发起新的重建或重建成功时清除。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -312,7 +315,8 @@ async def asyncio(
     时操作与
     实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_r
     equired`，
-    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
+    `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。被拒绝的结果（含快照与完成时间）同时保存在实例的
+    `rebuild_warning` 上，发起新的重建或重建成功时清除。
     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。

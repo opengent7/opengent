@@ -200,6 +200,14 @@ func TestSandboxRebuildNeverLosesData(t *testing.T) {
 	park := func(id string) {
 		sql(`UPDATE agent_instances SET state = 'purged' WHERE tenant_id = $1 AND id = $2`, w.tenantA, id)
 	}
+	// rebuildWarning 返回实例响应上保存的重建保护结果（t3code#57），没有时为 nil。
+	rebuildWarning := func(token, id string) map[string]any {
+		t.Helper()
+		r := c.do(http.MethodGet, "/instances/"+id, nil, bearer(token), h)
+		expect(t, r, http.StatusOK, "")
+		wn, _ := r.body["rebuild_warning"].(map[string]any)
+		return wn
+	}
 
 	t.Run("reachable failed sandbox: snapshot, rebuild, restore", func(t *testing.T) {
 		rt.snapshotFails.Store(false)
@@ -286,10 +294,30 @@ func TestSandboxRebuildNeverLosesData(t *testing.T) {
 		if wn == nil || wn["reason"] != "confirmation_required" || wn["snapshot_id"] != snap || wn["snapshot_completed_at"] == nil {
 			t.Fatalf("warning: %v", warnings(id))
 		}
-		// 确认后：与默认策略相同，从快照恢复到新的一组卷，原卷只删计算资源。
+		// t3code#57：同样的信息保存在实例上，离线的客户端（所有者）与管理员都能读到，用来提供"从某时刻的快照恢复"。
+		snapRec := c.do(http.MethodGet, "/instances/"+id+"/snapshots/"+snap, nil, bearer(w.memberA), h)
+		expect(t, snapRec, http.StatusOK, "")
+		for _, token := range []string{w.memberA, w.adminA} {
+			saved := rebuildWarning(token, id)
+			if saved == nil || saved["code"] != "rebuild_data_not_protected" || saved["reason"] != "confirmation_required" ||
+				saved["snapshot_id"] != snap || saved["snapshot_completed_at"] != snapRec.str("completed_at") ||
+				saved["operation_id"] != op.str("id") || saved["occurred_at"] == nil {
+				t.Fatalf("saved rebuild warning: %v (snapshot %v)", saved, snapRec.body)
+			}
+		}
+		// 其他租户的成员看不到这个实例（跨租户 404，不泄露是否存在）。
+		expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
+		expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+		// 确认后：与默认策略相同，从快照恢复到新的一组卷，原卷只删计算资源。发起新的重建即清除保存的结果。
 		r = rebuild(id, map[string]any{"confirm_snapshot_fallback": true})
+		if _, ok := instOf(r)["rebuild_warning"]; ok {
+			t.Fatalf("a new rebuild must clear the saved warning: %v", instOf(r))
+		}
 		op = waitOp(opOf(r)["id"].(string), "succeeded")
 		lp.waitState(t, id, "running")
+		if saved := rebuildWarning(w.memberA, id); saved != nil {
+			t.Fatalf("the warning must stay cleared after a successful rebuild: %v", saved)
+		}
 		dels := platform.deleteCalls(id)
 		if op.str("restore_snapshot_id") != snap || len(dels) != 1 || !dels[0].KeepData || generation(id) != 1 {
 			t.Fatalf("confirmed rebuild: op %v deletes %+v generation %d", op.body, dels, generation(id))
@@ -325,6 +353,10 @@ func TestSandboxRebuildNeverLosesData(t *testing.T) {
 		if wn := hasWarning(id, "rebuild_data_not_protected"); wn == nil || wn["reason"] != "no_snapshot" {
 			t.Fatalf("warning: %v", warnings(id))
 		}
+		if saved := rebuildWarning(w.memberA, id); saved == nil || saved["reason"] != "no_snapshot" || saved["snapshot_id"] != nil ||
+			saved["snapshot_completed_at"] != nil || saved["operation_id"] != op.str("id") {
+			t.Fatalf("saved rebuild warning: %v", saved)
+		}
 		park(id)
 	})
 
@@ -347,6 +379,9 @@ func TestSandboxRebuildNeverLosesData(t *testing.T) {
 		}
 		if wn := hasWarning(id, "rebuild_data_not_protected"); wn == nil || wn["reason"] != "volumes_not_retained" {
 			t.Fatalf("warning: %v", warnings(id))
+		}
+		if saved := rebuildWarning(w.memberA, id); saved == nil || saved["reason"] != "volumes_not_retained" || saved["operation_id"] != op.str("id") {
+			t.Fatalf("saved rebuild warning: %v", saved)
 		}
 		// 拒绝没有留下恢复保护：快照仍可以删除，下一次重建也不被未完成恢复阻塞。
 		expect(t, c.do(http.MethodGet, "/instances/"+id+"/snapshots/"+snap, nil, bearer(w.memberA), h), http.StatusOK, "")

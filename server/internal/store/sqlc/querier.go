@@ -47,6 +47,8 @@ type Querier interface {
 	// 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。新沙箱按目标当前的平台入口
 	// 创建（platform_entry 清空，D-080）；新沙箱创建时重新记录它运行的镜像（sandbox_image，第 145 项）。
 	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
+	// 发起新的重建或重建成功时清除（没有时不改动）。
+	ClearInstanceRebuildWarning(ctx context.Context, arg ClearInstanceRebuildWarningParams) error
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
 	// 中继证书已签发（在线续期或 opengent-server relay sign）：结束该中继未结束的申请。
 	CloseRelayCertRenewals(ctx context.Context, arg CloseRelayCertRenewalsParams) (int64, error)
@@ -999,6 +1001,8 @@ type Querier interface {
 	SetInstanceNextScheduledRun(ctx context.Context, arg SetInstanceNextScheduledRunParams) error
 	SetInstancePinned(ctx context.Context, arg SetInstancePinnedParams) (AgentInstance, error)
 	SetInstancePlacement(ctx context.Context, arg SetInstancePlacementParams) error
+	// 保存最近一次重建数据保护的结果（D-079，domain.InstanceRebuildWarning；与 instance.warning 事件同一事务）。
+	SetInstanceRebuildWarning(ctx context.Context, arg SetInstanceRebuildWarningParams) error
 	// 显式选定的恢复版本优先于此前排队的升级，避免 Ensure 把恢复镜像换回旧版本。
 	SetInstanceRecoveryRuntime(ctx context.Context, arg SetInstanceRecoveryRuntimeParams) (AgentInstance, error)
 	// 首次 v2 快照时保存实例的快照密钥（被封装）；已有密钥时保持不变，返回当前密钥。

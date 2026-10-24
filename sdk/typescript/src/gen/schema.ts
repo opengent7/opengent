@@ -3567,7 +3567,8 @@ export interface paths {
      *     拒绝重建，不删除任何数据，操作与实例的原因为 `DATA_NOT_PROTECTED`（发出 `rebuild_data_not_protected`）。
      *     租户策略 `rebuild_snapshot_fallback=require_confirmation` 时不自动回退：请求没有带 `confirm_snapshot_fallback=true` 时操作与
      *     实例的原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，不删除任何数据（`rebuild_data_not_protected`，`reason=confirmation_required`，
-     *     `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。
+     *     `snapshot_id` 为将要使用的快照），再次发起并确认后才从历史快照恢复。被拒绝的结果（含快照与完成时间）同时保存在实例的
+     *     `rebuild_warning` 上，发起新的重建或重建成功时清除。
      *     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
      *     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
      *     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
@@ -6047,7 +6048,8 @@ export interface paths {
      *     `acp_install_failed`（实例内安装失败，`message` 为简短原因）、`rebuild_from_earlier_snapshot`（重建无法读取当前数据，从
      *     `snapshot_id` 恢复到新的一组卷 `data_generation`，之后的写入保留在原卷 `previous_data_generation` 中，可由管理员人工找回）、
      *     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
-     *     `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`））、
+     *     `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`）；同时保存在实例的
+     *     `rebuild_warning` 上）、
      *     `no_model_route`、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
      *     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
      *     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
@@ -6988,11 +6990,10 @@ export interface components {
       /** @description 客户端自报的设备名，用于登录设备列表 */
       device?: string;
       /**
-       * @description Refresh Token 的下发方式。Web 端用 `cookie`；桌面端与命令行用 `body`。
-       * @default cookie
+       * @description 省略时为 `cookie`。Refresh Token 的下发方式。Web 端用 `cookie`；桌面端与命令行用 `body`。
        * @enum {string}
        */
-      refresh_token_delivery: "cookie" | "body";
+      refresh_token_delivery?: "cookie" | "body";
     };
     RefreshRequest: {
       refresh_token?: string;
@@ -8999,6 +9000,7 @@ export interface components {
       pending_image?: components["schemas"]["PendingInstanceImage"];
       image_warning?: components["schemas"]["InstanceImageWarning"];
       egress_warning?: components["schemas"]["InstanceEgressWarning"];
+      rebuild_warning?: components["schemas"]["InstanceRebuildWarning"];
       /** @description 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`、`IMAGE_PREPARE_FAILED`（沙箱平台准备镜像失败） */
       status_reason: string;
       status_message: string;
@@ -9110,6 +9112,37 @@ export interface components {
        */
       reason: string;
       target_id?: string;
+      /** Format: date-time */
+      occurred_at: string;
+    };
+    /**
+     * @description 最近一次重建数据保护的结果（D-079，t3code#57；与 `image_warning`、`egress_warning` 相同，除了经事件流 `instance.warning`
+     *     推送也保存在实例上，离线的客户端也能看到）。重建被拒绝、没有删除任何数据时写入（操作与实例原因为 `DATA_NOT_PROTECTED` 或
+     *     `SNAPSHOT_FALLBACK_NOT_CONFIRMED`）：`reason=confirmation_required` 表示可以从 `snapshot_id`（完成于 `snapshot_completed_at`）
+     *     恢复到新的一组卷，客户端据此提示"从某时刻的快照恢复"，确认后再次 `:rebuild` 并带 `confirm_snapshot_fallback=true`
+     *     （快照之后的写入留在原卷中）；`no_snapshot`（没有可恢复的快照）与 `volumes_not_retained`（目标删除沙箱时无法保留原卷）需要
+     *     管理员人工导出或修复。发起新的重建（任何入口）或重建成功时清除；没有时省略。实例可见的角色（含所有者）都能读取。
+     */
+    InstanceRebuildWarning: {
+      /** @enum {string} */
+      code: "rebuild_data_not_protected";
+      /**
+       * @description `no_snapshot` / `confirmation_required` / `volumes_not_retained`（之后可能增加取值）
+       * @example confirmation_required
+       */
+      reason: string;
+      /**
+       * @description 可以恢复的快照（`reason=confirmation_required` 时给出）
+       * @example snp_01j9z3k6x8q2w5e7r9t1y3u5i7
+       */
+      snapshot_id?: string;
+      /**
+       * Format: date-time
+       * @description 该快照完成的时间（恢复到的时间点）
+       */
+      snapshot_completed_at?: string;
+      /** @description 被拒绝的重建操作 */
+      operation_id?: string;
       /** Format: date-time */
       occurred_at: string;
     };
@@ -9329,11 +9362,8 @@ export interface components {
       snapshot_id?: string;
       /** @description 重建到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标 */
       target_id?: string;
-      /**
-       * @description 不创建重建前快照；仅用于继续已有受保护来源的恢复，或原实例未放置/不可达而无法读取当前数据的场景。已放置且非 Unavailable 的普通实例禁止跳过，返回 INVALID_STATE。无法读取原数据时仅能恢复到已有可用快照的时间点。
-       * @default false
-       */
-      skip_snapshot: boolean;
+      /** @description 省略时为 false。不创建重建前快照；仅用于继续已有受保护来源的恢复，或原实例未放置/不可达而无法读取当前数据的场景。已放置且非 Unavailable 的普通实例禁止跳过，返回 INVALID_STATE。无法读取原数据时仅能恢复到已有可用快照的时间点。 */
+      skip_snapshot?: boolean;
       /**
        * @description 省略时为 false。确认：原为 `failed` 的沙箱做不出重建前快照时，可以从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（快照之后的写入
        *     留在原卷中）。租户策略 `rebuild_snapshot_fallback=require_confirmation` 时必须带上它才会回退，否则操作以
@@ -14025,8 +14055,7 @@ export interface operations {
         "application/json": {
           token: string;
           /**
-           * @description `approved` 时 Refresh Token 的下发方式，与登录相同：Web 端用 `cookie`，其他客户端用 `body`。
-           * @default cookie
+           * @description 省略时为 `cookie`。`approved` 时 Refresh Token 的下发方式，与登录相同：Web 端用 `cookie`，其他客户端用 `body`。
            * @enum {string}
            */
           refresh_token_delivery?: "cookie" | "body";

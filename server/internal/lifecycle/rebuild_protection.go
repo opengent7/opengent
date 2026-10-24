@@ -109,24 +109,17 @@ func (c *Controller) rebuildCaptureFailed(ctx context.Context, op sqlc.Operation
 		return c.failWith(ctx, op, inst, ReasonDataNotProtected,
 			"the instance data could not be backed up and there is no available snapshot; the sandbox and its volumes were left untouched ("+code+": "+msg+")",
 			func(q *sqlc.Queries) error {
-				return EmitInstanceWarning(ctx, q, inst, map[string]any{
-					"code": WarningRebuildDataNotProtected, "reason": "no_snapshot", "message": code + ": " + msg,
-				})
+				return warnRebuildNotProtected(ctx, q, inst, op, domain.RebuildWarningNoSnapshot, code+": "+msg, sqlc.Snapshot{})
 			})
 	case domain.RebuildCaptureNeedsConfirmation:
 		c.o.Logger.WarnContext(ctx, "rebuild stopped: falling back to an earlier snapshot needs confirmation",
 			"instance_id", inst.ID, "operation_id", op.ID, "snapshot_id", fallback.ID, "reason", code, "message", msg)
-		warning := map[string]any{
-			"code": WarningRebuildDataNotProtected, "reason": "confirmation_required", "snapshot_id": fallback.ID,
-			"message": code + ": " + msg,
-		}
-		if fallback.CompletedAt.Valid {
-			warning["snapshot_completed_at"] = fallback.CompletedAt.Time.UTC().Format(time.RFC3339)
-		}
 		return c.failWith(ctx, op, inst, ReasonSnapshotFallbackNotConfirmed,
 			"the instance data could not be backed up; rebuild again with confirm_snapshot_fallback to restore snapshot "+fallback.ID+
 				" into fresh volumes (nothing was deleted; "+code+": "+msg+")",
-			func(q *sqlc.Queries) error { return EmitInstanceWarning(ctx, q, inst, warning) })
+			func(q *sqlc.Queries) error {
+				return warnRebuildNotProtected(ctx, q, inst, op, domain.RebuildWarningConfirmationRequired, code+": "+msg, fallback)
+			})
 	}
 	if op.SnapshotID.Valid {
 		if snap, err := c.loadSnapshot(ctx, op.TenantID, op.SnapshotID.String); err == nil && snap.Status != "available" {
@@ -173,10 +166,35 @@ func (c *Controller) awaitRebuildKeepDelete(ctx context.Context, op sqlc.Operati
 			}); err != nil {
 				return err
 			}
-			return EmitInstanceWarning(ctx, q, inst, map[string]any{
-				"code": WarningRebuildDataNotProtected, "reason": "volumes_not_retained", "message": op.NodeError,
-			})
+			return warnRebuildNotProtected(ctx, q, inst, op, domain.RebuildWarningVolumesNotRetained, op.NodeError, sqlc.Snapshot{})
 		})
+}
+
+// warnRebuildNotProtected 在重建被拒绝的同一事务中发出 rebuild_data_not_protected 警告，并保存在实例的 rebuild_warning 上
+// （t3code#57）：离线的客户端也能拿到可恢复的快照（snap，没有时为零值）与原因。发起新的重建或重建成功时清除。
+func warnRebuildNotProtected(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, op sqlc.Operation, reason, message string,
+	snap sqlc.Snapshot,
+) error {
+	data := map[string]any{"code": WarningRebuildDataNotProtected, "reason": reason, "message": message}
+	saved := domain.InstanceRebuildWarning{
+		Code: WarningRebuildDataNotProtected, Reason: reason, OperationID: op.ID, OccurredAt: timeNow(),
+	}
+	if snap.ID != "" {
+		data["snapshot_id"], saved.SnapshotID = snap.ID, snap.ID
+		if snap.CompletedAt.Valid {
+			at := snap.CompletedAt.Time.UTC()
+			data["snapshot_completed_at"], saved.SnapshotCompletedAt = at.Format(time.RFC3339), &at
+		}
+	}
+	if err := EmitInstanceWarning(ctx, q, inst, data); err != nil {
+		return err
+	}
+	if err := q.SetInstanceRebuildWarning(ctx, sqlc.SetInstanceRebuildWarningParams{
+		TenantID: inst.TenantID, ID: inst.ID, RebuildWarning: domain.MarshalRebuildWarning(saved),
+	}); err != nil {
+		return fmt.Errorf("save rebuild warning: %w", err)
+	}
+	return nil
 }
 
 // rebuildKeptDeleted 在计算资源删除、原卷保留后换用下一组卷，再重新调度。与进入调度阶段在同一事务中提交，重试不会重复

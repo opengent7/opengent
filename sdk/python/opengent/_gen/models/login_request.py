@@ -29,14 +29,14 @@ class LoginRequest:
             email (str):
             password (str):
             device (Union[Unset, str]): 客户端自报的设备名，用于登录设备列表
-            refresh_token_delivery (Union[Unset, LoginRequestRefreshTokenDelivery]): Refresh Token 的下发方式。Web 端用
-                `cookie`；桌面端与命令行用 `body`。 Default: LoginRequestRefreshTokenDelivery.COOKIE.
+            refresh_token_delivery (Union[Unset, LoginRequestRefreshTokenDelivery]): 省略时为 `cookie`。Refresh Token 的下发方式。Web
+                端用 `cookie`；桌面端与命令行用 `body`。
      """
 
     email: str
     password: str
     device: Union[Unset, str] = UNSET
-    refresh_token_delivery: Union[Unset, LoginRequestRefreshTokenDelivery] = LoginRequestRefreshTokenDelivery.COOKIE
+    refresh_token_delivery: Union[Unset, LoginRequestRefreshTokenDelivery] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 

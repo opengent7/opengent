@@ -1,5 +1,12 @@
 package domain
 
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
 // RebuildCaptureOutcome 是重建前快照未能完成时的处理方式（D-079）。任何一种都不会在当前数据未保全时删除它。
 type RebuildCaptureOutcome int
 
@@ -42,4 +49,53 @@ func DecideRebuildCapture(in RebuildCaptureInput) RebuildCaptureOutcome {
 		return RebuildCaptureNeedsConfirmation
 	}
 	return RebuildCaptureFallback
+}
+
+// 重建被拒绝（rebuild_data_not_protected）的原因，与 instance.warning 的 data.reason 相同。
+const (
+	// RebuildWarningNoSnapshot：无法备份当前数据，也没有可恢复的快照（DATA_NOT_PROTECTED）。
+	RebuildWarningNoSnapshot = "no_snapshot"
+	// RebuildWarningConfirmationRequired：可以从 SnapshotID 恢复，但租户要求确认（SNAPSHOT_FALLBACK_NOT_CONFIRMED）。
+	RebuildWarningConfirmationRequired = "confirmation_required"
+	// RebuildWarningVolumesNotRetained：Provider 删除沙箱时无法保留原卷（DATA_NOT_PROTECTED）。
+	RebuildWarningVolumesNotRetained = "volumes_not_retained"
+)
+
+// InstanceRebuildWarning 是保存在实例上的最近一次重建数据保护结果（agent_instances.rebuild_warning，t3code#57）：重建被拒绝
+// 时与 instance.warning 同时写入，离线的客户端据此提供"从某时刻的快照恢复"（再次重建并确认）。发起新的重建或重建成功时
+// 清除。Code 目前只有 rebuild_data_not_protected；Reason 见 RebuildWarning*。
+type InstanceRebuildWarning struct {
+	Code                string     `json:"code"`
+	Reason              string     `json:"reason"`
+	SnapshotID          string     `json:"snapshot_id,omitempty"`
+	SnapshotCompletedAt *time.Time `json:"snapshot_completed_at,omitempty"`
+	OperationID         string     `json:"operation_id,omitempty"`
+	OccurredAt          time.Time  `json:"occurred_at"`
+}
+
+// MarshalRebuildWarning 返回 rebuild_warning 的 JSON（时间为 UTC）。
+func MarshalRebuildWarning(w InstanceRebuildWarning) []byte {
+	w.OccurredAt = w.OccurredAt.UTC()
+	if w.SnapshotCompletedAt != nil {
+		at := w.SnapshotCompletedAt.UTC()
+		w.SnapshotCompletedAt = &at
+	}
+	b, _ := json.Marshal(w) // 只含字符串与时间，不会失败
+	return b
+}
+
+// ParseRebuildWarning 解析 rebuild_warning；为空或没有代码时返回 nil（忽略未知键）。
+func ParseRebuildWarning(raw []byte) (*InstanceRebuildWarning, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var w InstanceRebuildWarning
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return nil, fmt.Errorf("parse rebuild_warning: %w", err)
+	}
+	if w.Code == "" {
+		return nil, nil
+	}
+	return &w, nil
 }

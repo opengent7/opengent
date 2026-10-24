@@ -85,6 +85,14 @@ func Begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst s
 	if err != nil {
 		return op, inst, err
 	}
+	// 新的重建取代上一次被拒绝的重建的结果（t3code#57）：所有发起重建的入口（成员、自动重建、发布计划）都经过这里。
+	// 不依赖调用方的 inst 是否最新：没有警告时这条更新不改动任何行。
+	if opType == OpRebuild {
+		if err := q.ClearInstanceRebuildWarning(ctx, sqlc.ClearInstanceRebuildWarningParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+			return op, inst, err
+		}
+		inst.RebuildWarning = nil
+	}
 	if from != to {
 		if inst, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
 			TenantID: inst.TenantID, ID: inst.ID, State: string(to),
