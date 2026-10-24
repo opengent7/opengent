@@ -11,7 +11,16 @@
       "image": "calciumion/new-api:v1.0.0-rc.44@sha256:67bf271602177ff31bbb4b34f20d5f33003d3108514bd23412cff66498c05a84"
     }
   ],
-  "verified_capabilities": ["inference", "health", "models", "quota.read"],
+  "verified_capabilities": [
+    "inference",
+    "health",
+    "models",
+    "quota.read",
+    "usage.read",
+    "usage.reconcile",
+    "pricing.read",
+    "routes.read"
+  ],
   "known_issues": [
     {
       "code": "upstream_error_text_logged",

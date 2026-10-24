@@ -38,7 +38,7 @@ class ModelGatewayUsageTotal:
             cache_read_tokens (int):
             cache_write_tokens (int):
             total_tokens (int):
-            period (ModelGatewayUsageTotalPeriod):
+            period (ModelGatewayUsageTotalPeriod): 今天、全部，或读取范围（`from`–`to`）内的合计
             costs (Union[Unset, list['ModelGatewayBackendCost']]):
      """
 

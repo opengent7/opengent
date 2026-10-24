@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -12,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -66,7 +70,7 @@ func (s *ModelGatewayService) connectionCapabilities(ctx context.Context, q *sql
 	}
 	external := p.ProviderKind == domain.GatewayKindExternal
 	in := domain.ConnectionCapabilityInput{
-		External: external, Active: p.Status == domain.GatewayStatusActive, AvailableTiers: domain.ExternalAvailableTiers(external),
+		External: external, Active: p.Status == domain.GatewayStatusActive, AvailableTiers: domain.ExternalAvailableTiers(external, p.ManagementScope, p.ManagementResult),
 		HasManagementCredential: p.ManagementSecretID.Valid, Plugin: state,
 	}
 	if known {
@@ -102,16 +106,27 @@ func (s *ModelGatewayService) ProviderCapabilities(ctx context.Context, id strin
 
 // ExternalQuota 读取后端上报的额度（`GET …/external-quota`）。
 func (s *ModelGatewayService) ExternalQuota(ctx context.Context, id string) (gateway.ManagementResult, error) {
-	return s.externalRead(ctx, id, domain.GatewayManageQuotaRead, "getModelGatewayProviderExternalQuota", "", "")
+	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManageQuotaRead}, id, "getModelGatewayProviderExternalQuota")
 }
 
 // ExternalPricing 读取后端上报的价格与倍率（`GET …/external-pricing`）。
 func (s *ModelGatewayService) ExternalPricing(ctx context.Context, id string) (gateway.ManagementResult, error) {
-	return s.externalRead(ctx, id, domain.GatewayManagePricingRead, "getModelGatewayProviderExternalPricing", "", "")
+	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManagePricingRead}, id, "getModelGatewayProviderExternalPricing")
 }
 
-// ExternalUsage 读取后端上报的用量（`GET …/external-usage`）：日期范围按 domain.ExternalUsageRange 校验与补全。
-func (s *ModelGatewayService) ExternalUsage(ctx context.Context, id string, from, to *time.Time) (gateway.ManagementResult, error) {
+// ExternalRoutes 读取后端的分组与可用模型（`GET …/external-routes`，routes.read）。
+func (s *ModelGatewayService) ExternalRoutes(ctx context.Context, id string) (gateway.ManagementResult, error) {
+	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManageRoutesRead}, id, "getModelGatewayProviderExternalRoutes")
+}
+
+// ExternalUsageFilter 是后端用量读取中请求明细的筛选（只对提供请求明细的后端有意义）。
+type ExternalUsageFilter struct {
+	RequestID, TokenName string
+}
+
+// ExternalUsage 读取后端上报的用量（`GET …/external-usage`）：日期范围按 domain.ExternalUsageRange 校验与补全，请求明细的筛选按
+// domain.ValidExternalUsageFilter 校验。
+func (s *ModelGatewayService) ExternalUsage(ctx context.Context, id string, from, to *time.Time, f ExternalUsageFilter) (gateway.ManagementResult, error) {
 	// the caller's role first: a member gets 403 / an outsider 404 whatever the range
 	_, pr, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -124,15 +139,24 @@ func (s *ModelGatewayService) ExternalUsage(ctx context.Context, id string, from
 	if err != nil {
 		return gateway.ManagementResult{}, gatewayFieldErr(err)
 	}
-	return s.externalRead(ctx, id, domain.GatewayManageUsageRead, "getModelGatewayProviderExternalUsage",
-		start.Format(time.DateOnly), end.Format(time.DateOnly))
+	if !domain.ValidExternalUsageFilter(f.RequestID, "") {
+		return gateway.ManagementResult{}, invalidArgument("request_id", errors.New("request_id must be at most 128 printable characters without spaces"))
+	}
+	if !domain.ValidExternalUsageFilter("", f.TokenName) {
+		return gateway.ManagementResult{}, invalidArgument("token_name", errors.New("token_name must be at most 128 printable characters"))
+	}
+	return s.externalRead(ctx, gateway.ManagementRequest{
+		Op: domain.GatewayManageUsageRead, From: start.Format(time.DateOnly), To: end.Format(time.DateOnly),
+		RequestID: f.RequestID, TokenName: f.TokenName,
+	}, id, "getModelGatewayProviderExternalUsage")
 }
 
 // externalRead is the common part of the backend-reported reads: the caller is a tenant admin and the
 // connection belongs to the tenant (404 otherwise); a capability not effective for the connection answers its
 // class without calling the Gateway; otherwise the Gateway reads (UNAVAILABLE without one). Every completed
 // read writes an audit entry with the capability, result class and counts only.
-func (s *ModelGatewayService) externalRead(ctx context.Context, id, op, action, from, to string) (gateway.ManagementResult, error) {
+func (s *ModelGatewayService) externalRead(ctx context.Context, req gateway.ManagementRequest, id, action string) (gateway.ManagementResult, error) {
+	op := req.Op
 	sc, pr, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return gateway.ManagementResult{}, err
@@ -169,14 +193,16 @@ func (s *ModelGatewayService) externalRead(ctx context.Context, id, op, action, 
 		if s.manager == nil {
 			return gateway.ManagementResult{}, errGatewayTestUnavailable
 		}
-		res, err = s.manager.ManageModelConnection(ctx, gateway.ManagementRequest{
-			ConnectionTestRequest: gateway.ConnectionTestRequest{TenantID: sc.TenantID, ProviderID: id}, Op: op, From: from, To: to,
-		})
+		req.ConnectionTestRequest = gateway.ConnectionTestRequest{TenantID: sc.TenantID, ProviderID: id}
+		res, err = s.manager.ManageModelConnection(ctx, req)
 		if err := gatewayCallError(err); err != nil {
 			return gateway.ManagementResult{}, err
 		}
 	}
 	params := externalReadParams(op, res)
+	if req.RequestID != "" || req.TokenName != "" {
+		params["filtered"] = true
+	}
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		return s.audit.Record(ctx, q, audit.Entry{Action: action, ResourceType: "model_gateway_provider", ResourceID: id, Params: params})
 	}); err != nil {
@@ -186,7 +212,8 @@ func (s *ModelGatewayService) externalRead(ctx context.Context, id, op, action, 
 }
 
 // externalReadParams are a read's audit parameters: the capability, the result class, whether the backend
-// version differed and counts — never the figures, model names, addresses or credentials.
+// version differed and counts — never the figures, model names, group names, request IDs, addresses or
+// credentials.
 func externalReadParams(op string, res gateway.ManagementResult) map[string]any {
 	params := map[string]any{"capability": op, "ok": res.OK}
 	if res.ErrorClass != "" {
@@ -202,10 +229,156 @@ func externalReadParams(op string, res gateway.ManagementResult) map[string]any 
 		params["days"], params["models"] = len(res.Usage.Daily), len(res.Usage.Models)
 	case res.Pricing != nil:
 		warnings = res.Pricing.Warnings
-		params["multipliers"] = len(res.Pricing.Multipliers)
+		params["multipliers"], params["models"] = len(res.Pricing.Multipliers), len(res.Pricing.Models)
+	case res.Routes != nil:
+		warnings = res.Routes.Warnings
+		params["groups"], params["models"] = len(res.Routes.Groups), len(res.Routes.Models)
+	}
+	if res.Usage != nil {
+		params["requests"] = len(res.Usage.Requests)
+	}
+	if res.UserQuota != nil {
+		params["user_quota"] = true
+	} else if res.UserQuotaErrorClass != "" {
+		params["user_quota_error_class"] = res.UserQuotaErrorClass
 	}
 	if slices.Contains(warnings, modelgateway.WarningVersionMismatch) {
 		params["version_mismatch"] = true
 	}
 	return params
+}
+
+// offeredTiers are the management tiers the plugin's manifest names (capability_tiers); none for an unknown
+// plugin.
+func (s *ModelGatewayService) offeredTiers(pluginKey string) []string {
+	e, ok := s.catalog[pluginKey]
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, t := range e.Manifest.CapabilityTiers {
+		if !slices.Contains(out, string(t)) {
+			out = append(out, string(t))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// managementProbeTimeout bounds a scope probe run on save (the Gateway's own limit is 10 s).
+const managementProbeTimeout = 15 * time.Second
+
+// probeAfterSave runs the scope probe of a connection just saved with a requested management scope and returns
+// the connection as it is afterwards. The save has committed: a probe that cannot run leaves the result
+// unavailable (or pending), never fails the save.
+func (s *ModelGatewayService) probeAfterSave(ctx context.Context, v *GatewayProvider) (*GatewayProvider, error) {
+	sc, pr, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scope := store.Scope{TenantID: sc.TenantID, UserID: pr.UserID}
+	if err := s.probeManagement(ctx, scope, sc.TenantID, v.ID, false); err != nil {
+		s.log().WarnContext(ctx, "model gateway management scope probe", "tenant_id", sc.TenantID, "provider_id", v.ID, "error", err)
+	}
+	var out *GatewayProvider
+	err = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		p, err := loadGatewayProvider(ctx, q, sc.TenantID, v.ID, false)
+		if err != nil {
+			return err
+		}
+		out, err = gatewayProviderView(ctx, q, p)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("model gateway: %w", err)
+	}
+	return out, nil
+}
+
+// CheckManagement 重新探测连接的管理级别（租户管理员，`:check-management`）：连接没有申请级别时为 INVALID_STATE；部署未开启模型网关或
+// Gateway 不可达时为 UNAVAILABLE（不改动已有结果）；否则写入新的探测结果并返回连接。
+func (s *ModelGatewayService) CheckManagement(ctx context.Context, id string) (*GatewayProvider, error) {
+	if err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
+		if err != nil {
+			return err
+		}
+		if p.ManagementScope == domain.GatewayManagementScopeNone || !p.ManagementSecretID.Valid {
+			return errs.New(errs.CodeInvalidState, "the connection has no management scope to check").
+				WithDetails(map[string]any{"field": "management_scope"})
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if s.manager == nil {
+		return nil, errGatewayTestUnavailable
+	}
+	sc, pr, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.probeManagement(ctx, store.Scope{TenantID: sc.TenantID, UserID: pr.UserID}, sc.TenantID, id, true); err != nil {
+		return nil, fmt.Errorf("model gateway: %w", err)
+	}
+	return s.GetProvider(ctx, id)
+}
+
+// probeManagement runs one scope probe and records its result: it snapshots the connection's requested scope,
+// backend identity reference, management address and credential; asks the Gateway for the identity behind the
+// credential (op scope.probe); compares it with external_scope_ref (domain.ManagementProbeResult); and writes the
+// result only if nothing it rests on changed meanwhile (a later save probes on its own). The identity kept is the
+// backend user's ID (never its name); the audit entry carries the scope and result only. An unreachable Gateway
+// is recorded as unavailable, or with strict (an explicit re-check) returned as UNAVAILABLE leaving the result.
+func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.Scope, tenantID, id string, strict bool) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), managementProbeTimeout)
+	defer cancel()
+	var snap sqlc.GetModelGatewayManagementProbeStateRow
+	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		var err error
+		snap, err = q.GetModelGatewayManagementProbeState(ctx, sqlc.GetModelGatewayManagementProbeStateParams{TenantID: tenantID, ID: id})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // no management credential (removed meanwhile): nothing to probe
+	}
+	if err != nil {
+		return fmt.Errorf("load management probe state of %s: %w", id, err)
+	}
+	if snap.ManagementScope == domain.GatewayManagementScopeNone {
+		return nil
+	}
+	result, identity := domain.GatewayManagementProbeUnavailable, ""
+	if s.manager != nil {
+		res, err := s.manager.ManageModelConnection(ctx, gateway.ManagementRequest{
+			ConnectionTestRequest: gateway.ConnectionTestRequest{TenantID: tenantID, ProviderID: id}, Op: domain.GatewayManageScopeProbe,
+		})
+		switch {
+		case errors.Is(err, gateway.ErrModelConnectionNotFound):
+			return nil // deleted meanwhile
+		case err != nil && strict:
+			return gatewayCallError(err)
+		case err != nil:
+			s.log().WarnContext(ctx, "model gateway management scope probe unavailable", "tenant_id", tenantID, "provider_id", id, "error", err)
+		case res.OK && res.Identity != nil:
+			identity = modelgateway.CleanLabel(res.Identity.ID, 128)
+			result = domain.ManagementProbeResult(identity, res.Identity.Name, res.Identity.Privileged, snap.ExternalScopeRef)
+		default:
+			result = domain.ManagementProbeFailure(res.ErrorClass)
+		}
+	}
+	return s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		n, err := q.RecordModelGatewayManagementProbe(ctx, sqlc.RecordModelGatewayManagementProbeParams{
+			TenantID: tenantID, ID: id, ManagementIdentity: identity, ManagementResult: result,
+			ManagementCheckedAt: ts(s.now().UTC()), ManagementScope: snap.ManagementScope, ExternalScopeRef: snap.ExternalScopeRef,
+			ManagementBaseUrl: snap.ManagementBaseUrl, ManagementSecretID: snap.ManagementSecretID, SecretUpdatedAt: snap.SecretUpdatedAt,
+		})
+		if err != nil || n == 0 {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "probeModelGatewayProviderManagement", ResourceType: "model_gateway_provider", ResourceID: id,
+			Params: map[string]any{"management_scope": snap.ManagementScope, "result": result},
+		})
+	})
 }

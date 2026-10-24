@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"regexp"
 	"slices"
 	"time"
+	"unicode/utf8"
 )
 
 // 外部 connector 的管理通道（plan-model-gateway-plugins.md §6.1.1）：管理级别、连接的有效能力与管理读取的失败分类。
@@ -37,20 +39,146 @@ const (
 	GatewayCapabilityReasonConnectionDisabled = "connection_disabled"
 )
 
-// 管理读取（内部端点的 op 与审计参数中的 capability）。
+// 管理读取（内部端点的 op 与审计参数中的 capability）。GatewayManageScopeProbe 不是能力：它是保存管理凭据后的级别探测（PR E.3）。
 const (
 	GatewayManageQuotaRead   = "quota.read"
 	GatewayManageUsageRead   = "usage.read"
 	GatewayManagePricingRead = "pricing.read"
+	GatewayManageRoutesRead  = "routes.read"
+	GatewayManageScopeProbe  = "scope.probe"
 )
 
-// ValidGatewayManageOp 判定管理读取的取值（本版本只有三项 inference 级别的读取）。
+// ValidGatewayManageOp 判定内部端点 op 的取值。
 func ValidGatewayManageOp(op string) bool {
-	return op == GatewayManageQuotaRead || op == GatewayManageUsageRead || op == GatewayManagePricingRead
+	switch op {
+	case GatewayManageQuotaRead, GatewayManageUsageRead, GatewayManagePricingRead, GatewayManageRoutesRead, GatewayManageScopeProbe:
+		return true
+	}
+	return false
+}
+
+// 连接的管理级别（model_gateway_providers.management_scope，plan §6.1.1，PR E.3）：管理凭据申请的级别。none 时外部连接只有
+// inference 级别；self / dedicated 只有在最近一次级别探测通过（management_result = ok）后才具备。
+const (
+	GatewayManagementScopeNone      = "none"
+	GatewayManagementScopeSelf      = "self"
+	GatewayManagementScopeDedicated = "dedicated"
+)
+
+// 级别探测的结果（management_result）。空串表示连接没有申请级别（none）；探测失败时是管理读取的失败分类（management_forbidden、
+// upstream_unreachable、timeout、unsupported…），连接都不具备申请的级别。
+const (
+	// GatewayManagementProbePending：已申请级别，探测还没有结果（保存后由控制面同步探测；Gateway 不可达时保持）。
+	GatewayManagementProbePending = "pending"
+	// GatewayManagementProbeOK：凭据属于 external_scope_ref 指定的后端用户，且不是特权用户。
+	GatewayManagementProbeOK = "ok"
+	// GatewayManagementProbeIdentityMismatch：凭据所属的后端用户与 external_scope_ref 不一致。
+	GatewayManagementProbeIdentityMismatch = "identity_mismatch"
+	// GatewayManagementProbePrivileged：凭据属于后端的管理员 / root（全局凭据），不能作为 self 级别。
+	GatewayManagementProbePrivileged = "privileged_credential"
+	// GatewayManagementProbeUnavailable：控制面无法经 Gateway 探测（部署未开启模型网关或 Gateway 不可达）。
+	GatewayManagementProbeUnavailable = "unavailable"
+)
+
+// ValidGatewayManagementScope 判定管理级别的取值。
+func ValidGatewayManagementScope(scope string) bool {
+	return scope == GatewayManagementScopeNone || scope == GatewayManagementScopeSelf || scope == GatewayManagementScopeDedicated
+}
+
+// ManagementScopeInput 是校验连接管理级别的输入。
+type ManagementScopeInput struct {
+	Scope string
+	// External 为 false 时是自有供应商（只能为 none）。
+	External bool
+	// OfferedTiers 是插件 manifest 的 capability_tiers 中出现的级别。
+	OfferedTiers []string
+	// HasManagement 表示连接有管理连接（管理地址与凭据）；ScopeRef 是 external_scope_ref。
+	HasManagement bool
+	ScopeRef      string
+}
+
+// ValidateManagementScope 校验连接的管理级别：none 总是允许；dedicated 在平台开关、租户确认与唯一性检查（plan §6.1.1 PR 5）实现之前
+// 一律拒绝；self 要求外部连接、插件提供 self 级别、有管理连接，并给出 external_scope_ref（后端用户的 ID 或用户名，探测时比对）。
+func ValidateManagementScope(in ManagementScopeInput) error {
+	switch in.Scope {
+	case GatewayManagementScopeNone:
+		return nil
+	case GatewayManagementScopeDedicated:
+		return gatewayErr("management_scope", "dedicated is not available yet: it needs the platform's per-plugin switch, the tenant's "+
+			"attestation that the backend serves this tenant only and the uniqueness check")
+	case GatewayManagementScopeSelf:
+	default:
+		return gatewayErr("management_scope", "must be none, self or dedicated")
+	}
+	switch {
+	case !in.External || !slices.Contains(in.OfferedTiers, GatewayTierSelf):
+		return gatewayErr("management_scope", "self is not offered by this plugin")
+	case !in.HasManagement:
+		return gatewayErr("management_scope", "self needs a management connection (management_base_url and management_api_key)")
+	case in.ScopeRef == "":
+		return gatewayErr("external_scope_ref", "is required for the self management scope (the backend user's ID or username)")
+	}
+	return nil
+}
+
+// ManagementProbeResult 是一次成功读取到后端身份后的探测结果：特权用户（管理员 / root）的凭据为 privileged_credential；身份的 ID
+// 或用户名与 external_scope_ref 逐字相同为 ok；否则为 identity_mismatch。
+func ManagementProbeResult(id, name string, privileged bool, scopeRef string) string {
+	switch {
+	case privileged:
+		return GatewayManagementProbePrivileged
+	case scopeRef != "" && (scopeRef == id || (name != "" && scopeRef == name)):
+		return GatewayManagementProbeOK
+	}
+	return GatewayManagementProbeIdentityMismatch
+}
+
+var probeClassRE = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+// ManagementProbeFailure 是没有读到后端身份的探测结果：Gateway 给出的失败分类原样保存（management_forbidden、upstream_unreachable…），
+// 空或不合法的分类为 internal。
+func ManagementProbeFailure(class string) string {
+	if class == "" || class == GatewayManagementProbeOK || !probeClassRE.MatchString(class) {
+		return GatewayTestInternal
+	}
+	return class
+}
+
+// ConfirmedManagementScope 是连接已确认的管理级别：申请了 self / dedicated 且最近一次探测通过时为该级别，否则为空。
+func ConfirmedManagementScope(scope, result string) string {
+	if (scope == GatewayManagementScopeSelf || scope == GatewayManagementScopeDedicated) && result == GatewayManagementProbeOK {
+		return scope
+	}
+	return ""
 }
 
 // MaxExternalUsageDays 是一次后端用量读取最多覆盖的天数（Sub2API 的每日用量最多回溯 90 天）。
 const MaxExternalUsageDays = 90
+
+// 按请求对账的筛选（external-usage 的 request_id / token_name）的长度上限。
+const (
+	MaxExternalRequestIDLen = 128
+	MaxExternalTokenNameLen = 128
+)
+
+// ValidExternalUsageFilter 判定按请求对账的筛选：可打印 ASCII（request_id 不含空格）或可打印文本（token_name），不超过上限；空串表示
+// 不筛选。
+func ValidExternalUsageFilter(requestID, tokenName string) bool {
+	if len(requestID) > MaxExternalRequestIDLen || len(tokenName) > MaxExternalTokenNameLen || !utf8.ValidString(tokenName) {
+		return false
+	}
+	for _, r := range requestID {
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+	}
+	for _, r := range tokenName {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
 
 // ConnectionCapabilityInput 是计算连接有效能力的输入（plan §6.1.1：有效 = manifest 声明 ∩ 锁定版本已验证 ∩ 租户启用 ∩ 连接具备的
 // 级别）。
@@ -65,7 +193,7 @@ type ConnectionCapabilityInput struct {
 	Verified []string
 	// Tiers 是 manifest 的 capability_tiers（管理能力 → 级别）。
 	Tiers map[string]string
-	// AvailableTiers 是连接具备的级别（本版本外部连接只有 inference；self / dedicated 待连接的管理级别与探测，PR 3–5）。
+	// AvailableTiers 是连接具备的级别（ExternalAvailableTiers）。
 	AvailableTiers []string
 	// HasManagementCredential 表示连接配置了管理凭据（tier_unavailable 时决定失败分类）。
 	HasManagementCredential bool
@@ -128,13 +256,20 @@ func EffectiveConnectionCapabilities(in ConnectionCapabilityInput, dataPlane, ma
 	return out
 }
 
-// ExternalAvailableTiers 是连接具备的管理级别。本版本外部连接总有推理凭据（inference）；self / dedicated 要等连接的管理级别、身份
-// 探测与隔离确认（plan §6.1.1 的 PR 3–5）。自有内核没有外部管理级别。
-func ExternalAvailableTiers(external bool) []string {
+// ExternalAvailableTiers 是连接具备的管理级别：外部连接总有推理凭据（inference）；连接已确认的管理级别（ConfirmedManagementScope）
+// 另加该级别——dedicated 包含 self（全局凭据能读一个用户能读的一切）。自有内核没有外部管理级别。
+func ExternalAvailableTiers(external bool, scope, result string) []string {
 	if !external {
 		return nil
 	}
-	return []string{GatewayTierInference}
+	tiers := []string{GatewayTierInference}
+	switch ConfirmedManagementScope(scope, result) {
+	case GatewayManagementScopeSelf:
+		tiers = append(tiers, GatewayTierSelf)
+	case GatewayManagementScopeDedicated:
+		tiers = append(tiers, GatewayTierSelf, GatewayTierDedicated)
+	}
+	return tiers
 }
 
 // UnavailableCapabilityClass 是能力不可用时管理读取返回的失败分类（不调用 Gateway）：插件不提供或未实现为 unsupported；级别不具备时，

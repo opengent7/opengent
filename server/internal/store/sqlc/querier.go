@@ -255,6 +255,7 @@ type Querier interface {
 	// image_ref 为空串时保留原值（重新扫描的构建在排队时就带着源构建的产物）。
 	FinishImageBuild(ctx context.Context, arg FinishImageBuildParams) (CustomImageBuild, error)
 	// 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
+	// backend_trace_id 是外部后端在响应头报告的请求 ID（PR E.3），没有时为空。
 	FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptParams) (int64, error)
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
 	// 结束安装：不保留凭据时同时删除密文。
@@ -345,6 +346,9 @@ type Querier interface {
 	// 外部连接的管理凭据与管理地址（只供 Gateway 管理端点的 self / dedicated 级别读取使用，`/m/` 从不调用）：连接启用，密钥用途是
 	// backend_management，只在 Gateway 内存中解密。
 	GetModelGatewayManagementCredential(ctx context.Context, arg GetModelGatewayManagementCredentialParams) (GetModelGatewayManagementCredentialRow, error)
+	// 探测开始前的快照：级别、隔离范围引用、管理地址与管理凭据（ID 与最近一次轮换的时间）。RecordModelGatewayManagementProbe 只在这些
+	// 都没有变化时写入结果，探测期间被修改的连接由那次修改自己的探测负责。
+	GetModelGatewayManagementProbeState(ctx context.Context, arg GetModelGatewayManagementProbeStateParams) (GetModelGatewayManagementProbeStateRow, error)
 	GetModelGatewayPlugin(ctx context.Context, id string) (ModelGatewayPlugin, error)
 	GetModelGatewayProvider(ctx context.Context, arg GetModelGatewayProviderParams) (ModelGatewayProvider, error)
 	GetModelGatewayProviderForUpdate(ctx context.Context, arg GetModelGatewayProviderForUpdateParams) (ModelGatewayProvider, error)
@@ -922,6 +926,8 @@ type Querier interface {
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
 	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error
+	// 写入一次级别探测的结果（不改 updated_at：这是状态，不是配置修改）。快照之后连接的级别、引用、管理地址或凭据变了则不写（0 行）。
+	RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error)
 	// 记录一次同步尝试。models 为空（失败）时保留上一次成功读取的模型列表与时间。
 	RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error)
 	// 节点回报指令结果。operation_id 中带有发送时的 attempts，只接受当前这一次发送的结果；
@@ -1019,6 +1025,9 @@ type Querier interface {
 	SetModelGatewayPluginTenantDefault(ctx context.Context, arg SetModelGatewayPluginTenantDefaultParams) (ModelGatewayPlugin, error)
 	// 连接对推理强度取舍方向的覆盖（inherit / up / down）。
 	SetModelGatewayProviderEffortRounding(ctx context.Context, arg SetModelGatewayProviderEffortRoundingParams) (ModelGatewayProvider, error)
+	// 连接的管理级别（plan §6.1.1，PR E.3）与探测状态：修改级别、管理凭据、管理地址或隔离范围引用时与连接的其他字段在同一事务中写入，
+	// 探测状态复位（pending 或空），身份清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
+	SetModelGatewayProviderManagementScope(ctx context.Context, arg SetModelGatewayProviderManagementScopeParams) (ModelGatewayProvider, error)
 	// 模型同步的两个开关（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
 	SetModelGatewayProviderSyncOptions(ctx context.Context, arg SetModelGatewayProviderSyncOptionsParams) (ModelGatewayProvider, error)
 	SetModelGatewaySettings(ctx context.Context, modelGateway []byte) ([]byte, error)

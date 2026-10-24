@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
@@ -29,6 +30,9 @@ const PROVIDER: GatewayProvider = {
   management_base_url: "",
   management_key_last4: "",
   external_scope_ref: "",
+  management_scope: "none",
+  management_identity: "",
+  management_result: "",
   status: "active",
   allowed_project_ids: [],
   model_sync: "off",
@@ -184,4 +188,165 @@ it("shows the capabilities error", async () => {
     </QueryClientProvider>,
   );
   expect(await screen.findByRole("alert")).toBeInTheDocument();
+});
+
+const NAPI_META = {
+  source: "backend_reported" as const,
+  observed_at: NOW,
+  backend_version: "v1.0.0-rc.44",
+};
+
+it("shows the New API single-user reads: wallet, requests with a filter, pricing and groups", async () => {
+  const user = userEvent.setup();
+  const supported = ["quota.read", "usage.read", "usage.reconcile", "pricing.read", "routes.read"];
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(supported) as never);
+  vi.spyOn(api.modelGateway, "getProviderExternalQuota").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    quota: { ...NAPI_META, scope: "token", unit: "quota_points", unlimited: true, used: "200" },
+    user_quota: {
+      ...NAPI_META,
+      scope: "balance",
+      unit: "quota_points",
+      unlimited: false,
+      remaining: "900",
+      used: "100",
+    },
+  } as never);
+  const usage = vi.spyOn(api.modelGateway, "getProviderExternalUsage").mockImplementation(
+    async ({ query }) =>
+      ({
+        ok: true,
+        checked_at: NOW,
+        usage: {
+          ...NAPI_META,
+          unit: "quota_points",
+          from: "2026-09-26",
+          to: "2026-10-25",
+          total_tokens_only: true,
+          totals: [
+            {
+              period: "range",
+              requests: 4,
+              input_tokens: 0,
+              output_tokens: 0,
+              cache_read_tokens: 0,
+              cache_write_tokens: 0,
+              total_tokens: 4000,
+              costs: [{ cost_basis: "actual", amount: "400" }],
+            },
+          ],
+          daily: [],
+          models: [],
+          requests: [
+            {
+              request_id: "20261025REQ1",
+              created_at: NOW,
+              model: "gpt-5",
+              group: "default",
+              prompt_tokens: 700,
+              completion_tokens: 300,
+              quota: "100",
+              use_time_seconds: 2,
+              is_stream: true,
+            },
+          ].filter((r) => !query?.request_id || r.request_id === query.request_id),
+          requests_truncated: !query?.request_id,
+        },
+      }) as never,
+  );
+  vi.spyOn(api.modelGateway, "getProviderExternalPricing").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    pricing: {
+      ...NAPI_META,
+      billing_scope: "user",
+      multipliers: [{ kind: "group", group: "vip", value: "1.5" }],
+      models: [
+        {
+          model: "gpt-5",
+          billing_mode: "ratio",
+          model_ratio: "0.625",
+          completion_ratio: "8",
+          groups: ["default", "vip"],
+        },
+        { model: "midjourney", billing_mode: "per_request", model_price: "0.1" },
+      ],
+    },
+  } as never);
+  vi.spyOn(api.modelGateway, "getProviderExternalRoutes").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    routes: {
+      ...NAPI_META,
+      groups: [
+        { name: "auto", auto: true },
+        { name: "vip", ratio: "1.5" },
+      ],
+      models: ["gpt-5", "claude-sonnet-5"],
+    },
+  } as never);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ExternalUsageCard
+        tenant="acme"
+        provider={{ ...PROVIDER, id: "mgw_napi", plugin_key: "new-api" }}
+      />
+    </QueryClientProvider>,
+  );
+  const wallet = await screen.findByTestId("external-wallet");
+  expect(within(wallet).getByText("900 额度点数")).toBeInTheDocument();
+  const requests = await screen.findByTestId("external-requests");
+  expect(within(requests).getByText("20261025REQ1")).toBeInTheDocument();
+  expect(within(requests).getByText("700 / 300")).toBeInTheDocument();
+  expect(within(requests).getByText("2 秒 · 流式")).toBeInTheDocument();
+  expect(within(requests).getByText(/范围内还有更早的请求/)).toBeInTheDocument();
+  expect(screen.getByText(/后端的聚合只上报 Token 总数/)).toBeInTheDocument();
+  expect(screen.getByText(/所选范围/)).toBeInTheDocument();
+
+  await user.type(within(requests).getByLabelText("按请求 ID 筛选"), "20261025NONE");
+  await user.click(within(requests).getByRole("button", { name: "筛选" }));
+  await waitFor(() =>
+    expect(usage).toHaveBeenLastCalledWith({
+      path: { provider: "mgw_napi" },
+      query: { request_id: "20261025NONE" },
+    }),
+  );
+  expect(await screen.findByText("范围内没有匹配的请求")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "清除" }));
+  expect(await screen.findByText("20261025REQ1")).toBeInTheDocument();
+
+  const pricing = await screen.findByTestId("external-pricing");
+  expect(within(pricing).getByText("分组倍率（vip）")).toBeInTheDocument();
+  expect(within(pricing).getByText("模型倍率 0.625、补全倍率 8")).toBeInTheDocument();
+  expect(within(pricing).getByText("每次 0.1")).toBeInTheDocument();
+  const routes = await screen.findByTestId("external-routes");
+  expect(within(routes).getByText("自动选择分组")).toBeInTheDocument();
+  expect(within(routes).getByText("× 1.5")).toBeInTheDocument();
+  expect(within(routes).getByText("claude-sonnet-5")).toBeInTheDocument();
+});
+
+it("explains a wallet read that failed while the token quota succeeded", async () => {
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(
+    caps(["quota.read"]) as never,
+  );
+  vi.spyOn(api.modelGateway, "getProviderExternalQuota").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    quota: { ...NAPI_META, scope: "token", unit: "quota_points", unlimited: true, used: "200" },
+    user_quota_error_class: "management_forbidden",
+  } as never);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ExternalUsageCard
+        tenant="acme"
+        provider={{ ...PROVIDER, id: "mgw_napi", plugin_key: "new-api" }}
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/钱包读取失败：后端拒绝了凭据/)).toBeInTheDocument();
 });

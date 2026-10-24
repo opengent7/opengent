@@ -80,7 +80,7 @@
     "compatibleUrlHelp": "OpenAI 兼容的上游必须填写地址。",
     "managementLegend": "管理连接（可选）",
     "managementHelp": "用于同步外部平台的账户与模型；地址与凭据同时填写，凭据与推理凭据分开保存。清空地址即移除管理连接。",
-    "scopeRefHelp": "外部平台中给本租户使用的隔离范围（例如专用分组）。",
+    "scopeRefHelp": "外部平台中给本租户使用的隔离范围（例如专用分组）。管理级别为\"单用户凭据\"时填写管理凭据所属的 New API 用户 ID 或用户名。",
     "fields": {
       "name": "名称",
       "plugin": "类型",
@@ -98,7 +98,8 @@
       "managementKey": "管理凭据",
       "scopeRef": "隔离范围",
       "backendVersion": "后端版本",
-      "conversion": "协议转换由谁执行"
+      "conversion": "协议转换由谁执行",
+      "managementScope": "管理级别"
     }
   },
   "connectionTest": {
@@ -353,7 +354,9 @@
     "maxRpm": "请输入 0–10000 的整数，或留空使用平台默认值。",
     "currency": "请输入 3 位字母的 ISO 4217 币种代码，例如 USD。",
     "priceRequired": "设置价格时必须填写。",
-    "price": "请输入不超过 1000000 的非负数，最多 10 位小数。"
+    "price": "请输入不超过 1000000 的非负数，最多 10 位小数。",
+    "scopeRefSelf": "单用户凭据需要填写管理凭据所属的后端用户 ID 或用户名",
+    "managementForScope": "单用户凭据需要管理地址与管理凭据"
   },
   "errors": {
     "providerSave": {
@@ -403,6 +406,10 @@
     },
     "pluginToggle": {
       "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "平台禁止了该插件，不能为本租户启用。请联系平台管理员。"
+    },
+    "managementCheck": {
+      "INVALID_STATE": "该连接没有申请管理级别，不需要核对",
+      "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时无法核对"
     }
   },
   "pluginCatalog": {
@@ -503,7 +510,7 @@
     "description": "打开页面时经 Gateway 实时读取外部后端自己上报的数字，按后端的原始单位显示；不计入 OpenGent 账本、不分摊到成员。",
     "refresh": "重新读取",
     "capabilitiesLabel": "管理能力",
-    "empty": "该连接在当前管理级别没有可读取的后端数据（只有推理凭据时，CLIProxyAPI 没有可读项；New API 只能读令牌额度）。",
+    "empty": "该连接在当前管理级别没有可读取的后端数据（只有推理凭据时，CLIProxyAPI 没有可读项，New API 只能读令牌额度；New API 配置单用户凭据并核对通过后可读用量、价格与分组）。",
     "observedAt": "读取于 {time}",
     "backendVersion": "后端版本 {version}",
     "versionMismatch": "后端版本与锁定版本不同，数字仅供参考",
@@ -587,17 +594,21 @@
       "keyStatus": "Key 状态",
       "expiresAt": "过期时间",
       "window": "窗口 {window}",
-      "windowValue": "已用 {used} / 上限 {limit}"
+      "windowValue": "已用 {used} / 上限 {limit}",
+      "wallet": "后端用户钱包（单用户凭据）",
+      "walletError": "钱包读取失败：{reason}"
     },
     "usage": {
       "title": "用量",
       "periods": {
         "today": "今天",
-        "all_time": "全部"
+        "all_time": "全部",
+        "range": "所选范围"
       },
       "figures": "{requests} 次请求 · {tokens} Token · {cost}",
       "models": "按模型（{from} 至 {to}）",
-      "noModels": "范围内没有按模型的用量"
+      "noModels": "范围内没有按模型的用量",
+      "totalTokensOnly": "后端的聚合只上报 Token 总数，没有输入 / 输出拆分。"
     },
     "pricing": {
       "title": "价格与倍率",
@@ -609,7 +620,76 @@
         "applied_peak": "当前高峰系数",
         "effective": "当前实际倍率"
       },
-      "peakWindow": "高峰时段"
+      "peakWindow": "高峰时段",
+      "groupKind": "分组倍率（{group}）",
+      "models": "按模型的计费参数（{count} 个）",
+      "model": "模型",
+      "mode": "计费方式",
+      "params": "参数",
+      "groups": "可用分组",
+      "modes": {
+        "ratio": "按 Token",
+        "per_request": "按次"
+      },
+      "price": "每次 {price}",
+      "ratio": "模型倍率 {ratio}",
+      "completion": "补全倍率 {ratio}",
+      "cache": "缓存读倍率 {ratio}",
+      "cacheWrite": "缓存写倍率 {ratio}",
+      "truncated": "模型较多，只显示前 500 个。"
+    },
+    "requests": {
+      "title": "最近的请求（后端日志，最多 100 条）",
+      "filter": "按请求 ID 筛选",
+      "filterPlaceholder": "后端请求 ID",
+      "apply": "筛选",
+      "clear": "清除",
+      "empty": "范围内没有匹配的请求",
+      "time": "时间",
+      "requestId": "请求 ID",
+      "model": "模型",
+      "group": "分组",
+      "tokens": "输入 / 输出 Token",
+      "tokenValue": "{input} / {output}",
+      "quota": "扣除",
+      "useTime": "耗时",
+      "useTimeValue": "{n} 秒",
+      "useTimeStream": "{n} 秒 · 流式",
+      "truncated": "范围内还有更早的请求；可按请求 ID 筛选。"
+    },
+    "routes": {
+      "title": "分组与可用模型",
+      "auto": "自动选择分组",
+      "noGroups": "后端没有给该用户可用的分组",
+      "models": "这些分组中启用的模型（{count} 个）",
+      "modelsLabel": "可用模型",
+      "noModels": "这些分组中没有启用的模型",
+      "truncated": "模型较多，只显示前 500 个。"
+    }
+  },
+  "managementScope": {
+    "scopes": {
+      "none": "只用推理凭据",
+      "self": "单用户凭据（New API 普通用户 PAT）",
+      "dedicated": "专属后端"
+    },
+    "help": "管理级别决定能读取哪些后端数据。\"只用推理凭据\"不需要管理凭据；专属后端级别（全局管理凭据）暂未开放。",
+    "selfHelp": "在 New API 中为本连接单独建一个普通用户，用该用户登录控制台创建个人访问令牌（nap_…，权限 profile、usage、api_key、wallet），填入管理凭据；\"隔离范围\"填写该用户的 ID 或用户名。保存后会经 Gateway 核对令牌所属的用户，一致且不是管理员时才启用。",
+    "notOffered": "该类型只能使用推理凭据读取（专属后端级别暂未开放）。",
+    "label": "管理级别",
+    "identity": "后端身份：用户 {id}",
+    "checkedAt": "核对于 {time}",
+    "notChecked": "尚未核对",
+    "recheck": "重新核对",
+    "rechecked": "已重新核对",
+    "failedReason": "原因：{reason}",
+    "results": {
+      "pending": "已保存，正在等待核对结果。",
+      "ok": "令牌属于隔离范围指定的用户，连接已具备单用户级别。",
+      "identity_mismatch": "令牌属于另一个用户（{id}），与隔离范围不一致；连接只具备推理级别。",
+      "privileged_credential": "令牌属于 New API 的管理员或 root，是全局凭据，不能作为单用户凭据使用。",
+      "unavailable": "保存时无法经 Gateway 核对（模型网关未开启或 Gateway 不可达），可稍后重新核对。",
+      "failed": "核对失败，连接只具备推理级别。"
     }
   }
 }

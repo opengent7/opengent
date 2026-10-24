@@ -49,9 +49,21 @@ func TestModelGatewayExternalReadAccess(t *testing.T) {
 			return err
 		}, errs.CodeNotFound},
 		{"usage in the future", authz.TenantAdmin, nil, func(s *ModelGatewayService, ctx context.Context) error {
-			_, err := s.ExternalUsage(ctx, "mgw_1", nil, &future)
+			_, err := s.ExternalUsage(ctx, "mgw_1", nil, &future, ExternalUsageFilter{})
 			return err
 		}, errs.CodeInvalidArgument},
+		{"usage filtered by a request ID with a space", authz.TenantAdmin, nil, func(s *ModelGatewayService, ctx context.Context) error {
+			_, err := s.ExternalUsage(ctx, "mgw_1", nil, nil, ExternalUsageFilter{RequestID: "req 1"})
+			return err
+		}, errs.CodeInvalidArgument},
+		{"usage filtered by a token name too long", authz.TenantAdmin, nil, func(s *ModelGatewayService, ctx context.Context) error {
+			_, err := s.ExternalUsage(ctx, "mgw_1", nil, nil, ExternalUsageFilter{TokenName: strings.Repeat("t", 129)})
+			return err
+		}, errs.CodeInvalidArgument},
+		{"member routes", authz.ProjectMember, nil, func(s *ModelGatewayService, ctx context.Context) error {
+			_, err := s.ExternalRoutes(ctx, "mgw_1")
+			return err
+		}, errs.CodePermissionDenied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &scopeStore{err: tc.storeErr}
@@ -90,5 +102,29 @@ func TestExternalReadParams(t *testing.T) {
 	p = externalReadParams("quota.read", gateway.ManagementResult{ErrorClass: "management_forbidden"})
 	if p["error_class"] != "management_forbidden" || p["ok"] != false {
 		t.Fatalf("params %v", p)
+	}
+	// self-tier reads: request IDs, group and model names, the wallet figures never reach the audit
+	usage.Requests = []modelgateway.UsageRequest{{RequestID: "SECRET-REQ", Model: "SECRET-MODEL", Quota: "77.7"}}
+	routes := &modelgateway.BackendRoutes{Groups: []modelgateway.RouteGroup{{Name: "SECRET-GROUP", Ratio: "1.5"}}, Models: []string{"SECRET-MODEL"}}
+	quota := &modelgateway.BackendQuota{Scope: "balance", Remaining: "123.45"}
+	for _, res := range []gateway.ManagementResult{
+		{OK: true, Usage: usage}, {OK: true, Routes: routes}, {OK: true, Quota: quota, UserQuota: quota}, {OK: true, Quota: quota, UserQuotaErrorClass: "management_forbidden"},
+	} {
+		p = externalReadParams("x", res)
+		all := fmt.Sprint(p)
+		for _, s := range []string{"SECRET", "123.45", "77.7", "1.5"} {
+			if strings.Contains(all, s) {
+				t.Fatalf("%q in audit params %v", s, p)
+			}
+		}
+	}
+	if p := externalReadParams("routes.read", gateway.ManagementResult{OK: true, Routes: routes}); p["groups"] != 1 || p["models"] != 1 {
+		t.Fatalf("routes params %v", p)
+	}
+	if p := externalReadParams("usage.read", gateway.ManagementResult{OK: true, Usage: usage}); p["requests"] != 1 {
+		t.Fatalf("usage params %v", p)
+	}
+	if p := externalReadParams("quota.read", gateway.ManagementResult{OK: true, Quota: quota, UserQuotaErrorClass: "management_forbidden"}); p["user_quota_error_class"] != "management_forbidden" {
+		t.Fatalf("quota params %v", p)
 	}
 }

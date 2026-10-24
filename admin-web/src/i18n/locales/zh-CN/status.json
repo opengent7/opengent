@@ -108,6 +108,14 @@
     "active": "启用",
     "disabled": "已停用"
   },
+  "managementProbe": {
+    "pending": "探测中",
+    "ok": "已确认",
+    "identity_mismatch": "身份不一致",
+    "privileged_credential": "管理员凭据",
+    "unavailable": "无法探测",
+    "failed": "探测失败"
+  },
   "gatewayAccount": {
     "active": "可用",
     "disabled": "已停用",

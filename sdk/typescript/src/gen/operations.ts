@@ -568,6 +568,11 @@ export const operations = {
     },
   },
   modelGateway: {
+    checkProviderManagement: {
+      method: "post",
+      path: "/model-gateway/providers/{provider}:check-management",
+      operationId: "checkModelGatewayProviderManagement",
+    },
     createAccount: {
       method: "post",
       path: "/model-gateway/providers/{provider}/accounts",
@@ -627,6 +632,11 @@ export const operations = {
       method: "get",
       path: "/model-gateway/providers/{provider}/external-quota",
       operationId: "getModelGatewayProviderExternalQuota",
+    },
+    getProviderExternalRoutes: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/external-routes",
+      operationId: "getModelGatewayProviderExternalRoutes",
     },
     getProviderExternalUsage: {
       method: "get",

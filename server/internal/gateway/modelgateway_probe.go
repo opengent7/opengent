@@ -53,9 +53,11 @@ type ModelConnectionProbe struct {
 	Protocol wire.Protocol
 	// AccountID 是自有供应商用于测试的账户；没有可用账户时为空。
 	AccountID string
-	// ManagementScope 是连接已确认的管理级别（self / dedicated，plan §6.1.1）；本版本没有记录（PR 3 的迁移），总为空——只有
-	// inference 级别的管理读取可以执行。
+	// ManagementScope 是连接已确认的管理级别（self / dedicated，plan §6.1.1：申请了该级别且最近一次级别探测通过，
+	// domain.ConfirmedManagementScope）；为空时只有 inference 级别的管理读取可以执行。
 	ManagementScope string
+	// RequestedManagementScope 是连接申请的管理级别（management_scope，未经探测确认；none 为空）：只有级别探测使用它。
+	RequestedManagementScope string
 }
 
 // ConnectionTestRequest 是内部端点（连接测试与模型发现）的请求体：租户与连接 ID（控制面已校验调用者是该租户的管理员）。

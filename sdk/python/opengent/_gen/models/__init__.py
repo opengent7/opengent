@@ -93,6 +93,9 @@ from .create_model_gateway_provider_request_conversion import (
 from .create_model_gateway_provider_request_effort_rounding import (
     CreateModelGatewayProviderRequestEffortRounding,
 )
+from .create_model_gateway_provider_request_management_scope import (
+    CreateModelGatewayProviderRequestManagementScope,
+)
 from .create_model_gateway_provider_request_model_sync import (
     CreateModelGatewayProviderRequestModelSync,
 )
@@ -392,6 +395,7 @@ from .model_gateway_backend_report_source import ModelGatewayBackendReportSource
 from .model_gateway_backend_report_warnings_item import (
     ModelGatewayBackendReportWarningsItem,
 )
+from .model_gateway_backend_routes import ModelGatewayBackendRoutes
 from .model_gateway_backend_usage import ModelGatewayBackendUsage
 from .model_gateway_backend_usage_unit import ModelGatewayBackendUsageUnit
 from .model_gateway_connection_test_result import ModelGatewayConnectionTestResult
@@ -401,9 +405,16 @@ from .model_gateway_connection_test_result_error_class import (
 from .model_gateway_endpoints import ModelGatewayEndpoints
 from .model_gateway_external_pricing import ModelGatewayExternalPricing
 from .model_gateway_external_quota import ModelGatewayExternalQuota
+from .model_gateway_external_routes import ModelGatewayExternalRoutes
 from .model_gateway_external_usage import ModelGatewayExternalUsage
 from .model_gateway_management_error_class import ModelGatewayManagementErrorClass
+from .model_gateway_management_probe_result import ModelGatewayManagementProbeResult
+from .model_gateway_management_scope import ModelGatewayManagementScope
 from .model_gateway_management_tier import ModelGatewayManagementTier
+from .model_gateway_model_pricing import ModelGatewayModelPricing
+from .model_gateway_model_pricing_billing_mode import (
+    ModelGatewayModelPricingBillingMode,
+)
 from .model_gateway_model_sync import ModelGatewayModelSync
 from .model_gateway_model_sync_auto_disable_skipped import (
     ModelGatewayModelSyncAutoDisableSkipped,
@@ -476,6 +487,7 @@ from .model_gateway_provider_upstream_provider import (
 from .model_gateway_quota_window import ModelGatewayQuotaWindow
 from .model_gateway_rate_multiplier import ModelGatewayRateMultiplier
 from .model_gateway_rate_multiplier_kind import ModelGatewayRateMultiplierKind
+from .model_gateway_route_group import ModelGatewayRouteGroup
 from .model_gateway_settings import ModelGatewaySettings
 from .model_gateway_settings_effort_rounding import ModelGatewaySettingsEffortRounding
 from .model_gateway_settings_update import ModelGatewaySettingsUpdate
@@ -509,6 +521,7 @@ from .model_gateway_upstream_model_list_error_class import (
 from .model_gateway_usage_day import ModelGatewayUsageDay
 from .model_gateway_usage_figures import ModelGatewayUsageFigures
 from .model_gateway_usage_model import ModelGatewayUsageModel
+from .model_gateway_usage_request import ModelGatewayUsageRequest
 from .model_gateway_usage_total import ModelGatewayUsageTotal
 from .model_gateway_usage_total_period import ModelGatewayUsageTotalPeriod
 from .model_price import ModelPrice
@@ -856,6 +869,9 @@ from .update_model_gateway_provider_request_conversion import (
 from .update_model_gateway_provider_request_effort_rounding import (
     UpdateModelGatewayProviderRequestEffortRounding,
 )
+from .update_model_gateway_provider_request_management_scope import (
+    UpdateModelGatewayProviderRequestManagementScope,
+)
 from .update_model_gateway_provider_request_model_sync import (
     UpdateModelGatewayProviderRequestModelSync,
 )
@@ -990,6 +1006,7 @@ __all__ = (
     "CreateModelGatewayProviderRequest",
     "CreateModelGatewayProviderRequestConversion",
     "CreateModelGatewayProviderRequestEffortRounding",
+    "CreateModelGatewayProviderRequestManagementScope",
     "CreateModelGatewayProviderRequestModelSync",
     "CreateModelGatewayProviderRequestPluginKey",
     "CreateModelGatewayProviderRequestStatus",
@@ -1253,6 +1270,7 @@ __all__ = (
     "ModelGatewayBackendReport",
     "ModelGatewayBackendReportSource",
     "ModelGatewayBackendReportWarningsItem",
+    "ModelGatewayBackendRoutes",
     "ModelGatewayBackendUsage",
     "ModelGatewayBackendUsageUnit",
     "ModelGatewayConnectionTestResult",
@@ -1260,9 +1278,14 @@ __all__ = (
     "ModelGatewayEndpoints",
     "ModelGatewayExternalPricing",
     "ModelGatewayExternalQuota",
+    "ModelGatewayExternalRoutes",
     "ModelGatewayExternalUsage",
     "ModelGatewayManagementErrorClass",
+    "ModelGatewayManagementProbeResult",
+    "ModelGatewayManagementScope",
     "ModelGatewayManagementTier",
+    "ModelGatewayModelPricing",
+    "ModelGatewayModelPricingBillingMode",
     "ModelGatewayModelSync",
     "ModelGatewayModelSyncAutoDisableSkipped",
     "ModelGatewayModelSyncModelSync",
@@ -1305,6 +1328,7 @@ __all__ = (
     "ModelGatewayQuotaWindow",
     "ModelGatewayRateMultiplier",
     "ModelGatewayRateMultiplierKind",
+    "ModelGatewayRouteGroup",
     "ModelGatewaySettings",
     "ModelGatewaySettingsEffortRounding",
     "ModelGatewaySettingsUpdate",
@@ -1326,6 +1350,7 @@ __all__ = (
     "ModelGatewayUsageDay",
     "ModelGatewayUsageFigures",
     "ModelGatewayUsageModel",
+    "ModelGatewayUsageRequest",
     "ModelGatewayUsageTotal",
     "ModelGatewayUsageTotalPeriod",
     "ModelPrice",
@@ -1625,6 +1650,7 @@ __all__ = (
     "UpdateModelGatewayProviderRequest",
     "UpdateModelGatewayProviderRequestConversion",
     "UpdateModelGatewayProviderRequestEffortRounding",
+    "UpdateModelGatewayProviderRequestManagementScope",
     "UpdateModelGatewayProviderRequestModelSync",
     "UpdateModelGatewayProviderRequestStatus",
     "UpdateModelProviderRequest",

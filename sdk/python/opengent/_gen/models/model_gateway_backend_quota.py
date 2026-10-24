@@ -44,7 +44,7 @@ class ModelGatewayBackendQuota:
         Attributes:
             source (ModelGatewayBackendReportSource):
             observed_at (datetime.datetime): Gateway 读取的时间（实时读取，不缓存）
-            scope (ModelGatewayBackendQuotaScope): 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API）
+            scope (ModelGatewayBackendQuotaScope): 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）
             unit (ModelGatewayBackendQuotaUnit): 原始单位：New API 额度点数（受其 QuotaPerUnit 与倍率影响，不是货币）、美元
             unlimited (bool):
             backend_version (Union[Unset, str]): 后端报告的版本；读不到时省略

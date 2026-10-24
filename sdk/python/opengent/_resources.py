@@ -167,6 +167,7 @@ from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
 from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnectionTestResult
 from ._gen.models.model_gateway_external_pricing import ModelGatewayExternalPricing
 from ._gen.models.model_gateway_external_quota import ModelGatewayExternalQuota
+from ._gen.models.model_gateway_external_routes import ModelGatewayExternalRoutes
 from ._gen.models.model_gateway_external_usage import ModelGatewayExternalUsage
 from ._gen.models.model_gateway_model_sync import ModelGatewayModelSync
 from ._gen.models.model_gateway_platform_plugin import ModelGatewayPlatformPlugin
@@ -905,6 +906,10 @@ from ._gen.api.members.update_tenant_member import (
     sync_detailed as _update_tenant_member_sync,
     asyncio_detailed as _update_tenant_member_async,
 )
+from ._gen.api.model_gateway.check_model_gateway_provider_management import (
+    sync_detailed as _check_model_gateway_provider_management_sync,
+    asyncio_detailed as _check_model_gateway_provider_management_async,
+)
 from ._gen.api.model_gateway.create_model_catalog_entry import (
     sync_detailed as _create_model_catalog_entry_sync,
     asyncio_detailed as _create_model_catalog_entry_async,
@@ -952,6 +957,10 @@ from ._gen.api.model_gateway.get_model_gateway_provider_external_pricing import 
 from ._gen.api.model_gateway.get_model_gateway_provider_external_quota import (
     sync_detailed as _get_model_gateway_provider_external_quota_sync,
     asyncio_detailed as _get_model_gateway_provider_external_quota_async,
+)
+from ._gen.api.model_gateway.get_model_gateway_provider_external_routes import (
+    sync_detailed as _get_model_gateway_provider_external_routes_sync,
+    asyncio_detailed as _get_model_gateway_provider_external_routes_async,
 )
 from ._gen.api.model_gateway.get_model_gateway_provider_external_usage import (
     sync_detailed as _get_model_gateway_provider_external_usage_sync,
@@ -3340,6 +3349,19 @@ class ModelGatewayResource:
     def __init__(self, c: Client) -> None:
         self._c = c
 
+    def check_provider_management(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayProvider:
+        """checkModelGatewayProviderManagement（POST /model-gateway/providers/{provider}:check-management）。"""
+        return _ok(
+            _check_model_gateway_provider_management_sync(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     def create_account(
         self, provider: str, *, body: CreateModelGatewayAccountRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> ModelGatewayAccount:
@@ -3464,13 +3486,33 @@ class ModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    def get_provider_external_routes(self, provider: str) -> ModelGatewayExternalRoutes:
+        """getModelGatewayProviderExternalRoutes（GET /model-gateway/providers/{provider}/external-routes）。"""
+        return _ok(
+            _get_model_gateway_provider_external_routes_sync(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def get_provider_external_usage(
-        self, provider: str, *, from_: Union[Unset, datetime.date] = UNSET, to: Union[Unset, datetime.date] = UNSET
+        self,
+        provider: str,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        request_id: Union[Unset, str] = UNSET,
+        token_name: Union[Unset, str] = UNSET,
     ) -> ModelGatewayExternalUsage:
         """getModelGatewayProviderExternalUsage（GET /model-gateway/providers/{provider}/external-usage）。"""
         return _ok(
             _get_model_gateway_provider_external_usage_sync(
-                provider, client=self._c._raw, from_=from_, to=to, x_open_gent_tenant=self._c._tenant_value()
+                provider,
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                request_id=request_id,
+                token_name=token_name,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -6834,6 +6876,19 @@ class AsyncModelGatewayResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def check_provider_management(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayProvider:
+        """checkModelGatewayProviderManagement（POST /model-gateway/providers/{provider}:check-management）。"""
+        return _ok(
+            await _check_model_gateway_provider_management_async(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def create_account(
         self, provider: str, *, body: CreateModelGatewayAccountRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> ModelGatewayAccount:
@@ -6960,13 +7015,33 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_provider_external_routes(self, provider: str) -> ModelGatewayExternalRoutes:
+        """getModelGatewayProviderExternalRoutes（GET /model-gateway/providers/{provider}/external-routes）。"""
+        return _ok(
+            await _get_model_gateway_provider_external_routes_async(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_provider_external_usage(
-        self, provider: str, *, from_: Union[Unset, datetime.date] = UNSET, to: Union[Unset, datetime.date] = UNSET
+        self,
+        provider: str,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        request_id: Union[Unset, str] = UNSET,
+        token_name: Union[Unset, str] = UNSET,
     ) -> ModelGatewayExternalUsage:
         """getModelGatewayProviderExternalUsage（GET /model-gateway/providers/{provider}/external-usage）。"""
         return _ok(
             await _get_model_gateway_provider_external_usage_async(
-                provider, client=self._c._raw, from_=from_, to=to, x_open_gent_tenant=self._c._tenant_value()
+                provider,
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                request_id=request_id,
+                token_name=token_name,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -8794,10 +8869,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deleteModelGatewayProvider": ("DELETE", "/model-gateway/providers/{provider}"),
     "testModelGatewayProvider": ("POST", "/model-gateway/providers/{provider}:test"),
     "listModelGatewayProviderUpstreamModels": ("GET", "/model-gateway/providers/{provider}/upstream-models"),
+    "checkModelGatewayProviderManagement": ("POST", "/model-gateway/providers/{provider}:check-management"),
     "getModelGatewayProviderCapabilities": ("GET", "/model-gateway/providers/{provider}/capabilities"),
     "getModelGatewayProviderExternalQuota": ("GET", "/model-gateway/providers/{provider}/external-quota"),
     "getModelGatewayProviderExternalUsage": ("GET", "/model-gateway/providers/{provider}/external-usage"),
     "getModelGatewayProviderExternalPricing": ("GET", "/model-gateway/providers/{provider}/external-pricing"),
+    "getModelGatewayProviderExternalRoutes": ("GET", "/model-gateway/providers/{provider}/external-routes"),
     "syncModelGatewayProviderModels": ("POST", "/model-gateway/providers/{provider}:sync-models"),
     "getModelGatewayProviderModelSync": ("GET", "/model-gateway/providers/{provider}/model-sync"),
     "listModelGatewayAccounts": ("GET", "/model-gateway/providers/{provider}/accounts"),

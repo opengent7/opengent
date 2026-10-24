@@ -89,7 +89,7 @@ const TIERS: Record<Exclude<PluginKey, "opengent">, Record<string, Tier>> = {
 };
 const IMPLEMENTED: Record<Exclude<PluginKey, "opengent">, string[]> = {
   cliproxyapi: [],
-  "new-api": ["quota.read"],
+  "new-api": ["quota.read", "usage.read", "usage.reconcile", "pricing.read", "routes.read"],
   sub2api: ["quota.read", "usage.read", "pricing.read"],
 };
 const MANAGEMENT = [
@@ -109,11 +109,20 @@ function providerCapabilities(p: Provider) {
   const native = p.plugin_key === "opengent";
   const tiers = native ? {} : TIERS[p.plugin_key as Exclude<PluginKey, "opengent">];
   const implemented = native ? [] : IMPLEMENTED[p.plugin_key as Exclude<PluginKey, "opengent">];
+  const available: Tier[] = native
+    ? []
+    : p.management_scope === "self" && p.management_result === "ok"
+      ? ["inference", "self"]
+      : ["inference"];
   return {
     provider_id: p.id,
     plugin_key: p.plugin_key,
-    plugin_version: native ? "1.0.0-magpie.48e59c5b8908" : "1.1.0",
-    available_tiers: native ? [] : ["inference"],
+    plugin_version: native
+      ? "1.0.0-magpie.48e59c5b8908"
+      : p.plugin_key === "new-api"
+        ? "1.2.0"
+        : "1.1.0",
+    available_tiers: available,
     items: [
       ...VERIFIED.map((c) => ({ capability: c, tier: "inference", status: "supported" })),
       ...MANAGEMENT.map((c) => {
@@ -122,10 +131,142 @@ function providerCapabilities(p: Provider) {
         if (!implemented.includes(c)) {
           return { capability: c, tier, status: "unsupported", reason: "not_verified" };
         }
+        if (!available.includes(tier)) {
+          return { capability: c, tier, status: "unsupported", reason: "tier_unavailable" };
+        }
         return { capability: c, tier, status: "supported" };
       }),
     ],
   };
+}
+
+/**
+ * 级别探测（plan §6.1.1）：假的 New API 上管理 PAT 属于用户 42（普通用户），external_scope_ref 为 42 时 ok，否则身份不一致。
+ */
+function probeManagement(p: Provider, scope: Provider["management_scope"]) {
+  p.management_scope = scope;
+  p.management_identity = "42";
+  p.management_result = p.external_scope_ref === "42" ? "ok" : "identity_mismatch";
+  p.management_checked_at = "2026-10-25T08:00:00Z";
+}
+
+/** New API：推理令牌的额度（inference）与普通用户 PAT 的 self 级别读取（只有白名单字段）。 */
+const NAPI_META = {
+  source: "backend_reported",
+  observed_at: "2026-10-25T08:00:00Z",
+  backend_version: "v1.0.0-rc.44",
+};
+const NAPI_REQUESTS = [
+  {
+    request_id: "20261025NAPIREQ1",
+    created_at: "2026-10-25T07:00:00Z",
+    model: "gpt-5",
+    group: "default",
+    token_id: 5,
+    prompt_tokens: 700,
+    completion_tokens: 300,
+    quota: "100",
+    use_time_seconds: 2,
+    is_stream: true,
+  },
+  {
+    request_id: "20261025NAPIREQ2",
+    created_at: "2026-10-25T06:00:00Z",
+    model: "gpt-5",
+    group: "vip",
+    token_id: 5,
+    prompt_tokens: 70,
+    completion_tokens: 30,
+    quota: "15",
+    use_time_seconds: 1,
+    is_stream: false,
+  },
+];
+function napiExternal(kind: string, p: Provider, requestId: string | null) {
+  const self = p.management_scope === "self" && p.management_result === "ok";
+  const checked_at = "2026-10-25T08:00:00Z";
+  switch (kind) {
+    case "quota":
+      return {
+        ok: true,
+        checked_at,
+        quota: { ...NAPI_META, scope: "token", unit: "quota_points", unlimited: true, used: "200" },
+        ...(self
+          ? {
+              user_quota: {
+                ...NAPI_META,
+                scope: "balance",
+                unit: "quota_points",
+                unlimited: false,
+                remaining: "900",
+                used: "115",
+              },
+            }
+          : {}),
+      };
+    case "usage":
+      return {
+        ok: true,
+        checked_at,
+        usage: {
+          ...NAPI_META,
+          unit: "quota_points",
+          from: "2026-09-26",
+          to: "2026-10-25",
+          total_tokens_only: true,
+          totals: [
+            {
+              period: "range",
+              requests: 2,
+              input_tokens: 0,
+              output_tokens: 0,
+              cache_read_tokens: 0,
+              cache_write_tokens: 0,
+              total_tokens: 1100,
+              costs: [{ cost_basis: "actual", amount: "115" }],
+            },
+          ],
+          daily: [],
+          models: [],
+          requests: NAPI_REQUESTS.filter((r) => !requestId || r.request_id === requestId),
+        },
+      };
+    case "pricing":
+      return {
+        ok: true,
+        checked_at,
+        pricing: {
+          ...NAPI_META,
+          billing_scope: "user",
+          multipliers: [
+            { kind: "group", group: "default", value: "1" },
+            { kind: "group", group: "vip", value: "1.5" },
+          ],
+          models: [
+            {
+              model: "gpt-5",
+              billing_mode: "ratio",
+              model_ratio: "0.625",
+              completion_ratio: "8",
+              groups: ["default", "vip"],
+            },
+          ],
+        },
+      };
+    default:
+      return {
+        ok: true,
+        checked_at,
+        routes: {
+          ...NAPI_META,
+          groups: [
+            { name: "default", ratio: "1" },
+            { name: "vip", ratio: "1.5" },
+          ],
+          models: ["gpt-5", "claude-sonnet-5"],
+        },
+      };
+  }
 }
 
 /** Sub2API 推理 Key 上报的额度 / 用量 / 倍率（只有白名单字段）。 */
@@ -260,6 +401,9 @@ export function nativeProvider(over: Partial<Provider> = {}): Provider {
     management_base_url: "",
     management_key_last4: "",
     external_scope_ref: "",
+    management_scope: "none",
+    management_identity: "",
+    management_result: "",
     status: "active",
     allowed_project_ids: [],
     model_sync: "off",
@@ -597,8 +741,20 @@ export async function mockModelGateway(
         disable_on_empty_list: b.auto_disable_missing === true && b.disable_on_empty_list === true,
         notify_email: b.auto_disable_missing === true && b.notify_email === true,
       });
+      if (b.management_scope === "self") probeManagement(p, "self");
       state.providers.push(p);
       return json(201, p);
+    }
+    if ((m = /^POST \/model-gateway\/providers\/([^/:]+):check-management$/.exec(key))) {
+      const p = state.providers.find((x) => x.id === m![1]);
+      if (!p) return notFound();
+      if (p.management_scope === "none") {
+        return json(409, {
+          error: { code: "INVALID_STATE", message: "x", request_id: "req_test" },
+        });
+      }
+      probeManagement(p, p.management_scope);
+      return json(200, p);
     }
     if ((m = /^GET \/model-gateway\/providers\/([^/]+)$/.exec(key))) {
       const p = state.providers.find((x) => x.id === m![1]);
@@ -622,14 +778,20 @@ export async function mockModelGateway(
       return p ? json(200, providerCapabilities(p)) : notFound();
     }
     if (
-      (m = /^GET \/model-gateway\/providers\/([^/]+)\/external-(quota|usage|pricing)$/.exec(key))
+      (m = /^GET \/model-gateway\/providers\/([^/]+)\/external-(quota|usage|pricing|routes)$/.exec(
+        key,
+      ))
     ) {
       const p = state.providers.find((x) => x.id === m![1]);
       if (!p) return notFound();
-      state.externalReads.push(`${p.id} ${m[2]}`);
-      const cap = { quota: "quota.read", usage: "usage.read", pricing: "pricing.read" }[
-        m[2] as "quota"
-      ];
+      const requestId = url.searchParams.get("request_id");
+      state.externalReads.push(`${p.id} ${m[2]}${requestId ? ` ${requestId}` : ""}`);
+      const cap = {
+        quota: "quota.read",
+        usage: "usage.read",
+        pricing: "pricing.read",
+        routes: "routes.read",
+      }[m[2] as "quota"];
       const supported = providerCapabilities(p).items.some(
         (c) => c.capability === cap && c.status === "supported",
       );
@@ -640,6 +802,7 @@ export async function mockModelGateway(
           checked_at: "2026-10-25T08:00:00Z",
         });
       }
+      if (p.plugin_key === "new-api") return json(200, napiExternal(m[2]!, p, requestId));
       return json(200, EXTERNAL[m[2] as keyof typeof EXTERNAL]);
     }
     if ((m = /^(GET|POST) \/model-gateway\/providers\/([^/]+)\/accounts$/.exec(key))) {

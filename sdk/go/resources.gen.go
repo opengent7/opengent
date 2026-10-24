@@ -2002,6 +2002,18 @@ func (r *MembersResource) UpdateTenant(ctx context.Context, tenant gen.TenantPat
 // ModelGatewayResource 是 ModelGateway 命名空间的接口。
 type ModelGatewayResource struct{ c *Client }
 
+// CheckProviderManagement 调用 checkModelGatewayProviderManagement（POST /model-gateway/providers/{provider}:check-management）。
+func (r *ModelGatewayResource) CheckProviderManagement(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
+	resp, err := r.c.raw.CheckModelGatewayProviderManagementWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // CreateAccount 调用 createModelGatewayAccount（POST /model-gateway/providers/{provider}/accounts）。
 func (r *ModelGatewayResource) CreateAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.CreateModelGatewayAccountJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
 	resp, err := r.c.raw.CreateModelGatewayAccountWithResponse(ctx, provider, nil, body, reqEditors...)
@@ -2128,6 +2140,18 @@ func (r *ModelGatewayResource) GetProviderExternalPricing(ctx context.Context, p
 // GetProviderExternalQuota 调用 getModelGatewayProviderExternalQuota（GET /model-gateway/providers/{provider}/external-quota）。
 func (r *ModelGatewayResource) GetProviderExternalQuota(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayExternalQuota, error) {
 	resp, err := r.c.raw.GetModelGatewayProviderExternalQuotaWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetProviderExternalRoutes 调用 getModelGatewayProviderExternalRoutes（GET /model-gateway/providers/{provider}/external-routes）。
+func (r *ModelGatewayResource) GetProviderExternalRoutes(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayExternalRoutes, error) {
+	resp, err := r.c.raw.GetModelGatewayProviderExternalRoutesWithResponse(ctx, provider, nil, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4235,6 +4259,7 @@ var operationTable = map[string]struct {
 	"cancelRuntimeRollout":                   {"POST", "/runtime-rollouts/{rollout}:cancel", true},
 	"changeMyPassword":                       {"PUT", "/me/password", true},
 	"changeTenantPlan":                       {"POST", "/tenants/{tenant}:change-plan", true},
+	"checkModelGatewayProviderManagement":    {"POST", "/model-gateway/providers/{provider}:check-management", true},
 	"connectBreakGlassGrant":                 {"POST", "/break-glass-grants/{grant}:connect", false},
 	"connectInstance":                        {"POST", "/instances/{instance}:connect", false},
 	"cordonNode":                             {"POST", "/targets/{target}/nodes/{node}:cordon", true},
@@ -4342,6 +4367,7 @@ var operationTable = map[string]struct {
 	"getModelGatewayProviderCapabilities":    {"GET", "/model-gateway/providers/{provider}/capabilities", false},
 	"getModelGatewayProviderExternalPricing": {"GET", "/model-gateway/providers/{provider}/external-pricing", false},
 	"getModelGatewayProviderExternalQuota":   {"GET", "/model-gateway/providers/{provider}/external-quota", false},
+	"getModelGatewayProviderExternalRoutes":  {"GET", "/model-gateway/providers/{provider}/external-routes", false},
 	"getModelGatewayProviderExternalUsage":   {"GET", "/model-gateway/providers/{provider}/external-usage", false},
 	"getModelGatewayProviderModelSync":       {"GET", "/model-gateway/providers/{provider}/model-sync", false},
 	"getModelGatewaySettings":                {"GET", "/platform/model-gateway-settings", false},

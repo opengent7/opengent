@@ -97,10 +97,12 @@ def sync_detailed(
     """ 读取后端上报的价格与倍率
 
      租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
-    （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
-    `external-quota`。写审计
-    `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
-    `NOT_FOUND`、`UNAVAILABLE`。
+    （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 需要 `self` 管理级别：PAT 所属用户可见的定价（`GET
+    /api/pricing`）——
+    各分组的倍率（`multipliers` 的 `group`）与按模型的计费参数（`models`：按 Token 的模型倍率 / 补全倍率 / 缓存倍率，或按次价格，与可用分组；
+    最多 500 个）；描述、图标、标签与计费表达式不返回；定价页对普通用户关闭时为 `unsupported`。其余规则同 `external-quota`。写审计
+    `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类、倍率数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`U
+    NAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -137,10 +139,12 @@ def sync(
     """ 读取后端上报的价格与倍率
 
      租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
-    （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
-    `external-quota`。写审计
-    `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
-    `NOT_FOUND`、`UNAVAILABLE`。
+    （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 需要 `self` 管理级别：PAT 所属用户可见的定价（`GET
+    /api/pricing`）——
+    各分组的倍率（`multipliers` 的 `group`）与按模型的计费参数（`models`：按 Token 的模型倍率 / 补全倍率 / 缓存倍率，或按次价格，与可用分组；
+    最多 500 个）；描述、图标、标签与计费表达式不返回；定价页对普通用户关闭时为 `unsupported`。其余规则同 `external-quota`。写审计
+    `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类、倍率数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`U
+    NAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -172,10 +176,12 @@ async def asyncio_detailed(
     """ 读取后端上报的价格与倍率
 
      租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
-    （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
-    `external-quota`。写审计
-    `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
-    `NOT_FOUND`、`UNAVAILABLE`。
+    （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 需要 `self` 管理级别：PAT 所属用户可见的定价（`GET
+    /api/pricing`）——
+    各分组的倍率（`multipliers` 的 `group`）与按模型的计费参数（`models`：按 Token 的模型倍率 / 补全倍率 / 缓存倍率，或按次价格，与可用分组；
+    最多 500 个）；描述、图标、标签与计费表达式不返回；定价页对普通用户关闭时为 `unsupported`。其余规则同 `external-quota`。写审计
+    `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类、倍率数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`U
+    NAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -212,10 +218,12 @@ async def asyncio(
     """ 读取后端上报的价格与倍率
 
      租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
-    （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
-    `external-quota`。写审计
-    `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
-    `NOT_FOUND`、`UNAVAILABLE`。
+    （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 需要 `self` 管理级别：PAT 所属用户可见的定价（`GET
+    /api/pricing`）——
+    各分组的倍率（`multipliers` 的 `group`）与按模型的计费参数（`models`：按 Token 的模型倍率 / 补全倍率 / 缓存倍率，或按次价格，与可用分组；
+    最多 500 个）；描述、图标、标签与计费表达式不返回；定价页对普通用户关闭时为 `unsupported`。其余规则同 `external-quota`。写审计
+    `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类、倍率数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`U
+    NAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.

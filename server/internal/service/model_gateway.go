@@ -338,6 +338,8 @@ type GatewayProviderInput struct {
 	NotifyEmail        *bool
 	// EffortRounding 是连接对推理强度取舍方向的覆盖（inherit / up / down，D-084 第 155 项）。
 	EffortRounding *string
+	// ManagementScope 是管理凭据申请的级别（none / self / dedicated，plan §6.1.1 PR E.3）；dedicated 暂不可设置。
+	ManagementScope *string
 }
 
 func validKeys(in GatewayProviderInput) error {
@@ -439,6 +441,14 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	if err != nil {
 		return nil, gatewayFieldErr(err)
 	}
+	mscope := domain.GatewayManagementScopeNone
+	assign(&mscope, in.ManagementScope)
+	if err := domain.ValidateManagementScope(domain.ManagementScopeInput{
+		Scope: mscope, External: kind == domain.GatewayKindExternal, OfferedTiers: s.offeredTiers(spec.PluginKey),
+		HasManagement: in.ManagementAPIKey != nil, ScopeRef: spec.ExternalScopeRef,
+	}); err != nil {
+		return nil, gatewayFieldErr(err)
+	}
 	status := domain.GatewayStatusActive
 	assign(&status, in.Status)
 	modelSync := domain.ModelSyncOff
@@ -501,6 +511,13 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				return err
 			}
 		}
+		if mscope != domain.GatewayManagementScopeNone {
+			if p, err = q.SetModelGatewayProviderManagementScope(ctx, sqlc.SetModelGatewayProviderManagementScopeParams{
+				TenantID: tenantID, ID: id, ManagementScope: mscope, ManagementResult: domain.GatewayManagementProbePending,
+			}); err != nil {
+				return err
+			}
+		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id,
 			Params: map[string]any{
@@ -510,7 +527,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				"allowed_project_ids": allowed, "inference_key_set": inferenceSecret.Valid, "management_key_set": managementSecret.Valid,
 				"model_sync": modelSync, "auto_disable_missing": autoDisable,
 				"disable_on_empty_list": syncOpts.DisableOnEmptyList, "notify_email": syncOpts.NotifyEmail,
-				"effort_rounding": p.EffortRounding,
+				"effort_rounding": p.EffortRounding, "management_scope": mscope,
 			},
 		}); err != nil {
 			return err
@@ -518,7 +535,10 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		out, err = gatewayProviderView(ctx, q, p)
 		return err
 	})
-	return out, err
+	if err != nil || mscope == domain.GatewayManagementScopeNone {
+		return out, err
+	}
+	return s.probeAfterSave(ctx, out)
 }
 
 // UpdateProvider 修改供应商配置或外部连接（租户管理员）。插件对租户不可用时拒绝修改（连接保留，仍可删除）。插件与上游类型不能原地切换；被路由组草稿或当前发布版本引用时，
@@ -528,6 +548,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		return nil, err
 	}
 	var out *GatewayProvider
+	var reprobe bool
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		cur, err := loadGatewayProvider(ctx, q, tenantID, id, true)
 		if err != nil {
@@ -555,6 +576,21 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		if err != nil {
 			return gatewayFieldErr(err)
 		}
+		mscope := cur.ManagementScope
+		assign(&mscope, in.ManagementScope)
+		if mscope != cur.ManagementScope || mscope != domain.GatewayManagementScopeNone {
+			if err := domain.ValidateManagementScope(domain.ManagementScopeInput{
+				Scope: mscope, External: cur.ProviderKind == domain.GatewayKindExternal, OfferedTiers: s.offeredTiers(cur.PluginKey),
+				HasManagement: spec.HasManagementKey, ScopeRef: spec.ExternalScopeRef,
+			}); err != nil {
+				return gatewayFieldErr(err)
+			}
+		}
+		// a requested scope is probed again whenever what it rests on changes (the scope, the management key,
+		// address or the backend identity it must match); none clears the probe state
+		reprobe = mscope != domain.GatewayManagementScopeNone && (mscope != cur.ManagementScope || in.ManagementAPIKey != nil ||
+			spec.ManagementBaseURL != cur.ManagementBaseUrl || spec.ExternalScopeRef != cur.ExternalScopeRef)
+		clearProbe := mscope == domain.GatewayManagementScopeNone && (cur.ManagementScope != mscope || cur.ManagementResult != "")
 		if spec.UpstreamBaseURL != cur.UpstreamBaseUrl || spec.InferenceBaseURL != cur.InferenceBaseUrl || spec.ExternalScopeRef != cur.ExternalScopeRef {
 			inUse, err := q.ModelGatewayProviderInUse(ctx, sqlc.ModelGatewayProviderInUseParams{TenantID: tenantID, ProviderID: id})
 			if err != nil {
@@ -658,6 +694,20 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			}
 			changed["effort_rounding"] = *in.EffortRounding
 		}
+		if reprobe || clearProbe {
+			result := ""
+			if reprobe {
+				result = domain.GatewayManagementProbePending
+			}
+			if p, err = q.SetModelGatewayProviderManagementScope(ctx, sqlc.SetModelGatewayProviderManagementScopeParams{
+				TenantID: tenantID, ID: id, ManagementScope: mscope, ManagementResult: result,
+			}); err != nil {
+				return err
+			}
+			if mscope != cur.ManagementScope {
+				changed["management_scope"] = mscope
+			}
+		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: changed,
 		}); err != nil {
@@ -666,7 +716,10 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		out, err = gatewayProviderView(ctx, q, p)
 		return err
 	})
-	return out, err
+	if err != nil || !reprobe {
+		return out, err
+	}
+	return s.probeAfterSave(ctx, out)
 }
 
 // DeleteProvider 删除供应商配置或外部连接及其账户、模型目录与凭据；被路由组草稿或当前发布版本引用时返回 CONFLICT。

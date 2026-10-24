@@ -262,6 +262,11 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 			// a connection whose plugin is disabled for the tenant is not tested (as a disabled connection)
 			Active:   p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == "",
 			Protocol: probeProtocol(p),
+			// the management tier the connection has (a confirmed scope) and the one it asks for (for the scope probe)
+			ManagementScope: domain.ConfirmedManagementScope(p.ManagementScope, p.ManagementResult),
+		}
+		if p.ManagementScope != domain.GatewayManagementScopeNone {
+			out.RequestedManagementScope = p.ManagementScope
 		}
 		if base, ok := gatewayBaseURL(p); ok {
 			out.BaseURL = base

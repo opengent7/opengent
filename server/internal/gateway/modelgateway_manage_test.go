@@ -133,7 +133,8 @@ func TestManagementReads(t *testing.T) {
 	}{
 		{manageReq(domain.GatewayManageQuotaRead, "mgw_cpa"), domain.GatewayTestUnsupported},
 		{manageReq(domain.GatewayManageQuotaRead, "mgw_native"), domain.GatewayTestUnsupported},
-		{manageReq(domain.GatewayManagePricingRead, "mgw_napi"), domain.GatewayTestUnsupported},
+		// New API pricing is self-tier: the connection has no confirmed scope
+		{manageReq(domain.GatewayManagePricingRead, "mgw_napi"), domain.GatewayIsolationRequired},
 		{manageReq(domain.GatewayManageQuotaRead, "mgw_off"), domain.GatewayTestDisabled},
 		{manageReq(domain.GatewayManageQuotaRead, "mgw_unknown"), domain.GatewayTestPluginUnavailable},
 	} {
@@ -302,5 +303,247 @@ func TestManagementCredentialResolver(t *testing.T) {
 	}
 	if counting.count() != 0 {
 		t.Fatalf("/m/ resolved %d management credentials", counting.count())
+	}
+}
+
+// mapManagement resolves management credentials from a map (provider → base and key).
+type mapManagement struct {
+	mu    sync.Mutex
+	base  *url.URL
+	keys  map[string]string
+	calls int
+}
+
+func (m *mapManagement) ModelManagementCredential(_ context.Context, tenantID, providerID string) (ManagementCredential, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	key, ok := m.keys[providerID]
+	if !ok || tenantID != "tnt_x" {
+		return ManagementCredential{}, ErrManagementNotConfigured
+	}
+	return ManagementCredential{BaseURL: m.base, Credential: modelgateway.Credential{Value: key}, ScopeRef: "42"}, nil
+}
+
+// TestManagementScopeProbe 覆盖级别探测（scope.probe）：连接申请了 self（尚未确认）时用管理凭据读后端身份——普通用户的 PAT 返回
+// 用户 ID 与用户名、管理员的 PAT 标为特权；没有申请级别、插件不提供 self 级别（Sub2API）、没有管理凭据或解析方时不调用后端；PAT
+// 被拒为 management_forbidden。结果与日志中没有 PAT 与用户的敏感字段；后端只收到 GET /api/user/self。
+func TestManagementScopeProbe(t *testing.T) {
+	e := newProbeEnv(t)
+	napi := newapitest.New(t, newapitest.Options{
+		Users: map[int]newapitest.User{
+			42: {Username: "og-acme", Email: "SECRET_EMAIL", AffCode: "SECRET_AFF", Role: 1},
+			1:  {Username: "root", Email: "SECRET_ROOT_EMAIL", Role: 100},
+		},
+		PATs: map[string]newapitest.PAT{
+			"nap_SELF42": {UserID: 42, Scopes: []string{"profile:read"}},
+			"nap_ROOT1":  {UserID: 1, Scopes: []string{"profile:read"}},
+		},
+	})
+	s2a := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{probeSub2Key}})
+	parse := func(raw string) *url.URL { u, _ := url.Parse(raw); return u }
+	mgmt := &mapManagement{base: parse(napi.URL), keys: map[string]string{
+		"mgw_self": "nap_SELF42", "mgw_root": "nap_ROOT1", "mgw_bad": "nap_UNKNOWN", "mgw_none": "nap_SELF42", "mgw_s2a": "nap_SELF42",
+	}}
+	e.proxy.ModelGateway.Management = mgmt
+	for id, scope := range map[string]string{"mgw_self": "self", "mgw_root": "self", "mgw_bad": "self", "mgw_none": "", "mgw_nokey": "self"} {
+		e.fake.conns[id] = ModelConnectionProbe{PluginKey: newapi.PluginKey, External: true, Active: true, BaseURL: parse(napi.URL), RequestedManagementScope: scope}
+	}
+	e.fake.conns["mgw_s2a"] = ModelConnectionProbe{PluginKey: sub2api.PluginKey, External: true, Active: true, BaseURL: parse(s2a.URL), RequestedManagementScope: "self"}
+	c := e.controlClient(t, ControlPlaneComponent)
+	ctx := context.Background()
+	var bodies []string
+	probe := func(id string) ManagementResult {
+		t.Helper()
+		res, err := c.ManageModelConnection(ctx, manageReq(domain.GatewayManageScopeProbe, id))
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		raw, _ := json.Marshal(res)
+		bodies = append(bodies, string(raw))
+		return res
+	}
+	if res := probe("mgw_self"); !res.OK || res.Identity == nil || *res.Identity != (modelgateway.ScopeIdentity{ID: "42", Name: "og-acme"}) {
+		t.Fatalf("self: %+v", res)
+	}
+	if res := probe("mgw_root"); !res.OK || res.Identity == nil || !res.Identity.Privileged {
+		t.Fatalf("root: %+v", res)
+	}
+	if res := probe("mgw_bad"); res.OK || res.ErrorClass != domain.GatewayManagementForbidden || res.Identity != nil {
+		t.Fatalf("unknown PAT: %+v", res)
+	}
+	n := len(napi.ManagementRequests())
+	calls := mgmt.calls
+	for id, want := range map[string]string{
+		"mgw_none": domain.GatewayTestUnsupported, "mgw_s2a": domain.GatewayTestUnsupported,
+	} {
+		if res := probe(id); res.OK || res.ErrorClass != want {
+			t.Errorf("%s: %+v, want %s", id, res, want)
+		}
+	}
+	if len(napi.ManagementRequests()) != n || len(s2a.Requests()) != 0 || mgmt.calls != calls {
+		t.Fatal("a refused probe resolved a credential or reached a backend")
+	}
+	if res := probe("mgw_nokey"); res.ErrorClass != domain.GatewayManagementNotConfigured {
+		t.Fatalf("no management credential: %+v", res)
+	}
+	e.proxy.ModelGateway.Management = nil
+	if res := probe("mgw_self"); res.ErrorClass != domain.GatewayManagementNotConfigured {
+		t.Fatalf("no resolver: %+v", res)
+	}
+	for _, r := range napi.ManagementRequests() {
+		if r.Method != http.MethodGet || r.Path != newapitest.SelfPath {
+			t.Errorf("New API saw %s %s", r.Method, r.Path)
+		}
+	}
+	all := strings.Join(bodies, "\n") + e.logs.String()
+	for _, s := range []string{"SECRET_", "nap_", napi.URL} {
+		if strings.Contains(all, s) {
+			t.Fatalf("%q leaked into results or logs:\n%s", s, all)
+		}
+	}
+}
+
+// TestManagementBreakerScope：401 熔断凭据的全部操作；403（凭据有效但不允许这个操作）只熔断这一项；级别探测确认凭据后解除。
+func TestManagementBreakerScope(t *testing.T) {
+	var b managementBreaker
+	key := breakerKey("tnt_x", "mgw_a", modelgateway.TierSelf, modelgateway.Credential{Value: "nap_X"})
+	b.tripOn(key, "usage.read", modelgateway.NewError(modelgateway.ErrorManagementForbidden, http.StatusForbidden, nil))
+	if !b.tripped(key, "usage.read") || b.tripped(key, "quota.read") {
+		t.Fatal("a 403 must trip that operation only")
+	}
+	b.tripOn(key, "quota.read", modelgateway.NewError(modelgateway.ErrorManagementForbidden, http.StatusUnauthorized, nil))
+	if !b.tripped(key, "pricing.read") || !b.tripped(key, "usage.read") {
+		t.Fatal("a 401 must trip every operation")
+	}
+	other := breakerKey("tnt_x", "mgw_a", modelgateway.TierSelf, modelgateway.Credential{Value: "nap_Y"})
+	if b.tripped(other, "quota.read") {
+		t.Fatal("another credential is not tripped")
+	}
+	b.reset(key)
+	if b.tripped(key, "usage.read") || b.tripped(key, "quota.read") {
+		t.Fatal("reset must close every breaker of the key")
+	}
+}
+
+// TestManagementSelfReads 覆盖 New API 的 self 级别读取经 Gateway：连接确认了 self 级别时用管理 PAT 读用量与请求明细（筛选原样转给
+// 后端）、价格、分组与模型，额度另带用户钱包；没有确认级别时这些读取 isolation_required、额度没有钱包部分、不解密管理凭据。PAT 缺少
+// usage:read（403）只熔断用量读取，分组读取照常；401 熔断全部。结果与日志里没有 PAT、用户名与日志正文。
+func TestManagementSelfReads(t *testing.T) {
+	e := newProbeEnv(t)
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	napi := newapitest.New(t, newapitest.Options{
+		Tokens:     []string{probeNewAPIKey},
+		TokenUsage: map[string]newapitest.TokenUsage{probeNewAPIKey: {Remain: 70, Used: 30}},
+		Users:      map[int]newapitest.User{42: {Username: "og-acme", Email: "SECRET_EMAIL", Role: 1, Quota: 900, UsedQuota: 100}},
+		PATs: map[string]newapitest.PAT{
+			"nap_SELF42":  {UserID: 42, Scopes: []string{"profile:read", "usage:read"}},
+			"nap_PROFILE": {UserID: 42, Scopes: []string{"profile:read"}},
+		},
+		QuotaData:   []newapitest.QuotaRow{{UserID: 42, Model: "gpt-5", CreatedAt: day.Add(time.Hour).Unix(), Count: 2, Quota: 50, TokenUsed: 900}},
+		Logs:        []newapitest.LogEntry{{UserID: 42, RequestID: "REQ42A", CreatedAt: day.Add(time.Hour).Unix(), Type: 2, Model: "gpt-5", TokenName: "og-conn", PromptTokens: 600, CompletionTokens: 300, Quota: 50}},
+		Groups:      map[string]newapitest.GroupRatio{"default": {Ratio: 1}},
+		GroupModels: []string{"gpt-5"},
+		Pricing:     []newapitest.PricedModel{{Model: "gpt-5", ModelRatio: 0.625, CompletionRatio: 8, Groups: []string{"default"}}},
+	})
+	parse := func(raw string) *url.URL { u, _ := url.Parse(raw); return u }
+	mgmt := &mapManagement{base: parse(napi.URL), keys: map[string]string{"mgw_self": "nap_SELF42", "mgw_none": "nap_SELF42", "mgw_profile": "nap_PROFILE"}}
+	e.proxy.ModelGateway.Management = mgmt
+	for id, scope := range map[string]string{"mgw_self": "self", "mgw_none": "", "mgw_profile": "self"} {
+		e.fake.conns[id] = ModelConnectionProbe{PluginKey: newapi.PluginKey, External: true, Active: true, BaseURL: parse(napi.URL + "/v1"), ManagementScope: scope}
+		e.fake.keys[id+"/"] = probeNewAPIKey
+	}
+	c := e.controlClient(t, ControlPlaneComponent)
+	ctx := context.Background()
+	var bodies []string
+	read := func(req ManagementRequest) ManagementResult {
+		t.Helper()
+		res, err := c.ManageModelConnection(ctx, req)
+		if err != nil {
+			t.Fatalf("%+v: %v", req, err)
+		}
+		raw, _ := json.Marshal(res)
+		bodies = append(bodies, string(raw))
+		return res
+	}
+	today := day.Format(time.DateOnly)
+	usage := func(id string) ManagementRequest {
+		r := manageReq(domain.GatewayManageUsageRead, id)
+		r.From, r.To = today, today
+		return r
+	}
+	q := read(manageReq(domain.GatewayManageQuotaRead, "mgw_self"))
+	if !q.OK || q.Quota == nil || q.Quota.Scope != "token" || q.UserQuota == nil || q.UserQuota.Scope != "balance" || q.UserQuota.Remaining != "900" {
+		t.Fatalf("quota with the self tier: %+v", q)
+	}
+	u := read(usage("mgw_self"))
+	if !u.OK || u.Usage == nil || u.Usage.Totals[0].Requests != 2 || len(u.Usage.Requests) != 1 || u.Usage.Requests[0].RequestID != "REQ42A" {
+		t.Fatalf("usage %+v", u)
+	}
+	filtered := usage("mgw_self")
+	filtered.RequestID, filtered.TokenName = "REQ-NONE", "og-conn"
+	if u = read(filtered); !u.OK || len(u.Usage.Requests) != 0 {
+		t.Fatalf("filtered usage %+v", u.Usage)
+	}
+	if p := read(manageReq(domain.GatewayManagePricingRead, "mgw_self")); !p.OK || p.Pricing == nil || len(p.Pricing.Models) != 1 {
+		t.Fatalf("pricing %+v", p)
+	}
+	if r := read(manageReq(domain.GatewayManageRoutesRead, "mgw_self")); !r.OK || r.Routes == nil || len(r.Routes.Groups) != 1 || r.Routes.Models[0] != "gpt-5" {
+		t.Fatalf("routes %+v", r)
+	}
+	// without a confirmed scope: no management credential is resolved
+	calls := mgmt.calls
+	for _, req := range []ManagementRequest{usage("mgw_none"), manageReq(domain.GatewayManageRoutesRead, "mgw_none"), manageReq(domain.GatewayManagePricingRead, "mgw_none")} {
+		if res := read(req); res.ErrorClass != domain.GatewayIsolationRequired {
+			t.Errorf("%s without the self tier: %+v", req.Op, res)
+		}
+	}
+	if q := read(manageReq(domain.GatewayManageQuotaRead, "mgw_none")); !q.OK || q.UserQuota != nil || q.UserQuotaErrorClass != "" {
+		t.Fatalf("quota without the self tier: %+v", q)
+	}
+	if mgmt.calls != calls {
+		t.Fatal("a management credential was resolved without the self tier")
+	}
+	// a PAT without usage:read: the usage read is refused (403) and only that read trips
+	if res := read(usage("mgw_profile")); res.ErrorClass != domain.GatewayManagementForbidden {
+		t.Fatalf("usage without usage:read: %+v", res)
+	}
+	n := len(napi.ManagementRequests())
+	if res := read(usage("mgw_profile")); res.ErrorClass != domain.GatewayManagementForbidden || len(napi.ManagementRequests()) != n {
+		t.Fatalf("tripped usage read: %+v", res)
+	}
+	if res := read(manageReq(domain.GatewayManageRoutesRead, "mgw_profile")); !res.OK {
+		t.Fatalf("routes after a 403 on usage: %+v", res)
+	}
+	// a rejected PAT (401) trips every self read of the credential
+	napi.FailManagement(newapitest.GroupsPath, http.StatusUnauthorized)
+	if res := read(manageReq(domain.GatewayManageRoutesRead, "mgw_self")); res.ErrorClass != domain.GatewayManagementForbidden {
+		t.Fatalf("rejected PAT: %+v", res)
+	}
+	napi.Recover()
+	n = len(napi.ManagementRequests())
+	if res := read(manageReq(domain.GatewayManagePricingRead, "mgw_self")); res.ErrorClass != domain.GatewayManagementForbidden {
+		t.Fatalf("pricing after a 401: %+v", res)
+	}
+	if q := read(manageReq(domain.GatewayManageQuotaRead, "mgw_self")); !q.OK || q.UserQuota != nil || q.UserQuotaErrorClass != domain.GatewayManagementForbidden {
+		t.Fatalf("quota after a 401: %+v", q)
+	}
+	// the token quota is the inference credential's: one request, the PAT endpoints none
+	for _, r := range napi.ManagementRequests()[n:] {
+		if r.Path != newapitest.TokenUsagePath {
+			t.Fatalf("a tripped PAT reached %s", r.Path)
+		}
+	}
+	allowed := newapi.New(connector.Options{}).ManagementEndpoints()
+	for _, r := range napi.ManagementRequests() {
+		if !slices.Contains(allowed, connector.Endpoint{Method: r.Method, Path: r.Path}) {
+			t.Errorf("New API saw %s %s", r.Method, r.Path)
+		}
+	}
+	all := strings.Join(bodies, "\n") + e.logs.String()
+	for _, s := range []string{"SECRET_", "nap_", "og-acme", "og-conn", probeNewAPIKey, napi.URL} {
+		if strings.Contains(all, s) {
+			t.Fatalf("%q leaked into results or logs:\n%s", s, all)
+		}
 	}
 }

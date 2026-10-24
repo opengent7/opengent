@@ -26,6 +26,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
   from ..models.model_gateway_usage_day import ModelGatewayUsageDay
   from ..models.model_gateway_usage_model import ModelGatewayUsageModel
+  from ..models.model_gateway_usage_request import ModelGatewayUsageRequest
   from ..models.model_gateway_usage_total import ModelGatewayUsageTotal
 
 
@@ -50,6 +51,10 @@ class ModelGatewayBackendUsage:
             models (list['ModelGatewayUsageModel']):
             backend_version (Union[Unset, str]): 后端报告的版本；读不到时省略
             warnings (Union[Unset, list[ModelGatewayBackendReportWarningsItem]]):
+            total_tokens_only (Union[Unset, bool]): 后端的聚合只有 Token 总数（New API）：合计、每日与按模型中的输入 / 输出 / 缓存 Token 为 0 表示未上报
+            requests (Union[Unset, list['ModelGatewayUsageRequest']]): 范围内最近的请求明细（`usage.reconcile`，New API 的消费日志），最多 100
+                条，最近的在前；后端不提供时省略
+            requests_truncated (Union[Unset, bool]): 范围内的请求多于返回的条数
      """
 
     source: ModelGatewayBackendReportSource
@@ -62,6 +67,9 @@ class ModelGatewayBackendUsage:
     models: list['ModelGatewayUsageModel']
     backend_version: Union[Unset, str] = UNSET
     warnings: Union[Unset, list[ModelGatewayBackendReportWarningsItem]] = UNSET
+    total_tokens_only: Union[Unset, bool] = UNSET
+    requests: Union[Unset, list['ModelGatewayUsageRequest']] = UNSET
+    requests_truncated: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -71,6 +79,7 @@ class ModelGatewayBackendUsage:
     def to_dict(self) -> dict[str, Any]:
         from ..models.model_gateway_usage_day import ModelGatewayUsageDay
         from ..models.model_gateway_usage_model import ModelGatewayUsageModel
+        from ..models.model_gateway_usage_request import ModelGatewayUsageRequest
         from ..models.model_gateway_usage_total import ModelGatewayUsageTotal
         source = self.source.value
 
@@ -114,6 +123,19 @@ class ModelGatewayBackendUsage:
 
 
 
+        total_tokens_only = self.total_tokens_only
+
+        requests: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.requests, Unset):
+            requests = []
+            for requests_item_data in self.requests:
+                requests_item = requests_item_data.to_dict()
+                requests.append(requests_item)
+
+
+
+        requests_truncated = self.requests_truncated
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -131,6 +153,12 @@ class ModelGatewayBackendUsage:
             field_dict["backend_version"] = backend_version
         if warnings is not UNSET:
             field_dict["warnings"] = warnings
+        if total_tokens_only is not UNSET:
+            field_dict["total_tokens_only"] = total_tokens_only
+        if requests is not UNSET:
+            field_dict["requests"] = requests
+        if requests_truncated is not UNSET:
+            field_dict["requests_truncated"] = requests_truncated
 
         return field_dict
 
@@ -140,6 +168,7 @@ class ModelGatewayBackendUsage:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.model_gateway_usage_day import ModelGatewayUsageDay
         from ..models.model_gateway_usage_model import ModelGatewayUsageModel
+        from ..models.model_gateway_usage_request import ModelGatewayUsageRequest
         from ..models.model_gateway_usage_total import ModelGatewayUsageTotal
         d = dict(src_dict)
         source = ModelGatewayBackendReportSource(d.pop("source"))
@@ -209,6 +238,20 @@ class ModelGatewayBackendUsage:
             warnings.append(warnings_item)
 
 
+        total_tokens_only = d.pop("total_tokens_only", UNSET)
+
+        requests = []
+        _requests = d.pop("requests", UNSET)
+        for requests_item_data in (_requests or []):
+            requests_item = ModelGatewayUsageRequest.from_dict(requests_item_data)
+
+
+
+            requests.append(requests_item)
+
+
+        requests_truncated = d.pop("requests_truncated", UNSET)
+
         model_gateway_backend_usage = cls(
             source=source,
             observed_at=observed_at,
@@ -220,6 +263,9 @@ class ModelGatewayBackendUsage:
             models=models,
             backend_version=backend_version,
             warnings=warnings,
+            total_tokens_only=total_tokens_only,
+            requests=requests,
+            requests_truncated=requests_truncated,
         )
 
 

@@ -96,8 +96,9 @@ def sync_detailed(
     连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier`
     是能力需要的
-    级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
-    连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+    级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
+    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+    数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -138,8 +139,9 @@ def sync(
     连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier`
     是能力需要的
-    级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
-    连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+    级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
+    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+    数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -175,8 +177,9 @@ async def asyncio_detailed(
     连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier`
     是能力需要的
-    级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
-    连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+    级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
+    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+    数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -217,8 +220,9 @@ async def asyncio(
     连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier`
     是能力需要的
-    级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
-    连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+    级别：`inference` 用推理凭据读后端的\"自身\"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
+    `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+    数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.

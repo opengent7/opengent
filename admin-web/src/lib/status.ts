@@ -125,6 +125,15 @@ export const STATUS_STYLES = {
     active: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CircleMinusIcon },
   },
+  /** 外部连接管理级别的探测结果（plan §6.1.1）；其余失败分类显示为 failed，原因另行说明。 */
+  managementProbe: {
+    pending: { tone: "info", icon: CircleDashedIcon },
+    ok: { tone: "success", icon: ShieldCheckIcon },
+    identity_mismatch: { tone: "error", icon: CircleXIcon },
+    privileged_credential: { tone: "error", icon: OctagonAlertIcon },
+    unavailable: { tone: "warning", icon: TriangleAlertIcon },
+    failed: { tone: "error", icon: CircleAlertIcon },
+  },
   gatewayAccount: {
     active: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CircleMinusIcon },

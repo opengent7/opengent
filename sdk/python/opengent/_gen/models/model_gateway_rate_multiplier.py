@@ -1,5 +1,14 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, BinaryIO, Generator, Optional, TextIO, TypeVar
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    BinaryIO,
+    Generator,
+    Optional,
+    TextIO,
+    TypeVar,
+    Union,
+)
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -17,10 +26,12 @@ class ModelGatewayRateMultiplier:
         Attributes:
             kind (ModelGatewayRateMultiplierKind):
             value (str):
+            group (Union[Unset, str]): 分组倍率所属的后端分组（New API 按分组给出；Sub2API 省略）
      """
 
     kind: ModelGatewayRateMultiplierKind
     value: str
+    group: Union[Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -32,6 +43,8 @@ class ModelGatewayRateMultiplier:
 
         value = self.value
 
+        group = self.group
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -39,6 +52,8 @@ class ModelGatewayRateMultiplier:
             "kind": kind,
             "value": value,
         })
+        if group is not UNSET:
+            field_dict["group"] = group
 
         return field_dict
 
@@ -54,9 +69,12 @@ class ModelGatewayRateMultiplier:
 
         value = d.pop("value")
 
+        group = d.pop("group", UNSET)
+
         model_gateway_rate_multiplier = cls(
             kind=kind,
             value=value,
+            group=group,
         )
 
 

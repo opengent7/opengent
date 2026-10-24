@@ -74,6 +74,8 @@ type ModelAttemptResult struct {
 	FirstByteMS int64
 	LatencyMS   int64
 	FinishedAt  time.Time
+	// BackendTraceID 是外部后端在响应头报告的请求 ID（modelgateway.CallResult.BackendTraceID）；没有时为空。
+	BackendTraceID string
 }
 
 // ModelGateway 是模型网关路径（`/m/{protocol}/…`，M6 L，D-077）的 Host：配置来自 config.ModelGateway，依赖由 app 注入。
@@ -516,6 +518,7 @@ func attemptResult(a ModelAttempt, res modelgateway.CallResult, err error, sent,
 		TenantID: a.TenantID, RequestID: a.RequestID, AttemptID: a.AttemptID, Status: status, ErrorClass: class,
 		StatusCode: int32(code), //nolint:gosec // HTTP 状态码在 int32 范围内
 		Wrote:      res.Wrote, LatencyMS: max(now.Sub(a.StartedAt).Milliseconds(), 0), FinishedAt: now.UTC(),
+		BackendTraceID: modelgateway.CleanTraceID(res.BackendTraceID),
 	}
 	if res.Wrote && !first.IsZero() {
 		r.FirstByteMS = max(first.Sub(sent).Milliseconds(), 0)

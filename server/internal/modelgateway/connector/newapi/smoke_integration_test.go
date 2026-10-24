@@ -200,7 +200,7 @@ type newAPIConsole struct {
 func newAPIAdmin(ctx context.Context, t *testing.T, base string) *newAPIConsole {
 	t.Helper()
 	user := envOr("OPENGENT_NEWAPI_SMOKE_ADMIN", "ogsmokeroot")
-	pass := envOr("OPENGENT_NEWAPI_SMOKE_PASSWORD", "OgSmokeFake123!")
+	pass := newAPIAdminPassword()
 	c := &newAPIConsole{base: base}
 	var setup struct {
 		Data struct {
@@ -213,6 +213,16 @@ func newAPIAdmin(ctx context.Context, t *testing.T, base string) *newAPIConsole 
 			"username": user, "password": pass, "confirmPassword": pass, "SelfUseModeEnabled": true, "DemoSiteEnabled": false,
 		})
 	}
+	return newAPILogin(ctx, t, base, user, pass)
+}
+
+// newAPIAdminPassword is the smoke root password.
+func newAPIAdminPassword() string { return envOr("OPENGENT_NEWAPI_SMOKE_PASSWORD", "OgSmokeFake123!") }
+
+// newAPILogin signs in to the console (a dashboard session).
+func newAPILogin(ctx context.Context, t *testing.T, base, user, pass string) *newAPIConsole {
+	t.Helper()
+	c := &newAPIConsole{base: base}
 	var login struct {
 		Data struct {
 			AccessToken string `json:"access_token"`
@@ -229,7 +239,42 @@ func newAPIAdmin(ctx context.Context, t *testing.T, base string) *newAPIConsole 
 	return c
 }
 
+// createPAT creates a personal access token (nap_…) the way the console does: a password security proof for
+// access_token.generate bound to the scopes, then POST /api/user/access_tokens with X-Security-Proof.
+func (c *newAPIConsole) createPAT(ctx context.Context, t *testing.T, pass, name string, scopes []string) string {
+	t.Helper()
+	var proof struct {
+		Data struct {
+			ProofToken string `json:"proof_token"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(c.do(ctx, t, http.MethodPost, "/api/verify", map[string]any{
+		"method": "password", "scope": "access_token.generate", "password": pass,
+		"context": map[string]any{"scopes": scopes, "expires_at": 0},
+	}), &proof)
+	if proof.Data.ProofToken == "" {
+		t.Fatal("no security proof")
+	}
+	var created struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(c.doH(ctx, t, http.MethodPost, "/api/user/access_tokens", map[string]any{"name": name, "scopes": scopes, "expires_at": 0},
+		http.Header{"X-Security-Proof": {proof.Data.ProofToken}}), &created)
+	if !strings.HasPrefix(created.Data.Token, "nap_") {
+		t.Fatal("no personal access token")
+	}
+	return created.Data.Token
+}
+
 func (c *newAPIConsole) do(ctx context.Context, t *testing.T, method, p string, in any) []byte {
+	t.Helper()
+	return c.doH(ctx, t, method, p, in, nil)
+}
+
+// doH is do with extra request headers (X-Security-Proof).
+func (c *newAPIConsole) doH(ctx context.Context, t *testing.T, method, p string, in any, h http.Header) []byte {
 	t.Helper()
 	var rd io.Reader
 	if in != nil {
@@ -237,6 +282,9 @@ func (c *newAPIConsole) do(ctx context.Context, t *testing.T, method, p string, 
 		rd = bytes.NewReader(b)
 	}
 	req, _ := http.NewRequestWithContext(ctx, method, c.base+p, rd)
+	for k, v := range h {
+		req.Header[k] = v
+	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)

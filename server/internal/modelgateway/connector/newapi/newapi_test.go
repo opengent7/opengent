@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,11 +113,11 @@ func (e *env) assertNoLeak(t *testing.T, values ...any) {
 // 支持；其余词表能力声明为可选、状态 unsupported，每项都有级别，self / dedicated 级别的每项都有将来需要的 PAT scope；OAuth 不提供。
 func TestManifest(t *testing.T) {
 	m := newapi.New(connector.Options{}).Manifest()
-	if m.PluginKey != "new-api" || m.Version != "1.1.0" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
+	if m.PluginKey != "new-api" || m.Version != "1.2.0" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
 		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != 3 ||
 		strings.Join(m.BackendVersions, ",") != "v1.0.0-rc.44" ||
 		strings.Join(m.CredentialPurposes, ",") != "backend_inference,backend_management" ||
-		strings.Join(m.Capabilities, ",") != "inference,health,models,quota.read" {
+		strings.Join(m.Capabilities, ",") != "inference,health,models,quota.read,usage.read,usage.reconcile,pricing.read,routes.read" {
 		t.Fatalf("manifest %+v", m)
 	}
 	for _, c := range m.Capabilities {
@@ -124,7 +125,7 @@ func TestManifest(t *testing.T) {
 			t.Errorf("%s: %s", c, got)
 		}
 	}
-	if len(m.OptionalCapabilities) != 7 {
+	if len(m.OptionalCapabilities) != 3 {
 		t.Fatalf("optional %v", m.OptionalCapabilities)
 	}
 	if m.CapabilityTiers[modelgateway.CapabilityQuotaRead] != modelgateway.TierInference {
@@ -138,7 +139,7 @@ func TestManifest(t *testing.T) {
 			t.Errorf("%s: %s, want unsupported", c, got)
 		}
 	}
-	for _, c := range m.OptionalCapabilities {
+	for _, c := range append(slices.Clone(m.OptionalCapabilities), modelgateway.CapabilityUsageRead, modelgateway.CapabilityRoutesRead) {
 		tier, ok := m.CapabilityTiers[c]
 		if !ok || !modelgateway.ValidTier(tier) {
 			t.Errorf("%s has no tier", c)
@@ -203,6 +204,10 @@ func TestCallProtocols(t *testing.T) {
 			if !bytes.Contains(r.Body, []byte("SECRET_PROMPT")) {
 				t.Fatal("the prompt must reach the backend")
 			}
+			// New API's request ID (X-Oneapi-Request-Id, the log's request_id) is kept for reconciliation
+			if res.BackendTraceID != newapitest.RequestID(1) {
+				t.Fatalf("backend trace ID %q", res.BackendTraceID)
+			}
 			e.assertNoLeak(t, res)
 		})
 	}
@@ -223,8 +228,8 @@ func TestCallTranslated(t *testing.T) {
 		if r.Path != "/v1/messages" || r.Authorization != "Bearer "+inferenceKey || !r.Stream {
 			t.Fatalf("backend saw %+v", r)
 		}
-		if res.Usage.Input != 31 || res.Usage.Output != 9 {
-			t.Fatalf("usage %+v", res.Usage)
+		if res.Usage.Input != 31 || res.Usage.Output != 9 || res.BackendTraceID != newapitest.RequestID(1) {
+			t.Fatalf("usage %+v trace %q", res.Usage, res.BackendTraceID)
 		}
 		e.assertNoLeak(t, res)
 	}
@@ -277,6 +282,10 @@ func TestCallErrors(t *testing.T) {
 				}
 				if res.Wrote || w.Body.Len() != 0 {
 					t.Fatalf("a failure before the first byte wrote %q", w.Body.String())
+				}
+				// an error reply carries the backend's request ID too; a refused call made no request
+				if want := map[bool]string{true: newapitest.RequestID(len(e.fake.Requests())), false: ""}[tc.status != 0]; res.BackendTraceID != want {
+					t.Fatalf("backend trace ID %q, want %q", res.BackendTraceID, want)
 				}
 				e.assertNoLeak(t, res, err, err.Error())
 			})

@@ -3945,7 +3945,8 @@ export interface paths {
      *     可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
      *     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
      *     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
-     *     地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+     *     `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
+     *     保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
      *     `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
      *     `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未配置密钥主密钥）。
      */
@@ -3986,7 +3987,8 @@ export interface paths {
     /**
      * 修改模型网关供应商配置或外部连接
      * @description 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
-     *     （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+     *     （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
+     *     `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
      *     被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
      *     指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
      *     `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
@@ -4057,6 +4059,37 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/providers/{provider}:check-management": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 重新探测连接的管理级别
+     * @description 租户管理员。保存管理凭据、管理地址、`external_scope_ref` 或管理级别时会自动探测；本接口在后端一侧修复后（例如重新启用用户）手动再探测一次。
+     *     经 Gateway 的内部端点用管理凭据读取凭据所属的后端身份（New API `GET /api/user/self`，只取用户 ID、用户名与角色），与 `external_scope_ref`
+     *     比对，写入 `management_result`、`management_identity`（用户 ID）与 `management_checked_at`；只有 `ok` 时连接具备申请的级别。探测成功会
+     *     解除该凭据之前因 401 / 403 产生的熔断。写审计 `probeModelGatewayProviderManagement`（参数只有级别与结果）。连接没有申请级别时为
+     *     `INVALID_STATE`；部署未开启模型网关或 Gateway 不可达时返回 `UNAVAILABLE`（结果不变）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、
+     *     `INVALID_STATE`、`UNAVAILABLE`。
+     */
+    post: operations["checkModelGatewayProviderManagement"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}/capabilities": {
     parameters: {
       query?: never;
@@ -4075,8 +4108,9 @@ export interface paths {
      * @description 租户管理员。逐项给出连接的推理与管理能力（plan-model-gateway-plugins.md §6.1.1）：有效 = 插件 manifest 声明 ∩ 锁定版本已验证 ∩ 本租户
      *     启用 ∩ 连接具备的管理级别。管理能力按统一词表列出（`quota.read`、`usage.read`、`usage.reconcile`、`pricing.read`、`accounts.read`、
      *     `routes.read`、`routes.write`、`tokens.issue`、`oauth`），插件不提供的也列出（`not_offered`），不以缺项表示不支持。`tier` 是能力需要的
-     *     级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。本版本外部
-     *     连接只具备 `inference` 级别。只读控制面数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+     *     级别：`inference` 用推理凭据读后端的"自身"端点，`self` 需要后端只授予一个用户的凭据，`dedicated` 需要全局管理凭据与专属后端。外部连接总有
+     *     `inference` 级别；管理级别（`management_scope`）为 `self` 且最近一次级别探测为 `ok` 时另有 `self` 级别；`dedicated` 暂不可用。只读控制面
+     *     数据，不调用 Gateway 与后端，不写审计。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
      */
     get: operations["getModelGatewayProviderCapabilities"];
     put?: never;
@@ -4103,7 +4137,9 @@ export interface paths {
     /**
      * 读取后端上报的额度
      * @description 租户管理员。经 Gateway 的内部端点实时读取外部后端自己上报的额度（能力 `quota.read`）：New API 为推理令牌的额度点数
-     *     （`GET /api/usage/token/`），Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额（`GET /v1/usage`，美元）。结果标注
+     *     （`GET /api/usage/token/`），连接确认了 `self` 管理级别时另有管理 PAT 所属用户的钱包余额与已用额度（`GET /api/user/self`，
+     *     `user_quota`；读取失败时 `user_quota_error_class`，不影响 `quota`）；Sub2API 为推理 Key 的额度与速率窗口、分组订阅限额或钱包余额
+     *     （`GET /v1/usage`，美元）。结果标注
      *     `source: backend_reported`、原始单位与 `observed_at`，**不用于结算，不写入 OpenGent 账本、不分摊到成员**；不缓存、不轮询。只返回固定的
      *     白名单字段，不回显后端原始响应、地址与凭据。能力对连接不可用时不调用 Gateway，直接返回 `ok: false` 与分类（`unsupported`、`disabled`、
      *     `management_not_configured`、`isolation_required`）；读取失败也是 `200`。后端版本与锁定版本不同（或读不到）时照常返回并带
@@ -4136,10 +4172,13 @@ export interface paths {
     /**
      * 读取后端上报的用量
      * @description 租户管理员。经 Gateway 实时读取外部后端上报的用量（能力 `usage.read`）：Sub2API 推理 Key 的今天与全部合计、每日用量（UTC 日期）与按模型统计
-     *     （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 的用量需要 `self` 级别，本版本为
-     *     `unsupported`。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同 `external-quota`：后端上报、不进入账本、
-     *     只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、结果分类、天数与模型数）。错误码：
-     *     `INVALID_ARGUMENT`（日期范围）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+     *     （按后端时区划分日期），费用按口径分列（`standard` 标准费用、`actual` 倍率后实际扣除，美元，不混加）。New API 需要 `self` 管理级别（普通用户的
+     *     PAT）：范围合计、每日与按模型的聚合（`GET /api/data/self`，额度点数，只有 Token 总数，`total_tokens_only: true`），以及范围内最近的
+     *     100 条消费日志（能力 `usage.reconcile`，`GET /api/log/self`，`requests`，更多时 `requests_truncated`）——只有请求 ID（与 OpenGent
+     *     尝试记录的 `backend_trace_id` 相同）、时间、模型、分组、令牌 ID、输入 / 输出 Token、扣除额度、耗时与是否流式；日志正文、IP、用户名等不返回。
+     *     `request_id` / `token_name` 筛选请求明细。日期范围 `from` / `to`（UTC，含两端）默认截至今天的近 30 天，最多回溯 90 天。其余规则同
+     *     `external-quota`：后端上报、不进入账本、只有白名单字段、读取失败也是 `200`。写审计 `getModelGatewayProviderExternalUsage`（参数只有能力、
+     *     结果分类、天数、模型数、请求数与是否筛选）。错误码：`INVALID_ARGUMENT`（日期范围或筛选）、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
      */
     get: operations["getModelGatewayProviderExternalUsage"];
     put?: never;
@@ -4166,11 +4205,41 @@ export interface paths {
     /**
      * 读取后端上报的价格与倍率
      * @description 租户管理员。经 Gateway 实时读取外部后端的计费倍率（能力 `pricing.read`）：Sub2API 推理 Key 的分组、用户、生效倍率与高峰时段
-     *     （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 的价格需要 `self` 级别，本版本为 `unsupported`。其余规则同
-     *     `external-quota`。写审计 `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类与倍率数）。错误码：`PERMISSION_DENIED`、
-     *     `NOT_FOUND`、`UNAVAILABLE`。
+     *     （`GET /v1/sub2api/billing`；简单模式没有，为 `unsupported`）。New API 需要 `self` 管理级别：PAT 所属用户可见的定价（`GET /api/pricing`）——
+     *     各分组的倍率（`multipliers` 的 `group`）与按模型的计费参数（`models`：按 Token 的模型倍率 / 补全倍率 / 缓存倍率，或按次价格，与可用分组；
+     *     最多 500 个）；描述、图标、标签与计费表达式不返回；定价页对普通用户关闭时为 `unsupported`。其余规则同 `external-quota`。写审计
+     *     `getModelGatewayProviderExternalPricing`（参数只有能力、结果分类、倍率数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
      */
     get: operations["getModelGatewayProviderExternalPricing"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}/external-routes": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 读取后端的分组与可用模型
+     * @description 租户管理员。经 Gateway 实时读取外部后端的分组 / 路由（能力 `routes.read`）：New API 需要 `self` 管理级别——管理 PAT 所属用户可用的分组及其倍率
+     *     （`GET /api/user/self/groups`，自动分组没有固定倍率）与这些分组中启用的模型名（`GET /api/user/models`，最多 500 个）；分组描述不返回。只读，
+     *     不改变 OpenGent 的路由组与模型目录。其余规则同 `external-quota`：后端上报、只有白名单字段、能力不可用时不调用 Gateway、读取失败也是 `200`。写审计
+     *     `getModelGatewayProviderExternalRoutes`（参数只有能力、结果分类、分组数与模型数）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+     */
+    get: operations["getModelGatewayProviderExternalRoutes"];
     put?: never;
     post?: never;
     delete?: never;
@@ -10157,8 +10226,17 @@ export interface components {
       /** @description 外部连接的管理地址；为空表示没有管理连接 */
       management_base_url: string;
       management_key_last4: string;
-      /** @description 外部平台的隔离范围引用（例如专用分组） */
+      /** @description 外部平台的隔离范围引用（例如专用分组）；管理级别为 `self` 时是管理凭据所属的后端用户（New API 用户 ID 或用户名），级别探测与它比对 */
       external_scope_ref: string;
+      management_scope: components["schemas"]["ModelGatewayManagementScope"];
+      /** @description 最近一次级别探测读到的后端身份（New API 用户 ID，非秘密）；没有探测或没有读到时为空 */
+      management_identity: string;
+      management_result: components["schemas"]["ModelGatewayManagementProbeResult"];
+      /**
+       * Format: date-time
+       * @description 最近一次级别探测的时间；没有探测时省略
+       */
+      management_checked_at?: string;
       /** @enum {string} */
       status: "active" | "disabled";
       /** @description 可用的项目；空表示全部项目 */
@@ -10459,6 +10537,42 @@ export interface components {
       context_tokens?: number;
     };
     /**
+     * @description 连接的管理凭据申请的级别：`none` 只有 inference 级别；`self` 后端只授予一个用户的凭据（New API 普通用户的 PAT），最近一次级别探测
+     *     `ok` 时连接具备 self 级别；`dedicated` 全局管理凭据（暂不可设置）
+     * @enum {string}
+     */
+    ModelGatewayManagementScope: "none" | "self" | "dedicated";
+    /**
+     * @description 最近一次级别探测的结果：空串为没有申请级别；`pending` 已申请、尚无结果；`ok` 凭据属于 `external_scope_ref` 指定的后端用户且不是
+     *     管理员；`identity_mismatch` 凭据属于另一个用户；`privileged_credential` 凭据属于管理员 / root（全局凭据，不能作为 self）；
+     *     `unavailable` 控制面无法经 Gateway 探测；其余为管理读取的失败分类（如 `management_forbidden`）。只有 `ok` 时连接具备申请的级别。
+     * @enum {string}
+     */
+    ModelGatewayManagementProbeResult:
+      | ""
+      | "pending"
+      | "ok"
+      | "identity_mismatch"
+      | "privileged_credential"
+      | "unavailable"
+      | "auth"
+      | "rate_limited"
+      | "upstream_http"
+      | "upstream_unreachable"
+      | "timeout"
+      | "bad_request"
+      | "unsupported"
+      | "unhealthy"
+      | "disabled"
+      | "no_credential"
+      | "no_address"
+      | "plugin_unavailable"
+      | "internal"
+      | "management_not_configured"
+      | "management_forbidden"
+      | "isolation_required"
+      | "backend_precondition";
+    /**
      * @description 管理级别：`inference` 推理凭据读后端的"自身"端点；`self` 后端只授予一个用户的凭据；`dedicated` 全局管理凭据（专属后端）
      * @enum {string}
      */
@@ -10487,7 +10601,7 @@ export interface components {
       /** @enum {string} */
       plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
       plugin_version: string;
-      /** @description 连接具备的管理级别（本版本外部连接只有 `inference`；自有内核为空） */
+      /** @description 连接具备的管理级别：外部连接总有 `inference`，管理级别 `self` 且级别探测 `ok` 时另有 `self`；自有内核为空 */
       available_tiers: components["schemas"]["ModelGatewayManagementTier"][];
       items: components["schemas"]["ModelGatewayProviderCapability"][];
     };
@@ -10540,7 +10654,7 @@ export interface components {
     };
     ModelGatewayBackendQuota: components["schemas"]["ModelGatewayBackendReport"] & {
       /**
-       * @description 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API）
+       * @description 额度归属：推理令牌（New API）、推理 Key、分组订阅、后端用户的钱包余额（Sub2API；New API 的 `user_quota`）
        * @enum {string}
        */
       scope: "token" | "key" | "subscription" | "balance";
@@ -10584,8 +10698,11 @@ export interface components {
       costs?: components["schemas"]["ModelGatewayBackendCost"][];
     };
     ModelGatewayUsageTotal: components["schemas"]["ModelGatewayUsageFigures"] & {
-      /** @enum {string} */
-      period: "today" | "all_time";
+      /**
+       * @description 今天、全部，或读取范围（`from`–`to`）内的合计
+       * @enum {string}
+       */
+      period: "today" | "all_time" | "range";
     };
     ModelGatewayUsageDay: components["schemas"]["ModelGatewayUsageFigures"] & {
       /** Format: date */
@@ -10604,10 +10721,41 @@ export interface components {
       totals: components["schemas"]["ModelGatewayUsageTotal"][];
       daily: components["schemas"]["ModelGatewayUsageDay"][];
       models: components["schemas"]["ModelGatewayUsageModel"][];
+      /** @description 后端的聚合只有 Token 总数（New API）：合计、每日与按模型中的输入 / 输出 / 缓存 Token 为 0 表示未上报 */
+      total_tokens_only?: boolean;
+      /** @description 范围内最近的请求明细（`usage.reconcile`，New API 的消费日志），最多 100 条，最近的在前；后端不提供时省略 */
+      requests?: components["schemas"]["ModelGatewayUsageRequest"][];
+      /** @description 范围内的请求多于返回的条数 */
+      requests_truncated?: boolean;
+    };
+    /** @description 后端上报的一条请求（白名单字段；日志正文、IP、用户名等不返回） */
+    ModelGatewayUsageRequest: {
+      /** @description 后端的请求 ID（与 OpenGent 尝试记录的 `backend_trace_id` 相同） */
+      request_id: string;
+      /** Format: date-time */
+      created_at: string;
+      model?: string;
+      group?: string;
+      /**
+       * Format: int64
+       * @description 后端推理令牌的 ID
+       */
+      token_id?: number;
+      /** Format: int64 */
+      prompt_tokens: number;
+      /** Format: int64 */
+      completion_tokens: number;
+      /** @description 扣除的额度（后端原值，单位见 `unit`） */
+      quota?: string;
+      /** Format: int64 */
+      use_time_seconds: number;
+      is_stream: boolean;
     };
     ModelGatewayRateMultiplier: {
       /** @enum {string} */
       kind: "group" | "user" | "resolved" | "peak" | "applied_peak" | "effective";
+      /** @description 分组倍率所属的后端分组（New API 按分组给出；Sub2API 省略） */
+      group?: string;
       value: string;
     };
     ModelGatewayPeakWindow: {
@@ -10619,6 +10767,45 @@ export interface components {
       billing_scope: string;
       multipliers: components["schemas"]["ModelGatewayRateMultiplier"][];
       peak_window?: components["schemas"]["ModelGatewayPeakWindow"];
+      /** @description 按模型的计费参数（New API），最多 500 个 */
+      models?: components["schemas"]["ModelGatewayModelPricing"][];
+      models_truncated?: boolean;
+    };
+    /** @description 后端对一个模型的计费参数（十进制字符串，后端原值） */
+    ModelGatewayModelPricing: {
+      model: string;
+      /**
+       * @description `ratio` 按 Token（额度 = Token × 模型倍率，输出另乘补全倍率，再乘分组倍率）；`per_request` 按次价格
+       * @enum {string}
+       */
+      billing_mode: "ratio" | "per_request";
+      model_ratio?: string;
+      completion_ratio?: string;
+      model_price?: string;
+      cache_ratio?: string;
+      cache_write_ratio?: string;
+      /** @description 可用该模型的分组（只含调用者可用的分组） */
+      groups?: string[];
+    };
+    ModelGatewayRouteGroup: {
+      name: string;
+      /** @description 调用者使用该分组的倍率；自动分组省略 */
+      ratio?: string;
+      /** @description 自动分组（按后端规则选择实际分组，没有固定倍率） */
+      auto?: boolean;
+    };
+    ModelGatewayBackendRoutes: components["schemas"]["ModelGatewayBackendReport"] & {
+      groups: components["schemas"]["ModelGatewayRouteGroup"][];
+      /** @description 这些分组中启用的模型名，最多 500 个 */
+      models: string[];
+      models_truncated?: boolean;
+    };
+    ModelGatewayExternalRoutes: {
+      ok: boolean;
+      error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
+      /** Format: date-time */
+      checked_at: string;
+      routes?: components["schemas"]["ModelGatewayBackendRoutes"];
     };
     ModelGatewayExternalQuota: {
       ok: boolean;
@@ -10626,6 +10813,8 @@ export interface components {
       /** Format: date-time */
       checked_at: string;
       quota?: components["schemas"]["ModelGatewayBackendQuota"];
+      user_quota?: components["schemas"]["ModelGatewayBackendQuota"];
+      user_quota_error_class?: components["schemas"]["ModelGatewayManagementErrorClass"];
     };
     ModelGatewayExternalUsage: {
       ok: boolean;
@@ -10725,6 +10914,14 @@ export interface components {
       /** @description 与 `management_base_url` 同时提供；只写不读，与推理凭据分开保存 */
       management_api_key?: string;
       external_scope_ref?: string;
+      /**
+       * @description 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
+       *     （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
+       *     经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
+       *     按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+       * @enum {string}
+       */
+      management_scope?: "none" | "self" | "dedicated";
       /** @enum {string} */
       status?: "active" | "disabled";
       allowed_project_ids?: string[];
@@ -10760,6 +10957,14 @@ export interface components {
       management_base_url?: string;
       management_api_key?: string;
       external_scope_ref?: string;
+      /**
+       * @description 管理凭据申请的级别（plan §6.1.1）。`none`（新建时省略即为此值）只用推理凭据；`self` 需要插件提供 self 级别（New API）、管理连接
+       *     （`management_base_url` 与 `management_api_key`，New API 普通用户的 PAT）与 `external_scope_ref`（该用户的 ID 或用户名），保存后
+       *     经 Gateway 探测凭据所属的用户，一致且不是管理员 / root 时连接才具备 self 级别；`dedicated` 暂不可设置（`INVALID_ARGUMENT`：需要平台
+       *     按插件的开关、租户确认后端只服务本租户与唯一性检查）。修改时省略保持不变。
+       * @enum {string}
+       */
+      management_scope?: "none" | "self" | "dedicated";
       /** @enum {string} */
       status?: "active" | "disabled";
       allowed_project_ids?: string[];
@@ -20406,6 +20611,9 @@ export interface operations {
            *           "management_base_url": "",
            *           "management_key_last4": "",
            *           "external_scope_ref": "",
+           *           "management_scope": "none",
+           *           "management_identity": "",
+           *           "management_result": "",
            *           "status": "active",
            *           "allowed_project_ids": [],
            *           "model_sync": "off",
@@ -20475,6 +20683,9 @@ export interface operations {
            *       "management_base_url": "",
            *       "management_key_last4": "",
            *       "external_scope_ref": "",
+           *       "management_scope": "none",
+           *       "management_identity": "",
+           *       "management_result": "",
            *       "status": "active",
            *       "allowed_project_ids": [],
            *       "model_sync": "off",
@@ -20532,6 +20743,9 @@ export interface operations {
            *       "management_base_url": "",
            *       "management_key_last4": "",
            *       "external_scope_ref": "",
+           *       "management_scope": "none",
+           *       "management_identity": "",
+           *       "management_result": "",
            *       "status": "active",
            *       "allowed_project_ids": [],
            *       "model_sync": "off",
@@ -20628,6 +20842,9 @@ export interface operations {
            *       "management_base_url": "",
            *       "management_key_last4": "",
            *       "external_scope_ref": "",
+           *       "management_scope": "none",
+           *       "management_identity": "",
+           *       "management_result": "",
            *       "status": "disabled",
            *       "allowed_project_ids": [],
            *       "model_sync": "off",
@@ -20732,6 +20949,69 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  checkModelGatewayProviderManagement: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 探测后的连接 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i9",
+           *       "plugin_key": "new-api",
+           *       "provider_kind": "external_connector",
+           *       "plugin_version": "1.2.0",
+           *       "name": "New API 研发",
+           *       "conversion": "opengent",
+           *       "upstream_provider": "",
+           *       "upstream_base_url": "",
+           *       "backend_version": "",
+           *       "inference_base_url": "https://newapi.example.com",
+           *       "inference_key_last4": "Qx7a",
+           *       "management_base_url": "https://newapi.example.com",
+           *       "management_key_last4": "k2Lm",
+           *       "external_scope_ref": "42",
+           *       "management_scope": "self",
+           *       "management_identity": "42",
+           *       "management_result": "ok",
+           *       "management_checked_at": "2026-10-25T08:00:00Z",
+           *       "status": "active",
+           *       "allowed_project_ids": [],
+           *       "model_sync": "off",
+           *       "auto_disable_missing": false,
+           *       "disable_on_empty_list": false,
+           *       "notify_email": false,
+           *       "created_at": "2026-10-25T07:00:00Z",
+           *       "updated_at": "2026-10-25T07:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayProvider"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
       503: components["responses"]["Error"];
     };
   };
@@ -20861,6 +21141,10 @@ export interface operations {
         from?: string;
         /** @description 结束日期（UTC，含），默认今天；不能晚于今天 */
         to?: string;
+        /** @description 只看该后端请求 ID 的请求明细（New API 日志的 request_id，即尝试记录的 backend_trace_id） */
+        request_id?: string;
+        /** @description 只看该推理令牌名称的请求明细（New API） */
+        token_name?: string;
       };
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
@@ -20974,6 +21258,65 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["ModelGatewayExternalPricing"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayProviderExternalRoutes: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 后端的分组与模型 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "checked_at": "2026-10-25T08:00:00Z",
+           *       "routes": {
+           *         "source": "backend_reported",
+           *         "observed_at": "2026-10-25T08:00:00Z",
+           *         "backend_version": "v1.0.0-rc.44",
+           *         "groups": [
+           *           {
+           *             "name": "auto",
+           *             "auto": true
+           *           },
+           *           {
+           *             "name": "default",
+           *             "ratio": "1"
+           *           },
+           *           {
+           *             "name": "vip",
+           *             "ratio": "1.5"
+           *           }
+           *         ],
+           *         "models": [
+           *           "gpt-5",
+           *           "claude-sonnet-5"
+           *         ]
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayExternalRoutes"];
         };
       };
       401: components["responses"]["Error"];
