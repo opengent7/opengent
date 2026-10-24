@@ -18,6 +18,8 @@
 #                                 （/p/）完成一个真实回合，再由租户管理员用同一供应商配置建自有连接、API Key 账户、模型目录与路由组并发布、
 #                                 开启租户策略 instance_model_gateway，新实例的回合经模型网关（/m/）；随后在 PostgreSQL 中检查
 #                                 llm_usage_events 两条路径的记录，并确认提示词与回答的标记不出现在数据库与 server / gateway 日志中（M6 L）
+#                                 Docker 目标的凭据代换端点发布在宿主机默认网桥的网关地址上（设置 E2E_RUNTIME_IMAGE 时总是如此）；
+#                                 与 E2E_NODE_EXTERNAL 一起使用时必须设置 E2E_K8S_PLATFORM_HOST
 #   E2E_RUNTIME_FEATURES=LIST     登记 Runtime 时声明的能力（逗号分隔），例如 trusted_issuer（M5 R9）
 #   E2E_OGCTL=PATH                使用预先编译的 ogctl（主机上没有 Go 时）
 #   E2E_ACCEPT=1                  与 E2E_RUNTIME_IMAGE 一起使用：测试主机验收（M1b E2），在真实镜像的实例中检查出站
@@ -112,6 +114,23 @@ fi
 if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = docker ]; then
   echo "E2E_M2 requires E2E_TARGET=k8s, ssh or opensandbox." >&2
   exit 1
+fi
+# 凭据代换端点（Gateway 8446，D-057）：/p/ 与 /m/ 都经它。Docker 机器的出站代理在自己的网桥上，访问不到 Compose 网络与
+# 宿主机回环，端点发布在宿主机默认网桥的网关地址上（同对象存储）；外部节点（E2E_NODE_EXTERNAL）访问不到这个地址。
+CREDENTIAL_HOST=
+if [ "$TARGET" = docker ] && [ -z "$PLATFORM_HOST" ] && [ -n "${E2E_RUNTIME_IMAGE:-}" ]; then
+  if [ "${E2E_NODE_EXTERNAL:-}" = 1 ]; then
+    if [ "${E2E_MODEL_GATEWAY:-}" = 1 ]; then
+      echo "E2E_MODEL_GATEWAY with E2E_NODE_EXTERNAL needs E2E_K8S_PLATFORM_HOST (a platform address the external node's instances can reach for the credential endpoint)." >&2
+      exit 1
+    fi
+  else
+    CREDENTIAL_HOST=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+    if [ -z "$CREDENTIAL_HOST" ] && [ "${E2E_MODEL_GATEWAY:-}" = 1 ]; then
+      echo "E2E_MODEL_GATEWAY on the Docker target needs the gateway address of Docker's default bridge network (docker network inspect bridge)." >&2
+      exit 1
+    fi
+  fi
 fi
 SUBNET_PREFIX=${E2E_SUBNET_PREFIX:-172.30.42}
 IMAGE_TAG=${E2E_IMAGE_TAG:-local}
@@ -216,6 +235,11 @@ cp deploy/compose/.env.example "$ENV_FILE"
   else
     echo "OPENGENT_ENROLL_PUBLIC_ADDR=127.0.0.1:${E2E_ENROLL_PORT:-8443}"
     echo "OPENGENT_HUB_PUBLIC_ADDR=127.0.0.1:${E2E_HUB_PORT:-8444}"
+    if [ -n "$CREDENTIAL_HOST" ]; then
+      # 真实 Runtime 的回合经代换端点（见上）；T3 替身的检查不调用模型，保持直接注入。
+      echo "OPENGENT_CREDENTIAL_PUBLIC_ADDR=$CREDENTIAL_HOST:${E2E_CREDENTIAL_PORT:-8446}"
+      echo "OPENGENT_CREDENTIAL_BIND=$CREDENTIAL_HOST"
+    fi
   fi
   if [ "${E2E_M2:-}" = 1 ] || [ "${E2E_OBJECTSTORE:-}" = 1 ]; then
     # 快照经预签名 URL 在实例中直接上传 / 下载：对象存储使用 Compose 网络中的固定地址（K8s 集群可直接访问）。

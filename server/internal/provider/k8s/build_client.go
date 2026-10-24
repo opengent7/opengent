@@ -29,7 +29,18 @@ type BuildClient struct {
 }
 
 // Start 确保构建命名空间、应用 ImageBuild（幂等），再写入构建 Secret（属主为 ImageBuild，删除 ImageBuild 时级联删除）。
+// 先核对构建命名空间中的权限（有 Clientset 时）：没有时返回 ErrBuildsNotEnabled，并且不创建构建命名空间——Chart 以
+// builds.enabled=true 升级时会创建它，预先存在的、没有 Helm 归属标签的命名空间会让升级失败。
 func (b *BuildClient) Start(ctx context.Context, ib *v1alpha1.ImageBuild, in BuildInputs) error {
+	if b.Clientset != nil {
+		missing, err := missingBuildAccess(ctx, b.Clientset.AuthorizationV1().SelfSubjectAccessReviews(), tunnelBuildAccess)
+		if err != nil {
+			return err
+		}
+		if missing != "" {
+			return fmt.Errorf("%w (%s): %s", ErrBuildsNotEnabled, missing, BuildsEnableHint)
+		}
+	}
 	if err := EnsureBuildNamespace(ctx, b.Client); err != nil {
 		return err
 	}

@@ -131,10 +131,13 @@ t3code-sdk: ## 把 sdk/typescript 的构建产物同步到 t3code/packages/openg
 
 RUNTIME_IMAGE ?= opengent/runtime:$(VERSION)
 RUNTIME_ARCH ?= $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null || echo amd64)
+# 额外的 docker build 参数，例如本机需要代理才能下载 code-server / npm 包时：
+#   RUNTIME_BUILD_ARGS='--build-arg HTTPS_PROXY=http://host.docker.internal:6152'
+RUNTIME_BUILD_ARGS ?=
 runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + code-server + og-init + runtime-agent）
 	@mkdir -p runtime/.build/t3-archive
 	@for c in og-init runtime-agent; do (cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$(RUNTIME_ARCH) go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o ../runtime/.build/$$c ./cmd/$$c) || exit 1; done
-	docker build -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
+	docker build $(RUNTIME_BUILD_ARGS) -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
 
 RUNTIME_REGISTRY ?= localhost:$(or $(OPENGENT_REGISTRY_PORT),5000)
 runtime-image-push: runtime-image ## 构建 Runtime 镜像并推送到本地仓库，输出固定 digest 的引用（用于登记 Runtime 版本）

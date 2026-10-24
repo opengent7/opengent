@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -81,6 +82,34 @@ type OperatorEntrypoint struct {
 	TrivyImage string
 	// BuildJavaDB 为真时 K8s 构建也下载 Java 索引库（每次构建下载，约数百 MB）；默认不下载，跳过 jar / war。
 	BuildJavaDB bool
+	// Builds 决定本集群是否作为自定义镜像构建机（OPENGENT_OPERATOR_BUILDS_ENABLED，Chart 按 builds.enabled 设置）。
+	Builds OperatorBuilds
+}
+
+// OperatorBuilds 是 Operator 的自定义镜像构建开关（CI7a）。
+type OperatorBuilds string
+
+const (
+	// OperatorBuildsAuto 即未设置：集群具备 ImageBuild CRD、构建命名空间及其中的权限时调和构建。用于模式 B 的隧道组件
+	// （权限随 RBAC 清单下发）与不设置该变量的旧版 Chart。
+	OperatorBuildsAuto OperatorBuilds = ""
+	// OperatorBuildsOn 对应 Chart builds.enabled=true。条件未满足时记录告警并定期重新检查，不影响实例调和。
+	OperatorBuildsOn OperatorBuilds = "on"
+	// OperatorBuildsOff 对应 Chart 默认（builds.enabled=false）。不调和、不受理构建：没有构建命名空间与其中的权限，
+	// 即使集群装有 ImageBuild CRD 也不能监视它。
+	OperatorBuildsOff OperatorBuilds = "off"
+)
+
+// ParseOperatorBuilds 解析 OPENGENT_OPERATOR_BUILDS_ENABLED：1 / true / on 开启，0 / false / off 关闭，其他（含未设置）自动。
+func ParseOperatorBuilds(v string) OperatorBuilds {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return OperatorBuildsOn
+	case "0", "false", "no", "off":
+		return OperatorBuildsOff
+	default:
+		return OperatorBuildsAuto
+	}
 }
 
 // LoadOperatorEnv 读取 Operator 的环境配置。
@@ -103,6 +132,7 @@ func LoadOperatorEnv() OperatorEntrypoint {
 		BuildKitImage:  envValue("OPENGENT_OPERATOR_BUILDKIT_IMAGE", ""),
 		TrivyImage:     envValue("OPENGENT_OPERATOR_TRIVY_IMAGE", ""),
 		BuildJavaDB:    envValue("OPENGENT_OPERATOR_BUILD_JAVA_DB", "") == "1",
+		Builds:         ParseOperatorBuilds(envValue("OPENGENT_OPERATOR_BUILDS_ENABLED", "")),
 	}
 }
 

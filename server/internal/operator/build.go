@@ -164,7 +164,7 @@ func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild
 	if a.builds == nil {
 		a.sendBuildStatus(&tunnelv1.ImageBuildStatus{
 			BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: domain.BuildFailed,
-			ErrorCode: domain.BuildErrPrepareFailed, Message: "this cluster is not configured as a build machine",
+			ErrorCode: domain.BuildErrPrepareFailed, Message: k8s.ErrBuildsNotEnabled.Error() + " (the Operator runs with builds.enabled=false): " + k8s.BuildsEnableHint,
 		})
 		return
 	}
@@ -314,7 +314,7 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, log
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if errors.Is(err, k8s.ErrNoBuildCRD) {
+		if errors.Is(err, k8s.ErrNoBuildCRD) || errors.Is(err, k8s.ErrBuildsNotEnabled) {
 			return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "%v", err)
 		}
 		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "create the build: %s", imagebuild.Redact(err.Error(), m.GetPushToken(), m.GetBaseAuth().GetToken()))

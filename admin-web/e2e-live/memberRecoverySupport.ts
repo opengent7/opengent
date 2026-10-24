@@ -458,14 +458,22 @@ export async function pickModel(page: Page, provider: ModelProvider) {
   const slug = provider.models[0]!;
   // Match the configured slug, never an upstream default such as GPT-6-Astra.
   const slugLabel = new RegExp(slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-  const configured = page.getByRole("button", { name: slugLabel }).first();
-  if (await configured.isVisible()) return;
-  await page
-    .getByRole("button", { name: /GPT|Claude|model|模型|glm/i })
-    .first()
-    .click();
-  await page.getByText(slugLabel).last().click();
-  await expect(configured).toBeVisible();
+  // The composer's picker trigger; its label is the selected model's display name. The platform
+  // writes provider models as T3 custom models whose display name is the slug.
+  const trigger = page.locator('[data-chat-provider-model-picker="true"]').first();
+  await expect(trigger).toBeVisible();
+  if (slugLabel.test(await trigger.innerText())) return;
+  await trigger.click();
+  // The picker lists one provider instance at a time (favorites or the active instance, often
+  // Codex) in a virtualized list, so a Claude Code-only model such as glm-5.3-flash is not
+  // rendered until its instance is chosen. The search box spans every instance.
+  const search = page.getByPlaceholder("Search models...");
+  await expect(search).toBeVisible();
+  await search.fill(slug);
+  const option = page.getByRole("option").filter({ hasText: slugLabel }).first();
+  await expect(option, `model ${slug} must be listed by the picker`).toBeVisible();
+  await option.click();
+  await expect(trigger).toContainText(slugLabel);
 }
 
 export async function send(page: Page, text: string) {
