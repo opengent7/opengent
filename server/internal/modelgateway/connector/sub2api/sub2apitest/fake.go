@@ -64,6 +64,8 @@ type Failure struct {
 	StallAfterFirstEvent bool
 	// StallBeforeHeaders 表示不回任何字节，直到客户端断开（期限测试）。
 	StallBeforeHeaders bool
+	// Path 不为空时失败只作用于这个推理路径（如 "/v1/messages"），其他路径照常回答。
+	Path string
 }
 
 // KeyDisabled 是推理 Key 被停用时的 401（api_key_auth.go）。
@@ -94,6 +96,12 @@ func NoAvailableAccounts() Failure {
 // UpstreamRateLimited 是 Sub2API 的上游账户全部被限流时的 429（mapUpstreamError）。
 func UpstreamRateLimited(retryAfter string) Failure {
 	return Failure{Status: http.StatusTooManyRequests, Type: "rate_limit_error", RetryAfter: retryAfter}
+}
+
+// MessagesDispatchDisabled 是 openai 平台分组未打开 allow_messages_dispatch 时 /v1/messages 的 403 permission_error
+// （2026-10-25 真实上游验收）；Chat 与 Responses 照常回答。
+func MessagesDispatchDisabled() Failure {
+	return Failure{Status: http.StatusForbidden, Type: "permission_error", Path: "/v1/messages"}
 }
 
 // UpstreamFailed 是 Sub2API 的上游 401 / 403 / 5xx 切换耗尽后的 502（mapUpstreamError）。
@@ -517,6 +525,9 @@ func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model strin
 		return
 	}
 	f, failing := s.failure(model)
+	if failing && f.Path != "" && f.Path != path {
+		f, failing = Failure{}, false
+	}
 	if failing && f.StallBeforeHeaders {
 		<-r.Context().Done()
 		return

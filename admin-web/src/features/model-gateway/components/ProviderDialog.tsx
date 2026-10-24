@@ -370,7 +370,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                   )}
                 </FieldDescription>
               </Field>
-              <ConnectorCompatNotice pluginKey={pluginKey} />
+              <ConnectorCompatNotice tenant={tenant} pluginKey={pluginKey} />
               <Field data-invalid={Boolean(errors.name)}>
                 <FieldLabel htmlFor="mgw-name">
                   {t("modelGateway:providers.fields.name")}

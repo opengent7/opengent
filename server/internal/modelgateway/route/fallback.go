@@ -31,7 +31,8 @@ type Outcome struct {
 }
 
 // Dispatch 按 cs 的顺序（Order 的结果）尝试候选，最多 budget 次（≤ 0 时为 1）：成功时结束冷却并返回；失败而还没有写出
-// 任何字节、错误类别可切换（凭据被拒、限流、上游 5xx、不可达）时让该账户冷却并换下一个；已经写出字节、请求不合法、
+// 任何字节、错误类别可切换（凭据被拒、限流、上游 5xx、不可达）时让该账户冷却（有协议范围的候选的 403 只冷却该协议，
+// 见 Candidate.ProtocolScope）并换下一个；已经写出字节、请求不合法、
 // 客户端中止或流中断时立即返回，不再切换（不重放）。同时请求数已满或每分钟请求数已满的账户先让位给后面马上可发的候选；
 // 排队被拒只换下一个，不冷却、不计入尝试次数。
 func (s *State) Dispatch(ctx context.Context, cs []Candidate, budget int, try TryFunc) Outcome {
@@ -75,10 +76,11 @@ func (s *State) Dispatch(ctx context.Context, cs []Candidate, budget int, try Tr
 		}
 		var e *modelgateway.Error
 		var retry time.Duration
+		status := 0
 		if errors.As(err, &e) {
-			retry = e.RetryAfter
+			retry, status = e.RetryAfter, e.StatusCode
 		}
-		s.Failed(c, class, retry)
+		s.failedStatus(c, class, status, retry)
 	}
 	return out
 }

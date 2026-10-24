@@ -413,6 +413,13 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		// a continuation is only understood by the upstream that stored the response: same protocol, no translation
 		return up == proto || (!continuation && translate.Supported(proto, up))
 	})
+	for i := range cands {
+		// an external backend may refuse one protocol and serve the others with the same key (Sub2API's
+		// allow_messages_dispatch): its 403 rests the connection on the protocol it received only (item 194)
+		if plugin := g.Plugins[cands[i].PluginKey]; plugin.Manifest().Kind == modelgateway.KindExternalConnector {
+			cands[i].ProtocolScope, _ = candidateProtocol(plugin, cands[i].Conversion, proto, cands[i].Protocol)
+		}
+	}
 	if continuation && len(cands) == 0 {
 		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeContinuationRevoked, continuationRevokedMessage)
 		return

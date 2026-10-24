@@ -129,7 +129,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
           </Button>
         </div>
       </div>
-      <ConnectorCompatNotice pluginKey={p.plugin_key} />
+      <ConnectorCompatNotice tenant={tenant} pluginKey={p.plugin_key} />
       <ProviderInfo tenant={tenant} provider={p} />
       {external ? <KeyRotationCard tenant={tenant} provider={p} /> : null}
       <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />

@@ -30,6 +30,10 @@
     {
       "code": "optional_deployment",
       "summary": "Sub2API is deployed only when the operator enables it (Compose profile sub2api / Helm sub2api.enabled)."
+    },
+    {
+      "code": "messages_dispatch_disabled",
+      "summary": "OpenAI-platform groups refuse /v1/messages unless allow_messages_dispatch is on (off by default): with conversion=backend a Messages client gets 403 permission_error. Turn it on when Messages clients use such a group; until then OpenGent rests the connection for Messages clients only (30 minutes), Chat and Responses keep working."
     }
   ],
   "verified_at": "2026-10-25"

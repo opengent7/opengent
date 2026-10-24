@@ -112,7 +112,7 @@ func TestModelGatewayManagementReads(t *testing.T) {
 		caps[m["capability"].(string)] = m
 	}
 	// the dedicated-tier capabilities are implemented (PR E.5) but the connection has no dedicated scope
-	if r.str("plugin_version") != "1.2.0" || len(caps) != 12 || caps["quota.read"]["status"] != "supported" || caps["quota.read"]["tier"] != "inference" ||
+	if r.str("plugin_version") != "1.2.1" || len(caps) != 12 || caps["quota.read"]["status"] != "supported" || caps["quota.read"]["tier"] != "inference" ||
 		caps["usage.read"]["status"] != "supported" || caps["pricing.read"]["status"] != "supported" ||
 		caps["accounts.read"]["reason"] != "tier_unavailable" || caps["accounts.read"]["tier"] != "dedicated" ||
 		caps["routes.write"]["reason"] != "not_verified" ||

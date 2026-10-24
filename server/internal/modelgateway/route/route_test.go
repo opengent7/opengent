@@ -463,3 +463,94 @@ func TestDispatchGivesWayAndTurnsAwayBusy(t *testing.T) {
 		t.Fatal("waiting is not failing: no rest")
 	}
 }
+
+// TestProtocolScopedRefusal（确认事项 194）：外部 connector 的候选带协议范围时，403 只冷却"成员 × 所收协议"——Messages 上的
+// 403 不阻断同一成员上的 Chat / Responses；401 与没有状态码的凭据被拒冷却整个成员；冷却 30 分钟后结束；自有供应商的候选
+// （没有协议范围）403 照旧冷却整个账户。
+func TestProtocolScopedRefusal(t *testing.T) {
+	external := func(p wire.Protocol) Candidate {
+		cs := Candidates([]Member{{ProviderID: "mgw_s2a", PluginKey: "sub2api", Protocol: wire.Chat, ConnectionCredential: true}}, nil)
+		cs[0].ProtocolScope = p
+		return cs[0]
+	}
+	msgs, chat, resp := external(wire.Anthropic), external(wire.Chat), external(wire.Responses)
+	forbidden := modelgateway.NewError(modelgateway.ErrorAuth, http.StatusForbidden, nil)
+	unauthorized := modelgateway.NewError(modelgateway.ErrorAuth, http.StatusUnauthorized, nil)
+	refuse := func(s *State, c Candidate, err error) {
+		t.Helper()
+		out := s.Dispatch(context.Background(), []Candidate{c}, 1, func(context.Context, Candidate) (bool, error) { return false, err })
+		if modelgateway.Classify(out.Err) != modelgateway.ErrorAuth || out.Tried != 1 {
+			t.Fatalf("dispatch %+v", out)
+		}
+	}
+	resting := func(s *State) string {
+		var out []string
+		for _, c := range []Candidate{msgs, chat, resp} {
+			if _, ok := s.RestOf(c); ok {
+				out = append(out, string(c.ProtocolScope))
+			}
+		}
+		return strings.Join(out, ",")
+	}
+
+	reg, clk := newTestRegistry()
+	s := reg.Tenant("tnt_a")
+	refuse(s, msgs, forbidden)
+	if got := resting(s); got != string(wire.Anthropic) {
+		t.Fatalf("403 on messages rests %q", got)
+	}
+	if r, _ := s.RestOf(msgs); r.Protocol != wire.Anthropic || r.By != "auth" || r.Until.Sub(clk.Now()) != authRest {
+		t.Fatalf("rest %+v", r)
+	}
+	// a Messages request tries the next member first (the refused one stays a last resort); a Chat request does not
+	other := Candidates(testMembers(), nil)[2]
+	other.Priority = 1
+	if got := s.Order(StrategyOrder, "rev", []Candidate{msgs, other}, ""); got[0].ProviderID != "mgw_b" {
+		t.Fatalf("messages order %+v", got)
+	}
+	if got := s.Order(StrategyOrder, "rev", []Candidate{chat, other}, ""); got[0].ProviderID != "mgw_s2a" {
+		t.Fatalf("chat order %+v", got)
+	}
+	// Chat answering says nothing about Messages: its rest stays
+	s.Served(chat)
+	if got := resting(s); got != string(wire.Anthropic) {
+		t.Fatalf("after chat served: %q", got)
+	}
+	clk.advance(authRest)
+	if got := resting(s); got != "" {
+		t.Fatalf("rest must end: %q", got)
+	}
+	// a Messages answer ends its own rest
+	refuse(s, msgs, forbidden)
+	s.Served(msgs)
+	if got := resting(s); got != "" {
+		t.Fatalf("served must end the scoped rest: %q", got)
+	}
+
+	// 401 is the credential: the whole member rests, whatever the protocol
+	refuse(s, chat, unauthorized)
+	if got := resting(s); got != "anthropic,chat,responses" {
+		t.Fatalf("401 rests %q", got)
+	}
+	if r, _ := s.RestOf(resp); r.Protocol != "" {
+		t.Fatalf("whole-member rest %+v", r)
+	}
+	clk.advance(authRest)
+	if got := resting(s); got != "" {
+		t.Fatalf("401 rest must end: %q", got)
+	}
+	// a refusal without a status (the credential gone before the call) rests the whole member too
+	refuse(s, msgs, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil))
+	if got := resting(s); got != "anthropic,chat,responses" {
+		t.Fatalf("statusless refusal rests %q", got)
+	}
+
+	// a native account has no protocol scope: 403 rests the whole account, as before
+	reg, _ = newTestRegistry()
+	s = reg.Tenant("tnt_a")
+	cs := Candidates(testMembers(), nil)
+	refuse(s, cs[0], forbidden)
+	if r, ok := s.RestOf(cs[0]); !ok || r.Protocol != "" {
+		t.Fatalf("native 403 rest %+v %v", r, ok)
+	}
+}

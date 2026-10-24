@@ -2,18 +2,21 @@
 // 与 fallback.go（restLast、restingUntil、restOf、fallbackCooldown）@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
 // OpenGent 改动：冷却状态从包级 routed / restingUntil 移到租户 State；时间来自注入的时钟；失败原因只取插件的错误类别
 // （modelgateway.ErrorClass）与 Retry-After，去掉 creditWords / quotaWords / resetsWhen 等读取错误正文的正则、订阅窗口
-// （allowance）、验证链接与 OpenRouter 共享池判断；认证失败的账户冷却 30 分钟（停用故障凭据而不是反复重试，plan §4.4）；
+// （allowance）、验证链接与 OpenRouter 共享池判断；认证失败的账户冷却 30 分钟（停用故障凭据而不是反复重试，plan §4.4），
+// 外部 connector 的 403 只冷却该账户在所收协议上的请求（Candidate.ProtocolScope，确认事项 194）；
 // 只保留 order（按 priority，同一成员内按账户顺序）与 weighted 两种排序，smart / rotate / least-used / pace 是 P1。
 
 package route
 
 import (
 	"cmp"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
 // 候选失败后的冷却时长。
@@ -39,23 +42,38 @@ type Rest struct {
 	// By 为 retry-after（上游的 Retry-After）、cooldown（首次）、backoff（连续失败加倍）或 auth（凭据被拒）。
 	By       string
 	Failures int
+	// Protocol 不为空时冷却只作用于账户收到这个协议的请求（外部 connector 的 403，见 Candidate.ProtocolScope）；为空时作用于
+	// 整个账户。
+	Protocol wire.Protocol
 }
 
 type rests struct {
 	mu       sync.Mutex
-	m        map[string]Rest // 账户 → 冷却
+	m        map[string]Rest // 账户（或"账户 × 协议"，见 scopedKey）→ 冷却
 	failures map[string]int  // 账户 → 上次成功以来的失败次数
 }
 
+// scopedKey is the rest key of who's requests on protocol p alone.
+func scopedKey(who string, p wire.Protocol) string { return who + "\x00" + string(p) }
+
 // Failed 记录候选的一次可切换失败（首字节之前），让它的账户冷却：限流按 Retry-After（没有时一分钟，紧接着再被限流时加倍，
 // 最长 30 分钟）并沉到同一成员的末尾；凭据被拒冷却 30 分钟；其他失败一分钟起指数退避，最长 10 分钟。不可切换的错误
-// （请求不合法、客户端中止、流中断）不冷却。
+// （请求不合法、客户端中止、流中断）不冷却。不知道上游状态码，凭据被拒按整个账户冷却；Dispatch 用 failedStatus。
 func (s *State) Failed(c Candidate, class modelgateway.ErrorClass, retryAfter time.Duration) Rest {
+	return s.failedStatus(c, class, 0, retryAfter)
+}
+
+// failedStatus is Failed knowing the upstream's status code: a 403 refusal of a candidate with a protocol scope
+// (an external connector) rests the account on that protocol only — the backend may refuse one protocol (Sub2API's
+// messages dispatch) and serve the others with the same key, and the error body that would tell the two apart is
+// never read. 401 and a refusal without a status code (the credential gone before the call) rest the whole account.
+func (s *State) failedStatus(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration) Rest {
 	if !class.Retryable() {
 		return Rest{}
 	}
 	now := s.now()
 	who := c.Who()
+	key := who
 	s.rests.mu.Lock()
 	defer s.rests.mu.Unlock()
 	if s.rests.m == nil {
@@ -66,6 +84,9 @@ func (s *State) Failed(c Candidate, class modelgateway.ErrorClass, retryAfter ti
 	switch class {
 	case modelgateway.ErrorAuth:
 		d, r.By = authRest, "auth"
+		if status == http.StatusForbidden && c.ProtocolScope != "" {
+			key, r.Protocol = scopedKey(who, c.ProtocolScope), c.ProtocolScope
+		}
 	case modelgateway.ErrorRateLimited:
 		n := 1
 		if prev, ok := s.rests.m[who]; ok && prev.Why == modelgateway.ErrorRateLimited {
@@ -93,27 +114,36 @@ func (s *State) Failed(c Candidate, class modelgateway.ErrorClass, retryAfter ti
 		}
 	}
 	r.Until = now.Add(d)
-	s.rests.m[who] = r
+	s.rests.m[key] = r
 	return r
 }
 
-// Served 记录候选成功回答：结束其账户的冷却并清零连续失败次数。
+// Served 记录候选成功回答：结束其账户的冷却（与它在本次协议上的冷却）并清零连续失败次数。账户在其他协议上的冷却保留：
+// 一个协议的成功不说明另一个协议已被允许。
 func (s *State) Served(c Candidate) {
 	s.rests.mu.Lock()
 	defer s.rests.mu.Unlock()
 	delete(s.rests.m, c.Who())
+	if c.ProtocolScope != "" {
+		delete(s.rests.m, scopedKey(c.Who(), c.ProtocolScope))
+	}
 	delete(s.rests.failures, c.Who())
 }
 
-// RestOf 返回候选的账户当前的冷却（没有冷却时 false）。
+// RestOf 返回候选当前的冷却（没有冷却时 false）：整个账户的冷却，或候选有协议范围时该账户在这个协议上的冷却。
 func (s *State) RestOf(c Candidate) (Rest, bool) {
 	s.rests.mu.Lock()
 	defer s.rests.mu.Unlock()
-	r, ok := s.rests.m[c.Who()]
-	if !ok || !s.now().Before(r.Until) {
-		return Rest{}, false
+	now := s.now()
+	if r, ok := s.rests.m[c.Who()]; ok && now.Before(r.Until) {
+		return r, true
 	}
-	return r, true
+	if c.ProtocolScope != "" {
+		if r, ok := s.rests.m[scopedKey(c.Who(), c.ProtocolScope)]; ok && now.Before(r.Until) {
+			return r, true
+		}
+	}
+	return Rest{}, false
 }
 
 // Order 返回本次请求尝试候选的顺序（不修改 cs）：

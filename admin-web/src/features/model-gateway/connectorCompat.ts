@@ -20,8 +20,8 @@ export type ConnectorCompat = {
 
 /**
  * 静态兼容表，与服务端 connector 的锁定版本一致（docs/runtime/arch-model-gateway.md"外部 connector 与发布状态"）。
- * 已知情况（后端在上游出错时把上游错误文本写入自己的日志）的文案在 i18n `compat.known.<key>`。
- * 服务端尚无 connector 目录接口（plan §8），升级 connector 时同步修改这里。
+ * 兼容提示（ConnectorCompatNotice）的锁定版本与已知情况读插件目录（`GET /model-gateway/plugins` 的 `compatibility`），这里的
+ * version 只在目录读不到时显示；管理级别仍以这里为准，升级 connector 时同步修改。
  */
 export const CONNECTOR_COMPAT: Record<ExternalPluginKey, ConnectorCompat> = {
   cliproxyapi: { version: "v8.0.36", selfTier: false, dedicatedTier: true },

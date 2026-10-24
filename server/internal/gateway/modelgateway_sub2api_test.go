@@ -2,11 +2,14 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api"
@@ -14,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 )
 
 const (
@@ -208,4 +212,101 @@ func TestModelGatewayMixedGroupSub2APIStreamFailureDoesNotSwitch(t *testing.T) {
 		}
 		assertNoLeak(t, e, ev)
 	}
+}
+
+// TestModelGatewaySub2APIForbiddenScopedToProtocol（确认事项 194）：Sub2API openai 平台分组未打开 allow_messages_dispatch，
+// conversion=backend 时 /v1/messages 回 403 permission_error。Messages 客户端切换到自有成员，冷却只作用于"Sub2API 成员 ×
+// Messages"：同一成员上的 Chat / Responses 客户端照常由 Sub2API 回答，之后的 Messages 请求先走自有成员；30 分钟后
+// Messages 重新先试 Sub2API。401（推理 Key 停用）仍冷却整个成员。尝试与账本的错误分类不变（upstream_http）。
+func TestModelGatewaySub2APIForbiddenScopedToProtocol(t *testing.T) {
+	const respPrompt = `{"model":"claude-slug","input":"SECRET_PROMPT"}`
+	e, fake, seen, attempts, sink := newS2AEnv(t, wire.Anthropic, true, false)
+	e.proxy.ModelGateway.Routes.(*s2aRoutes).conversion = domain.GatewayConversionBackend
+	clk := clocktest.New(time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC))
+	e.proxy.ModelGateway.Registry = route.NewRegistry(route.Options{Clock: clk})
+	fake.Fail(s2aModel, sub2apitest.MessagesDispatchDisabled())
+
+	paths := func() []string {
+		var out []string
+		for _, r := range fake.Requests() {
+			out = append(out, r.Path)
+		}
+		fake.Reset()
+		return out
+	}
+	native := func(want bool) {
+		t.Helper()
+		select {
+		case s := <-seen:
+			if !want {
+				t.Fatalf("native member tried: %+v", s)
+			}
+		default:
+			if want {
+				t.Fatal("native member not tried")
+			}
+		}
+	}
+	n := 0
+	post := func(path, body, provider string) {
+		t.Helper()
+		// a new conversation each time: session affinity would otherwise keep it on the member that answered last
+		n++
+		body = strings.Replace(body, "SECRET_PROMPT", fmt.Sprintf("SECRET_PROMPT %d", n), 1)
+		if status, raw := mgPost(t, e, path, body); status != http.StatusOK || !strings.Contains(raw, "SECRET_ANSWER_TEXT") {
+			t.Fatalf("%s: status %d: %s", path, status, raw)
+		}
+		if ev := nextEvent(t, sink); ev.ProviderID != provider || ev.Status != "succeeded" {
+			t.Fatalf("%s: event %+v", path, ev)
+		}
+	}
+
+	// Messages: Sub2API 403, switched to the native member; the attempt is recorded as before
+	post("/m/anthropic/v1/messages", mgPrompt, "mgw_1")
+	native(true)
+	if got := paths(); len(got) != 1 || got[0] != "/v1/messages" {
+		t.Fatalf("Sub2API saw %v", got)
+	}
+	if _, finished := attempts.snapshot(); len(finished) == 0 || finished[0].ErrorClass != domain.LLMErrorUpstreamHTTP ||
+		finished[0].StatusCode != http.StatusForbidden || finished[0].Wrote {
+		t.Fatalf("attempt results %+v", finished)
+	}
+	// Chat and Responses on the same member are not blocked
+	post("/m/chat/v1/chat/completions", conversionChatPrompt, "mgw_s2a")
+	post("/m/responses/v1/responses", respPrompt, "mgw_s2a")
+	native(false)
+	if got := paths(); len(got) != 2 || got[0] != "/v1/chat/completions" || got[1] != "/v1/responses" {
+		t.Fatalf("Sub2API saw %v", got)
+	}
+	// the next Messages request goes to the native member first
+	post("/m/anthropic/v1/messages", mgPrompt, "mgw_1")
+	native(true)
+	if got := paths(); len(got) != 0 {
+		t.Fatalf("Sub2API tried while resting on messages: %v", got)
+	}
+	// the rest ends after 30 minutes: Messages tries Sub2API first again
+	clk.Advance(30 * time.Minute)
+	post("/m/anthropic/v1/messages", mgPrompt, "mgw_1")
+	native(true)
+	if got := paths(); len(got) != 1 || got[0] != "/v1/messages" {
+		t.Fatalf("Sub2API not retried after the rest: %v", got)
+	}
+
+	// 401 is the credential: the whole member rests, Chat and Responses included
+	fake.Recover()
+	fake.Fail(s2aModel, sub2apitest.KeyDisabled())
+	post("/m/chat/v1/chat/completions", conversionChatPrompt, "mgw_1")
+	native(true)
+	if got := paths(); len(got) != 1 || got[0] != "/v1/chat/completions" {
+		t.Fatalf("Sub2API saw %v", got)
+	}
+	post("/m/responses/v1/responses", respPrompt, "mgw_1")
+	native(true)
+	clk.Advance(29 * time.Minute) // the Messages rest from before has ended; the member's has not
+	post("/m/anthropic/v1/messages", mgPrompt, "mgw_1")
+	native(true)
+	if got := paths(); len(got) != 0 {
+		t.Fatalf("Sub2API tried while the member rests: %v", got)
+	}
+	assertNoLeak(t, e)
 }

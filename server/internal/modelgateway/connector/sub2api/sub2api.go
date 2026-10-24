@@ -41,7 +41,7 @@ import (
 const PluginKey = "sub2api"
 
 // Version 是 connector 的版本。
-const Version = "1.2.0"
+const Version = "1.2.1"
 
 // BackendVersion 是已验证的 Sub2API 版本（plan §2.1：tag 0.2.16 = 01842576b3d5，镜像
 // weishaw/sub2api:0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c）。

@@ -16,6 +16,10 @@
     {
       "code": "upstream_error_text_logged",
       "summary": "On upstream 4xx/5xx errors CLIProxyAPI writes the upstream error text to its own stdout; no setting turns it off."
+    },
+    {
+      "code": "unknown_model_bad_request",
+      "summary": "A model CLIProxyAPI has not configured is answered 400 model_not_found (not 404 or 503): OpenGent treats it as a bad request and does not switch to another member. Keep the route member's backend model in CLIProxyAPI's model list."
     }
   ],
   "verified_at": "2026-10-25"
