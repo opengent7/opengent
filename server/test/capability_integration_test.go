@@ -353,6 +353,9 @@ func TestCapabilities(t *testing.T) {
 		return out
 	}
 	got := list()
+	if r := c.do(http.MethodGet, "/instances/"+inst+"/capabilities", nil, bearer(w.memberA), h); r.body["managed_only"] != false {
+		t.Fatalf("default policy: managed_only = %v", r.body["managed_only"])
+	}
 	if len(got) != 3 || got[tenantSkill]["enabled"] != true || got[plugin]["enabled"] != false || got[tenantMcp]["enabled"] != false ||
 		got[tenantSkill]["version"] != float64(1) {
 		t.Fatalf("instance capabilities: %v", got)
@@ -362,6 +365,9 @@ func TestCapabilities(t *testing.T) {
 		{"capability_type": "skill", "capability_id": tenantSkill, "enabled": false},
 	}}, bearer(w.memberA), h)
 	expect(t, r, http.StatusOK, "")
+	if r.body["managed_only"] != false {
+		t.Fatalf("set response must carry managed_only: %v", r.body)
+	}
 	got = list()
 	if got[plugin]["enabled"] != true || got[plugin]["member_set"] != true || got[tenantSkill]["enabled"] != false {
 		t.Fatalf("after toggles: %v", got)
@@ -517,6 +523,18 @@ func TestManagedOnlyCapabilities(t *testing.T) {
 	if caps := f.rt.lastConfig().Capabilities; caps == nil || caps.ManagedOnly {
 		t.Fatalf("default policy must allow personal capabilities: %+v", caps)
 	}
+	// 实例条目列表的 managed_only 与同步计划同一规则（t3code#52）：所有者可见；跨租户 404。
+	listManagedOnly := func(want bool) {
+		t.Helper()
+		r := c.do(http.MethodGet, "/instances/"+instanceID+"/capabilities", nil, bearer(w.memberA), h)
+		expect(t, r, http.StatusOK, "")
+		if got, ok := r.body["managed_only"].(bool); !ok || got != want {
+			t.Fatalf("instance capability list managed_only = %v, want %v", r.body["managed_only"], want)
+		}
+	}
+	listManagedOnly(false)
+	expect(t, c.do(http.MethodGet, "/instances/"+instanceID+"/capabilities", nil, bearer(w.memberB), tenantHeader(w.slugB)),
+		http.StatusNotFound, "NOT_FOUND")
 
 	removed := []string{"claude-code skill personal-review", "codex mcp personal-search", "claude-code plugin personal@community"}
 	f.rt.setUnmanagedCapabilities(removed)
@@ -531,6 +549,9 @@ func TestManagedOnlyCapabilities(t *testing.T) {
 	eventually(t, "managed-only policy delivered", func() bool {
 		return f.rt.pushes.Load() > pushes && f.rt.lastCapabilities().ManagedOnly
 	})
+	listManagedOnly(true)
+	expect(t, c.do(http.MethodGet, "/instances/"+instanceID+"/capabilities", nil, bearer(w.memberB), tenantHeader(w.slugB)),
+		http.StatusNotFound, "NOT_FOUND")
 	eventually(t, "unmanaged capability removal audited", func() bool {
 		return auditCount(t, "removeUnmanagedCapabilities", instanceID, "success") == 1
 	})
@@ -561,6 +582,7 @@ func TestManagedOnlyCapabilities(t *testing.T) {
 	eventually(t, "personal capabilities allowed again", func() bool {
 		return f.rt.pushes.Load() > pushes && !f.rt.lastCapabilities().ManagedOnly
 	})
+	listManagedOnly(false)
 	if count := auditCount(t, "removeUnmanagedCapabilities", instanceID, "success"); count != 1 {
 		t.Fatalf("empty removal results must not emit audits, got %d", count)
 	}
@@ -582,6 +604,11 @@ func TestManagedOnlyCapabilitiesAtStartup(t *testing.T) {
 	lp.waitState(t, instanceID, "running")
 	if caps := f.rt.lastConfig().Capabilities; caps == nil || !caps.ManagedOnly {
 		t.Fatalf("startup must enforce tenant managed-only policy: %+v", caps)
+	}
+	r = c.do(http.MethodGet, "/instances/"+instanceID+"/capabilities", nil, bearer(w.memberA), h)
+	expect(t, r, http.StatusOK, "")
+	if r.body["managed_only"] != true {
+		t.Fatalf("instance capability list must match the startup plan: managed_only = %v", r.body["managed_only"])
 	}
 	eventually(t, "startup capability removal audited", func() bool {
 		return auditCount(t, "removeUnmanagedCapabilities", instanceID, "success") == 1

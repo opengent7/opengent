@@ -31,9 +31,13 @@ class InstanceCapabilityList:
     """ 
         Attributes:
             items (list['InstanceCapability']):
+            managed_only (bool): 实例是否处于"仅托管条目"模式（PRD §9.8）：为 `true` 时每次同步移除成员自行添加的 Skill、MCP 与插件，只保留 `items` 中的平台条目。
+                与 Runtime Agent 同步计划的 `managed_only` 用同一规则计算（目前为租户安全策略 `allow_member_capabilities=false`），
+                成员客户端以它为准，不需要读取租户策略。
      """
 
     items: list['InstanceCapability']
+    managed_only: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -49,11 +53,14 @@ class InstanceCapabilityList:
 
 
 
+        managed_only = self.managed_only
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
             "items": items,
+            "managed_only": managed_only,
         })
 
         return field_dict
@@ -74,8 +81,11 @@ class InstanceCapabilityList:
             items.append(items_item)
 
 
+        managed_only = d.pop("managed_only")
+
         instance_capability_list = cls(
             items=items,
+            managed_only=managed_only,
         )
 
 

@@ -141,6 +141,10 @@ func InstanceModelSourceFor(p SecurityPolicy, deploymentEnabled, runtimeReady bo
 	}
 }
 
+// CapabilitiesManagedOnly 判定实例是否处于"仅托管条目"模式（PRD §9.8，M5 P2）：租户关闭 allow_member_capabilities 时为真。
+// Runtime Agent 同步计划的 managed_only 与实例条目列表的 managed_only 都用它计算，两者保持一致；目前没有项目或实例级覆盖。
+func (p SecurityPolicy) CapabilitiesManagedOnly() bool { return !p.AllowMemberCapabilities }
+
 // DefaultSecurityPolicy 是未设置时的策略：最低沙箱等级 standard，允许成员自行添加 Skill / MCP（§9.8 默认允许）。
 func DefaultSecurityPolicy() SecurityPolicy {
 	return SecurityPolicy{

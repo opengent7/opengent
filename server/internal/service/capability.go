@@ -604,19 +604,38 @@ func instanceCapabilities(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentI
 	return out, nil
 }
 
+// InstanceCapabilityList 是实例上的条目，以及实例是否只保留平台托管条目（与同步计划的 managed_only 同一规则）。
+type InstanceCapabilityList struct {
+	Items       []InstanceCapability
+	ManagedOnly bool
+}
+
+// instanceCapabilityList 计算实例的条目列表与仅托管标记。
+func instanceCapabilityList(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (InstanceCapabilityList, error) {
+	items, err := instanceCapabilities(ctx, q, inst)
+	if err != nil {
+		return InstanceCapabilityList{}, err
+	}
+	managedOnly, err := instanceManagedOnly(ctx, q, inst)
+	if err != nil {
+		return InstanceCapabilityList{}, err
+	}
+	return InstanceCapabilityList{Items: items, ManagedOnly: managedOnly}, nil
+}
+
 // ListInstance 返回实例可见的条目（实例所有者）。
-func (s *CapabilityService) ListInstance(ctx context.Context, instanceID string) ([]InstanceCapability, error) {
-	var out []InstanceCapability
+func (s *CapabilityService) ListInstance(ctx context.Context, instanceID string) (InstanceCapabilityList, error) {
+	var out InstanceCapabilityList
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 		inst, err := ownerOfInstance(ctx, q, a.tenantID, instanceID, a.p)
 		if err != nil {
 			return err
 		}
-		out, err = instanceCapabilities(ctx, q, inst)
+		out, err = instanceCapabilityList(ctx, q, inst)
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list instance capabilities: %w", err)
+		return InstanceCapabilityList{}, fmt.Errorf("list instance capabilities: %w", err)
 	}
 	return out, nil
 }
@@ -628,8 +647,8 @@ type InstanceToggle struct {
 }
 
 // SetInstance 设置实例上的条目开关（实例所有者；只能设置可见的条目）。
-func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, toggles []InstanceToggle) ([]InstanceCapability, error) {
-	var out []InstanceCapability
+func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, toggles []InstanceToggle) (InstanceCapabilityList, error) {
+	var out InstanceCapabilityList
 	err := s.withChange(ctx, instanceID, func(q *sqlc.Queries, a capAccess) error {
 		inst, err := ownerOfInstance(ctx, q, a.tenantID, instanceID, a.p)
 		if err != nil {
@@ -658,7 +677,7 @@ func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, 
 			}
 			params = append(params, map[string]any{"type": t.Type, "id": t.ID, "enabled": t.Enabled})
 		}
-		if out, err = instanceCapabilities(ctx, q, inst); err != nil {
+		if out, err = instanceCapabilityList(ctx, q, inst); err != nil {
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
@@ -666,7 +685,7 @@ func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, 
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("set instance capabilities: %w", err)
+		return InstanceCapabilityList{}, fmt.Errorf("set instance capabilities: %w", err)
 	}
 	return out, nil
 }
