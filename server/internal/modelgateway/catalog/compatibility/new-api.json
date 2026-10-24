@@ -27,6 +27,10 @@
     {
       "code": "upstream_error_text_logged",
       "summary": "On upstream errors New API writes the upstream error message and non-JSON error bodies to its own stdout; no setting turns it off. Prompts and replies are not written."
+    },
+    {
+      "code": "messages_stream_missing_stop",
+      "summary": "On an OpenAI channel whose upstream reports usage in a chunk with non-empty choices after finish_reason, New API's Chat-to-Messages stream conversion ends without message_stop: with conversion=backend a streaming Messages client's reply is recorded as a broken stream (upstream_stream, partial usage). Use conversion=opengent for Messages clients on such channels."
     }
   ],
   "verified_at": "2026-10-25"

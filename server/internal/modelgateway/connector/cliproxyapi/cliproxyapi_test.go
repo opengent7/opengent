@@ -127,7 +127,7 @@ func TestManifest(t *testing.T) {
 		}
 	}
 	// one global management key: every management capability is dedicated; pricing, reconciliation and routes are not offered
-	if m.Version != "1.3.0" || len(m.CapabilityTiers) != 5 || len(m.OptionalCapabilities) != 1 {
+	if m.Version != "1.3.1" || len(m.CapabilityTiers) != 5 || len(m.OptionalCapabilities) != 1 {
 		t.Fatalf("version %s tiers %v optional %v", m.Version, m.CapabilityTiers, m.OptionalCapabilities)
 	}
 	for c, tier := range m.CapabilityTiers {

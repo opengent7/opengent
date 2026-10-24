@@ -129,6 +129,10 @@ test.describe("model gateway administration", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "CLIProxyAPI" }).click();
+    // 兼容提示的已知情况来自插件目录的兼容性记录
+    await expect(dialog.getByTestId("connector-known-issues")).toContainText(
+      "CLIProxyAPI 没有配置的模型返回 400 model_not_found",
+    );
     await dialog.getByLabel("名称").fill("CLIProxy 备用");
     await dialog.getByLabel("推理地址").fill("https://cpa.example.com");
     await dialog.getByLabel("推理凭据").fill(INFERENCE_KEY);
@@ -228,6 +232,10 @@ test.describe("model gateway administration", () => {
     );
 
     await page.goto("./t/acme/config/model-gateway/mgw_s2a");
+    // 部署条件：Messages 客户端经 Sub2API openai 平台分组时需要 allow_messages_dispatch
+    await expect(page.getByTestId("connector-known-issues")).toContainText(
+      "allow_messages_dispatch",
+    );
     const card = page.getByTestId("external-usage-card");
     await expect(card.getByText("额度与用量（后端上报，不用于结算）")).toBeVisible();
     await expect(card.getByTestId("external-quota")).toContainText("37.5 美元");
@@ -529,7 +537,8 @@ test.describe("model gateway administration", () => {
     await expect(cpa.getByTestId("plugin-digest-cliproxyapi")).toHaveText(/^sha256:[0-9a-f]{64}$/);
     await expect(cpa.getByLabel("oauth: 不支持：锁定版本上未验证")).toBeVisible();
     await expect(cpa.getByLabel("inference: 不支持：本租户未启用")).toBeVisible();
-    await expect(cpa).toContainText(/外部服务会把上游错误文本写到它自己的日志/);
+    await expect(cpa).toContainText(/CLIProxyAPI 会把上游错误文本写到它自己的标准输出/);
+    await expect(cpa).toContainText(/没有配置的模型返回 400/);
 
     // 未启用时新建该插件的连接被拒绝，并提示先启用。
     await page.goto("./t/acme/config/model-gateway");

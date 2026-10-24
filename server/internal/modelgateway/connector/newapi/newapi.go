@@ -33,7 +33,7 @@ import (
 const PluginKey = "new-api"
 
 // Version 是 connector 的版本。
-const Version = "1.4.0"
+const Version = "1.4.1"
 
 // BackendVersion 是已验证的 New API 版本（plan §2.1：tag v1.0.0-rc.44 = 633b4c5b190d，镜像
 // calciumion/new-api:v1.0.0-rc.44@sha256:67bf271602177ff31bbb4b34f20d5f33003d3108514bd23412cff66498c05a84）。

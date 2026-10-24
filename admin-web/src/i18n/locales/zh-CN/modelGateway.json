@@ -486,7 +486,21 @@
     },
     "knownIssues": {
       "upstream_error_text_logged": "上游出错时，外部服务会把上游错误文本写到它自己的日志（无配置可关）；提示词与回答不写入。",
-      "optional_deployment": "由运维方按需部署（Compose profile sub2api / Helm sub2api.enabled）。"
+      "optional_deployment": "由运维方按需部署（Compose profile sub2api / Helm sub2api.enabled）。",
+      "messages_dispatch_disabled": "Sub2API 的 openai 平台分组默认不允许 Messages（allow_messages_dispatch 关闭）：协议转换交给后端（conversion=backend）且有 Messages 客户端（如 Claude Code）时，请在该分组打开 allow_messages_dispatch。未打开时 Messages 请求得到 403，该连接只对 Messages 客户端冷却 30 分钟，Chat / Responses 客户端不受影响。",
+      "messages_stream_missing_stop": "New API 的 OpenAI 渠道上，Messages 客户端（如 Claude Code）的流式回复在协议转换交给后端（conversion=backend）时缺少结束事件 message_stop，记为流中断、用量不完整。这类渠道上有 Messages 客户端时，协议转换请选\"由 OpenGent 转换\"（conversion=opengent）。",
+      "unknown_model_bad_request": "CLIProxyAPI 没有配置的模型返回 400 model_not_found：按请求不合法处理，不切换到路由组的其他成员。请确认成员的后端模型在 CLIProxyAPI 的模型列表中。"
+    },
+    "knownIssuesByPlugin": {
+      "cliproxyapi": {
+        "upstream_error_text_logged": "上游出错时 CLIProxyAPI 会把上游错误文本写到它自己的标准输出（无配置可关）。建议按部署条件关闭请求日志与日志文件。"
+      },
+      "new-api": {
+        "upstream_error_text_logged": "上游出错时 New API 会把上游错误消息与非 JSON 错误体写到它自己的标准输出（无配置可关）；提示词与回答不写入。建议 DEBUG=false、ERROR_LOG_ENABLED=false。"
+      },
+      "sub2api": {
+        "upstream_error_text_logged": "上游出错时 Sub2API 会把上游错误文本写到它自己的标准输出与 ops_system_logs 表（无配置可关）；提示词与回答不写入。"
+      }
     },
     "actions": {
       "enable": "启用",
@@ -516,14 +530,11 @@
     }
   },
   "compat": {
-    "supportedTitle": "兼容版本",
+    "supportedTitle": "兼容版本与已知情况",
     "version": "已验证的后端版本：{version}。其他版本未经验证。",
-    "unsupported": "连接可用的管理能力见下方\"额度与用量\"中的能力徽标（取决于插件与管理级别）；后端上报的数字只读，不用于结算。模型列表可在添加模型时从上游获取。",
-    "known": {
-      "cliproxyapi": "已知：上游出错时 CLIProxyAPI 会把上游错误文本写到它自己的标准输出（无配置可关）。建议按部署条件关闭请求日志与日志文件。",
-      "new-api": "已知：上游出错时 New API 会把上游错误消息与非 JSON 错误体写到它自己的标准输出（无配置可关）；提示词与回答不写入。建议 DEBUG=false、ERROR_LOG_ENABLED=false。",
-      "sub2api": "已知：上游出错时 Sub2API 会把上游错误文本写到它自己的标准输出与 ops_system_logs 表（无配置可关）；提示词与回答不写入。Sub2API 由运维方按需启用（Compose profile sub2api / Helm sub2api.enabled）。"
-    }
+    "knownTitle": "已知情况与部署条件：",
+    "knownUnavailable": "暂时读不到插件目录中的已知情况，可稍后在\"模型网关插件\"中查看。",
+    "unsupported": "连接可用的管理能力见下方\"额度与用量\"中的能力徽标（取决于插件与管理级别）；后端上报的数字只读，不用于结算。模型列表可在添加模型时从上游获取。"
   },
   "external": {
     "title": "额度与用量（后端上报，不用于结算）",

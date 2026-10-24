@@ -112,7 +112,9 @@ it("shows first-party and external plugins with digest, locked versions, known i
   expect(within(cpa).getByText("未启用")).toBeInTheDocument();
   expect(within(cpa).getByTestId("plugin-digest-cliproxyapi")).toHaveTextContent(DIGEST);
   expect(within(cpa).getByText("v8.0.36")).toBeInTheDocument();
-  expect(within(cpa).getByText(/外部服务会把上游错误文本写到它自己的日志/)).toBeInTheDocument();
+  expect(
+    within(cpa).getByText(/CLIProxyAPI 会把上游错误文本写到它自己的标准输出/),
+  ).toBeInTheDocument();
   expect(within(cpa).getByText(/本租户未启用：不能新建该插件的连接/)).toBeInTheDocument();
   expect(within(cpa).getByLabelText("accounts.read: 不支持：锁定版本上未验证")).toHaveAttribute(
     "data-status",

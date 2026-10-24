@@ -56,6 +56,11 @@ type Candidate struct {
 	// Rank 是账户在其连接账户列表中的位置（order 策略同一成员内按它依次尝试）。
 	Rank   int
 	Limits Limits
+	// ProtocolScope 是外部 connector 本次收到的协议（Host 设置：conversion=backend 直通时即客户端协议，否则为成员协议）；
+	// 自有供应商为空。不为空时上游的 403 只冷却"该账户 × 这个协议"（Rest.Protocol），同一成员上收到其他协议的请求照常可用：
+	// 外部后端按协议允许或拒绝（Sub2API 的 openai 平台分组未打开 allow_messages_dispatch 时 Messages 为 403），而 Gateway
+	// 不读错误正文，无法区分"凭据失效"与"该协议不允许"。401 与其他失败仍按整个账户冷却。
+	ProtocolScope wire.Protocol
 }
 
 // Who 是候选的账户：冷却、沉底、并发与每分钟请求数都按账户计（同一账户被多个成员引用时共用）。

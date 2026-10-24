@@ -9,6 +9,7 @@ import type {
   PluginKey,
   PluginManifest,
 } from "~/features/model-gateway/api";
+import { useKnownIssueText } from "~/features/model-gateway/knownIssues";
 import { cn } from "~/lib/utils";
 
 type PluginKindBadgeProps = { kind: PluginManifest["plugin_kind"] };
@@ -56,13 +57,10 @@ export function PluginDetails({
   compatibility,
   capabilities,
 }: PluginDetailsProps) {
-  const { t, i18n } = useTranslation("modelGateway");
+  const { t } = useTranslation("modelGateway");
   const sep = t("listSeparator");
   const source = compatibility.source;
-  const issueText = (code: string, summary: string) => {
-    const key = `modelGateway:pluginCatalog.knownIssues.${code}`;
-    return i18n.exists(key) ? t(key as never) : summary;
-  };
+  const issueText = useKnownIssueText(pluginKey);
   return (
     <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-[10rem_1fr]">
       <Row label={t("pluginCatalog.fields.version")}>
