@@ -72,6 +72,23 @@ func TestEffectiveConnectionCapabilities(t *testing.T) {
 			"models":     {GatewayCapabilitySupported, "", "inference"},
 			"quota.read": {GatewayCapabilityUnsupported, GatewayCapabilityReasonNotOffered, ""},
 		}},
+		// a native connection has no management tier: its data plane still honours the plugin state and the connection status
+		{"native disabled", func(in *ConnectionCapabilityInput) {
+			in.External, in.Tiers, in.AvailableTiers, in.Active = false, nil, nil, false
+		}, map[string]want{
+			"inference": {GatewayCapabilityUnsupported, GatewayCapabilityReasonConnectionDisabled, "inference"},
+			"models":    {GatewayCapabilityUnsupported, GatewayCapabilityReasonConnectionDisabled, "inference"},
+		}},
+		{"native platform denied", func(in *ConnectionCapabilityInput) {
+			in.External, in.Tiers, in.AvailableTiers, in.Plugin.PlatformStatus = false, nil, nil, GatewayPluginDenied
+		}, map[string]want{
+			"health": {GatewayCapabilityUnsupported, GatewayPluginReasonPlatformDenied, "inference"},
+		}},
+		{"native digest mismatch", func(in *ConnectionCapabilityInput) {
+			in.External, in.Tiers, in.AvailableTiers, in.Plugin.IntegrityFailed = false, nil, nil, true
+		}, map[string]want{
+			"inference": {GatewayCapabilityUnsupported, GatewayPluginReasonDigestMismatch, "inference"},
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

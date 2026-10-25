@@ -190,7 +190,25 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 	if r.str("status") != "pending" || r.str("type") != "rotate_inference_key" || r.str("provider_id") != cpaID || !strings.HasPrefix(opID, "op_") {
 		t.Fatalf("operation %s", r.raw())
 	}
+	// its job discarded (every attempt failed): the next request still refuses, and queues the operation again
+	jobs := func(state string) int {
+		t.Helper()
+		var n int
+		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'model_gateway_operation' AND args->>'operation_id' = $1
+			AND state = $2`, opID, state).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := db.Pool().Exec(ctx, `UPDATE river_job SET state = 'discarded', finalized_at = now()
+		WHERE kind = 'model_gateway_operation' AND args->>'operation_id' = $1`, opID); err != nil {
+		t.Fatal(err)
+	}
 	expect(t, rotate(cpaID, w.adminA, hA), http.StatusConflict, "OPERATION_IN_PROGRESS")
+	expect(t, rotate(cpaID, w.adminA, hA), http.StatusConflict, "OPERATION_IN_PROGRESS")
+	if n := jobs("available"); n != 1 {
+		t.Fatalf("%d available jobs for the stuck operation", n)
+	}
 	expect(t, c.do(http.MethodGet, "/model-gateway/operations/"+opID, nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/model-gateway/operations/"+opID, nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 

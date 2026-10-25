@@ -251,3 +251,124 @@ func TestEndpointIDSegment(t *testing.T) {
 		t.Error("another method")
 	}
 }
+
+// TestAuthFailureLimitConcurrent 覆盖认证失败保护在并发请求下的名额预留：未确认的凭据连同在途请求一起计数，同一地址最多 Limit 个
+// 被拒请求到达后端，其余等待在途请求结束后在本地拒绝；等待随 ctx 取消；没有失败记录时，被接受过的凭据不受在途数量限制。
+func TestAuthFailureLimitConcurrent(t *testing.T) {
+	ep := Endpoint{Method: http.MethodGet, Path: "/api/x"}
+	gate := make(chan struct{})
+	var mu sync.Mutex
+	arrived := 0
+	c, base, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		arrived++
+		mu.Unlock()
+		<-gate
+		if r.Header.Get("Authorization") != "Bearer good" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	}, ep)
+	c.limit = AuthFailureLimit{Limit: 4}
+	arrivals := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return arrived
+	}
+	waitArrivals := func(n int) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for arrivals() < n {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d of %d requests arrived", arrivals(), n)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond) // no more than n
+		if got := arrivals(); got != n {
+			t.Fatalf("%d requests arrived, want %d", got, n)
+		}
+	}
+	do := func(ctx context.Context, key string) error {
+		_, err := c.Do(ctx, base, ManagementRequest{Method: http.MethodGet, Path: "/api/x", Header: http.Header{"Authorization": {"Bearer " + key}}})
+		return err
+	}
+
+	// ten different wrong keys at once: four reach the backend, a canceled waiter gives up, the rest are refused
+	ctx := context.Background()
+	errs := make(chan error, 10)
+	for i := range 10 {
+		go func() { errs <- do(ctx, fmt.Sprint("wrong-", i)) }()
+	}
+	waitArrivals(4)
+	cctx, cancel := context.WithCancel(ctx)
+	waiter := make(chan error, 1)
+	go func() { waiter <- do(cctx, "wrong-waiter") }()
+	cancel()
+	if err := <-waiter; !errors.Is(err, context.Canceled) || modelgateway.Classify(err) != modelgateway.ErrorClientAborted {
+		t.Fatalf("canceled waiter: %v", err)
+	}
+	close(gate)
+	paused := 0
+	for range 10 {
+		err := <-errs
+		switch {
+		case errors.Is(err, ErrAuthFailureLimit):
+			paused++
+		case modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden:
+			t.Fatalf("rejected request: %v", err)
+		}
+	}
+	if paused != 6 || arrivals() != 4 {
+		t.Fatalf("%d paused, %d arrived", paused, arrivals())
+	}
+
+	// an accepted credential on another address: concurrent requests are not held back
+	gate2 := make(chan struct{})
+	arrived2 := 0
+	c2, base2, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		arrived2++
+		mu.Unlock()
+		if r.URL.Query().Get("wait") != "" {
+			<-gate2
+		}
+		_, _ = io.WriteString(w, `{}`)
+	}, ep)
+	c2.limit = AuthFailureLimit{Limit: 4}
+	good := func(wait bool) error {
+		q := url.Values{}
+		if wait {
+			q.Set("wait", "1")
+		}
+		_, err := c2.Do(ctx, base2, ManagementRequest{Method: http.MethodGet, Path: "/api/x", Query: q, Header: http.Header{"Authorization": {"Bearer good"}}})
+		return err
+	}
+	if err := good(false); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 8)
+	for range 8 {
+		go func() { done <- good(true) }()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		n := arrived2
+		mu.Unlock()
+		if n == 9 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d accepted requests in flight, want 8", n-1)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(gate2)
+	for range 8 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}

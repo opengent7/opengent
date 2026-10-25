@@ -99,13 +99,17 @@ func (s *ModelGatewayService) RotateInferenceKey(ctx context.Context, id string)
 		return sqlc.ModelGatewayOperation{}, errGatewayTestUnavailable
 	}
 	var op sqlc.ModelGatewayOperation
+	var inProgress bool
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		// the connection again, locked: deleted meanwhile is 404, and concurrent requests serialize on it
 		if _, err := loadGatewayProvider(ctx, q, sc.TenantID, id, true); err != nil {
 			return err
 		}
-		if _, err := q.GetActiveModelGatewayOperation(ctx, sqlc.GetActiveModelGatewayOperationParams{TenantID: sc.TenantID, ProviderID: id}); err == nil {
-			return errs.New(errs.CodeOperationPending, "a key rotation of this connection is in progress")
+		if active, err := q.GetActiveModelGatewayOperation(ctx, sqlc.GetActiveModelGatewayOperationParams{TenantID: sc.TenantID, ProviderID: id}); err == nil {
+			// the operation's job again: a no-op while it is queued or retrying (unique by args), and it revives an
+			// operation whose job was discarded after its last attempt (it would otherwise block the connection for good)
+			inProgress = true
+			return s.opQueue.EnqueueModelGatewayOperation(ctx, tx, sc.TenantID, active.ID)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -127,6 +131,9 @@ func (s *ModelGatewayService) RotateInferenceKey(ctx context.Context, id string)
 	})
 	if err != nil {
 		return sqlc.ModelGatewayOperation{}, fmt.Errorf("model gateway: %w", err)
+	}
+	if inProgress {
+		return sqlc.ModelGatewayOperation{}, errs.New(errs.CodeOperationPending, "a key rotation of this connection is in progress")
 	}
 	return op, nil
 }

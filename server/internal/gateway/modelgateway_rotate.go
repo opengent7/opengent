@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -54,9 +55,9 @@ type ModelKeyRotationStore interface {
 	CreateManagedRef(ctx context.Context, tenantID, providerID, operationID string, ref ManagedRef) (ManagedRef, error)
 	// UpdateManagedRef 写入对象的外部 ID、Key 摘要与状态。
 	UpdateManagedRef(ctx context.Context, tenantID string, ref ManagedRef) error
-	// StoreRotatedKey 在一个事务中把新 Key 加密写入连接的推理密钥（只在版本仍为 state 时，否则 ErrRotationConflict）、把 newRef 标为
-	// active、oldRef 标为 revoking。
-	StoreRotatedKey(ctx context.Context, tenantID string, state KeyRotationState, newRef, oldRef ManagedRef, key string) error
+	// StoreRotatedKey 在一个事务中把新 Key 加密写入连接的推理密钥（只在版本仍为 state、值仍为轮换开始时的 oldKey 时，否则
+	// ErrRotationConflict）、把 newRef 标为 active、oldRef 标为 revoking。
+	StoreRotatedKey(ctx context.Context, tenantID string, state KeyRotationState, newRef, oldRef ManagedRef, oldKey, key string) error
 }
 
 // KeyRotationOutcome 是一次轮换的结果（没有 Key、地址与后端正文）。
@@ -166,6 +167,22 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 			}
 		}
 	}
+	if current.ID == "" && cur.KeyHash != "" {
+		// a key an earlier rotation left to clean up, put back in use since: it is the connection's key again
+		for _, r := range slices.Backward(state.Refs) {
+			if r.KeyHash == cur.KeyHash && r.Status != domain.ManagedRefActive {
+				r.Status = domain.ManagedRefActive
+				if r.ExternalID == "" {
+					r.ExternalID = cur.ExternalID
+				}
+				if err := g.KeyRotations.UpdateManagedRef(ctx, req.TenantID, r); err != nil {
+					return internal("reinstate the current key", err), tier
+				}
+				current = r
+				break
+			}
+		}
+	}
 	if current.ID == "" {
 		current, err = g.KeyRotations.CreateManagedRef(ctx, req.TenantID, req.ProviderID, req.OperationID, ManagedRef{
 			Origin: domain.ManagedRefAdopted, Name: cur.Name, ExternalID: cur.ExternalID, KeyHash: cur.KeyHash, Status: domain.ManagedRefActive,
@@ -177,6 +194,9 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 	// 3. clean up what earlier rotations left behind (only registered refs, never the current key)
 	for _, r := range state.Refs {
 		if r.ID == current.ID || (r.Status != domain.ManagedRefCreating && r.Status != domain.ManagedRefCleanupPending && r.Status != domain.ManagedRefRevoking) {
+			continue
+		}
+		if cur.KeyHash != "" && r.KeyHash == cur.KeyHash {
 			continue
 		}
 		if r.KeyHash == "" && r.ExternalID == "" && r.Name == "" {
@@ -247,7 +267,7 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 		return res, tier
 	}
 	// 7. store it in Secret Box (the connection's inference secret, if unchanged since the start)
-	if err := g.KeyRotations.StoreRotatedKey(ctx, req.TenantID, state, next, current, cred.Value); err != nil {
+	if err := g.KeyRotations.StoreRotatedKey(ctx, req.TenantID, state, next, current, oldCred.Value, cred.Value); err != nil {
 		if errors.Is(err, ErrRotationConflict) {
 			out.Code = domain.RotationConnectionChanged
 			res := done(domain.GatewayBackendPrecondition)
