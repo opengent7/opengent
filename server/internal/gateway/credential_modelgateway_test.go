@@ -38,6 +38,8 @@ type fakeRoutes struct {
 	project  string
 	keys     map[string]string // account → key
 	calls    []string
+	// price is the member's catalog price (nil: unpriced).
+	price *ModelPriceSnapshot
 }
 
 func (f *fakeRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model string) (ModelRoute, error) {
@@ -54,6 +56,7 @@ func (f *fakeRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model
 			Weight: 1, Accounts: []string{"mga_a", "mga_b"},
 		}},
 		BaseURLs: map[string]*url.URL{"mgw_1": f.base},
+		Prices:   []*ModelPriceSnapshot{f.price},
 	}, nil
 }
 

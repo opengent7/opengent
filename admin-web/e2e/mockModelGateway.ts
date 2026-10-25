@@ -640,6 +640,7 @@ export function catalogEntry(over: Partial<Entry> & Pick<Entry, "provider_id">):
 
 const metrics = (requests: number, failed: number, input: number, output: number): Metrics => ({
   request_count: requests,
+  attempt_count: requests + failed,
   failed_count: failed,
   denied_count: 0,
   aborted_count: 0,
@@ -663,6 +664,7 @@ function cost(usd: string, unpriced: number): Cost {
 
 const sum = (a: Metrics, b: Metrics): Metrics => ({
   request_count: a.request_count + b.request_count,
+  attempt_count: a.attempt_count + b.attempt_count,
   failed_count: a.failed_count + b.failed_count,
   denied_count: 0,
   aborted_count: 0,

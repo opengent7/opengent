@@ -10086,13 +10086,22 @@ export interface components {
       /** @example 3.75 */
       cache_write_per_mtok?: string;
     };
-    /** @description 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。 */
+    /**
+     * @description 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
+     *     （归属该尝试的连接），其余的 Token 未知（不是 0）。
+     */
     LlmUsageMetrics: {
       /**
        * Format: int64
        * @description 业务请求数（按请求终态计，失败切换不重复计数）
        */
       request_count: number;
+      /**
+       * Format: int64
+       * @description 上游尝试数（模型网关路径，失败切换的每次尝试都计；代换路径不计）。按连接分组时，被替换的尝试计入它所在的连接，
+       *     该连接的请求数不增加。
+       */
+      attempt_count: number;
       /** Format: int64 */
       failed_count: number;
       /** Format: int64 */
@@ -10122,7 +10131,7 @@ export interface components {
       amount: string;
       /**
        * Format: int64
-       * @description 有估算费用的请求数
+       * @description 有估算费用的请求数（金额另含失败切换中被替换、有估算费用的尝试，它们不计入请求数）
        */
       request_count: number;
     };
@@ -10256,6 +10265,38 @@ export interface components {
        * @description 写给实例的 HTTP 状态码
        */
       status_code: number;
+      /**
+       * Format: int64
+       * @description 上游尝试数（模型网关路径）；代换路径与没有调用上游的请求省略
+       */
+      attempt_count?: number;
+      failover_usage?: components["schemas"]["LlmFailoverUsage"];
+    };
+    /** @description 失败切换中被替换的上游尝试（不是最后一次）的用量合计；请求行上的 Token 与费用只是最后一次尝试的。没有被替换的尝试时省略。 */
+    LlmFailoverUsage: {
+      /**
+       * Format: int64
+       * @description 被替换的尝试数
+       */
+      attempt_count: number;
+      /**
+       * Format: int64
+       * @description 其中报告了用量的尝试数；为 0 时 Token 省略（未知，不是 0）
+       */
+      usage_reported_count: number;
+      /** Format: int64 */
+      input_tokens?: number;
+      /** Format: int64 */
+      output_tokens?: number;
+      /** Format: int64 */
+      cache_read_tokens?: number;
+      /** Format: int64 */
+      cache_write_tokens?: number;
+      /**
+       * @description 有估算费用的被替换尝试的内部估算费用合计（USD）；没有时省略
+       * @example 0.0012
+       */
+      cost_usd?: string;
     };
     LlmUsageRequestList: {
       /** Format: date */
@@ -13803,6 +13844,7 @@ export interface operations {
            *         "failed_count": 1,
            *         "denied_count": 0,
            *         "aborted_count": 0,
+           *         "attempt_count": 13,
            *         "usage_reported_count": 11,
            *         "input_tokens": 21000,
            *         "output_tokens": 4800,
@@ -26429,6 +26471,7 @@ export interface operations {
            *         "failed_count": 3,
            *         "denied_count": 1,
            *         "aborted_count": 0,
+           *         "attempt_count": 124,
            *         "usage_reported_count": 116,
            *         "input_tokens": 210000,
            *         "output_tokens": 48000,
@@ -26504,6 +26547,7 @@ export interface operations {
            *             "failed_count": 2,
            *             "denied_count": 0,
            *             "aborted_count": 0,
+           *             "attempt_count": 82,
            *             "usage_reported_count": 78,
            *             "input_tokens": 150000,
            *             "output_tokens": 30000,
@@ -26518,6 +26562,7 @@ export interface operations {
            *         "failed_count": 2,
            *         "denied_count": 0,
            *         "aborted_count": 0,
+           *         "attempt_count": 82,
            *         "usage_reported_count": 78,
            *         "input_tokens": 150000,
            *         "output_tokens": 30000,
@@ -26639,7 +26684,17 @@ export interface operations {
            *           "latency_ms": 9820,
            *           "status": "succeeded",
            *           "error_class": "none",
-           *           "status_code": 200
+           *           "status_code": 200,
+           *           "attempt_count": 2,
+           *           "failover_usage": {
+           *             "attempt_count": 1,
+           *             "usage_reported_count": 1,
+           *             "input_tokens": 1200,
+           *             "output_tokens": 0,
+           *             "cache_read_tokens": 0,
+           *             "cache_write_tokens": 0,
+           *             "cost_usd": "0.0036"
+           *           }
            *         }
            *       ],
            *       "next_page_token": "eyJjIjoiMjAyNi0xMC0yM1QwMjoxNTowNFoiLCJpIjoibXJxXzAxIn0"

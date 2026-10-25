@@ -10373,12 +10373,28 @@ type LlmCostTotal struct {
 	Amount   string               `json:"amount"`
 	Currency LlmCostTotalCurrency `json:"currency"`
 
-	// RequestCount 有估算费用的请求数
+	// RequestCount 有估算费用的请求数（金额另含失败切换中被替换、有估算费用的尝试，它们不计入请求数）
 	RequestCount int64 `json:"request_count"`
 }
 
 // LlmCostTotalCurrency defines model for LlmCostTotal.Currency.
 type LlmCostTotalCurrency string
+
+// LlmFailoverUsage 失败切换中被替换的上游尝试（不是最后一次）的用量合计；请求行上的 Token 与费用只是最后一次尝试的。没有被替换的尝试时省略。
+type LlmFailoverUsage struct {
+	// AttemptCount 被替换的尝试数
+	AttemptCount     int64  `json:"attempt_count"`
+	CacheReadTokens  *int64 `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens *int64 `json:"cache_write_tokens,omitempty"`
+
+	// CostUsd 有估算费用的被替换尝试的内部估算费用合计（USD）；没有时省略
+	CostUsd      *string `json:"cost_usd,omitempty"`
+	InputTokens  *int64  `json:"input_tokens,omitempty"`
+	OutputTokens *int64  `json:"output_tokens,omitempty"`
+
+	// UsageReportedCount 其中报告了用量的尝试数；为 0 时 Token 省略（未知，不是 0）
+	UsageReportedCount int64 `json:"usage_reported_count"`
+}
 
 // LlmUsageCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 type LlmUsageCost struct {
@@ -10394,13 +10410,19 @@ type LlmUsageDay struct {
 	Cost *LlmUsageCost      `json:"cost,omitempty"`
 	Date openapi_types.Date `json:"date"`
 
-	// Metrics 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+	// Metrics 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
+	// （归属该尝试的连接），其余的 Token 未知（不是 0）。
 	Metrics LlmUsageMetrics `json:"metrics"`
 }
 
-// LlmUsageMetrics 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+// LlmUsageMetrics 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
+// （归属该尝试的连接），其余的 Token 未知（不是 0）。
 type LlmUsageMetrics struct {
-	AbortedCount     int64   `json:"aborted_count"`
+	AbortedCount int64 `json:"aborted_count"`
+
+	// AttemptCount 上游尝试数（模型网关路径，失败切换的每次尝试都计；代换路径不计）。按连接分组时，被替换的尝试计入它所在的连接，
+	// 该连接的请求数不增加。
+	AttemptCount     int64   `json:"attempt_count"`
 	AvgLatencyMs     float64 `json:"avg_latency_ms"`
 	CacheReadTokens  int64   `json:"cache_read_tokens"`
 	CacheWriteTokens int64   `json:"cache_write_tokens"`
@@ -10424,7 +10446,8 @@ type LlmUsageOverview struct {
 	// TotalCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 	TotalCost *LlmUsageCost `json:"total_cost,omitempty"`
 
-	// Totals 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+	// Totals 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
+	// （归属该尝试的连接），其余的 Token 未知（不是 0）。
 	Totals LlmUsageMetrics `json:"totals"`
 	Tz     string          `json:"tz"`
 }
@@ -10444,7 +10467,8 @@ type LlmUsageReport struct {
 	// TotalCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 	TotalCost *LlmUsageCost `json:"total_cost,omitempty"`
 
-	// Totals 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+	// Totals 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
+	// （归属该尝试的连接），其余的 Token 未知（不是 0）。
 	Totals LlmUsageMetrics `json:"totals"`
 	Tz     string          `json:"tz"`
 }
@@ -10459,7 +10483,8 @@ type LlmUsageReportRow struct {
 	Key   string        `json:"key"`
 	Label string        `json:"label"`
 
-	// Metrics 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+	// Metrics 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
+	// （归属该尝试的连接），其余的 Token 未知（不是 0）。
 	Metrics LlmUsageMetrics `json:"metrics"`
 
 	// RequestedModel 请求方选择的模型名；按其他维度分组时为空
@@ -10476,6 +10501,9 @@ type LlmUsageRequest struct {
 	// 仍无法判断时省略。
 	App *LlmUsageRequestApp `json:"app,omitempty"`
 
+	// AttemptCount 上游尝试数（模型网关路径）；代换路径与没有调用上游的请求省略
+	AttemptCount *int64 `json:"attempt_count,omitempty"`
+
 	// CacheReadTokens 缓存命中（读取）Token
 	CacheReadTokens *int64 `json:"cache_read_tokens,omitempty"`
 
@@ -10485,6 +10513,9 @@ type LlmUsageRequest struct {
 	// CostUsd 内部估算费用（USD，十进制字符串），不是供应商账单；未计价（没有价格、没有报告用量或代换路径）时省略
 	CostUsd    *string                   `json:"cost_usd,omitempty"`
 	ErrorClass LlmUsageRequestErrorClass `json:"error_class"`
+
+	// FailoverUsage 失败切换中被替换的上游尝试（不是最后一次）的用量合计；请求行上的 Token 与费用只是最后一次尝试的。没有被替换的尝试时省略。
+	FailoverUsage *LlmFailoverUsage `json:"failover_usage,omitempty"`
 
 	// FirstByteMs 从 Gateway 收到请求到向实例写出首个字节的毫秒数；没有写出上游响应时省略
 	FirstByteMs *int64 `json:"first_byte_ms,omitempty"`

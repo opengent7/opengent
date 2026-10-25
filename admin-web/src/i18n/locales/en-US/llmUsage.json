@@ -24,12 +24,13 @@
     "failed": "Failed",
     "tokens": "Total tokens",
     "inputTokens": "Input tokens",
-    "outputTokens": "Output tokens"
+    "outputTokens": "Output tokens",
+    "attempts": "Upstream attempts"
   },
   "cost": {
     "estimated": "Estimated cost (USD)",
     "unpriced": "Unpriced requests",
-    "note": "Costs are internal estimates from model catalog prices in US dollars (USD), not for settlement; unpriced requests have unknown cost.",
+    "note": "Costs are internal estimates from model catalog prices in US dollars (USD), not for settlement; unpriced requests have unknown cost. Tokens and costs include upstream attempts replaced by failover (counted on that attempt's connection); requests are not counted twice.",
     "badge": "Internal estimate"
   },
   "totals": "Model usage totals",
@@ -112,6 +113,9 @@
       "plugin_disabled": "Plugin disabled"
     },
     "servedBy": "Served: {model}",
+    "attempts": "{count, plural, one {# attempt} other {# attempts}}",
+    "failoverTokens": "Failover used {tokens} tokens",
+    "failoverCost": "Plus {amount} on failover",
     "empty": {
       "title": "No requests yet",
       "description": "No requests match the current filters; raw request records are kept for 30 days."

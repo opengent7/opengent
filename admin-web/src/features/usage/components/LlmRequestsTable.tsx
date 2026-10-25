@@ -27,6 +27,13 @@ import { useCursorPage } from "~/hooks/useCursorPage";
 import { formatNumber } from "~/lib/format";
 
 type LlmRequest = components["schemas"]["LlmUsageRequest"];
+type LlmFailoverUsage = components["schemas"]["LlmFailoverUsage"];
+
+const failoverTokens = (f: LlmFailoverUsage) =>
+  (f.input_tokens ?? 0) +
+  (f.output_tokens ?? 0) +
+  (f.cache_read_tokens ?? 0) +
+  (f.cache_write_tokens ?? 0);
 
 const ALL = "__all__";
 
@@ -152,8 +159,19 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       id: "cost",
       header: t("requests.columns.cost"),
       meta: right(t("requests.columns.cost")),
-      cell: ({ row }) =>
-        row.original.cost_usd ? formatCurrency(row.original.cost_usd, locale) : dash,
+      cell: ({ row: { original: r } }) => {
+        const failover = r.failover_usage?.cost_usd;
+        return (
+          <div className="flex flex-col items-end gap-0.5">
+            <span>{r.cost_usd ? formatCurrency(r.cost_usd, locale) : dash}</span>
+            {failover ? (
+              <span className="text-xs text-muted-foreground">
+                {t("requests.failoverCost", { amount: formatCurrency(failover, locale) })}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "speed",
@@ -189,6 +207,14 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
           {r.error_class !== "none" ? (
             <span className="text-xs text-muted-foreground tabular-nums">
               {t(`requests.errorClasses.${r.error_class}`)} · {r.status_code}
+            </span>
+          ) : null}
+          {(r.attempt_count ?? 0) > 1 ? (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {t("requests.attempts", { count: r.attempt_count })}
+              {r.failover_usage && r.failover_usage.usage_reported_count > 0
+                ? ` · ${t("requests.failoverTokens", { tokens: formatNumber(failoverTokens(r.failover_usage), locale) })}`
+                : ""}
             </span>
           ) : null}
         </div>

@@ -66,6 +66,7 @@ const ROLES: Record<string, TenantAccess> = {
 
 const metrics = (requests: number, tokens: number): Metrics => ({
   request_count: requests,
+  attempt_count: requests + 2,
   failed_count: 1,
   denied_count: 0,
   aborted_count: 0,
@@ -164,6 +165,8 @@ it.each(["tenantAdmin", "superAdmin"])("shows the USD estimated cost to %s", asy
   // 表格只有美元列。
   expect(await screen.findByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
   expect(screen.queryByRole("columnheader", { name: "估算费用（EUR）" })).toBeNull();
+  // 上游尝试数单独一列（失败切换的尝试不增加请求数）。
+  expect(screen.getByRole("columnheader", { name: "上游尝试数" })).toBeVisible();
   expect(screen.getByRole("tablist", { name: "用量类型" })).toBeVisible();
 });
 

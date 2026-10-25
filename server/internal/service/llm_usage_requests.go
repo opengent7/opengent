@@ -43,6 +43,19 @@ type LLMUsageRequest struct {
 	Status          string
 	ErrorClass      string
 	StatusCode      int32
+	// AttemptCount 是上游尝试数（模型网关路径；代换路径与没有调用上游的请求为 0）。
+	AttemptCount int64
+	// Failover 是失败切换中被替换的尝试的用量（尝试用量事件）；没有被替换的尝试时为 nil。上面的 Token 与费用只是最后一条尝试的。
+	Failover *LLMFailoverUsage
+}
+
+// LLMFailoverUsage 是一个请求中被替换的尝试的用量合计：Token 只来自报告了用量的尝试（UsageReportedCount 条，没有时为 nil）；
+// CostUSD 是有估算费用的尝试的合计（没有时为空）。
+type LLMFailoverUsage struct {
+	AttemptCount, UsageReportedCount  int64
+	InputTokens, OutputTokens         *int64
+	CacheReadTokens, CacheWriteTokens *int64
+	CostUSD                           string
 }
 
 // LLMUsageRequestsInput 是请求明细的筛选与分页参数；From、To 为零时取默认（最近 30 天）。
@@ -183,7 +196,22 @@ func llmUsageRequest(r sqlc.ListLLMUsageRequestsRow) (LLMUsageRequest, error) {
 		RequestedModel: r.RequestedModel.String, ServedModel: r.ServedModel.String,
 		InputTokens: optInt8(r.InputTokens), OutputTokens: optInt8(r.OutputTokens), CacheReadTokens: optInt8(r.CacheReadTokens),
 		UsageStatus: r.UsageStatus, FirstByteMS: optInt8(r.FirstByteMs), LatencyMS: r.LatencyMs,
-		Status: r.Status, ErrorClass: r.ErrorClass, StatusCode: r.StatusCode,
+		Status: r.Status, ErrorClass: r.ErrorClass, StatusCode: r.StatusCode, AttemptCount: r.AttemptCount,
+	}
+	if r.FailoverCount > 0 {
+		f := &LLMFailoverUsage{AttemptCount: r.FailoverCount, UsageReportedCount: r.FailoverUsageCount}
+		if r.FailoverUsageCount > 0 {
+			f.InputTokens, f.OutputTokens = &r.FailoverInputTokens, &r.FailoverOutputTokens
+			f.CacheReadTokens, f.CacheWriteTokens = &r.FailoverCacheReadTokens, &r.FailoverCacheWriteTokens
+		}
+		if r.FailoverCostCount > 0 {
+			amount, ok := new(big.Rat).SetString(r.FailoverCostAmount)
+			if !ok {
+				return item, fmt.Errorf("decode failover cost %q", r.FailoverCostAmount)
+			}
+			f.CostUSD = domain.FormatDecimal(amount, domain.LLMCostScale)
+		}
+		item.Failover = f
 	}
 	if tps, ok := domain.LLMTokensPerSecond(r.OutputTokens.Int64, r.OutputTokens.Valid, r.LatencyMs, r.FirstByteMs.Int64, r.FirstByteMs.Valid); ok {
 		item.TokensPerSecond = &tps

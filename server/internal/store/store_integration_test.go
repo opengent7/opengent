@@ -459,12 +459,13 @@ func TestRLSLLMUsage(t *testing.T) {
 	tsz := func(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
 	insertEvent := func(scope Scope, tenantID string) error {
 		return s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-			return q.InsertModelRequest(ctx, sqlc.InsertModelRequestParams{
+			_, err := q.InsertModelRequest(ctx, sqlc.InsertModelRequestParams{
 				CallerKind: "instance",
 				RequestID:  ids.New(ids.ModelRequest), TenantID: tenantID, ProjectID: "prj_x", UserID: user, InstanceID: "ins_x",
 				TargetScope: "tenant", UsageStatus: "unknown", Status: "succeeded", ErrorClass: "none", Method: "POST", ProtocolPath: "messages",
 				StatusCode: 200, OccurredAt: tsz(at.Add(time.Minute)),
 			})
+			return err
 		})
 	}
 	upsertHourly := func(scope Scope, tenantID string) error {

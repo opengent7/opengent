@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
@@ -266,4 +267,68 @@ func TestModelGatewayFinishesAttemptWithoutEvent(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// usageThenFail is the native plugin, except that account A's upstream accepts the call, reports usage and then
+// fails before anything reaches the client (a switchable failure that consumed tokens).
+type usageThenFail struct{ modelgateway.Plugin }
+
+func (p usageThenFail) Call(ctx context.Context, req modelgateway.CallRequest, w http.ResponseWriter) (modelgateway.CallResult, error) {
+	if req.Upstream.Credential.Value == mgKeyA {
+		res := modelgateway.CallResult{StatusCode: http.StatusBadGateway}
+		res.Usage.Input, res.Usage.Output, res.Usage.CacheRead, res.Usage.Served = 120, 2, 30, "claude-backend-5"
+		return res, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, http.StatusBadGateway, nil)
+	}
+	return p.Plugin.Call(ctx, req, w)
+}
+
+// TestModelGatewayAttemptUsageOnFailover：首字节之前失败、被替换的尝试带上它自己的用量与价格（写一条尝试用量事件），最后一条
+// 尝试不带（它的用量在终态事件上），同一次尝试的 Token 不会记两次；没有报告用量的被替换尝试为 unknown（不是 0）。
+func TestModelGatewayAttemptUsageOnFailover(t *testing.T) {
+	e, attempts, sink := attemptEnv(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write(sseFixture(t))
+	})
+	g := e.proxy.ModelGateway
+	g.Plugins[native.PluginKey] = usageThenFail{g.Plugins[native.PluginKey]}
+	price := &ModelPriceSnapshot{CatalogEntryID: "mce_1", Price: domain.ModelPrice{Currency: "USD", InputPerMTok: "3", OutputPerMTok: "15"}}
+	g.Routes.(*fakeRoutes).price = price
+	status, raw := mgPost(t, e, "/m/anthropic/v1/messages", mgPrompt)
+	if status != http.StatusOK {
+		t.Fatalf("status %d: %s", status, raw)
+	}
+	ev := nextEvent(t, sink)
+	started, finished := attempts.snapshot()
+	if len(started) != 2 || len(finished) != 1 {
+		t.Fatalf("started %+v finished %+v", started, finished)
+	}
+	u := finished[0].Usage
+	if finished[0].AttemptID != started[0].AttemptID || u == nil || u.UsageStatus != domain.LLMUsagePartial ||
+		u.InputTokens != 120 || u.OutputTokens != 2 || u.CacheReadTokens != 30 || u.ServedModel != "claude-backend-5" || u.Price != price {
+		t.Fatalf("superseded attempt %+v usage %+v", finished[0], u)
+	}
+	if ev.FinalAttempt == nil || ev.FinalAttempt.AttemptID != started[1].AttemptID || ev.FinalAttempt.Usage != nil {
+		t.Fatalf("final attempt %+v", ev.FinalAttempt)
+	}
+	// the terminal event carries the final attempt's usage only, priced with the same member's price
+	if ev.UsageStatus != domain.LLMUsageComplete || ev.InputTokens == 120 || ev.Price != price {
+		t.Fatalf("terminal event usage %+v", ev)
+	}
+
+	// a superseded attempt that reported nothing (an upstream 429) is unknown, never 0
+	e2, _, seen, sink2 := newModelGatewayEnv(t, wire.Anthropic, map[string]bool{mgKeyA: true})
+	attempts2 := &fakeAttempts{}
+	e2.proxy.ModelGateway.Attempts = attempts2
+	if status, raw := mgPost(t, e2, "/m/anthropic/v1/messages", mgPrompt); status != http.StatusOK {
+		t.Fatalf("status %d: %s", status, raw)
+	}
+	<-seen
+	<-seen
+	ev2 := nextEvent(t, sink2)
+	_, finished2 := attempts2.snapshot()
+	if len(finished2) != 1 || finished2[0].Usage == nil || finished2[0].Usage.UsageStatus != domain.LLMUsageUnknown ||
+		finished2[0].Usage.InputTokens != 0 || ev2.FinalAttempt == nil || ev2.FinalAttempt.Usage != nil {
+		t.Fatalf("superseded 429 attempt %+v, final %+v", finished2, ev2.FinalAttempt)
+	}
+	assertNoLeak(t, e, started, finished, ev)
 }

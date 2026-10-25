@@ -1,15 +1,15 @@
 import datetime
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    Union,
-    cast,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
@@ -23,6 +23,13 @@ from ..models.llm_usage_request_protocol_path import LlmUsageRequestProtocolPath
 from ..models.llm_usage_request_status import LlmUsageRequestStatus
 from ..models.llm_usage_request_usage_status import LlmUsageRequestUsageStatus
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.llm_failover_usage import LlmFailoverUsage
+
+
+
+
 
 T = TypeVar("T", bound="LlmUsageRequest")
 
@@ -59,6 +66,9 @@ class LlmUsageRequest:
             tokens_per_second (Union[Unset, float]): 输出速度 = output_tokens ÷ (latency_ms − first_byte_ms) 秒；没有输出 Token
                 或首字节耗时时省略
             first_byte_ms (Union[Unset, int]): 从 Gateway 收到请求到向实例写出首个字节的毫秒数；没有写出上游响应时省略
+            attempt_count (Union[Unset, int]): 上游尝试数（模型网关路径）；代换路径与没有调用上游的请求省略
+            failover_usage (Union[Unset, LlmFailoverUsage]): 失败切换中被替换的上游尝试（不是最后一次）的用量合计；请求行上的 Token
+                与费用只是最后一次尝试的。没有被替换的尝试时省略。
      """
 
     request_id: str
@@ -83,6 +93,8 @@ class LlmUsageRequest:
     cost_usd: Union[Unset, str] = UNSET
     tokens_per_second: Union[Unset, float] = UNSET
     first_byte_ms: Union[Unset, int] = UNSET
+    attempt_count: Union[Unset, int] = UNSET
+    failover_usage: Union[Unset, 'LlmFailoverUsage'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -90,6 +102,7 @@ class LlmUsageRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.llm_failover_usage import LlmFailoverUsage
         request_id = self.request_id
 
         occurred_at = self.occurred_at.isoformat()
@@ -140,6 +153,12 @@ class LlmUsageRequest:
 
         first_byte_ms = self.first_byte_ms
 
+        attempt_count = self.attempt_count
+
+        failover_usage: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.failover_usage, Unset):
+            failover_usage = self.failover_usage.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -177,6 +196,10 @@ class LlmUsageRequest:
             field_dict["tokens_per_second"] = tokens_per_second
         if first_byte_ms is not UNSET:
             field_dict["first_byte_ms"] = first_byte_ms
+        if attempt_count is not UNSET:
+            field_dict["attempt_count"] = attempt_count
+        if failover_usage is not UNSET:
+            field_dict["failover_usage"] = failover_usage
 
         return field_dict
 
@@ -184,6 +207,7 @@ class LlmUsageRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.llm_failover_usage import LlmFailoverUsage
         d = dict(src_dict)
         request_id = d.pop("request_id")
 
@@ -260,6 +284,18 @@ class LlmUsageRequest:
 
         first_byte_ms = d.pop("first_byte_ms", UNSET)
 
+        attempt_count = d.pop("attempt_count", UNSET)
+
+        _failover_usage = d.pop("failover_usage", UNSET)
+        failover_usage: Union[Unset, LlmFailoverUsage]
+        if isinstance(_failover_usage,  Unset):
+            failover_usage = UNSET
+        else:
+            failover_usage = LlmFailoverUsage.from_dict(_failover_usage)
+
+
+
+
         llm_usage_request = cls(
             request_id=request_id,
             occurred_at=occurred_at,
@@ -283,6 +319,8 @@ class LlmUsageRequest:
             cost_usd=cost_usd,
             tokens_per_second=tokens_per_second,
             first_byte_ms=first_byte_ms,
+            attempt_count=attempt_count,
+            failover_usage=failover_usage,
         )
 
 

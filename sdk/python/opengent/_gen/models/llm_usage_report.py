@@ -42,7 +42,8 @@ class LlmUsageReport:
             tz (str):
             cost_visible (bool): 是否返回了估算费用
             items (list['LlmUsageReportRow']):
-            totals (LlmUsageMetrics): 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+            totals (LlmUsageMetrics): 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
+                （归属该尝试的连接），其余的 Token 未知（不是 0）。
             total_cost (Union[Unset, LlmUsageCost]): 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
             next_page_token (Union[Unset, str]): 下一页游标；没有下一页时省略
      """

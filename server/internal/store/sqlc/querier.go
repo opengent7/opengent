@@ -227,6 +227,8 @@ type Querier interface {
 	// 汇总按小时整体重算：先删除该小时的全部汇总行，再写入新的合计（同一事务）。维度变化（例如升级后增加的路由组与费用口径）
 	// 不会留下旧行，重跑不放大。
 	DeleteModelUsageHour(ctx context.Context, arg DeleteModelUsageHourParams) (int64, error)
+	// 重算一个小时之前先删除它的标记（同一事务，在读取事件之前）。
+	DeleteModelUsageRollupMark(ctx context.Context, arg DeleteModelUsageRollupMarkParams) (int64, error)
 	DeleteOIDCVerificationsForSubject(ctx context.Context, arg DeleteOIDCVerificationsForSubjectParams) error
 	DeletePoolGrant(ctx context.Context, id string) (TargetPoolGrant, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
@@ -487,14 +489,17 @@ type Querier interface {
 	// 镜像存储计量（usage_events.kind = image_storage，平台作用域的汇总任务每次采样）：每个镜像一条，instance_id 记镜像 ID；
 	// 同一租户内被多个镜像共用的层只计入 ID 最小的镜像，合计与配额口径一致。
 	InsertImageStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error)
+	// 尝试用量事件（M6 L 阶段 3）：失败切换中被替换的尝试的 Token 与估算费用，与尝试终态同一事务写入。归属与路由从持久的尝试记录
+	// 复制（不取调用方的值）；尝试不存在（已清理）时不写。(tenant_id, request_id, attempt_id) 唯一，重复写入忽略。
+	InsertLLMAttemptUsage(ctx context.Context, arg InsertLLMAttemptUsageParams) (int64, error)
 	// 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
 	// M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
 	// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
 	// 费用（M6 L 阶段 3）：模型网关路径按最终尝试所用目录条目的价格快照估算（cost_status = estimated / unpriced），代换路径为空。
 	// 调用方（P1）：caller_kind = instance（实例证书）或 virtual_key（实例外的虚拟 Key，virtual_key_id 指向 Key；没有绑定实例时
 	// instance_id 为空字符串）。
-	InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) error
-	// Token 是报告了用量的请求之和（usage_reported_count 条）；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
+	InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) (int64, error)
+	// Token 是报告了用量的请求与失败切换中被替换的尝试之和；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
 	InsertModelUsageHourly(ctx context.Context, arg InsertModelUsageHourlyParams) error
 	InsertModelVirtualKeyEvent(ctx context.Context, arg InsertModelVirtualKeyEventParams) error
 	// 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
@@ -633,6 +638,7 @@ type Querier interface {
 	// 不返回账户、上游响应 ID、价格快照与任何正文。project_ids 非空时只看这些项目（项目管理员），user_id 非空时只看该成员。
 	// 首字节耗时优先取事件本身（与 latency_ms 同一起点），旧事件回退到最后一条尝试；provider_type 是代换路径（没有路由组）的
 	// 单连接模型供应商类型，用于协议无法判断时推断应用。model 同时匹配请求模型与服务模型。
+	// 上游尝试数（模型网关路径；代换路径为 0）与失败切换中被替换的尝试的用量（尝试用量事件）
 	ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error)
 	// 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
 	ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvider, error)
@@ -673,8 +679,10 @@ type Querier interface {
 	ListModelRouteProviders(ctx context.Context, arg ListModelRouteProvidersParams) ([]ListModelRouteProvidersRow, error)
 	// 按版本号从新到旧；游标为上一页最后一个版本号。
 	ListModelRouteRevisions(ctx context.Context, arg ListModelRouteRevisionsParams) ([]ModelRouteRevision, error)
-	// 有事件、需要（重新）汇总的完整小时。
+	// 有事件（终态或尝试用量）、需要（重新）汇总的完整小时。
 	ListModelUsagePeriods(ctx context.Context, arg ListModelUsagePeriodsParams) ([]pgtype.Timestamptz, error)
+	// 标记的、已经结束的小时（早于 until）。
+	ListModelUsageRollupMarks(ctx context.Context, arg ListModelUsageRollupMarksParams) ([]pgtype.Timestamptz, error)
 	// 汇总与清理任务逐租户执行（平台作用域只用于列出租户；账本查询都在租户作用域内）。
 	ListModelUsageTenants(ctx context.Context) ([]string, error)
 	// 租户内的 Key（新的在前，游标分页）。user_id 非空时只列该成员（成员本人的列表）；project_id 非空时只列该项目。
@@ -890,6 +898,9 @@ type Querier interface {
 	MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error
 	// 崩溃恢复：开始早于 before 仍为 dispatching 的尝试无法确认结果，标为 unknown（待对账，不重放）。
 	MarkLLMAttemptsUnknown(ctx context.Context, arg MarkLLMAttemptsUnknownParams) (int64, error)
+	// 跨小时更正：账本行落在汇总不会自动重算的小时（早于两小时之前开始）时，在写入的同一事务中标记该小时，汇总任务随后重算。
+	// DO UPDATE 持有行锁：汇总删除标记时会等这次写入提交，之后读取事件就能看到它。
+	MarkLateModelUsageHour(ctx context.Context, arg MarkLateModelUsageHourParams) error
 	MarkNativeAuthCodeUsed(ctx context.Context, arg MarkNativeAuthCodeUsedParams) error
 	MarkNodeDisconnected(ctx context.Context, id string) error
 	// 当前连接没有防火墙健康快照时保持 fail-closed；重复心跳不制造无意义写入。
@@ -911,6 +922,8 @@ type Querier interface {
 	ModelGatewayProviderInUse(ctx context.Context, arg ModelGatewayProviderInUseParams) (bool, error)
 	// 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
 	// cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；费用统一为 USD。
+	// 终态事件（terminal）增加请求数、失败 / 拒绝 / 中止数、耗时、字节与报告了用量的请求数；尝试用量事件只增加尝试数、Token 与费用，
+	// 归属该尝试的连接（plan §5.4：失败切换不让各连接的请求数之和大于总数）。尝试数 = 有最后一条尝试的终态 + 尝试用量事件。
 	ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeriodParams) ([]ModelUsageForPeriodRow, error)
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
 	NextCapabilitySyncRevision(ctx context.Context) (int64, error)
@@ -931,6 +944,7 @@ type Querier interface {
 	PruneExpiredOIDCStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	// 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
 	PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
+	PruneLLMAttemptUsageEvents(ctx context.Context, arg PruneLLMAttemptUsageEventsParams) (int64, error)
 	PruneLLMAttempts(ctx context.Context, arg PruneLLMAttemptsParams) (int64, error)
 	// 删除已过期的绑定（控制面的用量清理任务，逐租户）。
 	PruneModelContinuationBindings(ctx context.Context, arg PruneModelContinuationBindingsParams) (int64, error)

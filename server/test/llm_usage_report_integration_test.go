@@ -306,7 +306,7 @@ func TestLLMUsageCostReport(t *testing.T) {
 		t.Fatalf("export: %d %v", raw.status, raw.header)
 	}
 	lines := strings.Split(strings.TrimSpace(raw.text), "\n")
-	if len(lines) != 4 || !strings.HasSuffix(lines[0], ",avg_latency_ms,estimated_cost_USD,unpriced_request_count") ||
+	if len(lines) != 4 || !strings.HasSuffix(lines[0], ",avg_latency_ms,attempt_count,estimated_cost_USD,unpriced_request_count") ||
 		!strings.Contains(raw.text, plainID+",") || !strings.Contains(raw.text, ",3.015,0") {
 		t.Fatalf("csv:\n%s", raw.text)
 	}

@@ -68,6 +68,24 @@ const FAILED: Request = {
   status_code: 502,
 };
 
+const FAILOVER: Request = {
+  ...CLAUDE,
+  request_id: "lrq_3",
+  user_id: "usr_3",
+  member_label: "Carol <carol@example.com>",
+  cost_usd: "0.0075",
+  attempt_count: 3,
+  failover_usage: {
+    attempt_count: 2,
+    usage_reported_count: 1,
+    input_tokens: 1000,
+    output_tokens: 10,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    cost_usd: "0.00315",
+  },
+};
+
 const SEARCH: UsageSearch = usageSearch.parse({
   view: "llm",
   llm_view: "requests",
@@ -92,7 +110,7 @@ function setup(access: TenantAccess, search: UsageSearch = SEARCH, nextPageToken
     from: "2026-10-22",
     to: "2026-10-23",
     tz: "Asia/Shanghai",
-    items: [CLAUDE, FAILED],
+    items: [CLAUDE, FAILED, FAILOVER],
     ...(nextPageToken ? { next_page_token: nextPageToken } : {}),
   } as never);
   const onSearch = vi.fn();
@@ -152,6 +170,17 @@ it("lists requests with the core columns, formatted in the report time zone", as
   expect(failed.getAllByText("—")).toHaveLength(7);
   expect(failed.getByText("失败")).toBeVisible();
   expect(failed.getByText("上游错误 · 502")).toBeVisible();
+});
+
+it("shows upstream attempts and the usage of attempts replaced by failover", async () => {
+  setup(ADMIN);
+  const row = within(await screen.findByRole("row", { name: /Carol/ }));
+  expect(row.getByText("3 次尝试 · 失败切换消耗 1,010 Token")).toBeVisible();
+  expect(row.getByText("US$0.0075")).toBeVisible();
+  expect(row.getByText("另含失败切换 US$0.00315")).toBeVisible();
+  // 只有一次尝试时不显示尝试数
+  const single = within(screen.getByRole("row", { name: /Alice/ }));
+  expect(single.queryByText(/次尝试/)).toBeNull();
 });
 
 it("syncs member, model and status filters and the cursor to the URL", async () => {

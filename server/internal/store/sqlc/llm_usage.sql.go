@@ -30,6 +30,24 @@ func (q *Queries) DeleteModelUsageHour(ctx context.Context, arg DeleteModelUsage
 	return result.RowsAffected(), nil
 }
 
+const deleteModelUsageRollupMark = `-- name: DeleteModelUsageRollupMark :execrows
+DELETE FROM llm_usage_rollup_marks WHERE tenant_id = $1 AND period_start = $2
+`
+
+type DeleteModelUsageRollupMarkParams struct {
+	TenantID    string
+	PeriodStart pgtype.Timestamptz
+}
+
+// 重算一个小时之前先删除它的标记（同一事务，在读取事件之前）。
+func (q *Queries) DeleteModelUsageRollupMark(ctx context.Context, arg DeleteModelUsageRollupMarkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteModelUsageRollupMark, arg.TenantID, arg.PeriodStart)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishLLMAttempt = `-- name: FinishLLMAttempt :execrows
 UPDATE llm_attempts SET status = $2, error_class = $3,
     status_code = $4, wrote = $5, first_byte_ms = $6,
@@ -75,7 +93,73 @@ func (q *Queries) FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptPara
 	return result.RowsAffected(), nil
 }
 
-const insertModelRequest = `-- name: InsertModelRequest :exec
+const insertLLMAttemptUsage = `-- name: InsertLLMAttemptUsage :execrows
+INSERT INTO llm_attempt_usage_events (
+    event_id, tenant_id, request_id, attempt_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id,
+    target_scope, route_group_id, revision_id, provider_id, account_id, requested_model, served_model, status, error_class,
+    usage_status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, price_snapshot, cost_amount,
+    cost_currency, cost_status, cost_source, occurred_at
+)
+SELECT a.attempt_id, a.tenant_id, a.request_id, a.attempt_id, a.attempt_no, a.project_id, a.user_id, a.instance_id,
+    a.caller_kind, a.virtual_key_id, a.target_scope, a.route_group_id, a.revision_id, a.provider_id, a.account_id,
+    a.requested_model, $1, $2, $3, $4,
+    $5, $6, $7, $8,
+    $9, $10, $11, $12,
+    $13, $14
+FROM llm_attempts a
+WHERE a.tenant_id = $15 AND a.request_id = $16 AND a.attempt_id = $17
+ON CONFLICT (tenant_id, request_id, attempt_id) DO NOTHING
+`
+
+type InsertLLMAttemptUsageParams struct {
+	ServedModel      pgtype.Text
+	Status           string
+	ErrorClass       string
+	UsageStatus      string
+	InputTokens      pgtype.Int8
+	OutputTokens     pgtype.Int8
+	CacheReadTokens  pgtype.Int8
+	CacheWriteTokens pgtype.Int8
+	PriceSnapshot    []byte
+	CostAmount       pgtype.Numeric
+	CostCurrency     pgtype.Text
+	CostStatus       pgtype.Text
+	CostSource       pgtype.Text
+	OccurredAt       pgtype.Timestamptz
+	TenantID         string
+	RequestID        string
+	AttemptID        string
+}
+
+// 尝试用量事件（M6 L 阶段 3）：失败切换中被替换的尝试的 Token 与估算费用，与尝试终态同一事务写入。归属与路由从持久的尝试记录
+// 复制（不取调用方的值）；尝试不存在（已清理）时不写。(tenant_id, request_id, attempt_id) 唯一，重复写入忽略。
+func (q *Queries) InsertLLMAttemptUsage(ctx context.Context, arg InsertLLMAttemptUsageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertLLMAttemptUsage,
+		arg.ServedModel,
+		arg.Status,
+		arg.ErrorClass,
+		arg.UsageStatus,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CacheReadTokens,
+		arg.CacheWriteTokens,
+		arg.PriceSnapshot,
+		arg.CostAmount,
+		arg.CostCurrency,
+		arg.CostStatus,
+		arg.CostSource,
+		arg.OccurredAt,
+		arg.TenantID,
+		arg.RequestID,
+		arg.AttemptID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertModelRequest = `-- name: InsertModelRequest :execrows
 INSERT INTO llm_usage_events (
     event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
     provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
@@ -145,8 +229,8 @@ type InsertModelRequestParams struct {
 // 费用（M6 L 阶段 3）：模型网关路径按最终尝试所用目录条目的价格快照估算（cost_status = estimated / unpriced），代换路径为空。
 // 调用方（P1）：caller_kind = instance（实例证书）或 virtual_key（实例外的虚拟 Key，virtual_key_id 指向 Key；没有绑定实例时
 // instance_id 为空字符串）。
-func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) error {
-	_, err := q.db.Exec(ctx, insertModelRequest,
+func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertModelRequest,
 		arg.RequestID,
 		arg.AttemptID,
 		arg.TenantID,
@@ -186,21 +270,24 @@ func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequest
 		arg.FirstByteMs,
 		arg.ClientProtocol,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertModelUsageHourly = `-- name: InsertModelUsageHourly :exec
 INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
     cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,
     denied_count, aborted_count, latency_ms, bytes_in, bytes_out, usage_reported_count, input_tokens, output_tokens,
-    cache_read_tokens, cache_write_tokens, cost_amount)
+    cache_read_tokens, cache_write_tokens, cost_amount, attempt_count)
 VALUES ($1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
     $11, $12, $13, $14,
     $15, $16, $17, $18,
     $19, $20, $21, $22,
     $23, $24, $25, $26,
-    $27, coalesce($28::numeric, 0))
+    $27, coalesce($28::numeric, 0), $29)
 `
 
 type InsertModelUsageHourlyParams struct {
@@ -232,9 +319,10 @@ type InsertModelUsageHourlyParams struct {
 	CacheReadTokens    int64
 	CacheWriteTokens   int64
 	CostAmount         pgtype.Numeric
+	AttemptCount       int64
 }
 
-// Token 是报告了用量的请求之和（usage_reported_count 条）；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
+// Token 是报告了用量的请求与失败切换中被替换的尝试之和；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
 func (q *Queries) InsertModelUsageHourly(ctx context.Context, arg InsertModelUsageHourlyParams) error {
 	_, err := q.db.Exec(ctx, insertModelUsageHourly,
 		arg.ID,
@@ -265,6 +353,7 @@ func (q *Queries) InsertModelUsageHourly(ctx context.Context, arg InsertModelUsa
 		arg.CacheReadTokens,
 		arg.CacheWriteTokens,
 		arg.CostAmount,
+		arg.AttemptCount,
 	)
 	return err
 }
@@ -324,7 +413,7 @@ SELECT (CASE $1::text
        sum(latency_ms)::bigint AS latency_ms, sum(usage_reported_count)::bigint AS usage_reported_count,
        sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens,
        sum(cache_read_tokens)::bigint AS cache_read_tokens, sum(cache_write_tokens)::bigint AS cache_write_tokens,
-       sum(cost_amount)::text AS cost_amount
+       sum(cost_amount)::text AS cost_amount, sum(attempt_count)::bigint AS attempt_count
 FROM llm_usage_hourly
 WHERE tenant_id = $3 AND period_start >= $4 AND period_start < $5
   AND ($6::text IS NULL OR project_id = $6)
@@ -361,6 +450,7 @@ type LLMUsageReportRow struct {
 	CacheReadTokens    int64
 	CacheWriteTokens   int64
 	CostAmount         string
+	AttemptCount       int64
 }
 
 // LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，费用统一为 USD。
@@ -401,6 +491,7 @@ func (q *Queries) LLMUsageReport(ctx context.Context, arg LLMUsageReportParams) 
 			&i.CacheReadTokens,
 			&i.CacheWriteTokens,
 			&i.CostAmount,
+			&i.AttemptCount,
 		); err != nil {
 			return nil, err
 		}
@@ -572,10 +663,27 @@ const listLLMUsageRequests = `-- name: ListLLMUsageRequests :many
 SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
        e.input_tokens, e.output_tokens, e.cache_read_tokens, e.usage_status, e.status, e.error_class, e.status_code,
        e.protocol_path, e.client_protocol, e.latency_ms, coalesce(e.first_byte_ms, a.first_byte_ms) AS first_byte_ms,
-       e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type
+       e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type,
+       ac.attempt_count, fu.failover_count, fu.failover_usage_count, fu.failover_input_tokens, fu.failover_output_tokens,
+       fu.failover_cache_read_tokens, fu.failover_cache_write_tokens, fu.failover_cost_count, fu.failover_cost_amount
 FROM llm_usage_events e
 LEFT JOIN llm_attempts a ON a.tenant_id = e.tenant_id AND a.request_id = e.request_id AND a.attempt_id = e.attempt_id
 LEFT JOIN model_providers mp ON mp.tenant_id = e.tenant_id AND mp.id = e.provider_id AND e.route_group_id IS NULL
+CROSS JOIN LATERAL (
+    SELECT count(*)::bigint AS attempt_count FROM llm_attempts x WHERE x.tenant_id = e.tenant_id AND x.request_id = e.request_id
+) ac
+CROSS JOIN LATERAL (
+    SELECT count(*)::bigint AS failover_count,
+           count(*) FILTER (WHERE u.usage_status <> 'unknown')::bigint AS failover_usage_count,
+           coalesce(sum(u.input_tokens), 0)::bigint AS failover_input_tokens,
+           coalesce(sum(u.output_tokens), 0)::bigint AS failover_output_tokens,
+           coalesce(sum(u.cache_read_tokens), 0)::bigint AS failover_cache_read_tokens,
+           coalesce(sum(u.cache_write_tokens), 0)::bigint AS failover_cache_write_tokens,
+           count(*) FILTER (WHERE u.cost_status = 'estimated' AND u.cost_currency = 'USD')::bigint AS failover_cost_count,
+           coalesce(sum(u.cost_amount) FILTER (WHERE u.cost_status = 'estimated' AND u.cost_currency = 'USD'), 0)::text
+               AS failover_cost_amount
+    FROM llm_attempt_usage_events u WHERE u.tenant_id = e.tenant_id AND u.request_id = e.request_id
+) fu
 WHERE e.tenant_id = $1 AND e.occurred_at >= $2 AND e.occurred_at < $3
   AND ($4::text IS NULL OR e.project_id = $4)
   AND ($5::text[] IS NULL OR e.project_id = ANY($5::text[]))
@@ -603,33 +711,43 @@ type ListLLMUsageRequestsParams struct {
 }
 
 type ListLLMUsageRequestsRow struct {
-	EventID         string
-	OccurredAt      pgtype.Timestamptz
-	ProjectID       string
-	UserID          string
-	RequestedModel  pgtype.Text
-	ServedModel     pgtype.Text
-	InputTokens     pgtype.Int8
-	OutputTokens    pgtype.Int8
-	CacheReadTokens pgtype.Int8
-	UsageStatus     string
-	Status          string
-	ErrorClass      string
-	StatusCode      int32
-	ProtocolPath    string
-	ClientProtocol  pgtype.Text
-	LatencyMs       int64
-	FirstByteMs     pgtype.Int8
-	CostAmount      pgtype.Numeric
-	CostCurrency    pgtype.Text
-	CostStatus      pgtype.Text
-	ProviderType    pgtype.Text
+	EventID                  string
+	OccurredAt               pgtype.Timestamptz
+	ProjectID                string
+	UserID                   string
+	RequestedModel           pgtype.Text
+	ServedModel              pgtype.Text
+	InputTokens              pgtype.Int8
+	OutputTokens             pgtype.Int8
+	CacheReadTokens          pgtype.Int8
+	UsageStatus              string
+	Status                   string
+	ErrorClass               string
+	StatusCode               int32
+	ProtocolPath             string
+	ClientProtocol           pgtype.Text
+	LatencyMs                int64
+	FirstByteMs              pgtype.Int8
+	CostAmount               pgtype.Numeric
+	CostCurrency             pgtype.Text
+	CostStatus               pgtype.Text
+	ProviderType             pgtype.Text
+	AttemptCount             int64
+	FailoverCount            int64
+	FailoverUsageCount       int64
+	FailoverInputTokens      int64
+	FailoverOutputTokens     int64
+	FailoverCacheReadTokens  int64
+	FailoverCacheWriteTokens int64
+	FailoverCostCount        int64
+	FailoverCostAmount       string
 }
 
 // LLM 请求明细（M6 L，2026-10-23）：[since, until) 内的终态事件，按 (occurred_at, event_id) 倒序游标分页。只有元数据：
 // 不返回账户、上游响应 ID、价格快照与任何正文。project_ids 非空时只看这些项目（项目管理员），user_id 非空时只看该成员。
 // 首字节耗时优先取事件本身（与 latency_ms 同一起点），旧事件回退到最后一条尝试；provider_type 是代换路径（没有路由组）的
 // 单连接模型供应商类型，用于协议无法判断时推断应用。model 同时匹配请求模型与服务模型。
+// 上游尝试数（模型网关路径；代换路径为 0）与失败切换中被替换的尝试的用量（尝试用量事件）
 func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error) {
 	rows, err := q.db.Query(ctx, listLLMUsageRequests,
 		arg.TenantID,
@@ -673,6 +791,15 @@ func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequ
 			&i.CostCurrency,
 			&i.CostStatus,
 			&i.ProviderType,
+			&i.AttemptCount,
+			&i.FailoverCount,
+			&i.FailoverUsageCount,
+			&i.FailoverInputTokens,
+			&i.FailoverOutputTokens,
+			&i.FailoverCacheReadTokens,
+			&i.FailoverCacheWriteTokens,
+			&i.FailoverCostCount,
+			&i.FailoverCostAmount,
 		); err != nil {
 			return nil, err
 		}
@@ -685,8 +812,15 @@ func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequ
 }
 
 const listModelUsagePeriods = `-- name: ListModelUsagePeriods :many
-SELECT DISTINCT date_trunc('hour', occurred_at)::timestamptz AS period_start FROM llm_usage_events
-WHERE tenant_id = $1 AND occurred_at >= $2 AND occurred_at < $3
+SELECT DISTINCT date_trunc('hour', t.occurred_at)::timestamptz AS period_start FROM (
+    SELECT occurred_at FROM llm_usage_events
+    WHERE tenant_id = $1::text AND occurred_at >= $2::timestamptz
+      AND occurred_at < $3::timestamptz
+    UNION ALL
+    SELECT occurred_at FROM llm_attempt_usage_events
+    WHERE tenant_id = $1::text AND occurred_at >= $2::timestamptz
+      AND occurred_at < $3::timestamptz
+) t
 ORDER BY period_start
 `
 
@@ -696,9 +830,41 @@ type ListModelUsagePeriodsParams struct {
 	Until    pgtype.Timestamptz
 }
 
-// 有事件、需要（重新）汇总的完整小时。
+// 有事件（终态或尝试用量）、需要（重新）汇总的完整小时。
 func (q *Queries) ListModelUsagePeriods(ctx context.Context, arg ListModelUsagePeriodsParams) ([]pgtype.Timestamptz, error) {
 	rows, err := q.db.Query(ctx, listModelUsagePeriods, arg.TenantID, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.Timestamptz{}
+	for rows.Next() {
+		var period_start pgtype.Timestamptz
+		if err := rows.Scan(&period_start); err != nil {
+			return nil, err
+		}
+		items = append(items, period_start)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelUsageRollupMarks = `-- name: ListModelUsageRollupMarks :many
+SELECT period_start FROM llm_usage_rollup_marks
+WHERE tenant_id = $1 AND period_start < $2
+ORDER BY period_start
+`
+
+type ListModelUsageRollupMarksParams struct {
+	TenantID string
+	Until    pgtype.Timestamptz
+}
+
+// 标记的、已经结束的小时（早于 until）。
+func (q *Queries) ListModelUsageRollupMarks(ctx context.Context, arg ListModelUsageRollupMarksParams) ([]pgtype.Timestamptz, error) {
+	rows, err := q.db.Query(ctx, listModelUsageRollupMarks, arg.TenantID, arg.Until)
 	if err != nil {
 		return nil, err
 	}
@@ -761,22 +927,58 @@ func (q *Queries) MarkLLMAttemptsUnknown(ctx context.Context, arg MarkLLMAttempt
 	return result.RowsAffected(), nil
 }
 
+const markLateModelUsageHour = `-- name: MarkLateModelUsageHour :exec
+INSERT INTO llm_usage_rollup_marks (tenant_id, period_start)
+SELECT $1, $2::timestamptz
+WHERE $2::timestamptz < now() - interval '2 hours'
+ON CONFLICT (tenant_id, period_start) DO UPDATE SET updated_at = now()
+`
+
+type MarkLateModelUsageHourParams struct {
+	TenantID    string
+	PeriodStart pgtype.Timestamptz
+}
+
+// 跨小时更正：账本行落在汇总不会自动重算的小时（早于两小时之前开始）时，在写入的同一事务中标记该小时，汇总任务随后重算。
+// DO UPDATE 持有行锁：汇总删除标记时会等这次写入提交，之后读取事件就能看到它。
+func (q *Queries) MarkLateModelUsageHour(ctx context.Context, arg MarkLateModelUsageHourParams) error {
+	_, err := q.db.Exec(ctx, markLateModelUsageHour, arg.TenantID, arg.PeriodStart)
+	return err
+}
+
 const modelUsageForPeriod = `-- name: ModelUsageForPeriod :many
 SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, served_model, route_group_id,
        cost_currency, cost_basis, cost_source, cost_status,
        (array_agg(target_scope ORDER BY occurred_at DESC, event_id DESC))[1]::text AS target_scope,
-       count(*)::bigint AS request_count,
-       count(*) FILTER (WHERE status = 'failed')::bigint AS failed_count,
-       count(*) FILTER (WHERE status = 'denied')::bigint AS denied_count,
-       count(*) FILTER (WHERE status = 'aborted')::bigint AS aborted_count,
-       sum(latency_ms)::bigint AS latency_ms, sum(bytes_in)::bigint AS bytes_in, sum(bytes_out)::bigint AS bytes_out,
-       count(*) FILTER (WHERE usage_status <> 'unknown')::bigint AS usage_reported_count,
+       count(*) FILTER (WHERE terminal)::bigint AS request_count,
+       count(*) FILTER (WHERE terminal AND status = 'failed')::bigint AS failed_count,
+       count(*) FILTER (WHERE terminal AND status = 'denied')::bigint AS denied_count,
+       count(*) FILTER (WHERE terminal AND status = 'aborted')::bigint AS aborted_count,
+       count(*) FILTER (WHERE has_attempt)::bigint AS attempt_count,
+       coalesce(sum(latency_ms), 0)::bigint AS latency_ms, coalesce(sum(bytes_in), 0)::bigint AS bytes_in,
+       coalesce(sum(bytes_out), 0)::bigint AS bytes_out,
+       count(*) FILTER (WHERE terminal AND usage_status <> 'unknown')::bigint AS usage_reported_count,
        coalesce(sum(input_tokens), 0)::bigint AS input_tokens, coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
        coalesce(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
        coalesce(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens,
        coalesce(sum(cost_amount), 0)::numeric AS cost_amount
-FROM llm_usage_events
-WHERE tenant_id = $1 AND occurred_at >= $2 AND occurred_at < $3
+FROM (
+    SELECT true AS terminal, attempt_id IS NOT NULL AS has_attempt, event_id, user_id, project_id, instance_id, provider_id,
+           requested_model, served_model, route_group_id, cost_currency, cost_basis, cost_source, cost_status, target_scope,
+           status, usage_status, latency_ms, bytes_in, bytes_out, input_tokens, output_tokens, cache_read_tokens,
+           cache_write_tokens, cost_amount, occurred_at
+    FROM llm_usage_events
+    WHERE tenant_id = $1::text AND occurred_at >= $2::timestamptz
+      AND occurred_at < $3::timestamptz
+    UNION ALL
+    SELECT false, true, event_id, user_id, project_id, instance_id, provider_id, requested_model, served_model,
+           route_group_id, cost_currency, cost_basis, cost_source, cost_status, target_scope, status, usage_status,
+           0::bigint, 0::bigint, 0::bigint, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_amount,
+           occurred_at
+    FROM llm_attempt_usage_events
+    WHERE tenant_id = $1::text AND occurred_at >= $2::timestamptz
+      AND occurred_at < $3::timestamptz
+) e
 GROUP BY user_id, project_id, instance_id, provider_id, requested_model, served_model, route_group_id,
          cost_currency, cost_basis, cost_source, cost_status
 `
@@ -804,6 +1006,7 @@ type ModelUsageForPeriodRow struct {
 	FailedCount        int64
 	DeniedCount        int64
 	AbortedCount       int64
+	AttemptCount       int64
 	LatencyMs          int64
 	BytesIn            int64
 	BytesOut           int64
@@ -817,6 +1020,8 @@ type ModelUsageForPeriodRow struct {
 
 // 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
 // cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；费用统一为 USD。
+// 终态事件（terminal）增加请求数、失败 / 拒绝 / 中止数、耗时、字节与报告了用量的请求数；尝试用量事件只增加尝试数、Token 与费用，
+// 归属该尝试的连接（plan §5.4：失败切换不让各连接的请求数之和大于总数）。尝试数 = 有最后一条尝试的终态 + 尝试用量事件。
 func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeriodParams) ([]ModelUsageForPeriodRow, error) {
 	rows, err := q.db.Query(ctx, modelUsageForPeriod, arg.TenantID, arg.PeriodStart, arg.PeriodEnd)
 	if err != nil {
@@ -843,6 +1048,7 @@ func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeri
 			&i.FailedCount,
 			&i.DeniedCount,
 			&i.AbortedCount,
+			&i.AttemptCount,
 			&i.LatencyMs,
 			&i.BytesIn,
 			&i.BytesOut,
@@ -861,6 +1067,23 @@ func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeri
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneLLMAttemptUsageEvents = `-- name: PruneLLMAttemptUsageEvents :execrows
+DELETE FROM llm_attempt_usage_events WHERE tenant_id = $1 AND occurred_at < $2
+`
+
+type PruneLLMAttemptUsageEventsParams struct {
+	TenantID string
+	Before   pgtype.Timestamptz
+}
+
+func (q *Queries) PruneLLMAttemptUsageEvents(ctx context.Context, arg PruneLLMAttemptUsageEventsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneLLMAttemptUsageEvents, arg.TenantID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const pruneLLMAttempts = `-- name: PruneLLMAttempts :execrows
