@@ -125,6 +125,7 @@ func (s *RuntimeRolloutService) sweepWhenIdleImages(ctx context.Context, now tim
 }
 
 func (s *RuntimeRolloutService) restartForImage(ctx context.Context, candidate sqlc.AgentInstance, now time.Time) error {
+	inUse := s.inUse(ctx, candidate, now)
 	return s.store.WithScopeTx(ctx, store.Scope{TenantID: candidate.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: candidate.TenantID, ID: candidate.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -141,7 +142,7 @@ func (s *RuntimeRolloutService) restartForImage(ctx context.Context, candidate s
 		if err != nil || !ready {
 			return err
 		}
-		op, err := s.restartIdle(ctx, q, tx, inst, now)
+		op, err := s.restartIdle(ctx, q, tx, inst, inUse, now)
 		if err != nil || op == nil {
 			return err
 		}

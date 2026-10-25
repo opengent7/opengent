@@ -40,6 +40,7 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 		defaultKey  = "napiOPTSDEFAULT00000000000000000000000000000SECRT"
 		mismatchKey = "napiOPTSMISMATCH0000000000000000000000000000SECRT"
 		otherKey    = "napiOPTSOTHER00000000000000000000000000000000SECR"
+		disabledKey = "napiOPTSDISABLED00000000000000000000000000000SECRT"
 	)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -67,6 +68,7 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 			{ID: 6, UserID: 42, Name: "og-opts-keep", Key: keepKey, Group: "default", Unlimited: true, ExpiredTime: -1},
 			{ID: 7, UserID: 42, Name: "og-opts-default", Key: defaultKey, Group: "default", Unlimited: true, ExpiredTime: -1},
 			{ID: 8, UserID: 42, Name: "og-opts-mismatch", Key: mismatchKey, Group: "default", Unlimited: true, ExpiredTime: -1},
+			{ID: 9, UserID: 42, Name: "og-opts-disabled", Key: disabledKey, Group: "default", Unlimited: true, ExpiredTime: -1},
 		},
 		Logs: []newapitest.LogEntry{
 			{UserID: 42, RequestID: "OPTS-MATCH", CreatedAt: at.Unix(), Type: 2, Model: "gpt-5", TokenName: "og-opts-recon", PromptTokens: 100, CompletionTokens: 20, Quota: 5000},
@@ -349,6 +351,29 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 	if names := tokenNames(); slices.Contains(names, "opengent-"+keepID+"-2") || !slices.Contains(names, "og-opts-keep") || !slices.Contains(names, "admin-other") {
 		t.Fatalf("tokens after the cleanup %v", names)
 	}
+	// item 331: the connection is disabled before its keys are deleted, so that a deletion failing afterwards does not
+	// leave an active connection without its key; a connection the admin disabled earlier can be cleaned up too
+	if a := pluginAudits(t, "cleanupModelGatewayProviderManagedKeys", keepID, w.tenantA); len(a) != 1 || !strings.Contains(a[0], `"disabled_for_deletion": true`) {
+		t.Fatalf("cleanup audit %v", a)
+	}
+	disabledID := selfConn("opts-disabled", disabledKey, napi.URL, nil)
+	if r := rotate(disabledID); r.str("status") != "succeeded" {
+		t.Fatalf("disabled rotation %s", r.raw())
+	}
+	expect(t, patch(disabledID, map[string]any{"status": "disabled"}, w.adminA, hA), http.StatusOK, "")
+	r = keep(c.do(http.MethodPost, "/model-gateway/providers/"+disabledID+":rotate-inference-key", nil, bearer(w.adminA), hA))
+	expect(t, r, http.StatusConflict, "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE")
+	r = del(disabledID, w.adminA, hA)
+	expect(t, r, http.StatusOK, "")
+	if mk := r.body["managed_keys"].(map[string]any); mk["deleted"] != 1.0 || mk["failed"] != 0.0 {
+		t.Fatalf("cleanup of a disabled connection %s", r.raw())
+	}
+	if slices.Contains(tokenNames(), "opengent-"+disabledID+"-2") {
+		t.Fatalf("tokens after the disabled cleanup %v", tokenNames())
+	}
+	if a := pluginAudits(t, "cleanupModelGatewayProviderManagedKeys", disabledID, w.tenantA); len(a) != 1 || !strings.Contains(a[0], `"disabled_for_deletion": false`) {
+		t.Fatalf("disabled cleanup audit %v", a)
+	}
 	// a backend on another version: nothing is written, the connection is deleted anyway, the outcome reported
 	napi.SetVersion("v1.0.0-rc.99")
 	mark := len(napi.ManagementRequests())
@@ -384,7 +409,7 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 
 	// 7. nothing sensitive in responses, Gateway logs or audit
 	all := strings.Join(bodies, "\n") + logs.String()
-	for _, s := range []string{"SECRET", pat, reconKey, keepKey, otherKey, "og-opts-recon", "admin-other"} {
+	for _, s := range []string{"SECRET", pat, reconKey, keepKey, otherKey, disabledKey, "og-opts-recon", "admin-other"} {
 		if strings.Contains(all, s) {
 			t.Fatalf("%q leaked into responses or Gateway logs", s)
 		}

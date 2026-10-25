@@ -109,8 +109,8 @@ def sync_detailed(
     r""" 生效策略预览
 
      按层级合并后的最终值与每个值的来源（需求文档 §10.2.7\"生效策略预览\"）。指定 `instance_id` 时为该实例（所有者或管理员）；
-    否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
-    给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+    否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看；`target_id` 必须对该项目可见，
+    否则 `NOT_FOUND`）。`member_idle_timeout` 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         instance_id (Union[Unset, str]):
@@ -156,8 +156,8 @@ def sync(
     r""" 生效策略预览
 
      按层级合并后的最终值与每个值的来源（需求文档 §10.2.7\"生效策略预览\"）。指定 `instance_id` 时为该实例（所有者或管理员）；
-    否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
-    给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+    否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看；`target_id` 必须对该项目可见，
+    否则 `NOT_FOUND`）。`member_idle_timeout` 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         instance_id (Union[Unset, str]):
@@ -198,8 +198,8 @@ async def asyncio_detailed(
     r""" 生效策略预览
 
      按层级合并后的最终值与每个值的来源（需求文档 §10.2.7\"生效策略预览\"）。指定 `instance_id` 时为该实例（所有者或管理员）；
-    否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
-    给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+    否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看；`target_id` 必须对该项目可见，
+    否则 `NOT_FOUND`）。`member_idle_timeout` 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         instance_id (Union[Unset, str]):
@@ -245,8 +245,8 @@ async def asyncio(
     r""" 生效策略预览
 
      按层级合并后的最终值与每个值的来源（需求文档 §10.2.7\"生效策略预览\"）。指定 `instance_id` 时为该实例（所有者或管理员）；
-    否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
-    给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+    否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看；`target_id` 必须对该项目可见，
+    否则 `NOT_FOUND`）。`member_idle_timeout` 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 
     Args:
         instance_id (Union[Unset, str]):

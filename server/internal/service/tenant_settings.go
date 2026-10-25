@@ -206,6 +206,10 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 	}
 	var mails []pendingNotice
 	v, err := s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error {
+		// 省略的开关保持当前值：加行锁后读取，并发修改不同开关时不互相覆盖（第 330 项）。
+		if err := q.LockTenantSettings(ctx, tenantID); err != nil {
+			return err
+		}
 		raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 		if err != nil {
 			return err

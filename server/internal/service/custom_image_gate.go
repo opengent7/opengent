@@ -597,6 +597,10 @@ func (s *CustomImageService) SetImagePolicy(ctx context.Context, apply func(*dom
 		if err := authz.CanTenant(a.p, authz.CustomImageManage); err != nil {
 			return err
 		}
+		// 省略的开关保持当前值：加行锁后读取（第 330 项）。
+		if err := q.LockTenantSettings(ctx, a.tenantID); err != nil {
+			return err
+		}
 		t, err := q.GetTenant(ctx, a.tenantID)
 		if err != nil {
 			return err
@@ -659,6 +663,10 @@ func (s *PlatformService) GetImageBuildSettings(ctx context.Context) (domain.Ima
 func (s *PlatformService) UpdateImageBuildSettings(ctx context.Context, apply func(*domain.ImageBuildSettings)) (domain.ImageBuildSettings, error) {
 	var out domain.ImageBuildSettings
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+		// 省略的字段保持当前值：加行锁后读取（第 330 项）。
+		if err := q.LockPlatformSettings(ctx); err != nil {
+			return err
+		}
 		in, err := imageBuildSettings(ctx, q)
 		if err != nil {
 			return err

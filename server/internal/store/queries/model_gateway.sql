@@ -97,6 +97,12 @@ SELECT EXISTS (
            OR o.management_backend_key = ANY(sqlc.arg('keys')::text[]))
 )::boolean AS shared;
 
+-- name: DisableModelGatewayProviderForDeletion :execrows
+-- 删除连接并删除托管 Key（delete_managed_keys，第 331 项）时，在删除后端 Key 之前停用连接：之后的发布不再包含它，新的托管轮换被拒绝；
+-- 删除连接失败时连接保持停用（当前 Key 可能已从后端删除），不会带着被删的 Key 继续承接流量。返回是否由启用变为停用。
+UPDATE model_gateway_providers SET status = 'disabled', updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND status = 'active';
+
 -- name: DeleteModelGatewayProvider :execrows
 DELETE FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2;
 

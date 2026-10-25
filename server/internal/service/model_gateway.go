@@ -995,6 +995,10 @@ type ProviderDeletion struct {
 // （第 186 项，默认 false）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key（domain.CleanupCandidate；管理员原有的 Key 永远
 // 不删除），后端失败不阻止删除连接，结果写审计并返回。连接必须具备 tokens.issue（同托管轮换，否则 MODEL_GATEWAY_CAPABILITY_UNAVAILABLE），
 // 不能有进行中的轮换（OPERATION_IN_PROGRESS）。
+//
+// 顺序（第 331 项）：删除后端 Key 需要连接的凭据，只能在删除连接之前进行；为了不让"Key 已删、连接还在"的连接继续承接流量，删除 Key 之前
+// 先在加锁的事务中再次确认没有引用与进行中的轮换，并把连接停用（DisableModelGatewayProviderForDeletion）。之后删除连接失败时连接保持停用，
+// 管理员可以重试删除，或轮换 / 填入新 Key 后重新启用。
 func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, deleteManagedKeys bool) (*ProviderDeletion, error) {
 	var out *ProviderDeletion
 	if deleteManagedKeys {
@@ -1065,11 +1069,8 @@ func (s *ModelGatewayService) cleanupManagedKeys(ctx context.Context, id string)
 	var capability domain.ConnectionCapability
 	var dedicated bool
 	var keys []string
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		p, err := loadGatewayProvider(ctx, q, sc.TenantID, id, false)
-		if err != nil {
-			return err
-		}
+	// deletable checks, on the connection read in q, that nothing references it and no rotation is in progress
+	deletable := func(q *sqlc.Queries) error {
 		inUse, err := q.ModelGatewayProviderInUse(ctx, sqlc.ModelGatewayProviderInUseParams{TenantID: sc.TenantID, ProviderID: id})
 		if err != nil {
 			return err
@@ -1082,6 +1083,19 @@ func (s *ModelGatewayService) cleanupManagedKeys(ctx context.Context, id string)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		return nil
+	}
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		p, err := loadGatewayProvider(ctx, q, sc.TenantID, id, false)
+		if err != nil {
+			return err
+		}
+		if err := deletable(q); err != nil {
+			return err
+		}
+		// the connection is disabled before the cleanup (below): judge the capability as for an active connection, so a
+		// connection the admin disabled earlier can have its keys deleted too
+		p.Status = domain.GatewayStatusActive
 		capability, dedicated, keys, err = s.tokensIssue(ctx, q, sc.TenantID, p)
 		return err
 	}); err != nil {
@@ -1102,27 +1116,46 @@ func (s *ModelGatewayService) cleanupManagedKeys(ctx context.Context, id string)
 	if s.manager == nil {
 		return gateway.KeyCleanupOutcome{}, errGatewayTestUnavailable
 	}
+	// locked: the checks again (a route group or a rotation may have appeared meanwhile), then the connection is
+	// disabled so that it carries no traffic and starts no rotation while its keys are deleted (item 331)
+	disabled := false
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		if _, err := loadGatewayProvider(ctx, q, sc.TenantID, id, true); err != nil {
+			return err
+		}
+		if err := deletable(q); err != nil {
+			return err
+		}
+		n, err := q.DisableModelGatewayProviderForDeletion(ctx, sqlc.DisableModelGatewayProviderForDeletionParams{TenantID: sc.TenantID, ID: id})
+		disabled = n > 0
+		return err
+	}); err != nil {
+		return gateway.KeyCleanupOutcome{}, fmt.Errorf("model gateway: %w", err)
+	}
 	res, err := s.manager.ManageModelConnection(ctx, gateway.ManagementRequest{
 		ConnectionTestRequest: gateway.ConnectionTestRequest{TenantID: sc.TenantID, ProviderID: id},
 		Op:                    domain.GatewayManageTokensCleanup, Dedicated: dedicated,
 	})
-	if err := gatewayCallError(err); err != nil {
-		return gateway.KeyCleanupOutcome{}, err
-	}
+	callErr := gatewayCallError(err)
 	out := gateway.KeyCleanupOutcome{Code: res.ErrorClass}
 	if res.Cleanup != nil {
 		out = *res.Cleanup
 	}
-	params := map[string]any{"deleted": out.Deleted, "failed": out.Failed}
+	params := map[string]any{"deleted": out.Deleted, "failed": out.Failed, "disabled_for_deletion": disabled}
 	if out.Code != "" {
 		params["error_code"] = out.Code
 	}
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "cleanupModelGatewayProviderManagedKeys", ResourceType: "model_gateway_provider", ResourceID: id, Params: params,
-		})
-	}); err != nil {
+	entry := audit.Entry{Action: "cleanupModelGatewayProviderManagedKeys", ResourceType: "model_gateway_provider", ResourceID: id, Params: params}
+	if callErr != nil {
+		// the Gateway was not reached (or did not answer): the connection stays disabled and is not deleted
+		params = map[string]any{"disabled_for_deletion": disabled, "error_code": "gateway_unavailable"}
+		entry.Params, entry.Result = params, audit.ResultFailure
+	}
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error { return s.audit.Record(ctx, q, entry) }); err != nil {
 		return gateway.KeyCleanupOutcome{}, fmt.Errorf("model gateway: %w", err)
+	}
+	if callErr != nil {
+		return gateway.KeyCleanupOutcome{}, callErr
 	}
 	return out, nil
 }

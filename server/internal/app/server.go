@@ -567,6 +567,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	snapshots := service.NewSnapshotService(db, rec, snapshotObjects)
 	runtimeRollouts := service.NewRuntimeRolloutService(db, lc.Queue, notifier, rec, logger.With("component", "runtime-rollout"))
 	lc.Controller.SetRuntimeRolloutSweeper(runtimeRollouts)
+	// when_idle 的发布计划与镜像修订在重启前读取实例内活跃度（第 329 项）。
+	runtimeRollouts.SetActivity(lc.Controller)
 	// Runtime 版本发布后为自动重建的自定义镜像排队构建（CI5；构建服务关闭时什么也不做）。
 	catalog := service.NewCatalogService(db, rec, clk)
 	// 平台开关为 package 时按版本挂载制品（Docker 与 SSH 节点；K8s 与沙箱目标使用镜像中的 CLI）。

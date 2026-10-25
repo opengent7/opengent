@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // 网关专用模式下运行中实例的模型变更需要重启才能生效时的处理（`用户待确认下.md` 第 219、220、239 项，D-083 / D-084 规则：确认的
@@ -55,4 +56,14 @@ func (m ModelRestartSwitches) RestartChanges() string { return m.lenient().Model
 // ApplyModelRemovals 报告运行中实例是否立即去掉被移除协议的模型（第 239 项）：只在取值不是默认值时。
 func (m ModelRestartSwitches) ApplyModelRemovals() bool {
 	return m.RestartChanges() != ModelRestartOnNextStart
+}
+
+// ModelPlatformRestartInterval 是 idle_restart 下平台为模型变更重启同一实例的最短间隔（第 327 项）：间隔内 Runtime Agent 仍报告
+// 需要重启（例如较旧的 Runtime 的启动配置与推送的模型列表始终不一致）时不再重启，改为按 warn 提醒所有者一次。
+const ModelPlatformRestartInterval = 24 * time.Hour
+
+// ModelPlatformRestartAllowed 报告平台现在能否为模型变更重启实例：从未重启过，或上一次（last）距 now 已满
+// ModelPlatformRestartInterval。
+func ModelPlatformRestartAllowed(last *time.Time, now time.Time) bool {
+	return last == nil || !now.Before(last.Add(ModelPlatformRestartInterval))
 }

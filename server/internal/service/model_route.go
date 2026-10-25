@@ -324,12 +324,29 @@ var _ gateway.ModelManagementResolver = (*CredentialService)(nil)
 // ModelRouteResolver 不包含此方法，ModelCredential 也只解密推理（backend_inference）与账户（upstream_credential）用途的密钥，
 // 推理路径拿不到管理凭据。管理地址按推理地址的规则校验（http / https 且有主机）。明文只返回给本次调用，不缓存、不记录。
 func (s *CredentialService) ModelManagementCredential(ctx context.Context, tenantID, providerID string) (gateway.ManagementCredential, error) {
+	return s.managementCredential(ctx, tenantID, providerID, func(q *sqlc.Queries) (sqlc.GetModelGatewayManagementCredentialRow, error) {
+		return q.GetModelGatewayManagementCredential(ctx, sqlc.GetModelGatewayManagementCredentialParams{TenantID: tenantID, ProviderID: providerID})
+	})
+}
+
+var _ gateway.ModelCleanupResolver = (*CredentialService)(nil)
+
+// ModelCleanupCredential 实现 gateway.ModelCleanupResolver：同 ModelManagementCredential，但连接可以是停用的——只供 tokens.cleanup 使用，
+// 控制面在删除连接的托管 Key 之前先停用连接（第 331 项）。
+func (s *CredentialService) ModelCleanupCredential(ctx context.Context, tenantID, providerID string) (gateway.ManagementCredential, error) {
+	return s.managementCredential(ctx, tenantID, providerID, func(q *sqlc.Queries) (sqlc.GetModelGatewayManagementCredentialRow, error) {
+		row, err := q.GetModelGatewayCleanupCredential(ctx, sqlc.GetModelGatewayCleanupCredentialParams{TenantID: tenantID, ProviderID: providerID})
+		return sqlc.GetModelGatewayManagementCredentialRow(row), err
+	})
+}
+
+func (s *CredentialService) managementCredential(ctx context.Context, tenantID, providerID string,
+	load func(*sqlc.Queries) (sqlc.GetModelGatewayManagementCredentialRow, error),
+) (gateway.ManagementCredential, error) {
 	var row sqlc.GetModelGatewayManagementCredentialRow
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		var err error
-		row, err = q.GetModelGatewayManagementCredential(ctx, sqlc.GetModelGatewayManagementCredentialParams{
-			TenantID: tenantID, ProviderID: providerID,
-		})
+		row, err = load(q)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

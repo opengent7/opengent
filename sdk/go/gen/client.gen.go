@@ -14898,7 +14898,7 @@ type Target struct {
 	// Pool 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换）
 	Pool bool `json:"pool"`
 
-	// ProjectIds `visibility` 为 `projects` 时可用的项目
+	// ProjectIds `visibility` 为 `projects` 时可用的项目；不能查看全部机器的调用者只看到其中自己所属的项目
 	ProjectIds []string `json:"project_ids"`
 
 	// Role `builder` 表示自定义镜像构建机（只执行构建，不运行实例）
@@ -20475,7 +20475,7 @@ type ClientInterface interface {
 
 	// ListEgressRuleRequests 出站放行申请
 	//
-	// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
 	//
 	// Corresponds with GET /egress-rule-requests (the `ListEgressRuleRequests` operationId).
 	ListEgressRuleRequests(ctx context.Context, params *ListEgressRuleRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -20483,7 +20483,8 @@ type ClientInterface interface {
 	// CreateEgressRuleRequestWithBody 提交出站放行申请
 	//
 	// 项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-	// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+	// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+	// `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
 	// 提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 	//
@@ -20495,7 +20496,8 @@ type ClientInterface interface {
 	// CreateEgressRuleRequest 提交出站放行申请
 	//
 	// 项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-	// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+	// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+	// `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
 	// 提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 	//
@@ -21464,8 +21466,8 @@ type ClientInterface interface {
 	// GetEffectiveLifecyclePolicy 生效策略预览
 	//
 	// 按层级合并后的最终值与每个值的来源（需求文档 §10.2.7"生效策略预览"）。指定 `instance_id` 时为该实例（所有者或管理员）；
-	// 否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
-	// 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+	// 否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看；`target_id` 必须对该项目可见，
+	// 否则 `NOT_FOUND`）。`member_idle_timeout` 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Corresponds with GET /lifecycle-policies:effective (the `GetEffectiveLifecyclePolicy` operationId).
 	GetEffectiveLifecyclePolicy(ctx context.Context, params *GetEffectiveLifecyclePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -21891,6 +21893,7 @@ type ClientInterface interface {
 	// （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
 	// 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
 	// 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
+	// 删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
 	// 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
 	// `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 	//
@@ -26777,7 +26780,7 @@ func (c *Client) SetEgressPreset(ctx context.Context, preset SetEgressPresetPara
 
 // ListEgressRuleRequests 出站放行申请
 //
-// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
 //
 // Corresponds with GET /egress-rule-requests (the `ListEgressRuleRequests` operationId).
 func (c *Client) ListEgressRuleRequests(ctx context.Context, params *ListEgressRuleRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -26795,7 +26798,8 @@ func (c *Client) ListEgressRuleRequests(ctx context.Context, params *ListEgressR
 // CreateEgressRuleRequestWithBody 提交出站放行申请
 //
 // 项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+// `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
 // 提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 //
@@ -26817,7 +26821,8 @@ func (c *Client) CreateEgressRuleRequestWithBody(ctx context.Context, params *Cr
 // CreateEgressRuleRequest 提交出站放行申请
 //
 // 项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+// `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
 // 提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 //
@@ -28606,8 +28611,8 @@ func (c *Client) SetLifecyclePolicy(ctx context.Context, level LifecyclePolicyLe
 // GetEffectiveLifecyclePolicy 生效策略预览
 //
 // 按层级合并后的最终值与每个值的来源（需求文档 §10.2.7"生效策略预览"）。指定 `instance_id` 时为该实例（所有者或管理员）；
-// 否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
-// 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+// 否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看；`target_id` 必须对该项目可见，
+// 否则 `NOT_FOUND`）。`member_idle_timeout` 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Corresponds with GET /lifecycle-policies:effective (the `GetEffectiveLifecyclePolicy` operationId).
 func (c *Client) GetEffectiveLifecyclePolicy(ctx context.Context, params *GetEffectiveLifecyclePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -29435,6 +29440,7 @@ func (c *Client) CreateModelGatewayProvider(ctx context.Context, params *CreateM
 // （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
 // 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
 // 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
+// 删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
 // 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
 // `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 //
@@ -59022,7 +59028,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListEgressRuleRequestsWithResponse 出站放行申请
 	//
-	// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -59032,7 +59038,8 @@ type ClientWithResponsesInterface interface {
 	// CreateEgressRuleRequestWithBodyWithResponse 提交出站放行申请
 	//
 	// 项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-	// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+	// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+	// `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
 	// 提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 	//
@@ -59044,7 +59051,8 @@ type ClientWithResponsesInterface interface {
 	// CreateEgressRuleRequestWithResponse 提交出站放行申请
 	//
 	// 项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-	// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+	// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+	// `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
 	// 提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 	//
@@ -60083,8 +60091,8 @@ type ClientWithResponsesInterface interface {
 	// GetEffectiveLifecyclePolicyWithResponse 生效策略预览
 	//
 	// 按层级合并后的最终值与每个值的来源（需求文档 §10.2.7"生效策略预览"）。指定 `instance_id` 时为该实例（所有者或管理员）；
-	// 否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
-	// 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+	// 否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看；`target_id` 必须对该项目可见，
+	// 否则 `NOT_FOUND`）。`member_idle_timeout` 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -60554,6 +60562,7 @@ type ClientWithResponsesInterface interface {
 	// （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
 	// 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
 	// 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
+	// 删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
 	// 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
 	// `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 	//
@@ -90614,7 +90623,7 @@ func (c *ClientWithResponses) SetEgressPresetWithResponse(ctx context.Context, p
 
 // ListEgressRuleRequestsWithResponse 出站放行申请
 //
-// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+// 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -90630,7 +90639,8 @@ func (c *ClientWithResponses) ListEgressRuleRequestsWithResponse(ctx context.Con
 // CreateEgressRuleRequestWithBodyWithResponse 提交出站放行申请
 //
 // 项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+// `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
 // 提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 //
@@ -90648,7 +90658,8 @@ func (c *ClientWithResponses) CreateEgressRuleRequestWithBodyWithResponse(ctx co
 // CreateEgressRuleRequestWithResponse 提交出站放行申请
 //
 // 项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+// 到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+// `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
 // 提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 //
@@ -92179,8 +92190,8 @@ func (c *ClientWithResponses) SetLifecyclePolicyWithResponse(ctx context.Context
 // GetEffectiveLifecyclePolicyWithResponse 生效策略预览
 //
 // 按层级合并后的最终值与每个值的来源（需求文档 §10.2.7"生效策略预览"）。指定 `instance_id` 时为该实例（所有者或管理员）；
-// 否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
-// 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+// 否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看；`target_id` 必须对该项目可见，
+// 否则 `NOT_FOUND`）。`member_idle_timeout` 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -92892,6 +92903,7 @@ func (c *ClientWithResponses) CreateModelGatewayProviderWithResponse(ctx context
 // （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
 // 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
 // 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
+// 删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
 // 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
 // `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 //

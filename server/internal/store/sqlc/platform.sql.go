@@ -182,6 +182,17 @@ func (q *Queries) ListPlatformUsers(ctx context.Context, arg ListPlatformUsersPa
 	return items, nil
 }
 
+const lockPlatformSettings = `-- name: LockPlatformSettings :exec
+SELECT id FROM platform_settings WHERE id = 'default' FOR UPDATE
+`
+
+// 部分更新平台设置（读取当前值 → 按省略的开关保持原值合并 → 整体写回某一列）前加行锁（第 330 项）：并发的修改串行化，后一个在锁
+// 释放后读到前一个已提交的值（READ COMMITTED 下加锁之后的语句使用新的快照），不会用各自读到的旧值互相覆盖。
+func (q *Queries) LockPlatformSettings(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockPlatformSettings)
+	return err
+}
+
 const setImageBuildServiceOn = `-- name: SetImageBuildServiceOn :execrows
 UPDATE platform_settings SET image_build_service_on = $1::boolean, updated_at = now()
 WHERE id = 'default' AND image_build_service_on IS DISTINCT FROM $1::boolean

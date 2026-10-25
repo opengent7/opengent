@@ -265,6 +265,9 @@ type Querier interface {
 	DeleteTenant(ctx context.Context, id string) (int64, error)
 	DeleteTenantDomain(ctx context.Context, arg DeleteTenantDomainParams) (TenantDomain, error)
 	DeprecateCustomImage(ctx context.Context, arg DeprecateCustomImageParams) (CustomImage, error)
+	// 删除连接并删除托管 Key（delete_managed_keys，第 331 项）时，在删除后端 Key 之前停用连接：之后的发布不再包含它，新的托管轮换被拒绝；
+	// 删除连接失败时连接保持停用（当前 Key 可能已从后端删除），不会带着被删的 Key 继续承接流量。返回是否由启用变为停用。
+	DisableModelGatewayProviderForDeletion(ctx context.Context, arg DisableModelGatewayProviderForDeletionParams) (int64, error)
 	// 第一次汇总从最早的原始事件开始。
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	// 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
@@ -382,6 +385,9 @@ type Querier interface {
 	GetModelGatewayAccount(ctx context.Context, arg GetModelGatewayAccountParams) (GetModelGatewayAccountRow, error)
 	// 一次尝试使用的账户凭据：账户与连接都启用，密钥用途是 upstream_credential（只在 Gateway 内存中解密）。
 	GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error)
+	// 同 GetModelGatewayManagementCredential，但连接可以是停用的：只供删除连接前删除 OpenGent 新建的 Key（tokens.cleanup）使用——控制面在删除
+	// Key 之前先停用连接（第 331 项）。
+	GetModelGatewayCleanupCredential(ctx context.Context, arg GetModelGatewayCleanupCredentialParams) (GetModelGatewayCleanupCredentialRow, error)
 	// 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
 	GetModelGatewayConnectionCredential(ctx context.Context, arg GetModelGatewayConnectionCredentialParams) (GetModelGatewayConnectionCredentialRow, error)
 	// 轮换开始时连接推理密钥的版本（密钥 ID 与最近一次修改的时间）：存入新 Key 时只在它没有变化时写入。
@@ -907,6 +913,9 @@ type Querier interface {
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
+	// 部分更新平台设置（读取当前值 → 按省略的开关保持原值合并 → 整体写回某一列）前加行锁（第 330 项）：并发的修改串行化，后一个在锁
+	// 释放后读到前一个已提交的值（READ COMMITTED 下加锁之后的语句使用新的快照），不会用各自读到的旧值互相覆盖。
+	LockPlatformSettings(ctx context.Context) error
 	// 跨租户调度到平台资源池时按目标串行化容量计算（M6 R）；目标 ID 排序后加锁，避免死锁。
 	LockPoolTargets(ctx context.Context, targetIds []string) error
 	// 平台镜像仓库：机器人凭据、实例目标类型、镜像存储用量与构建产物回收（自定义镜像 CI2）。
@@ -933,6 +942,8 @@ type Querier interface {
 	LockTenantInstances(ctx context.Context, tenantID string) error
 	// 同一租户内创建项目时串行化套餐上限检查；事务结束自动释放。
 	LockTenantProjects(ctx context.Context, tenantID string) error
+	// 部分更新租户设置（安全策略、镜像策略等：读取当前值 → 合并 → 整体写回）前加行锁（第 330 项），与 LockPlatformSettings 相同。
+	LockTenantSettings(ctx context.Context, id string) error
 	// 回收任务第一次发现对象不再被引用：记下时间（已有标记时保持）。
 	MarkAgentArtifactObjectUnreferenced(ctx context.Context, arg MarkAgentArtifactObjectUnreferencedParams) error
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
@@ -1025,6 +1036,8 @@ type Querier interface {
 	RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error
 	// 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
 	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
+	// 平台为模型变更重启实例（idle_restart）时记下时间，用于重启上限（第 327 项）。
+	RecordInstanceModelPlatformRestart(ctx context.Context, arg RecordInstanceModelPlatformRestartParams) error
 	// 记录成功下发的原生出站策略，清除未完成的更新。
 	RecordInstancePlatformEgressApplied(ctx context.Context, arg RecordInstancePlatformEgressAppliedParams) error
 	// 记录一次失败的下发：同一个目标策略的失败累计次数，pending_since 保持第一次失败的时间。

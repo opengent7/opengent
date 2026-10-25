@@ -49,6 +49,10 @@ type ModelGatewaySettingsUpdate struct {
 func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in ModelGatewaySettingsUpdate) (domain.ModelGatewaySettings, error) {
 	var out domain.ModelGatewaySettings
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+		// 省略的字段保持当前值：加行锁后读取（第 330 项）。
+		if err := q.LockPlatformSettings(ctx); err != nil {
+			return err
+		}
 		cur, err := modelGatewaySettings(ctx, q)
 		if err != nil {
 			return err

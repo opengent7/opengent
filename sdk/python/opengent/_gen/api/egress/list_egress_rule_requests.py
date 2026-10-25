@@ -105,8 +105,8 @@ def sync_detailed(
 ) -> Response[Union[EgressRuleRequestList, ErrorBody]]:
     """ 出站放行申请
 
-     不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500
-    条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules`
+    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         project_id (Union[Unset, str]):
@@ -145,8 +145,8 @@ def sync(
 ) -> Optional[Union[EgressRuleRequestList, ErrorBody]]:
     """ 出站放行申请
 
-     不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500
-    条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules`
+    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         project_id (Union[Unset, str]):
@@ -180,8 +180,8 @@ async def asyncio_detailed(
 ) -> Response[Union[EgressRuleRequestList, ErrorBody]]:
     """ 出站放行申请
 
-     不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500
-    条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules`
+    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         project_id (Union[Unset, str]):
@@ -220,8 +220,8 @@ async def asyncio(
 ) -> Optional[Union[EgressRuleRequestList, ErrorBody]]:
     """ 出站放行申请
 
-     不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500
-    条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules`
+    开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         project_id (Union[Unset, str]):

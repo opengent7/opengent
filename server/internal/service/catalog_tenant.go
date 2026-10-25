@@ -100,6 +100,10 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 			}
 			return invalidArgument(field, err)
 		}
+		// 省略的字段保持当前值：先锁租户行再读取（记录可能还不存在，锁不到 tenant_agents 的行），并发修改不互相覆盖（第 330 项）。
+		if err := q.LockTenantSettings(ctx, tenantID); err != nil {
+			return err
+		}
 		cur, err := q.GetTenantAgent(ctx, sqlc.GetTenantAgentParams{TenantID: tenantID, AgentID: a.ID})
 		configured := err == nil
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {

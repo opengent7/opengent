@@ -159,6 +159,10 @@ type SandboxInstanceSettingsInput struct {
 func (s *PlatformService) UpdateSandboxInstanceSettings(ctx context.Context, in SandboxInstanceSettingsInput) (domain.SandboxInstanceSettings, error) {
 	var out domain.SandboxInstanceSettings
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+		// 省略的字段保持当前值：加行锁后读取（第 330 项）。
+		if err := q.LockPlatformSettings(ctx); err != nil {
+			return err
+		}
 		cur, err := sandboxInstanceSettings(ctx, q)
 		if err != nil {
 			return err

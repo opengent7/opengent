@@ -105,12 +105,7 @@ func (s *InstanceService) Logs(ctx context.Context, instanceID string, requested
 	}
 	params := map[string]any{"tail": tail, "lines": len(out.Lines)}
 	if settings.RedactSecrets {
-		total := 0
-		for i, line := range out.Lines {
-			var n int
-			out.Lines[i], n = domain.RedactSecrets(line)
-			total += n
-		}
+		total := domain.RedactLines(out.Lines)
 		out.Redactions = &total
 		params["redactions"] = total
 	}

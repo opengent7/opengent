@@ -404,6 +404,16 @@ func (q *Queries) LockTenantAgentPackagePolicy(ctx context.Context, id string) (
 	return agent_package_policy, err
 }
 
+const lockTenantSettings = `-- name: LockTenantSettings :exec
+SELECT id FROM tenants WHERE id = $1 FOR UPDATE
+`
+
+// 部分更新租户设置（安全策略、镜像策略等：读取当前值 → 合并 → 整体写回）前加行锁（第 330 项），与 LockPlatformSettings 相同。
+func (q *Queries) LockTenantSettings(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, lockTenantSettings, id)
+	return err
+}
+
 const markTenantDeleting = `-- name: MarkTenantDeleting :one
 UPDATE tenants SET status = 'deleting', status_before_delete = status, delete_after = $1, updated_at = now()
 WHERE id = $2 AND status IN ('active', 'suspended')

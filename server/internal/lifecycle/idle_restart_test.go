@@ -24,7 +24,7 @@ func TestActivityInUse(t *testing.T) {
 		{"terminal process", runtimeagent.Activity{Known: true, TerminalProcesses: 1}, nil, true},
 		{"open IDE", runtimeagent.Activity{Known: true, IDEConnections: 1}, nil, true},
 	} {
-		if got := activityInUse(tc.a, tc.err); got != tc.want {
+		if got := ActivityInUse(tc.a, tc.err); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}

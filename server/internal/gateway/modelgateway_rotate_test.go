@@ -471,6 +471,10 @@ func TestManagementRotateKeepOriginalAndCleanup(t *testing.T) {
 		}
 	}
 	napi.SetVersion("")
+	// the control plane disables the connection before deleting its keys (item 331): the cleanup still runs
+	disabled := e.fake.conns["mgw_keep"]
+	disabled.Active = false
+	e.fake.conns["mgw_keep"] = disabled
 	if res := cleanup("mgw_keep", false); !res.OK || res.Cleanup.Deleted != 1 || res.Cleanup.Failed != 0 ||
 		!slices.Equal(names(), []string{"admin-other", "og-keep-conn", "opengent-mgw_del-3"}) ||
 		!slices.Equal(store.statuses("mgw_keep"), []string{"adopted:detached", "issued:revoked", "issued:revoked"}) {

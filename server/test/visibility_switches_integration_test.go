@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -86,6 +87,43 @@ func TestHideTenantEgressRulesSwitch(t *testing.T) {
 	}
 	// 其他租户仍然 404。
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+tenantRule, nil, bearer(w.super), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+
+	// 第 332 项：申请已被租户白名单覆盖的域名时，成员得到与新申请相同的响应（201 pending），而不是 409 covered；租户管理员照常 409。
+	submit := func(token, domain string) response {
+		return c.do(http.MethodPost, "/egress-rule-requests", map[string]any{"project_id": w.p2, "domain": domain, "reason": "probe"}, bearer(token), h)
+	}
+	covered, fresh := submit(w.memberA, "tenant.example.com"), submit(w.memberA, "fresh.example.org")
+	expect(t, covered, http.StatusCreated, "")
+	expect(t, fresh, http.StatusCreated, "")
+	if covered.str("status") != fresh.str("status") {
+		t.Fatalf("a covered request must look like a fresh one: %v vs %v", covered.body, fresh.body)
+	}
+	expect(t, submit(w.adminA, "tenant.example.com"), http.StatusConflict, "CONFLICT")
+	// 批准为租户级规则后，成员在申请列表中看不到规则 ID；批准为项目级规则的照常返回；租户管理员看到全部。
+	r = c.do(http.MethodPost, "/egress-rule-requests/"+fresh.str("id")+":approve", map[string]any{"to_tenant": true}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	tenantRuleFromRequest := r.str("rule_id")
+	r = c.do(http.MethodPost, "/egress-rule-requests/"+covered.str("id")+":approve", nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	projectRuleFromRequest := r.str("rule_id")
+	ruleIDs := func(token string) map[string]any {
+		t.Helper()
+		r := c.do(http.MethodGet, "/egress-rule-requests?project_id="+w.p2, nil, bearer(token), h)
+		expect(t, r, http.StatusOK, "")
+		out := map[string]any{}
+		for _, it := range r.body["items"].([]any) {
+			m := it.(map[string]any)
+			out[m["id"].(string)] = m["rule_id"]
+		}
+		return out
+	}
+	if got := ruleIDs(w.memberA); got[fresh.str("id")] != nil || got[covered.str("id")] != projectRuleFromRequest {
+		t.Fatalf("member request list: %v", got)
+	}
+	if got := ruleIDs(w.adminA); got[fresh.str("id")] != tenantRuleFromRequest || got[covered.str("id")] != projectRuleFromRequest {
+		t.Fatalf("tenant admin request list: %v", got)
+	}
+
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+projectRule, nil, bearer(w.memberA), h), http.StatusNoContent, "")
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+tenantRule, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 }
@@ -169,4 +207,62 @@ func TestTargetsRequireProjectMembershipSwitch(t *testing.T) {
 func errorSignature(r response) string {
 	raw, _ := json.Marshal(errDetails(r.body))
 	return r.code() + " " + string(raw)
+}
+
+// TestSecurityPolicyConcurrentUpdates（第 330 项）：两位租户管理员同时修改安全策略中不同的可选开关（省略的开关保持当前值），两处修改
+// 都保留——策略在行锁下读取、合并、写回，后提交的一方不会用它读到的旧值覆盖先提交的一方。
+func TestSecurityPolicyConcurrentUpdates(t *testing.T) {
+	c := newClient(t, nil)
+	w := setupWorld(t, c)
+	base := map[string]any{"min_sandbox_level": "standard", "allow_member_capabilities": true}
+	put := func(extra map[string]any) response {
+		body := map[string]any{}
+		for k, v := range base {
+			body[k] = v
+		}
+		for k, v := range extra {
+			body[k] = v
+		}
+		return c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", body, bearer(w.adminA))
+	}
+	t.Cleanup(func() { put(map[string]any{"hide_tenant_egress_rules": false, "targets_require_project_membership": false}) })
+	for round := range 15 {
+		expect(t, put(map[string]any{"hide_tenant_egress_rules": false, "targets_require_project_membership": false}), http.StatusOK, "")
+		var wg sync.WaitGroup
+		res := make([]response, 2)
+		for i, extra := range []map[string]any{{"hide_tenant_egress_rules": true}, {"targets_require_project_membership": true}} {
+			wg.Add(1)
+			go func() { defer wg.Done(); res[i] = put(extra) }()
+		}
+		wg.Wait()
+		for _, r := range res {
+			expect(t, r, http.StatusOK, "")
+		}
+		pol := c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.adminA)).body["security_policy"].(map[string]any)
+		if pol["hide_tenant_egress_rules"] != true || pol["targets_require_project_membership"] != true {
+			t.Fatalf("round %d: a concurrent security policy update was lost: %v", round, pol)
+		}
+	}
+
+	// 模型网关的平台设置（超级管理员）同样是部分更新。
+	settings := "/platform/model-gateway-settings"
+	reset := map[string]any{"personal_tokens_manage_model_keys": false, "audit_virtual_key_requests": false}
+	t.Cleanup(func() { c.do(http.MethodPatch, settings, reset, bearer(w.super)) })
+	for round := range 15 {
+		expect(t, c.do(http.MethodPatch, settings, reset, bearer(w.super)), http.StatusOK, "")
+		var wg sync.WaitGroup
+		res := make([]response, 2)
+		for i, body := range []map[string]any{{"personal_tokens_manage_model_keys": true}, {"audit_virtual_key_requests": true}} {
+			wg.Add(1)
+			go func() { defer wg.Done(); res[i] = c.do(http.MethodPatch, settings, body, bearer(w.super)) }()
+		}
+		wg.Wait()
+		for _, r := range res {
+			expect(t, r, http.StatusOK, "")
+		}
+		got := c.do(http.MethodGet, settings, nil, bearer(w.super)).body
+		if got["personal_tokens_manage_model_keys"] != true || got["audit_virtual_key_requests"] != true {
+			t.Fatalf("round %d: a concurrent model gateway settings update was lost: %v", round, got)
+		}
+	}
 }

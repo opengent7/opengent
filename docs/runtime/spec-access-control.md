@@ -1,7 +1,7 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-25（租户安全策略 hide_tenant_egress_rules 与 targets_require_project_membership，第 197、198 项）。此前同日（授权矩阵审计：进入实例的接口对 Token 一律 403；Skill / MCP 维护接口对看不到条目的成员为 404）。此前 2026-10-21（M6 L 阶段 1：模型网关管理接口与密钥用途）、2026-10-20（M6 R：平台资源池；M6 A1：租户 Agent 设置）
+> 最后核对：2026-10-26（机器详情只对能管理机器的调用者列出全部指定项目；生效生命周期策略要求机器对项目可见；隐藏租户级出站规则时的剩余线索，第 332、334 项）。此前 2026-10-25（租户安全策略 hide_tenant_egress_rules 与 targets_require_project_membership，第 197、198 项）。此前同日（授权矩阵审计：进入实例的接口对 Token 一律 403；Skill / MCP 维护接口对看不到条目的成员为 404）。此前 2026-10-21（M6 L 阶段 1：模型网关管理接口与密钥用途）、2026-10-20（M6 R：平台资源池；M6 A1：租户 Agent 设置）
 > 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/service/platform_pool.go、server/internal/service/catalog_tenant.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/http/scope.go、server/internal/store/migrations/、server/test/（authz_matrix_integration_test.go 为全接口授权矩阵）、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
@@ -20,7 +20,8 @@
 - 不是租户成员（且不是超级管理员）、看不到的项目或实例：`404 NOT_FOUND`，不泄露资源是否存在。跨租户访问（包括用 ID 猜测）一律如此。
 - 能看到资源但角色不足：`403 PERMISSION_DENIED`。维护接口与读取接口按同一可见范围判断：例如租户公用 Skill / MCP 对看不到它的成员（不在下发它的任何项目中）读取与修改都是 `404`，能看到但不能维护时修改为 `403`。
 - 全接口授权矩阵 `server/test/authz_matrix_integration_test.go` 从 `openapi.yaml` 枚举全部接口，逐一验证未认证 `401`、其他租户 `404`（带着本租户资源 ID 的响应与随机 ID 完全一致，响应中不出现其他租户的资源 ID 与密钥明文）、平台接口对租户管理员 `403`、同租户低权限 `403` / `404`、只读 Token 对写接口 `403`，以及管理员与 Token 不能进入他人实例。新增接口自动纳入。
-- 租户级出站规则对不能管理它的成员：默认删除为 `403`（同租户内权限不足），按项目列出时包含租户级规则；租户安全策略 `hide_tenant_egress_rules`（第 197 项，默认关闭）开启后删除为 `404`（与不存在的规则响应一致），按项目列出时不含租户级规则。
+- 租户级出站规则对不能管理它的成员：默认删除为 `403`（同租户内权限不足），按项目列出时包含租户级规则；租户安全策略 `hide_tenant_egress_rules`（第 197 项，默认关闭）开启后删除为 `404`（与不存在的规则响应一致），按项目列出时不含租户级规则；同时提交申请不再返回 `409 covered`，申请列表与到期提醒不带租户级规则的 ID（第 332 项）。
+- 机器详情与列表的 `project_ids`（第 334 项）：租户管理员（能查看全部机器）看到全部指定项目，其他调用者只看到其中自己所属的项目。`GET /lifecycle-policies:effective?project_id=&target_id=` 要求机器对该项目可见（与调度器、机器列表同一个可见范围查询 `ListVisibleTargets`），否则 `404`（与不存在的机器相同）。审计员不受第 198 项影响的做法与需求文档 §3.2“审计员只读审计日志”不一致，保持现状：审计员没有查看全部机器的权限，开关开启且不属于任何项目时看不到机器。
 - 平台级资源（套餐、租户列表、系统设置、跨租户的项目 / 用户 / 审计列表、Agent 目录与 Runtime 版本的写操作）只允许超级管理员；它们的存在不是秘密，非超级管理员返回 403。
 - 租户内资源一律用请求头 `X-OpenGent-Tenant`（ID 或 slug）指定租户，租户管理接口用路径参数；租户 ID 只取自已校验的上下文，不取自请求体。
 - 数据库层兜底：租户表启用 RLS（FORCE），应用以 `opengent_app` 角色查询并在事务内设置作用域；未设置作用域时读不到租户数据。

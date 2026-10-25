@@ -404,6 +404,26 @@ func (q *Queries) DeleteModelGatewaySecret(ctx context.Context, arg DeleteModelG
 	return result.RowsAffected(), nil
 }
 
+const disableModelGatewayProviderForDeletion = `-- name: DisableModelGatewayProviderForDeletion :execrows
+UPDATE model_gateway_providers SET status = 'disabled', updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND status = 'active'
+`
+
+type DisableModelGatewayProviderForDeletionParams struct {
+	TenantID string
+	ID       string
+}
+
+// 删除连接并删除托管 Key（delete_managed_keys，第 331 项）时，在删除后端 Key 之前停用连接：之后的发布不再包含它，新的托管轮换被拒绝；
+// 删除连接失败时连接保持停用（当前 Key 可能已从后端删除），不会带着被删的 Key 继续承接流量。返回是否由启用变为停用。
+func (q *Queries) DisableModelGatewayProviderForDeletion(ctx context.Context, arg DisableModelGatewayProviderForDeletionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, disableModelGatewayProviderForDeletion, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const findModelCatalogEntry = `-- name: FindModelCatalogEntry :one
 SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4

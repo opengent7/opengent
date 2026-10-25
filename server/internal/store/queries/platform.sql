@@ -1,6 +1,11 @@
 -- name: GetPlatformSettings :one
 SELECT * FROM platform_settings WHERE id = 'default';
 
+-- name: LockPlatformSettings :exec
+-- 部分更新平台设置（读取当前值 → 按省略的开关保持原值合并 → 整体写回某一列）前加行锁（第 330 项）：并发的修改串行化，后一个在锁
+-- 释放后读到前一个已提交的值（READ COMMITTED 下加锁之后的语句使用新的快照），不会用各自读到的旧值互相覆盖。
+SELECT id FROM platform_settings WHERE id = 'default' FOR UPDATE;
+
 -- name: UpdatePlatformSettings :one
 UPDATE platform_settings
 SET branding = $1, default_locale = $2, default_timezone = $3, verification = coalesce(sqlc.narg(verification)::jsonb, verification), updated_at = now()
