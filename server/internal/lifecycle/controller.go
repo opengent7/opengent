@@ -228,12 +228,14 @@ type Controller struct {
 	usage               UsageRoller
 	modelSync           ModelSyncSweeper
 	providerTests       ModelProviderTestSweeper
+	backendCosts        BackendCostSweeper
 	modelGatewayOps     ModelGatewayOperator
 	imageGC             ImageGCSweeper
 	imageBuild          ImageBuildSweeper
 	agentArtifacts      AgentArtifactSweeper
+	agentArtifactGC     AgentArtifactCollector
 	// agentPackages 返回下发给节点的 Agent 制品（PRD §9.7）；为 nil 或返回空时实例使用镜像中的 CLI。
-	agentPackages  func(context.Context, sqlc.AgentInstance) []provider.AgentPackage
+	agentPackages  func(context.Context, sqlc.AgentInstance) ([]provider.AgentPackage, provider.AgentPackageOptions)
 	registryAuth   func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
 	caps           CapabilitySource
 	models         ModelSource
@@ -281,12 +283,20 @@ type AgentArtifactSweeper interface {
 
 // SetAgentPackageSource 设置下发给节点的 Agent 制品来源（PRD §9.7，plan-execution-runtime.md 6.1）：每次下发 Ensure 前调用，
 // 返回空时实例使用镜像中的 CLI；来源自己处理错误（只记日志），不阻止启动。
-func (c *Controller) SetAgentPackageSource(fn func(context.Context, sqlc.AgentInstance) []provider.AgentPackage) {
+func (c *Controller) SetAgentPackageSource(fn func(context.Context, sqlc.AgentInstance) ([]provider.AgentPackage, provider.AgentPackageOptions)) {
 	c.agentPackages = fn
 }
 
 // SetAgentArtifactSweeper 设置制品拉取（只在配置了对象存储时注入）。
 func (c *Controller) SetAgentArtifactSweeper(s AgentArtifactSweeper) { c.agentArtifacts = s }
+
+// AgentArtifactCollector 回收对象存储中不再被引用的制品对象（待确认第 251 项，由 service 层实现）。
+type AgentArtifactCollector interface {
+	CollectAgentArtifactObjects(ctx context.Context) (int, error)
+}
+
+// SetAgentArtifactCollector 设置制品对象回收（只在配置了对象存储时注入；平台开关关闭时回收器什么也不做）。
+func (c *Controller) SetAgentArtifactCollector(g AgentArtifactCollector) { c.agentArtifactGC = g }
 
 // SetImageBuildSweeper 设置构建派发与清扫（只在构建服务开启时注入）。
 func (c *Controller) SetImageBuildSweeper(s ImageBuildSweeper) { c.imageBuild = s }
@@ -1102,13 +1112,16 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			}
 			registryAuth = a
 		}
-		var agentPackages []provider.AgentPackage
+		var (
+			agentPackages []provider.AgentPackage
+			packageOpts   provider.AgentPackageOptions
+		)
 		if c.agentPackages != nil {
-			agentPackages = c.agentPackages(ctx, inst)
+			agentPackages, packageOpts = c.agentPackages(ctx, inst)
 		}
 		return p.Ensure(ctx, provider.EnsureRequest{
 			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image, RegistryAuth: registryAuth, Arch: arch,
-			AgentPackages:   agentPackages,
+			AgentPackages: agentPackages, AgentPackageOptions: packageOpts,
 			Resources:       provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
 			SandboxRuntime:  inst.SandboxRuntime,
 			Env:             env,

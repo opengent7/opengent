@@ -20,12 +20,49 @@ const (
 	AgentCLISourcePackage = "package"
 )
 
-// AgentPackageSettings 是 Agent 制品的平台设置（platform_settings.agent_packages，缺省键取默认值）。
+// AgentPackageSettings 是 Agent 制品的平台设置（platform_settings.agent_packages，缺省键取默认值）。默认值保持已确认的行为，
+// 其余做法是管理员开关（待确认第 243、248、250–252、262 项）。
 type AgentPackageSettings struct {
 	CLISource string `json:"cli_source"`
 	// AutoFetchOnPublish 为真时，发布版本时如果还没有就绪的制品就自动拉取（待确认第 252 项，默认关）。
 	AutoFetchOnPublish bool `json:"auto_fetch_on_publish"`
+	// AllowTenantOverride 为真时租户可以在自己的 Agent 制品策略中覆盖 Agent CLI 来源（第 243 项，默认关：只有平台开关）。
+	AllowTenantOverride bool `json:"allow_tenant_override"`
+	// StartWait 是节点上还没有缓存时启动等待下载的方式（第 248 项）：bounded（默认，最多 StartWaitSeconds）、always（一直等到
+	// 下载完成）、never（从不等待，下次启动生效）。
+	StartWait        string `json:"start_wait"`
+	StartWaitSeconds int    `json:"start_wait_seconds"`
+	// CompatibleFallback 为真时，解析出的版本与 Runtime 不兼容就在通道中选用满足约束的最新发布版本（第 250 项，默认关：使用
+	// 镜像 CLI 并告警）。租户可以在策略中覆盖。
+	CompatibleFallback bool `json:"compatible_fallback"`
+	// GCUnreferencedObjects 为真时周期任务删除对象存储中不再被任何制品记录引用的制品对象（第 251 项，默认关：不回收）。
+	GCUnreferencedObjects bool `json:"gc_unreferenced_objects"`
+	// FetchVerifiedOnly 为真时只允许对已验证（verified、published、deprecated）的版本拉取或上传制品（第 252 项，默认关）。
+	FetchVerifiedOnly bool `json:"fetch_verified_only"`
+	// FailOnNoncompliantImage 为真时，镜像结构不合规（制品挂载点越出 rootfs，SSH 节点）让实例启动失败（第 262 项，默认关：
+	// 跳过该制品，使用镜像 CLI）。
+	FailOnNoncompliantImage bool `json:"fail_on_noncompliant_image"`
 }
+
+// 启动等待下载的方式（第 248 项）。
+const (
+	AgentPackageStartWaitBounded = "bounded"
+	AgentPackageStartWaitAlways  = "always"
+	AgentPackageStartWaitNever   = "never"
+)
+
+// 有限等待的默认值与范围（秒）。
+const (
+	DefaultAgentPackageStartWaitSeconds = 180
+	MinAgentPackageStartWaitSeconds     = 10
+	MaxAgentPackageStartWaitSeconds     = 1800
+)
+
+// 设置的校验错误。
+var (
+	ErrInvalidAgentPackageStartWait        = errors.New("start_wait must be bounded, always or never")
+	ErrInvalidAgentPackageStartWaitSeconds = fmt.Errorf("start_wait_seconds must be between %d and %d", MinAgentPackageStartWaitSeconds, MaxAgentPackageStartWaitSeconds)
+)
 
 // ErrInvalidAgentCLISource 是未知的 Agent CLI 来源。
 var ErrInvalidAgentCLISource = errors.New("cli_source must be image or package")
@@ -38,10 +75,21 @@ func ParseAgentPackageSettings(raw []byte) (AgentPackageSettings, error) {
 			return s, fmt.Errorf("decode agent package settings: %w", err)
 		}
 	}
+	return s.withDefaults(), s.withDefaults().Validate()
+}
+
+// withDefaults 填入缺省键的默认值。
+func (s AgentPackageSettings) withDefaults() AgentPackageSettings {
 	if s.CLISource == "" {
 		s.CLISource = AgentCLISourceImage
 	}
-	return s, s.Validate()
+	if s.StartWait == "" {
+		s.StartWait = AgentPackageStartWaitBounded
+	}
+	if s.StartWaitSeconds == 0 {
+		s.StartWaitSeconds = DefaultAgentPackageStartWaitSeconds
+	}
+	return s
 }
 
 // Validate 校验设置。
@@ -49,7 +97,49 @@ func (s AgentPackageSettings) Validate() error {
 	if s.CLISource != AgentCLISourceImage && s.CLISource != AgentCLISourcePackage {
 		return ErrInvalidAgentCLISource
 	}
+	if !slices.Contains([]string{AgentPackageStartWaitBounded, AgentPackageStartWaitAlways, AgentPackageStartWaitNever}, s.StartWait) {
+		return ErrInvalidAgentPackageStartWait
+	}
+	if s.StartWaitSeconds < MinAgentPackageStartWaitSeconds || s.StartWaitSeconds > MaxAgentPackageStartWaitSeconds {
+		return ErrInvalidAgentPackageStartWaitSeconds
+	}
 	return nil
+}
+
+// AgentPackageSettingsUpdate 是修改平台设置的参数：nil 表示保持当前值（新增的开关在旧客户端整体替换时不被重置）。
+type AgentPackageSettingsUpdate struct {
+	CLISource               string
+	AutoFetchOnPublish      bool
+	AllowTenantOverride     *bool
+	StartWait               *string
+	StartWaitSeconds        *int
+	CompatibleFallback      *bool
+	GCUnreferencedObjects   *bool
+	FetchVerifiedOnly       *bool
+	FailOnNoncompliantImage *bool
+}
+
+// Apply 返回在 prev 上应用修改后的设置（未校验）。
+func (u AgentPackageSettingsUpdate) Apply(prev AgentPackageSettings) AgentPackageSettings {
+	out := prev
+	out.CLISource, out.AutoFetchOnPublish = u.CLISource, u.AutoFetchOnPublish
+	set := func(dst *bool, v *bool) {
+		if v != nil {
+			*dst = *v
+		}
+	}
+	set(&out.AllowTenantOverride, u.AllowTenantOverride)
+	set(&out.CompatibleFallback, u.CompatibleFallback)
+	set(&out.GCUnreferencedObjects, u.GCUnreferencedObjects)
+	set(&out.FetchVerifiedOnly, u.FetchVerifiedOnly)
+	set(&out.FailOnNoncompliantImage, u.FailOnNoncompliantImage)
+	if u.StartWait != nil {
+		out.StartWait = *u.StartWait
+	}
+	if u.StartWaitSeconds != nil {
+		out.StartWaitSeconds = *u.StartWaitSeconds
+	}
+	return out
 }
 
 // PackageMode 报告实例是否改用制品。

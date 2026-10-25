@@ -158,6 +158,7 @@ from ._gen.models.list_target_nodes_response_200 import ListTargetNodesResponse2
 from ._gen.models.list_targets_response_200 import ListTargetsResponse200
 from ._gen.models.list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from ._gen.models.list_tenant_domains_response_200 import ListTenantDomainsResponse200
+from ._gen.models.llm_backend_cost_list import LlmBackendCostList
 from ._gen.models.llm_usage_overview import LlmUsageOverview
 from ._gen.models.llm_usage_report import LlmUsageReport
 from ._gen.models.llm_usage_request_list import LlmUsageRequestList
@@ -171,6 +172,7 @@ from ._gen.models.model_catalog_entry import ModelCatalogEntry
 from ._gen.models.model_catalog_entry_list import ModelCatalogEntryList
 from ._gen.models.model_gateway_account import ModelGatewayAccount
 from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
+from ._gen.models.model_gateway_backend_cost_sync import ModelGatewayBackendCostSync
 from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnectionTestResult
 from ._gen.models.model_gateway_external_accounts import ModelGatewayExternalAccounts
 from ._gen.models.model_gateway_external_pricing import ModelGatewayExternalPricing
@@ -268,6 +270,7 @@ from ._gen.models.service_account import ServiceAccount
 from ._gen.models.set_capability_assignment_request import SetCapabilityAssignmentRequest
 from ._gen.models.set_egress_preset_body import SetEgressPresetBody
 from ._gen.models.set_egress_preset_preset import SetEgressPresetPreset
+from ._gen.models.set_instance_agent_versions_request import SetInstanceAgentVersionsRequest
 from ._gen.models.set_instance_capabilities_request import SetInstanceCapabilitiesRequest
 from ._gen.models.set_secret_bindings_request import SetSecretBindingsRequest
 from ._gen.models.set_target_visibility_request import SetTargetVisibilityRequest
@@ -287,11 +290,13 @@ from ._gen.models.sso_config import SSOConfig
 from ._gen.models.sso_config_input import SSOConfigInput
 from ._gen.models.sso_route import SSORoute
 from ._gen.models.sso_test_result import SSOTestResult
+from ._gen.models.sync_backend_costs_request import SyncBackendCostsRequest
 from ._gen.models.system_settings import SystemSettings
 from ._gen.models.system_settings_update import SystemSettingsUpdate
 from ._gen.models.target import Target
 from ._gen.models.tenant import Tenant
 from ._gen.models.tenant_agent import TenantAgent
+from ._gen.models.tenant_agent_package_policy import TenantAgentPackagePolicy
 from ._gen.models.tenant_domain import TenantDomain
 from ._gen.models.tenant_image_policy import TenantImagePolicy
 from ._gen.models.tenant_image_policy_view import TenantImagePolicyView
@@ -321,6 +326,7 @@ from ._gen.models.update_secret_request import UpdateSecretRequest
 from ._gen.models.update_service_account_request import UpdateServiceAccountRequest
 from ._gen.models.update_skill_request import UpdateSkillRequest
 from ._gen.models.update_target_request import UpdateTargetRequest
+from ._gen.models.update_tenant_agent_package_policy_request import UpdateTenantAgentPackagePolicyRequest
 from ._gen.models.update_tenant_agent_request import UpdateTenantAgentRequest
 from ._gen.models.update_tenant_domain_body import UpdateTenantDomainBody
 from ._gen.models.upgrade_instance_request import UpgradeInstanceRequest
@@ -388,6 +394,10 @@ from ._gen.api.agents.fetch_agent_artifacts import (
     asyncio_detailed as _fetch_agent_artifacts_async,
 )
 from ._gen.api.agents.get_agent import sync_detailed as _get_agent_sync, asyncio_detailed as _get_agent_async
+from ._gen.api.agents.get_tenant_agent_package_policy import (
+    sync_detailed as _get_tenant_agent_package_policy_sync,
+    asyncio_detailed as _get_tenant_agent_package_policy_async,
+)
 from ._gen.api.agents.list_agent_versions import (
     sync_detailed as _list_agent_versions_sync,
     asyncio_detailed as _list_agent_versions_async,
@@ -405,6 +415,10 @@ from ._gen.api.agents.update_agent import sync_detailed as _update_agent_sync, a
 from ._gen.api.agents.update_tenant_agent import (
     sync_detailed as _update_tenant_agent_sync,
     asyncio_detailed as _update_tenant_agent_async,
+)
+from ._gen.api.agents.update_tenant_agent_package_policy import (
+    sync_detailed as _update_tenant_agent_package_policy_sync,
+    asyncio_detailed as _update_tenant_agent_package_policy_async,
 )
 from ._gen.api.agents.verify_agent_version import (
     sync_detailed as _verify_agent_version_sync,
@@ -768,6 +782,10 @@ from ._gen.api.instances.revoke_instance_sessions import (
     sync_detailed as _revoke_instance_sessions_sync,
     asyncio_detailed as _revoke_instance_sessions_async,
 )
+from ._gen.api.instances.set_instance_agent_versions import (
+    sync_detailed as _set_instance_agent_versions_sync,
+    asyncio_detailed as _set_instance_agent_versions_async,
+)
 from ._gen.api.instances.snapshot_instance import (
     sync_detailed as _snapshot_instance_sync,
     asyncio_detailed as _snapshot_instance_async,
@@ -843,6 +861,10 @@ from ._gen.api.llm_usage.get_llm_usage_report import (
 from ._gen.api.llm_usage.get_my_llm_usage import (
     sync_detailed as _get_my_llm_usage_sync,
     asyncio_detailed as _get_my_llm_usage_async,
+)
+from ._gen.api.llm_usage.list_llm_usage_backend_costs import (
+    sync_detailed as _list_llm_usage_backend_costs_sync,
+    asyncio_detailed as _list_llm_usage_backend_costs_async,
 )
 from ._gen.api.llm_usage.list_llm_usage_requests import (
     sync_detailed as _list_llm_usage_requests_sync,
@@ -1041,6 +1063,10 @@ from ._gen.api.model_gateway.list_model_gateway_providers import (
 from ._gen.api.model_gateway.rotate_model_gateway_provider_inference_key import (
     sync_detailed as _rotate_model_gateway_provider_inference_key_sync,
     asyncio_detailed as _rotate_model_gateway_provider_inference_key_async,
+)
+from ._gen.api.model_gateway.sync_model_gateway_provider_backend_costs import (
+    sync_detailed as _sync_model_gateway_provider_backend_costs_sync,
+    asyncio_detailed as _sync_model_gateway_provider_backend_costs_async,
 )
 from ._gen.api.model_gateway.sync_model_gateway_provider_models import (
     sync_detailed as _sync_model_gateway_provider_models_sync,
@@ -1877,6 +1903,12 @@ class AgentsResource:
         """getAgent（GET /agents/{agent}）。"""
         return _ok(_get_agent_sync(agent, client=self._c._raw))  # type: ignore[return-value]
 
+    def get_tenant_package_policy(self) -> TenantAgentPackagePolicy:
+        """getTenantAgentPackagePolicy（GET /agent-package-policy）。"""
+        return _ok(
+            _get_tenant_agent_package_policy_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
     def list(self) -> ListAgentsResponse200:
         """listAgents（GET /agents）。"""
         return _ok(_list_agents_sync(client=self._c._raw))  # type: ignore[return-value]
@@ -1910,6 +1942,19 @@ class AgentsResource:
         return _ok(
             _update_tenant_agent_sync(
                 agent,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_tenant_package_policy(
+        self, *, body: UpdateTenantAgentPackagePolicyRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantAgentPackagePolicy:
+        """updateTenantAgentPackagePolicy（PATCH /agent-package-policy）。"""
+        return _ok(
+            _update_tenant_agent_package_policy_sync(
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
@@ -2993,6 +3038,20 @@ class InstancesResource:
             )
         )  # type: ignore[return-value]
 
+    def set_agent_versions(
+        self, instance: str, *, body: SetInstanceAgentVersionsRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> Instance:
+        """setInstanceAgentVersions（PUT /instances/{instance}/agent-versions）。"""
+        return _ok(
+            _set_instance_agent_versions_sync(
+                instance,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     def snapshot(self, instance: str, *, idempotency_key: Union[Unset, str] = UNSET) -> InstanceOperation:
         """snapshotInstance（POST /instances/{instance}:snapshot）。"""
         return _ok(
@@ -3254,6 +3313,28 @@ class LlmUsageResource:
                 to=to,
                 tz=tz,
                 project_id=project_id,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_backend_costs(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        provider_id: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> LlmBackendCostList:
+        """listLlmUsageBackendCosts（GET /usage/llm/backend-costs）。"""
+        return _ok(
+            _list_llm_usage_backend_costs_sync(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                provider_id=provider_id,
                 page_size=page_size,
                 page_token=page_token,
                 x_open_gent_tenant=self._c._tenant_value(),
@@ -3779,6 +3860,20 @@ class ModelGatewayResource:
             _rotate_model_gateway_provider_inference_key_sync(
                 provider,
                 client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def sync_provider_backend_costs(
+        self, provider: str, *, body: SyncBackendCostsRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayBackendCostSync:
+        """syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。"""
+        return _ok(
+            _sync_model_gateway_provider_backend_costs_sync(
+                provider,
+                client=self._c._raw,
+                body=body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -5531,6 +5626,14 @@ class AsyncAgentsResource:
         """getAgent（GET /agents/{agent}）。"""
         return _ok(await _get_agent_async(agent, client=self._c._raw))  # type: ignore[return-value]
 
+    async def get_tenant_package_policy(self) -> TenantAgentPackagePolicy:
+        """getTenantAgentPackagePolicy（GET /agent-package-policy）。"""
+        return _ok(
+            await _get_tenant_agent_package_policy_async(
+                client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def list(self) -> ListAgentsResponse200:
         """listAgents（GET /agents）。"""
         return _ok(await _list_agents_async(client=self._c._raw))  # type: ignore[return-value]
@@ -5566,6 +5669,19 @@ class AsyncAgentsResource:
         return _ok(
             await _update_tenant_agent_async(
                 agent,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update_tenant_package_policy(
+        self, *, body: UpdateTenantAgentPackagePolicyRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantAgentPackagePolicy:
+        """updateTenantAgentPackagePolicy（PATCH /agent-package-policy）。"""
+        return _ok(
+            await _update_tenant_agent_package_policy_async(
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
@@ -6681,6 +6797,20 @@ class AsyncInstancesResource:
             )
         )  # type: ignore[return-value]
 
+    async def set_agent_versions(
+        self, instance: str, *, body: SetInstanceAgentVersionsRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> Instance:
+        """setInstanceAgentVersions（PUT /instances/{instance}/agent-versions）。"""
+        return _ok(
+            await _set_instance_agent_versions_async(
+                instance,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def snapshot(self, instance: str, *, idempotency_key: Union[Unset, str] = UNSET) -> InstanceOperation:
         """snapshotInstance（POST /instances/{instance}:snapshot）。"""
         return _ok(
@@ -6948,6 +7078,28 @@ class AsyncLlmUsageResource:
                 to=to,
                 tz=tz,
                 project_id=project_id,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def list_backend_costs(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        provider_id: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> LlmBackendCostList:
+        """listLlmUsageBackendCosts（GET /usage/llm/backend-costs）。"""
+        return _ok(
+            await _list_llm_usage_backend_costs_async(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                provider_id=provider_id,
                 page_size=page_size,
                 page_token=page_token,
                 x_open_gent_tenant=self._c._tenant_value(),
@@ -7495,6 +7647,20 @@ class AsyncModelGatewayResource:
             await _rotate_model_gateway_provider_inference_key_async(
                 provider,
                 client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def sync_provider_backend_costs(
+        self, provider: str, *, body: SyncBackendCostsRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayBackendCostSync:
+        """syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。"""
+        return _ok(
+            await _sync_model_gateway_provider_backend_costs_async(
+                provider,
+                client=self._c._raw,
+                body=body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -9238,6 +9404,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "uploadAgentArtifact": ("PUT", "/agents/{agent}/versions/{version}/artifacts/{platform}"),
     "listTenantAgents": ("GET", "/tenant-agents"),
     "updateTenantAgent": ("PATCH", "/tenant-agents/{agent}"),
+    "getTenantAgentPackagePolicy": ("GET", "/agent-package-policy"),
+    "updateTenantAgentPackagePolicy": ("PATCH", "/agent-package-policy"),
     "listPoolGrants": ("GET", "/pool-grants"),
     "createPoolGrant": ("POST", "/pool-grants"),
     "deletePoolGrant": ("DELETE", "/pool-grants/{pool_grant}"),
@@ -9328,6 +9496,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listInstanceEvents": ("GET", "/instances/{instance}/events"),
     "getInstanceLogs": ("GET", "/instances/{instance}/logs"),
     "listInstanceOperations": ("GET", "/instances/{instance}/operations"),
+    "setInstanceAgentVersions": ("PUT", "/instances/{instance}/agent-versions"),
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
     "openInstancePreview": ("POST", "/instances/{instance}/previews"),
     "getOperation": ("GET", "/operations/{operation}"),
@@ -9351,6 +9520,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewayProviderExternalQuota": ("GET", "/model-gateway/providers/{provider}/external-quota"),
     "getModelGatewayProviderExternalUsage": ("GET", "/model-gateway/providers/{provider}/external-usage"),
     "getModelGatewayProviderReconciliation": ("GET", "/model-gateway/providers/{provider}/reconciliation"),
+    "syncModelGatewayProviderBackendCosts": ("POST", "/model-gateway/providers/{provider}:sync-backend-costs"),
     "getModelGatewayProviderExternalPricing": ("GET", "/model-gateway/providers/{provider}/external-pricing"),
     "getModelGatewayProviderExternalAccounts": ("GET", "/model-gateway/providers/{provider}/external-accounts"),
     "getModelGatewayProviderExternalRoutes": ("GET", "/model-gateway/providers/{provider}/external-routes"),
@@ -9441,6 +9611,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getLlmUsageOverview": ("GET", "/usage/llm"),
     "getLlmUsageReport": ("GET", "/usage/llm/report"),
     "exportLlmUsageReport": ("GET", "/usage/llm/report/export"),
+    "listLlmUsageBackendCosts": ("GET", "/usage/llm/backend-costs"),
     "listLlmUsageRequests": ("GET", "/usage/llm/requests"),
     "getDailyUsage": ("GET", "/usage/daily"),
     "listAuditLogs": ("GET", "/audit-logs"),

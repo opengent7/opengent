@@ -18,6 +18,7 @@ from .agent_package_settings_cli_source import AgentPackageSettingsCliSource
 from .agent_package_settings_ineffective_reason import (
     AgentPackageSettingsIneffectiveReason,
 )
+from .agent_package_settings_start_wait import AgentPackageSettingsStartWait
 from .agent_packages import AgentPackages
 from .agent_packages_binary import AgentPackagesBinary
 from .agent_plugin import AgentPlugin
@@ -273,6 +274,7 @@ from .image_policy_switches_blocked_runtime_action import (
 )
 from .image_policy_switches_verification_mode import ImagePolicySwitchesVerificationMode
 from .instance import Instance
+from .instance_agent_versions import InstanceAgentVersions
 from .instance_capability import InstanceCapability
 from .instance_capability_list import InstanceCapabilityList
 from .instance_capability_source import InstanceCapabilitySource
@@ -364,6 +366,11 @@ from .list_target_nodes_response_200 import ListTargetNodesResponse200
 from .list_targets_response_200 import ListTargetsResponse200
 from .list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from .list_tenant_domains_response_200 import ListTenantDomainsResponse200
+from .llm_backend_cost import LlmBackendCost
+from .llm_backend_cost_list import LlmBackendCostList
+from .llm_backend_cost_total import LlmBackendCostTotal
+from .llm_backend_cost_total_unit import LlmBackendCostTotalUnit
+from .llm_backend_cost_unit import LlmBackendCostUnit
 from .llm_cost_total import LlmCostTotal
 from .llm_cost_total_currency import LlmCostTotalCurrency
 from .llm_failover_usage import LlmFailoverUsage
@@ -415,6 +422,8 @@ from .model_gateway_backend_account_status import ModelGatewayBackendAccountStat
 from .model_gateway_backend_accounts import ModelGatewayBackendAccounts
 from .model_gateway_backend_cost import ModelGatewayBackendCost
 from .model_gateway_backend_cost_cost_basis import ModelGatewayBackendCostCostBasis
+from .model_gateway_backend_cost_sync import ModelGatewayBackendCostSync
+from .model_gateway_backend_cost_sync_unit import ModelGatewayBackendCostSyncUnit
 from .model_gateway_backend_pricing import ModelGatewayBackendPricing
 from .model_gateway_backend_quota import ModelGatewayBackendQuota
 from .model_gateway_backend_quota_key_status import ModelGatewayBackendQuotaKeyStatus
@@ -787,6 +796,7 @@ from .set_capability_assignment_request import SetCapabilityAssignmentRequest
 from .set_capability_assignment_request_mode import SetCapabilityAssignmentRequestMode
 from .set_egress_preset_body import SetEgressPresetBody
 from .set_egress_preset_preset import SetEgressPresetPreset
+from .set_instance_agent_versions_request import SetInstanceAgentVersionsRequest
 from .set_instance_capabilities_request import SetInstanceCapabilitiesRequest
 from .set_instance_capabilities_request_items_item import (
     SetInstanceCapabilitiesRequestItemsItem,
@@ -824,6 +834,7 @@ from .sso_protocol import SSOProtocol
 from .sso_route import SSORoute
 from .sso_test_result import SSOTestResult
 from .stream_events_scope import StreamEventsScope
+from .sync_backend_costs_request import SyncBackendCostsRequest
 from .system_settings import SystemSettings
 from .system_settings_default_locale import SystemSettingsDefaultLocale
 from .system_settings_update import SystemSettingsUpdate
@@ -840,6 +851,17 @@ from .tenant import Tenant
 from .tenant_agent import TenantAgent
 from .tenant_agent_channel import TenantAgentChannel
 from .tenant_agent_kind import TenantAgentKind
+from .tenant_agent_package_policy import TenantAgentPackagePolicy
+from .tenant_agent_package_policy_cli_source import TenantAgentPackagePolicyCliSource
+from .tenant_agent_package_policy_compatible_fallback import (
+    TenantAgentPackagePolicyCompatibleFallback,
+)
+from .tenant_agent_package_policy_effective_cli_source import (
+    TenantAgentPackagePolicyEffectiveCliSource,
+)
+from .tenant_agent_package_policy_platform_cli_source import (
+    TenantAgentPackagePolicyPlatformCliSource,
+)
 from .tenant_default_locale import TenantDefaultLocale
 from .tenant_domain import TenantDomain
 from .tenant_domain_status import TenantDomainStatus
@@ -982,6 +1004,15 @@ from .update_target_request import UpdateTargetRequest
 from .update_target_request_labels import UpdateTargetRequestLabels
 from .update_target_request_min_sandbox_level import UpdateTargetRequestMinSandboxLevel
 from .update_target_request_role import UpdateTargetRequestRole
+from .update_tenant_agent_package_policy_request import (
+    UpdateTenantAgentPackagePolicyRequest,
+)
+from .update_tenant_agent_package_policy_request_cli_source import (
+    UpdateTenantAgentPackagePolicyRequestCliSource,
+)
+from .update_tenant_agent_package_policy_request_compatible_fallback import (
+    UpdateTenantAgentPackagePolicyRequestCompatibleFallback,
+)
 from .update_tenant_agent_request import UpdateTenantAgentRequest
 from .update_tenant_agent_request_channel import UpdateTenantAgentRequestChannel
 from .update_tenant_domain_body import UpdateTenantDomainBody
@@ -1020,6 +1051,7 @@ __all__ = (
     "AgentPackageSettings",
     "AgentPackageSettingsCliSource",
     "AgentPackageSettingsIneffectiveReason",
+    "AgentPackageSettingsStartWait",
     "AgentPlugin",
     "AgentPluginAgent",
     "AgentPluginList",
@@ -1227,6 +1259,7 @@ __all__ = (
     "ImagePolicySwitchFloor",
     "ImagePolicySwitchFloorVerificationMinMode",
     "Instance",
+    "InstanceAgentVersions",
     "InstanceCapability",
     "InstanceCapabilityList",
     "InstanceCapabilitySource",
@@ -1316,6 +1349,11 @@ __all__ = (
     "ListTargetsResponse200",
     "ListTenantAgentsResponse200",
     "ListTenantDomainsResponse200",
+    "LlmBackendCost",
+    "LlmBackendCostList",
+    "LlmBackendCostTotal",
+    "LlmBackendCostTotalUnit",
+    "LlmBackendCostUnit",
     "LlmCostTotal",
     "LlmCostTotalCurrency",
     "LlmFailoverUsage",
@@ -1367,6 +1405,8 @@ __all__ = (
     "ModelGatewayBackendAccountStatus",
     "ModelGatewayBackendCost",
     "ModelGatewayBackendCostCostBasis",
+    "ModelGatewayBackendCostSync",
+    "ModelGatewayBackendCostSyncUnit",
     "ModelGatewayBackendPricing",
     "ModelGatewayBackendQuota",
     "ModelGatewayBackendQuotaKeyStatus",
@@ -1669,6 +1709,7 @@ __all__ = (
     "SetCapabilityAssignmentRequestMode",
     "SetEgressPresetBody",
     "SetEgressPresetPreset",
+    "SetInstanceAgentVersionsRequest",
     "SetInstanceCapabilitiesRequest",
     "SetInstanceCapabilitiesRequestItemsItem",
     "SetSecretBindingsRequest",
@@ -1704,6 +1745,7 @@ __all__ = (
     "SSORoute",
     "SSOTestResult",
     "StreamEventsScope",
+    "SyncBackendCostsRequest",
     "SystemSettings",
     "SystemSettingsDefaultLocale",
     "SystemSettingsUpdate",
@@ -1720,6 +1762,11 @@ __all__ = (
     "TenantAgent",
     "TenantAgentChannel",
     "TenantAgentKind",
+    "TenantAgentPackagePolicy",
+    "TenantAgentPackagePolicyCliSource",
+    "TenantAgentPackagePolicyCompatibleFallback",
+    "TenantAgentPackagePolicyEffectiveCliSource",
+    "TenantAgentPackagePolicyPlatformCliSource",
     "TenantDefaultLocale",
     "TenantDomain",
     "TenantDomainStatus",
@@ -1806,6 +1853,9 @@ __all__ = (
     "UpdateTargetRequestLabels",
     "UpdateTargetRequestMinSandboxLevel",
     "UpdateTargetRequestRole",
+    "UpdateTenantAgentPackagePolicyRequest",
+    "UpdateTenantAgentPackagePolicyRequestCliSource",
+    "UpdateTenantAgentPackagePolicyRequestCompatibleFallback",
     "UpdateTenantAgentRequest",
     "UpdateTenantAgentRequestChannel",
     "UpdateTenantDomainBody",

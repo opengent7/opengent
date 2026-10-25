@@ -22,6 +22,8 @@ type Querier interface {
 	AdvanceInstanceDataGeneration(ctx context.Context, arg AdvanceInstanceDataGenerationParams) (AgentInstance, error)
 	// 与恢复操作在同一事务内推进；连续稳定运行后由实际状态上报清零。
 	AdvanceNodeRecoveryBackoff(ctx context.Context, arg AdvanceNodeRecoveryBackoffParams) error
+	// 摘要是否仍被任何制品记录引用（任何状态）。
+	AgentArtifactObjectReferenced(ctx context.Context, digest string) (bool, error)
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	// 回收完成：释放放置，记录回收快照；保留期截止时间在开始回收时按策略写入（SetArchiveExpiry）。
 	ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error)
@@ -40,6 +42,8 @@ type Querier interface {
 	ClaimInstanceSandboxImage(ctx context.Context, arg ClaimInstanceSandboxImageParams) error
 	// 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
 	ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error)
+	// 对象重新被引用：清除回收标记。
+	ClearAgentArtifactObjectMark(ctx context.Context, sha256 string) error
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
 	// 开始恢复归档的实例：不再适用保留期（回收快照保留为普通快照）。
@@ -205,12 +209,15 @@ type Querier interface {
 	DecideEgressRequest(ctx context.Context, arg DecideEgressRequestParams) (EgressRuleRequest, error)
 	// 超级管理员批准或驳回待确认的申请；不是 pending 时没有行。
 	DecideRelayCertRenewal(ctx context.Context, arg DecideRelayCertRenewalParams) (RelayCertRenewal, error)
+	DeleteAgentArtifactHold(ctx context.Context, sha256 string) error
 	DeleteAgentPlugin(ctx context.Context, arg DeleteAgentPluginParams) (int64, error)
 	DeleteCapabilityAssignment(ctx context.Context, arg DeleteCapabilityAssignmentParams) error
 	// 删除条目时一并删除其下发方式与实例开关。
 	DeleteCapabilityReferences(ctx context.Context, arg DeleteCapabilityReferencesParams) error
 	DeleteCustomImage(ctx context.Context, arg DeleteCustomImageParams) (int64, error)
 	DeleteEgressRule(ctx context.Context, arg DeleteEgressRuleParams) (int64, error)
+	// 删除已过保留期、也没有回收标记的登记（对象已被引用或已不存在）。
+	DeleteExpiredAgentArtifactHolds(ctx context.Context, now pgtype.Timestamptz) (int64, error)
 	// 签发新票据时顺带清理本租户一小时前过期的票据。
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
 	DeleteExpiredHTTPIdempotency(ctx context.Context, arg DeleteExpiredHTTPIdempotencyParams) error
@@ -297,6 +304,7 @@ type Querier interface {
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
 	GetAgentArtifactByID(ctx context.Context, id string) (AgentArtifact, error)
+	GetAgentArtifactHold(ctx context.Context, sha256 string) (AgentArtifactHold, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
 	// Agent 制品的平台设置（platform_settings 不启用 RLS，任何作用域都能读取）。
 	GetAgentPackageSettings(ctx context.Context) ([]byte, error)
@@ -484,6 +492,8 @@ type Querier interface {
 	GetTargetType(ctx context.Context, arg GetTargetTypeParams) (string, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	GetTenantAgent(ctx context.Context, arg GetTenantAgentParams) (TenantAgent, error)
+	// 租户的 Agent 制品策略（第 243、249、250 项），由 domain.ParseTenantAgentPackagePolicy 解析。
+	GetTenantAgentPackagePolicy(ctx context.Context, id string) ([]byte, error)
 	// 设置租户品牌时校验 Logo 属于本租户。
 	GetTenantBrandAssetMeta(ctx context.Context, arg GetTenantBrandAssetMetaParams) (string, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
@@ -498,6 +508,8 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	// 防火墙转换可能在重连后重放；审计日志是只追加的 episode 事件去重依据。
 	HasNodeFirewallAuditEvent(ctx context.Context, arg HasNodeFirewallAuditEventParams) (bool, error)
+	// 写入对象存储前登记摘要（第 251 项）：保留期内回收跳过；同时清除回收标记。调用方在同一事务中先取该摘要的咨询锁。
+	HoldAgentArtifactObject(ctx context.Context, arg HoldAgentArtifactObjectParams) error
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
 	// 日志分块只追加；重复上报（相同 seq）忽略。
@@ -571,6 +583,10 @@ type Querier interface {
 	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
 	// 平台作用域：随 Runtime 发布自动重建的镜像（有已发布修订；弃用的镜像仍被已有实例使用，同样重建）。
 	ListAutoRebuildImages(ctx context.Context) ([]CustomImage, error)
+	// 外部后端上报的实际费用（第 202 项，租户安全策略 record_backend_cost）。全部在租户作用域内读写；到期连接的列表用平台作用域。
+	// 同步：本租户一个外部连接在 [since, until) 内开始、后端请求 ID 在 trace_ids 中的尝试，带该尝试的目录估算（请求的最后一条尝试取终态事件，
+	// 失败切换中被替换的尝试取尝试用量事件）。只读。
+	ListBackendCostAttempts(ctx context.Context, arg ListBackendCostAttemptsParams) ([]ListBackendCostAttemptsRow, error)
 	// Platform sweeper discovery; subsequent locks and writes are tenant-scoped.
 	ListBlockedRuntimeInstances(ctx context.Context, arg ListBlockedRuntimeInstancesParams) ([]AgentInstance, error)
 	// 可见范围：all 为真时全部（租户管理员）；否则为申请人或所有者是本人、或实例在所管理的项目中的授权。
@@ -592,6 +608,9 @@ type Querier interface {
 	ListDesktopReleases(ctx context.Context, arg ListDesktopReleasesParams) ([]DesktopRelease, error)
 	// 直接注入方式的供应商（租户关闭"允许直接注入"前检查）。
 	ListDirectModelProviderIDs(ctx context.Context, tenantID string) ([]string, error)
+	// 周期同步（平台作用域，跨租户）：租户安全策略开启了 record_backend_cost、租户有效、New API / Sub2API 外部连接启用且申请了管理级别，
+	// 从未同步或上次同步早于 due_before。
+	ListDueBackendCostProviders(ctx context.Context, arg ListDueBackendCostProvidersParams) ([]ListDueBackendCostProvidersRow, error)
 	// 周期任务（平台作用域）：开启了 model_provider_auto_test 的有效租户中，从未测试或上次测试早于 due_before 的供应商。
 	ListDueModelProviderTests(ctx context.Context, arg ListDueModelProviderTestsParams) ([]ListDueModelProviderTestsRow, error)
 	// 到期的定期同步（平台作用域，跨租户）：开启同步、连接启用、从未同步或上次尝试早于 due_before。
@@ -657,6 +676,8 @@ type Querier interface {
 	// 对账报告（PR E.6）：一个外部连接在 [since, until) 内开始的尝试，最近的在前，最多 row_limit 条；该尝试是请求的最后一次尝试时带上请求的
 	// 用量与估算费用（事件在请求结束时写入，按 occurred_at 的范围走 (tenant_id, occurred_at) 索引，结束可晚于开始 6 小时）。只读。
 	ListLLMAttemptsForReconciliation(ctx context.Context, arg ListLLMAttemptsForReconciliationParams) ([]ListLLMAttemptsForReconciliationRow, error)
+	// 报表（租户管理员）：按尝试开始时间倒序的游标分页，provider_id 为空表示全部连接。
+	ListLLMBackendCosts(ctx context.Context, arg ListLLMBackendCostsParams) ([]ListLLMBackendCostsRow, error)
 	// LLM 请求明细（M6 L，2026-10-23）：[since, until) 内的终态事件，按 (occurred_at, event_id) 倒序游标分页。只有元数据：
 	// 不返回账户、上游响应 ID、价格快照与任何正文。project_ids 非空时只看这些项目（项目管理员），user_id 非空时只看该成员。
 	// 首字节耗时优先取事件本身（与 latency_ms 同一起点），旧事件回退到最后一条尝试；provider_type 是代换路径（没有路由组）的
@@ -863,6 +884,8 @@ type Querier interface {
 	// 鉴权第一段（plan §5.3）：Gateway 在一次只读的平台作用域短事务中按 Key ID 等值定位所属租户。只返回 id 与 tenant_id，
 	// 不读取哈希、限制或任何其他租户资源；不提供列表、模糊或可选过滤。定位命中不代表认证成功。
 	LocateModelVirtualKey(ctx context.Context, id string) (LocateModelVirtualKeyRow, error)
+	// 事务级咨询锁：登记写入与回收同一个摘要时互斥。
+	LockAgentArtifactObject(ctx context.Context, sha256 string) error
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
@@ -906,6 +929,8 @@ type Querier interface {
 	LockTenantInstances(ctx context.Context, tenantID string) error
 	// 同一租户内创建项目时串行化套餐上限检查；事务结束自动释放。
 	LockTenantProjects(ctx context.Context, tenantID string) error
+	// 回收任务第一次发现对象不再被引用：记下时间（已有标记时保持）。
+	MarkAgentArtifactObjectUnreferenced(ctx context.Context, arg MarkAgentArtifactObjectUnreferencedParams) error
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
 	MarkBreakGlassSessionsRevoked(ctx context.Context, arg MarkBreakGlassSessionsRevokedParams) error
 	MarkImageBuildFailureNotified(ctx context.Context, arg MarkImageBuildFailureNotifiedParams) (int64, error)
@@ -975,6 +1000,7 @@ type Querier interface {
 	PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
 	PruneLLMAttemptUsageEvents(ctx context.Context, arg PruneLLMAttemptUsageEventsParams) (int64, error)
 	PruneLLMAttempts(ctx context.Context, arg PruneLLMAttemptsParams) (int64, error)
+	PruneLLMBackendCosts(ctx context.Context, arg PruneLLMBackendCostsParams) (int64, error)
 	// 删除已过期的绑定（控制面的用量清理任务，逐租户）。
 	PruneModelContinuationBindings(ctx context.Context, arg PruneModelContinuationBindingsParams) (int64, error)
 	PruneModelUsageEvents(ctx context.Context, arg PruneModelUsageEventsParams) (int64, error)
@@ -1083,6 +1109,8 @@ type Querier interface {
 	// 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
 	SetImageBuildSettings(ctx context.Context, imageBuild []byte) (PlatformSetting, error)
 	SetImageBuildTag(ctx context.Context, arg SetImageBuildTagParams) error
+	// 成员为自己的实例选择的 Agent 版本（第 249 项，{"claude-code": "2.1.300"}）。
+	SetInstanceAgentVersions(ctx context.Context, arg SetInstanceAgentVersionsParams) (AgentInstance, error)
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
 	// 保存最近一次出站策略警告（第 117 项，domain.InstanceEgressWarning）。
@@ -1177,6 +1205,7 @@ type Querier interface {
 	// 修改沙箱目标的可修改设置（整体替换为补齐默认值后的设置）；healthy 按新设置重新判断最近一次校验结果（严格账号校验）。
 	SetTargetSandboxSettings(ctx context.Context, arg SetTargetSandboxSettingsParams) (TargetSandboxConfig, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
+	SetTenantAgentPackagePolicy(ctx context.Context, arg SetTenantAgentPackagePolicyParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
 	SetTenantDefaultCustomImage(ctx context.Context, arg SetTenantDefaultCustomImageParams) error
 	// 租户镜像策略（项目镜像审批、扫描阈值与豁免，plan 6.1），由 domain.ParseImagePolicy 校验并受平台下限约束。
@@ -1203,6 +1232,8 @@ type Querier interface {
 	StartSSHInstall(ctx context.Context, arg StartSSHInstallParams) error
 	// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
 	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)
+	// 报表的合计：按连接与原始单位（不同单位不相加）。
+	SumLLMBackendCosts(ctx context.Context, arg SumLLMBackendCostsParams) ([]SumLLMBackendCostsRow, error)
 	// 回收：维护仍有产物的构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建（含验证实例）；
 	// 进行中的验证；已发布修订在 published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。
 	// 被拒绝或失败、但已推送产物的构建从不保留（豁免只能在回收前进行）。重新被保留的构建清除标记。
@@ -1223,6 +1254,7 @@ type Querier interface {
 	TouchImageBuildsOfNode(ctx context.Context, arg TouchImageBuildsOfNodeParams) (int64, error)
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
+	TouchModelGatewayBackendCostsSynced(ctx context.Context, arg TouchModelGatewayBackendCostsSyncedParams) error
 	// 最近使用时间（异步、节流）：只在比已记录的值晚至少 interval 秒时写入。
 	TouchModelVirtualKey(ctx context.Context, arg TouchModelVirtualKeyParams) error
 	TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRuntimeRolloutInstanceParams) error
@@ -1278,6 +1310,8 @@ type Querier interface {
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 	UpsertCapabilityAssignment(ctx context.Context, arg UpsertCapabilityAssignmentParams) error
 	UpsertInstanceCapability(ctx context.Context, arg UpsertInstanceCapabilityParams) error
+	// 同一后端请求只有一行：重复同步更新金额与同步时间（不重复计算）。
+	UpsertLLMBackendCost(ctx context.Context, arg UpsertLLMBackendCostParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
 	// 登记中继的续期请求（cert_renewal = manual）：没有未结束的申请时新建 pending；已有时累计请求次数。中继的私钥（SPKI）变化时
 	// 已有的批准作废，回到 pending，请求次数从 1 重新计（service 据此写一条新的申请审计）。

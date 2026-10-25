@@ -80,7 +80,11 @@ def sync_detailed(
     `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
     不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
     却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-    错误码：`PERMISSION_DENIED`。
+    其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+    Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
+    不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
+    对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
+    制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -115,7 +119,11 @@ def sync(
     `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
     不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
     却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-    错误码：`PERMISSION_DENIED`。
+    其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+    Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
+    不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
+    对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
+    制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -145,7 +153,11 @@ async def asyncio_detailed(
     `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
     不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
     却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-    错误码：`PERMISSION_DENIED`。
+    其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+    Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
+    不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
+    对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
+    制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -180,7 +192,11 @@ async def asyncio(
     `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
     不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
     却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-    错误码：`PERMISSION_DENIED`。
+    其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+    Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
+    不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
+    对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
+    制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

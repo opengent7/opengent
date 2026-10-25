@@ -25,6 +25,7 @@ import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { LlmBackendCostsView } from "~/features/usage/components/LlmBackendCostsView";
 import { LlmRequestsTable } from "~/features/usage/components/LlmRequestsTable";
 import {
   exportLlmUsageReport,
@@ -85,7 +86,11 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   };
   const { from, to } = filters;
   const groupBy = search.llm_group_by;
-  const llmView = search.llm_view;
+  // 后端实际费用（第 202 项）只对租户管理员显示；其他角色打开该视图的链接时显示汇总。
+  const backendCostsVisible = isTenantAdmin(access);
+  const views = LLM_VIEWS.filter((v) => v !== "backend_costs" || backendCostsVisible);
+  const llmView =
+    search.llm_view === "backend_costs" && !backendCostsVisible ? "report" : search.llm_view;
   const valid = validUsageRange(from, to);
 
   // 首次访问也保存实际日期和时区，分享链接与稍后导出不会改变统计范围。
@@ -105,6 +110,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
       view: "llm",
       llm_cursor: undefined,
       req_cursor: undefined,
+      bc_cursor: undefined,
       ...patch,
     });
   const projects = useQuery(tenantProjectsQuery(access.tenant.slug));
@@ -262,12 +268,12 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
       <Tabs
         value={llmView}
         onValueChange={(value) => {
-          const next = LLM_VIEWS.find((v) => v === value);
+          const next = views.find((v) => v === value);
           if (next) set({ llm_view: next });
         }}
       >
         <TabsList aria-label={t("views.label")}>
-          {LLM_VIEWS.map((value) => (
+          {views.map((value) => (
             <TabsTrigger key={value} value={value}>
               {t(`views.${value}`)}
             </TabsTrigger>
@@ -311,19 +317,21 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
             onChange={(event) => set({ to: event.target.value })}
           />
         </Field>
-        <Field>
-          <FieldTitle>{t("filters.project")}</FieldTitle>
-          <OptionSelect
-            label={t("filters.project")}
-            value={filters.project_id ?? ALL}
-            disabled={projects.isPending || projects.isError}
-            options={[
-              { value: ALL, label: allProjects ? t("allProjects") : t("managedProjects") },
-              ...visibleProjects.map((p) => ({ value: p.id, label: p.name })),
-            ]}
-            onChange={(value) => set({ project_id: value === ALL ? undefined : value })}
-          />
-        </Field>
+        {llmView === "backend_costs" ? null : (
+          <Field>
+            <FieldTitle>{t("filters.project")}</FieldTitle>
+            <OptionSelect
+              label={t("filters.project")}
+              value={filters.project_id ?? ALL}
+              disabled={projects.isPending || projects.isError}
+              options={[
+                { value: ALL, label: allProjects ? t("allProjects") : t("managedProjects") },
+                ...visibleProjects.map((p) => ({ value: p.id, label: p.name })),
+              ]}
+              onChange={(value) => set({ project_id: value === ALL ? undefined : value })}
+            />
+          </Field>
+        )}
       </FieldGroup>
       <p className="text-xs text-muted-foreground">{t("timezone", { tz })}</p>
       {!valid ? <FieldError id="llm-usage-range-error">{t("invalidRange")}</FieldError> : null}
@@ -331,6 +339,15 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
       {download.error ? <ErrorAlert error={download.error} title={t("exportFailed")} /> : null}
       {valid && llmView === "requests" ? (
         <LlmRequestsTable access={access} filters={filters} search={search} onSearch={onSearch} />
+      ) : null}
+      {valid && llmView === "backend_costs" ? (
+        <LlmBackendCostsView
+          access={access}
+          from={from}
+          to={to}
+          search={search}
+          onSearch={onSearch}
+        />
       ) : null}
       {valid && llmView === "report" ? (
         <>

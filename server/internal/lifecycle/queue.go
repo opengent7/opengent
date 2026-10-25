@@ -239,6 +239,18 @@ func (q *Queue) EnqueueAgentArtifactSweepNow(ctx context.Context) error {
 	return nil
 }
 
+// AgentArtifactGCInterval 是回收对象存储中不再被引用的制品对象的间隔（待确认第 251 项；平台开关关闭时任务什么也不做）。
+const AgentArtifactGCInterval = 6 * time.Hour
+
+// AgentArtifactGCArgs 回收不再被任何制品记录引用的制品对象（未注入回收器时什么也不做）。
+type AgentArtifactGCArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (AgentArtifactGCArgs) Kind() string { return "agent_artifact_gc" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试、不重叠，下一个周期会再次检查。
+func (AgentArtifactGCArgs) InsertOpts() river.InsertOpts { return ImageGCArgs{}.InsertOpts() }
+
 // CapabilitySyncInterval 是短暂故障耗尽重试后的全量对账间隔。
 const CapabilitySyncInterval = 15 * time.Minute
 
@@ -436,6 +448,8 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &imageBuildSweepWorker{c: c})
 	river.AddWorker(ws, &sandboxSessionWorker{c: c})
 	river.AddWorker(ws, &agentArtifactSweepWorker{c: c})
+	river.AddWorker(ws, &backendCostSweepWorker{c: c})
+	river.AddWorker(ws, &agentArtifactGCWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -505,6 +519,14 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(AgentArtifactSweepInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return AgentArtifactSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(BackendCostSweepInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return BackendCostSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(AgentArtifactGCInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return AgentArtifactGCArgs{}, nil },
 			nil,
 		)}
 	}
@@ -933,4 +955,22 @@ func (w *runtimeVerificationWorker) Work(ctx context.Context, _ *river.Job[Runti
 // Timeout 限制一轮 Runtime 验证状态检查的执行时间。
 func (*runtimeVerificationWorker) Timeout(*river.Job[RuntimeVerificationSweepArgs]) time.Duration {
 	return 5 * time.Minute
+}
+
+type agentArtifactGCWorker struct {
+	river.WorkerDefaults[AgentArtifactGCArgs]
+	c *Controller
+}
+
+func (w *agentArtifactGCWorker) Work(ctx context.Context, _ *river.Job[AgentArtifactGCArgs]) error {
+	if w.c.agentArtifactGC == nil {
+		return nil
+	}
+	_, err := w.c.agentArtifactGC.CollectAgentArtifactObjects(ctx)
+	return err
+}
+
+// Timeout 覆盖一轮回收（逐个对象在事务中判断并删除）。
+func (w *agentArtifactGCWorker) Timeout(*river.Job[AgentArtifactGCArgs]) time.Duration {
+	return 30 * time.Minute
 }

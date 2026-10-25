@@ -93,6 +93,8 @@ const (
 	LLMUsageHourly Kind = "luh"
 	// LLMAttempt 是模型网关一次请求中的一次上游尝试（M6 L 阶段 1，llm_attempts）。
 	LLMAttempt Kind = "lat"
+	// LLMBackendCost 是外部后端上报的一条实际费用（第 202 项，llm_backend_costs）。
+	LLMBackendCost Kind = "lbc"
 	// UsageRecord 是用量的小时汇总（M1b G7）。
 	UsageRecord Kind = "usg"
 	// SkillVersion、AgentPlugin、AgentPluginVersion 是 Skill 版本、Agent 插件及其版本（M1b S1）。
@@ -160,7 +162,7 @@ var prefixes = map[Kind]bool{
 	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
-	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, ModelRequest: true, LLMUsageHourly: true, LLMAttempt: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
+	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, ModelRequest: true, LLMUsageHourly: true, LLMAttempt: true, LLMBackendCost: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
 	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
 	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, ModelContinuation: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,

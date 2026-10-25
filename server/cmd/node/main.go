@@ -87,6 +87,7 @@ func main() {
 		pkgVolume := fs.String("agent-package-volume", cfg.AgentPackageVolume, "docker mode: Docker volume mounted at --agent-package-dir (when the node agent runs in a container); instances mount packages from it by subpath")
 		pkgConnect := fs.Duration("agent-package-connect-timeout", cfg.AgentPackageConnectTimeout, "limit for connecting (TCP and TLS) to object storage when downloading agent packages")
 		pkgHeader := fs.Duration("agent-package-header-timeout", cfg.AgentPackageHeaderTimeout, "limit for waiting for response headers when downloading agent packages (the download itself is bounded by the 3-minute start wait)")
+		pkgReverify := fs.Bool("agent-package-reverify", cfg.AgentPackageReverify, "re-verify a cached agent package against the digest recorded at download before each reuse; download it again on mismatch")
 		insecure := fs.String("insecure-registries", cfg.InsecureRegistries, "ssh mode: comma-separated registries pulled over plain HTTP (loopback and private addresses always are)")
 		_ = fs.Parse(os.Args[2:])
 		opts := app.NodeOptions{
@@ -97,6 +98,7 @@ func main() {
 			Scope:           *scope,
 			AgentPackageDir: *pkgDir, AgentPackageVolume: *pkgVolume,
 			AgentPackageConnectTimeout: *pkgConnect, AgentPackageHeaderTimeout: *pkgHeader,
+			AgentPackageReverify: *pkgReverify,
 		}
 		for _, r := range strings.Split(*insecure, ",") {
 			if r = strings.TrimSpace(r); r != "" {

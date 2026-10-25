@@ -488,3 +488,62 @@ func TestManagementLockoutRecovery(t *testing.T) {
 		t.Fatalf("invalid value: %v", err)
 	}
 }
+
+// TestBackendCostSyncInterval（第 202 项）：model_gateway.backend_cost_sync_interval 默认 0（不做周期同步），可以设为 1h–24h，其他取值
+// 拒绝启动；Gateway 忽略这一项。
+func TestBackendCostSyncInterval(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	srv, err := LoadServer("")
+	if err != nil || srv.ModelGateway.BackendCostSyncInterval != 0 {
+		t.Fatalf("server default: %v, %v", srv.ModelGateway.BackendCostSyncInterval, err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL", "6h")
+	if srv, err = LoadServer(""); err != nil || srv.ModelGateway.BackendCostSyncInterval != 6*time.Hour {
+		t.Fatalf("server 6h: %v, %v", srv.ModelGateway.BackendCostSyncInterval, err)
+	}
+	if _, err := LoadGateway(""); err != nil {
+		t.Fatalf("the gateway must ignore the setting: %v", err)
+	}
+	for _, bad := range []string{"30m", "48h"} {
+		t.Setenv("OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL", bad)
+		if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "backend_cost_sync_interval") {
+			t.Fatalf("server %s: %v", bad, err)
+		}
+	}
+}
+
+// 第 263、264 项：agents.artifact_presign_ttl（0 沿用 objectstore.presign_ttl）与 agents.npm_tarball_hosts（为空不限制）。
+func TestLoadServerAgentArtifactSettings(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://x")
+	cfg, err := LoadServer("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Agents.ArtifactPresignTTL != 0 || len(cfg.Agents.NPMTarballHosts) != 0 {
+		t.Fatalf("defaults: %+v", cfg.Agents)
+	}
+	t.Setenv("OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL", "5m")
+	t.Setenv("OPENGENT_AGENTS__NPM_TARBALL_HOSTS", "cdn.npmmirror.com, mirror.internal:8443")
+	cfg, err = LoadServer("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Agents.ArtifactPresignTTL != 5*time.Minute || strings.Join(cfg.Agents.NPMTarballHosts, ",") != "cdn.npmmirror.com,mirror.internal:8443" {
+		t.Fatalf("configured: %+v", cfg.Agents)
+	}
+	for k, v := range map[string]string{
+		"OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL": "30s",
+		"OPENGENT_AGENTS__NPM_TARBALL_HOSTS":    "https://cdn.example/path",
+	} {
+		t.Run(k, func(t *testing.T) {
+			t.Setenv(k, v)
+			if _, err := LoadServer(""); err == nil {
+				t.Fatalf("%s=%s accepted", k, v)
+			}
+		})
+	}
+}

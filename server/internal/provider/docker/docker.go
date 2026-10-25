@@ -96,6 +96,9 @@ type Spec struct {
 	// AgentPackages 是只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（Node Agent 已在节点缓存中准备好，
 	// PRD §9.7）。计入规格摘要：版本变化时重建容器。
 	AgentPackages []AgentPackageMount `json:",omitempty"`
+	// AgentPackagesStrict 为真时镜像结构不合规（制品挂载点越出镜像 rootfs）让 Ensure 失败（待确认第 262 项，默认跳过该制品）。
+	// 只有 SSH 节点（systemd）使用：Docker 在容器 rootfs 内解析挂载点。不计入规格摘要。
+	AgentPackagesStrict bool `json:"-"`
 }
 
 // withEgress 让实例的 DNS 指向本租户网络中的出站代理，并告知代理的 CONNECT 端口（供 SSH 等显式代理使用，D-027）。

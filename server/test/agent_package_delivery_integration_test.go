@@ -18,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -118,7 +119,11 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	inst := sqlc.AgentInstance{ID: "ins_" + strings.Repeat("0", 26), TenantID: w.tenantA, RuntimeVersionID: r.str("id")}
 	targetType := "docker"
 	d := service.NewAgentPackageDelivery(db, objects, func(context.Context, sqlc.AgentInstance) string { return targetType }, slog.New(slog.DiscardHandler))
-	pkgs := d.EnsurePackages(ctx, inst)
+	pkgs, opts := d.EnsurePackages(ctx, inst)
+	// 第 248、262 项的默认值：有限等待 180 秒，镜像结构不合规时跳过制品。
+	if opts != (provider.AgentPackageOptions{Wait: "bounded", WaitSeconds: 180}) {
+		t.Fatalf("default package options: %+v", opts)
+	}
 	if len(pkgs) != 1 || pkgs[0].Agent != "claude-code" || pkgs[0].Version != stable || len(pkgs[0].Files) != 2 || !strings.HasPrefix(pkgs[0].Files[0].URL, "http") {
 		t.Fatalf("ensure packages: %v", pkgs)
 	}
@@ -152,7 +157,7 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	// 目标不支持、Runtime 没有声明能力、平台开关为 image 时都不下发，也没有警告。
 	expect(t, patch("claude-code", map[string]any{"pinned_version": "", "channel": "stable"}), http.StatusOK, "")
 	targetType = "kubernetes"
-	if pkgs := d.EnsurePackages(ctx, inst); len(pkgs) != 0 {
+	if pkgs, _ := d.EnsurePackages(ctx, inst); len(pkgs) != 0 {
 		t.Fatalf("kubernetes target: %v", pkgs)
 	}
 	targetType = "docker"

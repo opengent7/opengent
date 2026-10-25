@@ -10,8 +10,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -359,5 +361,67 @@ func TestObjectKeyAndTemplate(t *testing.T) {
 	}
 	if !listAllows([]string{"!win32"}, "linux") || listAllows([]string{"!linux"}, "linux") || listAllows([]string{"darwin"}, "linux") {
 		t.Fatal("listAllows")
+	}
+}
+
+// 第 264 项：部署配置 agents.npm_tarball_hosts。为空时不限制；设置后只允许这些主机与 npm 源的主机（含重定向目标）。
+func TestTarballHosts(t *testing.T) {
+	parse := func(s string) *url.URL {
+		u, err := url.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	open := &NPMBuilder{Registry: "https://registry.npmjs.org/"}
+	if !open.tarballHostAllowed(parse("http://10.0.0.5/x.tgz")) {
+		t.Fatal("default must allow any host")
+	}
+	b := &NPMBuilder{Registry: "https://registry.npmmirror.com/", TarballHosts: []string{"cdn.npmmirror.com", "mirror.internal:8443", "[fd00::1]:443"}}
+	for _, tc := range []struct {
+		u    string
+		want bool
+	}{
+		{"https://registry.npmmirror.com/a/-/a-1.tgz", true},
+		{"https://REGISTRY.npmmirror.com/a.tgz", true},
+		{"http://registry.npmmirror.com/a.tgz", false}, // 端口不同（80 与 443）
+		{"https://cdn.npmmirror.com/a.tgz", true},
+		{"http://cdn.npmmirror.com:8080/a.tgz", true}, // 条目不带端口时匹配任何端口
+		{"https://mirror.internal:8443/a.tgz", true},
+		{"https://mirror.internal/a.tgz", false},
+		{"https://[fd00::1]/a.tgz", true},
+		{"https://evil.example/a.tgz", false},
+		{"http://10.0.0.5/a.tgz", false},
+	} {
+		if got := b.tarballHostAllowed(parse(tc.u)); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.u, got, tc.want)
+		}
+	}
+
+	// 构建：npm 源自己的主机总是允许；重定向到不允许的主机时失败。
+	r := setupAgent(t)
+	req := BuildRequest{Agent: "acme", Version: "1.2.3", Platform: "linux-x64", Package: "@acme/agent", Executable: "agent"}
+	if _, err := (&NPMBuilder{Registry: r.srv.URL, TarballHosts: []string{"cdn.example"}}).Build(context.Background(), req, &bytes.Buffer{}); err != nil {
+		t.Fatalf("registry host must stay allowed: %v", err)
+	}
+	redirect := httptest.NewServer(http.RedirectHandler("http://evil.example/x.tgz", http.StatusFound))
+	defer redirect.Close()
+	rb := &NPMBuilder{Registry: redirect.URL, TarballHosts: []string{"cdn.example"}}
+	req2, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, redirect.URL+"/x.tgz", nil)
+	if _, err := rb.tarballClient().Do(req2); !errors.Is(err, ErrTarballHostNotAllowed) {
+		t.Fatalf("redirect to a disallowed host: %v", err)
+	}
+}
+
+func TestObjectKeyRoundTrip(t *testing.T) {
+	sha := strings.Repeat("ef", 32)
+	key, _ := ObjectKey(sha)
+	if got, ok := SHA256FromObjectKey(key); !ok || got != sha {
+		t.Fatalf("round trip: %q %v", got, ok)
+	}
+	for _, bad := range []string{"platform/agent-artifacts/sha256/x.tar.gz", "platform/other/" + sha + ".tar.gz", ObjectPrefix() + "/" + sha} {
+		if _, ok := SHA256FromObjectKey(bad); ok {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }

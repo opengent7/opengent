@@ -121,6 +121,8 @@ type SecurityPolicy struct {
 	ModelContinuationSwitches
 	// ModelRestartSwitches 是模型变更需要重启时的处理（第 219、220、239 项），见 model_gateway_restart.go。
 	ModelRestartSwitches
+	// BackendCostSwitches 是外部后端实际费用的记录（第 202 项），见 llm_backend_cost.go。
+	BackendCostSwitches
 	// RuntimeSwitches 是实例与 Runtime 的可选行为（产品负责人 2026-10-24），见 policy_switches.go。
 	RuntimeSwitches
 	// SandboxSwitches 是沙箱实例的可选行为（D-084，第 145 项），见 sandbox_switches.go。

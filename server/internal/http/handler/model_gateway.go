@@ -33,6 +33,9 @@ type ModelGatewayService interface {
 	ExternalRoutes(ctx context.Context, id string) (gateway.ManagementResult, error)
 	ExternalAccounts(ctx context.Context, id string) (gateway.ManagementResult, error)
 	Reconciliation(ctx context.Context, id string, from, to *time.Time) (*service.ProviderReconciliation, error)
+	// 外部后端上报的实际费用（第 202 项）。
+	SyncBackendCosts(ctx context.Context, id string, from, to *time.Time) (*service.BackendCostSync, error)
+	ListBackendCosts(ctx context.Context, from, to *time.Time, providerID string, pageSize int, pageToken string) (*service.BackendCostList, error)
 	RotateInferenceKey(ctx context.Context, id string) (sqlc.ModelGatewayOperation, error)
 	GetOperation(ctx context.Context, id string) (sqlc.ModelGatewayOperation, error)
 	ListProviderOperations(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[sqlc.ModelGatewayOperation], error)

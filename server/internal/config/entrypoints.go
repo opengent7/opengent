@@ -42,6 +42,9 @@ type NodeEntrypoint struct {
 	// 仍是 3 分钟。
 	AgentPackageConnectTimeout time.Duration
 	AgentPackageHeaderTimeout  time.Duration
+	// AgentPackageReverify 为真时每次复用节点缓存中的制品前按下载时记录的目录摘要重新校验（待确认第 266 项，默认关）；不一致时
+	// 重新下载。
+	AgentPackageReverify bool
 }
 
 // Agent 制品下载的默认连接与响应头超时（第 272 项）。
@@ -83,6 +86,7 @@ func LoadNodeEnv(defaultEgressImage string) (NodeEntrypoint, error) {
 
 		AgentPackageConnectTimeout: connect,
 		AgentPackageHeaderTimeout:  header,
+		AgentPackageReverify:       envValue("OPENGENT_NODE_AGENT_PACKAGE_REVERIFY", "0") == "1",
 	}, nil
 }
 

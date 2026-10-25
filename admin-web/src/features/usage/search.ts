@@ -13,8 +13,8 @@ export const GROUP_BY = [
 ] as const;
 
 export const USAGE_VIEWS = ["resources", "llm"] as const;
-/** 模型用量的子视图：汇总报表与请求明细。 */
-export const LLM_VIEWS = ["report", "requests"] as const;
+/** 模型用量的子视图：汇总报表、请求明细与后端实际费用（第 202 项，只对租户管理员显示）。 */
+export const LLM_VIEWS = ["report", "requests", "backend_costs"] as const;
 export const LLM_REQUEST_STATUSES = ["succeeded", "failed", "denied", "aborted"] as const;
 export const LLM_GROUP_BY = [
   "member",
@@ -42,6 +42,8 @@ export const usageSearch = z.object({
   llm_model: z.string().optional().catch(undefined),
   llm_status: z.enum(LLM_REQUEST_STATUSES).optional().catch(undefined),
   req_cursor: z.string().optional().catch(undefined),
+  /** 后端实际费用的游标（日期与报表共用，按 UTC 日期、最多 30 天）。 */
+  bc_cursor: z.string().optional().catch(undefined),
 });
 
 export type UsageSearch = z.infer<typeof usageSearch>;
@@ -59,6 +61,7 @@ export type UsageFilters = Omit<
   | "llm_model"
   | "llm_status"
   | "req_cursor"
+  | "bc_cursor"
 > & {
   from: string;
   to: string;

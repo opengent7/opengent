@@ -77,6 +77,14 @@ type AgentArtifact struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type AgentArtifactHold struct {
+	Sha256     string
+	HeldUntil  pgtype.Timestamptz
+	GcMarkedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type AgentDefinition struct {
 	ID               string
 	Key              string
@@ -150,6 +158,7 @@ type AgentInstance struct {
 	SessionWarnedAt         pgtype.Timestamptz
 	RebuildWarning          []byte
 	ModelRestartRequiredAt  pgtype.Timestamptz
+	AgentVersions           []byte
 }
 
 type AgentPlugin struct {
@@ -670,6 +679,27 @@ type LlmAttemptUsageEvent struct {
 	UpdatedAt        pgtype.Timestamptz
 }
 
+type LlmBackendCost struct {
+	ID             string
+	TenantID       string
+	ProviderID     string
+	RequestID      string
+	AttemptID      string
+	BackendTraceID string
+	StartedAt      pgtype.Timestamptz
+	CostSource     string
+	RawUnit        string
+	CostCurrency   pgtype.Text
+	ActualAmount   pgtype.Numeric
+	StandardAmount pgtype.Numeric
+	ActualUsd      pgtype.Numeric
+	QuotaPerUnit   pgtype.Text
+	EstimateAmount pgtype.Numeric
+	SyncedAt       pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type LlmUsageEvent struct {
 	EventID               string
 	EventKind             string
@@ -935,6 +965,7 @@ type ModelGatewayProvider struct {
 	ReconcileScope            string
 	RotationDeleteOriginalKey bool
 	SingleUpstreamAccount     bool
+	BackendCostsSyncedAt      pgtype.Timestamptz
 }
 
 type ModelProvider struct {
@@ -1614,6 +1645,7 @@ type Tenant struct {
 	DefaultCustomImageID  pgtype.Text
 	ImagePolicy           []byte
 	ModelProviderAutoTest bool
+	AgentPackagePolicy    []byte
 }
 
 type TenantAgent struct {

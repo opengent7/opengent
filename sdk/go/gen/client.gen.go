@@ -140,16 +140,16 @@ func (e AgentKind) Valid() bool {
 
 // Defines values for AgentPackageSettingsCliSource.
 const (
-	Image   AgentPackageSettingsCliSource = "image"
-	Package AgentPackageSettingsCliSource = "package"
+	AgentPackageSettingsCliSourceImage   AgentPackageSettingsCliSource = "image"
+	AgentPackageSettingsCliSourcePackage AgentPackageSettingsCliSource = "package"
 )
 
 // Valid indicates whether the value is a known member of the AgentPackageSettingsCliSource enum.
 func (e AgentPackageSettingsCliSource) Valid() bool {
 	switch e {
-	case Image:
+	case AgentPackageSettingsCliSourceImage:
 		return true
-	case Package:
+	case AgentPackageSettingsCliSourcePackage:
 		return true
 	default:
 		return false
@@ -165,6 +165,27 @@ const (
 func (e AgentPackageSettingsIneffectiveReason) Valid() bool {
 	switch e {
 	case ObjectStorageNotConfigured:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentPackageSettingsStartWait.
+const (
+	AgentPackageSettingsStartWaitAlways  AgentPackageSettingsStartWait = "always"
+	AgentPackageSettingsStartWaitBounded AgentPackageSettingsStartWait = "bounded"
+	AgentPackageSettingsStartWaitNever   AgentPackageSettingsStartWait = "never"
+)
+
+// Valid indicates whether the value is a known member of the AgentPackageSettingsStartWait enum.
+func (e AgentPackageSettingsStartWait) Valid() bool {
+	switch e {
+	case AgentPackageSettingsStartWaitAlways:
+		return true
+	case AgentPackageSettingsStartWaitBounded:
+		return true
+	case AgentPackageSettingsStartWaitNever:
 		return true
 	default:
 		return false
@@ -2349,6 +2370,42 @@ func (e LifecyclePolicyLevel) Valid() bool {
 	}
 }
 
+// Defines values for LlmBackendCostUnit.
+const (
+	LlmBackendCostUnitQuotaPoints LlmBackendCostUnit = "quota_points"
+	LlmBackendCostUnitUsd         LlmBackendCostUnit = "usd"
+)
+
+// Valid indicates whether the value is a known member of the LlmBackendCostUnit enum.
+func (e LlmBackendCostUnit) Valid() bool {
+	switch e {
+	case LlmBackendCostUnitQuotaPoints:
+		return true
+	case LlmBackendCostUnitUsd:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LlmBackendCostTotalUnit.
+const (
+	LlmBackendCostTotalUnitQuotaPoints LlmBackendCostTotalUnit = "quota_points"
+	LlmBackendCostTotalUnitUsd         LlmBackendCostTotalUnit = "usd"
+)
+
+// Valid indicates whether the value is a known member of the LlmBackendCostTotalUnit enum.
+func (e LlmBackendCostTotalUnit) Valid() bool {
+	switch e {
+	case LlmBackendCostTotalUnitQuotaPoints:
+		return true
+	case LlmBackendCostTotalUnitUsd:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LlmCostTotalCurrency.
 const (
 	LlmCostTotalCurrencyUSD LlmCostTotalCurrency = "USD"
@@ -2862,6 +2919,24 @@ func (e ModelGatewayBackendCostCostBasis) Valid() bool {
 	case ModelGatewayBackendCostCostBasisActual:
 		return true
 	case ModelGatewayBackendCostCostBasisStandard:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayBackendCostSyncUnit.
+const (
+	ModelGatewayBackendCostSyncUnitQuotaPoints ModelGatewayBackendCostSyncUnit = "quota_points"
+	ModelGatewayBackendCostSyncUnitUsd         ModelGatewayBackendCostSyncUnit = "usd"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayBackendCostSyncUnit enum.
+func (e ModelGatewayBackendCostSyncUnit) Valid() bool {
+	switch e {
+	case ModelGatewayBackendCostSyncUnitQuotaPoints:
+		return true
+	case ModelGatewayBackendCostSyncUnitUsd:
 		return true
 	default:
 		return false
@@ -6501,6 +6576,84 @@ func (e TenantAgentKind) Valid() bool {
 	}
 }
 
+// Defines values for TenantAgentPackagePolicyCliSource.
+const (
+	TenantAgentPackagePolicyCliSourceImage   TenantAgentPackagePolicyCliSource = "image"
+	TenantAgentPackagePolicyCliSourceInherit TenantAgentPackagePolicyCliSource = "inherit"
+	TenantAgentPackagePolicyCliSourcePackage TenantAgentPackagePolicyCliSource = "package"
+)
+
+// Valid indicates whether the value is a known member of the TenantAgentPackagePolicyCliSource enum.
+func (e TenantAgentPackagePolicyCliSource) Valid() bool {
+	switch e {
+	case TenantAgentPackagePolicyCliSourceImage:
+		return true
+	case TenantAgentPackagePolicyCliSourceInherit:
+		return true
+	case TenantAgentPackagePolicyCliSourcePackage:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantAgentPackagePolicyCompatibleFallback.
+const (
+	TenantAgentPackagePolicyCompatibleFallbackDisabled TenantAgentPackagePolicyCompatibleFallback = "disabled"
+	TenantAgentPackagePolicyCompatibleFallbackEnabled  TenantAgentPackagePolicyCompatibleFallback = "enabled"
+	TenantAgentPackagePolicyCompatibleFallbackInherit  TenantAgentPackagePolicyCompatibleFallback = "inherit"
+)
+
+// Valid indicates whether the value is a known member of the TenantAgentPackagePolicyCompatibleFallback enum.
+func (e TenantAgentPackagePolicyCompatibleFallback) Valid() bool {
+	switch e {
+	case TenantAgentPackagePolicyCompatibleFallbackDisabled:
+		return true
+	case TenantAgentPackagePolicyCompatibleFallbackEnabled:
+		return true
+	case TenantAgentPackagePolicyCompatibleFallbackInherit:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantAgentPackagePolicyEffectiveCliSource.
+const (
+	TenantAgentPackagePolicyEffectiveCliSourceImage   TenantAgentPackagePolicyEffectiveCliSource = "image"
+	TenantAgentPackagePolicyEffectiveCliSourcePackage TenantAgentPackagePolicyEffectiveCliSource = "package"
+)
+
+// Valid indicates whether the value is a known member of the TenantAgentPackagePolicyEffectiveCliSource enum.
+func (e TenantAgentPackagePolicyEffectiveCliSource) Valid() bool {
+	switch e {
+	case TenantAgentPackagePolicyEffectiveCliSourceImage:
+		return true
+	case TenantAgentPackagePolicyEffectiveCliSourcePackage:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantAgentPackagePolicyPlatformCliSource.
+const (
+	TenantAgentPackagePolicyPlatformCliSourceImage   TenantAgentPackagePolicyPlatformCliSource = "image"
+	TenantAgentPackagePolicyPlatformCliSourcePackage TenantAgentPackagePolicyPlatformCliSource = "package"
+)
+
+// Valid indicates whether the value is a known member of the TenantAgentPackagePolicyPlatformCliSource enum.
+func (e TenantAgentPackagePolicyPlatformCliSource) Valid() bool {
+	switch e {
+	case TenantAgentPackagePolicyPlatformCliSourceImage:
+		return true
+	case TenantAgentPackagePolicyPlatformCliSourcePackage:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantDomainStatus.
 const (
 	TenantDomainStatusPending  TenantDomainStatus = "pending"
@@ -7509,6 +7662,48 @@ func (e UpdateTargetRequestRole) Valid() bool {
 	}
 }
 
+// Defines values for UpdateTenantAgentPackagePolicyRequestCliSource.
+const (
+	UpdateTenantAgentPackagePolicyRequestCliSourceImage   UpdateTenantAgentPackagePolicyRequestCliSource = "image"
+	UpdateTenantAgentPackagePolicyRequestCliSourceInherit UpdateTenantAgentPackagePolicyRequestCliSource = "inherit"
+	UpdateTenantAgentPackagePolicyRequestCliSourcePackage UpdateTenantAgentPackagePolicyRequestCliSource = "package"
+)
+
+// Valid indicates whether the value is a known member of the UpdateTenantAgentPackagePolicyRequestCliSource enum.
+func (e UpdateTenantAgentPackagePolicyRequestCliSource) Valid() bool {
+	switch e {
+	case UpdateTenantAgentPackagePolicyRequestCliSourceImage:
+		return true
+	case UpdateTenantAgentPackagePolicyRequestCliSourceInherit:
+		return true
+	case UpdateTenantAgentPackagePolicyRequestCliSourcePackage:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateTenantAgentPackagePolicyRequestCompatibleFallback.
+const (
+	UpdateTenantAgentPackagePolicyRequestCompatibleFallbackDisabled UpdateTenantAgentPackagePolicyRequestCompatibleFallback = "disabled"
+	UpdateTenantAgentPackagePolicyRequestCompatibleFallbackEnabled  UpdateTenantAgentPackagePolicyRequestCompatibleFallback = "enabled"
+	UpdateTenantAgentPackagePolicyRequestCompatibleFallbackInherit  UpdateTenantAgentPackagePolicyRequestCompatibleFallback = "inherit"
+)
+
+// Valid indicates whether the value is a known member of the UpdateTenantAgentPackagePolicyRequestCompatibleFallback enum.
+func (e UpdateTenantAgentPackagePolicyRequestCompatibleFallback) Valid() bool {
+	switch e {
+	case UpdateTenantAgentPackagePolicyRequestCompatibleFallbackDisabled:
+		return true
+	case UpdateTenantAgentPackagePolicyRequestCompatibleFallbackEnabled:
+		return true
+	case UpdateTenantAgentPackagePolicyRequestCompatibleFallbackInherit:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateTenantAgentRequestChannel.
 const (
 	UpdateTenantAgentRequestChannelBeta   UpdateTenantAgentRequestChannel = "beta"
@@ -8411,17 +8606,43 @@ type AgentKind string
 
 // AgentPackageSettings defines model for AgentPackageSettings.
 type AgentPackageSettings struct {
+	// AllowTenantOverride 允许租户在 Agent 制品策略中覆盖 Agent CLI 来源（第 243 项，默认 false：只有平台开关）。修改时省略表示不修改
+	AllowTenantOverride *bool `json:"allow_tenant_override,omitempty"`
+
 	// AutoFetchOnPublish 发布版本时，还没有就绪制品的平台自动拉取
 	AutoFetchOnPublish bool `json:"auto_fetch_on_publish"`
 
 	// CliSource Agent CLI 来源：image 使用 Runtime 镜像预装的 CLI（默认）；package 按版本挂载制品，失败时退回镜像 CLI
 	CliSource AgentPackageSettingsCliSource `json:"cli_source"`
 
+	// CompatibleFallback 解析出的版本与实例的 Runtime 不兼容时，选用通道中满足约束的最新发布版本（第 250 项，默认 false：使用镜像中的 CLI 并告警）。
+	// 租户可以在 Agent 制品策略中覆盖。修改时省略表示不修改
+	CompatibleFallback *bool `json:"compatible_fallback,omitempty"`
+
 	// Effective 设置是否实际生效（只在响应中出现）；false 表示开关为 package 却不起作用，原因见 ineffective_reason
 	Effective *bool `json:"effective,omitempty"`
 
+	// FailOnNoncompliantImage 镜像结构不合规（SSH 节点上制品挂载点经镜像中的符号链接越出 rootfs）时让实例启动失败（第 262 项，默认 false：跳过该制品，
+	// 使用镜像中的 CLI）。Docker 节点由 Docker 在容器 rootfs 内解析挂载点，不受影响。修改时省略表示不修改
+	FailOnNoncompliantImage *bool `json:"fail_on_noncompliant_image,omitempty"`
+
+	// FetchVerifiedOnly 只允许为已验证（verified、published、deprecated）的版本拉取或上传制品（第 252 项，默认 false）。修改时省略表示不修改
+	FetchVerifiedOnly *bool `json:"fetch_verified_only,omitempty"`
+
+	// GcUnreferencedObjects 周期任务删除对象存储中不再被任何制品记录引用的制品对象（第 251 项，默认 false：不回收）。正在上传或拉取的对象、24 小时内
+	// 写入的对象不删除；每轮删除写系统审计。修改时省略表示不修改
+	GcUnreferencedObjects *bool `json:"gc_unreferenced_objects,omitempty"`
+
 	// IneffectiveReason 不生效的原因（只在 effective 为 false 时出现）；object_storage_not_configured 表示部署没有配置对象存储
 	IneffectiveReason *AgentPackageSettingsIneffectiveReason `json:"ineffective_reason,omitempty"`
+
+	// StartWait 节点上还没有缓存时启动等待下载的方式（第 248 项）：bounded（默认）最多等待 start_wait_seconds，超时本次使用镜像 CLI、
+	// 下载在后台继续；always 一直等到下载完成（受节点单个制品下载上限 30 分钟与 lifecycle.ensure_timeout 约束，超出时启动失败）；
+	// never 从不等待，只挂载已缓存的制品，下载在后台进行、下次启动生效。修改时省略表示不修改
+	StartWait *AgentPackageSettingsStartWait `json:"start_wait,omitempty"`
+
+	// StartWaitSeconds bounded 时的等待上限（秒，默认 180）。修改时省略表示不修改
+	StartWaitSeconds *int `json:"start_wait_seconds,omitempty"`
 }
 
 // AgentPackageSettingsCliSource Agent CLI 来源：image 使用 Runtime 镜像预装的 CLI（默认）；package 按版本挂载制品，失败时退回镜像 CLI
@@ -8429,6 +8650,11 @@ type AgentPackageSettingsCliSource string
 
 // AgentPackageSettingsIneffectiveReason 不生效的原因（只在 effective 为 false 时出现）；object_storage_not_configured 表示部署没有配置对象存储
 type AgentPackageSettingsIneffectiveReason string
+
+// AgentPackageSettingsStartWait 节点上还没有缓存时启动等待下载的方式（第 248 项）：bounded（默认）最多等待 start_wait_seconds，超时本次使用镜像 CLI、
+// 下载在后台继续；always 一直等到下载完成（受节点单个制品下载上限 30 分钟与 lifecycle.ensure_timeout 约束，超出时启动失败）；
+// never 从不等待，只挂载已缓存的制品，下载在后台进行、下次启动生效。修改时省略表示不修改
+type AgentPackageSettingsStartWait string
 
 // AgentPackages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
 // npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
@@ -8889,6 +9115,9 @@ type CreateDesktopReleaseRequestPlatform string
 
 // CreateInstanceRequest defines model for CreateInstanceRequest.
 type CreateInstanceRequest struct {
+	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
+	AgentVersions *InstanceAgentVersions `json:"agent_versions,omitempty"`
+
 	// CustomImageId 选择自定义镜像（项目允许成员选择时；项目管理员与租户管理员总是可以）。省略时依次使用项目默认镜像、租户默认镜像，
 	// 都没有（或已不可选）时使用平台标准镜像（plan-custom-images.md 3.2）。
 	CustomImageId *string `json:"custom_image_id,omitempty"`
@@ -10167,6 +10396,9 @@ type ImagePolicySwitchesVerificationMode string
 
 // Instance defines model for Instance.
 type Instance struct {
+	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
+	AgentVersions *InstanceAgentVersions `json:"agent_versions,omitempty"`
+
 	// ArchiveExpiresAt 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
 	ArchiveExpiresAt *time.Time `json:"archive_expires_at,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
@@ -10264,6 +10496,9 @@ type InstanceDesiredState string
 
 // InstanceState 实例状态（需求文档 §5.2），小写下划线形式
 type InstanceState string
+
+// InstanceAgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
+type InstanceAgentVersions map[string]string
 
 // InstanceCapability defines model for InstanceCapability.
 type InstanceCapability struct {
@@ -10748,6 +10983,88 @@ type LifecycleValues struct {
 	SnapshotOnReclaim          bool    `json:"snapshot_on_reclaim"`
 	SnapshotRetain             int64   `json:"snapshot_retain"`
 }
+
+// LlmBackendCost defines model for LlmBackendCost.
+type LlmBackendCost struct {
+	// ActualCost 后端的实际扣除（Sub2API `actual_cost`、New API 额度点数），原始单位
+	ActualCost *string `json:"actual_cost,omitempty"`
+
+	// ActualUsd 换算为美元的实际扣除（Sub2API 即 `actual_cost`；New API 按同步时的 QuotaPerUnit 换算，不能换算时省略）
+	ActualUsd *string `json:"actual_usd,omitempty"`
+
+	// AttemptId OpenGent 的尝试 ID（`lat_`）
+	AttemptId string `json:"attempt_id"`
+
+	// BackendRequestId 后端报告的请求 ID（`backend_trace_id`）
+	BackendRequestId string `json:"backend_request_id"`
+
+	// Currency 原始单位是美元时为 `USD`；额度点数时省略
+	Currency *string `json:"currency,omitempty"`
+
+	// EstimateReversed 该尝试有目录估算，在这份报表中被后端费用替代（账本中的估算不删除）
+	EstimateReversed bool   `json:"estimate_reversed"`
+	ProviderId       string `json:"provider_id"`
+	ProviderName     string `json:"provider_name"`
+
+	// QuotaPerUnit New API 换算所用的 QuotaPerUnit（没有换算时省略）
+	QuotaPerUnit *string `json:"quota_per_unit,omitempty"`
+
+	// RequestId OpenGent 的请求 ID
+	RequestId string `json:"request_id"`
+
+	// ReversedEstimateUsd 被冲销的目录估算（美元）；尝试没有估算时省略
+	ReversedEstimateUsd *string `json:"reversed_estimate_usd,omitempty"`
+
+	// StandardCost 后端的标准费用（Sub2API `total_cost`，美元）
+	StandardCost *string `json:"standard_cost,omitempty"`
+
+	// StartedAt 尝试开始时间
+	StartedAt time.Time `json:"started_at"`
+
+	// SyncedAt 最近一次同步时间
+	SyncedAt time.Time `json:"synced_at"`
+
+	// Unit 后端金额的原始单位
+	Unit LlmBackendCostUnit `json:"unit"`
+}
+
+// LlmBackendCostUnit 后端金额的原始单位
+type LlmBackendCostUnit string
+
+// LlmBackendCostList defines model for LlmBackendCostList.
+type LlmBackendCostList struct {
+	From          openapi_types.Date `json:"from"`
+	Items         []LlmBackendCost   `json:"items"`
+	NextPageToken *string            `json:"next_page_token,omitempty"`
+	To            openapi_types.Date `json:"to"`
+
+	// Totals 按连接与原始单位的合计（筛选范围全量）
+	Totals []LlmBackendCostTotal `json:"totals"`
+}
+
+// LlmBackendCostTotal defines model for LlmBackendCostTotal.
+type LlmBackendCostTotal struct {
+	// ActualCost 实际扣除合计（原始单位，十进制字符串）
+	ActualCost *string `json:"actual_cost,omitempty"`
+
+	// ActualUsd 换算为美元的实际扣除合计（只含能换算的记录）
+	ActualUsd  *string `json:"actual_usd,omitempty"`
+	ProviderId string  `json:"provider_id"`
+
+	// ProviderName 连接名称；连接已删除时为 ID
+	ProviderName string `json:"provider_name"`
+	RecordCount  int64  `json:"record_count"`
+
+	// ReversedEstimateUsd 这些尝试被冲销的目录估算合计（美元；没有估算的尝试不计）
+	ReversedEstimateUsd *string `json:"reversed_estimate_usd,omitempty"`
+
+	// StandardCost 标准费用合计（美元，只有 Sub2API）
+	StandardCost *string                 `json:"standard_cost,omitempty"`
+	Unit         LlmBackendCostTotalUnit `json:"unit"`
+}
+
+// LlmBackendCostTotalUnit defines model for LlmBackendCostTotal.Unit.
+type LlmBackendCostTotalUnit string
 
 // LlmCostTotal defines model for LlmCostTotal.
 type LlmCostTotal struct {
@@ -11258,6 +11575,36 @@ type ModelGatewayBackendCost struct {
 
 // ModelGatewayBackendCostCostBasis 费用口径：`standard` 标准费用、`actual` 倍率后实际扣除（Sub2API），不混加
 type ModelGatewayBackendCostCostBasis string
+
+// ModelGatewayBackendCostSync defines model for ModelGatewayBackendCostSync.
+type ModelGatewayBackendCostSync struct {
+	// BackendRecords 读到的后端记录数（范围内，按后端请求 ID 去重）
+	BackendRecords int `json:"backend_records"`
+
+	// BackendTruncated 后端记录多于读取上限（1000 条），只同步了最近的部分
+	BackendTruncated bool      `json:"backend_truncated"`
+	CheckedAt        time.Time `json:"checked_at"`
+
+	// ErrorClass 管理读取失败的分类（只有类别）：连接测试的分类之外，`management_not_configured` 需要管理凭据而连接没有、`management_forbidden` 后端拒绝
+	// 凭据（之后同一凭据熔断，直到凭据被更新）、`isolation_required` 需要 self / dedicated 级别而连接不满足隔离条件、`backend_precondition`
+	// 后端前置条件未满足（如 Sub2API 合规确认）。
+	ErrorClass *ModelGatewayManagementErrorClass `json:"error_class,omitempty"`
+	From       openapi_types.Date                `json:"from"`
+	Ok         bool                              `json:"ok"`
+
+	// Recorded 对上本租户这个连接的尝试并写入（或更新）的后端费用数
+	Recorded int                `json:"recorded"`
+	To       openapi_types.Date `json:"to"`
+
+	// Unit 后端金额的单位（读取成功时）
+	Unit *ModelGatewayBackendCostSyncUnit `json:"unit,omitempty"`
+
+	// Unmatched 没有对上尝试的后端记录数（不记录）
+	Unmatched int `json:"unmatched"`
+}
+
+// ModelGatewayBackendCostSyncUnit 后端金额的单位（读取成功时）
+type ModelGatewayBackendCostSyncUnit string
 
 // ModelGatewayBackendPricing defines model for ModelGatewayBackendPricing.
 type ModelGatewayBackendPricing struct {
@@ -14214,6 +14561,12 @@ type SetCapabilityAssignmentRequest struct {
 // SetCapabilityAssignmentRequestMode defines model for SetCapabilityAssignmentRequest.Mode.
 type SetCapabilityAssignmentRequestMode string
 
+// SetInstanceAgentVersionsRequest defines model for SetInstanceAgentVersionsRequest.
+type SetInstanceAgentVersionsRequest struct {
+	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
+	AgentVersions InstanceAgentVersions `json:"agent_versions"`
+}
+
 // SetInstanceCapabilitiesRequest defines model for SetInstanceCapabilitiesRequest.
 type SetInstanceCapabilitiesRequest struct {
 	Items []struct {
@@ -14396,6 +14749,15 @@ type SnapshotList struct {
 	NextPageToken *string    `json:"next_page_token,omitempty"`
 }
 
+// SyncBackendCostsRequest defines model for SyncBackendCostsRequest.
+type SyncBackendCostsRequest struct {
+	// From 起始日期（UTC，含），默认与结束日期相同；不能早于今天之前 29 天
+	From *openapi_types.Date `json:"from,omitempty"`
+
+	// To 结束日期（UTC，含），默认今天；范围最多 7 天
+	To *openapi_types.Date `json:"to,omitempty"`
+}
+
 // SystemSettings defines model for SystemSettings.
 type SystemSettings struct {
 	Branding        Branding                    `json:"branding"`
@@ -14545,6 +14907,41 @@ type TenantAgentChannel string
 
 // TenantAgentKind defines model for TenantAgent.Kind.
 type TenantAgentKind string
+
+// TenantAgentPackagePolicy 租户的 Agent 制品策略（待确认第 243、249、250 项）。只读字段只在响应中出现。
+type TenantAgentPackagePolicy struct {
+	// CliSource 覆盖平台的 Agent CLI 来源；inherit（默认）跟随平台，image / package 只在平台允许覆盖时生效
+	CliSource TenantAgentPackagePolicyCliSource `json:"cli_source"`
+
+	// CompatibleFallback 版本不兼容时是否选用通道中兼容的最新版本；inherit（默认）跟随平台
+	CompatibleFallback TenantAgentPackagePolicyCompatibleFallback `json:"compatible_fallback"`
+
+	// Effective false 表示实际来源为 package 却不起作用（部署没有配置对象存储），实例使用镜像中的 CLI
+	Effective *bool `json:"effective,omitempty"`
+
+	// EffectiveCliSource 本租户实例实际使用的 Agent CLI 来源
+	EffectiveCliSource          *TenantAgentPackagePolicyEffectiveCliSource `json:"effective_cli_source,omitempty"`
+	EffectiveCompatibleFallback *bool                                       `json:"effective_compatible_fallback,omitempty"`
+
+	// MemberVersionChoice 成员可以为自己的实例选择已发布的版本（默认 false）
+	MemberVersionChoice bool                                       `json:"member_version_choice"`
+	PlatformCliSource   *TenantAgentPackagePolicyPlatformCliSource `json:"platform_cli_source,omitempty"`
+
+	// TenantOverrideAllowed 平台是否允许租户覆盖 Agent CLI 来源
+	TenantOverrideAllowed *bool `json:"tenant_override_allowed,omitempty"`
+}
+
+// TenantAgentPackagePolicyCliSource 覆盖平台的 Agent CLI 来源；inherit（默认）跟随平台，image / package 只在平台允许覆盖时生效
+type TenantAgentPackagePolicyCliSource string
+
+// TenantAgentPackagePolicyCompatibleFallback 版本不兼容时是否选用通道中兼容的最新版本；inherit（默认）跟随平台
+type TenantAgentPackagePolicyCompatibleFallback string
+
+// TenantAgentPackagePolicyEffectiveCliSource 本租户实例实际使用的 Agent CLI 来源
+type TenantAgentPackagePolicyEffectiveCliSource string
+
+// TenantAgentPackagePolicyPlatformCliSource defines model for TenantAgentPackagePolicy.PlatformCliSource.
+type TenantAgentPackagePolicyPlatformCliSource string
 
 // TenantDomain defines model for TenantDomain.
 type TenantDomain struct {
@@ -14850,6 +15247,14 @@ type TenantSecurityPolicy struct {
 	// 附将要使用的 `snapshot_id`），成员需再次发起 `:rebuild` 并带 `confirm_snapshot_fallback=true` 才从历史快照恢复。
 	// 省略时保持当前值；在之后发起的重建中生效。
 	RebuildSnapshotFallback *TenantSecurityPolicyRebuildSnapshotFallback `json:"rebuild_snapshot_fallback,omitempty"`
+
+	// RecordBackendCost 记录外部后端上报的实际费用（第 202 项，默认 false：后端费用只在外部连接的“额度与用量”“对账”页实时显示，不入账）。开启后租户管理员
+	// 可以对具备 `usage.reconcile` 能力的 New API / Sub2API 外部连接执行 `syncModelGatewayProviderBackendCosts`（部署配置
+	// `model_gateway.backend_cost_sync_interval` 大于 0 时另有周期同步），按后端请求 ID（`backend_trace_id`）把后端的逐条费用写成单独的费用
+	// 口径（`cost_source = backend`：原始单位与币种，Sub2API 的 `actual_cost` 与标准费用、New API 的额度点数），对应尝试的目录估算在报表中
+	// 标为已冲销（不删除）。只对租户管理员可见（`listLlmUsageBackendCosts`），不分摊到成员，不改变成员与项目管理员看到的用量与费用；只在原始
+	// 记录的 30 天保留期内。关闭后不再同步，已记录的条目保留到 30 天后清理。省略时保持当前值。
+	RecordBackendCost *bool `json:"record_backend_cost,omitempty"`
 
 	// SandboxUpgradeApply 沙箱平台目标上 `:upgrade` 的生效方式（D-084，确认事项 145）。沙箱只在创建时确定镜像，之后的启动只恢复它：
 	// `on_rebuild`（默认）时换的 Runtime 版本或自定义镜像记在实例上，沙箱继续运行原镜像，直到 `:rebuild`；实例响应的
@@ -15292,6 +15697,19 @@ type UpdateTargetRequestMinSandboxLevel string
 // 构建、不再运行实例。
 type UpdateTargetRequestRole string
 
+// UpdateTenantAgentPackagePolicyRequest 省略的字段不修改。
+type UpdateTenantAgentPackagePolicyRequest struct {
+	CliSource           *UpdateTenantAgentPackagePolicyRequestCliSource          `json:"cli_source,omitempty"`
+	CompatibleFallback  *UpdateTenantAgentPackagePolicyRequestCompatibleFallback `json:"compatible_fallback,omitempty"`
+	MemberVersionChoice *bool                                                    `json:"member_version_choice,omitempty"`
+}
+
+// UpdateTenantAgentPackagePolicyRequestCliSource defines model for UpdateTenantAgentPackagePolicyRequest.CliSource.
+type UpdateTenantAgentPackagePolicyRequestCliSource string
+
+// UpdateTenantAgentPackagePolicyRequestCompatibleFallback defines model for UpdateTenantAgentPackagePolicyRequest.CompatibleFallback.
+type UpdateTenantAgentPackagePolicyRequestCompatibleFallback string
+
 // UpdateTenantAgentRequest 省略的字段不修改。
 type UpdateTenantAgentRequest struct {
 	// Channel 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
@@ -15495,6 +15913,21 @@ type UserPath = string
 
 // Error defines model for Error.
 type Error = ErrorBody
+
+// GetTenantAgentPackagePolicyParams defines parameters for GetTenantAgentPackagePolicy.
+type GetTenantAgentPackagePolicyParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateTenantAgentPackagePolicyParams defines parameters for UpdateTenantAgentPackagePolicy.
+type UpdateTenantAgentPackagePolicyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
 
 // ListAgentPluginsParams defines parameters for ListAgentPlugins.
 type ListAgentPluginsParams struct {
@@ -16209,6 +16642,15 @@ type GetInstanceParams struct {
 
 // UpdateInstanceParams defines parameters for UpdateInstance.
 type UpdateInstanceParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// SetInstanceAgentVersionsParams defines parameters for SetInstanceAgentVersions.
+type SetInstanceAgentVersionsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -16994,6 +17436,15 @@ type CheckModelGatewayProviderManagementParams struct {
 
 // RotateModelGatewayProviderInferenceKeyParams defines parameters for RotateModelGatewayProviderInferenceKey.
 type RotateModelGatewayProviderInferenceKeyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// SyncModelGatewayProviderBackendCostsParams defines parameters for SyncModelGatewayProviderBackendCosts.
+type SyncModelGatewayProviderBackendCostsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -18222,6 +18673,25 @@ type GetLlmUsageOverviewParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListLlmUsageBackendCostsParams defines parameters for ListLlmUsageBackendCosts.
+type ListLlmUsageBackendCostsParams struct {
+	// From 起始日期（UTC，含），默认结束日期之前 6 天
+	From *openapi_types.Date `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（UTC，含），默认今天
+	To *openapi_types.Date `form:"to,omitempty" json:"to,omitempty"`
+
+	// ProviderId 只看这个外部连接
+	ProviderId *string   `form:"provider_id,omitempty" json:"provider_id,omitempty"`
+	PageSize   *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetLlmUsageReportParams defines parameters for GetLlmUsageReport.
 type GetLlmUsageReportParams struct {
 	GroupBy GetLlmUsageReportParamsGroupBy `form:"group_by" json:"group_by"`
@@ -18344,6 +18814,9 @@ type ExportUsageReportParams struct {
 // ExportUsageReportParamsGroupBy defines parameters for ExportUsageReport.
 type ExportUsageReportParamsGroupBy string
 
+// UpdateTenantAgentPackagePolicyJSONRequestBody defines body for UpdateTenantAgentPackagePolicy for application/json ContentType.
+type UpdateTenantAgentPackagePolicyJSONRequestBody = UpdateTenantAgentPackagePolicyRequest
+
 // CreateAgentPluginJSONRequestBody defines body for CreateAgentPlugin for application/json ContentType.
 type CreateAgentPluginJSONRequestBody = CreateAgentPluginRequest
 
@@ -18461,6 +18934,9 @@ type CreateInstanceJSONRequestBody = CreateInstanceRequest
 // UpdateInstanceJSONRequestBody defines body for UpdateInstance for application/json ContentType.
 type UpdateInstanceJSONRequestBody = UpdateInstanceRequest
 
+// SetInstanceAgentVersionsJSONRequestBody defines body for SetInstanceAgentVersions for application/json ContentType.
+type SetInstanceAgentVersionsJSONRequestBody = SetInstanceAgentVersionsRequest
+
 // CreateBreakGlassGrantJSONRequestBody defines body for CreateBreakGlassGrant for application/json ContentType.
 type CreateBreakGlassGrantJSONRequestBody = CreateBreakGlassGrantRequest
 
@@ -18547,6 +19023,9 @@ type CreateModelCatalogEntryJSONRequestBody = CreateModelCatalogEntryRequest
 
 // UpdateModelCatalogEntryJSONRequestBody defines body for UpdateModelCatalogEntry for application/json ContentType.
 type UpdateModelCatalogEntryJSONRequestBody = UpdateModelCatalogEntryRequest
+
+// SyncModelGatewayProviderBackendCostsJSONRequestBody defines body for SyncModelGatewayProviderBackendCosts for application/json ContentType.
+type SyncModelGatewayProviderBackendCostsJSONRequestBody = SyncBackendCostsRequest
 
 // UpdateModelProviderSettingsJSONRequestBody defines body for UpdateModelProviderSettings for application/json ContentType.
 type UpdateModelProviderSettingsJSONRequestBody = ModelProviderSettingsUpdate
@@ -18814,6 +19293,43 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
+	// GetTenantAgentPackagePolicy 租户的 Agent 制品策略
+	//
+	// 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+	// 跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
+	// `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
+	// 解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
+	// `inherit`（默认）跟随平台。只读字段给出平台设置与实际生效的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Corresponds with GET /agent-package-policy (the `GetTenantAgentPackagePolicy` operationId).
+	GetTenantAgentPackagePolicy(ctx context.Context, params *GetTenantAgentPackagePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateTenantAgentPackagePolicyWithBody 修改租户的 Agent 制品策略
+	//
+	// 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
+	// `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
+	// 配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
+	// （保留，不删除）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`、`INVALID_STATE`、
+	// `OBJECT_STORAGE_NOT_CONFIGURED`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+	UpdateTenantAgentPackagePolicyWithBody(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateTenantAgentPackagePolicy 修改租户的 Agent 制品策略
+	//
+	// 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
+	// `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
+	// 配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
+	// （保留，不删除）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`、`INVALID_STATE`、
+	// `OBJECT_STORAGE_NOT_CONFIGURED`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+	UpdateTenantAgentPackagePolicy(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, body UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListAgentPlugins Agent 插件列表
 	//
 	// 租户管理员看到全部插件；其他成员只看到已发布（有确认的版本）且未停用的插件。指定 `project_id` 时 `mode` 为该项目生效的下发方式。
@@ -19039,7 +19555,8 @@ type ClientInterface interface {
 	// （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
 	// `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
 	// 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
-	// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+	// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑、平台开关 `fetch_verified_only`
+	// 打开时版本未验证）、`PAYLOAD_TOO_LARGE`、
 	// `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
 	//
 	// Takes any type of body and a specified content type.
@@ -19077,8 +19594,9 @@ type ClientInterface interface {
 	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
-	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
-	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
+	// `deprecated`）的版本（第 252 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑、`fetch_verified_only` 时版本未验证）、`UNAVAILABLE`（未配置对象存储）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -19090,8 +19608,9 @@ type ClientInterface interface {
 	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
-	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
-	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
+	// `deprecated`）的版本（第 252 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑、`fetch_verified_only` 时版本未验证）、`UNAVAILABLE`（未配置对象存储）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -20093,6 +20612,8 @@ type ClientInterface interface {
 	// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
 	// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
 	// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+	// `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+	// `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -20116,6 +20637,8 @@ type ClientInterface interface {
 	// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
 	// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
 	// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+	// `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+	// `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -20159,6 +20682,36 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /instances/{instance} (the `UpdateInstance` operationId).
 	UpdateInstance(ctx context.Context, instance InstancePath, params *UpdateInstanceParams, body UpdateInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetInstanceAgentVersionsWithBody 为实例选择 Agent 版本
+	//
+	// 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
+	// 省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
+	// `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
+	// （`published`），否则 `INVALID_ARGUMENT`（`details.field=agent_versions`）。所有者、所在项目的项目管理员与租户管理员可以修改，
+	// 其他人 `NOT_FOUND`。只在实例使用制品时生效（Agent CLI 来源为 `package`、Docker 与 SSH 机器），在实例下次启动、唤醒或重启时
+	// 生效；选择的版本之后被拉黑时退回租户的固定版本或通道，租户关闭开关后选择被忽略（保留，不删除）。写审计。
+	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+	SetInstanceAgentVersionsWithBody(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetInstanceAgentVersions 为实例选择 Agent 版本
+	//
+	// 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
+	// 省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
+	// `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
+	// （`published`），否则 `INVALID_ARGUMENT`（`details.field=agent_versions`）。所有者、所在项目的项目管理员与租户管理员可以修改，
+	// 其他人 `NOT_FOUND`。只在实例使用制品时生效（Agent CLI 来源为 `package`、Docker 与 SSH 机器），在实例下次启动、唤醒或重启时
+	// 生效；选择的版本之后被拉黑时退回租户的固定版本或通道，租户关闭开关后选择被忽略（保留，不删除）。写审计。
+	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+	SetInstanceAgentVersions(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, body SetInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreateBreakGlassGrantWithBody 申请受控访问
 	//
@@ -21561,6 +22114,40 @@ type ClientInterface interface {
 	// Corresponds with POST /model-gateway/providers/{provider}:rotate-inference-key (the `RotateModelGatewayProviderInferenceKey` operationId).
 	RotateModelGatewayProviderInferenceKey(ctx context.Context, provider ModelGatewayProviderPath, params *RotateModelGatewayProviderInferenceKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SyncModelGatewayProviderBackendCostsWithBody 同步外部后端上报的实际费用
+	//
+	// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+	// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+	// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+	// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+	// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+	// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+	// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+	// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+	// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+	SyncModelGatewayProviderBackendCostsWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SyncModelGatewayProviderBackendCosts 同步外部后端上报的实际费用
+	//
+	// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+	// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+	// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+	// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+	// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+	// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+	// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+	// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+	// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+	SyncModelGatewayProviderBackendCosts(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, body SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// SyncModelGatewayProviderModels 立即同步连接的上游模型列表
 	//
 	// 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
@@ -21871,17 +22458,22 @@ type ClientInterface interface {
 	// `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
 	// 不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
 	// 却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-	// 错误码：`PERMISSION_DENIED`。
+	// 其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+	// Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
+	// 不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
+	// 对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
+	// 制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 	//
 	// Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
 	GetAgentPackageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateAgentPackageSettingsWithBody 修改 Agent 制品设置
 	//
-	// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+	// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+	// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 	// （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 	// `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`start_wait`、`start_wait_seconds` 超出 10–1800）、`OBJECT_STORAGE_NOT_CONFIGURED`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -21890,10 +22482,11 @@ type ClientInterface interface {
 
 	// UpdateAgentPackageSettings 修改 Agent 制品设置
 	//
-	// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+	// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+	// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 	// （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 	// `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`start_wait`、`start_wait_seconds` 超出 10–1800）、`OBJECT_STORAGE_NOT_CONFIGURED`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -23856,6 +24449,17 @@ type ClientInterface interface {
 	// Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
 	GetLlmUsageOverview(ctx context.Context, params *GetLlmUsageOverviewParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListLlmUsageBackendCosts 外部后端上报的实际费用
+	//
+	// 只有租户管理员（以及租户视图中的超级管理员）：项目管理员、审计员与成员 `PERMISSION_DENIED`（第 202 项）。列出 `syncModelGatewayProviderBackendCosts`
+	// 记录的后端费用（`cost_source = backend`），按尝试开始时间倒序游标分页；`totals` 按连接与原始单位合计（不同单位不相加）。每行带对应尝试的目录估算
+	// （`reversed_estimate_usd`，`estimate_reversed: true`）：在这份报表中它被后端费用替代，账本中的估算不删除。只有请求 / 尝试 ID、后端请求 ID、
+	// 连接与金额，没有成员、项目、实例与正文，也不分摊到成员。日期为 UTC（含两端），默认最近 7 天、最长 30 天、最早为今天之前 29 天（原始记录
+	// 保留 30 天）。租户安全策略 `record_backend_cost` 关闭时仍可读取已记录的条目。错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`。
+	//
+	// Corresponds with GET /usage/llm/backend-costs (the `ListLlmUsageBackendCosts` operationId).
+	ListLlmUsageBackendCosts(ctx context.Context, params *ListLlmUsageBackendCostsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetLlmUsageReport LLM 用量报表
 	//
 	// 按成员、项目、供应商（模型网关连接或单连接模型供应商）、模型（请求的模型名）、路由组或日期汇总一段日期内的 LLM 请求，
@@ -23907,6 +24511,73 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /usage/report/export (the `ExportUsageReport` operationId).
 	ExportUsageReport(ctx context.Context, params *ExportUsageReportParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// GetTenantAgentPackagePolicy 租户的 Agent 制品策略
+//
+// 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+// 跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
+// `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
+// 解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
+// `inherit`（默认）跟随平台。只读字段给出平台设置与实际生效的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Corresponds with GET /agent-package-policy (the `GetTenantAgentPackagePolicy` operationId).
+func (c *Client) GetTenantAgentPackagePolicy(ctx context.Context, params *GetTenantAgentPackagePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTenantAgentPackagePolicyRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateTenantAgentPackagePolicyWithBody 修改租户的 Agent 制品策略
+//
+// 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
+// `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
+// 配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
+// （保留，不删除）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`、`INVALID_STATE`、
+// `OBJECT_STORAGE_NOT_CONFIGURED`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+func (c *Client) UpdateTenantAgentPackagePolicyWithBody(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateTenantAgentPackagePolicyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateTenantAgentPackagePolicy 修改租户的 Agent 制品策略
+//
+// 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
+// `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
+// 配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
+// （保留，不删除）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`、`INVALID_STATE`、
+// `OBJECT_STORAGE_NOT_CONFIGURED`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+func (c *Client) UpdateTenantAgentPackagePolicy(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, body UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateTenantAgentPackagePolicyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 // ListAgentPlugins Agent 插件列表
@@ -24354,7 +25025,8 @@ func (c *Client) CreateAgentVersion(ctx context.Context, agent string, params *C
 // （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
 // `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
 // 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
-// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑、平台开关 `fetch_verified_only`
+// 打开时版本未验证）、`PAYLOAD_TOO_LARGE`、
 // `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
 //
 // Takes any type of body and a specified content type.
@@ -24432,8 +25104,9 @@ func (c *Client) DeprecateAgentVersion(ctx context.Context, agent string, versio
 // 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 // 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 // 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
-// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
-// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
+// `deprecated`）的版本（第 252 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑、`fetch_verified_only` 时版本未验证）、`UNAVAILABLE`（未配置对象存储）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -24455,8 +25128,9 @@ func (c *Client) FetchAgentArtifactsWithBody(ctx context.Context, agent string, 
 // 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 // 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 // 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
-// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
-// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
+// `deprecated`）的版本（第 252 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑、`fetch_verified_only` 时版本未验证）、`UNAVAILABLE`（未配置对象存储）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -26428,6 +27102,8 @@ func (c *Client) ListInstances(ctx context.Context, params *ListInstancesParams,
 // `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
 // 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
 // 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+// `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+// `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -26461,6 +27137,8 @@ func (c *Client) CreateInstanceWithBody(ctx context.Context, params *CreateInsta
 // `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
 // 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
 // 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+// `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+// `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -26545,6 +27223,56 @@ func (c *Client) UpdateInstanceWithBody(ctx context.Context, instance InstancePa
 // Corresponds with PATCH /instances/{instance} (the `UpdateInstance` operationId).
 func (c *Client) UpdateInstance(ctx context.Context, instance InstancePath, params *UpdateInstanceParams, body UpdateInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateInstanceRequest(c.Server, instance, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetInstanceAgentVersionsWithBody 为实例选择 Agent 版本
+//
+// 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
+// 省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
+// `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
+// （`published`），否则 `INVALID_ARGUMENT`（`details.field=agent_versions`）。所有者、所在项目的项目管理员与租户管理员可以修改，
+// 其他人 `NOT_FOUND`。只在实例使用制品时生效（Agent CLI 来源为 `package`、Docker 与 SSH 机器），在实例下次启动、唤醒或重启时
+// 生效；选择的版本之后被拉黑时退回租户的固定版本或通道，租户关闭开关后选择被忽略（保留，不删除）。写审计。
+// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+func (c *Client) SetInstanceAgentVersionsWithBody(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetInstanceAgentVersionsRequestWithBody(c.Server, instance, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetInstanceAgentVersions 为实例选择 Agent 版本
+//
+// 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
+// 省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
+// `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
+// （`published`），否则 `INVALID_ARGUMENT`（`details.field=agent_versions`）。所有者、所在项目的项目管理员与租户管理员可以修改，
+// 其他人 `NOT_FOUND`。只在实例使用制品时生效（Agent CLI 来源为 `package`、Docker 与 SSH 机器），在实例下次启动、唤醒或重启时
+// 生效；选择的版本之后被拉黑时退回租户的固定版本或通道，租户关闭开关后选择被忽略（保留，不删除）。写审计。
+// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+func (c *Client) SetInstanceAgentVersions(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, body SetInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetInstanceAgentVersionsRequest(c.Server, instance, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -29208,6 +29936,60 @@ func (c *Client) RotateModelGatewayProviderInferenceKey(ctx context.Context, pro
 	return c.Client.Do(req)
 }
 
+// SyncModelGatewayProviderBackendCostsWithBody 同步外部后端上报的实际费用
+//
+// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+func (c *Client) SyncModelGatewayProviderBackendCostsWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSyncModelGatewayProviderBackendCostsRequestWithBody(c.Server, provider, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SyncModelGatewayProviderBackendCosts 同步外部后端上报的实际费用
+//
+// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+func (c *Client) SyncModelGatewayProviderBackendCosts(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, body SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSyncModelGatewayProviderBackendCostsRequest(c.Server, provider, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // SyncModelGatewayProviderModels 立即同步连接的上游模型列表
 //
 // 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
@@ -29818,7 +30600,11 @@ func (c *Client) UpdatePlan(ctx context.Context, plan string, params *UpdatePlan
 // `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
 // 不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
 // 却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-// 错误码：`PERMISSION_DENIED`。
+// 其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+// Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
+// 不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
+// 对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
+// 制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 //
 // Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
 func (c *Client) GetAgentPackageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -29835,10 +30621,11 @@ func (c *Client) GetAgentPackageSettings(ctx context.Context, reqEditors ...Requ
 
 // UpdateAgentPackageSettingsWithBody 修改 Agent 制品设置
 //
-// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 // （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 // `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`start_wait`、`start_wait_seconds` 超出 10–1800）、`OBJECT_STORAGE_NOT_CONFIGURED`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -29857,10 +30644,11 @@ func (c *Client) UpdateAgentPackageSettingsWithBody(ctx context.Context, params 
 
 // UpdateAgentPackageSettings 修改 Agent 制品设置
 //
-// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 // （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 // `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`start_wait`、`start_wait_seconds` 超出 10–1800）、`OBJECT_STORAGE_NOT_CONFIGURED`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -33873,6 +34661,27 @@ func (c *Client) GetLlmUsageOverview(ctx context.Context, params *GetLlmUsageOve
 	return c.Client.Do(req)
 }
 
+// ListLlmUsageBackendCosts 外部后端上报的实际费用
+//
+// 只有租户管理员（以及租户视图中的超级管理员）：项目管理员、审计员与成员 `PERMISSION_DENIED`（第 202 项）。列出 `syncModelGatewayProviderBackendCosts`
+// 记录的后端费用（`cost_source = backend`），按尝试开始时间倒序游标分页；`totals` 按连接与原始单位合计（不同单位不相加）。每行带对应尝试的目录估算
+// （`reversed_estimate_usd`，`estimate_reversed: true`）：在这份报表中它被后端费用替代，账本中的估算不删除。只有请求 / 尝试 ID、后端请求 ID、
+// 连接与金额，没有成员、项目、实例与正文，也不分摊到成员。日期为 UTC（含两端），默认最近 7 天、最长 30 天、最早为今天之前 29 天（原始记录
+// 保留 30 天）。租户安全策略 `record_backend_cost` 关闭时仍可读取已记录的条目。错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`。
+//
+// Corresponds with GET /usage/llm/backend-costs (the `ListLlmUsageBackendCosts` operationId).
+func (c *Client) ListLlmUsageBackendCosts(ctx context.Context, params *ListLlmUsageBackendCostsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListLlmUsageBackendCostsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetLlmUsageReport LLM 用量报表
 //
 // 按成员、项目、供应商（模型网关连接或单连接模型供应商）、模型（请求的模型名）、路由组或日期汇总一段日期内的 LLM 请求，
@@ -33973,6 +34782,110 @@ func (c *Client) ExportUsageReport(ctx context.Context, params *ExportUsageRepor
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewGetTenantAgentPackagePolicyRequest constructs an http.Request for the GetTenantAgentPackagePolicy method
+func NewGetTenantAgentPackagePolicyRequest(server string, params *GetTenantAgentPackagePolicyParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agent-package-policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateTenantAgentPackagePolicyRequest calls the generic UpdateTenantAgentPackagePolicy builder with application/json body
+func NewUpdateTenantAgentPackagePolicyRequest(server string, params *UpdateTenantAgentPackagePolicyParams, body UpdateTenantAgentPackagePolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateTenantAgentPackagePolicyRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateTenantAgentPackagePolicyRequestWithBody constructs an http.Request for the UpdateTenantAgentPackagePolicy method, with any body, and a specified content type
+func NewUpdateTenantAgentPackagePolicyRequestWithBody(server string, params *UpdateTenantAgentPackagePolicyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agent-package-policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
 }
 
 // NewListAgentPluginsRequest constructs an http.Request for the ListAgentPlugins method
@@ -39702,6 +40615,77 @@ func NewUpdateInstanceRequestWithBody(server string, instance InstancePath, para
 	}
 
 	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewSetInstanceAgentVersionsRequest calls the generic SetInstanceAgentVersions builder with application/json body
+func NewSetInstanceAgentVersionsRequest(server string, instance InstancePath, params *SetInstanceAgentVersionsParams, body SetInstanceAgentVersionsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetInstanceAgentVersionsRequestWithBody(server, instance, params, "application/json", bodyReader)
+}
+
+// NewSetInstanceAgentVersionsRequestWithBody constructs an http.Request for the SetInstanceAgentVersions method, with any body, and a specified content type
+func NewSetInstanceAgentVersionsRequestWithBody(server string, instance InstancePath, params *SetInstanceAgentVersionsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s/agent-versions", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -45731,6 +46715,77 @@ func NewRotateModelGatewayProviderInferenceKeyRequest(server string, provider Mo
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewSyncModelGatewayProviderBackendCostsRequest calls the generic SyncModelGatewayProviderBackendCosts builder with application/json body
+func NewSyncModelGatewayProviderBackendCostsRequest(server string, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, body SyncModelGatewayProviderBackendCostsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSyncModelGatewayProviderBackendCostsRequestWithBody(server, provider, params, "application/json", bodyReader)
+}
+
+// NewSyncModelGatewayProviderBackendCostsRequestWithBody constructs an http.Request for the SyncModelGatewayProviderBackendCosts method, with any body, and a specified content type
+func NewSyncModelGatewayProviderBackendCostsRequestWithBody(server string, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s:sync-backend-costs", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -55806,6 +56861,121 @@ func NewGetLlmUsageOverviewRequest(server string, params *GetLlmUsageOverviewPar
 	return req, nil
 }
 
+// NewListLlmUsageBackendCostsRequest constructs an http.Request for the ListLlmUsageBackendCosts method
+func NewListLlmUsageBackendCostsRequest(server string, params *ListLlmUsageBackendCostsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/usage/llm/backend-costs")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProviderId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "provider_id", *params.ProviderId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetLlmUsageReportRequest constructs an http.Request for the GetLlmUsageReport method
 func NewGetLlmUsageReportRequest(server string, params *GetLlmUsageReportParams) (*http.Request, error) {
 	var err error
@@ -56505,6 +57675,45 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
+	// GetTenantAgentPackagePolicyWithResponse 租户的 Agent 制品策略
+	//
+	// 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+	// 跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
+	// `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
+	// 解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
+	// `inherit`（默认）跟随平台。只读字段给出平台设置与实际生效的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /agent-package-policy (the `GetTenantAgentPackagePolicy` operationId).
+	GetTenantAgentPackagePolicyWithResponse(ctx context.Context, params *GetTenantAgentPackagePolicyParams, reqEditors ...RequestEditorFn) (*GetTenantAgentPackagePolicyResp, error)
+
+	// UpdateTenantAgentPackagePolicyWithBodyWithResponse 修改租户的 Agent 制品策略
+	//
+	// 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
+	// `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
+	// 配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
+	// （保留，不删除）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`、`INVALID_STATE`、
+	// `OBJECT_STORAGE_NOT_CONFIGURED`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+	UpdateTenantAgentPackagePolicyWithBodyWithResponse(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantAgentPackagePolicyResp, error)
+
+	// UpdateTenantAgentPackagePolicyWithResponse 修改租户的 Agent 制品策略
+	//
+	// 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
+	// `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
+	// 配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
+	// （保留，不删除）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`、`INVALID_STATE`、
+	// `OBJECT_STORAGE_NOT_CONFIGURED`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+	UpdateTenantAgentPackagePolicyWithResponse(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, body UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantAgentPackagePolicyResp, error)
+
 	// ListAgentPluginsWithResponse Agent 插件列表
 	//
 	// 租户管理员看到全部插件；其他成员只看到已发布（有确认的版本）且未停用的插件。指定 `project_id` 时 `mode` 为该项目生效的下发方式。
@@ -56746,7 +57955,8 @@ type ClientWithResponsesInterface interface {
 	// （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
 	// `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
 	// 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
-	// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+	// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑、平台开关 `fetch_verified_only`
+	// 打开时版本未验证）、`PAYLOAD_TOO_LARGE`、
 	// `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -56786,8 +57996,9 @@ type ClientWithResponsesInterface interface {
 	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
-	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
-	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
+	// `deprecated`）的版本（第 252 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑、`fetch_verified_only` 时版本未验证）、`UNAVAILABLE`（未配置对象存储）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -56799,8 +58010,9 @@ type ClientWithResponsesInterface interface {
 	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
-	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
-	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
+	// `deprecated`）的版本（第 252 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑、`fetch_verified_only` 时版本未验证）、`UNAVAILABLE`（未配置对象存储）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -57882,6 +59094,8 @@ type ClientWithResponsesInterface interface {
 	// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
 	// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
 	// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+	// `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+	// `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -57905,6 +59119,8 @@ type ClientWithResponsesInterface interface {
 	// `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
 	// 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
 	// 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+	// `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+	// `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -57952,6 +59168,36 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /instances/{instance} (the `UpdateInstance` operationId).
 	UpdateInstanceWithResponse(ctx context.Context, instance InstancePath, params *UpdateInstanceParams, body UpdateInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateInstanceResp, error)
+
+	// SetInstanceAgentVersionsWithBodyWithResponse 为实例选择 Agent 版本
+	//
+	// 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
+	// 省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
+	// `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
+	// （`published`），否则 `INVALID_ARGUMENT`（`details.field=agent_versions`）。所有者、所在项目的项目管理员与租户管理员可以修改，
+	// 其他人 `NOT_FOUND`。只在实例使用制品时生效（Agent CLI 来源为 `package`、Docker 与 SSH 机器），在实例下次启动、唤醒或重启时
+	// 生效；选择的版本之后被拉黑时退回租户的固定版本或通道，租户关闭开关后选择被忽略（保留，不删除）。写审计。
+	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+	SetInstanceAgentVersionsWithBodyWithResponse(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetInstanceAgentVersionsResp, error)
+
+	// SetInstanceAgentVersionsWithResponse 为实例选择 Agent 版本
+	//
+	// 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
+	// 省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
+	// `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
+	// （`published`），否则 `INVALID_ARGUMENT`（`details.field=agent_versions`）。所有者、所在项目的项目管理员与租户管理员可以修改，
+	// 其他人 `NOT_FOUND`。只在实例使用制品时生效（Agent CLI 来源为 `package`、Docker 与 SSH 机器），在实例下次启动、唤醒或重启时
+	// 生效；选择的版本之后被拉黑时退回租户的固定版本或通道，租户关闭开关后选择被忽略（保留，不删除）。写审计。
+	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+	SetInstanceAgentVersionsWithResponse(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, body SetInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetInstanceAgentVersionsResp, error)
 
 	// CreateBreakGlassGrantWithBodyWithResponse 申请受控访问
 	//
@@ -59488,6 +60734,40 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /model-gateway/providers/{provider}:rotate-inference-key (the `RotateModelGatewayProviderInferenceKey` operationId).
 	RotateModelGatewayProviderInferenceKeyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *RotateModelGatewayProviderInferenceKeyParams, reqEditors ...RequestEditorFn) (*RotateModelGatewayProviderInferenceKeyResp, error)
 
+	// SyncModelGatewayProviderBackendCostsWithBodyWithResponse 同步外部后端上报的实际费用
+	//
+	// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+	// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+	// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+	// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+	// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+	// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+	// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+	// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+	// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+	SyncModelGatewayProviderBackendCostsWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderBackendCostsResp, error)
+
+	// SyncModelGatewayProviderBackendCostsWithResponse 同步外部后端上报的实际费用
+	//
+	// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+	// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+	// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+	// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+	// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+	// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+	// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+	// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+	// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+	SyncModelGatewayProviderBackendCostsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, body SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderBackendCostsResp, error)
+
 	// SyncModelGatewayProviderModelsWithResponse 立即同步连接的上游模型列表
 	//
 	// 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
@@ -59830,7 +61110,11 @@ type ClientWithResponsesInterface interface {
 	// `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
 	// 不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
 	// 却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-	// 错误码：`PERMISSION_DENIED`。
+	// 其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+	// Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
+	// 不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
+	// 对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
+	// 制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -59839,10 +61123,11 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateAgentPackageSettingsWithBodyWithResponse 修改 Agent 制品设置
 	//
-	// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+	// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+	// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 	// （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 	// `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`start_wait`、`start_wait_seconds` 超出 10–1800）、`OBJECT_STORAGE_NOT_CONFIGURED`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -59851,10 +61136,11 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateAgentPackageSettingsWithResponse 修改 Agent 制品设置
 	//
-	// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+	// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+	// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 	// （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 	// `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`start_wait`、`start_wait_seconds` 超出 10–1800）、`OBJECT_STORAGE_NOT_CONFIGURED`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -62001,6 +63287,19 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /usage/llm (the `GetLlmUsageOverview` operationId).
 	GetLlmUsageOverviewWithResponse(ctx context.Context, params *GetLlmUsageOverviewParams, reqEditors ...RequestEditorFn) (*GetLlmUsageOverviewResp, error)
 
+	// ListLlmUsageBackendCostsWithResponse 外部后端上报的实际费用
+	//
+	// 只有租户管理员（以及租户视图中的超级管理员）：项目管理员、审计员与成员 `PERMISSION_DENIED`（第 202 项）。列出 `syncModelGatewayProviderBackendCosts`
+	// 记录的后端费用（`cost_source = backend`），按尝试开始时间倒序游标分页；`totals` 按连接与原始单位合计（不同单位不相加）。每行带对应尝试的目录估算
+	// （`reversed_estimate_usd`，`estimate_reversed: true`）：在这份报表中它被后端费用替代，账本中的估算不删除。只有请求 / 尝试 ID、后端请求 ID、
+	// 连接与金额，没有成员、项目、实例与正文，也不分摊到成员。日期为 UTC（含两端），默认最近 7 天、最长 30 天、最早为今天之前 29 天（原始记录
+	// 保留 30 天）。租户安全策略 `record_backend_cost` 关闭时仍可读取已记录的条目。错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /usage/llm/backend-costs (the `ListLlmUsageBackendCosts` operationId).
+	ListLlmUsageBackendCostsWithResponse(ctx context.Context, params *ListLlmUsageBackendCostsParams, reqEditors ...RequestEditorFn) (*ListLlmUsageBackendCostsResp, error)
+
 	// GetLlmUsageReportWithResponse LLM 用量报表
 	//
 	// 按成员、项目、供应商（模型网关连接或单连接模型供应商）、模型（请求的模型名）、路由组或日期汇总一段日期内的 LLM 请求，
@@ -62062,6 +63361,144 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /usage/report/export (the `ExportUsageReport` operationId).
 	ExportUsageReportWithResponse(ctx context.Context, params *ExportUsageReportParams, reqEditors ...RequestEditorFn) (*ExportUsageReportResp, error)
+}
+
+type GetTenantAgentPackagePolicyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TenantAgentPackagePolicy
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTenantAgentPackagePolicyResp) GetJSON200() *TenantAgentPackagePolicy {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetTenantAgentPackagePolicyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetTenantAgentPackagePolicyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetTenantAgentPackagePolicyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTenantAgentPackagePolicyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTenantAgentPackagePolicyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTenantAgentPackagePolicyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTenantAgentPackagePolicyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateTenantAgentPackagePolicyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TenantAgentPackagePolicy
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateTenantAgentPackagePolicyResp) GetJSON200() *TenantAgentPackagePolicy {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateTenantAgentPackagePolicyResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateTenantAgentPackagePolicyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateTenantAgentPackagePolicyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateTenantAgentPackagePolicyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateTenantAgentPackagePolicyResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateTenantAgentPackagePolicyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateTenantAgentPackagePolicyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateTenantAgentPackagePolicyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateTenantAgentPackagePolicyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type ListAgentPluginsResp struct {
@@ -68155,6 +69592,82 @@ func (r UpdateInstanceResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateInstanceResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetInstanceAgentVersionsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Instance
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetInstanceAgentVersionsResp) GetJSON200() *Instance {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetInstanceAgentVersionsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetInstanceAgentVersionsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetInstanceAgentVersionsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetInstanceAgentVersionsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetInstanceAgentVersionsResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r SetInstanceAgentVersionsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetInstanceAgentVersionsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetInstanceAgentVersionsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetInstanceAgentVersionsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -74765,6 +76278,89 @@ func (r RotateModelGatewayProviderInferenceKeyResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RotateModelGatewayProviderInferenceKeyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SyncModelGatewayProviderBackendCostsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayBackendCostSync
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON200() *ModelGatewayBackendCostSync {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SyncModelGatewayProviderBackendCostsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r SyncModelGatewayProviderBackendCostsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SyncModelGatewayProviderBackendCostsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SyncModelGatewayProviderBackendCostsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SyncModelGatewayProviderBackendCostsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -86546,6 +88142,75 @@ func (r GetLlmUsageOverviewResp) ContentType() string {
 	return ""
 }
 
+type ListLlmUsageBackendCostsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *LlmBackendCostList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListLlmUsageBackendCostsResp) GetJSON200() *LlmBackendCostList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListLlmUsageBackendCostsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListLlmUsageBackendCostsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListLlmUsageBackendCostsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListLlmUsageBackendCostsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListLlmUsageBackendCostsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListLlmUsageBackendCostsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListLlmUsageBackendCostsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListLlmUsageBackendCostsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetLlmUsageReportResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -86889,6 +88554,63 @@ func (r ExportUsageReportResp) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+// GetTenantAgentPackagePolicyWithResponse 租户的 Agent 制品策略
+//
+// 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+// 跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
+// `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
+// 解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
+// `inherit`（默认）跟随平台。只读字段给出平台设置与实际生效的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /agent-package-policy (the `GetTenantAgentPackagePolicy` operationId).
+func (c *ClientWithResponses) GetTenantAgentPackagePolicyWithResponse(ctx context.Context, params *GetTenantAgentPackagePolicyParams, reqEditors ...RequestEditorFn) (*GetTenantAgentPackagePolicyResp, error) {
+	rsp, err := c.GetTenantAgentPackagePolicy(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTenantAgentPackagePolicyResp(rsp)
+}
+
+// UpdateTenantAgentPackagePolicyWithBodyWithResponse 修改租户的 Agent 制品策略
+//
+// 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
+// `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
+// 配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
+// （保留，不删除）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`、`INVALID_STATE`、
+// `OBJECT_STORAGE_NOT_CONFIGURED`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+func (c *ClientWithResponses) UpdateTenantAgentPackagePolicyWithBodyWithResponse(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantAgentPackagePolicyResp, error) {
+	rsp, err := c.UpdateTenantAgentPackagePolicyWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateTenantAgentPackagePolicyResp(rsp)
+}
+
+// UpdateTenantAgentPackagePolicyWithResponse 修改租户的 Agent 制品策略
+//
+// 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
+// `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
+// 配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
+// （保留，不删除）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`、`INVALID_STATE`、
+// `OBJECT_STORAGE_NOT_CONFIGURED`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+func (c *ClientWithResponses) UpdateTenantAgentPackagePolicyWithResponse(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, body UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantAgentPackagePolicyResp, error) {
+	rsp, err := c.UpdateTenantAgentPackagePolicy(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateTenantAgentPackagePolicyResp(rsp)
 }
 
 // ListAgentPluginsWithResponse Agent 插件列表
@@ -87264,7 +88986,8 @@ func (c *ClientWithResponses) CreateAgentVersionWithResponse(ctx context.Context
 // （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
 // `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
 // 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
-// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑、平台开关 `fetch_verified_only`
+// 打开时版本未验证）、`PAYLOAD_TOO_LARGE`、
 // `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -87328,8 +89051,9 @@ func (c *ClientWithResponses) DeprecateAgentVersionWithResponse(ctx context.Cont
 // 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 // 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 // 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
-// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
-// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
+// `deprecated`）的版本（第 252 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑、`fetch_verified_only` 时版本未验证）、`UNAVAILABLE`（未配置对象存储）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -87347,8 +89071,9 @@ func (c *ClientWithResponses) FetchAgentArtifactsWithBodyWithResponse(ctx contex
 // 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 // 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 // 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
-// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
-// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
+// `deprecated`）的版本（第 252 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑、`fetch_verified_only` 时版本未验证）、`UNAVAILABLE`（未配置对象存储）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -89012,6 +90737,8 @@ func (c *ClientWithResponses) ListInstancesWithResponse(ctx context.Context, par
 // `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
 // 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
 // 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+// `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+// `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -89041,6 +90768,8 @@ func (c *ClientWithResponses) CreateInstanceWithBodyWithResponse(ctx context.Con
 // `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
 // 同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
 // 与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+// `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+// `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -89117,6 +90846,48 @@ func (c *ClientWithResponses) UpdateInstanceWithResponse(ctx context.Context, in
 		return nil, err
 	}
 	return ParseUpdateInstanceResp(rsp)
+}
+
+// SetInstanceAgentVersionsWithBodyWithResponse 为实例选择 Agent 版本
+//
+// 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
+// 省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
+// `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
+// （`published`），否则 `INVALID_ARGUMENT`（`details.field=agent_versions`）。所有者、所在项目的项目管理员与租户管理员可以修改，
+// 其他人 `NOT_FOUND`。只在实例使用制品时生效（Agent CLI 来源为 `package`、Docker 与 SSH 机器），在实例下次启动、唤醒或重启时
+// 生效；选择的版本之后被拉黑时退回租户的固定版本或通道，租户关闭开关后选择被忽略（保留，不删除）。写审计。
+// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+func (c *ClientWithResponses) SetInstanceAgentVersionsWithBodyWithResponse(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetInstanceAgentVersionsResp, error) {
+	rsp, err := c.SetInstanceAgentVersionsWithBody(ctx, instance, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetInstanceAgentVersionsResp(rsp)
+}
+
+// SetInstanceAgentVersionsWithResponse 为实例选择 Agent 版本
+//
+// 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
+// 省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
+// `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
+// （`published`），否则 `INVALID_ARGUMENT`（`details.field=agent_versions`）。所有者、所在项目的项目管理员与租户管理员可以修改，
+// 其他人 `NOT_FOUND`。只在实例使用制品时生效（Agent CLI 来源为 `package`、Docker 与 SSH 机器），在实例下次启动、唤醒或重启时
+// 生效；选择的版本之后被拉黑时退回租户的固定版本或通道，租户关闭开关后选择被忽略（保留，不删除）。写审计。
+// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+func (c *ClientWithResponses) SetInstanceAgentVersionsWithResponse(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, body SetInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetInstanceAgentVersionsResp, error) {
+	rsp, err := c.SetInstanceAgentVersions(ctx, instance, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetInstanceAgentVersionsResp(rsp)
 }
 
 // CreateBreakGlassGrantWithBodyWithResponse 申请受控访问
@@ -91406,6 +93177,52 @@ func (c *ClientWithResponses) RotateModelGatewayProviderInferenceKeyWithResponse
 	return ParseRotateModelGatewayProviderInferenceKeyResp(rsp)
 }
 
+// SyncModelGatewayProviderBackendCostsWithBodyWithResponse 同步外部后端上报的实际费用
+//
+// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+func (c *ClientWithResponses) SyncModelGatewayProviderBackendCostsWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderBackendCostsResp, error) {
+	rsp, err := c.SyncModelGatewayProviderBackendCostsWithBody(ctx, provider, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSyncModelGatewayProviderBackendCostsResp(rsp)
+}
+
+// SyncModelGatewayProviderBackendCostsWithResponse 同步外部后端上报的实际费用
+//
+// 租户管理员，只在租户安全策略 `record_backend_cost` 开启时可用（否则 `INVALID_STATE`，`details.reason=record_backend_cost_disabled`；第 202 项）。
+// 与 `getModelGatewayProviderReconciliation` 相同地经 Gateway 读取外部后端在日期范围内的逐条请求记录（能力 `usage.reconcile`，范围规则相同：
+// UTC 日期、最多 7 天、最早为今天之前 29 天），按后端请求 ID 找到本租户账本中这个连接的尝试（`llm_attempts.backend_trace_id`，尝试在范围内
+// 开始），为每条对上的记录写一条后端费用（`cost_source = backend`）：原始单位（New API `quota_points`、Sub2API `usd`）、实际扣除
+// （Sub2API `actual_cost`、New API 额度点数）、标准费用（Sub2API）、换算后的美元（Sub2API 即实际扣除；New API 连接打开
+// `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按它换算），以及该尝试的目录估算（报表中标为已冲销，账本中的估算不删除、不改写）。
+// 同一后端请求只记一条（再次同步更新数字，不重复计算）；没有对上的后端记录不记录。不写入后端，不改变 `llm_usage_events` / 小时汇总与成员可见的
+// 数字。能力不可用时不调用 Gateway，`ok: false` 与分类；读取失败也是 `200`。写审计 `syncModelGatewayProviderBackendCosts`（参数只有能力、
+// 结果分类、天数与计数）。错误码：`INVALID_ARGUMENT`（日期范围）、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}:sync-backend-costs (the `SyncModelGatewayProviderBackendCosts` operationId).
+func (c *ClientWithResponses) SyncModelGatewayProviderBackendCostsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *SyncModelGatewayProviderBackendCostsParams, body SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderBackendCostsResp, error) {
+	rsp, err := c.SyncModelGatewayProviderBackendCosts(ctx, provider, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSyncModelGatewayProviderBackendCostsResp(rsp)
+}
+
 // SyncModelGatewayProviderModelsWithResponse 立即同步连接的上游模型列表
 //
 // 租户管理员。与定期同步（`model_sync: on` 的连接每 `model_gateway.model_sync_interval`，默认 6 小时）执行同一过程，不要求连接开启
@@ -91928,7 +93745,11 @@ func (c *ClientWithResponses) UpdatePlanWithResponse(ctx context.Context, plan s
 // `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
 // 不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
 // 却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-// 错误码：`PERMISSION_DENIED`。
+// 其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+// Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
+// 不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
+// 对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
+// 制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -91943,10 +93764,11 @@ func (c *ClientWithResponses) GetAgentPackageSettingsWithResponse(ctx context.Co
 
 // UpdateAgentPackageSettingsWithBodyWithResponse 修改 Agent 制品设置
 //
-// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 // （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 // `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`start_wait`、`start_wait_seconds` 超出 10–1800）、`OBJECT_STORAGE_NOT_CONFIGURED`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -91961,10 +93783,11 @@ func (c *ClientWithResponses) UpdateAgentPackageSettingsWithBodyWithResponse(ctx
 
 // UpdateAgentPackageSettingsWithResponse 修改 Agent 制品设置
 //
-// 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 // （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 // `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`start_wait`、`start_wait_seconds` 超出 10–1800）、`OBJECT_STORAGE_NOT_CONFIGURED`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -95341,6 +97164,25 @@ func (c *ClientWithResponses) GetLlmUsageOverviewWithResponse(ctx context.Contex
 	return ParseGetLlmUsageOverviewResp(rsp)
 }
 
+// ListLlmUsageBackendCostsWithResponse 外部后端上报的实际费用
+//
+// 只有租户管理员（以及租户视图中的超级管理员）：项目管理员、审计员与成员 `PERMISSION_DENIED`（第 202 项）。列出 `syncModelGatewayProviderBackendCosts`
+// 记录的后端费用（`cost_source = backend`），按尝试开始时间倒序游标分页；`totals` 按连接与原始单位合计（不同单位不相加）。每行带对应尝试的目录估算
+// （`reversed_estimate_usd`，`estimate_reversed: true`）：在这份报表中它被后端费用替代，账本中的估算不删除。只有请求 / 尝试 ID、后端请求 ID、
+// 连接与金额，没有成员、项目、实例与正文，也不分摊到成员。日期为 UTC（含两端），默认最近 7 天、最长 30 天、最早为今天之前 29 天（原始记录
+// 保留 30 天）。租户安全策略 `record_backend_cost` 关闭时仍可读取已记录的条目。错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /usage/llm/backend-costs (the `ListLlmUsageBackendCosts` operationId).
+func (c *ClientWithResponses) ListLlmUsageBackendCostsWithResponse(ctx context.Context, params *ListLlmUsageBackendCostsParams, reqEditors ...RequestEditorFn) (*ListLlmUsageBackendCostsResp, error) {
+	rsp, err := c.ListLlmUsageBackendCosts(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListLlmUsageBackendCostsResp(rsp)
+}
+
 // GetLlmUsageReportWithResponse LLM 用量报表
 //
 // 按成员、项目、供应商（模型网关连接或单连接模型供应商）、模型（请求的模型名）、路由组或日期汇总一段日期内的 LLM 请求，
@@ -95431,6 +97273,114 @@ func (c *ClientWithResponses) ExportUsageReportWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseExportUsageReportResp(rsp)
+}
+
+// ParseGetTenantAgentPackagePolicyResp parses an HTTP response from a GetTenantAgentPackagePolicyWithResponse call
+func ParseGetTenantAgentPackagePolicyResp(rsp *http.Response) (*GetTenantAgentPackagePolicyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTenantAgentPackagePolicyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TenantAgentPackagePolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateTenantAgentPackagePolicyResp parses an HTTP response from a UpdateTenantAgentPackagePolicyWithResponse call
+func ParseUpdateTenantAgentPackagePolicyResp(rsp *http.Response) (*UpdateTenantAgentPackagePolicyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateTenantAgentPackagePolicyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TenantAgentPackagePolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseListAgentPluginsResp parses an HTTP response from a ListAgentPluginsWithResponse call
@@ -100239,6 +102189,67 @@ func ParseUpdateInstanceResp(rsp *http.Response) (*UpdateInstanceResp, error) {
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetInstanceAgentVersionsResp parses an HTTP response from a SetInstanceAgentVersionsWithResponse call
+func ParseSetInstanceAgentVersionsResp(rsp *http.Response) (*SetInstanceAgentVersionsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetInstanceAgentVersionsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Instance
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error
@@ -105414,6 +107425,74 @@ func ParseRotateModelGatewayProviderInferenceKeyResp(rsp *http.Response) (*Rotat
 			return nil, err
 		}
 		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSyncModelGatewayProviderBackendCostsResp parses an HTTP response from a SyncModelGatewayProviderBackendCostsWithResponse call
+func ParseSyncModelGatewayProviderBackendCostsResp(rsp *http.Response) (*SyncModelGatewayProviderBackendCostsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SyncModelGatewayProviderBackendCostsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayBackendCostSync
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error
@@ -114617,6 +116696,60 @@ func ParseGetLlmUsageOverviewResp(rsp *http.Response) (*GetLlmUsageOverviewResp,
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest LlmUsageOverview
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListLlmUsageBackendCostsResp parses an HTTP response from a ListLlmUsageBackendCostsWithResponse call
+func ParseListLlmUsageBackendCostsResp(rsp *http.Response) (*ListLlmUsageBackendCostsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListLlmUsageBackendCostsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest LlmBackendCostList
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

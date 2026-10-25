@@ -37,7 +37,28 @@ export const llmUsageKeys = {
     [...llmUsageKeys.all(tenantId), "report", groupBy, filters, cursor] as const,
   requests: (tenantId: string, filters: LlmRequestFilters, cursor?: string) =>
     [...llmUsageKeys.all(tenantId), "requests", filters, cursor] as const,
+  backendCosts: (tenantId: string, filters: BackendCostFilters, cursor?: string) =>
+    [...llmUsageKeys.all(tenantId), "backend-costs", filters, cursor] as const,
 };
+
+/** 后端实际费用的筛选（UTC 日期，含两端；provider_id 为空表示全部连接）。 */
+export type BackendCostFilters = { from: string; to: string; provider_id?: string };
+
+/** 外部后端上报的实际费用（第 202 项，只有租户管理员），按尝试开始时间倒序游标分页。 */
+export const llmBackendCostsQuery = (
+  tenantId: string,
+  filters: BackendCostFilters,
+  cursor?: string,
+) =>
+  queryOptions({
+    queryKey: llmUsageKeys.backendCosts(tenantId, filters, cursor),
+    queryFn: ({ signal }) =>
+      api.llmUsage.listBackendCosts({
+        query: { ...filters, page_size: USAGE_PAGE_SIZE, page_token: cursor },
+        headers: { "X-OpenGent-Tenant": tenantId },
+        signal,
+      }),
+  });
 
 export const llmUsageOverviewQuery = (tenantId: string, filters: LlmUsageFilters) =>
   queryOptions({

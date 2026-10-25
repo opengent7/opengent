@@ -1,7 +1,7 @@
 # SSH 主机目标运维
 
 > 状态：有效
-> 最后核对：2026-10-25（Agent 制品的节点缓存与只读挂载，挂载点经 os.Root 创建；同日基线提交 03bd57ec；M4 计划收尾：展平 rootfs 的回收记录、卸载与 `--purge`；Rocky 9 在 2026-10-24 回归通过）。此前 2026-10-20（SELinux 主机：Runtime 目录标为 bin_t；Rocky 9 验收）
+> 最后核对：2026-10-25（Agent 制品：镜像结构不合规时可让启动失败（平台开关，确认事项 262），节点缓存复用时可重新校验（`--agent-package-reverify`，确认事项 266）；同日 Agent 制品的节点缓存与只读挂载，挂载点经 os.Root 创建；同日基线提交 03bd57ec；M4 计划收尾：展平 rootfs 的回收记录、卸载与 `--purge`；Rocky 9 在 2026-10-24 回归通过）。此前 2026-10-20（SELinux 主机：Runtime 目录标为 bin_t；Rocky 9 验收）
 > 关联代码：server/internal/provider/systemd/、server/internal/service/target_ssh_install.go、server/internal/pkg/netns/、server/internal/app/node.go、server/cmd/node/、server/cmd/og-init/main.go、deploy/scripts/install-node.sh、deploy/scripts/uninstall-node.sh
 
 SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机（包括装不了 Docker 的 VPS）。实例与 Docker 目标运行同一个 Runtime 镜像、og-init 与 Runtime Agent，快照、重建、凭据代换与 Skill / MCP 同步的行为相同。实现决策见 D-065。
@@ -55,7 +55,7 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 | --- | --- |
 | `/var/lib/opengent/runtimes/<digest>/rootfs` | Runtime 镜像按 digest 展平后的只读 rootfs，多个实例共用。展平时经 `os.Root` 写入，镜像中的符号链接不能把写入引到目录之外；设备文件跳过，setuid / setgid 位去掉。下载完成后原子发布；并发发布复用已经完成的目录。不再被任何实例引用的目录按回收规则删除（见下一行） |
 | `/var/lib/opengent/runtimes-unreferenced.json` | 展平 rootfs 的回收记录：各目录开始不被引用的时间。没有实例单元（含保留卷、尚未彻底删除的实例）引用超过平台设置 `node_image_gc` 的保留时间（默认 24 小时）后删除，被引用的 rootfs 永不删除（`ops-image-build.md`"节点侧镜像回收"） |
-| `/var/lib/opengent/runtimes/.agent-packages/<sha256>/` | Agent 制品的节点缓存（平台开关"Agent CLI 来源"为"制品"时使用，`arch-platform.md`"Agent 制品"）：Node Agent 下载、校验 SHA-256 后解压，单元以 `BindReadOnlyPaths=` 只读挂到 `/opt/opengent/agents/<agent>/<version>`（挂载点经 `os.Root` 预先建在 rootfs 中；镜像中的链接指向 rootfs 之外时该制品不挂载）。与 rootfs 同为 SELinux `bin_t`，rootfs 回收跳过它；没有实例单元引用且 7 天未使用的目录每小时回收。`--agent-package-dir` 可改位置（SELinux 主机上需要同样标为 `bin_t`） |
+| `/var/lib/opengent/runtimes/.agent-packages/<sha256>/` | Agent 制品的节点缓存（平台开关"Agent CLI 来源"为"制品"时使用，`arch-platform.md`"Agent 制品"）：Node Agent 下载、校验 SHA-256 后解压，单元以 `BindReadOnlyPaths=` 只读挂到 `/opt/opengent/agents/<agent>/<version>`（挂载点经 `os.Root` 预先建在 rootfs 中；镜像中的链接指向 rootfs 之外时该制品不挂载；平台开关"镜像结构不合规时启动失败"打开时改为启动失败）。`--agent-package-reverify` / `OPENGENT_NODE_AGENT_PACKAGE_REVERIFY=1`（默认关）让 Node Agent 每次复用前按 `<sha256>.tree` 重新校验目录内容，不一致时重新下载。与 rootfs 同为 SELinux `bin_t`，rootfs 回收跳过它；没有实例单元引用且 7 天未使用的目录每小时回收。`--agent-package-dir` 可改位置（SELinux 主机上需要同样标为 `bin_t`） |
 | `/var/lib/opengent/instances/<实例 ID>/` | 实例自己的文件：`home/`、`workspace/`（0700，属实例用户），`passwd`、`group`（把 agent / og-runtime 改为实例的 UID），`resolv.conf`（`127.0.0.53`），`hosts`，`env`（0600，平台下发的环境与身份，含引导令牌） |
 | `/var/lib/opengent/systemd-instances.json` | 实例到 UID 槽位的分配记录 |
 | `/etc/systemd/system/opengent-instance-<实例 ID>.service` | 实例单元。主要配置：`RootDirectory=`、`BindPaths=`（家目录与工作区）、`NetworkNamespacePath=`、资源限制（`CPUQuota`、`MemoryMax`、`TasksMax`）、`NoNewPrivileges` 与内核保护选项；能力集只保留 og-init 需要的几项 |

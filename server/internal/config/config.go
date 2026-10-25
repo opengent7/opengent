@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -188,6 +189,9 @@ type ServerModelGateway struct {
 	AttemptUnknownAfter time.Duration `koanf:"attempt_unknown_after"`
 	// ModelSyncInterval 是开启了定期同步的连接读取上游模型列表的间隔，默认 6 小时，最短 1 小时。
 	ModelSyncInterval time.Duration `koanf:"model_sync_interval"`
+	// BackendCostSyncInterval 是外部后端实际费用的周期同步间隔（第 202 项）：默认 0 不做周期同步（产品决定 166：不轮询），只有租户
+	// 管理员手动同步；大于 0 时（1–24 小时）对租户安全策略开启了 record_backend_cost 的租户的外部连接按此间隔同步昨天与今天。
+	BackendCostSyncInterval time.Duration `koanf:"backend_cost_sync_interval"`
 	// PublicURL 是 Gateway 上实例外调用方的推理入口（虚拟 Key，P1；与 Gateway 读取同一个变量
 	// OPENGENT_MODEL_GATEWAY__PUBLIC_URL）。控制面只用它返回各协议的 Base URL；为空时不能签发虚拟 Key。
 	PublicURL string `koanf:"public_url"`
@@ -219,6 +223,11 @@ type Agents struct {
 	// NPMRegistry 是实例安装 npm 制品时使用的 npm 源（默认 https://registry.npmjs.org/），可改为内网或国内镜像；
 	// 出站预设 agent_packages 按它的主机放行。制品按 dist.integrity 校验，镜像不能替换内容。
 	NPMRegistry string `koanf:"npm_registry"`
+	// ArtifactPresignTTL 是 Agent 制品预签名下载地址的有效期（待确认第 263 项）；0（默认）沿用 objectstore.presign_ttl。
+	ArtifactPresignTTL time.Duration `koanf:"artifact_presign_ttl"`
+	// NPMTarballHosts 是"拉取制品"时允许的 tarball 主机（待确认第 264 项）：为空（默认）时 dist.tarball 可以指向任何主机（仍经出站
+	// 红线拒绝云元数据与链路本地地址）；设置后只允许这些主机与 npm_registry 的主机。条目是主机名，可带端口（host:port 只匹配该端口）。
+	NPMTarballHosts []string `koanf:"npm_tarball_hosts"`
 }
 
 // IDP 是飞书、钉钉、企业微信开放平台的地址。为空时使用各平台的公有云地址；使用 Lark 国际版
@@ -572,7 +581,7 @@ func LoadServer(configFile string) (*Server, error) {
 func load(defaults map[string]any, configFile string, out any) error {
 	return loadPrefixed(defaults, configFile, "OPENGENT_", func(key, value string) (string, any) {
 		if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" ||
-			key == "model_gateway.trusted_proxies" || key == "model_gateway.bundled_sub2api_urls" {
+			key == "model_gateway.trusted_proxies" || key == "model_gateway.bundled_sub2api_urls" || key == "agents.npm_tarball_hosts" {
 			return key, splitList(value)
 		}
 		if key == "relay.peers" {
@@ -915,6 +924,14 @@ func (c *Server) Validate() error {
 	if u, err := url.Parse(c.Agents.NPMRegistry); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		errs = append(errs, errors.New("agents.npm_registry must be an https URL without credentials"))
 	}
+	if t := c.Agents.ArtifactPresignTTL; t != 0 && (t < time.Minute || t > 12*time.Hour) {
+		errs = append(errs, errors.New("agents.artifact_presign_ttl must be 0 (use objectstore.presign_ttl) or between 1m and 12h"))
+	}
+	for _, h := range c.Agents.NPMTarballHosts {
+		if !validHostEntry(h) {
+			errs = append(errs, fmt.Errorf("agents.npm_tarball_hosts: %q must be a host name with an optional port", h))
+		}
+	}
 	for name, v := range map[string]string{
 		"idp.feishu_accounts_url": c.IDP.FeishuAccountsURL, "idp.feishu_open_url": c.IDP.FeishuOpenURL,
 		"idp.dingtalk_login_url": c.IDP.DingTalkLoginURL, "idp.dingtalk_api_url": c.IDP.DingTalkAPIURL,
@@ -1014,6 +1031,9 @@ func (c *Server) Validate() error {
 	if c.ModelProviders.AutoTestInterval < time.Hour {
 		errs = append(errs, errors.New("model_providers.auto_test_interval must be at least 1h"))
 	}
+	if i := c.ModelGateway.BackendCostSyncInterval; i != 0 && (i < time.Hour || i > 24*time.Hour) {
+		errs = append(errs, errors.New("model_gateway.backend_cost_sync_interval must be 0 (off) or between 1h and 24h"))
+	}
 	if !validPluginDigestMismatch(c.ModelGateway.PluginDigestMismatch) {
 		errs = append(errs, errors.New("model_gateway.plugin_digest_mismatch must be fail or disable_plugin"))
 	}
@@ -1079,6 +1099,21 @@ func validateNativeRedirectURI(raw string) error {
 		}
 	}
 	return nil
+}
+
+// validHostEntry 报告 h 是否为主机名（可带端口），不含协议、路径与用户信息。
+func validHostEntry(h string) bool {
+	if h == "" || strings.ContainsAny(h, "/@?# ") {
+		return false
+	}
+	host := h
+	if hh, port, err := net.SplitHostPort(h); err == nil {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return false
+		}
+		host = hh
+	}
+	return host != "" && !strings.Contains(host, ":")
 }
 
 func splitList(s string) []string {

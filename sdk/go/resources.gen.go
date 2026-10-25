@@ -278,6 +278,18 @@ func (r *AgentsResource) Get(ctx context.Context, agent string, reqEditors ...ge
 	return resp.JSON200, nil
 }
 
+// GetTenantPackagePolicy 调用 getTenantAgentPackagePolicy（GET /agent-package-policy）。
+func (r *AgentsResource) GetTenantPackagePolicy(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgentPackagePolicy, error) {
+	resp, err := r.c.raw.GetTenantAgentPackagePolicyWithResponse(ctx, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // List 调用 listAgents（GET /agents）。
 func (r *AgentsResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
 	Items []gen.AgentDefinition `json:"items"`
@@ -347,6 +359,18 @@ func (r *AgentsResource) Update(ctx context.Context, agent string, body gen.Upda
 // UpdateTenant 调用 updateTenantAgent（PATCH /tenant-agents/{agent}）。
 func (r *AgentsResource) UpdateTenant(ctx context.Context, agent string, body gen.UpdateTenantAgentJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgent, error) {
 	resp, err := r.c.raw.UpdateTenantAgentWithResponse(ctx, agent, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateTenantPackagePolicy 调用 updateTenantAgentPackagePolicy（PATCH /agent-package-policy）。
+func (r *AgentsResource) UpdateTenantPackagePolicy(ctx context.Context, body gen.UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgentPackagePolicy, error) {
+	resp, err := r.c.raw.UpdateTenantAgentPackagePolicyWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -1522,6 +1546,18 @@ func (r *InstancesResource) RevokeSessions(ctx context.Context, instance gen.Ins
 	return resp.JSON200, nil
 }
 
+// SetAgentVersions 调用 setInstanceAgentVersions（PUT /instances/{instance}/agent-versions）。
+func (r *InstancesResource) SetAgentVersions(ctx context.Context, instance gen.InstancePath, body gen.SetInstanceAgentVersionsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Instance, error) {
+	resp, err := r.c.raw.SetInstanceAgentVersionsWithResponse(ctx, instance, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Snapshot 调用 snapshotInstance（POST /instances/{instance}:snapshot）。
 func (r *InstancesResource) Snapshot(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
 	resp, err := r.c.raw.SnapshotInstanceWithResponse(ctx, instance, nil, reqEditors...)
@@ -1747,6 +1783,18 @@ func (r *LlmUsageResource) GetOverview(ctx context.Context, params *gen.GetLlmUs
 // GetReport 调用 getLlmUsageReport（GET /usage/llm/report）。
 func (r *LlmUsageResource) GetReport(ctx context.Context, params *gen.GetLlmUsageReportParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageReport, error) {
 	resp, err := r.c.raw.GetLlmUsageReportWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListBackendCosts 调用 listLlmUsageBackendCosts（GET /usage/llm/backend-costs）。
+func (r *LlmUsageResource) ListBackendCosts(ctx context.Context, params *gen.ListLlmUsageBackendCostsParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmBackendCostList, error) {
+	resp, err := r.c.raw.ListLlmUsageBackendCostsWithResponse(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -2354,6 +2402,18 @@ func (r *ModelGatewayResource) RotateProviderInferenceKey(ctx context.Context, p
 		return nil, err
 	}
 	return resp.JSON202, nil
+}
+
+// SyncProviderBackendCosts 调用 syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。
+func (r *ModelGatewayResource) SyncProviderBackendCosts(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayBackendCostSync, error) {
+	resp, err := r.c.raw.SyncModelGatewayProviderBackendCostsWithResponse(ctx, provider, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
 }
 
 // SyncProviderModels 调用 syncModelGatewayProviderModels（POST /model-gateway/providers/{provider}:sync-models）。
@@ -4625,6 +4685,7 @@ var operationTable = map[string]struct {
 	"getTargetK8sRbac":                         {"GET", "/targets/{target}/k8s-rbac", false},
 	"getTargetSandboxCredential":               {"GET", "/targets/{target}/sandbox-credential", false},
 	"getTenant":                                {"GET", "/tenants/{tenant}", false},
+	"getTenantAgentPackagePolicy":              {"GET", "/agent-package-policy", false},
 	"getTenantImagePolicy":                     {"GET", "/tenants/{tenant}/image-policy", false},
 	"getTenantQuota":                           {"GET", "/quotas", false},
 	"getTenantSSO":                             {"GET", "/tenants/{tenant}/sso", false},
@@ -4658,6 +4719,7 @@ var operationTable = map[string]struct {
 	"listInstances":                            {"GET", "/instances", false},
 	"listInvitations":                          {"GET", "/tenants/{tenant}/invitations", false},
 	"listLifecyclePolicies":                    {"GET", "/lifecycle-policies", false},
+	"listLlmUsageBackendCosts":                 {"GET", "/usage/llm/backend-costs", false},
 	"listLlmUsageRequests":                     {"GET", "/usage/llm/requests", false},
 	"listMcpServers":                           {"GET", "/mcp-servers", false},
 	"listModelCatalogEntries":                  {"GET", "/model-gateway/providers/{provider}/models", false},
@@ -4748,6 +4810,7 @@ var operationTable = map[string]struct {
 	"setCapabilityAssignment":                  {"PUT", "/capability-assignments", true},
 	"setDefaultRuntime":                        {"POST", "/runtimes/{runtime_version}:set-default", true},
 	"setEgressPreset":                          {"PUT", "/egress-presets/{preset}", true},
+	"setInstanceAgentVersions":                 {"PUT", "/instances/{instance}/agent-versions", true},
 	"setInstanceCapabilities":                  {"PATCH", "/instances/{instance}/capabilities", true},
 	"setInstanceSecretBindings":                {"PUT", "/instances/{instance}/secret-bindings", true},
 	"setLifecyclePolicy":                       {"PUT", "/lifecycle-policies/{level}/{scope_id}", true},
@@ -4769,6 +4832,7 @@ var operationTable = map[string]struct {
 	"stopInstance":                             {"POST", "/instances/{instance}:stop", true},
 	"streamEvents":                             {"GET", "/events/stream", false},
 	"suspendTenant":                            {"POST", "/tenants/{tenant}:suspend", true},
+	"syncModelGatewayProviderBackendCosts":     {"POST", "/model-gateway/providers/{provider}:sync-backend-costs", true},
 	"syncModelGatewayProviderModels":           {"POST", "/model-gateway/providers/{provider}:sync-models", true},
 	"testModelGatewayProvider":                 {"POST", "/model-gateway/providers/{provider}:test", true},
 	"testModelProvider":                        {"POST", "/model-providers/{provider}:test", true},
@@ -4810,6 +4874,7 @@ var operationTable = map[string]struct {
 	"updateTarget":                             {"PATCH", "/targets/{target}", true},
 	"updateTenant":                             {"PATCH", "/tenants/{tenant}", true},
 	"updateTenantAgent":                        {"PATCH", "/tenant-agents/{agent}", true},
+	"updateTenantAgentPackagePolicy":           {"PATCH", "/agent-package-policy", true},
 	"updateTenantDomain":                       {"PATCH", "/tenant-domains/{id}", true},
 	"updateTenantMember":                       {"PATCH", "/tenants/{tenant}/members/{user}", true},
 	"upgradeInstance":                          {"POST", "/instances/{instance}:upgrade", true},

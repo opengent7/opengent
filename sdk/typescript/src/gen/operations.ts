@@ -55,6 +55,11 @@ export const operations = {
       operationId: "fetchAgentArtifacts",
     },
     get: { method: "get", path: "/agents/{agent}", operationId: "getAgent" },
+    getTenantPackagePolicy: {
+      method: "get",
+      path: "/agent-package-policy",
+      operationId: "getTenantAgentPackagePolicy",
+    },
     list: { method: "get", path: "/agents", operationId: "listAgents" },
     listTenant: { method: "get", path: "/tenant-agents", operationId: "listTenantAgents" },
     listVersions: {
@@ -72,6 +77,11 @@ export const operations = {
       method: "patch",
       path: "/tenant-agents/{agent}",
       operationId: "updateTenantAgent",
+    },
+    updateTenantPackagePolicy: {
+      method: "patch",
+      path: "/agent-package-policy",
+      operationId: "updateTenantAgentPackagePolicy",
     },
     uploadArtifact: {
       method: "put",
@@ -443,6 +453,11 @@ export const operations = {
       path: "/instances/{instance}:revoke-sessions",
       operationId: "revokeInstanceSessions",
     },
+    setAgentVersions: {
+      method: "put",
+      path: "/instances/{instance}/agent-versions",
+      operationId: "setInstanceAgentVersions",
+    },
     snapshot: {
       method: "post",
       path: "/instances/{instance}:snapshot",
@@ -500,6 +515,11 @@ export const operations = {
     getMy: { method: "get", path: "/me/llm-usage", operationId: "getMyLlmUsage" },
     getOverview: { method: "get", path: "/usage/llm", operationId: "getLlmUsageOverview" },
     getReport: { method: "get", path: "/usage/llm/report", operationId: "getLlmUsageReport" },
+    listBackendCosts: {
+      method: "get",
+      path: "/usage/llm/backend-costs",
+      operationId: "listLlmUsageBackendCosts",
+    },
     listMyRequests: {
       method: "get",
       path: "/me/llm-usage/requests",
@@ -718,6 +738,11 @@ export const operations = {
       method: "post",
       path: "/model-gateway/providers/{provider}:rotate-inference-key",
       operationId: "rotateModelGatewayProviderInferenceKey",
+    },
+    syncProviderBackendCosts: {
+      method: "post",
+      path: "/model-gateway/providers/{provider}:sync-backend-costs",
+      operationId: "syncModelGatewayProviderBackendCosts",
     },
     syncProviderModels: {
       method: "post",

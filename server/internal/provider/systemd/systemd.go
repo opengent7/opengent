@@ -326,7 +326,7 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 	if err := os.WriteFile(envFile, []byte(envText), 0o600); err != nil {
 		return err
 	}
-	packages, err := p.agentPackageBinds(rootfs, spec.AgentPackages)
+	packages, err := p.agentPackageBinds(rootfs, spec.AgentPackages, spec.AgentPackagesStrict)
 	if err != nil {
 		return err
 	}
@@ -611,9 +611,14 @@ func (p *Provider) VolumeUsage(ctx context.Context) ([]docker.VolumeUsage, error
 	return out, nil
 }
 
+// ErrNoncompliantImage 表示镜像结构不合规：制品挂载点经镜像中的符号链接越出 rootfs（待确认第 262 项，只在平台开关
+// fail_on_noncompliant_image 打开时让启动失败）。
+var ErrNoncompliantImage = errors.New("image structure is not compliant: the agent package mount point escapes the image rootfs")
+
 // agentPackageBinds 返回制品的只读挂载（PRD §9.7）：节点缓存中的目录挂到 /opt/opengent/agents/{agent}/{version}。挂载点在
-// 共享的 rootfs 中预先创建（SELinux 主机上 systemd 不能在 bin_t 目录中创建挂载点），空目录对其他实例无影响。
-func (p *Provider) agentPackageBinds(rootfs string, mounts []docker.AgentPackageMount) ([]ReadOnlyBind, error) {
+// 共享的 rootfs 中预先创建（SELinux 主机上 systemd 不能在 bin_t 目录中创建挂载点），空目录对其他实例无影响。strict 时挂载点
+// 不能在 rootfs 内创建就返回 ErrNoncompliantImage，否则跳过该制品。
+func (p *Provider) agentPackageBinds(rootfs string, mounts []docker.AgentPackageMount, strict bool) ([]ReadOnlyBind, error) {
 	if p.o.AgentPackageDir == "" || len(mounts) == 0 {
 		return nil, nil
 	}
@@ -631,6 +636,9 @@ func (p *Provider) agentPackageBinds(rootfs string, mounts []docker.AgentPackage
 		}
 		target := path.Join(docker.AgentPackagesTarget, m.Agent, m.Version)
 		if err := root.MkdirAll(strings.TrimPrefix(target, "/"), 0o755); err != nil {
+			if strict {
+				return nil, fmt.Errorf("%w (%s): %w", ErrNoncompliantImage, target, err)
+			}
 			continue
 		}
 		out = append(out, ReadOnlyBind{Source: filepath.Join(p.o.AgentPackageDir, m.SHA256), Target: target})

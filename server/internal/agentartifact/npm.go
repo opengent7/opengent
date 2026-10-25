@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -33,6 +34,68 @@ type NPMBuilder struct {
 	HTTP *http.Client
 	// MaxPackages 是一个制品最多包含的包数，0 表示 200。
 	MaxPackages int
+	// TarballHosts 是允许的 tarball 主机（部署配置 agents.npm_tarball_hosts，待确认第 264 项）。为空时不限制；非空时 tarball 地址
+	// （含重定向）只能是这些主机或 Registry 的主机。条目可带端口，带端口时只匹配该端口。
+	TarballHosts []string
+}
+
+// ErrTarballHostNotAllowed 表示 tarball 地址不在允许的主机中。
+var ErrTarballHostNotAllowed = errors.New("tarball host is not allowed by agents.npm_tarball_hosts")
+
+// tarballHostAllowed 报告 u 的主机是否允许下载 tarball。
+func (b *NPMBuilder) tarballHostAllowed(u *url.URL) bool {
+	if len(b.TarballHosts) == 0 {
+		return true
+	}
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if port == "" {
+		port = map[string]string{"https": "443", "http": "80"}[u.Scheme]
+	}
+	match := func(entry string) bool {
+		entry = strings.ToLower(strings.TrimSpace(entry))
+		if h, p, err := net.SplitHostPort(entry); err == nil {
+			return h == host && p == port
+		}
+		return strings.Trim(entry, "[]") == host
+	}
+	if reg, err := url.Parse(b.Registry); err == nil && reg.Host != "" {
+		regPort := reg.Port()
+		if regPort == "" {
+			regPort = map[string]string{"https": "443", "http": "80"}[reg.Scheme]
+		}
+		if strings.ToLower(reg.Hostname()) == host && regPort == port {
+			return true
+		}
+	}
+	for _, e := range b.TarballHosts {
+		if match(e) {
+			return true
+		}
+	}
+	return false
+}
+
+// tarballClient 返回下载 tarball 的客户端：限制主机时重定向目标也必须是允许的主机。
+func (b *NPMBuilder) tarballClient() *http.Client {
+	c := b.client()
+	if len(b.TarballHosts) == 0 {
+		return c
+	}
+	cp := *c
+	prev := c.CheckRedirect
+	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !b.tarballHostAllowed(req.URL) {
+			return fmt.Errorf("%w: %s", ErrTarballHostNotAllowed, req.URL.Host)
+		}
+		if prev != nil {
+			return prev(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &cp
 }
 
 // BuildRequest 是一次组装的参数。
@@ -449,11 +512,14 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
 		return fmt.Errorf("%s@%s: invalid tarball url", p.meta.Name, p.meta.Version)
 	}
+	if !b.tarballHostAllowed(u) {
+		return fmt.Errorf("%s@%s: %w: %s", p.meta.Name, p.meta.Version, ErrTarballHostNotAllowed, u.Host)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return fmt.Errorf("create package request: %w", &npmRequestError{cause: err})
 	}
-	resp, err := b.client().Do(req)
+	resp, err := b.tarballClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, &npmRequestError{cause: err})
 	}

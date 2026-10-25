@@ -216,6 +216,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(), RegistryToken: e.GetRegistryAuth().GetToken(),
 		}
 		packages := e.GetAgentPackages()
+		// 等待方式与镜像结构检查（平台设置，待确认第 248、262 项）。
+		packageWait := PrepareOptions{Wait: e.GetAgentPackageWait(), WaitSeconds: e.GetAgentPackageWaitSeconds()}
+		spec.AgentPackagesStrict = e.GetAgentPackageStrictImage()
 		run = func(ctx context.Context) error {
 			if a.ensureGate != nil {
 				if err := a.ensureGate.Check(ctx); err != nil {
@@ -224,7 +227,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 			// Agent 制品：限时内在节点缓存中准备好的才挂载，其余本次使用镜像中的 CLI（不让启动失败）。
 			if a.packages != nil && len(packages) > 0 {
-				spec.AgentPackages = a.packages.Prepare(ctx, packages)
+				spec.AgentPackages = a.packages.Prepare(ctx, packages, packageWait)
 			}
 			return a.prov.Ensure(ctx, spec)
 		}
