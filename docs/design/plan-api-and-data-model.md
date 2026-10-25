@@ -1,12 +1,14 @@
 # OpenGent 实施设计：接口与数据模型
 
 > 状态：进行中
-> 最后核对：2026-10-17（基线提交 356d02c；execution_targets 增加沙箱平台字段）
+> 最后核对：2026-10-25（基线提交 a9a48d58；第 1 节与 `openapi.yaml` 对照，记录改名与未出现的接口；第 3 节 Runtime Agent 接口按代码补齐）。此前 2026-10-17（基线提交 356d02c；execution_targets 增加沙箱平台字段）
 > 关联代码：server/api/、server/proto/、server/internal/store/migrations/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。表中的 API 路径是相对 `/api/v1` 的简写，最终以 `server/api/openapi.yaml`、`server/proto/` 和迁移 SQL 为准，本文只保留它们表达不了的设计说明。
 
 ## 1. 平台 API（原 PRD §15.2）
+
+> 2026-10-25 与 `openapi.yaml` 对照：以下接口实现时改了形态——租户域名为 `/tenant-domains`，租户用量为 `/usage/*`，删除租户为 `POST /tenants/{tenant}:delete`（另有 `:restore`），SSH 远程安装为 `/targets/{id}/ssh-installs`，出站拦截记录为 `/egress-blocks`，租户 Agent 设置为 `/tenant-agents`，桌面版本策略为 `/desktop-releases/policy/{channel}`。以下接口尚未出现在 `openapi.yaml` 中：`/instances/{id}/events`、`/instances/{id}/logs`、`/instances/{id}:revoke-sessions`、`/targets/{id}:upgrade-agent`、`/compatibility`、`/agents/{agent}/versions/{v}:fetch`、`/agents/{agent}/channels/{channel}:rollback`、`/model-providers/{id}:test`。
 
 **认证与用户**
 
@@ -214,7 +216,10 @@ message ControlMessage {
 | `GET /v1/status` | 就绪状态：T3 Runtime 已能响应 HTTP 请求时 `ready=true`，控制器据此把实例置为 Running |
 | `POST /v1/pairing` | 经 `og-init` 以 `agent` 身份执行 `t3 auth pairing create`，返回一次性配对凭据（12 项成员权限，见 PRD 7.3）；凭据不写日志 |
 | `POST /v1/sessions:revoke` | 吊销实例内的 T3 会话 |
-| 待定（M1b） | 活跃度上报（空闲休眠）、排空（Drain）、Skill / MCP / Agent 插件同步与回报 |
+| `GET /v1/activity` | 活跃度（空闲休眠，D-030） |
+| `POST /v1/drain` | 停止 / 休眠前排空 T3 Runtime（D-044） |
+| `PUT /v1/capabilities` | Skill / MCP / Agent 插件同步 |
+| `GET /v1/selfcheck`、`POST /v1/ide`、`POST`/`GET /v1/snapshot`、`POST`/`GET /v1/restore` | 自检、打开 code-server、实例侧快照与恢复（`spec-snapshots.md`） |
 
 Runtime Agent 的 7444 端口只接受平台 CA 签发的客户端证书，配置、签发与吊销只允许平台组件证书。
 
