@@ -62,6 +62,12 @@ func TestManagementRequiresControlPlaneCertificate(t *testing.T) {
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"routes.write"}`,
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"usage.read"}`,
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"usage.read","from":"2026-10-10","to":"2026-10-01"}`,
+		// the connection options belong to their own op only
+		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"quota.read","reconcile_scope":"current_token"}`,
+		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"quota.read","reconcile_quota_per_unit":true}`,
+		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"tokens.cleanup","keep_original_key":true}`,
+		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"tokens.cleanup","operation_id":"op_x"}`,
+		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"usage.reconcile","since":"2026-10-01T00:00:00Z","until":"2026-10-02T00:00:00Z","reconcile_scope":"other"}`,
 	} {
 		if st := do(body, true); st != http.StatusBadRequest {
 			t.Errorf("%s: %d", body, st)

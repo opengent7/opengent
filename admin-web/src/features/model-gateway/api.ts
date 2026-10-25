@@ -48,6 +48,15 @@ export type ReconciliationFigures = components["schemas"]["ModelGatewayReconcili
 export type ReconciliationDiffKind = ReconciliationDifference["kind"];
 export type GatewayOperation = components["schemas"]["ModelGatewayOperation"];
 export type GatewayOperationWarning = GatewayOperation["warnings"][number];
+export type ProviderDeletion = components["schemas"]["ModelGatewayProviderDeletion"];
+export type ReconcileScope = NonNullable<GatewayProvider["reconcile_scope"]>;
+export type ReconcileNote = NonNullable<ReconciliationReport["notes"]>[number];
+
+/** 对账读取的后端记录范围（第 180 项，New API）；第一个是默认值。 */
+export const RECONCILE_SCOPES = [
+  "backend_user",
+  "current_token",
+] as const satisfies readonly ReconcileScope[];
 
 export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
 export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;

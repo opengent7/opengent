@@ -185,6 +185,7 @@ from ._gen.models.model_gateway_plugin_dedicated_management_request import Model
 from ._gen.models.model_gateway_plugin_tenant_default_request import ModelGatewayPluginTenantDefaultRequest
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_capabilities import ModelGatewayProviderCapabilities
+from ._gen.models.model_gateway_provider_deletion import ModelGatewayProviderDeletion
 from ._gen.models.model_gateway_provider_list import ModelGatewayProviderList
 from ._gen.models.model_gateway_reconciliation import ModelGatewayReconciliation
 from ._gen.models.model_gateway_settings import ModelGatewaySettings
@@ -3560,12 +3561,19 @@ class ModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
-    def delete_provider(self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+    def delete_provider(
+        self,
+        provider: str,
+        *,
+        delete_managed_keys: Union[Unset, bool] = False,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> ModelGatewayProviderDeletion:
         """deleteModelGatewayProvider（DELETE /model-gateway/providers/{provider}）。"""
         return _ok(
             _delete_model_gateway_provider_sync(
                 provider,
                 client=self._c._raw,
+                delete_managed_keys=delete_managed_keys,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -7240,12 +7248,19 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
-    async def delete_provider(self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+    async def delete_provider(
+        self,
+        provider: str,
+        *,
+        delete_managed_keys: Union[Unset, bool] = False,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> ModelGatewayProviderDeletion:
         """deleteModelGatewayProvider（DELETE /model-gateway/providers/{provider}）。"""
         return _ok(
             await _delete_model_gateway_provider_async(
                 provider,
                 client=self._c._raw,
+                delete_managed_keys=delete_managed_keys,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )

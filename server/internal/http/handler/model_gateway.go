@@ -21,7 +21,7 @@ type ModelGatewayService interface {
 	GetProvider(ctx context.Context, id string) (*service.GatewayProvider, error)
 	CreateProvider(ctx context.Context, in service.GatewayProviderInput) (*service.GatewayProvider, error)
 	UpdateProvider(ctx context.Context, id string, in service.GatewayProviderInput) (*service.GatewayProvider, error)
-	DeleteProvider(ctx context.Context, id string) error
+	DeleteProvider(ctx context.Context, id string, deleteManagedKeys bool) (*service.ProviderDeletion, error)
 	TestProvider(ctx context.Context, id string) (gateway.ConnectionTestResult, error)
 	ListUpstreamModels(ctx context.Context, id string) (gateway.ModelDiscoveryResult, error)
 	SyncModels(ctx context.Context, id string) (*service.ModelSyncView, error)
@@ -99,6 +99,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
 		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
 		ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
+		ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
 	})
 	if err != nil {
 		return nil, err
@@ -128,6 +129,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
 		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
 		ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
+		ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
 	})
 	if err != nil {
 		return nil, err
@@ -137,10 +139,16 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 
 // DeleteModelGatewayProvider 删除供应商配置或外部连接。
 func (a *API) DeleteModelGatewayProvider(ctx context.Context, req gen.DeleteModelGatewayProviderRequestObject) (gen.DeleteModelGatewayProviderResponseObject, error) {
-	if err := a.ModelGateway.DeleteProvider(ctx, req.Provider); err != nil {
+	del, err := a.ModelGateway.DeleteProvider(ctx, req.Provider, deref(req.Params.DeleteManagedKeys))
+	if err != nil {
 		return nil, err
 	}
-	return gen.DeleteModelGatewayProvider204Response{}, nil
+	if del == nil {
+		return gen.DeleteModelGatewayProvider204Response{}, nil
+	}
+	out := gen.DeleteModelGatewayProvider200JSONResponse{}
+	out.ManagedKeys.Deleted, out.ManagedKeys.Failed, out.ManagedKeys.ErrorCode = del.ManagedKeys.Deleted, del.ManagedKeys.Failed, optStr(del.ManagedKeys.Code)
+	return out, nil
 }
 
 // TestModelGatewayProvider 经 Gateway 测试连接，只返回结果分类与耗时。
@@ -390,6 +398,8 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		ManagementIdentity: p.ManagementIdentity, ManagementResult: probeResult(p.ManagementResult),
 		ManagementCheckedAt: utcPtr(p.ManagementCheckedAt),
 		DedicatedAttestedAt: utcPtr(p.DedicatedAttestedAt), DedicatedAttestedBy: optStr(p.DedicatedAttestedBy.String),
+		ReconcileQuotaPerUnit: &p.ReconcileQuotaPerUnit, ReconcileScope: enumPtr(gen.ModelGatewayProviderReconcileScope(p.ReconcileScope)),
+		RotationDeleteOriginalKey: &p.RotationDeleteOriginalKey,
 	}
 }
 
@@ -671,6 +681,17 @@ func (a *API) GetModelGatewayProviderReconciliation(ctx context.Context, req gen
 		}
 		if rec.Meta.BackendVersion != "" {
 			rep.BackendVersion = &rec.Meta.BackendVersion
+		}
+		if rec.Scope != "" {
+			rep.ReconcileScope = enumPtr(gen.ModelGatewayReconciliationReportReconcileScope(rec.Scope))
+		}
+		rep.QuotaPerUnit = optStr(rec.QuotaPerUnit)
+		if len(rec.Notes) > 0 {
+			ns := make([]gen.ModelGatewayReconciliationReportNotes, 0, len(rec.Notes))
+			for _, n := range rec.Notes {
+				ns = append(ns, gen.ModelGatewayReconciliationReportNotes(n))
+			}
+			rep.Notes = &ns
 		}
 		if len(rec.Meta.Warnings) > 0 {
 			ws := make([]gen.ModelGatewayReconciliationReportWarnings, 0, len(rec.Meta.Warnings))

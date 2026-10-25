@@ -127,9 +127,9 @@ func apiWrite(ctx context.Context, c *connector.ManagementClient, t modelgateway
 	return env.Data, res.Header.Get(VersionHeader), nil
 }
 
-// currentToken finds the connection's inference token: its name from the token's own usage read, then the PAT's
-// user's token with that name whose masked key matches. Read only; the version gate first.
-func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, current modelgateway.Credential) (modelgateway.BackendTokenRef, error) {
+// tokenName reads the name of the inference token current from its own usage read (GET /api/usage/token/, the
+// token's credential; the key never goes into a query string) and the backend version of that reply.
+func tokenName(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, current modelgateway.Credential) (string, string, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{
 		Method: http.MethodGet, Path: "/api/usage/token/", Header: connector.BearerHeader(modelgateway.Credential{Value: current.Value}),
 	})
@@ -137,12 +137,9 @@ func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgat
 		var me *modelgateway.Error
 		if errors.As(err, &me) && me.StatusCode == http.StatusUnauthorized {
 			// the inference token itself is unknown or disabled on this backend
-			return modelgateway.BackendTokenRef{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, modelgateway.ErrBackendTokenNotFound)
+			return "", "", modelgateway.NewError(modelgateway.ErrorBadRequest, 0, modelgateway.ErrBackendTokenNotFound)
 		}
-		return modelgateway.BackendTokenRef{}, err
-	}
-	if err := connector.WriteAllowed(res.Header.Get(VersionHeader), []string{BackendVersion}); err != nil {
-		return modelgateway.BackendTokenRef{}, err
+		return "", "", err
 	}
 	var usage struct {
 		Data *struct {
@@ -151,9 +148,24 @@ func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgat
 		} `json:"data"`
 	}
 	if json.Unmarshal(res.Body, &usage) != nil || usage.Data == nil || usage.Data.Object != "token_usage" {
-		return modelgateway.BackendTokenRef{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+		return "", res.Header.Get(VersionHeader), modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
 	}
-	items, version, err := searchTokens(ctx, c, t, usage.Data.Name)
+	return usage.Data.Name, res.Header.Get(VersionHeader), nil
+}
+
+// currentToken finds the connection's inference token: its name from the token's own usage read, then the PAT's
+// user's token with that name whose masked key matches. Read only; the version gate first.
+func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, current modelgateway.Credential) (modelgateway.BackendTokenRef, error) {
+	name, version, err := tokenName(ctx, c, t, current)
+	if version != "" || err == nil {
+		if err := connector.WriteAllowed(version, []string{BackendVersion}); err != nil {
+			return modelgateway.BackendTokenRef{}, err
+		}
+	}
+	if err != nil {
+		return modelgateway.BackendTokenRef{}, err
+	}
+	items, version, err := searchTokens(ctx, c, t, name)
 	if err != nil {
 		return modelgateway.BackendTokenRef{}, err
 	}

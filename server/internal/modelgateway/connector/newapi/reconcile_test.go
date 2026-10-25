@@ -148,3 +148,103 @@ func TestReadReconciliation(t *testing.T) {
 		}
 	}
 }
+
+// TestReadReconciliationOptions 覆盖连接的对账选项（第 179、180 项）：默认读整个后端用户的日志、不读 QuotaPerUnit；current_token 先用推理
+// 令牌读它自己的名称，再只读该名称的日志（TokenScoped）；QuotaPerUnit 读 GET /api/status 的 quota_per_unit，没有报告或不是正数时为空；
+// 推理令牌被停用时对账失败。令牌名称与 Key 不进入结果。
+func TestReadReconciliationOptions(t *testing.T) {
+	since := time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC)
+	until := since.Add(24 * time.Hour)
+	const connKey = "napiRECONOPTCONNKEY000000000000000000000000000000"
+	logs := []newapitest.LogEntry{
+		{UserID: 42, RequestID: "req-conn", CreatedAt: since.Add(time.Hour).Unix(), Type: 2, TokenName: "SECRET_CONN_TOKEN", Quota: 500},
+		{UserID: 42, RequestID: "req-other", CreatedAt: since.Add(2 * time.Hour).Unix(), Type: 2, TokenName: "SECRET_OTHER_TOKEN", Quota: 7},
+	}
+	opts := newapitest.Options{
+		Users:        map[int]newapitest.User{42: {Username: "og-acme", Role: 1}},
+		PATs:         map[string]newapitest.PAT{"nap_SELF42": {UserID: 42, Scopes: []string{"profile:read", "usage:read"}}},
+		TokenRecords: []newapitest.TokenRecord{{ID: 3, UserID: 42, Name: "SECRET_CONN_TOKEN", Key: connKey, Unlimited: true}},
+		Logs:         logs,
+	}
+	fake := newapitest.New(t, opts)
+	conn := newapi.New(connector.Options{})
+	base, _ := url.Parse(fake.URL + "/v1")
+	target := modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierSelf, Credential: modelgateway.Credential{Value: "nap_SELF42"}, ScopeRef: "42"}
+	ctx := context.Background()
+	ids := func(br modelgateway.BackendRequests) string {
+		var out []string
+		for _, r := range br.Requests {
+			out = append(out, r.RequestID)
+		}
+		return strings.Join(out, ",")
+	}
+
+	// default: the whole backend user, no QuotaPerUnit, no status read
+	br, err := conn.ReadReconciliation(ctx, target, modelgateway.ReconcileRange{Since: since, Until: until})
+	if err != nil || ids(br) != "req-other,req-conn" || br.TokenScoped || br.QuotaPerUnit != "" {
+		t.Fatalf("default: %v %s %+v", err, ids(br), br)
+	}
+	for _, r := range fake.ManagementRequests() {
+		if r.Path == newapi.StatusPath || strings.Contains(r.Query, "token_name") {
+			t.Fatalf("default read %+v", r)
+		}
+	}
+
+	// current token + QuotaPerUnit
+	fake.Reset()
+	cred := modelgateway.Credential{Value: "sk-" + connKey}
+	br, err = conn.ReadReconciliation(ctx, target, modelgateway.ReconcileRange{Since: since, Until: until, CurrentToken: &cred, QuotaPerUnit: true})
+	if err != nil || ids(br) != "req-conn" || !br.TokenScoped || br.QuotaPerUnit != "500000" {
+		t.Fatalf("token scoped: %v %s %+v", err, ids(br), br)
+	}
+	var sawUsage, sawStatus bool
+	for _, r := range fake.ManagementRequests() {
+		switch r.Path {
+		case newapitest.TokenUsagePath:
+			sawUsage = r.Authorization == "Bearer sk-"+connKey && r.Query == ""
+		case newapi.StatusPath:
+			sawStatus = r.Authorization == ""
+		case newapi.LogSelfPath:
+			if q, _ := url.ParseQuery(r.Query); q.Get("token_name") != "SECRET_CONN_TOKEN" || strings.Contains(r.Query, connKey) {
+				t.Fatalf("log query %s", r.Query)
+			}
+		}
+	}
+	if !sawUsage || !sawStatus {
+		t.Fatalf("usage %v status %v", sawUsage, sawStatus)
+	}
+	raw, _ := json.Marshal(br)
+	if strings.Contains(string(raw), "SECRET_") || strings.Contains(string(raw), connKey) {
+		t.Fatalf("leak in %s", raw)
+	}
+
+	// QuotaPerUnit not reported, or not positive: empty
+	for _, v := range []string{"omit", "0", "-5"} {
+		o := opts
+		o.QuotaPerUnit = v
+		f := newapitest.New(t, o)
+		b, _ := url.Parse(f.URL + "/v1")
+		tg := target
+		tg.BaseURL = b
+		br, err := conn.ReadReconciliation(ctx, tg, modelgateway.ReconcileRange{Since: since, Until: until, QuotaPerUnit: true})
+		if err != nil || br.QuotaPerUnit != "" || len(br.Requests) != 2 {
+			t.Fatalf("quota_per_unit %q: %v %+v", v, err, br)
+		}
+	}
+
+	// a disabled inference token: the token-scoped reconciliation fails (no log read)
+	o := opts
+	o.DisabledTokens = []string{connKey}
+	f := newapitest.New(t, o)
+	b, _ := url.Parse(f.URL + "/v1")
+	tg := target
+	tg.BaseURL = b
+	if _, err := conn.ReadReconciliation(ctx, tg, modelgateway.ReconcileRange{Since: since, Until: until, CurrentToken: &cred}); !errors.Is(err, modelgateway.ErrBackendTokenNotFound) {
+		t.Fatalf("disabled token: %v", err)
+	}
+	for _, r := range f.ManagementRequests() {
+		if r.Path == newapi.LogSelfPath {
+			t.Fatal("logs read without the token name")
+		}
+	}
+}

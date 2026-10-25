@@ -798,6 +798,24 @@ func (e CreateModelGatewayProviderRequestPluginKey) Valid() bool {
 	}
 }
 
+// Defines values for CreateModelGatewayProviderRequestReconcileScope.
+const (
+	CreateModelGatewayProviderRequestReconcileScopeBackendUser  CreateModelGatewayProviderRequestReconcileScope = "backend_user"
+	CreateModelGatewayProviderRequestReconcileScopeCurrentToken CreateModelGatewayProviderRequestReconcileScope = "current_token"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestReconcileScope enum.
+func (e CreateModelGatewayProviderRequestReconcileScope) Valid() bool {
+	switch e {
+	case CreateModelGatewayProviderRequestReconcileScopeBackendUser:
+		return true
+	case CreateModelGatewayProviderRequestReconcileScopeCurrentToken:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateModelGatewayProviderRequestStatus.
 const (
 	CreateModelGatewayProviderRequestStatusActive   CreateModelGatewayProviderRequestStatus = "active"
@@ -3439,6 +3457,7 @@ func (e ModelGatewayOperationType) Valid() bool {
 const (
 	CleanupPending   ModelGatewayOperationWarnings = "cleanup_pending"
 	OldKeyNotRevoked ModelGatewayOperationWarnings = "old_key_not_revoked"
+	OriginalKeyKept  ModelGatewayOperationWarnings = "original_key_kept"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayOperationWarnings enum.
@@ -3447,6 +3466,8 @@ func (e ModelGatewayOperationWarnings) Valid() bool {
 	case CleanupPending:
 		return true
 	case OldKeyNotRevoked:
+		return true
+	case OriginalKeyKept:
 		return true
 	default:
 		return false
@@ -3771,6 +3792,24 @@ func (e ModelGatewayProviderProviderKind) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayProviderReconcileScope.
+const (
+	ModelGatewayProviderReconcileScopeBackendUser  ModelGatewayProviderReconcileScope = "backend_user"
+	ModelGatewayProviderReconcileScopeCurrentToken ModelGatewayProviderReconcileScope = "current_token"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderReconcileScope enum.
+func (e ModelGatewayProviderReconcileScope) Valid() bool {
+	switch e {
+	case ModelGatewayProviderReconcileScopeBackendUser:
+		return true
+	case ModelGatewayProviderReconcileScopeCurrentToken:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayProviderStatus.
 const (
 	ModelGatewayProviderStatusActive   ModelGatewayProviderStatus = "active"
@@ -3942,6 +3981,42 @@ func (e ModelGatewayReconciliationDifferenceKind) Valid() bool {
 	case MissingOnBackend:
 		return true
 	case TokenMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayReconciliationReportNotes.
+const (
+	QuotaPerUnitUnavailable ModelGatewayReconciliationReportNotes = "quota_per_unit_unavailable"
+	RotatedTokensMissing    ModelGatewayReconciliationReportNotes = "rotated_tokens_missing"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayReconciliationReportNotes enum.
+func (e ModelGatewayReconciliationReportNotes) Valid() bool {
+	switch e {
+	case QuotaPerUnitUnavailable:
+		return true
+	case RotatedTokensMissing:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayReconciliationReportReconcileScope.
+const (
+	ModelGatewayReconciliationReportReconcileScopeBackendUser  ModelGatewayReconciliationReportReconcileScope = "backend_user"
+	ModelGatewayReconciliationReportReconcileScopeCurrentToken ModelGatewayReconciliationReportReconcileScope = "current_token"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayReconciliationReportReconcileScope enum.
+func (e ModelGatewayReconciliationReportReconcileScope) Valid() bool {
+	switch e {
+	case ModelGatewayReconciliationReportReconcileScopeBackendUser:
+		return true
+	case ModelGatewayReconciliationReportReconcileScopeCurrentToken:
 		return true
 	default:
 		return false
@@ -7167,6 +7242,24 @@ func (e UpdateModelGatewayProviderRequestModelSync) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelGatewayProviderRequestReconcileScope.
+const (
+	UpdateModelGatewayProviderRequestReconcileScopeBackendUser  UpdateModelGatewayProviderRequestReconcileScope = "backend_user"
+	UpdateModelGatewayProviderRequestReconcileScopeCurrentToken UpdateModelGatewayProviderRequestReconcileScope = "current_token"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestReconcileScope enum.
+func (e UpdateModelGatewayProviderRequestReconcileScope) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestReconcileScopeBackendUser:
+		return true
+	case UpdateModelGatewayProviderRequestReconcileScopeCurrentToken:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelGatewayProviderRequestStatus.
 const (
 	UpdateModelGatewayProviderRequestStatusActive   UpdateModelGatewayProviderRequestStatus = "active"
@@ -8911,10 +9004,19 @@ type CreateModelGatewayProviderRequest struct {
 	Name      string                                      `json:"name"`
 
 	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
-	NotifyEmail     *bool                                      `json:"notify_email,omitempty"`
-	PluginKey       CreateModelGatewayProviderRequestPluginKey `json:"plugin_key"`
-	Status          *CreateModelGatewayProviderRequestStatus   `json:"status,omitempty"`
-	UpstreamBaseUrl *string                                    `json:"upstream_base_url,omitempty"`
+	NotifyEmail *bool                                      `json:"notify_email,omitempty"`
+	PluginKey   CreateModelGatewayProviderRequestPluginKey `json:"plugin_key"`
+
+	// ReconcileQuotaPerUnit 对账时按 QuotaPerUnit 比较费用（第 179 项），见 `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为 `false`、修改时不变
+	ReconcileQuotaPerUnit *bool `json:"reconcile_quota_per_unit,omitempty"`
+
+	// ReconcileScope 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
+	ReconcileScope *CreateModelGatewayProviderRequestReconcileScope `json:"reconcile_scope,omitempty"`
+
+	// RotationDeleteOriginalKey 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变
+	RotationDeleteOriginalKey *bool                                    `json:"rotation_delete_original_key,omitempty"`
+	Status                    *CreateModelGatewayProviderRequestStatus `json:"status,omitempty"`
+	UpstreamBaseUrl           *string                                  `json:"upstream_base_url,omitempty"`
 
 	// UpstreamProvider 自有类型必填
 	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
@@ -8940,6 +9042,9 @@ type CreateModelGatewayProviderRequestModelSync string
 
 // CreateModelGatewayProviderRequestPluginKey defines model for CreateModelGatewayProviderRequest.PluginKey.
 type CreateModelGatewayProviderRequestPluginKey string
+
+// CreateModelGatewayProviderRequestReconcileScope 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
+type CreateModelGatewayProviderRequestReconcileScope string
 
 // CreateModelGatewayProviderRequestStatus defines model for CreateModelGatewayProviderRequest.Status.
 type CreateModelGatewayProviderRequestStatus string
@@ -11447,7 +11552,8 @@ type ModelGatewayOperation struct {
 	Type       ModelGatewayOperationType   `json:"type"`
 
 	// Warnings `old_key_not_revoked`：新 Key 已生效，但删除旧 Key 失败（旧 Key 仍可用，下次轮换重试删除）；`cleanup_pending`：失败留下的托管 Key
-	// 没有清理掉（下次轮换重试）。
+	// 没有清理掉（下次轮换重试）；`original_key_kept`：连接选择保留原有的推理 Key（`rotation_delete_original_key: false`），新 Key 已生效，
+	// 原 Key 留在后端照常可用。
 	Warnings []ModelGatewayOperationWarnings `json:"warnings"`
 }
 
@@ -11713,8 +11819,22 @@ type ModelGatewayProvider struct {
 	// PluginVersion 插件版本；插件目录接入前为空
 	PluginVersion string                           `json:"plugin_version"`
 	ProviderKind  ModelGatewayProviderProviderKind `json:"provider_kind"`
-	Status        ModelGatewayProviderStatus       `json:"status"`
-	UpdatedAt     time.Time                        `json:"updated_at"`
+
+	// ReconcileQuotaPerUnit 对账时比较费用（第 179 项，只用于 New API，默认 `false`）：按后端报告的 QuotaPerUnit（每美元的额度点数，`GET /api/status`）把额度点数
+	// 换算为美元，与 OpenGent 的目录估算按 1% 规则比较；后端没有报告可用的 QuotaPerUnit 时报告注明 `quota_per_unit_unavailable` 并跳过费用比较。
+	// 换算后的金额包含后端的分组倍率等，与目录估算口径可能不同。总是返回。
+	ReconcileQuotaPerUnit *bool `json:"reconcile_quota_per_unit,omitempty"`
+
+	// ReconcileScope 对账读取的后端记录范围（第 180 项，只用于 New API）：`backend_user`（默认）读整个后端用户（`self`）或全部用户（`dedicated`）的消费日志，
+	// 同一用户其他令牌的请求显示为 OpenGent 缺失；`current_token` 只读连接当前推理令牌（按令牌名称）的记录，托管轮换前旧令牌的请求显示为
+	// 后端缺失（报告注明 `rotated_tokens_missing`）。总是返回。
+	ReconcileScope *ModelGatewayProviderReconcileScope `json:"reconcile_scope,omitempty"`
+
+	// RotationDeleteOriginalKey 第一次托管轮换后删除管理员原有的推理 Key（第 182 项，默认 `true`）。`false` 时原 Key 留在后端照常可用（操作带警告
+	// `original_key_kept`），之后的轮换与删除连接都只删除 OpenGent 新建的 Key。总是返回。
+	RotationDeleteOriginalKey *bool                      `json:"rotation_delete_original_key,omitempty"`
+	Status                    ModelGatewayProviderStatus `json:"status"`
+	UpdatedAt                 time.Time                  `json:"updated_at"`
 
 	// UpstreamBaseUrl 自有类型的上游地址；为空表示官方地址
 	UpstreamBaseUrl string `json:"upstream_base_url"`
@@ -11739,6 +11859,11 @@ type ModelGatewayProviderPluginKey string
 
 // ModelGatewayProviderProviderKind defines model for ModelGatewayProvider.ProviderKind.
 type ModelGatewayProviderProviderKind string
+
+// ModelGatewayProviderReconcileScope 对账读取的后端记录范围（第 180 项，只用于 New API）：`backend_user`（默认）读整个后端用户（`self`）或全部用户（`dedicated`）的消费日志，
+// 同一用户其他令牌的请求显示为 OpenGent 缺失；`current_token` 只读连接当前推理令牌（按令牌名称）的记录，托管轮换前旧令牌的请求显示为
+// 后端缺失（报告注明 `rotated_tokens_missing`）。总是返回。
+type ModelGatewayProviderReconcileScope string
 
 // ModelGatewayProviderStatus defines model for ModelGatewayProvider.Status.
 type ModelGatewayProviderStatus string
@@ -11779,6 +11904,20 @@ type ModelGatewayProviderCapabilityReason string
 
 // ModelGatewayProviderCapabilityStatus defines model for ModelGatewayProviderCapability.Status.
 type ModelGatewayProviderCapabilityStatus string
+
+// ModelGatewayProviderDeletion 删除连接时尽力删除 OpenGent 在后端新建的推理 Key 的结果（`delete_managed_keys=true`，第 186 项）。只有数量与失败代码，没有 Key。
+type ModelGatewayProviderDeletion struct {
+	ManagedKeys struct {
+		// Deleted 在后端删除（或已不存在）的 Key 数
+		Deleted int `json:"deleted"`
+
+		// ErrorCode 没有全部删除时的失败代码：`version_mismatch`（后端版本不是锁定版本，不写入）或管理读取的失败分类（`management_forbidden`、`timeout`、`upstream_http`…）
+		ErrorCode *string `json:"error_code,omitempty"`
+
+		// Failed 没有删除、仍留在后端的 Key 数
+		Failed int `json:"failed"`
+	} `json:"managed_keys"`
+}
 
 // ModelGatewayProviderList defines model for ModelGatewayProviderList.
 type ModelGatewayProviderList struct {
@@ -11903,21 +12042,37 @@ type ModelGatewayReconciliationReport struct {
 	// ComparedUntil 参与比较的终点（范围的终点，或读取时刻之前 2 分钟：更晚开始的尝试可能还没有写入后端）
 	ComparedUntil time.Time `json:"compared_until"`
 
-	// CostCompared 是否比较了费用（后端单位为美元时）
+	// CostCompared 是否比较了费用（后端单位为美元时；New API 连接打开 `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按换算后的美元比较）
 	CostCompared         bool                                   `json:"cost_compared"`
 	Counts               ModelGatewayReconciliationCounts       `json:"counts"`
 	Differences          []ModelGatewayReconciliationDifference `json:"differences"`
 	DifferencesTruncated bool                                   `json:"differences_truncated"`
 	LedgerTruncated      bool                                   `json:"ledger_truncated"`
 
+	// Notes 报告的说明：`quota_per_unit_unavailable`（连接要求按 QuotaPerUnit 比较费用，但后端没有报告可用的值，本次没有比较费用）、
+	// `rotated_tokens_missing`（只读当前推理令牌的记录：托管轮换前旧令牌的请求显示为后端缺失）。
+	Notes *[]ModelGatewayReconciliationReportNotes `json:"notes,omitempty"`
+
 	// ObservedAt Gateway 读取的时间（实时读取，不缓存）
-	ObservedAt time.Time                              `json:"observed_at"`
-	Source     ModelGatewayReconciliationReportSource `json:"source"`
+	ObservedAt time.Time `json:"observed_at"`
+
+	// QuotaPerUnit 换算费用所用的后端 QuotaPerUnit（每美元的额度点数）；没有换算时省略。换算后的金额在差异的 `backend.cost` 中，`actual_cost` 仍是额度点数
+	QuotaPerUnit *string `json:"quota_per_unit,omitempty"`
+
+	// ReconcileScope 读取的后端记录范围（New API 连接的 `reconcile_scope`）；其他后端省略
+	ReconcileScope *ModelGatewayReconciliationReportReconcileScope `json:"reconcile_scope,omitempty"`
+	Source         ModelGatewayReconciliationReportSource          `json:"source"`
 
 	// Unit 后端金额的单位（New API 额度点数、Sub2API 美元）
 	Unit     ModelGatewayReconciliationReportUnit        `json:"unit"`
 	Warnings *[]ModelGatewayReconciliationReportWarnings `json:"warnings,omitempty"`
 }
+
+// ModelGatewayReconciliationReportNotes defines model for ModelGatewayReconciliationReport.Notes.
+type ModelGatewayReconciliationReportNotes string
+
+// ModelGatewayReconciliationReportReconcileScope 读取的后端记录范围（New API 连接的 `reconcile_scope`）；其他后端省略
+type ModelGatewayReconciliationReportReconcileScope string
 
 // ModelGatewayReconciliationReportSource defines model for ModelGatewayReconciliationReport.Source.
 type ModelGatewayReconciliationReportSource string
@@ -14819,9 +14974,18 @@ type UpdateModelGatewayProviderRequest struct {
 	Name      *string                                     `json:"name,omitempty"`
 
 	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
-	NotifyEmail     *bool                                    `json:"notify_email,omitempty"`
-	Status          *UpdateModelGatewayProviderRequestStatus `json:"status,omitempty"`
-	UpstreamBaseUrl *string                                  `json:"upstream_base_url,omitempty"`
+	NotifyEmail *bool `json:"notify_email,omitempty"`
+
+	// ReconcileQuotaPerUnit 对账时按 QuotaPerUnit 比较费用（第 179 项），见 `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为 `false`、修改时不变
+	ReconcileQuotaPerUnit *bool `json:"reconcile_quota_per_unit,omitempty"`
+
+	// ReconcileScope 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
+	ReconcileScope *UpdateModelGatewayProviderRequestReconcileScope `json:"reconcile_scope,omitempty"`
+
+	// RotationDeleteOriginalKey 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变
+	RotationDeleteOriginalKey *bool                                    `json:"rotation_delete_original_key,omitempty"`
+	Status                    *UpdateModelGatewayProviderRequestStatus `json:"status,omitempty"`
+	UpstreamBaseUrl           *string                                  `json:"upstream_base_url,omitempty"`
 }
 
 // UpdateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
@@ -14841,6 +15005,9 @@ type UpdateModelGatewayProviderRequestManagementScope string
 
 // UpdateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
 type UpdateModelGatewayProviderRequestModelSync string
+
+// UpdateModelGatewayProviderRequestReconcileScope 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
+type UpdateModelGatewayProviderRequestReconcileScope string
 
 // UpdateModelGatewayProviderRequestStatus defines model for UpdateModelGatewayProviderRequest.Status.
 type UpdateModelGatewayProviderRequestStatus string
@@ -16473,6 +16640,9 @@ type CreateModelGatewayProviderParams struct {
 
 // DeleteModelGatewayProviderParams defines parameters for DeleteModelGatewayProvider.
 type DeleteModelGatewayProviderParams struct {
+	// DeleteManagedKeys 同时删除 OpenGent 在后端新建的推理 Key（尽力而为，默认 `false`）
+	DeleteManagedKeys *bool `form:"delete_managed_keys,omitempty" json:"delete_managed_keys,omitempty"`
+
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -20876,7 +21046,13 @@ type ClientInterface interface {
 
 	// DeleteModelGatewayProvider 删除模型网关供应商配置或外部连接
 	//
-	// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。默认不写后端：OpenGent 托管轮换时在后端新建的
+	// 推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
+	// （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
+	// 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
+	// 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
+	// 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
+	// `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 	//
 	// Corresponds with DELETE /model-gateway/providers/{provider} (the `DeleteModelGatewayProvider` operationId).
 	DeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *DeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -21149,7 +21325,9 @@ type ClientInterface interface {
 	// `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
 	// 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
 	// OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
-	// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+	// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001；
+	// New API 连接打开 `reconcile_quota_per_unit` 时按后端报告的 QuotaPerUnit 把额度点数换算为美元后同样比较）。New API 连接的
+	// `reconcile_scope: current_token` 只读连接当前推理令牌的记录（`notes` 带 `rotated_tokens_missing`）。另计没有
 	// 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
 	// 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
 	// 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
@@ -21193,7 +21371,8 @@ type ClientInterface interface {
 	// 同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
 	// `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
 	// （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
-	// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+	// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key（连接的
+	// `rotation_delete_original_key` 为 `false` 时第一次轮换不删除管理员原有的 Key，警告 `original_key_kept`）。任何一步失败时旧 Key 照常
 	// 可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
 	// `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
 	// （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
@@ -28144,7 +28323,13 @@ func (c *Client) CreateModelGatewayProvider(ctx context.Context, params *CreateM
 
 // DeleteModelGatewayProvider 删除模型网关供应商配置或外部连接
 //
-// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。默认不写后端：OpenGent 托管轮换时在后端新建的
+// 推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
+// （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
+// 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
+// 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
+// 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
+// `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 //
 // Corresponds with DELETE /model-gateway/providers/{provider} (the `DeleteModelGatewayProvider` operationId).
 func (c *Client) DeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *DeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -28677,7 +28862,9 @@ func (c *Client) ListModelGatewayProviderOperations(ctx context.Context, provide
 // `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
 // 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
 // OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
-// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001；
+// New API 连接打开 `reconcile_quota_per_unit` 时按后端报告的 QuotaPerUnit 把额度点数换算为美元后同样比较）。New API 连接的
+// `reconcile_scope: current_token` 只读连接当前推理令牌的记录（`notes` 带 `rotated_tokens_missing`）。另计没有
 // 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
 // 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
 // 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
@@ -28751,7 +28938,8 @@ func (c *Client) CheckModelGatewayProviderManagement(ctx context.Context, provid
 // 同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
 // `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
 // （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
-// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key（连接的
+// `rotation_delete_original_key` 为 `false` 时第一次轮换不删除管理员原有的 Key，警告 `original_key_kept`）。任何一步失败时旧 Key 照常
 // 可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
 // `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
 // （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
@@ -43585,6 +43773,33 @@ func NewDeleteModelGatewayProviderRequest(server string, provider ModelGatewayPr
 		return nil, err
 	}
 
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.DeleteManagedKeys != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "delete_managed_keys", *params.DeleteManagedKeys, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
 	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
@@ -58332,7 +58547,13 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteModelGatewayProviderWithResponse 删除模型网关供应商配置或外部连接
 	//
-	// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。默认不写后端：OpenGent 托管轮换时在后端新建的
+	// 推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
+	// （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
+	// 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
+	// 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
+	// 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
+	// `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -58637,7 +58858,9 @@ type ClientWithResponsesInterface interface {
 	// `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
 	// 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
 	// OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
-	// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+	// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001；
+	// New API 连接打开 `reconcile_quota_per_unit` 时按后端报告的 QuotaPerUnit 把额度点数换算为美元后同样比较）。New API 连接的
+	// `reconcile_scope: current_token` 只读连接当前推理令牌的记录（`notes` 带 `rotated_tokens_missing`）。另计没有
 	// 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
 	// 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
 	// 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
@@ -58687,7 +58910,8 @@ type ClientWithResponsesInterface interface {
 	// 同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
 	// `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
 	// （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
-	// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+	// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key（连接的
+	// `rotation_delete_original_key` 为 `false` 时第一次轮换不删除管理员原有的 Key，警告 `original_key_kept`）。任何一步失败时旧 Key 照常
 	// 可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
 	// `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
 	// （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
@@ -72163,6 +72387,8 @@ func (r CreateModelGatewayProviderResp) ContentType() string {
 type DeleteModelGatewayProviderResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayProviderDeletion
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Error
 	// JSON403 the response for an HTTP 403 `application/json` response
@@ -72171,6 +72397,13 @@ type DeleteModelGatewayProviderResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteModelGatewayProviderResp) GetJSON200() *ModelGatewayProviderDeletion {
+	return r.JSON200
 }
 
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
@@ -72191,6 +72424,11 @@ func (r DeleteModelGatewayProviderResp) GetJSON404() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r DeleteModelGatewayProviderResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DeleteModelGatewayProviderResp) GetJSON503() *Error {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -89725,7 +89963,13 @@ func (c *ClientWithResponses) CreateModelGatewayProviderWithResponse(ctx context
 
 // DeleteModelGatewayProviderWithResponse 删除模型网关供应商配置或外部连接
 //
-// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。默认不写后端：OpenGent 托管轮换时在后端新建的
+// 推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
+// （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
+// 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
+// 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
+// 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
+// `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -90186,7 +90430,9 @@ func (c *ClientWithResponses) ListModelGatewayProviderOperationsWithResponse(ctx
 // `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
 // 与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
 // OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
-// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+// Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001；
+// New API 连接打开 `reconcile_quota_per_unit` 时按后端报告的 QuotaPerUnit 把额度点数换算为美元后同样比较）。New API 连接的
+// `reconcile_scope: current_token` 只读连接当前推理令牌的记录（`notes` 带 `rotated_tokens_missing`）。另计没有
 // 后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
 // 范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
 // 尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
@@ -90254,7 +90500,8 @@ func (c *ClientWithResponses) CheckModelGatewayProviderManagementWithResponse(ct
 // 同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
 // `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
 // （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
-// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+// 探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key（连接的
+// `rotation_delete_original_key` 为 `false` 时第一次轮换不删除管理员原有的 Key，警告 `original_key_kept`）。任何一步失败时旧 Key 照常
 // 可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
 // `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
 // （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
@@ -102843,6 +103090,13 @@ func ParseDeleteModelGatewayProviderResp(rsp *http.Response) (*DeleteModelGatewa
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayProviderDeletion
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
 	case rsp.StatusCode == 204:
 		break // No content-type
 
@@ -102873,6 +103127,13 @@ func ParseDeleteModelGatewayProviderResp(rsp *http.Response) (*DeleteModelGatewa
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

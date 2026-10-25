@@ -250,6 +250,8 @@ func (s *ModelGatewayService) AdvanceModelGatewayOperation(ctx context.Context, 
 	res, err := s.manager.ManageModelConnection(ctx, gateway.ManagementRequest{
 		ConnectionTestRequest: gateway.ConnectionTestRequest{TenantID: tenantID, ProviderID: op.ProviderID},
 		Op:                    domain.GatewayManageTokensRotate, OperationID: operationID, Dedicated: dedicated,
+		// the connection's choice to keep the admin's original key (item 182), as of now
+		KeepOriginalKey: !p.RotationDeleteOriginalKey,
 	})
 	if err != nil {
 		// the Gateway may have completed (or partly completed) the rotation: decide by the managed refs

@@ -178,6 +178,8 @@ type Options struct {
 	// 令牌数上限（0 不限）。
 	TokenRecords  []TokenRecord
 	MaxUserTokens int
+	// QuotaPerUnit 是 GET /api/status 报告的 quota_per_unit（每美元的额度点数）；为空时为 New API 的默认 500000，"omit" 时不报告。
+	QuotaPerUnit string
 }
 
 // Channel 是一个渠道（model.Channel）。名称之外的敏感字段（base_url、other、remark、channel_info 的停用原因等）在回复中带 SECRET_ 标记。
@@ -310,6 +312,15 @@ type Server struct {
 	records     []TokenRecord
 	nextTokenID int
 	tokenFail   map[string]int
+	// version overrides Options.Version (SetVersion).
+	version string
+}
+
+// SetVersion 改变 X-New-Api-Version 报告的版本（模拟后端升级，测试版本门）；为空时恢复 Options.Version。
+func (s *Server) SetVersion(v string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version = v
 }
 
 // New 启动假后端；测试结束时关闭。
@@ -403,8 +414,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		UserAgent: r.Header.Get("User-Agent"), Model: meta.Model, Stream: meta.Stream, Body: raw,
 	})
 	n := len(s.requests)
+	version := cmp.Or(s.version, s.opt.Version)
 	s.mu.Unlock()
-	version := s.opt.Version
 	if version == "" {
 		version = "v1.0.0-rc.44"
 	}
@@ -889,10 +900,14 @@ func (s *Server) status(w http.ResponseWriter) {
 	if addr == "" {
 		addr = "http://localhost:3000"
 	}
-	writeData(w, map[string]any{
+	data := map[string]any{
 		"version": "v1.0.0-rc.44", "system_name": "New API", "server_address": addr, "github_client_id": "SECRET_GITHUB_CLIENT",
-		"footer_html": "SECRET_FOOTER", "quota_per_unit": 500000,
-	})
+		"footer_html": "SECRET_FOOTER", "quota_per_unit": json.Number(cmp.Or(s.opt.QuotaPerUnit, "500000")),
+	}
+	if s.opt.QuotaPerUnit == "omit" {
+		delete(data, "quota_per_unit")
+	}
+	writeData(w, data)
 }
 
 // channels follows GetAllChannels: paginated (p, page_size), the key omitted (Omit("key") + clearChannelInfo), every

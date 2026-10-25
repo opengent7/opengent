@@ -26,6 +26,9 @@ from ..models.update_model_gateway_provider_request_management_scope import (
 from ..models.update_model_gateway_provider_request_model_sync import (
     UpdateModelGatewayProviderRequestModelSync,
 )
+from ..models.update_model_gateway_provider_request_reconcile_scope import (
+    UpdateModelGatewayProviderRequestReconcileScope,
+)
 from ..models.update_model_gateway_provider_request_status import (
     UpdateModelGatewayProviderRequestStatus,
 )
@@ -69,6 +72,13 @@ class UpdateModelGatewayProviderRequest:
                 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
             effort_rounding (Union[Unset, UpdateModelGatewayProviderRequestEffortRounding]): 推理强度的取舍方向覆盖（D-084 第 155 项），见
                 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
+            reconcile_quota_per_unit (Union[Unset, bool]): 对账时按 QuotaPerUnit 比较费用（第 179 项），见
+                `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为
+                `false`、修改时不变
+            reconcile_scope (Union[Unset, UpdateModelGatewayProviderRequestReconcileScope]): 对账读取的后端记录范围（第 180 项），见
+                `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
+            rotation_delete_original_key (Union[Unset, bool]): 第一次托管轮换后删除原有的推理 Key（第 182 项），见
+                `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变
      """
 
     conversion: Union[Unset, UpdateModelGatewayProviderRequestConversion] = UNSET
@@ -89,6 +99,9 @@ class UpdateModelGatewayProviderRequest:
     disable_on_empty_list: Union[Unset, bool] = UNSET
     notify_email: Union[Unset, bool] = UNSET
     effort_rounding: Union[Unset, UpdateModelGatewayProviderRequestEffortRounding] = UNSET
+    reconcile_quota_per_unit: Union[Unset, bool] = UNSET
+    reconcile_scope: Union[Unset, UpdateModelGatewayProviderRequestReconcileScope] = UNSET
+    rotation_delete_original_key: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -151,6 +164,15 @@ class UpdateModelGatewayProviderRequest:
             effort_rounding = self.effort_rounding.value
 
 
+        reconcile_quota_per_unit = self.reconcile_quota_per_unit
+
+        reconcile_scope: Union[Unset, str] = UNSET
+        if not isinstance(self.reconcile_scope, Unset):
+            reconcile_scope = self.reconcile_scope.value
+
+
+        rotation_delete_original_key = self.rotation_delete_original_key
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -192,6 +214,12 @@ class UpdateModelGatewayProviderRequest:
             field_dict["notify_email"] = notify_email
         if effort_rounding is not UNSET:
             field_dict["effort_rounding"] = effort_rounding
+        if reconcile_quota_per_unit is not UNSET:
+            field_dict["reconcile_quota_per_unit"] = reconcile_quota_per_unit
+        if reconcile_scope is not UNSET:
+            field_dict["reconcile_scope"] = reconcile_scope
+        if rotation_delete_original_key is not UNSET:
+            field_dict["rotation_delete_original_key"] = rotation_delete_original_key
 
         return field_dict
 
@@ -277,6 +305,20 @@ class UpdateModelGatewayProviderRequest:
 
 
 
+        reconcile_quota_per_unit = d.pop("reconcile_quota_per_unit", UNSET)
+
+        _reconcile_scope = d.pop("reconcile_scope", UNSET)
+        reconcile_scope: Union[Unset, UpdateModelGatewayProviderRequestReconcileScope]
+        if isinstance(_reconcile_scope,  Unset):
+            reconcile_scope = UNSET
+        else:
+            reconcile_scope = UpdateModelGatewayProviderRequestReconcileScope(_reconcile_scope)
+
+
+
+
+        rotation_delete_original_key = d.pop("rotation_delete_original_key", UNSET)
+
         update_model_gateway_provider_request = cls(
             conversion=conversion,
             name=name,
@@ -296,6 +338,9 @@ class UpdateModelGatewayProviderRequest:
             disable_on_empty_list=disable_on_empty_list,
             notify_email=notify_email,
             effort_rounding=effort_rounding,
+            reconcile_quota_per_unit=reconcile_quota_per_unit,
+            reconcile_scope=reconcile_scope,
+            rotation_delete_original_key=rotation_delete_original_key,
         )
 
 

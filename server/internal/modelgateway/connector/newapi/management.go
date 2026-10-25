@@ -173,6 +173,30 @@ func serverAddress(ctx context.Context, c *connector.ManagementClient, base *url
 	return modelgateway.CleanLabel(body.Data.ServerAddress, 256)
 }
 
+// quotaPerUnit reads the backend's QuotaPerUnit (quota points per US dollar, common.QuotaPerUnit) from GET /api/status
+// (no credential); an unreadable, non-numeric or non-positive value is empty.
+func quotaPerUnit(ctx context.Context, c *connector.ManagementClient, base *url.URL) string {
+	res, err := c.Do(ctx, base, connector.ManagementRequest{Method: http.MethodGet, Path: StatusPath})
+	if err != nil {
+		return ""
+	}
+	var body struct {
+		Data struct {
+			QuotaPerUnit json.Number `json:"quota_per_unit"`
+		} `json:"data"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(res.Body))
+	dec.UseNumber()
+	if dec.Decode(&body) != nil {
+		return ""
+	}
+	v := modelgateway.Decimal(body.Data.QuotaPerUnit.String())
+	if f, err := strconv.ParseFloat(v, 64); err != nil || f <= 0 {
+		return ""
+	}
+	return v
+}
+
 // VersionHeader 是 New API 在每个回复上报告版本的响应头。
 const VersionHeader = "X-New-Api-Version"
 
@@ -426,6 +450,10 @@ const logPageSize = 100
 // (usage.reconcile, PR E.6): GET /api/log/self (the PAT's user) or, on a dedicated connection, GET /api/log/
 // (every user), type=2, newest first, page by page up to MaxReconcileRequests entries. Entries are de-duplicated
 // by request ID (a log written while paging shifts the pages).
+//
+// With r.CurrentToken (connection option reconcile_scope = current_token, item 180) only the entries of the
+// connection's current inference token are read (token_name = the name the token reports for itself); with
+// r.QuotaPerUnit (item 179) the backend's QuotaPerUnit is read from GET /api/status (public), empty when unreadable.
 func readReconciliation(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
 	logPath := LogSelfPath
 	if t.Tier == modelgateway.TierDedicated {
@@ -433,12 +461,30 @@ func readReconciliation(ctx context.Context, c *connector.ManagementClient, t mo
 	}
 	since, until := r.Since.UTC().Unix(), r.Until.UTC().Unix()-1 // end_timestamp is inclusive
 	out := modelgateway.BackendRequests{Unit: modelgateway.UnitQuotaPoints, Requests: []modelgateway.UsageRequest{}}
+	token := ""
+	if r.CurrentToken != nil {
+		name, _, err := tokenName(ctx, c, t, *r.CurrentToken)
+		if err != nil {
+			return modelgateway.BackendRequests{}, err
+		}
+		if name == "" {
+			// an unnamed token cannot be told apart from the user's other tokens by name
+			return modelgateway.BackendRequests{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, 0, nil)
+		}
+		token, out.TokenScoped = name, true
+	}
+	if r.QuotaPerUnit {
+		out.QuotaPerUnit = quotaPerUnit(ctx, c, t.BaseURL)
+	}
 	seen := map[string]bool{}
 	version := ""
 	for page := 1; page <= modelgateway.MaxReconcileRequests/logPageSize; page++ {
 		q := url.Values{
 			"p": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(logPageSize)}, "type": {"2"},
 			"start_timestamp": {strconv.FormatInt(since, 10)}, "end_timestamp": {strconv.FormatInt(until, 10)},
+		}
+		if token != "" {
+			q.Set("token_name", token)
 		}
 		dec, v, err := selfGet(ctx, c, t, logPath, q)
 		if err != nil {

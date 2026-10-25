@@ -49,6 +49,13 @@ type ManagementRequest struct {
 	Until *time.Time `json:"until,omitempty"`
 	// OperationID 是托管轮换（op tokens.rotate）的操作 ID：托管对象登记在它名下。
 	OperationID string `json:"operation_id,omitempty"`
+	// KeepOriginalKey 是托管轮换（op tokens.rotate）中保留管理员原有的推理 Key（连接选项 rotation_delete_original_key = false，第 182 项）：
+	// 不删除 adopted 的托管对象，标为 detached。省略（旧版本控制面）为删除，即原有行为。
+	KeepOriginalKey bool `json:"keep_original_key,omitempty"`
+	// ReconcileScope / ReconcileQuotaPerUnit 是对账（op usage.reconcile）的连接选项（第 180、179 项，只对 New API 有意义）：
+	// current_token 只读连接当前推理令牌的记录；QuotaPerUnit 另读后端的 QuotaPerUnit。省略为原有行为。
+	ReconcileScope        string `json:"reconcile_scope,omitempty"`
+	ReconcileQuotaPerUnit bool   `json:"reconcile_quota_per_unit,omitempty"`
 	// Dedicated 表示控制面在这次调用前确认了连接满足专属后端的隔离条件（平台开关、租户确认、不是平台自带的后端、跨租户唯一性检查
 	// 无冲突）。为 false 时 Gateway 不以 dedicated 级别解密管理凭据（isolation_required），即使连接已确认该级别——控制面掌握 Gateway
 	// 不知道的部署配置与跨租户数据。
@@ -79,6 +86,8 @@ type ManagementResult struct {
 	Identity *modelgateway.ScopeIdentity `json:"identity,omitempty"`
 	// Rotation 是托管轮换（tokens.rotate）的结果：失败代码、警告与清理数；没有 Key。
 	Rotation *KeyRotationOutcome `json:"rotation,omitempty"`
+	// Cleanup 是删除 OpenGent 新建的推理 Key（tokens.cleanup）的结果：数量与失败代码；没有 Key。
+	Cleanup *KeyCleanupOutcome `json:"cleanup,omitempty"`
 }
 
 // ManagementCredential 是连接的管理凭据与管理地址（明文只在本次调用的内存中）。
@@ -173,6 +182,12 @@ func validManagementRequest(req ManagementRequest) bool {
 	if !domain.ValidGatewayManageOp(req.Op) {
 		return false
 	}
+	if req.Op != domain.GatewayManageUsageReconcile && (req.ReconcileScope != "" || req.ReconcileQuotaPerUnit) {
+		return false
+	}
+	if req.Op != domain.GatewayManageTokensRotate && req.KeepOriginalKey {
+		return false
+	}
 	if req.Op == domain.GatewayManageTokensRotate {
 		return req.OperationID != "" && len(req.OperationID) <= 64 && req.RequestID == "" && req.TokenName == "" && req.Since == nil &&
 			req.Until == nil && req.From == "" && req.To == ""
@@ -182,7 +197,8 @@ func validManagementRequest(req ManagementRequest) bool {
 	}
 	if req.Op == domain.GatewayManageUsageReconcile {
 		return req.RequestID == "" && req.TokenName == "" && req.Since != nil && req.Until != nil && req.Since.Before(*req.Until) &&
-			req.Until.Sub(*req.Since) <= MaxReconcileSpan
+			req.Until.Sub(*req.Since) <= MaxReconcileSpan &&
+			(req.ReconcileScope == "" || req.ReconcileScope == domain.ReconcileScopeBackendUser || req.ReconcileScope == domain.ReconcileScopeCurrentToken)
 	}
 	if req.Since != nil || req.Until != nil {
 		return false
@@ -226,6 +242,9 @@ func (p *CredentialProxy) serveManagement(w http.ResponseWriter, r *http.Request
 			attrs = append(attrs, "operation_id", req.OperationID, "rotation_code", res.Rotation.Code, "rotation_warnings", len(res.Rotation.Warnings),
 				"cleaned", res.Rotation.Cleaned)
 		}
+		if res.Cleanup != nil {
+			attrs = append(attrs, "deleted", res.Cleanup.Deleted, "failed", res.Cleanup.Failed, "cleanup_code", res.Cleanup.Code)
+		}
 		p.Logger.InfoContext(ctx, "model gateway management read", attrs...)
 		return res
 	}, validManagementRequest)
@@ -257,6 +276,9 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 	}
 	if req.Op == domain.GatewayManageTokensRotate {
 		return g.rotateKey(ctx, p, req, probe)
+	}
+	if req.Op == domain.GatewayManageTokensCleanup {
+		return g.cleanupKeys(ctx, p, req, probe)
 	}
 	mp, ok := plugin.(modelgateway.ManagementPlugin)
 	manifest := plugin.Manifest()
@@ -322,8 +344,22 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 		if !ok {
 			return done(domain.GatewayTestUnsupported), tier
 		}
+		rr := modelgateway.ReconcileRange{Since: req.Since.UTC(), Until: req.Until.UTC(), QuotaPerUnit: req.ReconcileQuotaPerUnit}
+		if req.ReconcileScope == domain.ReconcileScopeCurrentToken {
+			// the connection's inference credential, only to read its own token's name
+			cred, cerr := g.Routes.ModelCredential(ctx, req.TenantID, req.ProviderID, "")
+			switch {
+			case errors.Is(cerr, ErrCredentialDenied):
+				return done(domain.GatewayTestNoCredential), tier
+			case cerr != nil:
+				p.Logger.ErrorContext(ctx, "load the inference credential for a token-scoped reconciliation", "tenant_id", req.TenantID,
+					"provider_id", req.ProviderID, "error", cerr)
+				return done(domain.GatewayTestInternal), tier
+			}
+			rr.CurrentToken = &cred
+		}
 		var br modelgateway.BackendRequests
-		if br, err = rp.ReadReconciliation(ctx, target, modelgateway.ReconcileRange{Since: req.Since.UTC(), Until: req.Until.UTC()}); err == nil {
+		if br, err = rp.ReadReconciliation(ctx, target, rr); err == nil {
 			res.Reconciliation = &br
 		}
 	}

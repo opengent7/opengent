@@ -29,6 +29,11 @@ type ProviderReconciliation struct {
 	LedgerTruncated  bool
 	BackendTruncated bool
 	Report           *domain.ReconcileReport
+	// Scope 是读取的后端记录范围（New API 连接的 reconcile_scope，其他后端为空）；QuotaPerUnit 是换算费用所用的后端 QuotaPerUnit
+	// （没有换算时为空）；Notes 是报告的说明（domain.ReconcileNote*）。
+	Scope        string
+	QuotaPerUnit string
+	Notes        []string
 }
 
 // Reconciliation 生成连接在日期范围内的对账报告（`GET …/reconciliation`）：日期按 domain.ReconcileDayRange 校验与补全；能力
@@ -54,15 +59,41 @@ func (s *ModelGatewayService) Reconciliation(ctx context.Context, id string, fro
 	if !since.Before(backendUntil) {
 		backendUntil = since.Add(time.Second)
 	}
-	call, err := s.externalCall(ctx, gateway.ManagementRequest{Op: domain.GatewayManageUsageReconcile, Since: &since, Until: &backendUntil}, id)
+	// the connection's reconciliation options (items 179, 180; New API only, validated on save)
+	opts, err := s.reconcileOptions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	req := gateway.ManagementRequest{Op: domain.GatewayManageUsageReconcile, Since: &since, Until: &backendUntil}
+	if opts.ReconcileScope == domain.ReconcileScopeCurrentToken {
+		req.ReconcileScope = opts.ReconcileScope
+	}
+	req.ReconcileQuotaPerUnit = opts.ReconcileQuotaPerUnit
+	call, err := s.externalCall(ctx, req, id)
 	if err != nil {
 		return nil, err
 	}
 	out := &ProviderReconciliation{Result: call.res, From: start.Format(time.DateOnly), To: end.Format(time.DateOnly)}
 	if br := call.res.Reconciliation; call.res.OK && br != nil {
 		out.Unit, out.Meta, out.BackendTruncated = br.Unit, br.ReportMeta, br.Truncated
+		if br.Unit == modelgateway.UnitQuotaPoints {
+			out.Scope = domain.ReconcileScopeBackendUser
+			if br.TokenScoped {
+				out.Scope = domain.ReconcileScopeCurrentToken
+				out.Notes = append(out.Notes, domain.ReconcileNoteRotatedTokensMissing)
+			}
+		}
+		qpu := ""
+		if opts.ReconcileQuotaPerUnit && br.Unit == modelgateway.UnitQuotaPoints {
+			if _, ok := domain.ValidQuotaPerUnit(br.QuotaPerUnit); ok {
+				qpu = br.QuotaPerUnit
+			} else {
+				out.Notes = append(out.Notes, domain.ReconcileNoteQuotaPerUnitUnavailable)
+			}
+		}
+		out.QuotaPerUnit = qpu
 		if err := s.store.WithScope(ctx, call.scope, func(q *sqlc.Queries) error {
-			in, err := reconcileInput(ctx, q, call.scope.TenantID, id, since, until, now, br)
+			in, err := reconcileInput(ctx, q, call.scope.TenantID, id, since, until, now, br, qpu)
 			if err != nil {
 				return err
 			}
@@ -90,6 +121,15 @@ func (s *ModelGatewayService) Reconciliation(ctx context.Context, id string, fro
 		if slices.Contains(out.Meta.Warnings, modelgateway.WarningVersionMismatch) {
 			params["version_mismatch"] = true
 		}
+		if out.Scope != "" {
+			params["reconcile_scope"] = out.Scope
+		}
+		if out.QuotaPerUnit != "" {
+			params["quota_per_unit"] = true
+		}
+		if len(out.Notes) > 0 {
+			params["notes"] = out.Notes
+		}
 	}
 	if err := s.store.WithScope(ctx, call.scope, func(q *sqlc.Queries) error {
 		return s.audit.Record(ctx, q, audit.Entry{
@@ -101,10 +141,31 @@ func (s *ModelGatewayService) Reconciliation(ctx context.Context, id string, fro
 	return out, nil
 }
 
+// reconcileOptions reads the connection's reconciliation options (a member gets the same 403 / outsider 404 as the
+// read itself; externalCall checks again).
+func (s *ModelGatewayService) reconcileOptions(ctx context.Context, id string) (domain.ConnectionManagementOptions, error) {
+	var out domain.ConnectionManagementOptions
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
+		if err != nil {
+			return err
+		}
+		out = providerManagementOptions(p)
+		return nil
+	})
+	return out, err
+}
+
 // reconcileInput reads the connection's attempts in [since, until) (at most MaxReconcileLedger, newest first) and
 // which unmatched backend request IDs the tenant's ledger knows elsewhere, and assembles the comparison input.
-func reconcileInput(ctx context.Context, q *sqlc.Queries, tenantID, providerID string, since, until, now time.Time, br *modelgateway.BackendRequests) (domain.ReconcileInput, error) {
-	in := domain.ReconcileInput{Since: since, Until: until, Now: now, BackendTruncated: br.Truncated, CostComparable: br.Unit == modelgateway.UnitUSD}
+//
+// quotaPerUnit (item 179: a New API connection that compares costs, and the backend reported a usable value) turns
+// each record's quota points into US dollars as its standard cost, so the costs are compared like Sub2API's.
+func reconcileInput(ctx context.Context, q *sqlc.Queries, tenantID, providerID string, since, until, now time.Time, br *modelgateway.BackendRequests, quotaPerUnit string) (domain.ReconcileInput, error) {
+	in := domain.ReconcileInput{
+		Since: since, Until: until, Now: now, BackendTruncated: br.Truncated,
+		CostComparable: br.Unit == modelgateway.UnitUSD || (br.Unit == modelgateway.UnitQuotaPoints && quotaPerUnit != ""),
+	}
 	rows, err := q.ListLLMAttemptsForReconciliation(ctx, sqlc.ListLLMAttemptsForReconciliationParams{
 		TenantID: tenantID, ProviderID: providerID, Since: ts(since), Until: ts(until), RowLimit: domain.MaxReconcileLedger + 1,
 	})
@@ -146,6 +207,9 @@ func reconcileInput(ctx context.Context, q *sqlc.Queries, tenantID, providerID s
 			case modelgateway.CostBasisActual:
 				b.ActualCost = c.Amount
 			}
+		}
+		if br.Unit == modelgateway.UnitQuotaPoints && quotaPerUnit != "" {
+			b.StandardCost = domain.QuotaToUSD(r.Quota, quotaPerUnit)
 		}
 		if !traced[b.RequestID] {
 			unknown = append(unknown, b.RequestID)

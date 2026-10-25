@@ -4,8 +4,6 @@ import { ChevronLeftIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api } from "~/api/client";
-import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -15,15 +13,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
   type GatewayProvider,
   gatewayProviderQuery,
-  modelGatewayKeys,
   type UpstreamModel,
 } from "~/features/model-gateway/api";
-import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { AccountsTable } from "~/features/model-gateway/components/AccountsTable";
 import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
 import { CatalogTable } from "~/features/model-gateway/components/CatalogTable";
 import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
+import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
 import { ExternalAccountsCard } from "~/features/model-gateway/components/ExternalAccountsCard";
 import { ExternalUsageCard } from "~/features/model-gateway/components/ExternalUsageCard";
 import { KeyRotationCard } from "~/features/model-gateway/components/KeyRotationCard";
@@ -34,7 +31,6 @@ import { ProviderDialog } from "~/features/model-gateway/components/ProviderDial
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
 import { ReconciliationCard } from "~/features/model-gateway/components/ReconciliationCard";
 import { tenantProjectsQuery } from "~/features/tenants/api";
-import { useApiMutation } from "~/hooks/useApiMutation";
 
 export const PROVIDER_TABS = ["accounts", "models", "externalAccounts", "reconciliation"] as const;
 export type ProviderTab = (typeof PROVIDER_TABS)[number];
@@ -75,15 +71,6 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState<UpstreamModel | null>(null);
-  const [deleteError, setDeleteError] = useState<unknown>(null);
-  const remove = useApiMutation({
-    mutationFn: () => api.modelGateway.deleteProvider({ path: { provider: providerId } }),
-    invalidate: [modelGatewayKeys.providers(tenant)],
-    success: t("modelGateway:providers.deleted"),
-    error: (err) => gatewayErrorMessage(err, "providerDelete"),
-    onSuccess: () =>
-      navigate({ to: "/t/$tenantSlug/config/model-gateway", params: { tenantSlug: tenant } }),
-  });
 
   if (query.isPending) {
     return (
@@ -117,14 +104,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
           <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
             {t("common:actions.edit")}
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setDeleteError(null);
-              setDeleting(true);
-            }}
-          >
+          <Button variant="outline" size="sm" onClick={() => setDeleting(true)}>
             {t("common:actions.delete")}
           </Button>
         </div>
@@ -172,31 +152,13 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
           onClose={() => setAdding(null)}
         />
       ) : null}
-      <ConfirmDialog
-        open={deleting}
-        onOpenChange={setDeleting}
-        title={t("modelGateway:providers.deleteTitle")}
-        description={t("modelGateway:providers.deleteDescription", { name: p.name })}
-        error={
-          deleteError ? (
-            <ErrorAlert
-              error={deleteError}
-              message={gatewayErrorMessage(deleteError, "providerDelete")}
-            />
-          ) : null
+      <DeleteProviderDialog
+        tenant={tenant}
+        provider={deleting ? p : null}
+        onClose={() => setDeleting(false)}
+        onDeleted={() =>
+          navigate({ to: "/t/$tenantSlug/config/model-gateway", params: { tenantSlug: tenant } })
         }
-        confirmLabel={t("common:actions.delete")}
-        destructive
-        typeToConfirm={p.name}
-        onConfirm={async () => {
-          setDeleteError(null);
-          try {
-            await remove.mutateAsync();
-          } catch (err) {
-            setDeleteError(err);
-            throw err;
-          }
-        }}
       />
     </>
   );

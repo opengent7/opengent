@@ -111,6 +111,9 @@ from .create_model_gateway_provider_request_model_sync import (
 from .create_model_gateway_provider_request_plugin_key import (
     CreateModelGatewayProviderRequestPluginKey,
 )
+from .create_model_gateway_provider_request_reconcile_scope import (
+    CreateModelGatewayProviderRequestReconcileScope,
+)
 from .create_model_gateway_provider_request_status import (
     CreateModelGatewayProviderRequestStatus,
 )
@@ -511,11 +514,16 @@ from .model_gateway_provider_capability_status import (
     ModelGatewayProviderCapabilityStatus,
 )
 from .model_gateway_provider_conversion import ModelGatewayProviderConversion
+from .model_gateway_provider_deletion import ModelGatewayProviderDeletion
+from .model_gateway_provider_deletion_managed_keys import (
+    ModelGatewayProviderDeletionManagedKeys,
+)
 from .model_gateway_provider_effort_rounding import ModelGatewayProviderEffortRounding
 from .model_gateway_provider_list import ModelGatewayProviderList
 from .model_gateway_provider_model_sync import ModelGatewayProviderModelSync
 from .model_gateway_provider_plugin_key import ModelGatewayProviderPluginKey
 from .model_gateway_provider_provider_kind import ModelGatewayProviderProviderKind
+from .model_gateway_provider_reconcile_scope import ModelGatewayProviderReconcileScope
 from .model_gateway_provider_status import ModelGatewayProviderStatus
 from .model_gateway_provider_upstream_provider import (
     ModelGatewayProviderUpstreamProvider,
@@ -534,6 +542,12 @@ from .model_gateway_reconciliation_difference_kind import (
 )
 from .model_gateway_reconciliation_figures import ModelGatewayReconciliationFigures
 from .model_gateway_reconciliation_report import ModelGatewayReconciliationReport
+from .model_gateway_reconciliation_report_notes_item import (
+    ModelGatewayReconciliationReportNotesItem,
+)
+from .model_gateway_reconciliation_report_reconcile_scope import (
+    ModelGatewayReconciliationReportReconcileScope,
+)
 from .model_gateway_reconciliation_report_unit import (
     ModelGatewayReconciliationReportUnit,
 )
@@ -928,6 +942,9 @@ from .update_model_gateway_provider_request_management_scope import (
 from .update_model_gateway_provider_request_model_sync import (
     UpdateModelGatewayProviderRequestModelSync,
 )
+from .update_model_gateway_provider_request_reconcile_scope import (
+    UpdateModelGatewayProviderRequestReconcileScope,
+)
 from .update_model_gateway_provider_request_status import (
     UpdateModelGatewayProviderRequestStatus,
 )
@@ -1070,6 +1087,7 @@ __all__ = (
     "CreateModelGatewayProviderRequestManagementScope",
     "CreateModelGatewayProviderRequestModelSync",
     "CreateModelGatewayProviderRequestPluginKey",
+    "CreateModelGatewayProviderRequestReconcileScope",
     "CreateModelGatewayProviderRequestStatus",
     "CreateModelGatewayProviderRequestUpstreamProvider",
     "CreateModelProviderRequest",
@@ -1402,11 +1420,14 @@ __all__ = (
     "ModelGatewayProviderCapabilityReason",
     "ModelGatewayProviderCapabilityStatus",
     "ModelGatewayProviderConversion",
+    "ModelGatewayProviderDeletion",
+    "ModelGatewayProviderDeletionManagedKeys",
     "ModelGatewayProviderEffortRounding",
     "ModelGatewayProviderList",
     "ModelGatewayProviderModelSync",
     "ModelGatewayProviderPluginKey",
     "ModelGatewayProviderProviderKind",
+    "ModelGatewayProviderReconcileScope",
     "ModelGatewayProviderStatus",
     "ModelGatewayProviderUpstreamProvider",
     "ModelGatewayQuotaSignal",
@@ -1419,6 +1440,8 @@ __all__ = (
     "ModelGatewayReconciliationDifferenceKind",
     "ModelGatewayReconciliationFigures",
     "ModelGatewayReconciliationReport",
+    "ModelGatewayReconciliationReportNotesItem",
+    "ModelGatewayReconciliationReportReconcileScope",
     "ModelGatewayReconciliationReportUnit",
     "ModelGatewayRouteGroup",
     "ModelGatewaySettings",
@@ -1747,6 +1770,7 @@ __all__ = (
     "UpdateModelGatewayProviderRequestEffortRounding",
     "UpdateModelGatewayProviderRequestManagementScope",
     "UpdateModelGatewayProviderRequestModelSync",
+    "UpdateModelGatewayProviderRequestReconcileScope",
     "UpdateModelGatewayProviderRequestStatus",
     "UpdateModelProviderRequest",
     "UpdateModelProviderRequestCredentialMode",

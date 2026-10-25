@@ -208,3 +208,35 @@ it("shows the loading and error states of the operation list", async () => {
   expect(screen.getByTestId("key-rotation-loading")).toBeInTheDocument();
   expect(await screen.findByRole("alert")).toBeInTheDocument();
 });
+
+it("tells that the original key is kept when the connection says so", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps() as never);
+  vi.spyOn(api.modelGateway, "listProviderOperations").mockResolvedValue({
+    items: [
+      op({
+        status: "succeeded",
+        warnings: ["original_key_kept"],
+        finished_at: "2026-10-25T08:00:05Z",
+      }),
+    ],
+  } as never);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <KeyRotationCard
+        tenant="acme"
+        provider={{ ...PROVIDER, rotation_delete_original_key: false }}
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByTestId("key-rotation-latest")).toHaveTextContent(
+    "保留了原有的推理 Key",
+  );
+  expect(screen.getByRole("switch", { name: "第一次轮换后删除原有的推理 Key" })).not.toBeChecked();
+  await user.click(await screen.findByRole("button", { name: "轮换推理 Key" }));
+  expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+    "保留原有的推理 Key（按连接设置，不删除）",
+  );
+});
