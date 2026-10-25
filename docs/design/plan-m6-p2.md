@@ -1,7 +1,7 @@
 # M6 执行计划：P2 功能
 
 > 状态：进行中
-> 最后核对：2026-10-25（按已合并的 PR 同步进度表：L 更新到 #281（阶段 0–5、插件目录 D-082、虚拟 Key、管理开关、外部管理通道、有状态 continuation 与真实上游验收），CI 更新到 CI7 测试机验收 #263，A3 已随 t3code#39 合入）。此前 2026-10-23（自定义镜像 CI1 完成，D-081；此前同日自定义镜像改为设计中，方案见 plan-custom-images.md；同日 C17 收尾：t3code 子模块更新到 9fcb96281，成员客户端打开 IDE 按钮，真实 Runtime IDE 检查通过）。此前 2026-10-22（L：三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日 C17 IDE 联动服务端与 Runtime：code-server 4.141.0、og-init `start_ide`、`:open-ide`；同日 L 阶段 4 服务端 / Runtime：Codex `setupMode=existing` 与 managed 状态迁移、重启生效矩阵、Gateway 撤销校验与负向流程；同日 L 阶段 3 服务端：费用估算与 LLM 用量报表接口；同日 L 阶段 2 第 2 步：New API connector；同日第 3 步：Sub2API connector）。此前同日（L 阶段 2 第 1 步：外部 connector 框架与 CLIProxyAPI connector）。此前 2026-10-21（产品负责人确认 R / M / L / 更多 Agent / 企业微信；A1、A2 实施；L 阶段 1 网关骨架、native / translate、数据模型与管理接口、route 与 `/m/` 接线、1e 实例使用模型网关、调用前持久 attempt；L 阶段 2 New API connector）
+> 最后核对：2026-10-25（第九节"待办"接收 M5 C 线未做的两项（M5 计划已完成并删除）；同日按已合并的 PR 同步进度表：L 更新到 #281（阶段 0–5、插件目录 D-082、虚拟 Key、管理开关、外部管理通道、有状态 continuation 与真实上游验收），CI 更新到 CI7 测试机验收 #263，A3 已随 t3code#39 合入）。此前 2026-10-23（自定义镜像 CI1 完成，D-081；此前同日自定义镜像改为设计中，方案见 plan-custom-images.md；同日 C17 收尾：t3code 子模块更新到 9fcb96281，成员客户端打开 IDE 按钮，真实 Runtime IDE 检查通过）。此前 2026-10-22（L：三个外部 connector 放行成员流量、Sub2API 按需部署与真实冒烟；同日 C17 IDE 联动服务端与 Runtime：code-server 4.141.0、og-init `start_ide`、`:open-ide`；同日 L 阶段 4 服务端 / Runtime：Codex `setupMode=existing` 与 managed 状态迁移、重启生效矩阵、Gateway 撤销校验与负向流程；同日 L 阶段 3 服务端：费用估算与 LLM 用量报表接口；同日 L 阶段 2 第 2 步：New API connector；同日第 3 步：Sub2API connector）。此前同日（L 阶段 2 第 1 步：外部 connector 框架与 CLIProxyAPI connector）。此前 2026-10-21（产品负责人确认 R / M / L / 更多 Agent / 企业微信；A1、A2 实施；L 阶段 1 网关骨架、native / translate、数据模型与管理接口、route 与 `/m/` 接线、1e 实例使用模型网关、调用前持久 attempt；L 阶段 2 New API connector）
 > 关联代码：server/、admin-web/、t3code/
 
 本文把需求文档 §17.1 中 M6（P2 功能，依赖"按需"）拆成可执行的任务。M5 只剩需要测试机的验收（G、D2、Rocky 9）和等待产品负责人决定的事项（T3 原有界面全量翻译、移动端），因此按"先做不依赖测试机、改动集中的功能"开始 M6。这个开工决定与排序记录在 `用户待确认下.md`，可以随时调整。需求与验收口径以 PRD 为准，工程约定以 `AGENTS.md` 为准。
@@ -219,7 +219,7 @@ PRD：§9.1–9.2（P2：Gemini CLI、Qwen Code 等）、§6.5、R8。
   - VS Code Remote Tunnels：需要微软账号，与平台身份体系冲突。
   - 建议优先做 code-server。
 - **移动推送（C10）：** 随移动端一起评估。
-- **待办（产品负责人 2026-10-20：暂保持现状，保留为待办）：**
+- **待办（M5 C 线未做的部分；产品负责人 2026-10-20：暂保持现状，保留为待办）：** 客户端 i18n P0（OpenGent 新增界面中英文）已在 M5 完成，见 `guide-member-client.md`"界面语言"。
   - 客户端多语言：目前只翻译 OpenGent 新增界面；T3 原有界面全量翻译（`plan-t3code-i18n.md` 方案 3）与向上游提交 i18n 提案暂不做。
   - 移动端：等上游稳定后再评估。
 

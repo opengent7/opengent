@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-24（实例条目列表 `GET /instances/{id}/capabilities` 返回 `managed_only`，与同步计划同一规则；同日 已确认默认做法的管理员开关：只走模型网关时 `model_gateway_unrouted_keys=block_all`；平台放行的 `T3CODE_` 密钥变量名）。此前 2026-10-23（CI6c：平台跨租户构建队列 `GET /platform/image-builds`；同日 D-080：通信路径补充沙箱经公网中继接入；同日 Codex：只拦截平台下发的 `ACCESS_TOKEN` / `T3CODE_CODEX_LAUNCH_ARGS`，成员 / 项目的同名 env 密钥照常注入）。此前 2026-10-22（M6 L：租户策略开启时只走模型网关，无路由组的协议不下发模型、ACP Agent 按网关协议判断；同日有网关条目时注入 `T3CODE_OPENGENT_MODEL_GATEWAY=1`、缺省标题生成选择按下发模型归一化；同日模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
+> 最后核对：2026-10-25（基线提交 03bd57ec；M4 / M5 计划收尾："当前范围与限制"中的生命周期、用量、审计、SDK 与执行目标按已实现的能力更新）。此前 2026-10-24（实例条目列表 `GET /instances/{id}/capabilities` 返回 `managed_only`，与同步计划同一规则；同日 已确认默认做法的管理员开关：只走模型网关时 `model_gateway_unrouted_keys=block_all`；平台放行的 `T3CODE_` 密钥变量名）。此前 2026-10-23（CI6c：平台跨租户构建队列 `GET /platform/image-builds`；同日 D-080：通信路径补充沙箱经公网中继接入；同日 Codex：只拦截平台下发的 `ACCESS_TOKEN` / `T3CODE_CODEX_LAUNCH_ARGS`，成员 / 项目的同名 env 密钥照常注入）。此前 2026-10-22（M6 L：租户策略开启时只走模型网关，无路由组的协议不下发模型、ACP Agent 按网关协议判断；同日有网关条目时注入 `T3CODE_OPENGENT_MODEL_GATEWAY=1`、缺省标题生成选择按下发模型归一化；同日模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/service/capability_delivery.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/internal/service/acp_delivery.go、server/internal/service/model_provider.go、server/internal/service/model_gateway_instance.go、server/internal/service/secret.go、server/internal/domain/secret.go、runtime/bin/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -183,12 +183,12 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | 模型 Key | 租户级模型供应商（每种类型一条，可限定项目）引用租户级密钥；开启 `instance_model_gateway` 后有可用路由组的 Agent 改走模型网关（`arch-model-gateway.md`）；平台托管时成员不能用 `env` 密钥覆盖模型变量，直接注入时可以 | 虚拟 Key 给实例外的调用方（P1） |
 | Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M2，依赖对象存储） |
 | 实例出站 | Docker：每实例内部网络 + 节点出站代理 + 宿主机 nftables（`arch-egress.md`）；开放模式只用于本地开发。K8s：集群内的代理 DaemonSet + 实例 NetworkPolicy 只放行代理（`arch-egress.md`"K8s / K3s 集群上的接入"）。沙箱平台：经实例主动隧道交给 Gateway（D-061） | — |
-| 生命周期 | 创建、启动、停止、休眠、唤醒（显式与访问唤醒）、重启、保持唤醒、钉住、删除（宽限与撤销）、重试、快照与重建（`spec-snapshots.md`）；空闲自动休眠（`spec-lifecycle-policy.md`） | 升级；空闲条件 5（标签页可见）与 7（CPU 阈值）细化（M2）；长期未用回收（M4） |
+| 生命周期 | 创建、启动、停止、休眠、唤醒（显式与访问唤醒）、重启、保持唤醒、钉住、删除（宽限与撤销）、重试、快照与重建、定时快照（`spec-snapshots.md`）；Runtime 升级与发布计划；长期未用回收、归档恢复与转移所有权（`spec-instance-state-machine.md`）；空闲自动休眠（`spec-lifecycle-policy.md`） | 空闲条件 5（标签页可见）与 7（CPU 阈值）细化 |
 | 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格可以是 `standard` 或 `gvisor`（节点需安装 runsc），允许 SSH 的只能是 `standard` | Docker 上的 Kata |
 | Skill、MCP 与插件 | 包存于 PostgreSQL（单个 ≤ 10 MB）；适配 Claude Code 与 Codex | 对象存储（M2）；OpenCode、Cursor 适配 |
-| 用量 | 采集并按小时汇总（`spec-usage-metering.md`），概览页显示近 7 天运行时长 | 报表与导出（P1） |
+| 用量 | 采集并按小时汇总，按项目、成员、实例、机器等维度分组的报表与 CSV 导出（`spec-usage-metering.md`）；概览页显示近 7 天运行时长 | — |
 | 密钥 | 实例启动或重启时注入（`/run/opengent/secrets` 与环境变量） | 不重启的热加载（P1） |
-| 审计 | 查询、筛选与跨租户审计 | 导出（P1） |
-| SDK | TypeScript SDK（`sdk/typescript`，Admin Web 使用） | Go、Python SDK（M5） |
-| 执行目标 | Docker、K8s / K3s（模式 A / B，`arch-k8s.md`）、沙箱平台（OpenSandbox、E2B 协议，`arch-provider.md`） | SSH（M4）；其他沙箱平台（M7） |
+| 审计 | 查询、筛选与跨租户审计；随租户数据导出 ZIP 导出审计日志（`exportTenantData`） | 单独的审计导出 |
+| SDK | Go、Python、TypeScript SDK（`sdk/{go,python,typescript}`，生成层 + 封装层，用法见各自的 README；Admin Web 使用 TypeScript SDK），`make sdk-contract` 对真实环境运行共用契约用例 | Python SDK 未收录二进制上传接口 |
+| 执行目标 | Docker、SSH 主机（`ops-ssh-target.md`）、K8s / K3s（模式 A / B，`arch-k8s.md`）、沙箱平台（OpenSandbox、E2B 协议，`arch-provider.md`） | 其他沙箱平台（M7） |
 | 部署 | 单机 Compose；Helm（server 与 Gateway 可多副本，Gateway 多副本需要 Redis） | 高可用 PostgreSQL 与 Redis 的部署指引 |

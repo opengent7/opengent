@@ -1,7 +1,7 @@
 # 生命周期策略与空闲休眠
 
 > 状态：有效
-> 最后核对：2026-10-22（M6 C17：浏览器 IDE 有连接时不休眠）。此前 2026-10-20（M6 J：定时任务唤醒）
+> 最后核对：2026-10-25（基线提交 03bd57ec；M4 计划收尾：回收提醒的内容、实例响应的 `reclaim_at`、Admin Web 中的回收参数）。此前 2026-10-22（M6 C17：浏览器 IDE 有连接时不休眠）。此前 2026-10-20（M6 J：定时任务唤醒）
 > 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/reclaim.go、server/internal/service/snapshot_schedule.go、server/internal/domain/snapshot_schedule.go、server/internal/domain/reclaim.go、server/internal/gateway/、server/internal/runtimeagent/activity.go、server/internal/oginit/scheduled.go、server/internal/service/instance_wake.go
 
 需求见 PRD §5.3（空闲判定、休眠、唤醒、保持唤醒、钉住、删除宽限）与 §5.3.6（策略层级）；决策见 D-025、D-029、D-030。接口以 `openapi.yaml` 的 `lifecycle-policies` 为准，实例状态与操作矩阵见 `spec-instance-state-machine.md`。
@@ -69,7 +69,8 @@ PRD §5.3.1 的条件 5（浏览器标签页可见）与 7（CPU 阈值）目前
 `ReclaimService`（River 周期任务，每 10 分钟，跨租户读取候选、按租户作用域判定与写入）：
 
 - 候选：`hibernated` / `stopped`、未钉住的实例。计时起点是最近一次访问，没有访问时为创建时间；到期时间 = 起点 + `reclaim_after_days`。
-- 提醒：到期前 `reclaim_notice_days` 中的每个时间点各发一次（站内信 `instance.reclaim.notice` + 邮件，发给所有者）；同时越过多个时间点只发最近的一次；记录在实例的 `reclaim_notice_ref / day / at`，实例再次活跃（起点变化）后作废。
+- 提醒：到期前 `reclaim_notice_days` 中的每个时间点各发一次（站内信 `instance.reclaim.notice` + 邮件，发给所有者）；同时越过多个时间点只发最近的一次；记录在实例的 `reclaim_notice_ref / day / at`，实例再次活跃（起点变化）后作废。提醒写明回收时间，以及回收前会保存快照、保留期内可以恢复，或（`snapshot_on_reclaim` 为假时）数据将被删除、无法恢复；继续使用实例即可取消本次回收。
+- 预计时间：实例响应中的 `reclaim_at`（只对休眠或停止、未钉住的实例给出）是到期时间；提醒晚发时实际回收相应推迟（D-064）。四个回收字段在 Admin Web 的生命周期策略表单中设置，与其他字段一样按层级合并。
 - 回收：到期且最后一次（天数最小的）提醒发出后至少经过该天数（没有配置提醒时到期即回收），开始 `reclaim` 操作（系统审计 `reclaimInstance`）。`snapshot_on_reclaim` 为真时登记回收快照（类型 `reclaim`）并写入归档截止时间 = 开始时间 + `archive_retention_days`；平台没有对象存储时不回收。
 - 管理员归档（`:archive`）与转移所有权（`:transfer`）见 `spec-instance-state-machine.md`"归档、恢复与转移"。
 
