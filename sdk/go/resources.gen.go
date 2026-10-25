@@ -2548,6 +2548,18 @@ func (r *ModelProvidersResource) List(ctx context.Context, reqEditors ...gen.Req
 	return resp.JSON200, nil
 }
 
+// Test 调用 testModelProvider（POST /model-providers/{provider}:test）。
+func (r *ModelProvidersResource) Test(ctx context.Context, provider string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayConnectionTestResult, error) {
+	resp, err := r.c.raw.TestModelProviderWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Update 调用 updateModelProvider（PATCH /model-providers/{provider}）。
 func (r *ModelProvidersResource) Update(ctx context.Context, provider string, body gen.UpdateModelProviderJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelProvider, error) {
 	resp, err := r.c.raw.UpdateModelProviderWithResponse(ctx, provider, nil, body, reqEditors...)
@@ -4668,6 +4680,7 @@ var operationTable = map[string]struct {
 	"suspendTenant":                            {"POST", "/tenants/{tenant}:suspend", true},
 	"syncModelGatewayProviderModels":           {"POST", "/model-gateway/providers/{provider}:sync-models", true},
 	"testModelGatewayProvider":                 {"POST", "/model-gateway/providers/{provider}:test", true},
+	"testModelProvider":                        {"POST", "/model-providers/{provider}:test", true},
 	"testTenantSSO":                            {"POST", "/tenants/{tenant}/sso:test", true},
 	"transferInstance":                         {"POST", "/instances/{instance}:transfer", true},
 	"unarchiveProject":                         {"POST", "/projects/{project}:unarchive", true},

@@ -7639,6 +7639,49 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /model-providers/{provider}:test:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: provider
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mdp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: testModelProvider
+      tags: [model-providers]
+      summary: 测试模型供应商连通性
+      description: |
+        租户管理员（需求文档 §10.2.9"状态（连通性测试）"）。控制面没有到供应商的出站路径，也不持有真实 Key：测试经 Gateway 代换监听的
+        内部端点执行，Gateway 在租户作用域内读取供应商并解密 Key（只在 Gateway 内存中），以与代换路径相同的认证方式请求一次模型列表
+        （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
+        不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
+        `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
+        测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayConnectionTestResult"
+              example:
+                ok: true
+                latency_ms: 210
+                checked_at: "2026-10-25T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /model-gateway/providers:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"

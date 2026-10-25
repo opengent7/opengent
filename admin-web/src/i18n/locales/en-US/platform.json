@@ -202,7 +202,9 @@
           "help": "The image includes a pinned code-server, so instance owners can open an IDE in the browser through port previews (requires a preview domain on the platform)."
         }
       }
-    }
+    },
+    "agentConstraints": "Compatible agents",
+    "anyAgent": "Any version"
   },
   "audit": {
     "title": "Cross-tenant audit",

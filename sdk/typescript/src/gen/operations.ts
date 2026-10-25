@@ -782,6 +782,11 @@ export const operations = {
     },
     get: { method: "get", path: "/model-providers/{provider}", operationId: "getModelProvider" },
     list: { method: "get", path: "/model-providers", operationId: "listModelProviders" },
+    test: {
+      method: "post",
+      path: "/model-providers/{provider}:test",
+      operationId: "testModelProvider",
+    },
     update: {
       method: "patch",
       path: "/model-providers/{provider}",

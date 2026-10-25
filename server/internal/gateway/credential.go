@@ -131,6 +131,8 @@ type RateLimiter interface {
 //   - `POST /internal/model-gateway/test`（ConnectionTestPath）：控制面的模型网关连接测试，只接受控制面的平台组件证书，
 //     见 modelgateway_probe.go；ModelGateway 为 nil 时 404。
 //   - `POST /internal/model-gateway/models`（ModelDiscoveryPath）：控制面读取连接的上游模型目录，鉴权与连接测试相同。
+//   - `POST /internal/model-providers/test`（ModelProviderTestPath）：控制面的模型供应商连通性测试，鉴权与连接测试相同，
+//     见 provider_probe.go；Providers 为 nil 时 404。
 //   - `POST /internal/model-gateway/manage`（ManagementPath）：控制面经连接插件的管理通道读取后端上报的额度、用量与价格（plan
 //     §6.1.1），鉴权与连接测试相同，见 modelgateway_manage.go。
 //
@@ -152,6 +154,8 @@ type CredentialProxy struct {
 	Clock clock.Clock
 	// ModelGateway 不为 nil 时启用 `/m/` 路径（配置 model_gateway.enabled）。
 	ModelGateway *ModelGateway
+	// Providers 不为 nil 时启用模型供应商测试（ModelProviderTestPath，见 provider_probe.go）。
+	Providers ModelProviderProbeResolver
 }
 
 // 代换端点剥离的认证头：实例发来的只是占位凭据。
@@ -176,6 +180,10 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == ManagementPath {
 		p.serveManagement(w, r, leaf)
+		return
+	}
+	if r.URL.Path == ModelProviderTestPath {
+		p.serveModelProviderTest(w, r, leaf)
 		return
 	}
 	instanceID, err := pki.InstanceIDFromCertificate(leaf)

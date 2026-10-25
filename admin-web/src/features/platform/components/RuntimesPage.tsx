@@ -168,6 +168,26 @@ export function RuntimesPage() {
       cell: ({ row }) => <RuntimeFeatureBadges features={row.original.features} />,
     },
     {
+      id: "agents",
+      header: t("platform:runtimes.agentConstraints"),
+      meta: { label: t("platform:runtimes.agentConstraints") },
+      cell: ({ row }) => {
+        const entries = Object.entries(row.original.agent_constraints ?? {});
+        if (entries.length === 0) {
+          return <span className="text-muted-foreground">{t("platform:runtimes.anyAgent")}</span>;
+        }
+        return (
+          <div className="flex flex-wrap gap-1">
+            {entries.map(([agent, range]) => (
+              <Badge key={agent} variant="outline" className="font-mono">
+                {agent} {range}
+              </Badge>
+            ))}
+          </div>
+        );
+      },
+    },
+    {
       id: "client",
       header: t("platform:runtimes.minClient"),
       meta: { label: t("platform:runtimes.minClient") },

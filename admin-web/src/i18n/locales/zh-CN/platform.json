@@ -202,7 +202,9 @@
           "help": "镜像包含固定版本的 code-server，实例所有者可以经端口预览在浏览器中打开 IDE（需要平台配置预览域名）。"
         }
       }
-    }
+    },
+    "agentConstraints": "兼容 Agent 范围",
+    "anyAgent": "不限"
   },
   "audit": {
     "title": "跨租户审计",

@@ -467,6 +467,8 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		// 模型请求账本（M6 L 阶段 0）：每个请求结束后写一条元数据事件。
 		Usage: llmUsage,
 		Clock: clk,
+		// 控制面发起的模型供应商连通性测试（`POST /model-providers/{id}:test`），Key 只在本进程内存中使用。
+		Providers: creds,
 	}
 	if cfg.ModelGateway.Enabled {
 		// 模型网关插件（M6 L，D-077）：打开 `/m/{protocol}/…`；关闭时这条路径 404。

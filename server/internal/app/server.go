@@ -355,6 +355,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 	}
 	providers := service.NewModelProviderService(db, rec, box).WithModelGateway(cfg.ModelGateway.Enabled)
+	// 供应商连通性测试（`:test`）经 Gateway 代换监听的内部端点执行，与模型网关开关无关。
+	if cfg.Tunnel.CredentialAddr != "" && ca != nil {
+		cert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, 90*24*time.Hour)
+		if err != nil {
+			return nil, err
+		}
+		providers.WithTester(gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca))
+	}
 	// G4 之前供应商自己保存的 API Key 迁移为租户级密钥（幂等；之后的版本删除旧列）。
 	if n, err := providers.MigrateLegacyKeys(ctx); err != nil {
 		return nil, err

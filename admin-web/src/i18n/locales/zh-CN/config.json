@@ -196,6 +196,11 @@
     "credentialModeHelp": {
       "substitute": "实例内只有占位凭据，模型请求经平台 Gateway 写入真实 Key 后转发；成员与实例内的进程都读不到 Key。",
       "direct": "把 Key 注入实例（兼容选项）：实例内的进程能读到它。不能做用户隔离的机器上仍只使用代换。"
+    },
+    "test": {
+      "button": "测试",
+      "ok": "{name}：连接正常",
+      "failed": "{name}：连通性测试未通过"
     }
   },
   "secrets": {
