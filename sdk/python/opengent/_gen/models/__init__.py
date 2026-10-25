@@ -5,6 +5,10 @@ from .accept_invitation_response import AcceptInvitationResponse
 from .add_project_member_request import AddProjectMemberRequest
 from .add_project_member_request_role import AddProjectMemberRequestRole
 from .agent_acp_spec import AgentACPSpec
+from .agent_artifact import AgentArtifact
+from .agent_artifact_platform import AgentArtifactPlatform
+from .agent_artifact_source import AgentArtifactSource
+from .agent_artifact_status import AgentArtifactStatus
 from .agent_binary_package import AgentBinaryPackage
 from .agent_definition import AgentDefinition
 from .agent_definition_kind import AgentDefinitionKind
@@ -226,6 +230,10 @@ from .error_body_error_details import ErrorBodyErrorDetails
 from .error_code import ErrorCode
 from .export_llm_usage_report_group_by import ExportLlmUsageReportGroupBy
 from .export_usage_report_group_by import ExportUsageReportGroupBy
+from .fetch_agent_artifacts_request import FetchAgentArtifactsRequest
+from .fetch_agent_artifacts_request_platforms_item import (
+    FetchAgentArtifactsRequestPlatformsItem,
+)
 from .gateway_ticket import GatewayTicket
 from .get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
 from .get_custom_image_build_scan_severity import GetCustomImageBuildScanSeverity
@@ -965,6 +973,10 @@ __all__ = (
     "AddProjectMemberRequest",
     "AddProjectMemberRequestRole",
     "AgentACPSpec",
+    "AgentArtifact",
+    "AgentArtifactPlatform",
+    "AgentArtifactSource",
+    "AgentArtifactStatus",
     "AgentBinaryPackage",
     "AgentDefinition",
     "AgentDefinitionKind",
@@ -1154,6 +1166,8 @@ __all__ = (
     "ErrorCode",
     "ExportLlmUsageReportGroupBy",
     "ExportUsageReportGroupBy",
+    "FetchAgentArtifactsRequest",
+    "FetchAgentArtifactsRequestPlatformsItem",
     "GatewayTicket",
     "GetCustomImageBuildScanLayer",
     "GetCustomImageBuildScanSeverity",

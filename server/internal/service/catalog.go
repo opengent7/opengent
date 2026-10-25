@@ -30,6 +30,9 @@ type CatalogService struct {
 	clock clock.Clock
 	// onRuntimePublished 在 Runtime 版本发布（提交后）调用：为自动重建的自定义镜像排队构建（CI5）。
 	onRuntimePublished func(ctx context.Context, rv sqlc.RuntimeVersion)
+	// artifactObjects 与 enqueueArtifacts 是 Agent 制品的对象存储与"立即拉取"（SetArtifactStorage；未配置对象存储时为 nil）。
+	artifactObjects  ArtifactObjects
+	enqueueArtifacts func(context.Context) error
 }
 
 // SetRuntimePublishedHook 设置 Runtime 版本发布后的回调（失败只影响自动重建，由调用方记录）。
@@ -104,10 +107,11 @@ func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUp
 	return out, err
 }
 
-// AgentVersionView 是 Agent 版本及其所属 Agent 的 key。
+// AgentVersionView 是 Agent 版本及其所属 Agent 的 key 与制品（PRD §9.3）。
 type AgentVersionView struct {
 	sqlc.AgentVersion
-	AgentKey string
+	AgentKey  string
+	Artifacts []sqlc.AgentArtifact
 }
 
 // ListAgentVersions 返回 Agent 的版本。
@@ -120,9 +124,17 @@ func (s *CatalogService) ListAgentVersions(ctx context.Context, ref string) ([]A
 	if err != nil {
 		return nil, fmt.Errorf("list versions of %s: %w", a.Key, err)
 	}
+	artifacts, err := s.store.Queries().ListAgentArtifactsByAgent(ctx, a.ID)
+	if err != nil {
+		return nil, fmt.Errorf("list artifacts of %s: %w", a.Key, err)
+	}
+	byVersion := map[string][]sqlc.AgentArtifact{}
+	for _, it := range artifacts {
+		byVersion[it.AgentVersionID] = append(byVersion[it.AgentVersionID], it)
+	}
 	out := make([]AgentVersionView, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, AgentVersionView{AgentVersion: r, AgentKey: a.Key})
+		out = append(out, AgentVersionView{AgentVersion: r, AgentKey: a.Key, Artifacts: byVersion[r.ID]})
 	}
 	return out, nil
 }
@@ -264,7 +276,11 @@ func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version st
 		if err != nil {
 			return err
 		}
-		out = &AgentVersionView{AgentVersion: updated, AgentKey: a.Key}
+		artifacts, err := q.ListAgentArtifacts(ctx, v.ID)
+		if err != nil {
+			return err
+		}
+		out = &AgentVersionView{AgentVersion: updated, AgentKey: a.Key, Artifacts: artifacts}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: in.Op + "AgentVersion", ResourceType: "agent_version", ResourceID: v.ID,
 			Params: map[string]any{"agent": a.Key, "version": version, "from": v.Status, "to": next, "channel": in.Channel, "reason": reason},

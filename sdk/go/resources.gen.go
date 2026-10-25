@@ -254,6 +254,18 @@ func (r *AgentsResource) DeprecateVersion(ctx context.Context, agent string, ver
 	return resp.JSON200, nil
 }
 
+// FetchArtifacts 调用 fetchAgentArtifacts（POST /agents/{agent}/versions/{version}:fetch）。
+func (r *AgentsResource) FetchArtifacts(ctx context.Context, agent string, version string, body gen.FetchAgentArtifactsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentVersion, error) {
+	resp, err := r.c.raw.FetchAgentArtifactsWithResponse(ctx, agent, version, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON202, nil
+}
+
 // Get 调用 getAgent（GET /agents/{agent}）。
 func (r *AgentsResource) Get(ctx context.Context, agent string, reqEditors ...gen.RequestEditorFn) (*gen.AgentDefinition, error) {
 	resp, err := r.c.raw.GetAgentWithResponse(ctx, agent, reqEditors...)
@@ -4469,6 +4481,7 @@ var operationTable = map[string]struct {
 	"exportLlmUsageReport":                     {"GET", "/usage/llm/report/export", false},
 	"exportTenantData":                         {"GET", "/tenants/{tenant}/export", false},
 	"exportUsageReport":                        {"GET", "/usage/report/export", false},
+	"fetchAgentArtifacts":                      {"POST", "/agents/{agent}/versions/{version}:fetch", true},
 	"getAgent":                                 {"GET", "/agents/{agent}", false},
 	"getAgentPlugin":                           {"GET", "/agent-plugins/{plugin}", false},
 	"getAgentPluginEgress":                     {"GET", "/agent-plugins/{plugin}/egress", false},
@@ -4719,6 +4732,7 @@ var operationTable = map[string]struct {
 	"updateTenantDomain":                       {"PATCH", "/tenant-domains/{id}", true},
 	"updateTenantMember":                       {"PATCH", "/tenants/{tenant}/members/{user}", true},
 	"upgradeInstance":                          {"POST", "/instances/{instance}:upgrade", true},
+	"uploadAgentArtifact":                      {"PUT", "/agents/{agent}/versions/{version}/artifacts/{platform}", true},
 	"verifyAgentVersion":                       {"POST", "/agents/{agent}/versions/{version}:verify", true},
 	"verifyOIDCEmail":                          {"POST", "/auth/oidc:verify", false},
 	"verifyRuntime":                            {"POST", "/runtimes/{runtime_version}:verify", true},

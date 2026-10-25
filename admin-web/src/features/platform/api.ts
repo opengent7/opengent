@@ -1,4 +1,4 @@
-import { collect, type components } from "@opengent/sdk";
+import { collect, type components, OpenGentApiError } from "@opengent/sdk";
 import { keepPreviousData, queryOptions, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
@@ -125,11 +125,47 @@ export const verificationUsersQuery = () =>
 export const agentsQuery = () =>
   queryOptions({ queryKey: catalogKeys.agents(), queryFn: () => api.agents.list() });
 
+type AgentVersion = components["schemas"]["AgentVersion"];
+
+/** 有制品在等待或正在拉取时每 5 秒刷新一次版本列表（拉取在后台任务中进行）。 */
+export function artifactsInProgress(items: AgentVersion[] | undefined): boolean {
+  return (items ?? []).some((v) =>
+    (v.artifacts ?? []).some((a) => a.status === "pending" || a.status === "fetching"),
+  );
+}
+
 export const agentVersionsQuery = (agent: string) =>
   queryOptions({
     queryKey: catalogKeys.versions(agent),
     queryFn: () => api.agents.listVersions({ path: { agent } }),
+    refetchInterval: (query) =>
+      artifactsInProgress(query.state.data?.items as AgentVersion[] | undefined) ? 5_000 : false,
   });
+
+/**
+ * 上传制品：tar.gz 以 application/gzip 原样发送（SDK 的资源方法只发 JSON，这里用底层 openapi-fetch 客户端，认证照常注入）。
+ */
+export async function uploadAgentArtifact(
+  agent: string,
+  version: string,
+  platform: components["schemas"]["AgentArtifact"]["platform"],
+  file: File,
+): Promise<components["schemas"]["AgentArtifact"]> {
+  const { data, error, response } = await (
+    api.raw.PUT as unknown as (
+      p: string,
+      init: Record<string, unknown>,
+    ) => Promise<{ data?: unknown; error?: unknown; response: Response }>
+  )("/agents/{agent}/versions/{version}/artifacts/{platform}", {
+    params: { path: { agent, version, platform } },
+    body: file,
+    bodySerializer: (b: unknown) => b,
+    headers: { "Content-Type": "application/gzip" },
+  });
+  if (error !== undefined || !response.ok)
+    throw await OpenGentApiError.fromResponse(response, error);
+  return data as components["schemas"]["AgentArtifact"];
+}
 
 export const systemSettingsQuery = () =>
   queryOptions({

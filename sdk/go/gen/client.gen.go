@@ -36,6 +36,66 @@ func (e AddProjectMemberRequestRole) Valid() bool {
 	}
 }
 
+// Defines values for AgentArtifactPlatform.
+const (
+	AgentArtifactPlatformLinuxArm64 AgentArtifactPlatform = "linux-arm64"
+	AgentArtifactPlatformLinuxX64   AgentArtifactPlatform = "linux-x64"
+)
+
+// Valid indicates whether the value is a known member of the AgentArtifactPlatform enum.
+func (e AgentArtifactPlatform) Valid() bool {
+	switch e {
+	case AgentArtifactPlatformLinuxArm64:
+		return true
+	case AgentArtifactPlatformLinuxX64:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentArtifactSource.
+const (
+	AgentArtifactSourceFetch  AgentArtifactSource = "fetch"
+	AgentArtifactSourceUpload AgentArtifactSource = "upload"
+)
+
+// Valid indicates whether the value is a known member of the AgentArtifactSource enum.
+func (e AgentArtifactSource) Valid() bool {
+	switch e {
+	case AgentArtifactSourceFetch:
+		return true
+	case AgentArtifactSourceUpload:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentArtifactStatus.
+const (
+	AgentArtifactStatusFailed   AgentArtifactStatus = "failed"
+	AgentArtifactStatusFetching AgentArtifactStatus = "fetching"
+	AgentArtifactStatusPending  AgentArtifactStatus = "pending"
+	AgentArtifactStatusReady    AgentArtifactStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the AgentArtifactStatus enum.
+func (e AgentArtifactStatus) Valid() bool {
+	switch e {
+	case AgentArtifactStatusFailed:
+		return true
+	case AgentArtifactStatusFetching:
+		return true
+	case AgentArtifactStatusPending:
+		return true
+	case AgentArtifactStatusReady:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentDefinitionKind.
 const (
 	AgentDefinitionKindAcp     AgentDefinitionKind = "acp"
@@ -1587,6 +1647,24 @@ func (e EgressTranslationLossCode) Valid() bool {
 	case WildcardIncludesApex:
 		return true
 	case WildcardUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FetchAgentArtifactsRequestPlatforms.
+const (
+	FetchAgentArtifactsRequestPlatformsLinuxArm64 FetchAgentArtifactsRequestPlatforms = "linux-arm64"
+	FetchAgentArtifactsRequestPlatformsLinuxX64   FetchAgentArtifactsRequestPlatforms = "linux-x64"
+)
+
+// Valid indicates whether the value is a known member of the FetchAgentArtifactsRequestPlatforms enum.
+func (e FetchAgentArtifactsRequestPlatforms) Valid() bool {
+	switch e {
+	case FetchAgentArtifactsRequestPlatformsLinuxArm64:
+		return true
+	case FetchAgentArtifactsRequestPlatformsLinuxX64:
 		return true
 	default:
 		return false
@@ -4580,16 +4658,16 @@ func (e OperationType) Valid() bool {
 
 // Defines values for PackageSourceType.
 const (
-	Git    PackageSourceType = "git"
-	Upload PackageSourceType = "upload"
+	PackageSourceTypeGit    PackageSourceType = "git"
+	PackageSourceTypeUpload PackageSourceType = "upload"
 )
 
 // Valid indicates whether the value is a known member of the PackageSourceType enum.
 func (e PackageSourceType) Valid() bool {
 	switch e {
-	case Git:
+	case PackageSourceTypeGit:
 		return true
-	case Upload:
+	case PackageSourceTypeUpload:
 		return true
 	default:
 		return false
@@ -8058,6 +8136,32 @@ type AgentACPSpec struct {
 	Wrapper string `json:"wrapper"`
 }
 
+// AgentArtifact Agent 版本在一个平台上的制品（tar.gz，按 SHA-256 内容寻址存放在对象存储）。
+type AgentArtifact struct {
+	// Error 最近一次拉取失败的原因
+	Error    string                `json:"error"`
+	Platform AgentArtifactPlatform `json:"platform"`
+	ReadyAt  *time.Time            `json:"ready_at,omitempty"`
+
+	// Sha256 整个 tar.gz 的 SHA-256；未就绪时为空
+	Sha256    string              `json:"sha256"`
+	SizeBytes int64               `json:"size_bytes"`
+	Source    AgentArtifactSource `json:"source"`
+
+	// Status pending 等待拉取，fetching 正在拉取，ready 可用，failed 重试 3 次后仍失败（见 error）
+	Status    AgentArtifactStatus `json:"status"`
+	UpdatedAt time.Time           `json:"updated_at"`
+}
+
+// AgentArtifactPlatform defines model for AgentArtifact.Platform.
+type AgentArtifactPlatform string
+
+// AgentArtifactSource defines model for AgentArtifact.Source.
+type AgentArtifactSource string
+
+// AgentArtifactStatus pending 等待拉取，fetching 正在拉取，ready 可用，failed 重试 3 次后仍失败（见 error）
+type AgentArtifactStatus string
+
 // AgentBinaryPackage defines model for AgentBinaryPackage.
 type AgentBinaryPackage struct {
 	// Command 解压后可执行文件的相对路径
@@ -8170,7 +8274,10 @@ type AgentPluginVersionList struct {
 
 // AgentVersion defines model for AgentVersion.
 type AgentVersion struct {
-	AgentKey      string               `json:"agent_key"`
+	AgentKey string `json:"agent_key"`
+
+	// Artifacts 制品（Agent Package，需求文档 §9.3），每个平台一项；没有拉取或上传过的平台不出现。ACP Agent 使用 `packages`，没有制品。
+	Artifacts     *[]AgentArtifact     `json:"artifacts,omitempty"`
 	BlockedReason string               `json:"blocked_reason"`
 	Channel       *AgentVersionChannel `json:"channel,omitempty"`
 
@@ -9696,6 +9803,18 @@ type ErrorBody struct {
 		RequestId *string                 `json:"request_id,omitempty"`
 	} `json:"error"`
 }
+
+// FetchAgentArtifactsRequest defines model for FetchAgentArtifactsRequest.
+type FetchAgentArtifactsRequest struct {
+	// Force 已就绪或正在拉取的平台也重新拉取
+	Force *bool `json:"force,omitempty"`
+
+	// Platforms 要拉取的平台，省略时为全部平台
+	Platforms *[]FetchAgentArtifactsRequestPlatforms `json:"platforms,omitempty"`
+}
+
+// FetchAgentArtifactsRequestPlatforms defines model for FetchAgentArtifactsRequest.Platforms.
+type FetchAgentArtifactsRequestPlatforms string
 
 // GatewayTicket defines model for GatewayTicket.
 type GatewayTicket struct {
@@ -15051,6 +15170,12 @@ type CreateAgentVersionParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UploadAgentArtifactParams defines parameters for UploadAgentArtifact.
+type UploadAgentArtifactParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // BlockAgentVersionParams defines parameters for BlockAgentVersion.
 type BlockAgentVersionParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -15059,6 +15184,12 @@ type BlockAgentVersionParams struct {
 
 // DeprecateAgentVersionParams defines parameters for DeprecateAgentVersion.
 type DeprecateAgentVersionParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// FetchAgentArtifactsParams defines parameters for FetchAgentArtifacts.
+type FetchAgentArtifactsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -17786,6 +17917,9 @@ type CreateAgentVersionJSONRequestBody = CreateAgentVersionRequest
 // BlockAgentVersionJSONRequestBody defines body for BlockAgentVersion for application/json ContentType.
 type BlockAgentVersionJSONRequestBody = BlockRequest
 
+// FetchAgentArtifactsJSONRequestBody defines body for FetchAgentArtifacts for application/json ContentType.
+type FetchAgentArtifactsJSONRequestBody = FetchAgentArtifactsRequest
+
 // PublishAgentVersionJSONRequestBody defines body for PublishAgentVersion for application/json ContentType.
 type PublishAgentVersionJSONRequestBody = PublishAgentVersionRequest
 
@@ -18439,6 +18573,20 @@ type ClientInterface interface {
 	// Corresponds with POST /agents/{agent}/versions (the `CreateAgentVersion` operationId).
 	CreateAgentVersion(ctx context.Context, agent string, params *CreateAgentVersionParams, body CreateAgentVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// UploadAgentArtifactWithBody 上传制品
+	//
+	// 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+	// （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+	// `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+	// 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+	// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+	// `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+	UploadAgentArtifactWithBody(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// BlockAgentVersionWithBody 拉黑版本
 	//
 	// 超级管理员，必须填写原因；拉黑对所有租户强制生效（需求文档 §9.5）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
@@ -18463,6 +18611,32 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /agents/{agent}/versions/{version}:deprecate (the `DeprecateAgentVersion` operationId).
 	DeprecateAgentVersion(ctx context.Context, agent string, version string, params *DeprecateAgentVersionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FetchAgentArtifactsWithBody 拉取制品
+	//
+	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	FetchAgentArtifactsWithBody(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FetchAgentArtifacts 拉取制品
+	//
+	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	FetchAgentArtifacts(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PublishAgentVersionWithBody 发布到通道
 	//
@@ -23585,6 +23759,30 @@ func (c *Client) CreateAgentVersion(ctx context.Context, agent string, params *C
 	return c.Client.Do(req)
 }
 
+// UploadAgentArtifactWithBody 上传制品
+//
+// 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+// （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+// `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+// 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+// `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+func (c *Client) UploadAgentArtifactWithBody(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUploadAgentArtifactRequestWithBody(c.Server, agent, version, platform, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // BlockAgentVersionWithBody 拉黑版本
 //
 // 超级管理员，必须填写原因；拉黑对所有租户强制生效（需求文档 §9.5）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
@@ -23630,6 +23828,52 @@ func (c *Client) BlockAgentVersion(ctx context.Context, agent string, version st
 // Corresponds with POST /agents/{agent}/versions/{version}:deprecate (the `DeprecateAgentVersion` operationId).
 func (c *Client) DeprecateAgentVersion(ctx context.Context, agent string, version string, params *DeprecateAgentVersionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeprecateAgentVersionRequest(c.Server, agent, version, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FetchAgentArtifactsWithBody 拉取制品
+//
+// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+func (c *Client) FetchAgentArtifactsWithBody(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFetchAgentArtifactsRequestWithBody(c.Server, agent, version, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FetchAgentArtifacts 拉取制品
+//
+// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+func (c *Client) FetchAgentArtifacts(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFetchAgentArtifactsRequest(c.Server, agent, version, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -33790,6 +34034,71 @@ func NewCreateAgentVersionRequestWithBody(server string, agent string, params *C
 	return req, nil
 }
 
+// NewUploadAgentArtifactRequestWithBody constructs an http.Request for the UploadAgentArtifact method, with any body, and a specified content type
+func NewUploadAgentArtifactRequestWithBody(server string, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "platform", platform, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agents/%s/versions/%s/artifacts/%s", pathParam0, pathParam1, pathParam2)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewBlockAgentVersionRequest calls the generic BlockAgentVersion builder with application/json body
 func NewBlockAgentVersionRequest(server string, agent string, version string, params *BlockAgentVersionParams, body BlockAgentVersionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -33896,6 +34205,75 @@ func NewDeprecateAgentVersionRequest(server string, agent string, version string
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewFetchAgentArtifactsRequest calls the generic FetchAgentArtifacts builder with application/json body
+func NewFetchAgentArtifactsRequest(server string, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewFetchAgentArtifactsRequestWithBody(server, agent, version, params, "application/json", bodyReader)
+}
+
+// NewFetchAgentArtifactsRequestWithBody constructs an http.Request for the FetchAgentArtifacts method, with any body, and a specified content type
+func NewFetchAgentArtifactsRequestWithBody(server string, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agents/%s/versions/%s:fetch", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -55259,6 +55637,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /agents/{agent}/versions (the `CreateAgentVersion` operationId).
 	CreateAgentVersionWithResponse(ctx context.Context, agent string, params *CreateAgentVersionParams, body CreateAgentVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentVersionResp, error)
 
+	// UploadAgentArtifactWithBodyWithResponse 上传制品
+	//
+	// 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+	// （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+	// `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+	// 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+	// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+	// `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+	UploadAgentArtifactWithBodyWithResponse(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UploadAgentArtifactResp, error)
+
 	// BlockAgentVersionWithBodyWithResponse 拉黑版本
 	//
 	// 超级管理员，必须填写原因；拉黑对所有租户强制生效（需求文档 §9.5）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
@@ -55285,6 +55677,32 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /agents/{agent}/versions/{version}:deprecate (the `DeprecateAgentVersion` operationId).
 	DeprecateAgentVersionWithResponse(ctx context.Context, agent string, version string, params *DeprecateAgentVersionParams, reqEditors ...RequestEditorFn) (*DeprecateAgentVersionResp, error)
+
+	// FetchAgentArtifactsWithBodyWithResponse 拉取制品
+	//
+	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	FetchAgentArtifactsWithBodyWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error)
+
+	// FetchAgentArtifactsWithResponse 拉取制品
+	//
+	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+	// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	FetchAgentArtifactsWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error)
 
 	// PublishAgentVersionWithBodyWithResponse 发布到通道
 	//
@@ -61437,6 +61855,96 @@ func (r CreateAgentVersionResp) ContentType() string {
 	return ""
 }
 
+type UploadAgentArtifactResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentArtifact
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON200() *AgentArtifact {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON413() *Error {
+	return r.JSON413
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r UploadAgentArtifactResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r UploadAgentArtifactResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UploadAgentArtifactResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UploadAgentArtifactResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UploadAgentArtifactResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type BlockAgentVersionResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -61583,6 +62091,89 @@ func (r DeprecateAgentVersionResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r DeprecateAgentVersionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FetchAgentArtifactsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *AgentVersion
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON202() *AgentVersion {
+	return r.JSON202
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r FetchAgentArtifactsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r FetchAgentArtifactsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FetchAgentArtifactsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FetchAgentArtifactsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FetchAgentArtifactsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -85043,6 +85634,26 @@ func (c *ClientWithResponses) CreateAgentVersionWithResponse(ctx context.Context
 	return ParseCreateAgentVersionResp(rsp)
 }
 
+// UploadAgentArtifactWithBodyWithResponse 上传制品
+//
+// 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+// （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+// `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+// 设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+// `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+// `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+func (c *ClientWithResponses) UploadAgentArtifactWithBodyWithResponse(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UploadAgentArtifactResp, error) {
+	rsp, err := c.UploadAgentArtifactWithBody(ctx, agent, version, platform, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUploadAgentArtifactResp(rsp)
+}
+
 // BlockAgentVersionWithBodyWithResponse 拉黑版本
 //
 // 超级管理员，必须填写原因；拉黑对所有租户强制生效（需求文档 §9.5）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
@@ -85086,6 +85697,44 @@ func (c *ClientWithResponses) DeprecateAgentVersionWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseDeprecateAgentVersionResp(rsp)
+}
+
+// FetchAgentArtifactsWithBodyWithResponse 拉取制品
+//
+// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+func (c *ClientWithResponses) FetchAgentArtifactsWithBodyWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error) {
+	rsp, err := c.FetchAgentArtifactsWithBody(ctx, agent, version, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFetchAgentArtifactsResp(rsp)
+}
+
+// FetchAgentArtifactsWithResponse 拉取制品
+//
+// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+// 其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+// `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+func (c *ClientWithResponses) FetchAgentArtifactsWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error) {
+	rsp, err := c.FetchAgentArtifacts(ctx, agent, version, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFetchAgentArtifactsResp(rsp)
 }
 
 // PublishAgentVersionWithBodyWithResponse 发布到通道
@@ -93774,6 +94423,81 @@ func ParseCreateAgentVersionResp(rsp *http.Response) (*CreateAgentVersionResp, e
 	return response, nil
 }
 
+// ParseUploadAgentArtifactResp parses an HTTP response from a UploadAgentArtifactWithResponse call
+func ParseUploadAgentArtifactResp(rsp *http.Response) (*UploadAgentArtifactResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UploadAgentArtifactResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentArtifact
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseBlockAgentVersionResp parses an HTTP response from a BlockAgentVersionWithResponse call
 func ParseBlockAgentVersionResp(rsp *http.Response) (*BlockAgentVersionResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -93890,6 +94614,74 @@ func ParseDeprecateAgentVersionResp(rsp *http.Response) (*DeprecateAgentVersionR
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFetchAgentArtifactsResp parses an HTTP response from a FetchAgentArtifactsWithResponse call
+func ParseFetchAgentArtifactsResp(rsp *http.Response) (*FetchAgentArtifactsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FetchAgentArtifactsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest AgentVersion
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

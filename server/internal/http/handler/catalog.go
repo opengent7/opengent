@@ -330,7 +330,61 @@ func agentVersionDTO(v service.AgentVersionView) (gen.AgentVersion, error) {
 	if v.ReleasedAt.Valid {
 		out.ReleasedAt = &v.ReleasedAt.Time
 	}
+	if len(v.Artifacts) > 0 {
+		items := make([]gen.AgentArtifact, 0, len(v.Artifacts))
+		for _, it := range v.Artifacts {
+			items = append(items, agentArtifactDTO(it))
+		}
+		out.Artifacts = &items
+	}
 	return out, nil
+}
+
+func agentArtifactDTO(a sqlc.AgentArtifact) gen.AgentArtifact {
+	out := gen.AgentArtifact{
+		Platform: gen.AgentArtifactPlatform(a.Platform), Status: gen.AgentArtifactStatus(a.Status), Source: gen.AgentArtifactSource(a.Source),
+		Sha256: a.Sha256, SizeBytes: a.SizeBytes, Error: a.Error, UpdatedAt: a.UpdatedAt.Time.UTC(),
+	}
+	if a.ReadyAt.Valid {
+		t := a.ReadyAt.Time.UTC()
+		out.ReadyAt = &t
+	}
+	return out
+}
+
+// FetchAgentArtifacts 拉取制品（需求文档 §9.3）。
+func (a *API) FetchAgentArtifacts(ctx context.Context, req gen.FetchAgentArtifactsRequestObject) (gen.FetchAgentArtifactsResponseObject, error) {
+	var platforms []string
+	force := false
+	if req.Body != nil {
+		if req.Body.Platforms != nil {
+			for _, p := range *req.Body.Platforms {
+				platforms = append(platforms, string(p))
+			}
+		}
+		force = deref(req.Body.Force)
+	}
+	v, err := a.Catalog.FetchAgentArtifacts(ctx, req.Agent, req.Version, platforms, force)
+	if err != nil {
+		return nil, err
+	}
+	dto, err := agentVersionDTO(*v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.FetchAgentArtifacts202JSONResponse(dto), nil
+}
+
+// UploadAgentArtifact 上传制品（需求文档 §9.3"内网环境支持手动上传"）。
+func (a *API) UploadAgentArtifact(ctx context.Context, req gen.UploadAgentArtifactRequestObject) (gen.UploadAgentArtifactResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	art, err := a.Catalog.UploadAgentArtifact(ctx, req.Agent, req.Version, req.Platform, req.Body)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UploadAgentArtifact200JSONResponse(agentArtifactDTO(*art)), nil
 }
 
 func runtimeDTO(r service.RuntimeVersionView) (gen.RuntimeVersion, error) {

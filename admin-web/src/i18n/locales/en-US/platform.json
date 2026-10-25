@@ -143,6 +143,32 @@
         "sha256": "sha256 must be 64 lowercase hex characters",
         "command": "The command path must be relative to the archive"
       }
+    },
+    "artifacts": {
+      "title": "Packages",
+      "none": "Not fetched",
+      "fetch": "Fetch packages",
+      "refetch": "Fetch all packages again",
+      "upload": "Upload package…",
+      "fetched": "Started fetching packages for {version}",
+      "uploaded": "Uploaded the {platform} package for {version}",
+      "statuses": {
+        "pending": "Queued",
+        "fetching": "Fetching",
+        "ready": "Ready",
+        "failed": "Failed"
+      },
+      "sources": {
+        "fetch": "fetched",
+        "upload": "uploaded"
+      },
+      "uploadTitle": "Upload a package for {name} {version}",
+      "uploadDescription": "For offline environments, or agents without an npm source (such as Cursor). An existing package for the same platform is replaced.",
+      "platform": "Platform",
+      "chooseFile": "Choose a package file",
+      "fileHelp": "A tar.gz of at most 1 GiB, with an opengent-package.json manifest at the root (agent, version and platform matching this version) and an executable entry file.",
+      "tooBig": "The package must not exceed 1 GiB",
+      "uploadAction": "Upload"
     }
   },
   "runtimes": {

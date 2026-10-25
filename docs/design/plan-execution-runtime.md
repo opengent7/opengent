@@ -1,7 +1,7 @@
 # OpenGent 实施设计：执行层与 Runtime
 
 > 状态：进行中
-> 最后核对：2026-10-25（基线提交 a9a48d58；按代码核对：第 1、3、4 节已实现，现状见 `docs/runtime/arch-provider.md`、`arch-k8s.md`、`arch-platform.md`；第 5 节已被 M4 的实现取代（D-065，`docs/runtime/ops-ssh-target.md`）；第 6 节的 Agent Package 分发（第 1–3 步）未实现，Agent CLI 仍预装在 Runtime 镜像中）。此前 2026-10-17（基线提交 a606755；第 3 节补充 K1 的渲染实现与加固）
+> 最后核对：2026-10-25（基线提交 a9a48d58；按代码核对：第 1、3、4 节已实现，现状见 `docs/runtime/arch-provider.md`、`arch-k8s.md`、`arch-platform.md`；第 5 节已被 M4 的实现取代（D-065，`docs/runtime/ops-ssh-target.md`）；第 6 节的 Agent Package 分发（第 1–3 步）按 6.1 的设计实施中，平台开关默认仍使用 Runtime 镜像预装的 CLI）。此前 2026-10-17（基线提交 a606755；第 3 节补充 K1 的渲染实现与加固）
 > 关联代码：server/proto/、server/cmd/、server/internal/tunnel/、server/internal/lifecycle/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
@@ -133,7 +133,7 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 
 ## 6. 实例内安装流程（原 PRD §9.7）
 
-> 2026-10-25：第 1–3 步的 Agent Package 下载与安装未实现，Agent CLI 预装在 Runtime 镜像中，Agent 目录只记录版本（`docs/runtime/arch-platform.md`"当前范围与限制"）；其余步骤已由 og-init 与 Runtime Agent 实现。
+> 2026-10-25：第 1–3 步的 Agent Package 分发按 6.1 的设计实施（平台开关默认 `image`，即沿用 Runtime 镜像预装的 CLI），其余步骤已由 og-init 与 Runtime Agent 实现。
 
 0. `og-init` 以 `agent` 身份创建 `/home/agent/.t3` 等目录（容器无 `CAP_DAC_OVERRIDE`，root 不能代为创建），再以各自用户启动 Runtime Agent。
 1. 实例启动，Runtime Agent 从控制面获取期望的 Agent 列表与版本。
@@ -145,6 +145,50 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 7. 平台模式检查：确认包装脚本拦截订阅登录子命令，清理残留的订阅凭据文件（6.5）。
 8. 启动 T3 Runtime。
 9. 健康检查（环境描述符可访问、Provider 状态正常）通过后，上报 `Running` 与实际版本。
+
+### 6.1 Agent Package 分发（PRD §9.3、§9.7，2026-10-25 设计）
+
+目标是 Agent CLI 版本与 Runtime 镜像解耦，同时保留镜像预装的 CLI 作为回退。只针对内置 Agent（`kind=builtin`：Claude Code、Codex 等）；ACP Agent 仍按 M6 A2 的固定制品由 og-init 安装（`arch-platform.md`"经审核的 ACP Agent"）。待确认事项见 `用户待确认下.md` 第 243–252 项。
+
+**开关。** 平台设置"Agent CLI 来源" `cli_source`：`image`（默认，沿用镜像预装的 CLI，Agent 目录只记录版本）或 `package`（实例启动、唤醒、重启时按解析出的版本挂载制品）。真实测试机验收通过前默认保持 `image`。另一个开关 `auto_fetch_on_publish`（默认关）：发布版本时如果还没有就绪的制品，自动拉取。两者都只有平台级，修改写审计。
+
+**制品格式。** 每个 Agent × 版本 × 平台（`linux-x64`、`linux-arm64`）一个 tar.gz：
+
+- `node_modules/<包名>/…`：主包、按 `os` / `cpu` / `libc`（glibc）匹配本平台的 `optionalDependencies`，以及 `dependencies`（扁平放置，同名不同版本时拉取失败，改用手动上传）。不执行任何安装脚本。
+- `opengent-package.json`：`format`（1）、`agent`、`version`、`platform`、`entry`、来源包列表（名称、版本、integrity）。
+- `opengent-entry`：指向入口的相对符号链接，入口权限 0755。入口取 Agent 定义 `source.entry` 模板（`{platform}` 替换为平台名；Claude Code 指向平台包中的原生二进制，因为它的 postinstall 不执行），没有模板时取主包 `bin` 中与 `executable` 同名的命令。
+- 打包是确定的（固定修改时间、属主 0、按来源顺序），SHA-256 针对整个 tar.gz。对象存储键为 `platform/agent-artifacts/sha256/<hex>.tar.gz`（内容寻址，已存在时不重复上传）。
+- 记录在 `agent_artifacts`：平台级资源，与 `agent_versions` 一样没有租户列、不启用 RLS，只有超级管理员能写。字段：平台、状态（`pending` / `fetching` / `ready` / `failed`）、来源（`fetch` / `upload`）、SHA-256、大小、入口、错误。版本接口在 `artifacts` 中返回它们。
+
+**拉取制品。** 超级管理员调用 `POST /agents/{agent}/versions/{version}:fetch`（可选 `platforms`，默认两种；`force` 重新拉取已就绪的平台）。接口把这些平台置为 `pending`，并立即放入 River 任务 `agent_artifact_sweep`；另有每分钟一次的周期任务兜底。任务领取时加 30 分钟租约，失败重试 3 次后置为 `failed`。
+
+- 拉取在控制面进程内完成，不需要 npm 或容器：按 `agents.npm_registry` 读取版本元数据（可以配置私有源或国内镜像，§9.3），下载每个 tarball 并校验 `dist.integrity`（sha512），边读边改写为制品 tar，不落地中间目录；计算 SHA-256 后上传对象存储。
+- 只支持 npm 来源的内置 Agent（Claude Code、Codex、OpenCode）。Cursor 是安装脚本来源，离线环境同样不能拉取，两者都用手动上传：`PUT /agents/{agent}/versions/{version}/artifacts/{platform}`，`application/gzip`，上限 1 GiB。控制面检查格式后才保存：清单中的 Agent、版本、平台必须与路径一致，入口存在且是普通文件；不能有绝对路径、`..`、越出目录的链接、硬链接或设备文件。
+- 拉黑的版本不能拉取或上传；对象存储未配置时返回 `UNAVAILABLE`。拉取、上传与开关修改写审计；任务结束时写一条系统审计（成功或失败）。
+
+**版本解析。** 控制面在实例启动、唤醒、重启时解析，规则集中在 `domain`。前提是开关为 `package`，并且实例的 Runtime 版本在 `features` 中声明了 `agent-packages`（镜像带有新的包装脚本）；旧镜像一律使用镜像 CLI。对每个有包装脚本的内置 Agent（目前是 Claude Code 与 Codex）：
+
+1. 租户固定的版本（`tenant_agents.pinned_version_id`；`package` 模式下内置 Agent 也可以固定）。固定的版本被拉黑后，退回下一步的通道推荐版本（§9.5"拉黑后强制升级到推荐版本"）。
+2. 否则取租户默认通道（`tenant_agents.channel`，默认 `stable`，可选 `beta`）上最新发布的版本。
+3. 成员为自己的实例选择版本（§9.5"策略允许时"）本轮不做。
+4. 兼容性：版本的 `compatible_runtime` 与 Runtime 的 `agent_constraints[<agent>]` 都必须满足（semver 约束，忽略 `rt-` 前缀；空表示不限制；无法解析的约束视为不满足）。
+5. 版本必须有本实例平台的 `ready` 制品。
+
+任一条件不满足时，该 Agent 使用镜像 CLI，并发出 `instance.warning`（`code=agent_package_unavailable`，`reason` 为 `no_version` / `incompatible` / `not_fetched` / `download_failed`）。
+
+**下发与安装。**
+
+- **Docker（节点缓存）：** `EnsureInstance` 增加 `agent_packages`，每项包括 Agent、版本、各平台的 SHA-256、大小和预签名 GET 地址（有效期为 `objectstore.presign_ttl`）。Node Agent 在 `<state-dir>/agent-packages/<sha256>/` 维护只读缓存，步骤是：经宿主机网络下载（不经实例的出站代理）→ 校验 SHA-256 → 安全解压到临时目录 → 校验清单 → 原子改名。同一个 SHA-256 并发时只下载一次。Ensure 最多等 3 分钟；超时后下载在后台继续，本次不挂载，下次启动生效。制品以只读 bind 挂载到 `/opt/opengent/agents/{agent}/{version}`。挂载列表计入容器规格摘要，版本变化时在下次启动重建容器（卷保留）。缓存每小时检查一次，删除没有容器引用且 7 天未使用的目录。
+- **SSH 节点：** 共用同一个缓存，以 systemd `BindReadOnlyPaths=` 挂进实例（阶段 3）。
+- **K8s / 沙箱平台：** 节点缓存（hostPath / 共享 PVC，PRD §8.3 为 P1）与每实例下载本轮不做。驱动声明不支持，这些实例使用镜像 CLI，只记日志。
+- **Runtime Agent：** `ConfigRequest` 增加 `agent_packages`（Agent、版本、SHA-256）。Runtime Agent 检查 `/opt/opengent/agents/{agent}/{version}/opengent-package.json` 与期望一致、入口可执行后，在 T3 进程环境中设置 `OPENGENT_AGENT_HOME_<KEY>`（如 `OPENGENT_AGENT_HOME_CLAUDE_CODE`）。检查结果在配置响应与 `GET /v1/status` 的 `agent_packages` 中报告（`ready` / `missing`）；`missing` 时控制面发出 `reason=download_failed` 的警告。
+- **包装脚本：** `/opt/opengent/bin/claude`、`codex` 在 `OPENGENT_AGENT_HOME_<KEY>/opengent-entry` 可执行时执行它，否则执行镜像中的 CLI。拦截订阅登录不变（R8）。PATH 不变：og-init 已经让 `/opt/opengent/bin` 排在最前。
+
+**失败行为。** 没有版本、不兼容、未拉取、下载或校验失败、超时、目标不支持，都不阻止启动：该 Agent 使用镜像 CLI 并告警（目标不支持时只记日志）。镜像中也没有这个 CLI 时，T3 中该 Provider 不可用，与现在相同。
+
+**快照与出站。** 制品只读挂载在 `/opt/opengent/agents`，不在持久卷中，快照自然不包含它；重建或恢复后按当时解析的版本重新挂载。下载由 Node Agent 在宿主机侧完成，不经实例出站代理，也不需要实例的出站规则。预签名地址只经节点 mTLS 隧道发给承载该实例的节点，单对象、短时效。
+
+**后续。** 成员选择版本、租户级开关、K8s 与沙箱平台的制品、自动发现（§9.3）、`when-idle` 升级策略、对象存储中旧制品的回收。
 
 ## 7. 关键时序（原 PRD 附录 A）
 

@@ -143,6 +143,32 @@
         "sha256": "sha256 必须是 64 位小写十六进制",
         "command": "命令路径必须是压缩包内的相对路径"
       }
+    },
+    "artifacts": {
+      "title": "制品",
+      "none": "未拉取",
+      "fetch": "拉取制品",
+      "refetch": "重新拉取全部制品",
+      "upload": "上传制品…",
+      "fetched": "已开始拉取 {version} 的制品",
+      "uploaded": "已上传 {version} 的 {platform} 制品",
+      "statuses": {
+        "pending": "等待拉取",
+        "fetching": "拉取中",
+        "ready": "可用",
+        "failed": "失败"
+      },
+      "sources": {
+        "fetch": "拉取",
+        "upload": "上传"
+      },
+      "uploadTitle": "上传 {name} {version} 的制品",
+      "uploadDescription": "用于离线环境或没有 npm 来源的 Agent（例如 Cursor）。已有的同平台制品会被替换。",
+      "platform": "平台",
+      "chooseFile": "选择制品文件",
+      "fileHelp": "tar.gz，不超过 1 GiB。根目录需要 opengent-package.json 清单（Agent、版本与平台与此处一致）和可执行的入口文件。",
+      "tooBig": "制品不能超过 1 GiB",
+      "uploadAction": "上传"
     }
   },
   "runtimes": {

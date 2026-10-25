@@ -91,6 +91,7 @@ from ._gen.models.egress_rule_request_input import EgressRuleRequestInput
 from ._gen.models.egress_rule_request_list import EgressRuleRequestList
 from ._gen.models.egress_translation import EgressTranslation
 from ._gen.models.error_body import ErrorBody
+from ._gen.models.fetch_agent_artifacts_request import FetchAgentArtifactsRequest
 from ._gen.models.gateway_ticket import GatewayTicket
 from ._gen.models.get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
 from ._gen.models.get_custom_image_build_scan_severity import GetCustomImageBuildScanSeverity
@@ -376,6 +377,10 @@ from ._gen.api.agents.create_agent_version import (
 from ._gen.api.agents.deprecate_agent_version import (
     sync_detailed as _deprecate_agent_version_sync,
     asyncio_detailed as _deprecate_agent_version_async,
+)
+from ._gen.api.agents.fetch_agent_artifacts import (
+    sync_detailed as _fetch_agent_artifacts_sync,
+    asyncio_detailed as _fetch_agent_artifacts_async,
 )
 from ._gen.api.agents.get_agent import sync_detailed as _get_agent_sync, asyncio_detailed as _get_agent_async
 from ._gen.api.agents.list_agent_versions import (
@@ -1830,6 +1835,14 @@ class AgentsResource:
     ) -> AgentVersion:
         """deprecateAgentVersion（POST /agents/{agent}/versions/{version}:deprecate）。"""
         return _ok(_deprecate_agent_version_sync(agent, version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def fetch_artifacts(
+        self, agent: str, version: str, *, body: FetchAgentArtifactsRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> AgentVersion:
+        """fetchAgentArtifacts（POST /agents/{agent}/versions/{version}:fetch）。"""
+        return _ok(
+            _fetch_agent_artifacts_sync(agent, version, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
 
     def get(self, agent: str) -> AgentDefinition:
         """getAgent（GET /agents/{agent}）。"""
@@ -5429,6 +5442,16 @@ class AsyncAgentsResource:
         """deprecateAgentVersion（POST /agents/{agent}/versions/{version}:deprecate）。"""
         return _ok(
             await _deprecate_agent_version_async(agent, version, client=self._c._raw, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
+    async def fetch_artifacts(
+        self, agent: str, version: str, *, body: FetchAgentArtifactsRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> AgentVersion:
+        """fetchAgentArtifacts（POST /agents/{agent}/versions/{version}:fetch）。"""
+        return _ok(
+            await _fetch_agent_artifacts_async(
+                agent, version, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
         )  # type: ignore[return-value]
 
     async def get(self, agent: str) -> AgentDefinition:
@@ -9088,6 +9111,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "publishAgentVersion": ("POST", "/agents/{agent}/versions/{version}:publish"),
     "deprecateAgentVersion": ("POST", "/agents/{agent}/versions/{version}:deprecate"),
     "blockAgentVersion": ("POST", "/agents/{agent}/versions/{version}:block"),
+    "fetchAgentArtifacts": ("POST", "/agents/{agent}/versions/{version}:fetch"),
+    "uploadAgentArtifact": ("PUT", "/agents/{agent}/versions/{version}/artifacts/{platform}"),
     "listTenantAgents": ("GET", "/tenant-agents"),
     "updateTenantAgent": ("PATCH", "/tenant-agents/{agent}"),
     "listPoolGrants": ("GET", "/pool-grants"),
