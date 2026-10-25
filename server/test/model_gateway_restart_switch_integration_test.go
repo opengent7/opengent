@@ -129,6 +129,20 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 		t.Fatalf("a busy instance must not be restarted: %d", n)
 	}
 	setActive(time.Hour)
+	// no recent access, but an Agent turn still runs in the instance (the browser was closed): not idle
+	f.rt.activity.Store(&runtimeagent.Activity{Known: true, ActiveRuns: 1})
+	pushAfter("idle_restart")
+	time.Sleep(500 * time.Millisecond)
+	if n := auditCount(t, "restartInstanceForModelChange", id, "success"); n != 0 {
+		t.Fatalf("an instance with an active turn must not be restarted: %d", n)
+	}
+	f.rt.activity.Store(&runtimeagent.Activity{Known: false})
+	pushAfter("idle_restart")
+	time.Sleep(500 * time.Millisecond)
+	if n := auditCount(t, "restartInstanceForModelChange", id, "success"); n != 0 {
+		t.Fatalf("an instance with unknown activity must not be restarted: %d", n)
+	}
+	f.rt.activity.Store(nil)
 	configs := f.rt.configs.Load()
 	pushAfter("idle_restart")
 	eventually(t, "idle restart", func() bool { return auditCount(t, "restartInstanceForModelChange", id, "success") == 1 })

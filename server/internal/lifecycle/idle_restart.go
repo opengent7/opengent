@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -27,4 +28,10 @@ func RestartIfIdle(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue
 		return nil, err
 	}
 	return &op, nil
+}
+
+// activityInUse 报告实例内的活跃度是否表示仍在使用（平台重启前检查）：读取失败或未知按活跃处理（D-030）；进行中的回合、待处理的权限
+// 确认、终端前台进程与打开的 IDE 都算在使用。
+func activityInUse(a runtimeagent.Activity, err error) bool {
+	return err != nil || !a.Known || a.ActiveRuns > 0 || a.PendingApprovalSince != nil || a.TerminalProcesses > 0 || a.IDEConnections > 0
 }

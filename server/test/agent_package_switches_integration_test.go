@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -391,4 +392,57 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	if av, _ := instOf(cr)["agent_versions"].(map[string]any); av["claude-code"] != chosen {
 		t.Fatalf("created with agent_versions: %v", instOf(cr))
 	}
+}
+
+// TestAgentPackageSettingsConcurrentUpdates: two administrators changing different switches at the same time both
+// keep their change (the settings are read and written under a row lock; a partial update must not overwrite the
+// other one's switch with the value it read before).
+func TestAgentPackageSettingsConcurrentUpdates(t *testing.T) {
+	c := newClient(t, nil)
+	w := setupWorld(t, c)
+	t.Cleanup(func() { resetAgentPackageSettings(t, c, w.super) })
+	both := func(a, b func() response) {
+		t.Helper()
+		var wg sync.WaitGroup
+		res := make([]response, 2)
+		for i, f := range []func() response{a, b} {
+			wg.Add(1)
+			go func() { defer wg.Done(); res[i] = f() }()
+		}
+		wg.Wait()
+		for _, r := range res {
+			expect(t, r, http.StatusOK, "")
+		}
+	}
+	h := tenantHeader(w.slugA)
+	for round := range 15 {
+		resetAgentPackageSettings(t, c, w.super)
+		both(func() response {
+			return c.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{
+				"cli_source": "image", "auto_fetch_on_publish": false, "gc_unreferenced_objects": true,
+			}, bearer(w.super))
+		}, func() response {
+			return c.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{
+				"cli_source": "image", "auto_fetch_on_publish": false, "fetch_verified_only": true,
+			}, bearer(w.super))
+		})
+		r := c.do(http.MethodGet, "/platform/agent-package-settings", nil, bearer(w.super))
+		if r.body["gc_unreferenced_objects"] != true || r.body["fetch_verified_only"] != true {
+			t.Fatalf("round %d: a concurrent update was lost: %v", round, r.body)
+		}
+
+		expect(t, c.do(http.MethodPatch, "/agent-package-policy", map[string]any{"member_version_choice": false, "compatible_fallback": "inherit"},
+			bearer(w.adminA), h), http.StatusOK, "")
+		both(func() response {
+			return c.do(http.MethodPatch, "/agent-package-policy", map[string]any{"member_version_choice": true}, bearer(w.adminA), h)
+		}, func() response {
+			return c.do(http.MethodPatch, "/agent-package-policy", map[string]any{"compatible_fallback": "enabled"}, bearer(w.adminA), h)
+		})
+		r = c.do(http.MethodGet, "/agent-package-policy", nil, bearer(w.adminA), h)
+		if r.body["member_version_choice"] != true || r.str("compatible_fallback") != "enabled" {
+			t.Fatalf("round %d: a concurrent tenant policy update was lost: %v", round, r.body)
+		}
+	}
+	expect(t, c.do(http.MethodPatch, "/agent-package-policy", map[string]any{"member_version_choice": false, "compatible_fallback": "inherit"},
+		bearer(w.adminA), h), http.StatusOK, "")
 }

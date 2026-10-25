@@ -448,6 +448,18 @@ func (q *Queries) LockAgentArtifactObject(ctx context.Context, sha256 string) er
 	return err
 }
 
+const lockAgentPackageSettings = `-- name: LockAgentPackageSettings :one
+SELECT agent_packages FROM platform_settings WHERE id = 'default' FOR UPDATE
+`
+
+// 修改平台设置前加行锁读取：省略的开关保持当前值，并发的修改不能用各自读到的旧值互相覆盖。
+func (q *Queries) LockAgentPackageSettings(ctx context.Context) ([]byte, error) {
+	row := q.db.QueryRow(ctx, lockAgentPackageSettings)
+	var agent_packages []byte
+	err := row.Scan(&agent_packages)
+	return agent_packages, err
+}
+
 const markAgentArtifactObjectUnreferenced = `-- name: MarkAgentArtifactObjectUnreferenced :exec
 INSERT INTO agent_artifact_holds (sha256, held_until, gc_marked_at)
 VALUES ($1, $2::timestamptz, $2::timestamptz)

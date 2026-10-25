@@ -35,6 +35,13 @@ func (s *CatalogService) tenantPolicyView(platform domain.AgentPackageSettings, 
 
 // loadAgentPackagePolicies 读取平台设置与租户策略。
 func loadAgentPackagePolicies(ctx context.Context, q *sqlc.Queries, tenantID string) (domain.AgentPackageSettings, domain.TenantAgentPackagePolicy, error) {
+	return readAgentPackagePolicies(ctx, q, tenantID, q.GetTenantAgentPackagePolicy)
+}
+
+// readAgentPackagePolicies 读取平台设置，再用 tenantPolicy 读取租户策略（修改时为加行锁的读取）。
+func readAgentPackagePolicies(ctx context.Context, q *sqlc.Queries, tenantID string,
+	tenantPolicy func(context.Context, string) ([]byte, error),
+) (domain.AgentPackageSettings, domain.TenantAgentPackagePolicy, error) {
 	raw, err := q.GetAgentPackageSettings(ctx)
 	if err != nil {
 		return domain.AgentPackageSettings{}, domain.TenantAgentPackagePolicy{}, err
@@ -43,7 +50,7 @@ func loadAgentPackagePolicies(ctx context.Context, q *sqlc.Queries, tenantID str
 	if err != nil {
 		return platform, domain.TenantAgentPackagePolicy{}, err
 	}
-	raw, err = q.GetTenantAgentPackagePolicy(ctx, tenantID)
+	raw, err = tenantPolicy(ctx, tenantID)
 	if err != nil {
 		return platform, domain.TenantAgentPackagePolicy{}, err
 	}
@@ -70,7 +77,7 @@ func (s *CatalogService) GetTenantAgentPackagePolicy(ctx context.Context) (Tenan
 func (s *CatalogService) UpdateTenantAgentPackagePolicy(ctx context.Context, in domain.TenantAgentPackagePolicyUpdate) (TenantAgentPackagePolicyView, error) {
 	var out TenantAgentPackagePolicyView
 	err := s.tenantAgents(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		platform, prev, err := loadAgentPackagePolicies(ctx, q, tenantID)
+		platform, prev, err := readAgentPackagePolicies(ctx, q, tenantID, q.LockTenantAgentPackagePolicy)
 		if err != nil {
 			return err
 		}
