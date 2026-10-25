@@ -472,6 +472,12 @@ func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64,
 				return err
 			}
 			c += au
+			// 后端实际费用（第 202 项）与尝试记录同样保留 30 天
+			bc, err := q.PruneLLMBackendCosts(ctx, sqlc.PruneLLMBackendCostsParams{TenantID: tenantID, Before: ts(now.Add(-UsageEventRetention))})
+			if err != nil {
+				return err
+			}
+			c += bc
 			// continuation 绑定过期即删除（Gateway 查询时也按失效时间判断，这里只回收存储）
 			d, err := q.PruneModelContinuationBindings(ctx, sqlc.PruneModelContinuationBindingsParams{TenantID: tenantID, Before: ts(now)})
 			n = a + b + c + d

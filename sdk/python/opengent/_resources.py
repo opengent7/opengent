@@ -158,6 +158,7 @@ from ._gen.models.list_target_nodes_response_200 import ListTargetNodesResponse2
 from ._gen.models.list_targets_response_200 import ListTargetsResponse200
 from ._gen.models.list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from ._gen.models.list_tenant_domains_response_200 import ListTenantDomainsResponse200
+from ._gen.models.llm_backend_cost_list import LlmBackendCostList
 from ._gen.models.llm_usage_overview import LlmUsageOverview
 from ._gen.models.llm_usage_report import LlmUsageReport
 from ._gen.models.llm_usage_request_list import LlmUsageRequestList
@@ -171,6 +172,7 @@ from ._gen.models.model_catalog_entry import ModelCatalogEntry
 from ._gen.models.model_catalog_entry_list import ModelCatalogEntryList
 from ._gen.models.model_gateway_account import ModelGatewayAccount
 from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
+from ._gen.models.model_gateway_backend_cost_sync import ModelGatewayBackendCostSync
 from ._gen.models.model_gateway_connection_test_result import ModelGatewayConnectionTestResult
 from ._gen.models.model_gateway_external_accounts import ModelGatewayExternalAccounts
 from ._gen.models.model_gateway_external_pricing import ModelGatewayExternalPricing
@@ -287,6 +289,7 @@ from ._gen.models.sso_config import SSOConfig
 from ._gen.models.sso_config_input import SSOConfigInput
 from ._gen.models.sso_route import SSORoute
 from ._gen.models.sso_test_result import SSOTestResult
+from ._gen.models.sync_backend_costs_request import SyncBackendCostsRequest
 from ._gen.models.system_settings import SystemSettings
 from ._gen.models.system_settings_update import SystemSettingsUpdate
 from ._gen.models.target import Target
@@ -844,6 +847,10 @@ from ._gen.api.llm_usage.get_my_llm_usage import (
     sync_detailed as _get_my_llm_usage_sync,
     asyncio_detailed as _get_my_llm_usage_async,
 )
+from ._gen.api.llm_usage.list_llm_usage_backend_costs import (
+    sync_detailed as _list_llm_usage_backend_costs_sync,
+    asyncio_detailed as _list_llm_usage_backend_costs_async,
+)
 from ._gen.api.llm_usage.list_llm_usage_requests import (
     sync_detailed as _list_llm_usage_requests_sync,
     asyncio_detailed as _list_llm_usage_requests_async,
@@ -1041,6 +1048,10 @@ from ._gen.api.model_gateway.list_model_gateway_providers import (
 from ._gen.api.model_gateway.rotate_model_gateway_provider_inference_key import (
     sync_detailed as _rotate_model_gateway_provider_inference_key_sync,
     asyncio_detailed as _rotate_model_gateway_provider_inference_key_async,
+)
+from ._gen.api.model_gateway.sync_model_gateway_provider_backend_costs import (
+    sync_detailed as _sync_model_gateway_provider_backend_costs_sync,
+    asyncio_detailed as _sync_model_gateway_provider_backend_costs_async,
 )
 from ._gen.api.model_gateway.sync_model_gateway_provider_models import (
     sync_detailed as _sync_model_gateway_provider_models_sync,
@@ -3260,6 +3271,28 @@ class LlmUsageResource:
             )
         )  # type: ignore[return-value]
 
+    def list_backend_costs(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        provider_id: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> LlmBackendCostList:
+        """listLlmUsageBackendCosts（GET /usage/llm/backend-costs）。"""
+        return _ok(
+            _list_llm_usage_backend_costs_sync(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                provider_id=provider_id,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     def list_my_requests(
         self,
         *,
@@ -3779,6 +3812,20 @@ class ModelGatewayResource:
             _rotate_model_gateway_provider_inference_key_sync(
                 provider,
                 client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def sync_provider_backend_costs(
+        self, provider: str, *, body: SyncBackendCostsRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayBackendCostSync:
+        """syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。"""
+        return _ok(
+            _sync_model_gateway_provider_backend_costs_sync(
+                provider,
+                client=self._c._raw,
+                body=body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -6954,6 +7001,28 @@ class AsyncLlmUsageResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_backend_costs(
+        self,
+        *,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        provider_id: Union[Unset, str] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> LlmBackendCostList:
+        """listLlmUsageBackendCosts（GET /usage/llm/backend-costs）。"""
+        return _ok(
+            await _list_llm_usage_backend_costs_async(
+                client=self._c._raw,
+                from_=from_,
+                to=to,
+                provider_id=provider_id,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def list_my_requests(
         self,
         *,
@@ -7495,6 +7564,20 @@ class AsyncModelGatewayResource:
             await _rotate_model_gateway_provider_inference_key_async(
                 provider,
                 client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def sync_provider_backend_costs(
+        self, provider: str, *, body: SyncBackendCostsRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayBackendCostSync:
+        """syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。"""
+        return _ok(
+            await _sync_model_gateway_provider_backend_costs_async(
+                provider,
+                client=self._c._raw,
+                body=body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -9351,6 +9434,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewayProviderExternalQuota": ("GET", "/model-gateway/providers/{provider}/external-quota"),
     "getModelGatewayProviderExternalUsage": ("GET", "/model-gateway/providers/{provider}/external-usage"),
     "getModelGatewayProviderReconciliation": ("GET", "/model-gateway/providers/{provider}/reconciliation"),
+    "syncModelGatewayProviderBackendCosts": ("POST", "/model-gateway/providers/{provider}:sync-backend-costs"),
     "getModelGatewayProviderExternalPricing": ("GET", "/model-gateway/providers/{provider}/external-pricing"),
     "getModelGatewayProviderExternalAccounts": ("GET", "/model-gateway/providers/{provider}/external-accounts"),
     "getModelGatewayProviderExternalRoutes": ("GET", "/model-gateway/providers/{provider}/external-routes"),
@@ -9441,6 +9525,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getLlmUsageOverview": ("GET", "/usage/llm"),
     "getLlmUsageReport": ("GET", "/usage/llm/report"),
     "exportLlmUsageReport": ("GET", "/usage/llm/report/export"),
+    "listLlmUsageBackendCosts": ("GET", "/usage/llm/backend-costs"),
     "listLlmUsageRequests": ("GET", "/usage/llm/requests"),
     "getDailyUsage": ("GET", "/usage/daily"),
     "listAuditLogs": ("GET", "/audit-logs"),

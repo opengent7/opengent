@@ -42,6 +42,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 		ContinuationModelMismatch:   strPtr(req.Body.ContinuationModelMismatch),
 		ModelGatewayRestartChanges:  strPtr(req.Body.ModelGatewayRestartChanges),
 		HideTenantEgressRules:       req.Body.HideTenantEgressRules, TargetsRequireProjectMembership: req.Body.TargetsRequireProjectMembership,
+		RecordBackendCost: req.Body.RecordBackendCost,
 	})
 	if err != nil {
 		return nil, err
@@ -145,6 +146,12 @@ func withRestartSwitches(p gen.TenantSecurityPolicy, m domain.ModelRestartSwitch
 func withVisibilitySwitches(p gen.TenantSecurityPolicy, v domain.VisibilitySwitches) gen.TenantSecurityPolicy {
 	p.HideTenantEgressRules = &v.HideTenantEgressRules
 	p.TargetsRequireProjectMembership = &v.TargetsRequireProjectMembership
+	return p
+}
+
+// withBackendCostSwitches 在安全策略的响应中填入是否记录后端实际费用（第 202 项）。
+func withBackendCostSwitches(p gen.TenantSecurityPolicy, m domain.BackendCostSwitches) gen.TenantSecurityPolicy {
+	p.RecordBackendCost = &m.RecordBackendCost
 	return p
 }
 

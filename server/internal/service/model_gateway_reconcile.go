@@ -51,14 +51,7 @@ func (s *ModelGatewayService) Reconciliation(ctx context.Context, id string, fro
 	if err != nil {
 		return nil, gatewayFieldErr(err)
 	}
-	since, until := start, end.AddDate(0, 0, 1)
-	backendUntil := until.Add(domain.ReconcileGrace)
-	if backendUntil.After(now) {
-		backendUntil = now.Add(time.Second).Truncate(time.Second)
-	}
-	if !since.Before(backendUntil) {
-		backendUntil = since.Add(time.Second)
-	}
+	since, until, backendUntil := reconcileWindow(start, end, now)
 	// the connection's reconciliation options (items 179, 180; New API only, validated on save)
 	opts, err := s.reconcileOptions(ctx, id)
 	if err != nil {
@@ -139,6 +132,20 @@ func (s *ModelGatewayService) Reconciliation(ctx context.Context, id string, fro
 		return nil, fmt.Errorf("model gateway: %w", err)
 	}
 	return out, nil
+}
+
+// reconcileWindow returns the ledger range [since, until) of the UTC days start..end and the end of the backend read:
+// ReconcileGrace after the range, not later than now (and after since).
+func reconcileWindow(start, end, now time.Time) (since, until, backendUntil time.Time) {
+	since, until = start, end.AddDate(0, 0, 1)
+	backendUntil = until.Add(domain.ReconcileGrace)
+	if backendUntil.After(now) {
+		backendUntil = now.Add(time.Second).Truncate(time.Second)
+	}
+	if !since.Before(backendUntil) {
+		backendUntil = since.Add(time.Second)
+	}
+	return since, until, backendUntil
 }
 
 // reconcileOptions reads the connection's reconciliation options (a member gets the same 403 / outsider 404 as the

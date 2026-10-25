@@ -488,3 +488,29 @@ func TestManagementLockoutRecovery(t *testing.T) {
 		t.Fatalf("invalid value: %v", err)
 	}
 }
+
+// TestBackendCostSyncInterval（第 202 项）：model_gateway.backend_cost_sync_interval 默认 0（不做周期同步），可以设为 1h–24h，其他取值
+// 拒绝启动；Gateway 忽略这一项。
+func TestBackendCostSyncInterval(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	srv, err := LoadServer("")
+	if err != nil || srv.ModelGateway.BackendCostSyncInterval != 0 {
+		t.Fatalf("server default: %v, %v", srv.ModelGateway.BackendCostSyncInterval, err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL", "6h")
+	if srv, err = LoadServer(""); err != nil || srv.ModelGateway.BackendCostSyncInterval != 6*time.Hour {
+		t.Fatalf("server 6h: %v, %v", srv.ModelGateway.BackendCostSyncInterval, err)
+	}
+	if _, err := LoadGateway(""); err != nil {
+		t.Fatalf("the gateway must ignore the setting: %v", err)
+	}
+	for _, bad := range []string{"30m", "48h"} {
+		t.Setenv("OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL", bad)
+		if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "backend_cost_sync_interval") {
+			t.Fatalf("server %s: %v", bad, err)
+		}
+	}
+}

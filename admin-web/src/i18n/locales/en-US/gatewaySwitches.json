@@ -83,5 +83,9 @@
     "warn": "Remind the member to restart",
     "idle_restart": "Restart automatically when idle",
     "help": "When instances only use the model gateway, changes such as publishing the first route group, or all of an Agent's models coming online or going offline, take effect only after a restart. By default they apply on the member's next start, wake or restart without notifying the member. You can instead send the instance owner one restart reminder, or let the platform restart the instance after it has been idle for 30 minutes. With either of these, the models of an Agent that went offline are removed from running instances' model lists right away."
+  },
+  "backendCost": {
+    "label": "Record backend actual costs",
+    "help": "Off by default: costs reported by New API and Sub2API backends are only shown live on the external connection's Quota & usage and Reconciliation tabs and are not recorded. When on, you can sync backend costs from the connection's Reconciliation tab: the backend's actual charge (Sub2API actual cost, New API quota points) is recorded per backend request ID as a separate cost type, and the matching request's catalog estimate is shown as reversed under Model usage → Backend actual costs. Only tenant admins can see it; it is never split across members and does not change the usage and costs members and project admins see. Kept for 30 days."
   }
 }

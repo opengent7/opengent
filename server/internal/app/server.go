@@ -444,6 +444,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	modelGateway.WithModelSync(notifier, clk, cfg.ModelGateway.ModelSyncInterval, logger.With("component", "model-sync"))
 	lc.Controller.SetModelSyncSweeper(modelGateway)
 	lc.Controller.SetModelProviderTestSweeper(providers.WithAutoTest(cfg.ModelProviders.AutoTestInterval, logger.With("component", "model-provider-test")))
+	modelGateway.WithBackendCostSync(cfg.ModelGateway.BackendCostSyncInterval)
+	lc.Controller.SetBackendCostSweeper(modelGateway)
 	// 托管轮换推理 Key（PR E.7）：操作与 River 任务在同一事务中写入，任务经 Gateway 执行轮换。
 	modelGateway.WithOperationQueue(lc.Queue)
 	lc.Controller.SetModelGatewayOperator(modelGateway)

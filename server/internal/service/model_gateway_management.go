@@ -261,7 +261,6 @@ type externalCallResult struct {
 
 // externalCall checks the caller and the capability and runs the management call (no audit): see externalRead.
 func (s *ModelGatewayService) externalCall(ctx context.Context, req gateway.ManagementRequest, id string) (externalCallResult, error) {
-	op := req.Op
 	sc, pr, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return externalCallResult{}, err
@@ -269,17 +268,24 @@ func (s *ModelGatewayService) externalCall(ctx context.Context, req gateway.Mana
 	if err := authz.CanTenant(pr, authz.ModelGatewayManage); err != nil {
 		return externalCallResult{}, fmt.Errorf("model gateway: %w", err)
 	}
-	scope := store.Scope{TenantID: sc.TenantID, UserID: pr.UserID}
+	return s.externalCallAs(ctx, store.Scope{TenantID: sc.TenantID, UserID: pr.UserID}, req, id)
+}
+
+// externalCallAs is externalCall for a caller already authorised in scope (scope.TenantID is the connection's tenant):
+// the periodic backend cost sync (item 202) runs it as the system without a principal.
+func (s *ModelGatewayService) externalCallAs(ctx context.Context, scope store.Scope, req gateway.ManagementRequest, id string) (externalCallResult, error) {
+	op := req.Op
+	var err error
 	var capability, reconcile domain.ConnectionCapability
 	var hasManagement bool
 	var caps ProviderCapabilities
 	var hostKeys []string
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		p, err := loadGatewayProvider(ctx, q, sc.TenantID, id, false)
+		p, err := loadGatewayProvider(ctx, q, scope.TenantID, id, false)
 		if err != nil {
 			return err
 		}
-		if caps, err = s.connectionCapabilities(ctx, q, sc.TenantID, p); err != nil {
+		if caps, err = s.connectionCapabilities(ctx, q, scope.TenantID, p); err != nil {
 			return err
 		}
 		hasManagement, hostKeys = p.ManagementSecretID.Valid, connectionHostKeys(p)
@@ -303,7 +309,7 @@ func (s *ModelGatewayService) externalCall(ctx context.Context, req gateway.Mana
 			(op == domain.GatewayManageUsageRead && reconcile.Status == domain.GatewayCapabilitySupported && reconcile.Tier == domain.GatewayTierDedicated))
 	shared := false
 	if dedicated {
-		if shared, err = s.backendShared(ctx, sc.TenantID, hostKeys); err != nil {
+		if shared, err = s.backendShared(ctx, scope.TenantID, hostKeys); err != nil {
 			return externalCallResult{}, err
 		}
 	}
@@ -319,7 +325,7 @@ func (s *ModelGatewayService) externalCall(ctx context.Context, req gateway.Mana
 		if s.manager == nil {
 			return externalCallResult{}, errGatewayTestUnavailable
 		}
-		req.ConnectionTestRequest = gateway.ConnectionTestRequest{TenantID: sc.TenantID, ProviderID: id}
+		req.ConnectionTestRequest = gateway.ConnectionTestRequest{TenantID: scope.TenantID, ProviderID: id}
 		res, err = s.manager.ManageModelConnection(ctx, req)
 		if err := gatewayCallError(err); err != nil {
 			return externalCallResult{}, err

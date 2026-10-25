@@ -670,6 +670,27 @@ type LlmAttemptUsageEvent struct {
 	UpdatedAt        pgtype.Timestamptz
 }
 
+type LlmBackendCost struct {
+	ID             string
+	TenantID       string
+	ProviderID     string
+	RequestID      string
+	AttemptID      string
+	BackendTraceID string
+	StartedAt      pgtype.Timestamptz
+	CostSource     string
+	RawUnit        string
+	CostCurrency   pgtype.Text
+	ActualAmount   pgtype.Numeric
+	StandardAmount pgtype.Numeric
+	ActualUsd      pgtype.Numeric
+	QuotaPerUnit   pgtype.Text
+	EstimateAmount pgtype.Numeric
+	SyncedAt       pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type LlmUsageEvent struct {
 	EventID               string
 	EventKind             string
@@ -935,6 +956,7 @@ type ModelGatewayProvider struct {
 	ReconcileScope            string
 	RotationDeleteOriginalKey bool
 	SingleUpstreamAccount     bool
+	BackendCostsSyncedAt      pgtype.Timestamptz
 }
 
 type ModelProvider struct {

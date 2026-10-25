@@ -1756,6 +1756,18 @@ func (r *LlmUsageResource) GetReport(ctx context.Context, params *gen.GetLlmUsag
 	return resp.JSON200, nil
 }
 
+// ListBackendCosts 调用 listLlmUsageBackendCosts（GET /usage/llm/backend-costs）。
+func (r *LlmUsageResource) ListBackendCosts(ctx context.Context, params *gen.ListLlmUsageBackendCostsParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmBackendCostList, error) {
+	resp, err := r.c.raw.ListLlmUsageBackendCostsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListMyRequests 调用 listMyLlmUsageRequests（GET /me/llm-usage/requests）。
 func (r *LlmUsageResource) ListMyRequests(ctx context.Context, params *gen.ListMyLlmUsageRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageRequestList, error) {
 	resp, err := r.c.raw.ListMyLlmUsageRequestsWithResponse(ctx, params, reqEditors...)
@@ -2354,6 +2366,18 @@ func (r *ModelGatewayResource) RotateProviderInferenceKey(ctx context.Context, p
 		return nil, err
 	}
 	return resp.JSON202, nil
+}
+
+// SyncProviderBackendCosts 调用 syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。
+func (r *ModelGatewayResource) SyncProviderBackendCosts(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayBackendCostSync, error) {
+	resp, err := r.c.raw.SyncModelGatewayProviderBackendCostsWithResponse(ctx, provider, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
 }
 
 // SyncProviderModels 调用 syncModelGatewayProviderModels（POST /model-gateway/providers/{provider}:sync-models）。
@@ -4658,6 +4682,7 @@ var operationTable = map[string]struct {
 	"listInstances":                            {"GET", "/instances", false},
 	"listInvitations":                          {"GET", "/tenants/{tenant}/invitations", false},
 	"listLifecyclePolicies":                    {"GET", "/lifecycle-policies", false},
+	"listLlmUsageBackendCosts":                 {"GET", "/usage/llm/backend-costs", false},
 	"listLlmUsageRequests":                     {"GET", "/usage/llm/requests", false},
 	"listMcpServers":                           {"GET", "/mcp-servers", false},
 	"listModelCatalogEntries":                  {"GET", "/model-gateway/providers/{provider}/models", false},
@@ -4769,6 +4794,7 @@ var operationTable = map[string]struct {
 	"stopInstance":                             {"POST", "/instances/{instance}:stop", true},
 	"streamEvents":                             {"GET", "/events/stream", false},
 	"suspendTenant":                            {"POST", "/tenants/{tenant}:suspend", true},
+	"syncModelGatewayProviderBackendCosts":     {"POST", "/model-gateway/providers/{provider}:sync-backend-costs", true},
 	"syncModelGatewayProviderModels":           {"POST", "/model-gateway/providers/{provider}:sync-models", true},
 	"testModelGatewayProvider":                 {"POST", "/model-gateway/providers/{provider}:test", true},
 	"testModelProvider":                        {"POST", "/model-providers/{provider}:test", true},

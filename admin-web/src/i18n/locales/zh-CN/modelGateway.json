@@ -898,5 +898,17 @@
     "deleteOriginalKey": "第一次轮换后删除原有的推理 Key",
     "deleteOriginalKeyOn": "默认开：第一次轮换在新 Key 生效后删除管理员原来填写的推理 Key。",
     "deleteOriginalKeyOff": "已关闭：第一次轮换保留原有的推理 Key（它在后端仍然可用，需要时请自行删除）；之后的轮换只删除 OpenGent 创建的 Key。"
+  },
+  "backendCostSync": {
+    "title": "同步后端实际费用",
+    "description": "把后端上报的逐条实际费用按后端请求 ID 记到对应的请求上（单独的费用口径，只有租户管理员能在“模型用量 → 后端实际费用”中看到），对应请求的目录估算在那里标为已冲销。不改变账本与成员看到的数字，不写入后端；只在点击时读取后端。",
+    "off": "租户设置 → 安全策略中开启“记录后端实际费用”后可以同步。",
+    "unavailable": "这个连接没有对账能力（需要 New API 的单用户凭据或专属后端、Sub2API 的专属后端），不能同步后端费用。",
+    "from": "开始日期（UTC）",
+    "to": "结束日期（UTC）",
+    "sync": "同步后端费用",
+    "invalidRange": "请选择最近 {retention} 天内、最多 {days} 天的日期范围（UTC）。",
+    "result": "已记录 {recorded} 条后端费用（单位：{unit}），{unmatched} 条后端记录没有对应的请求，共读到 {records} 条。",
+    "truncated": "后端记录超过读取上限，只同步了最近的部分。"
   }
 }

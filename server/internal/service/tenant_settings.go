@@ -40,6 +40,8 @@ type SecurityPolicyOptions struct {
 	ModelGatewayRestartChanges *string
 	// HideTenantEgressRules 与 TargetsRequireProjectMembership 是可见范围的开关（第 197、198 项），nil 保持当前值。
 	HideTenantEgressRules, TargetsRequireProjectMembership *bool
+	// RecordBackendCost 允许记录外部后端上报的实际费用（第 202 项），nil 保持当前值。
+	RecordBackendCost *bool
 }
 
 // applyVisibilitySwitches 把设置了的可见范围开关覆盖到当前值上（第 197、198 项），参数写入审计。
@@ -248,6 +250,11 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			return err
 		}
 		p.VisibilitySwitches = opt.applyVisibilitySwitches(cur.VisibilitySwitches, params)
+		p.BackendCostSwitches = cur.BackendCostSwitches
+		if opt.RecordBackendCost != nil {
+			p.RecordBackendCost = *opt.RecordBackendCost
+		}
+		params["record_backend_cost"] = p.RecordBackendCost
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
 			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",
 				map[string]any{"OwnerApproval": p.BreakGlassApproval == domain.BreakGlassOwnerApproval}); err != nil {

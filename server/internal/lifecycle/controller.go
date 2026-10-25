@@ -218,6 +218,7 @@ type Controller struct {
 	usage               UsageRoller
 	modelSync           ModelSyncSweeper
 	providerTests       ModelProviderTestSweeper
+	backendCosts        BackendCostSweeper
 	modelGatewayOps     ModelGatewayOperator
 	imageGC             ImageGCSweeper
 	imageBuild          ImageBuildSweeper
