@@ -25,12 +25,18 @@ import (
 
 // LLM 用量报表（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§8、§11 第 5、7 项）的分组维度。day 按报表时区划分日期。
 const (
-	LLMGroupMember     = "member"
-	LLMGroupProject    = "project"
-	LLMGroupProvider   = "provider"
-	LLMGroupModel      = "model"
+	// LLMGroupMember 按请求所属成员汇总用量。
+	LLMGroupMember = "member"
+	// LLMGroupProject 按请求所属项目汇总用量。
+	LLMGroupProject = "project"
+	// LLMGroupProvider 按供应商连接汇总用量，不包含连接内的账户维度。
+	LLMGroupProvider = "provider"
+	// LLMGroupModel 按请求模型汇总用量，可能包含多个实际服务模型。
+	LLMGroupModel = "model"
+	// LLMGroupRouteGroup 按模型网关路由组汇总用量。
 	LLMGroupRouteGroup = "route_group"
-	LLMGroupDay        = "day"
+	// LLMGroupDay 按报表时区的自然日汇总用量。
+	LLMGroupDay = "day"
 )
 
 var llmUsageGroups = []string{LLMGroupMember, LLMGroupProject, LLMGroupProvider, LLMGroupModel, LLMGroupRouteGroup, LLMGroupDay}
@@ -268,16 +274,15 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 			row, ok := byKey[r.Key]
 			if !ok {
 				row = &LLMUsageReportRow{Key: r.Key, Label: r.Key}
+				if in.GroupBy == LLMGroupModel {
+					row.RequestedModel, row.ServedModel = r.RequestedModel, r.ServedModel
+				}
 				byKey[r.Key], costs[r.Key] = row, &costAcc{}
 				keys = append(keys, r.Key)
 			}
-			if in.GroupBy == LLMGroupModel {
-				row.RequestedModel = r.RequestedModel
-				if row.ServedModel == "" {
-					row.ServedModel = r.ServedModel
-				} else if row.ServedModel != r.ServedModel {
-					row.ServedModel = ""
-				}
+			if in.GroupBy == LLMGroupModel && row.ServedModel != r.ServedModel {
+				// 空值也可能表示未知或多个服务模型，后续记录不能把它恢复成单一模型。
+				row.ServedModel = ""
 			}
 			row.Metrics.add(r)
 			out.Totals.add(r)
@@ -390,7 +395,9 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 		}
 		header = append(header, "unpriced_request_count")
 	}
-	_ = w.Write(header)
+	if err := w.Write(header); err != nil {
+		return nil, nil, fmt.Errorf("write llm usage csv header: %w", err)
+	}
 	for _, row := range r.Items {
 		m := row.Metrics
 		line := []string{
@@ -413,11 +420,13 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 			}
 			line = append(line, n(row.Cost.UnpricedRequestCount))
 		}
-		_ = w.Write(line)
+		if err := w.Write(line); err != nil {
+			return nil, nil, fmt.Errorf("write llm usage csv row: %w", err)
+		}
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("flush llm usage csv: %w", err)
 	}
 	if s.audit != nil {
 		sc, p, err := scopeAndPrincipal(ctx)

@@ -156,6 +156,8 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 				TenantID: sc.TenantID, InstanceID: instanceID, RequesterID: p.UserID, Now: ts(now),
 			}); gerr == nil {
 				err = nil
+			} else if !errors.Is(gerr, pgx.ErrNoRows) {
+				return fmt.Errorf("load active break-glass grant: %w", gerr)
 			}
 		}
 		if err != nil {

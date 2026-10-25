@@ -28,8 +28,11 @@ import (
 
 // Notifier 发送邀请与加入通知（*notify.Notifier 满足该接口）。
 type Notifier interface {
+	// SendInvitation 发送包含一次性邀请令牌的邮件；调用方不会把令牌写入队列。
 	SendInvitation(ctx context.Context, inv notify.Invitation) error
+	// SendJoined 通知已注册用户被加入租户；失败不回滚已提交的成员关系。
 	SendJoined(ctx context.Context, j notify.Joined) error
+	// JoinedText 按接收者语言渲染站内通知，供成员关系事务同时保存。
 	JoinedText(j notify.Joined) (title, body string, err error)
 }
 
@@ -119,8 +122,8 @@ type InviteInput struct {
 	ProjectIDs []string
 }
 
-// InviteResult 是邀请结果：邮箱已注册时 Joined 为 true；否则返回邀请与一次性令牌。
-// EmailSent 表示通知邮件是否已发出（未配置 SMTP 或发送失败时为 false，管理员可重新邀请或改用其他方式转达）。
+// InviteResult 是邀请结果：邮箱已注册时 Joined 为 true；否则返回邀请记录，令牌仅供服务内部发邮件。
+// EmailSent 表示通知邮件是否已发出（未配置 SMTP 或发送失败时为 false，管理员可重新邀请）。
 type InviteResult struct {
 	Joined     bool
 	UserID     string
@@ -166,11 +169,11 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 		if ic.tenant, err = q.GetTenant(ctx, sc.TenantID); err != nil {
 			return err
 		}
-		if inviter, err := q.GetUser(ctx, p.UserID); err == nil {
-			ic.inviterName = inviter.Name
-		} else {
-			return err
+		inviter, err := q.GetUser(ctx, p.UserID)
+		if err != nil {
+			return fmt.Errorf("load inviting user: %w", err)
 		}
+		ic.inviterName = inviter.Name
 		if len(projectIDs) > 0 {
 			n, err := q.CountProjectsByIDs(ctx, sqlc.CountProjectsByIDsParams{TenantID: sc.TenantID, Ids: projectIDs})
 			if err != nil {

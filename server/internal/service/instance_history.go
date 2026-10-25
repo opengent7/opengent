@@ -21,6 +21,7 @@ import (
 
 // SessionRevoker 吊销运行中实例内的全部 T3 会话（*lifecycle.Controller 满足）。
 type SessionRevoker interface {
+	// RevokeRuntimeSessions 返回本次在实例内立即吊销的会话数量。
 	RevokeRuntimeSessions(ctx context.Context, inst sqlc.AgentInstance) (int, error)
 }
 
@@ -173,9 +174,10 @@ type SessionRevocation struct {
 	RevokedCount int
 }
 
-// 吊销结果。
 const (
+	// SessionRevocationRevoked 表示已在运行中的实例内完成会话吊销。
 	SessionRevocationRevoked = "revoked"
+	// SessionRevocationPending 表示会话将在实例下次启动前吊销。
 	SessionRevocationPending = "pending"
 )
 

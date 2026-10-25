@@ -40,9 +40,10 @@ type ModelProviderService struct {
 	logger       *slog.Logger
 }
 
-// ModelProviderTester 经 Gateway 测试模型供应商（*gateway.ConnectionTestClient 满足）：控制面没有到供应商的出站路径，也不持有
-// 真实 Key。
+// ModelProviderTester 经 Gateway 测试模型供应商（*gateway.ConnectionTestClient 满足）：测试由 Gateway 发起，
+// 控制面只传供应商标识并接收分类结果，测试接口不传递真实 Key。
 type ModelProviderTester interface {
+	// TestModelProvider 返回连通性分类结果；供应商不存在或 Gateway 调用失败时返回错误。
 	TestModelProvider(ctx context.Context, tenantID, providerID string) (gateway.ConnectionTestResult, error)
 }
 

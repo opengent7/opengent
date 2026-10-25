@@ -25,6 +25,7 @@ import (
 
 // ModelManagementReader 经 Gateway 的内部端点执行管理读取（*gateway.ConnectionTestClient 满足）。
 type ModelManagementReader interface {
+	// ManageModelConnection 读取后端管理数据或执行托管轮换，只返回允许公开的结果元数据。
 	ManageModelConnection(ctx context.Context, req gateway.ManagementRequest) (gateway.ManagementResult, error)
 }
 
@@ -469,7 +470,11 @@ func (s *ModelGatewayService) CheckManagement(ctx context.Context, id string) (*
 // backend user's ID (never its name); the audit entry carries the scope and result only. An unreachable Gateway
 // is recorded as unavailable, or with strict (an explicit re-check) returned as UNAVAILABLE leaving the result.
 func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.Scope, tenantID, id string, strict bool) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), managementProbeTimeout)
+	// A committed save still needs its probe result; an explicit re-check follows the caller's cancellation.
+	if !strict {
+		ctx = context.WithoutCancel(ctx)
+	}
+	ctx, cancel := context.WithTimeout(ctx, managementProbeTimeout)
 	defer cancel()
 	var snap sqlc.GetModelGatewayManagementProbeStateRow
 	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {

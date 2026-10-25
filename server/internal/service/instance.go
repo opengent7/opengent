@@ -81,6 +81,7 @@ func (s *InstanceService) SetSessionRestartPolicy(p domain.SessionRestartPolicy)
 
 // PairingIssuer 经实例内 Runtime Agent 签发一次性配对凭据（*lifecycle.Controller 满足）。
 type PairingIssuer interface {
+	// IssuePairing 返回一次性配对凭据；凭据只能交给实例所有者，不能写日志。
 	IssuePairing(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Pairing, error)
 }
 
@@ -278,7 +279,11 @@ func (s *InstanceService) GetOperation(ctx context.Context, operationID string) 
 			return err
 		}
 		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
-			return errs.NotFound("operation")
+			var denied *errs.Error
+			if errors.As(err, &denied) && denied.Code == errs.CodeNotFound {
+				return errs.NotFound("operation")
+			}
+			return err
 		}
 		out = op
 		return nil
