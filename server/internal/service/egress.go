@@ -87,6 +87,10 @@ func egressRuleErr(err error) error {
 	if errors.Is(err, domain.ErrEgressMetadata) {
 		return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "cidr", "reason": "metadata"})
 	}
+	var fe *domain.EgressFieldError
+	if errors.As(err, &fe) {
+		return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": fe.Field, "max": fe.Max})
+	}
 	return invalidArgument("rule", err)
 }
 
@@ -108,6 +112,9 @@ func tenantAllowRules(ctx context.Context, q *sqlc.Queries, tenantID string) ([]
 func (s *EgressService) CreateRule(ctx context.Context, in EgressRuleInput) (sqlc.EgressRule, error) {
 	rule, err := in.Rule.Normalize()
 	if err != nil {
+		return sqlc.EgressRule{}, egressRuleErr(err)
+	}
+	if err := domain.ValidateEgressRuleDescription(in.Description); err != nil {
 		return sqlc.EgressRule{}, egressRuleErr(err)
 	}
 	sc, p, err := scopeAndPrincipal(ctx)

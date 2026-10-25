@@ -122,7 +122,9 @@ def sync_detailed(
         egress_request (str):
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (EgressRuleApproval): 均为可选：提供 domain 或 cidr 时替换申请的范围；to_tenant 为真时创建租户级规则
+        body (EgressRuleApproval): 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant
+            为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field` 为 `domain`、`cidr` 或
+            `ports`）
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -165,7 +167,9 @@ def sync(
         egress_request (str):
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (EgressRuleApproval): 均为可选：提供 domain 或 cidr 时替换申请的范围；to_tenant 为真时创建租户级规则
+        body (EgressRuleApproval): 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant
+            为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field` 为 `domain`、`cidr` 或
+            `ports`）
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -203,7 +207,9 @@ async def asyncio_detailed(
         egress_request (str):
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (EgressRuleApproval): 均为可选：提供 domain 或 cidr 时替换申请的范围；to_tenant 为真时创建租户级规则
+        body (EgressRuleApproval): 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant
+            为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field` 为 `domain`、`cidr` 或
+            `ports`）
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -246,7 +252,9 @@ async def asyncio(
         egress_request (str):
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
-        body (EgressRuleApproval): 均为可选：提供 domain 或 cidr 时替换申请的范围；to_tenant 为真时创建租户级规则
+        body (EgressRuleApproval): 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant
+            为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field` 为 `domain`、`cidr` 或
+            `ports`）
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

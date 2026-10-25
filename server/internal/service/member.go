@@ -154,6 +154,9 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 	if err := domain.ValidateTenantRole(in.Role); err != nil {
 		return nil, invalidArgument("role", err)
 	}
+	if err := domain.ValidateInvitationProjects(in.ProjectIDs); err != nil {
+		return nil, invalidArgument("project_ids", err)
+	}
 	projectIDs := dedupe(in.ProjectIDs)
 	now := s.clock.Now()
 	res := &InviteResult{}

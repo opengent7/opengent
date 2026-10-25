@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/egress"
 )
@@ -19,6 +20,37 @@ var (
 	ErrEgressRuleInvalid = errors.New("invalid egress rule")
 	ErrEgressMetadata    = errors.New("cloud metadata addresses can never be allowed")
 )
+
+// 出站规则字段上限（与 openapi EgressRuleInput、EgressRuleRequestInput、EgressRuleApproval 一致；按字符计）。
+const (
+	MaxEgressRuleDomainLength      = 253
+	MaxEgressRuleCIDRLength        = 64
+	MaxEgressRulePorts             = 32
+	MaxEgressRuleDescriptionLength = 500
+)
+
+// EgressFieldError 表示规则的某个字段超出上限；API 以 details.field 返回字段名。
+type EgressFieldError struct {
+	Field string
+	Max   int
+}
+
+func (e *EgressFieldError) Error() string {
+	if e.Field == "ports" {
+		return fmt.Sprintf("%v: at most %d ports", ErrEgressRuleInvalid, e.Max)
+	}
+	return fmt.Sprintf("%v: %s must be at most %d characters", ErrEgressRuleInvalid, e.Field, e.Max)
+}
+
+func (e *EgressFieldError) Unwrap() error { return ErrEgressRuleInvalid }
+
+// ValidateEgressRuleDescription 校验规则说明的长度（按字符计）。
+func ValidateEgressRuleDescription(desc string) error {
+	if utf8.RuneCountInString(desc) > MaxEgressRuleDescriptionLength {
+		return &EgressFieldError{Field: "description", Max: MaxEgressRuleDescriptionLength}
+	}
+	return nil
+}
 
 // EgressRule 是一条出站规则：域名（精确或 `*.` 通配）或 CIDR，端口（空为 80、443），允许或拒绝，可选到期时间。
 type EgressRule struct {
@@ -30,9 +62,18 @@ type EgressRule struct {
 }
 
 // Normalize 规范化并校验规则：域名转小写，CIDR 取网络地址；云元数据地址的允许规则被拒绝。
+// 写入路径（新增规则、提交与批准申请）都经过这里，字段上限也在这里校验；已存的规则读取时不再校验。
 func (r EgressRule) Normalize() (EgressRule, error) {
 	r.Domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.Domain)), ".")
 	r.CIDR = strings.TrimSpace(r.CIDR)
+	switch {
+	case utf8.RuneCountInString(r.Domain) > MaxEgressRuleDomainLength:
+		return r, &EgressFieldError{Field: "domain", Max: MaxEgressRuleDomainLength}
+	case utf8.RuneCountInString(r.CIDR) > MaxEgressRuleCIDRLength:
+		return r, &EgressFieldError{Field: "cidr", Max: MaxEgressRuleCIDRLength}
+	case len(r.Ports) > MaxEgressRulePorts:
+		return r, &EgressFieldError{Field: "ports", Max: MaxEgressRulePorts}
+	}
 	pr, err := r.Proxy()
 	if err != nil {
 		return r, err

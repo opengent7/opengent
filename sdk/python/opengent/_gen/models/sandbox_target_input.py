@@ -44,8 +44,9 @@ class SandboxTargetInput:
                 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
             endpoint (str): 平台 API 地址（http(s) URL）
             max_concurrency (int): 平台账号的并发限额（同时占用计算资源的实例数上限，调度按它计算容量）
-            region (Union[Unset, str]): 数据驻留地域（`saas` 必填）
-            data_processor (Union[Unset, str]): 数据处理方（`saas` 必填）
+            region (Union[Unset, str]): 数据驻留地域（`saas` 必填）；超过 100 个字符返回 `INVALID_ARGUMENT`（`details.field=sandbox.region`）
+            data_processor (Union[Unset, str]): 数据处理方（`saas` 必填）；超过 200 个字符返回
+                `INVALID_ARGUMENT`（`details.field=sandbox.data_processor`）
             acknowledge_data_processing (Union[Unset, bool]): `saas` 必须为 true：租户管理员确认代码与密钥将进入第三方平台（§8.8.4）
             egress_policy (Union[Unset, SandboxTargetInputEgressPolicy]): 省略时为
                 `sandbox`。实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如

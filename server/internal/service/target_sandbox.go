@@ -278,6 +278,12 @@ func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
 		if errors.Is(err, domain.ErrInvalidSandboxSettings) {
 			return invalidArgument("sandbox.settings", err)
 		}
+		if errors.Is(err, domain.ErrSandboxRegionTooLong) {
+			return invalidArgument("sandbox.region", err)
+		}
+		if errors.Is(err, domain.ErrSandboxProcessorTooLong) {
+			return invalidArgument("sandbox.data_processor", err)
+		}
 		return invalidArgument("sandbox", err)
 	}
 	if v := in.Options[domain.SandboxOptionSessionCap]; v != "" {

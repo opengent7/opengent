@@ -33,7 +33,7 @@ class EgressRule:
             cidr (str):
             ports (list[int]):
             action (EgressRuleAction):
-            description (str):
+            description (str): `manual` 规则为新增时填写的说明（最多 500 个字符）；`request` 规则为申请理由（最多 1000 个字符）
             source (EgressRuleSource): manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
             private (bool): 放行了私有地址段（风险提示）
             created_by (str):

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // NodeOfflineGrace 是节点断线后保持 Ready 的宽限期（需求文档 §7.5 node_offline_grace，默认 2 分钟）。
@@ -116,15 +117,23 @@ func NonPublicIP(ip netip.Addr) bool {
 
 // 沙箱目标的校验错误。
 var (
-	ErrInvalidSandboxDriver   = errors.New("driver must be opensandbox, e2b, vercel or daytona")
-	ErrInvalidSandboxHosting  = errors.New("hosting must be self-hosted or saas; opensandbox is self-hosted only; vercel and daytona are saas only")
-	ErrSandboxSaaSPlainHTTP   = errors.New("vercel and daytona endpoints must use https")
-	ErrInvalidSandboxEndpoint = errors.New("endpoint must be an http(s) URL without credentials")
-	ErrSandboxSaaSLabels      = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
-	ErrInvalidConcurrency     = errors.New("max_concurrency must be between 1 and 10000")
-	ErrInvalidSandboxURL      = errors.New("sandbox_url must be an http(s) URL without credentials and is only used by e2b")
-	ErrSandboxPlainHTTP       = errors.New("e2b platforms must use https unless reached at a private IP address")
-	ErrInvalidEgressPolicy    = errors.New("egress_policy must be sandbox or cluster; cluster is only for opensandbox")
+	ErrInvalidSandboxDriver    = errors.New("driver must be opensandbox, e2b, vercel or daytona")
+	ErrInvalidSandboxHosting   = errors.New("hosting must be self-hosted or saas; opensandbox is self-hosted only; vercel and daytona are saas only")
+	ErrSandboxSaaSPlainHTTP    = errors.New("vercel and daytona endpoints must use https")
+	ErrInvalidSandboxEndpoint  = errors.New("endpoint must be an http(s) URL without credentials")
+	ErrSandboxSaaSLabels       = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
+	ErrInvalidConcurrency      = errors.New("max_concurrency must be between 1 and 10000")
+	ErrInvalidSandboxURL       = errors.New("sandbox_url must be an http(s) URL without credentials and is only used by e2b")
+	ErrSandboxPlainHTTP        = errors.New("e2b platforms must use https unless reached at a private IP address")
+	ErrInvalidEgressPolicy     = errors.New("egress_policy must be sandbox or cluster; cluster is only for opensandbox")
+	ErrSandboxRegionTooLong    = fmt.Errorf("region must be at most %d characters", MaxSandboxRegionLength)
+	ErrSandboxProcessorTooLong = fmt.Errorf("data_processor must be at most %d characters", MaxSandboxDataProcessorLength)
+)
+
+// 沙箱目标标注字段的上限（与 openapi SandboxTargetInput 一致；按字符计）。
+const (
+	MaxSandboxRegionLength        = 100
+	MaxSandboxDataProcessorLength = 200
 )
 
 // SandboxHostings 返回驱动支持的托管方式。
@@ -235,6 +244,12 @@ func (t SandboxTarget) Validate() error {
 	}
 	if _, err := DefaultSandboxTargetSettings().Apply(t.Driver, t.Settings); err != nil {
 		return err
+	}
+	if utf8.RuneCountInString(t.Region) > MaxSandboxRegionLength {
+		return ErrSandboxRegionTooLong
+	}
+	if utf8.RuneCountInString(t.DataProcessor) > MaxSandboxDataProcessorLength {
+		return ErrSandboxProcessorTooLong
 	}
 	if t.Hosting == SandboxSaaS && (strings.TrimSpace(t.Region) == "" || strings.TrimSpace(t.DataProcessor) == "" || !t.Acknowledged) {
 		return ErrSandboxSaaSLabels

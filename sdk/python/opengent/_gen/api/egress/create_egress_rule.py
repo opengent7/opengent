@@ -116,7 +116,8 @@ def sync_detailed(
      `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
     放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
     域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-    规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+    规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+    `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 
     Args:
@@ -159,7 +160,8 @@ def sync(
      `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
     放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
     域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-    规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+    规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+    `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 
     Args:
@@ -197,7 +199,8 @@ async def asyncio_detailed(
      `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
     放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
     域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-    规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+    规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+    `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 
     Args:
@@ -240,7 +243,8 @@ async def asyncio(
      `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
     放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
     域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-    规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+    规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+    `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 
     Args:
