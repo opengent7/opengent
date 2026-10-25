@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -34,6 +35,7 @@ func retryableStatus(code int) bool {
 	return false
 }
 
+// RoundTrip 为同源请求补充认证，并按服务端幂等契约决定是否重试。
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Redirects pass through this transport again. Reject other origins before
 	// injecting credentials or sending a replayable request body, including when
@@ -80,6 +82,14 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || resp.StatusCode != http.StatusUnauthorized || explicitAuth || req.URL.Path == t.c.refreshPath {
 		return resp, err
 	}
+	// 刷新请求使用同源连接池；先释放 401 连接，避免连接数为 1 时互相等待。
+	// 保留响应体，以便刷新失败时仍返回原始 API 错误。
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, fmt.Errorf("opengent: read unauthorized response: %w", err)
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
 	refreshed, refreshErr := t.c.refresh(req.Context(), access)
 	if refreshErr != nil {
 		_ = resp.Body.Close()
@@ -138,14 +148,20 @@ func (t *transport) withRetry(req *http.Request) (*http.Response, error) {
 	}
 	retryable := req.Method == http.MethodGet || req.Method == http.MethodHead ||
 		(t.c.supportsIdempotency(req) && req.Header.Get("Authorization") != "" && req.Header.Get("Idempotency-Key") != "")
+	delay := min(maxDelay, base)
 	for attempt := 1; ; attempt++ {
 		last := !retryable || attempt >= attempts
-		r, err := rewind(req)
-		if err != nil {
-			return nil, err
+		// 首次发送把原始 Body 的关闭责任交给下层；提前重放会遗失原始资源。
+		r := req
+		if attempt > 1 {
+			var err error
+			r, err = rewind(req)
+			if err != nil {
+				return nil, err
+			}
 		}
 		resp, err := t.next.RoundTrip(r)
-		delay := min(maxDelay, base<<(attempt-1))
+		waitDelay := delay
 		switch {
 		case err != nil:
 			if last || req.Context().Err() != nil {
@@ -155,14 +171,16 @@ func (t *transport) withRetry(req *http.Request) (*http.Response, error) {
 			return resp, nil
 		default:
 			if s, perr := strconv.Atoi(resp.Header.Get("Retry-After")); perr == nil && s > 0 {
-				delay = min(time.Duration(s)*time.Second, 60*time.Second)
+				waitDelay = time.Duration(min(s, 60)) * time.Second
 			}
 			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
 		}
-		if err := sleep(req.Context(), delay); err != nil {
+		if err := sleep(req.Context(), waitDelay); err != nil {
 			return nil, err
 		}
+		// 先限制增量再相加，避免较大的配置值或重试次数使 Duration 溢出。
+		delay += min(delay, maxDelay-delay)
 	}
 }
 

@@ -240,3 +240,50 @@ func TestRefreshFailureReleasesFlight(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshReleasesUnauthorizedConnection(t *testing.T) {
+	for _, rejected := range []bool{false, true} {
+		name := "success"
+		if rejected {
+			name = "rejected refresh retains original error"
+		}
+		t.Run(name, func(t *testing.T) {
+			var refreshes atomic.Int32
+			tr := &http.Transport{MaxConnsPerHost: 1}
+			defer tr.CloseIdleConnections()
+			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/refresh" {
+					refreshes.Add(1)
+					if rejected {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					writeJSON(w, http.StatusOK, map[string]string{"access_token": "new", "refresh_token": "new-refresh"})
+					return
+				}
+				if r.Header.Get("Authorization") == "Bearer new" {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				writeJSON(w, http.StatusUnauthorized, map[string]any{
+					"error": map[string]string{"code": "UNAUTHENTICATED", "message": "expired"},
+				})
+			}, func(o *Options) {
+				o.APIKey, o.AccessToken, o.RefreshToken = "", "old", "old-refresh"
+				o.HTTPClient = &http.Client{Transport: tr, Timeout: 200 * time.Millisecond}
+			})
+			err := c.Do(context.Background(), http.MethodGet, "/me", nil, nil, nil)
+			if refreshes.Load() != 1 {
+				t.Fatalf("refresh requests = %d, want 1; error = %v", refreshes.Load(), err)
+			}
+			if rejected {
+				var apiErr *APIError
+				if !errors.As(err, &apiErr) || apiErr.Code != "UNAUTHENTICATED" || apiErr.Message != "expired" {
+					t.Fatalf("original unauthorized response was lost: %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

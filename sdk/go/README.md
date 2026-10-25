@@ -46,6 +46,7 @@ for e, err := range c.StreamEvents(ctx, opengent.StreamOptions{}) {
 - **目标地址：** 所有请求及重定向必须与 `BaseURL` 同源（协议、主机与有效端口一致）；跨源请求在发送前返回错误，避免泄露认证头或请求体。自定义 `HTTPClient.CheckRedirect` 和 `Raw` 请求编辑器也受此限制。
 - **幂等：** 仅对已知由服务端保证幂等的认证写接口自动添加随机 `Idempotency-Key`，包括 POST / PATCH / PUT / DELETE，重试复用同一个 key（可用 `DisableAutoIdempotency` 关闭）。公开写接口、创建租户、实例配对、Gateway Ticket、节点注册令牌、桌面授权码、个人 API Token 和服务账号 Key 不受此保证，SDK 不会自动重试；即使调用方显式提供 key，也会移除 `Idempotency-Key` / `X-Idempotency-Key`，避免底层 HTTP Transport 自动重放。`Do` / `Raw` 请求使用相同判定，未知写接口不自动重试。
 - **重试：** 网络错误与 429 / 502 / 503 / 504 仅对 GET / HEAD 或已知支持幂等且带 key 的认证写请求重试，遵循 `Retry-After`。关闭自动 key 后，写请求需要显式 key 才能重试；显式 key 不会让不受支持的接口变为可重试。
+- **事件流：** 断线（包括正常 EOF）后退避重连，间隔从 500ms 开始倍增且不超过 `MaxRetryDelay`；收到事件后恢复初始间隔。`Last-Event-ID` 用于续传，取消 context 或停止迭代会结束订阅。
 - **业务规则：** SDK 不内置状态矩阵、配额等业务规则，以服务端返回为准。
 - **其他接口：** `Client.Do` 可以调用任意接口，`Client.Raw` 是生成层客户端。
 

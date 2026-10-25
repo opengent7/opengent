@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -213,6 +214,38 @@ func TestWaitForOperation(t *testing.T) {
 	var opErr *OperationError
 	if !errors.As(err, &opErr) || opErr.Code != "NO_CAPACITY" {
 		t.Fatalf("wait: %v", err)
+	}
+}
+
+func TestConvenienceMethodsRejectMissingJSONResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call func(context.Context, *Client) error
+	}{
+		{
+			name: "login",
+			call: func(ctx context.Context, c *Client) error {
+				_, err := c.Login(ctx, "a@b.c", "password")
+				return err
+			},
+		},
+		{
+			name: "operation",
+			call: func(ctx context.Context, c *Client) error {
+				_, err := c.WaitForOperation(ctx, "op_1", WaitOptions{})
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = io.WriteString(w, "<html>proxy response</html>")
+			})
+			if err := tc.call(context.Background(), c); err == nil {
+				t.Fatal("missing JSON response must return an error")
+			}
+		})
 	}
 }
 

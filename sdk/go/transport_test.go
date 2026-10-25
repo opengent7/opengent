@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestRedirectRejectsOtherOrigins(t *testing.T) {
@@ -57,6 +58,119 @@ func TestRedirectRejectsOtherOrigins(t *testing.T) {
 				t.Fatal("foreign origin received a request")
 			}
 		})
+	}
+}
+
+type trackedRequestBody struct {
+	io.Reader
+	closed atomic.Bool
+}
+
+func (b *trackedRequestBody) Close() error {
+	b.closed.Store(true)
+	return nil
+}
+
+func TestTransportClosesOriginalReplayableBody(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		name := "success"
+		if retry {
+			name = "retry"
+		}
+		t.Run(name, func(t *testing.T) {
+			var calls int
+			c, err := New(Options{
+				BaseURL: "https://platform.example", APIKey: "test-token",
+				Retry: RetryOptions{BaseDelay: time.Millisecond},
+				HTTPClient: &http.Client{Transport: refreshRoundTripper(func(r *http.Request) (*http.Response, error) {
+					body, err := io.ReadAll(r.Body)
+					_ = r.Body.Close()
+					if err != nil || string(body) != "request-body" {
+						t.Errorf("replayed body = %q, error = %v", body, err)
+					}
+					calls++
+					status := http.StatusNoContent
+					if retry && calls == 1 {
+						status = http.StatusServiceUnavailable
+					}
+					return &http.Response{StatusCode: status, Header: make(http.Header), Body: http.NoBody}, nil
+				})},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := &trackedRequestBody{Reader: strings.NewReader("request-body")}
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, c.baseURL+APIPrefix+"/instances", body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.GetBody = func() (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader("request-body")), nil
+			}
+			resp, err := c.http.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if !body.closed.Load() {
+				t.Fatal("original request body was not closed")
+			}
+			want := 1
+			if retry {
+				want = 2
+			}
+			if calls != want {
+				t.Fatalf("requests = %d, want %d", calls, want)
+			}
+		})
+	}
+}
+
+func TestRetryBackoffDoesNotOverflow(t *testing.T) {
+	var calls int
+	c, err := New(Options{
+		BaseURL: "https://platform.example",
+		Retry:   RetryOptions{Attempts: 3, BaseDelay: 1 << 62, MaxDelay: 10 * time.Millisecond},
+		HTTPClient: &http.Client{Transport: refreshRoundTripper(func(*http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: http.NoBody,
+			}, nil
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	err = c.Do(context.Background(), http.MethodGet, "/me", nil, nil, nil)
+	if err == nil || calls != 3 {
+		t.Fatalf("requests = %d, error = %v, want 3 attempts and an error", calls, err)
+	}
+	if elapsed := time.Since(started); elapsed < 20*time.Millisecond {
+		t.Fatalf("backoff elapsed = %s, want at least 20ms", elapsed)
+	}
+}
+
+func TestRetryAfterDoesNotOverflow(t *testing.T) {
+	var calls int
+	c, err := New(Options{
+		BaseURL: "https://platform.example",
+		HTTPClient: &http.Client{Transport: refreshRoundTripper(func(*http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable,
+				Header:     http.Header{"Retry-After": {"9223372037"}}, Body: http.NoBody,
+			}, nil
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	err = c.Do(ctx, http.MethodGet, "/me", nil, nil, nil)
+	if !errors.Is(err, context.DeadlineExceeded) || calls != 1 {
+		t.Fatalf("requests = %d, error = %v, want cancellation during capped delay", calls, err)
 	}
 }
 
