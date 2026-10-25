@@ -106,10 +106,12 @@ from ._gen.models.instance_capability_list import InstanceCapabilityList
 from ._gen.models.instance_class import InstanceClass
 from ._gen.models.instance_class_input import InstanceClassInput
 from ._gen.models.instance_class_list import InstanceClassList
+from ._gen.models.instance_event_list import InstanceEventList
 from ._gen.models.instance_ide import InstanceIde
 from ._gen.models.instance_list import InstanceList
 from ._gen.models.instance_operation import InstanceOperation
 from ._gen.models.instance_secret_binding_list import InstanceSecretBindingList
+from ._gen.models.instance_session_revocation import InstanceSessionRevocation
 from ._gen.models.invitation_preview import InvitationPreview
 from ._gen.models.invitation_token_request import InvitationTokenRequest
 from ._gen.models.invite_member_request import InviteMemberRequest
@@ -129,6 +131,7 @@ from ._gen.models.list_break_glass_grants_kind import ListBreakGlassGrantsKind
 from ._gen.models.list_break_glass_grants_response_200 import ListBreakGlassGrantsResponse200
 from ._gen.models.list_break_glass_grants_status import ListBreakGlassGrantsStatus
 from ._gen.models.list_egress_rule_requests_status import ListEgressRuleRequestsStatus
+from ._gen.models.list_instance_events_type_item import ListInstanceEventsTypeItem
 from ._gen.models.list_instances_scope import ListInstancesScope
 from ._gen.models.list_instances_state_item import ListInstancesStateItem
 from ._gen.models.list_invitations_response_200 import ListInvitationsResponse200
@@ -205,6 +208,7 @@ from ._gen.models.oidc_verification_token_request import OIDCVerificationTokenRe
 from ._gen.models.open_instance_preview_body import OpenInstancePreviewBody
 from ._gen.models.open_instance_preview_response_201 import OpenInstancePreviewResponse201
 from ._gen.models.operation import Operation
+from ._gen.models.operation_list import OperationList
 from ._gen.models.plan import Plan
 from ._gen.models.plan_update import PlanUpdate
 from ._gen.models.platform_image_build_list import PlatformImageBuildList
@@ -705,6 +709,14 @@ from ._gen.api.instances.keep_instance_awake import (
     sync_detailed as _keep_instance_awake_sync,
     asyncio_detailed as _keep_instance_awake_async,
 )
+from ._gen.api.instances.list_instance_events import (
+    sync_detailed as _list_instance_events_sync,
+    asyncio_detailed as _list_instance_events_async,
+)
+from ._gen.api.instances.list_instance_operations import (
+    sync_detailed as _list_instance_operations_sync,
+    asyncio_detailed as _list_instance_operations_async,
+)
 from ._gen.api.instances.list_instances import (
     sync_detailed as _list_instances_sync,
     asyncio_detailed as _list_instances_async,
@@ -736,6 +748,10 @@ from ._gen.api.instances.restore_instance import (
 from ._gen.api.instances.retry_instance import (
     sync_detailed as _retry_instance_sync,
     asyncio_detailed as _retry_instance_async,
+)
+from ._gen.api.instances.revoke_instance_sessions import (
+    sync_detailed as _revoke_instance_sessions_sync,
+    asyncio_detailed as _revoke_instance_sessions_async,
 )
 from ._gen.api.instances.snapshot_instance import (
     sync_detailed as _snapshot_instance_sync,
@@ -2798,6 +2814,40 @@ class InstancesResource:
             )
         )  # type: ignore[return-value]
 
+    def list_events(
+        self,
+        instance: str,
+        *,
+        type_: Union[Unset, list[ListInstanceEventsTypeItem]] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> InstanceEventList:
+        """listInstanceEvents（GET /instances/{instance}/events）。"""
+        return _ok(
+            _list_instance_events_sync(
+                instance,
+                client=self._c._raw,
+                type_=type_,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_operations(
+        self, instance: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> OperationList:
+        """listInstanceOperations（GET /instances/{instance}/operations）。"""
+        return _ok(
+            _list_instance_operations_sync(
+                instance,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     def open_ide(self, instance: str) -> InstanceIde:
         """openInstanceIde（POST /instances/{instance}:open-ide）。"""
         return _ok(_open_instance_ide_sync(instance, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
@@ -2868,6 +2918,19 @@ class InstancesResource:
                 client=self._c._raw,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
+
+    def revoke_sessions(
+        self, instance: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> InstanceSessionRevocation:
+        """revokeInstanceSessions（POST /instances/{instance}:revoke-sessions）。"""
+        return _ok(
+            _revoke_instance_sessions_sync(
+                instance,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -6364,6 +6427,40 @@ class AsyncInstancesResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_events(
+        self,
+        instance: str,
+        *,
+        type_: Union[Unset, list[ListInstanceEventsTypeItem]] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> InstanceEventList:
+        """listInstanceEvents（GET /instances/{instance}/events）。"""
+        return _ok(
+            await _list_instance_events_async(
+                instance,
+                client=self._c._raw,
+                type_=type_,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def list_operations(
+        self, instance: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> OperationList:
+        """listInstanceOperations（GET /instances/{instance}/operations）。"""
+        return _ok(
+            await _list_instance_operations_async(
+                instance,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def open_ide(self, instance: str) -> InstanceIde:
         """openInstanceIde（POST /instances/{instance}:open-ide）。"""
         return _ok(
@@ -6436,6 +6533,19 @@ class AsyncInstancesResource:
                 client=self._c._raw,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
+
+    async def revoke_sessions(
+        self, instance: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> InstanceSessionRevocation:
+        """revokeInstanceSessions（POST /instances/{instance}:revoke-sessions）。"""
+        return _ok(
+            await _revoke_instance_sessions_async(
+                instance,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -9017,6 +9127,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "connectInstance": ("POST", "/instances/{instance}:connect"),
     "createMcpConnection": ("POST", "/instances/{instance}:mcp-connection"),
     "openInstanceIde": ("POST", "/instances/{instance}:open-ide"),
+    "revokeInstanceSessions": ("POST", "/instances/{instance}:revoke-sessions"),
+    "listInstanceEvents": ("GET", "/instances/{instance}/events"),
+    "listInstanceOperations": ("GET", "/instances/{instance}/operations"),
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
     "openInstancePreview": ("POST", "/instances/{instance}/previews"),
     "getOperation": ("GET", "/operations/{operation}"),

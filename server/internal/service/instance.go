@@ -95,6 +95,8 @@ type ConnectOptions struct {
 	PreviewDomain string
 	// IDE 启动实例内的 code-server（M6 C17）；为 nil 时 :open-ide 不可用。
 	IDE IDEStarter
+	// Sessions 吊销运行中实例内的 T3 会话（`:revoke-sessions`）；为 nil 时只记下待吊销标记。
+	Sessions SessionRevoker
 }
 
 // NewInstanceService 创建 InstanceService。

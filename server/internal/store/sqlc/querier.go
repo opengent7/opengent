@@ -599,9 +599,13 @@ type Querier interface {
 	ListInstanceClassesForProject(ctx context.Context, arg ListInstanceClassesForProjectParams) ([]InstanceClass, error)
 	// 续传：租户内 seq 之后的事件（可见范围由调用方按项目与所有者过滤）。
 	ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error)
+	// 一个实例最近的事件（保留期内），最新的在前，按 seq 倒序游标分页；types 为空表示不按类型筛选。
+	ListInstanceEventsPage(ctx context.Context, arg ListInstanceEventsPageParams) ([]InstanceEvent, error)
 	// 实例启动配置中的模型网关条目（M6 L）：租户已发布路由组的当前发布版本（只读不可变快照），按模型名排序。项目范围与成员的
 	// 可用性由调用方按 ListModelRouteProviders 等查询的当前状态过滤，与 Gateway 解析路由时一致。
 	ListInstanceModelRoutes(ctx context.Context, tenantID string) ([]ListInstanceModelRoutesRow, error)
+	// 实例的操作记录，最新的在前，按 (created_at, id) 倒序游标分页。
+	ListInstanceOperationsPage(ctx context.Context, arg ListInstanceOperationsPageParams) ([]Operation, error)
 	ListInstanceSecretBindings(ctx context.Context, arg ListInstanceSecretBindingsParams) ([]Secret, error)
 	ListInstanceSnapshotPacks(ctx context.Context, arg ListInstanceSnapshotPacksParams) ([]SnapshotPack, error)
 	// 实例的快照，最新的在前，按 (created_at, id) 倒序游标分页。

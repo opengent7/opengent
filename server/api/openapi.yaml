@@ -7144,6 +7144,135 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /instances/{instance}:revoke-sessions:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    post:
+      operationId: revokeInstanceSessions
+      tags: [instances]
+      summary: 吊销实例内的全部 T3 会话
+      description: |
+        实例所有者、所在项目的项目管理员或租户管理员（需求文档 §7.3；平台模式下客户端隐藏 T3 自带的吊销入口，由本接口代替）。
+        吊销实例内全部已兑换的 T3 会话（成员的各个设备与受控访问的会话），之后每个客户端都要重新经平台 `:connect` 取得配对凭据；
+        平台层凭据不受影响。实例在运行中时立即经 Runtime Agent 吊销（`status=revoked`，`revoked_count` 为吊销数量）；
+        其他状态记下待吊销标记，在实例下一次启动、配置 T3 之前吊销（`status=pending`）。运行中但 Runtime Agent 暂时不可达时返回
+        `INSTANCE_UNAVAILABLE`，待吊销标记保留（下次停止或启动前仍会吊销），可以重试。写审计 `revokeInstanceSessions`
+        （参数只有结果与数量）。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INSTANCE_UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 吊销结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceSessionRevocation"
+              example:
+                status: revoked
+                revoked_count: 3
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}/events:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    get:
+      operationId: listInstanceEvents
+      tags: [instances]
+      summary: 实例事件
+      description: |
+        实例所有者、所在项目的项目管理员或租户管理员。返回该实例最近的事件（与 `GET /events/stream` 推送的事件相同，保留 24 小时），
+        最新的在前：`instance.updated`（状态摘要）、`operation.updated`（操作的状态与阶段）、`instance.warning`（`data` 的字段见
+        `streamEvents`）。`type` 可多选筛选。事件只含状态、原因与平台生成的简短说明，不含会话内容。更早的生命周期记录见
+        `GET /instances/{id}/operations`。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INVALID_ARGUMENT`。
+      parameters:
+        - name: type
+          in: query
+          required: false
+          description: 只返回这些类型的事件（可重复，例如 `type=instance.updated&type=instance.warning`）
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 3
+            items:
+              type: string
+              enum: [instance.updated, operation.updated, instance.warning]
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 事件
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceEventList"
+              example:
+                items:
+                  - seq: 1025
+                    type: instance.updated
+                    data: {id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7, state: running, desired_state: running, status_reason: "", updated_at: "2026-10-12T08:00:00Z"}
+                    created_at: "2026-10-12T08:00:00Z"
+                next_page_token: eyJpZCI6IjEwMjUifQ
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}/operations:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    get:
+      operationId: listInstanceOperations
+      tags: [instances]
+      summary: 实例的操作记录
+      description: |
+        实例所有者、所在项目的项目管理员或租户管理员（需求文档 §10.2.3 "操作记录"）。实例全部生命周期操作（用户发起与系统发起，
+        例如空闲休眠、回收），最新的在前；单个操作的进度见 `GET /operations/{id}`。错误码：`NOT_FOUND`（不存在、属于其他租户或
+        无权查看）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 操作
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationList"
+              example:
+                items:
+                  - id: op_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    type: hibernate
+                    status: succeeded
+                    actor_type: system
+                    error_code: ""
+                    error_message: ""
+                    created_at: "2026-10-12T08:00:00Z"
+                    finished_at: "2026-10-12T08:00:20Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /instances/{instance}/gateway-tickets:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -19160,6 +19289,13 @@ components:
         restore_snapshot_id:
           type: string
           description: 重建时恢复的快照（`rebuild`）
+        actor_type:
+          type: string
+          enum: [user, system]
+          description: 发起方：用户（含服务账号）或系统（空闲休眠、回收、恢复等）
+        requested_by:
+          type: string
+          description: 发起操作的用户（`actor_type=user` 且用户仍存在时）
         error_code:
           type: string
         error_message:
@@ -19173,6 +19309,55 @@ components:
         finished_at:
           type: string
           format: date-time
+    OperationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Operation"
+        next_page_token:
+          type: string
+    InstanceEvent:
+      type: object
+      required: [seq, type, data, created_at]
+      properties:
+        seq:
+          type: integer
+          format: int64
+          description: 事件序号（与事件流的事件 `id` 相同）
+        type:
+          type: string
+          enum: [instance.updated, operation.updated, instance.warning]
+        data:
+          type: object
+          additionalProperties: true
+          description: 与事件流中同类事件的 `data` 相同
+        created_at:
+          type: string
+          format: date-time
+    InstanceEventList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InstanceEvent"
+        next_page_token:
+          type: string
+    InstanceSessionRevocation:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [revoked, pending]
+          description: "`revoked`：已在运行中的实例内吊销；`pending`：实例未运行，下一次启动前吊销"
+        revoked_count:
+          type: integer
+          description: 吊销的会话数（`status=revoked` 时）
     RebuildInstanceRequest:
       type: object
       properties:

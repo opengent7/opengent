@@ -30,6 +30,9 @@ type InstanceService interface {
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
 	OpenPreview(ctx context.Context, instanceID string, port int) (*service.InstancePreview, error)
 	OpenIDE(ctx context.Context, instanceID string) (*service.InstanceIDE, error)
+	RevokeSessions(ctx context.Context, instanceID string) (service.SessionRevocation, error)
+	ListEvents(ctx context.Context, instanceID string, types []string, pageSize int, pageToken string) (*service.InstanceEventPage, error)
+	ListOperations(ctx context.Context, instanceID string, pageSize int, pageToken string) (*service.OperationPage, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error)
 	Rename(ctx context.Context, instanceID, name string) (sqlc.AgentInstance, error)
@@ -446,6 +449,13 @@ func operationDTO(o sqlc.Operation) gen.Operation {
 	}
 	if o.RestoreSnapshotID.Valid {
 		out.RestoreSnapshotId = &o.RestoreSnapshotID.String
+	}
+	if o.ActorType != "" {
+		at := gen.OperationActorType(o.ActorType)
+		out.ActorType = &at
+	}
+	if o.RequestedBy.Valid {
+		out.RequestedBy = &o.RequestedBy.String
 	}
 	return out
 }

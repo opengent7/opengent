@@ -267,5 +267,26 @@
     "description": "The current data of {name} could not be backed up. Rebuilding again restores the latest snapshot into fresh volumes; changes after that snapshot stay in the old volumes, which are kept and can be exported by an administrator.",
     "confirm": "Restore snapshot",
     "failed": "{name} needs confirmation to restore an earlier snapshot"
+  },
+  "activity": {
+    "title": "Activity",
+    "description": "Lifecycle operations and recent state changes of the instance. No session content.",
+    "tabs": {
+      "operations": "Operations",
+      "events": "Events"
+    },
+    "columns": {
+      "time": "Time",
+      "operation": "Operation",
+      "status": "Status",
+      "actor": "Initiated by",
+      "detail": "Details"
+    },
+    "system": "System",
+    "operationsEmpty": "No operations yet",
+    "eventsEmpty": "No events in the last 24 hours",
+    "retention": "Events are kept for 24 hours; see Operations for older history.",
+    "warning": "Warning",
+    "more": "Load more"
   }
 }

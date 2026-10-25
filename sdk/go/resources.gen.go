@@ -1375,6 +1375,30 @@ func (r *InstancesResource) List(ctx context.Context, params *gen.ListInstancesP
 	return resp.JSON200, nil
 }
 
+// ListEvents 调用 listInstanceEvents（GET /instances/{instance}/events）。
+func (r *InstancesResource) ListEvents(ctx context.Context, instance gen.InstancePath, params *gen.ListInstanceEventsParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceEventList, error) {
+	resp, err := r.c.raw.ListInstanceEventsWithResponse(ctx, instance, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListOperations 调用 listInstanceOperations（GET /instances/{instance}/operations）。
+func (r *InstancesResource) ListOperations(ctx context.Context, instance gen.InstancePath, params *gen.ListInstanceOperationsParams, reqEditors ...gen.RequestEditorFn) (*gen.OperationList, error) {
+	resp, err := r.c.raw.ListInstanceOperationsWithResponse(ctx, instance, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // OpenIde 调用 openInstanceIde（POST /instances/{instance}:open-ide）。
 func (r *InstancesResource) OpenIde(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceIde, error) {
 	resp, err := r.c.raw.OpenInstanceIdeWithResponse(ctx, instance, nil, reqEditors...)
@@ -1460,6 +1484,18 @@ func (r *InstancesResource) Retry(ctx context.Context, instance gen.InstancePath
 		return nil, err
 	}
 	return resp.JSON202, nil
+}
+
+// RevokeSessions 调用 revokeInstanceSessions（POST /instances/{instance}:revoke-sessions）。
+func (r *InstancesResource) RevokeSessions(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceSessionRevocation, error) {
+	resp, err := r.c.raw.RevokeInstanceSessionsWithResponse(ctx, instance, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
 }
 
 // Snapshot 调用 snapshotInstance（POST /instances/{instance}:snapshot）。
@@ -4499,6 +4535,8 @@ var operationTable = map[string]struct {
 	"listEgressRules":                          {"GET", "/egress-rules", false},
 	"listInstanceCapabilities":                 {"GET", "/instances/{instance}/capabilities", false},
 	"listInstanceClasses":                      {"GET", "/instance-classes", false},
+	"listInstanceEvents":                       {"GET", "/instances/{instance}/events", false},
+	"listInstanceOperations":                   {"GET", "/instances/{instance}/operations", false},
 	"listInstanceSecretBindings":               {"GET", "/instances/{instance}/secret-bindings", false},
 	"listInstanceSnapshots":                    {"GET", "/instances/{instance}/snapshots", false},
 	"listInstances":                            {"GET", "/instances", false},
@@ -4582,6 +4620,7 @@ var operationTable = map[string]struct {
 	"resumeTenant":                             {"POST", "/tenants/{tenant}:resume", true},
 	"retryInstance":                            {"POST", "/instances/{instance}:retry", true},
 	"revokeBreakGlassGrant":                    {"POST", "/break-glass-grants/{grant}:revoke", true},
+	"revokeInstanceSessions":                   {"POST", "/instances/{instance}:revoke-sessions", true},
 	"revokeInvitation":                         {"DELETE", "/tenants/{tenant}/invitations/{invitation}", true},
 	"revokeModelVirtualKey":                    {"POST", "/model-gateway/virtual-keys/{key}:revoke", true},
 	"revokeMyAPIToken":                         {"DELETE", "/me/api-tokens/{token}", true},

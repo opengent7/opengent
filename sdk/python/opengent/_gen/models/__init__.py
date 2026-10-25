@@ -271,6 +271,10 @@ from .instance_class_sandbox_level import InstanceClassSandboxLevel
 from .instance_desired_state import InstanceDesiredState
 from .instance_egress_warning import InstanceEgressWarning
 from .instance_egress_warning_code import InstanceEgressWarningCode
+from .instance_event import InstanceEvent
+from .instance_event_data import InstanceEventData
+from .instance_event_list import InstanceEventList
+from .instance_event_type import InstanceEventType
 from .instance_ide import InstanceIde
 from .instance_image_warning import InstanceImageWarning
 from .instance_image_warning_code import InstanceImageWarningCode
@@ -287,6 +291,8 @@ from .instance_secret_binding import InstanceSecretBinding
 from .instance_secret_binding_list import InstanceSecretBindingList
 from .instance_secret_binding_scope import InstanceSecretBindingScope
 from .instance_secret_binding_type import InstanceSecretBindingType
+from .instance_session_revocation import InstanceSessionRevocation
+from .instance_session_revocation_status import InstanceSessionRevocationStatus
 from .instance_state import InstanceState
 from .invitation import Invitation
 from .invitation_preview import InvitationPreview
@@ -317,6 +323,7 @@ from .list_break_glass_grants_kind import ListBreakGlassGrantsKind
 from .list_break_glass_grants_response_200 import ListBreakGlassGrantsResponse200
 from .list_break_glass_grants_status import ListBreakGlassGrantsStatus
 from .list_egress_rule_requests_status import ListEgressRuleRequestsStatus
+from .list_instance_events_type_item import ListInstanceEventsTypeItem
 from .list_instances_scope import ListInstancesScope
 from .list_instances_state_item import ListInstancesStateItem
 from .list_invitations_response_200 import ListInvitationsResponse200
@@ -595,6 +602,8 @@ from .oidc_verification_token_request import OIDCVerificationTokenRequest
 from .open_instance_preview_body import OpenInstancePreviewBody
 from .open_instance_preview_response_201 import OpenInstancePreviewResponse201
 from .operation import Operation
+from .operation_actor_type import OperationActorType
+from .operation_list import OperationList
 from .operation_status import OperationStatus
 from .operation_type import OperationType
 from .package_source import PackageSource
@@ -1176,6 +1185,10 @@ __all__ = (
     "InstanceDesiredState",
     "InstanceEgressWarning",
     "InstanceEgressWarningCode",
+    "InstanceEvent",
+    "InstanceEventData",
+    "InstanceEventList",
+    "InstanceEventType",
     "InstanceIde",
     "InstanceImageWarning",
     "InstanceImageWarningCode",
@@ -1192,6 +1205,8 @@ __all__ = (
     "InstanceSecretBindingList",
     "InstanceSecretBindingScope",
     "InstanceSecretBindingType",
+    "InstanceSessionRevocation",
+    "InstanceSessionRevocationStatus",
     "InstanceState",
     "Invitation",
     "InvitationPreview",
@@ -1222,6 +1237,7 @@ __all__ = (
     "ListBreakGlassGrantsResponse200",
     "ListBreakGlassGrantsStatus",
     "ListEgressRuleRequestsStatus",
+    "ListInstanceEventsTypeItem",
     "ListInstancesScope",
     "ListInstancesStateItem",
     "ListInvitationsResponse200",
@@ -1442,6 +1458,8 @@ __all__ = (
     "OpenInstancePreviewBody",
     "OpenInstancePreviewResponse201",
     "Operation",
+    "OperationActorType",
+    "OperationList",
     "OperationStatus",
     "OperationType",
     "PackageSource",

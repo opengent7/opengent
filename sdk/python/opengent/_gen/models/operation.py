@@ -16,6 +16,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.operation_actor_type import OperationActorType
 from ..models.operation_status import OperationStatus
 from ..models.operation_type import OperationType
 from ..types import UNSET, Unset
@@ -37,6 +38,8 @@ class Operation:
             created_at (datetime.datetime):
             snapshot_id (Union[Unset, str]): 本次操作创建的快照（`snapshot` 的手动快照、`rebuild` 的重建前快照）
             restore_snapshot_id (Union[Unset, str]): 重建时恢复的快照（`rebuild`）
+            actor_type (Union[Unset, OperationActorType]): 发起方：用户（含服务账号）或系统（空闲休眠、回收、恢复等）
+            requested_by (Union[Unset, str]): 发起操作的用户（`actor_type=user` 且用户仍存在时）
             started_at (Union[Unset, datetime.datetime]):
             finished_at (Union[Unset, datetime.datetime]):
      """
@@ -50,6 +53,8 @@ class Operation:
     created_at: datetime.datetime
     snapshot_id: Union[Unset, str] = UNSET
     restore_snapshot_id: Union[Unset, str] = UNSET
+    actor_type: Union[Unset, OperationActorType] = UNSET
+    requested_by: Union[Unset, str] = UNSET
     started_at: Union[Unset, datetime.datetime] = UNSET
     finished_at: Union[Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -77,6 +82,13 @@ class Operation:
 
         restore_snapshot_id = self.restore_snapshot_id
 
+        actor_type: Union[Unset, str] = UNSET
+        if not isinstance(self.actor_type, Unset):
+            actor_type = self.actor_type.value
+
+
+        requested_by = self.requested_by
+
         started_at: Union[Unset, str] = UNSET
         if not isinstance(self.started_at, Unset):
             started_at = self.started_at.isoformat()
@@ -101,6 +113,10 @@ class Operation:
             field_dict["snapshot_id"] = snapshot_id
         if restore_snapshot_id is not UNSET:
             field_dict["restore_snapshot_id"] = restore_snapshot_id
+        if actor_type is not UNSET:
+            field_dict["actor_type"] = actor_type
+        if requested_by is not UNSET:
+            field_dict["requested_by"] = requested_by
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
         if finished_at is not UNSET:
@@ -140,6 +156,18 @@ class Operation:
 
         restore_snapshot_id = d.pop("restore_snapshot_id", UNSET)
 
+        _actor_type = d.pop("actor_type", UNSET)
+        actor_type: Union[Unset, OperationActorType]
+        if isinstance(_actor_type,  Unset):
+            actor_type = UNSET
+        else:
+            actor_type = OperationActorType(_actor_type)
+
+
+
+
+        requested_by = d.pop("requested_by", UNSET)
+
         _started_at = d.pop("started_at", UNSET)
         started_at: Union[Unset, datetime.datetime]
         if isinstance(_started_at,  Unset):
@@ -170,6 +198,8 @@ class Operation:
             created_at=created_at,
             snapshot_id=snapshot_id,
             restore_snapshot_id=restore_snapshot_id,
+            actor_type=actor_type,
+            requested_by=requested_by,
             started_at=started_at,
             finished_at=finished_at,
         )

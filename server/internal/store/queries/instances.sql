@@ -536,3 +536,12 @@ SELECT DISTINCT arch FROM target_nodes WHERE tenant_id = sqlc.arg('tenant_id') A
 
 -- name: GetImageBuildPlatform :one
 SELECT platform FROM custom_image_builds WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ListInstanceOperationsPage :many
+-- 实例的操作记录，最新的在前，按 (created_at, id) 倒序游标分页。
+SELECT * FROM operations
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+       OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg('page_limit');

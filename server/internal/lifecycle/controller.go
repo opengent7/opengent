@@ -1873,6 +1873,16 @@ func (c *Controller) RevokeBreakGlassSessions(ctx context.Context, inst sqlc.Age
 	return err
 }
 
+// RevokeRuntimeSessions 吊销运行中实例内的全部 T3 会话（`:revoke-sessions`），返回吊销数量。
+func (c *Controller) RevokeRuntimeSessions(ctx context.Context, inst sqlc.AgentInstance) (int, error) {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return 0, errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return c.agent(inst).RevokeSessions(ctx)
+}
+
 // SetRuntimeRolloutSweeper injects Runtime release reconciliation.
 func (c *Controller) SetRuntimeRolloutSweeper(s RuntimeRolloutSweeper) { c.runtimeRollout = s }
 

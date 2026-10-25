@@ -95,6 +95,59 @@ func (q *Queries) ListInstanceEventsAfter(ctx context.Context, arg ListInstanceE
 	return items, nil
 }
 
+const listInstanceEventsPage = `-- name: ListInstanceEventsPage :many
+SELECT seq, tenant_id, project_id, instance_id, owner_id, type, data, created_at FROM instance_events
+WHERE tenant_id = $1 AND instance_id = $2
+  AND ($3::bigint IS NULL OR seq < $3::bigint)
+  AND (cardinality($4::text[]) = 0 OR type = ANY ($4::text[]))
+ORDER BY seq DESC
+LIMIT $5
+`
+
+type ListInstanceEventsPageParams struct {
+	TenantID   string
+	InstanceID string
+	BeforeSeq  pgtype.Int8
+	Types      []string
+	PageLimit  int32
+}
+
+// 一个实例最近的事件（保留期内），最新的在前，按 seq 倒序游标分页；types 为空表示不按类型筛选。
+func (q *Queries) ListInstanceEventsPage(ctx context.Context, arg ListInstanceEventsPageParams) ([]InstanceEvent, error) {
+	rows, err := q.db.Query(ctx, listInstanceEventsPage,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.BeforeSeq,
+		arg.Types,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InstanceEvent{}
+	for rows.Next() {
+		var i InstanceEvent
+		if err := rows.Scan(
+			&i.Seq,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.InstanceID,
+			&i.OwnerID,
+			&i.Type,
+			&i.Data,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectRolesOfUser = `-- name: ListProjectRolesOfUser :many
 SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = $2
 `
