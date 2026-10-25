@@ -149,6 +149,7 @@ type AgentInstance struct {
 	EgressWarning           []byte
 	SessionWarnedAt         pgtype.Timestamptz
 	RebuildWarning          []byte
+	ModelRestartRequiredAt  pgtype.Timestamptz
 }
 
 type AgentPlugin struct {

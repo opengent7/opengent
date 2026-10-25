@@ -478,18 +478,12 @@ func runtimeRolloutEligible(inst sqlc.AgentInstance, target string) bool {
 }
 
 func (s *RuntimeRolloutService) restartIdle(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, now time.Time) (*sqlc.Operation, error) {
-	if inst.State != "running" || inst.Pinned || (inst.LastActiveAt.Valid && !inst.LastActiveAt.Time.Before(now.Add(-domain.ScheduledSnapshotIdle))) {
-		return nil, nil
-	}
-	if _, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID}); !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
-	}
-	op, _, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestart, domain.StateRestarting, lifecycle.Actor{System: true}, "")
-	if err != nil {
+	op, err := lifecycle.RestartIfIdle(ctx, q, tx, s.queue, inst, now)
+	if err != nil || op == nil {
 		return nil, err
 	}
 	if err := s.audit.Record(ctx, q, audit.Entry{TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "rolloutRestartInstance", ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"operation_id": op.ID}}); err != nil {
 		return nil, err
 	}
-	return &op, nil
+	return op, nil
 }

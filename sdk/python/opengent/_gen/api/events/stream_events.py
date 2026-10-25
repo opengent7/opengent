@@ -132,7 +132,9 @@ def sync_detailed(
     被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
     `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
-    `target_id`，M7-5））、
+    `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn`
+    时，组织的模型变更需要重启实例才能
+    生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
     （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
     错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -203,7 +205,9 @@ def sync(
     被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
     `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
-    `target_id`，M7-5））、
+    `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn`
+    时，组织的模型变更需要重启实例才能
+    生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
     （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
     错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -269,7 +273,9 @@ async def asyncio_detailed(
     被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
     `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
-    `target_id`，M7-5））、
+    `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn`
+    时，组织的模型变更需要重启实例才能
+    生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
     （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
     错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -340,7 +346,9 @@ async def asyncio(
     被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
     `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
-    `target_id`，M7-5））、
+    `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn`
+    时，组织的模型变更需要重启实例才能
+    生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
     `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
     （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
     错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。

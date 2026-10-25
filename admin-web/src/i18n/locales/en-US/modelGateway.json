@@ -265,6 +265,8 @@
     "disabled": "Disabled",
     "dialogDescription": "A route group maps a public model name to ordered backend members. It starts as a draft and takes effect after you add members and publish.",
     "slugHelp": "The name members see when choosing a model; unique within the tenant.",
+    "renameWarningTitle": "Sessions in use must pick the model again",
+    "renameWarning": "This route group is published. The new model name takes effect as soon as you save and the old name {slug} stops working right away: running instances' model lists are updated, and sessions that selected {slug} fail on their next model call until the model is picked again in the model selector. To switch over smoothly, create and publish a new route group first, then disable this one.",
     "empty": "No route groups yet",
     "emptyDescription": "Create a route group to give a public model name ordered backend members.",
     "deleteTitle": "Delete route group",

@@ -115,6 +115,8 @@ type SecurityPolicy struct {
 	ModelKeySwitches
 	// ModelContinuationSwitches 是模型网关有状态 continuation 的可选行为（第 191 项），见 model_gateway_switches.go。
 	ModelContinuationSwitches
+	// ModelRestartSwitches 是模型变更需要重启时的处理（第 219、220、239 项），见 model_gateway_restart.go。
+	ModelRestartSwitches
 	// RuntimeSwitches 是实例与 Runtime 的可选行为（产品负责人 2026-10-24），见 policy_switches.go。
 	RuntimeSwitches
 	// SandboxSwitches 是沙箱实例的可选行为（D-084，第 145 项），见 sandbox_switches.go。
@@ -159,6 +161,7 @@ func DefaultSecurityPolicy() SecurityPolicy {
 		SandboxSwitches:           DefaultSandboxSwitches(),
 		ModelKeySwitches:          DefaultModelKeySwitches(),
 		ModelContinuationSwitches: DefaultModelContinuationSwitches(),
+		ModelRestartSwitches:      DefaultModelRestartSwitches(),
 	}
 }
 
@@ -181,6 +184,7 @@ func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
 	p.SandboxSwitches = p.normalized()
 	p.ModelKeySwitches = p.ModelKeySwitches.lenient()
 	p.ModelContinuationSwitches = p.ModelContinuationSwitches.lenient()
+	p.ModelRestartSwitches = p.ModelRestartSwitches.lenient()
 	return p, nil
 }
 
@@ -204,12 +208,15 @@ func (p SecurityPolicy) Validate() error {
 	if err := p.ModelContinuationSwitches.Validate(); err != nil {
 		return err
 	}
+	if err := p.ModelRestartSwitches.Validate(); err != nil {
+		return err
+	}
 	return ValidateSandboxLevel(p.MinSandboxLevel)
 }
 
 // JSON 返回存储用的 JSON。
 func (p SecurityPolicy) JSON() []byte {
-	raw, _ := json.Marshal(p) // 只含基本类型字段（RuntimeSwitches、SandboxSwitches、ModelKeySwitches、ModelContinuationSwitches 的字段内嵌展开），不会失败
+	raw, _ := json.Marshal(p) // 只含基本类型字段（RuntimeSwitches、SandboxSwitches、ModelKeySwitches、ModelContinuationSwitches、ModelRestartSwitches 的字段内嵌展开），不会失败
 	return raw
 }
 

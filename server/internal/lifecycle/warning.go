@@ -26,7 +26,13 @@ const (
 	// WarningAgentPackageUnavailable：平台开启了 Agent 制品，但这个内置 Agent 没有改用制品，使用镜像中的 CLI
 	// （data.reason 见 domain.AgentPackage*，data.version 为解析出的版本，可能为空）。
 	WarningAgentPackageUnavailable = "agent_package_unavailable"
+	// WarningModelRestartRequired：组织的模型变更需要重启实例才能生效（租户策略 model_gateway_restart_changes=warn，第 219、220 项）；
+	// 在下一次启动类操作之前只发一次。
+	WarningModelRestartRequired = "model_restart_required"
 )
+
+// ModelRestartRequiredMessage 是 model_restart_required 事件中提示成员重启实例的稳定文案。
+const ModelRestartRequiredMessage = "Your organization changed the available models; restart the instance to apply the change."
 
 // NoModelRouteMessage 是 no_model_route 事件中提示管理员发布路由组的稳定文案。
 const NoModelRouteMessage = "No published model route group is available for this Agent; ask a tenant administrator to publish a route group."

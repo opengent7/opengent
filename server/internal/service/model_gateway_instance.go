@@ -95,6 +95,7 @@ func (r instanceGatewayRoutes) applyEnv(env map[string]string) {
 // InstanceGatewayModels 返回运行中实例应有的模型网关条目（lifecycle.ModelSource，路由组变更的热更新）：只在实例的模型来源
 // 是模型网关时（租户策略、部署开关与 Runtime 能力同 InstanceConfig）返回 ok，条目与启动配置相同。只读元数据，不读取或
 // 解密任何凭据，也不写审计（启动配置已审计所用路由组；运行中推送不改变实例可调用的范围，Gateway 每次请求按库校验）。
+// 租户策略 model_gateway_restart_changes 不是默认值时带 ApplyRemovals（第 239 项）。
 func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
 	out := runtimeagent.ModelsRequest{ModelProviders: []adapter.ModelProvider{}}
 	ok := false
@@ -115,6 +116,8 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 			return err
 		}
 		out.ModelProviders = append(out.ModelProviders, routes.entries()...)
+		// 第 239 项：租户策略 model_gateway_restart_changes 不是默认值时，被移除协议的模型立即从运行中的列表去掉。
+		out.ApplyRemovals = policy.ApplyModelRemovals()
 		ok = true
 		return nil
 	})

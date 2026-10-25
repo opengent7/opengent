@@ -133,3 +133,96 @@ func TestPutModelsUpdatesModelListsWhileRunning(t *testing.T) {
 		t.Fatalf("provider mode: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// TestPutModelsApplyRemovals 覆盖第 239 项：租户策略不是默认值时（apply_removals），被移除协议的模型立即从运行中的列表去掉（该 Agent 的
+// customModels 为空），进程环境不变，仍返回 restart_required；相同的变更不重复写入；协议恢复后按热更新写回完整列表。默认（不带
+// apply_removals）时不写入。
+func TestPutModelsApplyRemovals(t *testing.T) {
+	init := &fakeInit{}
+	a := newModelAgent(t, init)
+	start := ConfigRequest{
+		Env:              map[string]string{"T3CODE_OPENGENT_MODEL_GATEWAY": "1"},
+		ModelGatewayOnly: true,
+		ModelProviders: []adapter.ModelProvider{
+			gatewayEntry(adapter.GatewayAnthropic, "claude-a"),
+			gatewayEntry(adapter.GatewayResponses, "gpt-a"),
+		},
+	}
+	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusNoContent {
+		t.Fatalf("put config: %d %s", rec.Code, rec.Body)
+	}
+	runEnv := a.runEnv
+	starts := init.count()
+	removal := []adapter.ModelProvider{gatewayEntry(adapter.GatewayAnthropic, "claude-a", "claude-b")}
+
+	var res SyncResult
+	rec := callJSON(t, a.putModels, ModelsRequest{ModelProviders: removal})
+	res = SyncResult{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || !res.RestartRequired || res.ModelsTrimmed || init.count() != starts {
+		t.Fatalf("default: %d %s requests=%d", rec.Code, rec.Body, init.count()-starts)
+	}
+
+	rec = callJSON(t, a.putModels, ModelsRequest{ModelProviders: removal, ApplyRemovals: true})
+	res = SyncResult{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != http.StatusOK || !res.RestartRequired || !res.ModelsTrimmed {
+		t.Fatalf("apply removals: %d %s", rec.Code, rec.Body)
+	}
+	if init.count() != starts+1 {
+		t.Fatalf("expected one og-init request, got %d", init.count()-starts)
+	}
+	req := init.last()
+	if req.Op != oginit.OpSyncModels || len(req.Env) != 0 || oginit.ValidModelSettingsFiles(req.Files) != nil {
+		t.Fatalf("og-init request: %+v", req)
+	}
+	var doc struct {
+		ProviderInstances map[string]struct {
+			Config struct {
+				CustomModels []json.RawMessage `json:"customModels"`
+			} `json:"config"`
+		} `json:"providerInstances"`
+	}
+	file := req.Files[0]
+	if err := json.Unmarshal([]byte(file.Content), &doc); err != nil {
+		t.Fatal(err)
+	}
+	codex, ok := doc.ProviderInstances["codex"]
+	if !ok || codex.Config.CustomModels == nil || len(codex.Config.CustomModels) != 0 {
+		t.Fatalf("codex must stay with an empty model list: %s", file.Content)
+	}
+	if len(doc.ProviderInstances["claudeAgent"].Config.CustomModels) != 2 || strings.Join(file.ModelLists["claudeAgent"], ",") != "claude-a,claude-b" ||
+		len(file.ModelLists["codex"]) != 0 {
+		t.Fatalf("settings patch: %s %v", file.Content, file.ModelLists)
+	}
+	if len(a.runEnv) != len(runEnv) || a.provider == nil || a.provider.Model != "gpt-a" {
+		t.Fatalf("the process environment and the Codex provider must not change: %v %+v", a.runEnv, a.provider)
+	}
+
+	// the same change again (periodic reconcile): nothing new to write
+	rec = callJSON(t, a.putModels, ModelsRequest{ModelProviders: removal, ApplyRemovals: true})
+	res = SyncResult{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || !res.ModelsTrimmed || init.count() != starts+1 {
+		t.Fatalf("repeat: %d %s requests=%d", rec.Code, rec.Body, init.count()-starts)
+	}
+
+	// the protocol comes back unchanged: a plain hot update restores the list
+	rec = callJSON(t, a.putModels, ModelsRequest{ModelProviders: append(removal, gatewayEntry(adapter.GatewayResponses, "gpt-a")), ApplyRemovals: true})
+	res = SyncResult{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || res.RestartRequired || init.count() != starts+2 {
+		t.Fatalf("restore: %d %s requests=%d", rec.Code, rec.Body, init.count()-starts)
+	}
+	if file := init.last().Files[0]; strings.Join(file.ModelLists["codex"], ",") != "gpt-a" {
+		t.Fatalf("restored settings: %s %v", file.Content, file.ModelLists)
+	}
+
+	// pending (no protocol at start) → first publish: nothing was removed, nothing to trim
+	pending := ConfigRequest{Env: map[string]string{"T3CODE_OPENGENT_MODEL_GATEWAY": "pending"}, ModelGatewayOnly: true}
+	if rec := callJSON(t, a.putConfig, pending); rec.Code != http.StatusNoContent {
+		t.Fatalf("put config: %d %s", rec.Code, rec.Body)
+	}
+	starts = init.count()
+	rec = callJSON(t, a.putModels, ModelsRequest{ModelProviders: removal, ApplyRemovals: true})
+	res = SyncResult{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || !res.RestartRequired || res.ModelsTrimmed || init.count() != starts {
+		t.Fatalf("first publish: %d %s requests=%d", rec.Code, rec.Body, init.count()-starts)
+	}
+}

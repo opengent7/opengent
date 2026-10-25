@@ -189,3 +189,17 @@ SELECT tenant_id, id FROM agent_instances
 WHERE state = 'running' AND node_id IS NOT NULL
   AND (sqlc.narg('tenant_id')::text IS NULL OR tenant_id = sqlc.narg('tenant_id'))
 ORDER BY tenant_id, id;
+
+-- name: MarkInstanceModelRestartRequired :one
+-- 运行中实例的模型变更需要重启（第 219、220、239 项）：只在还没有标记时写入，返回是否新标记（warn 据此只发一次警告）。
+WITH marked AS (
+    UPDATE agent_instances SET model_restart_required_at = now()
+    WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state = 'running' AND model_restart_required_at IS NULL
+    RETURNING id
+)
+SELECT count(*)::int AS marked FROM marked;
+
+-- name: ClearInstanceModelRestartRequired :exec
+-- 启动类操作完成或 Runtime Agent 不再报告需要重启时清空标记。
+UPDATE agent_instances SET model_restart_required_at = NULL
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND model_restart_required_at IS NOT NULL;

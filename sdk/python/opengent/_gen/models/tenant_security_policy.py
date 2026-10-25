@@ -28,6 +28,9 @@ from ..models.tenant_security_policy_ide_terminal_env import (
 from ..models.tenant_security_policy_min_sandbox_level import (
     TenantSecurityPolicyMinSandboxLevel,
 )
+from ..models.tenant_security_policy_model_gateway_restart_changes import (
+    TenantSecurityPolicyModelGatewayRestartChanges,
+)
 from ..models.tenant_security_policy_model_gateway_unrouted_keys import (
     TenantSecurityPolicyModelGatewayUnroutedKeys,
 )
@@ -117,6 +120,14 @@ class TenantSecurityPolicy:
                 `INVALID_ARGUMENT`，不调用上游；`ignore` 忽略请求中的模型名，照常按绑定的连接、账户与发布版本继续（上游模型取绑定成员的
                 后端模型，账本的请求模型仍是请求中的名字）。绑定的归属、哈希、有效期与撤销校验不受影响；虚拟 Key 的模型名限制仍按请求中的
                 名字判断。省略时保持当前值；下一个请求即生效。
+            model_gateway_restart_changes (Union[Unset, TenantSecurityPolicyModelGatewayRestartChanges]):
+                网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
+                Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
+                `warn` 另给实例所有者发一次实例警告 `model_restart_required`（每个实例在下一次启动类操作之前只发一次）；`idle_restart` 在实例空闲时
+                （与 `when_idle` 发布相同的判断：最近 30 分钟没有活动、没有固定、没有进行中的操作）由平台重启实例（操作 `restart`，审计
+                `restartInstanceForModelChange`），在周期对账（15 分钟）或下一次模型变更时检查。后两种取值下协议被移除时，运行中实例的模型列表
+                也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。模型供应商模式不受影响。省略时保持当前值；
+                修改后由能力同步任务对运行中的实例重新判断。
      """
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
@@ -137,6 +148,7 @@ class TenantSecurityPolicy:
     model_virtual_key_member_limit: Union[Unset, int] = UNSET
     model_virtual_key_project_admins_loosen: Union[Unset, bool] = UNSET
     continuation_model_mismatch: Union[Unset, TenantSecurityPolicyContinuationModelMismatch] = UNSET
+    model_gateway_restart_changes: Union[Unset, TenantSecurityPolicyModelGatewayRestartChanges] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -204,6 +216,11 @@ class TenantSecurityPolicy:
             continuation_model_mismatch = self.continuation_model_mismatch.value
 
 
+        model_gateway_restart_changes: Union[Unset, str] = UNSET
+        if not isinstance(self.model_gateway_restart_changes, Unset):
+            model_gateway_restart_changes = self.model_gateway_restart_changes.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -243,6 +260,8 @@ class TenantSecurityPolicy:
             field_dict["model_virtual_key_project_admins_loosen"] = model_virtual_key_project_admins_loosen
         if continuation_model_mismatch is not UNSET:
             field_dict["continuation_model_mismatch"] = continuation_model_mismatch
+        if model_gateway_restart_changes is not UNSET:
+            field_dict["model_gateway_restart_changes"] = model_gateway_restart_changes
 
         return field_dict
 
@@ -354,6 +373,16 @@ class TenantSecurityPolicy:
 
 
 
+        _model_gateway_restart_changes = d.pop("model_gateway_restart_changes", UNSET)
+        model_gateway_restart_changes: Union[Unset, TenantSecurityPolicyModelGatewayRestartChanges]
+        if isinstance(_model_gateway_restart_changes,  Unset):
+            model_gateway_restart_changes = UNSET
+        else:
+            model_gateway_restart_changes = TenantSecurityPolicyModelGatewayRestartChanges(_model_gateway_restart_changes)
+
+
+
+
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
@@ -373,6 +402,7 @@ class TenantSecurityPolicy:
             model_virtual_key_member_limit=model_virtual_key_member_limit,
             model_virtual_key_project_admins_loosen=model_virtual_key_project_admins_loosen,
             continuation_model_mismatch=continuation_model_mismatch,
+            model_gateway_restart_changes=model_gateway_restart_changes,
         )
 
 

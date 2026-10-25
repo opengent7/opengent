@@ -249,6 +249,17 @@ type fakeRuntime struct {
 	// noLogs 模拟没有 GET /v1/logs 的旧版 Runtime Agent；lastLogTail 是最近一次请求的行数。
 	noLogs      atomic.Bool
 	lastLogTail atomic.Int32
+	// modelGateway 让 GET /v1/status 报告能经模型网关（M6 L）；modelsRestart 让 PUT /v1/models 返回 restart_required；models 记录
+	// 收到的模型推送（没有设置 modelGateway 时控制面不推送）。
+	modelGateway  atomic.Bool
+	modelsRestart atomic.Bool
+	models        []runtimeagent.ModelsRequest
+}
+
+func (r *fakeRuntime) modelPushes() []runtimeagent.ModelsRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.models)
 }
 
 func (r *fakeRuntime) recordEvent(event string) {
@@ -387,8 +398,21 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
 			Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp, RestoreProtocol: protocol,
-			IDEOptions: rt.ideOptions.Load(),
+			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(),
 		})
+	})
+	mux.HandleFunc("PUT /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		var req runtimeagent.ModelsRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			http.Error(w, "bad models", http.StatusBadRequest)
+			return
+		}
+		rt.mu.Lock()
+		rt.models = append(rt.models, req)
+		rt.mu.Unlock()
+		res := runtimeagent.SyncResult{RestartRequired: rt.modelsRestart.Load()}
+		res.ModelsTrimmed = res.RestartRequired && req.ApplyRemovals
+		_ = json.NewEncoder(w).Encode(res)
 	})
 	mux.HandleFunc("POST /v1/ide", func(w http.ResponseWriter, r *http.Request) {
 		var opts runtimeagent.IDEOptions

@@ -1,11 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -30,7 +32,10 @@ type RouteGroupDialogProps = {
   onSaved?: (group: RouteGroup) => void;
 };
 
-/** 新建路由组草稿，或修改名称、对外模型名与说明（修改时带 expected_version，并发修改返回 CONFLICT）。 */
+/**
+ * 新建路由组草稿，或修改名称、对外模型名与说明（修改时带 expected_version，并发修改返回 CONFLICT）。已发布的路由组改对外模型名立即
+ * 生效、旧名不再可用（第 238 项），改名时提示正在使用旧名的会话需要重新选择模型。
+ */
 export function RouteGroupDialog({ tenant, initial, onClose, onSaved }: RouteGroupDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);
@@ -53,6 +58,9 @@ export function RouteGroupDialog({ tenant, initial, onClose, onSaved }: RouteGro
     },
   });
   const { errors } = form.formState;
+  const slug = useWatch({ control: form.control, name: "model_slug" }) ?? "";
+  const renamingPublished =
+    Boolean(initial?.published_revision_id) && slug.trim() !== (initial?.model_slug ?? "");
   const save = useApiMutation({
     mutationFn: (v: Values) =>
       initial
@@ -121,6 +129,15 @@ export function RouteGroupDialog({ tenant, initial, onClose, onSaved }: RouteGro
               <FieldDescription>{t("modelGateway:routeGroups.slugHelp")}</FieldDescription>
               <FieldError errors={[errors.model_slug]} />
             </Field>
+            {renamingPublished ? (
+              <Alert data-testid="route-group-rename-warning">
+                <TriangleAlertIcon />
+                <AlertTitle>{t("modelGateway:routeGroups.renameWarningTitle")}</AlertTitle>
+                <AlertDescription>
+                  {t("modelGateway:routeGroups.renameWarning", { slug: initial?.model_slug })}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <Field data-invalid={Boolean(errors.description)}>
               <FieldLabel htmlFor="mrg-description">
                 {t("modelGateway:routeGroups.fields.description")}
