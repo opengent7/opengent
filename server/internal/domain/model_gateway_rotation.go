@@ -7,6 +7,10 @@ import "strconv"
 // GatewayManageTokensRotate 是 Gateway 内部端点上执行一次托管轮换的 op（写操作，不是读取；能力名为 tokens.issue）。
 const GatewayManageTokensRotate = "tokens.rotate"
 
+// GatewayManageTokensCleanup 是 Gateway 内部端点上删除连接登记过的、OpenGent 新建的推理 Key 的 op（删除连接时可选，第 186 项；写操作，
+// 能力与级别同 tokens.issue）。
+const GatewayManageTokensCleanup = "tokens.cleanup"
+
 // GatewayCapabilityTokensIssue 是托管轮换推理 Key 的能力名。
 const GatewayCapabilityTokensIssue = "tokens.issue"
 
@@ -61,7 +65,16 @@ const (
 	RotationWarnOldKeyNotRevoked = "old_key_not_revoked"
 	// RotationWarnCleanupPending：之前失败留下的托管对象没有清理掉，下次轮换重试。
 	RotationWarnCleanupPending = "cleanup_pending"
+	// RotationWarnOriginalKeyKept：连接选择保留原有的推理 Key（rotation_delete_original_key = false，第 182 项）：新 Key 已生效，原 Key
+	// 留在后端照常可用（托管对象标为 detached，之后不会删除）。
+	RotationWarnOriginalKeyKept = "original_key_kept"
 )
+
+// CleanupCandidate 判定一个托管对象是否属于删除连接时的清理范围：只有 OpenGent 新建的（issued），且后端上可能还存在（不是已删除
+// revoked、已清理 failed）。管理员原有的推理 Key（adopted）与其他从未登记的 Key 永远不删除。
+func CleanupCandidate(origin, status string) bool {
+	return origin == ManagedRefIssued && status != ManagedRefRevoked && status != ManagedRefFailed
+}
 
 // ManagedTokenName 是托管新建的推理 Key 在后端的名称（幂等命名：同一个托管对象总是同一个名字）。
 func ManagedTokenName(providerID string, seq int32) string {

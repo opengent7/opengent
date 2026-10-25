@@ -19,3 +19,10 @@ RETURNING *;
 UPDATE model_gateway_providers SET effort_rounding = sqlc.arg('effort_rounding'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
+
+-- name: SetModelGatewayProviderManagementOptions :one
+-- 外部连接管理通道的连接选项（第 179、180、182 项）。
+UPDATE model_gateway_providers SET reconcile_quota_per_unit = sqlc.arg('reconcile_quota_per_unit'),
+    reconcile_scope = sqlc.arg('reconcile_scope'), rotation_delete_original_key = sqlc.arg('rotation_delete_original_key'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;

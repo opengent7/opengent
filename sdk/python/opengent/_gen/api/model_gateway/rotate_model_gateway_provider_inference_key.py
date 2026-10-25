@@ -114,7 +114,8 @@ def sync_detailed(
     同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
     `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
     （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
-    探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+    探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key（连接的
+    `rotation_delete_original_key` 为 `false` 时第一次轮换不删除管理员原有的 Key，警告 `original_key_kept`）。任何一步失败时旧 Key 照常
     可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
     `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
     （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
@@ -164,7 +165,8 @@ def sync(
     同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
     `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
     （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
-    探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+    探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key（连接的
+    `rotation_delete_original_key` 为 `false` 时第一次轮换不删除管理员原有的 Key，警告 `original_key_kept`）。任何一步失败时旧 Key 照常
     可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
     `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
     （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
@@ -209,7 +211,8 @@ async def asyncio_detailed(
     同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
     `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
     （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
-    探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+    探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key（连接的
+    `rotation_delete_original_key` 为 `false` 时第一次轮换不删除管理员原有的 Key，警告 `original_key_kept`）。任何一步失败时旧 Key 照常
     可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
     `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
     （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
@@ -259,7 +262,8 @@ async def asyncio(
     同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
     `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
     （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
-    探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+    探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key（连接的
+    `rotation_delete_original_key` 为 `false` 时第一次轮换不删除管理员原有的 Key，警告 `original_key_kept`）。任何一步失败时旧 Key 照常
     可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
     `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
     （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。

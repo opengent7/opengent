@@ -43,7 +43,8 @@ class ModelGatewayOperation:
                 `backend_precondition`、`upstream_http`、`timeout`、`isolation_required`…）。任何失败时旧 Key 照常可用。
             warnings (list[ModelGatewayOperationWarningsItem]): `old_key_not_revoked`：新 Key 已生效，但删除旧 Key 失败（旧 Key
                 仍可用，下次轮换重试删除）；`cleanup_pending`：失败留下的托管 Key
-                没有清理掉（下次轮换重试）。
+                没有清理掉（下次轮换重试）；`original_key_kept`：连接选择保留原有的推理 Key（`rotation_delete_original_key: false`），新 Key 已生效，
+                原 Key 留在后端照常可用。
             created_at (datetime.datetime):
             started_at (Union[Unset, datetime.datetime]):
             finished_at (Union[Unset, datetime.datetime]):

@@ -5,26 +5,18 @@ import { CableIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api } from "~/api/client";
-import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
-import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  type GatewayProvider,
-  gatewayProvidersPageQuery,
-  modelGatewayKeys,
-} from "~/features/model-gateway/api";
-import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import { type GatewayProvider, gatewayProvidersPageQuery } from "~/features/model-gateway/api";
 import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
+import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
 import { tenantProjectsQuery } from "~/features/tenants/api";
-import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 
 type ProvidersPageProps = { tenant: string };
@@ -51,14 +43,6 @@ function ProvidersTable({ tenant }: ProvidersPageProps) {
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [editing, setEditing] = useState<GatewayProvider | "new" | null>(null);
   const [deleting, setDeleting] = useState<GatewayProvider | null>(null);
-  const [deleteError, setDeleteError] = useState<unknown>(null);
-  const remove = useApiMutation({
-    mutationFn: (p: GatewayProvider) =>
-      api.modelGateway.deleteProvider({ path: { provider: p.id } }),
-    invalidate: [modelGatewayKeys.providers(tenant)],
-    success: t("modelGateway:providers.deleted"),
-    error: (err) => gatewayErrorMessage(err, "providerDelete"),
-  });
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
   const columns: ColumnDef<GatewayProvider>[] = [
     {
@@ -139,7 +123,6 @@ function ProvidersTable({ tenant }: ProvidersPageProps) {
             variant="ghost"
             size="sm"
             onClick={() => {
-              setDeleteError(null);
               setDeleting(row.original);
             }}
           >
@@ -187,33 +170,7 @@ function ProvidersTable({ tenant }: ProvidersPageProps) {
           }}
         />
       ) : null}
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(o) => !o && setDeleting(null)}
-        title={t("modelGateway:providers.deleteTitle")}
-        description={t("modelGateway:providers.deleteDescription", { name: deleting?.name ?? "" })}
-        error={
-          deleteError ? (
-            <ErrorAlert
-              error={deleteError}
-              message={gatewayErrorMessage(deleteError, "providerDelete")}
-            />
-          ) : null
-        }
-        confirmLabel={t("common:actions.delete")}
-        destructive
-        typeToConfirm={deleting?.name}
-        onConfirm={async () => {
-          if (!deleting) return;
-          setDeleteError(null);
-          try {
-            await remove.mutateAsync(deleting);
-          } catch (err) {
-            setDeleteError(err);
-            throw err;
-          }
-        }}
-      />
+      <DeleteProviderDialog tenant={tenant} provider={deleting} onClose={() => setDeleting(null)} />
     </>
   );
 }

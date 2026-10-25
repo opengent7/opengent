@@ -381,6 +381,49 @@ type GatewayProviderInput struct {
 	// DedicatedAttestation 是租户管理员为 dedicated 级别输入的连接名（确认"该后端只服务本租户"，PR E.5）：申请 dedicated、或 dedicated
 	// 连接修改推理 / 管理地址时必须给出，且与连接名相同。
 	DedicatedAttestation *string
+	// ReconcileQuotaPerUnit、ReconcileScope 与 RotationDeleteOriginalKey 是外部连接管理通道的连接选项（第 179、180、182 项，
+	// domain.ConnectionManagementOptions）。
+	ReconcileQuotaPerUnit     *bool
+	ReconcileScope            *string
+	RotationDeleteOriginalKey *bool
+}
+
+// managementOptions are the connection's management options after the input's changes.
+func (in GatewayProviderInput) managementOptions(cur domain.ConnectionManagementOptions) domain.ConnectionManagementOptions {
+	if in.ReconcileQuotaPerUnit != nil {
+		cur.ReconcileQuotaPerUnit = *in.ReconcileQuotaPerUnit
+	}
+	if in.ReconcileScope != nil {
+		cur.ReconcileScope = *in.ReconcileScope
+	}
+	if in.RotationDeleteOriginalKey != nil {
+		cur.RotationDeleteOriginalKey = *in.RotationDeleteOriginalKey
+	}
+	return cur
+}
+
+// providerManagementOptions are a stored connection's management options.
+func providerManagementOptions(p sqlc.ModelGatewayProvider) domain.ConnectionManagementOptions {
+	return domain.ConnectionManagementOptions{
+		ReconcileQuotaPerUnit: p.ReconcileQuotaPerUnit, ReconcileScope: p.ReconcileScope, RotationDeleteOriginalKey: p.RotationDeleteOriginalKey,
+	}
+}
+
+// setManagementOptions stores the connection's management options and adds the changed ones to the audit params.
+func setManagementOptions(ctx context.Context, q *sqlc.Queries, tenantID, id string, cur, next domain.ConnectionManagementOptions, changed map[string]any) (sqlc.ModelGatewayProvider, error) {
+	if next.ReconcileQuotaPerUnit != cur.ReconcileQuotaPerUnit {
+		changed["reconcile_quota_per_unit"] = next.ReconcileQuotaPerUnit
+	}
+	if next.ReconcileScope != cur.ReconcileScope {
+		changed["reconcile_scope"] = next.ReconcileScope
+	}
+	if next.RotationDeleteOriginalKey != cur.RotationDeleteOriginalKey {
+		changed["rotation_delete_original_key"] = next.RotationDeleteOriginalKey
+	}
+	return q.SetModelGatewayProviderManagementOptions(ctx, sqlc.SetModelGatewayProviderManagementOptionsParams{
+		TenantID: tenantID, ID: id, ReconcileQuotaPerUnit: next.ReconcileQuotaPerUnit, ReconcileScope: next.ReconcileScope,
+		RotationDeleteOriginalKey: next.RotationDeleteOriginalKey,
+	})
 }
 
 func validKeys(in GatewayProviderInput) error {
@@ -403,6 +446,9 @@ func validKeys(in GatewayProviderInput) error {
 	}
 	if in.EffortRounding != nil && !domain.ValidConnectionEffortRounding(*in.EffortRounding) {
 		return invalidArgument("effort_rounding", errors.New("effort_rounding must be inherit, up or down"))
+	}
+	if in.ReconcileScope != nil && *in.ReconcileScope != domain.ReconcileScopeBackendUser && *in.ReconcileScope != domain.ReconcileScopeCurrentToken {
+		return invalidArgument("reconcile_scope", errors.New("reconcile_scope must be backend_user or current_token"))
 	}
 	return nil
 }
@@ -480,6 +526,10 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	assign(&spec.ExternalScopeRef, in.ExternalScopeRef)
 	spec, kind, err := spec.Normalize()
 	if err != nil {
+		return nil, gatewayFieldErr(err)
+	}
+	opts := in.managementOptions(domain.DefaultConnectionManagementOptions())
+	if err := domain.ValidateConnectionManagementOptions(kind, spec.PluginKey, opts); err != nil {
 		return nil, gatewayFieldErr(err)
 	}
 	mscope := domain.GatewayManagementScopeNone
@@ -564,6 +614,11 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				return err
 			}
 		}
+		if def := domain.DefaultConnectionManagementOptions(); opts != def {
+			if p, err = setManagementOptions(ctx, q, tenantID, id, def, opts, map[string]any{}); err != nil {
+				return err
+			}
+		}
 		if mscope != domain.GatewayManagementScopeNone {
 			if p, err = q.SetModelGatewayProviderManagementScope(ctx, sqlc.SetModelGatewayProviderManagementScopeParams{
 				TenantID: tenantID, ID: id, ManagementScope: mscope, ManagementResult: domain.GatewayManagementProbePending,
@@ -588,6 +643,8 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				"model_sync": modelSync, "auto_disable_missing": autoDisable,
 				"disable_on_empty_list": syncOpts.DisableOnEmptyList, "notify_email": syncOpts.NotifyEmail,
 				"effort_rounding": p.EffortRounding, "management_scope": mscope, "dedicated_attested": dedicated,
+				"reconcile_quota_per_unit": opts.ReconcileQuotaPerUnit, "reconcile_scope": opts.ReconcileScope,
+				"rotation_delete_original_key": opts.RotationDeleteOriginalKey,
 			},
 		}); err != nil {
 			return err
@@ -646,6 +703,13 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		spec, _, err = spec.Normalize()
 		if err != nil {
 			return gatewayFieldErr(err)
+		}
+		curOptions := providerManagementOptions(cur)
+		options := in.managementOptions(curOptions)
+		if options != curOptions {
+			if err := domain.ValidateConnectionManagementOptions(cur.ProviderKind, cur.PluginKey, options); err != nil {
+				return gatewayFieldErr(err)
+			}
 		}
 		mscope := cur.ManagementScope
 		assign(&mscope, in.ManagementScope)
@@ -793,6 +857,11 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			}
 			changed["effort_rounding"] = *in.EffortRounding
 		}
+		if options != curOptions {
+			if p, err = setManagementOptions(ctx, q, tenantID, id, curOptions, options, changed); err != nil {
+				return err
+			}
+		}
 		if reprobe || clearProbe {
 			result := ""
 			if reprobe {
@@ -874,9 +943,25 @@ func (s *ModelGatewayService) dedicatedAllowed(ctx context.Context, q *sqlc.Quer
 	return nil
 }
 
-// DeleteProvider 删除供应商配置或外部连接及其账户、模型目录与凭据；被路由组草稿或当前发布版本引用时返回 CONFLICT。
-func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string) error {
-	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+// ProviderDeletion 是删除连接时尽力删除 OpenGent 在后端新建的推理 Key 的结果（第 186 项）；不删除 Key 时为 nil。
+type ProviderDeletion struct {
+	ManagedKeys gateway.KeyCleanupOutcome
+}
+
+// DeleteProvider 删除供应商配置或外部连接及其账户、模型目录与凭据；被路由组草稿或当前发布版本引用时返回 CONFLICT。deleteManagedKeys
+// （第 186 项，默认 false）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key（domain.CleanupCandidate；管理员原有的 Key 永远
+// 不删除），后端失败不阻止删除连接，结果写审计并返回。连接必须具备 tokens.issue（同托管轮换，否则 MODEL_GATEWAY_CAPABILITY_UNAVAILABLE），
+// 不能有进行中的轮换（OPERATION_IN_PROGRESS）。
+func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, deleteManagedKeys bool) (*ProviderDeletion, error) {
+	var out *ProviderDeletion
+	if deleteManagedKeys {
+		res, err := s.cleanupManagedKeys(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = &ProviderDeletion{ManagedKeys: res}
+	}
+	err := s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := loadGatewayProvider(ctx, q, tenantID, id, true)
 		if err != nil {
 			return err
@@ -905,11 +990,98 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string) err
 		if err := s.deleteGatewaySecrets(ctx, q, tenantID, secrets...); err != nil {
 			return err
 		}
+		params := map[string]any{"plugin_key": cur.PluginKey, "name": cur.Name, "delete_managed_keys": deleteManagedKeys}
+		if out != nil {
+			params["managed_keys_deleted"], params["managed_keys_failed"] = out.ManagedKeys.Deleted, out.ManagedKeys.Failed
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "deleteModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id,
-			Params: map[string]any{"plugin_key": cur.PluginKey, "name": cur.Name},
+			Action: "deleteModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: params,
 		})
 	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// cleanupManagedKeys runs the best-effort deletion of the keys OpenGent created on the backend before the
+// connection is deleted (it needs the connection's credentials): the caller is a tenant admin and the connection
+// belongs to the tenant (404 otherwise), is not used by a route group (CONFLICT: nothing is deleted on the backend
+// for a deletion that will be refused), has tokens.issue (and, for the global credential, passes the isolation
+// check) and no rotation in progress; the Gateway deletes what it can (op tokens.cleanup) and the outcome is
+// audited on its own, so it is kept even if the deletion that follows fails.
+func (s *ModelGatewayService) cleanupManagedKeys(ctx context.Context, id string) (gateway.KeyCleanupOutcome, error) {
+	sc, pr, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return gateway.KeyCleanupOutcome{}, err
+	}
+	if err := authz.CanTenant(pr, authz.ModelGatewayManage); err != nil {
+		return gateway.KeyCleanupOutcome{}, fmt.Errorf("model gateway: %w", err)
+	}
+	scope := store.Scope{TenantID: sc.TenantID, UserID: pr.UserID}
+	var capability domain.ConnectionCapability
+	var dedicated bool
+	var keys []string
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		p, err := loadGatewayProvider(ctx, q, sc.TenantID, id, false)
+		if err != nil {
+			return err
+		}
+		inUse, err := q.ModelGatewayProviderInUse(ctx, sqlc.ModelGatewayProviderInUseParams{TenantID: sc.TenantID, ProviderID: id})
+		if err != nil {
+			return err
+		}
+		if inUse {
+			return errs.New(errs.CodeConflict, "the provider is used by a route group")
+		}
+		if _, err := q.GetActiveModelGatewayOperation(ctx, sqlc.GetActiveModelGatewayOperationParams{TenantID: sc.TenantID, ProviderID: id}); err == nil {
+			return errs.New(errs.CodeOperationPending, "a key rotation of this connection is in progress")
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		capability, dedicated, keys, err = s.tokensIssue(ctx, q, sc.TenantID, p)
+		return err
+	}); err != nil {
+		return gateway.KeyCleanupOutcome{}, fmt.Errorf("model gateway: %w", err)
+	}
+	if capability.Status != domain.GatewayCapabilitySupported {
+		return gateway.KeyCleanupOutcome{}, capabilityUnavailable(capability.Reason)
+	}
+	if dedicated {
+		shared, err := s.backendShared(ctx, sc.TenantID, keys)
+		if err != nil {
+			return gateway.KeyCleanupOutcome{}, err
+		}
+		if shared {
+			return gateway.KeyCleanupOutcome{}, capabilityUnavailable(domain.GatewayManagementProbeSharedBackend)
+		}
+	}
+	if s.manager == nil {
+		return gateway.KeyCleanupOutcome{}, errGatewayTestUnavailable
+	}
+	res, err := s.manager.ManageModelConnection(ctx, gateway.ManagementRequest{
+		ConnectionTestRequest: gateway.ConnectionTestRequest{TenantID: sc.TenantID, ProviderID: id},
+		Op:                    domain.GatewayManageTokensCleanup, Dedicated: dedicated,
+	})
+	if err := gatewayCallError(err); err != nil {
+		return gateway.KeyCleanupOutcome{}, err
+	}
+	out := gateway.KeyCleanupOutcome{Code: res.ErrorClass}
+	if res.Cleanup != nil {
+		out = *res.Cleanup
+	}
+	params := map[string]any{"deleted": out.Deleted, "failed": out.Failed}
+	if out.Code != "" {
+		params["error_code"] = out.Code
+	}
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "cleanupModelGatewayProviderManagedKeys", ResourceType: "model_gateway_provider", ResourceID: id, Params: params,
+		})
+	}); err != nil {
+		return gateway.KeyCleanupOutcome{}, fmt.Errorf("model gateway: %w", err)
+	}
+	return out, nil
 }
 
 // GatewayAccountInput 是新建或修改账户的参数；修改时 nil 表示不修改。AuthKind 只在新建时使用。Limits 不为 nil 时整体替换

@@ -1104,6 +1104,8 @@ type Querier interface {
 	SetModelGatewayProviderDedicatedAttestation(ctx context.Context, arg SetModelGatewayProviderDedicatedAttestationParams) (ModelGatewayProvider, error)
 	// 连接对推理强度取舍方向的覆盖（inherit / up / down）。
 	SetModelGatewayProviderEffortRounding(ctx context.Context, arg SetModelGatewayProviderEffortRoundingParams) (ModelGatewayProvider, error)
+	// 外部连接管理通道的连接选项（第 179、180、182 项）。
+	SetModelGatewayProviderManagementOptions(ctx context.Context, arg SetModelGatewayProviderManagementOptionsParams) (ModelGatewayProvider, error)
 	// 连接的管理级别（plan §6.1.1，PR E.3）与探测状态：修改级别、管理凭据、管理地址或隔离范围引用时与连接的其他字段在同一事务中写入，
 	// 探测状态复位（pending 或空），身份与后端报告的对外地址清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
 	SetModelGatewayProviderManagementScope(ctx context.Context, arg SetModelGatewayProviderManagementScopeParams) (ModelGatewayProvider, error)

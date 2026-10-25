@@ -2129,12 +2129,15 @@ func (r *ModelGatewayResource) DeleteModelCatalogEntry(ctx context.Context, prov
 }
 
 // DeleteProvider 调用 deleteModelGatewayProvider（DELETE /model-gateway/providers/{provider}）。
-func (r *ModelGatewayResource) DeleteProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteModelGatewayProviderWithResponse(ctx, provider, nil, reqEditors...)
+func (r *ModelGatewayResource) DeleteProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.DeleteModelGatewayProviderParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderDeletion, error) {
+	resp, err := r.c.raw.DeleteModelGatewayProviderWithResponse(ctx, provider, params, reqEditors...)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
 }
 
 // GetAccount 调用 getModelGatewayAccount（GET /model-gateway/providers/{provider}/accounts/{account}）。

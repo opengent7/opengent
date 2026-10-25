@@ -27,6 +27,7 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { ReconcileOptions } from "~/features/model-gateway/components/ConnectionOptions";
 import {
   type GatewayProvider,
   providerCapabilitiesQuery,
@@ -151,6 +152,7 @@ export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps
         <CardDescription>{t("external.reconcile.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 text-sm">
+        <ReconcileOptions tenant={tenant} provider={provider} />
         {caps.isPending ? (
           <div
             className="flex flex-col gap-2"
@@ -246,7 +248,17 @@ function ReportView({ report: r }: { report: ReconciliationReport }) {
   const notices = [
     r.ledger_truncated ? t("external.reconcile.ledgerTruncated") : null,
     r.backend_truncated ? t("external.reconcile.backendTruncated") : null,
-    r.cost_compared ? null : t("external.reconcile.costNotCompared", { unit }),
+    r.cost_compared
+      ? r.quota_per_unit
+        ? t("external.reconcile.costConverted", { qpu: r.quota_per_unit })
+        : null
+      : t("external.reconcile.costNotCompared", { unit }),
+    r.reconcile_scope
+      ? t("external.reconcile.scopeLabel", {
+          scope: t(`connectionOptions.scopes.${r.reconcile_scope}`),
+        })
+      : null,
+    ...(r.notes ?? []).map((n) => t(`external.reconcile.notes.${n}`)),
   ].filter((x): x is string => x !== null);
   return (
     <div className="flex flex-col gap-4" data-testid="reconciliation-report">
@@ -275,7 +287,7 @@ function ReportView({ report: r }: { report: ReconciliationReport }) {
           <p key={n}>{n}</p>
         ))}
       </div>
-      <Differences report={r} unit={unit} />
+      <Differences report={r} unit={unit} converted={!!r.quota_per_unit} />
       <p className="text-xs text-muted-foreground">
         {t("external.observedAt", { time: formatDateTime(r.observed_at) })}
         {r.backend_version
@@ -292,7 +304,9 @@ function ReportView({ report: r }: { report: ReconciliationReport }) {
   );
 }
 
-function Differences({ report: r, unit }: { report: ReconciliationReport; unit: string }) {
+type DifferencesProps = { report: ReconciliationReport; unit: string; converted: boolean };
+
+function Differences({ report: r, unit, converted }: DifferencesProps) {
   const { t } = useTranslation(["modelGateway", "status"]);
   const [kind, setKind] = useState<string>("all");
   if (r.differences.length === 0) {
@@ -357,7 +371,7 @@ function Differences({ report: r, unit }: { report: ReconciliationReport; unit: 
                   <Figures figures={d.ledger} side="ledger" unit={unit} />
                 </TableCell>
                 <TableCell className="tabular-nums">
-                  <Figures figures={d.backend} side="backend" unit={unit} />
+                  <Figures figures={d.backend} side="backend" unit={unit} converted={converted} />
                 </TableCell>
               </TableRow>
             ))}
@@ -377,10 +391,12 @@ type FiguresProps = {
   figures?: ReconciliationFigures;
   side: "ledger" | "backend";
   unit: string;
+  /** 后端的费用是按 QuotaPerUnit 由额度点数换算的美元（第 179 项），不是后端的标准费用。 */
+  converted?: boolean;
 };
 
 /** 一边的数字：Token、缓存 Token 与费用（OpenGent 的目录估算，或后端的标准费用与实际扣除）；未知的显示"—"。 */
-function Figures({ figures: f, side, unit }: FiguresProps) {
+function Figures({ figures: f, side, unit, converted }: FiguresProps) {
   const { t } = useTranslation("modelGateway");
   if (!f || Object.values(f).every((v) => v === undefined || v === null)) return <>—</>;
   const n = (v?: number) => (v === undefined || v === null ? "—" : formatNumber(v));
@@ -398,7 +414,11 @@ function Figures({ figures: f, side, unit }: FiguresProps) {
   if (f.cost) {
     lines.push(
       t(
-        side === "ledger" ? "external.reconcile.estimatedCost" : "external.reconcile.standardCost",
+        side === "ledger"
+          ? "external.reconcile.estimatedCost"
+          : converted
+            ? "external.reconcile.convertedCost"
+            : "external.reconcile.standardCost",
         { cost: f.cost },
       ),
     );

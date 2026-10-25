@@ -4191,7 +4191,13 @@ export interface paths {
     post?: never;
     /**
      * 删除模型网关供应商配置或外部连接
-     * @description 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+     * @description 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。默认不写后端：OpenGent 托管轮换时在后端新建的
+     *     推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
+     *     （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
+     *     失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
+     *     管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
+     *     写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
+     *     `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
      */
     delete: operations["deleteModelGatewayProvider"];
     options?: never;
@@ -4425,7 +4431,9 @@ export interface paths {
      *     `GET /api/log/self`，`dedicated` 时读全部用户 `GET /api/log/`；Sub2API 需要 `dedicated` 级别，读连接分组的管理员用量 `GET /api/v1/admin/usage`），
      *     与本租户账本中该连接的尝试记录按后端请求 ID（`backend_trace_id`）逐条比对，给出差异报告：一致（`matched`）、后端缺失（`missing_on_backend`：
      *     OpenGent 记录了成功的尝试，后端没有记录）、OpenGent 缺失（`missing_in_opengent`）、Token 不一致（`token_mismatch`；输入 Token 允许后端把缓存
-     *     Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001）。另计没有
+     *     Token 计入）、费用不一致（`cost_mismatch`，只在后端单位为美元时比较 OpenGent 的目录估算与后端的标准费用，相差超过 1% 且超过 0.000001；
+     *     New API 连接打开 `reconcile_quota_per_unit` 时按后端报告的 QuotaPerUnit 把额度点数换算为美元后同样比较）。New API 连接的
+     *     `reconcile_scope: current_token` 只读连接当前推理令牌的记录（`notes` 带 `rotated_tokens_missing`）。另计没有
      *     后端请求 ID 的尝试（`untraced`）、后端没有记录的失败尝试（`not_billed`，后端只记录计费的请求）与没有参与比较的记录（`not_compared`：读取截断、
      *     范围之外开始的尝试或刚刚开始的尝试）。计数总是完整的；差异最多列出 200 条（最近的在前，`differences_truncated`）。后端记录最多读取 1000 条、账本
      *     尝试最多 5000 条，更多时只比较读到的时间段（`compared_since`）。差异只有后端请求 ID、OpenGent 的请求 / 尝试 ID、时间、模型与两边的数字，没有正文、
@@ -4757,7 +4765,8 @@ export interface paths {
      *     同一连接同时只有一个进行中的操作（`OPERATION_IN_PROGRESS`）。任务经 Gateway 依次：读后端当前的推理 Key（后端版本不是锁定版本时拒绝写入，
      *     `version_mismatch`；找不到时 `old_key_not_found`，不新建任何东西）→ 登记托管对象 → 在后端新建 `opengent-<连接 ID>-<序号>`
      *     （CLIProxyAPI：`access.api-keys` 带 `If-Match` 追加；New API：沿用旧令牌的分组、额度、有效期与限制新建令牌并读出 Key）→ 用新 Key 做推理
-     *     探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key。任何一步失败时旧 Key 照常
+     *     探测 → 存入连接的推理密钥（Secret Box；轮换期间 Key 被手动修改时不覆盖，`connection_changed`）→ 删除旧 Key（连接的
+     *     `rotation_delete_original_key` 为 `false` 时第一次轮换不删除管理员原有的 Key，警告 `original_key_kept`）。任何一步失败时旧 Key 照常
      *     可用、已新建的 Key 被清理（清理失败时下次轮换重试，警告 `cleanup_pending`），操作以失败代码结束；删除旧 Key 失败时操作成功并带警告
      *     `old_key_not_revoked`。只写入、删除登记过的托管对象；新 Key 从不返回、不记录。写审计 `rotateModelGatewayProviderInferenceKey`
      *     （请求）与 `completeModelGatewayKeyRotation`（结果，系统主体，只有状态、失败代码、警告与清理数）。部署未开启模型网关时 `UNAVAILABLE`。
@@ -10889,6 +10898,24 @@ export interface components {
        */
       effort_rounding?: "inherit" | "up" | "down";
       /**
+       * @description 对账时比较费用（第 179 项，只用于 New API，默认 `false`）：按后端报告的 QuotaPerUnit（每美元的额度点数，`GET /api/status`）把额度点数
+       *     换算为美元，与 OpenGent 的目录估算按 1% 规则比较；后端没有报告可用的 QuotaPerUnit 时报告注明 `quota_per_unit_unavailable` 并跳过费用比较。
+       *     换算后的金额包含后端的分组倍率等，与目录估算口径可能不同。总是返回。
+       */
+      reconcile_quota_per_unit?: boolean;
+      /**
+       * @description 对账读取的后端记录范围（第 180 项，只用于 New API）：`backend_user`（默认）读整个后端用户（`self`）或全部用户（`dedicated`）的消费日志，
+       *     同一用户其他令牌的请求显示为 OpenGent 缺失；`current_token` 只读连接当前推理令牌（按令牌名称）的记录，托管轮换前旧令牌的请求显示为
+       *     后端缺失（报告注明 `rotated_tokens_missing`）。总是返回。
+       * @enum {string}
+       */
+      reconcile_scope?: "backend_user" | "current_token";
+      /**
+       * @description 第一次托管轮换后删除管理员原有的推理 Key（第 182 项，默认 `true`）。`false` 时原 Key 留在后端照常可用（操作带警告
+       *     `original_key_kept`），之后的轮换与删除连接都只删除 OpenGent 新建的 Key。总是返回。
+       */
+      rotation_delete_original_key?: boolean;
+      /**
        * Format: date-time
        * @description 最近一次同步尝试的时间（定期或手动）；从未同步时省略
        */
@@ -11536,8 +11563,20 @@ export interface components {
        * @description 参与比较的终点（范围的终点，或读取时刻之前 2 分钟：更晚开始的尝试可能还没有写入后端）
        */
       compared_until: string;
-      /** @description 是否比较了费用（后端单位为美元时） */
+      /** @description 是否比较了费用（后端单位为美元时；New API 连接打开 `reconcile_quota_per_unit` 且后端报告了 QuotaPerUnit 时按换算后的美元比较） */
       cost_compared: boolean;
+      /**
+       * @description 读取的后端记录范围（New API 连接的 `reconcile_scope`）；其他后端省略
+       * @enum {string}
+       */
+      reconcile_scope?: "backend_user" | "current_token";
+      /** @description 换算费用所用的后端 QuotaPerUnit（每美元的额度点数）；没有换算时省略。换算后的金额在差异的 `backend.cost` 中，`actual_cost` 仍是额度点数 */
+      quota_per_unit?: string;
+      /**
+       * @description 报告的说明：`quota_per_unit_unavailable`（连接要求按 QuotaPerUnit 比较费用，但后端没有报告可用的值，本次没有比较费用）、
+       *     `rotated_tokens_missing`（只读当前推理令牌的记录：托管轮换前旧令牌的请求显示为后端缺失）。
+       */
+      notes?: ("quota_per_unit_unavailable" | "rotated_tokens_missing")[];
       ledger_truncated: boolean;
       backend_truncated: boolean;
       counts: components["schemas"]["ModelGatewayReconciliationCounts"];
@@ -11729,15 +11768,27 @@ export interface components {
       error_code: string;
       /**
        * @description `old_key_not_revoked`：新 Key 已生效，但删除旧 Key 失败（旧 Key 仍可用，下次轮换重试删除）；`cleanup_pending`：失败留下的托管 Key
-       *     没有清理掉（下次轮换重试）。
+       *     没有清理掉（下次轮换重试）；`original_key_kept`：连接选择保留原有的推理 Key（`rotation_delete_original_key: false`），新 Key 已生效，
+       *     原 Key 留在后端照常可用。
        */
-      warnings: ("old_key_not_revoked" | "cleanup_pending")[];
+      warnings: ("old_key_not_revoked" | "cleanup_pending" | "original_key_kept")[];
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
       started_at?: string;
       /** Format: date-time */
       finished_at?: string;
+    };
+    /** @description 删除连接时尽力删除 OpenGent 在后端新建的推理 Key 的结果（`delete_managed_keys=true`，第 186 项）。只有数量与失败代码，没有 Key。 */
+    ModelGatewayProviderDeletion: {
+      managed_keys: {
+        /** @description 在后端删除（或已不存在）的 Key 数 */
+        deleted: number;
+        /** @description 没有删除、仍留在后端的 Key 数 */
+        failed: number;
+        /** @description 没有全部删除时的失败代码：`version_mismatch`（后端版本不是锁定版本，不写入）或管理读取的失败分类（`management_forbidden`、`timeout`、`upstream_http`…） */
+        error_code?: string;
+      };
     };
     ModelGatewayOperationList: {
       items: components["schemas"]["ModelGatewayOperation"][];
@@ -11806,6 +11857,15 @@ export interface components {
        * @enum {string}
        */
       effort_rounding?: "inherit" | "up" | "down";
+      /** @description 对账时按 QuotaPerUnit 比较费用（第 179 项），见 `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为 `false`、修改时不变 */
+      reconcile_quota_per_unit?: boolean;
+      /**
+       * @description 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
+       * @enum {string}
+       */
+      reconcile_scope?: "backend_user" | "current_token";
+      /** @description 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变 */
+      rotation_delete_original_key?: boolean;
     };
     UpdateModelGatewayProviderRequest: {
       /**
@@ -11857,6 +11917,15 @@ export interface components {
        * @enum {string}
        */
       effort_rounding?: "inherit" | "up" | "down";
+      /** @description 对账时按 QuotaPerUnit 比较费用（第 179 项），见 `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为 `false`、修改时不变 */
+      reconcile_quota_per_unit?: boolean;
+      /**
+       * @description 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
+       * @enum {string}
+       */
+      reconcile_scope?: "backend_user" | "current_token";
+      /** @description 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变 */
+      rotation_delete_original_key?: boolean;
     };
     ModelGatewayAccount: {
       id: string;
@@ -21980,7 +22049,10 @@ export interface operations {
   };
   deleteModelGatewayProvider: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description 同时删除 OpenGent 在后端新建的推理 Key（尽力而为，默认 `false`） */
+        delete_managed_keys?: boolean;
+      };
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
@@ -21995,6 +22067,23 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
+      /** @description 已删除；`delete_managed_keys=true` 时的后端 Key 删除结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "managed_keys": {
+           *         "deleted": 2,
+           *         "failed": 0
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayProviderDeletion"];
+        };
+      };
       /** @description 已删除 */
       204: {
         headers: {
@@ -22006,6 +22095,7 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   updateModelGatewayProvider: {

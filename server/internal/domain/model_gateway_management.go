@@ -58,7 +58,7 @@ const (
 func ValidGatewayManageOp(op string) bool {
 	switch op {
 	case GatewayManageQuotaRead, GatewayManageUsageRead, GatewayManagePricingRead, GatewayManageRoutesRead, GatewayManageAccountsRead,
-		GatewayManageScopeProbe, GatewayManageUsageReconcile, GatewayManageTokensRotate:
+		GatewayManageScopeProbe, GatewayManageUsageReconcile, GatewayManageTokensRotate, GatewayManageTokensCleanup:
 		return true
 	}
 	return false

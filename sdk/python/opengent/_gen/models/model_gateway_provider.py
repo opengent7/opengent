@@ -29,6 +29,9 @@ from ..models.model_gateway_provider_plugin_key import ModelGatewayProviderPlugi
 from ..models.model_gateway_provider_provider_kind import (
     ModelGatewayProviderProviderKind,
 )
+from ..models.model_gateway_provider_reconcile_scope import (
+    ModelGatewayProviderReconcileScope,
+)
 from ..models.model_gateway_provider_status import ModelGatewayProviderStatus
 from ..models.model_gateway_provider_upstream_provider import (
     ModelGatewayProviderUpstreamProvider,
@@ -88,6 +91,17 @@ class ModelGatewayProvider:
                 项）：上游模型家族不接受客户端的推理强度、两个最近的取值距离相同时，`up` 取较高的（例如
                 `glm-5.3-flash` 上 `medium` → `high`），`down` 取较低的（`medium` → `low`，更省 Token、更快）；`inherit`（默认）取平台设置
                 `effort_rounding`（默认 `up`）。只影响 OpenGent 做的协议转换，下一个请求即生效。
+            reconcile_quota_per_unit (Union[Unset, bool]): 对账时比较费用（第 179 项，只用于 New API，默认 `false`）：按后端报告的
+                QuotaPerUnit（每美元的额度点数，`GET /api/status`）把额度点数
+                换算为美元，与 OpenGent 的目录估算按 1% 规则比较；后端没有报告可用的 QuotaPerUnit 时报告注明 `quota_per_unit_unavailable` 并跳过费用比较。
+                换算后的金额包含后端的分组倍率等，与目录估算口径可能不同。总是返回。
+            reconcile_scope (Union[Unset, ModelGatewayProviderReconcileScope]): 对账读取的后端记录范围（第 180 项，只用于 New
+                API）：`backend_user`（默认）读整个后端用户（`self`）或全部用户（`dedicated`）的消费日志，
+                同一用户其他令牌的请求显示为 OpenGent 缺失；`current_token` 只读连接当前推理令牌（按令牌名称）的记录，托管轮换前旧令牌的请求显示为
+                后端缺失（报告注明 `rotated_tokens_missing`）。总是返回。
+            rotation_delete_original_key (Union[Unset, bool]): 第一次托管轮换后删除管理员原有的推理 Key（第 182 项，默认 `true`）。`false` 时原 Key
+                留在后端照常可用（操作带警告
+                `original_key_kept`），之后的轮换与删除连接都只删除 OpenGent 新建的 Key。总是返回。
             last_synced_at (Union[Unset, datetime.datetime]): 最近一次同步尝试的时间（定期或手动）；从未同步时省略
             last_sync_result (Union[Unset, ModelGatewaySyncResult]): 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway
                 不可达；其余为读取上游模型列表失败的分类，取值与含义同
@@ -123,6 +137,9 @@ class ModelGatewayProvider:
     dedicated_attested_at: Union[Unset, datetime.datetime] = UNSET
     dedicated_attested_by: Union[Unset, str] = UNSET
     effort_rounding: Union[Unset, ModelGatewayProviderEffortRounding] = UNSET
+    reconcile_quota_per_unit: Union[Unset, bool] = UNSET
+    reconcile_scope: Union[Unset, ModelGatewayProviderReconcileScope] = UNSET
+    rotation_delete_original_key: Union[Unset, bool] = UNSET
     last_synced_at: Union[Unset, datetime.datetime] = UNSET
     last_sync_result: Union[Unset, ModelGatewaySyncResult] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -199,6 +216,15 @@ class ModelGatewayProvider:
             effort_rounding = self.effort_rounding.value
 
 
+        reconcile_quota_per_unit = self.reconcile_quota_per_unit
+
+        reconcile_scope: Union[Unset, str] = UNSET
+        if not isinstance(self.reconcile_scope, Unset):
+            reconcile_scope = self.reconcile_scope.value
+
+
+        rotation_delete_original_key = self.rotation_delete_original_key
+
         last_synced_at: Union[Unset, str] = UNSET
         if not isinstance(self.last_synced_at, Unset):
             last_synced_at = self.last_synced_at.isoformat()
@@ -246,6 +272,12 @@ class ModelGatewayProvider:
             field_dict["dedicated_attested_by"] = dedicated_attested_by
         if effort_rounding is not UNSET:
             field_dict["effort_rounding"] = effort_rounding
+        if reconcile_quota_per_unit is not UNSET:
+            field_dict["reconcile_quota_per_unit"] = reconcile_quota_per_unit
+        if reconcile_scope is not UNSET:
+            field_dict["reconcile_scope"] = reconcile_scope
+        if rotation_delete_original_key is not UNSET:
+            field_dict["rotation_delete_original_key"] = rotation_delete_original_key
         if last_synced_at is not UNSET:
             field_dict["last_synced_at"] = last_synced_at
         if last_sync_result is not UNSET:
@@ -371,6 +403,20 @@ class ModelGatewayProvider:
 
 
 
+        reconcile_quota_per_unit = d.pop("reconcile_quota_per_unit", UNSET)
+
+        _reconcile_scope = d.pop("reconcile_scope", UNSET)
+        reconcile_scope: Union[Unset, ModelGatewayProviderReconcileScope]
+        if isinstance(_reconcile_scope,  Unset):
+            reconcile_scope = UNSET
+        else:
+            reconcile_scope = ModelGatewayProviderReconcileScope(_reconcile_scope)
+
+
+
+
+        rotation_delete_original_key = d.pop("rotation_delete_original_key", UNSET)
+
         _last_synced_at = d.pop("last_synced_at", UNSET)
         last_synced_at: Union[Unset, datetime.datetime]
         if isinstance(_last_synced_at,  Unset):
@@ -421,6 +467,9 @@ class ModelGatewayProvider:
             dedicated_attested_at=dedicated_attested_at,
             dedicated_attested_by=dedicated_attested_by,
             effort_rounding=effort_rounding,
+            reconcile_quota_per_unit=reconcile_quota_per_unit,
+            reconcile_scope=reconcile_scope,
+            rotation_delete_original_key=rotation_delete_original_key,
             last_synced_at=last_synced_at,
             last_sync_result=last_sync_result,
         )

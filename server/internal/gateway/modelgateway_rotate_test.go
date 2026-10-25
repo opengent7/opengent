@@ -371,3 +371,142 @@ func TestManagedRefHolds(t *testing.T) {
 		t.Error("empty current key")
 	}
 }
+
+// TestManagementRotateKeepOriginalAndCleanup 覆盖第 182、186 项：连接选择保留原有的推理 Key 时，第一次轮换不删除管理员原有的令牌
+// （adopted 标为 detached，警告 original_key_kept），之前删除失败留下的原 Key 也不再删除；之后的轮换只删除 OpenGent 新建的 Key。删除
+// 连接前的清理（op tokens.cleanup）只删除登记过的 issued 对象（含连接当前在用的），不碰原有的令牌与其他从未登记的令牌；后端版本不符时
+// 不写入（version_mismatch，全部计为未删除）；没有可删的对象时不解密凭据、不访问后端；dedicated 没有隔离确认时不解密凭据。
+func TestManagementRotateKeepOriginalAndCleanup(t *testing.T) {
+	e := newProbeEnv(t)
+	const napiOld = "napiKEEPOLDKEY000000000000000000000000000000SECR"   //nolint:gosec // G101: a fake test token
+	const napiOther = "napiKEEPOTHER00000000000000000000000000000000SEC" //nolint:gosec // G101: a fake test token
+	napi := newapitest.New(t, newapitest.Options{
+		Users: map[int]newapitest.User{42: {Username: "og-keep", Role: 1}},
+		PATs: map[string]newapitest.PAT{
+			"nap_KEEPFULL": {UserID: 42, Scopes: []string{"profile:read", "api_key:read", "api_key:write", "api_key:reveal"}},
+		},
+		TokenRecords: []newapitest.TokenRecord{
+			{ID: 9, UserID: 42, Name: "og-keep-conn", Key: napiOld, Group: "default", Unlimited: true, ExpiredTime: -1},
+			{ID: 10, UserID: 42, Name: "admin-other", Key: napiOther, Group: "default", Unlimited: true, ExpiredTime: -1},
+		},
+	})
+	parse := func(raw string) *url.URL { u, _ := url.Parse(raw); return u }
+	store := newRotStore(e.fake)
+	e.proxy.ModelGateway.Routes = store
+	e.proxy.ModelGateway.KeyRotations = store
+	e.proxy.ModelGateway.RotationVerifyWindow = 2 * time.Second
+	mgmt := &mapManagement{base: parse(napi.URL), keys: map[string]string{"mgw_keep": "nap_KEEPFULL", "mgw_del": "nap_KEEPFULL"}}
+	e.proxy.ModelGateway.Management = resolverByProvider{"mgw_keep": mgmt, "mgw_del": mgmt}
+	for _, id := range []string{"mgw_keep", "mgw_del"} {
+		e.fake.conns[id] = ModelConnectionProbe{PluginKey: newapi.PluginKey, External: true, Active: true, BaseURL: parse(napi.URL + "/v1"), ManagementScope: "self"}
+	}
+	store.keys["mgw_keep"] = "sk-" + napiOld
+	c := e.controlClient(t, ControlPlaneComponent)
+	ctx := context.Background()
+	names := func() []string {
+		var out []string
+		for _, r := range napi.TokenRecords() {
+			out = append(out, r.Name)
+		}
+		slices.Sort(out)
+		return out
+	}
+	rotate := func(id string, keep bool) ManagementResult {
+		t.Helper()
+		req := manageReq(domain.GatewayManageTokensRotate, id)
+		req.OperationID, req.KeepOriginalKey = "op_"+id, keep
+		res, err := c.ManageModelConnection(ctx, req)
+		if err != nil || res.Rotation == nil {
+			t.Fatalf("%s: %v %+v", id, err, res)
+		}
+		return res
+	}
+	cleanup := func(id string, dedicated bool) ManagementResult {
+		t.Helper()
+		req := manageReq(domain.GatewayManageTokensCleanup, id)
+		req.Dedicated = dedicated
+		res, err := c.ManageModelConnection(ctx, req)
+		if err != nil || res.Cleanup == nil {
+			t.Fatalf("%s: %v %+v", id, err, res)
+		}
+		return res
+	}
+
+	// 1. keep the original key: the admin's token stays on the backend and is usable
+	res := rotate("mgw_keep", true)
+	if !res.OK || !slices.Equal(res.Rotation.Warnings, []string{domain.RotationWarnOriginalKeyKept}) ||
+		!slices.Equal(store.statuses("mgw_keep"), []string{"adopted:detached", "issued:active"}) ||
+		!slices.Equal(names(), []string{"admin-other", "og-keep-conn", "opengent-mgw_keep-2"}) {
+		t.Fatalf("keep: %+v statuses %v tokens %v", res, store.statuses("mgw_keep"), names())
+	}
+	// the next rotation deletes only what OpenGent created
+	if res := rotate("mgw_keep", true); !res.OK || len(res.Rotation.Warnings) != 0 ||
+		!slices.Equal(store.statuses("mgw_keep"), []string{"adopted:detached", "issued:revoked", "issued:active"}) ||
+		!slices.Equal(names(), []string{"admin-other", "og-keep-conn", "opengent-mgw_keep-3"}) {
+		t.Fatalf("second: %+v statuses %v tokens %v", res, store.statuses("mgw_keep"), names())
+	}
+
+	// 2. an original key left behind by a failed deletion (default) is no longer deleted once the connection keeps it
+	store.keys["mgw_del"] = "sk-" + napiOther
+	napi.FailTokenOp("delete", http.StatusInternalServerError)
+	if res := rotate("mgw_del", false); !res.OK || !slices.Equal(res.Rotation.Warnings, []string{domain.RotationWarnOldKeyNotRevoked}) ||
+		!slices.Contains(names(), "admin-other") {
+		t.Fatalf("delete failed: %+v tokens %v", res, names())
+	}
+	if res := rotate("mgw_del", true); !res.OK || res.Rotation.Cleaned != 0 || !slices.Contains(names(), "admin-other") ||
+		!slices.Equal(store.statuses("mgw_del"), []string{"adopted:detached", "issued:revoked", "issued:active"}) {
+		t.Fatalf("kept after all: %+v statuses %v tokens %v", res, store.statuses("mgw_del"), names())
+	}
+
+	// 3. cleanup before deleting a connection: only the issued keys, the current one included
+	napi.SetVersion("v1.0.0-rc.99")
+	before, mark := names(), len(napi.ManagementRequests())
+	if res := cleanup("mgw_keep", false); res.OK || res.Cleanup.Code != domain.RotationVersionMismatch || res.Cleanup.Failed != 1 ||
+		res.Cleanup.Deleted != 0 || !slices.Equal(names(), before) {
+		t.Fatalf("version mismatch: %+v tokens %v", res.Cleanup, names())
+	}
+	for _, r := range napi.ManagementRequests()[mark:] {
+		if r.Method == http.MethodDelete || (r.Method == http.MethodPost && r.Path == "/api/token/") {
+			t.Fatalf("a write despite the version mismatch: %s %s", r.Method, r.Path)
+		}
+	}
+	napi.SetVersion("")
+	if res := cleanup("mgw_keep", false); !res.OK || res.Cleanup.Deleted != 1 || res.Cleanup.Failed != 0 ||
+		!slices.Equal(names(), []string{"admin-other", "og-keep-conn", "opengent-mgw_del-3"}) ||
+		!slices.Equal(store.statuses("mgw_keep"), []string{"adopted:detached", "issued:revoked", "issued:revoked"}) {
+		t.Fatalf("cleanup: %+v statuses %v tokens %v", res.Cleanup, store.statuses("mgw_keep"), names())
+	}
+	// nothing left: no credential, no backend call
+	calls, mcalls := len(napi.Requests()), mgmt.calls
+	if res := cleanup("mgw_keep", false); !res.OK || res.Cleanup.Deleted != 0 || len(napi.Requests()) != calls || mgmt.calls != mcalls {
+		t.Fatalf("nothing to clean: %+v", res.Cleanup)
+	}
+	// a failure leaves the key registered for nothing else (the connection goes); best effort, counted
+	napi.FailTokenOp("delete", http.StatusInternalServerError)
+	if res := cleanup("mgw_del", false); res.OK || res.Cleanup.Failed != 1 || res.Cleanup.Code == "" || !slices.Contains(names(), "opengent-mgw_del-3") {
+		t.Fatalf("delete failure: %+v tokens %v", res.Cleanup, names())
+	}
+
+	// 4. a dedicated connection without the control plane's isolation confirmation: nothing is decrypted
+	const cpaMgmt, cpaKey = "SECRET-KEEP-CPA-MGMT", "sk-SECRET-KEEP-CPA" //nolint:gosec // G101: fake test keys
+	cpa := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{"sk-unrelated-client", cpaKey}, ManagementKey: cpaMgmt, ReloadDelay: 50 * time.Millisecond})
+	cpaRes := &mapManagement{base: parse(cpa.URL), keys: map[string]string{"mgw_cpa": cpaMgmt}}
+	e.proxy.ModelGateway.Management = resolverByProvider{"mgw_cpa": cpaRes}
+	e.fake.conns["mgw_cpa"] = ModelConnectionProbe{PluginKey: cliproxyapi.PluginKey, External: true, Active: true, BaseURL: parse(cpa.URL), ManagementScope: "dedicated"}
+	store.keys["mgw_cpa"] = cpaKey
+	rreq := manageReq(domain.GatewayManageTokensRotate, "mgw_cpa")
+	rreq.OperationID, rreq.Dedicated = "op_cpa", true
+	if res, err := c.ManageModelConnection(ctx, rreq); err != nil || !res.OK {
+		t.Fatalf("cpa rotation %v %+v", err, res)
+	}
+	calls = cpaRes.calls
+	if res := cleanup("mgw_cpa", false); res.OK || res.ErrorClass != domain.GatewayIsolationRequired || res.Cleanup.Failed != 1 || cpaRes.calls != calls {
+		t.Fatalf("no isolation: %+v", res)
+	}
+	if res := cleanup("mgw_cpa", true); !res.OK || res.Cleanup.Deleted != 1 || !slices.Equal(cpa.APIKeys(), []string{"sk-unrelated-client"}) {
+		t.Fatalf("cpa cleanup: %+v keys %d", res.Cleanup, len(cpa.APIKeys()))
+	}
+	if !strings.Contains(e.logs.String(), "cleanup_code") || strings.Contains(e.logs.String(), "SECRET") || strings.Contains(e.logs.String(), napiOld) {
+		t.Fatal("cleanup log line missing, or a key in the logs")
+	}
+}

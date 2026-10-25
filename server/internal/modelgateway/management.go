@@ -284,6 +284,10 @@ type BackendRequests struct {
 	Unit      string         `json:"unit"`
 	Requests  []UsageRequest `json:"requests"`
 	Truncated bool           `json:"truncated,omitempty"`
+	// QuotaPerUnit 是后端报告的每美元额度点数（New API，十进制）：只在 ReconcileRange.QuotaPerUnit 时读取，读不到时为空。
+	QuotaPerUnit string `json:"quota_per_unit,omitempty"`
+	// TokenScoped 表示记录只含连接当前推理令牌的请求（ReconcileRange.CurrentToken）。
+	TokenScoped bool `json:"token_scoped,omitempty"`
 }
 
 // RequestsPlugin 是 usage.reconcile 与 usage.read 级别不同的 connector 的请求明细读取（Host 按 manifest 的级别给出 ManagementTarget）。
@@ -294,9 +298,14 @@ type RequestsPlugin interface {
 // MaxReconcileRequests 是对账报告（PR E.6）一次最多读取的后端请求记录数（按时间倒序分页读取，到此为止并标注截断）。
 const MaxReconcileRequests = 1000
 
-// ReconcileRange 是对账报告读取后端请求记录的时间范围 [Since, Until)（UTC）。
+// ReconcileRange 是对账报告读取后端请求记录的时间范围 [Since, Until)（UTC）与连接的对账选项（只对 New API 有意义，其他 connector 忽略）。
 type ReconcileRange struct {
 	Since, Until time.Time
+	// CurrentToken 不为 nil 时只读该推理凭据对应令牌（按令牌名称）的记录（连接选项 reconcile_scope = current_token，第 180 项）；凭据只在
+	// 本次调用的内存中，用于读取令牌自己的名称。
+	CurrentToken *Credential
+	// QuotaPerUnit 要求另读后端报告的 QuotaPerUnit（连接选项 reconcile_quota_per_unit，第 179 项），结果在 BackendRequests.QuotaPerUnit。
+	QuotaPerUnit bool
 }
 
 // ReconcilePlugin 是提供按请求对账报告（usage.reconcile，PR E.6）的 connector：读取 [Since, Until) 内后端的全部请求记录（最近的在前，

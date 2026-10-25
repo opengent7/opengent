@@ -19,6 +19,7 @@ import {
   providerCapabilitiesQuery,
   providerOperationsQuery,
 } from "~/features/model-gateway/api";
+import { RotationOriginalKeyOption } from "~/features/model-gateway/components/ConnectionOptions";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatDateTime } from "~/lib/format";
@@ -93,6 +94,7 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
         </Button>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">
+        <RotationOriginalKeyOption tenant={tenant} provider={provider} />
         {caps.isPending ? null : caps.isError ? (
           <ErrorAlert error={caps.error} />
         ) : !supported ? (
@@ -126,7 +128,10 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
           <>
             {t("modelGateway:keyRotation.confirmIntro")}
             <ol className="mt-2 list-decimal pl-5 text-left">
-              {(["create", "verify", "store", "revoke"] as const).map((step) => (
+              {(provider.rotation_delete_original_key === false
+                ? (["create", "verify", "store", "revoke", "keep"] as const)
+                : (["create", "verify", "store", "revoke"] as const)
+              ).map((step) => (
                 <li key={step}>{t(`modelGateway:keyRotation.steps.${step}`)}</li>
               ))}
             </ol>

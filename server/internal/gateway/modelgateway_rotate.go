@@ -204,12 +204,20 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 			return internal("adopt the current key", err), tier
 		}
 	}
-	// 3. clean up what earlier rotations left behind (only registered refs, never the current key)
+	// 3. clean up what earlier rotations left behind (only registered refs, never the current key); the admin's
+	// original key the connection chose to keep (item 182) is detached instead of deleted
 	for _, r := range state.Refs {
 		if r.ID == current.ID || (r.Status != domain.ManagedRefCreating && r.Status != domain.ManagedRefCleanupPending && r.Status != domain.ManagedRefRevoking) {
 			continue
 		}
 		if r.holds(cur) {
+			continue
+		}
+		if r.Origin == domain.ManagedRefAdopted && req.KeepOriginalKey {
+			r.Status = domain.ManagedRefDetached
+			if err := g.KeyRotations.UpdateManagedRef(ctx, req.TenantID, r); err != nil {
+				return internal("keep the original key", err), tier
+			}
 			continue
 		}
 		if r.KeyHash == "" && r.ExternalID == "" && r.Name == "" {
@@ -293,11 +301,16 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 	}
 	next.Status, current.Status = domain.ManagedRefActive, domain.ManagedRefRevoking
 	out.NewRefID = next.ID
-	// 8. remove the old key; it stays usable (and registered for the next rotation) if that fails
-	if err := issuer.RevokeToken(ctx, target, current.backend()); err != nil {
+	// 8. remove the old key; it stays usable (and registered for the next rotation) if that fails. The admin's
+	// original key is kept when the connection says so (item 182): detached, never deleted afterwards
+	switch {
+	case current.Origin == domain.ManagedRefAdopted && req.KeepOriginalKey:
+		current.Status = domain.ManagedRefDetached
+		out.Warnings = appendOnce(out.Warnings, domain.RotationWarnOriginalKeyKept)
+	case issuer.RevokeToken(ctx, target, current.backend()) != nil:
 		current.Status = domain.ManagedRefCleanupPending
 		out.Warnings = appendOnce(out.Warnings, domain.RotationWarnOldKeyNotRevoked)
-	} else {
+	default:
 		current.Status = domain.ManagedRefRevoked
 	}
 	if err := g.KeyRotations.UpdateManagedRef(ctx, req.TenantID, current); err != nil {
@@ -305,6 +318,107 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 			"operation_id", req.OperationID, "error", err)
 	}
 	return done(""), tier
+}
+
+// KeyCleanupOutcome 是删除连接时删除 OpenGent 新建的推理 Key（op tokens.cleanup，第 186 项）的结果：只有数量与失败代码，没有 Key、地址
+// 与后端正文。
+type KeyCleanupOutcome struct {
+	// Deleted 是在后端删除（或已不存在）的 Key 数；Failed 是没有删除的数量（Key 仍在后端）。
+	Deleted int `json:"deleted"`
+	Failed  int `json:"failed"`
+	// Code 是没有全部删除时第一个失败的代码（domain.RotationVersionMismatch 或管理读取的失败分类）。
+	Code string `json:"code,omitempty"`
+}
+
+// cleanupKeys deletes the keys OpenGent created on the backend for the connection (op tokens.cleanup, item 186):
+// only registered refs of origin issued that may still exist (domain.CleanupCandidate) — never the admin's
+// original key (adopted) nor any key OpenGent never registered. Best effort: each ref is tried once (a version
+// mismatch stops the rest, every write would be refused alike); deleted refs are recorded revoked, the others
+// cleanup_pending. The capability, tier and version gate are those of tokens.issue.
+func (g *ModelGateway) cleanupKeys(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe) (ManagementResult, modelgateway.ManagementTier) {
+	out := &KeyCleanupOutcome{}
+	done := func(class string) ManagementResult {
+		if class != "" && out.Code == "" {
+			out.Code = class
+		}
+		return ManagementResult{OK: class == "", ErrorClass: class, CheckedAt: p.now().UTC(), Cleanup: out}
+	}
+	plugin, ok := g.Plugins[probe.PluginKey]
+	switch {
+	case !probe.Active:
+		return done(domain.GatewayTestDisabled), ""
+	case !ok:
+		return done(domain.GatewayTestPluginUnavailable), ""
+	}
+	issuer, ok := plugin.(modelgateway.TokenIssuerPlugin)
+	manifest := plugin.Manifest()
+	tier := manifest.CapabilityTiers[modelgateway.CapabilityTokensIssue]
+	if !ok || !probe.External || tier == "" || manifest.CapabilityStatus(modelgateway.CapabilityTokensIssue) != modelgateway.CapabilitySupported ||
+		g.KeyRotations == nil {
+		return done(domain.GatewayTestUnsupported), tier
+	}
+	state, err := g.KeyRotations.KeyRotationState(ctx, req.TenantID, req.ProviderID)
+	if err != nil && !errors.Is(err, ErrRotationConflict) {
+		p.Logger.ErrorContext(ctx, "load the managed keys for a cleanup", "tenant_id", req.TenantID, "provider_id", req.ProviderID, "error", err)
+		return done(domain.GatewayTestInternal), tier
+	}
+	var refs []ManagedRef
+	for _, r := range state.Refs {
+		if domain.CleanupCandidate(r.Origin, r.Status) && (r.KeyHash != "" || r.ExternalID != "" || r.Name != "") {
+			refs = append(refs, r)
+		}
+	}
+	if len(refs) == 0 {
+		return done(""), tier // nothing OpenGent created is left: no credential is decrypted, the backend is not called
+	}
+	ctx, cancel := context.WithTimeout(ctx, RotationTimeout)
+	defer cancel()
+	target, class := g.resolveTarget(ctx, p, req, probe, tier)
+	if class != "" {
+		out.Failed = len(refs)
+		return done(class), tier
+	}
+	target.KeySalt = req.ProviderID
+	const op = modelgateway.CapabilityTokensIssue
+	key := breakerKey(req.TenantID, req.ProviderID, target.Tier, target.Credential)
+	if g.breaker.tripped(key, op) {
+		out.Failed = len(refs)
+		return done(domain.GatewayManagementForbidden), tier
+	}
+	// the records outlive the call's deadline (the control plane deletes them with the connection right after)
+	sctx := context.WithoutCancel(ctx)
+	for i, r := range refs {
+		err := issuer.RevokeToken(ctx, target, r.backend())
+		if err == nil {
+			r.Status = domain.ManagedRefRevoked
+			out.Deleted++
+		} else {
+			code := rotationCode(ctx, err)
+			if managementErrorClass(ctx, err) == domain.GatewayManagementForbidden {
+				g.breaker.tripOn(key, op, err)
+			}
+			if out.Code == "" {
+				out.Code = code
+			}
+			r.Status = domain.ManagedRefCleanupPending
+			out.Failed++
+			if code == domain.RotationVersionMismatch || ctx.Err() != nil {
+				// every other write would be refused alike: the rest stay on the backend
+				out.Failed += len(refs) - i - 1
+				_ = g.KeyRotations.UpdateManagedRef(sctx, req.TenantID, r)
+				break
+			}
+		}
+		if err := g.KeyRotations.UpdateManagedRef(sctx, req.TenantID, r); err != nil {
+			p.Logger.ErrorContext(sctx, "record a cleaned managed key", "tenant_id", req.TenantID, "provider_id", req.ProviderID, "error", err)
+		}
+	}
+	res := done("")
+	res.OK = out.Failed == 0
+	if !res.OK {
+		res.ErrorClass = out.Code
+	}
+	return res, tier
 }
 
 // verifyKey probes the backend's inference API with the new key until it answers (or the window ends).

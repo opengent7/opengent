@@ -103,7 +103,12 @@
       "conversion": "Protocol conversion by",
       "managementScope": "Management level"
     },
-    "scopeRefGroupHelp": "For a Sub2API connection at the dedicated level, enter the numeric ID of the group its inference key belongs to: accounts, the group and the admin usage are read for that group only."
+    "scopeRefGroupHelp": "For a Sub2API connection at the dedicated level, enter the numeric ID of the group its inference key belongs to: accounts, the group and the admin usage are read for that group only.",
+    "deleteManagedKeys": "Also delete keys OpenGent created on the backend",
+    "deleteManagedKeysHelp": "Makes a best effort to delete the inference keys OpenGent created on the backend during managed rotations (named opengent-<connection>-<number>). The admin's original key and any other keys are never deleted. Backend failures don't stop the connection from being deleted, and the result is shown afterwards. Off by default.",
+    "deleteManagedKeysUnavailable": "Keys on the backend can't be deleted: {reason}",
+    "deletedWithKeys": "Deleted, along with {count, plural, one {# key} other {# keys}} OpenGent created on the backend",
+    "deletedKeysFailed": "Connection deleted. Of the keys OpenGent created on the backend, {deleted} were deleted and {failed} weren't ({reason}). Delete those on the backend yourself."
   },
   "connectionTest": {
     "button": "Test connection",
@@ -376,7 +381,9 @@
       "MODEL_GATEWAY_BACKEND_SHARED": "A connection of another tenant points at the same backend, so the dedicated level is not available."
     },
     "providerDelete": {
-      "CONFLICT": "This connection is still referenced by a route group draft or its current revision. Remove those members from the route groups (and publish again) first."
+      "CONFLICT": "This connection is still referenced by a route group draft or its current revision. Remove those members from the route groups (and publish again) first.",
+      "OPERATION_IN_PROGRESS": "An inference key rotation of this connection is in progress. Wait for it to finish before deleting.",
+      "UNAVAILABLE": "The model gateway is off or the Gateway can't be reached, so keys on the backend can't be deleted right now. Clear that option to delete only the connection."
     },
     "accountSave": {
       "CONFLICT": "The account name is taken.",
@@ -786,7 +793,14 @@
       "cache": "Cache read {read} · write {write}",
       "estimatedCost": "Estimated {cost} USD",
       "standardCost": "Standard cost {cost} USD",
-      "actualCost": "Actual deduction {cost} {unit}"
+      "convertedCost": "Converted {cost} USD",
+      "actualCost": "Actual deduction {cost} {unit}",
+      "notes": {
+        "quota_per_unit_unavailable": "The backend didn't report a usable QuotaPerUnit, so costs weren't compared this time.",
+        "rotated_tokens_missing": "Only the current inference token's records were read: requests sent with tokens replaced by a managed rotation show up as missing on the backend."
+      },
+      "costConverted": "Costs were compared after converting quota points to US dollars at a QuotaPerUnit of {qpu} (quota points per dollar).",
+      "scopeLabel": "Records read: {scope}"
     }
   },
   "managementScope": {
@@ -836,7 +850,8 @@
       "create": "Create a new inference key on the backend (named opengent-<connection>-<seq>)",
       "verify": "Verify the new key with an inference probe",
       "store": "Store the new key encrypted and start using it",
-      "revoke": "Delete the old key"
+      "revoke": "Delete the old key",
+      "keep": "Keep the original inference key (the connection is set not to delete it)"
     },
     "confirmSafety": "If any step fails the old key keeps working and a partially created key is cleaned up. The new key is never shown to anyone.",
     "latest": "Latest rotation",
@@ -848,7 +863,8 @@
     "failed": "Rotation failed: {reason}. The old key keeps working.",
     "warnings": {
       "old_key_not_revoked": "The new key is active, but the old key could not be deleted (it still works); deletion is retried on the next rotation.",
-      "cleanup_pending": "A key left by a failure was not cleaned up; cleanup is retried on the next rotation."
+      "cleanup_pending": "A key left by a failure was not cleaned up; cleanup is retried on the next rotation.",
+      "original_key_kept": "The new key is in use. As the connection is set to, the original inference key was kept and is still usable on the backend."
     },
     "errorCodes": {
       "old_key_not_found": "The backend cannot find the inference key the connection uses",
@@ -861,5 +877,22 @@
       "unavailable": "The Gateway is unreachable",
       "unknown": "unknown reason ({code})"
     }
+  },
+  "connectionOptions": {
+    "saved": "Connection options saved",
+    "quotaPerUnit": "Compare costs using QuotaPerUnit",
+    "quotaPerUnitHelp": "Off by default: New API's quota points aren't compared with OpenGent's estimates. When on, quota points are converted to US dollars with the QuotaPerUnit the backend reports (quota points per dollar), and a gap of more than 1% is a cost mismatch. The converted amount includes the backend's group ratios, so it may not match how catalog estimates are calculated. If the backend doesn't report a QuotaPerUnit, the report says so and skips the cost comparison.",
+    "scope": "Backend records to reconcile",
+    "scopes": {
+      "backend_user": "Whole backend user (default)",
+      "current_token": "Current inference token only"
+    },
+    "scopeHelp": {
+      "backend_user": "Reads every consumption log entry of the backend user the management credential belongs to. Requests made with that user's other tokens show up as missing in OpenGent.",
+      "current_token": "Reads only the entries of the connection's current inference token. Requests made with the user's other tokens no longer show up, but requests sent with tokens replaced by a managed rotation show up as missing on the backend."
+    },
+    "deleteOriginalKey": "Delete the original inference key after the first rotation",
+    "deleteOriginalKeyOn": "On by default: once the new key is in use, the first rotation deletes the inference key the admin originally entered.",
+    "deleteOriginalKeyOff": "Off: the first rotation keeps the original inference key, which stays usable on the backend (delete it yourself if needed). Later rotations delete only keys OpenGent created."
   }
 }

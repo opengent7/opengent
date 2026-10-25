@@ -103,7 +103,12 @@
       "conversion": "协议转换由谁执行",
       "managementScope": "管理级别"
     },
-    "scopeRefGroupHelp": "专属后端级别的 Sub2API 连接填写推理 Key 所属分组的数字 ID：账户、分组与管理员用量只读该分组。"
+    "scopeRefGroupHelp": "专属后端级别的 Sub2API 连接填写推理 Key 所属分组的数字 ID：账户、分组与管理员用量只读该分组。",
+    "deleteManagedKeys": "同时删除 OpenGent 在后端创建的 Key",
+    "deleteManagedKeysHelp": "尽力删除托管轮换时 OpenGent 在后端新建的推理 Key（名称为 opengent-<连接>-<序号>）。管理员原有的 Key 与其他 Key 不会删除；后端失败不影响删除连接，结果会在提示中说明。默认不删除。",
+    "deleteManagedKeysUnavailable": "不能删除后端的 Key：{reason}",
+    "deletedWithKeys": "已删除，并删除了后端上 {count} 个 OpenGent 创建的 Key",
+    "deletedKeysFailed": "已删除连接；后端上 OpenGent 创建的 Key 删除了 {deleted} 个，{failed} 个没有删除（{reason}），请到后端手动删除"
   },
   "connectionTest": {
     "button": "测试连接",
@@ -376,7 +381,9 @@
       "MODEL_GATEWAY_BACKEND_SHARED": "其他租户的连接指向同一后端，不能使用专属后端级别。"
     },
     "providerDelete": {
-      "CONFLICT": "该连接仍被路由组的草稿或当前发布版本引用。请先在相关路由组中移除这些成员（并重新发布），再删除。"
+      "CONFLICT": "该连接仍被路由组的草稿或当前发布版本引用。请先在相关路由组中移除这些成员（并重新发布），再删除。",
+      "OPERATION_IN_PROGRESS": "该连接有推理 Key 轮换正在进行，请等它结束后再删除。",
+      "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时不能删除后端的 Key。可以取消该选项后删除连接。"
     },
     "accountSave": {
       "CONFLICT": "账户名称已被占用。",
@@ -786,7 +793,14 @@
       "cache": "缓存读取 {read} · 写入 {write}",
       "estimatedCost": "估算 {cost} 美元",
       "standardCost": "标准费用 {cost} 美元",
-      "actualCost": "实际扣除 {cost} {unit}"
+      "convertedCost": "换算 {cost} 美元",
+      "actualCost": "实际扣除 {cost} {unit}",
+      "notes": {
+        "quota_per_unit_unavailable": "后端没有报告可用的 QuotaPerUnit，本次没有比较费用。",
+        "rotated_tokens_missing": "只读取了当前推理令牌的记录：托管轮换之前旧令牌发出的请求会显示为“后端缺失”。"
+      },
+      "costConverted": "费用按 QuotaPerUnit {qpu}（每美元的额度点数）换算为美元后比较。",
+      "scopeLabel": "读取范围：{scope}"
     }
   },
   "managementScope": {
@@ -836,7 +850,8 @@
       "create": "在后端创建新的推理 Key（名称为 opengent-<连接>-<序号>）",
       "verify": "用新 Key 发起推理探测验证",
       "store": "加密保存新 Key 并开始使用",
-      "revoke": "删除旧 Key"
+      "revoke": "删除旧 Key",
+      "keep": "保留原有的推理 Key（按连接设置，不删除）"
     },
     "confirmSafety": "任何一步失败时旧 Key 照常可用，半途创建的 Key 会被清理。新 Key 不会显示给任何人。",
     "latest": "最近一次轮换",
@@ -848,7 +863,8 @@
     "failed": "轮换失败：{reason}。旧 Key 照常可用。",
     "warnings": {
       "old_key_not_revoked": "新 Key 已生效，但旧 Key 没能删除（旧 Key 仍可用），下次轮换时重试删除。",
-      "cleanup_pending": "失败留下的 Key 没有清理掉，下次轮换时重试清理。"
+      "cleanup_pending": "失败留下的 Key 没有清理掉，下次轮换时重试清理。",
+      "original_key_kept": "新 Key 已生效；按连接设置保留了原有的推理 Key（它在后端仍然可用）。"
     },
     "errorCodes": {
       "old_key_not_found": "后端找不到连接当前使用的推理 Key",
@@ -861,5 +877,22 @@
       "unavailable": "Gateway 不可达",
       "unknown": "未知原因（{code}）"
     }
+  },
+  "connectionOptions": {
+    "saved": "已保存连接选项",
+    "quotaPerUnit": "按 QuotaPerUnit 换算后比较费用",
+    "quotaPerUnitHelp": "默认关：New API 的额度点数不与 OpenGent 的估算比较。打开后按后端报告的 QuotaPerUnit（每美元的额度点数）把额度点数换算为美元，相差超过 1% 记为费用不一致；换算后的金额包含后端的分组倍率，与目录估算的口径可能不同。后端没有报告 QuotaPerUnit 时报告会注明并跳过费用比较。",
+    "scope": "对账读取的后端记录",
+    "scopes": {
+      "backend_user": "整个后端用户（默认）",
+      "current_token": "只读当前推理令牌"
+    },
+    "scopeHelp": {
+      "backend_user": "读取管理凭据所属后端用户的全部消费日志：同一用户其他令牌的请求会显示为“OpenGent 缺失”。",
+      "current_token": "只读取连接当前推理令牌的记录：同一用户其他令牌的请求不再出现，但托管轮换之前旧令牌发出的请求会显示为“后端缺失”。"
+    },
+    "deleteOriginalKey": "第一次轮换后删除原有的推理 Key",
+    "deleteOriginalKeyOn": "默认开：第一次轮换在新 Key 生效后删除管理员原来填写的推理 Key。",
+    "deleteOriginalKeyOff": "已关闭：第一次轮换保留原有的推理 Key（它在后端仍然可用，需要时请自行删除）；之后的轮换只删除 OpenGent 创建的 Key。"
   }
 }
