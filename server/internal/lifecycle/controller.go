@@ -1841,7 +1841,8 @@ func (c *Controller) pushModels(ctx context.Context, inst sqlc.AgentInstance) er
 // handleModelRestart 按租户策略 model_gateway_restart_changes 处理需要重启才能生效的模型变更（第 219、220、239 项）：on_next_start
 // （默认）只记日志、不写库；warn 第一次标记实例时给所有者发实例警告 model_restart_required；idle_restart 标记后在实例空闲时重启
 // （RestartIfIdle，审计 restartInstanceForModelChange）——不空闲时等下一次推送（周期对账 15 分钟或下一次模型变更）再检查。
-// Runtime Agent 不再报告需要重启时清空标记。
+// Runtime Agent 不再报告需要重启时清空标记。idle_restart 还要求实例内没有活动（进行中的回合、待处理的权限确认、终端前台进程、
+// 打开的 IDE；读取失败或未知按活跃处理，与空闲休眠相同，D-030）：成员关闭浏览器后回合仍在运行时 last_active_at 不前移。
 func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired bool) error {
 	if !restartRequired {
 		if !inst.ModelRestartRequiredAt.Valid {
@@ -1851,7 +1852,8 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 			return q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID})
 		})
 	}
-	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+	var mode string
+	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
 		if err != nil {
 			return fmt.Errorf("tenant security policy: %w", err)
@@ -1860,10 +1862,18 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 		if err != nil {
 			return err
 		}
-		mode := policy.RestartChanges()
-		if mode == domain.ModelRestartOnNextStart {
-			return nil
-		}
+		mode = policy.RestartChanges()
+		return nil
+	}); err != nil || mode == domain.ModelRestartOnNextStart {
+		return err
+	}
+	inUse := false
+	if mode == domain.ModelRestartIdleRestart {
+		// 网络调用，不在持有行锁的事务中进行
+		a, err := c.Activity(ctx, inst)
+		inUse = activityInUse(a, err)
+	}
+	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -1885,6 +1895,9 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 			}
 			return EmitInstanceWarning(ctx, q, cur, map[string]any{"code": WarningModelRestartRequired, "message": ModelRestartRequiredMessage})
 		case domain.ModelRestartIdleRestart:
+			if inUse {
+				return nil
+			}
 			op, err := RestartIfIdle(ctx, q, tx, c.queue, cur, timeNow())
 			if err != nil || op == nil {
 				return err

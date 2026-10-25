@@ -84,5 +84,9 @@ WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u
 -- 租户的 Agent 制品策略（第 243、249、250 项），由 domain.ParseTenantAgentPackagePolicy 解析。
 SELECT agent_package_policy FROM tenants WHERE id = $1;
 
+-- name: LockTenantAgentPackagePolicy :one
+-- 修改租户的 Agent 制品策略前加行锁读取：省略的字段保持当前值，并发的修改不能用各自读到的旧值互相覆盖。
+SELECT agent_package_policy FROM tenants WHERE id = $1 FOR UPDATE;
+
 -- name: SetTenantAgentPackagePolicy :exec
 UPDATE tenants SET agent_package_policy = $2, updated_at = now() WHERE id = $1;

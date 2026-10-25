@@ -71,6 +71,10 @@ ORDER BY agent_version_id, platform;
 -- Agent 制品的平台设置（platform_settings 不启用 RLS，任何作用域都能读取）。
 SELECT agent_packages FROM platform_settings WHERE id = 'default';
 
+-- name: LockAgentPackageSettings :one
+-- 修改平台设置前加行锁读取：省略的开关保持当前值，并发的修改不能用各自读到的旧值互相覆盖。
+SELECT agent_packages FROM platform_settings WHERE id = 'default' FOR UPDATE;
+
 -- name: UpdateAgentPackageSettings :one
 UPDATE platform_settings SET agent_packages = $1, updated_at = now() WHERE id = 'default' RETURNING agent_packages;
 

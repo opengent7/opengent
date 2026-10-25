@@ -392,6 +392,18 @@ func (q *Queries) ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz
 	return items, nil
 }
 
+const lockTenantAgentPackagePolicy = `-- name: LockTenantAgentPackagePolicy :one
+SELECT agent_package_policy FROM tenants WHERE id = $1 FOR UPDATE
+`
+
+// 修改租户的 Agent 制品策略前加行锁读取：省略的字段保持当前值，并发的修改不能用各自读到的旧值互相覆盖。
+func (q *Queries) LockTenantAgentPackagePolicy(ctx context.Context, id string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, lockTenantAgentPackagePolicy, id)
+	var agent_package_policy []byte
+	err := row.Scan(&agent_package_policy)
+	return agent_package_policy, err
+}
+
 const markTenantDeleting = `-- name: MarkTenantDeleting :one
 UPDATE tenants SET status = 'deleting', status_before_delete = status, delete_after = $1, updated_at = now()
 WHERE id = $2 AND status IN ('active', 'suspended')

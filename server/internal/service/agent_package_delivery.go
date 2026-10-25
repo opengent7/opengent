@@ -298,7 +298,7 @@ func (s *CatalogService) UpdateAgentPackageSettings(ctx context.Context, in doma
 	}
 	var out domain.AgentPackageSettings
 	err := s.manage(ctx, func(q *sqlc.Queries) error {
-		prevRaw, err := q.GetAgentPackageSettings(ctx)
+		prevRaw, err := q.LockAgentPackageSettings(ctx)
 		if err != nil {
 			return err
 		}

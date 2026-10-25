@@ -886,6 +886,8 @@ type Querier interface {
 	LocateModelVirtualKey(ctx context.Context, id string) (LocateModelVirtualKeyRow, error)
 	// 事务级咨询锁：登记写入与回收同一个摘要时互斥。
 	LockAgentArtifactObject(ctx context.Context, sha256 string) error
+	// 修改平台设置前加行锁读取：省略的开关保持当前值，并发的修改不能用各自读到的旧值互相覆盖。
+	LockAgentPackageSettings(ctx context.Context) ([]byte, error)
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
@@ -924,6 +926,8 @@ type Querier interface {
 	// 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间
 	// 不会被并发的降级或停用穿插（两人同时互相降级时只有一个成功）。
 	LockTenantAdmins(ctx context.Context, tenantID string) error
+	// 修改租户的 Agent 制品策略前加行锁读取：省略的字段保持当前值，并发的修改不能用各自读到的旧值互相覆盖。
+	LockTenantAgentPackagePolicy(ctx context.Context, id string) ([]byte, error)
 	// 实例与异步操作（M1a 任务 B5）。
 	// 同一租户内创建 / 启动实例时串行化配额检查（事务级 advisory lock，事务结束自动释放）。
 	LockTenantInstances(ctx context.Context, tenantID string) error
