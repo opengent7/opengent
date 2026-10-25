@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -247,6 +248,12 @@ func GuardTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
 		base, _ = http.DefaultTransport.(*http.Transport)
 	}
 	tr := base.Clone()
+	// Clone 会先让 base 按默认规则启用 HTTP/2，副本的 TLS 配置因此在 ALPN 中带 "h2"；但副本下面换了 DialContext，按标准库规则
+	// 不再自动启用 HTTP/2，服务器选择 h2 后就会以 HTTP/1.1 读取 HTTP/2 帧（"malformed HTTP response"）。base 启用了 HTTP/2
+	// 时在副本中显式保留。
+	if tr.TLSClientConfig != nil && slices.Contains(tr.TLSClientConfig.NextProtos, "h2") {
+		tr.ForceAttemptHTTP2 = true
+	}
 	d := &GuardedDialer{Dialer: net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}, Lookup: lookup}
 	tr.DialContext = d.DialContext
 	return &guardedTransport{base: tr, dialer: d}

@@ -280,3 +280,35 @@ func TestGuardTransportViaProxy(t *testing.T) {
 		t.Errorf("proxy saw %v, want only upstream.test", proxied)
 	}
 }
+
+// GuardTransport 接收未设置 TLSClientConfig 的 base（例如制品拉取用的 &http.Transport{Proxy: …}）时，副本仍要能与
+// 只接受 HTTP/2 协商的服务器通信：Clone 会把 "h2" 写进副本的 ALPN，副本若没有启用 HTTP/2，就会以 HTTP/1.1 读取 HTTP/2 帧
+// （registry.npmjs.org 上 "malformed HTTP response \x00\x00\x12\x04…"）。
+func TestGuardTransportHTTP2WithBareBase(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	rt := GuardTransport(&http.Transport{Proxy: http.ProxyFromEnvironment}, nil)
+	gt, ok := rt.(*guardedTransport)
+	if !ok {
+		t.Fatalf("unexpected transport %T", rt)
+	}
+	// 只信任测试服务器的证书，其余配置（包括 ALPN）保持 GuardTransport 生成的样子。
+	trusted, ok := srv.Client().Transport.(*http.Transport)
+	if !ok || gt.base.TLSClientConfig == nil {
+		t.Fatalf("expected a TLS client configuration on the guarded copy")
+	}
+	gt.base.TLSClientConfig.RootCAs = trusted.TLSClientConfig.RootCAs
+	resp, err := (&http.Client{Transport: rt}).Get(srv.URL)
+	if err != nil {
+		t.Fatalf("GET over TLS: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+}
