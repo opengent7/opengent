@@ -7666,7 +7666,7 @@ export interface components {
       keep_awake_max_hours?: number;
       /**
        * Format: int64
-       * @description 待处理的权限确认阻止休眠的最长时间；0 表示不阻止
+       * @description 待处理的权限确认阻止休眠的最长时间（分钟，最长 7 天）；0 表示不阻止
        */
       pending_approval_hold_minutes?: number;
       /** Format: int64 */
