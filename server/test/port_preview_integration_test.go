@@ -70,6 +70,14 @@ func TestPortPreview(t *testing.T) {
 	if cs, _ := body["cookies"].([]any); len(cs) != 1 || cs[0] != "app=1" {
 		t.Fatalf("og_pv must be stripped: %v", body["cookies"])
 	}
+	// 预览会话路径之外带上的 og_ticket 不兑换，也不转发给实例内的服务（§7.6）；其他查询参数保留。
+	stray := open(w.memberA, 5173)
+	expect(t, stray, http.StatusCreated, "")
+	strayURL, _ := url.Parse(stray.str("url"))
+	resp, body = gwRequest(t, gw, http.MethodGet, previewHost, "/src/main.ts?v=2&og_ticket="+url.QueryEscape(strayURL.Query().Get("og_ticket")), cookie)
+	if resp.StatusCode != http.StatusOK || body["query"] != "v=2" {
+		t.Fatalf("og_ticket must be stripped from preview requests: %d %v", resp.StatusCode, body)
+	}
 	if resp, _ := gwRequest(t, gw, http.MethodPost, previewHost, "/api/save", cookie); resp.StatusCode != http.StatusOK {
 		t.Fatalf("preview POST with cookie: %d", resp.StatusCode)
 	}

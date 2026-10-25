@@ -291,6 +291,8 @@ func (d *Driver) doHeader(ctx context.Context, t sandbox.Target, method, path st
 	if resp.StatusCode >= 300 {
 		e := &apiError{Status: resp.StatusCode}
 		_ = json.Unmarshal(raw, e)
+		// 错误信息中回显的 API Key 被替换掉（AGENTS.md §3.6）。
+		e.Message, e.ErrorCode = sandbox.Redact(e.Message, t.APIKey), sandbox.Redact(e.ErrorCode, t.APIKey)
 		return resp.Header, e
 	}
 	if out != nil && len(raw) > 0 {

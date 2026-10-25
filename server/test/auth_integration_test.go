@@ -41,6 +41,12 @@ var (
 	// initialPasswordFile 是首次启动写入超级管理员初始密码的文件。
 	initialPasswordFile string
 	discard             = slog.New(slog.NewTextHandler(io.Discard, nil))
+	// dbURL 是测试数据库的连接串（超级用户，绕过 RLS；红线测试据此逐表扫描整个数据库）。
+	dbURL string
+	// testLogLevel 是测试处理链的日志级别；红线测试临时调为 Debug。
+	testLogLevel = new(slog.LevelVar)
+	// testLogTee 不为 nil 时，测试处理链的日志同时写入它（红线测试收集全部日志）。
+	testLogTee *syncBuffer
 )
 
 func TestMain(m *testing.M) {
@@ -55,6 +61,7 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer terminate()
+	dbURL = url
 	dir, err := os.MkdirTemp("", "opengent-bootstrap-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -117,7 +124,13 @@ func newClient(t *testing.T, mutate func(*config.Server)) *client {
 	return &client{t: t, h: h}
 }
 
-func newTestLogger(buf *syncBuffer) *slog.Logger { return slog.New(slog.NewJSONHandler(buf, nil)) }
+func newTestLogger(buf *syncBuffer) *slog.Logger {
+	var w io.Writer = buf
+	if testLogTee != nil {
+		w = io.MultiWriter(buf, testLogTee)
+	}
+	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: testLogLevel}))
+}
 
 // checkAuditLogs 断言日志中没有审计遗漏：每个成功的写操作都必须写审计（AGENTS.md §3.6），
 // 审计中间件发现遗漏时记错误日志。

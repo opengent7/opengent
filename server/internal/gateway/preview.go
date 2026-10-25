@@ -224,6 +224,12 @@ func (p *previewProxy) rewrite(pr *httputil.ProxyRequest) {
 	pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
 	pr.Out.Header.Set("X-Forwarded-Proto", p.o.PublicScheme)
 	pr.Out.Header.Del(AuthorizationHeader)
+	// 一次性票据只在 /_og/preview-session 兑换；其他路径上即使带了也不转发给实例内的服务（需求文档 §7.6）。
+	q := pr.Out.URL.Query()
+	if q.Has(TicketParam) {
+		q.Del(TicketParam)
+		pr.Out.URL.RawQuery = q.Encode()
+	}
 	stripCookie(pr.Out.Header, PreviewCookie)
 }
 
