@@ -15,7 +15,7 @@ import (
 
 // ModelProviderTestPath 是控制面测试模型供应商（`POST /model-providers/{id}:test`，需求文档 §10.2.9"状态（连通性测试）"）时调用的
 // Gateway 内部端点。与模型网关连接测试同一个监听、同样只接受控制面的平台组件证书：控制面没有到供应商的出站路径，也不持有
-// 真实 Key；Key 只在 Gateway 内存中解密，用于一次只读的模型列表请求，响应正文不读取、不回显。
+// 真实 Key；Key 只在 Gateway 内存中解密，用于一次只读的模型列表请求，响应正文只限量丢弃以复用连接，不解析、不回显。
 const ModelProviderTestPath = "/internal/model-providers/test"
 
 // ErrModelProviderNotFound 表示租户内没有这个模型供应商（含其他租户的供应商）。
@@ -70,7 +70,7 @@ func (p *CredentialProxy) serveModelProviderTest(w http.ResponseWriter, r *http.
 
 // probeModelProvider 以真实 Key 请求供应商的模型列表（Anthropic `GET {base}/v1/models`，OpenAI 兼容 `GET {base}/models`），
 // 认证头与代换路径相同（Bearer 或 x-api-key）。2xx 为正常，401 / 403 为 auth，429 为 rate_limited，其他状态为 upstream_http；
-// 不跟随重定向，不读取响应正文。
+// 不跟随重定向；响应正文只限量丢弃以复用连接，不解析、不回显。
 func (p *CredentialProxy) probeModelProvider(ctx context.Context, up Upstream, providerType string) ConnectionTestResult {
 	start := p.now()
 	done := func(class string) ConnectionTestResult {

@@ -37,6 +37,7 @@ type CapabilityApplyError struct {
 	Failures []string
 }
 
+// Error 返回适配器报告的失败原因，不包含同步计划正文。
 func (e *CapabilityApplyError) Error() string {
 	return "capability apply failed: " + strings.Join(e.Failures, "; ")
 }
@@ -92,12 +93,12 @@ func (a *AgentExec) runEnv(ctx context.Context, timeout time.Duration, extraEnv 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		// stderr 只截取少量用于排查；stdout 可能含凭据，不放进错误。
-		msg := strings.TrimSpace(stderr.String())
-		if len(msg) > 300 {
-			msg = msg[:300]
+		// CLI 可能把凭据或配置正文写到 stderr，不能把原始输出传到日志或响应中。
+		// SQLite 的已知缺表状态只转换为固定哨兵，保留首次启动时没有定时任务的语义。
+		if path == SQLiteBin && strings.Contains(stderr.String(), "no such table: scheduled_tasks") {
+			err = errors.Join(err, errScheduledTasksMissing)
 		}
-		return nil, fmt.Errorf("%s %s: %w: %s", filepath.Base(path), args[0], err, msg)
+		return nil, commandError(path, args, err)
 	}
 	return stdout.Bytes(), nil
 }
@@ -166,11 +167,7 @@ func writeSecrets(r io.Reader, dir string) error {
 	for _, f := range files {
 		keep[f.Name] = true
 		dst := filepath.Join(dir, f.Name)
-		tmp := filepath.Join(dir, ".og-tmp-"+f.Name)
-		if err := os.WriteFile(tmp, []byte(f.Content), 0o400); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, dst); err != nil {
+		if err := writeAtomicFile(dst, []byte(f.Content), 0o400); err != nil {
 			return err
 		}
 	}
@@ -332,15 +329,41 @@ func WriteFilesFromStdin(home, t3Home string) error {
 		if mode == 0 {
 			mode = 0o600
 		}
-		tmp := dst + ".og-tmp"
-		if err := os.WriteFile(tmp, content, mode); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, dst); err != nil {
+		if err := writeAtomicFile(dst, content, mode); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// writeAtomicFile 使用独占创建的临时文件，避免复用旧文件的权限或跟随预置的符号链接。
+func writeAtomicFile(dst string, content []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(dst), ".og-tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temporary file: %w", err)
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if err := f.Chmod(mode); err != nil {
+		return errors.Join(fmt.Errorf("set file permissions: %w", err), f.Close())
+	}
+	_, writeErr := f.Write(content)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return fmt.Errorf("write temporary file: %w", err)
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		return fmt.Errorf("replace file: %w", err)
+	}
+	return nil
+}
+
+// commandError 只保留固定的命令名和退出错误；参数其余部分及输出可能含凭据。
+func commandError(path string, args []string, err error) error {
+	command := filepath.Base(path)
+	if len(args) > 0 {
+		command += " " + args[0]
+	}
+	return fmt.Errorf("%s: %w", command, err)
 }
 
 func mergeJSONFile(path string, patch []byte) ([]byte, error) {
@@ -394,8 +417,7 @@ func (a *AgentExec) stream(ctx context.Context, sub string, format int, stdin io
 	cmd.Dir = a.Home
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: a.UID, Gid: a.GID, Groups: []uint32{}}}
 	cmd.Stdout = stdout
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	cmd.Stderr = io.Discard
 	var err error
 	if stdin != nil {
 		err = runFramedInput(cmd, stdin)
@@ -403,11 +425,7 @@ func (a *AgentExec) stream(ctx context.Context, sub string, format int, stdin io
 		err = cmd.Run()
 	}
 	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
-		return fmt.Errorf("og-init %s: %w: %s", sub, err, msg)
+		return fmt.Errorf("og-init %s: %w", sub, err)
 	}
 	return nil
 }

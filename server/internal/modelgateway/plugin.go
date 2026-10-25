@@ -31,30 +31,38 @@ const (
 // ConnectionMode 是插件与 Host 的连接方式。
 type ConnectionMode string
 
-// 插件与 Host 的连接方式：bundled 随 Gateway 编译，external_service 是独立部署的外部服务。
 const (
-	ConnectionBundled         ConnectionMode = "bundled"
+	// ConnectionBundled 表示插件随 Gateway 编译注册。
+	ConnectionBundled ConnectionMode = "bundled"
+	// ConnectionExternalService 表示插件连接独立部署的外部服务。
 	ConnectionExternalService ConnectionMode = "external_service"
 )
 
 // 插件能力名（manifest 的 capabilities，plan §6.1）。数据通道的 inference / health 是契约的最小要求；其余是可选的
 // 管理或计量能力（词表与级别见 management.go），没有在 Capabilities 中声明的一律视为 unsupported（不以空列表或 0 伪装成功）。
 const (
-	CapabilityInference    = "inference"
-	CapabilityHealth       = "health"
-	CapabilityModels       = "models"
+	// CapabilityInference 表示插件提供模型推理数据通道。
+	CapabilityInference = "inference"
+	// CapabilityHealth 表示插件可以检查上游健康状态。
+	CapabilityHealth = "health"
+	// CapabilityModels 表示插件可以发现上游提供的模型。
+	CapabilityModels = "models"
+	// CapabilityAccountsRead 表示插件可以读取脱敏后的上游账户信息。
 	CapabilityAccountsRead = "accounts.read"
-	CapabilityOAuth        = "oauth"
-	CapabilityUsageRead    = "usage.read"
+	// CapabilityOAuth 表示插件提供后端账户的 OAuth 授权能力。
+	CapabilityOAuth = "oauth"
+	// CapabilityUsageRead 表示插件可以读取后端上报的用量。
+	CapabilityUsageRead = "usage.read"
 	// CapabilityResponsesContinuation 是有状态 continuation（plan §4.4、§5.2，D-085）：插件保证同协议直通的 Responses 回复被上游
 	// 保存在 Host 选定的那个账户上，之后带 previous_response_id 的请求也只到那个账户。只有声明它的插件的回复才登记绑定；
 	// 外部后端自己在多个渠道 / 账户之间调度，不能保证粘滞，不声明（2026-10-25 真实上游实测，见 arch-model-gateway.md）。
 	CapabilityResponsesContinuation = "responses.continuation"
 )
 
-// 能力状态（Manifest.CapabilityStatus）。
 const (
-	CapabilitySupported   = "supported"
+	// CapabilitySupported 表示能力已在 Manifest.Capabilities 中声明。
+	CapabilitySupported = "supported"
+	// CapabilityUnsupported 表示能力未声明或仍只是候选能力。
 	CapabilityUnsupported = "unsupported"
 )
 
@@ -100,7 +108,6 @@ type Credential struct {
 const redacted = "[REDACTED]"
 
 // String 不输出凭据。
-
 func (Credential) String() string { return redacted }
 
 // GoString 让 %#v 也不输出凭据。
@@ -162,10 +169,12 @@ type CallResult struct {
 // HealthStatus 是插件或上游的健康状态。
 type HealthStatus string
 
-// 健康状态取值。
 const (
-	HealthOK          HealthStatus = "ok"
-	HealthDegraded    HealthStatus = "degraded"
+	// HealthOK 表示上游通过健康检查。
+	HealthOK HealthStatus = "ok"
+	// HealthDegraded 表示上游可达，但未通过健康检查。
+	HealthDegraded HealthStatus = "degraded"
+	// HealthUnavailable 表示上游不可达或连接配置不可用。
 	HealthUnavailable HealthStatus = "unavailable"
 )
 
@@ -216,7 +225,7 @@ type UsageReport struct {
 	Result         CallResult
 }
 
-// UsageSink 接收调用的用量（Host 侧实现，写入请求账本；阶段 1 第二个 PR 接入）。
+// UsageSink 接收调用的用量，由 Host 侧实现写入请求账本。
 type UsageSink interface {
 	RecordUsage(ctx context.Context, report UsageReport) error
 }

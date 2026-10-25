@@ -17,14 +17,19 @@ import (
 // Kind is what a part of a message holds.
 type Kind string
 
-// Part kinds.
 const (
-	Text       Kind = "text"
-	Image      Kind = "image"
-	File       Kind = "file"
-	ToolCall   Kind = "tool_call"
+	// Text carries visible message text.
+	Text Kind = "text"
+	// Image carries an image URL or base64 payload.
+	Image Kind = "image"
+	// File carries an attachment that may need a text fallback in another protocol.
+	File Kind = "file"
+	// ToolCall carries a function name and its JSON arguments.
+	ToolCall Kind = "tool_call"
+	// ToolResult carries output tied to a previous tool call.
 	ToolResult Kind = "tool_result"
-	Thinking   Kind = "thinking"
+	// Thinking carries reasoning text and its optional upstream signature.
+	Thinking Kind = "thinking"
 )
 
 // Part is one block of a message.
@@ -154,21 +159,28 @@ type nsTool struct {
 // EventKind is what a streamed event carries.
 type EventKind int
 
-// Event kinds.
 const (
-	KStart     EventKind = iota // MsgID, Model, Usage (input side)
-	KText                       // Text
-	KThink                      // Text (reasoning)
-	KSig                        // Text (thinking signature)
-	KToolStart                  // ID, Name
-	KToolArgs                   // Text (partial JSON of the arguments)
-	KStop                       // Stop
-	KUsage                      // Usage
-	// KError: the upstream said the reply failed. OpenGent: it carries no text or code of the upstream's;
+	// KStart opens a reply with its MsgID, Model and input-side Usage.
+	KStart EventKind = iota
+	// KText appends visible text from Event.Text.
+	KText
+	// KThink appends reasoning text from Event.Text.
+	KThink
+	// KSig appends a thinking signature from Event.Text.
+	KSig
+	// KToolStart opens a tool call with its ID and Name.
+	KToolStart
+	// KToolArgs appends partial JSON arguments from Event.Text.
+	KToolArgs
+	// KStop carries the upstream's normalized stop reason.
+	KStop
+	// KUsage updates the reply's token counts.
+	KUsage
+	// KError reports that the upstream reply failed. OpenGent: it carries no text or code of the upstream's;
 	// encoders write OpenGent's own fixed message.
 	KError
-	// KThinkStart: a new block of reasoning begins (Anthropic's thinking
-	// block, a Responses reasoning item, ID its id)
+	// KThinkStart opens a reasoning block (Anthropic's thinking block or a
+	// Responses reasoning item, with its identifier in Event.ID).
 	KThinkStart
 )
 

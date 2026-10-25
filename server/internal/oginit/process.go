@@ -2,6 +2,8 @@ package oginit
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -130,18 +132,35 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 	p.mu.Unlock()
 	p.logger.Info("process started", "process", p.name, "pid", cmd.Process.Pid, "uid", spec.UID)
 
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
-		if spec.DropLine != nil && spec.DropLine(line) {
-			continue
-		}
-		_, _ = io.WriteString(p.out, line+"\n")
-	}
+	outputErr := copyProcessOutput(stdout, p.out, spec.DropLine)
 	err = cmd.Wait()
 	close(exited)
-	return err
+	return errors.Join(outputErr, err)
+}
+
+// copyProcessOutput 在转发失败后继续排空管道，避免子进程因输出缓冲写满而无法退出。
+func copyProcessOutput(stdout io.Reader, out io.Writer, dropLine func(string) bool) error {
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	var outputErr error
+	for sc.Scan() {
+		line := sc.Text()
+		if dropLine != nil && dropLine(line) {
+			continue
+		}
+		if _, err := io.WriteString(out, line+"\n"); err != nil {
+			outputErr = fmt.Errorf("write process output: %w", err)
+			break
+		}
+	}
+	if err := sc.Err(); err != nil {
+		outputErr = fmt.Errorf("read process output: %w", err)
+	}
+	if outputErr != nil {
+		_, drainErr := io.Copy(io.Discard, stdout)
+		return errors.Join(outputErr, drainErr)
+	}
+	return nil
 }
 
 func (p *Proc) signaler() Signaler {

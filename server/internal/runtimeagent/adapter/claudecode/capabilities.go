@@ -149,10 +149,11 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 		e.Report.Fail("claude is not installed; managed plugin state was not applied")
 		return nil
 	}
+	// CLI 输出可能包含成员配置或凭据；同步报告只保留命令与退出错误。
 	run := func(args ...string) bool {
-		out, err := e.Runner.Run(ctx, "claude", args...)
+		_, err := e.Runner.Run(ctx, "claude", args...)
 		if err != nil {
-			e.Report.Fail("claude %s: %v: %s", strings.Join(args, " "), err, truncate(string(out), 300))
+			e.Report.Fail("claude %s: %v", strings.Join(args, " "), err)
 			return false
 		}
 		return true
@@ -204,15 +205,8 @@ func enablePlugin(ctx context.Context, e capsync.Env, id string) bool {
 	if json.Unmarshal(line, &result) == nil && result.FailureCode == "already_in_goal_state" && result.AlreadyInGoalState {
 		return true
 	}
-	e.Report.Fail("claude %s: %v: %s", strings.Join(args, " "), err, truncate(string(out), 300))
+	e.Report.Fail("claude %s: %v", strings.Join(args, " "), err)
 	return false
-}
-
-func truncate(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
 }
 
 // Claude records installed plugins separately from their enablement preferences.

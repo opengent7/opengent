@@ -8,18 +8,27 @@ import (
 
 // 项目状态，与 projects.status 的 CHECK 约束一致。
 const (
-	ProjectActive   = "active"
+	// ProjectActive 表示项目可正常使用。
+	ProjectActive = "active"
+	// ProjectArchived 表示项目已归档。
 	ProjectArchived = "archived"
 )
 
 // 项目、成员与邀请规则错误。
 var (
-	ErrInvalidProjectSlug        = errors.New("slug must be 1-63 characters of lowercase letters, digits and hyphens, starting with a letter or digit")
-	ErrInvalidProjectTransition  = errors.New("project status does not allow this operation")
-	ErrInvalidRole               = errors.New("invalid role")
-	ErrLastTenantAdmin           = errors.New("the tenant must keep at least one active tenant admin")
-	ErrInvitationExpired         = errors.New("invitation has expired")
-	ErrInvitationUsed            = errors.New("invitation has already been accepted or revoked")
+	// ErrInvalidProjectSlug 表示项目 slug 的长度或字符集不合法。
+	ErrInvalidProjectSlug = errors.New("slug must be 1-63 characters of lowercase letters, digits and hyphens, starting with a letter or digit")
+	// ErrInvalidProjectTransition 表示当前项目状态不允许请求的操作。
+	ErrInvalidProjectTransition = errors.New("project status does not allow this operation")
+	// ErrInvalidRole 表示指定角色不受支持。
+	ErrInvalidRole = errors.New("invalid role")
+	// ErrLastTenantAdmin 表示操作会移除租户最后一名活跃管理员。
+	ErrLastTenantAdmin = errors.New("the tenant must keep at least one active tenant admin")
+	// ErrInvitationExpired 表示邀请已超过有效期。
+	ErrInvitationExpired = errors.New("invitation has expired")
+	// ErrInvitationUsed 表示邀请已经被接受或撤销。
+	ErrInvitationUsed = errors.New("invitation has already been accepted or revoked")
+	// ErrTooManyInvitationProjects 表示邀请关联的项目数量超出上限。
 	ErrTooManyInvitationProjects = fmt.Errorf("an invitation can name at most %d projects", MaxInvitationProjects)
 )
 

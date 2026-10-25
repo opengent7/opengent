@@ -83,10 +83,14 @@ type InstanceResources struct {
 
 // 实例阶段。
 const (
+	// PhasePending 表示实例尚未达到本次尝试的期望状态。
 	PhasePending = "Pending"
+	// PhaseRunning 表示当前模板的实例 Pod 已就绪。
 	PhaseRunning = "Running"
+	// PhaseStopped 表示实例 Pod 已停止且持久卷保留。
 	PhaseStopped = "Stopped"
-	PhaseFailed  = "Failed"
+	// PhaseFailed 表示本次调和尝试因资源或启动错误失败。
+	PhaseFailed = "Failed"
 )
 
 // AgentInstanceStatus 是控制器观察到的状态。

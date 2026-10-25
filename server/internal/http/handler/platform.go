@@ -62,7 +62,7 @@ func (a *API) UpdatePlan(ctx context.Context, req gen.UpdatePlanRequestObject) (
 		in.DefaultQuotas = &q
 	}
 	if req.Body.MaxProjects != nil {
-		n := int32(min(*req.Body.MaxProjects, 1<<30)) //nolint:gosec // 已截断到 int32 范围内
+		n := int32(min(max(*req.Body.MaxProjects, -1), 1<<30)) //nolint:gosec // 防止负数溢出为有效配额，负值交给 service 拒绝
 		in.MaxProjects = &n
 	}
 	p, err := a.Platform.UpdatePlan(ctx, req.Plan, in)

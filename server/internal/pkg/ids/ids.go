@@ -17,26 +17,47 @@ type Kind string
 
 // 已登记的资源类型。
 const (
-	Tenant         Kind = "tnt"
-	TenantDomain   Kind = "tdm"
-	Project        Kind = "prj"
-	User           Kind = "usr"
-	Target         Kind = "tgt"
-	Node           Kind = "nod"
-	Instance       Kind = "ins"
-	Snapshot       Kind = "snp"
-	Secret         Kind = "sec"
-	Plan           Kind = "pln"
+	// Tenant 标识租户。
+	Tenant Kind = "tnt"
+	// TenantDomain 标识租户验证的域名。
+	TenantDomain Kind = "tdm"
+	// Project 标识租户内的项目。
+	Project Kind = "prj"
+	// User 标识用户账号。
+	User Kind = "usr"
+	// Target 标识执行目标。
+	Target Kind = "tgt"
+	// Node 标识接入平台的节点。
+	Node Kind = "nod"
+	// Instance 标识成员私有实例。
+	Instance Kind = "ins"
+	// Snapshot 标识实例快照。
+	Snapshot Kind = "snp"
+	// Secret 标识托管密钥记录。
+	Secret Kind = "sec"
+	// Plan 标识平台套餐。
+	Plan Kind = "pln"
+	// ServiceAccount 标识服务账号及其对应用户记录。
 	ServiceAccount Kind = "sa"
-	Skill          Kind = "skl"
-	MCPServer      Kind = "mcp"
-	Agent          Kind = "agt"
-	Operation      Kind = "op"
-	Session        Kind = "ses"
-	Invitation     Kind = "inv"
-	AuditLog       Kind = "aud"
-	Notification   Kind = "ntf"
-	AgentVersion   Kind = "agv"
+	// Skill 标识 Skill 条目。
+	Skill Kind = "skl"
+	// MCPServer 标识 MCP Server 条目。
+	MCPServer Kind = "mcp"
+	// Agent 标识 Agent 目录条目。
+	Agent Kind = "agt"
+	// Operation 标识异步操作。
+	Operation Kind = "op"
+	// Session 标识登录会话。
+	Session Kind = "ses"
+	// Invitation 标识成员邀请。
+	Invitation Kind = "inv"
+	// AuditLog 标识审计记录。
+	AuditLog Kind = "aud"
+	// Notification 标识站内通知。
+	Notification Kind = "ntf"
+	// AgentVersion 标识 Agent 版本。
+	AgentVersion Kind = "agv"
+	// RuntimeVersion 标识实例 Runtime 版本。
 	RuntimeVersion Kind = "rtv"
 	// RuntimeVerification identifies a platform Runtime verification report.
 	RuntimeVerification Kind = "rvf"
@@ -44,7 +65,8 @@ const (
 	RuntimeRollout Kind = "rlo"
 	// DesktopRelease 是桌面端版本。
 	DesktopRelease Kind = "drl"
-	SSOProvider    Kind = "sso"
+	// SSOProvider 标识租户单点登录配置。
+	SSOProvider Kind = "sso"
 	// RegistrationToken 是节点注册令牌。
 	RegistrationToken Kind = "rgt"
 	// InstanceTunnelToken 是实例主动隧道的引导令牌（M2 U3）。
@@ -60,7 +82,8 @@ const (
 	// LifecyclePolicy 是生命周期策略。
 	LifecyclePolicy Kind = "lcp"
 	// EgressRule 是出站规则；EgressRequest 是项目的出站放行申请。
-	EgressRule    Kind = "egr"
+	EgressRule Kind = "egr"
+	// EgressRequest 标识等待审批的出站放行申请。
 	EgressRequest Kind = "egq"
 	// EgressBlock 是出站拦截记录。
 	EgressBlock Kind = "egb"
@@ -73,8 +96,10 @@ const (
 	// UsageRecord 是用量的小时汇总（M1b G7）。
 	UsageRecord Kind = "usg"
 	// SkillVersion、AgentPlugin、AgentPluginVersion 是 Skill 版本、Agent 插件及其版本（M1b S1）。
-	SkillVersion       Kind = "skv"
-	AgentPlugin        Kind = "plg"
+	SkillVersion Kind = "skv"
+	// AgentPlugin 标识 Agent 插件条目。
+	AgentPlugin Kind = "plg"
+	// AgentPluginVersion 标识 Agent 插件的发布版本。
 	AgentPluginVersion Kind = "plv"
 	// SSHInstall 是平台经 SSH 代为安装 Node Agent 的一次执行（M4 S4）。
 	SSHInstall Kind = "ssi"
@@ -90,25 +115,35 @@ const (
 	PoolGrant Kind = "pgr"
 	// 模型网关（M6 L 阶段 1，plan-model-gateway-plugins.md §5）：自有供应商配置或外部连接、账户、模型目录条目、
 	// 路由组、路由组成员与路由组发布版本。
+	// ModelGatewayProvider 标识模型网关自有供应商配置或外部连接。
 	ModelGatewayProvider Kind = "mgw"
-	ModelGatewayAccount  Kind = "mga"
-	ModelCatalogEntry    Kind = "mce"
-	ModelRouteGroup      Kind = "mrg"
-	ModelRouteMember     Kind = "mrm"
-	ModelRouteRevision   Kind = "mrr"
+	// ModelGatewayAccount 标识模型网关连接下的账户。
+	ModelGatewayAccount Kind = "mga"
+	// ModelCatalogEntry 标识模型目录条目。
+	ModelCatalogEntry Kind = "mce"
+	// ModelRouteGroup 标识模型路由组。
+	ModelRouteGroup Kind = "mrg"
+	// ModelRouteMember 标识模型路由组成员。
+	ModelRouteMember Kind = "mrm"
+	// ModelRouteRevision 标识模型路由组的发布版本。
+	ModelRouteRevision Kind = "mrr"
 	// ModelGatewayPlugin 是模型网关插件目录中的一个插件（plan §6.1；平台级，ID 在迁移中固定，见 domain.GatewayPluginIDs）。
 	ModelGatewayPlugin Kind = "mgp"
 	// ModelGatewayManagedRef 是 OpenGent 在外部后端上托管的对象（托管轮换的推理 Key，PR E.7）。
 	ModelGatewayManagedRef Kind = "mkr"
 	// ModelVirtualKey 是实例外调用方的模型网关虚拟 Key（plan §5.3，P1）：ID 是令牌 ogvk.<id>.<secret> 中非秘密的定位值；
 	// ModelVirtualKeyEvent 是它的签发、轮换、吊销与拒绝事件（只追加）。
-	ModelVirtualKey      Kind = "mvk"
+	ModelVirtualKey Kind = "mvk"
+	// ModelVirtualKeyEvent 标识虚拟 Key 的只追加审计事件。
 	ModelVirtualKeyEvent Kind = "mve"
 	// ModelContinuation 是模型网关有状态 continuation 的绑定（Responses 的 previous_response_id → 连接、账户与发布版本，plan §5.2）。
 	ModelContinuation Kind = "mcb"
 	// 自定义镜像（PRD §9.6，D-081）：镜像定义、构建与平台仓库的机器人凭据。修订以（镜像，修订号）标识，没有单独的 ID。
-	CustomImage             Kind = "cim"
-	CustomImageBuild        Kind = "cib"
+	// CustomImage 标识自定义镜像定义。
+	CustomImage Kind = "cim"
+	// CustomImageBuild 标识自定义镜像的一次构建。
+	CustomImageBuild Kind = "cib"
+	// RegistryRobotCredential 标识平台镜像仓库的机器人凭据记录。
 	RegistryRobotCredential Kind = "rrc"
 	// RelayCertRenewal 是公网中继证书的续期申请（D-080；确认事项 49 的人工确认模式）。平台级，不属于任何租户。
 	RelayCertRenewal Kind = "rcr"

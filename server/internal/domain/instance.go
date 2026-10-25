@@ -13,25 +13,44 @@ type InstanceState string
 
 // 实例状态。
 const (
-	StatePending       InstanceState = "pending"
-	StateProvisioning  InstanceState = "provisioning"
-	StateStarting      InstanceState = "starting"
-	StateRunning       InstanceState = "running"
-	StateHibernating   InstanceState = "hibernating"
-	StateHibernated    InstanceState = "hibernated"
-	StateWaking        InstanceState = "waking"
-	StateRestarting    InstanceState = "restarting"
-	StateStopping      InstanceState = "stopping"
-	StateStopped       InstanceState = "stopped"
-	StateReclaiming    InstanceState = "reclaiming"
-	StateArchived      InstanceState = "archived"
-	StatePurged        InstanceState = "purged"
-	StateFailed        InstanceState = "failed"
-	StateUnavailable   InstanceState = "unavailable"
-	StateSnapshotting  InstanceState = "snapshotting"
-	StateRebuilding    InstanceState = "rebuilding"
+	// StatePending 表示实例等待分配资源。
+	StatePending InstanceState = "pending"
+	// StateProvisioning 表示实例正在创建运行环境。
+	StateProvisioning InstanceState = "provisioning"
+	// StateStarting 表示实例正在启动。
+	StateStarting InstanceState = "starting"
+	// StateRunning 表示实例正在运行。
+	StateRunning InstanceState = "running"
+	// StateHibernating 表示实例正在休眠。
+	StateHibernating InstanceState = "hibernating"
+	// StateHibernated 表示实例已休眠但保留数据。
+	StateHibernated InstanceState = "hibernated"
+	// StateWaking 表示实例正在从休眠唤醒。
+	StateWaking InstanceState = "waking"
+	// StateRestarting 表示实例正在重启。
+	StateRestarting InstanceState = "restarting"
+	// StateStopping 表示实例正在停止。
+	StateStopping InstanceState = "stopping"
+	// StateStopped 表示实例已停止。
+	StateStopped InstanceState = "stopped"
+	// StateReclaiming 表示实例正在回收。
+	StateReclaiming InstanceState = "reclaiming"
+	// StateArchived 表示实例已归档，数据保存在回收快照中。
+	StateArchived InstanceState = "archived"
+	// StatePurged 表示实例资源与数据已清除。
+	StatePurged InstanceState = "purged"
+	// StateFailed 表示实例生命周期操作失败。
+	StateFailed InstanceState = "failed"
+	// StateUnavailable 表示实例执行目标或实例当前不可用。
+	StateUnavailable InstanceState = "unavailable"
+	// StateSnapshotting 表示实例正在生成快照。
+	StateSnapshotting InstanceState = "snapshotting"
+	// StateRebuilding 表示实例正在重建。
+	StateRebuilding InstanceState = "rebuilding"
+	// StateDeletePending 表示实例处于删除宽限期。
 	StateDeletePending InstanceState = "delete_pending"
-	StateDeleting      InstanceState = "deleting"
+	// StateDeleting 表示实例正在清除资源与数据。
+	StateDeleting InstanceState = "deleting"
 )
 
 // AllInstanceStates 列出全部状态，供测试与校验使用。
@@ -87,25 +106,43 @@ type InstanceAction string
 
 // 实例操作。
 const (
-	ActionStart       InstanceAction = "start"
-	ActionStop        InstanceAction = "stop"
-	ActionHibernate   InstanceAction = "hibernate"
-	ActionWake        InstanceAction = "wake"
-	ActionRestart     InstanceAction = "restart"
-	ActionUpgrade     InstanceAction = "upgrade"
-	ActionKeepAwake   InstanceAction = "keep_awake"
-	ActionConnect     InstanceAction = "connect"
-	ActionRetry       InstanceAction = "retry"
-	ActionSnapshot    InstanceAction = "snapshot"
-	ActionRebuild     InstanceAction = "rebuild"
-	ActionDelete      InstanceAction = "delete"
+	// ActionStart 标记启动已停止实例的操作。
+	ActionStart InstanceAction = "start"
+	// ActionStop 标记停止实例的操作。
+	ActionStop InstanceAction = "stop"
+	// ActionHibernate 标记休眠实例的操作。
+	ActionHibernate InstanceAction = "hibernate"
+	// ActionWake 标记唤醒实例的操作。
+	ActionWake InstanceAction = "wake"
+	// ActionRestart 标记重启实例的操作。
+	ActionRestart InstanceAction = "restart"
+	// ActionUpgrade 标记升级实例 Runtime的操作。
+	ActionUpgrade InstanceAction = "upgrade"
+	// ActionKeepAwake 标记临时保持实例唤醒的操作。
+	ActionKeepAwake InstanceAction = "keep_awake"
+	// ActionConnect 标记连接实例，必要时触发唤醒的操作。
+	ActionConnect InstanceAction = "connect"
+	// ActionRetry 标记重试失败的实例操作的操作。
+	ActionRetry InstanceAction = "retry"
+	// ActionSnapshot 标记为实例生成快照的操作。
+	ActionSnapshot InstanceAction = "snapshot"
+	// ActionRebuild 标记重建实例运行环境的操作。
+	ActionRebuild InstanceAction = "rebuild"
+	// ActionDelete 标记将实例置入删除流程的操作。
+	ActionDelete InstanceAction = "delete"
+	// ActionForceDelete 标记由管理员跳过删除宽限期的操作。
 	ActionForceDelete InstanceAction = "force_delete"
-	ActionUndelete    InstanceAction = "undelete"
-	ActionRestore     InstanceAction = "restore"
-	ActionPin         InstanceAction = "pin"
-	ActionUnpin       InstanceAction = "unpin"
+	// ActionUndelete 标记撤销宽限期内的实例删除的操作。
+	ActionUndelete InstanceAction = "undelete"
+	// ActionRestore 标记从归档恢复实例的操作。
+	ActionRestore InstanceAction = "restore"
+	// ActionPin 标记固定实例以保护其不被自动回收的操作。
+	ActionPin InstanceAction = "pin"
+	// ActionUnpin 标记取消实例固定保护的操作。
+	ActionUnpin InstanceAction = "unpin"
 	// ActionArchive 是管理员立即回收（§5.3.5 成员离职后的"归档"）；ActionTransfer 是转移所有权（租户管理员）。
-	ActionArchive  InstanceAction = "archive"
+	ActionArchive InstanceAction = "archive"
+	// ActionTransfer 标记由管理员转移实例所有权的操作。
 	ActionTransfer InstanceAction = "transfer"
 )
 
@@ -118,9 +155,12 @@ var AllInstanceActions = []InstanceAction{
 
 // 实例操作的判定结果。
 var (
-	ErrInvalidState        = errors.New("the operation is not allowed in the current state")
+	// ErrInvalidState 表示当前实例状态不允许请求的操作。
+	ErrInvalidState = errors.New("the operation is not allowed in the current state")
+	// ErrOperationInProgress 表示实例已有变更操作正在执行。
 	ErrOperationInProgress = errors.New("another operation is in progress")
-	ErrAdminOnly           = errors.New("only administrators may perform this operation in the current state")
+	// ErrAdminOnly 表示当前状态下的操作仅允许管理员执行。
+	ErrAdminOnly = errors.New("only administrators may perform this operation in the current state")
 	// ErrInstanceWaking 表示实例正在唤醒（或 :connect 触发了唤醒），客户端稍后重试。
 	ErrInstanceWaking = errors.New("the instance is waking up")
 	// ErrInstanceStopped 表示实例已停止，需要手动启动后才能连接。
@@ -264,23 +304,36 @@ func DefaultInstanceClasses() []SeedInstanceClass {
 
 // 实例规格的取值范围。
 const (
-	MinClassCPUMillis   = 250
-	MaxClassCPUMillis   = 64_000
+	// MinClassCPUMillis 是实例规格允许的最小 CPU 毫核数。
+	MinClassCPUMillis = 250
+	// MaxClassCPUMillis 是实例规格允许的最大 CPU 毫核数。
+	MaxClassCPUMillis = 64_000
+	// MinClassMemoryBytes 是实例规格允许的最小内存字节数。
 	MinClassMemoryBytes = 512 << 20
+	// MaxClassMemoryBytes 是实例规格允许的最大内存字节数。
 	MaxClassMemoryBytes = 256 << 30
-	MinClassDiskBytes   = 1 << 30
-	MaxClassDiskBytes   = 2 << 40
+	// MinClassDiskBytes 是实例规格允许的最小磁盘字节数。
+	MinClassDiskBytes = 1 << 30
+	// MaxClassDiskBytes 是实例规格允许的最大磁盘字节数。
+	MaxClassDiskBytes = 2 << 40
 )
 
 // 实例规格规则错误。
 var (
-	ErrUnknownInstanceClass  = errors.New("unknown instance class")
-	ErrInvalidClassKey       = errors.New("key must be 1-63 characters of lowercase letters, digits and hyphens, starting with a letter or digit")
+	// ErrUnknownInstanceClass 表示实例规格不存在。
+	ErrUnknownInstanceClass = errors.New("unknown instance class")
+	// ErrInvalidClassKey 表示规格标识的长度或字符集不合法。
+	ErrInvalidClassKey = errors.New("key must be 1-63 characters of lowercase letters, digits and hyphens, starting with a letter or digit")
+	// ErrInvalidClassResources 表示规格 CPU、内存或磁盘超出允许范围。
 	ErrInvalidClassResources = errors.New("cpu, memory or disk is out of range")
-	ErrInvalidTargetTypes    = errors.New("allowed target types must be a non-empty subset of the supported types")
-	ErrTargetTypeNotAllowed  = errors.New("target type is not allowed by the instance class")
-	ErrSandboxNotSupported   = errors.New("docker targets support the standard and gvisor sandbox levels; ssh targets only standard")
-	ErrSandboxBelowMinimum   = errors.New("sandbox level is below the tenant's minimum sandbox level")
+	// ErrInvalidTargetTypes 表示规格未选择有效的执行目标类型。
+	ErrInvalidTargetTypes = errors.New("allowed target types must be a non-empty subset of the supported types")
+	// ErrTargetTypeNotAllowed 表示规格不允许使用该执行目标类型。
+	ErrTargetTypeNotAllowed = errors.New("target type is not allowed by the instance class")
+	// ErrSandboxNotSupported 表示执行目标类型无法提供所选沙箱等级。
+	ErrSandboxNotSupported = errors.New("docker targets support the standard and gvisor sandbox levels; ssh targets only standard")
+	// ErrSandboxBelowMinimum 表示沙箱等级低于租户要求。
+	ErrSandboxBelowMinimum = errors.New("sandbox level is below the tenant's minimum sandbox level")
 )
 
 // TargetTypeAllowed reports whether a target type is allowed by the instance
@@ -444,6 +497,7 @@ type SandboxLimitsError struct {
 	Shape map[string]string
 }
 
+// Error 按目标 ID 排序列出调度失败原因，使诊断结果保持确定。
 func (e *SandboxLimitsError) Error() string {
 	var parts []string
 	for _, id := range slices.Sorted(maps.Keys(e.Exceeded)) {

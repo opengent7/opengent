@@ -64,6 +64,7 @@ func RunInstanceTunnel(ctx context.Context, cfg TunnelConfig) error {
 // 不会发到实例。
 type ignoreControl struct{ logger *slog.Logger }
 
+// HandleControl 记录被忽略的消息类型，不记录消息内容。
 func (h ignoreControl) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessage) {
 	h.logger.DebugContext(ctx, "ignoring control message on the instance tunnel", "type", fmt.Sprintf("%T", msg.GetPayload()))
 }

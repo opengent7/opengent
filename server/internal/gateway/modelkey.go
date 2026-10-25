@@ -56,6 +56,7 @@ var modelKeyStripHeaders = []string{
 	"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip",
 }
 
+// ServeHTTP 对公开推理请求限流、认证虚拟 Key，并移除调用方凭据后派发。
 func (e *ModelKeyEntry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")

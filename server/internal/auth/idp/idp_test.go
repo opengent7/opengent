@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -351,5 +352,102 @@ func TestNewValidates(t *testing.T) {
 	}
 	if _, err := New("okta", Config{}, http.DefaultClient, DefaultEndpoints()); err == nil {
 		t.Fatal("unknown protocol must fail")
+	}
+}
+
+func TestProviderErrorsOmitResponseText(t *testing.T) {
+	const upstreamText = "credential-SECRET-must-not-leak"
+	for _, tc := range []struct {
+		name     string
+		protocol string
+		check    bool
+		userInfo bool
+	}{
+		{name: "feishu token", protocol: Feishu},
+		{name: "feishu user info", protocol: Feishu, userInfo: true},
+		{name: "feishu credentials", protocol: Feishu, check: true},
+		{name: "wecom token", protocol: WeCom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.userInfo && strings.HasSuffix(r.URL.Path, "/token") {
+					_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "user-token"})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code": 40001, "errcode": 40001, "msg": upstreamText, "error": upstreamText, "errmsg": upstreamText,
+				})
+			}))
+			defer srv.Close()
+			p, err := New(tc.protocol, Config{AgentID: "1"}, srv.Client(), Endpoints{
+				FeishuOpen: srv.URL, WeComAPI: srv.URL,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.check {
+				err = p.CheckCredentials(t.Context())
+			} else {
+				_, err = p.Exchange(t.Context(), "code", "verifier")
+			}
+			if err == nil || strings.Contains(err.Error(), upstreamText) {
+				t.Fatalf("provider error must omit response text: %v", err)
+			}
+		})
+	}
+}
+
+func TestHTTPClientRejectsOversizedResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{}`+strings.Repeat(" ", maxResponse))
+	}))
+	defer srv.Close()
+	var out map[string]any
+	h := httpClient{client: srv.Client()}
+	if err := h.do(t.Context(), http.MethodGet, srv.URL, nil, nil, &out); err == nil {
+		t.Fatal("a valid JSON prefix must not hide an oversized response")
+	}
+}
+
+func TestHTTPClientErrorsOmitUpstreamValues(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		secret string
+		serve  func(http.ResponseWriter, *http.Request)
+	}{
+		{
+			name: "invalid redirect location", secret: "redirect-SECRET-must-not-leak",
+			serve: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Location", "/callback/%zz?access_token=redirect-SECRET-must-not-leak")
+				w.WriteHeader(http.StatusFound)
+			},
+		},
+		{
+			name: "overflowing numeric field", secret: "123456789012345678901234567890",
+			serve: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"code":123456789012345678901234567890}`)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(tc.serve))
+			defer srv.Close()
+			h := httpClient{client: srv.Client()}
+			var out struct{ Code int }
+			err := h.do(t.Context(), http.MethodGet, srv.URL, nil, nil, &out)
+			if err == nil || strings.Contains(err.Error(), tc.secret) {
+				t.Fatalf("request error must omit upstream values: %v", err)
+			}
+		})
+	}
+}
+
+func TestHTTPClientPreservesCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	h := httpClient{client: http.DefaultClient}
+	var out map[string]any
+	if err := h.do(ctx, http.MethodGet, "https://example.test", nil, nil, &out); !errors.Is(err, context.Canceled) {
+		t.Fatalf("request error = %v, want cancellation", err)
 	}
 }

@@ -310,7 +310,7 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 }
 
 // notifyPolicy 在安全策略的某项变化时给租户全体有效成员写站内信（模板 key，通知类型 typ），返回提交后要发送的邮件。
-// data 之外模板还能用 Tenant 与 URL。
+// extra 之外模板还能用 Tenant 与 URL。
 func (s *TenantService) notifyPolicy(ctx context.Context, q *sqlc.Queries, tenantID, key, typ string, extra map[string]any) ([]pendingNotice, error) {
 	if s.notifier == nil {
 		return nil, nil

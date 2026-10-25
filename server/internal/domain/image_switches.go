@@ -12,8 +12,11 @@ import (
 
 // 在线验证频率（第 42 项），由宽松到严格。
 const (
-	VerificationModeNever      = "never"
+	// VerificationModeNever 表示构建完成后不做在线验证。
+	VerificationModeNever = "never"
+	// VerificationModeFirstBuild 表示每个镜像修订只要求首次构建在线验证。
 	VerificationModeFirstBuild = "first_build_per_revision"
+	// VerificationModeEveryBuild 表示每次构建都要求在线验证。
 	VerificationModeEveryBuild = "every_build"
 )
 
@@ -24,8 +27,10 @@ func ValidVerificationMode(m string) bool { _, ok := verificationModeRank[m]; re
 
 // 疑似密钥检测的范围（第 52 项）。files 总是检测（方案 2.2 的要求），env 值与 run 命令可以由租户关闭。
 const (
+	// SecretScanFilesEnvRun 表示扫描文件、环境变量与构建 RUN 指令中的密钥痕迹。
 	SecretScanFilesEnvRun = "files_env_run" //nolint:gosec // 检测范围的取值，不是凭据
-	SecretScanFilesOnly   = "files_only"
+	// SecretScanFilesOnly 表示仅扫描文件中的密钥痕迹。
+	SecretScanFilesOnly = "files_only"
 )
 
 // ValidSecretScanScope 报告 s 是否是合法的检测范围。
@@ -35,20 +40,26 @@ func ValidSecretScanScope(s string) bool {
 
 // Runtime 被拉黑而自定义镜像在推荐版本上没有可用构建时的处理（第 41 项）。
 const (
+	// BlockedRuntimeFallback 表示基础 Runtime 被拉黑后回退到可用镜像。
 	BlockedRuntimeFallback = "fallback"
-	BlockedRuntimeStay     = "stay"
+	// BlockedRuntimeStay 表示基础 Runtime 被拉黑后暂时保留当前镜像。
+	BlockedRuntimeStay = "stay"
 )
 
 // `:upgrade` 时镜像在目标版本上没有可用构建的处理（第 76 项）。
 const (
+	// UpgradeImageNotReadyError 表示升级所需镜像未就绪时返回错误。
 	UpgradeImageNotReadyError = "error"
-	UpgradeImageNotReadyWait  = "wait"
+	// UpgradeImageNotReadyWait 表示升级所需镜像未就绪时等待其构建完成。
+	UpgradeImageNotReadyWait = "wait"
 )
 
 // 修订发布后实例换到新构建的方式（第 78 项）。
 const (
+	// RevisionRolloutOnNextStart 表示镜像修订在实例下次启动时应用。
 	RevisionRolloutOnNextStart = "on_next_start"
-	RevisionRolloutWhenIdle    = "when_idle"
+	// RevisionRolloutWhenIdle 表示镜像修订在实例空闲时应用。
+	RevisionRolloutWhenIdle = "when_idle"
 )
 
 // ValidRevisionRollout 报告 r 是否是合法的修订生效方式。
@@ -58,14 +69,18 @@ func ValidRevisionRollout(r string) bool {
 
 // 超级管理员在租户视图中对自定义镜像的权限（第 64 项）。
 const (
-	SuperAdminImageAccessFull     = "full"
+	// SuperAdminImageAccessFull 表示超级管理员具备完整的镜像管理权限。
+	SuperAdminImageAccessFull = "full"
+	// SuperAdminImageAccessReadOnly 表示超级管理员只能读取镜像信息。
 	SuperAdminImageAccessReadOnly = "read_only"
 )
 
 // 拉黑回退等待时长的取值范围（小时）。
 const (
+	// DefaultBlockedRuntimeGraceHours 是 Runtime 拉黑后回退宽限期的默认小时数。
 	DefaultBlockedRuntimeGraceHours = 24
-	MaxBlockedRuntimeGraceHours     = 720
+	// MaxBlockedRuntimeGraceHours 是 Runtime 拉黑后回退宽限期的最大小时数。
+	MaxBlockedRuntimeGraceHours = 720
 )
 
 // NodeImageGC 是节点侧镜像回收的阈值（第 78 项，经隧道下发到 Docker / SSH 节点）。默认值与 CI5 的固定值相同。

@@ -28,7 +28,10 @@ func (s *TenantService) SelfServicePlans(ctx context.Context) ([]sqlc.Plan, erro
 		out, err = q.ListSelfServicePlans(ctx)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("list self-service plans: %w", err)
+	}
+	return out, nil
 }
 
 // ChangePlan 由租户管理员把当前租户切换到一个自助套餐；超级管理员设置的配额覆盖保持不变。不涉及计费。

@@ -292,7 +292,7 @@ func estimateCost(p *gateway.ModelPriceSnapshot, usage string, tokens domain.LLM
 		raw, err := json.Marshal(struct {
 			CatalogEntryID string `json:"catalog_entry_id"`
 			domain.ModelPrice
-		}{p.CatalogEntryID, p.Price})
+		}{CatalogEntryID: p.CatalogEntryID, ModelPrice: p.Price})
 		if err != nil {
 			return out, err
 		}

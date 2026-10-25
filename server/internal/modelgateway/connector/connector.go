@@ -32,13 +32,17 @@ import (
 
 // 发给外部后端的关联头：Host 的请求与尝试 ID（不透明，不含正文派生内容），供结果未知的尝试按后端日志对账。
 const (
+	// HeaderRequestID 关联 Host 请求，供后端按不透明 ID 对账。
 	HeaderRequestID = "X-OpenGent-Request-Id"
+	// HeaderAttemptID 区分同一 Host 请求中的多次上游尝试。
 	HeaderAttemptID = "X-OpenGent-Attempt-Id"
 )
 
 // 外部 connector 的凭据用途（与 domain.SecretPurposeBackend* 一致）：推理与管理分开保存，不能互相借用。
 const (
-	PurposeBackendInference  = "backend_inference"
+	// PurposeBackendInference 标记只能用于推理通道的后端凭据。
+	PurposeBackendInference = "backend_inference"
+	// PurposeBackendManagement 标记只能用于管理通道的后端凭据。
 	PurposeBackendManagement = "backend_management"
 )
 
@@ -89,7 +93,7 @@ type Options struct {
 	AuthFailureCooldown time.Duration
 }
 
-// Connector 是一个外部后端的 connector。它不保存请求之间的状态，也不持有任何凭据。
+// Connector 是一个外部后端的 connector；只在请求之间保存管理认证失败计数与凭据摘要，不持有明文凭据。
 type Connector struct {
 	backend Backend
 	data    *native.Plugin

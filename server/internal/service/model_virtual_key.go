@@ -148,9 +148,13 @@ func (s *ModelVirtualKeyService) caller(ctx context.Context, write bool) (string
 func loadSecurityPolicy(ctx context.Context, q *sqlc.Queries, tenantID string) (domain.SecurityPolicy, error) {
 	raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 	if err != nil {
-		return domain.SecurityPolicy{}, err
+		return domain.SecurityPolicy{}, fmt.Errorf("load security policy of %s: %w", tenantID, err)
 	}
-	return domain.ParseSecurityPolicy(raw)
+	policy, err := domain.ParseSecurityPolicy(raw)
+	if err != nil {
+		return policy, fmt.Errorf("decode security policy of %s: %w", tenantID, err)
+	}
+	return policy, nil
 }
 
 // ListMine 返回调用者本人的虚拟 Key 与签发策略。
@@ -581,7 +585,8 @@ const denyEventEvery = time.Minute
 //  2. 以定位到的租户进入新的租户作用域事务，按 tenant_id + id 重读 Key 与全部状态，恒定时间比较完整令牌的哈希，再检查
 //     过期、吊销、策略、租户 / 项目 / 成员状态、项目成员关系与绑定实例。定位与重读之间被吊销或删除时由重读拒绝。
 //
-// 任何失败都是 ErrVirtualKeyDenied（不区分原因）；能归属到租户的拒绝写一条 deny 事件（节流），未知 Key 只记 Debug 日志。
+// 凭据与授权校验失败统一返回 ErrVirtualKeyDenied；数据库或审计失败保留错误链，由 Gateway 返回服务不可用。
+// 能归属到租户的状态校验拒绝写一条 deny 事件（节流），未知 Key 只记 Debug 日志。
 func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context, token string) (gateway.ModelCaller, error) {
 	keyID, ok := auth.ParseVirtualKeyToken(token)
 	if !ok {

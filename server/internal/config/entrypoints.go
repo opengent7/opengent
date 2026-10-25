@@ -46,8 +46,10 @@ type NodeEntrypoint struct {
 
 // Agent 制品下载的默认连接与响应头超时（第 272 项）。
 const (
+	// DefaultAgentPackageConnectTimeout 限制制品下载建立连接与 TLS 握手的默认等待时间。
 	DefaultAgentPackageConnectTimeout = 10 * time.Second
-	DefaultAgentPackageHeaderTimeout  = 30 * time.Second
+	// DefaultAgentPackageHeaderTimeout 限制制品下载等待响应头的默认时间。
+	DefaultAgentPackageHeaderTimeout = 30 * time.Second
 )
 
 // LoadNodeEnv 读取 Node Agent 环境配置。defaultEgressImage 随构建版本变化，由入口传入。

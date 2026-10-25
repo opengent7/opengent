@@ -1,6 +1,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -9,9 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/http/handler"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -30,6 +34,50 @@ type panicMe struct{ fakeMe }
 
 func (panicMe) Update(context.Context, auth.Identity, service.MeUpdate) (*service.Me, error) {
 	panic("test panic")
+}
+
+func TestRecoveryOmitsPanicPayload(t *testing.T) {
+	for _, guarded := range []bool{false, true} {
+		name := "middleware"
+		if guarded {
+			name = "guarded operation"
+		}
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			var h http.Handler
+			if guarded {
+				var err error
+				h, err = NewHandler(logger, &handler.API{Me: panicMe{}}, Options{
+					Authenticator: fakeAuthn{id: auth.Identity{UserID: "usr_panic"}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				engine := gin.New()
+				engine.Use(recovery(logger, func(c *gin.Context, _ *slog.Logger, e *errs.Error) {
+					c.AbortWithStatus(e.Status())
+				}))
+				engine.PATCH("/api/v1/me", func(*gin.Context) { panic("test panic") })
+				h = engine
+			}
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(`{"name":"test"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer good")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			if strings.Contains(logs.String(), "test panic") || strings.Contains(rec.Body.String(), "test panic") {
+				t.Fatal("panic payload must not enter logs or the response")
+			}
+			if !strings.Contains(logs.String(), "panic recovered") {
+				t.Fatal("panic recovery must still be logged")
+			}
+		})
+	}
 }
 
 func TestAuthenticationAndAuditBeforeBodyBinding(t *testing.T) {

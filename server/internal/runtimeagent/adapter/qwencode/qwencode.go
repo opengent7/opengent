@@ -22,8 +22,10 @@ const (
 	ProviderType = "openai"
 
 	EnvBaseURL = "OPENGENT_QWEN_BASE_URL"
-	EnvAPIKey  = "OPENGENT_QWEN_API_KEY" //nolint:gosec // 变量名，不是凭据
-	EnvModel   = "OPENGENT_QWEN_MODEL"
+	// EnvAPIKey 是包装脚本读取模型认证凭据的环境变量名。
+	EnvAPIKey = "OPENGENT_QWEN_API_KEY" //nolint:gosec // 变量名，不是凭据
+	// EnvModel 是包装脚本读取默认模型的环境变量名。
+	EnvModel = "OPENGENT_QWEN_MODEL"
 
 	defaultDisplayName  = "Qwen Code"
 	defaultAuthMethodID = "openai"

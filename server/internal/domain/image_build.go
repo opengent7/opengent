@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -16,22 +17,37 @@ const BuildBuilt = "built"
 
 // 构建失败的错误码（custom_image_builds.error_code；不是 API 错误码）。
 const (
-	BuildErrTimeout         = "BUILD_TIMEOUT"
-	BuildErrFailed          = "BUILD_FAILED"
-	BuildErrPrepareFailed   = "PREPARE_FAILED"
-	BuildErrPublishFailed   = "PUBLISH_FAILED"
-	BuildErrBuilderLost     = "BUILDER_LOST"
-	BuildErrQuotaExceeded   = "QUOTA_EXCEEDED"
-	BuildErrBaseModified    = "IMAGE_BASE_MODIFIED"
-	BuildErrImageTooLarge   = "IMAGE_TOO_LARGE"
+	// BuildErrTimeout 表示构建超过执行期限。
+	BuildErrTimeout = "BUILD_TIMEOUT"
+	// BuildErrFailed 表示镜像构建步骤失败。
+	BuildErrFailed = "BUILD_FAILED"
+	// BuildErrPrepareFailed 表示构建环境准备失败。
+	BuildErrPrepareFailed = "PREPARE_FAILED"
+	// BuildErrPublishFailed 表示构建产物推送失败。
+	BuildErrPublishFailed = "PUBLISH_FAILED"
+	// BuildErrBuilderLost 表示执行构建的节点失联。
+	BuildErrBuilderLost = "BUILDER_LOST"
+	// BuildErrQuotaExceeded 表示构建受租户配额限制。
+	BuildErrQuotaExceeded = "QUOTA_EXCEEDED"
+	// BuildErrBaseModified 表示构建产物修改了受保护的基础镜像层。
+	BuildErrBaseModified = "IMAGE_BASE_MODIFIED"
+	// BuildErrImageTooLarge 表示构建产物超过允许的镜像大小。
+	BuildErrImageTooLarge = "IMAGE_TOO_LARGE"
+	// BuildErrServiceDisabled 表示镜像构建服务当前不可用。
 	BuildErrServiceDisabled = "BUILD_SERVICE_UNAVAILABLE"
-	// CI4：结构检查（plan 2.3）、冒烟、漏洞扫描与在线验证。
-	BuildErrConfigModified     = "IMAGE_CONFIG_MODIFIED"
-	BuildErrProtectedPath      = "IMAGE_PROTECTED_PATH"
-	BuildErrUsersModified      = "IMAGE_USERS_MODIFIED"
-	BuildErrSmokeFailed        = "IMAGE_SMOKE_FAILED"
-	BuildErrScanBlocked        = "IMAGE_SCAN_BLOCKED"
-	BuildErrScanFailed         = "IMAGE_SCAN_FAILED"
+	// BuildErrConfigModified 表示构建产物修改了受保护的镜像配置（plan 2.3）。
+	BuildErrConfigModified = "IMAGE_CONFIG_MODIFIED"
+	// BuildErrProtectedPath 表示镜像修改了受保护路径。
+	BuildErrProtectedPath = "IMAGE_PROTECTED_PATH"
+	// BuildErrUsersModified 表示镜像修改了受保护用户或占用了保留身份。
+	BuildErrUsersModified = "IMAGE_USERS_MODIFIED"
+	// BuildErrSmokeFailed 表示镜像冒烟检查失败。
+	BuildErrSmokeFailed = "IMAGE_SMOKE_FAILED"
+	// BuildErrScanBlocked 表示镜像安全扫描触发阻止策略。
+	BuildErrScanBlocked = "IMAGE_SCAN_BLOCKED"
+	// BuildErrScanFailed 表示安全扫描本身未能完成。
+	BuildErrScanFailed = "IMAGE_SCAN_FAILED"
+	// BuildErrVerificationFailed 表示镜像在线验证失败。
 	BuildErrVerificationFailed = "IMAGE_VERIFICATION_FAILED"
 	// BuildErrVerificationNotConfigured：租户策略要求租户公用镜像必须在线验证，而镜像没有设置验证项目（第 65 项）。
 	BuildErrVerificationNotConfigured = "VERIFICATION_NOT_CONFIGURED"
@@ -207,7 +223,11 @@ func BuildCountsTowardQuota(trigger string) bool {
 
 // BuildMinutesExceeded 报告本月已用构建秒数是否已达到配额（limit 为 nil 表示不限）。
 func BuildMinutesExceeded(usedSeconds int64, limitMinutes *int64) bool {
-	return limitMinutes != nil && usedSeconds >= *limitMinutes*60
+	if limitMinutes == nil || *limitMinutes > math.MaxInt64/60 {
+		// 上限换算后超过 int64 时，任何可表示的已用秒数都不可能达到它。
+		return false
+	}
+	return usedSeconds >= *limitMinutes*60
 }
 
 // QuotaMonthStart 返回构建分钟配额的统计起点（UTC 自然月）。

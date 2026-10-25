@@ -5,7 +5,7 @@
 // 资源名词（createInstance → client.Instances.Create）。
 //
 //	c, err := opengent.New(opengent.Options{}) // 读取 OPENGENT_BASE_URL、OPENGENT_API_KEY、OPENGENT_TENANT
-//	op, err := c.Instances.Create(ctx, &gen.CreateInstanceParams{}, gen.CreateInstanceRequest{Name: "dev", ProjectId: "prj_…"})
+//	op, err := c.Instances.Create(ctx, gen.CreateInstanceRequest{Name: "dev", ProjectId: "prj_…"})
 //	done, err := c.WaitForOperation(ctx, op.Operation.Id, opengent.WaitOptions{})
 package opengent
 
@@ -31,14 +31,15 @@ import (
 // APIPrefix 是平台 API 的路径前缀。
 const APIPrefix = "/api/v1"
 
-// Options 是客户端配置；未设置的字段读取环境变量。
+// Options 是客户端配置；BaseURL、APIKey 与 Tenant 未设置时读取对应环境变量。
 type Options struct {
 	// BaseURL 是平台地址（不含 /api/v1），默认 OPENGENT_BASE_URL。
 	BaseURL string
 	// APIKey 是服务账号的 API Key 或个人 API Token（不刷新），默认 OPENGENT_API_KEY。
 	APIKey string
-	// AccessToken 与 RefreshToken 是用户登录得到的令牌；有 RefreshToken 时 401 自动刷新一次。
-	AccessToken  string
+	// AccessToken 是用户登录得到的访问令牌，优先于 APIKey。
+	AccessToken string
+	// RefreshToken 是用户登录得到的刷新令牌；未设置 APIKey 时 401 自动刷新一次。
 	RefreshToken string
 	// Tenant 是当前租户（ID 或 slug），注入 X-OpenGent-Tenant，默认 OPENGENT_TENANT。
 	Tenant string
@@ -48,20 +49,26 @@ type Options struct {
 	Retry RetryOptions
 	// DisableAutoIdempotency 关闭为服务端支持幂等的认证写请求自动生成 Idempotency-Key。
 	DisableAutoIdempotency bool
-	// OnTokens 在登录或刷新得到新令牌时调用，用于持久化。
+	// OnTokens 在 SetTokens（包括 Login）或刷新得到新令牌时调用，用于持久化。
+	// 回调可能并发执行，持久化实现须自行同步。
 	OnTokens func(Tokens)
 }
 
 // RetryOptions 是重试参数；零值表示默认（3 次、200ms 起、最长 5s）。
 type RetryOptions struct {
-	Attempts  int
+	// Attempts 是每轮请求的最大尝试次数（含首次发送），非正数取 3。
+	Attempts int
+	// BaseDelay 是首次重试的等待时间，非正数取 200ms。
 	BaseDelay time.Duration
-	MaxDelay  time.Duration
+	// MaxDelay 是指数退避的上限，非正数取 5s；Retry-After 可覆盖此值。
+	MaxDelay time.Duration
 }
 
 // Tokens 是登录或刷新得到的令牌。
 type Tokens struct {
-	AccessToken  string
+	// AccessToken 用于后续请求的 Bearer 认证。
+	AccessToken string
+	// RefreshToken 用于 AccessToken 过期后的刷新，不作为普通请求的认证头。
 	RefreshToken string
 }
 
@@ -130,7 +137,7 @@ func New(opts Options) (*Client, error) {
 	c.http = &wrapped
 	raw, err := gen.NewClientWithResponses(c.baseURL+APIPrefix, gen.WithHTTPClient(c.http))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("opengent: create generated client: %w", err)
 	}
 	c.raw, c.Raw = raw, raw
 	c.resources = newResources(c)
@@ -153,7 +160,8 @@ func (c *Client) SetTenant(tenant string) {
 	c.tenant = tenant
 }
 
-// SetTokens 设置令牌（例如从持久化存储恢复）。
+// SetTokens 设置令牌（例如从持久化存储恢复），取消旧刷新并调用 OnTokens。
+// RefreshToken 为空时保留已有刷新令牌。
 func (c *Client) SetTokens(t Tokens) {
 	c.mu.Lock()
 	c.tokenVersion++
@@ -186,6 +194,9 @@ func (c *Client) Login(ctx context.Context, email, password string) (Tokens, err
 	})
 	if err != nil {
 		return Tokens{}, err
+	}
+	if res == nil {
+		return Tokens{}, errors.New("opengent: login response is missing a json body")
 	}
 	t := Tokens{AccessToken: res.AccessToken}
 	if res.RefreshToken != nil {
@@ -327,31 +338,33 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return fmt.Errorf("opengent: encode request body: %w", err)
 		}
 		rd = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return err
+		return fmt.Errorf("opengent: create request: %w", err)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("opengent: send request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return fmt.Errorf("opengent: read response: %w", err)
 	}
 	if err := checkResponse(resp, raw); err != nil {
 		return err
 	}
 	if out != nil && len(raw) > 0 {
-		return json.Unmarshal(raw, out)
+		if err := json.Unmarshal(raw, out); err != nil {
+			return fmt.Errorf("opengent: decode response: %w", err)
+		}
 	}
 	return nil
 }

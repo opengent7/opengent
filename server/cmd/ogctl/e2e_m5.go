@@ -68,7 +68,7 @@ func m5(c *client, s *e2eState, expectAssertion bool) error {
 	}
 	grant := r.str("id")
 	if r.str("status") != "active" {
-		return fmt.Errorf("notify-only break-glass must be active at once: %s", truncate(string(r.raw), 200))
+		return errors.New("notify-only break-glass must be active at once")
 	}
 	r = c.call(http.MethodPost, "/break-glass-grants/"+grant+":connect", nil, as(admin, s.Tenant))
 	if err := expect("break-glass connect", r, http.StatusOK, ""); err != nil {
@@ -97,7 +97,7 @@ func m5(c *client, s *e2eState, expectAssertion bool) error {
 		return err
 	}
 	if strings.Contains(string(r.raw), "orchestration:operate") {
-		return fmt.Errorf("break-glass session reports write scopes: %s", truncate(string(r.raw), 300))
+		return errors.New("break-glass session reports write scopes")
 	}
 
 	step("revoking the grant disconnects the administrator")
@@ -126,7 +126,7 @@ func connectTarget(r response) (string, string, error) {
 	cred := r.str("pairing_credential")
 	if err != nil || envURL.Host == "" || cred == "" || !strings.HasSuffix(r.str("pairing_url"), "/pair#token="+url.QueryEscape(cred)) &&
 		!strings.HasSuffix(r.str("pairing_url"), "/pair#token="+cred) {
-		return "", "", fmt.Errorf("connect returned an unexpected response: %s", truncate(string(r.raw), 200))
+		return "", "", errors.New("connect returned an unexpected response")
 	}
 	return envURL.Host, cred, nil
 }

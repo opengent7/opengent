@@ -7,8 +7,11 @@ import (
 
 // 内容切块的参数（D-058）：最小 512 KiB、平均 2 MiB、最大 8 MiB。
 const (
+	// ChunkMin 是默认内容切块的最小字节数，流的最后一块可以更小。
 	ChunkMin = 512 << 10
+	// ChunkAvg 是默认内容切块的目标平均字节数。
 	ChunkAvg = 2 << 20
+	// ChunkMax 是默认内容切块的最大字节数。
 	ChunkMax = 8 << 20
 )
 
@@ -77,7 +80,7 @@ type Chunker struct {
 // NewChunker 以默认参数切块。
 func NewChunker(r io.Reader) *Chunker { return NewChunkerSizes(r, ChunkMin, ChunkAvg, ChunkMax) }
 
-// NewChunkerSizes 以指定参数切块（测试用小参数）。
+// NewChunkerSizes 以指定参数切块（测试用小参数）；调用方须保证 0 < minSize <= avgSize <= maxSize。
 func NewChunkerSizes(r io.Reader, minSize, avgSize, maxSize int) *Chunker {
 	small, large := cdcMasks(avgSize)
 	return &Chunker{

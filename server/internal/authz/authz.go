@@ -14,14 +14,19 @@ import (
 
 // 租户角色，与 memberships.role 一致。
 const (
+	// TenantAdmin 表示管理本租户全部项目与资源的角色。
 	TenantAdmin = "tenant_admin"
-	Member      = "member"
-	Auditor     = "auditor"
+	// Member 表示仅按项目成员关系获得权限的租户角色。
+	Member = "member"
+	// Auditor 表示可读取审计与用量记录的租户角色。
+	Auditor = "auditor"
 )
 
 // 项目角色，与 project_members.role 一致。
 const (
-	ProjectAdmin  = "project_admin"
+	// ProjectAdmin 表示管理指定项目成员和资源的角色。
+	ProjectAdmin = "project_admin"
+	// ProjectMember 表示在所属项目内使用实例的角色。
 	ProjectMember = "project_member"
 )
 
@@ -46,11 +51,14 @@ type TenantAction string
 
 // 租户级动作。
 const (
-	TenantRead   TenantAction = "tenant.read"
+	// TenantRead 允许读取当前租户的基本信息。
+	TenantRead TenantAction = "tenant.read"
+	// TenantUpdate 允许维护当前租户的配置。
 	TenantUpdate TenantAction = "tenant.update"
 	// ProjectListAll 表示能看到租户内全部项目；没有该权限时只能看到自己所属的项目。
 	ProjectListAll TenantAction = "project.list_all"
-	ProjectCreate  TenantAction = "project.create"
+	// ProjectCreate 允许在当前租户内创建项目。
+	ProjectCreate TenantAction = "project.create"
 	// MemberList 是查看租户成员目录：项目管理员需要从租户成员中挑选项目成员，因此所有租户角色都可以查看。
 	MemberList TenantAction = "member.list"
 	// MemberManage 包括邀请、修改角色、停用成员与管理邀请。
@@ -98,11 +106,12 @@ const (
 	CustomImageManage TenantAction = "custom_image.manage"
 	// CustomImageApprove 审批项目自用镜像的修订（第 37 项：项目管理员提交，租户管理员审批）。
 	CustomImageApprove TenantAction = "custom_image.approve"
-	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
+	// TenantChangeStatus 允许超级管理员暂停或恢复租户（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	// TenantCancelDeletion 允许租户管理员在删除宽限期内撤销本租户的删除。
 	TenantCancelDeletion TenantAction = "tenant.cancel_deletion"
-	TenantSetPlan        TenantAction = "tenant.set_plan"
+	// TenantSetPlan 允许超级管理员调整租户套餐。
+	TenantSetPlan TenantAction = "tenant.set_plan"
 )
 
 // superAdminOnly 是只有超级管理员能执行的租户级动作；租户内角色一律 403。
@@ -163,11 +172,17 @@ type ProjectAction string
 
 // 项目级动作。
 const (
-	ProjectRead           ProjectAction = "project.read"
-	ProjectUpdate         ProjectAction = "project.update"
-	ProjectManageMembers  ProjectAction = "project.manage_members"
-	ProjectArchive        ProjectAction = "project.archive"
-	ProjectDelete         ProjectAction = "project.delete"
+	// ProjectRead 允许读取所属项目的基本信息。
+	ProjectRead ProjectAction = "project.read"
+	// ProjectUpdate 允许维护项目配置。
+	ProjectUpdate ProjectAction = "project.update"
+	// ProjectManageMembers 允许维护项目成员及其角色。
+	ProjectManageMembers ProjectAction = "project.manage_members"
+	// ProjectArchive 将项目归档权限限定给租户管理员。
+	ProjectArchive ProjectAction = "project.archive"
+	// ProjectDelete 将项目删除权限限定给租户管理员。
+	ProjectDelete ProjectAction = "project.delete"
+	// ProjectCreateInstance 允许成员在所属项目创建实例。
 	ProjectCreateInstance ProjectAction = "project.create_instance"
 	// ProjectManageSecrets 维护项目级密钥（需求文档 §6.5、§10.2.15）。
 	ProjectManageSecrets ProjectAction = "project.manage_secrets"
@@ -179,7 +194,7 @@ const (
 	ProjectManageCustomImages ProjectAction = "project.manage_custom_images"
 )
 
-// 项目动作所需的项目角色；租户管理员不受此表限制（除 tenantAdminOnly 外都允许）。
+// projectRules 定义项目动作所需的项目角色；租户管理员允许执行表内的全部动作。
 var projectRules = map[ProjectAction]map[string]bool{
 	ProjectRead:               {ProjectAdmin: true, ProjectMember: true},
 	ProjectUpdate:             {ProjectAdmin: true},
@@ -254,9 +269,12 @@ type PlatformAction string
 
 // 平台级动作，只允许超级管理员。
 const (
-	PlatformListTenants  PlatformAction = "platform.list_tenants"
+	// PlatformListTenants 允许超级管理员查看全部租户。
+	PlatformListTenants PlatformAction = "platform.list_tenants"
+	// PlatformCreateTenant 允许超级管理员创建租户。
 	PlatformCreateTenant PlatformAction = "platform.create_tenant"
-	PlatformListPlans    PlatformAction = "platform.list_plans"
+	// PlatformListPlans 允许超级管理员查看平台套餐。
+	PlatformListPlans PlatformAction = "platform.list_plans"
 	// PlatformManageCatalog 是维护 Agent 目录与 Runtime 版本（需求文档 §9.5"职责划分"）。
 	PlatformManageCatalog PlatformAction = "platform.manage_catalog"
 	// PlatformReadAudit 是跨租户查询审计日志（需求文档 §10.2.14）。

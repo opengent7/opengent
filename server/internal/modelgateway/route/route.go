@@ -24,7 +24,9 @@ import (
 
 // 路由策略（与 domain.RouteStrategy* 一致）。
 const (
-	StrategyOrder    = "order"
+	// StrategyOrder 按成员优先级与账户顺序调度。
+	StrategyOrder = "order"
+	// StrategyWeighted 按成员权重平滑轮转候选账户。
 	StrategyWeighted = "weighted"
 )
 

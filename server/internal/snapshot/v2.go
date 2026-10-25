@@ -18,8 +18,9 @@ import (
 // 格式 v2（D-058）：打包流（tar + zstd 之前的 tar 流）按内容切块；每块以实例的快照密钥派生的密钥计算块 ID、压缩并加密，
 // 追加写入 pack 文件；每份快照一个完整的加密索引，按流的顺序列出全部块。同一实例的后续快照只上传前一份快照没有的块。
 const (
-	// FormatV1 是整体打包、分块加密、固定分段的格式（D-055）；FormatV2 是本格式。
+	// FormatV1 是整体打包、分块加密、固定分段的格式（D-055）。
 	FormatV1 = 1
+	// FormatV2 是按内容切块、跨快照去重并独立加密索引的格式（D-058）。
 	FormatV2 = 2
 	// DefaultPackSize 是 pack 文件的目标大小：写满后经一个预签名 PUT 上传。
 	DefaultPackSize = 64 << 20
@@ -30,8 +31,11 @@ const (
 
 // v2 的错误。
 var (
-	ErrChunkCorrupt  = errors.New("snapshot: chunk is corrupt or was tampered with")
-	ErrIndexCorrupt  = errors.New("snapshot: index is corrupt or was tampered with")
+	// ErrChunkCorrupt 表示块认证、解压、明文长度或块 ID 校验失败。
+	ErrChunkCorrupt = errors.New("snapshot: chunk is corrupt or was tampered with")
+	// ErrIndexCorrupt 表示索引认证或格式校验失败。
+	ErrIndexCorrupt = errors.New("snapshot: index is corrupt or was tampered with")
+	// ErrPackExhausted 表示新块超过控制面预分配的 pack 上传数量。
 	ErrPackExhausted = errors.New("snapshot: more packs than upload slots")
 )
 

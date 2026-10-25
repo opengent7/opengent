@@ -172,6 +172,7 @@ type continuationWriter struct {
 	fired, off bool
 }
 
+// Write 在转发流式响应前观察终态元数据，以便及时登记 continuation 绑定。
 func (w *continuationWriter) Write(b []byte) (int, error) {
 	if !w.off && !w.fired {
 		if w.sniff == nil {

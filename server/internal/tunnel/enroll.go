@@ -25,8 +25,9 @@ import (
 // ErrInvalidToken 表示注册令牌不存在、已过期或已使用。
 var ErrInvalidToken = errors.New("invalid registration token")
 
-// TokenRedeemer 校验并消费一次性注册令牌，返回为节点分配的节点 ID 与所属执行目标（M1a 任务 B2 用数据库实现）。
+// TokenRedeemer 校验并消费一次性注册令牌，返回为节点分配的节点 ID 与所属执行目标。
 type TokenRedeemer interface {
+	// Redeem 必须原子消费令牌，避免同一凭据注册多个节点。
 	Redeem(ctx context.Context, token string, node *tunnelv1.NodeInfo) (nodeID, targetID string, err error)
 }
 
@@ -36,6 +37,7 @@ const InstanceTokenPrefix = "ogi_"
 // InstanceRedeemer 校验并消费实例引导令牌（需求文档 §8.8.3；M2 U3）。sign 在同一事务中为令牌所属实例签发证书，
 // 实现方登记证书序列号，之后只有该证书能连接。
 type InstanceRedeemer interface {
+	// RedeemInstance 将令牌消费、证书签发和序列号登记置于同一事务。
 	RedeemInstance(ctx context.Context, token string, sign func(instanceID string) (*x509.Certificate, error)) (instanceID, targetID string, cert *x509.Certificate, err error)
 }
 
@@ -53,7 +55,8 @@ type EnrollmentServer struct {
 // Register 校验 CSR 与注册令牌并签发证书。令牌无效时返回 PermissionDenied，不区分具体原因。
 func (s *EnrollmentServer) Register(ctx context.Context, req *tunnelv1.RegisterRequest) (*tunnelv1.RegisterResponse, error) {
 	// 先校验 CSR，避免无效请求消耗一次性令牌。
-	if _, err := x509.ParseCertificateRequest(req.GetCsrDer()); err != nil {
+	csr, err := x509.ParseCertificateRequest(req.GetCsrDer())
+	if err != nil || csr.CheckSignature() != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid CSR")
 	}
 	if strings.HasPrefix(req.GetToken(), InstanceTokenPrefix) {

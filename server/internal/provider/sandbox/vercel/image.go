@@ -108,7 +108,7 @@ func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, _ 
 // 的 opengent-images 仓库；机器人凭据只在控制面使用，不发给 Vercel。为 nil 时按 Runtime 镜像处理（SourceAuth，默认匿名）。
 func (d *Driver) syncImage(ctx context.Context, t sandbox.Target, image string, auth *provider.RegistryAuth) (string, error) {
 	ch := d.syncs.DoChan(t.ID+"|"+t.Options[OptionProjectID]+"|"+image, func() (any, error) {
-		// 合并的调用不应被第一个调用方的取消打断太早：仍以调用方 ctx 为上限（Router 与预先同步各有总上限）。
+		// 共享同步沿用第一个调用方的 ctx；该调用取消时，其余等待者也会收到失败并由上层重试。
 		return d.doSyncImage(ctx, t, image, auth)
 	})
 	select {
@@ -173,6 +173,10 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 			return "", err
 		}
 		if err := remote.Write(dstTag, img, d.remoteOptions(ctx, auth)...); err != nil {
+			// 推送会延迟读取源镜像层，源仓库的错误可能回显机器人凭据。
+			if srcAuth != nil {
+				err = sandbox.RedactError(err, srcAuth.Password, srcAuth.Token)
+			}
 			return "", d.recordFailure(ctx, t, rec, fmt.Errorf("vercel: push %s to the team's container registry: %w", image, err))
 		}
 	default:
@@ -265,11 +269,14 @@ func (d *Driver) waitImageReady(ctx context.Context, t sandbox.Target, repositor
 
 func (d *Driver) record(ctx context.Context, t sandbox.Target, rec sandbox.Template) {
 	if d.Templates != nil {
+		// 记录仅用于展示；平台构建结果仍是事实来源，记录失败不应改变构建结果。
 		_ = d.Templates.RecordSandboxTemplate(ctx, t, rec)
 	}
 }
 
 func (d *Driver) recordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error) error {
+	// 此记录先于 Router 的错误脱敏写入数据库，必须在这里清除平台回显的凭据。
+	err = sandbox.RedactError(err, t.APIKey)
 	rec.Status, rec.Error = "failed", err.Error()
 	d.record(ctx, t, rec)
 	return err

@@ -18,6 +18,7 @@ type Event struct {
 	ID string
 	// Type 是 instance.updated、operation.updated 或 resync。
 	Type string
+	// Data 是服务端事件的 JSON 对象，由事件类型决定字段。
 	Data map[string]any
 }
 
@@ -46,12 +47,13 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 	hc := *c.http
 	hc.Timeout = 0
 	return func(yield func(Event, error) bool) {
-		lastID, delay := o.LastEventID, 500*time.Millisecond
+		initialDelay := min(o.MaxRetryDelay, 500*time.Millisecond)
+		lastID, delay := o.LastEventID, initialDelay
 		backoff := func() bool {
 			if sleep(ctx, delay) != nil {
 				return false
 			}
-			delay = min(o.MaxRetryDelay, delay*2)
+			delay += min(delay, o.MaxRetryDelay-delay)
 			return true
 		}
 		for ctx.Err() == nil {
@@ -84,9 +86,10 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 				}
 				continue
 			}
-			delay = 500 * time.Millisecond
 			stop := false
 			for e := range parseSSE(resp.Body) {
+				// 收到事件才恢复初始间隔，避免空流反复断开时持续快速重连。
+				delay = initialDelay
 				if e.ID != "" {
 					lastID = e.ID
 				}
@@ -97,6 +100,9 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 			}
 			_ = resp.Body.Close()
 			if stop {
+				return
+			}
+			if !backoff() {
 				return
 			}
 		}

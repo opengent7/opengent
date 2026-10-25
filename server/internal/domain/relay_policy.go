@@ -79,8 +79,10 @@ func ParseRelaySettings(raw []byte) RelaySettings {
 
 // 修改平台入口被设置拒绝的原因（PERMISSION_DENIED 的 details.reason）。
 var (
+	// ErrPlatformEntrySuperAdminOnly 表示只有超级管理员能修改沙箱目标的平台入口。
 	ErrPlatformEntrySuperAdminOnly = errors.New("only a super administrator can change the platform entry of sandbox targets")
-	ErrRelayNotInPlan              = errors.New("the tenant's plan does not allow the public relay")
+	// ErrRelayNotInPlan 表示租户套餐不包含公共中继能力。
+	ErrRelayNotInPlan = errors.New("the tenant's plan does not allow the public relay")
 )
 
 // CheckPlatformEntryChoice 判断调用者能否把沙箱目标的入口从 from 改为 to（新建目标时 from 为空，视为 direct）。入口不变时

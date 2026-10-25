@@ -38,9 +38,10 @@ type ScanDBKind struct {
 	Kind, File string
 }
 
-// 两种漏洞库。
 var (
+	// VulnDB 描述 Trivy 的漏洞数据库缓存。
 	VulnDB = ScanDBKind{Kind: "db", File: "trivy.db"}
+	// JavaDB 描述 Trivy 的 Java 归档索引缓存。
 	JavaDB = ScanDBKind{Kind: "java-db", File: "trivy-java.db"}
 )
 

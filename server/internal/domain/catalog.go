@@ -9,30 +9,46 @@ import (
 
 // Agent 版本状态（需求文档 §9.1）。
 const (
+	// AgentVersionDiscovered 表示已发现但尚未测试的 Agent 版本。
 	AgentVersionDiscovered = "discovered"
-	AgentVersionTesting    = "testing"
-	AgentVersionVerified   = "verified"
-	AgentVersionPublished  = "published"
+	// AgentVersionTesting 表示 Agent 版本正在测试。
+	AgentVersionTesting = "testing"
+	// AgentVersionVerified 表示 Agent 版本已通过验证、尚未发布。
+	AgentVersionVerified = "verified"
+	// AgentVersionPublished 表示 Agent 版本已发布，可供选用。
+	AgentVersionPublished = "published"
+	// AgentVersionDeprecated 表示 Agent 版本已废弃。
 	AgentVersionDeprecated = "deprecated"
-	AgentVersionBlocked    = "blocked"
+	// AgentVersionBlocked 表示 Agent 版本已拉黑，不再允许使用。
+	AgentVersionBlocked = "blocked"
 )
 
 // Runtime 版本状态（需求文档 §9.1）。
 const (
-	RuntimeTesting    = "testing"
-	RuntimePublished  = "published"
+	// RuntimeTesting 表示 Runtime 版本正在测试。
+	RuntimeTesting = "testing"
+	// RuntimePublished 表示 Runtime 版本已发布，可供选用。
+	RuntimePublished = "published"
+	// RuntimeDeprecated 表示 Runtime 版本已废弃。
 	RuntimeDeprecated = "deprecated"
-	RuntimeBlocked    = "blocked"
+	// RuntimeBlocked 表示 Runtime 版本已拉黑。
+	RuntimeBlocked = "blocked"
 )
 
 // 目录规则错误。
 var (
-	ErrInvalidVersion          = errors.New("version must be 1-64 characters of letters, digits and . _ + -")
-	ErrInvalidImageRef         = errors.New("image must be pinned by digest, e.g. registry/opengent/runtime@sha256:<64 hex>")
-	ErrInvalidChannel          = errors.New("channel must be stable or beta")
+	// ErrInvalidVersion 表示版本字符串的长度或字符集不合法。
+	ErrInvalidVersion = errors.New("version must be 1-64 characters of letters, digits and . _ + -")
+	// ErrInvalidImageRef 表示镜像引用未使用有效的 SHA-256 digest 固定版本。
+	ErrInvalidImageRef = errors.New("image must be pinned by digest, e.g. registry/opengent/runtime@sha256:<64 hex>")
+	// ErrInvalidChannel 表示版本渠道不是 stable 或 beta。
+	ErrInvalidChannel = errors.New("channel must be stable or beta")
+	// ErrInvalidVersionOperation 表示当前版本状态不允许请求的操作。
 	ErrInvalidVersionOperation = errors.New("version status does not allow this operation")
-	ErrDefaultRuntimeBlocked   = errors.New("the default runtime cannot be deprecated or blocked; set another default first")
-	ErrBlockReasonRequired     = errors.New("a reason is required to block a version")
+	// ErrDefaultRuntimeBlocked 表示必须先更换默认 Runtime，才能废弃或拉黑原默认版本。
+	ErrDefaultRuntimeBlocked = errors.New("the default runtime cannot be deprecated or blocked; set another default first")
+	// ErrBlockReasonRequired 表示拉黑版本时未提供理由。
+	ErrBlockReasonRequired = errors.New("a reason is required to block a version")
 )
 
 var (

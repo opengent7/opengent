@@ -38,6 +38,7 @@ type oidcTransport struct {
 	development bool
 }
 
+// RoundTrip 校验每次请求的目标并限制响应大小，包括客户端跟随重定向后的请求。
 func (t oidcTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// OAuth token URLs may have a query; all destinations still undergo dial-time checks.
 	u := *req.URL

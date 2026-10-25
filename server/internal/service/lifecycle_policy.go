@@ -308,7 +308,10 @@ func (s *LifecyclePolicyService) Set(ctx context.Context, level domain.PolicyLev
 			return err
 		}
 		if err := domain.CheckPolicyWrite(a.writer, level, st, domain.MergeLifecycle(layers)); err != nil {
-			if errors.Is(err, domain.ErrPolicyNotAdjustable) || errors.Is(err, domain.ErrPolicyFieldNotHere) && a.writer != domain.WriterTenantAdmin && level != domain.PolicyInstance {
+			notAdjustable := errors.Is(err, domain.ErrPolicyNotAdjustable)
+			fieldForbidden := errors.Is(err, domain.ErrPolicyFieldNotHere) &&
+				a.writer != domain.WriterTenantAdmin && level != domain.PolicyInstance
+			if notAdjustable || fieldForbidden {
 				return errs.Wrap(errs.CodePermissionDenied, err.Error(), err)
 			}
 			return invalidArgument("settings", err)

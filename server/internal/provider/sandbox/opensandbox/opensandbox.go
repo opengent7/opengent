@@ -93,6 +93,7 @@ type apiError struct {
 	Message string `json:"message"`
 }
 
+// Error 返回平台状态码及已脱敏的错误说明。
 func (e *apiError) Error() string {
 	return fmt.Sprintf("opensandbox: HTTP %d %s %s", e.Status, e.Code, e.Message)
 }
@@ -134,7 +135,10 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 		return fmt.Errorf("opensandbox: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("opensandbox: read response body: %w", err)
+	}
 	if resp.StatusCode >= 300 {
 		e := &apiError{Status: resp.StatusCode}
 		_ = json.Unmarshal(raw, e)

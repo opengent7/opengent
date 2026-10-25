@@ -65,9 +65,12 @@ type RestoreRequest struct {
 
 // 任务状态。
 const (
-	JobRunning   = "running"
+	// JobRunning 表示快照或恢复仍占有实例的任务槽位。
+	JobRunning = "running"
+	// JobSucceeded 表示快照或恢复已完整完成。
 	JobSucceeded = "succeeded"
-	JobFailed    = "failed"
+	// JobFailed 表示任务结束但未成功，原因见 JobStatus.Error。
+	JobFailed = "failed"
 )
 
 // RestoreProtocolStagedV1 is the safe restore protocol shared with og-init and the control plane.
@@ -426,6 +429,7 @@ func (s *SocketInit) stream(ctx context.Context, op string, format int) (net.Con
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect og-init: %w", err)
 	}
+	conn = closeOnCancel(ctx, conn)
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}

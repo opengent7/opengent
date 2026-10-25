@@ -19,6 +19,7 @@ import (
 
 // IDEStarter 经实例内 Runtime Agent 按需启动 code-server（*lifecycle.Controller 满足）。
 type IDEStarter interface {
+	// StartIDE 确保实例内的 IDE 按租户选项运行，返回仅供授权预览使用的端口。
 	StartIDE(ctx context.Context, inst sqlc.AgentInstance, opts runtimeagent.IDEOptions) (runtimeagent.IDEStatus, error)
 }
 

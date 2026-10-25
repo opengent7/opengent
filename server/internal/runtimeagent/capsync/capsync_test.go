@@ -119,3 +119,37 @@ func TestRemovingOneAgentSkillLinkKeepsSharedSkillReadable(t *testing.T) {
 		t.Fatalf("Codex retained skill is unreadable: content=%q error=%v", content, err)
 	}
 }
+
+func TestMergeConfigRejectsNullWithoutOverwriting(t *testing.T) {
+	e := Env{Home: t.TempDir(), Report: &Report{}}
+	path := e.Path("config.json")
+	if err := os.WriteFile(path, []byte("null\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	managed := Managed{Top: map[string]any{"model": "managed"}}
+	if err := MergeConfig(e, "config.json", "json", "config-state.json", managed); err == nil {
+		t.Fatal("null must be rejected as a non-object configuration")
+	}
+	got, err := os.ReadFile(path) //nolint:gosec // 测试临时目录中的固定配置文件。
+	if err != nil || string(got) != "null\n" {
+		t.Fatalf("invalid member configuration changed: %q, %v", got, err)
+	}
+}
+
+func TestBuildMarketplaceRejectsNullPluginManifest(t *testing.T) {
+	e := Env{Home: t.TempDir(), Report: &Report{}}
+	mk := Marketplace{
+		Dir: ".opengent/marketplace", ManifestPath: "marketplace.json", PluginManifest: "plugin.json",
+		Entry: func(name, path, version string) map[string]any {
+			return map[string]any{"name": name, "source": path, "version": version}
+		},
+	}
+	plugins := []Plugin{{Name: "invalid", Tag: "1", Zip: zipOf(t, map[string]string{"plugin.json": "null"})}}
+	installed, err := BuildMarketplace(e, mk, plugins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(installed) != 0 || len(e.Report.Failures) != 1 {
+		t.Fatalf("null manifest must be rejected: installed=%v failures=%v", installed, e.Report.Failures)
+	}
+}

@@ -1,9 +1,11 @@
 package runtimeagent
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -64,5 +66,99 @@ func TestIdentityRenewsThroughTheCredentialEndpoint(t *testing.T) {
 	// 续期后的客户端自动使用新证书。
 	if err := id.renew(context.Background(), client, strings.TrimPrefix(srv.URL, "https://")); err != nil || presented != renewed.Leaf.SerialNumber.Text(16) {
 		t.Fatalf("second renewal presented %s: %v", presented, err)
+	}
+}
+
+func TestDialViaProxyCancellation(t *testing.T) {
+	for _, complete := range []bool{false, true} {
+		name := "pending handshake"
+		if complete {
+			name = "completed handshake"
+		}
+		t.Run(name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = listener.Close() }()
+			requested := make(chan error, 1)
+			accepted := make(chan net.Conn, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					requested <- err
+					return
+				}
+				accepted <- conn
+				defer func() { _ = conn.Close() }()
+				reader := bufio.NewReader(conn)
+				req, err := http.ReadRequest(reader)
+				if err != nil {
+					requested <- err
+					return
+				}
+				_ = req.Body.Close()
+				requested <- nil
+				if complete {
+					_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\nContent-Length: 0\r\n\r\n")
+					_, _ = io.Copy(conn, reader)
+				} else {
+					_, _ = io.Copy(io.Discard, reader)
+				}
+			}()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			type result struct {
+				conn net.Conn
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				conn, err := dialViaProxy(ctx, listener.Addr().String(), "example.com:443")
+				done <- result{conn: conn, err: err}
+			}()
+			select {
+			case err := <-requested:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("proxy did not receive CONNECT")
+			}
+			upstream := <-accepted
+			defer func() { _ = upstream.Close() }()
+			if !complete {
+				cancel()
+			}
+			select {
+			case got := <-done:
+				if !complete {
+					if got.conn != nil {
+						_ = got.conn.Close()
+					}
+					if got.err == nil {
+						t.Fatal("canceled CONNECT unexpectedly succeeded")
+					}
+					return
+				}
+				if got.err != nil {
+					t.Fatal(got.err)
+				}
+				defer func() { _ = got.conn.Close() }()
+				cancel()
+				if err := got.conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.WriteString(got.conn, "ping"); err != nil {
+					t.Fatal(err)
+				}
+				var echo [4]byte
+				if _, err := io.ReadFull(got.conn, echo[:]); err != nil || string(echo[:]) != "ping" {
+					t.Fatalf("dial cancellation closed the completed tunnel: %q, %v", echo, err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("CONNECT did not return promptly")
+			}
+		})
 	}
 }

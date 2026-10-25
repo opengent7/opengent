@@ -35,11 +35,16 @@ import (
 
 // 操作名。
 const (
-	OpStartRuntime   = "start_runtime"
-	OpIssuePairing   = "issue_pairing"
+	// OpStartRuntime 写入平台配置并启动或重启 T3 Runtime。
+	OpStartRuntime = "start_runtime"
+	// OpIssuePairing 签发成员或受控访问的一次性配对凭据。
+	OpIssuePairing = "issue_pairing"
+	// OpRevokeSessions 吊销全部会话或指定受控访问标签的会话。
 	OpRevokeSessions = "revoke_sessions"
-	OpStatus         = "status"
-	OpSelfCheck      = "selfcheck"
+	// OpStatus 查询运行状态和支持的快照恢复协议。
+	OpStatus = "status"
+	// OpSelfCheck 返回不含凭据的实例诊断结果。
+	OpSelfCheck = "selfcheck"
 	// OpIssueReaderSession 签发只读的 T3 会话（ReaderScopes），供 Runtime Agent 读取编排状态（需求文档 §5.3.1 条件 2）。
 	OpIssueReaderSession = "issue_reader_session"
 	// OpNextScheduledRun 查询 T3 定时任务的最早下次运行时间（M6 J），供平台在到期前唤醒休眠的实例。

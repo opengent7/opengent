@@ -72,9 +72,9 @@ func (a *API) GetCustomImageBuildLogs(ctx context.Context, req gen.GetCustomImag
 		}
 		return gen.GetCustomImageBuildLogs200JSONResponse{Body: logPageDTO(page), Headers: gen.GetCustomImageBuildLogs200ResponseHeaders{CacheControl: &noCache}}, nil
 	}
-	pr, pw := io.Pipe()
+	pr, pw, closeStream := newStreamPipe(ctx)
 	go func() {
-		defer func() { _ = pw.Close() }()
+		defer closeStream()
 		if _, err := io.WriteString(pw, ": connected\n\n"); err != nil {
 			return
 		}

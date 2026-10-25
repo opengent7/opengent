@@ -21,12 +21,15 @@ type Runtime interface {
 	Start(env map[string]string) error
 	// Stop 停止 T3 Runtime，直到下一次 Start（快照打包前，M2 S3）。
 	Stop()
+	// Status 返回子进程是否运行及累计重启次数。
 	Status() Status
 }
 
 // Agent 以 agent 身份执行操作。
 type Agent interface {
+	// SelfCheck 返回固定诊断项，诊断内容不得包含凭据。
 	SelfCheck(ctx context.Context) ([]Check, error)
+	// WriteFiles 把已经校验的配置写入 agent 家目录。
 	WriteFiles(ctx context.Context, files []File) error
 	// WriteSecrets 整体替换 SecretsDir 中的密钥文件。
 	WriteSecrets(ctx context.Context, files []SecretFile) error
@@ -36,11 +39,13 @@ type Agent interface {
 	IssuePairing(ctx context.Context, scopes []string, label string) (*Pairing, error)
 	// RevokeSessions 吊销会话：label 为空时全部，否则只吊销该标签的会话。
 	RevokeSessions(ctx context.Context, label string) (int, error)
+	// IssueSession 签发给定权限、有效期与标签的 T3 会话令牌。
 	IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error)
 	// SignalProviderReload 写入 ProviderReloadFile，通知 T3 在 Provider 会话空闲时重建会话（M3 R13）。
 	SignalProviderReload(ctx context.Context, revision int64) error
-	// PackVolumes / UnpackVolumes 以 agent 身份打包或恢复 /home/agent 与 /workspace（tar + zstd，M2 S3）。
+	// PackVolumes 以 agent 身份打包 /home/agent 与 /workspace（tar + zstd，M2 S3）。
 	PackVolumes(ctx context.Context, w io.Writer, format int) error
+	// UnpackVolumes 以 agent 身份从快照流恢复 /home/agent 与 /workspace。
 	UnpackVolumes(ctx context.Context, r io.Reader, format int) error
 	// NextScheduledRun 返回 T3 定时任务的最早下次运行时间；没有时为 nil（M6 J）。
 	NextScheduledRun(ctx context.Context) (*time.Time, error)

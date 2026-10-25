@@ -168,6 +168,7 @@ var placeholderHeaders = []string{"Authorization", "X-Api-Key", "Api-Key", "Prox
 // 不转发给供应商的头：平台内部信息与客户端地址。
 var internalHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip"}
 
+// ServeHTTP 按 mTLS 身份区分实例推理请求与控制面内部请求。
 func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
 		http.Error(w, "instance certificate required", http.StatusUnauthorized)
@@ -451,6 +452,7 @@ type countingWriter struct {
 	first time.Time
 }
 
+// WriteHeader 记录响应状态与首字节时间，供模型请求账本使用。
 func (c *countingWriter) WriteHeader(code int) {
 	c.mark()
 	c.status = code
@@ -463,6 +465,7 @@ func (c *countingWriter) mark() {
 	}
 }
 
+// Write 只计量已写出的字节数，不保留响应正文。
 func (c *countingWriter) Write(b []byte) (int, error) {
 	c.mark()
 	n, err := c.ResponseWriter.Write(b)
@@ -470,6 +473,7 @@ func (c *countingWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// Unwrap 让 ResponseController 透传刷新与升级能力。
 func (c *countingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 type countingReader struct {
@@ -477,6 +481,7 @@ type countingReader struct {
 	n int64
 }
 
+// Read 只计量已读入的字节数，不保留请求正文。
 func (c *countingReader) Read(b []byte) (int, error) {
 	n, err := c.ReadCloser.Read(b)
 	c.n += int64(n)

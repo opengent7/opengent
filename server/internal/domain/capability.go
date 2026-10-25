@@ -8,28 +8,38 @@ import (
 
 // Skill、MCP 与 Agent 插件（需求文档 §9.8；M1b S1，D-033）。
 const (
-	CapabilitySkill  = "skill"
-	CapabilityMCP    = "mcp"
+	// CapabilitySkill 标记下发到实例的 Skill 条目。
+	CapabilitySkill = "skill"
+	// CapabilityMCP 标记 MCP Server 条目。
+	CapabilityMCP = "mcp"
+	// CapabilityPlugin 标记 Agent 插件条目。
 	CapabilityPlugin = "plugin"
 
-	// 下发方式。ModeDisabled 只能在项目层对租户公用条目设置；ModeInherit 表示取消项目层覆盖（不保存）。
-	ModeDefault  = "default"
+	// ModeDefault 表示默认启用条目。ModeDisabled 只能在项目层对租户公用条目设置；ModeInherit 表示取消项目层覆盖（不保存）。
+	ModeDefault = "default"
+	// ModeOptional 表示条目由实例所有者选择启用。
 	ModeOptional = "optional"
+	// ModeDisabled 表示该层级禁用条目。
 	ModeDisabled = "disabled"
-	ModeInherit  = "inherit"
+	// ModeInherit 表示沿用上级条目的下发模式。
+	ModeInherit = "inherit"
 
-	// 条目状态。
-	CapabilityActive   = "active"
+	// CapabilityActive 表示条目已启用，可按下发模式使用。
+	CapabilityActive = "active"
+	// CapabilityDisabled 表示条目当前被停用。
 	CapabilityDisabled = "disabled"
-	CapabilityBlocked  = "blocked"
+	// CapabilityBlocked 表示条目被拉黑，不可下发。
+	CapabilityBlocked = "blocked"
 )
 
 var capabilityNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 // SupportedAgents 是可以声明为条目适用对象的 Agent；PluginAgents 是首批支持插件的 Agent（18.2 第 23 项）。
 var (
+	// SupportedAgents 列出支持能力条目下发的 Agent 标识。
 	SupportedAgents = []string{"claude-code", "codex", "opencode", "cursor"}
-	PluginAgents    = []string{"claude-code", "codex"}
+	// PluginAgents 列出支持 Agent 插件下发的 Agent 标识。
+	PluginAgents = []string{"claude-code", "codex"}
 )
 
 // ErrInvalidCapability 包装条目字段的校验错误。

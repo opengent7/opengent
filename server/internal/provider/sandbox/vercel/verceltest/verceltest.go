@@ -31,8 +31,10 @@ import (
 
 // 一致性测试以 agent 身份读写文件的脚本（命令为 runuser -u agent -- /bin/sh -c <脚本>，路径与内容经环境变量传入）。
 const (
+	// AgentWriteScript 通过环境变量传入路径和内容，用于验证 agent 的写入权限。
 	AgentWriteScript = `printf %s "$OG_CONTENT" > "$OG_PATH"`
-	AgentReadScript  = `cat "$OG_PATH"`
+	// AgentReadScript 通过环境变量传入路径，用于验证 agent 的读取权限。
+	AgentReadScript = `cat "$OG_PATH"`
 )
 
 // AgentCommand 返回以 agent 身份执行 script 的命令请求体（sudo 以 root 运行 runuser）。
@@ -885,11 +887,13 @@ type statusRecorder struct {
 	status int
 }
 
+// WriteHeader 同时记录状态码，供测试替身判断镜像清单是否推送成功。
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// Write 在首次写入正文时补记隐式的 HTTP 200 状态。
 func (r *statusRecorder) Write(b []byte) (int, error) {
 	if r.status == 0 {
 		r.status = http.StatusOK

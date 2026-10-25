@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -85,7 +86,11 @@ func retryAfter(v string, clk clock.Clock) time.Duration {
 	if v == "" {
 		return 0
 	}
-	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+	if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+		// Upstream seconds may exceed Duration's nanosecond range; do not wrap into a shorter retry.
+		if n > math.MaxInt64/int64(time.Second) {
+			return time.Duration(math.MaxInt64)
+		}
 		return time.Duration(n) * time.Second
 	}
 	if t, err := http.ParseTime(v); err == nil {
@@ -106,7 +111,11 @@ func WriteError(w http.ResponseWriter, proto wire.Protocol, err error) {
 	if errors.As(err, &e) {
 		status = e.StatusCode
 		if e.RetryAfter > 0 {
-			w.Header().Set("Retry-After", strconv.Itoa(int((e.RetryAfter+time.Second-1)/time.Second)))
+			seconds := e.RetryAfter / time.Second
+			if e.RetryAfter%time.Second != 0 {
+				seconds++
+			}
+			w.Header().Set("Retry-After", strconv.FormatInt(int64(seconds), 10))
 		}
 	}
 	code, msg, fallback := errs.CodeUnavailable, "the upstream model call failed", http.StatusBadGateway

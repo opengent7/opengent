@@ -146,8 +146,10 @@ type Credential struct {
 
 // MaxManagementFailures 与 BanDuration 是 CLIProxyAPI 的封禁规则（连续 5 次失败封禁 30 分钟）。
 const (
+	// MaxManagementFailures 是触发客户端 IP 封禁的连续认证失败次数。
 	MaxManagementFailures = 5
-	BanDuration           = 30 * time.Minute
+	// BanDuration 是达到认证失败上限后拒绝该客户端请求的时长。
+	BanDuration = 30 * time.Minute
 )
 
 // Server 是假 CLIProxyAPI。

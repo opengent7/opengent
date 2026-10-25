@@ -76,7 +76,13 @@ func wakeFailure(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) 
 		return nil
 	}
 	op, err := q.GetLatestOperation(ctx, sqlc.GetLatestOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
-	if err != nil || op.Type != lifecycle.OpWake || op.Status != lifecycle.OpStatusFailed {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load latest operation of %s: %w", inst.ID, err)
+	}
+	if op.Type != lifecycle.OpWake || op.Status != lifecycle.OpStatusFailed {
 		return nil
 	}
 	return errs.New(errs.CodeInstanceWakeFailed, "the instance could not be woken up").WithDetails(map[string]any{

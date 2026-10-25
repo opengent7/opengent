@@ -1,4 +1,4 @@
-// Command gateway：Gateway 与 Tunnel Hub（M1a 中先承载 Tunnel Hub，D-019；平台入口与实例代理见任务 C1–C3）。
+// Command gateway：平台 HTTP 入口、实例代理与 Tunnel Hub；按配置启用模型凭据代换和公网中继连接器。
 package main
 
 import (

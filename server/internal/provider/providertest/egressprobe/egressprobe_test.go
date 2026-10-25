@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -34,15 +35,25 @@ func StartServers(t *testing.T) Servers {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = silent.Close() })
-	var held []net.Conn
+	silentDone := make(chan struct{})
+	t.Cleanup(func() {
+		_ = silent.Close()
+		<-silentDone
+	})
 	go func() {
+		defer close(silentDone)
+		var held []net.Conn
+		defer func() {
+			for _, c := range held {
+				_ = c.Close()
+			}
+		}()
 		for {
 			c, err := silent.Accept()
 			if err != nil {
 				return
 			}
-			held = append(held, c) //nolint:staticcheck // 只为保持连接打开
+			held = append(held, c)
 		}
 	}()
 	closed, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -81,6 +92,98 @@ func StartServers(t *testing.T) Servers {
 	return Servers{
 		HTTP: port(h.Listener.Addr().String()), TLS: port(ts.Listener.Addr().String()), Silent: port(silent.Addr().String()), Closed: closedPort,
 		DNSAnswer: dns(dnsmessage.RCodeSuccess, true), DNSNXDomain: dns(dnsmessage.RCodeNameError, false),
+	}
+}
+
+func TestProbeDetailCancellationAfterRequest(t *testing.T) {
+	for _, kind := range []string{KindHTTP, KindDNS} {
+		t.Run(kind, func(t *testing.T) {
+			requestSeen := make(chan struct{})
+			serverDone := make(chan struct{})
+			releaseServer := make(chan struct{})
+			var addr net.Addr
+			var closeServer func()
+			switch kind {
+			case KindHTTP:
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				closeServer = func() { _ = listener.Close() }
+				addr = listener.Addr()
+				go func() {
+					defer close(serverDone)
+					c, err := listener.Accept()
+					if err != nil {
+						return
+					}
+					defer func() { _ = c.Close() }()
+					if err := c.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+						return
+					}
+					var b [256]byte
+					if n, _ := c.Read(b[:]); n > 0 {
+						close(requestSeen)
+					}
+					<-releaseServer
+				}()
+			case KindDNS:
+				pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				closeServer = func() { _ = pc.Close() }
+				addr = pc.LocalAddr()
+				go func() {
+					defer close(serverDone)
+					var b [1500]byte
+					if n, _, _ := pc.ReadFrom(b[:]); n > 0 {
+						close(requestSeen)
+					}
+					<-releaseServer
+				}()
+			}
+			t.Cleanup(func() {
+				close(releaseServer)
+				closeServer()
+				<-serverDone
+			})
+			host, portText, err := net.SplitHostPort(addr.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			port, err := strconv.Atoi(portText)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			finished := make(chan struct{})
+			var reached bool
+			var probeErr error
+			go func() {
+				defer close(finished)
+				reached, _, probeErr = ProbeDetail(ctx, kind, host, port, "")
+			}()
+			t.Cleanup(func() {
+				cancel()
+				<-finished
+			})
+			select {
+			case <-requestSeen:
+			case <-time.After(2 * time.Second):
+				t.Fatal("probe did not send a request")
+			}
+			cancel()
+			select {
+			case <-finished:
+				if reached || probeErr != nil {
+					t.Errorf("canceled probe = reached %v, error %v", reached, probeErr)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("probe kept waiting for the peer after cancellation")
+			}
+		})
 	}
 }
 

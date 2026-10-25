@@ -38,6 +38,7 @@ type apiError struct {
 	RetryAfter time.Duration
 }
 
+// Error 返回平台状态码及已脱敏的错误说明。
 func (e *apiError) Error() string {
 	return fmt.Sprintf("vercel: HTTP %d %s", e.Status, strings.TrimSpace(e.Code+" "+e.Message))
 }
@@ -136,8 +137,11 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 		if err != nil {
 			return err
 		}
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		_ = resp.Body.Close()
+		if err != nil {
+			return fmt.Errorf("vercel: read response body: %w", err)
+		}
 		if resp.StatusCode < 300 {
 			if out != nil && len(data) > 0 {
 				if err := json.Unmarshal(data, out); err != nil {
@@ -147,7 +151,7 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 			return nil
 		}
 		e := decodeError(resp, data, t.APIKey)
-		wait := time.Duration(0)
+		var wait time.Duration
 		switch {
 		case resp.StatusCode == http.StatusTooManyRequests && attempt < 3 && e.RetryAfter <= maxRetryAfter:
 			wait = max(e.RetryAfter, 500*time.Millisecond)
@@ -158,7 +162,7 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("%w (after %v)", e, ctx.Err())
+			return fmt.Errorf("%w (after %w)", e, ctx.Err())
 		case <-time.After(wait):
 		}
 	}
@@ -199,6 +203,7 @@ type cancelBody struct {
 	cancel context.CancelFunc
 }
 
+// Close 关闭响应流并释放单次请求的超时计时器。
 func (b *cancelBody) Close() error {
 	err := b.ReadCloser.Close()
 	b.cancel()

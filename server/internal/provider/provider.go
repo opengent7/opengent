@@ -1,6 +1,6 @@
 // Package provider 是各执行目标实现共用的类型（需求文档 §8.1；plan-execution-runtime.md 第 1 节，D-046）。
 // 控制面的 Provider 接口定义在使用方 lifecycle 包；实现放在子包中：节点型 provider/node（Docker、SSH、K8s 模式 A，
-// 经隧道向 Node Agent / Operator 下发期望状态），以及后续的 API 型实现（K8s 模式 B、沙箱平台）。
+// 经隧道向 Node Agent / Operator 下发期望状态），以及 API 型实现（K8s 模式 B、沙箱平台）。
 package provider
 
 import (
@@ -142,28 +142,45 @@ type DeleteRequest struct {
 
 // 能力声明的取值（plan-execution-runtime.md 第 1 节的 Capabilities 表）。
 const (
-	PersistenceDisk     = "disk"
-	PersistencePause    = "pause"
+	// PersistenceDisk 表示持久卷独立于实例的计算资源保留。
+	PersistenceDisk = "disk"
+	// PersistencePause 表示暂停沙箱时保留其持久数据。
+	PersistencePause = "pause"
+	// PersistenceSnapshot 表示通过快照保存与恢复持久数据。
 	PersistenceSnapshot = "snapshot"
 
+	// HibernatePause 表示通过平台的暂停功能休眠实例。
 	HibernatePause = "pause"
-	HibernateStop  = "stop"
+	// HibernateStop 表示通过停止计算资源休眠实例，再次启动为冷启动。
+	HibernateStop = "stop"
 
-	AccessNodeTunnel     = "node-tunnel"
+	// AccessNodeTunnel 表示实例通过所属节点的隧道访问。
+	AccessNodeTunnel = "node-tunnel"
+	// AccessInstanceTunnel 表示实例主动建立自己的访问隧道。
 	AccessInstanceTunnel = "instance-tunnel"
 
-	EgressProxy    = "proxy"
-	EgressTunnel   = "tunnel"
+	// EgressProxy 表示出站由节点代理执行规则。
+	EgressProxy = "proxy"
+	// EgressTunnel 表示出站通过实例隧道转发到平台。
+	EgressTunnel = "tunnel"
+	// EgressPlatform 表示由沙箱平台的原生网络策略执行出站规则。
 	EgressPlatform = "platform"
-	EgressNone     = "none"
+	// EgressNone 表示目标不提供出站控制能力。
+	EgressNone = "none"
 
-	IsolationL1              = "l1"
-	IsolationL2              = "l2"
-	IsolationL3              = "l3"
+	// IsolationL1 表示共享宿主内核的标准加固隔离，SSH 目标为弱化版。
+	IsolationL1 = "l1"
+	// IsolationL2 表示由沙箱运行时提供用户态内核隔离。
+	IsolationL2 = "l2"
+	// IsolationL3 表示由虚拟机提供隔离。
+	IsolationL3 = "l3"
+	// IsolationProviderManaged 表示隔离实现由沙箱平台管理。
 	IsolationProviderManaged = "provider-managed"
 
+	// HostingSelfHosted 表示执行环境部署在自有基础设施中。
 	HostingSelfHosted = "self-hosted"
-	HostingSaaS       = "saas"
+	// HostingSaaS 表示执行环境由外部平台托管。
+	HostingSaaS = "saas"
 )
 
 // Capabilities 声明一个执行目标的能力。控制器、调度器与 Gateway 只依据它区分目标，不判断具体类型。

@@ -23,7 +23,9 @@ import (
 
 // 快照类型（与 snapshots.type 的 CHECK 约束一致）。
 const (
-	SnapshotManual     = "manual"
+	// SnapshotManual 标识成员手动创建的快照。
+	SnapshotManual = "manual"
+	// SnapshotPreRebuild 标识销毁实例前用于保护现有数据的快照。
 	SnapshotPreRebuild = "pre_rebuild"
 )
 
@@ -452,9 +454,13 @@ func rebuildTarget(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance
 
 // SnapshotPresigner 签发单个对象的预签名地址（*objectstore.Store 满足）。
 type SnapshotPresigner interface {
+	// PresignPutFor 为作用域内的单个对象签发限时上传地址。
 	PresignPutFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
+	// PresignGetFor 为作用域内的单个对象签发限时下载地址。
 	PresignGetFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
+	// List 返回作用域内匹配前缀的对象，供快照清理使用。
 	List(ctx context.Context, scope objectstore.Scope, prefix string) ([]objectstore.ObjectInfo, error)
+	// Delete 幂等删除作用域内的对象，重试清理时允许对象已不存在。
 	Delete(ctx context.Context, scope objectstore.Scope, key string) error
 }
 

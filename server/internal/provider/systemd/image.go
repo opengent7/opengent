@@ -201,25 +201,40 @@ func extract(ctx context.Context, r io.Reader, dst string) error {
 
 // ensureMountPoints 在 rootfs 中创建单元需要的挂载点（已存在的路径，包括符号链接，保持不变）。
 func ensureMountPoints(rootfs string) error {
+	root, err := os.OpenRoot(rootfs)
+	if err != nil {
+		return fmt.Errorf("open rootfs for mount points: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	// 镜像中的父目录可能是符号链接；挂载点补齐与解包必须使用相同的 rootfs 边界。
 	for _, d := range mountPointDirs {
-		p := filepath.Join(rootfs, d)
-		if _, err := os.Lstat(p); err == nil {
+		if _, err := root.Lstat(d); err == nil {
 			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("inspect mount point %s: %w", d, err)
 		}
-		if err := os.MkdirAll(p, 0o755); err != nil { //nolint:gosec // 挂载点目录，挂载后由 tmpfs / 绑定挂载覆盖
-			return err
+		if err := root.MkdirAll(d, 0o755); err != nil {
+			return fmt.Errorf("create mount point %s: %w", d, err)
 		}
 	}
-	for _, f := range mountPointFiles {
-		p := filepath.Join(rootfs, f)
-		if _, err := os.Lstat(p); err == nil {
+	for _, name := range mountPointFiles {
+		if _, err := root.Lstat(name); err == nil {
 			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("inspect mount point %s: %w", name, err)
 		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // 挂载点的父目录
-			return err
+		if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			return fmt.Errorf("create mount point parent %s: %w", name, err)
 		}
-		if err := os.WriteFile(p, nil, 0o644); err != nil { //nolint:gosec // 空的挂载点文件
-			return err
+		f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue // 同一 rootfs 可被多个实例同时补齐，已有挂载点不能截断。
+		}
+		if err != nil {
+			return fmt.Errorf("create mount point %s: %w", name, err)
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("close mount point %s: %w", name, err)
 		}
 	}
 	return nil

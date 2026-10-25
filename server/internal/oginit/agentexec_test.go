@@ -9,7 +9,45 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
+
+func TestWriteSecretsDoesNotFollowTemporarySymlink(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "persistent-file")
+	require.NoError(t, os.WriteFile(outside, []byte("unchanged"), 0o600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, ".og-tmp-token")))
+	require.NoError(t, writeSecrets(strings.NewReader(`[{"name":"token","content":"secret"}]`), dir))
+	data, err := os.ReadFile(outside) //nolint:gosec // Isolated test fixture.
+	require.NoError(t, err)
+	require.Equal(t, "unchanged", string(data))
+	info, err := os.Lstat(filepath.Join(dir, "token"))
+	require.NoError(t, err)
+	require.True(t, info.Mode().IsRegular())
+	require.Equal(t, os.FileMode(0o400), info.Mode().Perm())
+}
+
+func TestWriteSecretsDoesNotReuseTemporaryPermissions(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, ".og-tmp-token")
+	require.NoError(t, os.WriteFile(stale, []byte("stale"), 0o600))
+	require.NoError(t, writeSecrets(strings.NewReader(`[{"name":"token","content":"secret"}]`), dir))
+	info, err := os.Stat(filepath.Join(dir, "token"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o400), info.Mode().Perm())
+}
+
+func TestWriteAtomicFileCleansUpAfterRenameFailure(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "directory")
+	require.NoError(t, os.Mkdir(dst, 0o700))
+	require.Error(t, writeAtomicFile(dst, []byte("secret"), 0o400))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "directory", entries[0].Name())
+}
 
 func TestDecodeCapabilityReportReturnsFailures(t *testing.T) {
 	report, err := decodeCapabilityReport([]byte("diagnostic\n" + `{"warnings":["member conflict"],"removed":["codex mcp personal"],"failures":["plugin install failed"]}`))

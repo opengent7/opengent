@@ -12,16 +12,22 @@ var SupportedLocales = []string{"zh-CN", "en-US"}
 
 // 名称与描述长度限制（按字符计）。
 const (
-	MaxNameLength        = 100
+	// MaxNameLength 是资源名称允许的最多字符数。
+	MaxNameLength = 100
+	// MaxDescriptionLength 是资源说明允许的最多字符数。
 	MaxDescriptionLength = 1000
 )
 
 // 字段校验错误。
 var (
-	ErrInvalidName        = errors.New("name must be 1-100 characters")
+	// ErrInvalidName 表示资源名称为空或超过字符数上限。
+	ErrInvalidName = errors.New("name must be 1-100 characters")
+	// ErrInvalidDescription 表示资源说明超过字符数上限。
 	ErrInvalidDescription = errors.New("description must be at most 1000 characters")
-	ErrInvalidLocale      = errors.New("unsupported locale")
-	ErrInvalidTimezone    = errors.New("unknown timezone")
+	// ErrInvalidLocale 表示所选语言不受支持。
+	ErrInvalidLocale = errors.New("unsupported locale")
+	// ErrInvalidTimezone 表示时区名称无法识别。
+	ErrInvalidTimezone = errors.New("unknown timezone")
 )
 
 // NormalizeName 去除首尾空白并校验长度。
@@ -64,9 +70,12 @@ func ValidateTimezone(tz string) error {
 
 // 租户状态，与 tenants.status 的 CHECK 约束一致。
 const (
-	TenantActive    = "active"
+	// TenantActive 表示租户可正常使用平台。
+	TenantActive = "active"
+	// TenantSuspended 表示租户已暂停使用。
 	TenantSuspended = "suspended"
-	TenantDeleting  = "deleting"
+	// TenantDeleting 表示租户已进入删除流程。
+	TenantDeleting = "deleting"
 )
 
 // TenantDeletionCancellable reports whether a tenant is still inside its deletion grace period.
@@ -77,9 +86,12 @@ func TenantDeletionCancellable(status string, deleteAfter time.Time, now time.Ti
 
 // 租户状态与 slug 错误。
 var (
+	// ErrInvalidTenantTransition 表示当前租户状态不允许请求的操作。
 	ErrInvalidTenantTransition = errors.New("tenant status does not allow this operation")
-	ErrInvalidSlug             = errors.New("slug must be 2-63 characters of lowercase letters, digits and hyphens, starting with a letter or digit")
-	ErrReservedSlug            = errors.New("slug is reserved")
+	// ErrInvalidSlug 表示租户 slug 的长度或字符集不合法。
+	ErrInvalidSlug = errors.New("slug must be 2-63 characters of lowercase letters, digits and hyphens, starting with a letter or digit")
+	// ErrReservedSlug 表示租户 slug 被平台保留，不能使用。
+	ErrReservedSlug = errors.New("slug is reserved")
 )
 
 // NextTenantStatus 返回执行停用（suspend）或恢复（resume）后的状态（需求文档 §6.8.2）。

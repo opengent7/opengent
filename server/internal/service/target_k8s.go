@@ -23,8 +23,10 @@ import (
 
 // 执行目标的接入方式（需求文档 §8.3.1）。
 const (
+	// AccessModeAgent 表示由目标上的 Node Agent 或 Operator 接入平台。
 	AccessModeAgent = "agent"
-	AccessModeAPI   = "api"
+	// AccessModeAPI 表示控制面通过集群凭据直接访问 Kubernetes API。
+	AccessModeAPI = "api"
 )
 
 // K8sCredentialInput 是 K8s API 直连（模式 B）的凭据（明文，只在本次请求中使用）。

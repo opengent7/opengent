@@ -264,6 +264,7 @@ type guardedTransport struct {
 	dialer *GuardedDialer
 }
 
+// RoundTrip 在底层传输发送请求前检查出站红线；拒绝时也负责关闭请求体。
 func (t *guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := t.check(req); err != nil {
 		if req.Body != nil {

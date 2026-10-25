@@ -15,8 +15,10 @@ type dingtalk struct {
 	ep  Endpoints
 }
 
+// AuthEndpoint 返回钉钉授权页地址，供连接测试展示。
 func (d *dingtalk) AuthEndpoint() string { return d.ep.DingTalkLogin + "/oauth2/auth" }
 
+// AuthURL 构造钉钉网页登录地址；该协议不支持 PKCE。
 func (d *dingtalk) AuthURL(state, _ string) string {
 	return withQuery(d.AuthEndpoint(), url.Values{
 		"client_id": {d.cfg.ClientID}, "redirect_uri": {d.cfg.RedirectURL}, "response_type": {"code"},
@@ -24,6 +26,7 @@ func (d *dingtalk) AuthURL(state, _ string) string {
 	})
 }
 
+// Exchange 用授权码换取用户身份，并拒绝缺少用户 ID 或邮箱的响应。
 func (d *dingtalk) Exchange(ctx context.Context, code, _ string) (Identity, error) {
 	var tok struct {
 		AccessToken string `json:"accessToken"`
@@ -57,6 +60,7 @@ func (d *dingtalk) Exchange(ctx context.Context, code, _ string) (Identity, erro
 	return id, nil
 }
 
+// CheckCredentials 验证应用凭据，不向调用方返回取得的应用令牌。
 func (d *dingtalk) CheckCredentials(ctx context.Context) error {
 	var out struct {
 		AccessToken string `json:"accessToken"`

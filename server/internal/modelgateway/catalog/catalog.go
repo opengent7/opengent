@@ -4,8 +4,8 @@
 //
 // 摘要：manifest（sha256 字段置空）与兼容性记录组成规范 JSON（对象键排序、无多余空白），其 SHA-256 在构建期由
 // `go run ./internal/tools/mgdigest`（`make gen`）写入 digests_gen.go 并提交；Load / New 在进程启动时重新计算并比对，
-// 任一插件不一致（manifest 或兼容性记录被改动而没有重新生成）、缺少摘要或兼容性记录与 manifest 矛盾时返回错误，
-// 调用方拒绝启动（fail closed）。CI 的 `make gen` 无差异检查保证提交的摘要与源码一致。
+// 默认在任一插件摘要不一致、缺少摘要或兼容性记录与 manifest 矛盾时返回错误，调用方拒绝启动（fail closed）。
+// MismatchDisablePlugin 策略只停用摘要不一致的插件，结构性错误仍拒绝启动。CI 的 `make gen` 无差异检查保证提交的摘要与源码一致。
 //
 // 本包不加载任何外部代码：插件都是编译进 Gateway 的 Go 代码，目录只描述它们。平台允许 / 禁止与租户启用状态在数据库中
 // （model_gateway_plugins、tenant_model_gateway_plugins），由 service 层与这里的目录合并。
@@ -84,9 +84,10 @@ const (
 	MismatchDisablePlugin = "disable_plugin"
 )
 
-// 插件的完整性状态（Entry.Integrity）。
 const (
-	IntegrityVerified       = "verified"
+	// IntegrityVerified 表示插件摘要与构建期记录一致。
+	IntegrityVerified = "verified"
+	// IntegrityDigestMismatch 表示插件摘要不一致或缺失，调用方必须停用该插件。
 	IntegrityDigestMismatch = "digest_mismatch"
 )
 
@@ -301,7 +302,7 @@ func Digest(m modelgateway.Manifest, compatibility []byte) (string, error) {
 	raw, err := json.Marshal(struct {
 		Manifest      modelgateway.Manifest `json:"manifest"`
 		Compatibility json.RawMessage       `json:"compatibility"`
-	}{m, compatibility})
+	}{Manifest: m, Compatibility: compatibility})
 	if err != nil {
 		return "", fmt.Errorf("%w: encode %s: %w", ErrInvalidCatalog, m.PluginKey, err)
 	}

@@ -12,14 +12,51 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 const testPkg = "@qwen-code/qwen-code"
+
+func TestACPRunDoesNotExposeStderr(t *testing.T) {
+	installer := &ACPInstaller{}
+	err := installer.run(t.Context(), t.TempDir(), "/bin/sh", "-c", "printf 'sensitive-credential' >&2; exit 1")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "sensitive-credential")
+	require.Contains(t, err.Error(), "exit status 1")
+}
+
+func TestCommandErrorWithoutArguments(t *testing.T) {
+	cause := errors.New("command failed")
+	err := commandError("/bin/tool", nil, cause)
+	require.ErrorIs(t, err, cause)
+	require.EqualError(t, err, "tool: command failed")
+}
+
+type failingArtifactTransport struct{ err error }
+
+func (rt failingArtifactTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, rt.err
+}
+
+func TestBinaryDownloadErrorDoesNotExposeURLCredentials(t *testing.T) {
+	cause := errors.New("network unavailable")
+	installer := &ACPInstaller{HTTP: &http.Client{Transport: failingArtifactTransport{err: cause}}}
+	_, err := installer.installBinary(t.Context(), t.TempDir(), t.TempDir(), ACPBinary{
+		URL: "https://example.com/agent?token=sensitive-credential",
+	})
+	require.ErrorIs(t, err, cause)
+	var urlErr *url.Error
+	require.ErrorAs(t, err, &urlErr)
+	require.NotContains(t, err.Error(), "sensitive-credential")
+	require.NotContains(t, shortError(err), "example.com")
+}
 
 // fakeNPM 模拟 npm pack / npm install：pack 写出 tarball（内容 served），install 在 --prefix 下生成包与 .bin 链接。
 type fakeNPM struct {
@@ -204,6 +241,37 @@ func tarGz(t *testing.T, entries map[string]string, links map[string]string) []b
 func sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func TestUntarRejectsSymlinkChainEscape(t *testing.T) {
+	dir := t.TempDir()
+	stage := filepath.Join(dir, "stage")
+	outside := filepath.Join(dir, "outside")
+	require.NoError(t, os.MkdirAll(stage, 0o700))
+	require.NoError(t, os.MkdirAll(outside, 0o700))
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	for _, header := range []tar.Header{
+		{Name: "a", Typeflag: tar.TypeDir, Mode: 0o700},
+		{Name: "c", Typeflag: tar.TypeDir, Mode: 0o700},
+		{Name: "a/b", Typeflag: tar.TypeSymlink, Linkname: "../c"},
+		{Name: "a/b/d", Typeflag: tar.TypeSymlink, Linkname: "../../outside"},
+		{Name: "a/b/d/escaped", Typeflag: tar.TypeReg, Mode: 0o600, Size: 1},
+	} {
+		require.NoError(t, tw.WriteHeader(&header))
+		if header.Typeflag == tar.TypeReg {
+			_, err := tw.Write([]byte("x"))
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	src := filepath.Join(dir, "archive.tgz")
+	require.NoError(t, os.WriteFile(src, archive.Bytes(), 0o600))
+	require.Error(t, untarGz(src, stage))
+	_, err := os.Stat(filepath.Join(outside, "escaped"))
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestInstallBinary(t *testing.T) {

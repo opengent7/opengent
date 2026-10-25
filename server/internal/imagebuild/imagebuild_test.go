@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	ggcrregistry "github.com/google/go-containerregistry/pkg/registry"
@@ -215,6 +216,108 @@ func TestLogChunker(t *testing.T) {
 	s := all.String()
 	if !trunc || int64(len(s)) > 100<<10 || strings.Contains(s, "secret-value-123") || !strings.Contains(s, "[redacted] short") {
 		t.Fatalf("truncated=%v len=%d", trunc, len(s))
+	}
+}
+
+func TestDialConnectCancellation(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			accepted <- c
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		c, err := DialConnect(ctx, ln.Addr().String(), "registry.example:443")
+		if c != nil {
+			_ = c.Close()
+		}
+		result <- err
+	}()
+	select {
+	case c := <-accepted:
+		defer func() { _ = c.Close() }()
+		if err := c.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.ReadRequest(bufio.NewReader(c))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = req.Body.Close()
+	case <-time.After(time.Second):
+		t.Fatal("proxy did not receive a connection")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("want cancellation, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("CONNECT handshake ignored cancellation")
+	}
+}
+
+func TestLogChunkerRedactsAcrossChunks(t *testing.T) {
+	const secret = "secret-value-123"
+	boundary := domain.MaxBuildLogChunk - 1024
+	for _, tc := range []struct {
+		name   string
+		secret string
+		writes []string
+		want   string
+	}{
+		{
+			name: "chunk boundary", secret: secret,
+			writes: []string{strings.Repeat("x", boundary-4) + secret + "\n"},
+			want:   strings.Repeat("x", boundary-4) + "[redacted]\n",
+		},
+		{
+			name: "write boundary", secret: secret,
+			writes: []string{strings.Repeat("x", boundary-4) + secret[:6], secret[6:] + "\n"},
+			want:   strings.Repeat("x", boundary-4) + "[redacted]\n",
+		},
+		{
+			name: "long secret", secret: strings.Repeat("s", domain.MaxBuildLogChunk+10),
+			writes: []string{strings.Repeat("s", domain.MaxBuildLogChunk+10) + "\n"},
+			want:   "[redacted]\n",
+		},
+		{
+			name: "replacement expansion", secret: "12345678",
+			writes: []string{strings.Repeat("12345678", domain.MaxBuildLogChunk/8) + "\n"},
+			want:   strings.Repeat("[redacted]", domain.MaxBuildLogChunk/8) + "\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var chunks []*tunnelv1.ImageBuildLog
+			l := NewLogChunker("cib_l", "tnt_a", 1<<20, []string{tc.secret}, func(m *tunnelv1.ImageBuildLog) {
+				chunks = append(chunks, m)
+			})
+			for _, s := range tc.writes {
+				_, _ = l.Write([]byte(s))
+				l.flush(false)
+			}
+			l.Close()
+			var got strings.Builder
+			for _, c := range chunks {
+				if len(c.GetData()) > domain.MaxBuildLogChunk {
+					t.Errorf("chunk length %d exceeds limit", len(c.GetData()))
+				}
+				got.Write(c.GetData())
+			}
+			if got.String() != tc.want {
+				t.Errorf("redacted output differs: got %d bytes, want %d", got.Len(), len(tc.want))
+			}
+		})
 	}
 }
 

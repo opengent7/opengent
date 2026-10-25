@@ -31,9 +31,13 @@ import (
 
 // 令牌端点。
 const (
+	// TokenSearchPath 是按名称搜索 PAT 所属用户令牌的端点。
 	TokenSearchPath = "/api/token/search" //nolint:gosec // G101: an endpoint path, not a credential
-	TokenCreatePath = "/api/token/"       //nolint:gosec // G101: an endpoint path, not a credential
-	TokenKeyPath    = "/api/token/" + connector.IDSegment + "/key"
+	// TokenCreatePath 是创建继任推理令牌的端点。
+	TokenCreatePath = "/api/token/" //nolint:gosec // G101: an endpoint path, not a credential
+	// TokenKeyPath 是读取单个令牌明文的路径模板，要求 api_key:reveal scope。
+	TokenKeyPath = "/api/token/" + connector.IDSegment + "/key"
+	// TokenDeletePath 是撤销单个托管令牌的路径模板。
 	TokenDeletePath = "/api/token/" + connector.IDSegment
 )
 
@@ -111,7 +115,7 @@ func searchTokens(ctx context.Context, c *connector.ManagementClient, t modelgat
 	return out, version, nil
 }
 
-// apiPost sends a JSON write with the PAT and checks {"success":true}; a 200 success:false is upstream_http.
+// apiWrite sends a JSON write with the PAT and checks {"success":true}; a 200 success:false is upstream_http.
 func apiWrite(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, method, path string, body []byte) (json.RawMessage, string, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: method, Path: path, Header: connector.BearerHeader(t.Credential), Body: body})
 	if err != nil {
@@ -210,12 +214,22 @@ func issueToken(ctx context.Context, c *connector.ManagementClient, t modelgatew
 		return fail(err)
 	}
 	if len(items) == 0 {
-		body := map[string]any{}
-		if len(like.Template) > 0 && json.Unmarshal(like.Template, &body) != nil {
+		// Keep the original JSON numbers: decoding into any rounds int64 settings through float64.
+		body := map[string]json.RawMessage{}
+		if len(like.Template) > 0 {
+			if json.Unmarshal(like.Template, &body) != nil || body == nil {
+				return fail(modelgateway.NewError(modelgateway.ErrorInternal, 0, nil))
+			}
+		}
+		encodedName, err := json.Marshal(name)
+		if err != nil {
 			return fail(modelgateway.NewError(modelgateway.ErrorInternal, 0, nil))
 		}
-		body["name"] = name
-		raw, _ := json.Marshal(body)
+		body["name"] = encodedName
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return fail(modelgateway.NewError(modelgateway.ErrorInternal, 0, nil))
+		}
 		if _, _, err := apiWrite(ctx, c, t, http.MethodPost, TokenCreatePath, raw); err != nil {
 			return fail(err)
 		}

@@ -5,14 +5,19 @@ import (
 	"net/netip"
 )
 
-// 拦截原因。
 const (
-	ReasonUnknownClient   = "unknown_client"
-	ReasonDNSNotAllowed   = "dns_not_allowed"
-	ReasonNoTarget        = "no_target_host"
-	ReasonDomainNotAllow  = "domain_not_allowed"
+	// ReasonUnknownClient 表示来源地址不属于已知实例。
+	ReasonUnknownClient = "unknown_client"
+	// ReasonDNSNotAllowed 表示查询的域名未通过 DNS 白名单。
+	ReasonDNSNotAllowed = "dns_not_allowed"
+	// ReasonNoTarget 表示连接未提供可识别的 TLS SNI 或 HTTP Host。
+	ReasonNoTarget = "no_target_host"
+	// ReasonDomainNotAllow 表示目标域名在请求端口上未被允许。
+	ReasonDomainNotAllow = "domain_not_allowed"
+	// ReasonAddressNotAllow 表示目标 IP 地址在请求端口上未被允许。
 	ReasonAddressNotAllow = "address_not_allowed"
-	ReasonResolveFailed   = "resolve_failed"
+	// ReasonResolveFailed 表示目标域名解析失败或没有返回地址。
+	ReasonResolveFailed = "resolve_failed"
 )
 
 // BlockEvent 是一次被拦截的出站访问（需求文档 §8.6.7"可观测"）。只记录目标，不记录内容。

@@ -2,22 +2,67 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 type fakeManager struct{ calls int }
 
+// ManageModelConnection records whether access checks allowed a Gateway call.
 func (f *fakeManager) ManageModelConnection(context.Context, gateway.ManagementRequest) (gateway.ManagementResult, error) {
 	f.calls++
 	return gateway.ManagementResult{OK: true}, nil
+}
+
+type managementProbeContextStore struct {
+	scopeStore
+	hasDeadline bool
+}
+
+// WithScope simulates a missing probe credential while respecting cancellation.
+func (s *managementProbeContextStore) WithScope(ctx context.Context, _ store.Scope, _ func(*sqlc.Queries) error) error {
+	_, s.hasDeadline = ctx.Deadline()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return pgx.ErrNoRows
+}
+
+func TestModelGatewayManagementProbeCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		strict  bool
+		wantErr error
+	}{
+		{name: "explicit recheck follows cancellation", strict: true, wantErr: context.Canceled},
+		{name: "committed save completes its probe", strict: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			st := &managementProbeContextStore{}
+			s := NewModelGatewayService(st, nil, nil)
+			err := s.probeManagement(ctx, store.Scope{TenantID: "tnt_a"}, "tnt_a", "mgw_1", tc.strict)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("probe error %v, want %v", err, tc.wantErr)
+			}
+			if !st.hasDeadline {
+				t.Fatal("probe has no deadline")
+			}
+		})
+	}
 }
 
 // TestModelGatewayExternalReadAccess 覆盖后端上报读取的服务层前置：只有租户管理员（成员 403、非成员 404，不查库、不调用 Gateway）；

@@ -66,3 +66,13 @@ func TestRewriteAccounts(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
+func TestRewriteAccountsPreservesLongGroupLines(t *testing.T) {
+	members := strings.Repeat("member,", 10000) + "last"
+	input := "large:x:123:" + members + "\r\nagent:x:10001:\r\nog-runtime:x:10002:"
+	want := "large:x:123:" + members + "\nagent:x:200010:\nog-runtime:x:200011:\n"
+	got := string(RewriteAccounts([]byte(input), true, Identity{AgentUID: 200010, RuntimeUID: 200011}))
+	if got != want {
+		t.Fatalf("long group line or following account records were lost: got %d bytes, want %d", len(got), len(want))
+	}
+}

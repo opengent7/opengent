@@ -16,29 +16,45 @@ const GatewayCapabilityTokensIssue = "tokens.issue"
 
 // 外部连接的异步操作（model_gateway_operations）。
 const (
+	// GatewayOperationRotateInferenceKey 标记外部连接的推理 Key 轮换操作。
 	GatewayOperationRotateInferenceKey = "rotate_inference_key"
 
-	GatewayOperationPending   = "pending"
-	GatewayOperationRunning   = "running"
+	// GatewayOperationPending 表示网关异步操作等待执行。
+	GatewayOperationPending = "pending"
+	// GatewayOperationRunning 表示网关异步操作正在执行。
+	GatewayOperationRunning = "running"
+	// GatewayOperationSucceeded 表示网关异步操作已成功结束。
 	GatewayOperationSucceeded = "succeeded"
-	GatewayOperationFailed    = "failed"
+	// GatewayOperationFailed 表示网关异步操作已失败。
+	GatewayOperationFailed = "failed"
 
+	// GatewayOperationPhaseRotating 标记正在轮换推理 Key 的执行阶段。
 	GatewayOperationPhaseRotating = "rotating"
-	GatewayOperationPhaseDone     = "done"
+	// GatewayOperationPhaseDone 标记网关操作已完成的阶段。
+	GatewayOperationPhaseDone = "done"
 )
 
 // 托管对象（model_gateway_managed_refs）的来源与状态。
 const (
+	// ManagedRefAdopted 表示托管对象原先已存在，不属于平台新建对象。
 	ManagedRefAdopted = "adopted"
-	ManagedRefIssued  = "issued"
+	// ManagedRefIssued 表示托管对象由 OpenGent 新建。
+	ManagedRefIssued = "issued"
 
-	ManagedRefCreating       = "creating"
-	ManagedRefActive         = "active"
-	ManagedRefRevoking       = "revoking"
-	ManagedRefRevoked        = "revoked"
-	ManagedRefFailed         = "failed"
+	// ManagedRefCreating 表示托管对象正在创建。
+	ManagedRefCreating = "creating"
+	// ManagedRefActive 表示托管对象已生效。
+	ManagedRefActive = "active"
+	// ManagedRefRevoking 表示托管对象正在撤销。
+	ManagedRefRevoking = "revoking"
+	// ManagedRefRevoked 表示托管对象已撤销。
+	ManagedRefRevoked = "revoked"
+	// ManagedRefFailed 表示托管对象创建失败且已清理。
+	ManagedRefFailed = "failed"
+	// ManagedRefCleanupPending 表示托管对象仍需重试清理。
 	ManagedRefCleanupPending = "cleanup_pending"
-	ManagedRefDetached       = "detached"
+	// ManagedRefDetached 表示托管关系已解除，后续不再删除该对象。
+	ManagedRefDetached = "detached"
 )
 
 // 轮换失败的代码（操作的 error_code）：在管理读取的失败分类（management_forbidden、backend_precondition、upstream_http、timeout…）之外。

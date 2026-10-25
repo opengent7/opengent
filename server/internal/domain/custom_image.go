@@ -19,45 +19,69 @@ import (
 
 // 镜像状态。
 const (
-	CustomImageActive     = "active"
+	// CustomImageActive 表示自定义镜像仍可使用。
+	CustomImageActive = "active"
+	// CustomImageDeprecated 表示自定义镜像已废弃。
 	CustomImageDeprecated = "deprecated"
 )
 
 // 修订的审批状态（第 37 项）：租户公用镜像不需要审批；项目自用镜像的修订由租户管理员审批后才能发布。
 const (
+	// ApprovalNotRequired 表示镜像修订无需审批。
 	ApprovalNotRequired = "not_required"
-	ApprovalPending     = "pending"
-	ApprovalApproved    = "approved"
-	ApprovalRejected    = "rejected"
+	// ApprovalPending 表示镜像修订正在等待审批。
+	ApprovalPending = "pending"
+	// ApprovalApproved 表示镜像修订已经批准。
+	ApprovalApproved = "approved"
+	// ApprovalRejected 表示镜像修订已被拒绝。
+	ApprovalRejected = "rejected"
 )
 
 // 构建状态（plan 4.8）。
 const (
-	BuildQueued     = "queued"
-	BuildPreparing  = "preparing"
-	BuildBuilding   = "building"
-	BuildScanning   = "scanning"
+	// BuildQueued 表示镜像构建等待调度。
+	BuildQueued = "queued"
+	// BuildPreparing 表示构建机正在准备构建环境。
+	BuildPreparing = "preparing"
+	// BuildBuilding 表示镜像构建正在执行。
+	BuildBuilding = "building"
+	// BuildScanning 表示构建产物正在接受安全扫描。
+	BuildScanning = "scanning"
+	// BuildPublishing 表示构建产物正在推送到镜像仓库。
 	BuildPublishing = "publishing"
-	BuildVerifying  = "verifying"
-	BuildSucceeded  = "succeeded"
-	BuildFailed     = "failed"
-	BuildRejected   = "rejected"
-	BuildCancelled  = "cancelled"
-	BuildPruned     = "pruned"
+	// BuildVerifying 表示构建产物正在进行在线验证。
+	BuildVerifying = "verifying"
+	// BuildSucceeded 表示构建产物通过所需检查，可供实例使用。
+	BuildSucceeded = "succeeded"
+	// BuildFailed 表示镜像构建执行失败。
+	BuildFailed = "failed"
+	// BuildRejected 表示构建产物未通过策略检查。
+	BuildRejected = "rejected"
+	// BuildCancelled 表示镜像构建已被取消。
+	BuildCancelled = "cancelled"
+	// BuildPruned 表示构建产物已被清理。
+	BuildPruned = "pruned"
 )
 
 // 构建触发方式。
 const (
-	BuildTriggerManual           = "manual"
-	BuildTriggerRevision         = "revision"
+	// BuildTriggerManual 表示管理员手动触发构建。
+	BuildTriggerManual = "manual"
+	// BuildTriggerRevision 表示新的镜像修订触发构建。
+	BuildTriggerRevision = "revision"
+	// BuildTriggerRuntimePublished 表示 Runtime 发布触发自动构建。
 	BuildTriggerRuntimePublished = "runtime_published"
-	BuildTriggerRuntimeBlocked   = "runtime_blocked"
-	BuildTriggerRescan           = "rescan"
+	// BuildTriggerRuntimeBlocked 表示 Runtime 拉黑触发自动构建。
+	BuildTriggerRuntimeBlocked = "runtime_blocked"
+	// BuildTriggerRescan 表示重新执行安全扫描。
+	BuildTriggerRescan = "rescan"
 )
 
 // 构建架构。v1 只构建 amd64（第 45 项），有 arm64 构建机时再加。
 const (
+	// PlatformAMD64 标记 Linux x86-64 镜像平台。
 	PlatformAMD64 = "linux/amd64"
+	// PlatformARM64 标记 Linux ARM64 镜像平台。
 	PlatformARM64 = "linux/arm64"
 )
 

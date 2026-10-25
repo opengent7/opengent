@@ -16,7 +16,9 @@ import (
 // 沙箱目标的出站方式（M7-6，plan-m7-sandbox-drivers.md 第五节）：tunnel（默认）经实例主动隧道交给 Gateway 判定（D-061）；
 // platform 把出站规则翻译为沙箱平台的原生策略，出站直连互联网。
 const (
-	SandboxEgressModeTunnel   = "tunnel"
+	// SandboxEgressModeTunnel 表示由 OpenGent 隧道出站代理执行规则。
+	SandboxEgressModeTunnel = "tunnel"
+	// SandboxEgressModePlatform 表示由沙箱平台执行可表达的出站规则。
 	SandboxEgressModePlatform = "platform"
 )
 

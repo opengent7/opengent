@@ -20,11 +20,16 @@ import (
 
 // 快照状态（需求文档 §5.3.7；与 snapshots.status 的 CHECK 约束一致）。
 const (
-	SnapshotPending   = "pending"
+	// SnapshotPending 表示快照已登记，等待实例开始上传。
+	SnapshotPending = "pending"
+	// SnapshotUploading 表示实例正在上传快照密文。
 	SnapshotUploading = "uploading"
+	// SnapshotAvailable 表示快照已完成，可以用于恢复。
 	SnapshotAvailable = "available"
-	SnapshotFailed    = "failed"
-	SnapshotDeleting  = "deleting"
+	// SnapshotFailed 表示快照创建失败，可能仍需清理已上传的对象。
+	SnapshotFailed = "failed"
+	// SnapshotDeleting 表示快照正在删除，失败后可以从此状态重试。
+	SnapshotDeleting = "deleting"
 )
 
 // SnapshotObjects 删除快照在对象存储中的密文（*objectstore.Store 满足该接口）。

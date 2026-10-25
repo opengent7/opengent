@@ -1,0 +1,152 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
+)
+
+type instanceErrorRow struct{ err error }
+
+// Scan returns the configured query error without populating row values.
+func (r instanceErrorRow) Scan(...any) error { return r.err }
+
+type instanceErrorDB struct {
+	sqlc.DBTX
+	queryRow func(string) pgx.Row
+}
+
+// QueryRow delegates to the test's query-specific response.
+func (d instanceErrorDB) QueryRow(_ context.Context, query string, _ ...any) pgx.Row {
+	return d.queryRow(query)
+}
+
+type instanceErrorStore struct {
+	Store
+	q *sqlc.Queries
+}
+
+// WithScope runs the callback against the fake queries unless the caller canceled.
+func (s instanceErrorStore) WithScope(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fn(s.q)
+}
+
+func TestWakeFailureQueryErrors(t *testing.T) {
+	queryErr := errors.New("database unavailable")
+	for _, tc := range []struct {
+		name  string
+		state domain.InstanceState
+		err   error
+		want  error
+	}{
+		{name: "database failure", state: domain.StateFailed, err: queryErr, want: queryErr},
+		{name: "cancellation", state: domain.StateFailed, err: context.Canceled, want: context.Canceled},
+		{name: "no operation", state: domain.StateFailed, err: pgx.ErrNoRows},
+		{name: "other operation", state: domain.StateFailed},
+		{name: "running", state: domain.StateRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := sqlc.New(instanceErrorDB{queryRow: func(query string) pgx.Row {
+				if tc.state != domain.StateFailed || !strings.Contains(query, "-- name: GetLatestOperation ") {
+					t.Fatalf("unexpected query: %s", query)
+				}
+				return instanceErrorRow{err: tc.err}
+			}})
+			err := wakeFailure(context.Background(), q, sqlc.AgentInstance{ID: "ins_test", TenantID: "tnt_test", State: string(tc.state)})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("wakeFailure error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestGetOperationAccessQueryErrors(t *testing.T) {
+	queryErr := errors.New("database unavailable")
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "database failure", err: queryErr},
+		{name: "cancellation", err: context.Canceled},
+		{name: "not visible", err: pgx.ErrNoRows},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := sqlc.New(instanceErrorDB{queryRow: func(query string) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetOperation "), strings.Contains(query, "-- name: GetInstanceAnyState "):
+					return instanceErrorRow{}
+				case strings.Contains(query, "-- name: GetProjectMemberRole "):
+					return instanceErrorRow{err: tc.err}
+				default:
+					t.Fatalf("unexpected query: %s", query)
+					return nil
+				}
+			}})
+			svc := InstanceService{store: instanceErrorStore{q: q}}
+			ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_test"})
+			ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_test", Role: authz.Member})
+			_, err := svc.GetOperation(ctx, "op_test")
+			if errors.Is(tc.err, pgx.ErrNoRows) {
+				if errs.From(err).Code != errs.CodeNotFound {
+					t.Fatalf("invisible operation error = %v, want not found", err)
+				}
+			} else if !errors.Is(err, tc.err) {
+				t.Fatalf("GetOperation error = %v, want %v", err, tc.err)
+			}
+		})
+	}
+}
+
+func TestIssueGatewayTicketGrantQueryErrors(t *testing.T) {
+	queryErr := errors.New("database unavailable")
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "database failure", err: queryErr},
+		{name: "cancellation", err: context.Canceled},
+		{name: "no grant", err: pgx.ErrNoRows},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := sqlc.New(instanceErrorDB{queryRow: func(query string) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetInstance "):
+					return instanceErrorRow{}
+				case strings.Contains(query, "-- name: GetProjectMemberRole "):
+					return instanceErrorRow{err: pgx.ErrNoRows}
+				case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
+					return instanceErrorRow{err: tc.err}
+				default:
+					t.Fatalf("unexpected query: %s", query)
+					return nil
+				}
+			}})
+			svc := InstanceService{store: instanceErrorStore{q: q}, clock: clock.Real{}}
+			ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_admin", SessionID: "session_test"})
+			ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_test", Role: authz.TenantAdmin})
+			_, err := svc.IssueGatewayTicket(ctx, "ins_test")
+			if errors.Is(tc.err, pgx.ErrNoRows) {
+				if errs.From(err).Code != errs.CodePermissionDenied {
+					t.Fatalf("missing grant error = %v, want permission denied", err)
+				}
+			} else if !errors.Is(err, tc.err) {
+				t.Fatalf("IssueGatewayTicket error = %v, want %v", err, tc.err)
+			}
+		})
+	}
+}

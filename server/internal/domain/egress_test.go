@@ -255,3 +255,32 @@ func TestModelProviderDelivery(t *testing.T) {
 		t.Error("credential mode validation")
 	}
 }
+
+func TestEgressTargetStatusTemporaryRule(t *testing.T) {
+	now := time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
+	expires := now.Add(time.Hour)
+	rules := []EgressRule{{Domain: "mcp.example.com", Action: "allow", ExpiresAt: &expires}}
+	target := EgressTarget{Domain: "mcp.example.com", Port: 443}
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want string
+	}{
+		{"before expiry", now, EgressAllowed},
+		{"at expiry", expires, EgressMissing},
+		{"after expiry", expires.Add(time.Second), EgressMissing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := EgressTargetStatus(target, rules, tc.at); got != tc.want {
+				t.Errorf("EgressTargetStatus = %s, want %s", got, tc.want)
+			}
+		})
+	}
+	if target.Rule().CoveredBy(rules, now) {
+		t.Fatal("a temporary allow must not authorize a permanent rule")
+	}
+	rules = append(rules, EgressRule{Domain: "mcp.example.com", Action: "deny", ExpiresAt: &expires})
+	if got := EgressTargetStatus(target, rules, now); got != EgressDenied {
+		t.Errorf("temporary deny must take priority, got %s", got)
+	}
+}

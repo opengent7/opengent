@@ -3,6 +3,7 @@ package gateway
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -91,7 +92,7 @@ func (o Options) userWeb() (http.Handler, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read user web index: %w", err)
 	}
 	csp := userWebCSP(inlineScriptHashes(html), instanceSources(o.EnvScheme, o.EnvDomain, o.EnvPort))
 	next := spa(http.Dir(o.WebRoot))

@@ -341,9 +341,12 @@ func utc(t *time.Time) *time.Time {
 
 // dedicated 级别的端点。
 const (
+	// AdminAccountsPath 是按连接分组读取账户摘要的管理员端点。
 	AdminAccountsPath = "/api/v1/admin/accounts"
-	AdminGroupPath    = "/api/v1/admin/groups/" + connector.IDSegment
-	AdminUsagePath    = "/api/v1/admin/usage"
+	// AdminGroupPath 是读取连接分组配置的管理员路径模板。
+	AdminGroupPath = "/api/v1/admin/groups/" + connector.IDSegment
+	// AdminUsagePath 是按连接分组读取用量及对账记录的管理员端点。
+	AdminUsagePath = "/api/v1/admin/usage"
 )
 
 // adminPageSize 是管理员分页读取的页大小（Sub2API 的 ParsePagination 最多 1000）。

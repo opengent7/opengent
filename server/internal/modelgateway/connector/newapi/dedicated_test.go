@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -93,13 +94,13 @@ func TestDedicatedReads(t *testing.T) {
 	results = append(results, u)
 
 	// a self-tier target never reaches the admin endpoints; a common user's PAT and a PAT without the scope are refused
-	if _, err := conn.ListAccounts(ctx, modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierSelf, Credential: modelgateway.Credential{Value: adminPAT}}); err != modelgateway.ErrUnsupported {
+	if _, err := conn.ListAccounts(ctx, modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierSelf, Credential: modelgateway.Credential{Value: adminPAT}}); !errors.Is(err, modelgateway.ErrUnsupported) {
 		t.Fatalf("self target: %v", err)
 	}
 	for _, pat := range []string{commonPAT, noScopePAT} {
 		_, err := conn.ListAccounts(ctx, ded(pat))
 		var me *modelgateway.Error
-		if modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden || !asError(err, &me) || me.StatusCode != http.StatusForbidden {
+		if modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden || !errors.As(err, &me) || me.StatusCode != http.StatusForbidden {
 			t.Errorf("%s: %v", pat, err)
 		}
 	}
@@ -116,12 +117,4 @@ func TestDedicatedReads(t *testing.T) {
 			t.Errorf("%s %s is in the allowlist", e.Method, e.Path)
 		}
 	}
-}
-
-func asError(err error, target **modelgateway.Error) bool {
-	e, ok := err.(*modelgateway.Error)
-	if ok {
-		*target = e
-	}
-	return ok
 }

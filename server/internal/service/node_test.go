@@ -81,6 +81,7 @@ func TestNodeDisconnectedPropagatesCancellation(t *testing.T) {
 	db := &blockingNodeDB{started: make(chan struct{})}
 	svc := &NodeService{store: &blockingNodeStore{db: db}, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		svc.NodeDisconnected(ctx, "nod_test")

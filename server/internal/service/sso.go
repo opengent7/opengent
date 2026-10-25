@@ -38,7 +38,7 @@ const (
 	ssoAuditTTL   = 5 * time.Second
 )
 
-// SSOService 管理租户级 OIDC 配置并实现授权码 + PKCE 登录（需求文档 §6.2、§6.8.3；M1a 任务 A6）。
+// SSOService 管理租户级 SSO 配置，实现 OIDC 与国内身份提供方的登录和首次账号绑定。
 type SSOService struct {
 	store       Store
 	audit       *audit.Recorder
@@ -238,7 +238,7 @@ type SSOTestResult struct {
 	Error                 string
 }
 
-// Test 检查已保存的 Issuer 能否完成 OIDC 发现（租户管理员）。失败原因返回给管理员排查，不视为接口错误。
+// Test 检查 OIDC 发现或国内身份提供方的应用凭据（租户管理员）。连接失败通过结果返回概括说明，不暴露上游响应。
 func (s *SSOService) Test(ctx context.Context) (*SSOTestResult, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -285,9 +285,10 @@ type SSOError struct {
 	cause  error
 }
 
-func (e *SSOError) Error() string {
-	return "sso login failed: " + e.Reason + ": " + fmt.Sprint(e.cause)
-}
+// Error 返回可记录的失败原因；上游错误可能包含令牌、授权码或响应正文，不能拼入错误文本。
+func (e *SSOError) Error() string { return "sso login failed: " + e.Reason }
+
+// Unwrap 保留底层错误供 errors.Is / As 判断，调用方不能直接记录其文本。
 func (e *SSOError) Unwrap() error { return e.cause }
 
 func ssoErr(reason string, cause error) error { return &SSOError{Reason: reason, cause: cause} }

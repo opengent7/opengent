@@ -87,7 +87,7 @@ func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
 	}
 	window, err := domain.ParseMaintenanceWindow(t.MaintenanceWindow)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("tenant %s maintenance window: %w", t.ID, err)
 	}
 	return &TenantView{
 		Tenant: t, Overrides: overrides, Quotas: defaults.Overlay(overrides), Branding: branding, SecurityPolicy: policy, MaintenanceWindow: window,
@@ -98,11 +98,11 @@ func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
 func loadView(ctx context.Context, q *sqlc.Queries, tenantID string) (*TenantView, error) {
 	t, err := q.GetTenant(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load tenant %s: %w", tenantID, err)
 	}
 	plan, err := q.GetPlan(ctx, t.PlanID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load tenant %s plan %s: %w", tenantID, t.PlanID, err)
 	}
 	return newTenantView(t, plan)
 }
@@ -496,11 +496,11 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 	// 初始密码在事务外生成与哈希，避免 Argon2 计算期间持有事务；账号已存在时不使用。
 	password, err := randomPassword()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("generate tenant admin initial password: %w", err)
 	}
 	hash, err := s.hasher.Hash(password)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("hash tenant admin initial password: %w", err)
 	}
 
 	res := &CreateTenantResult{AdminEmail: email}

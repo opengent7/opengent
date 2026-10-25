@@ -64,6 +64,7 @@ type Error struct {
 	cause      error
 }
 
+// Error 只输出错误分类与状态码，避免底层错误中的地址、凭据或正文进入日志。
 func (e *Error) Error() string {
 	if e.StatusCode != 0 {
 		return "model gateway: " + string(e.Class) + " (upstream status " + strconv.Itoa(e.StatusCode) + ")"
@@ -71,6 +72,7 @@ func (e *Error) Error() string {
 	return "model gateway: " + string(e.Class)
 }
 
+// Unwrap 供 errors.Is / As 检查底层原因；调用方不得将该原因直接记录到日志。
 func (e *Error) Unwrap() error { return e.cause }
 
 // NewError 创建错误；cause 可为 nil。

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -110,3 +111,47 @@ func waitGatewayListener(t *testing.T, addrCh <-chan string) string {
 }
 
 var _ slog.Handler = (*gatewayShutdownLogHandler)(nil)
+
+func TestShutdownHTTPClosesActiveRequestsAfterTimeout(t *testing.T) {
+	started := make(chan struct{})
+	finished := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		defer close(finished)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	requestDone := make(chan struct{})
+	go func() {
+		defer close(requestDone)
+		resp, err := srv.Client().Get(srv.URL)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("request did not reach handler")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := shutdownHTTP(ctx, srv.Config); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown error = %v, want deadline exceeded", err)
+	}
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("active request was not canceled after shutdown timed out")
+	}
+	select {
+	case <-requestDone:
+	case <-time.After(time.Second):
+		t.Fatal("client connection remained open after shutdown")
+	}
+}

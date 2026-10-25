@@ -2,7 +2,9 @@ package vercel
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +24,48 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/vercel/verceltest"
 )
+
+func TestSourceLayerFailureRedactsRegistryPasswordBeforeRecording(t *testing.T) {
+	x := setup(t)
+	p := newPrivateRegistry(t)
+	image, _ := p.push(t, "amd64")
+	auth := robotAuth(p)
+	ref, err := name.ParseReference(image, name.Insecure)
+	require.NoError(t, err)
+	img, err := remote.Image(ref, remote.WithAuth(&authn.Basic{Username: auth.Username, Password: auth.Password}))
+	require.NoError(t, err)
+	manifest, err := img.Manifest()
+	require.NoError(t, err)
+	require.NotEmpty(t, manifest.Layers)
+	layerPath := "/blobs/" + manifest.Layers[0].Digest.String()
+	x.d.HTTP.Transport = responseTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == verceltest.Host(p.srv) && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, layerPath) {
+			_, password, _ := r.BasicAuth()
+			raw, marshalErr := json.Marshal(map[string]any{
+				"errors": []map[string]string{{"code": "DENIED", "message": "rejected " + password}},
+			})
+			if marshalErr != nil {
+				return nil, marshalErr
+			}
+			return &http.Response{
+				StatusCode: http.StatusForbidden, Header: http.Header{},
+				Body: io.NopCloser(strings.NewReader(string(raw))),
+			}, nil
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	_, err = x.d.syncImage(context.Background(), x.target, image, auth)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), auth.Password)
+	assert.Contains(t, err.Error(), "[redacted]")
+	x.rec.mu.Lock()
+	defer x.rec.mu.Unlock()
+	require.NotEmpty(t, x.rec.recs)
+	last := x.rec.recs[len(x.rec.recs)-1]
+	assert.Equal(t, "failed", last.Status)
+	assert.NotContains(t, last.Error, auth.Password)
+	assert.Contains(t, last.Error, "[redacted]")
+}
 
 // privateRegistry 是要求 Basic 认证的源仓库（模拟平台仓库：只有机器人凭据能拉取），记录收到的认证用户。
 type privateRegistry struct {

@@ -12,8 +12,10 @@ import (
 
 // 模型供应商类型（需求文档 §6.5）：M1a 支持 Anthropic 兼容接口（Claude Code）与 OpenAI 兼容接口（Codex）。
 const (
+	// ModelProviderAnthropic 标记使用 Anthropic 协议的模型供应商。
 	ModelProviderAnthropic = "anthropic"
-	ModelProviderOpenAI    = "openai"
+	// ModelProviderOpenAI 标记使用 OpenAI 协议的模型供应商。
+	ModelProviderOpenAI = "openai"
 )
 
 // MaxProviderModels 是一个供应商最多登记的模型数。
@@ -27,10 +29,14 @@ type ProviderModel struct {
 
 // 模型供应商规则错误。
 var (
-	ErrInvalidProviderType  = errors.New("type must be anthropic or openai")
-	ErrInvalidBaseURL       = errors.New("base_url must be an absolute http(s) URL without query or fragment")
+	// ErrInvalidProviderType 表示模型供应商协议类型不受支持。
+	ErrInvalidProviderType = errors.New("type must be anthropic or openai")
+	// ErrInvalidBaseURL 表示供应商基地址不是无查询参数与片段的绝对 HTTP(S) URL。
+	ErrInvalidBaseURL = errors.New("base_url must be an absolute http(s) URL without query or fragment")
+	// ErrInvalidProviderModel 表示供应商模型列表不合法。
 	ErrInvalidProviderModel = errors.New("invalid model list")
-	ErrInvalidAPIKey        = errors.New("api_key must be 1-4096 printable characters")
+	// ErrInvalidAPIKey 表示供应商 API Key 的长度或字符集不合法。
+	ErrInvalidAPIKey = errors.New("api_key must be 1-4096 printable characters")
 )
 
 // ValidateModelProviderType 校验供应商类型。

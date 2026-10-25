@@ -12,11 +12,13 @@ import (
 // 端口预览（需求文档 §7.2，M6 P）：Gateway 连接转发端口时以 ALPN 声明预览，并在 SNI 中给出端口，Runtime Agent
 // 把这条连接转到沙箱内的 127.0.0.1:<端口>。旧版 Runtime Agent 不协商这个 ALPN，Gateway 据此拒绝，不会误连到 T3。
 const (
+	// PreviewALPN 用于区分端口预览连接与普通 Runtime 转发连接。
 	PreviewALPN         = "opengent-preview"
 	previewServerPrefix = "port-"
 	previewServerSuffix = ".preview.opengent"
-	// MinPreviewPort / MaxPreviewPort 是允许预览的端口范围（不含特权端口）。
+	// MinPreviewPort 是允许预览的最小端口，排除特权端口。
 	MinPreviewPort = 1024
+	// MaxPreviewPort 是允许预览的最大 TCP 端口。
 	MaxPreviewPort = 65535
 )
 

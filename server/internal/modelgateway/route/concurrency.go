@@ -13,9 +13,10 @@ import (
 	"time"
 )
 
-// MaxLimit 是同时请求数与每分钟请求数上限的最大取值（上游 provider.MaxLimit / MaxRPMLimit）。
 const (
-	MaxLimit    = 1000
+	// MaxLimit 是每个账户同时请求数上限的最大取值。
+	MaxLimit = 1000
+	// MaxRPMLimit 是每个账户每分钟请求数上限的最大取值。
 	MaxRPMLimit = 10000
 )
 
@@ -26,9 +27,10 @@ const (
 // away from that account (ErrQueueFull / ErrQueueWait): the next candidate is tried, and the account rests
 // nobody.
 
-// ErrQueueFull 与 ErrQueueWait 表示账户的同时请求数已满且排队已满，或排队等待已到上限。
 var (
+	// ErrQueueFull 表示账户的同时请求数与排队人数均已达到上限。
 	ErrQueueFull = errors.New("model gateway: account queue full")
+	// ErrQueueWait 表示等待账户并发空位已达到排队时限。
 	ErrQueueWait = errors.New("model gateway: account queue wait exceeded")
 )
 

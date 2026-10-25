@@ -19,13 +19,15 @@ import (
 
 // RuntimeLogReader 经 Runtime Agent 读取运行中实例的系统日志缓冲（*lifecycle.Controller 满足）。
 type RuntimeLogReader interface {
+	// RuntimeLogs 返回最多 tail 行系统日志，不包含会话正文。
 	RuntimeLogs(ctx context.Context, inst sqlc.AgentInstance, tail int) (runtimeagent.LogTail, error)
 }
 
-// 实例日志读取的行数（与接口说明一致）。
 const (
+	// DefaultInstanceLogTail 是未指定 tail 时读取的系统日志行数。
 	DefaultInstanceLogTail = 200
-	MaxInstanceLogTail     = 1000
+	// MaxInstanceLogTail 限制单次日志响应的行数。
+	MaxInstanceLogTail = 1000
 )
 
 // InstanceLogs 是实例最近的系统日志。

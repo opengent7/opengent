@@ -2,6 +2,7 @@ package opengent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,8 +11,10 @@ import (
 
 // WaitOptions 是 WaitForOperation 的参数；零值表示默认（每秒轮询，最长 10 分钟）。
 type WaitOptions struct {
+	// Interval 是轮询间隔，非正数取 1 秒。
 	Interval time.Duration
-	Timeout  time.Duration
+	// Timeout 是整个等待过程的时限，非正数取 10 分钟。
+	Timeout time.Duration
 }
 
 // WaitForOperation 轮询异步操作直到完成：成功返回操作；失败返回 *OperationError；超时或 ctx 取消返回对应错误。
@@ -32,6 +35,9 @@ func (c *Client) WaitForOperation(ctx context.Context, operationID string, o Wai
 				return nil, fmt.Errorf("opengent: waiting for operation %s: %w", operationID, ctx.Err())
 			}
 			return nil, err
+		}
+		if op == nil {
+			return nil, errors.New("opengent: operation response is missing a json body")
 		}
 		switch op.Status {
 		case "succeeded":

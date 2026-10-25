@@ -19,8 +19,10 @@ import (
 
 // 用量计量的保留期与汇总参数（需求文档 §6.9）。
 const (
-	UsageEventRetention  = 30 * 24 * time.Hour
-	UsageRecordRetention = 395 * 24 * time.Hour // 13 个月
+	// UsageEventRetention 是原始用量事件的保留期，供汇总任务补算晚到数据。
+	UsageEventRetention = 30 * 24 * time.Hour
+	// UsageRecordRetention 是小时汇总记录的保留期，按 395 天近似 13 个月。
+	UsageRecordRetention = 395 * 24 * time.Hour
 	// usageRecompute 是每次汇总时重新计算的最近完整小时数：覆盖晚到的卷用量样本与刚结束的运行区间。
 	usageRecompute = 2
 	// usageMaxBackfill 是一次汇总最多补算的小时数（控制面长时间停机后分多次补齐）。

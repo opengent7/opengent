@@ -19,6 +19,7 @@ import (
 
 // TokenVerifier 校验平台 Access Token 的签名与有效期（*auth.TokenSigner 满足）。
 type TokenVerifier interface {
+	// Verify 校验签名与有效期，成功时返回非 nil 的平台声明。
 	Verify(token string) (*auth.Claims, error)
 }
 
@@ -34,6 +35,7 @@ type InstanceAccessService struct {
 
 // Waker 唤醒休眠的实例（*InstanceService 满足）。返回 INSTANCE_WAKING 或 INSTANCE_WAKE_FAILED。
 type Waker interface {
+	// WakeForAccess 在调用方完成访问授权后触发唤醒，以错误码告知客户端重试或失败。
 	WakeForAccess(ctx context.Context, tenantID, instanceID, userID string) error
 }
 

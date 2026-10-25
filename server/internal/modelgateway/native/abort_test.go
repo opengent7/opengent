@@ -204,3 +204,75 @@ func TestCopyFlushDelivered(t *testing.T) {
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, context.Canceled }
+
+// failingFlushClient buffers writes successfully but reports a connection failure at flush time.
+type failingFlushClient struct {
+	*httptest.ResponseRecorder
+	err error
+}
+
+func (c *failingFlushClient) FlushError() error { return c.err }
+
+func TestCopyFlushStopsOnFlushFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "successful flush"},
+		{name: "unsupported flush", err: http.ErrNotSupported},
+		{name: "connection failure", err: errClientGone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := strings.NewReader(strings.Repeat("x", 2*copyChunk))
+			w := &failingFlushClient{ResponseRecorder: httptest.NewRecorder(), err: tc.err}
+			delivered, err := copyFlush(context.Background(), w, r, func() bool { return true })
+			if errors.Is(tc.err, errClientGone) {
+				if !errors.Is(err, errClientGone) || delivered || r.Len() != copyChunk {
+					t.Fatalf("flush failure: delivered=%v, unread=%d, error=%v", delivered, r.Len(), err)
+				}
+				return
+			}
+			if err != nil || !delivered || r.Len() != 0 {
+				t.Fatalf("accepted flush: delivered=%v, unread=%d, error=%v", delivered, r.Len(), err)
+			}
+		})
+	}
+}
+
+type failedReplyClient struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (c *failedReplyClient) Write([]byte) (int, error) {
+	if c.cancel != nil {
+		c.cancel()
+	}
+	return 0, errors.New("SECRET_CLIENT_WRITE_ERROR")
+}
+
+func TestTranslatedNonStreamingWriteFailure(t *testing.T) {
+	for _, canceled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("canceled=%v", canceled), func(t *testing.T) {
+			srv := heldUpstream(t, responsesSSE, false)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			w := &failedReplyClient{ResponseRecorder: httptest.NewRecorder()}
+			want := modelgateway.ErrorUpstreamStream
+			if canceled {
+				w.cancel = cancel
+				want = modelgateway.ErrorClientAborted
+			}
+			var logs bytes.Buffer
+			res, err := call(ctx, t, newPlugin(&logs), modelgateway.CallRequest{
+				Upstream: upstream(t, srv, wire.Responses, ""),
+				Protocol: wire.Chat, Path: translate.Path(wire.Chat),
+				Body: []byte(`{"model":"test","messages":[{"role":"user","content":"test"}]}`),
+			}, w)
+			if modelgateway.Classify(err) != want || !res.Wrote || !res.Complete || res.Usage.Output != 7 {
+				t.Fatalf("result=%+v, error=%v; want class=%s with complete upstream usage", res, err, want)
+			}
+			assertNoLeak(t, logs.String(), res, err)
+		})
+	}
+}

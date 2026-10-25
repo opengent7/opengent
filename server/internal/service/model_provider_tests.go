@@ -101,7 +101,8 @@ func recordTest(ctx context.Context, q *sqlc.Queries, tenantID, id string, res g
 }
 
 // SweepModelProviderTests 自动测试到期的供应商（River 周期任务）：只挑选开启了 model_provider_auto_test 的有效租户，从未测试或
-// 上次测试早于间隔的供应商。没有配置 Gateway 时什么也不做。单个供应商失败只记录日志；自动测试不写审计。
+// 上次测试早于间隔的供应商。没有配置 Gateway 时什么也不做。Gateway 不可达时结束本轮，保存结果失败时继续测试下一个供应商；
+// 这些失败只记录日志，调用方取消则返回取消错误。自动测试不写审计。
 func (s *ModelProviderService) SweepModelProviderTests(ctx context.Context, now time.Time) error {
 	if s.tester == nil {
 		return nil
@@ -121,6 +122,9 @@ func (s *ModelProviderService) SweepModelProviderTests(ctx context.Context, now 
 			return ctx.Err()
 		}
 		res, err := s.tester.TestModelProvider(ctx, d.TenantID, d.ID)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		switch {
 		case errors.Is(err, gateway.ErrModelProviderNotFound):
 			continue // 刚被删除
@@ -132,6 +136,9 @@ func (s *ModelProviderService) SweepModelProviderTests(ctx context.Context, now 
 		if err := s.store.WithScope(ctx, store.Scope{TenantID: d.TenantID}, func(q *sqlc.Queries) error {
 			return recordTest(ctx, q, d.TenantID, d.ID, res, true)
 		}); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			s.log().WarnContext(ctx, "model provider auto test: record result", "tenant_id", d.TenantID, "provider_id", d.ID, "error", err)
 			continue
 		}

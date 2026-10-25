@@ -24,10 +24,14 @@ import (
 
 // 每个实例的结果。
 const (
-	EgressReapplyApplied     = "applied"
-	EgressReapplyNotRunning  = "not_running"
+	// EgressReapplyApplied 表示已将当前出站规则下发到实例。
+	EgressReapplyApplied = "applied"
+	// EgressReapplyNotRunning 表示沙箱尚未运行，需要运行后再次下发。
+	EgressReapplyNotRunning = "not_running"
+	// EgressReapplyUnsupported 表示驱动不支持原地更新，实例需要重建。
 	EgressReapplyUnsupported = "unsupported"
-	EgressReapplyFailed      = "failed"
+	// EgressReapplyFailed 表示下发失败，具体原因保存在结果的 Message 中。
+	EgressReapplyFailed = "failed"
 )
 
 // egressReapplyConcurrency / egressReapplyTimeout 是同时处理的实例数与单个实例的上限（每个实例几次平台调用）。
@@ -55,7 +59,7 @@ type EgressReapplyView struct {
 	Results   []EgressReapplyResult
 }
 
-// reapplyCounts 汇总各结果的实例数（审计参数）。
+// counts 汇总各结果的实例数（审计参数）。
 func (v EgressReapplyView) counts() map[string]int {
 	out := map[string]int{EgressReapplyApplied: 0, EgressReapplyNotRunning: 0, EgressReapplyUnsupported: 0, EgressReapplyFailed: 0}
 	for _, r := range v.Results {

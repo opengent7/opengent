@@ -1,7 +1,6 @@
 package nodeagent
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -189,6 +187,7 @@ type buildFailure struct {
 	phase, code, message string
 }
 
+// Error 返回构建阶段的失败代码与诊断信息。
 func (f *buildFailure) Error() string { return f.code + ": " + f.message }
 
 func fail(phase, code, format string, args ...any) error {
@@ -197,7 +196,8 @@ func fail(phase, code, format string, args ...any) error {
 
 func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 	r := a.builds
-	log := newBuildLog(a, m.GetBuildId(), m.GetTenantId(), m.GetLogLimitBytes(), []string{m.GetPushToken(), m.GetBaseAuth().GetToken(), m.GetRescanAuth().GetToken(), m.GetScan().GetDbAuth().GetToken()})
+	secrets := []string{m.GetPushToken(), m.GetBaseAuth().GetToken(), m.GetRescanAuth().GetToken(), m.GetScan().GetDbAuth().GetToken()}
+	log := newBuildLog(a, m.GetBuildId(), m.GetTenantId(), m.GetLogLimitBytes(), secrets)
 	dir := filepath.Join(r.opts.WorkDir, "builds", m.GetBuildId())
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
@@ -223,10 +223,12 @@ func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 			_, _ = fmt.Fprintf(log, "\n[opengent] %s: %s\n", f.code, f.message)
 		default:
 			st = &tunnelv1.ImageBuildStatus{Phase: domain.BuildFailed, ErrorCode: domain.BuildErrFailed, Message: "internal error on the build machine"}
-			a.logger.Warn("image build failed", "build_id", m.GetBuildId(), "error", err)
+			a.logger.Warn("image build failed", "build_id", m.GetBuildId(), "error", redact(err.Error(), secrets...))
 		}
 	}
 	log.Close()
+	// 状态消息不经过日志分块器，上游错误中的凭据必须在此单独掩码。
+	st.Message = redact(st.Message, secrets...)
 	st.BuildId, st.TenantId = m.GetBuildId(), m.GetTenantId()
 	a.sendBuildStatus(st)
 }
@@ -684,121 +686,30 @@ func mergeBuildEgress(p *tunnelv1.EgressPolicy, builds map[string]buildEgressEnt
 
 // ---------- 日志 ----------
 
-// buildLogFlushInterval 是日志分块的发送间隔。
-const buildLogFlushInterval = time.Second
-
-// buildLog 把构建输出按行切成 ≤ 64 KiB 的分块，掩码后经隧道上报；超过上限时截断。并发安全。
+// buildLog 复用受信构建步骤的日志分块与掩码规则，避免节点和 Operator 的凭据保护出现差异。
 type buildLog struct {
-	a                 *Agent
-	buildID, tenantID string
-	limit             int64
-	secrets           []string
-
-	mu        sync.Mutex
-	buf       []byte
-	seq       int32
-	sent      int64
-	truncated bool
-	closed    bool
-	stop      chan struct{}
-	done      chan struct{}
+	chunker *imagebuild.LogChunker
 }
 
 func newBuildLog(a *Agent, buildID, tenantID string, limit int64, secrets []string) *buildLog {
-	if limit <= 0 {
-		limit = 10 << 20
-	}
-	l := &buildLog{a: a, buildID: buildID, tenantID: tenantID, limit: limit, stop: make(chan struct{}), done: make(chan struct{})}
-	for _, s := range secrets {
-		if len(s) >= 8 {
-			l.secrets = append(l.secrets, s)
-		}
-	}
-	go func() {
-		defer close(l.done)
-		t := time.NewTicker(buildLogFlushInterval)
-		defer t.Stop()
-		for {
-			select {
-			case <-l.stop:
-				return
-			case <-t.C:
-				l.flush(false)
-			}
-		}
-	}()
-	return l
+	return &buildLog{chunker: imagebuild.NewLogChunker(buildID, tenantID, limit, secrets,
+		func(log *tunnelv1.ImageBuildLog) {
+			a.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildLog{ImageBuildLog: log}})
+		})}
 }
 
 // Write 缓冲输出；缓冲超过一个分块时立即发送完整的行。
-func (l *buildLog) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	if !l.closed && !l.truncated {
-		l.buf = append(l.buf, p...)
-	}
-	full := len(l.buf) >= domain.MaxBuildLogChunk
-	l.mu.Unlock()
-	if full {
-		l.flush(false)
-	}
-	return len(p), nil
-}
+func (l *buildLog) Write(p []byte) (int, error) { return l.chunker.Write(p) }
 
 // Close 发送剩余的输出并停止。
-func (l *buildLog) Close() {
-	close(l.stop)
-	<-l.done
-	l.flush(true)
-	l.mu.Lock()
-	l.closed = true
-	l.mu.Unlock()
-}
-
-// flush 发送缓冲中的完整行（final 时全部发送）。
-func (l *buildLog) flush(final bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for len(l.buf) > 0 && !l.truncated {
-		n := len(l.buf)
-		if n > domain.MaxBuildLogChunk-1024 {
-			n = domain.MaxBuildLogChunk - 1024 // 留出掩码替换的余量
-		}
-		if !final || n < len(l.buf) {
-			if i := bytes.LastIndexByte(l.buf[:n], '\n'); i >= 0 {
-				n = i + 1
-			} else if n < domain.MaxBuildLogChunk-1024 && !final {
-				return // 等待行结束
-			}
-		}
-		for k := n; k > 0 && k < len(l.buf); k-- {
-			if utf8.RuneStart(l.buf[k]) {
-				n = k
-				break
-			}
-		}
-		chunk := []byte(redact(string(l.buf[:n]), l.secrets...))
-		l.buf = l.buf[n:]
-		trunc := false
-		if l.sent+int64(len(chunk)) > l.limit {
-			chunk = chunk[:max(l.limit-l.sent, 0)]
-			for len(chunk) > 0 && !utf8.Valid(chunk) {
-				chunk = chunk[:len(chunk)-1]
-			}
-			trunc, l.truncated, l.buf = true, true, nil
-		}
-		l.sent += int64(len(chunk))
-		l.a.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildLog{ImageBuildLog: &tunnelv1.ImageBuildLog{
-			BuildId: l.buildID, TenantId: l.tenantID, Seq: l.seq, Data: chunk, Truncated: trunc,
-		}}})
-		l.seq++
-	}
-}
+func (l *buildLog) Close() { l.chunker.Close() }
 
 func (a *Agent) sendBuildStatus(st *tunnelv1.ImageBuildStatus) {
 	a.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildStatus{ImageBuildStatus: st}})
 }
 
-// sendReliable 发送构建消息，隧道短暂中断时重试（最多约 30 秒）；仍未送达的结果由控制面按构建机失联处理。
+// sendReliable 发送构建消息，隧道短暂中断时最多尝试 10 次，每次限时 10 秒、间隔 3 秒；
+// 仍未送达的结果由控制面按构建机失联处理。
 func (a *Agent) sendReliable(msg *tunnelv1.AgentMessage) {
 	a.mu.Lock()
 	s := a.sender

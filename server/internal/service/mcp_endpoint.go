@@ -23,8 +23,9 @@ import (
 // 与断言兑换端点；所有者经 :mcp-connection 拿到 MCP 连接断言，在 Gateway 后兑换为 T3 的 mcp-client 会话。
 const (
 	envMCPEndpoint = "T3CODE_MCP_ENDPOINT"
-	// MCPPath 是 T3 的 MCP 端点；MCPExchangePath 是 T3 平台模式下兑换 MCP 连接断言的端点。
-	MCPPath         = "/mcp"
+	// MCPPath 是 T3 的 MCP 端点。
+	MCPPath = "/mcp"
+	// MCPExchangePath 是 T3 平台模式下兑换 MCP 连接断言的端点。
 	MCPExchangePath = "/api/opengent/mcp-client-session"
 	// mcpLabelMax 是会话显示名的最大长度（字符）。
 	mcpLabelMax = 64
@@ -121,7 +122,7 @@ func (s *MCPEndpointService) Env(ctx context.Context, inst sqlc.AgentInstance) (
 	return map[string]string{envMCPEndpoint: "1"}, nil
 }
 
-// TenantAllowsMCP 报告租户是否开启了 MCP 端点（Gateway 调用，平台作用域）。
+// TenantAllowsMCP 报告租户是否开启了 MCP 端点（Gateway 调用，在指定租户作用域内查询）。
 func (s *MCPEndpointService) TenantAllowsMCP(ctx context.Context, tenantID string) (bool, error) {
 	var on bool
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {

@@ -901,6 +901,39 @@ func TestAnthropicToolSchemaRoot(t *testing.T) {
 	}
 }
 
+func TestAnthropicToolSchemaInvalidRequired(t *testing.T) {
+	for _, union := range []string{"anyOf", "oneOf"} {
+		for _, invalid := range []string{`{}`, `[]`} {
+			t.Run(union+invalid, func(t *testing.T) {
+				body := `{"model":"m","messages":[],"tools":[{"type":"function","function":{"name":"tool","parameters":{"` + union + `":[` +
+					`{"type":"object","properties":{"name":{"type":"string"}},"required":["name",` + invalid + `]},` +
+					`{"type":"object","properties":{"name":{"type":"string"}},"required":["name",` + invalid + `]}]}}}]}`
+				r, err := ParseRequest(wire.Chat, []byte(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				encoded, err := BuildRequest(wire.Anthropic, r, "claude-opus-5-5", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out struct {
+					Tools []struct {
+						InputSchema struct {
+							Required []string `json:"required"`
+						} `json:"input_schema"`
+					} `json:"tools"`
+				}
+				if err := json.Unmarshal(encoded, &out); err != nil {
+					t.Fatal(err)
+				}
+				if len(out.Tools) != 1 || len(out.Tools[0].InputSchema.Required) != 1 || out.Tools[0].InputSchema.Required[0] != "name" {
+					t.Fatalf("required properties = %+v", out.Tools)
+				}
+			})
+		}
+	}
+}
+
 // ---- stop_context_test.go ----
 
 // Claude 4.5 and later stop with model_context_window_exceeded when the

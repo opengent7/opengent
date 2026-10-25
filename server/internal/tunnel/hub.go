@@ -63,6 +63,7 @@ type InstanceHandler interface {
 	InstanceConnected(ctx context.Context, instanceID, serial string) error
 	// InstanceMessage 处理心跳与状态；返回 ErrNodeRemoved 时结束会话（例如实例已删除）。
 	InstanceMessage(ctx context.Context, instanceID string, msg *tunnelv1.AgentMessage) error
+	// InstanceDisconnected 在实例控制通道结束时更新离线状态。
 	InstanceDisconnected(ctx context.Context, instanceID string)
 	// InstanceCertificateRenewed 在续期证书签发前调用：oldSerial 必须仍是实例的当前证书，成功后以 newSerial 取代。
 	InstanceCertificateRenewed(ctx context.Context, instanceID, oldSerial, newSerial string) error
@@ -103,9 +104,13 @@ type HubConfig struct {
 
 // OwnerStore 是隧道归属表的存储（*cache.Redis 与 *cache.Memory 满足该接口）。
 type OwnerStore interface {
+	// Get 查询当前归属；不存在时返回 false。
 	Get(ctx context.Context, key string) (string, bool, error)
+	// Set 覆盖归属并设置有效期，使节点重连后可切换到新副本。
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
+	// CompareAndExpire 仅在归属未变时续期，避免旧会话覆盖新会话。
 	CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+	// CompareAndDelete 仅删除仍属于指定副本的记录。
 	CompareAndDelete(ctx context.Context, key, value string) (bool, error)
 }
 
@@ -137,6 +142,7 @@ type session struct {
 type pendingStream struct {
 	nodeID string
 	ready  chan openResult
+	done   chan struct{} // 建立请求结束后关闭；已交付的连接不受影响。
 }
 
 type openResult struct {
@@ -211,11 +217,12 @@ func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port ui
 		return nil, fmt.Errorf("%w: instance tunnel %s cannot open a stream to %s", ErrNotPermitted, nodeID, instanceID)
 	}
 	id := newStreamID()
-	p := &pendingStream{nodeID: nodeID, ready: make(chan openResult, 1)}
+	p := &pendingStream{nodeID: nodeID, ready: make(chan openResult), done: make(chan struct{})}
 	h.mu.Lock()
 	h.pending[id] = p
 	h.mu.Unlock()
 	defer func() {
+		close(p.done)
 		h.mu.Lock()
 		delete(h.pending, id)
 		h.mu.Unlock()
@@ -467,13 +474,21 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 		return status.Error(codes.NotFound, "unknown stream")
 	}
 	if e := first.GetError(); e != "" {
-		p.ready <- openResult{err: fmt.Errorf("node %s could not open stream: %s", nodeID, e)}
+		select {
+		case p.ready <- openResult{err: fmt.Errorf("node %s could not open stream: %s", nodeID, e)}:
+		case <-p.done:
+		}
 		return nil
 	}
 	// 中止 = 让处理函数返回：gRPC 随即结束服务端流，阻塞中的 Send / Recv 立即出错。
 	done := make(chan struct{})
 	conn := tunnelstream.NewConn(first.GetStreamId(), stream, func() { close(done) }, nil)
-	p.ready <- openResult{conn: conn}
+	// 交付必须与调用方接收同步：请求取消时，不能把连接留在无人接收的队列里。
+	select {
+	case p.ready <- openResult{conn: conn}:
+	case <-p.done:
+		return nil
+	}
 	// 服务端流在处理函数返回时结束，因此保持到调用方关闭连接或节点断开。
 	select {
 	case <-done:
