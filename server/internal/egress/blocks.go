@@ -68,7 +68,10 @@ func (c *BlockBatcher) Add(l BlockLine) {
 	if l.Msg != blockedMessage || l.InstanceID == "" {
 		return
 	}
-	k := blockKey{l.InstanceID, l.TenantID, l.Host, l.Addr, l.Reason, l.Port}
+	k := blockKey{
+		instance: l.InstanceID, tenant: l.TenantID, host: l.Host,
+		addr: l.Addr, reason: l.Reason, port: l.Port,
+	}
 	at := l.Time.Unix()
 	c.mu.Lock()
 	defer c.mu.Unlock()

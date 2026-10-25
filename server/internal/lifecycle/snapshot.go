@@ -48,8 +48,10 @@ const (
 
 // 快照与恢复失败的原因码。
 const (
+	// ReasonSnapshotFailed 表示快照未能完成，不能把它用于恢复。
 	ReasonSnapshotFailed = "SNAPSHOT_FAILED"
-	ReasonRestoreFailed  = "RESTORE_FAILED"
+	// ReasonRestoreFailed 表示数据恢复未能完成，实例不能继续启动。
+	ReasonRestoreFailed = "RESTORE_FAILED"
 )
 
 // snapshotTimeout 是等待实例完成一次快照或恢复的上限：Runtime Agent 的任务上限加上往返余量。

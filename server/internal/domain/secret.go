@@ -9,9 +9,12 @@ import (
 
 // 密钥作用域与类型（需求文档 §6.5；M1b G4，D-032）。
 const (
-	SecretScopeTenant  = "tenant"
+	// SecretScopeTenant 标记租户共享密钥。
+	SecretScopeTenant = "tenant"
+	// SecretScopeProject 标记项目作用域的密钥。
 	SecretScopeProject = "project"
-	SecretScopeUser    = "user"
+	// SecretScopeUser 标记成员私有密钥。
+	SecretScopeUser = "user"
 
 	// SecretTypeEnv 注入为环境变量（同时写入密钥文件）。
 	SecretTypeEnv = "env"
@@ -140,6 +143,7 @@ func fieldErr(field, msg string) error {
 // SecretFieldError 是某个字段的校验错误。
 type SecretFieldError struct{ Field, Msg string }
 
+// Error 描述不合法的密钥配置字段，不包含密钥值。
 func (e *SecretFieldError) Error() string { return e.Field + " " + e.Msg }
 
 // Unwrap 使 errors.Is(err, ErrInvalidSecret) 成立。

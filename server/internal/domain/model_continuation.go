@@ -15,6 +15,7 @@ const (
 	DefaultContinuationTTL = 7 * 24 * time.Hour
 	// MinContinuationTTL / MaxContinuationTTL 是配置 model_gateway.continuation_ttl 的取值范围；上限是上游保存回复的期限。
 	MinContinuationTTL = time.Hour
+	// MaxContinuationTTL 是跨进程模型会话续接绑定允许保留的最长期限。
 	MaxContinuationTTL = 30 * 24 * time.Hour
 	// MaxResponseIDLen 是响应 ID（previous_response_id 与登记绑定的回复 ID）的长度上限，只防滥用：绑定只保存哈希，长度不影响
 	// 存储。中继的 Responses ID 可以很长（实测 425 字符，内含编码的路由信息），上限留足余量；更长的 previous_response_id 按

@@ -9,23 +9,33 @@ import (
 
 // 受控访问（Break-glass，需求文档 §3.2、§7.3）的审批方式。
 const (
-	BreakGlassNotify        = "notify"
+	// BreakGlassNotify 表示紧急访问只通知所有者，无需等待其批准。
+	BreakGlassNotify = "notify"
+	// BreakGlassOwnerApproval 表示紧急访问需所有者批准后才能生效。
 	BreakGlassOwnerApproval = "owner_approval"
 )
 
 // 受控访问授权的状态。
 const (
+	// BreakGlassPending 表示紧急访问等待所有者审批。
 	BreakGlassPending = "pending"
-	BreakGlassActive  = "active"
-	BreakGlassDenied  = "denied"
+	// BreakGlassActive 表示紧急访问授权已生效。
+	BreakGlassActive = "active"
+	// BreakGlassDenied 表示所有者拒绝了紧急访问请求。
+	BreakGlassDenied = "denied"
+	// BreakGlassExpired 表示紧急访问授权已到期。
 	BreakGlassExpired = "expired"
+	// BreakGlassRevoked 表示紧急访问授权已被撤销。
 	BreakGlassRevoked = "revoked"
 )
 
 // 受控访问的取值范围。
 const (
-	BreakGlassMinMinutes     = 15
-	BreakGlassMaxMinutes     = 240
+	// BreakGlassMinMinutes 是紧急访问授权的最短分钟数。
+	BreakGlassMinMinutes = 15
+	// BreakGlassMaxMinutes 是紧急访问授权的最长分钟数。
+	BreakGlassMaxMinutes = 240
+	// BreakGlassDefaultMinutes 是未指定时采用的紧急访问分钟数。
 	BreakGlassDefaultMinutes = 60
 	// BreakGlassApprovalTimeout 是等待所有者审批的时长，超时自动拒绝。
 	BreakGlassApprovalTimeout = 30 * time.Minute
@@ -41,9 +51,12 @@ func BreakGlassScopes(includeFilesystem bool) []string {
 
 // 受控访问申请的校验错误。
 var (
+	// ErrInvalidBreakGlassApproval 表示紧急访问审批模式不受支持。
 	ErrInvalidBreakGlassApproval = errors.New("break_glass_approval must be notify or owner_approval")
-	ErrBreakGlassReason          = errors.New("reason must be 10-500 characters")
-	ErrBreakGlassDuration        = errors.New("duration_minutes must be between 15 and 240")
+	// ErrBreakGlassReason 表示紧急访问理由不满足字符数限制。
+	ErrBreakGlassReason = errors.New("reason must be 10-500 characters")
+	// ErrBreakGlassDuration 表示紧急访问分钟数超出允许范围。
+	ErrBreakGlassDuration = errors.New("duration_minutes must be between 15 and 240")
 )
 
 // BreakGlassRequest 是受控访问申请。
@@ -80,19 +93,25 @@ func BreakGlassStart(mode string, minutes int, now time.Time) (status string, de
 
 // 授权的类型：受控访问（管理员）与只读分享（所有者，M6 S1）。
 const (
+	// GrantKindBreakGlass 标记紧急访问产生的实例授权。
 	GrantKindBreakGlass = "break_glass"
-	GrantKindShare      = "share"
+	// GrantKindShare 标记所有者分享产生的实例授权。
+	GrantKindShare = "share"
 )
 
 // 只读分享的取值范围。
 const (
-	ShareMaxMinutes     = 7 * 24 * 60
+	// ShareMaxMinutes 是实例分享授权的最长分钟数。
+	ShareMaxMinutes = 7 * 24 * 60
+	// ShareDefaultMinutes 是未指定时采用的分享授权分钟数。
 	ShareDefaultMinutes = 24 * 60
 )
 
 // 只读分享的校验错误。
 var (
-	ErrShareNote     = errors.New("note must be at most 500 characters")
+	// ErrShareNote 表示分享备注超过字符数上限。
+	ErrShareNote = errors.New("note must be at most 500 characters")
+	// ErrShareDuration 表示分享授权分钟数超出允许范围。
 	ErrShareDuration = errors.New("duration_minutes must be between 15 and 10080")
 )
 

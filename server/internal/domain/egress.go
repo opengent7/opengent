@@ -17,15 +17,21 @@ import (
 
 // 出站规则的校验错误（需求文档 §8.6.7）。
 var (
+	// ErrEgressRuleInvalid 表示出站规则的字段或组合不合法。
 	ErrEgressRuleInvalid = errors.New("invalid egress rule")
-	ErrEgressMetadata    = errors.New("cloud metadata addresses can never be allowed")
+	// ErrEgressMetadata 表示规则试图放行禁止访问的云元数据地址。
+	ErrEgressMetadata = errors.New("cloud metadata addresses can never be allowed")
 )
 
 // 出站规则字段上限（与 openapi EgressRuleInput、EgressRuleRequestInput、EgressRuleApproval 一致；按字符计）。
 const (
-	MaxEgressRuleDomainLength      = 253
-	MaxEgressRuleCIDRLength        = 64
-	MaxEgressRulePorts             = 32
+	// MaxEgressRuleDomainLength 是出站域名规则的字符数上限。
+	MaxEgressRuleDomainLength = 253
+	// MaxEgressRuleCIDRLength 是出站 CIDR 字符串的字符数上限。
+	MaxEgressRuleCIDRLength = 64
+	// MaxEgressRulePorts 是单条出站规则允许指定的端口数上限。
+	MaxEgressRulePorts = 32
+	// MaxEgressRuleDescriptionLength 是出站规则说明的字符数上限。
 	MaxEgressRuleDescriptionLength = 500
 )
 
@@ -35,6 +41,7 @@ type EgressFieldError struct {
 	Max   int
 }
 
+// Error 描述超限字段与上限，供 HTTP 层映射为本地化字段错误。
 func (e *EgressFieldError) Error() string {
 	if e.Field == "ports" {
 		return fmt.Sprintf("%v: at most %d ports", ErrEgressRuleInvalid, e.Max)
@@ -42,6 +49,7 @@ func (e *EgressFieldError) Error() string {
 	return fmt.Sprintf("%v: %s must be at most %d characters", ErrEgressRuleInvalid, e.Field, e.Max)
 }
 
+// Unwrap 使 errors.Is(err, ErrEgressRuleInvalid) 成立。
 func (e *EgressFieldError) Unwrap() error { return ErrEgressRuleInvalid }
 
 // ValidateEgressRuleDescription 校验规则说明的长度（按字符计）。
@@ -113,7 +121,7 @@ func (r EgressRule) Proxy() (egress.Rule, error) {
 		if strings.Contains(err.Error(), "metadata") {
 			return out, ErrEgressMetadata
 		}
-		return out, fmt.Errorf("%w: %v", ErrEgressRuleInvalid, err)
+		return out, fmt.Errorf("%w: %w", ErrEgressRuleInvalid, err)
 	}
 	return out, nil
 }
@@ -228,8 +236,10 @@ func EgressPresetKnown(key string) bool {
 
 // 模型供应商的凭据使用方式（D-057）。
 const (
+	// CredentialSubstitute 表示模型凭据优先经 Gateway 代换使用。
 	CredentialSubstitute = "substitute"
-	CredentialDirect     = "direct"
+	// CredentialDirect 表示模型凭据优先直接注入实例。
+	CredentialDirect = "direct"
 )
 
 // ErrCredentialMode 表示凭据使用方式不是 substitute 或 direct。
@@ -245,9 +255,12 @@ func ValidateCredentialMode(m string) error {
 
 // 模型供应商下发到实例的方式。
 const (
+	// DeliverSubstitute 表示只向实例下发代换所需的占位凭据。
 	DeliverSubstitute = "substitute"
-	DeliverDirect     = "direct"
-	DeliverNone       = "none"
+	// DeliverDirect 表示向实例直接注入模型凭据。
+	DeliverDirect = "direct"
+	// DeliverNone 表示当前条件不允许下发模型凭据。
+	DeliverNone = "none"
 )
 
 // ModelProviderDelivery 决定供应商如何下发（D-057）。canSubstitute：实例的 Runtime Agent 报告代换就绪；directAllowed：租户策略
@@ -377,10 +390,14 @@ type EgressTarget struct {
 
 // 出站白名单中目标的状态。
 const (
+	// EgressAllowed 表示远程目标当前被生效的出站规则允许。
 	EgressAllowed = "allowed"
+	// EgressPending 表示远程目标的放行申请正在等待审批。
 	EgressPending = "pending"
+	// EgressMissing 表示远程目标尚无适用的放行规则。
 	EgressMissing = "missing"
-	EgressDenied  = "denied"
+	// EgressDenied 表示远程目标被生效的拒绝规则阻止。
+	EgressDenied = "denied"
 )
 
 // RemoteTarget 从远程 MCP 的地址取出域名与端口（缺省 443）。IP 字面量与无效地址返回 false。
@@ -417,7 +434,10 @@ func EgressTargetStatus(t EgressTarget, rules []EgressRule, now time.Time) strin
 			return EgressDenied
 		}
 	}
-	if t.Rule().CoveredBy(rules, now) {
+	target := t.Rule()
+	// 这里只判断当前是否可达，不要求临时允许规则覆盖一个永久授权。
+	target.ExpiresAt = &now
+	if target.CoveredBy(rules, now) {
 		return EgressAllowed
 	}
 	return EgressMissing

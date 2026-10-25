@@ -172,6 +172,7 @@ func validRemoteURL(raw string) error {
 // MCPFieldError 是 MCP 配置某个字段的校验错误。
 type MCPFieldError struct{ Field, Msg string }
 
+// Error 描述不合法的 MCP 配置字段，不包含密钥值。
 func (e *MCPFieldError) Error() string { return e.Field + " " + e.Msg }
 
 // Unwrap 使 errors.Is(err, ErrInvalidCapability) 成立。

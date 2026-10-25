@@ -14,16 +14,23 @@ import (
 
 // 模型网关的插件与连接（M6 L 阶段 1，plan-model-gateway-plugins.md §5.1）。plugin_key 与 modelgateway 插件 manifest 一致。
 const (
-	GatewayPluginOpenGent    = "opengent"
+	// GatewayPluginOpenGent 标记内置 OpenGent 模型网关插件。
+	GatewayPluginOpenGent = "opengent"
+	// GatewayPluginCLIProxyAPI 标记 CLIProxyAPI 外部网关插件。
 	GatewayPluginCLIProxyAPI = "cliproxyapi"
-	GatewayPluginNewAPI      = "new-api"
-	GatewayPluginSub2API     = "sub2api"
+	// GatewayPluginNewAPI 标记 New API 外部网关插件。
+	GatewayPluginNewAPI = "new-api"
+	// GatewayPluginSub2API 标记 Sub2API 外部网关插件。
+	GatewayPluginSub2API = "sub2api"
 
 	// GatewayKindNative 是自有内核（Magpie fork）的供应商配置；GatewayKindExternal 是外部模型网关连接。
-	GatewayKindNative   = "native"
+	GatewayKindNative = "native"
+	// GatewayKindExternal 表示接入外部模型网关的连接。
 	GatewayKindExternal = "external_connector"
 
-	GatewayStatusActive   = "active"
+	// GatewayStatusActive 表示模型网关连接已启用。
+	GatewayStatusActive = "active"
+	// GatewayStatusDisabled 表示模型网关连接已停用。
 	GatewayStatusDisabled = "disabled"
 
 	// GatewayConversionOpenGent executes protocol conversion in the OpenGent Gateway.
@@ -34,41 +41,61 @@ const (
 
 // 自有供应商的上游类型：openai_compatible 指经 OpenAI 兼容接口接入的 DeepSeek、通义等。
 const (
-	UpstreamAnthropic        = "anthropic"
-	UpstreamOpenAI           = "openai"
-	UpstreamGemini           = "gemini"
+	// UpstreamAnthropic 标记 Anthropic 上游类型。
+	UpstreamAnthropic = "anthropic"
+	// UpstreamOpenAI 标记 OpenAI 上游类型。
+	UpstreamOpenAI = "openai"
+	// UpstreamGemini 标记 Gemini 上游类型。
+	UpstreamGemini = "gemini"
+	// UpstreamOpenAICompatible 标记兼容 OpenAI 协议的上游类型。
 	UpstreamOpenAICompatible = "openai_compatible"
 )
 
 // 账户的认证方式与状态。
 const (
-	AccountAuthAPIKey            = "api_key"
+	// AccountAuthAPIKey 表示上游账号通过 API Key 认证。
+	AccountAuthAPIKey = "api_key"
+	// AccountAuthOAuthSubscription 表示上游账号通过 OAuth 订阅认证。
 	AccountAuthOAuthSubscription = "oauth_subscription"
-	AccountAuthDeviceCode        = "device_code"
-	AccountAuthServiceToken      = "service_token"
+	// AccountAuthDeviceCode 表示上游账号通过设备码授权认证。
+	AccountAuthDeviceCode = "device_code"
+	// AccountAuthServiceToken 表示上游账号通过服务令牌认证。
+	AccountAuthServiceToken = "service_token"
 
-	AccountStatusActive               = "active"
-	AccountStatusDisabled             = "disabled"
+	// AccountStatusActive 表示上游账号已启用。
+	AccountStatusActive = "active"
+	// AccountStatusDisabled 表示上游账号已停用。
+	AccountStatusDisabled = "disabled"
+	// AccountStatusPendingAuthorization 表示上游账号仍需完成授权。
 	AccountStatusPendingAuthorization = "pending_authorization"
-	AccountStatusError                = "error"
+	// AccountStatusError 表示上游账号认证或状态异常。
+	AccountStatusError = "error"
 )
 
 // 模型网关的客户端协议，与 modelgateway/wire.Protocol 的取值一致（`/m/{protocol}/…`）。
 const (
+	// GatewayProtocolAnthropic 标记模型网关的 Anthropic Messages 协议入口。
 	GatewayProtocolAnthropic = "anthropic"
-	GatewayProtocolChat      = "chat"
+	// GatewayProtocolChat 标记模型网关的 Chat Completions 协议入口。
+	GatewayProtocolChat = "chat"
+	// GatewayProtocolResponses 标记模型网关的 Responses 协议入口。
 	GatewayProtocolResponses = "responses"
 )
 
 // 路由组策略与状态（§5.2）：order 按 priority 依次尝试（受限 failover）；weighted 按成员权重平滑加权轮转，失败时按
 // priority 切换到其他候选。
 const (
-	RouteStrategyOrder    = "order"
+	// RouteStrategyOrder 表示按成员顺序选择上游的路由策略。
+	RouteStrategyOrder = "order"
+	// RouteStrategyWeighted 表示按成员权重选择上游的路由策略。
 	RouteStrategyWeighted = "weighted"
 
-	RouteGroupDraft     = "draft"
+	// RouteGroupDraft 表示路由组尚未发布。
+	RouteGroupDraft = "draft"
+	// RouteGroupPublished 表示路由组已发布，可处理请求。
 	RouteGroupPublished = "published"
-	RouteGroupDisabled  = "disabled"
+	// RouteGroupDisabled 表示路由组已停用。
+	RouteGroupDisabled = "disabled"
 
 	// MaxRouteMembers 是一个路由组最多的成员数。
 	MaxRouteMembers = 20
@@ -80,10 +107,14 @@ const (
 //
 //nolint:gosec // G101: 用途名称，不是凭据
 const (
-	SecretPurposeGeneral            = "general"
+	// SecretPurposeGeneral 标记普通用途的平台密钥。
+	SecretPurposeGeneral = "general"
+	// SecretPurposeUpstreamCredential 标记直连上游账号的凭据。
 	SecretPurposeUpstreamCredential = "upstream_credential"
-	SecretPurposeBackendInference   = "backend_inference"
-	SecretPurposeBackendManagement  = "backend_management"
+	// SecretPurposeBackendInference 标记外部网关的推理凭据。
+	SecretPurposeBackendInference = "backend_inference"
+	// SecretPurposeBackendManagement 标记外部网关的管理凭据。
+	SecretPurposeBackendManagement = "backend_management"
 )
 
 // 连接测试（`:test`，经 Gateway 内部端点执行）的失败分类：只有类别，不含上游正文、地址与凭据。前几项与插件错误分类
@@ -91,19 +122,32 @@ const (
 //
 //nolint:gosec // G101: 分类名称，不是凭据
 const (
-	GatewayTestAuth                = "auth"
-	GatewayTestRateLimited         = "rate_limited"
-	GatewayTestUpstreamHTTP        = "upstream_http"
+	// GatewayTestAuth 表示网关探测被上游认证拒绝。
+	GatewayTestAuth = "auth"
+	// GatewayTestRateLimited 表示网关探测受到上游限流。
+	GatewayTestRateLimited = "rate_limited"
+	// GatewayTestUpstreamHTTP 表示网关探测收到上游 HTTP 错误。
+	GatewayTestUpstreamHTTP = "upstream_http"
+	// GatewayTestUpstreamUnreachable 表示网关探测无法连接上游。
 	GatewayTestUpstreamUnreachable = "upstream_unreachable"
-	GatewayTestTimeout             = "timeout"
-	GatewayTestBadRequest          = "bad_request"
-	GatewayTestUnsupported         = "unsupported"
-	GatewayTestUnhealthy           = "unhealthy"
-	GatewayTestDisabled            = "disabled"
-	GatewayTestNoCredential        = "no_credential"
-	GatewayTestNoAddress           = "no_address"
-	GatewayTestPluginUnavailable   = "plugin_unavailable"
-	GatewayTestInternal            = "internal"
+	// GatewayTestTimeout 表示网关探测超时。
+	GatewayTestTimeout = "timeout"
+	// GatewayTestBadRequest 表示网关探测参数不合法。
+	GatewayTestBadRequest = "bad_request"
+	// GatewayTestUnsupported 表示目标不支持所需探测能力。
+	GatewayTestUnsupported = "unsupported"
+	// GatewayTestUnhealthy 表示目标健康检查未通过。
+	GatewayTestUnhealthy = "unhealthy"
+	// GatewayTestDisabled 表示目标已停用，不能探测。
+	GatewayTestDisabled = "disabled"
+	// GatewayTestNoCredential 表示探测所需凭据尚未配置。
+	GatewayTestNoCredential = "no_credential"
+	// GatewayTestNoAddress 表示探测所需地址尚未配置。
+	GatewayTestNoAddress = "no_address"
+	// GatewayTestPluginUnavailable 表示探测所需插件当前不可用。
+	GatewayTestPluginUnavailable = "plugin_unavailable"
+	// GatewayTestInternal 表示网关探测遇到内部错误。
+	GatewayTestInternal = "internal"
 )
 
 // ErrInvalidModelGateway 包装模型网关字段的校验错误。
@@ -118,6 +162,7 @@ type GatewayFieldError struct {
 	Cause      error
 }
 
+// Error 返回字段与校验原因；可判定的错误链由 Unwrap 提供。
 func (e *GatewayFieldError) Error() string { return e.Field + " " + e.Msg }
 
 // Unwrap 使 errors.Is(err, ErrInvalidModelGateway) 与 errors.Is(err, Cause) 成立。
@@ -466,8 +511,10 @@ func ValidateRouteStrategy(s string) error {
 
 // 账户调度限制的上限（与配置 model_gateway.account_max_concurrency / account_max_rpm 的取值范围一致）。
 const (
+	// MaxAccountConcurrency 是单个上游账号允许配置的并发请求上限。
 	MaxAccountConcurrency = 1000
-	MaxAccountRPM         = 10000
+	// MaxAccountRPM 是单个上游账号允许配置的每分钟请求上限。
+	MaxAccountRPM = 10000
 )
 
 // AccountLimits 是账户的调度限制：nil 表示使用配置的默认值，0 表示不限。
@@ -543,6 +590,7 @@ type PublishProblem struct {
 	Reason string
 }
 
+// Error 标明阻止发布的成员下标与原因。
 func (p PublishProblem) Error() string {
 	return fmt.Sprintf("%v: members[%d] %s", ErrRouteGroupNotPublishable, p.Index, p.Reason)
 }

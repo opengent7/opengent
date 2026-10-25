@@ -22,8 +22,11 @@ const (
 // Vercel 快照保留的取值范围（https://vercel.com/docs/rest-api/sandboxes/create-a-named-sandbox-1，2026-10-24：
 // keepLastSnapshots.count 为 1–10；snapshotExpiration 以毫秒计、0 为永不过期，接口没有给出上限，平台取 365 天）。
 const (
-	MinSandboxSnapshotRetention      = 1
-	MaxSandboxSnapshotRetention      = 10
+	// MinSandboxSnapshotRetention 是沙箱快照最少保留份数。
+	MinSandboxSnapshotRetention = 1
+	// MaxSandboxSnapshotRetention 是沙箱快照最多保留份数。
+	MaxSandboxSnapshotRetention = 10
+	// MaxSandboxSnapshotExpirationDays 是沙箱快照过期时间的最大天数。
 	MaxSandboxSnapshotExpirationDays = 365
 )
 

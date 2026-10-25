@@ -11,8 +11,10 @@ import (
 // estimated 是按模型目录条目的价格快照估算的内部成本（不是供应商账单，不用于结算）；unpriced 是没有价格、没有报告用量或缺少
 // 所需的缓存价格，金额为空（不能当作 0）。priced（后端计价）与 quota（订阅配额）留给外部插件的对账。
 const (
+	// LLMCostEstimated 表示按模型目录价格估算的内部费用，不能作为供应商账单。
 	LLMCostEstimated = "estimated"
-	LLMCostUnpriced  = "unpriced"
+	// LLMCostUnpriced 表示缺少价格或用量，费用未知而非零。
+	LLMCostUnpriced = "unpriced"
 	// LLMCostSourceCatalog 是 estimated 的来源：模型目录条目的价格快照。
 	LLMCostSourceCatalog = "catalog_estimate"
 	// DefaultCostCurrency 是价格没有写币种时的币种（§11 第 7 项：默认 USD）。
@@ -42,7 +44,7 @@ type ModelPrice struct {
 	CacheWritePerMTok string `json:"cache_write_per_mtok,omitempty"`
 }
 
-// Normalize 校验价格并规整为规范形式：币种为 ISO 4217 三位大写字母（省略为 USD）；金额为非负十进制，最多 7 位整数与
+// Normalize 校验价格并规整为规范形式：币种只接受 USD（忽略大小写，省略也为 USD）；金额为非负十进制，最多 7 位整数与
 // MaxPriceScale 位小数、不超过每百万 Token 1,000,000，去掉多余的前导零与末尾零。
 func (p ModelPrice) Normalize() (ModelPrice, error) {
 	p.Currency = strings.ToUpper(strings.TrimSpace(p.Currency))

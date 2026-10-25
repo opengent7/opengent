@@ -11,13 +11,17 @@ import "errors"
 
 // 连接的定期同步开关。
 const (
+	// ModelSyncOff 表示模型目录自动同步已关闭。
 	ModelSyncOff = "off"
-	ModelSyncOn  = "on"
+	// ModelSyncOn 表示模型目录自动同步已开启。
+	ModelSyncOn = "on"
 )
 
 // 同步结果：成功、Gateway 不可达，其余取连接测试的失败分类（GatewayTest*）。
 const (
-	ModelSyncResultOK                 = "ok"
+	// ModelSyncResultOK 表示本次模型目录同步正常完成。
+	ModelSyncResultOK = "ok"
+	// ModelSyncResultGatewayUnavailable 表示模型目录同步时 Gateway 不可用。
 	ModelSyncResultGatewayUnavailable = "gateway_unavailable"
 )
 
@@ -26,8 +30,10 @@ const CatalogDisabledUpstreamMissing = "upstream_missing"
 
 // 开启了自动停用、但本次没有停用的原因：上游列表被截断（不完整）或为空（更可能是后端配置问题，不应停用全部条目）。
 const (
+	// ModelSyncSkipTruncated 表示上游模型列表被截断，不能据此自动停用缺失模型。
 	ModelSyncSkipTruncated = "truncated"
-	ModelSyncSkipEmpty     = "empty"
+	// ModelSyncSkipEmpty 表示上游模型列表为空，不能据此自动停用缺失模型。
+	ModelSyncSkipEmpty = "empty"
 )
 
 // ValidateModelSync 校验定期同步开关。
@@ -155,8 +161,10 @@ type ModelSyncOptions struct {
 
 // 模型同步细节开关的校验错误。
 var (
+	// ErrModelSyncNeedsAutoDisable 表示该同步选项需要先开启缺失模型自动停用。
 	ErrModelSyncNeedsAutoDisable = errors.New("requires auto_disable_missing to be enabled")
-	ErrModelSyncMailDisabled     = errors.New("mail is not configured on this deployment")
+	// ErrModelSyncMailDisabled 表示当前部署未配置同步通知所需的邮件服务。
+	ErrModelSyncMailDisabled = errors.New("mail is not configured on this deployment")
 )
 
 // ResolveModelSyncOptions 合并请求与当前的开关并校验：两个开关只细化"上游下线自动停用"，自动停用关闭时一并关闭，此时显式

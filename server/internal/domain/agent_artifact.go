@@ -9,12 +9,18 @@ import (
 
 // Agent 制品（Agent Package，PRD §9.3，plan-execution-runtime.md 6.1）的状态与来源。
 const (
-	ArtifactPending  = "pending"
+	// ArtifactPending 表示制品等待获取。
+	ArtifactPending = "pending"
+	// ArtifactFetching 表示制品正在获取，尚不可用于安装。
 	ArtifactFetching = "fetching"
-	ArtifactReady    = "ready"
-	ArtifactFailed   = "failed"
+	// ArtifactReady 表示制品已就绪，可用于安装。
+	ArtifactReady = "ready"
+	// ArtifactFailed 表示制品获取失败。
+	ArtifactFailed = "failed"
 
-	ArtifactSourceFetch  = "fetch"
+	// ArtifactSourceFetch 表示制品来自平台拉取。
+	ArtifactSourceFetch = "fetch"
+	// ArtifactSourceUpload 表示制品来自管理员上传。
 	ArtifactSourceUpload = "upload"
 )
 
@@ -43,9 +49,13 @@ func ParseAgentSource(raw []byte) (AgentSource, error) {
 
 // 制品规则错误。
 var (
-	ErrArtifactsBuiltinOnly    = errors.New("artifacts are only for builtin agents; ACP agents pin their own packages")
-	ErrArtifactNoNPMSource     = errors.New("this agent has no npm source; upload its package manually")
-	ErrArtifactVersionBlocked  = errors.New("a blocked version cannot get new artifacts")
+	// ErrArtifactsBuiltinOnly 表示 ACP Agent 应固定自己的包，不能使用内置 Agent 制品流程。
+	ErrArtifactsBuiltinOnly = errors.New("artifacts are only for builtin agents; ACP agents pin their own packages")
+	// ErrArtifactNoNPMSource 表示 Agent 没有 npm 来源，需要手动上传制品。
+	ErrArtifactNoNPMSource = errors.New("this agent has no npm source; upload its package manually")
+	// ErrArtifactVersionBlocked 表示被拉黑的版本不能再获取新制品。
+	ErrArtifactVersionBlocked = errors.New("a blocked version cannot get new artifacts")
+	// ErrInvalidArtifactPlatform 表示制品平台不是受支持的 Linux 架构。
 	ErrInvalidArtifactPlatform = errors.New("platform must be linux-x64 or linux-arm64")
 )
 

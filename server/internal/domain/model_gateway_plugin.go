@@ -9,10 +9,14 @@ import (
 // 允许 / 禁止由超级管理员设置（model_gateway_plugins.platform_status），租户级的启用 / 停用由租户管理员设置
 // （tenant_model_gateway_plugins.status；没有记录时取 GatewayPluginDefaultStatus）。
 const (
+	// GatewayPluginAllowed 表示平台允许租户使用该网关插件。
 	GatewayPluginAllowed = "allowed"
-	GatewayPluginDenied  = "denied"
+	// GatewayPluginDenied 表示平台禁止使用该网关插件。
+	GatewayPluginDenied = "denied"
 
-	GatewayPluginEnabled  = "enabled"
+	// GatewayPluginEnabled 表示租户已启用该网关插件。
+	GatewayPluginEnabled = "enabled"
+	// GatewayPluginDisabled 表示租户已停用该网关插件。
 	GatewayPluginDisabled = "disabled"
 )
 
@@ -39,7 +43,9 @@ const (
 
 // 能力的状态（与 modelgateway 的 CapabilitySupported / CapabilityUnsupported 同值）。
 const (
-	GatewayCapabilitySupported   = "supported"
+	// GatewayCapabilitySupported 表示插件支持该能力。
+	GatewayCapabilitySupported = "supported"
+	// GatewayCapabilityUnsupported 表示插件不支持该能力。
 	GatewayCapabilityUnsupported = "unsupported"
 )
 

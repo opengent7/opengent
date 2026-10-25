@@ -24,7 +24,9 @@ const (
 
 // 推理强度的取舍方向（第 155 项）：上游模型家族不接受客户端的取值时换成最近的取值，距离相同时 up 取较高的（默认）、down 取较低的。
 const (
-	EffortRoundUp   = "up"
+	// EffortRoundUp 表示推理强度映射选择不低于请求的支持档位。
+	EffortRoundUp = "up"
+	// EffortRoundDown 表示推理强度映射选择不高于请求的支持档位。
 	EffortRoundDown = "down"
 	// EffortRoundInherit：连接不覆盖，取平台设置（只用于连接设置）。
 	EffortRoundInherit = "inherit"
@@ -35,7 +37,9 @@ const MaxVirtualKeyMemberLimit = 1000
 
 // 开关的校验错误。
 var (
-	ErrInvalidModelKeySwitch      = errors.New("invalid model API key setting")
+	// ErrInvalidModelKeySwitch 表示模型 API Key 下发开关配置不合法。
+	ErrInvalidModelKeySwitch = errors.New("invalid model API key setting")
+	// ErrInvalidModelGatewaySetting 表示模型网关全局设置不合法。
 	ErrInvalidModelGatewaySetting = errors.New("invalid model gateway setting")
 )
 

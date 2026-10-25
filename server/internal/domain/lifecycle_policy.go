@@ -13,12 +13,18 @@ type PolicyLevel string
 
 // 策略层级，按合并顺序排列。
 const (
-	PolicyPlatform      PolicyLevel = "platform"
-	PolicyTenant        PolicyLevel = "tenant"
-	PolicyProject       PolicyLevel = "project"
-	PolicyTarget        PolicyLevel = "target"
+	// PolicyPlatform 标记平台默认生命周期策略层级。
+	PolicyPlatform PolicyLevel = "platform"
+	// PolicyTenant 标记租户生命周期策略层级。
+	PolicyTenant PolicyLevel = "tenant"
+	// PolicyProject 标记项目生命周期策略层级。
+	PolicyProject PolicyLevel = "project"
+	// PolicyTarget 标记执行目标生命周期策略层级。
+	PolicyTarget PolicyLevel = "target"
+	// PolicyInstanceClass 标记实例规格生命周期策略层级。
 	PolicyInstanceClass PolicyLevel = "instance_class"
-	PolicyInstance      PolicyLevel = "instance"
+	// PolicyInstance 标记单个实例生命周期策略层级。
+	PolicyInstance PolicyLevel = "instance"
 )
 
 // PolicyLevels 是可以保存策略的层级（平台默认由代码给出）。
@@ -26,21 +32,31 @@ var PolicyLevels = []PolicyLevel{PolicyTenant, PolicyProject, PolicyTarget, Poli
 
 // 存活时间与保持唤醒的取值范围（需求文档 §5.3.1，PRD v1.21）。
 const (
+	// MinIdleTimeoutMinutes 是启用自动休眠时允许的最小空闲分钟数。
 	MinIdleTimeoutMinutes = 10
+	// MaxIdleTimeoutMinutes 是自动休眠允许的最大空闲分钟数。
 	MaxIdleTimeoutMinutes = 30 * 24 * 60
 	// NeverHibernate 表示"不自动休眠"。
-	NeverHibernate        = 0
-	MaxKeepAwakeHoursCap  = 49
+	NeverHibernate = 0
+	// MaxKeepAwakeHoursCap 是保持唤醒时间的最大小时数。
+	MaxKeepAwakeHoursCap = 49
+	// DefaultIdleTimeoutMin 是平台默认的自动休眠空闲分钟数。
 	DefaultIdleTimeoutMin = 120
 )
 
 // 策略校验错误。
 var (
-	ErrPolicyIdleTimeout   = fmt.Errorf("idle_timeout_minutes must be 0 (never) or between %d and %d", MinIdleTimeoutMinutes, MaxIdleTimeoutMinutes)
-	ErrPolicyKeepAwake     = fmt.Errorf("keep_awake_max_hours must be between 1 and %d", MaxKeepAwakeHoursCap)
-	ErrPolicyRange         = errors.New("a lifecycle setting is out of range")
-	ErrPolicyFieldNotHere  = errors.New("this setting cannot be set at this level")
-	ErrPolicyAboveUpper    = errors.New("the value exceeds what the upper levels allow")
+	// ErrPolicyIdleTimeout 表示自动休眠时间既非禁用值，也不在允许范围内。
+	ErrPolicyIdleTimeout = fmt.Errorf("idle_timeout_minutes must be 0 (never) or between %d and %d", MinIdleTimeoutMinutes, MaxIdleTimeoutMinutes)
+	// ErrPolicyKeepAwake 表示保持唤醒时间超出允许范围。
+	ErrPolicyKeepAwake = fmt.Errorf("keep_awake_max_hours must be between 1 and %d", MaxKeepAwakeHoursCap)
+	// ErrPolicyRange 表示生命周期策略中的数值超出允许范围。
+	ErrPolicyRange = errors.New("a lifecycle setting is out of range")
+	// ErrPolicyFieldNotHere 表示当前策略层级不允许设置该字段。
+	ErrPolicyFieldNotHere = errors.New("this setting cannot be set at this level")
+	// ErrPolicyAboveUpper 表示策略值超出上级允许的范围。
+	ErrPolicyAboveUpper = errors.New("the value exceeds what the upper levels allow")
+	// ErrPolicyNotAdjustable 表示上级策略禁止成员调整空闲超时。
 	ErrPolicyNotAdjustable = errors.New("members cannot adjust the idle timeout here")
 )
 
@@ -292,8 +308,11 @@ type PolicyWriter int
 
 // 写入者。
 const (
+	// WriterTenantAdmin 表示由租户管理员写入生命周期策略。
 	WriterTenantAdmin PolicyWriter = iota
+	// WriterProjectAdmin 表示由项目管理员写入生命周期策略。
 	WriterProjectAdmin
+	// WriterMember 表示由实例成员写入生命周期策略。
 	WriterMember
 )
 

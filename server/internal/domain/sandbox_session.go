@@ -25,19 +25,32 @@ const (
 
 // 不重启的原因（日志与测试用）。
 const (
+	// SessionReasonUnknownDeadline 表示会话截止时间未知，无法规划轮换。
 	SessionReasonUnknownDeadline = "deadline_unknown"
-	SessionReasonBeforeWindow    = "before_window"
-	SessionReasonRecentAccess    = "recent_access"
-	SessionReasonNeedActivity    = "activity_needed"
+	// SessionReasonBeforeWindow 表示尚未进入会话轮换窗口。
+	SessionReasonBeforeWindow = "before_window"
+	// SessionReasonRecentAccess 表示实例最近仍有访问，不宜轮换。
+	SessionReasonRecentAccess = "recent_access"
+	// SessionReasonNeedActivity 表示需要补充实例活动信息才能判断轮换。
+	SessionReasonNeedActivity = "activity_needed"
+	// SessionReasonActivityUnknown 表示无法确定实例活动情况。
 	SessionReasonActivityUnknown = "activity_unknown"
-	SessionReasonActiveRun       = "active_run"
-	SessionReasonTerminal        = "terminal_process"
-	SessionReasonIDE             = "ide_connection"
+	// SessionReasonActiveRun 表示仍有 Agent 任务正在执行。
+	SessionReasonActiveRun = "active_run"
+	// SessionReasonTerminal 表示仍有终端进程运行。
+	SessionReasonTerminal = "terminal_process"
+	// SessionReasonIDE 表示仍有 IDE 连接。
+	SessionReasonIDE = "ide_connection"
+	// SessionReasonPendingApproval 表示仍有等待用户审批的操作。
 	SessionReasonPendingApproval = "pending_approval"
-	SessionReasonScheduledTask   = "scheduled_task_soon"
-	SessionReasonIdle            = "idle"
-	SessionReasonForceWindow     = "force_window"
-	SessionReasonDeadlinePassed  = "deadline_passed"
+	// SessionReasonScheduledTask 表示近期存在待执行的计划任务。
+	SessionReasonScheduledTask = "scheduled_task_soon"
+	// SessionReasonIdle 表示实例空闲，允许会话轮换。
+	SessionReasonIdle = "idle"
+	// SessionReasonForceWindow 表示已进入强制轮换窗口。
+	SessionReasonForceWindow = "force_window"
+	// SessionReasonDeadlinePassed 表示沙箱会话截止时间已经过去。
+	SessionReasonDeadlinePassed = "deadline_passed"
 )
 
 // sessionScheduledRunHold 是 T3 定时任务即将运行时不重启的时长（与空闲休眠相同，idle.go 的 scheduledRunHold）。

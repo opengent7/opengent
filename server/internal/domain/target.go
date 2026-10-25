@@ -21,17 +21,24 @@ const NodeOfflineGrace = 2 * time.Minute
 
 // 节点与目标状态（按心跳计算，不存储）。
 const (
-	NodePending  = "pending"   // 已注册，尚未连上隧道
-	NodeReady    = "ready"     // 宽限期内有心跳
-	NodeNotReady = "not_ready" // 超过宽限期没有心跳
+	// NodePending 表示节点已注册但尚未连接隧道。
+	NodePending = "pending"
+	// NodeReady 表示节点在离线宽限期内报告过心跳。
+	NodeReady = "ready"
+	// NodeNotReady 表示节点已超过离线宽限期未报告心跳。
+	NodeNotReady = "not_ready"
 )
 
 // 目标与节点规则错误。
 var (
+	// ErrUnsupportedTargetType 表示执行目标类型不受支持。
 	ErrUnsupportedTargetType = errors.New("target type must be docker, kubernetes, ssh or sandbox")
-	ErrInvalidSandboxLevel   = errors.New("sandbox level must be standard, gvisor or kata")
-	ErrInvalidVisibility     = errors.New("visibility must be tenant or projects; projects requires at least one project")
-	ErrTargetHasNodes        = errors.New("remove all nodes before deleting the target")
+	// ErrInvalidSandboxLevel 表示沙箱等级不受支持。
+	ErrInvalidSandboxLevel = errors.New("sandbox level must be standard, gvisor or kata")
+	// ErrInvalidVisibility 表示执行目标可见范围或项目分配不合法。
+	ErrInvalidVisibility = errors.New("visibility must be tenant or projects; projects requires at least one project")
+	// ErrTargetHasNodes 表示删除执行目标前必须先移除其全部节点。
+	ErrTargetHasNodes = errors.New("remove all nodes before deleting the target")
 )
 
 // ValidateTargetType 校验目标类型：Docker、K8s / K3s（M2 K2）、沙箱平台（M2 U5）与 SSH 主机（M4 S4，D-065）。
@@ -45,17 +52,23 @@ func ValidateTargetType(t string) error {
 
 // 沙箱平台目标的驱动与托管方式（需求文档 §8.8.2）。
 const (
+	// SandboxDriverOpenSandbox 标记 OpenSandbox 平台驱动。
 	SandboxDriverOpenSandbox = "opensandbox"
-	SandboxDriverE2B         = "e2b"
+	// SandboxDriverE2B 标记 E2B 平台驱动。
+	SandboxDriverE2B = "e2b"
 	// SandboxDriverVercel 与 SandboxDriverDaytona 是 M7 的 SaaS 驱动（plan-m7-sandbox-drivers.md）：枚举先行（M7-1），驱动通过
 	// 一致性测试后才注册，此前创建这两种目标返回"驱动不可用"。
-	SandboxDriverVercel  = "vercel"
+	SandboxDriverVercel = "vercel"
+	// SandboxDriverDaytona 标记 Daytona 平台驱动。
 	SandboxDriverDaytona = "daytona"
-	SandboxSelfHosted    = "self-hosted"
-	SandboxSaaS          = "saas"
+	// SandboxSelfHosted 表示沙箱平台由用户自行托管。
+	SandboxSelfHosted = "self-hosted"
+	// SandboxSaaS 表示沙箱平台使用托管 SaaS 服务。
+	SandboxSaaS = "saas"
 	// SandboxEgressSandbox：平台在创建沙箱时下发只放行平台地址的网络策略（默认）；SandboxEgressCluster：平台不下发，
 	// 由管理员在集群中限制（只用于自托管的 OpenSandbox，例如其 gVisor 运行时不支持网络策略）。
 	SandboxEgressSandbox = "sandbox"
+	// SandboxEgressCluster 表示由集群侧执行 OpenSandbox 出站策略。
 	SandboxEgressCluster = "cluster"
 )
 
@@ -90,8 +103,10 @@ func (t SandboxTarget) ResolvedSettings() SandboxTargetSettings {
 
 // 沙箱目标的平台入口（D-080）：实例访问注册服务、Tunnel Hub 与凭据代换端点时使用平台公布的地址，或部署配置的公网中继地址。
 const (
+	// PlatformEntryDirect 表示实例直接访问平台入口。
 	PlatformEntryDirect = "direct"
-	PlatformEntryRelay  = "relay"
+	// PlatformEntryRelay 表示实例通过公共中继访问平台入口。
+	PlatformEntryRelay = "relay"
 )
 
 // ErrInvalidPlatformEntry 表示平台入口取值无效。
@@ -119,26 +134,40 @@ func NonPublicIP(ip netip.Addr) bool {
 
 // 沙箱目标的校验错误。
 var (
-	ErrInvalidSandboxDriver    = errors.New("driver must be opensandbox, e2b, vercel or daytona")
-	ErrInvalidSandboxHosting   = errors.New("hosting must be self-hosted or saas; opensandbox is self-hosted only; vercel and daytona are saas only")
-	ErrSandboxSaaSPlainHTTP    = errors.New("vercel and daytona endpoints must use https")
-	ErrInvalidSandboxEndpoint  = errors.New("endpoint must be an http(s) URL without credentials")
-	ErrSandboxSaaSLabels       = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
-	ErrInvalidConcurrency      = errors.New("max_concurrency must be between 1 and 10000")
-	ErrInvalidSandboxURL       = errors.New("sandbox_url must be an http(s) URL without credentials and is only used by e2b")
-	ErrSandboxPlainHTTP        = errors.New("e2b platforms must use https unless reached at a private IP address")
-	ErrInvalidEgressPolicy     = errors.New("egress_policy must be sandbox or cluster; cluster is only for opensandbox")
-	ErrSandboxRegionTooLong    = fmt.Errorf("region must be at most %d characters", MaxSandboxRegionLength)
+	// ErrInvalidSandboxDriver 表示沙箱平台驱动不受支持。
+	ErrInvalidSandboxDriver = errors.New("driver must be opensandbox, e2b, vercel or daytona")
+	// ErrInvalidSandboxHosting 表示驱动与托管方式的组合不受支持。
+	ErrInvalidSandboxHosting = errors.New("hosting must be self-hosted or saas; opensandbox is self-hosted only; vercel and daytona are saas only")
+	// ErrSandboxSaaSPlainHTTP 表示所选 SaaS 平台的端点必须使用 HTTPS。
+	ErrSandboxSaaSPlainHTTP = errors.New("vercel and daytona endpoints must use https")
+	// ErrInvalidSandboxEndpoint 表示沙箱平台端点不是无凭据的 HTTP(S) URL。
+	ErrInvalidSandboxEndpoint = errors.New("endpoint must be an http(s) URL without credentials")
+	// ErrSandboxSaaSLabels 表示 SaaS 目标缺少区域、数据处理者或数据处理确认。
+	ErrSandboxSaaSLabels = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
+	// ErrInvalidConcurrency 表示沙箱目标并发上限不在允许范围内。
+	ErrInvalidConcurrency = errors.New("max_concurrency must be between 1 and 10000")
+	// ErrInvalidSandboxURL 表示 E2B 沙箱地址不合法或被用于其他驱动。
+	ErrInvalidSandboxURL = errors.New("sandbox_url must be an http(s) URL without credentials and is only used by e2b")
+	// ErrSandboxPlainHTTP 表示 E2B 平台使用明文 HTTP 且未通过私有 IP 访问。
+	ErrSandboxPlainHTTP = errors.New("e2b platforms must use https unless reached at a private IP address")
+	// ErrInvalidEgressPolicy 表示沙箱出站策略类型与驱动不匹配。
+	ErrInvalidEgressPolicy = errors.New("egress_policy must be sandbox or cluster; cluster is only for opensandbox")
+	// ErrSandboxRegionTooLong 表示沙箱区域标识超过字符数上限。
+	ErrSandboxRegionTooLong = fmt.Errorf("region must be at most %d characters", MaxSandboxRegionLength)
+	// ErrSandboxProcessorTooLong 表示数据处理者名称超过字符数上限。
 	ErrSandboxProcessorTooLong = fmt.Errorf("data_processor must be at most %d characters", MaxSandboxDataProcessorLength)
 	// ErrSandboxEndpointForbidden 与 ErrSandboxURLForbidden 表示地址指向红线目标（云元数据、链路本地等，AGENTS.md §3.6），
 	// 包装 egress.ErrForbiddenDestination。私有与回环地址照常允许（自托管平台）。
 	ErrSandboxEndpointForbidden = fmt.Errorf("endpoint must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
-	ErrSandboxURLForbidden      = fmt.Errorf("sandbox_url must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
+	// ErrSandboxURLForbidden 表示沙箱地址指向云元数据、链路本地或保留地址。
+	ErrSandboxURLForbidden = fmt.Errorf("sandbox_url must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
 )
 
 // 沙箱目标标注字段的上限（与 openapi SandboxTargetInput 一致；按字符计）。
 const (
-	MaxSandboxRegionLength        = 100
+	// MaxSandboxRegionLength 是沙箱区域标识的字符数上限。
+	MaxSandboxRegionLength = 100
+	// MaxSandboxDataProcessorLength 是数据处理者名称的字符数上限。
 	MaxSandboxDataProcessorLength = 200
 )
 
@@ -344,9 +373,12 @@ func NodeStatus(lastHeartbeat *time.Time, now time.Time) string {
 
 // 目标状态。
 const (
-	TargetPending  = "pending"   // 还没有节点注册
-	TargetReady    = "ready"     // 至少一个 Ready 且未封锁的节点（可调度）
-	TargetNotReady = "not_ready" // 有节点，但没有可调度的
+	// TargetPending 表示执行目标尚无已注册节点。
+	TargetPending = "pending"
+	// TargetReady 表示执行目标至少有一个就绪且未封锁的可调度节点。
+	TargetReady = "ready"
+	// TargetNotReady 表示执行目标已有节点但没有可调度节点。
+	TargetNotReady = "not_ready"
 )
 
 // NodeView 是计算目标状态所需的节点信息。

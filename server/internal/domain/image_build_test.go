@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 )
@@ -208,5 +209,26 @@ func TestCheckBaseLayers(t *testing.T) {
 		if _, err := CheckBaseLayers(base, built); !errors.Is(err, ErrBaseLayersModified) {
 			t.Errorf("CheckBaseLayers(%v) should fail", built)
 		}
+	}
+}
+
+func TestBuildMinutesExceededLargeLimit(t *testing.T) {
+	cases := []struct {
+		name        string
+		limit, used int64
+		want        bool
+	}{
+		{"largest whole seconds below limit", math.MaxInt64 / 60, (math.MaxInt64/60)*60 - 1, false},
+		{"largest whole seconds at limit", math.MaxInt64 / 60, (math.MaxInt64 / 60) * 60, true},
+		{"seconds exceed int64", math.MaxInt64/60 + 1, math.MaxInt64, false},
+		{"maximum quota with no usage", math.MaxInt64, 0, false},
+		{"maximum quota with maximum usage", math.MaxInt64, math.MaxInt64, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := BuildMinutesExceeded(tc.used, &tc.limit); got != tc.want {
+				t.Errorf("BuildMinutesExceeded(%d, %d) = %v, want %v", tc.used, tc.limit, got, tc.want)
+			}
+		})
 	}
 }

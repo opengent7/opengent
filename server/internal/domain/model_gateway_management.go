@@ -14,8 +14,11 @@ import (
 
 // 管理级别（与 modelgateway.Tier* 同值）。
 const (
+	// GatewayTierInference 表示连接仅具备推理访问能力。
 	GatewayTierInference = "inference"
-	GatewayTierSelf      = "self"
+	// GatewayTierSelf 表示连接可读取当前账号的管理信息。
+	GatewayTierSelf = "self"
+	// GatewayTierDedicated 表示连接可管理已确认专用的后端。
 	GatewayTierDedicated = "dedicated"
 )
 
@@ -44,12 +47,18 @@ const (
 
 // 管理读取（内部端点的 op 与审计参数中的 capability）。GatewayManageScopeProbe 不是能力：它是保存管理凭据后的级别探测（PR E.3）。
 const (
-	GatewayManageQuotaRead    = "quota.read"
-	GatewayManageUsageRead    = "usage.read"
-	GatewayManagePricingRead  = "pricing.read"
-	GatewayManageRoutesRead   = "routes.read"
+	// GatewayManageQuotaRead 标记读取外部后端配额的管理操作。
+	GatewayManageQuotaRead = "quota.read"
+	// GatewayManageUsageRead 标记读取外部后端用量的管理操作。
+	GatewayManageUsageRead = "usage.read"
+	// GatewayManagePricingRead 标记读取外部后端价格的管理操作。
+	GatewayManagePricingRead = "pricing.read"
+	// GatewayManageRoutesRead 标记读取外部后端路由的管理操作。
+	GatewayManageRoutesRead = "routes.read"
+	// GatewayManageAccountsRead 标记读取外部后端账号的管理操作。
 	GatewayManageAccountsRead = "accounts.read"
-	GatewayManageScopeProbe   = "scope.probe"
+	// GatewayManageScopeProbe 标记探测管理凭据作用域的操作。
+	GatewayManageScopeProbe = "scope.probe"
 	// GatewayManageUsageReconcile 是对账报告（PR E.6）读取后端请求记录的 op（能力名同名）；usage.read 的请求明细也属于这项能力。
 	GatewayManageUsageReconcile = "usage.reconcile"
 )
@@ -67,8 +76,11 @@ func ValidGatewayManageOp(op string) bool {
 // 连接的管理级别（model_gateway_providers.management_scope，plan §6.1.1，PR E.3）：管理凭据申请的级别。none 时外部连接只有
 // inference 级别；self / dedicated 只有在最近一次级别探测通过（management_result = ok）后才具备。
 const (
-	GatewayManagementScopeNone      = "none"
-	GatewayManagementScopeSelf      = "self"
+	// GatewayManagementScopeNone 表示连接未申请管理级别，仅提供推理能力。
+	GatewayManagementScopeNone = "none"
+	// GatewayManagementScopeSelf 表示连接申请当前账号的管理级别，须经探测确认。
+	GatewayManagementScopeSelf = "self"
+	// GatewayManagementScopeDedicated 表示连接申请专用后端管理级别，须经隔离检查确认。
 	GatewayManagementScopeDedicated = "dedicated"
 )
 
@@ -274,7 +286,9 @@ const MaxExternalUsageDays = 90
 
 // 按请求对账的筛选（external-usage 的 request_id / token_name）的长度上限。
 const (
+	// MaxExternalRequestIDLen 是外部用量查询允许携带的请求 ID 长度上限。
 	MaxExternalRequestIDLen = 128
+	// MaxExternalTokenNameLen 是外部用量查询允许携带的令牌名称长度上限。
 	MaxExternalTokenNameLen = 128
 )
 

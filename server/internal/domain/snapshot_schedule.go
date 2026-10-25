@@ -4,10 +4,14 @@ import "time"
 
 // 定时快照的取值范围（需求文档 §5.3.7，M5 P1）。
 const (
+	// MinSnapshotIntervalHours 是定时快照的最小间隔小时数。
 	MinSnapshotIntervalHours = 6
+	// MaxSnapshotIntervalHours 是定时快照的最大间隔小时数。
 	MaxSnapshotIntervalHours = 720
-	DefaultSnapshotRetain    = 7
-	MaxSnapshotRetain        = 30
+	// DefaultSnapshotRetain 是定时快照默认保留份数。
+	DefaultSnapshotRetain = 7
+	// MaxSnapshotRetain 是定时快照最多保留份数。
+	MaxSnapshotRetain = 30
 	// ScheduledSnapshotIdle 是运行中的实例可以做定时快照前需要的无访问时长：快照会排空并短暂停止 T3。
 	ScheduledSnapshotIdle = 30 * time.Minute
 )

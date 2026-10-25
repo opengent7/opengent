@@ -22,8 +22,10 @@ import (
 // （最后一块为 1，其余为 0）。最后一块可以为空。读取方要求最后一块带结束标记且其后没有数据，因此截断、重排、替换或
 // 拼接其他快照的块都会被发现。每份快照一个随机数据密钥，nonce 不会重复。
 const (
-	magic     = "OGSNAP1\n"
+	magic = "OGSNAP1\n"
+	// ChunkSize 是 v1 加密流中每块明文的大小上限。
 	ChunkSize = 1 << 20
+	// KeySize 是 AES-256 数据密钥的字节数。
 	KeySize   = 32
 	aadPrefix = "opengent-snapshot-v1"
 	tagSize   = 16
@@ -31,9 +33,12 @@ const (
 
 // 解密错误。
 var (
+	// ErrNotSnapshot 表示输入缺少有效的 v1 加密流头。
 	ErrNotSnapshot = errors.New("snapshot: not an encrypted snapshot stream")
-	ErrTruncated   = errors.New("snapshot: stream is truncated")
-	ErrCorrupt     = errors.New("snapshot: stream is corrupt or was tampered with")
+	// ErrTruncated 表示加密流在认证的结束块之前被截断。
+	ErrTruncated = errors.New("snapshot: stream is truncated")
+	// ErrCorrupt 表示块认证失败、块长度非法或结束块后仍有数据。
+	ErrCorrupt = errors.New("snapshot: stream is corrupt or was tampered with")
 )
 
 // NewKey 生成一个数据密钥。
@@ -185,12 +190,16 @@ func (d *Decrypter) Read(p []byte) (int, error) {
 		}
 		if d.done {
 			// 结束标记之后不能再有数据（防止在合法流后拼接内容）。
+			// 必须确认源已结束；短暂的空读取或源错误都不能当成 EOF。
 			var one [1]byte
-			if n, _ := d.r.Read(one[:]); n > 0 {
+			if n, err := io.ReadFull(d.r, one[:]); n > 0 {
 				d.err = ErrCorrupt
-				return 0, d.err
+			} else if errors.Is(err, io.EOF) {
+				d.err = io.EOF
+			} else {
+				d.err = fmt.Errorf("finish snapshot stream: %w", err)
 			}
-			return 0, io.EOF
+			return 0, d.err
 		}
 		d.err = d.next()
 	}

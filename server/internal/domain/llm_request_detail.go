@@ -2,17 +2,23 @@ package domain
 
 // 实例内 Agent 使用的客户端协议（llm_usage_events.client_protocol）：模型网关路径取自 `/m/{protocol}`，代换路径按请求路径归类。
 const (
+	// LLMClientAnthropic 标记 Anthropic Messages 客户端协议。
 	LLMClientAnthropic = "anthropic"
+	// LLMClientResponses 标记 OpenAI Responses 客户端协议。
 	LLMClientResponses = "responses"
-	LLMClientChat      = "chat"
+	// LLMClientChat 标记 OpenAI Chat Completions 客户端协议。
+	LLMClientChat = "chat"
 )
 
 // 请求明细的"应用"（调用方 Agent）。平台不读取请求头与正文，应用由客户端协议推断：Runtime 中只有 Claude Code 使用 Anthropic
 // Messages，只有 Codex 使用 OpenAI Responses，OpenAI Chat 是 Qwen Code 等 OpenAI 兼容的 ACP Agent。
 const (
+	// LLMAppClaudeCode 表示由协议推断的 Claude Code 调用方。
 	LLMAppClaudeCode = "claude_code"
-	LLMAppCodex      = "codex"
-	LLMAppQwenCode   = "qwen_code"
+	// LLMAppCodex 表示由协议推断的 Codex 调用方。
+	LLMAppCodex = "codex"
+	// LLMAppQwenCode 表示由协议推断的 Qwen Code 调用方。
+	LLMAppQwenCode = "qwen_code"
 )
 
 // LLMClientProtocolForPath 是代换路径（`/p/`）请求的客户端协议：按协议路径类别归类，models、embeddings 等无法判断时为空。

@@ -45,8 +45,10 @@ const MaxGalleryURLLength = 2048
 
 // 开关的校验错误。
 var (
+	// ErrInvalidRuntimeSwitch 表示实例 Runtime 开关配置不合法。
 	ErrInvalidRuntimeSwitch = errors.New("invalid instance runtime setting")
-	ErrInvalidGalleryURL    = errors.New("ide_extension_gallery_url must be an https URL without credentials, query or fragment")
+	// ErrInvalidGalleryURL 表示扩展市场地址不是无凭据、查询参数与片段的 HTTPS URL。
+	ErrInvalidGalleryURL = errors.New("ide_extension_gallery_url must be an https URL without credentials, query or fragment")
 )
 
 // RuntimeSwitches 是租户安全策略中实例与 Runtime 的可选行为。空值表示默认值（旧版本保存的策略没有这些键）。

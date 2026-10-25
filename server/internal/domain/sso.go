@@ -14,8 +14,11 @@ type RoleMapping struct {
 
 // SSO 规则错误。
 var (
-	ErrInvalidIssuer   = errors.New("issuer must be an absolute https URL (http is allowed only for localhost)")
-	ErrNoRoleMatched   = errors.New("no role mapping matched and no default role is configured")
+	// ErrInvalidIssuer 表示 OIDC 颁发者地址不合法，HTTP 仅允许 localhost。
+	ErrInvalidIssuer = errors.New("issuer must be an absolute https URL (http is allowed only for localhost)")
+	// ErrNoRoleMatched 表示 SSO 组未匹配角色且没有配置默认角色。
+	ErrNoRoleMatched = errors.New("no role mapping matched and no default role is configured")
+	// ErrInvalidMappings 表示 SSO 角色映射缺少组名或包含无效角色。
 	ErrInvalidMappings = errors.New("role mappings must have a non-empty group and a valid role")
 )
 

@@ -10,14 +10,19 @@ import (
 
 // 密码长度限制（按字符计）。不要求字符类别组合，长度是主要约束（NIST SP 800-63B）。
 const (
+	// MinPasswordLength 是密码允许的最少字符数。
 	MinPasswordLength = 12
+	// MaxPasswordLength 是密码允许的最多字符数。
 	MaxPasswordLength = 256
 )
 
 // 密码规则错误。
 var (
-	ErrPasswordTooShort  = errors.New("password too short")
-	ErrPasswordTooLong   = errors.New("password too long")
+	// ErrPasswordTooShort 表示密码字符数低于安全下限。
+	ErrPasswordTooShort = errors.New("password too short")
+	// ErrPasswordTooLong 表示密码字符数超过输入上限。
+	ErrPasswordTooLong = errors.New("password too long")
+	// ErrPasswordUnchanged 表示新密码与当前密码相同。
 	ErrPasswordUnchanged = errors.New("new password must differ from the current one")
 )
 

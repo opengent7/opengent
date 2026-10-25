@@ -49,7 +49,7 @@ func BuildPolicyFile(p *tunnelv1.EgressPolicy, addr func(*tunnelv1.EgressInstanc
 	for _, in := range p.GetInstances() {
 		ip, ok, err := addr(in)
 		if err != nil {
-			return PolicyFile{}, err
+			return PolicyFile{}, fmt.Errorf("resolve instance %s address: %w", in.GetInstanceId(), err)
 		}
 		if !ok {
 			continue

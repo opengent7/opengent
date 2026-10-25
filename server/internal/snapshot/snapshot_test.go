@@ -205,6 +205,57 @@ func TestTamperingIsDetected(t *testing.T) {
 	}
 }
 
+func TestDecrypterChecksSourceAfterFinalChunk(t *testing.T) {
+	key, err := NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var encrypted bytes.Buffer
+	enc, err := NewEncrypter(&encrypted, key, "snp_tail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sourceFailure := errors.New("snapshot source failed")
+	cases := []struct {
+		name string
+		tail io.Reader
+		want error
+	}{
+		{name: "source error", tail: failedRestoreTail{sourceFailure}, want: sourceFailure},
+		{name: "empty read before trailing data", tail: &delayedSnapshotTail{}, want: ErrCorrupt},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source := io.MultiReader(bytes.NewReader(encrypted.Bytes()), tc.tail)
+			dec, err := NewDecrypter(source, key, "snp_tail")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.Copy(io.Discard, dec); !errors.Is(err, tc.want) {
+				t.Fatalf("read error = %v, want %v", err, tc.want)
+			}
+			if _, err := dec.Read(make([]byte, 1)); !errors.Is(err, tc.want) {
+				t.Fatalf("retry error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+type delayedSnapshotTail struct {
+	waited bool
+}
+
+func (r *delayedSnapshotTail) Read(p []byte) (int, error) {
+	if !r.waited {
+		r.waited = true
+		return 0, nil
+	}
+	return copy(p, "extra"), io.EOF
+}
+
 func TestEmptyTreesAndEmptyStream(t *testing.T) {
 	base := t.TempDir()
 	src := Roots{"home": filepath.Join(base, "h"), "workspace": filepath.Join(base, "w")}

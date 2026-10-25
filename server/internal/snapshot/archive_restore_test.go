@@ -207,6 +207,44 @@ func TestCompressedRestoreValidatesStreamBeforeReplacement(t *testing.T) {
 	}
 }
 
+func TestEncryptedRestoreSourceFailurePreservesExistingData(t *testing.T) {
+	src := restoreRoots(t)
+	for _, dir := range src {
+		restoreFile(t, filepath.Join(dir, "state"), "snapshot")
+	}
+	key, err := NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var encrypted bytes.Buffer
+	enc, err := NewEncrypter(&encrypted, key, "snp_source_failure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Pack(enc, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sourceFailure := errors.New("snapshot source failed after its final encrypted chunk")
+	source := io.MultiReader(bytes.NewReader(encrypted.Bytes()), failedRestoreTail{sourceFailure})
+	dec, err := NewDecrypter(source, key, "snp_source_failure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := restoreRoots(t)
+	for _, dir := range dst {
+		restoreFile(t, filepath.Join(dir, "state"), "original")
+	}
+	if err := Unpack(dec, dst); !errors.Is(err, sourceFailure) {
+		t.Fatalf("restore error = %v, want %v", err, sourceFailure)
+	}
+	for _, dir := range dst {
+		checkRestoreFile(t, filepath.Join(dir, "state"), "original")
+	}
+}
+
 func TestRestoreSyncErrorIsReturned(t *testing.T) {
 	// Pipes cannot be fsynced on Linux or macOS. Use a real kernel I/O error,
 	// without adding fault-injection configuration to the restore API.

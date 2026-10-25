@@ -21,17 +21,24 @@ var ImageForbiddenPaths = []string{"/etc/ld.so.preload"}
 // ImageProtectedUsers 是用户与组条目不得改变的账号（root、agent 10001、og-runtime 10002），ImageReservedIDs 是其他账号
 // 不得占用的 UID / GID。
 var (
+	// ImageProtectedUsers 列出构建产物不得修改的系统用户。
 	ImageProtectedUsers = []string{"root", "agent", "og-runtime"}
-	ImageReservedIDs    = []string{"0", "10001", "10002"}
+	// ImageReservedIDs 列出不得被新增用户或组占用的身份编号。
+	ImageReservedIDs = []string{"0", "10001", "10002"}
 )
 
 // 文件类型（与 tar 类型对应的简化取值）。
 const (
-	ImageFileDir     = 'd'
+	// ImageFileDir 标记镜像归档中的目录项。
+	ImageFileDir = 'd'
+	// ImageFileRegular 标记镜像归档中的普通文件。
 	ImageFileRegular = 'f'
+	// ImageFileSymlink 标记镜像归档中的符号链接。
 	ImageFileSymlink = 'l'
-	ImageFileLink    = 'h'
-	ImageFileOther   = 'o'
+	// ImageFileLink 标记镜像归档中的硬链接。
+	ImageFileLink = 'h'
+	// ImageFileOther 标记需要单独校验的其他归档项类型。
+	ImageFileOther = 'o'
 )
 
 // ImageFileInfo 是镜像中一个路径的元数据。
