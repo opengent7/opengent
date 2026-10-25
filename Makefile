@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push
+.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
 
 # 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
 T3_ARTIFACT ?= registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(shell git ls-tree HEAD t3code | awk '{print substr($$3, 1, 10)}')
@@ -134,13 +134,28 @@ RUNTIME_ARCH ?= $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null || echo
 # 额外的 docker build 参数，例如本机需要代理才能下载 code-server / npm 包时：
 #   RUNTIME_BUILD_ARGS='--build-arg HTTPS_PROXY=http://host.docker.internal:6152'
 RUNTIME_BUILD_ARGS ?=
-runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + code-server + og-init + runtime-agent）
+# og-init 与 runtime-agent 按目标架构交叉编译到 runtime/.build/linux-<arch>/，Dockerfile 按 TARGETARCH 选取。
+define runtime_binaries
 	@mkdir -p runtime/.build/t3-archive
-	@for c in og-init runtime-agent; do (cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$(RUNTIME_ARCH) go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o ../runtime/.build/$$c ./cmd/$$c) || exit 1; done
-	docker build $(RUNTIME_BUILD_ARGS) -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
+	@for a in $(1); do for c in og-init runtime-agent; do (cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$a go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o ../runtime/.build/linux-$$a/$$c ./cmd/$$c) || exit 1; done; done
+endef
+runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + code-server + og-init + runtime-agent），一次一种架构（RUNTIME_ARCH）
+	$(call runtime_binaries,$(RUNTIME_ARCH))
+	docker build --platform linux/$(RUNTIME_ARCH) $(RUNTIME_BUILD_ARGS) -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
 
 RUNTIME_REGISTRY ?= localhost:$(or $(OPENGENT_REGISTRY_PORT),5000)
 runtime-image-push: runtime-image ## 构建 Runtime 镜像并推送到本地仓库，输出固定 digest 的引用（用于登记 Runtime 版本）
 	docker tag $(RUNTIME_IMAGE) $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION)
 	docker push -q $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) >/dev/null
 	@docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) | grep '^$(RUNTIME_REGISTRY)/'
+
+# 多架构 Runtime 镜像（机器同时有 amd64 与 arm64 时登记 index digest）。需要 docker-container 驱动的 buildx builder（RUNTIME_BUILDER）
+# 与当前 t3code 提交的两种架构归档（make t3-fetch）。默认只构建验证；PUSH=1 推送并输出 <仓库>@sha256:<index>；DRY_RUN=1 只打印命令。
+comma := ,
+RUNTIME_PLATFORMS ?= linux/amd64,linux/arm64
+RUNTIME_PUBLISH_IMAGE ?= registry.cn-hangzhou.aliyuncs.com/opengent/runtime:$(VERSION)
+RUNTIME_BUILDER ?=
+runtime-image-multiarch: ## buildx 构建 linux/amd64 + linux/arm64 Runtime 镜像；PUSH=1 推送多架构 index 到 RUNTIME_PUBLISH_IMAGE（默认阿里云仓库）并输出 digest 引用
+	$(call runtime_binaries,$(subst linux/,,$(subst $(comma), ,$(RUNTIME_PLATFORMS))))
+	RUNTIME_BUILD_ARGS='$(RUNTIME_BUILD_ARGS)' ./scripts/build-runtime-multiarch.sh --image $(RUNTIME_PUBLISH_IMAGE) --platforms $(RUNTIME_PLATFORMS) \
+		$(if $(RUNTIME_BUILDER),--builder $(RUNTIME_BUILDER)) $(if $(filter 1,$(PUSH)),--push) $(if $(filter 1,$(DRY_RUN)),--dry-run)

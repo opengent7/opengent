@@ -1,8 +1,8 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-25（打包桌面端用例 `member-desktop-gateway.spec.ts`：`E2E_DESKTOP_APP`，平台模式 + 模型网关，Linux 经 `gio open` 交回 `opengent://` 回调）。此前同日（Agent 制品的节点缓存卷 `OPENGENT_AGENT_PACKAGE_VOLUME`；同日`OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS`：平台自带的 Sub2API 不能用于租户连接的专属后端级别）。此前 2026-10-24（E2E_MODEL_GATEWAY：用例在模型选择器中按 Provider 实例显式选择 Agent，`/m/` 增加经协议转换的另一个 Agent 的回合，账本分别检查 `protocol_path`（路径类别）与 `client_protocol`；e2e 清理不再删除开始时已存在的 `opengent-egress-out` 与非本项目的策略卷，nftables 表的去留写明原因。同日 Docker 目标真实 Runtime 的注册服务也发布在默认网桥网关上，`OPENGENT_ENROLL_BIND`；Node Agent 作用域标签 `OPENGENT_NODE_SCOPE`，e2e 结束时默认按标签清理实例、出站代理、策略卷与 nftables 表（`E2E_KEEP_INSTANCES=1` 保留）；OrbStack 上 `kubectl exec` 需去掉代理环境变量。同日 `E2E_MODEL_GATEWAY` 在 Docker 目标上可用：凭据代换端点发布在默认网桥网关上，`OPENGENT_CREDENTIAL_BIND`；`make runtime-image` 的 `RUNTIME_BUILD_ARGS` 与本机代理）。此前 2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
-> 关联代码：deploy/compose/、server/internal/provider/docker/docker.go、server/internal/registry/、server/internal/service/registry.go、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、runtime/Dockerfile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
+> 最后核对：2026-10-25（容器型主机的安装参数 `--allow-container-host` 与探测；`make runtime-image-multiarch` 多架构 Runtime 镜像；`E2E_NODE_EXTERNAL` 与 `E2E_K8S_PLATFORM_HOST` 时本地镜像仓库也发布在平台地址上）。此前同日（打包桌面端用例 `member-desktop-gateway.spec.ts`：`E2E_DESKTOP_APP`，平台模式 + 模型网关，Linux 经 `gio open` 交回 `opengent://` 回调）。此前同日（Agent 制品的节点缓存卷 `OPENGENT_AGENT_PACKAGE_VOLUME`；同日`OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS`：平台自带的 Sub2API 不能用于租户连接的专属后端级别）。此前 2026-10-24（E2E_MODEL_GATEWAY：用例在模型选择器中按 Provider 实例显式选择 Agent，`/m/` 增加经协议转换的另一个 Agent 的回合，账本分别检查 `protocol_path`（路径类别）与 `client_protocol`；e2e 清理不再删除开始时已存在的 `opengent-egress-out` 与非本项目的策略卷，nftables 表的去留写明原因。同日 Docker 目标真实 Runtime 的注册服务也发布在默认网桥网关上，`OPENGENT_ENROLL_BIND`；Node Agent 作用域标签 `OPENGENT_NODE_SCOPE`，e2e 结束时默认按标签清理实例、出站代理、策略卷与 nftables 表（`E2E_KEEP_INSTANCES=1` 保留）；OrbStack 上 `kubectl exec` 需去掉代理环境变量。同日 `E2E_MODEL_GATEWAY` 在 Docker 目标上可用：凭据代换端点发布在默认网桥网关上，`OPENGENT_CREDENTIAL_BIND`；`make runtime-image` 的 `RUNTIME_BUILD_ARGS` 与本机代理）。此前 2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
+> 关联代码：deploy/compose/、deploy/scripts/install-node.sh、scripts/build-runtime-multiarch.sh、server/internal/provider/docker/docker.go、server/internal/registry/、server/internal/service/registry.go、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、runtime/Dockerfile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
 
@@ -53,6 +53,8 @@ Agent 制品（平台开关"Agent CLI 来源"为"制品"时，`arch-platform.md`
 
 节点身份与证书保存在 `node` 数据卷中，之后 `make dev` / `docker compose --profile node up -d node` 直接复用。Gateway 镜像内置安装脚本以及 Linux amd64 / arm64 的 Node Agent 二进制，其他 Linux 主机可直接执行 API 返回的 `curl https://<平台>/install/node.sh | sudo bash -s -- …` 安装命令。
 
+容器型主机：`systemd-detect-virt` 报告 `lxc`、`openvz`、`systemd-nspawn` 等时，安装脚本默认拒绝 Docker 模式并建议 SSH 模式，因为这类 VPS 上的嵌套 Docker 通常不可靠。确认嵌套 Docker 可用时（例如 OrbStack 的 Linux 机器，它是虚拟机中的系统容器，同样报告 `lxc`），在安装命令末尾加 `--allow-container-host`：脚本改为警告，完成其余检查并安装二进制后，把 `opengent-node` 导入为临时镜像，在新建的网桥网络上带内存、CPU 与进程数限制运行一次，再创建并删除一张 nftables 表；任何一步失败都仍然拒绝，不注册节点。探测不拉取镜像，结束后删除临时镜像与网络。SSH 模式不做这项检查。
+
 接入其他主机前，在 `.env` 中把隧道端口发布到宿主机网络，并配置 Node Agent 实际可达的公开地址：
 
 ```dotenv
@@ -81,6 +83,25 @@ make runtime-image RUNTIME_IMAGE=opengent/runtime:<标签> \
 ```
 
 只设置 `HTTPS_PROXY`：code-server 与 npm 都走 HTTPS；apt 使用 Debian 的 HTTP 源，经本机代理往往更慢，保持直连（确需代理时再加 `HTTP_PROXY`）。`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 是 Docker 预定义的构建参数，不需要在 Dockerfile 中声明，也不会写入镜像的历史与环境。code-server 的下载仍校验 sha256，代理不影响产物。
+
+`make runtime-image` 一次只构建一种架构（`RUNTIME_ARCH`，默认本机 Docker 的架构）。同一平台既有 amd64 又有 arm64 机器时，Runtime 版本必须登记多架构 index 的 digest，否则其中一种机器会拉到另一种架构的镜像。`make runtime-image-multiarch` 用 buildx 一次构建 `linux/amd64` 与 `linux/arm64`（`RUNTIME_PLATFORMS`），og-init 与 runtime-agent 按架构交叉编译到 `runtime/.build/linux-<arch>/`。前提：
+
+- 两种架构的 T3 归档都是当前 t3code 提交的（`make t3-fetch`）；缺少或混有其他提交的归档时拒绝构建，不会退回 npm 上的上游 t3。
+- buildx builder 使用 `docker-container` 驱动（默认的 `docker` 驱动不能输出多架构 index），用 `RUNTIME_BUILDER` 指定；另一种架构由 QEMU / Rosetta 模拟，耗时明显长于本机架构。
+
+```bash
+docker buildx create --name og-multiarch --driver docker-container \
+  --driver-opt env.https_proxy=http://proxy.orb.internal:8305     # OrbStack：builder 拉取基础镜像需要代理时
+make runtime-image-multiarch RUNTIME_BUILDER=og-multiarch DRY_RUN=1   # 只检查前提并打印 buildx 命令
+make runtime-image-multiarch RUNTIME_BUILDER=og-multiarch \
+  RUNTIME_BUILD_ARGS='--build-arg HTTPS_PROXY=http://host.docker.internal:6152'   # 构建两种架构，不推送
+docker login registry.cn-hangzhou.aliyuncs.com                       # 交互输入，不把密码写进文件
+make runtime-image-multiarch RUNTIME_BUILDER=og-multiarch PUSH=1 VERSION=<版本>
+# 输出 registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:<index digest>，用它登记 Runtime 版本
+docker buildx rm og-multiarch
+```
+
+默认推送到 `RUNTIME_PUBLISH_IMAGE=registry.cn-hangzhou.aliyuncs.com/opengent/runtime:$(VERSION)`（与平台镜像相同的阿里云命名空间，每个组件一个仓库；仓库不存在时按命名空间的设置自动创建，节点需要匿名拉取时确认仓库为公开），也可以指向自己的仓库。构建关闭 provenance 与 SBOM（阿里云容器镜像服务不接受 OCI attestation manifest），index 中只有两个镜像 manifest。不带 `PUSH=1` 时结果只留在 buildx 缓存中。CI 不构建或发布 Runtime 镜像。
 
 超级管理员 `POST /runtimes`（`image` 用 `127.0.0.1:5000/opengent/runtime@sha256:…`，Node Agent 在宿主机网络中拉取），再 `:publish` 与 `:set-default`。租户管理员 `POST /model-providers` 配置 Anthropic 兼容（Claude Code）与 OpenAI Responses 兼容（Codex）的供应商，Key 只写不读；修改后需重启实例生效。
 
@@ -229,6 +250,8 @@ Docker 目标的清理：脚本让 Node Agent 以 `OPENGENT_NODE_SCOPE=<Compose 
 本机验收备注：OrbStack 的 Kubernetes 上 `kubectl exec` / `kubectl port-forward` 在 shell 设置了代理环境变量（`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 及小写形式，例如指向本机 6152 的代理）时返回 502，去掉这些变量再执行，例如 `env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy kubectl --context orbstack exec …`；`kubectl get` 等普通 API 请求不受影响。
 
 休眠 / 唤醒耗时（G5）：`E2E_BENCH=20` 在验证之后测量每种触发方式（经 Gateway 访问唤醒、`:wake`）各 20 次，并输出 P50 / P95 与阶段拆分（排队、启动到就绪、Runtime 首个响应）。用真实 Runtime 镜像测量时加上 `E2E_RUNTIME_IMAGE=opengent/runtime:<版本>`（`make runtime-image` 构建）与 `E2E_BENCH_PATH=/`，此时跳过依赖替身的验证。测试主机验收（M1b E2）：同时设置 `E2E_RUNTIME_IMAGE` 与 `E2E_ACCEPT=1`，在真实镜像的实例中检查 git、npm、PyPI、Go 模块代理、Debian 源与模型供应商可达，白名单外域名、直连 IP 与元数据地址不可达；`E2E_STATE_FILE`（与 `E2E_KEEP=1` 一起）保留状态文件，之后可对同一环境运行 `E2E_BASE_URL=… OPENGENT_E2E_STATE=… pnpm -C admin-web e2e:live`。其他选项：`E2E_HTTP_PORT`（8080 被占用时）、`E2E_REGISTRY_PORT`（5000 被占用时，例如 macOS 的 AirPlay 接收器）、`E2E_OGCTL`（主机上没有 Go 时使用预先编译的 ogctl），见脚本头部。
+
+外部节点（`E2E_NODE_EXTERNAL=1`，Docker 目标）：脚本不在本机注册 Node Agent，把注册参数与一次性令牌留在状态文件旁边（`<state>.node-args` / `.node-token`，0600），由另一台主机或虚拟机中的节点注册。节点在 NAT 后面时只需要主动连出：设 `E2E_K8S_PLATFORM_HOST=<平台主机的局域网地址>`，注册服务、Tunnel Hub、凭据代换端点与对象存储都发布在该地址上；本地镜像仓库也另外发布在该地址上（叠加的 Compose 文件只增加一个端口发布，回环地址保留，脚本仍经 `localhost` 推送），Runtime 按 `<该地址>:<E2E_REGISTRY_PORT>/opengent/runtime-e2e@sha256:…` 登记。仓库是明文 HTTP：Docker 模式的节点要在 `/etc/docker/daemon.json` 的 `insecure-registries` 中加入这个地址并重启 Docker（脚本会提示）；SSH 模式的节点对私有地址自动使用 HTTP。不设 `E2E_K8S_PLATFORM_HOST` 时仓库仍只在回环地址上，Runtime 按 `127.0.0.1` 登记，外部节点需要自己转发。
 
 Kubernetes 目标（M2 K3）：`E2E_TARGET=k8s E2E_KUBECONTEXT=<一次性集群上下文>` 与 `E2E_M3=1`、`E2E_RUNTIME_IMAGE` 一起使用时，准备阶段创建 Kubernetes 机器并让全部实例规格只允许 Kubernetes，然后以本地构建的 `opengent-e2e/{operator,egress}:<标签>` 镜像（`pullPolicy=Never`）在该集群中 Helm 安装 Operator Chart（模式 A，单副本），代替 Docker 机器注册；平台的注册、Tunnel Hub 与凭据代换地址改为 Compose 网络中 server / gateway 的容器地址（集群需能直接访问，OrbStack Kubernetes 满足），模型凭据走代换。结束时卸载 Chart，删除 `opengent-system` 与本次新建的实例命名空间。与本机另一套平台（如 `make dev`）同时运行时，用 `E2E_PROJECT`、`E2E_HTTP_PORT`、`E2E_REGISTRY_PORT`、`E2E_DB_PORT`、`E2E_MAILPIT_PORT`、`E2E_ENROLL_PORT`、`E2E_HUB_PORT`、`E2E_CREDENTIAL_PORT`、`E2E_SUBNET_PREFIX`（Compose 网段前三段）与 `E2E_IMAGE_TAG`（本地平台镜像标签）避开冲突；Docker 目标的 Node Agent 维护宿主机 nftables 表与 `opengent-egress` 容器，不能与另一套 Docker 机器同机运行。集群不能直接访问 Compose 容器地址时（Linux 主机上 Docker 拦截来自 Pod 网段的转发），设 `E2E_K8S_PLATFORM_HOST`（例如 K3s 的 cni0 网关 `10.42.0.1`），隧道端口发布在该地址并作为平台公开地址；集群不共用本机 Docker 的镜像时（K3s 的 containerd），用 `E2E_K8S_IMPORT="k3s ctr -n k8s.io images import -"` 导入 Operator 与出站代理镜像，Runtime 镜像经本地仓库拉取（K3s 需在 registries.yaml 中把 `127.0.0.1:<E2E_REGISTRY_PORT>` 配为 http 镜像源）。`make e2e-m2`（`E2E_M2=1`，需要 `E2E_TARGET=k8s` 与 `E2E_M3=1`）另启用本地对象存储（`<网段>.12:9000`，自动建桶），在成员 Web 用例之后用 `ogctl e2e-m1a m2` 在 K8s 实例上检查：租户放行规则生效（国内镜像站，与测试环境到境外站点的连通性无关），白名单外域名、直连 IP 与元数据地址被拦截；写入家目录与 Workspace 后重建（重建前快照 → 删除并重新创建 → 恢复），数据完整；休眠、唤醒后数据仍在。随后卸载 Operator，把同一集群以 API 直连（模式 B）接入：执行平台给出的 RBAC 清单，用 ServiceAccount Token 与 CA 提交凭据（API Server 默认取 kubeconfig 中的地址，控制面在容器中访问它的地址不同时用 `E2E_K8S_API_SERVER` 指定），平台部署本地构建的隧道组件与出站代理（`OPENGENT_K8S_OPERATOR_IMAGE` / `OPENGENT_K8S_EGRESS_IMAGE`），就绪后对模式 B 的实例再做同样的检查。同时按 §8.3.3 检查：Operator 安装与模式 B 凭据提交后 2 分钟内就绪；实例的 PVC / StatefulSet / Service / NetworkPolicy 齐全，休眠时 Pod 删除、PVC 保留，删除后全部清理；把隧道组件缩容 3 分钟模拟断开，恢复后对齐且没有重复资源（模式 B 的组件由平台每 30 秒重新部署，缩容会被自动恢复）；删除模式 B 的 Token Secret 后 5 分钟内未就绪、租户管理员收到通知、运行中的实例不受影响，重新执行清单后恢复。设了 `E2E_K8S_PLATFORM_HOST` 时对象存储也发布在该地址上（`OPENGENT_OBJECTSTORE_BIND`）。`E2E_SANDBOX_LEVEL=gvisor` 让规格使用 gVisor（集群配置见 `ops-k8s-target.md`）；`E2E_NO_BUILD=1` 使用已加载的平台镜像（在别处构建后 `docker load`）。对应的 Compose 变量（`OPENGENT_ENROLL_PORT`、`OPENGENT_HUB_PORT`、`OPENGENT_CREDENTIAL_PORT`、`OPENGENT_COMPOSE_SUBNET_PREFIX`、`OPENGENT_IMAGE_TAG`）见 `.env.example`。
 
