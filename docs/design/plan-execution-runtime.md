@@ -193,6 +193,8 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 
 结论：amd64 与 arm64 的 Docker、SSH 节点都满足改默认值的条件；代码默认值暂不改（没有对象存储的部署不能使用制品），配置了对象存储的部署建议切到 `package`，见第 270 项。第 271、272、275、276 项已按默认做法实施（2026-10-25）。
 
+**成员客户端的真实验收（2026-10-26，家用测试机 Debian 12 amd64 + Docker，`scripts/e2e-m1a.sh` 起平台：Docker 目标、`E2E_RUNTIME_FEATURES=agent-packages`、对象存储、部署开启模型网关，T3 制品 e7eca0defd；成员 Web 用 Playwright 从开发机经 SSH 转发访问）：** 三项都通过，没有发现缺陷。① Agent CLI 来源为 `package`、Claude Code 2.1.310 已发布但未拉取：成员连接实例后输入框上方出现“Claude Code 正在使用镜像自带的 CLI……Claude Code 2.1.310（平台还没有下载这个版本）”（t3code#62）。② 租户打开网关专用模式与 `model_gateway_restart_changes=warn`，实例在没有发布路由组时启动，之后发布第一个路由组：成员看到“重启实例以应用组织的模型变更”，点“重启实例”并确认后实例重启、客户端重连、提示消失，模型选择器出现路由组的模型。③ 拉取 Claude Code 2.1.308 / 2.1.310 与 Codex 0.163.0 / 0.164.0 的 `linux-x64` 制品，租户打开 `member_version_choice`：实例详情的“Agent 版本”列出“组织默认（2.1.308 / 0.164.0）”与可选版本，成员选择非默认的 Claude Code 2.1.310 与 Codex 0.163.0 后保存并在面板中重启（t3code#63）；重启后容器只读挂载这两个版本，以 T3 进程的环境运行 `claude --version` / `codex --version` 为 2.1.310 / 0.163.0，之前的退回镜像 CLI 提示消失。
+
 ## 7. 关键时序（原 PRD 附录 A）
 
 ### 7.1 创建实例（Docker 目标）

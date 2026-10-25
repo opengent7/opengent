@@ -1,7 +1,7 @@
 # 成员客户端原理（双模式、OpenGent 线路、登录与更新）
 
 > 状态：有效
-> 最后核对：2026-10-26（t3code#63：成员在实例详情中为自己的实例选择 Agent 版本（租户打开“允许成员选择版本”时），确认事项 249、321–326）。此前 2026-10-25（t3code#62：已连接实例的警告——Agent 制品退回镜像 CLI、ACP Agent 未加入、组织模型变更需要重启——显示为输入框上方可关闭的提示，确认事项 271、299）。此前同日（t3code#60：网关专用模式尚无可用模型时，输入框不再显示上游的“启用 Provider”，改为组织模型的提示）。此前同日（t3code#59：描述符 `capabilities.opengent` 的 `modelsManaged` / `modelGatewayStatus`、“模型由组织管理”提示与模型列表热更新）。此前 2026-10-21（M6 A2：Qwen Code 包装脚本；t3code 93fa5b1b0b：R6 排空）
+> 最后核对：2026-10-26（第 5、6 项在测试机上以真实实例验收：制品退回镜像 CLI 的提示、模型变更需要重启的提示与“重启实例”、成员选择 Agent 版本后重启生效，见 plan-execution-runtime.md 6.1）。此前同日（t3code#63：成员在实例详情中为自己的实例选择 Agent 版本（租户打开“允许成员选择版本”时），确认事项 249、321–326）。此前 2026-10-25（t3code#62：已连接实例的警告——Agent 制品退回镜像 CLI、ACP Agent 未加入、组织模型变更需要重启——显示为输入框上方可关闭的提示，确认事项 271、299）。此前同日（t3code#60：网关专用模式尚无可用模型时，输入框不再显示上游的“启用 Provider”，改为组织模型的提示）。此前同日（t3code#59：描述符 `capabilities.opengent` 的 `modelsManaged` / `modelGatewayStatus`、“模型由组织管理”提示与模型列表热更新）。此前 2026-10-21（M6 A2：Qwen Code 包装脚本；t3code 93fa5b1b0b：R6 排空）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/apps/desktop/src/opengent/、t3code/apps/server/src/opengent/、t3code/packages/opengent-auth/、t3code/packages/opengent-sdk/、server/internal/gateway/
 
 需求来源为 PRD §11；实施计划见 `design/plan-m3-client.md`；Gateway 侧的鉴权见 `arch-gateway-auth.md`。客户端是 T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建的版本；关闭该开关时行为等同上游。OpenGent 代码集中在各包的 `opengent/` 目录，上游文件只有薄接入点。
