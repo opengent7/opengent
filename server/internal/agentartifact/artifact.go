@@ -122,6 +122,25 @@ func ObjectKey(sha256 string) (string, error) {
 	return objectstore.PlatformScope().Key("agent-artifacts", "sha256", sha256+".tar.gz")
 }
 
+// ObjectPrefix 返回制品对象在对象存储中的前缀（平台作用域，回收任务按它列出对象）。
+func ObjectPrefix() string {
+	p, _ := objectstore.PlatformScope().Key("agent-artifacts", "sha256") // 固定的合法段，不会失败
+	return p
+}
+
+// SHA256FromObjectKey 从制品对象的键中取出 SHA-256；不是制品对象的键时返回 false。
+func SHA256FromObjectKey(key string) (string, bool) {
+	sha, ok := strings.CutPrefix(key, ObjectPrefix()+"/")
+	if !ok {
+		return "", false
+	}
+	sha, ok = strings.CutSuffix(sha, ".tar.gz")
+	if !ok || !ValidSHA256(sha) {
+		return "", false
+	}
+	return sha, true
+}
+
 // EntryFromTemplate 把入口模板中的 {platform} 替换为平台名并校验。
 func EntryFromTemplate(tmpl, platform string) (string, error) {
 	entry := strings.ReplaceAll(tmpl, "{platform}", platform)

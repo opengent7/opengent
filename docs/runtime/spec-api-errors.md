@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-25（`CONTINUATION_UNSUPPORTED`：外部连接撤销“后端只有一个上游账户”确认后，已登记的绑定继续时返回（第 195 项）。此前同日（`OBJECT_STORAGE_NOT_CONFIGURED`：没有对象存储时不能把 Agent CLI 来源改为制品，确认事项 276）。此前同日（`ADDRESS_NOT_ALLOWED`：管理员配置的出站地址指向云元数据 / 链路本地地址）。此前同日（外部连接不提供有状态 continuation：经外部连接的回复不登记绑定（`CONTINUATION_EXPIRED`），此前登记的外部绑定 `CONTINUATION_UNSUPPORTED`）。此前同日（模型网关有状态 continuation：`CONTINUATION_EXPIRED`、`CONTINUATION_REVOKED`、`CONTINUATION_UNSUPPORTED`，只出现在 `/m/responses/` 的协议错误中）。此前 2026-10-24（模型网关开关：模型 API Key 的 `PERMISSION_DENIED` 原因 `personal_token` / `project_admins_only` / `tenant_admin_required`，插件 `digest_mismatch` 时为 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`；同日自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
+> 最后核对：2026-10-25（Agent 制品开关的错误原因：`member_version_choice_disabled`、`version_not_verified`、`tenant_override_not_allowed`，确认事项 243、249、252）。此前同日（`CONTINUATION_UNSUPPORTED`：外部连接撤销“后端只有一个上游账户”确认后，已登记的绑定继续时返回（第 195 项）。此前同日（`OBJECT_STORAGE_NOT_CONFIGURED`：没有对象存储时不能把 Agent CLI 来源改为制品，确认事项 276）。此前同日（`ADDRESS_NOT_ALLOWED`：管理员配置的出站地址指向云元数据 / 链路本地地址）。此前同日（外部连接不提供有状态 continuation：经外部连接的回复不登记绑定（`CONTINUATION_EXPIRED`），此前登记的外部绑定 `CONTINUATION_UNSUPPORTED`）。此前同日（模型网关有状态 continuation：`CONTINUATION_EXPIRED`、`CONTINUATION_REVOKED`、`CONTINUATION_UNSUPPORTED`，只出现在 `/m/responses/` 的协议错误中）。此前 2026-10-24（模型网关开关：模型 API Key 的 `PERMISSION_DENIED` 原因 `personal_token` / `project_admins_only` / `tenant_admin_required`，插件 `digest_mismatch` 时为 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`；同日自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -25,10 +25,10 @@
 | --- | --- | --- | --- |
 | `INVALID_ARGUMENT` | 400 | 参数不合法（含 `page_token`、请求体字段） | `field` |
 | `UNAUTHENTICATED` | 401 | 未登录、Access Token 无效或会话已吊销；Gateway 上缺少平台层凭据、票据无效或已使用 | — |
-| `PERMISSION_DENIED` | 403 | 能看到资源但无权执行；管理员连接他人实例；只有 Cookie 的跨源写请求 | `action`；模型 API Key 另带 `reason`：`model_virtual_keys_disabled`、`personal_token`（个人 API Token）、`project_admins_only`（签发人范围）、`tenant_admin_required`（放开项目的签发人范围） |
+| `PERMISSION_DENIED` | 403 | 能看到资源但无权执行；管理员连接他人实例；只有 Cookie 的跨源写请求 | `action`；模型 API Key 另带 `reason`：`model_virtual_keys_disabled`、`personal_token`（个人 API Token）、`project_admins_only`（签发人范围）、`tenant_admin_required`（放开项目的签发人范围）；为实例选择 Agent 版本而租户不允许时 `reason=member_version_choice_disabled`（确认事项 249） |
 | `NOT_FOUND` | 404 | 资源不存在，或调用者看不到（跨租户、不是项目成员、不是实例所有者经 Gateway 访问） | `resource` |
 | `CONFLICT` | 409 | 唯一性冲突（同名、同类型的模型供应商等） | `field` |
-| `INVALID_STATE` | 409 | 当前状态不允许该操作（实例状态矩阵、项目已归档、实例所在节点正在排空时启动 / 唤醒 / 重试、未设置默认 Runtime 版本、项目内仍有实例） | `state`、`project_status`、`node_id` 与 `node_status`（`draining`）、`instances`、`instance_classes`（提高租户最低沙箱等级时低于该等级的规格） |
+| `INVALID_STATE` | 409 | 当前状态不允许该操作（实例状态矩阵、项目已归档、实例所在节点正在排空时启动 / 唤醒 / 重试、未设置默认 Runtime 版本、项目内仍有实例） | `state`、`project_status`、`node_id` 与 `node_status`（`draining`）、`instances`、`instance_classes`（提高租户最低沙箱等级时低于该等级的规格）；Agent 制品另带 `reason`：`version_not_verified`（平台开关 `fetch_verified_only` 时为未验证的版本拉取或上传，确认事项 252）、`tenant_override_not_allowed`（平台不允许时租户改 Agent CLI 来源，确认事项 243） |
 | `OPERATION_IN_PROGRESS` | 409 | 实例已有进行中的变更类操作 | `state` |
 | `QUOTA_EXCEEDED` | 422 | 超出配额：租户、项目或成员级 | `scope`（`tenant` / `project` / `member`）、`quota`（`instances`、`running_instances`、`cpu_cores`、`memory_gib`、`storage_gib`）、`limit`（该配额自身的单位） |
 | `RATE_LIMITED` | 429 | 请求过于频繁（登录限流、无效 Refresh Token 限流、每实例 WebSocket 上限） | `retry_after_seconds`（登录、刷新）、`limit`（WebSocket） |

@@ -21,6 +21,7 @@ from ..models.instance_state import InstanceState
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.instance_agent_versions import InstanceAgentVersions
   from ..models.instance_egress_warning import InstanceEgressWarning
   from ..models.instance_image_warning import InstanceImageWarning
   from ..models.instance_rebuild_warning import InstanceRebuildWarning
@@ -81,6 +82,8 @@ class Instance:
                 恢复到新的一组卷，客户端据此提示"从某时刻的快照恢复"，确认后再次 `:rebuild` 并带 `confirm_snapshot_fallback=true`
                 （快照之后的写入留在原卷中）；`no_snapshot`（没有可恢复的快照）与 `volumes_not_retained`（目标删除沙箱时无法保留原卷）需要
                 管理员人工导出或修复。发起新的重建（任何入口）或重建成功时清除；没有时省略。实例可见的角色（含所有者）都能读取。
+            agent_versions (Union[Unset, InstanceAgentVersions]): 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-
+                code`、`codex`），值是已发布的版本号；空字符串表示不选择。
             delete_after (Union[Unset, datetime.datetime]): 处于 `delete_pending` 时，宽限期到期的时间
             keep_awake_until (Union[Unset, datetime.datetime]): 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
             last_active_at (Union[Unset, datetime.datetime]): 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
@@ -126,6 +129,7 @@ class Instance:
     image_warning: Union[Unset, 'InstanceImageWarning'] = UNSET
     egress_warning: Union[Unset, 'InstanceEgressWarning'] = UNSET
     rebuild_warning: Union[Unset, 'InstanceRebuildWarning'] = UNSET
+    agent_versions: Union[Unset, 'InstanceAgentVersions'] = UNSET
     delete_after: Union[Unset, datetime.datetime] = UNSET
     keep_awake_until: Union[Unset, datetime.datetime] = UNSET
     last_active_at: Union[Unset, datetime.datetime] = UNSET
@@ -143,6 +147,7 @@ class Instance:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.instance_agent_versions import InstanceAgentVersions
         from ..models.instance_egress_warning import InstanceEgressWarning
         from ..models.instance_image_warning import InstanceImageWarning
         from ..models.instance_rebuild_warning import InstanceRebuildWarning
@@ -202,6 +207,10 @@ class Instance:
         rebuild_warning: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.rebuild_warning, Unset):
             rebuild_warning = self.rebuild_warning.to_dict()
+
+        agent_versions: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.agent_versions, Unset):
+            agent_versions = self.agent_versions.to_dict()
 
         delete_after: Union[Unset, str] = UNSET
         if not isinstance(self.delete_after, Unset):
@@ -280,6 +289,8 @@ class Instance:
             field_dict["egress_warning"] = egress_warning
         if rebuild_warning is not UNSET:
             field_dict["rebuild_warning"] = rebuild_warning
+        if agent_versions is not UNSET:
+            field_dict["agent_versions"] = agent_versions
         if delete_after is not UNSET:
             field_dict["delete_after"] = delete_after
         if keep_awake_until is not UNSET:
@@ -307,6 +318,7 @@ class Instance:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.instance_agent_versions import InstanceAgentVersions
         from ..models.instance_egress_warning import InstanceEgressWarning
         from ..models.instance_image_warning import InstanceImageWarning
         from ..models.instance_rebuild_warning import InstanceRebuildWarning
@@ -403,6 +415,16 @@ class Instance:
             rebuild_warning = UNSET
         else:
             rebuild_warning = InstanceRebuildWarning.from_dict(_rebuild_warning)
+
+
+
+
+        _agent_versions = d.pop("agent_versions", UNSET)
+        agent_versions: Union[Unset, InstanceAgentVersions]
+        if isinstance(_agent_versions,  Unset):
+            agent_versions = UNSET
+        else:
+            agent_versions = InstanceAgentVersions.from_dict(_agent_versions)
 
 
 
@@ -531,6 +553,7 @@ class Instance:
             image_warning=image_warning,
             egress_warning=egress_warning,
             rebuild_warning=rebuild_warning,
+            agent_versions=agent_versions,
             delete_after=delete_after,
             keep_awake_until=keep_awake_until,
             last_active_at=last_active_at,

@@ -71,7 +71,7 @@ func (q *Queries) ListNodeInstanceTenants(ctx context.Context, nodeID pgtype.Tex
 }
 
 const listNodeRecoveryInstances = `-- name: ListNodeRecoveryInstances :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions
 FROM agent_instances i
 WHERE i.tenant_id = $1
   AND i.node_id = $2
@@ -168,6 +168,7 @@ func (q *Queries) ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRec
 			&i.SessionWarnedAt,
 			&i.RebuildWarning,
 			&i.ModelRestartRequiredAt,
+			&i.AgentVersions,
 		); err != nil {
 			return nil, err
 		}

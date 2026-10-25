@@ -304,6 +304,8 @@ type CreateInstanceInput struct {
 	CustomImageID string
 	// UseStandardImage 显式选择平台标准镜像、不使用默认镜像（第 77 项），不能与 CustomImageID 同时设置。
 	UseStandardImage bool
+	// AgentVersions 是成员为实例选择的内置 Agent 版本（第 249 项，租户允许成员选择时）。
+	AgentVersions map[string]string
 	// customImage 让实例直接使用指定的构建产物（镜像验证，CI4），跳过解析。
 	customImage *instanceCustomImage
 }
@@ -343,9 +345,10 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 	fingerprint := idempotencyFingerprint(struct {
 		Name, ProjectID, InstanceClass, TargetID, OwnerID string
 		SecretIDs                                         []string
-		CustomImageID                                     string `json:",omitempty"`
-		UseStandardImage                                  bool   `json:",omitempty"`
-	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID, in.UseStandardImage})
+		CustomImageID                                     string            `json:",omitempty"`
+		UseStandardImage                                  bool              `json:",omitempty"`
+		AgentVersions                                     map[string]string `json:",omitempty"`
+	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID, in.UseStandardImage, in.AgentVersions})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		return s.createInTx(ctx, q, tx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, p, in, ownerID, "", lifecycle.Actor{UserID: p.UserID}, name, fingerprint, &out)
@@ -1119,6 +1122,17 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 			return err
 		}
 	}
+	agentVersions, err := checkMemberAgentVersions(ctx, q, sc.TenantID, in.AgentVersions)
+	if err != nil {
+		return err
+	}
+	if len(agentVersions) > 0 {
+		if inst, err = q.SetInstanceAgentVersions(ctx, sqlc.SetInstanceAgentVersionsParams{
+			TenantID: inst.TenantID, ID: inst.ID, AgentVersions: memberAgentVersionsJSON(agentVersions),
+		}); err != nil {
+			return err
+		}
+	}
 	op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpCreate, domain.StatePending,
 		actor, in.IdempotencyKey)
 	if err != nil {
@@ -1137,6 +1151,9 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 	}
 	if inst.CustomImageID.Valid {
 		entry.Params["custom_image_id"], entry.Params["custom_image_build_id"] = inst.CustomImageID.String, inst.CustomImageBuildID.String
+	}
+	if len(agentVersions) > 0 {
+		entry.Params["agent_versions"] = agentVersions
 	}
 	if resolved.selection.Source != "" {
 		entry.Params["image_source"] = resolved.selection.Source

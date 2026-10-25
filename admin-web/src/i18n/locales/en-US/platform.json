@@ -557,11 +557,50 @@
       "image": "Use the versions preinstalled in the Runtime image; the agent catalog only records versions (default).",
       "package": "Mount fetched packages for each tenant's pinned version or channel (on Docker and SSH machines, for Runtime versions that declare agent-packages; Kubernetes and sandbox platforms always use the image's version). When no package is available, the version is incompatible or the download fails, the instance uses the version in the image and the member is notified; startup is not affected."
     },
-    "autoFetch": "Fetch packages when a version is published",
-    "autoFetchHelp": "When a version is published to a channel, platforms without a ready package start fetching automatically.",
     "ineffective": {
       "title": "This setting has no effect",
       "object_storage_not_configured": "Object storage is not configured in this deployment, so all instances still use the CLI in the Runtime image. It takes effect once object storage is configured (and packages are fetched); or switch back to \"Runtime image\"."
+    },
+    "startWait": {
+      "label": "Wait for downloads at start",
+      "seconds": "Seconds to wait",
+      "modes": {
+        "bounded": "Wait up to a limit",
+        "always": "Wait until downloaded",
+        "never": "Never wait"
+      },
+      "help": {
+        "bounded": "When the machine has no cached package yet, a start waits this many seconds (default 180); after that the instance uses the CLI in the image and the download continues in the background for the next start (default).",
+        "always": "A start waits until the download finishes, so the first instance on a machine may take several minutes longer. Starts still fail at the deployment's lifecycle.ensure_timeout (15 minutes by default).",
+        "never": "Starts never wait: only already cached packages are mounted; downloads run in the background and are used from the next start."
+      },
+      "invalidSeconds": "Enter a whole number of seconds between {min} and {max}."
+    },
+    "switches": {
+      "autoFetch": {
+        "label": "Fetch packages when a version is published",
+        "help": "When a version is published to a channel, platforms without a ready package start fetching automatically."
+      },
+      "fetchVerifiedOnly": {
+        "label": "Only fetch verified versions",
+        "help": "Fetching and uploading packages is only allowed for verified, published or deprecated versions. Off by default, so packages can be fetched before verification."
+      },
+      "allowTenantOverride": {
+        "label": "Let tenants override the Agent CLI source",
+        "help": "Tenant admins can choose the Runtime image or packages for their own tenant under Agent versions. Off by default: only this platform setting applies."
+      },
+      "compatibleFallback": {
+        "label": "Fall back to a compatible version in the channel",
+        "help": "When the resolved version is incompatible with the instance's Runtime, use the newest compatible published version in the channel instead. Off by default: use the CLI in the image and warn. Tenants can override this."
+      },
+      "failOnNoncompliantImage": {
+        "label": "Fail starts on non-compliant images",
+        "help": "On SSH machines, when the image's directory layout makes the package mount point escape the image (for example /opt links outside), fail the start. Off by default: skip the package and use the CLI in the image."
+      },
+      "gcUnreferencedObjects": {
+        "label": "Delete unreferenced packages from object storage",
+        "help": "A job every 6 hours deletes package objects no longer referenced by any version (after a re-fetch or re-upload). Objects being uploaded or fetched, written in the last 24 hours, or unreferenced for less than 24 hours are kept. Each run is audited. Off by default."
+      }
     }
   }
 }

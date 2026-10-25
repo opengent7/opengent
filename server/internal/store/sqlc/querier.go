@@ -22,6 +22,8 @@ type Querier interface {
 	AdvanceInstanceDataGeneration(ctx context.Context, arg AdvanceInstanceDataGenerationParams) (AgentInstance, error)
 	// 与恢复操作在同一事务内推进；连续稳定运行后由实际状态上报清零。
 	AdvanceNodeRecoveryBackoff(ctx context.Context, arg AdvanceNodeRecoveryBackoffParams) error
+	// 摘要是否仍被任何制品记录引用（任何状态）。
+	AgentArtifactObjectReferenced(ctx context.Context, digest string) (bool, error)
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	// 回收完成：释放放置，记录回收快照；保留期截止时间在开始回收时按策略写入（SetArchiveExpiry）。
 	ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error)
@@ -40,6 +42,8 @@ type Querier interface {
 	ClaimInstanceSandboxImage(ctx context.Context, arg ClaimInstanceSandboxImageParams) error
 	// 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
 	ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error)
+	// 对象重新被引用：清除回收标记。
+	ClearAgentArtifactObjectMark(ctx context.Context, sha256 string) error
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
 	// 开始恢复归档的实例：不再适用保留期（回收快照保留为普通快照）。
@@ -205,12 +209,15 @@ type Querier interface {
 	DecideEgressRequest(ctx context.Context, arg DecideEgressRequestParams) (EgressRuleRequest, error)
 	// 超级管理员批准或驳回待确认的申请；不是 pending 时没有行。
 	DecideRelayCertRenewal(ctx context.Context, arg DecideRelayCertRenewalParams) (RelayCertRenewal, error)
+	DeleteAgentArtifactHold(ctx context.Context, sha256 string) error
 	DeleteAgentPlugin(ctx context.Context, arg DeleteAgentPluginParams) (int64, error)
 	DeleteCapabilityAssignment(ctx context.Context, arg DeleteCapabilityAssignmentParams) error
 	// 删除条目时一并删除其下发方式与实例开关。
 	DeleteCapabilityReferences(ctx context.Context, arg DeleteCapabilityReferencesParams) error
 	DeleteCustomImage(ctx context.Context, arg DeleteCustomImageParams) (int64, error)
 	DeleteEgressRule(ctx context.Context, arg DeleteEgressRuleParams) (int64, error)
+	// 删除已过保留期、也没有回收标记的登记（对象已被引用或已不存在）。
+	DeleteExpiredAgentArtifactHolds(ctx context.Context, now pgtype.Timestamptz) (int64, error)
 	// 签发新票据时顺带清理本租户一小时前过期的票据。
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
 	DeleteExpiredHTTPIdempotency(ctx context.Context, arg DeleteExpiredHTTPIdempotencyParams) error
@@ -297,6 +304,7 @@ type Querier interface {
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
 	GetAgentArtifactByID(ctx context.Context, id string) (AgentArtifact, error)
+	GetAgentArtifactHold(ctx context.Context, sha256 string) (AgentArtifactHold, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
 	// Agent 制品的平台设置（platform_settings 不启用 RLS，任何作用域都能读取）。
 	GetAgentPackageSettings(ctx context.Context) ([]byte, error)
@@ -484,6 +492,8 @@ type Querier interface {
 	GetTargetType(ctx context.Context, arg GetTargetTypeParams) (string, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	GetTenantAgent(ctx context.Context, arg GetTenantAgentParams) (TenantAgent, error)
+	// 租户的 Agent 制品策略（第 243、249、250 项），由 domain.ParseTenantAgentPackagePolicy 解析。
+	GetTenantAgentPackagePolicy(ctx context.Context, id string) ([]byte, error)
 	// 设置租户品牌时校验 Logo 属于本租户。
 	GetTenantBrandAssetMeta(ctx context.Context, arg GetTenantBrandAssetMetaParams) (string, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
@@ -498,6 +508,8 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	// 防火墙转换可能在重连后重放；审计日志是只追加的 episode 事件去重依据。
 	HasNodeFirewallAuditEvent(ctx context.Context, arg HasNodeFirewallAuditEventParams) (bool, error)
+	// 写入对象存储前登记摘要（第 251 项）：保留期内回收跳过；同时清除回收标记。调用方在同一事务中先取该摘要的咨询锁。
+	HoldAgentArtifactObject(ctx context.Context, arg HoldAgentArtifactObjectParams) error
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
 	// 日志分块只追加；重复上报（相同 seq）忽略。
@@ -872,6 +884,8 @@ type Querier interface {
 	// 鉴权第一段（plan §5.3）：Gateway 在一次只读的平台作用域短事务中按 Key ID 等值定位所属租户。只返回 id 与 tenant_id，
 	// 不读取哈希、限制或任何其他租户资源；不提供列表、模糊或可选过滤。定位命中不代表认证成功。
 	LocateModelVirtualKey(ctx context.Context, id string) (LocateModelVirtualKeyRow, error)
+	// 事务级咨询锁：登记写入与回收同一个摘要时互斥。
+	LockAgentArtifactObject(ctx context.Context, sha256 string) error
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
@@ -915,6 +929,8 @@ type Querier interface {
 	LockTenantInstances(ctx context.Context, tenantID string) error
 	// 同一租户内创建项目时串行化套餐上限检查；事务结束自动释放。
 	LockTenantProjects(ctx context.Context, tenantID string) error
+	// 回收任务第一次发现对象不再被引用：记下时间（已有标记时保持）。
+	MarkAgentArtifactObjectUnreferenced(ctx context.Context, arg MarkAgentArtifactObjectUnreferencedParams) error
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
 	MarkBreakGlassSessionsRevoked(ctx context.Context, arg MarkBreakGlassSessionsRevokedParams) error
 	MarkImageBuildFailureNotified(ctx context.Context, arg MarkImageBuildFailureNotifiedParams) (int64, error)
@@ -1093,6 +1109,8 @@ type Querier interface {
 	// 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
 	SetImageBuildSettings(ctx context.Context, imageBuild []byte) (PlatformSetting, error)
 	SetImageBuildTag(ctx context.Context, arg SetImageBuildTagParams) error
+	// 成员为自己的实例选择的 Agent 版本（第 249 项，{"claude-code": "2.1.300"}）。
+	SetInstanceAgentVersions(ctx context.Context, arg SetInstanceAgentVersionsParams) (AgentInstance, error)
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
 	// 保存最近一次出站策略警告（第 117 项，domain.InstanceEgressWarning）。
@@ -1187,6 +1205,7 @@ type Querier interface {
 	// 修改沙箱目标的可修改设置（整体替换为补齐默认值后的设置）；healthy 按新设置重新判断最近一次校验结果（严格账号校验）。
 	SetTargetSandboxSettings(ctx context.Context, arg SetTargetSandboxSettingsParams) (TargetSandboxConfig, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
+	SetTenantAgentPackagePolicy(ctx context.Context, arg SetTenantAgentPackagePolicyParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
 	SetTenantDefaultCustomImage(ctx context.Context, arg SetTenantDefaultCustomImageParams) error
 	// 租户镜像策略（项目镜像审批、扫描阈值与豁免，plan 6.1），由 domain.ParseImagePolicy 校验并受平台下限约束。

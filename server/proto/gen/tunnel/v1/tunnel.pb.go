@@ -3173,8 +3173,16 @@ type EnsureInstance struct {
 	// 要只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（PRD §9.7，plan-execution-runtime.md 6.1）。节点在本地
 	// 缓存中准备（下载、校验 SHA-256、解压），限时内没有准备好的本次跳过，实例使用镜像中的 CLI。旧节点忽略该字段。
 	AgentPackages []*AgentPackage `protobuf:"bytes,11,rep,name=agent_packages,json=agentPackages,proto3" json:"agent_packages,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// 节点上还没有缓存时启动等待下载的方式（平台设置 agent_packages.start_wait，待确认第 248 项）：空或 bounded 时最多等待
+	// agent_package_wait_seconds（0 表示节点默认 3 分钟）；always 一直等到下载完成（受单个制品的下载上限约束）；never 不等待，
+	// 只挂载已缓存的制品。旧节点忽略，按 3 分钟等待。
+	AgentPackageWait        string `protobuf:"bytes,12,opt,name=agent_package_wait,json=agentPackageWait,proto3" json:"agent_package_wait,omitempty"`
+	AgentPackageWaitSeconds int32  `protobuf:"varint,13,opt,name=agent_package_wait_seconds,json=agentPackageWaitSeconds,proto3" json:"agent_package_wait_seconds,omitempty"`
+	// 为 true 时镜像结构不合规（SSH 节点上制品挂载点越出镜像 rootfs）让 Ensure 失败（平台设置 fail_on_noncompliant_image，
+	// 第 262 项）；默认跳过该制品，实例使用镜像中的 CLI。
+	AgentPackageStrictImage bool `protobuf:"varint,14,opt,name=agent_package_strict_image,json=agentPackageStrictImage,proto3" json:"agent_package_strict_image,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *EnsureInstance) Reset() {
@@ -3282,6 +3290,27 @@ func (x *EnsureInstance) GetAgentPackages() []*AgentPackage {
 		return x.AgentPackages
 	}
 	return nil
+}
+
+func (x *EnsureInstance) GetAgentPackageWait() string {
+	if x != nil {
+		return x.AgentPackageWait
+	}
+	return ""
+}
+
+func (x *EnsureInstance) GetAgentPackageWaitSeconds() int32 {
+	if x != nil {
+		return x.AgentPackageWaitSeconds
+	}
+	return 0
+}
+
+func (x *EnsureInstance) GetAgentPackageStrictImage() bool {
+	if x != nil {
+		return x.AgentPackageStrictImage
+	}
+	return false
 }
 
 // AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。
@@ -4092,7 +4121,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x0fexpires_at_unix\x18\x05 \x01(\x03R\rexpiresAtUnix\"a\n" +
 	"\bHelloAck\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12<\n" +
-	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xfd\x03\n" +
+	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xa5\x05\n" +
 	"\x0eEnsureInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -4107,7 +4136,10 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\rregistry_auth\x18\t \x01(\v2\x17.tunnel.v1.RegistryAuthR\fregistryAuth\x12\x12\n" +
 	"\x04arch\x18\n" +
 	" \x01(\tR\x04arch\x12>\n" +
-	"\x0eagent_packages\x18\v \x03(\v2\x17.tunnel.v1.AgentPackageR\ragentPackages\x1a6\n" +
+	"\x0eagent_packages\x18\v \x03(\v2\x17.tunnel.v1.AgentPackageR\ragentPackages\x12,\n" +
+	"\x12agent_package_wait\x18\f \x01(\tR\x10agentPackageWait\x12;\n" +
+	"\x1aagent_package_wait_seconds\x18\r \x01(\x05R\x17agentPackageWaitSeconds\x12;\n" +
+	"\x1aagent_package_strict_image\x18\x0e \x01(\bR\x17agentPackageStrictImage\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"q\n" +

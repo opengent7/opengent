@@ -40,5 +40,40 @@
     "channel": "Channel",
     "followChannel": "Follow the channel",
     "builtinHint": "When the platform's Agent CLI source is \"packages\", instances use {version} (a blocked pinned version falls back to the channel's recommended version); otherwise they use the version preinstalled in the Runtime image."
+  },
+  "policy": {
+    "title": "Agent packages",
+    "description": "How this tenant's instances get built-in agents (Claude Code, Codex). Changes apply when instances next start, wake or restart.",
+    "ineffective": "Instances are set to use packages, but object storage is not configured in this deployment, so they still use the CLI in the Runtime image.",
+    "sources": {
+      "image": "Runtime image",
+      "package": "Packages"
+    },
+    "cliSource": {
+      "label": "Agent CLI source",
+      "options": {
+        "inherit": "Follow the platform ({platform})",
+        "image": "Runtime image (preinstalled)",
+        "package": "Packages (mounted per version)"
+      },
+      "help": "The platform lets tenants choose. Packages follow the pinned versions and channels below; if a package can't be used, instances fall back to the CLI in the image.",
+      "notAllowed": "Only the platform setting applies; the platform hasn't allowed tenants to override it.",
+      "effective": "In use: {source}."
+    },
+    "memberChoice": {
+      "label": "Members may choose a version for their own instances",
+      "help": "Members pick any published version for their own instance in the client or through the API and SDK (setInstanceAgentVersions). A choice that is later blocked falls back to the tenant's pinned version or channel. Turning this off ignores existing choices. Only takes effect when instances use packages. Off by default."
+    },
+    "fallback": {
+      "label": "When the version is incompatible",
+      "options": {
+        "inherit": "Follow the platform",
+        "enabled": "Use the newest compatible version in the channel",
+        "disabled": "Use the CLI in the image and warn"
+      },
+      "help": "Applies when the resolved version doesn't support the instance's Runtime version.",
+      "effectiveOn": "In use: fall back to a compatible version.",
+      "effectiveOff": "In use: the CLI in the image, with a warning."
+    }
   }
 }

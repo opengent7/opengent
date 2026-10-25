@@ -58,6 +58,16 @@ const QWEN_VERSION: Version = {
 
 function mockApi(qwen: Partial<TenantAgent>) {
   vi.spyOn(api.agents, "list").mockResolvedValue({ items: [CLAUDE, QWEN] });
+  vi.spyOn(api.agents, "getTenantPackagePolicy").mockResolvedValue({
+    cli_source: "inherit",
+    member_version_choice: false,
+    compatible_fallback: "inherit",
+    platform_cli_source: "image",
+    tenant_override_allowed: false,
+    effective_cli_source: "image",
+    effective_compatible_fallback: false,
+    effective: true,
+  });
   vi.spyOn(api.agents, "listVersions").mockImplementation((async (opts: {
     path: { agent: string };
   }) => ({
@@ -114,7 +124,10 @@ describe("AgentsPage (tenant)", () => {
     setup();
 
     const toggle = await screen.findByRole("switch", { name: i18n.t("agents:tenant.enabled") });
-    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    // 只有 ACP Agent 有启用开关（另一个开关是租户的 Agent 制品策略）。
+    expect(screen.getAllByRole("switch", { name: i18n.t("agents:tenant.enabled") })).toHaveLength(
+      1,
+    );
     expect(toggle).not.toBeChecked();
     expect(screen.getByText("@qwen-code/qwen-code@0.5.0")).toBeVisible();
 

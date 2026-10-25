@@ -2,6 +2,7 @@ package systemd
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -93,7 +94,8 @@ func TestAgentPackageBindsStayInRootfs(t *testing.T) {
 	}
 	p := &Provider{o: Options{AgentPackageDir: filepath.Join(base, "cache")}}
 	sha := strings.Repeat("cd", 32)
-	binds, err := p.agentPackageBinds(rootfs, []docker.AgentPackageMount{{Agent: "claude-code", Version: "2.1.300", SHA256: sha}})
+	mounts := []docker.AgentPackageMount{{Agent: "claude-code", Version: "2.1.300", SHA256: sha}}
+	binds, err := p.agentPackageBinds(rootfs, mounts, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,5 +104,20 @@ func TestAgentPackageBindsStayInRootfs(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "opengent")); !os.IsNotExist(err) {
 		t.Fatalf("mount point created outside the rootfs: %v", err)
+	}
+	// 第 262 项：平台开关 fail_on_noncompliant_image 打开时启动失败，同样不在 rootfs 之外创建目录。
+	if _, err := p.agentPackageBinds(rootfs, mounts, true); !errors.Is(err, ErrNoncompliantImage) {
+		t.Fatalf("strict mode: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "opengent")); !os.IsNotExist(err) {
+		t.Fatalf("mount point created outside the rootfs in strict mode: %v", err)
+	}
+	// 合规的镜像在 strict 时照常挂载。
+	good := filepath.Join(base, "good-rootfs")
+	if err := os.MkdirAll(good, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if binds, err := p.agentPackageBinds(good, mounts, true); err != nil || len(binds) != 1 {
+		t.Fatalf("compliant image in strict mode: %+v %v", binds, err)
 	}
 }

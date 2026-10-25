@@ -344,6 +344,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		snapshotStorage *service.SnapshotStorage
 		// artifactObjects 存放 Agent 制品（PRD §9.3）；未配置对象存储时为 nil，拉取与上传返回 UNAVAILABLE。
 		artifactObjects service.ArtifactObjects
+		// artifactGC 回收不再被引用的制品对象（第 251 项），与 artifactObjects 同时配置。
+		artifactGC service.ArtifactObjectCollector
 	)
 	if o := cfg.ObjectStore; o.Enabled() {
 		objects, err := objectstore.New(objectstore.Config{
@@ -355,6 +357,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 		snapshotObjects = objects
 		artifactObjects = objects
+		artifactGC = objects
 		if box.Configured() {
 			snapshotStorage = service.NewSnapshotStorage(objects, box)
 		} else {
@@ -558,6 +561,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 		return lc.TargetTypes.typeOf(ctx, inst.TenantID, inst.TargetID.String)
 	}, logger.With("component", "agent-packages"))
+	// 制品下载地址的有效期（第 263 项，0 沿用 objectstore.presign_ttl）。
+	agentPackages.SetPresignTTL(cfg.Agents.ArtifactPresignTTL)
 	lc.Controller.SetAgentPackageSource(agentPackages.EnsurePackages)
 	if artifactObjects != nil {
 		// Agent 制品（PRD §9.3，plan-execution-runtime.md 6.1）：控制面进程内从 npm 源组装，River 周期任务兜底。
@@ -565,9 +570,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		lc.Controller.SetAgentArtifactSweeper(service.NewAgentArtifactFetcher(db, rec, clk, artifactObjects,
 			&agentartifact.NPMBuilder{
 				Registry: acpAgents.Registry(),
+				// 部署配置 agents.npm_tarball_hosts（第 264 项）：为空时不限制 tarball 主机。
+				TarballHosts: cfg.Agents.NPMTarballHosts,
 				// 制品下载地址来自 npm 元数据（dist.tarball）：连接时拒绝云元数据、链路本地等红线地址（AGENTS.md §3.6）。
 				HTTP: &http.Client{Transport: egress.GuardTransport(&http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second}, nil)},
 			}, logger.With("component", "agent-artifacts")))
+		// 回收不再被任何制品记录引用的对象（第 251 项；平台开关 gc_unreferenced_objects 关闭时任务什么也不做）。
+		lc.Controller.SetAgentArtifactCollector(service.NewAgentArtifactGC(db, rec, clk, artifactGC, logger.With("component", "agent-artifact-gc")))
 	}
 	catalog.SetRuntimePublishedHook(func(ctx context.Context, rv sqlc.RuntimeVersion) {
 		n, err := runtimeRollouts.QueueRuntimeRebuilds(context.WithoutCancel(ctx), rv)

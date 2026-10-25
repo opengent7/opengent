@@ -1,7 +1,7 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-10-25（系统设置"实例日志"：替换日志中的 Key 与令牌，第 228 项）。此前同日（多架构 Runtime 镜像改用 `make runtime-image-multiarch`）。此前同日（"Agent CLI 来源"：arm64 机器的真实验收通过与切换建议）。此前同日（"Agent CLI 来源"：没有对象存储时不能改为"制品"、已改的标明不生效，没有发布版本的 Agent 不再提示，确认事项 271、276；同日"Agent CLI 来源"的真实测试机验收结果与切换建议；同日 Agent 目录的"拉取制品"、上传制品与"Agent CLI 来源"；同日 Runtime 版本列表的"兼容 Agent 范围"列；同日模型网关插件的“允许专属管理”开关）。此前 2026-10-24（系统设置中的"模型网关"与模型网关插件的"租户默认"、摘要不一致提示（D-084）；同日系统设置中的“沙箱实例”：强制重启的通知范围与提前提醒、启动时重新下发出站规则（D-084，确认事项 106、137）；同日系统设置的“沙箱平台驱动”：选择提供给租户的沙箱驱动；同日自定义镜像构建设置中的管理开关；同日系统设置中的"密钥环境变量"；同日系统设置的“公网中继”：平台入口选择权限与中继证书续期批准；套餐的“允许公网中继”）。此前 2026-10-21（M6 R：平台资源池页面；M6 A1 / A2：ACP Agent 目录、版本制品与 Runtime 能力）
+> 最后核对：2026-10-25（"Agent CLI 来源"卡片中的管理员开关：允许租户覆盖、启动时等待下载、只拉取已验证的版本、不兼容时回退、镜像结构不合规时启动失败、删除不再引用的制品，确认事项 243、248、250–252、262）。此前同日（系统设置"实例日志"：替换日志中的 Key 与令牌，第 228 项）。此前同日（多架构 Runtime 镜像改用 `make runtime-image-multiarch`）。此前同日（"Agent CLI 来源"：arm64 机器的真实验收通过与切换建议）。此前同日（"Agent CLI 来源"：没有对象存储时不能改为"制品"、已改的标明不生效，没有发布版本的 Agent 不再提示，确认事项 271、276；同日"Agent CLI 来源"的真实测试机验收结果与切换建议；同日 Agent 目录的"拉取制品"、上传制品与"Agent CLI 来源"；同日 Runtime 版本列表的"兼容 Agent 范围"列；同日模型网关插件的“允许专属管理”开关）。此前 2026-10-24（系统设置中的"模型网关"与模型网关插件的"租户默认"、摘要不一致提示（D-084）；同日系统设置中的“沙箱实例”：强制重启的通知范围与提前提醒、启动时重新下发出站规则（D-084，确认事项 106、137）；同日系统设置的“沙箱平台驱动”：选择提供给租户的沙箱驱动；同日自定义镜像构建设置中的管理开关；同日系统设置中的"密钥环境变量"；同日系统设置的“公网中继”：平台入口选择权限与中继证书续期批准；套餐的“允许公网中继”）。此前 2026-10-21（M6 R：平台资源池页面；M6 A1 / A2：ACP Agent 目录、版本制品与 Runtime 能力）
 > 关联代码：admin-web/src/features/platform/、server/internal/service/relay_policy.go、admin-web/src/features/agents/、server/internal/service/catalog.go、server/internal/service/agent_artifact.go、server/internal/agentartifact/、admin-web/src/routes/_app/platform/、server/internal/service/runtime_verification.go、server/internal/oginit/selfcheck.go
 
 平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。部署与首次登录见 `ops-deploy-compose.md`；租户内的日常管理见 `guide-admin-tenant.md`。
@@ -54,9 +54,16 @@
   - 拉黑的版本不能拉取或上传；没有配置对象存储时两项操作都返回"服务不可用"。拉取、上传与后台任务的结果都写审计（`fetchAgentArtifacts`、`uploadAgentArtifact`、`agentArtifactReady` / `agentArtifactFailed`）。
 - **Agent CLI 来源**（Agent 目录页顶部的卡片，待确认第 243、252 项）：
   - **Runtime 镜像（预装）**（默认）：实例使用 Runtime 镜像中预装的 Claude Code、Codex，Agent 目录只记录版本。
-  - **制品（按版本挂载）**：实例启动、唤醒、重启时，按租户为每个内置 Agent 选的固定版本或通道（"Agent 版本"页）挂载已就绪的制品。只在 Docker 与 SSH 机器上，并且实例的 Runtime 版本要声明能力"Agent 制品"（`agent-packages`，镜像带有新的包装脚本）。没有发布版本、版本与 Runtime 不兼容（版本的"兼容 Runtime"与 Runtime 的"兼容 Agent 范围"）、制品未拉取、节点下载失败或 3 分钟内没下载完时，该 Agent 使用镜像中的版本，不影响启动；除"没有发布版本"（平台没有为这个 Agent 发布任何版本、租户也没有固定版本，静默使用镜像版本）外，成员的实例事件中出现提示。Kubernetes 与沙箱平台上的实例总是使用镜像中的版本。
+  - **制品（按版本挂载）**：实例启动、唤醒、重启时，按租户为每个内置 Agent 选的固定版本或通道（"Agent 版本"页）挂载已就绪的制品。只在 Docker 与 SSH 机器上，并且实例的 Runtime 版本要声明能力"Agent 制品"（`agent-packages`，镜像带有新的包装脚本）。没有发布版本、版本与 Runtime 不兼容（版本的"兼容 Runtime"与 Runtime 的"兼容 Agent 范围"）、制品未拉取、节点下载失败或在"启动时等待下载"的时间内没下载完时，该 Agent 使用镜像中的版本，不影响启动；除"没有发布版本"（平台没有为这个 Agent 发布任何版本、租户也没有固定版本，静默使用镜像版本）外，成员的实例事件中出现提示。Kubernetes 与沙箱平台上的实例总是使用镜像中的版本。
   - **发布版本时自动拉取制品**（默认关）：发布到通道时，还没有就绪制品的平台自动开始拉取。
-  - 修改写审计（`updateAgentPackageSettings`），在实例下次启动、唤醒或重启时生效。
+  - **启动时等待下载**（确认事项 248）：机器上还没有缓存时，"有限等待"（默认，180 秒，可改为 10–1800 秒）超时后本次使用镜像中的版本、下载在后台继续；"一直等到下载完成"让机器上的第一个实例多等几分钟（仍受部署配置 `lifecycle.ensure_timeout`，默认 15 分钟，约束，超出时启动失败）；"从不等待"只挂载已缓存的制品，总是下次启动生效。
+  - **只允许拉取已验证的版本**（默认关，确认事项 252）：打开后只有已验证、已发布或已弃用的版本可以拉取或上传制品。
+  - **允许租户覆盖 Agent CLI 来源**（默认关，确认事项 243）：打开后租户管理员可以在"Agent 版本"页为本租户选择"Runtime 镜像"或"制品"；关闭后租户的选择保留但不生效。
+  - **不兼容时回退到通道中兼容的版本**（默认关，确认事项 250）：版本与实例的 Runtime 不兼容时，改用通道中满足约束的最新发布版本，而不是镜像中的版本加提示。租户可以覆盖。
+  - **镜像结构不合规时启动失败**（默认关，确认事项 262）：SSH 机器上，自定义镜像的目录结构让制品挂载点越出镜像（例如 `/opt` 链接到镜像之外）时让启动失败；默认跳过该制品、使用镜像中的版本。Docker 机器不受影响。
+  - **删除对象存储中不再引用的制品**（默认关，确认事项 251）：每 6 小时一次的任务删除重新拉取或重新上传后不再被任何版本引用的制品对象；正在上传或拉取、24 小时内写入、不再引用不满 24 小时的对象保留。每次删除写系统审计 `collectAgentArtifactObjects`。
+  - 修改写审计（`updateAgentPackageSettings`），在实例下次启动、唤醒或重启时生效（只拉取已验证的版本、删除不再引用的制品立即生效）。
+  - 部署配置（不在界面中）：制品下载地址的有效期 `OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL`（默认沿用 `objectstore.presign_ttl`，确认事项 263）；拉取时允许的 tarball 主机 `OPENGENT_AGENTS__NPM_TARBALL_HOSTS`（默认不限制，确认事项 264）。节点配置：复用缓存前重新校验 `OPENGENT_NODE_AGENT_PACKAGE_REVERIFY=1`（默认关，确认事项 266）。见 `arch-platform.md`"Agent 制品"。
   - 部署没有配置对象存储时不能改为"制品"（保存时提示"部署没有配置对象存储"，`OBJECT_STORAGE_NOT_CONFIGURED`）；已经是"制品"而之后去掉了对象存储时，卡片上方提示"开关没有生效"，所有实例使用镜像中的版本。
   - 切换前先把要用的版本发布到通道并**拉取制品**（或打开自动拉取）：开关为"制品"时，已发布但没有就绪制品的 Agent 每次启动都会给成员发提示（还没有发布任何版本的 Agent 不提示）。2026-10-25 在 amd64 与 arm64 的 Docker、SSH 机器上都通过了真实验收；配置了对象存储的部署建议改为"制品"。默认值仍是"Runtime 镜像"，因为没有对象存储的部署不能使用制品（`design/plan-execution-runtime.md` 6.1）。机器既有 amd64 又有 arm64 时，Runtime 版本要登记多架构镜像（`make runtime-image` 一次只构建一种架构，多架构用 `make runtime-image-multiarch`，见 `ops-deploy-compose.md`"Runtime 镜像与模型供应商"）。
 

@@ -514,3 +514,36 @@ func TestBackendCostSyncInterval(t *testing.T) {
 		}
 	}
 }
+
+// 第 263、264 项：agents.artifact_presign_ttl（0 沿用 objectstore.presign_ttl）与 agents.npm_tarball_hosts（为空不限制）。
+func TestLoadServerAgentArtifactSettings(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://x")
+	cfg, err := LoadServer("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Agents.ArtifactPresignTTL != 0 || len(cfg.Agents.NPMTarballHosts) != 0 {
+		t.Fatalf("defaults: %+v", cfg.Agents)
+	}
+	t.Setenv("OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL", "5m")
+	t.Setenv("OPENGENT_AGENTS__NPM_TARBALL_HOSTS", "cdn.npmmirror.com, mirror.internal:8443")
+	cfg, err = LoadServer("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Agents.ArtifactPresignTTL != 5*time.Minute || strings.Join(cfg.Agents.NPMTarballHosts, ",") != "cdn.npmmirror.com,mirror.internal:8443" {
+		t.Fatalf("configured: %+v", cfg.Agents)
+	}
+	for k, v := range map[string]string{
+		"OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL": "30s",
+		"OPENGENT_AGENTS__NPM_TARBALL_HOSTS":    "https://cdn.example/path",
+	} {
+		t.Run(k, func(t *testing.T) {
+			t.Setenv(k, v)
+			if _, err := LoadServer(""); err == nil {
+				t.Fatalf("%s=%s accepted", k, v)
+			}
+		})
+	}
+}

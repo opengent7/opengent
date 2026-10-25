@@ -77,6 +77,14 @@ type AgentArtifact struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type AgentArtifactHold struct {
+	Sha256     string
+	HeldUntil  pgtype.Timestamptz
+	GcMarkedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type AgentDefinition struct {
 	ID               string
 	Key              string
@@ -150,6 +158,7 @@ type AgentInstance struct {
 	SessionWarnedAt         pgtype.Timestamptz
 	RebuildWarning          []byte
 	ModelRestartRequiredAt  pgtype.Timestamptz
+	AgentVersions           []byte
 }
 
 type AgentPlugin struct {
@@ -1636,6 +1645,7 @@ type Tenant struct {
 	DefaultCustomImageID  pgtype.Text
 	ImagePolicy           []byte
 	ModelProviderAutoTest bool
+	AgentPackagePolicy    []byte
 }
 
 type TenantAgent struct {

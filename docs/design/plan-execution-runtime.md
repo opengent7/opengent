@@ -148,15 +148,30 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 
 ### 6.1 Agent Package 分发（PRD §9.3、§9.7）
 
-> 2026-10-25：已实施（#300 数据模型、拉取与上传；#304 平台开关、版本解析与 Docker 节点缓存；#305 SSH 节点）。现状以 `docs/runtime/arch-platform.md`"Agent 制品"为准，运维见 `ops-deploy-compose.md`、`ops-ssh-target.md`，操作见 `guide-admin-platform.md`"Agent 目录"与 `guide-admin-tenant.md`"Agent 版本"。待确认事项为 `用户待确认下.md` 第 243–252 项。
+> 2026-10-25：已实施（#300 数据模型、拉取与上传；#304 平台开关、版本解析与 Docker 节点缓存；#305 SSH 节点；第 243–266 项的管理员开关见下表）。现状以 `docs/runtime/arch-platform.md`"Agent 制品"为准，运维见 `ops-deploy-compose.md`、`ops-ssh-target.md`，操作见 `guide-admin-platform.md`"Agent 目录"与 `guide-admin-tenant.md`"Agent 版本"。待确认事项为 `用户待确认下.md` 第 243–252 项。
 
 与上面第 1–3 步的差别：期望的 Agent 与版本由控制面在 Ensure 与配置时解析，节点（不是 Runtime Agent）下载并只读挂载制品，Runtime Agent 只核对清单并通过 `OPENGENT_AGENT_HOME_<KEY>` 告诉包装脚本；不新增 `/etc/profile.d` 的 PATH 设置（og-init 已让 `/opt/opengent/bin` 排在最前）。平台开关"Agent CLI 来源"默认 `image`，即仍使用 Runtime 镜像预装的 CLI。
 
+**管理员开关（2026-10-25 确认第 243–266 项，默认值保持已确认的行为）：**
+
+| 项 | 开关 | 默认 | 另一种做法 |
+| --- | --- | --- | --- |
+| 243 | 平台 `allow_tenant_override` + 租户策略 `cli_source`（inherit / image / package） | 关 / inherit：只有平台开关 | 平台允许时租户覆盖 Agent CLI 来源 |
+| 248 | 平台 `start_wait`（bounded / always / never）与 `start_wait_seconds`，经 Ensure 下发 | bounded，180 秒 | 一直等到下载完成，或从不等待 |
+| 249 | 租户策略 `member_version_choice`；`setInstanceAgentVersions`、`createInstance.agent_versions` | 关 | 成员为自己的实例选择已发布的版本（成员界面在 T3 客户端，本轮只提供 API 与 SDK） |
+| 250 | 平台 `compatible_fallback` + 租户策略覆盖（inherit / enabled / disabled） | 关 | 不兼容时选用通道中兼容的最新发布版本 |
+| 251 | 平台 `gc_unreferenced_objects`，River 任务 `agent_artifact_gc`（每 6 小时） | 关 | 删除不再被任何制品记录引用的对象（写入前登记、24 小时宽限，写审计） |
+| 252 | 平台 `fetch_verified_only` | 关 | 只允许为已验证的版本拉取或上传制品 |
+| 262 | 平台 `fail_on_noncompliant_image`，经 Ensure 下发 | 关 | SSH 节点上挂载点越出镜像 rootfs 时启动失败 |
+| 263 | 部署配置 `agents.artifact_presign_ttl` | 0：沿用 `objectstore.presign_ttl` | 制品下载地址单独的有效期 |
+| 264 | 部署配置 `agents.npm_tarball_hosts` | 空：不限制 | 只允许这些主机与 npm 源的主机（含重定向） |
+| 266 | 节点配置 `OPENGENT_NODE_AGENT_PACKAGE_REVERIFY` / `--agent-package-reverify` | 关 | 复用缓存前按下载时记录的目录摘要重新校验，不一致时重新下载 |
+
 **未做：**
 
-- 成员为自己的实例选择版本（PRD §9.5"策略允许时"）、租户级开关（第 243、249 项）。
 - K8s 与沙箱目标的制品（PRD §8.3 把 K8s 节点缓存列为 P1；沙箱只能每实例下载，第 247 项）。
-- 自动发现上游新版本（§9.3）、`when-idle` 升级策略、对象存储中旧制品的回收（第 251 项）。
+- 自动发现上游新版本（§9.3）、`when-idle` 升级策略。
+- 成员在 T3 客户端中选择版本的界面（第 249 项的 API 与 SDK 已提供）。
 
 **改默认值之前的真实验收**（测试机，Docker 与 SSH 节点各一次）：登记声明 `agent-packages` 的 Runtime 镜像并设为默认；开关改为 `package`；拉取 Claude Code 与 Codex 的制品；启动、休眠后唤醒、重启实例，确认 `claude --version` / `codex --version` 是制品的版本且 T3 中两个 Provider 可用；租户改通道或固定版本后重启，确认容器 / 单元按新版本挂载；对象存储不可达或制品未拉取时实例照常启动、使用镜像版本并出现 `agent_package_unavailable` 提示；arm64 与 amd64 节点各验证一次。
 

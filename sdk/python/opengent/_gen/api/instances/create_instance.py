@@ -137,6 +137,8 @@ def sync_detailed(
     同时开启 `member_image_choice` 与 `standard_image_choice`，否则
     `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
     与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+    `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+    `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -192,6 +194,8 @@ def sync(
     同时开启 `member_image_choice` 与 `standard_image_choice`，否则
     `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
     与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+    `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+    `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -242,6 +246,8 @@ async def asyncio_detailed(
     同时开启 `member_image_choice` 与 `standard_image_choice`，否则
     `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
     与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+    `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+    `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -297,6 +303,8 @@ async def asyncio(
     同时开启 `member_image_choice` 与 `standard_image_choice`，否则
     `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
     与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+    `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+    `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.

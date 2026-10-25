@@ -22,6 +22,9 @@ func TestLoadNodeEnv(t *testing.T) {
 	if cfg.AgentPackageConnectTimeout != DefaultAgentPackageConnectTimeout || cfg.AgentPackageHeaderTimeout != DefaultAgentPackageHeaderTimeout {
 		t.Fatalf("default package timeouts: %+v", cfg)
 	}
+	if cfg.AgentPackageReverify {
+		t.Fatal("re-verification must default to off (item 266)")
+	}
 	if cfg.LogLevel != "debug" || cfg.StateDir != "/var/lib/opengent-node" || cfg.Egress != "open" ||
 		cfg.EgressImage != "registry.test/egress:v1" || cfg.EgressDir != "/tmp/egress" ||
 		cfg.EgressVolume != "egress-data" || cfg.HostFirewall != "off" || !cfg.Development {
@@ -41,6 +44,14 @@ func TestLoadNodeEnvPackageTimeouts(t *testing.T) {
 		if _, err := LoadNodeEnv(""); err == nil || !strings.Contains(err.Error(), "OPENGENT_NODE_AGENT_PACKAGE_HEADER_TIMEOUT") {
 			t.Fatalf("LoadNodeEnv(%q) error = %v", v, err)
 		}
+	}
+}
+
+func TestLoadNodeEnvPackageReverify(t *testing.T) {
+	t.Setenv("OPENGENT_NODE_AGENT_PACKAGE_REVERIFY", "1")
+	cfg, err := LoadNodeEnv("")
+	if err != nil || !cfg.AgentPackageReverify {
+		t.Fatalf("reverify: %+v, err %v", cfg, err)
 	}
 }
 

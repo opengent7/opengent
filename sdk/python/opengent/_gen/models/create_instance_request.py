@@ -1,20 +1,27 @@
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    Union,
-    cast,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.instance_agent_versions import InstanceAgentVersions
+
+
+
+
 
 T = TypeVar("T", bound="CreateInstanceRequest")
 
@@ -35,6 +42,8 @@ class CreateInstanceRequest:
             use_standard_image (Union[Unset, bool]): 显式选择平台标准镜像、不使用项目 / 租户默认镜像（第 77 项）：项目成员要求项目开启 `standard_image_choice`（与
                 `member_image_choice`）；不能与 `custom_image_id` 同时给出
             secret_ids (Union[Unset, list[str]]): 绑定的密钥（规则同 `setInstanceSecretBindings`）
+            agent_versions (Union[Unset, InstanceAgentVersions]): 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-
+                code`、`codex`），值是已发布的版本号；空字符串表示不选择。
      """
 
     name: str
@@ -45,6 +54,7 @@ class CreateInstanceRequest:
     custom_image_id: Union[Unset, str] = UNSET
     use_standard_image: Union[Unset, bool] = UNSET
     secret_ids: Union[Unset, list[str]] = UNSET
+    agent_versions: Union[Unset, 'InstanceAgentVersions'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -52,6 +62,7 @@ class CreateInstanceRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.instance_agent_versions import InstanceAgentVersions
         name = self.name
 
         project_id = self.project_id
@@ -72,6 +83,10 @@ class CreateInstanceRequest:
 
 
 
+        agent_versions: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.agent_versions, Unset):
+            agent_versions = self.agent_versions.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -91,6 +106,8 @@ class CreateInstanceRequest:
             field_dict["use_standard_image"] = use_standard_image
         if secret_ids is not UNSET:
             field_dict["secret_ids"] = secret_ids
+        if agent_versions is not UNSET:
+            field_dict["agent_versions"] = agent_versions
 
         return field_dict
 
@@ -98,6 +115,7 @@ class CreateInstanceRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.instance_agent_versions import InstanceAgentVersions
         d = dict(src_dict)
         name = d.pop("name")
 
@@ -116,6 +134,16 @@ class CreateInstanceRequest:
         secret_ids = cast(list[str], d.pop("secret_ids", UNSET))
 
 
+        _agent_versions = d.pop("agent_versions", UNSET)
+        agent_versions: Union[Unset, InstanceAgentVersions]
+        if isinstance(_agent_versions,  Unset):
+            agent_versions = UNSET
+        else:
+            agent_versions = InstanceAgentVersions.from_dict(_agent_versions)
+
+
+
+
         create_instance_request = cls(
             name=name,
             project_id=project_id,
@@ -125,6 +153,7 @@ class CreateInstanceRequest:
             custom_image_id=custom_image_id,
             use_standard_image=use_standard_image,
             secret_ids=secret_ids,
+            agent_versions=agent_versions,
         )
 
 
