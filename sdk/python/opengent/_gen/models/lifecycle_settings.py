@@ -28,7 +28,7 @@ class LifecycleSettings:
             idle_timeout_minutes (Union[Unset, int]): 存活时间（分钟）；0 表示不自动休眠，否则 10 – 43200
             member_adjustable (Union[Unset, bool]):
             keep_awake_max_hours (Union[Unset, int]):
-            pending_approval_hold_minutes (Union[Unset, int]): 待处理的权限确认阻止休眠的最长时间；0 表示不阻止
+            pending_approval_hold_minutes (Union[Unset, int]): 待处理的权限确认阻止休眠的最长时间（分钟，最长 7 天）；0 表示不阻止
             hibernate_grace_seconds (Union[Unset, int]):
             member_pin_allowed (Union[Unset, bool]):
             deletion_grace_hours (Union[Unset, int]):

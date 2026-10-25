@@ -15930,7 +15930,9 @@ components:
         pending_approval_hold_minutes:
           type: integer
           format: int64
-          description: 待处理的权限确认阻止休眠的最长时间；0 表示不阻止
+          minimum: 0
+          maximum: 10080
+          description: 待处理的权限确认阻止休眠的最长时间（分钟，最长 7 天）；0 表示不阻止
         hibernate_grace_seconds:
           type: integer
           format: int64

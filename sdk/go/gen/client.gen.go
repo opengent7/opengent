@@ -10209,7 +10209,7 @@ type LifecycleSettings struct {
 	MemberAdjustable   *bool  `json:"member_adjustable,omitempty"`
 	MemberPinAllowed   *bool  `json:"member_pin_allowed,omitempty"`
 
-	// PendingApprovalHoldMinutes 待处理的权限确认阻止休眠的最长时间；0 表示不阻止
+	// PendingApprovalHoldMinutes 待处理的权限确认阻止休眠的最长时间（分钟，最长 7 天）；0 表示不阻止
 	PendingApprovalHoldMinutes *int64 `json:"pending_approval_hold_minutes,omitempty"`
 
 	// ReclaimAfterDays 长期未用回收（M4 实现，当前只保存与展示）

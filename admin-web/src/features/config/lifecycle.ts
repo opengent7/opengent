@@ -8,7 +8,7 @@ export const LIFECYCLE_FIELDS = [
   { key: "idle_timeout_minutes", kind: "idle", min: 10, max: 43_200 },
   { key: "member_adjustable", kind: "bool" },
   { key: "keep_awake_max_hours", kind: "number", min: 1, max: 49 },
-  { key: "pending_approval_hold_minutes", kind: "number", min: 0, max: 1440 },
+  { key: "pending_approval_hold_minutes", kind: "number", min: 0, max: 10080 },
   { key: "hibernate_grace_seconds", kind: "number", min: 10, max: 600 },
   { key: "member_pin_allowed", kind: "bool" },
   { key: "deletion_grace_hours", kind: "number", min: 0, max: 720 },
