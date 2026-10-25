@@ -598,14 +598,21 @@ func (p *Provider) agentPackageBinds(rootfs string, mounts []docker.AgentPackage
 	if p.o.AgentPackageDir == "" || len(mounts) == 0 {
 		return nil, nil
 	}
+	// rootfs 来自镜像（可能是自定义镜像）：经 os.Root 创建挂载点，镜像中指向 rootfs 之外的符号链接（例如 /opt -> /etc）
+	// 不会让 Node Agent 在宿主机上创建目录。挂载点不能创建时跳过该制品（实例使用镜像中的 CLI，Runtime Agent 报告未挂载）。
+	root, err := os.OpenRoot(rootfs)
+	if err != nil {
+		return nil, fmt.Errorf("open rootfs: %w", err)
+	}
+	defer func() { _ = root.Close() }()
 	var out []ReadOnlyBind
 	for _, m := range mounts {
 		if !agentPackageKey.MatchString(m.Agent) || !agentPackageVersion.MatchString(m.Version) || !agentPackageSHA.MatchString(m.SHA256) {
 			continue
 		}
 		target := path.Join(docker.AgentPackagesTarget, m.Agent, m.Version)
-		if err := os.MkdirAll(filepath.Join(rootfs, filepath.FromSlash(target)), 0o755); err != nil { //nolint:gosec // 挂载点，实例只读
-			return nil, fmt.Errorf("create mount point for agent package %s: %w", m.Agent, err)
+		if err := root.MkdirAll(strings.TrimPrefix(target, "/"), 0o755); err != nil {
+			continue
 		}
 		out = append(out, ReadOnlyBind{Source: filepath.Join(p.o.AgentPackageDir, m.SHA256), Target: target})
 	}

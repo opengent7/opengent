@@ -361,7 +361,7 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 	counter := &countingWriter{}
 	gz := gzip.NewWriter(io.MultiWriter(out, sum, counter))
 	tw := tar.NewWriter(gz)
-	w := &artifactWriter{tw: tw, files: map[string]bool{}, links: map[string]bool{}, entry: entry}
+	w := &artifactWriter{tw: tw, files: map[string]bool{}, links: map[string]string{}, entry: entry}
 	for _, p := range pkgs {
 		if err := b.addPackage(ctx, w, p); err != nil {
 			return BuildResult{}, err
@@ -370,6 +370,10 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 	}
 	if !w.files[entry] {
 		return BuildResult{}, fmt.Errorf("entry %s is not in the package", entry)
+	}
+	// 每个包的链接只按字面限制在包目录内；经过其他链接后是否越出制品目录要在全部条目写入后统一检查（与 Inspect 一致）。
+	if err := checkTree(w.files, w.links); err != nil {
+		return BuildResult{}, err
 	}
 	manifest, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
@@ -397,9 +401,10 @@ func (c *countingWriter) Write(p []byte) (int, error) { c.n += int64(len(p)); re
 // artifactWriter 写制品条目（确定的属主、时间与权限）并记录已写入的文件。
 type artifactWriter struct {
 	tw *tar.Writer
-	// files 与 links 是已写入的普通文件与符号链接。
+	// files 是已写入的普通文件；links 是已写入的符号链接与原始目标。
 	files    map[string]bool
-	links    map[string]bool
+	links    map[string]string
+	entries  int
 	unpacked int64
 	entry    string
 }
@@ -465,9 +470,13 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 		if !RelativeInside(rest) || !RelativeInside(name) {
 			return fmt.Errorf("%s@%s: entry %q escapes the package directory", p.meta.Name, p.meta.Version, hd.Name)
 		}
+		// 与 Inspect 的条目上限一致，避免组装出节点拒绝解压的制品，也限制内存中的条目表。
+		if w.entries++; w.entries > MaxEntries {
+			return errors.New("too many entries in the package")
+		}
 		switch hd.Typeflag {
 		case tar.TypeReg:
-			if w.files[name] || w.links[name] {
+			if _, dup := w.links[name]; w.files[name] || dup {
 				continue // npm 解包时后写入的覆盖先写入的；这里保留第一份，避免制品中出现重复条目
 			}
 			if hd.Size < 0 || hd.Size > MaxFileBytes {
@@ -490,13 +499,13 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 			w.files[name] = true
 		case tar.TypeSymlink:
 			target := path.Join(path.Dir(name), hd.Linkname) //nolint:gosec // 下一行校验链接目标不越出包目录
-			if path.IsAbs(hd.Linkname) || !strings.HasPrefix(target, prefix) || !RelativeInside(target) || w.files[name] || w.links[name] {
+			if _, dup := w.links[name]; path.IsAbs(hd.Linkname) || !strings.HasPrefix(target, prefix) || !RelativeInside(target) || w.files[name] || dup {
 				continue
 			}
 			if err := w.tw.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: name, Linkname: hd.Linkname, Mode: 0o777, ModTime: fixedTime, Format: tar.FormatPAX}); err != nil {
 				return err
 			}
-			w.links[name] = true
+			w.links[name] = hd.Linkname
 		default:
 			// 目录由解压时按需创建；其他类型（硬链接、设备文件等）npm 也不安装。
 		}
