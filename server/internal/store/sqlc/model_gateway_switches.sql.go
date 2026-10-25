@@ -27,7 +27,7 @@ func (q *Queries) GetModelGatewaySettings(ctx context.Context) ([]byte, error) {
 const setModelGatewayProviderEffortRounding = `-- name: SetModelGatewayProviderEffortRounding :one
 UPDATE model_gateway_providers SET effort_rounding = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account
 `
 
 type SetModelGatewayProviderEffortRoundingParams struct {
@@ -84,6 +84,7 @@ func (q *Queries) SetModelGatewayProviderEffortRounding(ctx context.Context, arg
 		&i.ReconcileQuotaPerUnit,
 		&i.ReconcileScope,
 		&i.RotationDeleteOriginalKey,
+		&i.SingleUpstreamAccount,
 	)
 	return i, err
 }
@@ -92,7 +93,7 @@ const setModelGatewayProviderManagementOptions = `-- name: SetModelGatewayProvid
 UPDATE model_gateway_providers SET reconcile_quota_per_unit = $1,
     reconcile_scope = $2, rotation_delete_original_key = $3, updated_at = now()
 WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account
 `
 
 type SetModelGatewayProviderManagementOptionsParams struct {
@@ -157,6 +158,72 @@ func (q *Queries) SetModelGatewayProviderManagementOptions(ctx context.Context, 
 		&i.ReconcileQuotaPerUnit,
 		&i.ReconcileScope,
 		&i.RotationDeleteOriginalKey,
+		&i.SingleUpstreamAccount,
+	)
+	return i, err
+}
+
+const setModelGatewayProviderSingleUpstreamAccount = `-- name: SetModelGatewayProviderSingleUpstreamAccount :one
+UPDATE model_gateway_providers SET single_upstream_account = $1, updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account
+`
+
+type SetModelGatewayProviderSingleUpstreamAccountParams struct {
+	SingleUpstreamAccount bool
+	TenantID              string
+	ID                    string
+}
+
+// 外部连接的“模型在后端只有一个上游账户”确认（第 195 项）：开启后为这个连接登记 Responses 的 continuation 绑定。
+func (q *Queries) SetModelGatewayProviderSingleUpstreamAccount(ctx context.Context, arg SetModelGatewayProviderSingleUpstreamAccountParams) (ModelGatewayProvider, error) {
+	row := q.db.QueryRow(ctx, setModelGatewayProviderSingleUpstreamAccount, arg.SingleUpstreamAccount, arg.TenantID, arg.ID)
+	var i ModelGatewayProvider
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.PluginKey,
+		&i.PluginVersion,
+		&i.ProviderKind,
+		&i.Name,
+		&i.UpstreamProvider,
+		&i.UpstreamBaseUrl,
+		&i.BackendVersion,
+		&i.InferenceBaseUrl,
+		&i.InferenceSecretID,
+		&i.ManagementBaseUrl,
+		&i.ManagementSecretID,
+		&i.ExternalScopeRef,
+		&i.Status,
+		&i.AllowedProjectIds,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Conversion,
+		&i.ModelSync,
+		&i.AutoDisableMissing,
+		&i.LastSyncedAt,
+		&i.LastSyncResult,
+		&i.LastSyncModels,
+		&i.LastSyncModelsAt,
+		&i.LastSyncTruncated,
+		&i.DisableOnEmptyList,
+		&i.NotifyEmail,
+		&i.EffortRounding,
+		&i.ManagementScope,
+		&i.ManagementIdentity,
+		&i.ManagementCheckedAt,
+		&i.ManagementResult,
+		&i.DedicatedAttestedBy,
+		&i.DedicatedAttestedAt,
+		&i.ManagementBackendKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
+		&i.ManagementGrants,
+		&i.ReconcileQuotaPerUnit,
+		&i.ReconcileScope,
+		&i.RotationDeleteOriginalKey,
+		&i.SingleUpstreamAccount,
 	)
 	return i, err
 }

@@ -143,6 +143,10 @@ modelGateway:
   affinityTTL: 1h
   # 有状态 continuation 绑定（Responses 的 previous_response_id → 产生回复的连接与发布版本，保存在数据库中）的有效期（Go duration，1h–720h）。
   continuationTTL: 168h
+  # 外部后端管理请求连续被拒后的暂停如何解除（第 172 项，只下发给 Gateway）：restart（默认）直到 Gateway 重启；cooldown 距最后一次
+  # 被拒满 30 分钟后自动解除。CLIProxyAPI 连续 5 次管理密钥错误封禁客户端 IP 30 分钟，后端的失败计数不随解除清零，解除后再被拒
+  # 一两次仍会被封禁。
+  managementLockoutRecovery: restart
   # 实例外调用方（模型 API Key / 虚拟 Key，P1）的推理入口，例如 https://models.example.com：Gateway HTTP 上 Host 为该主机的
   # 请求只提供 `/m/{protocol}/…`。为空（默认）时不提供，成员也不能签发模型 API Key。需要 enabled，并把该主机加入
   # ingress.hosts（与平台域名一样指向 Gateway）；主机不能落在实例泛域名或预览域名之下。下发给控制面与 Gateway。

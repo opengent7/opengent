@@ -87,7 +87,7 @@ WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slu
 -- name: ListModelRouteProviders :many
 -- 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
 SELECT p.id, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url, p.inference_base_url, p.status,
-       p.allowed_project_ids, p.effort_rounding, p.management_scope, p.management_result,
+       p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
        -- dedicated 级别的隔离条件（PR E.5）：平台开关与租户确认
        (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
        coalesce((SELECT g.allow_dedicated_management FROM model_gateway_plugins g WHERE g.plugin_key = p.plugin_key), false)::boolean AS dedicated_allowed

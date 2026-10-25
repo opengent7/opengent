@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"path"
 	"slices"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
@@ -135,6 +136,9 @@ type Options struct {
 	// Client 是全部插件访问上游与外部后端的 HTTP 客户端（Gateway 注入只连接非红线地址、不跟随重定向的客户端，见
 	// egress.NewGuardedClient）；nil 时各插件使用不跟随重定向的默认客户端。
 	Client *http.Client
+	// ManagementLockoutCooldown 是外部后端管理请求被连续拒绝而暂停后的自动解除时间（model_gateway.management_lockout_recovery，
+	// 第 172 项）；0 为直到 Gateway 重启（默认）。不进入 manifest 与摘要。
+	ManagementLockoutCooldown time.Duration
 }
 
 // plugins 创建全部已注册的插件，按 plugin_key 排序。没有 Client 时各插件使用不跟随重定向的默认客户端。
@@ -145,7 +149,7 @@ func plugins(opt Options) []modelgateway.Plugin {
 	}
 	log := func(key string) *slog.Logger { return logger.With("component", "model-gateway", "plugin", key) }
 	conn := func(key string) connector.Options {
-		return connector.Options{Client: opt.Client, Clock: opt.Clock, Logger: log(key)}
+		return connector.Options{Client: opt.Client, Clock: opt.Clock, Logger: log(key), AuthFailureCooldown: opt.ManagementLockoutCooldown}
 	}
 	return []modelgateway.Plugin{
 		cliproxyapi.New(conn(cliproxyapi.PluginKey)),

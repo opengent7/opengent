@@ -31,6 +31,9 @@ type Member struct {
 	// ConnectionCredential 表示凭据在连接上（外部 connector 的推理凭据）：成员展开为一个不带账户的候选（AccountID 为
 	// 空），外部后端的账户池在后端内部调度；Accounts 被忽略。
 	ConnectionCredential bool
+	// SingleUpstreamAccount is the tenant admin's attestation that the external connection's backend serves its
+	// models from one upstream account (item 195): its stored Responses replies may be bound for continuation.
+	SingleUpstreamAccount bool
 	// Limits 是每个账户的调度限制。
 	Limits Limits
 	// AccountLimits 是个别账户的调度限制（账户 ID → 限制），覆盖 Limits；不在其中的账户用 Limits。
@@ -63,6 +66,7 @@ func Candidates(members []Member, usable func(Member) bool) []Candidate {
 			out = append(out, Candidate{
 				Member: i, ProviderID: m.ProviderID, AccountID: acct, PluginKey: m.PluginKey, Conversion: m.Conversion, Protocol: m.Protocol,
 				BackendModel: m.BackendModel, Priority: m.Priority, Weight: m.Weight, Rank: rank, Limits: lim, EffortRoundDown: m.EffortRoundDown,
+				SingleUpstreamAccount: m.SingleUpstreamAccount,
 			})
 		}
 	}

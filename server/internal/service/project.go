@@ -227,7 +227,7 @@ func (s *ProjectService) Update(ctx context.Context, projectID string, in Projec
 
 // checkModelKeyIssuers 校验项目的签发人范围覆盖（D-084 第 151 项）：项目管理员只能收紧（project_admins）或回到租户策略
 // （inherit）；在租户策略为 project_admins 时放宽为 all_members 需要租户管理员（PERMISSION_DENIED，details.reason=
-// tenant_admin_required）。
+// tenant_admin_required），租户策略开启 model_virtual_key_project_admins_loosen 时项目管理员也可以（第 157 项）。
 func (s *ProjectService) checkModelKeyIssuers(ctx context.Context, q *sqlc.Queries, p sqlc.Project, v string) error {
 	if !domain.ValidProjectModelKeyIssuers(v) {
 		return invalidArgument("model_key_issuers", errors.New("model_key_issuers must be inherit, all_members or project_admins"))
@@ -246,7 +246,7 @@ func (s *ProjectService) checkModelKeyIssuers(ctx context.Context, q *sqlc.Queri
 	if err != nil {
 		return err
 	}
-	if policy.ModelVirtualKeyIssuers == domain.ModelKeyIssuersProjectAdmins {
+	if !domain.CanLoosenModelKeyIssuers(policy.ModelKeySwitches, false) {
 		return errs.New(errs.CodePermissionDenied, "only tenant admins can let every member issue model API keys here").
 			WithDetails(map[string]any{"reason": "tenant_admin_required", "field": "model_key_issuers"})
 	}

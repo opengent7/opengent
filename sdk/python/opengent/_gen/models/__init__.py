@@ -883,6 +883,9 @@ from .tenant_security_policy import TenantSecurityPolicy
 from .tenant_security_policy_break_glass_approval import (
     TenantSecurityPolicyBreakGlassApproval,
 )
+from .tenant_security_policy_continuation_model_mismatch import (
+    TenantSecurityPolicyContinuationModelMismatch,
+)
 from .tenant_security_policy_ide_extension_marketplace import (
     TenantSecurityPolicyIdeExtensionMarketplace,
 )
@@ -1735,6 +1738,7 @@ __all__ = (
     "TenantQuota",
     "TenantSecurityPolicy",
     "TenantSecurityPolicyBreakGlassApproval",
+    "TenantSecurityPolicyContinuationModelMismatch",
     "TenantSecurityPolicyIdeExtensionMarketplace",
     "TenantSecurityPolicyIdeTerminalEnv",
     "TenantSecurityPolicyMinSandboxLevel",

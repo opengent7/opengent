@@ -30,6 +30,7 @@ import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard
 import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
 import { ReconciliationCard } from "~/features/model-gateway/components/ReconciliationCard";
+import { SINGLE_ACCOUNT_PLUGINS } from "~/features/model-gateway/components/SingleUpstreamAccountField";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 
 export const PROVIDER_TABS = ["accounts", "models", "externalAccounts", "reconciliation"] as const;
@@ -167,7 +168,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
 type ProviderInfoProps = { tenant: string; provider: GatewayProvider };
 
 function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
-  const { t } = useTranslation(["modelGateway", "config"]);
+  const { t } = useTranslation(["modelGateway", "config", "gatewaySwitches"]);
   const projects = useQuery(tenantProjectsQuery(tenant));
   const projectNames =
     p.allowed_project_ids.length === 0
@@ -222,6 +223,16 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
           ],
           [t("modelGateway:providers.fields.scopeRef"), p.external_scope_ref || "—"],
           [t("modelGateway:providers.fields.backendVersion"), p.backend_version || "—"],
+          ...(SINGLE_ACCOUNT_PLUGINS.includes(p.plugin_key)
+            ? ([
+                [
+                  t("gatewaySwitches:connection.singleAccount"),
+                  p.single_upstream_account
+                    ? t("gatewaySwitches:connection.singleAccountOn")
+                    : t("gatewaySwitches:connection.singleAccountOff"),
+                ],
+              ] satisfies [string, ReactNode][])
+            : []),
         ];
   rows.push([t("modelGateway:providers.fields.projects"), projectNames]);
   return (

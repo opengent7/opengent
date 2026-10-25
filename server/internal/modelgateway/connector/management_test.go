@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -405,6 +406,50 @@ func TestAuthFailureLimitConcurrent(t *testing.T) {
 	for range 8 {
 		if err := <-done; err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// TestAuthFailureLimitCooldown（第 172 项）：默认（Cooldown 为 0）连续被拒达到上限后一直暂停，直到 Gateway 重启；Cooldown 大于 0 时
+// 距最后一次被拒满 Cooldown 后自动解除、计数清零，之后又能有 Limit 个被拒请求到达后端；未满时仍暂停。
+func TestAuthFailureLimitCooldown(t *testing.T) {
+	ep := Endpoint{Method: http.MethodGet, Path: "/api/x"}
+	ctx := context.Background()
+	for _, cooldown := range []time.Duration{0, DefaultAuthFailureCooldown} {
+		var arrived atomic.Int32
+		c, base, _ := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			arrived.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		}, ep)
+		clk := clocktest.New(time.Date(2026, 10, 25, 8, 0, 0, 0, time.UTC))
+		c.clock = clk.Now
+		c.limit = AuthFailureLimit{Limit: 4, Cooldown: cooldown}
+		do := func(key string) error {
+			_, err := c.Do(ctx, base, ManagementRequest{Method: http.MethodGet, Path: "/api/x", Header: http.Header{"Authorization": {"Bearer " + key}}})
+			return err
+		}
+		for i := range 4 {
+			if err := do(fmt.Sprint("wrong-", i)); errors.Is(err, ErrAuthFailureLimit) {
+				t.Fatalf("cooldown %s: request %d paused", cooldown, i)
+			}
+		}
+		if err := do("next"); !errors.Is(err, ErrAuthFailureLimit) || arrived.Load() != 4 {
+			t.Fatalf("cooldown %s: after the limit: %v (%d arrived)", cooldown, err, arrived.Load())
+		}
+		clk.Advance(DefaultAuthFailureCooldown - time.Second)
+		if err := do("next"); !errors.Is(err, ErrAuthFailureLimit) {
+			t.Fatalf("cooldown %s: released early: %v", cooldown, err)
+		}
+		clk.Advance(time.Second)
+		err := do("next")
+		if cooldown == 0 {
+			if !errors.Is(err, ErrAuthFailureLimit) || arrived.Load() != 4 {
+				t.Fatalf("restart mode released the pause: %v", err)
+			}
+			continue
+		}
+		if errors.Is(err, ErrAuthFailureLimit) || arrived.Load() != 5 {
+			t.Fatalf("cooldown not released: %v (%d arrived)", err, arrived.Load())
 		}
 	}
 }

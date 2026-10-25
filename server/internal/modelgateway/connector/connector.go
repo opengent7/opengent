@@ -84,6 +84,9 @@ type Options struct {
 	Logger *slog.Logger
 	// ProbeTimeout 是 ValidateConnection / Health 的上限；0 时为 10 秒。
 	ProbeTimeout time.Duration
+	// AuthFailureCooldown 覆盖后端 AuthFailureLimit 的自动解除时间（第 172 项）；0 为直到 Gateway 重启（默认）。只对设置了
+	// AuthFailures 的后端（CLIProxyAPI）有作用。
+	AuthFailureCooldown time.Duration
 }
 
 // Connector 是一个外部后端的 connector。它不保存请求之间的状态，也不持有任何凭据。
@@ -120,6 +123,9 @@ func New(b Backend, opt Options) *Connector {
 	mgmt := &ManagementClient{
 		http: client, allow: slices.Clone(b.ManagementEndpoints), agent: agent, locked: slices.Clone(b.BackendVersions), clock: clk.Now,
 		limit: b.AuthFailures,
+	}
+	if opt.AuthFailureCooldown > 0 {
+		mgmt.limit.Cooldown = opt.AuthFailureCooldown
 	}
 	return &Connector{backend: b, data: data, mgmt: mgmt}
 }

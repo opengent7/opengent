@@ -8156,6 +8156,20 @@ export interface components {
       model_virtual_key_issuers?: "all_members" | "project_admins";
       /** @description 每个成员（含服务账号）在本租户内同时有效的模型 API Key 数上限，默认 20；省略时保持当前值。只约束之后的签发，已有的 Key 不吊销。 */
       model_virtual_key_member_limit?: number;
+      /**
+       * @description 允许项目管理员放宽本项目的签发人范围（第 157 项），默认 false：租户策略 `model_virtual_key_issuers` 为 `project_admins` 时，
+       *     项目 `model_key_issuers` 改为 `all_members` 需要租户管理员（`PERMISSION_DENIED`，`details.reason=tenant_admin_required`）；
+       *     开启后该项目的项目管理员也可以。收紧与回到 `inherit` 一直不受限制。修改写在 `updateProject` 的审计参数中。省略时保持当前值。
+       */
+      model_virtual_key_project_admins_loosen?: boolean;
+      /**
+       * @description Responses 的 continuation（`previous_response_id`）请求的模型名不是绑定的路由组的模型名时（第 191 项）：`reject`（默认）
+       *     `INVALID_ARGUMENT`，不调用上游；`ignore` 忽略请求中的模型名，照常按绑定的连接、账户与发布版本继续（上游模型取绑定成员的
+       *     后端模型，账本的请求模型仍是请求中的名字）。绑定的归属、哈希、有效期与撤销校验不受影响；虚拟 Key 的模型名限制仍按请求中的
+       *     名字判断。省略时保持当前值；下一个请求即生效。
+       * @enum {string}
+       */
+      continuation_model_mismatch?: "reject" | "ignore";
     };
     BrandAssetUpload: {
       /** @enum {string} */
@@ -8240,7 +8254,8 @@ export interface components {
       standard_image_choice?: boolean;
       /**
        * @description 本项目谁能签发模型 API Key（D-084 第 151 项），省略时不修改。项目管理员可以设为 `project_admins`（收紧）或 `inherit`；租户策略为
-       *     `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`）。
+       *     `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`），
+       *     租户策略 `model_virtual_key_project_admins_loosen` 开启时项目管理员也可以（第 157 项）。
        * @enum {string}
        */
       model_key_issuers?: "inherit" | "all_members" | "project_admins";
@@ -10916,6 +10931,15 @@ export interface components {
        */
       rotation_delete_original_key?: boolean;
       /**
+       * @description 租户管理员确认“这个连接的模型在后端只有一个上游账户”（第 195 项，默认 false；只用于 New API 与 Sub2API 的外部连接）。
+       *     外部后端在自己的渠道 / 账户之间调度，默认不登记 Responses 的 continuation 绑定（继续得到 `CONTINUATION_EXPIRED`）。开启后
+       *     同协议直通、`store` 不为 false 的 Responses 回复与自有连接一样登记绑定（只存响应 ID 的哈希、按调用方隔离、有效期
+       *     `model_gateway.continuation_ttl`、模型名与撤销校验相同），continuation 只发往这个连接一次。后端实际上有多个上游账户时，
+       *     continuation 可能到达没有保存该回复的账户，成员会看到上游的“previous response not found”一类错误。关闭后不再登记，已登记的
+       *     绑定继续时 `CONTINUATION_UNSUPPORTED`（不调用后端；重新开启后在有效期内恢复）。
+       */
+      single_upstream_account?: boolean;
+      /**
        * Format: date-time
        * @description 最近一次同步尝试的时间（定期或手动）；从未同步时省略
        */
@@ -11866,6 +11890,12 @@ export interface components {
       reconcile_scope?: "backend_user" | "current_token";
       /** @description 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变 */
       rotation_delete_original_key?: boolean;
+      /**
+       * @description 确认这个连接的模型在后端只有一个上游账户，登记 Responses 的 continuation 绑定（第 195 项），见
+       *     `ModelGatewayProvider.single_upstream_account`；省略时新建为 false、修改时不变。只能对 New API 与 Sub2API 的外部连接开启
+       *     （否则 `INVALID_ARGUMENT`，`details.field=single_upstream_account`）。写入审计参数。
+       */
+      single_upstream_account?: boolean;
     };
     UpdateModelGatewayProviderRequest: {
       /**
@@ -11926,6 +11956,12 @@ export interface components {
       reconcile_scope?: "backend_user" | "current_token";
       /** @description 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变 */
       rotation_delete_original_key?: boolean;
+      /**
+       * @description 确认这个连接的模型在后端只有一个上游账户，登记 Responses 的 continuation 绑定（第 195 项），见
+       *     `ModelGatewayProvider.single_upstream_account`；省略时新建为 false、修改时不变。只能对 New API 与 Sub2API 的外部连接开启
+       *     （否则 `INVALID_ARGUMENT`，`details.field=single_upstream_account`）。写入审计参数。
+       */
+      single_upstream_account?: boolean;
     };
     ModelGatewayAccount: {
       id: string;
@@ -12177,6 +12213,12 @@ export interface components {
       published_by: string;
       /** Format: date-time */
       published_at: string;
+      /**
+       * Format: int64
+       * @description 仍在有效期内、绑定到这个发布版本的 Responses continuation 数（第 189 项）：之后带 `previous_response_id` 的请求仍按这个版本
+       *     路由。只有计数，不含响应 ID、成员或实例。发布版本的列表与详情返回；发布接口的响应中省略。
+       */
+      active_continuations?: number;
     };
     ModelRouteRevisionList: {
       items: components["schemas"]["ModelRouteRevision"][];

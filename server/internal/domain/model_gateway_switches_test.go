@@ -19,6 +19,9 @@ func TestModelKeySwitchesParse(t *testing.T) {
 		`{"model_virtual_key_member_limit":0}`:                   {ModelVirtualKeyIssuers: ModelKeyIssuersAllMembers, ModelVirtualKeyMemberLimit: 20},
 		`{"model_virtual_key_member_limit":5000}`:                {ModelVirtualKeyIssuers: ModelKeyIssuersAllMembers, ModelVirtualKeyMemberLimit: 20},
 		`{"model_virtual_key_member_limit":1000,"future_key":1}`: {ModelVirtualKeyIssuers: ModelKeyIssuersAllMembers, ModelVirtualKeyMemberLimit: 1000},
+		`{"model_virtual_key_project_admins_loosen":true}`: {
+			ModelVirtualKeyIssuers: ModelKeyIssuersAllMembers, ModelVirtualKeyMemberLimit: 20, ModelVirtualKeyProjectAdminsLoosen: true,
+		},
 	} {
 		p, err := ParseSecurityPolicy([]byte(raw))
 		if err != nil || p.ModelKeySwitches != want {
@@ -177,5 +180,66 @@ func TestGatewayPluginTenantDefault(t *testing.T) {
 	failed := GatewayPluginState{Kind: GatewayKindNative, PlatformStatus: GatewayPluginAllowed, IntegrityFailed: true}
 	if !errors.Is(failed.CheckAvailable(), ErrGatewayPluginNotAllowed) || !errors.Is(failed.CanEnable(), ErrGatewayPluginNotAllowed) {
 		t.Fatal("a plugin that failed its digest check can't be used or enabled")
+	}
+}
+
+// TestCanLoosenModelKeyIssuers（第 151、157 项）：租户管理员总是可以；租户策略不是 project_admins 时设为 all_members 不算放宽；
+// 租户策略为 project_admins 时项目管理员只有在开关开启后可以（默认关闭）。不认识的租户取值按 project_admins。
+func TestCanLoosenModelKeyIssuers(t *testing.T) {
+	for _, tc := range []struct {
+		issuers     string
+		loosen      bool
+		tenantAdmin bool
+		want        bool
+	}{
+		{ModelKeyIssuersAllMembers, false, false, true},
+		{"", false, false, true},
+		{ModelKeyIssuersProjectAdmins, false, false, false},
+		{ModelKeyIssuersProjectAdmins, false, true, true},
+		{ModelKeyIssuersProjectAdmins, true, false, true},
+		{"owners_only", false, false, false},
+		{"owners_only", true, false, true},
+	} {
+		got := CanLoosenModelKeyIssuers(ModelKeySwitches{ModelVirtualKeyIssuers: tc.issuers, ModelVirtualKeyProjectAdminsLoosen: tc.loosen}, tc.tenantAdmin)
+		if got != tc.want {
+			t.Errorf("CanLoosenModelKeyIssuers(%q, loosen=%v, tenant admin=%v) = %v", tc.issuers, tc.loosen, tc.tenantAdmin, got)
+		}
+	}
+}
+
+// TestModelContinuationSwitches（第 191 项）：缺少或不认识的取值读作更严的 reject（默认）；两个取值都能保存与读取；API 输入只接受
+// reject / ignore（空为默认值）。
+func TestModelContinuationSwitches(t *testing.T) {
+	for raw, ignore := range map[string]bool{
+		``: false, `{}`: false, `{"continuation_model_mismatch":"reject"}`: false, `{"continuation_model_mismatch":"ignore"}`: true,
+		`{"continuation_model_mismatch":"route_anyway"}`: false,
+	} {
+		p, err := ParseSecurityPolicy([]byte(raw))
+		if err != nil || p.IgnoreContinuationModelMismatch() != ignore {
+			t.Errorf("ParseSecurityPolicy(%q): ignore=%v, %v", raw, p.IgnoreContinuationModelMismatch(), err)
+		}
+		if want := map[bool]string{false: ContinuationModelMismatchReject, true: ContinuationModelMismatchIgnore}[ignore]; p.ContinuationModelMismatch != want {
+			t.Errorf("ParseSecurityPolicy(%q) = %q", raw, p.ContinuationModelMismatch)
+		}
+		if p.Validate() != nil {
+			t.Errorf("%q must be valid after the lenient read", raw)
+		}
+	}
+	for v, ok := range map[string]bool{"": true, "reject": true, "ignore": true, "inherit": false} {
+		err := ModelContinuationSwitches{ContinuationModelMismatch: v}.Validate()
+		if (err == nil) != ok || (err != nil && !errors.Is(err, ErrInvalidContinuationSwitch)) {
+			t.Errorf("Validate(%q) = %v", v, err)
+		}
+	}
+}
+
+// TestSingleUpstreamAccountPlugin（第 195 项）：只有 New API 与 Sub2API 把 previous_response_id 原样转给上游。
+func TestSingleUpstreamAccountPlugin(t *testing.T) {
+	for key, want := range map[string]bool{
+		GatewayPluginNewAPI: true, GatewayPluginSub2API: true, GatewayPluginCLIProxyAPI: false, GatewayPluginOpenGent: false, "": false,
+	} {
+		if SingleUpstreamAccountPlugin(key) != want {
+			t.Errorf("SingleUpstreamAccountPlugin(%q) != %v", key, want)
+		}
 	}
 }

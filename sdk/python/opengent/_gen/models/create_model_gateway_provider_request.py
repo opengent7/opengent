@@ -88,6 +88,9 @@ class CreateModelGatewayProviderRequest:
                 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
             rotation_delete_original_key (Union[Unset, bool]): 第一次托管轮换后删除原有的推理 Key（第 182 项），见
                 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变
+            single_upstream_account (Union[Unset, bool]): 确认这个连接的模型在后端只有一个上游账户，登记 Responses 的 continuation 绑定（第 195 项），见
+                `ModelGatewayProvider.single_upstream_account`；省略时新建为 false、修改时不变。只能对 New API 与 Sub2API 的外部连接开启
+                （否则 `INVALID_ARGUMENT`，`details.field=single_upstream_account`）。写入审计参数。
      """
 
     plugin_key: CreateModelGatewayProviderRequestPluginKey
@@ -113,6 +116,7 @@ class CreateModelGatewayProviderRequest:
     reconcile_quota_per_unit: Union[Unset, bool] = UNSET
     reconcile_scope: Union[Unset, CreateModelGatewayProviderRequestReconcileScope] = UNSET
     rotation_delete_original_key: Union[Unset, bool] = UNSET
+    single_upstream_account: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -191,6 +195,8 @@ class CreateModelGatewayProviderRequest:
 
         rotation_delete_original_key = self.rotation_delete_original_key
 
+        single_upstream_account = self.single_upstream_account
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -240,6 +246,8 @@ class CreateModelGatewayProviderRequest:
             field_dict["reconcile_scope"] = reconcile_scope
         if rotation_delete_original_key is not UNSET:
             field_dict["rotation_delete_original_key"] = rotation_delete_original_key
+        if single_upstream_account is not UNSET:
+            field_dict["single_upstream_account"] = single_upstream_account
 
         return field_dict
 
@@ -354,6 +362,8 @@ class CreateModelGatewayProviderRequest:
 
         rotation_delete_original_key = d.pop("rotation_delete_original_key", UNSET)
 
+        single_upstream_account = d.pop("single_upstream_account", UNSET)
+
         create_model_gateway_provider_request = cls(
             plugin_key=plugin_key,
             name=name,
@@ -378,6 +388,7 @@ class CreateModelGatewayProviderRequest:
             reconcile_quota_per_unit=reconcile_quota_per_unit,
             reconcile_scope=reconcile_scope,
             rotation_delete_original_key=rotation_delete_original_key,
+            single_upstream_account=single_upstream_account,
         )
 
 

@@ -34,6 +34,8 @@
     "description": "谁能签发模型 API Key 与每人的数量上限。",
     "issuers": "谁能签发",
     "issuersHelp": "只限项目管理员时，项目成员不能在该项目中签发或轮换（服务账号不受限制，吊销不受影响）；项目可以单独设置。",
+    "projectAdminsLoosen": "允许项目管理员放宽本项目",
+    "projectAdminsLoosenHelp": "默认关闭：上面选“只限项目管理员”时，把某个项目放开给所有成员需要租户管理员。打开后该项目的项目管理员也可以。收紧与回到跟随租户策略一直不受限制。",
     "allMembers": "项目的任何成员（默认）",
     "projectAdmins": "只限项目管理员",
     "memberLimit": "每人有效 Key 数上限",
@@ -45,14 +47,20 @@
     "description": "本项目中谁能签发模型 API Key（覆盖租户策略）。",
     "label": "谁能签发",
     "inherit": "跟随租户策略（{value}）",
-    "help": "项目管理员可以收紧为“只限项目管理员”；租户策略只限项目管理员时，放开给所有成员需要租户管理员。"
+    "help": "项目管理员可以收紧为“只限项目管理员”；租户策略只限项目管理员时，放开给所有成员需要租户管理员（租户开启“允许项目管理员放宽本项目”后项目管理员也可以）。"
   },
   "connection": {
     "effortRounding": "推理强度取舍方向",
     "inherit": "跟随平台设置",
     "up": "取较高的",
     "down": "取较低的",
-    "help": "上游模型不接受客户端的推理强度、两个最近的取值距离相同时取哪一个；只影响 OpenGent 做的协议转换。"
+    "help": "上游模型不接受客户端的推理强度、两个最近的取值距离相同时取哪一个；只影响 OpenGent 做的协议转换。",
+    "singleAccount": "后端只有一个上游账户",
+    "singleAccountHelp": "确认这个连接的模型在后端只有一个上游账户（例如 New API 只有一个渠道、Sub2API 分组只有一个账号）。打开后 Responses 回复与 OpenGent 内置连接一样可以续接（previous_response_id）；关闭时续接要求客户端发送完整上下文。默认关闭。",
+    "singleAccountWarningTitle": "请确认后端确实只有一个上游账户",
+    "singleAccountWarning": "后端为这些模型配置了多个渠道或账户时，续接可能到达没有保存原回复的账户，成员会看到上游“previous response not found”一类错误。之后关闭本项，已有会话的续接会被拒绝（不支持续接），成员需要新建会话。",
+    "singleAccountOn": "已确认（Responses 回复可续接）",
+    "singleAccountOff": "未确认（不登记续接）"
   },
   "dedicated": {
     "label": "允许专属管理",
@@ -62,5 +70,11 @@
     "confirmTitle": "关闭 {name} 的专属后端管理？",
     "confirmDescription": "{count, plural, =0 {目前没有连接申请专属后端级别。} other {# 个连接会从下一个请求起失去专属后端级别：读取返回“需要隔离条件”，Gateway 不再使用它们的全局管理凭据；连接的设置保留，重新打开后恢复。}}",
     "confirmLabel": "关闭"
+  },
+  "continuation": {
+    "label": "会话续接的模型名不一致时",
+    "reject": "拒绝（默认）",
+    "ignore": "忽略模型名，按原会话继续",
+    "help": "Responses 的会话续接（previous_response_id）请求的模型名不是原会话路由组的模型名时：拒绝，或忽略请求中的模型名、仍按原会话绑定的连接与版本继续。成员、实例、有效期与撤销的检查不变。"
   }
 }

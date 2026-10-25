@@ -30,3 +30,11 @@ DELETE FROM model_continuation_bindings WHERE tenant_id = sqlc.arg('tenant_id') 
 -- name: PruneModelContinuationBindings :execrows
 -- 删除已过期的绑定（控制面的用量清理任务，逐租户）。
 DELETE FROM model_continuation_bindings WHERE tenant_id = sqlc.arg('tenant_id') AND expires_at <= sqlc.arg('before')::timestamptz;
+
+-- name: CountActiveModelContinuationsByRevision :many
+-- 路由组各发布版本仍有效的 continuation 绑定数（第 189 项，只有计数）：之后带 previous_response_id 的请求仍按这些版本路由。
+SELECT revision_id, count(*)::bigint AS active
+FROM model_continuation_bindings
+WHERE tenant_id = sqlc.arg('tenant_id') AND route_group_id = sqlc.arg('route_group_id')
+  AND revision_id = ANY(sqlc.arg('revision_ids')::text[]) AND expires_at > sqlc.arg('now')::timestamptz
+GROUP BY revision_id;

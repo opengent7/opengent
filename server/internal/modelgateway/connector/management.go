@@ -82,13 +82,20 @@ func numericID(s string) bool {
 
 // AuthFailureLimit 限制同一后端地址上连续被拒（401）的管理请求（plan §6.1.1 的熔断之外的地址级保护）：CLIProxyAPI 对同一客户端 IP
 // 连续失败 5 次会封禁 30 分钟（AuthenticateManagementKey），计数只在成功或封禁过期后清零。Limit 为 0 时不限制。连续失败达到
-// Limit-1 次后只允许此前没有失败过的凭据再试一次；达到 Limit 次后不再向该地址发管理请求，直到成功（不可能再发生）或 Gateway 重启。
+// Limit-1 次后只允许此前没有失败过的凭据再试一次；达到 Limit 次后不再向该地址发管理请求，直到成功（不可能再发生）或 Gateway 重启；
+// Cooldown 大于 0 时（部署配置 model_gateway.management_lockout_recovery=cooldown，第 172 项）距最后一次被拒满 Cooldown 后自动解除、
+// 计数清零。后端自己的失败计数不会因此清零（CLIProxyAPI 只在成功或封禁过期时清零），解除后再被拒一两次仍会让后端封禁该 IP。
 // 每个请求在发出前占用一个名额（失败次数连同在途请求一起计数），收到状态码即记账并释放（不等正文读完），名额只被在途请求占满时等待它们
 // 结束（随 ctx 取消），所以并发请求也不会让失败次数越过 Limit；代价是同一地址同时最多 Limit 个管理请求在途。只在本进程内存中，按地址
 // （主机与端口）计算。
 type AuthFailureLimit struct {
 	Limit int
+	// Cooldown 是暂停后自动解除的时间（自最后一次被拒起算）；0 为直到 Gateway 重启（默认）。
+	Cooldown time.Duration
 }
+
+// DefaultAuthFailureCooldown 是 model_gateway.management_lockout_recovery=cooldown 时的解除时间：与 CLIProxyAPI 的封禁时长相同。
+const DefaultAuthFailureCooldown = 30 * time.Minute
 
 // ManagementOps 是一个后端的管理读取（插件按 ManagementTarget 调用，函数为 nil 时该项不支持）。实现只经 ManagementClient
 // 访问后端，把响应投影到 modelgateway 的固定类型。
@@ -130,6 +137,8 @@ type ManagementClient struct {
 
 type hostFailures struct {
 	count int
+	// last is when the last rejection was recorded (AuthFailureLimit.Cooldown runs from it).
+	last time.Time
 	// inflight is the requests sent and not yet answered; changed is closed when one is answered.
 	inflight int
 	changed  chan struct{}
@@ -213,6 +222,12 @@ func (c *ManagementClient) admit(ctx context.Context, address, d string) (*hostF
 			f = &hostFailures{changed: make(chan struct{}), digests: map[string]struct{}{}}
 			c.failures[address] = f
 		}
+		if c.limit.Cooldown > 0 && f.count >= c.limit.Limit-1 && f.count > 0 && !c.clock().Before(f.last.Add(c.limit.Cooldown)) {
+			// cooldown recovery (item 172): the pause ends a while after the last rejection; the backend's own
+			// counter is not reset by this
+			f.count = 0
+			clear(f.digests)
+		}
 		_, failedBefore := f.digests[d]
 		switch used := f.count + f.inflight; {
 		case f.count >= c.limit.Limit, f.count >= c.limit.Limit-1 && failedBefore:
@@ -242,6 +257,7 @@ func (c *ManagementClient) settle(f *hostFailures, d string, outcome authOutcome
 	case authRejected:
 		f.count++
 		f.digests[d] = struct{}{}
+		f.last = c.clock()
 	case authAccepted:
 		f.count = 0
 		clear(f.digests)

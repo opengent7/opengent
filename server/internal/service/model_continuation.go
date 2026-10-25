@@ -96,7 +96,8 @@ func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.Co
 // ResolveContinuationRoute 实现 gateway.ContinuationResolver：在 caller 租户的作用域内读取绑定的发布版本（不是当前发布版本），按与
 // ResolveModelRoute 相同的当前状态过滤，只保留绑定的成员与账户。路由组不存在、不是发布状态（停用）、不再允许 caller 的项目，版本不存在，
 // 或成员 / 账户 / 连接 / 目录条目 / 插件已不可用时返回 gateway.ErrContinuationRevoked（撤销优先于旧快照，不回退到其他成员或最新版本）；
-// 请求的模型不是路由组当前的模型 slug 时返回 gateway.ErrContinuationModelMismatch。
+// 请求的模型不是路由组当前的模型 slug 时返回 gateway.ErrContinuationModelMismatch（租户策略 continuation_model_mismatch=ignore 时
+// 忽略模型名，第 191 项）。
 func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller gateway.Upstream, model string, b gateway.ContinuationBinding) (gateway.ModelRoute, error) {
 	var out gateway.ModelRoute
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
@@ -114,7 +115,14 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 			return gateway.ErrContinuationRevoked
 		}
 		if g.ModelSlug != model {
-			return gateway.ErrContinuationModelMismatch
+			// 第 191 项：租户策略 continuation_model_mismatch=ignore 时忽略请求中的模型名，照常按绑定继续（只在名字不同时读取策略）
+			policy, err := loadSecurityPolicy(ctx, q, caller.TenantID)
+			if err != nil {
+				return err
+			}
+			if !policy.IgnoreContinuationModelMismatch() {
+				return gateway.ErrContinuationModelMismatch
+			}
 		}
 		rev, err := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{TenantID: caller.TenantID, RouteGroupID: g.ID, ID: b.RevisionID})
 		if errors.Is(err, pgx.ErrNoRows) {

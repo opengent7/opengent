@@ -386,6 +386,9 @@ type GatewayProviderInput struct {
 	ReconcileQuotaPerUnit     *bool
 	ReconcileScope            *string
 	RotationDeleteOriginalKey *bool
+	// SingleUpstreamAccount 是租户管理员对“这个连接的模型在后端只有一个上游账户”的确认（第 195 项）：开启后为该连接登记 Responses
+	// 的 continuation 绑定。只有 New API 与 Sub2API 的外部连接可以开启（domain.SingleUpstreamAccountPlugin）。
+	SingleUpstreamAccount *bool
 }
 
 // managementOptions are the connection's management options after the input's changes.
@@ -424,6 +427,15 @@ func setManagementOptions(ctx context.Context, q *sqlc.Queries, tenantID, id str
 		TenantID: tenantID, ID: id, ReconcileQuotaPerUnit: next.ReconcileQuotaPerUnit, ReconcileScope: next.ReconcileScope,
 		RotationDeleteOriginalKey: next.RotationDeleteOriginalKey,
 	})
+}
+
+// checkSingleUpstreamAccount 校验第 195 项的确认：开启只对 New API 与 Sub2API 的外部连接有意义（CLIProxyAPI 丢弃
+// previous_response_id，自有连接本身就登记绑定），关闭总是可以。
+func checkSingleUpstreamAccount(v *bool, kind, pluginKey string) error {
+	if v == nil || !*v || (kind == domain.GatewayKindExternal && domain.SingleUpstreamAccountPlugin(pluginKey)) {
+		return nil
+	}
+	return invalidArgument("single_upstream_account", errors.New("only New API and Sub2API connections can attest a single upstream account"))
 }
 
 func validKeys(in GatewayProviderInput) error {
@@ -547,6 +559,9 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			return nil, err
 		}
 	}
+	if err := checkSingleUpstreamAccount(in.SingleUpstreamAccount, kind, spec.PluginKey); err != nil {
+		return nil, err
+	}
 	status := domain.GatewayStatusActive
 	assign(&status, in.Status)
 	modelSync := domain.ModelSyncOff
@@ -626,6 +641,13 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				return err
 			}
 		}
+		if in.SingleUpstreamAccount != nil && *in.SingleUpstreamAccount {
+			if p, err = q.SetModelGatewayProviderSingleUpstreamAccount(ctx, sqlc.SetModelGatewayProviderSingleUpstreamAccountParams{
+				TenantID: tenantID, ID: id, SingleUpstreamAccount: true,
+			}); err != nil {
+				return err
+			}
+		}
 		if dedicated {
 			if p, err = q.SetModelGatewayProviderDedicatedAttestation(ctx, sqlc.SetModelGatewayProviderDedicatedAttestationParams{
 				TenantID: tenantID, ID: id, DedicatedAttestedBy: text(userID), DedicatedAttestedAt: ts(s.now().UTC()),
@@ -645,6 +667,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				"effort_rounding": p.EffortRounding, "management_scope": mscope, "dedicated_attested": dedicated,
 				"reconcile_quota_per_unit": opts.ReconcileQuotaPerUnit, "reconcile_scope": opts.ReconcileScope,
 				"rotation_delete_original_key": opts.RotationDeleteOriginalKey,
+				"single_upstream_account":      p.SingleUpstreamAccount,
 			},
 		}); err != nil {
 			return err
@@ -685,6 +708,9 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			} else if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
+		}
+		if err := checkSingleUpstreamAccount(in.SingleUpstreamAccount, cur.ProviderKind, cur.PluginKey); err != nil {
+			return err
 		}
 		removeManagement := in.ManagementBaseURL != nil && *in.ManagementBaseURL == "" && in.ManagementAPIKey == nil
 		spec := domain.GatewayProviderSpec{
@@ -861,6 +887,16 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			if p, err = setManagementOptions(ctx, q, tenantID, id, curOptions, options, changed); err != nil {
 				return err
 			}
+		}
+		if in.SingleUpstreamAccount != nil && *in.SingleUpstreamAccount != cur.SingleUpstreamAccount {
+			// withdrawing the attestation keeps the existing bindings: continuing them answers CONTINUATION_UNSUPPORTED
+			// (no call) and they work again if it is given back within their TTL
+			if p, err = q.SetModelGatewayProviderSingleUpstreamAccount(ctx, sqlc.SetModelGatewayProviderSingleUpstreamAccountParams{
+				TenantID: tenantID, ID: id, SingleUpstreamAccount: *in.SingleUpstreamAccount,
+			}); err != nil {
+				return err
+			}
+			changed["single_upstream_account"] = *in.SingleUpstreamAccount
 		}
 		if reprobe || clearProbe {
 			result := ""

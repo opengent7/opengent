@@ -483,6 +483,8 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		// 的成员（digest_mismatch），并记 Error 日志与指标；默认 fail 仍拒绝启动。
 		plugins, err := catalog.New(catalog.Options{
 			Clock: clk, Logger: logger, DigestMismatch: mg.PluginDigestMismatch,
+			// 外部后端管理请求连续被拒后的暂停：默认直到重启，cooldown 时 30 分钟后自动解除（第 172 项）。
+			ManagementLockoutCooldown: mg.ManagementLockoutCooldownDuration(),
 			// 上游与外部后端：连接时拒绝云元数据、链路本地等红线地址，不跟随重定向（与 `/p/` 相同的出站规则）。
 			Client: egress.NewGuardedClient(nil),
 		})

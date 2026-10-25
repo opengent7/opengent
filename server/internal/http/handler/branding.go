@@ -38,6 +38,8 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 		AllowModelVirtualKeys: req.Body.AllowModelVirtualKeys, ModelVirtualKeyMaxTTLDays: req.Body.ModelVirtualKeyMaxTtlDays,
 		Switches: runtimeSwitchOptions(req.Body), SandboxUpgradeApply: (*string)(req.Body.SandboxUpgradeApply),
 		ModelKeyIssuers: strPtr(req.Body.ModelVirtualKeyIssuers), ModelKeyMemberLimit: req.Body.ModelVirtualKeyMemberLimit,
+		ModelKeyProjectAdminsLoosen: req.Body.ModelVirtualKeyProjectAdminsLoosen,
+		ContinuationModelMismatch:   strPtr(req.Body.ContinuationModelMismatch),
 	})
 	if err != nil {
 		return nil, err
@@ -121,6 +123,13 @@ func withRuntimeSwitches(p gen.TenantSecurityPolicy, r domain.RuntimeSwitches, s
 func withModelKeySwitches(p gen.TenantSecurityPolicy, m domain.ModelKeySwitches) gen.TenantSecurityPolicy {
 	p.ModelVirtualKeyIssuers = enumPtr(gen.TenantSecurityPolicyModelVirtualKeyIssuers(m.ModelVirtualKeyIssuers))
 	p.ModelVirtualKeyMemberLimit = &m.ModelVirtualKeyMemberLimit
+	p.ModelVirtualKeyProjectAdminsLoosen = &m.ModelVirtualKeyProjectAdminsLoosen
+	return p
+}
+
+// withContinuationSwitches 在安全策略的响应中填入 continuation 的开关（第 191 项，读取时已规范化）。
+func withContinuationSwitches(p gen.TenantSecurityPolicy, m domain.ModelContinuationSwitches) gen.TenantSecurityPolicy {
+	p.ContinuationModelMismatch = enumPtr(gen.TenantSecurityPolicyContinuationModelMismatch(m.ContinuationModelMismatch))
 	return p
 }
 

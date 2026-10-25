@@ -100,6 +100,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
 		ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
 		ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
+		SingleUpstreamAccount: b.SingleUpstreamAccount,
 	})
 	if err != nil {
 		return nil, err
@@ -130,6 +131,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
 		ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
 		ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
+		SingleUpstreamAccount: b.SingleUpstreamAccount,
 	})
 	if err != nil {
 		return nil, err
@@ -400,6 +402,7 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		DedicatedAttestedAt: utcPtr(p.DedicatedAttestedAt), DedicatedAttestedBy: optStr(p.DedicatedAttestedBy.String),
 		ReconcileQuotaPerUnit: &p.ReconcileQuotaPerUnit, ReconcileScope: enumPtr(gen.ModelGatewayProviderReconcileScope(p.ReconcileScope)),
 		RotationDeleteOriginalKey: &p.RotationDeleteOriginalKey,
+		SingleUpstreamAccount:     &p.SingleUpstreamAccount,
 	}
 }
 

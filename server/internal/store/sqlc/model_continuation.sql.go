@@ -11,6 +11,52 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countActiveModelContinuationsByRevision = `-- name: CountActiveModelContinuationsByRevision :many
+SELECT revision_id, count(*)::bigint AS active
+FROM model_continuation_bindings
+WHERE tenant_id = $1 AND route_group_id = $2
+  AND revision_id = ANY($3::text[]) AND expires_at > $4::timestamptz
+GROUP BY revision_id
+`
+
+type CountActiveModelContinuationsByRevisionParams struct {
+	TenantID     string
+	RouteGroupID string
+	RevisionIds  []string
+	Now          pgtype.Timestamptz
+}
+
+type CountActiveModelContinuationsByRevisionRow struct {
+	RevisionID string
+	Active     int64
+}
+
+// 路由组各发布版本仍有效的 continuation 绑定数（第 189 项，只有计数）：之后带 previous_response_id 的请求仍按这些版本路由。
+func (q *Queries) CountActiveModelContinuationsByRevision(ctx context.Context, arg CountActiveModelContinuationsByRevisionParams) ([]CountActiveModelContinuationsByRevisionRow, error) {
+	rows, err := q.db.Query(ctx, countActiveModelContinuationsByRevision,
+		arg.TenantID,
+		arg.RouteGroupID,
+		arg.RevisionIds,
+		arg.Now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountActiveModelContinuationsByRevisionRow{}
+	for rows.Next() {
+		var i CountActiveModelContinuationsByRevisionRow
+		if err := rows.Scan(&i.RevisionID, &i.Active); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createModelContinuationBinding = `-- name: CreateModelContinuationBinding :execrows
 
 INSERT INTO model_continuation_bindings (

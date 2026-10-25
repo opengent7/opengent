@@ -651,6 +651,24 @@ type ModelGateway struct {
 	// 拒绝启动；disable_plugin 照常启动，不注册该插件，路由时把它的成员按插件不可用跳过（digest_mismatch），并计入
 	// opengent_model_gateway_plugin_digest_mismatch。
 	PluginDigestMismatch string `koanf:"plugin_digest_mismatch"`
+	// ManagementLockoutRecovery 是外部后端管理请求连续被拒后的地址级暂停如何解除（第 172 项）：restart（默认）直到 Gateway 重启；
+	// cooldown 距最后一次被拒满 30 分钟后自动解除。CLIProxyAPI 对同一客户端 IP 连续 5 次管理密钥错误封禁 30 分钟，Gateway 在第 4 次
+	// 后暂停；后端的失败计数只在成功或封禁过期时清零，cooldown 解除后再被拒一两次仍会被后端封禁该 IP。
+	ManagementLockoutRecovery string `koanf:"management_lockout_recovery"`
+}
+
+// 管理请求暂停的解除方式（model_gateway.management_lockout_recovery）。
+const (
+	ManagementLockoutRestart  = "restart"
+	ManagementLockoutCooldown = "cooldown"
+)
+
+// ManagementLockoutCooldownDuration 是 cooldown 时的解除时间；restart（或空）为 0，即直到 Gateway 重启。
+func (m ModelGateway) ManagementLockoutCooldownDuration() time.Duration {
+	if m.ManagementLockoutRecovery == ManagementLockoutCooldown {
+		return 30 * time.Minute
+	}
+	return 0
 }
 
 // Cache 是缓存配置（AGENTS.md §3.4）。
@@ -698,38 +716,39 @@ type GatewayHTTP struct {
 }
 
 var gatewayDefaults = map[string]any{
-	"mode":                                    ModeProduction,
-	"database.max_conns":                      10,
-	"database.app_role":                       "opengent_app",
-	"log.level":                               "info",
-	"log.format":                              "json",
-	"http.env_domain":                         defaultEnvDomain,
-	"http.public_scheme":                      defaultEnvScheme,
-	"http.shutdown_timeout":                   "20s",
-	"tunnel.hub_listen_addr":                  ":8444",
-	"tunnel.control_listen_addr":              "127.0.0.1:8445",
-	"tunnel.server_name":                      "localhost",
-	"tunnel.node_cert_ttl":                    "720h",
-	"objectstore.secure":                      true,
-	"objectstore.region":                      "us-east-1",
-	"objectstore.addressing_style":            AddressingAuto,
-	"objectstore.presign_ttl":                 "15m",
-	"model_gateway.enabled":                   false,
-	"model_gateway.max_request_bytes":         128 << 20,
-	"model_gateway.request_read_timeout":      "60s",
-	"model_gateway.max_attempts":              3,
-	"model_gateway.account_max_concurrency":   0,
-	"model_gateway.account_max_rpm":           0,
-	"model_gateway.affinity_ttl":              "1h",
-	"model_gateway.continuation_ttl":          "168h",
-	"model_gateway.public_url":                "",
-	"model_gateway.public_ip_rate_limit":      1200,
-	"model_gateway.public_auth_failure_limit": 30,
-	"model_gateway.metrics_listen_addr":       "",
-	"model_gateway.plugin_digest_mismatch":    PluginDigestMismatchFail,
-	"relay.connections_per_peer":              2,
-	"relay.max_streams":                       2048,
-	"relay.cert_ttl":                          "2160h",
+	"mode":                                      ModeProduction,
+	"database.max_conns":                        10,
+	"database.app_role":                         "opengent_app",
+	"log.level":                                 "info",
+	"log.format":                                "json",
+	"http.env_domain":                           defaultEnvDomain,
+	"http.public_scheme":                        defaultEnvScheme,
+	"http.shutdown_timeout":                     "20s",
+	"tunnel.hub_listen_addr":                    ":8444",
+	"tunnel.control_listen_addr":                "127.0.0.1:8445",
+	"tunnel.server_name":                        "localhost",
+	"tunnel.node_cert_ttl":                      "720h",
+	"objectstore.secure":                        true,
+	"objectstore.region":                        "us-east-1",
+	"objectstore.addressing_style":              AddressingAuto,
+	"objectstore.presign_ttl":                   "15m",
+	"model_gateway.enabled":                     false,
+	"model_gateway.max_request_bytes":           128 << 20,
+	"model_gateway.request_read_timeout":        "60s",
+	"model_gateway.max_attempts":                3,
+	"model_gateway.account_max_concurrency":     0,
+	"model_gateway.account_max_rpm":             0,
+	"model_gateway.affinity_ttl":                "1h",
+	"model_gateway.continuation_ttl":            "168h",
+	"model_gateway.public_url":                  "",
+	"model_gateway.public_ip_rate_limit":        1200,
+	"model_gateway.public_auth_failure_limit":   30,
+	"model_gateway.metrics_listen_addr":         "",
+	"model_gateway.plugin_digest_mismatch":      PluginDigestMismatchFail,
+	"model_gateway.management_lockout_recovery": ManagementLockoutRestart,
+	"relay.connections_per_peer":                2,
+	"relay.max_streams":                         2048,
+	"relay.cert_ttl":                            "2160h",
 }
 
 // LoadGateway 读取 Gateway 配置。
@@ -851,6 +870,9 @@ func (c *Gateway) Validate() error {
 	}
 	if !validPluginDigestMismatch(c.ModelGateway.PluginDigestMismatch) {
 		errs = append(errs, errors.New("model_gateway.plugin_digest_mismatch must be fail or disable_plugin"))
+	}
+	if r := c.ModelGateway.ManagementLockoutRecovery; r != "" && r != ManagementLockoutRestart && r != ManagementLockoutCooldown {
+		errs = append(errs, errors.New("model_gateway.management_lockout_recovery must be restart or cooldown"))
 	}
 	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
 		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
