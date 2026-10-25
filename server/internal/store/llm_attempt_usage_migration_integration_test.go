@@ -16,7 +16,7 @@ import (
 // 尝试级用量与跨小时更正的迁移（20261025150000）：已有的小时汇总 attempt_count 为 0；上一版本不写 attempt_count 的汇总写入照常
 // 成功（向前兼容一个版本）；尝试用量事件的 unknown 必须没有 Token；回退删除两张表与列，并能再次前进。
 func TestLLMAttemptUsageMigration(t *testing.T) {
-	const previousVersion, version = int64(20261025050000), int64(20261025150000)
+	const previousVersion, version = int64(20261025120000), int64(20261025150000)
 	ctx := context.Background()
 	url := startEmptyPostgres(t)
 	cfg, err := pgx.ParseConfig(url)
