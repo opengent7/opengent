@@ -461,8 +461,9 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		Resolver: creds,
 		Renewer:  service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger),
 		CA:       ca, CertTTL: cfg.Tunnel.NodeCertTTL,
-		Limiter:   ratelimit.NewMemory(credentialRateLimit, time.Minute, clk),
-		Transport: http.DefaultTransport.(*http.Transport).Clone(),
+		Limiter: ratelimit.NewMemory(credentialRateLimit, time.Minute, clk),
+		// 红线（AGENTS.md §3.6）：连接时检查解析出的地址，云元数据、链路本地等地址（含 DNS 重绑定与重定向）一律不连接。
+		Transport: egress.GuardTransport(nil, nil),
 		Logger:    logger,
 		// 模型请求账本（M6 L 阶段 0）：每个请求结束后写一条元数据事件。
 		Usage: llmUsage,
@@ -473,13 +474,18 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 	if cfg.ModelGateway.Enabled {
 		// 模型网关插件（M6 L，D-077）：打开 `/m/{protocol}/…`；关闭时这条路径 404。
 		// 路由状态（冷却、轮转、并发、每分钟请求数、会话粘连）按租户隔离，只在本进程内存中。上游请求不经实例出站代理：
-		// 地址只能是租户管理员配置的连接地址（保存时拒绝回环、链路本地与云元数据地址），不跟随重定向。
+		// 地址只能是租户管理员配置的连接地址（保存时拒绝回环、链路本地与云元数据地址，连接时再按解析出的地址拒绝红线地址），
+		// 不跟随重定向。
 		mg := cfg.ModelGateway
 		// 插件目录（自有内核与三个外部 connector，外部后端由服务运维方独立部署，connector 只调用其推理 API）：manifest 按构建期
 		// 摘要校验，不一致时拒绝启动（plan-model-gateway-plugins.md §6.2，fail closed）。
 		// model_gateway.plugin_digest_mismatch=disable_plugin（D-084 第 92 项）时摘要不一致的插件不注册，路由按插件不可用跳过它
 		// 的成员（digest_mismatch），并记 Error 日志与指标；默认 fail 仍拒绝启动。
-		plugins, err := catalog.New(catalog.Options{Clock: clk, Logger: logger, DigestMismatch: mg.PluginDigestMismatch})
+		plugins, err := catalog.New(catalog.Options{
+			Clock: clk, Logger: logger, DigestMismatch: mg.PluginDigestMismatch,
+			// 上游与外部后端：连接时拒绝云元数据、链路本地等红线地址，不跟随重定向（与 `/p/` 相同的出站规则）。
+			Client: egress.NewGuardedClient(nil),
+		})
 		if err != nil {
 			return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 		}

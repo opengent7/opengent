@@ -84,6 +84,9 @@ const (
 	CodeImageNotReady         Code = "IMAGE_NOT_READY"
 	CodeImageScanBlocked      Code = "IMAGE_SCAN_BLOCKED"
 	CodeImageApprovalRequired Code = "IMAGE_APPROVAL_REQUIRED"
+
+	// 管理员配置的出站地址指向云元数据、链路本地等任何规则都不能放行的地址（AGENTS.md §3.6）。
+	CodeAddressNotAllowed Code = "ADDRESS_NOT_ALLOWED"
 )
 
 var statusByCode = map[Code]int{
@@ -131,6 +134,7 @@ var statusByCode = map[Code]int{
 	CodeImageNotReady:           http.StatusConflict,
 	CodeImageScanBlocked:        http.StatusConflict,
 	CodeImageApprovalRequired:   http.StatusConflict,
+	CodeAddressNotAllowed:       http.StatusBadRequest,
 }
 
 // Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。

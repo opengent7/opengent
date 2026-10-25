@@ -37,6 +37,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
@@ -782,7 +783,7 @@ func allowable(ip netip.Addr) error {
 	switch {
 	case !ip.Is4():
 		return fmt.Errorf("daytona: the platform address %s is not IPv4; Daytona's network allow list only accepts IPv4", ip)
-	case ip.IsLoopback(), ip.IsLinkLocalUnicast(), ip.IsUnspecified(), ip.IsMulticast(), ip.IsLinkLocalMulticast():
+	case ip.IsLoopback(), egress.ForbiddenAddr(ip):
 		return fmt.Errorf("daytona: the platform address %s cannot be allowed (loopback, link-local or reserved)", ip)
 	}
 	return nil

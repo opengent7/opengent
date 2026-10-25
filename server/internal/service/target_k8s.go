@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/secret"
@@ -126,6 +127,13 @@ func (s *TargetService) SetK8sCredential(ctx context.Context, targetID string, i
 	}, s.install.Development)
 	if errors.Is(err, k8s.ErrInsecureCredential) {
 		return nil, invalidArgument("insecure_skip_tls_verify", err)
+	}
+	if errors.Is(err, egress.ErrForbiddenDestination) {
+		field := "api_server"
+		if in.Kind == k8s.CredentialKubeconfig {
+			field = "kubeconfig"
+		}
+		return nil, invalidArgument(field, err)
 	}
 	if err != nil {
 		return nil, invalidArgument("kind", err)

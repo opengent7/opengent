@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/opengent7/opengent/server/internal/egress"
 )
 
 // Agent 的种类（M6 A1，D-074）：builtin 是 T3 原生 Provider（Claude Code、Codex 等），acp 是经 T3 acpRegistry 驱动、
@@ -117,7 +119,7 @@ func NormalizeAgentPackages(kind string, spec *ACPSpec, version string, in Agent
 			return AgentPackages{}, fmt.Errorf("%w: %q", ErrInvalidBinaryPlatform, platform)
 		}
 		u, err := url.Parse(strings.TrimSpace(b.URL))
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || egress.CheckURL(u) != nil {
 			return AgentPackages{}, fmt.Errorf("%w (%s)", ErrInvalidBinaryURL, platform)
 		}
 		sum := strings.TrimSpace(b.SHA256)

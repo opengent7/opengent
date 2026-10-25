@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"path"
 	"slices"
 
@@ -131,6 +132,9 @@ type Options struct {
 	Logger *slog.Logger
 	// DigestMismatch 是摘要不一致时的处理（MismatchFail / MismatchDisablePlugin），空为 MismatchFail。
 	DigestMismatch string
+	// Client 是全部插件访问上游与外部后端的 HTTP 客户端（Gateway 注入只连接非红线地址、不跟随重定向的客户端，见
+	// egress.NewGuardedClient）；nil 时各插件使用不跟随重定向的默认客户端。
+	Client *http.Client
 }
 
 // plugins 创建全部已注册的插件，按 plugin_key 排序。没有 Client 时各插件使用不跟随重定向的默认客户端。
@@ -140,11 +144,13 @@ func plugins(opt Options) []modelgateway.Plugin {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	log := func(key string) *slog.Logger { return logger.With("component", "model-gateway", "plugin", key) }
-	conn := func(key string) connector.Options { return connector.Options{Clock: opt.Clock, Logger: log(key)} }
+	conn := func(key string) connector.Options {
+		return connector.Options{Client: opt.Client, Clock: opt.Clock, Logger: log(key)}
+	}
 	return []modelgateway.Plugin{
 		cliproxyapi.New(conn(cliproxyapi.PluginKey)),
 		newapi.New(conn(newapi.PluginKey)),
-		native.New(native.Options{Clock: opt.Clock, Logger: log(native.PluginKey)}),
+		native.New(native.Options{Client: opt.Client, Clock: opt.Clock, Logger: log(native.PluginKey)}),
 		sub2api.New(conn(sub2api.PluginKey)),
 	}
 }
