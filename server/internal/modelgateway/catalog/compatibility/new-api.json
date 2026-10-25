@@ -31,6 +31,10 @@
     {
       "code": "messages_stream_missing_stop",
       "summary": "On an OpenAI channel whose upstream reports usage in a chunk with non-empty choices after finish_reason, New API's Chat-to-Messages stream conversion ends without message_stop: with conversion=backend a streaming Messages client's reply is recorded as a broken stream (upstream_stream, partial usage). Use conversion=opengent for Messages clients on such channels."
+    },
+    {
+      "code": "responses_continuation_unsupported",
+      "summary": "New API passes store and previous_response_id through on OpenAI channels but picks the channel per request: with several channels for a model a continuation can reach another channel (channel affinity only by prompt_cache_key, 1 hour, in memory; a disabled channel is replaced). OpenGent records no continuation bindings for this plugin: continuing a reply gets CONTINUATION_EXPIRED; clients send the full input."
     }
   ],
   "verified_at": "2026-10-25"

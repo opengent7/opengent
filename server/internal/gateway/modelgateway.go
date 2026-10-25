@@ -404,14 +404,28 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	for i, m := range rt.Members {
 		members[i] = g.memberLimits(m, rt.AccountLimits)
 	}
+	// stateless is set when a continuation's bound member is reached through a plugin that cannot keep it on one
+	// upstream account (an external backend schedules across its own channels / accounts)
+	stateless := false
 	cands := route.Candidates(members, func(m route.Member) bool {
 		plugin, plugged := g.Plugins[m.PluginKey]
 		if !plugged || rt.BaseURLs[m.ProviderID] == nil {
 			return false
 		}
 		up, _ := candidateProtocol(plugin, m.Conversion, proto, m.Protocol)
-		// a continuation is only understood by the upstream that stored the response: same protocol, no translation
-		return up == proto || (!continuation && translate.Supported(proto, up))
+		if !continuation {
+			return up == proto || translate.Supported(proto, up)
+		}
+		// a continuation is only understood by the upstream that stored the response: same protocol, no translation,
+		// and a plugin that keeps it on that upstream account
+		if up != proto {
+			return false
+		}
+		if !keepsContinuations(plugin) {
+			stateless = true
+			return false
+		}
+		return true
 	})
 	for i := range cands {
 		// an external backend may refuse one protocol and serve the others with the same key (Sub2API's
@@ -419,6 +433,11 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		if plugin := g.Plugins[cands[i].PluginKey]; plugin.Manifest().Kind == modelgateway.KindExternalConnector {
 			cands[i].ProtocolScope, _ = candidateProtocol(plugin, cands[i].Conversion, proto, cands[i].Protocol)
 		}
+	}
+	if continuation && len(cands) == 0 && stateless {
+		// bound before the plugin stopped declaring the capability: never sent on as if the backend kept it
+		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported, continuationUnsupportedMessage)
+		return
 	}
 	if continuation && len(cands) == 0 {
 		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeContinuationRevoked, continuationRevokedMessage)
@@ -502,8 +521,10 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 		var dst http.ResponseWriter = cw
 		var bw *continuationWriter
-		if bindable && upstreamProtocol == wire.Responses {
-			// only a reply the upstream stored on the same protocol can be continued there (a translated one cannot)
+		if bindable && upstreamProtocol == wire.Responses && keepsContinuations(plugin) {
+			// only a reply the upstream stored on the same protocol can be continued there (a translated one cannot), and
+			// only through a plugin that keeps the continuation on that upstream account (plan §4.4: otherwise the
+			// stateful capability is not offered and continuing the reply gets CONTINUATION_EXPIRED)
 			bw = &continuationWriter{ResponseWriter: cw, onEnd: func(id string) { g.recordContinuation(ctx, p, bindCaller, rt, c, id) }}
 			dst = bw
 		}
@@ -561,6 +582,8 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 const (
 	continuationExpiredMessage = "this response cannot be continued through the model gateway (it is unknown, expired or was not stored); start a new conversation"
 	continuationRevokedMessage = "the connection or route that served this conversation is no longer available; start a new conversation"
+	// continuationUnsupportedMessage is for a binding whose plugin no longer offers stateful continuation.
+	continuationUnsupportedMessage = "this connection does not support continuing stored responses through the model gateway; send the full input or start a new conversation"
 )
 
 // writeEndpointNotFound 拒绝不在允许列表中的模型网关端点（wire.AllowedEndpoint）：404，按协议的错误格式，不鉴权、不记账

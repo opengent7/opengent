@@ -64,9 +64,22 @@ const VERIFIED = ["inference", "health", "models"];
 // the known issue codes of the server's compatibility records (catalog/compatibility/<plugin_key>.json)
 const KNOWN_ISSUES: Record<PluginKey, string[]> = {
   opengent: [],
-  cliproxyapi: ["upstream_error_text_logged", "unknown_model_bad_request"],
-  "new-api": ["upstream_error_text_logged", "messages_stream_missing_stop"],
-  sub2api: ["upstream_error_text_logged", "optional_deployment", "messages_dispatch_disabled"],
+  cliproxyapi: [
+    "upstream_error_text_logged",
+    "unknown_model_bad_request",
+    "responses_continuation_unsupported",
+  ],
+  "new-api": [
+    "upstream_error_text_logged",
+    "messages_stream_missing_stop",
+    "responses_continuation_unsupported",
+  ],
+  sub2api: [
+    "upstream_error_text_logged",
+    "optional_deployment",
+    "messages_dispatch_disabled",
+    "responses_continuation_unsupported",
+  ],
 };
 
 /** 外部连接的管理能力与级别（plan §6.1.1，与服务端 connector 的 CapabilityTiers 一致；只列出 inference 级别已实现的读取为可用）。 */

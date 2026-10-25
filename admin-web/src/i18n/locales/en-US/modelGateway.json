@@ -489,17 +489,21 @@
       "optional_deployment": "Deployed only when the operator enables it (Compose profile sub2api / Helm sub2api.enabled).",
       "messages_dispatch_disabled": "Sub2API openai-platform groups refuse Messages by default (allow_messages_dispatch off): when the backend does the protocol conversion (conversion=backend) and Messages clients such as Claude Code use the connection, turn allow_messages_dispatch on for the group. Until then Messages requests get 403 and the connection rests for Messages clients only (30 minutes); Chat and Responses clients are not affected.",
       "messages_stream_missing_stop": "On New API OpenAI channels, streaming replies to Messages clients such as Claude Code end without message_stop when the backend does the protocol conversion (conversion=backend), and are recorded as broken streams with partial usage. Choose \"OpenGent converts\" (conversion=opengent) for such channels when Messages clients use them.",
-      "unknown_model_bad_request": "A model CLIProxyAPI has not configured is answered 400 model_not_found: it is treated as a bad request and does not switch to another member of the route group. Make sure the member backend model is in the CLIProxyAPI model list."
+      "unknown_model_bad_request": "A model CLIProxyAPI has not configured is answered 400 model_not_found: it is treated as a bad request and does not switch to another member of the route group. Make sure the member backend model is in the CLIProxyAPI model list.",
+      "responses_continuation_unsupported": "Stateful continuation (Responses previous_response_id) is not available through this external service: it cannot guarantee that a continuation returns to the upstream account that stored the reply, so OpenGent does not record its replies for continuation. Continuing one gets CONTINUATION_EXPIRED; clients send the full input (store=false), as Codex does by default."
     },
     "knownIssuesByPlugin": {
       "cliproxyapi": {
-        "upstream_error_text_logged": "On upstream errors CLIProxyAPI writes the upstream error text to its own stdout (cannot be turned off). Keep request logging and log files off as recommended."
+        "upstream_error_text_logged": "On upstream errors CLIProxyAPI writes the upstream error text to its own stdout (cannot be turned off). Keep request logging and log files off as recommended.",
+        "responses_continuation_unsupported": "CLIProxyAPI calls OpenAI-compatible upstreams with Chat Completions: Responses requests are converted, store and previous_response_id are dropped. Stateful continuation is not available through it; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input."
       },
       "new-api": {
-        "upstream_error_text_logged": "On upstream errors New API writes upstream error messages and non-JSON error bodies to its own stdout (cannot be turned off); prompts and answers are not written. DEBUG=false and ERROR_LOG_ENABLED=false are recommended."
+        "upstream_error_text_logged": "On upstream errors New API writes upstream error messages and non-JSON error bodies to its own stdout (cannot be turned off); prompts and answers are not written. DEBUG=false and ERROR_LOG_ENABLED=false are recommended.",
+        "responses_continuation_unsupported": "New API passes store and previous_response_id through but picks the channel per request (channel affinity only by prompt_cache_key, for 1 hour; a disabled channel is replaced), so a continuation can reach another upstream account. Stateful continuation is not available through it; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input."
       },
       "sub2api": {
-        "upstream_error_text_logged": "On upstream errors Sub2API writes the upstream error text to its own stdout and its ops_system_logs table (cannot be turned off); prompts and answers are not written."
+        "upstream_error_text_logged": "On upstream errors Sub2API writes the upstream error text to its own stdout and its ops_system_logs table (cannot be turned off); prompts and answers are not written.",
+        "responses_continuation_unsupported": "Sub2API passes store and previous_response_id through and keeps a continuation on the account that stored the reply for 1 hour only; when that account is unschedulable it uses another one. Stateful continuation is not available through it; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input."
       }
     },
     "actions": {

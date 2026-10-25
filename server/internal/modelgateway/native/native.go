@@ -107,7 +107,9 @@ func (p *Plugin) Manifest() modelgateway.Manifest {
 	return modelgateway.Manifest{
 		PluginKey: PluginKey, Version: Version, Kind: modelgateway.KindNative,
 		ContractVersion: modelgateway.ContractVersion, ConnectionMode: modelgateway.ConnectionBundled,
-		Capabilities: []string{"inference", "health", modelgateway.CapabilityModels}, CredentialPurposes: []string{"upstream_credential"},
+		Capabilities: []string{
+			"inference", "health", modelgateway.CapabilityModels, modelgateway.CapabilityResponsesContinuation,
+		}, CredentialPurposes: []string{"upstream_credential"},
 		SupportedProtocols: wire.Protocols(), BackendCompatibilityRef: CompatibilityRef,
 	}
 }

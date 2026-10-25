@@ -20,6 +20,10 @@
     {
       "code": "unknown_model_bad_request",
       "summary": "A model CLIProxyAPI has not configured is answered 400 model_not_found (not 404 or 503): OpenGent treats it as a bad request and does not switch to another member. Keep the route member's backend model in CLIProxyAPI's model list."
+    },
+    {
+      "code": "responses_continuation_unsupported",
+      "summary": "OpenAI-compatible upstreams are called with Chat Completions: a Responses request is converted, store and previous_response_id are dropped and reply IDs are chat completion IDs (codex-api-key upstreams force store=false). OpenGent records no continuation bindings for this plugin: continuing a reply gets CONTINUATION_EXPIRED; clients send the full input."
     }
   ],
   "verified_at": "2026-10-25"

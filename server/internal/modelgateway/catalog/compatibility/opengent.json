@@ -7,7 +7,7 @@
     "license": "MIT"
   },
   "locked_versions": [],
-  "verified_capabilities": ["inference", "health", "models"],
+  "verified_capabilities": ["inference", "health", "models", "responses.continuation"],
   "known_issues": [],
-  "verified_at": "2026-10-22"
+  "verified_at": "2026-10-25"
 }

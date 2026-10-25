@@ -11,9 +11,22 @@ afterEach(() => vi.restoreAllMocks());
 
 // the known issues of each connector's compatibility record (server catalog/compatibility/<plugin_key>.json)
 const ISSUES: Record<ExternalPluginKey, string[]> = {
-  cliproxyapi: ["upstream_error_text_logged", "unknown_model_bad_request"],
-  "new-api": ["upstream_error_text_logged", "messages_stream_missing_stop"],
-  sub2api: ["upstream_error_text_logged", "optional_deployment", "messages_dispatch_disabled"],
+  cliproxyapi: [
+    "upstream_error_text_logged",
+    "unknown_model_bad_request",
+    "responses_continuation_unsupported",
+  ],
+  "new-api": [
+    "upstream_error_text_logged",
+    "messages_stream_missing_stop",
+    "responses_continuation_unsupported",
+  ],
+  sub2api: [
+    "upstream_error_text_logged",
+    "optional_deployment",
+    "messages_dispatch_disabled",
+    "responses_continuation_unsupported",
+  ],
 };
 
 function mockCatalog(extra: Record<string, { code: string; summary: string }[]> = {}) {
