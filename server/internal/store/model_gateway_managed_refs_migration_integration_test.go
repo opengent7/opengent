@@ -64,10 +64,12 @@ func TestModelGatewayManagedRefsMigration(t *testing.T) {
 	if _, err := migrator.UpTo(ctx, version); err != nil {
 		t.Fatal(err)
 	}
-	must(s.WithScope(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries) error {
-		p, err := q.GetModelGatewayProvider(ctx, sqlc.GetModelGatewayProviderParams{TenantID: tenantA, ID: provA})
-		if err == nil && len(p.ManagementGrants) != 0 {
-			t.Errorf("grants %v", p.ManagementGrants)
+	// (a plain query: the generated SELECT * reads columns that later migrations add)
+	must(s.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		var grants []string
+		err := tx.QueryRow(ctx, `SELECT management_grants FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2`, tenantA, provA).Scan(&grants)
+		if err == nil && len(grants) != 0 {
+			t.Errorf("grants %v", grants)
 		}
 		return err
 	}))
