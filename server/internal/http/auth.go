@@ -26,7 +26,8 @@ var allowedBeforePasswordChange = map[string]bool{
 }
 
 // sessionOnlyOperations 只能以登录会话调用，个人 API Token 与服务账号 Key 不能调用（M5 A1、A2）：管理 Token、
-// 服务账号、密码与登录会话，以及进入实例（成员私有，需求文档 §3.2）。
+// 服务账号、密码与登录会话，以及进入实例（成员私有，需求文档 §3.2）。Gateway 票据与端口预览票据绑定登录会话，
+// 以 Token 调用返回 403，而不是让已认证的调用者收到 401（客户端会把 401 当作登录失效）。
 var sessionOnlyOperations = map[string]bool{
 	"CreateMyAPIToken": true, "RevokeMyAPIToken": true, "ChangeMyPassword": true, "Logout": true,
 	"RevokeMySession": true, "CreateNativeAuthorization": true, "ConnectInstance": true,
@@ -34,6 +35,7 @@ var sessionOnlyOperations = map[string]bool{
 	"RevokeServiceAccountKey": true, "CreateBreakGlassGrant": true, "ApproveBreakGlassGrant": true,
 	"DenyBreakGlassGrant": true, "RevokeBreakGlassGrant": true, "ConnectBreakGlassGrant": true,
 	"DeleteTenant": true, "CreateMcpConnection": true, "OpenInstanceIde": true,
+	"CreateGatewayTicket": true, "OpenInstancePreview": true,
 }
 
 // RateLimiter 按键限流；拒绝时返回距离窗口重置的时长。
