@@ -47,6 +47,7 @@ func (s *RuntimeRolloutService) sweepBlocked(ctx context.Context, now time.Time)
 
 func (s *RuntimeRolloutService) upgradeBlocked(ctx context.Context, candidate sqlc.AgentInstance, now time.Time) error {
 	var mail *pendingMail
+	inUse := s.inUse(ctx, candidate, now)
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: candidate.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: candidate.TenantID, ID: candidate.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -116,7 +117,7 @@ func (s *RuntimeRolloutService) upgradeBlocked(ctx context.Context, candidate sq
 				return err
 			}
 		}
-		_, err = s.restartIdle(ctx, q, tx, inst, now)
+		_, err = s.restartIdle(ctx, q, tx, inst, inUse, now)
 		return err
 	})
 	if err == nil && mail != nil && s.notifier.MailEnabled() {

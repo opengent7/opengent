@@ -127,6 +127,7 @@ def sync_detailed(
     失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
     管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时
     `UNAVAILABLE`。
+    删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
     写审计 `deleteModelGatewayProvider`（删除 Key 时另写
     `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
     `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
@@ -177,6 +178,7 @@ def sync(
     失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
     管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时
     `UNAVAILABLE`。
+    删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
     写审计 `deleteModelGatewayProvider`（删除 Key 时另写
     `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
     `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
@@ -222,6 +224,7 @@ async def asyncio_detailed(
     失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
     管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时
     `UNAVAILABLE`。
+    删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
     写审计 `deleteModelGatewayProvider`（删除 Key 时另写
     `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
     `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
@@ -272,6 +275,7 @@ async def asyncio(
     失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
     管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时
     `UNAVAILABLE`。
+    删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
     写审计 `deleteModelGatewayProvider`（删除 Key 时另写
     `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
     `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。

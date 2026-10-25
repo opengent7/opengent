@@ -196,6 +196,40 @@ func (q *Queries) GetModelGatewayAccountCredential(ctx context.Context, arg GetM
 	return i, err
 }
 
+const getModelGatewayCleanupCredential = `-- name: GetModelGatewayCleanupCredential :one
+SELECT s.id AS secret_id, s.value_enc, p.management_base_url, p.external_scope_ref
+FROM model_gateway_providers p
+JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
+WHERE p.tenant_id = $1 AND p.id = $2
+  AND p.provider_kind = 'external_connector' AND s.purpose = 'backend_management'
+`
+
+type GetModelGatewayCleanupCredentialParams struct {
+	TenantID   string
+	ProviderID string
+}
+
+type GetModelGatewayCleanupCredentialRow struct {
+	SecretID          string
+	ValueEnc          []byte
+	ManagementBaseUrl string
+	ExternalScopeRef  string
+}
+
+// 同 GetModelGatewayManagementCredential，但连接可以是停用的：只供删除连接前删除 OpenGent 新建的 Key（tokens.cleanup）使用——控制面在删除
+// Key 之前先停用连接（第 331 项）。
+func (q *Queries) GetModelGatewayCleanupCredential(ctx context.Context, arg GetModelGatewayCleanupCredentialParams) (GetModelGatewayCleanupCredentialRow, error) {
+	row := q.db.QueryRow(ctx, getModelGatewayCleanupCredential, arg.TenantID, arg.ProviderID)
+	var i GetModelGatewayCleanupCredentialRow
+	err := row.Scan(
+		&i.SecretID,
+		&i.ValueEnc,
+		&i.ManagementBaseUrl,
+		&i.ExternalScopeRef,
+	)
+	return i, err
+}
+
 const getModelGatewayConnectionCredential = `-- name: GetModelGatewayConnectionCredential :one
 SELECT s.id AS secret_id, s.value_enc
 FROM model_gateway_providers p

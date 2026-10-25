@@ -199,6 +199,11 @@ WITH marked AS (
 )
 SELECT count(*)::int AS marked FROM marked;
 
+-- name: RecordInstanceModelPlatformRestart :exec
+-- 平台为模型变更重启实例（idle_restart）时记下时间，用于重启上限（第 327 项）。
+UPDATE agent_instances SET model_platform_restarted_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
 -- name: ClearInstanceModelRestartRequired :exec
 -- 启动类操作完成或 Runtime Agent 不再报告需要重启时清空标记。
 UPDATE agent_instances SET model_restart_required_at = NULL

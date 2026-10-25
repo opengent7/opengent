@@ -46,7 +46,7 @@ class Target:
             access_mode (TargetAccessMode): `agent`：在机器 / 集群上运行的 Node Agent 或 Operator 经出站隧道接入（注册令牌）；`api`：K8s API 直连（模式
                 B），平台以受限 ServiceAccount 管理集群
             visibility (TargetVisibility):
-            project_ids (list[str]): `visibility` 为 `projects` 时可用的项目
+            project_ids (list[str]): `visibility` 为 `projects` 时可用的项目；不能查看全部机器的调用者只看到其中自己所属的项目
             min_sandbox_level (TargetMinSandboxLevel):
             labels (TargetLabels):
             status (TargetStatus): pending 表示还没有节点；ready 表示至少一个 Ready 且未封锁的节点

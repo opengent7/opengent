@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -192,12 +193,17 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 		if err != nil {
 			return err
 		}
+		own, err := ownProjectFilter(ctx, q, sc.TenantID, p)
+		if err != nil {
+			return err
+		}
 		out = make([]*TargetView, 0, len(targets))
 		for _, t := range targets {
 			v, err := s.view(ctx, q, t)
 			if err != nil {
 				return err
 			}
+			own(v)
 			out = append(out, v)
 		}
 		return nil
@@ -217,6 +223,25 @@ func targetsHiddenFrom(ctx context.Context, q *sqlc.Queries, tenantID, userID st
 	}
 	member, err := q.UserInAnyProject(ctx, sqlc.UserInAnyProjectParams{TenantID: tenantID, UserID: userID})
 	return !member, err
+}
+
+// ownProjectFilter 返回机器视图的项目过滤（第 334 项）：能管理机器（查看全部机器）的调用者看到全部指定项目；其他调用者只看到其中自己
+// 所属的项目，不会从机器详情得知其他项目的 ID。
+func ownProjectFilter(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (func(*TargetView), error) {
+	if authz.CanTenant(p, authz.TargetListAll) == nil {
+		return func(*TargetView) {}, nil
+	}
+	roles, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: tenantID, UserID: p.UserID})
+	if err != nil {
+		return nil, err
+	}
+	mine := make(map[string]bool, len(roles))
+	for _, r := range roles {
+		mine[r.ProjectID] = true
+	}
+	return func(v *TargetView) {
+		v.ProjectIDs = slices.DeleteFunc(v.ProjectIDs, func(id string) bool { return !mine[id] })
+	}, nil
 }
 
 // projectVisible 校验调用者能看到项目，否则返回 NOT_FOUND。
@@ -279,8 +304,15 @@ func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, 
 		if err != nil {
 			return err
 		}
-		out, err = s.view(ctx, q, t)
-		return err
+		if out, err = s.view(ctx, q, t); err != nil {
+			return err
+		}
+		own, err := ownProjectFilter(ctx, q, sc.TenantID, p)
+		if err != nil {
+			return err
+		}
+		own(out)
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get target %s: %w", targetID, err)

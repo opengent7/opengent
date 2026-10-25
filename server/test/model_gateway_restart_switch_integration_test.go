@@ -146,8 +146,45 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 	configs := f.rt.configs.Load()
 	pushAfter("idle_restart")
 	eventually(t, "idle restart", func() bool { return auditCount(t, "restartInstanceForModelChange", id, "success") == 1 })
-	f.rt.modelsRestart.Store(false) // the new start applied the change
 	eventually(t, "restarted with the new configuration", func() bool { return f.rt.configs.Load() > configs })
+	lp.waitState(t, id, "running")
+	eventually(t, "marker cleared", func() bool { return !marker() })
+
+	// 重启上限（第 327 项）：重启后 Runtime Agent 仍报告需要重启（例如较旧的 Runtime）时，24 小时内不再重启，改为按 warn 提醒一次
+	// 并写失败审计（原因 restart_limit）；再次对账不重复提醒。
+	setActive(time.Hour)
+	warned := warnings()
+	pushAfter("idle_restart")
+	eventually(t, "restart limit warning", func() bool { return warnings() == warned+1 && marker() })
+	if n := auditCount(t, "restartInstanceForModelChange", id, "failure"); n != 1 {
+		t.Fatalf("the restart limit must be audited once: %d", n)
+	}
+	var reason string
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT data->>'reason' FROM instance_events WHERE instance_id = $1 AND type = 'instance.warning'
+AND data->>'code' = 'model_restart_required' ORDER BY seq DESC LIMIT 1`, id).Scan(&reason)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "restart_limit" {
+		t.Fatalf("the warning must carry the reason: %q", reason)
+	}
+	pushAfter("idle_restart")
+	time.Sleep(500 * time.Millisecond)
+	if n := auditCount(t, "restartInstanceForModelChange", id, "success"); n != 1 || warnings() != warned+1 {
+		t.Fatalf("no second restart or warning within the interval: restarts=%d warnings=%d", n, warnings())
+	}
+	// 上一次平台重启已满 24 小时：再次重启。
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET model_platform_restarted_at = now() - interval '25 hours' WHERE id = $1`, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setActive(time.Hour)
+	pushAfter("idle_restart")
+	eventually(t, "restart after the interval", func() bool { return auditCount(t, "restartInstanceForModelChange", id, "success") == 2 })
+	f.rt.modelsRestart.Store(false) // the new start applied the change
 	lp.waitState(t, id, "running")
 	eventually(t, "marker cleared", func() bool { return !marker() })
 }

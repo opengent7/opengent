@@ -34,6 +34,25 @@ type RuntimeRolloutService struct {
 	// 排队构建（CI5）。
 	buildEnabled bool
 	enqueueBuild func(context.Context) error
+	// activity 读取实例内活跃度（SetActivity 注入）：when_idle 的平台重启前检查，未注入或读取失败按仍在使用处理（第 329 项）。
+	activity ActivityReader
+}
+
+// SetActivity 注入实例内活跃度的来源（生命周期控制器）。
+func (s *RuntimeRolloutService) SetActivity(a ActivityReader) { s.activity = a }
+
+// inUse 在事务外（网络调用不持有行锁）判断候选实例是否不能被空闲重启：按记录不是空闲候选（lifecycle.IdleCandidate），或实例内仍有
+// 进行中的回合、待处理的权限确认、终端前台进程、打开的 IDE；读取失败、未知或没有活跃度来源都按仍在使用处理（与 idle_restart、空闲
+// 休眠相同，D-030，第 329 项）。
+func (s *RuntimeRolloutService) inUse(ctx context.Context, inst sqlc.AgentInstance, now time.Time) bool {
+	if !lifecycle.IdleCandidate(inst, now) {
+		return true
+	}
+	if s.activity == nil {
+		return true
+	}
+	a, err := s.activity.Activity(ctx, inst)
+	return lifecycle.ActivityInUse(a, err)
 }
 
 // SetImageBuilds 开启系统触发的自定义镜像构建（Runtime 发布后的自动重建、发布计划与拉黑升级时按需构建）。
@@ -320,7 +339,7 @@ func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error 
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := s.advance(ctx, r.ID, inst, now); err != nil {
+			if err := s.advance(ctx, r.ID, r.Strategy != "on_next_start", inst, now); err != nil {
 				return fmt.Errorf("advance runtime rollout instance %s: %w", inst.ID, err)
 			}
 		}
@@ -386,7 +405,12 @@ func (s *RuntimeRolloutService) refresh(ctx context.Context, id string, now time
 	})
 }
 
-func (s *RuntimeRolloutService) advance(ctx context.Context, rolloutID string, candidate sqlc.AgentInstance, now time.Time) error {
+// advance 推进一个候选实例；mayRestart 为假（on_next_start）时不会重启，不读取实例内活跃度。
+func (s *RuntimeRolloutService) advance(ctx context.Context, rolloutID string, mayRestart bool, candidate sqlc.AgentInstance, now time.Time) error {
+	inUse := true
+	if mayRestart {
+		inUse = s.inUse(ctx, candidate, now)
+	}
 	return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		r, err := q.LockRuntimeRollout(ctx, rolloutID)
 		if err != nil || r.Status != "active" {
@@ -466,7 +490,7 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rolloutID string, c
 		if !restart {
 			return nil
 		}
-		op, err := s.restartIdle(ctx, q, tx, inst, now)
+		op, err := s.restartIdle(ctx, q, tx, inst, inUse, now)
 		if err != nil || op == nil {
 			return err
 		}
@@ -478,7 +502,11 @@ func runtimeRolloutEligible(inst sqlc.AgentInstance, target string) bool {
 	return inst.RuntimeVersionID != target && (inst.State == "running" || inst.State == "hibernated" || inst.State == "stopped")
 }
 
-func (s *RuntimeRolloutService) restartIdle(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, now time.Time) (*sqlc.Operation, error) {
+// restartIdle 在 q 的事务中重启空闲的实例；inUse 是事务外读取的实例内活跃度（RuntimeRolloutService.inUse），为真时不重启。
+func (s *RuntimeRolloutService) restartIdle(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, inUse bool, now time.Time) (*sqlc.Operation, error) {
+	if inUse {
+		return nil, nil
+	}
 	op, err := lifecycle.RestartIfIdle(ctx, q, tx, s.queue, inst, now)
 	if err != nil || op == nil {
 		return nil, err

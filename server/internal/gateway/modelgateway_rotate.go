@@ -334,7 +334,9 @@ type KeyCleanupOutcome struct {
 // only registered refs of origin issued that may still exist (domain.CleanupCandidate) — never the admin's
 // original key (adopted) nor any key OpenGent never registered. Best effort: each ref is tried once (a version
 // mismatch stops the rest, every write would be refused alike); deleted refs are recorded revoked, the others
-// cleanup_pending. The capability, tier and version gate are those of tokens.issue.
+// cleanup_pending. The capability, tier and version gate are those of tokens.issue. The connection may be disabled:
+// the control plane disables it before the cleanup, so that a connection whose deletion then fails does not keep
+// serving with a deleted key (item 331).
 func (g *ModelGateway) cleanupKeys(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe) (ManagementResult, modelgateway.ManagementTier) {
 	out := &KeyCleanupOutcome{}
 	done := func(class string) ManagementResult {
@@ -344,10 +346,7 @@ func (g *ModelGateway) cleanupKeys(ctx context.Context, p *CredentialProxy, req 
 		return ManagementResult{OK: class == "", ErrorClass: class, CheckedAt: p.now().UTC(), Cleanup: out}
 	}
 	plugin, ok := g.Plugins[probe.PluginKey]
-	switch {
-	case !probe.Active:
-		return done(domain.GatewayTestDisabled), ""
-	case !ok:
+	if !ok {
 		return done(domain.GatewayTestPluginUnavailable), ""
 	}
 	issuer, ok := plugin.(modelgateway.TokenIssuerPlugin)

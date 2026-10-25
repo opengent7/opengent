@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -99,11 +100,17 @@ func (s *EgressService) CreateRequest(ctx context.Context, in EgressRequestInput
 		if err := authz.CanProject(p, role, authz.ProjectUpdate); err != nil {
 			return err
 		}
+		// 隐藏租户级出站规则（第 197 项）时，不能管理出站的调用者不做"已被租户白名单覆盖"的检查（第 332 项）：409 covered 会透露某个
+		// 域名在租户白名单中；申请照常提交，由租户管理员处理。
+		hide, err := hideTenantEgressRules(ctx, q, sc.TenantID)
+		if err != nil {
+			return err
+		}
 		allows, err := tenantAllowRules(ctx, q, sc.TenantID)
 		if err != nil {
 			return err
 		}
-		if rule.CoveredBy(allows, s.clock.Now()) {
+		if (!hide || authz.CanTenant(p, authz.EgressManage) == nil) && rule.CoveredBy(allows, s.clock.Now()) {
 			return errs.New(errs.CodeConflict, "the tenant allowlist already covers this rule; add it directly").
 				WithDetails(map[string]any{"covered": true})
 		}
@@ -207,12 +214,44 @@ func (s *EgressService) ListRequests(ctx context.Context, projectID, status stri
 			return err
 		}
 		out, err = q.ListEgressRequests(ctx, sqlc.ListEgressRequestsParams{TenantID: sc.TenantID, ProjectID: optText(projectID), Status: optText(status)})
-		return err
+		if err != nil || authz.CanTenant(p, authz.EgressManage) == nil {
+			return err
+		}
+		return hideTenantRuleIDs(ctx, q, sc.TenantID, out)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list egress requests: %w", err)
 	}
 	return out, nil
+}
+
+// hideTenantRuleIDs 在隐藏租户级出站规则（第 197 项）时去掉申请上指向租户级规则（或已不存在的规则）的 rule_id（第 332 项）：不能管理
+// 出站的调用者不能从批准的申请拿到租户级规则的 ID。域名、端口与状态是申请人自己提交的，照常返回。
+func hideTenantRuleIDs(ctx context.Context, q *sqlc.Queries, tenantID string, reqs []sqlc.EgressRuleRequest) error {
+	hide, err := hideTenantEgressRules(ctx, q, tenantID)
+	if err != nil || !hide {
+		return err
+	}
+	project := map[string]bool{}
+	for i := range reqs {
+		id := reqs[i].RuleID
+		if !id.Valid {
+			continue
+		}
+		keep, seen := project[id.String]
+		if !seen {
+			r, err := q.GetEgressRule(ctx, sqlc.GetEgressRuleParams{TenantID: tenantID, ID: id.String})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			keep = err == nil && r.ProjectID.Valid
+			project[id.String] = keep
+		}
+		if !keep {
+			reqs[i].RuleID = pgtype.Text{}
+		}
+	}
+	return nil
 }
 
 // Approve 批准申请（租户管理员）：按申请（或批准时修改后）的范围创建规则，可升级为租户级；60 秒内下发。通知申请人。
@@ -350,6 +389,13 @@ func (s *EgressService) NotifyEgressExpiry(ctx context.Context, tenantID, ruleID
 		if err != nil {
 			return err
 		}
+		// 隐藏租户级出站规则（第 197 项）时，给不能管理出站的申请人的租户级规则到期提醒不带 rule_id（第 332 项）。
+		hideRef := false
+		if !r.ProjectID.Valid {
+			if hideRef, err = hideTenantEgressRules(ctx, q, tenantID); err != nil {
+				return err
+			}
+		}
 		recipients := []string{r.CreatedBy}
 		if r.Source == "request" {
 			reqs, err := q.ListEgressRequests(ctx, sqlc.ListEgressRequestsParams{TenantID: tenantID, Status: text("approved")})
@@ -380,7 +426,17 @@ func (s *EgressService) NotifyEgressExpiry(ctx context.Context, tenantID, ruleID
 				loc = time.UTC
 			}
 			data := map[string]any{"Target": ruleTarget(ruleFromRow(r)), "ExpiresAt": expiresAt.In(loc).Format("2006-01-02 15:04 MST")}
-			if err := s.notifyInApp(ctx, q, tenantID, u.ID, locale, "egress_rule_expiring", data, map[string]string{"rule_id": ruleID}); err != nil {
+			ref := map[string]string{"rule_id": ruleID}
+			if hideRef && !u.IsSuperAdmin {
+				m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: u.ID})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if err != nil || m.Role != authz.TenantAdmin {
+					ref = map[string]string{}
+				}
+			}
+			if err := s.notifyInApp(ctx, q, tenantID, u.ID, locale, "egress_rule_expiring", data, ref); err != nil {
 				return err
 			}
 			mails = append(mails, pendingMail{to: u.Email, locale: locale, key: "egress_rule_expiring", data: data})

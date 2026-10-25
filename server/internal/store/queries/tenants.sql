@@ -59,6 +59,10 @@ UPDATE tenants SET image_policy = $2, updated_at = now() WHERE id = $1;
 -- name: GetTenantSecurityPolicy :one
 SELECT security_policy FROM tenants WHERE id = $1;
 
+-- name: LockTenantSettings :exec
+-- 部分更新租户设置（安全策略、镜像策略等：读取当前值 → 合并 → 整体写回）前加行锁（第 330 项），与 LockPlatformSettings 相同。
+SELECT id FROM tenants WHERE id = $1 FOR UPDATE;
+
 -- name: MarkTenantDeleting :one
 UPDATE tenants SET status = 'deleting', status_before_delete = status, delete_after = sqlc.arg('delete_after'), updated_at = now()
 WHERE id = sqlc.arg('id') AND status IN ('active', 'suspended')

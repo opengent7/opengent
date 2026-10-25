@@ -1841,7 +1841,8 @@ func (c *Controller) pushModels(ctx context.Context, inst sqlc.AgentInstance) er
 // handleModelRestart 按租户策略 model_gateway_restart_changes 处理需要重启才能生效的模型变更（第 219、220、239 项）：on_next_start
 // （默认）只记日志、不写库；warn 第一次标记实例时给所有者发实例警告 model_restart_required；idle_restart 标记后在实例空闲时重启
 // （RestartIfIdle，审计 restartInstanceForModelChange）——不空闲时等下一次推送（周期对账 15 分钟或下一次模型变更）再检查。
-// Runtime Agent 不再报告需要重启时清空标记。idle_restart 还要求实例内没有活动（进行中的回合、待处理的权限确认、终端前台进程、
+// Runtime Agent 不再报告需要重启时清空标记。平台为模型变更重启同一实例至多每 domain.ModelPlatformRestartInterval（24 小时）一次
+// （第 327 项）：间隔内重启后仍报告需要重启时改为按 warn 提醒一次并写审计（原因 restart_limit）。idle_restart 还要求实例内没有活动（进行中的回合、待处理的权限确认、终端前台进程、
 // 打开的 IDE；读取失败或未知按活跃处理，与空闲休眠相同，D-030）：成员关闭浏览器后回合仍在运行时 last_active_at 不前移。
 func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired bool) error {
 	if !restartRequired {
@@ -1868,10 +1869,10 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 		return err
 	}
 	inUse := false
-	if mode == domain.ModelRestartIdleRestart {
+	if mode == domain.ModelRestartIdleRestart && domain.ModelPlatformRestartAllowed(timePtr(inst.ModelPlatformRestartedAt), timeNow()) {
 		// 网络调用，不在持有行锁的事务中进行
 		a, err := c.Activity(ctx, inst)
-		inUse = activityInUse(a, err)
+		inUse = ActivityInUse(a, err)
 	}
 	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
@@ -1895,11 +1896,32 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 			}
 			return EmitInstanceWarning(ctx, q, cur, map[string]any{"code": WarningModelRestartRequired, "message": ModelRestartRequiredMessage})
 		case domain.ModelRestartIdleRestart:
+			if last := timePtr(cur.ModelPlatformRestartedAt); !domain.ModelPlatformRestartAllowed(last, timeNow()) {
+				// 重启上限（第 327 项）：间隔内已由平台重启过仍报告需要重启，改为按 warn 提醒一次（每个标记一次），并写审计说明原因。
+				if marked == 0 {
+					return nil
+				}
+				c.o.Logger.WarnContext(ctx, "model change still requires a restart after a platform restart; warning the owner instead",
+					"instance_id", cur.ID, "tenant_id", cur.TenantID, "last_platform_restart", last.UTC())
+				if err := c.o.Audit.Record(ctx, q, audit.Entry{
+					TenantID: cur.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "restartInstanceForModelChange",
+					ResourceType: "instance", ResourceID: cur.ID, Result: audit.ResultFailure,
+					Params: map[string]any{"reason": "restart_limit", "last_platform_restart_at": last.UTC(), "fallback": domain.ModelRestartWarn},
+				}); err != nil {
+					return err
+				}
+				return EmitInstanceWarning(ctx, q, cur, map[string]any{
+					"code": WarningModelRestartRequired, "message": ModelRestartRequiredMessage, "reason": "restart_limit",
+				})
+			}
 			if inUse {
 				return nil
 			}
 			op, err := RestartIfIdle(ctx, q, tx, c.queue, cur, timeNow())
 			if err != nil || op == nil {
+				return err
+			}
+			if err := q.RecordInstanceModelPlatformRestart(ctx, sqlc.RecordInstanceModelPlatformRestartParams{TenantID: cur.TenantID, ID: cur.ID}); err != nil {
 				return err
 			}
 			return c.o.Audit.Record(ctx, q, audit.Entry{

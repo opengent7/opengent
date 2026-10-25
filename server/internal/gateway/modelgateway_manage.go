@@ -105,6 +105,14 @@ type ModelManagementResolver interface {
 	ModelManagementCredential(ctx context.Context, tenantID, providerID string) (ManagementCredential, error)
 }
 
+// ModelCleanupResolver is optionally implemented by the ModelManagementResolver: the management credential of a
+// connection that may be disabled, used only by tokens.cleanup (the control plane disables a connection before
+// deleting its keys, item 331). Without it the cleanup of a disabled connection finds no credential
+// (management_not_configured) and deletes nothing.
+type ModelCleanupResolver interface {
+	ModelCleanupCredential(ctx context.Context, tenantID, providerID string) (ManagementCredential, error)
+}
+
 // managementBreaker 在后端拒绝管理请求后，对同一连接、级别与凭据（只记凭据的 SHA-256 前缀）熔断，直到凭据被更新（摘要不同即不受
 // 影响）、级别探测再次确认凭据或进程重启（CLIProxyAPI 对同一 IP 失败 5 次会封 30 分钟，plan §6.1.1）。401（凭据无效）熔断该凭据
 // 的全部操作；403（凭据有效但不允许这个操作，如 New API PAT 缺少 scope）只熔断这一项操作，其余操作照常。只在本进程内存中。
@@ -266,7 +274,8 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 	}
 	plugin, ok := g.Plugins[probe.PluginKey]
 	switch {
-	case !probe.Active:
+	case !probe.Active && req.Op != domain.GatewayManageTokensCleanup:
+		// tokens.cleanup runs on a disabled connection: the control plane disables it before deleting its keys (item 331)
 		return done(domain.GatewayTestDisabled), ""
 	case !ok:
 		return done(domain.GatewayTestPluginUnavailable), ""
@@ -417,7 +426,11 @@ func (g *ModelGateway) resolveTarget(ctx context.Context, p *CredentialProxy, re
 	if g.Management == nil {
 		return target, domain.GatewayManagementNotConfigured
 	}
-	mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
+	load := g.Management.ModelManagementCredential
+	if cr, ok := g.Management.(ModelCleanupResolver); ok && req.Op == domain.GatewayManageTokensCleanup {
+		load = cr.ModelCleanupCredential
+	}
+	mc, err := load(ctx, req.TenantID, req.ProviderID)
 	switch {
 	case errors.Is(err, ErrManagementNotConfigured):
 		return target, domain.GatewayManagementNotConfigured

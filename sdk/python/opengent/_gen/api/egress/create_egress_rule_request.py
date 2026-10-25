@@ -114,7 +114,8 @@ def sync_detailed(
     """ 提交出站放行申请
 
      项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-    到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+    到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+    `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
     提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 
@@ -156,7 +157,8 @@ def sync(
     """ 提交出站放行申请
 
      项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-    到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+    到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+    `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
     提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 
@@ -193,7 +195,8 @@ async def asyncio_detailed(
     """ 提交出站放行申请
 
      项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-    到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+    到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+    `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
     提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 
@@ -235,7 +238,8 @@ async def asyncio(
     """ 提交出站放行申请
 
      项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-    到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+    到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+    `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
     提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
 

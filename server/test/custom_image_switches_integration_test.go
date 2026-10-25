@@ -24,6 +24,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -479,6 +480,15 @@ func TestImageSwitchesInstances(t *testing.T) {
 	require.NotNil(t, lp.instance(w.memberA, id).body["pending_image"])
 	old := now.Add(-24 * time.Hour)
 	setActive(&old)
+	// 第 329 项：没有最近访问，但实例内仍有进行中的回合（成员关闭了浏览器）或活跃度未知时不重启。
+	for _, a := range []runtimeagent.Activity{{Known: true, ActiveRuns: 1}, {Known: false}} {
+		node.rt.activity.Store(&a)
+		require.NoError(t, lp.built.RuntimeRollouts.Sweep(context.Background(), now))
+		require.Equal(t, "running", lp.instance(w.memberA, id).str("state"), "an instance in use is not restarted: %+v", a)
+		require.NotNil(t, lp.instance(w.memberA, id).body["pending_image"])
+	}
+	require.Equal(t, 0, auditCount(t, "applyCustomImageWhenIdle", id, "success"))
+	node.rt.activity.Store(nil)
 	require.NoError(t, lp.built.RuntimeRollouts.Sweep(context.Background(), now))
 	eventually(t, "when-idle revision applied", func() bool {
 		got := lp.instance(w.memberA, id)

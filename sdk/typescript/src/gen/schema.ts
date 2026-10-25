@@ -4313,6 +4313,7 @@ export interface paths {
      *     （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
      *     失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
      *     管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
+     *     删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
      *     写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
      *     `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
      */
@@ -6987,8 +6988,8 @@ export interface paths {
     /**
      * 生效策略预览
      * @description 按层级合并后的最终值与每个值的来源（需求文档 §10.2.7"生效策略预览"）。指定 `instance_id` 时为该实例（所有者或管理员）；
-     *     否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
-     *     给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+     *     否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看；`target_id` 必须对该项目可见，
+     *     否则 `NOT_FOUND`）。`member_idle_timeout` 给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     get: operations["getEffectiveLifecyclePolicy"];
     put?: never;
@@ -7101,14 +7102,15 @@ export interface paths {
     };
     /**
      * 出站放行申请
-     * @description 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     * @description 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看；租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理出站的调用者看不到指向租户级规则的 `rule_id`）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
      */
     get: operations["listEgressRuleRequests"];
     put?: never;
     /**
      * 提交出站放行申请
      * @description 项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
-     *     到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+     *     到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`；租户安全策略
+     *     `hide_tenant_egress_rules` 开启时不能管理出站的调用者不做这项检查，申请照常提交）。
      *     提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
      */
@@ -9441,7 +9443,7 @@ export interface components {
       access_mode: "agent" | "api";
       /** @enum {string} */
       visibility: "tenant" | "projects";
-      /** @description `visibility` 为 `projects` 时可用的项目 */
+      /** @description `visibility` 为 `projects` 时可用的项目；不能查看全部机器的调用者只看到其中自己所属的项目 */
       project_ids: string[];
       /** @enum {string} */
       min_sandbox_level: "standard" | "gvisor" | "kata";

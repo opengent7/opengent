@@ -248,8 +248,39 @@ func TestTargetsAndVisibility(t *testing.T) {
 		t.Fatalf("targets available to p1: %v", ids)
 	}
 	expect(t, list(w.memberA, "?project_id="+w.p3), http.StatusNotFound, "NOT_FOUND")
+	// 第 334 项：生效的生命周期策略要求机器对项目可见（与调度器同一个可见范围），否则与不存在的机器相同。
+	effective := func(token, project, target string) response {
+		return c.do(http.MethodGet, "/lifecycle-policies:effective?project_id="+project+"&target_id="+target, nil, bearer(token), h)
+	}
+	expect(t, effective(w.memberA, w.p1, hostB), http.StatusNotFound, "NOT_FOUND")
+	expect(t, effective(w.adminA, w.p1, hostB), http.StatusNotFound, "NOT_FOUND")
+	if hidden, missing := effective(w.memberA, w.p1, hostB), effective(w.memberA, w.p1, ids.New(ids.Target)); errorSignature(hidden) != errorSignature(missing) {
+		t.Fatalf("a hidden target must look missing: %s vs %s", hidden.raw(), missing.raw())
+	}
+	expect(t, effective(w.adminA, w.p3, hostB), http.StatusOK, "")
+	expect(t, effective(w.memberA, w.p1, hostA), http.StatusOK, "")
 
-	// 改为指定给 p1：memberA 可见。
+	// 改为指定给 p1 与 p3：memberA 可见，但机器详情与列表只列出 memberA 所属的项目（第 334 项）；管理员看到全部。
+	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "projects", "project_ids": []string{w.p1, w.p3}}), http.StatusOK, "")
+	projectsOf := func(r response) []any {
+		t.Helper()
+		expect(t, r, http.StatusOK, "")
+		got, _ := r.body["project_ids"].([]any)
+		return got
+	}
+	if got := projectsOf(c.do(http.MethodGet, "/targets/"+hostB, nil, bearer(w.memberA), h)); len(got) != 1 || got[0] != w.p1 {
+		t.Fatalf("a member must only see their own projects on a target: %v", got)
+	}
+	for _, it := range list(w.memberA, "").body["items"].([]any) {
+		if m := it.(map[string]any); m["id"] == hostB && len(m["project_ids"].([]any)) != 1 {
+			t.Fatalf("a member must only see their own projects in the target list: %v", m["project_ids"])
+		}
+	}
+	if got := projectsOf(c.do(http.MethodGet, "/targets/"+hostB, nil, bearer(w.adminA), h)); len(got) != 2 {
+		t.Fatalf("an admin sees all assigned projects: %v", got)
+	}
+
+	// 改为只指定给 p1：memberA 可见。
 	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "projects", "project_ids": []string{w.p1}}), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/targets/"+hostB, nil, bearer(w.memberA), h), http.StatusOK, "")
 	// 跨租户项目、空项目列表。
@@ -273,7 +304,7 @@ func TestTargetsAndVisibility(t *testing.T) {
 			t.Errorf("%s audits: %d", action, n)
 		}
 	}
-	if n := auditCount(t, "setTargetVisibility", hostB, "success"); n != 3 {
+	if n := auditCount(t, "setTargetVisibility", hostB, "success"); n != 4 {
 		t.Errorf("setTargetVisibility audits: %d", n)
 	}
 

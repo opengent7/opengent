@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestModelRestartSwitches(t *testing.T) {
@@ -39,5 +40,25 @@ func TestModelRestartSwitches(t *testing.T) {
 	}
 	if DefaultSecurityPolicy().RestartChanges() != ModelRestartOnNextStart {
 		t.Error("the default policy must keep on_next_start")
+	}
+}
+
+func TestModelPlatformRestartAllowed(t *testing.T) {
+	now := time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *time.Time { v := now.Add(-d); return &v }
+	for _, tc := range []struct {
+		name string
+		last *time.Time
+		want bool
+	}{
+		{"never restarted", nil, true},
+		{"restarted a minute ago", at(time.Minute), false},
+		{"restarted 23h59m ago", at(ModelPlatformRestartInterval - time.Minute), false},
+		{"restarted exactly 24h ago", at(ModelPlatformRestartInterval), true},
+		{"restarted two days ago", at(48 * time.Hour), true},
+	} {
+		if got := ModelPlatformRestartAllowed(tc.last, now); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

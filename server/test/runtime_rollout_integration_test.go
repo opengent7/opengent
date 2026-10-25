@@ -15,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -195,6 +196,15 @@ func TestRuntimeRollouts(t *testing.T) {
 		f.active(pinned, nil, true)
 		target := f.begin("when_idle", 100)
 		activeEnsures, pinnedEnsures := f.node.count(f.node.ensures, active), f.node.count(f.node.ensures, pinned)
+		// 第 329 项：没有最近访问，但实例内仍有进行中的回合或活跃度未知时不重启（只设置待生效版本）。
+		idleEnsures := f.node.count(f.node.ensures, idle)
+		for _, a := range []runtimeagent.Activity{{Known: true, ActiveRuns: 1}, {Known: false}} {
+			f.node.rt.activity.Store(&a)
+			f.sweep(f.now)
+			require.Equal(t, idleEnsures, f.node.count(f.node.ensures, idle), "an instance in use is not restarted: %+v", a)
+			require.Equal(t, target, f.lp.instance(f.lp.w.memberA, idle).str("pending_runtime_version_id"))
+		}
+		f.node.rt.activity.Store(nil)
 		f.sweep(f.now)
 		f.waitApplied(idle, target)
 		require.Equal(t, activeEnsures, f.node.count(f.node.ensures, active))

@@ -133,3 +133,12 @@ FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')
   AND p.provider_kind = 'external_connector' AND p.status = 'active' AND s.purpose = 'backend_management';
+
+-- name: GetModelGatewayCleanupCredential :one
+-- 同 GetModelGatewayManagementCredential，但连接可以是停用的：只供删除连接前删除 OpenGent 新建的 Key（tokens.cleanup）使用——控制面在删除
+-- Key 之前先停用连接（第 331 项）。
+SELECT s.id AS secret_id, s.value_enc, p.management_base_url, p.external_scope_ref
+FROM model_gateway_providers p
+JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
+WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')
+  AND p.provider_kind = 'external_connector' AND s.purpose = 'backend_management';

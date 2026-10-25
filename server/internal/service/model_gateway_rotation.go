@@ -102,9 +102,14 @@ func (s *ModelGatewayService) RotateInferenceKey(ctx context.Context, id string)
 	var op sqlc.ModelGatewayOperation
 	var inProgress bool
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
-		// the connection again, locked: deleted meanwhile is 404, and concurrent requests serialize on it
-		if _, err := loadGatewayProvider(ctx, q, sc.TenantID, id, true); err != nil {
+		// the connection again, locked: deleted meanwhile is 404, and concurrent requests serialize on it; disabled
+		// meanwhile (a deletion with delete_managed_keys disables it before deleting its keys, item 331) is refused
+		p, err := loadGatewayProvider(ctx, q, sc.TenantID, id, true)
+		if err != nil {
 			return err
+		}
+		if p.Status != domain.GatewayStatusActive {
+			return capabilityUnavailable(domain.GatewayCapabilityReasonConnectionDisabled)
 		}
 		if active, err := q.GetActiveModelGatewayOperation(ctx, sqlc.GetActiveModelGatewayOperationParams{TenantID: sc.TenantID, ProviderID: id}); err == nil {
 			// the operation's job again: a no-op while it is queued or retrying (unique by args), and it revives an
@@ -114,7 +119,6 @@ func (s *ModelGatewayService) RotateInferenceKey(ctx context.Context, id string)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		var err error
 		op, err = q.CreateModelGatewayOperation(ctx, sqlc.CreateModelGatewayOperationParams{
 			ID: ids.New(ids.Operation), TenantID: sc.TenantID, ProviderID: id, Type: domain.GatewayOperationRotateInferenceKey,
 			RequestedBy: pgtype.Text{String: pr.UserID, Valid: pr.UserID != ""},
