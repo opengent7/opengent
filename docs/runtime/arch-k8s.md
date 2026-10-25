@@ -1,8 +1,8 @@
 # K8s / K3s 执行目标
 
 > 状态：有效
-> 最后核对：2026-10-24（凭据告警出现在 `K8sCredentialCheck.warnings`，通知只在开启构建服务时发送）。此前 2026-10-23（自定义镜像：模式 B 隧道组件写入 `og-registry` 的权限与凭据检查告警、Pod 的 `kubernetes.io/arch` 选择器）。此前 2026-10-18（M2 E3）
-> 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/cmd/operator/、server/internal/service/k8s_api.go、server/internal/service/target_k8s_health.go、server/internal/lifecycle/controller.go、deploy/helm/opengent-operator/
+> 最后核对：2026-10-25（引导变量只写进引导 Secret：`AgentInstance` 只带 `spec.bootstrapSecretName`，模式 A 由 Operator、模式 B 由控制面写入 Secret，旧资源的 `spec.bootstrapEnv` 由调和器移入 Secret，待确认第 199 项）。此前 2026-10-24（凭据告警出现在 `K8sCredentialCheck.warnings`，通知只在开启构建服务时发送）。此前 2026-10-23（自定义镜像：模式 B 隧道组件写入 `og-registry` 的权限与凭据检查告警、Pod 的 `kubernetes.io/arch` 选择器）。此前 2026-10-18（M2 E3）
+> 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/cmd/operator/、server/internal/service/k8s_api.go、server/internal/service/target_k8s.go、server/internal/service/target_k8s_health.go、server/internal/app/server.go、server/internal/lifecycle/controller.go、deploy/helm/opengent-operator/
 
 需求来源：PRD §8.3；决策 D-051（Operator 接入）、D-060（API 直连）。集群侧的配置（RBAC、gVisor）与排障见 `ops-k8s-target.md`，接入步骤见 `guide-admin-tenant.md`，出站见 `arch-egress.md`"K8s / K3s 集群上的接入"，Provider 的统一语义见 `arch-provider.md`。
 
@@ -23,8 +23,8 @@
 
 | 资源 | 名称 | 内容 |
 | --- | --- | --- |
-| `AgentInstance`（CRD `opengent.io/v1alpha1`） | `ins-<ULID>` | 期望状态（是否运行）、尝试编号、镜像、资源、RuntimeClass、引导变量、出站代理地址；状态回写阶段与结果 |
-| Secret | `ins-<ULID>-bootstrap` | 引导变量（平台 CA、实例 ID、实例证书的引导令牌），以环境变量注入 |
+| `AgentInstance`（CRD `opengent.io/v1alpha1`） | `ins-<ULID>` | 期望状态（是否运行）、尝试编号、镜像、资源、RuntimeClass、引导 Secret 的名称（`spec.bootstrapSecretName`，不含引导变量本身）、出站代理地址；状态回写阶段与结果 |
+| Secret | `ins-<ULID>-bootstrap` | 引导变量（平台 CA、实例 ID、实例证书的一次性引导令牌），以 `envFrom` 注入。引导变量只在这里，不写进 `AgentInstance`；写入方与兼容见下文"引导 Secret" |
 | Secret（命名空间级） | `og-registry` | 只在实例使用平台仓库中的镜像（自定义镜像）时存在：`kubernetes.io/dockerconfigjson`，按"目标 × 租户"签发的机器人凭据。由集群内组件（模式 A 的 Operator、模式 B 的隧道组件）在 Ensure 时以 server-side apply 写入，`AgentInstance.spec.imagePullSecret` 只带名称，Pod 以 `imagePullSecrets` 引用 |
 | PersistentVolumeClaim | `ins-<ULID>-home` | 单个卷（集群默认 StorageClass，ReadWriteOnce，容量为规格磁盘），子路径 `home` 挂到 `/home/agent`、`workspace` 挂到 `/workspace` |
 | Service（Headless） | `ins-<ULID>` | Runtime Agent 的 7443 / 7444；不暴露 T3 端口 |
@@ -39,7 +39,7 @@ K8s / K3s 目标（`targets.type = kubernetes`）在模式 A 中由 Operator 接
 
 - 身份：选主成功的副本首次启动时用注册令牌注册（与 Node Agent 相同的 CSR 流程），身份、平台 CA、证书与私钥保存在 Secret `opengent-operator-identity` 中，证书轮换后写回；换 Pod 或换主后沿用。只有主副本连接 Tunnel Hub。
 - 节点模型：整个集群是一个节点。Hello 上报集群版本、各节点（就绪、架构、内核、可分配资源、标签）、StorageClass 与 RuntimeClass（`ClusterInfo`）；容量为就绪节点可分配 CPU / 内存之和，沙箱运行时为 `runc` 加各 RuntimeClass 的 handler。控制面把集群信息保存在 `target_nodes.cluster`（JSONB，限制条目数），节点接口以 `cluster` 字段返回，Admin Web 在机器详情中展示（M2 K5）。心跳的宿主防火墙状态固定为不需要（隔离由 NetworkPolicy 保证）。
-- 指令：控制面仍用节点型 Provider 下发 EnsureInstance / StopInstance / DeleteInstance（EnsureInstance 带 `project_id`）。Operator 在租户 + 项目命名空间 `og-<租户>-<项目>` 中以 server-side apply 写入 `AgentInstance`（期望状态与尝试编号），调和器（`provider/k8s.Reconciler`，模式 B 共用）渲染并 apply 引导 Secret、PVC、Headless Service、NetworkPolicy 与 StatefulSet（属主为 `AgentInstance`），并回写阶段：Pod 就绪且来自当前模板版本为 `Running`，副本为 0 且 Pod 已删除为 `Stopped`，镜像拉取失败、配置错误、反复崩溃或无法调度为 `Failed`。Operator 按尝试编号等待阶段后回报结果；停止时按请求的宽限时间删除 Pod（模板宽限为 120 秒），删除用前台级联，`AgentInstance` 在 StatefulSet、Pod 与 PVC 都删除后消失。同一实例的操作串行执行；重复下发同一实例只会更新同名资源，隧道断开或换主后不会重复创建。
+- 指令：控制面仍用节点型 Provider 下发 EnsureInstance / StopInstance / DeleteInstance（EnsureInstance 带 `project_id`）。Operator 在租户 + 项目命名空间 `og-<租户>-<项目>` 中以 server-side apply 写入 `AgentInstance`（期望状态与尝试编号），写入 `AgentInstance` 之前先把引导变量写进引导 Secret；调和器（`provider/k8s.Reconciler`，模式 B 共用）渲染并 apply PVC、Headless Service、NetworkPolicy 与 StatefulSet，给引导 Secret 补上属主引用（属主均为 `AgentInstance`），并回写阶段：Pod 就绪且来自当前模板版本为 `Running`，副本为 0 且 Pod 已删除为 `Stopped`，镜像拉取失败、配置错误、反复崩溃或无法调度为 `Failed`。Operator 按尝试编号等待阶段后回报结果；停止时按请求的宽限时间删除 Pod（模板宽限为 120 秒），删除用前台级联，`AgentInstance` 在 StatefulSet、Pod 与 PVC 都删除后消失。同一实例的操作串行执行；重复下发同一实例只会更新同名资源，隧道断开或换主后不会重复创建。
 - 对账与数据流：全量对账以 `AgentInstance` 为准（删除中的不上报）；OpenStream 由 Operator 直连实例 Pod 的地址与端口（Runtime Agent 的 7443 / 7444），实例 NetworkPolicy 只放行来自 `opengent-system` 的入站。
 - 权限：ClusterRole 管理命名空间、`AgentInstance`、StatefulSet、Service、PVC、NetworkPolicy 与 Pod；Secret 只能创建与 apply（引导 Secret 与 `og-registry`），不能跨命名空间读取或列举；身份 Secret 与 Lease 的读写权限只在 `opengent-system`。只缓存带 `app.kubernetes.io/managed-by=opengent` 标签的 Pod 与 StatefulSet。
 
@@ -50,5 +50,17 @@ K8s / K3s 目标（`targets.type = kubernetes`）在模式 A 中由 Operator 接
 凭据健康检查（M2 B3）：`K8sAPIRunner` 对 `checked_at` 超过 2 分钟的凭据重新校验（并发最多 8 个集群，每个 30 秒超时），结果写入 `target_k8s_credentials.check_result` 与 `healthy`。`healthy=false` 的集群停止调和、不部署组件，调度查询 `ListSchedulableNodes` 排除它，目标状态由 `domain.APITargetStatus` 从 `ready` 降为 `not_ready`；隧道组件用自己的账号运行，已运行的 Pod 与端口访问不受影响。健康状态翻转时写系统审计 `k8sCredentialHealthChanged` 并给租户管理员发站内信与邮件（`k8s_credential_failed` / `k8s_credential_recovered`）；`RecordTargetK8sCredentialCheck` 在行锁下返回写入前的值，多个控制面副本只有翻转的那一次通知，校验期间凭据被更换时不写入。更换凭据时当前凭据健康而新凭据未通过校验，返回 `INVALID_ARGUMENT`（`details.check`），保留原凭据。
 
 凭据检查还给出不影响健康的告警（`check_result.warnings`，不改变 `healthy` 与目标状态）：`custom_image_pull_secret`——平台以 SubjectAccessReview 核对隧道组件（`system:serviceaccount:opengent-system:opengent-tunnel`）能否在任意命名空间 `create` / `patch` Secret `og-registry`。平台账号的 `subjectaccessreviews` `create` 只在清单中、不计入必需权限；清单早于它时 SubjectAccessReview 被拒绝，同样视为缺少权限（新旧清单这两项一起出现）。告警集合变化时写系统审计 `k8sCredentialWarningsChanged`，凭据健康而出现该告警时（含恢复健康后仍存在）给租户管理员发站内信与邮件 `k8s_custom_image_permission_missing`（要求重新执行 RBAC 清单；凭据不健康时只有失效通知，`service.newK8sWarnings`）；通知只在平台开启了自定义镜像构建服务（`image_build.enabled` 且启用平台仓库，`TargetService.SetCustomImagesEnabled`）时发送，未开启时只写审计（待确认第 86 项：没有自定义镜像的平台不打扰租户管理员）。判定与健康翻转共用 `RecordTargetK8sCredentialCheck` 在行锁下返回的写入前结果。凭据接口（`getTargetK8sCredential` / `setTargetK8sCredential` / `verifyTargetK8sCredential`）的 `check.warnings` 返回 `{code, message, detail?}`：`message` 按 `Accept-Language` 本地化（`i18n` 键 `k8s_warning.<code>`），`detail` 是校验时的英文原文；Admin Web 机器详情的凭据卡片与接入向导显示它。
+
+## 引导 Secret
+
+实例每次启动的引导变量（平台 CA、实例 ID、注册地址，以及换取实例证书的一次性引导令牌，30 分钟有效，见 `arch-provider.md`"实例身份"）只写进引导 Secret `ins-<ULID>-bootstrap`，不写进 `AgentInstance`：能读取 `agentinstances`、不能读取 Secret 的集群用户不能在 Pod 启动前（例如拉取镜像期间）抢先兑换令牌（待确认第 199 项）。
+
+- 写入方在写入 `AgentInstance` 之前写入 Secret（server-side apply，字段管理者 `opengent-bootstrap`，内容为 `data`），Pod 创建时读到的就是本次启动的变量：模式 A 是 Operator（`Cluster.Ensure`，Chart 已有集群级 Secret `create` / `patch`）；模式 B 是控制面（`k8s.APIBootstrap` 包装节点型 Provider：以平台账号先 apply 命名空间与 Secret，再经隧道下发不带引导变量的 EnsureInstance，令牌不经过隧道组件，隧道组件的 Secret 权限仍只有 `og-registry`）。取不到模式 B 集群的凭据时 Ensure 失败，不下发。
+- `AgentInstance.spec.bootstrapSecretName` 只带名称，调和器只接受约定的名字（为空也按约定的名字）：不能借这个字段把同命名空间的其他 Secret（例如 `og-registry`）注入实例。调和器以 merge patch 只改 Secret 的 `ownerReferences`（属主为 `AgentInstance`，随实例级联删除），不读取、不改写内容；Secret 不存在时 Pod 以配置错误失败并回报。
+- 兼容一个版本（之后删除兼容代码与已废弃的 `spec.bootstrapEnv`）：
+  - **旧资源 / 旧写入方**：`AgentInstance` 仍带 `spec.bootstrapEnv`（升级前写入的资源，或滚动升级期间模式 B 旧控制面副本下发、旧隧道组件写入的资源）时，新调和器把它写进引导 Secret，再以 merge patch 清除 `spec.bootstrapEnv`，令牌不再留在自定义资源中。
+  - **旧 CRD**：Operator Chart 升级不更新 `crds/`，模式 B 的 CRD 随 RBAC 清单执行。CRD 早于 `bootstrapSecretName` 时 server-side apply 拒绝该字段（`field not declared in schema`），`Cluster.Ensure` 记 Warn 后不写该字段重试，调和器按约定的名字引用，行为相同；执行新的 `crds/`（或重新执行 RBAC 清单）后消失。
+  - **模式 B 的新隧道组件收到旧控制面的引导变量**（滚动升级期间）：它没有写入引导 Secret 的权限，写入被拒绝时记 Warn 并退回旧做法写进 `spec.bootstrapEnv`，由调和器按上一条移入 Secret。
+  - **旧调和器遇到新资源**（回滚 Operator，或模式 B 回滚控制面）：旧调和器按空的 `spec.bootstrapEnv` apply 一个没有内容的同名 Secret；它的字段管理者是 `opengent`，不会删除新写入方以 `opengent-bootstrap` 写入的变量，Pod 仍以 `envFrom` 引用同名 Secret，照常启动；之后的启动由旧写入方按旧做法写入。回滚到旧版本期间令牌重新出现在 `AgentInstance` 中。
 
 自定义镜像按单一架构构建：控制面在 EnsureInstance 中带上构建的架构（`arch`，标准镜像为空），`Cluster.Ensure` 把它写成 `AgentInstance.spec.nodeSelector`（`kubernetes.io/arch`），共用的渲染写入 Pod 模板，因此混合架构集群中实例只会调度到与构建相同架构的节点（调度器按 Operator 上报的集群架构选择目标，见 `ops-image-build.md`）。

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -42,11 +44,20 @@ const pollInterval = time.Second
 // Cluster 在一个集群上执行实例操作：把期望状态写入 AgentInstance，由 Reconciler 调和为资源，再按尝试编号等待结果。
 // Operator（模式 A）与控制面（模式 B）共用。
 type Cluster struct {
-	c client.Client
+	c      client.Client
+	logger *slog.Logger
 }
 
 // NewCluster 创建 Cluster。c 的读取可以走缓存。
-func NewCluster(c client.Client) *Cluster { return &Cluster{c: c} }
+func NewCluster(c client.Client) *Cluster {
+	return &Cluster{c: c, logger: slog.New(slog.DiscardHandler)}
+}
+
+// WithLogger 设置日志（兼容路径的告警）。
+func (k *Cluster) WithLogger(l *slog.Logger) *Cluster {
+	k.logger = l
+	return k
+}
 
 // EnsureSpec 是让实例运行所需的期望状态。
 type EnsureSpec struct {
@@ -57,7 +68,9 @@ type EnsureSpec struct {
 	Image          string
 	Resources      v1alpha1.InstanceResources
 	SandboxRuntime string
-	Env            map[string]string
+	// Env 是启动引导变量（含一次性引导令牌）：非空时写入实例的引导 Secret（模式 A）；为空表示控制面已经直接写入（模式 B，
+	// WriteBootstrapSecret）。它不写进 AgentInstance。
+	Env map[string]string
 	// EgressProxy 是出站代理 Service 的地址（实例 Pod 的 DNS 指向它）；为空时实例没有出站。
 	EgressProxy string
 	// Registry 是镜像在平台仓库时的机器人凭据（自定义镜像 CI2）：写入命名空间的 og-registry Secret，Pod 以它拉取。
@@ -114,10 +127,27 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		}
 		pullSecret = sec.Name
 	}
+	secretName, err := BootstrapSecretName(s.InstanceID)
+	if err != nil {
+		return nil, err
+	}
 	spec := v1alpha1.AgentInstanceSpec{
 		InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
-		Running: true, AttemptID: s.AttemptID, RuntimeClassName: rc, StopGraceSeconds: DefaultStopGrace, BootstrapEnv: s.Env,
+		Running: true, AttemptID: s.AttemptID, RuntimeClassName: rc, StopGraceSeconds: DefaultStopGrace, BootstrapSecretName: secretName,
 		EgressProxy: s.EgressProxy, ImagePullSecret: pullSecret,
+	}
+	// 引导 Secret 先于 AgentInstance 写入：Pod 创建时读取的就是本次启动的引导变量。
+	if len(s.Env) > 0 {
+		if err := applyBootstrapSecret(ctx, k.c, s.TenantID, s.ProjectID, s.InstanceID, s.Env); err != nil {
+			if !apierrors.IsForbidden(err) {
+				return nil, err
+			}
+			// 兼容一个版本：模式 B 的旧控制面仍把引导变量随 Ensure 下发，而隧道组件没有写入引导 Secret 的权限（只有控制面
+			// 有）。此时退回旧做法写进 spec.bootstrapEnv，由调和器移入 Secret 并从资源中清除。下一个版本删除。
+			k.logger.WarnContext(ctx, "not allowed to write the bootstrap secret; falling back to spec.bootstrapEnv "+
+				"(upgrade the control plane so that it writes the secret itself)", "instance_id", s.InstanceID, "error", err)
+			spec.BootstrapEnv = s.Env
+		}
 	}
 	if s.Arch != "" {
 		spec.NodeSelector = map[string]string{LabelArch: s.Arch}
@@ -127,10 +157,25 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns.Namespace.Name, Labels: instanceLabels(spec)},
 		Spec:       spec,
 	}
-	if err := Apply(ctx, k.c, ai); err != nil {
+	err = Apply(ctx, k.c, ai)
+	if err != nil && unknownSpecField(err, "bootstrapSecretName") {
+		// 集群中的 CRD 早于 bootstrapSecretName（Operator Chart 升级不会更新 crds/，模式 B 的 CRD 随 RBAC 清单由管理员执行），
+		// server-side apply 拒绝未声明的字段。不写该字段重试：调和器按约定的名字引用引导 Secret，行为相同。
+		k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster predates spec.bootstrapSecretName; "+
+			"apply the CRDs of the operator chart (or re-apply the RBAC manifest in API mode)", "instance_id", s.InstanceID)
+		ai.Spec.BootstrapSecretName = ""
+		err = Apply(ctx, k.c, ai)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("apply agent instance %s: %w", name, err)
 	}
 	return ai, nil
+}
+
+// unknownSpecField 判断 server-side apply 因 CRD 未声明 spec.<field> 而失败（API Server 构造 typed patch 时报错，没有专门的
+// 错误原因，只能按消息判断）。
+func unknownSpecField(err error, field string) bool {
+	return strings.Contains(err.Error(), ".spec."+field+": field not declared in schema")
 }
 
 // runtimeClassFor 把沙箱运行时（CRI handler，例如 runsc）映射为集群中的 RuntimeClass；空值与 runc 使用集群默认。

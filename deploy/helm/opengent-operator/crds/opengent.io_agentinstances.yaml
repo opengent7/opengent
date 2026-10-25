@@ -59,8 +59,17 @@ spec:
               bootstrapEnv:
                 additionalProperties:
                   type: string
-                description: BootstrapEnv 是启动引导变量（平台 CA、实例 ID），不含密钥；写入实例的引导 Secret。
+                description: |-
+                  BootstrapEnv 已废弃：旧版本把引导变量（含一次性引导令牌）写在这里。新版本不再写入；调和器遇到旧资源时把它移入
+                  引导 Secret 并从资源中清除。保留一个版本供新旧组件混跑，之后删除。
                 type: object
+              bootstrapSecretName:
+                description: |-
+                  BootstrapSecretName 是同命名空间中保存启动引导变量（平台 CA、实例 ID、实例证书的一次性引导令牌）的 Secret，Pod 以
+                  envFrom 引用。引导变量只写进这个 Secret（模式 A 由 Operator、模式 B 由控制面在写入本资源之前写入），不写进
+                  AgentInstance：能读取 agentinstances 的集群用户不能借此兑换令牌。为空时为 "<资源名>-bootstrap"（只接受这个名字）。
+                maxLength: 253
+                type: string
               egressProxy:
                 description: EgressProxy 是出站代理的地址：Pod 的 DNS 直接指向它（plan-execution-runtime
                   第 3 节，N1）。

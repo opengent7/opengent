@@ -44,6 +44,9 @@ metadata:
 type: kubernetes.io/dockerconfigjson
 ---
 apiVersion: v1
+data:
+  OPENGENT_INSTANCE_ID: aW5zXzAxbTUzcXE2ZWNjODVhMnJwMDAwMDAwMGNj
+  OPENGENT_PLATFORM_CA: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t
 kind: Secret
 metadata:
   labels:
@@ -54,9 +57,6 @@ metadata:
     opengent.io/tenant-id: tnt_01m53qq6ecc85a2rp0000000aa
   name: ins-01m53qq6ecc85a2rp0000000cc-bootstrap
   namespace: og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb
-stringData:
-  OPENGENT_INSTANCE_ID: ins_01m53qq6ecc85a2rp0000000cc
-  OPENGENT_PLATFORM_CA: '-----BEGIN CERTIFICATE-----'
 type: Opaque
 ---
 apiVersion: v1

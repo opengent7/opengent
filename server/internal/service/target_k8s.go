@@ -8,11 +8,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/secret"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -75,6 +79,40 @@ func apiTarget(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) 
 			WithDetails(map[string]any{"access_mode": t.AccessMode})
 	}
 	return t, nil
+}
+
+// K8sAPIClient 返回模式 B（API 直连）目标的集群客户端，供控制面在下发 Ensure 前写入实例的引导 Secret（k8s.APIBootstrap，
+// 待确认第 199 项）。目标不是 API 直连的 K8s 目标（或已不存在）时返回 nil。客户端每次按当前凭据创建（与组件部署相同），
+// 凭据更换后立即生效。
+func (s *TargetService) K8sAPIClient(ctx context.Context, tenantID, targetID string) (client.Client, error) {
+	var row *sqlc.TargetK8sCredential
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil || t.AccessMode != AccessModeAPI {
+			return err
+		}
+		c, err := q.GetTargetK8sCredential(ctx, sqlc.GetTargetK8sCredentialParams{TenantID: tenantID, TargetID: targetID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("kubernetes api target %s has no credential", targetID)
+		}
+		row = &c
+		return err
+	})
+	if err != nil || row == nil {
+		return nil, err
+	}
+	p, err := s.openK8sCredential(*row)
+	if err != nil {
+		return nil, err
+	}
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return nil, err
+	}
+	return client.New(p.Config, client.Options{Scheme: scheme})
 }
 
 // SetK8sCredential 保存（或更换）模式 B 的集群凭据并立即校验（租户管理员，需求文档 §8.3.1）。生产模式拒绝跳过 TLS 校验；

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,8 +100,54 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 		if err != nil || nsObj.Labels["pod-security.kubernetes.io/enforce"] != "baseline" {
 			t.Fatalf("namespace: %v %v", nsObj.GetLabels(), err)
 		}
-		if _, err := kube.CoreV1().Secrets(ns).Get(ctx, name+"-bootstrap", metav1.GetOptions{}); err != nil {
+		sec, err := kube.CoreV1().Secrets(ns).Get(ctx, name+"-bootstrap", metav1.GetOptions{})
+		if err != nil {
 			t.Fatalf("bootstrap secret: %v", err)
+		}
+		if string(sec.Data["OPENGENT_INSTANCE_ID"]) != instance || len(sec.OwnerReferences) != 1 || sec.OwnerReferences[0].Kind != "AgentInstance" {
+			t.Fatalf("bootstrap secret: keys %d, owners %+v", len(sec.Data), sec.OwnerReferences)
+		}
+		// 待确认第 199 项：引导变量不出现在 AgentInstance 中（含 managedFields）。
+		raw, err := kube.RESTClient().Get().AbsPath("/apis/opengent.io/v1alpha1/namespaces", ns, "agentinstances", name).DoRaw(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "bootstrapEnv") {
+			t.Fatalf("agent instance: %s", raw)
+		}
+	})
+
+	t.Run("a legacy agent instance with bootstrapEnv is moved into the secret", func(t *testing.T) {
+		// 旧版本写入的资源：spec.bootstrapEnv 带引导变量，没有 bootstrapSecretName。新调和器把它写进 Secret 并从资源中清除。
+		legacyID := ids.New(ids.Instance)
+		legacyName, _ := InstanceName(legacyID)
+		const marker = "legacy-bootstrap-marker"
+		ai := &v1alpha1.AgentInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: legacyName, Namespace: ns},
+			Spec: v1alpha1.AgentInstanceSpec{
+				InstanceID: legacyID, TenantID: tenant, ProjectID: project, Image: pauseImage,
+				Resources: v1alpha1.InstanceResources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: 1 << 30},
+				AttemptID: "op_legacy.1", BootstrapEnv: map[string]string{"OPENGENT_INSTANCE_ID": legacyID, "LEGACY_MARKER": marker},
+			},
+		}
+		if err := mgr.GetClient().Create(ctx, ai); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(time.Minute)
+		for {
+			sec, err := kube.CoreV1().Secrets(ns).Get(ctx, legacyName+"-bootstrap", metav1.GetOptions{})
+			raw, _ := kube.RESTClient().Get().AbsPath("/apis/opengent.io/v1alpha1/namespaces", ns, "agentinstances", legacyName).DoRaw(ctx)
+			if err == nil && string(sec.Data["LEGACY_MARKER"]) == marker && len(sec.OwnerReferences) == 1 && len(raw) > 0 &&
+				!strings.Contains(string(raw), marker) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("legacy bootstrap env not moved: secret err %v, agent instance %s", err, raw)
+			}
+			time.Sleep(time.Second)
+		}
+		if err := k.Delete(ctx, legacyID); err != nil {
+			t.Fatal(err)
 		}
 	})
 

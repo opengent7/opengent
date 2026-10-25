@@ -27,6 +27,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
 	"github.com/opengent7/opengent/server/internal/app"
@@ -51,6 +52,7 @@ type k8sHarness struct {
 	tenantID    string
 	projectID   string
 	nodeID      string
+	targetID    string
 	caPEM       string
 }
 
@@ -61,7 +63,7 @@ func (h *k8sHarness) Timeout() time.Duration        { return 3 * time.Minute }
 func (h *k8sHarness) NewInstance(t *testing.T) provider.EnsureRequest {
 	id := ids.New(ids.Instance)
 	return provider.EnsureRequest{
-		Instance:  provider.Instance{ID: id, TenantID: h.tenantID, ProjectID: h.projectID, NodeID: h.nodeID},
+		Instance:  provider.Instance{ID: id, TenantID: h.tenantID, ProjectID: h.projectID, NodeID: h.nodeID, TargetID: h.targetID},
 		Image:     h.image,
 		Resources: provider.Resources{CPUMillis: 500, MemoryBytes: 512 << 20, DiskBytes: 1 << 30},
 		Env:       map[string]string{"OPENGENT_PLATFORM_CA": h.caPEM, "OPENGENT_INSTANCE_ID": id},
@@ -205,10 +207,65 @@ func runK8sConformance(t *testing.T, tunnelOnly bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	providertest.Run(t, &k8sHarness{
-		p: node.New(lp.hub), kube: kube, kubeContext: kubeContext, cert: cert, image: image,
-		tenantID: w.tenantA, projectID: w.p1, nodeID: nodeID,
+	// 模式 B 与生产一致：控制面先写入引导 Secret，再经隧道下发不带引导变量的 Ensure（k8s.APIBootstrap）。
+	p := &k8s.APIBootstrap{NodeProvider: node.New(lp.hub)}
+	if tunnelOnly {
+		admin, err := ctrlclient.New(rest.CopyConfig(restCfg), ctrlclient.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Client = func(context.Context, string, string) (ctrlclient.Client, error) { return admin, nil }
+	}
+	harness := &k8sHarness{
+		p: p, kube: kube, kubeContext: kubeContext, cert: cert, image: image,
+		tenantID: w.tenantA, projectID: w.p1, nodeID: nodeID, targetID: target,
 		caPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: lp.built.CA.Certificate().Raw})),
+	}
+	providertest.Run(t, harness)
+	testBootstrapOnlyInSecret(t, harness, restCfg)
+}
+
+// testBootstrapOnlyInSecret（待确认第 199 项回归）：实例的引导变量只在引导 Secret 中，AgentInstance（含 managedFields）里
+// 没有它们；Secret 归 AgentInstance 所有，随实例删除。
+func testBootstrapOnlyInSecret(t *testing.T, h *k8sHarness, cfg *rest.Config) {
+	t.Helper()
+	ctx := context.Background()
+	const marker = "og-bootstrap-marker-must-stay-in-the-secret"
+	req := h.NewInstance(t)
+	req.AttemptID = ids.New(ids.Operation) + ".1"
+	req.Env["OPENGENT_CONFORMANCE_BOOTSTRAP_MARKER"] = marker
+	if err := h.p.Ensure(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	ns, name := h.names(req.Instance)
+	dyn := dynamic.NewForConfigOrDie(cfg)
+	aiGVR := schema.GroupVersionResource{Group: "opengent.io", Version: "v1alpha1", Resource: "agentinstances"}
+	var sec *corev1.Secret
+	eventually(t, "bootstrap secret owned by the agent instance", func() bool {
+		var err error
+		sec, err = h.kube.CoreV1().Secrets(ns).Get(ctx, name+"-bootstrap", metav1.GetOptions{})
+		return err == nil && len(sec.OwnerReferences) == 1 && sec.OwnerReferences[0].Kind == "AgentInstance"
+	})
+	if string(sec.Data["OPENGENT_CONFORMANCE_BOOTSTRAP_MARKER"]) != marker {
+		t.Fatal("the bootstrap secret does not carry the bootstrap env")
+	}
+	ai, err := dyn.Resource(aiGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := ai.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), marker) || strings.Contains(string(raw), "bootstrapEnv") {
+		t.Fatalf("the agent instance carries the bootstrap env: %s", raw)
+	}
+	if err := h.p.Delete(ctx, provider.DeleteRequest{AttemptID: ids.New(ids.Operation) + ".1", Instance: req.Instance}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "bootstrap secret deleted with the instance", func() bool {
+		_, err := h.kube.CoreV1().Secrets(ns).Get(ctx, name+"-bootstrap", metav1.GetOptions{})
+		return apierrors.IsNotFound(err)
 	})
 }
 
