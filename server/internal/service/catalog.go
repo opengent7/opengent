@@ -36,7 +36,7 @@ type CatalogService struct {
 	enqueueArtifacts func(context.Context) error
 }
 
-// SetRuntimePublishedHook 设置 Runtime 版本发布后的回调（失败只影响自动重建，由调用方记录）。
+// SetRuntimePublishedHook 在应用组装时设置 Runtime 版本发布后的回调（失败只影响自动重建，由调用方记录）。
 func (s *CatalogService) SetRuntimePublishedHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
 	s.onRuntimePublished = fn
 }
@@ -319,7 +319,7 @@ func (s *CatalogService) runtimeView(ctx context.Context, rv sqlc.RuntimeVersion
 		return out, nil
 	}
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("get latest verification of runtime %s: %w", rv.ID, err)
 	}
 	out.LatestVerification = &v
 	return out, nil
@@ -398,10 +398,12 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 	}
 	err = s.manage(ctx, func(q *sqlc.Queries) error {
 		for key := range in.AgentConstraints {
-			if _, err := q.GetAgentDefinition(ctx, key); errors.Is(err, pgx.ErrNoRows) {
+			_, err := q.GetAgentDefinition(ctx, key)
+			if errors.Is(err, pgx.ErrNoRows) {
 				return invalidArgument("agent_constraints", fmt.Errorf("unknown agent %q", key))
-			} else if err != nil {
-				return err
+			}
+			if err != nil {
+				return fmt.Errorf("get constrained agent %q: %w", key, err)
 			}
 		}
 		out, err = q.CreateRuntimeVersion(ctx, sqlc.CreateRuntimeVersionParams{
@@ -492,7 +494,10 @@ func agentByRef(ctx context.Context, q *sqlc.Queries, ref string) (sqlc.AgentDef
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, errs.NotFound("agent")
 	}
-	return a, err
+	if err != nil {
+		return a, fmt.Errorf("get agent %q: %w", ref, err)
+	}
+	return a, nil
 }
 
 // setDefaultRuntime is shared by direct catalog changes and rollout creation in their business transaction.
@@ -504,9 +509,13 @@ func setDefaultRuntime(ctx context.Context, q *sqlc.Queries, rv sqlc.RuntimeVers
 		return rv, err
 	}
 	if err := q.ClearDefaultRuntimeVersion(ctx); err != nil {
-		return rv, err
+		return rv, fmt.Errorf("clear default runtime: %w", err)
 	}
-	return q.SetDefaultRuntimeVersion(ctx, rv.ID)
+	out, err := q.SetDefaultRuntimeVersion(ctx, rv.ID)
+	if err != nil {
+		return out, fmt.Errorf("set default runtime %s: %w", rv.ID, err)
+	}
+	return out, nil
 }
 
 // RuntimeVerificationOverride explicitly bypasses the verification gate for a reviewed reason.
@@ -526,5 +535,8 @@ func requireRuntimeVerification(ctx context.Context, q *sqlc.Queries, runtimeID 
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && latest.Status != "passed") {
 		return errs.New(errs.CodeInvalidState, "the runtime version's latest verification must pass before release")
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("get latest verification of runtime %s: %w", runtimeID, err)
+	}
+	return nil
 }

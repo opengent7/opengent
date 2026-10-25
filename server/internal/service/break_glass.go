@@ -29,7 +29,9 @@ import (
 
 // BreakGlassRuntime 是受控访问在实例侧需要的操作（*lifecycle.Controller 满足）。
 type BreakGlassRuntime interface {
+	// IssueBreakGlassPairing 为授权签发带指定权限与吊销标签的配对凭据。
 	IssueBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, scopes []string, label string) (runtimeagent.Pairing, error)
+	// RevokeBreakGlassSessions 吊销具有 label 标签的实例会话。
 	RevokeBreakGlassSessions(ctx context.Context, inst sqlc.AgentInstance, label string) error
 }
 

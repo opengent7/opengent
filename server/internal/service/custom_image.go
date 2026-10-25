@@ -22,8 +22,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// CustomImageService 管理自定义镜像（PRD §9.6，D-081，plan-custom-images.md CI1）：镜像定义、不可变修订与审批、
-// 规范预览与构建记录。构建的执行、仓库与实例接入在后续 PR（CI2–CI5）。
+// CustomImageService 管理自定义镜像（PRD §9.6，D-081）：镜像定义、不可变修订与审批、
+// 规范预览、构建记录、扫描与发布；构建派发通过 SetBuilds 注入。
 //
 // 权限（plan 3.1）：租户管理员管理租户公用镜像、审批项目自用镜像的修订；项目管理员管理本项目的项目自用镜像（修订需要
 // 审批），只读查看对其项目可用的租户公用镜像；项目成员只看到已发布、未弃用且对所在项目可用的镜像。
@@ -786,7 +786,8 @@ type BuildInput struct {
 	RuntimeVersionID string
 }
 
-// Build 为修订与 Runtime 版本排队一次构建（CI3 执行）。部署没有开启构建服务时返回 BUILD_SERVICE_UNAVAILABLE。
+// Build 为修订与 Runtime 版本排队一次构建，由 ImageBuildService 派发。
+// 部署没有开启构建服务时返回 BUILD_SERVICE_UNAVAILABLE。
 func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput) (CustomImageBuildView, error) {
 	var out CustomImageBuildView
 	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {

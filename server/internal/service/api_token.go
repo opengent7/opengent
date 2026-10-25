@@ -20,6 +20,7 @@ import (
 
 // 个人 API Token（需求文档 §6.2，P1；M5 A1）。
 const (
+	// APITokenPrefix 区分个人 API Token 与登录令牌。
 	APITokenPrefix      = "ogt_"
 	maxAPITokensPerUser = 50
 	maxAPITokenDays     = 365
@@ -29,7 +30,9 @@ const (
 
 // API Token 的权限范围。
 const (
-	ScopeRead  = "read"
+	// ScopeRead 允许 API Token 访问只读接口。
+	ScopeRead = "read"
+	// ScopeWrite 允许 API Token 访问写入接口，仍受用户自身权限限制。
 	ScopeWrite = "write"
 )
 

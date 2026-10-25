@@ -53,6 +53,7 @@ type ImageBuildConfig struct {
 
 // BuildEgressSource 返回构建容器的出站规则（*EgressService 满足）。
 type BuildEgressSource interface {
+	// BuildEgressRules 合并租户与项目的构建出站规则，供构建容器启动时使用。
 	BuildEgressRules(ctx context.Context, tenantID, projectID string, now time.Time) (*tunnelv1.EgressRules, error)
 }
 
@@ -84,9 +85,13 @@ func NewImageBuildService(s Store, rec *audit.Recorder, clk clock.Clock, cfg Ima
 func imageBuildSettings(ctx context.Context, q *sqlc.Queries) (domain.ImageBuildSettings, error) {
 	ps, err := q.GetPlatformSettings(ctx)
 	if err != nil {
-		return domain.ImageBuildSettings{}, err
+		return domain.ImageBuildSettings{}, fmt.Errorf("get platform image build settings: %w", err)
 	}
-	return domain.ParseImageBuildSettings(ps.ImageBuild)
+	settings, err := domain.ParseImageBuildSettings(ps.ImageBuild)
+	if err != nil {
+		return settings, fmt.Errorf("decode platform image build settings: %w", err)
+	}
+	return settings, nil
 }
 
 // SweepImageBuilds 结束超时、取消与失联的构建，派发排队中的构建，删除过期日志。
@@ -740,5 +745,8 @@ func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (B
 		page.Complete = !domain.BuildInProgress(b.Status) && len(rows) < limit
 		return nil
 	})
-	return page, err
+	if err != nil {
+		return page, fmt.Errorf("read logs of build %s: %w", r.buildID, err)
+	}
+	return page, nil
 }

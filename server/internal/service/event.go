@@ -31,8 +31,8 @@ const maxBacklog = 1000
 // eventAuthorizationTimeout 限制长连接每次重新校验权限占用数据库连接的时间。
 const eventAuthorizationTimeout = 5 * time.Second
 
-// 事件类型。
 const (
+	// EventResync 提醒客户端重新拉取列表，因为续传窗口已失效或可见范围发生变化。
 	EventResync = "resync"
 	// EventAccessChanged 是权限变化通知（迁移 00022 的触发器发送），不推送给客户端。
 	EventAccessChanged = "access.changed"
@@ -108,6 +108,7 @@ func sameSet(a, b map[string]bool) bool {
 }
 
 // EventStream 是一个打开的事件流：先补发续传位置之后的事件，再推送实时事件。
+// 同一个事件流的 Next 调用必须串行执行，以保持续传位置与权限快照一致。
 type EventStream struct {
 	backlog []Event
 	live    <-chan []byte
@@ -120,6 +121,7 @@ type EventStream struct {
 
 // Open 打开当前租户的事件流。scope 为 mine 时只有自己的实例；为 tenant 时与 GET /instances?scope=tenant 一致。
 // lastEventID 为续传位置（空表示只接收实时事件）。
+// 调用方应在停止读取或打开失败后取消 ctx，以释放广播订阅。
 func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*EventStream, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -194,6 +196,9 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 // 可见范围变化时先推送 resync。收到涉及调用者的 access.changed 通知（与实例事件同一频道，顺序一致）或心跳时
 // 重新校验访问权限，平时不为每个事件查询数据库。心跳由调用方在等待期间发送。
 func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, beat func() error) (Event, bool) {
+	if ctx.Err() != nil {
+		return Event{}, false
+	}
 	if len(st.backlog) > 0 {
 		e := st.backlog[0]
 		st.backlog = st.backlog[1:]

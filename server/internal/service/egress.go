@@ -30,6 +30,7 @@ import (
 
 // NodeSender 向节点发送控制消息（*lifecycle.Controller 满足）。
 type NodeSender interface {
+	// SendControl 经已连接的节点隧道下发控制消息；节点不可达时返回错误。
 	SendControl(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error
 }
 
@@ -303,7 +304,8 @@ type EgressPresetView struct {
 	Domains []string
 }
 
-// presetDomains 返回启用的预设展开后的域名（模型供应商预设按租户已配置的供应商生成）。
+// presetDomains 返回全部预设的启用状态与展开后的域名，调用方按 Enabled 决定是否放行。
+// 模型供应商预设按租户已配置的供应商生成。
 func (s *EgressService) presetDomains(ctx context.Context, q *sqlc.Queries, tenantID string) ([]EgressPresetView, error) {
 	settings, err := q.ListEgressPresetSettings(ctx, tenantID)
 	if err != nil {
@@ -569,7 +571,7 @@ func (s *EgressService) nodePolicy(ctx context.Context, insts []sqlc.ListNodeEgr
 	raw, err := json.Marshal(struct {
 		I any `json:"i"`
 		P any `json:"p"`
-	}{msg.Instances, sortedPolicies(msg.Policies)})
+	}{I: msg.Instances, P: sortedPolicies(msg.Policies)})
 	if err != nil {
 		return nil, err
 	}

@@ -35,15 +35,17 @@ const (
 
 // 实例警告代码（instance.warning；M7-6）。
 const (
-	// WarningEgressPolicyFallback：收紧后的策略 60 秒内没能下发到沙箱平台，已改为只放行平台地址（实例暂时只能经平台访问）。
+	// WarningEgressPolicyFallback 表示收紧后的策略 60 秒内没能下发到沙箱平台，已改为只放行平台地址（实例暂时只能经平台访问）。
 	WarningEgressPolicyFallback = "egress_policy_fallback"
-	// WarningEgressPolicyUnenforced：最小策略也没能下发，出站规则无法保证，实例已被停止。
+	// WarningEgressPolicyUnenforced 表示最小策略也没能下发，出站规则无法保证，实例已被停止。
 	WarningEgressPolicyUnenforced = "egress_policy_unenforced"
 )
 
 // PlatformEgressDriver 是同步原生出站策略需要的沙箱平台能力（*sandbox.Router 满足）。
 type PlatformEgressDriver interface {
+	// EgressSpecOf 返回驱动能表达的出站规则；不支持原生出站策略时返回 false。
 	EgressSpecOf(driver string) (provider.EgressSpec, bool)
+	// ApplyEgress 替换运行中实例的原生出站策略，失败时保留错误供收紧调和处理。
 	ApplyEgress(ctx context.Context, inst provider.Instance, policy provider.NativeEgress) error
 }
 
@@ -175,9 +177,12 @@ func (s *EgressService) PlatformEgressFor(ctx context.Context, inst provider.Ins
 // RecordPlatformEgress 记录随 Ensure 成功下发的策略（sandbox.Router.EgressApplied）：目标为 tunnel 而下发的是最小策略时删除
 // 记录（之后不再同步）。
 func (s *EgressService) RecordPlatformEgress(ctx context.Context, inst provider.Instance, t sandbox.Target, pol provider.NativeEgress) error {
-	return s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		return s.recordApplied(ctx, q, inst, t.EgressMode, pol)
-	})
+	}); err != nil {
+		return fmt.Errorf("record platform egress policy for %s: %w", inst.ID, err)
+	}
+	return nil
 }
 
 func (s *EgressService) recordApplied(ctx context.Context, q *sqlc.Queries, inst provider.Instance, mode string, pol provider.NativeEgress) error {
@@ -455,14 +460,14 @@ func (s *EgressService) notifyEgress(ctx context.Context, q *sqlc.Queries, inst 
 		return err
 	}
 	for _, a := range admins {
-		to = append(to, recipient{a.ID, a.Locale.String})
+		to = append(to, recipient{id: a.ID, locale: a.Locale.String})
 	}
 	if owner && !slices.ContainsFunc(to, func(r recipient) bool { return r.id == inst.OwnerID }) {
 		u, err := q.GetUser(ctx, inst.OwnerID)
 		if err != nil {
 			return err
 		}
-		to = append(to, recipient{u.ID, u.Locale.String})
+		to = append(to, recipient{id: u.ID, locale: u.Locale.String})
 	}
 	ref, err := json.Marshal(map[string]string{"instance_id": inst.ID, "target_id": inst.TargetID.String})
 	if err != nil {
