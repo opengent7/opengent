@@ -1,7 +1,7 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-10-16（桌面端开发模式的来源）
+> 最后核对：2026-10-25（`make runtime-image-multiarch`）。此前 2026-10-16（桌面端开发模式的来源）
 > 关联代码：Makefile、server/go.mod、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链
@@ -26,6 +26,7 @@
 | `make e2e-m1a` | M1a 端到端流程 |
 | `make e2e-m1b` | M1b 端到端流程（含 M1a 流程与对真实环境的 Admin Web 走查），CI 运行这一项 |
 | `make runtime-image` | 构建真实 Runtime 镜像（T3、Codex、Claude Code、og-init、runtime-agent） |
+| `make runtime-image-multiarch` | buildx 构建 amd64 + arm64 Runtime 镜像，`PUSH=1` 推送多架构 index（`ops-deploy-compose.md`） |
 
 ## Admin Web
 

@@ -1,7 +1,7 @@
 # OpenGent 实例 Runtime 镜像（M1a 任务 T2；需求文档 §9.6，布局见 docs/design/plan-execution-runtime.md 第 2 节）。
 #
-# 构建（在仓库根目录）：make runtime-image
-# og-init 与 runtime-agent 由 make 在宿主机交叉编译到 runtime/.build/ 后复制进镜像（构建上下文只有 runtime/，
+# 构建（在仓库根目录）：make runtime-image（单一架构）或 make runtime-image-multiarch（amd64 + arm64 的多架构 index）
+# og-init 与 runtime-agent 由 make 在宿主机按目标架构交叉编译到 runtime/.build/linux-<arch>/ 后复制进镜像（构建上下文只有 runtime/，
 # 镜像构建只需访问 Debian、npm 源与 GitHub 发布页（code-server，校验 sha256）。
 # 发布后以固定 digest 登记为 Runtime 版本（POST /api/v1/runtimes，镜像引用必须带 @sha256:…）。
 #
@@ -75,7 +75,9 @@ RUN set -eu; case "$(uname -m)" in \
 COPY --chmod=0755 bin/ /opt/opengent/bin/
 # Qwen Code 的系统级设置（root 所有，成员改不了）：认证方式强制为 openai（API Key，经凭据代换），关闭使用统计与遥测。
 COPY --chmod=0644 etc/qwen-code/settings.json /etc/qwen-code/settings.json
-COPY .build/og-init .build/runtime-agent /opt/opengent/runtime/
+# og-init 与 runtime-agent 由 make 按目标架构交叉编译到 .build/linux-<arch>/（多架构构建时两种架构都有，见 make runtime-image-multiarch）。
+ARG TARGETARCH
+COPY .build/linux-${TARGETARCH}/og-init .build/linux-${TARGETARCH}/runtime-agent /opt/opengent/runtime/
 COPY --from=cube-envd /usr/bin/envd /usr/bin/envd
 ENV OPENGENT_T3_BIN=/usr/local/bin/t3
 ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]

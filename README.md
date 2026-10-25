@@ -80,6 +80,7 @@ rm /安全路径/node.token
 | `make e2e` | 运行 Admin Web 的 Playwright 用例 |
 | `make lint` | 运行 golangci-lint 与 Admin Web 检查 |
 | `make runtime-image` | 构建实例 Runtime 镜像 |
+| `make runtime-image-multiarch` | 构建 amd64 + arm64 Runtime 镜像，`PUSH=1` 推送多架构 index |
 | `make down` | 停止单机部署并保留数据卷 |
 
 本地开发工具链和测试边界见 [`docs/runtime/ops-local-dev.md`](docs/runtime/ops-local-dev.md)。

@@ -7,10 +7,12 @@
 #
 # 步骤：环境检查 → 下载 opengent-node → 用一次性令牌注册（换取 mTLS 证书）→ 安装并启动 systemd 服务。
 # 重复执行是安全的：已注册的节点不会重复注册（除非 --force），服务会被更新并重启。
+# 容器型主机（systemd-detect-virt 为 lxc / openvz 等）默认拒绝 Docker 模式；确认嵌套 Docker 可用（例如 OrbStack 的 Linux 机器）时
+# 加 --allow-container-host，脚本改为警告，并在安装二进制后实际运行一个探测容器，失败时仍然拒绝。
 set -euo pipefail
 
 URL="" MODE="docker" ENROLL="" HUB="" SERVER_NAME="" CA_FP="" TOKEN="" TOKEN_FILE="" DEVELOPMENT=0
-BINARY="" FORCE=0 STATE_DIR="/var/lib/opengent-node" SUBNET_POOL="" EGRESS_IMAGE=""
+BINARY="" FORCE=0 ALLOW_CONTAINER_HOST=0 STATE_DIR="/var/lib/opengent-node" SUBNET_POOL="" EGRESS_IMAGE=""
 BIN_PATH="/usr/local/bin/opengent-node" UNIT="/etc/systemd/system/opengent-node.service"
 MIN_DOCKER_MAJOR=28 MIN_DOCKER_API_MINOR=48 MIN_FREE_GB=20 MIN_SYSTEMD=245 DATA_DIR="/var/lib/opengent"
 
@@ -34,7 +36,8 @@ while [ $# -gt 0 ]; do
     --egress-image) EGRESS_IMAGE="$2"; shift 2 ;; # 出站代理镜像（需求文档 §8.6.7），节点需要能拉取
     --data-dir) DATA_DIR="$2"; shift 2 ;;      # SSH 模式：Runtime 镜像与实例数据目录
     --force) FORCE=1; shift ;;                 # 已注册时重新注册（需要新的令牌）
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    --allow-container-host) ALLOW_CONTAINER_HOST=1; shift ;; # 容器型主机上仍以 Docker 模式安装（管理员确认，需通过探测）
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     *) fail "unknown option: $1" ;;
   esac
 done
@@ -79,11 +82,16 @@ if ! command -v nft >/dev/null; then
 fi
 command -v docker >/dev/null || fail "Docker Engine >= ${MIN_DOCKER_MAJOR} is required (https://docs.docker.com/engine/install/)"
 
-# 容器型 VPS（OpenVZ / LXC）无法可靠运行嵌套容器与沙箱运行时，应改用 SSH 模式（需求文档 §8.4.1）。
+# 容器型 VPS（OpenVZ / LXC）通常无法可靠运行嵌套容器与沙箱运行时，默认拒绝并建议 SSH 模式（需求文档 §8.4.1）。
+# 有的容器型主机能正常运行嵌套 Docker（例如 OrbStack 的 Linux 机器也报告 lxc）：管理员加 --allow-container-host 后改为警告，
+# 并在下面的检查之后运行探测容器（probe_container_host），探测失败时仍然拒绝。
 virt="$(systemd-detect-virt 2>/dev/null || true)"
+container_host=0
 case "$virt" in
   openvz|lxc|lxc-libvirt|systemd-nspawn|docker|podman)
-    fail "this host is a container-based VPS ($virt); Docker mode is not supported here, use SSH mode instead" ;;
+    [ "$ALLOW_CONTAINER_HOST" -eq 1 ] || fail "this host is a container-based VPS ($virt); Docker mode is not supported here, use SSH mode instead (or --allow-container-host if nested Docker is known to work)"
+    container_host=1
+    printf '\033[1;33m[opengent] warning:\033[0m %s\n' "this host is a container-based VPS ($virt); continuing because of --allow-container-host, a probe container will be run after the binary is installed" >&2 ;;
 esac
 
 docker_version="$(docker version --format '{{.Server.Version}}' 2>/dev/null)" || fail "cannot reach the Docker daemon; is it running?"
@@ -144,6 +152,33 @@ else
   install -m 0755 "$tmp" "$BIN_PATH"
 fi
 log "installed $("$BIN_PATH" version)"
+
+# ---------- 容器型主机的探测（--allow-container-host）----------
+# 不依赖任何镜像：把刚安装的静态二进制导入为临时镜像，在新建的网桥网络上带内存 / CPU / 进程数限制运行它，覆盖嵌套 Docker 常见的
+# 失败点（存储驱动、cgroup 委派、命名空间、网桥与防火墙规则）；再确认能创建与删除 nftables 表（实例网络的主隔离边界）。
+probe_container_host() {
+  local dir tag="opengent-node-probe:install" net="opengent-node-probe" rc=0
+  dir="$(mktemp -d)"
+  cp "$BIN_PATH" "$dir/opengent-node"
+  docker network rm "$net" >/dev/null 2>&1 || true
+  if ! tar -C "$dir" -cf - opengent-node | docker import - "$tag" >/dev/null; then
+    rc=1; log "probe: docker import failed"
+  elif ! docker network create "$net" >/dev/null; then
+    rc=1; log "probe: cannot create a bridge network"
+  elif ! docker run --rm --network "$net" --memory 64m --cpus 0.5 --pids-limit 32 "$tag" /opengent-node version >/dev/null; then
+    rc=1; log "probe: cannot run a container with resource limits"
+  elif ! { nft add table inet opengent_probe && nft delete table inet opengent_probe; }; then
+    rc=1; log "probe: cannot manage nftables tables"
+  fi
+  docker network rm "$net" >/dev/null 2>&1 || true
+  docker image rm -f "$tag" >/dev/null 2>&1 || true
+  rm -rf "$dir"
+  return "$rc"
+}
+if [ "$MODE" = "docker" ] && [ "$container_host" -eq 1 ]; then
+  probe_container_host || fail "nested Docker does not work on this container-based host ($virt); use SSH mode instead"
+  log "probe container ran on this container-based host ($virt)"
+fi
 
 # ---------- 注册 ----------
 if [ -f "${STATE_DIR}/node.json" ] && [ "$FORCE" -ne 1 ]; then

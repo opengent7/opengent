@@ -46,7 +46,9 @@
 #                                 与 E2E_M3 一起运行成员 Web 用例，与 E2E_M2 一起运行 M2 检查（ogctl m2 --exec systemd）；
 #                                 不保留环境时以 uninstall-node.sh --purge 清理主机
 #   E2E_NODE_EXTERNAL=1           与 E2E_TARGET=docker 一起使用：不在本机注册 Node Agent，把注册参数与令牌留在状态文件旁边
-#                                 （<state>.node-args / .node-token），由外部节点注册（例如虚拟机中的 ssh 模式）
+#                                 （<state>.node-args / .node-token），由外部节点注册（例如虚拟机中的 ssh 模式）。同时设置
+#                                 E2E_K8S_PLATFORM_HOST 时，本地镜像仓库也发布在该地址上（回环地址保留），Runtime 按
+#                                 <该地址>:<仓库端口> 登记；Docker 模式的外部节点要把它配置为 insecure registry
 #   E2E_OBJECTSTORE=1             启用本地对象存储（E2E_M2 自动启用）：快照与重建，例如 Docker 目标上的重建用例
 #   E2E_K8S_API_SERVER=URL        与 E2E_M2 一起使用：控制面（Compose 容器中）访问集群 API Server 的 https 地址，默认取 kubeconfig
 #   E2E_POOL=1                    机器接入平台资源池（超级管理员）并分配给 e2e 租户；实例强制 gVisor，Docker 需要主机上的 runsc（M6 R）
@@ -138,6 +140,12 @@ if [ "$TARGET" = docker ] && [ -z "$PLATFORM_HOST" ] && [ -n "${E2E_RUNTIME_IMAG
     fi
   fi
 fi
+# 节点拉取 Runtime 镜像用的仓库地址：默认是回环地址（Node Agent 在本机宿主机网络中，SSH 目标经 ssh 反向转发）。外部节点
+# （E2E_NODE_EXTERNAL）访问不到本机回环，有平台地址时仓库另外发布在该地址上，并按它登记 Runtime；推送仍经 localhost。
+REGISTRY_PULL_HOST=127.0.0.1
+if [ "$TARGET" = docker ] && [ "${E2E_NODE_EXTERNAL:-}" = 1 ] && [ -n "$PLATFORM_HOST" ]; then
+  REGISTRY_PULL_HOST=$PLATFORM_HOST
+fi
 SUBNET_PREFIX=${E2E_SUBNET_PREFIX:-172.30.42}
 IMAGE_TAG=${E2E_IMAGE_TAG:-local}
 kube() { kubectl --context "$E2E_KUBECONTEXT" "$@"; }
@@ -148,7 +156,13 @@ WORK=$(mktemp -d)
 ENV_FILE=$WORK/e2e.env
 STATE=${E2E_STATE_FILE:-$WORK/state.json}
 case "$STATE" in /*) ;; *) STATE="$PWD/$STATE" ;; esac
-compose() { docker compose -p "$PROJECT" -f deploy/compose/docker-compose.yml --env-file "$ENV_FILE" "$@"; }
+COMPOSE_FILES=(-f deploy/compose/docker-compose.yml)
+if [ "$REGISTRY_PULL_HOST" != 127.0.0.1 ]; then
+  # 叠加的 Compose 文件只增加一个端口发布（Compose 合并 ports 列表），不改主文件的默认值。
+  printf 'services:\n  registry:\n    ports:\n      - "%s:%s:5000"\n' "$REGISTRY_PULL_HOST" "${E2E_REGISTRY_PORT:-5000}" > "$WORK/registry-external.yml"
+  COMPOSE_FILES+=(-f "$WORK/registry-external.yml")
+fi
+compose() { docker compose -p "$PROJECT" "${COMPOSE_FILES[@]}" --env-file "$ENV_FILE" "$@"; }
 
 # egress_diagnostics 输出出站隔离的排障信息：Docker 版本、代理容器状态与日志，以及实例绕过内嵌 DNS 直接查询代理的结果。
 egress_diagnostics() {
@@ -433,8 +447,8 @@ else
 fi
 docker push -q $REGISTRY/opengent/runtime-e2e:latest >/dev/null
 IMAGE=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $REGISTRY/opengent/runtime-e2e:latest | grep "^$REGISTRY/" | head -1)
-# Node Agent 在宿主机网络中拉取镜像，仓库地址使用回环地址。
-IMAGE=${IMAGE/localhost:/127.0.0.1:}
+# Node Agent 在宿主机网络中拉取镜像：本机节点用回环地址，外部节点用平台地址（REGISTRY_PULL_HOST）。
+IMAGE=${IMAGE/localhost:/$REGISTRY_PULL_HOST:}
 
 if [ "$TARGET" = opensandbox ] && [ -n "${E2E_OPENSANDBOX_ENDPOINT:-}" ]; then
   # 已部署的 OpenSandbox（例如 K3s 上的 Kubernetes 后端）：密钥从文件读取，不出现在命令行。
@@ -563,6 +577,9 @@ elif [ "$TARGET" = docker ] && [ "${E2E_NODE_EXTERNAL:-}" = 1 ]; then
   # 节点在别处注册（例如虚拟机中的 ssh 模式 Node Agent，M4 S2）：保留一次性令牌与注册参数（0600）。
   (umask 077; echo "$ARGS" > "${STATE}.node-args")
   echo "==> register the external node with: opengent-node register $ARGS --token-file ${STATE}.node-token"
+  if [ "$REGISTRY_PULL_HOST" != 127.0.0.1 ]; then
+    echo "==> the Runtime image is $IMAGE; a Docker-mode node needs \"insecure-registries\": [\"$REGISTRY_PULL_HOST:${E2E_REGISTRY_PORT:-5000}\"] in /etc/docker/daemon.json"
+  fi
 elif [ "$TARGET" = docker ]; then
   echo "==> registering this host as a Docker machine"
   [ -n "${E2E_NO_BUILD:-}" ] || compose --profile node build -q node egress
