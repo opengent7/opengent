@@ -292,6 +292,8 @@ type Querier interface {
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
 	GetAgentArtifactByID(ctx context.Context, id string) (AgentArtifact, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
+	// Agent 制品的平台设置（platform_settings 不启用 RLS，任何作用域都能读取）。
+	GetAgentPackageSettings(ctx context.Context) ([]byte, error)
 	GetAgentPlugin(ctx context.Context, arg GetAgentPluginParams) (AgentPlugin, error)
 	GetAgentPluginForUpdate(ctx context.Context, arg GetAgentPluginForUpdateParams) (AgentPlugin, error)
 	GetAgentPluginPackage(ctx context.Context, arg GetAgentPluginPackageParams) (GetAgentPluginPackageRow, error)
@@ -437,6 +439,8 @@ type Querier interface {
 	GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeRolloutInstanceParams) (RuntimeRolloutInstance, error)
 	GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeRolloutProgressParams) (GetRuntimeRolloutProgressRow, error)
 	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
+	// 实例启动时读取 Runtime 版本（不加锁）。
+	GetRuntimeVersionByID(ctx context.Context, id string) (RuntimeVersion, error)
 	// 连接时判断实例的 Runtime 是否接受连接断言（M5 R9）；不加锁。
 	GetRuntimeVersionFeatures(ctx context.Context, id string) ([]string, error)
 	GetSSHInstall(ctx context.Context, arg GetSSHInstallParams) (TargetSshInstall, error)
@@ -754,6 +758,8 @@ type Querier interface {
 	// ---------- 构建流水线（CI3，plan-custom-images.md 第四节） ----------
 	// 平台作用域的派发任务：排队中的构建，按创建顺序（跨租户；每租户并发由调用方按 CountActiveImageBuildsByTenant 限制）。
 	ListQueuedImageBuilds(ctx context.Context, maxRows int32) ([]CustomImageBuild, error)
+	// 版本已就绪的制品（实例启动时解析下发）。
+	ListReadyAgentArtifacts(ctx context.Context, versionIds []string) ([]AgentArtifact, error)
 	// 长期未用回收的候选（平台作用域的系统任务，跨租户）：休眠或停止、未钉住，最近活跃时间（访问或创建中较晚者）早于
 	// cutoff。是否到期、发哪一次提醒由调用方按生效策略判定。
 	ListReclaimCandidates(ctx context.Context, arg ListReclaimCandidatesParams) ([]AgentInstance, error)
@@ -1205,6 +1211,7 @@ type Querier interface {
 	// 调用方持有实例锁；索引与共享 pack 一起转移，包含仍计费的 deleting pack。
 	TransferInstanceSnapshots(ctx context.Context, arg TransferInstanceSnapshotsParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
+	UpdateAgentPackageSettings(ctx context.Context, agentPackages []byte) ([]byte, error)
 	UpdateAgentPlugin(ctx context.Context, arg UpdateAgentPluginParams) (AgentPlugin, error)
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)
 	UpdateCustomImage(ctx context.Context, arg UpdateCustomImageParams) (CustomImage, error)

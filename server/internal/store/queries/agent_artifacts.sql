@@ -61,3 +61,19 @@ RETURNING *;
 
 -- name: GetAgentVersionByID :one
 SELECT * FROM agent_versions WHERE id = $1;
+
+-- name: ListReadyAgentArtifacts :many
+-- 版本已就绪的制品（实例启动时解析下发）。
+SELECT * FROM agent_artifacts WHERE agent_version_id = ANY(sqlc.arg('version_ids')::text[]) AND status = 'ready'
+ORDER BY agent_version_id, platform;
+
+-- name: GetAgentPackageSettings :one
+-- Agent 制品的平台设置（platform_settings 不启用 RLS，任何作用域都能读取）。
+SELECT agent_packages FROM platform_settings WHERE id = 'default';
+
+-- name: UpdateAgentPackageSettings :one
+UPDATE platform_settings SET agent_packages = $1, updated_at = now() WHERE id = 'default' RETURNING agent_packages;
+
+-- name: GetRuntimeVersionByID :one
+-- 实例启动时读取 Runtime 版本（不加锁）。
+SELECT * FROM runtime_versions WHERE id = $1;

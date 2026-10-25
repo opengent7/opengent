@@ -88,7 +88,13 @@ type NodeOptions struct {
 	TrivyImage string
 	// Scope 是 Docker 模式下本节点资源的作用域标签（docker.Options.Scope）。
 	Scope string
+	// AgentPackageDir 与 AgentPackageVolume 是 Agent 制品的节点缓存（PRD §9.7）；目录为空时为 <StateDir>/agent-packages。
+	AgentPackageDir    string
+	AgentPackageVolume string
 }
+
+// agentPackageCacheIdle 是节点缓存中制品的回收期限：没有容器引用且这么久没有使用（待确认第 251 项）。
+const agentPackageCacheIdle = 7 * 24 * time.Hour
 
 // Node Agent 的实例实现。
 const (
@@ -122,7 +128,14 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	default:
 		return fmt.Errorf("unknown node mode %q", opts.Mode)
 	}
-	dopts := docker.Options{ReadOnlyRootfs: true, SubnetPool: opts.SubnetPool, Scope: opts.Scope}
+	pkgDir := opts.AgentPackageDir
+	if pkgDir == "" {
+		pkgDir = filepath.Join(opts.StateDir, "agent-packages")
+	}
+	dopts := docker.Options{
+		ReadOnlyRootfs: true, SubnetPool: opts.SubnetPool, Scope: opts.Scope,
+		AgentPackageDir: pkgDir, AgentPackageVolume: opts.AgentPackageVolume,
+	}
 	var firewall *nodeagent.HostFirewall
 	switch opts.Egress {
 	case "", EgressProxy:
@@ -266,6 +279,10 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	})
 	images := &nodeagent.ImageReclaimer{Source: prov, Logger: logger.With("component", "image-gc")}
 	go images.Run(ctx)
+	// Agent 制品的节点缓存（PRD §9.7）：每小时回收没有容器引用、7 天未使用的制品。
+	packages := &nodeagent.PackageCache{Dir: pkgDir, Logger: logger.With("component", "agent-packages")}
+	agent.SetPackageCache(packages)
+	go runPackageCacheSweep(ctx, packages, prov, logger)
 	logger.Info("node agent started", "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
 	err = tun.Run(ctx)
 	agent.Wait()
@@ -335,3 +352,29 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 	agent.Wait()
 	return err
 }
+
+// runPackageCacheSweep 每小时回收节点缓存中不再使用的 Agent 制品，直到 ctx 取消。
+func runPackageCacheSweep(ctx context.Context, cache *nodeagent.PackageCache, prov *docker.Provider, logger *slog.Logger) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		lctx, cancel := context.WithTimeout(ctx, reconcileListTimeout)
+		inUse, err := prov.AgentPackagesInUse(lctx)
+		cancel()
+		if err != nil {
+			logger.WarnContext(ctx, "list agent packages in use", "error", err)
+			continue
+		}
+		if removed := cache.Sweep(inUse, agentPackageCacheIdle, time.Now()); len(removed) > 0 {
+			logger.InfoContext(ctx, "removed unused agent packages from the node cache", "count", len(removed))
+		}
+	}
+}
+
+// reconcileListTimeout 限制列出容器的时间。
+const reconcileListTimeout = 30 * time.Second

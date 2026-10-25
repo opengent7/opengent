@@ -68,6 +68,8 @@ RUN set -eu; case "$(uname -m)" in \
     mkdir -p /opt/code-server && tar -xzf /tmp/code-server.tar.gz -C /opt/code-server --strip-components=1 --no-same-owner; \
     rm -f /tmp/code-server.tar.gz; /opt/code-server/bin/code-server --version >/dev/null; rm -rf /root/.config /root/.local
 # Agent 包装脚本（R8）：拒绝订阅登录子命令；og-init 让 agent 的 PATH 以 /opt/opengent/bin 开头。
+# claude、codex 在 OPENGENT_AGENT_HOME_<KEY> 指向的制品可用时执行制品中的 CLI（PRD §9.7），否则执行上面预装的版本；登记 Runtime 版本
+# 时声明 features 含 agent-packages，平台开关为 package 时控制面才为实例挂载制品（plan-execution-runtime.md 6.1）。
 # qwen（M6 A2，D-074）执行 og-init install-acp 安装到持久卷 ~/.opengent/acp/qwen-code 的固定版本；镜像不预装 Qwen Code。
 # 登记 Runtime 版本时声明 features 含 acp:qwen-code，控制面才下发租户启用的 Qwen Code。
 COPY --chmod=0755 bin/ /opt/opengent/bin/

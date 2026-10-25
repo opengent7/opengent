@@ -1,6 +1,12 @@
 #!/bin/sh
 # OpenGent 平台模式的 Codex 包装（R8）：模型凭据由平台下发，实例内不允许登录（包括 ChatGPT 订阅登录）。
 real=/usr/local/bin/codex
+# Agent 制品（PRD §9.7）：平台按版本挂载了制品且 Runtime Agent 核对通过时，OPENGENT_AGENT_HOME_CODEX 指向
+# /opt/opengent/agents/<agent>/<version>，使用其中的 CLI；否则使用镜像中预装的 CLI。
+pkg="${OPENGENT_AGENT_HOME_CODEX:-}"
+case "$pkg" in
+  /opt/opengent/agents/*) [ -x "$pkg/opengent-entry" ] && real="$pkg/opengent-entry" ;;
+esac
 for arg in "$@"; do
   case "$arg" in -*) continue ;; esac
   if [ "$arg" = login ]; then

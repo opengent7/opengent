@@ -174,14 +174,14 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 4. 兼容性：版本的 `compatible_runtime` 与 Runtime 的 `agent_constraints[<agent>]` 都必须满足（semver 约束，忽略 `rt-` 前缀；空表示不限制；无法解析的约束视为不满足）。
 5. 版本必须有本实例平台的 `ready` 制品。
 
-任一条件不满足时，该 Agent 使用镜像 CLI，并发出 `instance.warning`（`code=agent_package_unavailable`，`reason` 为 `no_version` / `incompatible` / `not_fetched` / `download_failed`）。
+任一条件不满足时，该 Agent 使用镜像 CLI，并发出 `instance.warning`（`code=agent_package_unavailable`，`reason` 为 `no_version` / `incompatible` / `not_fetched`；节点没有挂载时由 Runtime Agent 报告缺失，为 `not_installed`）。
 
 **下发与安装。**
 
 - **Docker（节点缓存）：** `EnsureInstance` 增加 `agent_packages`，每项包括 Agent、版本、各平台的 SHA-256、大小和预签名 GET 地址（有效期为 `objectstore.presign_ttl`）。Node Agent 在 `<state-dir>/agent-packages/<sha256>/` 维护只读缓存，步骤是：经宿主机网络下载（不经实例的出站代理）→ 校验 SHA-256 → 安全解压到临时目录 → 校验清单 → 原子改名。同一个 SHA-256 并发时只下载一次。Ensure 最多等 3 分钟；超时后下载在后台继续，本次不挂载，下次启动生效。制品以只读 bind 挂载到 `/opt/opengent/agents/{agent}/{version}`。挂载列表计入容器规格摘要，版本变化时在下次启动重建容器（卷保留）。缓存每小时检查一次，删除没有容器引用且 7 天未使用的目录。
 - **SSH 节点：** 共用同一个缓存，以 systemd `BindReadOnlyPaths=` 挂进实例（阶段 3）。
 - **K8s / 沙箱平台：** 节点缓存（hostPath / 共享 PVC，PRD §8.3 为 P1）与每实例下载本轮不做。驱动声明不支持，这些实例使用镜像 CLI，只记日志。
-- **Runtime Agent：** `ConfigRequest` 增加 `agent_packages`（Agent、版本、SHA-256）。Runtime Agent 检查 `/opt/opengent/agents/{agent}/{version}/opengent-package.json` 与期望一致、入口可执行后，在 T3 进程环境中设置 `OPENGENT_AGENT_HOME_<KEY>`（如 `OPENGENT_AGENT_HOME_CLAUDE_CODE`）。检查结果在配置响应与 `GET /v1/status` 的 `agent_packages` 中报告（`ready` / `missing`）；`missing` 时控制面发出 `reason=download_failed` 的警告。
+- **Runtime Agent：** `ConfigRequest` 增加 `agent_packages`（Agent、版本）。Runtime Agent 检查 `/opt/opengent/agents/{agent}/{version}/opengent-package.json` 与期望一致、入口可执行后，在 T3 进程环境中设置 `OPENGENT_AGENT_HOME_<KEY>`（如 `OPENGENT_AGENT_HOME_CLAUDE_CODE`）。检查结果在配置响应与 `GET /v1/status` 的 `agent_packages` 中报告（`ready` / `missing`）；`missing` 时控制面发出 `reason=not_installed` 的警告。
 - **包装脚本：** `/opt/opengent/bin/claude`、`codex` 在 `OPENGENT_AGENT_HOME_<KEY>/opengent-entry` 可执行时执行它，否则执行镜像中的 CLI。拦截订阅登录不变（R8）。PATH 不变：og-init 已经让 `/opt/opengent/bin` 排在最前。
 
 **失败行为。** 没有版本、不兼容、未拉取、下载或校验失败、超时、目标不支持，都不阻止启动：该 Agent 使用镜像 CLI 并告警（目标不支持时只记日志）。镜像中也没有这个 CLI 时，T3 中该 Provider 不可用，与现在相同。

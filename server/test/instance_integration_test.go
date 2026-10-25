@@ -236,8 +236,10 @@ type fakeRuntime struct {
 	credentialProxy atomic.Value
 	// acpInstallFails 让 PUT /v1/config 报告下发的 ACP Agent 安装失败（M6 A2）。
 	acpInstallFails atomic.Bool
-	jobs            map[string]string
-	lastSnapshot    runtimeagent.SnapshotRequest
+	// agentPackagesMissing 让 PUT /v1/config 报告期望的 Agent 制品没有挂载（PRD §9.7）。
+	agentPackagesMissing atomic.Bool
+	jobs                 map[string]string
+	lastSnapshot         runtimeagent.SnapshotRequest
 	// ideStarts 是 POST /v1/ide 的次数（M6 C17）；ideFails 让启动失败。
 	ideStarts atomic.Int32
 	ideFails  atomic.Bool
@@ -305,9 +307,16 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 				})
 			}
 		}
+		if rt.agentPackagesMissing.Load() {
+			for _, p := range req.AgentPackages {
+				result.AgentPackages = append(result.AgentPackages, runtimeagent.AgentPackageStatus{
+					Key: p.Key, Version: p.Version, State: runtimeagent.AgentPackageMissing, Error: "the package is not mounted",
+				})
+			}
+		}
 		rt.mu.Unlock()
 		configs.Add(1)
-		if len(result.Removed) > 0 || len(result.ACPAgents) > 0 {
+		if len(result.Removed) > 0 || len(result.ACPAgents) > 0 || len(result.AgentPackages) > 0 {
 			_ = json.NewEncoder(w).Encode(result)
 			return
 		}

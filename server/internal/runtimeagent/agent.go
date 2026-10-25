@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -67,6 +68,8 @@ type Config struct {
 	ModelAddr            string
 	CredentialEndpoint   string
 	CredentialServerName string
+	// AgentPackagesRoot 是 Agent 制品的挂载根目录，默认 DefaultAgentPackagesRoot（测试可替换）。
+	AgentPackagesRoot string
 }
 
 // Agent 是 Runtime Agent。
@@ -97,6 +100,8 @@ type Agent struct {
 
 	// acp 是最近一次下发的 ACP Agent 状态（M6 A2），GET /v1/status 报告。
 	acp atomic.Pointer[[]ACPAgentStatus]
+	// agentPackages 是最近一次下发的 Agent 制品的核对结果，GET /v1/status 报告。
+	agentPackages atomic.Pointer[[]AgentPackageStatus]
 
 	// idePort 是最近一次启动的 code-server 端口（M6 C17）；previewConns 是正在转发的预览连接数（按目标端口，previewMu 保护）。
 	idePort      atomic.Int32
@@ -299,6 +304,11 @@ type ConfigRequest struct {
 	// ACPAgents 是租户启用、下发到实例的经审核 ACP Agent（M6 A2，D-074）：Runtime Agent 先经 og-init 安装固定的制品，
 	// 安装成功的才写入 T3 设置；失败不阻止实例启动，结果见 SyncResult.ACPAgents 与 GET /v1/status。
 	ACPAgents []adapter.ACPAgent `json:"acp_agents,omitempty"`
+	// AgentPackages 是节点应已挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（PRD §9.7）：Runtime Agent 核对
+	// 清单后为 T3 进程设置 OPENGENT_AGENT_HOME_<KEY>，包装脚本据此执行制品中的 CLI；缺失时包装脚本使用镜像中的 CLI。
+	AgentPackages []AgentPackage `json:"agent_packages,omitempty"`
+	// AgentPackageSkips 只在控制面内使用（不下发）：没有改用制品的 Agent 与原因，供实例警告。
+	AgentPackageSkips []AgentPackageSkip `json:"-"`
 }
 
 // MaxConfigBytes 是下发配置的上限（含 Skill 与插件包）。
@@ -312,6 +322,8 @@ type SyncResult struct {
 	Removed         []string `json:"removed,omitempty"`
 	// ACPAgents 是启动时下发的 ACP Agent 的安装与配置结果（M6 A2；只在 PUT /v1/config 中出现）。
 	ACPAgents []ACPAgentStatus `json:"acp_agents,omitempty"`
+	// AgentPackages 是期望的 Agent 制品的核对结果（只在 PUT /v1/config 中出现）。
+	AgentPackages []AgentPackageStatus `json:"agent_packages,omitempty"`
 }
 
 // writeSyncError 保留已完成清理的结果，避免部分失败后的重试丢失审计信息。
@@ -353,6 +365,19 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
 	a.acp.Store(&acpStatuses)
+	// Agent 制品（PRD §9.7）：核对节点挂载的制品，通过的由包装脚本使用；缺失时包装脚本使用镜像中的 CLI。
+	root := a.cfg.AgentPackagesRoot
+	if root == "" {
+		root = DefaultAgentPackagesRoot
+	}
+	pkgEnv, pkgStatuses := checkAgentPackages(root, binaryPlatform(), req.AgentPackages)
+	maps.Copy(ex.Env, pkgEnv)
+	a.agentPackages.Store(&pkgStatuses)
+	for _, st := range pkgStatuses {
+		if st.State != AgentPackageReady {
+			a.cfg.Logger.Warn("agent package not available; using the CLI in the image", "agent", st.Key, "version", st.Version, "error", st.Error)
+		}
+	}
 	a.processEnv(ex.Env, substituted)
 	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
 	for _, s := range req.Secrets {
@@ -364,7 +389,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: ex.Env, Files: ex.Files, Secrets: secrets, Capabilities: plan})
-	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses}
+	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, AgentPackages: pkgStatuses}
 	if resp != nil {
 		res.Warnings = append(res.Warnings, resp.Warnings...)
 		res.Removed = resp.Removed
@@ -385,7 +410,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
 		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins),
 		"acp_agents", len(ex.ACPAgents))
-	if len(res.Removed) > 0 || len(res.ACPAgents) > 0 {
+	if len(res.Removed) > 0 || len(res.ACPAgents) > 0 || len(res.AgentPackages) > 0 {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
@@ -546,6 +571,8 @@ type StatusResponse struct {
 	RestoreProtocol string `json:"restore_protocol,omitempty"`
 	// ACPAgents 是最近一次下发的 ACP Agent 的安装与配置结果（M6 A2）。
 	ACPAgents []ACPAgentStatus `json:"acp_agents,omitempty"`
+	// AgentPackages 是最近一次下发的 Agent 制品的核对结果（PRD §9.7）。
+	AgentPackages []AgentPackageStatus `json:"agent_packages,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
@@ -556,6 +583,9 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if acp := a.acp.Load(); acp != nil {
 		out.ACPAgents = *acp
+	}
+	if pkgs := a.agentPackages.Load(); pkgs != nil {
+		out.AgentPackages = *pkgs
 	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
 		out.RuntimeRunning, out.Restarts = resp.Status.RuntimeRunning, resp.Status.Restarts

@@ -71,7 +71,6 @@ var (
 	ErrInvalidBinaryURL          = errors.New("binary url must be an absolute https URL")
 	ErrInvalidSHA256             = errors.New("sha256 must be 64 lowercase hex characters")
 	ErrInvalidBinaryCommand      = errors.New("command must be a relative path inside the archive")
-	ErrTenantAgentBuiltin        = errors.New("builtin agents are always enabled; only ACP agents can be enabled, disabled or pinned")
 	ErrPinnedVersionNotPublished = errors.New("only a published version can be pinned")
 	ErrACPEnabledByDefault       = errors.New("ACP agents are enabled per tenant and cannot be enabled by default")
 )
@@ -141,18 +140,6 @@ func validRelativePath(p string) bool {
 	}
 	clean := path.Clean(p)
 	return clean == p && clean != "." && clean != ".." && !strings.HasPrefix(clean, "../")
-}
-
-// ValidateTenantAgentChange 校验租户对 Agent 的启用与固定版本：只有 ACP 条目可以修改（内置 Agent 恒为启用）；
-// 固定的版本必须已发布（pinnedStatus 为空表示不固定）。
-func ValidateTenantAgentChange(kind, pinnedStatus string) error {
-	if kind != AgentKindACP {
-		return ErrTenantAgentBuiltin
-	}
-	if pinnedStatus != "" && pinnedStatus != AgentVersionPublished {
-		return ErrPinnedVersionNotPublished
-	}
-	return nil
 }
 
 // AgentVersionRef 是计算生效版本所需的版本字段。

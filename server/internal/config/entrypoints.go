@@ -33,6 +33,10 @@ type NodeEntrypoint struct {
 	// Scope 是 Docker 模式下本节点资源的作用域标签（opengent.scope，例如 Compose 项目名）：同一主机上先后运行的不同部署
 	// 互不接管对方的实例网络与出站代理。为空（默认）时与未设置之前相同。
 	Scope string
+	// AgentPackageDir 是 Docker 模式下 Agent 制品的节点缓存目录（PRD §9.7），为空时为 <state-dir>/agent-packages；
+	// AgentPackageVolume 非空时实例改为从该 Docker 卷按子路径挂载（Node Agent 运行在容器中、缓存目录是同一个卷的挂载点）。
+	AgentPackageDir    string
+	AgentPackageVolume string
 }
 
 // LoadNodeEnv 读取 Node Agent 环境配置。defaultEgressImage 随构建版本变化，由入口传入。
@@ -53,6 +57,8 @@ func LoadNodeEnv(defaultEgressImage string) NodeEntrypoint {
 		BuildKitImage:      envValue("OPENGENT_NODE_BUILDKIT_IMAGE", ""),
 		TrivyImage:         envValue("OPENGENT_NODE_TRIVY_IMAGE", ""),
 		Scope:              envValue("OPENGENT_NODE_SCOPE", ""),
+		AgentPackageDir:    envValue("OPENGENT_NODE_AGENT_PACKAGE_DIR", ""),
+		AgentPackageVolume: envValue("OPENGENT_NODE_AGENT_PACKAGE_VOLUME", ""),
 	}
 }
 

@@ -2820,6 +2820,18 @@ func (r *PlatformResource) EnterTenantView(ctx context.Context, tenant gen.Tenan
 	return checkResponse(resp.HTTPResponse, resp.Body)
 }
 
+// GetAgentPackageSettings 调用 getAgentPackageSettings（GET /platform/agent-package-settings）。
+func (r *PlatformResource) GetAgentPackageSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.AgentPackageSettings, error) {
+	resp, err := r.c.raw.GetAgentPackageSettingsWithResponse(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // GetImageBuildSettings 调用 getImageBuildSettings（GET /platform/image-build-settings）。
 func (r *PlatformResource) GetImageBuildSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ImageBuildSettings, error) {
 	resp, err := r.c.raw.GetImageBuildSettingsWithResponse(ctx, reqEditors...)
@@ -2982,6 +2994,18 @@ func (r *PlatformResource) RejectRelayCertRenewal(ctx context.Context, renewal s
 // RejectSignupRequest 调用 rejectSignupRequest（POST /signup-requests/{signup_request}:reject）。
 func (r *PlatformResource) RejectSignupRequest(ctx context.Context, signupRequest string, body gen.RejectSignupRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SignupRequestRecord, error) {
 	resp, err := r.c.raw.RejectSignupRequestWithResponse(ctx, signupRequest, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateAgentPackageSettings 调用 updateAgentPackageSettings（PUT /platform/agent-package-settings）。
+func (r *PlatformResource) UpdateAgentPackageSettings(ctx context.Context, body gen.UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentPackageSettings, error) {
+	resp, err := r.c.raw.UpdateAgentPackageSettingsWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4483,6 +4507,7 @@ var operationTable = map[string]struct {
 	"exportUsageReport":                        {"GET", "/usage/report/export", false},
 	"fetchAgentArtifacts":                      {"POST", "/agents/{agent}/versions/{version}:fetch", true},
 	"getAgent":                                 {"GET", "/agents/{agent}", false},
+	"getAgentPackageSettings":                  {"GET", "/platform/agent-package-settings", false},
 	"getAgentPlugin":                           {"GET", "/agent-plugins/{plugin}", false},
 	"getAgentPluginEgress":                     {"GET", "/agent-plugins/{plugin}/egress", false},
 	"getBrandAsset":                            {"GET", "/brand-assets/{asset}", false},
@@ -4701,6 +4726,7 @@ var operationTable = map[string]struct {
 	"undeleteInstance":                         {"POST", "/instances/{instance}:undelete", true},
 	"unpinInstance":                            {"POST", "/instances/{instance}:unpin", true},
 	"updateAgent":                              {"PATCH", "/agents/{agent}", true},
+	"updateAgentPackageSettings":               {"PUT", "/platform/agent-package-settings", true},
 	"updateAgentPlugin":                        {"PATCH", "/agent-plugins/{plugin}", true},
 	"updateCustomImage":                        {"PATCH", "/custom-images/{custom_image}", true},
 	"updateDesktopReleasePolicy":               {"PUT", "/desktop-releases/policy/{channel}", true},

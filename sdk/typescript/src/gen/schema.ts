@@ -1895,9 +1895,11 @@ export interface paths {
     head?: never;
     /**
      * 启用 / 停用 ACP Agent 或固定版本
-     * @description 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
-     *     已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
-     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+     * @description 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
+     *     平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+     *     ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+     *     变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
+     *     Agent、ACP Agent 选择通道、版本未发布）。
      */
     patch: operations["updateTenantAgent"];
     trace?: never;
@@ -6421,6 +6423,34 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/agent-package-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Agent 制品设置
+     * @description 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+     *     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+     *     实例（目前只在 Docker 机器上，且实例的 Runtime 版本声明了 `agent-packages`）；任何一步不满足都使用镜像中的 CLI 并发出
+     *     `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
+     *     自动拉取。错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getAgentPackageSettings"];
+    /**
+     * 修改 Agent 制品设置
+     * @description 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    put: operations["updateAgentPackageSettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/platform/image-build-settings": {
     parameters: {
       query?: never;
@@ -8635,9 +8665,17 @@ export interface components {
       kind: "builtin" | "acp";
       display_name: string;
       enabled: boolean;
-      /** @description 固定的版本号；省略表示跟随 stable 通道的最新发布版本 */
+      /** @description 固定的版本号；省略表示跟随通道（内置 Agent 为 `channel`，ACP Agent 为 stable）的最新发布版本 */
       pinned_version?: string;
-      /** @description ACP Agent 实际使用的版本；省略表示当前没有可用版本（没有已发布的 stable 版本，或固定的版本已被拉黑）。内置 Agent 的版本由 Runtime 镜像决定，不返回 */
+      /**
+       * @description 内置 Agent 没有固定版本时跟随的通道（默认 stable；beta 通道没有发布版本时取 stable）。ACP Agent 总是 stable
+       * @enum {string}
+       */
+      channel?: "stable" | "beta";
+      /**
+       * @description 实际使用的版本；省略表示当前没有可用版本。ACP Agent：没有已发布的 stable 版本，或固定的版本已被拉黑。内置 Agent：只在平台的
+       *     Agent CLI 来源为 `package` 时使用（否则使用 Runtime 镜像预装的 CLI）；固定的版本被拉黑时退回通道推荐版本
+       */
       effective_version?: string;
       /** @description ACP Agent 所需的模型供应商类型 */
       required_provider_type?: string;
@@ -8649,8 +8687,13 @@ export interface components {
     /** @description 省略的字段不修改。 */
     UpdateTenantAgentRequest: {
       enabled?: boolean;
-      /** @description 固定到已发布的版本；空字符串表示取消固定（跟随 stable 通道） */
+      /** @description 固定到已发布的版本；空字符串表示取消固定（跟随通道） */
       pinned_version?: string;
+      /**
+       * @description 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
+       * @enum {string}
+       */
+      channel?: "stable" | "beta";
     };
     AgentVersion: {
       id: string;
@@ -8692,6 +8735,15 @@ export interface components {
       ready_at?: string;
       /** Format: date-time */
       updated_at: string;
+    };
+    AgentPackageSettings: {
+      /**
+       * @description Agent CLI 来源：image 使用 Runtime 镜像预装的 CLI（默认）；package 按版本挂载制品，失败时退回镜像 CLI
+       * @enum {string}
+       */
+      cli_source: "image" | "package";
+      /** @description 发布版本时，还没有就绪制品的平台自动拉取 */
+      auto_fetch_on_publish: boolean;
     };
     FetchAgentArtifactsRequest: {
       /** @description 要拉取的平台，省略时为全部平台 */
@@ -8861,10 +8913,17 @@ export interface components {
      *     `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
      *     `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。`acp:<key>`：镜像带有该 ACP Agent 的包装脚本与适配器
      *     （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
-     *     code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。
+     *     code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
+     *     包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
+     *     挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
      * @enum {string}
      */
-    RuntimeFeature: "trusted_issuer" | "mcp_assertion" | "acp:qwen-code" | "ide:code-server";
+    RuntimeFeature:
+      | "trusted_issuer"
+      | "mcp_assertion"
+      | "acp:qwen-code"
+      | "ide:code-server"
+      | "agent-packages";
     Notification: {
       id: string;
       /** @description 通知类型，例如 member.joined */
@@ -27839,6 +27898,77 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["SystemSettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  getAgentPackageSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Agent 制品设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "cli_source": "image",
+           *       "auto_fetch_on_publish": false
+           *     }
+           */
+          "application/json": components["schemas"]["AgentPackageSettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateAgentPackageSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "cli_source": "package",
+         *       "auto_fetch_on_publish": true
+         *     }
+         */
+        "application/json": components["schemas"]["AgentPackageSettings"];
+      };
+    };
+    responses: {
+      /** @description 修改后的设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "cli_source": "package",
+           *       "auto_fetch_on_publish": true
+           *     }
+           */
+          "application/json": components["schemas"]["AgentPackageSettings"];
         };
       };
       400: components["responses"]["Error"];

@@ -226,6 +226,10 @@
         "ide_code_server": {
           "label": "code-server (browser IDE)",
           "help": "The image includes a pinned code-server, so instance owners can open an IDE in the browser through port previews (requires a preview domain on the platform)."
+        },
+        "agent_packages": {
+          "label": "Agent packages",
+          "help": "The Claude Code and Codex wrapper scripts in the image support packages mounted per version; used when the platform's Agent CLI source is \"packages\"."
         }
       }
     },
@@ -540,5 +544,20 @@
     "verifiedHelp": "Passed the conformance tests on a real platform.",
     "unverifiedHelp": "Verified only against a test double; the conformance tests on the real platform are pending (see the operations guide). You can turn it off until they pass.",
     "effect": "Only affects targets connected afterwards."
+  },
+  "agentPackages": {
+    "title": "Agent CLI source",
+    "description": "Where built-in agents (Claude Code, Codex) get their command line inside instances. Changes apply when an instance next starts, wakes or restarts.",
+    "cliSource": "Source",
+    "sources": {
+      "image": "Runtime image (preinstalled)",
+      "package": "Packages (mounted per version)"
+    },
+    "sourceHelp": {
+      "image": "Use the versions preinstalled in the Runtime image; the agent catalog only records versions (default).",
+      "package": "Mount fetched packages for each tenant's pinned version or channel (currently on Docker machines only, for Runtime versions that declare agent-packages). When no package is available, the version is incompatible or the download fails, the instance uses the version in the image and the member is notified; startup is not affected."
+    },
+    "autoFetch": "Fetch packages when a version is published",
+    "autoFetchHelp": "When a version is published to a channel, platforms without a ready package start fetching automatically."
   }
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -22,6 +23,9 @@ const (
 	WarningACPInstallFailed = "acp_install_failed"
 	// WarningNoModelRoute：实例经模型网关时，Agent 没有可用的已发布路由组。
 	WarningNoModelRoute = "no_model_route"
+	// WarningAgentPackageUnavailable：平台开启了 Agent 制品，但这个内置 Agent 没有改用制品，使用镜像中的 CLI
+	// （data.reason 见 domain.AgentPackage*，data.version 为解析出的版本，可能为空）。
+	WarningAgentPackageUnavailable = "agent_package_unavailable"
 )
 
 // NoModelRouteMessage 是 no_model_route 事件中提示管理员发布路由组的稳定文案。
@@ -76,5 +80,40 @@ func (c *Controller) reportACPAgents(ctx context.Context, inst sqlc.AgentInstanc
 	})
 	if err != nil {
 		c.o.Logger.WarnContext(ctx, "record acp agent warnings", "instance_id", inst.ID, "error", err)
+	}
+}
+
+// reportAgentPackages 记录没有改用制品的内置 Agent：控制面解析时的原因（没有版本、不兼容、未拉取）与 Runtime Agent 报告的
+// 缺失（节点没有挂载或核对失败）。日志 + 实例警告事件，不影响启动（plan-execution-runtime.md 6.1"失败行为"）。
+func (c *Controller) reportAgentPackages(ctx context.Context, inst sqlc.AgentInstance, skips []runtimeagent.AgentPackageSkip, statuses []runtimeagent.AgentPackageStatus) {
+	type warning struct{ agent, version, reason, message string }
+	var ws []warning
+	for _, s := range skips {
+		ws = append(ws, warning{agent: s.Key, version: s.Version, reason: s.Reason})
+	}
+	for _, s := range statuses {
+		if s.State != runtimeagent.AgentPackageReady {
+			ws = append(ws, warning{agent: s.Key, version: s.Version, reason: domain.AgentPackageNotInstalled, message: s.Error})
+		}
+	}
+	if len(ws) == 0 {
+		return
+	}
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		for _, w := range ws {
+			c.o.Logger.WarnContext(ctx, "agent package not used; the instance uses the CLI in the image", "instance_id", inst.ID,
+				"agent", w.agent, "version", w.version, "reason", w.reason, "error", w.message)
+			data := map[string]any{"code": WarningAgentPackageUnavailable, "agent": w.agent, "version": w.version, "reason": w.reason}
+			if w.message != "" {
+				data["message"] = w.message
+			}
+			if err := EmitInstanceWarning(ctx, q, inst, data); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		c.o.Logger.WarnContext(ctx, "record agent package warnings", "instance_id", inst.ID, "error", err)
 	}
 }

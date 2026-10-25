@@ -385,6 +385,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	mcpEndpoints := service.NewMCPEndpointService(db, assertions, rec)
 	// 经审核的 ACP Agent（M6 A2，D-074）：租户启用且 Runtime 声明 acp:<key> 时随配置下发，实例内安装固定的制品。
 	acpAgents := service.NewACPDelivery(db, cfg.Agents.NPMRegistry, logger.With("component", "acp-agents"))
+	// Agent 制品（PRD §9.7，plan-execution-runtime.md 6.1）：生命周期组装后设置（需要目标类型缓存）；为 nil 时不下发。
+	var agentPackages *service.AgentPackageDelivery
 	// 实例启动时下发的配置：模型供应商与绑定的密钥，加上启用的 ACP Agent（A2）、Skill、MCP 与插件（S2），以及受信签发方。
 	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		cfg, err := providers.InstanceConfig(ctx, inst, opts)
@@ -409,6 +411,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		cfg.ACPAgents, err = acpAgents.InstanceAgentsForConfig(ctx, inst, cfg)
 		if err != nil {
 			return cfg, err
+		}
+		if agentPackages != nil {
+			cfg.AgentPackages, cfg.AgentPackageSkips = agentPackages.ConfigPackages(ctx, inst)
 		}
 		cfg.Capabilities, err = caps.InstancePayload(ctx, inst)
 		return cfg, err
@@ -541,6 +546,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetRuntimeRolloutSweeper(runtimeRollouts)
 	// Runtime 版本发布后为自动重建的自定义镜像排队构建（CI5；构建服务关闭时什么也不做）。
 	catalog := service.NewCatalogService(db, rec, clk)
+	// 平台开关为 package 时按版本挂载制品（只在 Docker 节点上，其他目标使用镜像中的 CLI）。
+	agentPackages = service.NewAgentPackageDelivery(db, artifactObjects, func(ctx context.Context, inst sqlc.AgentInstance) string {
+		if !inst.TargetID.Valid {
+			return ""
+		}
+		return lc.TargetTypes.typeOf(ctx, inst.TenantID, inst.TargetID.String)
+	}, logger.With("component", "agent-packages"))
+	lc.Controller.SetAgentPackageSource(agentPackages.EnsurePackages)
 	if artifactObjects != nil {
 		// Agent 制品（PRD §9.3，plan-execution-runtime.md 6.1）：控制面进程内从 npm 源组装，River 周期任务兜底。
 		catalog.SetArtifactStorage(artifactObjects, lc.Queue.EnqueueAgentArtifactSweepNow)

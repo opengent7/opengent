@@ -32,7 +32,23 @@ func (p *Provider) Ensure(ctx context.Context, r provider.EnsureRequest) error {
 		Env:            r.Env,
 		RegistryAuth:   registryAuthProto(r.RegistryAuth),
 		Arch:           r.Arch,
+		AgentPackages:  agentPackagesProto(r.AgentPackages),
 	}}})
+}
+
+func agentPackagesProto(in []provider.AgentPackage) []*tunnelv1.AgentPackage {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]*tunnelv1.AgentPackage, 0, len(in))
+	for _, p := range in {
+		m := &tunnelv1.AgentPackage{Agent: p.Agent, Version: p.Version}
+		for _, f := range p.Files {
+			m.Files = append(m.Files, &tunnelv1.AgentPackageFile{Platform: f.Platform, Sha256: f.SHA256, SizeBytes: f.Size, Url: f.URL})
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func registryAuthProto(a *provider.RegistryAuth) *tunnelv1.RegistryAuth {

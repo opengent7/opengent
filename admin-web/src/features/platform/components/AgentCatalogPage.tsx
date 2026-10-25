@@ -43,6 +43,7 @@ import {
 } from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { agentsQuery, agentVersionsQuery, catalogKeys } from "~/features/platform/api";
+import { AgentPackageSettingsCard } from "~/features/platform/components/AgentPackageSettingsCard";
 import { ArtifactList } from "~/features/platform/components/ArtifactList";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { UploadArtifactDialog } from "~/features/platform/components/UploadArtifactDialog";
@@ -74,6 +75,7 @@ export function AgentCatalogPage() {
         title={t("nav:items.agentCatalog")}
         description={t("nav:descriptions.agentCatalog")}
       />
+      <AgentPackageSettingsCard />
       {agents.isPending ? (
         <Skeleton className="h-48" />
       ) : agents.isError ? (

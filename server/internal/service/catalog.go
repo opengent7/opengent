@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -249,6 +250,7 @@ func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version st
 		return nil, invalidArgument("reason", domain.ErrBlockReasonRequired)
 	}
 	var out *AgentVersionView
+	autoFetched := false
 	err := s.manage(ctx, func(q *sqlc.Queries) error {
 		a, err := agentByRef(ctx, q, ref)
 		if err != nil {
@@ -276,16 +278,28 @@ func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version st
 		if err != nil {
 			return err
 		}
+		params := map[string]any{"agent": a.Key, "version": version, "from": v.Status, "to": next, "channel": in.Channel, "reason": reason}
+		if in.Op == "publish" {
+			// 平台开关 auto_fetch_on_publish（待确认第 252 项）：还没有就绪制品的平台自动拉取。
+			if autoFetched, err = s.autoFetchOnPublish(ctx, q, a, updated); err != nil {
+				return err
+			}
+			params["auto_fetch_artifacts"] = autoFetched
+		}
 		artifacts, err := q.ListAgentArtifacts(ctx, v.ID)
 		if err != nil {
 			return err
 		}
 		out = &AgentVersionView{AgentVersion: updated, AgentKey: a.Key, Artifacts: artifacts}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: in.Op + "AgentVersion", ResourceType: "agent_version", ResourceID: v.ID,
-			Params: map[string]any{"agent": a.Key, "version": version, "from": v.Status, "to": next, "channel": in.Channel, "reason": reason},
+			Action: in.Op + "AgentVersion", ResourceType: "agent_version", ResourceID: v.ID, Params: params,
 		})
 	})
+	if err == nil && autoFetched && s.enqueueArtifacts != nil {
+		if err := s.enqueueArtifacts(ctx); err != nil {
+			slog.WarnContext(ctx, "enqueue agent artifact fetch", "error", err)
+		}
+	}
 	return out, err
 }
 

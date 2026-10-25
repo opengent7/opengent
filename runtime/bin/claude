@@ -2,6 +2,12 @@
 # OpenGent 平台模式的 Claude Code 包装（R8）：模型凭据由平台下发，实例内不允许登录个人订阅。
 # 拒绝 login / setup-token / auth login，其他命令交给原始命令行。
 real=/usr/local/bin/claude
+# Agent 制品（PRD §9.7）：平台按版本挂载了制品且 Runtime Agent 核对通过时，OPENGENT_AGENT_HOME_CLAUDE_CODE 指向
+# /opt/opengent/agents/<agent>/<version>，使用其中的 CLI；否则使用镜像中预装的 CLI。
+pkg="${OPENGENT_AGENT_HOME_CLAUDE_CODE:-}"
+case "$pkg" in
+  /opt/opengent/agents/*) [ -x "$pkg/opengent-entry" ] && real="$pkg/opengent-entry" ;;
+esac
 first=""
 for arg in "$@"; do
   case "$arg" in -*) continue ;; esac
