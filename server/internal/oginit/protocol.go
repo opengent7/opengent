@@ -17,6 +17,9 @@
 //
 // sync_capabilities 成功后还会以 agent 身份写入 T3 home 下的 ProviderReloadFile，T3（平台模式）据此在 Provider 会话
 // 空闲时重建会话，让新回合加载新的 Skill、MCP 与插件配置（M3 R13）。
+//
+// sync_models 只把 T3 设置中的 providerInstances（模型列表）合并写入设置文件，不重启 T3：T3 监视设置文件，重新读取后把
+// 新的模型列表推送给已连接的客户端（模型网关路由组变更的热更新，plan-model-gateway-plugins §7 阶段 4）。
 package oginit
 
 import (
@@ -56,6 +59,8 @@ const (
 	// OpStartIDE 以 agent 身份在 127.0.0.1:IDEPort 启动 code-server（M6 C17）；已在运行时只刷新空闲计时，设置变化时重启。
 	// 默认只使用 Env 中的代理变量；IDE.InheritEnv 时使用 Env 的全部变量（T3 的环境，T3CODE_ 变量除外）。
 	OpStartIDE = "start_ide"
+	// OpSyncModels 把运行中实例的模型列表（T3 设置的 providerInstances）合并写入设置文件，不重启 T3（ValidModelSettingsFiles）。
+	OpSyncModels = "sync_models"
 	// MaxRequestBytes 是 init.sock 上一个请求的上限（同步计划中带有 Skill 与插件包）。
 	MaxRequestBytes = 256 << 20
 )
@@ -237,6 +242,30 @@ func ValidateEnv(env map[string]string) error {
 		}
 		if strings.ContainsRune(v, 0) || len(v) > 64*1024 {
 			return fmt.Errorf("environment variable %q has an invalid value", k)
+		}
+	}
+	return nil
+}
+
+// T3SettingsFile 是 T3 设置文件相对 agent 家目录的路径（与 runtimeagent.T3SettingsPath 相同）。
+const T3SettingsFile = t3StateDir + "/settings.json"
+
+// ValidModelSettingsFiles 校验 sync_models 的文件：只能是一个合并写入 T3 设置文件的补丁，且只含 providerInstances，
+// 运行中只更新模型列表，不改动成员的其他设置。
+func ValidModelSettingsFiles(files []File) error {
+	if err := ValidateFiles(files); err != nil {
+		return err
+	}
+	if len(files) != 1 || path.Clean(files[0].Path) != T3SettingsFile || !files[0].MergeJSON {
+		return errors.New("sync_models accepts exactly one merged T3 settings file")
+	}
+	var patch map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(files[0].Content), &patch); err != nil || patch == nil {
+		return errors.New("sync_models settings patch is not a JSON object")
+	}
+	for key := range patch {
+		if key != "providerInstances" {
+			return fmt.Errorf("sync_models cannot change the T3 setting %q", key)
 		}
 	}
 	return nil

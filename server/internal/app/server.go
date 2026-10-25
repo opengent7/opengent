@@ -542,6 +542,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	sso.SetIDPEndpoints(idpEndpoints(cfg.IDP))
 	quotas := service.NewQuotaService(db, rec)
 	quotas.SetClock(clk)
+	// 连接、账户、目录与路由组的变更经能力同步任务把模型列表推送给运行中的实例（不重启 T3）。
+	routeGroups := service.NewModelRouteGroupService(db, rec, clk)
+	routeGroups.SetInstanceSyncer(lc.Queue)
+	modelGateway.SetInstanceSyncer(lc.Queue)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
@@ -563,7 +567,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 
 		ModelProviders:    providers,
 		ModelGateway:      modelGateway,
-		ModelRouteGroups:  service.NewModelRouteGroupService(db, rec, clk),
+		ModelRouteGroups:  routeGroups,
 		Secrets:           service.NewSecretService(db, rec, box),
 		Snapshots:         snapshots,
 		Capabilities:      caps,
@@ -625,6 +629,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		lc.Controller.SetImageBuildSweeper(builds)
 	}
 	lc.Controller.SetCapabilitySource(caps.InstancePayload)
+	lc.Controller.SetModelSource(providers.InstanceGatewayModels)
 	caps.SetSyncer(lc.Queue)
 	tenants.SetCapabilitySyncer(lc.Queue)
 	caps.SetEgress(egressSvc)

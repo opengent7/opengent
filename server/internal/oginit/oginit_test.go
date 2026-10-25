@@ -660,3 +660,41 @@ func TestNextScheduledRun(t *testing.T) {
 		t.Error("garbage must fail")
 	}
 }
+
+func TestSyncModelsWritesOnlyProviderInstances(t *testing.T) {
+	ctx := context.Background()
+	rt, ag := &fakeRuntime{running: true}, &fakeAgent{}
+	s := &Server{Runtime: rt, Agent: ag, Logger: quiet}
+	patch := File{
+		Path: T3SettingsFile, MergeJSON: true, Mode: 0o600,
+		Content:    `{"providerInstances":{"codex":{"driver":"codex","config":{"customModels":["gw-b"]}}}}`,
+		ModelLists: map[string][]string{"codex": {"gw-b"}},
+	}
+	if r := s.Handle(ctx, Request{Op: OpSyncModels, Files: []File{patch}}); !r.OK || ag.fileWrites != 1 {
+		t.Fatalf("sync models: %+v writes=%d", r, ag.fileWrites)
+	}
+	if rt.starts != 0 || rt.stops != 0 || len(ag.reloads) != 0 {
+		t.Fatalf("sync models must not restart T3 or recycle sessions: starts=%d stops=%d reloads=%v", rt.starts, rt.stops, ag.reloads)
+	}
+	other := patch
+	other.Content = `{"providerInstances":{},"defaultModelSelection":{"instanceId":"codex","model":"x"}}`
+	notMerged := patch
+	notMerged.MergeJSON, notMerged.ModelLists = false, nil
+	elsewhere := patch
+	elsewhere.Path = ".codex/config.toml"
+	for name, files := range map[string][]File{
+		"other settings":  {other},
+		"whole file":      {notMerged},
+		"other file":      {elsewhere},
+		"two files":       {patch, patch},
+		"no file":         nil,
+		"not json object": {{Path: T3SettingsFile, MergeJSON: true, Content: `[]`}},
+	} {
+		if r := s.Handle(ctx, Request{Op: OpSyncModels, Files: files}); r.OK {
+			t.Fatalf("%s must be rejected", name)
+		}
+	}
+	if ag.fileWrites != 1 {
+		t.Fatalf("rejected requests must not write: %d", ag.fileWrites)
+	}
+}

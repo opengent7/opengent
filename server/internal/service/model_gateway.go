@@ -44,6 +44,8 @@ type ModelGatewayService struct {
 	logger       *slog.Logger
 	// failedPlugins 是本进程摘要校验失败而停用的插件（D-084 第 92 项）：不能新建 / 修改它们的连接。
 	failedPlugins []string
+	// instanceSync 把模型变更推送到运行中的实例（SetInstanceSyncer）。
+	instanceSync CapabilitySyncer
 	// bundledKeys 是平台自带的 Sub2API 的地址比较键（WithBundledBackends）。
 	bundledKeys []string
 	// opQueue 放入推进模型网关操作（托管轮换推理 Key）的任务（WithOperationQueue）。
@@ -210,12 +212,44 @@ func withGatewayAction(ctx context.Context, st Store, action authz.TenantAction,
 	})
 }
 
+// withGatewayChange 同 withGatewayAction，并在同一事务中放入本租户运行中实例的同步（syncer 不为 nil 时）：实例可用的模型网关
+// 条目随连接、账户、目录与路由组变化（InstanceGatewayModels），能力同步任务把新的模型列表推送给运行中的实例。
+func withGatewayChange(ctx context.Context, st Store, syncer CapabilitySyncer, action authz.TenantAction, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	if err := authz.CanTenant(p, action); err != nil {
+		return err
+	}
+	return st.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if err := fn(q, sc.TenantID, p.UserID); err != nil {
+			return err
+		}
+		if syncer == nil {
+			return nil
+		}
+		return syncer.EnqueueCapabilitySync(ctx, tx, sc.TenantID, "")
+	})
+}
+
 func (s *ModelGatewayService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
 	if err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, fn); err != nil {
 		return fmt.Errorf("model gateway: %w", err)
 	}
 	return nil
 }
+
+// change 是会改变实例可用模型的写操作（连接、账户与目录）：同 manage，并推送到运行中的实例（withGatewayChange）。
+func (s *ModelGatewayService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
+	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.ModelGatewayManage, fn); err != nil {
+		return fmt.Errorf("model gateway: %w", err)
+	}
+	return nil
+}
+
+// SetInstanceSyncer 设置运行中实例的模型列表推送（应用组装时注入；为 nil 时只在实例启动时生效）。
+func (s *ModelGatewayService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
 
 // paginate 截取一页并生成下一页的 page_token（rows 多取一条用于判断是否还有下一页）。
 func paginate[T any](rows []T, size int, key func(T) (time.Time, string)) ([]T, string) {
@@ -473,7 +507,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		return nil, invalidArgument(field, err)
 	}
 	var out *GatewayProvider
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err = s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		if err := checkGatewayPlugin(ctx, q, tenantID, spec.PluginKey, s.failedPlugins); err != nil {
 			return err
 		}
@@ -575,7 +609,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 	}
 	var out *GatewayProvider
 	var reprobe bool
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err := s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		cur, err := loadGatewayProvider(ctx, q, tenantID, id, true)
 		if err != nil {
 			return err
@@ -833,7 +867,7 @@ func (s *ModelGatewayService) dedicatedAllowed(ctx context.Context, q *sqlc.Quer
 
 // DeleteProvider 删除供应商配置或外部连接及其账户、模型目录与凭据；被路由组草稿或当前发布版本引用时返回 CONFLICT。
 func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string) error {
-	return s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := loadGatewayProvider(ctx, q, tenantID, id, true)
 		if err != nil {
 			return err
@@ -981,7 +1015,7 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		limits = *in.Limits
 	}
 	var out *GatewayAccount
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err = s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, true)
 		if err != nil {
 			return err
@@ -1048,7 +1082,7 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 		changed["limits"] = accountLimitsParam(*in.Limits)
 	}
 	var out *GatewayAccount
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err := s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := loadGatewayAccount(ctx, q, tenantID, providerID, id)
 		if err != nil {
 			return err
@@ -1081,7 +1115,7 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 
 // DeleteAccount 删除账户与其凭据。
 func (s *ModelGatewayService) DeleteAccount(ctx context.Context, providerID, id string) error {
-	return s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := loadGatewayAccount(ctx, q, tenantID, providerID, id)
 		if err != nil {
 			return err
@@ -1191,7 +1225,7 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 		return sqlc.ModelCatalogEntry{}, err
 	}
 	var out sqlc.ModelCatalogEntry
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err = s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
 		if err != nil {
 			return err
@@ -1232,7 +1266,7 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 		return sqlc.ModelCatalogEntry{}, err
 	}
 	var out sqlc.ModelCatalogEntry
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err = s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
 		if err != nil {
 			return err
@@ -1307,7 +1341,7 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 
 // DeleteCatalogEntry 删除模型目录条目；被路由组草稿或当前发布版本引用时返回 CONFLICT。
 func (s *ModelGatewayService) DeleteCatalogEntry(ctx context.Context, providerID, id string) error {
-	return s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := loadCatalogEntry(ctx, q, tenantID, providerID, id)
 		if err != nil {
 			return err

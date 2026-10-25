@@ -256,6 +256,18 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return response
 		}
 		return Response{OK: true, Warnings: report.Warnings, Removed: report.Removed}
+	case OpSyncModels:
+		if err := ValidModelSettingsFiles(req.Files); err != nil {
+			return fail(err)
+		}
+		s.applyMu.Lock()
+		defer s.applyMu.Unlock()
+		// T3 监视设置文件，重新读取后重建对应的 Provider 实例并推送给客户端；不需要重载信号，也不重启 T3。
+		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
+			return fail(err)
+		}
+		s.Logger.Info("model settings updated")
+		return Response{OK: true}
 	case OpSelfCheck:
 		checks, err := s.Agent.SelfCheck(ctx)
 		if err != nil {

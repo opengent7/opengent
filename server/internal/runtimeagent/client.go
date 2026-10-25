@@ -12,6 +12,7 @@ import (
 	"net/http"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
 // ControlPort 是 Runtime Agent 的 mTLS 控制端口。
@@ -142,6 +143,24 @@ func (c *Client) PutConfigWithResult(ctx context.Context, cfg ConfigRequest) (Sy
 func (c *Client) PutCapabilities(ctx context.Context, caps Capabilities) (SyncResult, error) {
 	var out SyncResult
 	err := c.do(ctx, http.MethodPut, "/v1/capabilities", caps, &out, http.StatusOK)
+	return out, err
+}
+
+// ErrModelsNotSupported 表示 Runtime Agent 是不支持运行中更新模型列表的旧版本（没有 PUT /v1/models），模型变更在下一次
+// 启动类操作生效。
+var ErrModelsNotSupported = errors.New("the runtime agent cannot update models while running")
+
+// PutModels 在运行中更新模型网关的模型列表（不重启 T3）；需要重启才能生效时返回 restart_required。
+func (c *Client) PutModels(ctx context.Context, models ModelsRequest) (SyncResult, error) {
+	if models.ModelProviders == nil {
+		models.ModelProviders = []adapter.ModelProvider{}
+	}
+	var out SyncResult
+	err := c.do(ctx, http.MethodPut, "/v1/models", models, &out, http.StatusOK)
+	var se *StatusError
+	if errors.As(err, &se) && (se.Code == http.StatusNotFound || se.Code == http.StatusMethodNotAllowed) {
+		return out, ErrModelsNotSupported
+	}
 	return out, err
 }
 

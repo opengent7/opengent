@@ -10,7 +10,7 @@ import (
 )
 
 // TestInstanceGatewayRoutesEntries 覆盖实例配置中模型网关条目的组装（M6 L）：每个有路由组的协议一条（不带 ID 与 Key），
-// 有条目时才带 EnvModelGateway。
+// EnvModelGateway 有条目时为 1，没有时为 pending。
 func TestInstanceGatewayRoutesEntries(t *testing.T) {
 	m := []adapter.Model{{Slug: "route-a", Name: "Route A"}}
 	cases := []struct {
@@ -42,7 +42,11 @@ func TestInstanceGatewayRoutesEntries(t *testing.T) {
 			}
 			env := map[string]string{EnvModelGateway: "stale", "OTHER": "1"}
 			r.applyEnv(env)
-			if want := len(tc.protocols) > 0; (env[EnvModelGateway] == "1") != want || (!want && len(env) != 1) || env["OTHER"] != "1" {
+			want := EnvModelGatewayPending
+			if len(tc.protocols) > 0 {
+				want = "1"
+			}
+			if env[EnvModelGateway] != want || len(env) != 2 || env["OTHER"] != "1" {
 				t.Fatalf("env %v, gateway entries %v", env, tc.protocols)
 			}
 		})

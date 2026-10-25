@@ -25,9 +25,10 @@ import (
 // ModelRouteGroupService 管理模型网关路由组（M6 L 阶段 1，plan-model-gateway-plugins.md §5.2、§8）：可编辑的草稿（策略、
 // 有序成员、项目范围）与写时复制的发布——校验草稿后在同一事务内插入不可变版本并切换发布指针，并发发布按预期版本返回 409。
 type ModelRouteGroupService struct {
-	store Store
-	audit *audit.Recorder
-	clock clock.Clock
+	store        Store
+	audit        *audit.Recorder
+	clock        clock.Clock
+	instanceSync CapabilitySyncer
 }
 
 // NewModelRouteGroupService 创建 ModelRouteGroupService。
@@ -63,6 +64,17 @@ func (s *ModelRouteGroupService) manage(ctx context.Context, fn func(q *sqlc.Que
 	}
 	return nil
 }
+
+// change 是会改变实例可用模型的写操作（修改、删除与发布）：同 manage，并推送到运行中的实例（withGatewayChange）。
+func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
+	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.RouteGroupManage, fn); err != nil {
+		return fmt.Errorf("model route group: %w", err)
+	}
+	return nil
+}
+
+// SetInstanceSyncer 设置运行中实例的模型列表推送（应用组装时注入；为 nil 时只在实例启动时生效）。
+func (s *ModelRouteGroupService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
 
 func loadRouteGroup(ctx context.Context, q *sqlc.Queries, tenantID, id string, forUpdate bool) (sqlc.ModelRouteGroup, error) {
 	var g sqlc.ModelRouteGroup
@@ -313,7 +325,7 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 		return nil, err
 	}
 	var out *RouteGroup
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err = s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
 		if err != nil {
 			return err
@@ -377,7 +389,7 @@ func versionConflict(current int64) error {
 
 // Delete 删除路由组及其版本；已发布的路由组要先停用。
 func (s *ModelRouteGroupService) Delete(ctx context.Context, id string) error {
-	return s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
 		if err != nil {
 			return err
@@ -400,7 +412,7 @@ func (s *ModelRouteGroupService) Delete(ctx context.Context, id string) error {
 func (s *ModelRouteGroupService) Publish(ctx context.Context, id string, expectedVersion int64) (*RouteGroup, *RouteRevision, error) {
 	var out *RouteGroup
 	var rev *RouteRevision
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err := s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
 		if err != nil {
 			return err

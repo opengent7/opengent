@@ -2,7 +2,7 @@
 //
 //   - 转发端口（默认 :7443，mTLS）：把入站连接转到沙箱内 T3 Runtime 的 127.0.0.1:3773。gVisor 下宿主侧访问不到
 //     沙箱内回环，入站因此一律经 Runtime Agent；T3 本身只监听回环。
-//   - 控制端口（默认 :7444，mTLS + HTTP）：平台经隧道下发配置（PUT /v1/config）、代签配对凭据（POST /v1/pairing）、
+//   - 控制端口（默认 :7444，mTLS + HTTP）：平台经隧道下发配置（PUT /v1/config）、运行中更新模型网关的模型列表（PUT /v1/models）、代签配对凭据（POST /v1/pairing）、
 //     吊销会话（POST /v1/sessions:revoke）、查询就绪状态（GET /v1/status）、按需启动 code-server（POST /v1/ide，M6 C17）。
 //     签发、启动与写入家目录都委托 og-init。
 //
@@ -83,6 +83,10 @@ type Agent struct {
 	applyMu  sync.Mutex
 	runEnv   map[string]string
 	provider *capsync.CodexProvider
+	// applied 与 appliedFiles 是最近一次启动 T3 的配置（已代换、只含安装成功的 ACP Agent）与展开后的文件，运行中更新模型
+	// 列表（PUT /v1/models）时据此重新展开并判断是否只需改 T3 设置。
+	applied      *ConfigRequest
+	appliedFiles []oginit.File
 
 	// jobs 是快照与恢复任务（M2 S3）。
 	jobs snapshotJobs
@@ -162,6 +166,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /v1/config", a.platformOnly(a.putConfig))
 	mux.HandleFunc("PUT /v1/capabilities", a.platformOnly(a.putCapabilities))
+	mux.HandleFunc("PUT /v1/models", a.platformOnly(a.putModels))
 	mux.HandleFunc("GET /v1/selfcheck", a.platformOnly(a.selfCheck))
 	mux.HandleFunc("POST /v1/pairing", a.platformOnly(a.issuePairing))
 	mux.HandleFunc("POST /v1/sessions:revoke", a.platformOnly(a.revokeSessions))
@@ -346,12 +351,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
 	a.acp.Store(&acpStatuses)
-	if a.cfg.AgentProxy != "" {
-		agentProxyEnv(ex.Env, a.cfg.AgentProxy)
-	}
-	if substituted || a.cfg.AgentProxy != "" {
-		noProxyLoopback(ex.Env)
-	}
+	a.processEnv(ex.Env, substituted)
 	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
 	for _, s := range req.Secrets {
 		secrets = append(secrets, oginit.SecretFile{Name: s.FileName, Content: s.Value})
@@ -378,6 +378,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.runEnv, a.provider = ex.Env, ex.Plan.CodexProvider
+	a.applied, a.appliedFiles = &req, ex.Files
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
 		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins),

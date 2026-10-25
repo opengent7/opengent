@@ -59,7 +59,22 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	}, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	groupID := r.str("id")
+	syncJobs := func() int {
+		t.Helper()
+		var n int
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'capability_sync' AND args->>'tenant_id' = $1`, w.tenantA).Scan(&n)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	jobs := syncJobs()
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+groupID+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h), http.StatusOK, "")
+	// 发布路由组在同一事务中放入租户的运行实例同步（模型列表热更新）。
+	if got := syncJobs(); got != jobs+1 {
+		t.Fatalf("publishing a route group must enqueue one tenant sync: %d -> %d", jobs, got)
+	}
 
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	memberID := mustUserID(t, c, w.memberA)
@@ -99,8 +114,10 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	gateways := func(cfg runtimeagent.ConfigRequest) (gw []string, legacy []string) {
 		t.Helper()
 		defer func() {
-			// T3 的模型网关能力开关（t3code#42）只在有网关条目时注入。
-			if v, ok := cfg.Env[service.EnvModelGateway]; ok != (len(gw) > 0) || (ok && v != "1") {
+			// T3 的模型网关状态：有网关条目时为 1；网关专用模式下没有条目时为 pending；模型供应商模式不注入。
+			v, ok := cfg.Env[service.EnvModelGateway]
+			if len(gw) > 0 && v != "1" || len(gw) == 0 && ok && (!cfg.ModelGatewayOnly || v != service.EnvModelGatewayPending) ||
+				len(gw) == 0 && cfg.ModelGatewayOnly && !ok {
 				t.Fatalf("%s = %q (set %v) with gateway entries %v", service.EnvModelGateway, v, ok, gw)
 			}
 		}()
@@ -153,6 +170,31 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	}
 	if auditCount(t, "useModelGatewayRoutes", inP1.ID, "success") != 1 || auditCount(t, "useModelProviderKeys", inP1.ID, "success") != before {
 		t.Fatal("gateway routes must be audited, provider keys untouched")
+	}
+	// 运行中推送（热更新）的条目与启动配置相同；p2 没有路由组时推送空列表；模型供应商模式不推送。
+	pushed := func(svc *service.ModelProviderService, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) ([]string, bool) {
+		t.Helper()
+		m, ok, err := svc.InstanceGatewayModels(ctx, inst, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, p := range m.ModelProviders {
+			if p.ID != "" || p.APIKey != "" || p.BaseURL != "" || len(p.Models) != 1 || p.Models[0].Slug != "claude-5" {
+				t.Fatalf("pushed entry: %+v", p)
+			}
+			out = append(out, p.Gateway)
+		}
+		return out, ok
+	}
+	if gw, ok := pushed(on, inP1, ready); !ok || !slices.Equal(gw, []string{"anthropic", "responses", "chat"}) {
+		t.Fatalf("p1 pushed models: %v ok=%v", gw, ok)
+	}
+	if gw, ok := pushed(on, inP2, ready); !ok || len(gw) != 0 {
+		t.Fatalf("p2 pushed models: %v ok=%v", gw, ok)
+	}
+	if _, ok := pushed(on, inP1, lifecycle.ConfigOptions{Substitute: true, UserIsolation: true}); ok {
+		t.Fatal("an old runtime without the model gateway must not receive pushed models")
 	}
 	// p2 不在路由组的项目范围内：没有网关条目，也不回退到模型供应商（不解密、不审计 useModelProviderKeys）。
 	before = auditCount(t, "useModelProviderKeys", inP2.ID, "success")
