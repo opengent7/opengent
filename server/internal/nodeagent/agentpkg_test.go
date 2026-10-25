@@ -230,6 +230,20 @@ func TestPackageCachePrepareWaitModes(t *testing.T) {
 	if m := c.Prepare(context.Background(), pkgs, PrepareOptions{}); len(m) != 0 {
 		t.Fatalf("default wait: %+v", m)
 	}
+	// 后台下载仍在往 c.Dir 写入；等它完成再返回，否则 t.TempDir 的清理会与写入竞争（偶发 "directory not empty"）。
+	waitCached(t, c, pkgs)
+}
+
+// waitCached 等待后台下载把制品放进缓存（下一次 never 能挂载）。
+func waitCached(t *testing.T, c *PackageCache, pkgs []*tunnelv1.AgentPackage) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(c.Prepare(context.Background(), pkgs, PrepareOptions{Wait: PackageWaitNever})) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("background download did not finish")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // 第 266 项：复用缓存时重新校验（节点配置，默认关）。目录内容被改动时，默认照常复用；打开后移开并重新下载。
