@@ -240,12 +240,12 @@ type EgressSyncArgs struct{}
 // Kind 实现 river.JobArgs。
 func (EgressSyncArgs) Kind() string { return "egress_sync" }
 
-// InsertOpts 实现 river.JobArgsWithInsertOpts：等待或执行中的任务只保留一个（River 要求唯一性状态包含 running）。
-// 执行期间发生的变更由下一个周期（30 秒内）补发，仍满足 60 秒内生效。
+// InsertOpts 实现 river.JobArgsWithInsertOpts。任务不设唯一性：River 的唯一性必须覆盖 running 状态，执行中（含 Work
+// 返回后、异步完成器写回 completed 之前）放入的任务会被当作重复丢弃，而执行中的任务可能已读过变更提交前的状态，
+// 变更就要等下一个周期（最长 30 秒）才下发，新实例在这段时间里没有出站策略。改为每次变更都放入任务，执行时串行并合并
+// （egressSyncWorker）。
 func (EgressSyncArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
+	return river.InsertOpts{MaxAttempts: 3}
 }
 
 // EgressSyncInterval 是出站策略的周期下发间隔（需求文档 §8.6.7：规则变更 60 秒内生效）。
@@ -385,7 +385,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &snapshotScheduleWorker{c: c})
 	river.AddWorker(ws, &runtimeRolloutWorker{c: c})
 	river.AddWorker(ws, &runtimeVerificationWorker{c: c})
-	river.AddWorker(ws, &egressSyncWorker{c: c})
+	river.AddWorker(ws, &egressSyncWorker{c: c, pool: pool})
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
 	river.AddWorker(ws, &capabilitySyncWorker{c: c})
@@ -657,12 +657,56 @@ func NewInsertOnlyQueue(pool *pgxpool.Pool, logger *slog.Logger) (*Queue, error)
 	return q, err
 }
 
+// egressSyncLockID 是串行化出站同步的 advisory lock（会话级，跨副本只有一个同步在执行；连接断开时随会话释放）。
+const egressSyncLockID = `hashtextextended('opengent.egress_sync', 0)`
+
+// egressSyncLockWait 是另一个出站同步正在执行时本任务的等待间隔（River snooze，不消耗重试次数）。
+const egressSyncLockWait = time.Second
+
 type egressSyncWorker struct {
 	river.WorkerDefaults[EgressSyncArgs]
-	c *Controller
+	c    *Controller
+	pool *pgxpool.Pool
 }
 
-func (w *egressSyncWorker) Work(ctx context.Context, _ *river.Job[EgressSyncArgs]) error {
+// Work 在 advisory lock 下执行一次出站同步。拿到锁后先删除其余等待中的出站同步任务再读取状态：删除时可见的任务，
+// 其放入事务（连同变更）已经提交，本次读取一定包含这些变更；之后提交的变更各自留有任务。并发执行会让较旧的策略后发、
+// 覆盖较新的版本摘要，因此必须串行。
+func (w *egressSyncWorker) Work(ctx context.Context, job *river.Job[EgressSyncArgs]) error {
+	conn, err := w.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire a connection for the egress sync lock: %w", err)
+	}
+	defer conn.Release()
+	var locked bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(`+egressSyncLockID+`)`).Scan(&locked); err != nil {
+		return fmt.Errorf("take the egress sync lock: %w", err)
+	}
+	if !locked {
+		return river.JobSnooze(egressSyncLockWait)
+	}
+	defer func() {
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(uctx, `SELECT pg_advisory_unlock(`+egressSyncLockID+`)`); err != nil {
+			// 解锁失败时关闭连接（不放回连接池），锁随会话释放。
+			_ = conn.Conn().Close(uctx)
+		}
+	}()
+	if w.c.queue != nil && w.c.queue.client != nil {
+		if _, err := w.c.queue.client.JobDeleteMany(ctx, river.NewJobDeleteManyParams().
+			Kinds(job.Kind).States(rivertype.JobStateAvailable, rivertype.JobStateScheduled, rivertype.JobStateRetryable).
+			First(egressSyncCoalesceLimit)); err != nil {
+			return fmt.Errorf("coalesce queued egress syncs: %w", err)
+		}
+	}
+	return w.sync(ctx)
+}
+
+// egressSyncCoalesceLimit 是一次合并删除的等待任务上限；超出的任务照常执行（各自再合并）。
+const egressSyncCoalesceLimit = 1000
+
+func (w *egressSyncWorker) sync(ctx context.Context) error {
 	if w.c.nodeSettings != nil {
 		// 节点设置与出站策略相互独立：下发失败只记日志，不影响出站策略（下一轮重试）。
 		if err := w.c.nodeSettings.SyncNodeSettings(ctx, timeNow()); err != nil && ctx.Err() == nil {

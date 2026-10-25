@@ -1,8 +1,8 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-24（沙箱出站的管理开关（D-084，确认事项 106、117）：出站策略警告保存在实例的 `egress_warning` 上并在重新下发成功时清除；tunnel 方式目标的“重新下发出站规则”与启动时的自动处理；同日Docker 节点作用域 `opengent.scope`：代理只接入同一作用域的实例网络，策略来源或作用域不同的旧代理重建；同日 M7-4：Vercel 的原生策略——按 SNI 的域名放行与优先的 `subnets.deny`，部署开关 `sandbox.vercel_platform_egress`；tunnel 方式下 Vercel 只按域名放行平台地址；同日 M7-6：沙箱平台原生策略 `egress=platform` 的翻译、下发与失败收紧，Runtime Agent 的 `OPENGENT_EGRESS_MODE`）。此前 2026-10-21（M6 A2：Agent 制品预设 agent_packages）
-> 关联代码：server/internal/service/target_egress_reapply.go、server/internal/provider/sandbox/reapply.go、server/internal/provider/sandbox/vercel/、server/internal/egress/、server/internal/service/egress.go、server/internal/domain/egress.go（预设）、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/internal/app/egress_k8s.go、server/internal/operator/egress.go、server/internal/operator/egressblocks.go、server/internal/provider/k8s/render.go、server/internal/egress/tunnel.go、server/internal/runtimeagent/egress.go、server/internal/tunnel/hub.go（`Egress`）、server/cmd/egress/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/store/migrations/20261024040000_sandbox_egress_mode.sql、server/cmd/runtime-agent/main.go、deploy/docker/Dockerfile（target `egress`）、deploy/helm/opengent-operator/templates/egress.yaml
+> 最后核对：2026-10-25（出站同步任务不再去重：执行中放入的同步不会被当作重复丢弃，任务跨副本串行执行并合并等待中的任务）。此前 2026-10-24（沙箱出站的管理开关（D-084，确认事项 106、117）：出站策略警告保存在实例的 `egress_warning` 上并在重新下发成功时清除；tunnel 方式目标的“重新下发出站规则”与启动时的自动处理；同日Docker 节点作用域 `opengent.scope`：代理只接入同一作用域的实例网络，策略来源或作用域不同的旧代理重建；同日 M7-4：Vercel 的原生策略——按 SNI 的域名放行与优先的 `subnets.deny`，部署开关 `sandbox.vercel_platform_egress`；tunnel 方式下 Vercel 只按域名放行平台地址；同日 M7-6：沙箱平台原生策略 `egress=platform` 的翻译、下发与失败收紧，Runtime Agent 的 `OPENGENT_EGRESS_MODE`）。此前 2026-10-21（M6 A2：Agent 制品预设 agent_packages）
+> 关联代码：server/internal/lifecycle/queue.go（出站同步任务）、server/internal/service/target_egress_reapply.go、server/internal/provider/sandbox/reapply.go、server/internal/provider/sandbox/vercel/、server/internal/egress/、server/internal/service/egress.go、server/internal/domain/egress.go（预设）、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/internal/app/egress_k8s.go、server/internal/operator/egress.go、server/internal/operator/egressblocks.go、server/internal/provider/k8s/render.go、server/internal/egress/tunnel.go、server/internal/runtimeagent/egress.go、server/internal/tunnel/hub.go（`Egress`）、server/cmd/egress/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/store/migrations/20261024040000_sandbox_egress_mode.sql、server/cmd/runtime-agent/main.go、deploy/docker/Dockerfile（target `egress`）、deploy/helm/opengent-operator/templates/egress.yaml
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）、D-041 / D-042（路由隔离与故障保护）。
 
@@ -83,6 +83,8 @@
 - 伪造 SNI 无效：代理连接的是 SNI / Host 中域名的真实解析结果，而不是实例想去的地址。
 
 ## 策略文件
+
+控制面的出站同步任务 `egress_sync` 在规则或预设变更、实例放到节点、实例隧道连上时立即放入（与变更同一事务），另每 30 秒周期执行；按版本摘要只向策略有变化的节点发送。任务不去重：River 的唯一性必须包含执行中状态，执行中放入的任务会被丢弃，而执行中的同步可能已读过变更提交前的状态。执行时以 PostgreSQL advisory lock 跨副本串行（并发会让较旧的策略后发），拿到锁后先删除其余等待中的同步任务（它们的事务已提交，本次读取包含其变更）再读取状态；锁被占用的任务 1 秒后再试。
 
 代理按来源地址识别实例。策略文件（`--policy-file`，JSON）由 Node Agent 根据控制面下发的规则写入；代理每 5 秒检查修改时间与大小，变化时校验并原子替换，满足"60 秒内生效、不重启实例"。加载失败时保留原有规则并记录错误日志。
 
