@@ -180,9 +180,13 @@ func loadMcp(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manag
 	if !a.visible(r.Scope, r.ProjectID, r.Status) {
 		return r, errs.NotFound("mcp server")
 	}
+	var denied error
 	if manage {
-		return r, a.canManage(r.Scope, r.ProjectID)
+		if denied = a.canManage(r.Scope, r.ProjectID); denied == nil {
+			return r, nil
+		}
 	}
+	// 不能维护时按读取的可见范围判断：看不到条目的调用者得到 404 而不是 403，与 GET 一致，不泄露条目是否存在。
 	projectModes, err := loadMemberProjectModes(ctx, q, a, "")
 	if err != nil {
 		return r, err
@@ -190,7 +194,7 @@ func loadMcp(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manag
 	if !a.capabilityVisible(mcpEntry(r), r.ID, "", projectModes) {
 		return r, errs.NotFound("mcp server")
 	}
-	return r, nil
+	return r, denied
 }
 
 // GetMcpServer 返回 MCP Server。
