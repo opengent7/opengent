@@ -25,6 +25,7 @@ import (
 // 127.0.0.1:{port}。预览使用独立域名与独立的 host-only Cookie og_pv（绑定实例、端口与登录会话），只有实例所有者
 // 可以访问；受控访问与只读分享不能打开预览。
 const (
+	// PreviewCookie 是绑定实例、端口与平台会话的预览 Cookie。
 	PreviewCookie      = "og_pv"
 	previewSessionPath = "/_og/preview-session"
 )
@@ -123,6 +124,7 @@ func (p *previewProxy) target(host string) (int, string) {
 	return port, id
 }
 
+// ServeHTTP 校验实例所有者与预览端口，再转发到实例内的服务。
 func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	port, id := p.target(r.Host)
 	if id == "" {
@@ -173,7 +175,7 @@ func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id stri
 	if err != nil {
 		return Route{}, err
 	}
-	if time.Until(time.Unix(claims.Expires, 0)) < SessionTTL/2 {
+	if time.Unix(claims.Expires, 0).Sub(p.o.Now()) < SessionTTL/2 {
 		p.setCookie(w, route, port)
 	}
 	return route, nil
@@ -244,7 +246,7 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 	defer cancel()
 	raw, err := p.o.Streams.OpenStream(octx, route.tunnelKey(), route.InstanceID, ForwardPort)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open preview forwarding stream: %w", err)
 	}
 	tc := tls.Client(raw, &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{p.o.ClientCert},
@@ -253,7 +255,7 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 	})
 	if err := tc.HandshakeContext(octx); err != nil {
 		_ = raw.Close()
-		return nil, err
+		return nil, fmt.Errorf("handshake preview forwarding stream: %w", err)
 	}
 	if tc.ConnectionState().NegotiatedProtocol != runtimeagent.PreviewALPN {
 		_ = tc.Close()

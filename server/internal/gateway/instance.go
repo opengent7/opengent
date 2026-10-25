@@ -23,9 +23,12 @@ import (
 
 // 平台层凭据（需求文档 §7.3），转发到实例前一律移除。
 const (
+	// AuthorizationHeader 携带平台访问令牌，转发到实例前必须删除。
 	AuthorizationHeader = "X-OpenGent-Authorization"
-	TicketParam         = "og_ticket"
-	SessionCookie       = "og_gw"
+	// TicketParam 是一次性访问票据的查询参数，转发到实例前必须删除。
+	TicketParam = "og_ticket"
+	// SessionCookie 是绑定实例与平台会话的 host-only Cookie。
+	SessionCookie = "og_gw"
 )
 
 // ForwardPort 是实例内 Runtime Agent 的转发端口（mTLS，转发到回环上的 T3 Runtime）。
@@ -184,6 +187,7 @@ func (p *instanceProxy) instanceID(host string) string {
 	return id
 }
 
+// ServeHTTP 先校验实例访问权限，再转发到已授权实例的 Runtime。
 func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := p.instanceID(r.Host)
 	if id == "" {
@@ -321,7 +325,7 @@ func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id str
 		if err != nil {
 			return Route{}, err
 		}
-		if time.Until(time.Unix(claims.Expires, 0)) < SessionTTL/2 {
+		if time.Unix(claims.Expires, 0).Sub(p.o.Now()) < SessionTTL/2 {
 			p.setSessionCookie(w, route)
 		}
 		return route, nil
@@ -377,9 +381,9 @@ func (p *instanceProxy) setSessionCookie(w http.ResponseWriter, route Route) {
 	})
 }
 
-// safeReturnTo 只接受站内路径，防止开放跳转。
+// safeReturnTo 只接受站内路径，防止开放跳转。浏览器会移除 URL 中的制表符与换行，必须在跳转前拒绝。
 func safeReturnTo(to string) bool {
-	return strings.HasPrefix(to, "/") && !strings.HasPrefix(to, "//") && !strings.ContainsAny(to, "\\\r\n")
+	return strings.HasPrefix(to, "/") && !strings.HasPrefix(to, "//") && !strings.ContainsAny(to, "\\\t\r\n")
 }
 
 // credentialsOf 取出请求中的平台层凭据。
@@ -468,7 +472,7 @@ func stripCookie(h http.Header, name string) {
 	var kept []string
 	for _, c := range cookies {
 		if c.Name != name {
-			kept = append(kept, c.Name+"="+c.Value)
+			kept = append(kept, c.String())
 		}
 	}
 	if len(kept) > 0 {
@@ -487,7 +491,7 @@ func (p *instanceProxy) dial(ctx context.Context, _, _ string) (net.Conn, error)
 	defer cancel()
 	raw, err := p.o.Streams.OpenStream(octx, route.tunnelKey(), route.InstanceID, ForwardPort)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open instance forwarding stream: %w", err)
 	}
 	tc := tls.Client(raw, &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{p.o.ClientCert},
@@ -495,7 +499,7 @@ func (p *instanceProxy) dial(ctx context.Context, _, _ string) (net.Conn, error)
 	})
 	if err := tc.HandshakeContext(octx); err != nil {
 		_ = raw.Close()
-		return nil, err
+		return nil, fmt.Errorf("handshake instance forwarding stream: %w", err)
 	}
 	return tc, nil
 }

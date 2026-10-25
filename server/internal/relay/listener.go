@@ -54,8 +54,11 @@ func (l *Listener) deliver(ctx context.Context, c net.Conn) error {
 // relayAddr 是经中继进来的连接的地址。
 type relayAddr string
 
+// Network 区分进程内中继连接与实际 TCP 连接。
 func (a relayAddr) Network() string { return "opengent-relay" }
-func (a relayAddr) String() string  { return string(a) }
+
+// String 返回用于定位服务或中继连接的逻辑地址。
+func (a relayAddr) String() string { return string(a) }
 
 // relayedConn 是交给 Gateway 服务的一端：RemoteAddr 带上中继名称与中继声明的沙箱地址（不可信，只用于日志）。
 type relayedConn struct {
@@ -63,4 +66,5 @@ type relayedConn struct {
 	remote net.Addr
 }
 
+// RemoteAddr 保留中继声明的来源地址；该地址不可用于鉴权。
 func (c *relayedConn) RemoteAddr() net.Addr { return c.remote }

@@ -92,6 +92,25 @@ func TestCloseIsBoundedWhileWriteIsBlocked(t *testing.T) {
 	_ = c.Close() // 重复关闭是安全的
 }
 
+func TestCloseIsBoundedWhileFinIsBlocked(t *testing.T) {
+	s := newStuck()
+	defer s.cancel()
+	aborted := make(chan struct{})
+	// 服务端的 abort 只通知 RPC 处理函数退出；Close 返回后，gRPC 才取消流。
+	c := NewConn("blocked-fin", s, func() { close(aborted) }, nil)
+	within(t, finTimeout+time.Second, "Close with a blocked fin", func() { _ = c.Close() })
+	select {
+	case <-aborted:
+	default:
+		t.Fatal("Close must abort the stream when fin itself cannot be sent")
+	}
+	s.cancel()
+	within(t, time.Second, "fin sender exit", func() {
+		c.sendSem <- struct{}{}
+		<-c.sendSem
+	})
+}
+
 func TestCloseSendsFinAndDrainsGracefully(t *testing.T) {
 	s := newStuck()
 	s.sends = make(chan *tunnelv1.DataFrame, 4)

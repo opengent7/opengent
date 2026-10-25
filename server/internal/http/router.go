@@ -97,7 +97,8 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 		next := gen.StrictHandlerFunc(func(c *gin.Context, _ any) (_ any, err error) {
 			defer func() {
 				if recovered := recover(); recovered != nil {
-					logger.ErrorContext(c.Request.Context(), "panic recovered", "panic", recovered, "stack", string(debug.Stack()))
+					// panic 的值可能含凭据或请求正文，只记录类型与调用栈用于定位。
+					logger.ErrorContext(c.Request.Context(), "panic recovered", "panic_type", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))
 					err = errs.New(errs.CodeInternal, "internal error")
 				}
 			}()
@@ -211,7 +212,7 @@ func recovery(logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *
 	return func(c *gin.Context) {
 		defer func() {
 			if p := recover(); p != nil {
-				logger.ErrorContext(c.Request.Context(), "panic recovered", "panic", p)
+				logger.ErrorContext(c.Request.Context(), "panic recovered", "panic_type", fmt.Sprintf("%T", p))
 				writeError(c, logger, errs.New(errs.CodeInternal, "internal error"))
 			}
 		}()
@@ -219,8 +220,8 @@ func recovery(logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *
 	}
 }
 
-// limitBody 限制请求体大小：声明的 Content-Length 超限时直接拒绝，其余情况在读取时截断（解码失败时映射为 413）。
-// limitBody 限制请求体大小：默认 limit，契约中声明了 x-max-body-bytes 的接口使用自己的上限（按匹配的路由查找）。
+// limitBody 按匹配路由应用契约声明的 x-max-body-bytes，未声明时使用默认上限。
+// Content-Length 超限时直接拒绝，其余情况在读取时截断并将解码错误映射为 413。
 func limitBody(def int64, perRoute map[string]int64, logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *errs.Error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		limit := def

@@ -18,9 +18,12 @@ import (
 
 // 支持的协议。
 const (
-	Feishu   = "feishu"
+	// Feishu 标识飞书 OAuth 登录协议。
+	Feishu = "feishu"
+	// DingTalk 标识钉钉 OAuth 登录协议。
 	DingTalk = "dingtalk"
-	WeCom    = "wecom"
+	// WeCom 标识企业微信 OAuth 登录协议。
+	WeCom = "wecom"
 )
 
 // ErrNoEmail 表示身份提供方没有返回用户的邮箱（应用缺少邮箱权限或用户未设置邮箱）。
@@ -106,6 +109,16 @@ const maxResponse = 1 << 20
 
 type httpClient struct{ client *http.Client }
 
+// redactedCause 保留错误判定能力，但禁止底层错误原文进入日志。
+// HTTP 重定向错误与 JSON 数字溢出错误都可能包含上游返回的凭据。
+type redactedCause struct{ cause error }
+
+// Error 只暴露错误类型，不调用底层错误的 Error 方法。
+func (e redactedCause) Error() string { return fmt.Sprintf("details omitted (%T)", e.cause) }
+
+// Unwrap 保留 errors.Is / As 对取消、超时和解码失败的判定能力。
+func (e redactedCause) Unwrap() error { return e.cause }
+
 // do 发送请求并把 JSON 响应解码到 out。HTTP 状态非 2xx 时返回错误（不包含响应原文，避免泄露令牌）。
 func (h httpClient) do(ctx context.Context, method, u string, header http.Header, body, out any) error {
 	var rd io.Reader
@@ -118,7 +131,7 @@ func (h httpClient) do(ctx context.Context, method, u string, header http.Header
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return err
+		return fmt.Errorf("create identity provider request: %w", redactedCause{cause: err})
 	}
 	for k, v := range header {
 		req.Header[k] = v
@@ -129,24 +142,21 @@ func (h httpClient) do(ctx context.Context, method, u string, header http.Header
 	req.Header.Set("Accept", "application/json")
 	resp, err := h.client.Do(req)
 	if err != nil {
-		// *url.Error 的文本带完整地址，其中可能有企业微信的 corpsecret 或 access_token（http.Client 只去掉 userinfo 中的密码）：
-		// 只保留底层原因，地址用 redact 后的。
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return fmt.Errorf("%s %s: %w", method, redact(u), err)
+		return fmt.Errorf("%s %s: request failed: %w", method, redact(u), redactedCause{cause: err})
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
-		return err
+		return fmt.Errorf("%s %s: read response: %w", method, redact(u), redactedCause{cause: err})
+	}
+	if len(data) > maxResponse {
+		return fmt.Errorf("%s %s: response exceeds %d bytes", method, redact(u), maxResponse)
 	}
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("%s %s: HTTP %d", method, redact(u), resp.StatusCode)
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("%s %s: decode response: %w", method, redact(u), err)
+		return fmt.Errorf("%s %s: decode response: %w", method, redact(u), redactedCause{cause: err})
 	}
 	return nil
 }

@@ -2,7 +2,6 @@ package idp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,8 +15,10 @@ type feishu struct {
 	ep  Endpoints
 }
 
+// AuthEndpoint 返回飞书授权页地址，供连接测试展示。
 func (f *feishu) AuthEndpoint() string { return f.ep.FeishuAccounts + "/open-apis/authen/v1/authorize" }
 
+// AuthURL 构造携带 PKCE S256 挑战的飞书登录地址。
 func (f *feishu) AuthURL(state, challenge string) string {
 	return withQuery(f.AuthEndpoint(), url.Values{
 		"client_id": {f.cfg.ClientID}, "redirect_uri": {f.cfg.RedirectURL}, "response_type": {"code"}, "state": {state},
@@ -25,6 +26,7 @@ func (f *feishu) AuthURL(state, challenge string) string {
 	})
 }
 
+// Exchange 用授权码和 PKCE verifier 换取身份，优先采用企业邮箱。
 func (f *feishu) Exchange(ctx context.Context, code, verifier string) (Identity, error) {
 	var tok struct {
 		Code        int    `json:"code"`
@@ -38,7 +40,8 @@ func (f *feishu) Exchange(ctx context.Context, code, verifier string) (Identity,
 		return Identity{}, err
 	}
 	if tok.Code != 0 || tok.AccessToken == "" {
-		return Identity{}, fmt.Errorf("feishu token: code %d %s", tok.Code, tok.Error)
+		// 上游错误文本可能回显授权码或密钥；错误会写入 SSO 日志，只保留错误码。
+		return Identity{}, fmt.Errorf("feishu token: code %d", tok.Code)
 	}
 	var info struct {
 		Code int    `json:"code"`
@@ -56,7 +59,7 @@ func (f *feishu) Exchange(ctx context.Context, code, verifier string) (Identity,
 		return Identity{}, err
 	}
 	if info.Code != 0 || info.Data.OpenID == "" {
-		return Identity{}, fmt.Errorf("feishu user_info: code %d %s", info.Code, info.Msg)
+		return Identity{}, fmt.Errorf("feishu user_info: code %d", info.Code)
 	}
 	id := Identity{
 		Subject: info.Data.OpenID, Name: info.Data.Name, OrgID: info.Data.TenantKey,
@@ -68,6 +71,7 @@ func (f *feishu) Exchange(ctx context.Context, code, verifier string) (Identity,
 	return id, nil
 }
 
+// CheckCredentials 验证应用凭据，仅返回不含上游错误原文的失败原因。
 func (f *feishu) CheckCredentials(ctx context.Context) error {
 	var out struct {
 		Code int    `json:"code"`
@@ -78,7 +82,7 @@ func (f *feishu) CheckCredentials(ctx context.Context) error {
 		return err
 	}
 	if out.Code != 0 {
-		return errors.New("feishu rejected the app credentials: " + out.Msg)
+		return fmt.Errorf("feishu rejected the app credentials: code %d", out.Code)
 	}
 	return nil
 }

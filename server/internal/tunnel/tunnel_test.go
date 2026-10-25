@@ -230,6 +230,26 @@ func TestEnrollment(t *testing.T) {
 	}
 }
 
+func TestEnrollmentRejectsInvalidCSRSignatureBeforeRedeemingToken(t *testing.T) {
+	p := startPlatform(t)
+	_, csr, err := pki.NewKeyAndCSR("node-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// DER 仍可解析，但最后的签名字节已损坏。
+	csr[len(csr)-1] ^= 1
+	s := &EnrollmentServer{CA: p.ca, Redeemer: p.redeemer, CertTTL: time.Hour, Logger: quiet}
+	_, err = s.Register(context.Background(), &tunnelv1.RegisterRequest{
+		Token: "good-token", CsrDer: csr, Node: &tunnelv1.NodeInfo{Hostname: "node-1"},
+	})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("invalid CSR signature: %v", err)
+	}
+	if _, err := p.enroll("good-token"); err != nil {
+		t.Fatalf("invalid CSR must not consume the registration token: %v", err)
+	}
+}
+
 func TestControlChannel(t *testing.T) {
 	p := startPlatform(t)
 	e, err := p.enroll("good-token")

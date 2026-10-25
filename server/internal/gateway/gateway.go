@@ -363,13 +363,15 @@ type statusRecorder struct {
 	bytes  int64
 }
 
+// WriteHeader 记录最终状态；临时 1xx 响应不替代后续的最终响应。
 func (s *statusRecorder) WriteHeader(code int) {
-	if s.status == 0 {
+	if s.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.status = code
 	}
 	s.ResponseWriter.WriteHeader(code)
 }
 
+// Write 累计实际写出的字节数，并记录隐式的 200 响应。
 func (s *statusRecorder) Write(b []byte) (int, error) {
 	if s.status == 0 {
 		s.status = http.StatusOK
@@ -379,23 +381,33 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// Unwrap 让 ResponseController 访问底层连接能力。
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
+// Flush 透传流式刷新，并记录刷新时隐式提交的 200 响应。
 func (s *statusRecorder) Flush() {
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		if s.status == 0 {
+			s.status = http.StatusOK
+		}
 		f.Flush()
 	}
 }
 
+// Hijack 透传 WebSocket 连接接管，只有接管成功才记录升级状态。
 func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	hj, ok := s.ResponseWriter.(http.Hijacker)
 	if !ok {
 		return nil, nil, fmt.Errorf("hijack is not supported")
 	}
+	conn, rw, err := hj.Hijack()
+	if err != nil {
+		return nil, nil, fmt.Errorf("hijack response connection: %w", err)
+	}
 	if s.status == 0 {
 		s.status = http.StatusSwitchingProtocols
 	}
-	return hj.Hijack()
+	return conn, rw, nil
 }
 
 // accessLog 记录结构化访问日志（需求文档 §7.6）：不记录查询串（可能含 og_ticket 等凭据）。
@@ -404,6 +416,9 @@ func accessLog(logger *slog.Logger, next http.Handler) http.Handler {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
 		next.ServeHTTP(rec, r)
+		if rec.status == 0 {
+			rec.status = http.StatusOK
+		}
 		logger.InfoContext(r.Context(), "access",
 			"host", r.Host, "method", r.Method, "path", r.URL.Path, "status", rec.status,
 			"bytes", rec.bytes, "duration_ms", time.Since(start).Milliseconds(), "remote", r.RemoteAddr)

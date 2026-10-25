@@ -59,6 +59,37 @@ func TestHasherRejectsMalformed(t *testing.T) {
 	}
 }
 
+func TestHasherRejectsZeroCostParameters(t *testing.T) {
+	for _, params := range []string{"m=1024,t=0,p=1", "m=1024,t=1,p=0"} {
+		t.Run(params, func(t *testing.T) {
+			h, err := NewHasher(testParams)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded := "$argon2id$v=19$" + params + "$c2FsdA$aGFzaA"
+			if ok, err := h.Verify("password", encoded); ok || !errors.Is(err, errMalformedHash) {
+				t.Fatalf("malformed hash: ok=%v err=%v", ok, err)
+			}
+		})
+	}
+}
+
+func TestHasherRejectsInvalidParameters(t *testing.T) {
+	for _, field := range []string{"time", "threads"} {
+		t.Run(field, func(t *testing.T) {
+			params := testParams
+			if field == "time" {
+				params.Time = 0
+			} else {
+				params.Threads = 0
+			}
+			if _, err := NewHasher(params); err == nil {
+				t.Fatal("invalid parameters must return an error")
+			}
+		})
+	}
+}
+
 func newSigner(t *testing.T, c *clocktest.Fake) *TokenSigner {
 	t.Helper()
 	seed, err := GenerateSeed()

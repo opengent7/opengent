@@ -6,8 +6,8 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -34,8 +34,11 @@ var errIdempotentReplayedFailure = errors.New("replayed cached failure response"
 
 // IdempotencyStore 持久化通用写接口的预约与加密响应。
 type IdempotencyStore interface {
+	// Reserve 预约写请求；匹配的已完成请求返回缓存响应。
 	Reserve(ctx context.Context, tenantID, userID, key, fingerprint string) (*service.CachedHTTPResponse, error)
+	// Complete 保存预约请求的加密响应，完成后才可向客户端发送。
 	Complete(ctx context.Context, tenantID, userID, key, fingerprint string, response service.CachedHTTPResponse) error
+	// RecordReplay 为缓存命中记录独立审计，使重放请求也可追溯。
 	RecordReplay(ctx context.Context, tenantID, userID string, entry audit.Entry) error
 }
 
@@ -173,7 +176,7 @@ func requestFingerprint(key []byte, r *http.Request, body []byte) string {
 	h := hmac.New(sha256.New, key)
 	_, _ = io.WriteString(h, r.Method+"\n"+r.URL.EscapedPath()+"\n"+r.URL.RawQuery+"\n")
 	_, _ = h.Write(body)
-	return fmt.Sprintf("%x", h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func responseHeaders(header http.Header) http.Header {
@@ -222,6 +225,7 @@ func newBufferedResponseWriter(w gin.ResponseWriter) *bufferedResponseWriter {
 	return &bufferedResponseWriter{ResponseWriter: w, status: http.StatusOK}
 }
 
+// WriteHeader 保留首个状态码，直到幂等响应持久化成功才发送给客户端。
 func (w *bufferedResponseWriter) WriteHeader(code int) {
 	if w.wroteHeader {
 		return
@@ -229,8 +233,10 @@ func (w *bufferedResponseWriter) WriteHeader(code int) {
 	w.status, w.wroteHeader = code, true
 }
 
+// WriteHeaderNow 在缓冲区确认状态，不提交底层响应。
 func (w *bufferedResponseWriter) WriteHeaderNow() { w.WriteHeader(w.status) }
 
+// Write 缓冲正文，让保存幂等响应失败时仍能返回错误。
 func (w *bufferedResponseWriter) Write(p []byte) (int, error) {
 	w.WriteHeaderNow()
 	n, err := w.body.Write(p)
@@ -238,15 +244,28 @@ func (w *bufferedResponseWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// WriteString 与 Write 共用缓冲逻辑，避免字符串响应提前发送。
 func (w *bufferedResponseWriter) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
-func (w *bufferedResponseWriter) Status() int                       { return w.status }
-func (w *bufferedResponseWriter) Size() int                         { return w.size }
-func (w *bufferedResponseWriter) Written() bool                     { return w.wroteHeader }
-func (w *bufferedResponseWriter) Flush()                            { w.WriteHeaderNow() }
-func (w *bufferedResponseWriter) CloseNotify() <-chan bool          { return w.ResponseWriter.CloseNotify() }
 
+// Status 返回将用于缓存的状态码，默认为 200。
+func (w *bufferedResponseWriter) Status() int { return w.status }
+
+// Size 返回缓冲的正文长度，用于 Gin 的响应统计。
+func (w *bufferedResponseWriter) Size() int { return w.size }
+
+// Written 报告缓冲响应是否已确认状态码。
+func (w *bufferedResponseWriter) Written() bool { return w.wroteHeader }
+
+// Flush 只确认缓冲状态，避免绕过幂等响应的持久化。
+func (w *bufferedResponseWriter) Flush() { w.WriteHeaderNow() }
+
+// CloseNotify 保留底层连接的断开通知。
+func (w *bufferedResponseWriter) CloseNotify() <-chan bool { return w.ResponseWriter.CloseNotify() }
+
+// Pusher 保留底层响应对 HTTP/2 推送的支持。
 func (w *bufferedResponseWriter) Pusher() http.Pusher { return w.ResponseWriter.Pusher() }
 
+// Hijack 拒绝接管连接，因为原始连接写入无法参与幂等缓存。
 func (w *bufferedResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return nil, nil, errors.New("hijacking is unavailable for idempotent writes")
 }

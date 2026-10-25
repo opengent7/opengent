@@ -30,13 +30,16 @@ type wecomStatus struct {
 
 func (s wecomStatus) err(api string) error {
 	if s.ErrCode != 0 {
-		return fmt.Errorf("wecom %s: errcode %d %s", api, s.ErrCode, s.ErrMsg)
+		// errmsg 可能回显凭据，不能进入会记录到日志的错误链。
+		return fmt.Errorf("wecom %s: errcode %d", api, s.ErrCode)
 	}
 	return nil
 }
 
+// AuthEndpoint 返回企业微信扫码授权页地址，供连接测试展示。
 func (w *wecom) AuthEndpoint() string { return w.ep.WeComLogin + "/wwlogin/sso/login" }
 
+// AuthURL 构造企业微信扫码登录地址；该协议不支持 PKCE。
 func (w *wecom) AuthURL(state, _ string) string {
 	return withQuery(w.AuthEndpoint(), url.Values{
 		"login_type": {"CorpApp"}, "appid": {w.cfg.ClientID}, "agentid": {w.cfg.AgentID},
@@ -91,6 +94,7 @@ func (w *wecom) token(ctx context.Context) (string, error) {
 	return out.AccessToken, nil
 }
 
+// Exchange 兑换企业成员身份，邮箱缺失时尝试已授权的 user_ticket。
 func (w *wecom) Exchange(ctx context.Context, code, _ string) (Identity, error) {
 	token, err := w.token(ctx)
 	if err != nil {
@@ -151,6 +155,7 @@ func (w *wecom) Exchange(ctx context.Context, code, _ string) (Identity, error) 
 	return id, nil
 }
 
+// CheckCredentials 验证应用凭据，不向调用方返回取得的应用令牌。
 func (w *wecom) CheckCredentials(ctx context.Context) error {
 	_, err := w.token(ctx)
 	return err

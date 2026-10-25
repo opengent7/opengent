@@ -52,7 +52,9 @@ type Dialer func(ctx context.Context, instanceID string, port uint32) (net.Conn,
 
 // CertStore 保存节点当前的客户端证书；证书轮换后由实现方持久化。
 type CertStore interface {
+	// Certificate 返回后续 TLS 握手使用的当前客户端证书。
 	Certificate() (*tls.Certificate, error)
+	// Replace 保存续期证书，成功后新会话必须使用该身份。
 	Replace(cert tls.Certificate) error
 }
 

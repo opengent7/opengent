@@ -93,7 +93,7 @@ func TestClientHelloChecks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := info.check(testServerName, tc.requireH2); !errors.Is(got, tc.want) && got != tc.want {
+			if got := info.check(testServerName, tc.requireH2); !errors.Is(got, tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})

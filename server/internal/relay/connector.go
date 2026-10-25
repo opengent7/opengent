@@ -121,7 +121,7 @@ type ConnectorConfig struct {
 	Clock      clock.Clock
 	// Backoff 是会话断开后的重连退避，默认 1 秒起、上限 30 秒。
 	Backoff stream.Backoff
-	// DrainGrace 是退出时发出 Drain 之后等待已有数据流结束的上限，默认 5 秒。
+	// DrainGrace 是退出时发送 Drain 并等待已有数据流结束的总上限，默认 5 秒。
 	DrainGrace time.Duration
 	// NoSessionAlert 是连续没有任何会话多久后记一条 Error 日志，默认 5 分钟。
 	NoSessionAlert time.Duration
@@ -227,7 +227,10 @@ func (c *Connector) Run(ctx context.Context) {
 	c.cfg.Logger.InfoContext(ctx, "relay connector started", "peers", len(c.cfg.Peers),
 		"connections_per_peer", c.cfg.ConnectionsPerPeer, "max_streams", c.cfg.MaxStreams)
 	<-ctx.Done()
+	// 排空上限也必须覆盖 Drain 的发送：流控或发送锁阻塞时，取消会话才能解除等待。
+	drainTimer := time.AfterFunc(c.cfg.DrainGrace, cancel)
 	c.drain(streamCtx)
+	drainTimer.Stop()
 	cancel()
 	wg.Wait()
 	c.cfg.Logger.Info("relay connector stopped")

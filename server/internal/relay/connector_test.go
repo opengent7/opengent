@@ -252,6 +252,44 @@ type ctlSink struct{}
 
 func (ctlSink) HandleControl(context.Context, *tunnelv1.ControlMessage) {}
 
+func TestConnectorDrainCancelsBlockedControlSend(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	c, err := NewConnector(ConnectorConfig{
+		CA: h.ca, Peers: []Peer{h.peer()}, ConnectionsPerPeer: 1,
+		DrainGrace: 100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { c.Run(ctx); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("connector did not stop")
+		}
+	})
+	waitFor(t, func() bool { return c.Sessions() == 1 })
+	c.mu.Lock()
+	var sess *connectorSession
+	for s := range c.sessions {
+		sess = s
+	}
+	c.mu.Unlock()
+	// 模拟另一条控制消息持有发送锁并阻塞在流控上，Drain 也会排队。
+	sess.sendMu.Lock()
+	defer sess.sendMu.Unlock()
+	cancel()
+	select {
+	case <-sess.ctrl.Context().Done():
+	case <-time.After(time.Second):
+		t.Fatal("drain deadline did not cancel the blocked control stream")
+	}
+}
+
 // TestConnectorEndToEnd：真实中继 + 真实连接器 + 真实 Hub / 注册服务 / 代换端点。沙箱经中继三个端口完成注册、建立
 // 实例隧道（平台经 Hub 打开到实例端口的数据流）与一次 SSE 模型请求；中继两侧都只有 TLS 记录。
 func TestConnectorEndToEnd(t *testing.T) {

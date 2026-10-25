@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -43,7 +44,7 @@ func NewAssertionSigner(seed []byte, issuer string, c clock.Clock) (*AssertionSi
 	}
 	derived, err := hkdf.Key(sha256.New, seed, nil, "opengent connect assertion v1", ed25519.SeedSize)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("derive assertion key: %w", err)
 	}
 	issuer = strings.TrimRight(strings.TrimSpace(issuer), "/")
 	if issuer == "" {
@@ -87,7 +88,7 @@ func (s *AssertionSigner) SignConnect(audience, subject string, scopes []string,
 	tok.Header["typ"] = ConnectAssertionType
 	signed, err := tok.SignedString(s.key)
 	if err != nil {
-		return ConnectAssertion{}, err
+		return ConnectAssertion{}, fmt.Errorf("sign connect assertion: %w", err)
 	}
 	return ConnectAssertion{Token: signed, ID: jti, ExpiresAt: exp}, nil
 }
@@ -105,7 +106,7 @@ func (s *AssertionSigner) SignMCP(audience, subject, access, label string) (Conn
 	tok.Header["typ"] = MCPAssertionType
 	signed, err := tok.SignedString(s.key)
 	if err != nil {
-		return ConnectAssertion{}, err
+		return ConnectAssertion{}, fmt.Errorf("sign mcp assertion: %w", err)
 	}
 	return ConnectAssertion{Token: signed, ID: jti, ExpiresAt: exp}, nil
 }

@@ -647,6 +647,7 @@ type meteredConn struct {
 
 func (m *meteredConn) touch() { m.last.Store(time.Now().UnixNano()) }
 
+// Read 将沙箱上行字节计入指标，并刷新双向空闲计时。
 func (m *meteredConn) Read(p []byte) (int, error) {
 	n, err := m.Conn.Read(p)
 	if n > 0 {
@@ -657,6 +658,7 @@ func (m *meteredConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Write 仅统计实际写入沙箱的下行字节。
 func (m *meteredConn) Write(p []byte) (int, error) {
 	n, err := m.Conn.Write(p)
 	if n > 0 {

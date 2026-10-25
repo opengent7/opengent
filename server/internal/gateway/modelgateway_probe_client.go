@@ -104,11 +104,11 @@ func (c *ConnectionTestClient) post(ctx context.Context, path string, in Managem
 	defer cancel()
 	body, err := json.Marshal(in)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode gateway internal request: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return fmt.Errorf("create gateway internal request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)

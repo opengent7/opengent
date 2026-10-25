@@ -5,18 +5,82 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
+	"net/url"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
+
+type closingNodeControl struct {
+	NodeControl
+	conn net.Conn
+}
+
+func (n closingNodeControl) OpenStream(context.Context, string, string, uint32) (net.Conn, error) {
+	return n.conn, nil
+}
+
+type waitingDialStream struct {
+	grpc.ServerStream
+	ctx      context.Context
+	first    bool
+	recvDone chan struct{}
+}
+
+func (s *waitingDialStream) Context() context.Context     { return s.ctx }
+func (*waitingDialStream) Send(*tunnelv1.DataFrame) error { return nil }
+func (s *waitingDialStream) Recv() (*tunnelv1.DialFrame, error) {
+	if !s.first {
+		s.first = true
+		return &tunnelv1.DialFrame{Payload: &tunnelv1.DialFrame_Target{Target: &tunnelv1.DialTarget{
+			NodeId: "nod_test", InstanceId: "ins_test", Port: 7443,
+		}}}, nil
+	}
+	defer close(s.recvDone)
+	<-s.ctx.Done()
+	return nil, s.ctx.Err()
+}
+
+func TestControlDialReturnsAfterUpstreamCloses(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx = peer.NewContext(ctx, &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
+		VerifiedChains: [][]*x509.Certificate{{{URIs: []*url.URL{{Scheme: "opengent", Host: "platform", Path: "/server"}}}}},
+	}}})
+	upstream, remote := net.Pipe()
+	defer func() { _ = upstream.Close() }()
+	_ = remote.Close()
+	s := &waitingDialStream{ctx: ctx, recvDone: make(chan struct{})}
+	server := &ControlServer{Nodes: closingNodeControl{conn: upstream}, Logger: quiet}
+	done := make(chan error, 1)
+	go func() { done <- server.Dial(s) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Dial waited for gRPC Recv even though its handler must return to cancel Recv")
+	}
+	// 与 gRPC 一致：处理函数返回后取消服务端流，两个复制方向都必须退出。
+	cancel()
+	select {
+	case <-s.recvDone:
+	case <-time.After(time.Second):
+		t.Fatal("Dial receiver did not exit after RPC cancellation")
+	}
+}
 
 // serveControl 启动 NodeControlService（与 Gateway 中相同：要求平台 CA 签发的客户端证书）。
 func (p *platform) serveControl() string {
