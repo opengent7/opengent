@@ -402,7 +402,7 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		DedicatedAttestedAt: utcPtr(p.DedicatedAttestedAt), DedicatedAttestedBy: optStr(p.DedicatedAttestedBy.String),
 		ReconcileQuotaPerUnit: &p.ReconcileQuotaPerUnit, ReconcileScope: enumPtr(gen.ModelGatewayProviderReconcileScope(p.ReconcileScope)),
 		RotationDeleteOriginalKey: &p.RotationDeleteOriginalKey,
-		SingleUpstreamAccount: &p.SingleUpstreamAccount,
+		SingleUpstreamAccount:     &p.SingleUpstreamAccount,
 	}
 }
 

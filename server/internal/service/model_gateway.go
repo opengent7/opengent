@@ -667,7 +667,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				"effort_rounding": p.EffortRounding, "management_scope": mscope, "dedicated_attested": dedicated,
 				"reconcile_quota_per_unit": opts.ReconcileQuotaPerUnit, "reconcile_scope": opts.ReconcileScope,
 				"rotation_delete_original_key": opts.RotationDeleteOriginalKey,
-				"single_upstream_account": p.SingleUpstreamAccount,
+				"single_upstream_account":      p.SingleUpstreamAccount,
 			},
 		}); err != nil {
 			return err
