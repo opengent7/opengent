@@ -21,6 +21,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
 	"github.com/opengent7/opengent/server/internal/pki"
@@ -43,6 +44,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/provider/instancetunnel"
+	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/provider/node"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/daytona"
@@ -455,6 +457,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点；M2 U6 起）。
 	lc.Sandboxes.Lookup = targets.SandboxTarget
+	lc.NodeProvider.Client = func(ctx context.Context, tenantID, targetID string) (client.Client, error) {
+		if !lc.TargetTypes.kubernetes(ctx, tenantID, targetID) {
+			return nil, nil
+		}
+		return targets.K8sAPIClient(ctx, tenantID, targetID)
+	}
 	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点）：OpenSandbox（M2 U6）。实例只能访问
 	// Gateway 的注册服务、Tunnel Hub 与凭据代换端点。
 	var allow []string
@@ -694,6 +702,10 @@ type Lifecycle struct {
 	Nodes tunnel.NodeControl
 	// Sandboxes 是沙箱平台目标的 API 型 Provider（M2 U5）；驱动通过一致性测试后注册到 Drivers。
 	Sandboxes *sandbox.Router
+	// NodeProvider 是节点型目标的 Provider（模式 B 的 K8s 集群由控制面写入引导 Secret，Client 在目标服务组装后设置）。
+	NodeProvider *k8s.APIBootstrap
+	// TargetTypes 缓存目标类型。
+	TargetTypes *targetTypes
 }
 
 // buildLifecycle 组装生命周期控制器。控制面以平台组件证书访问 Gateway 的 NodeControlService 与实例内的
@@ -736,7 +748,9 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 		// 与控制器等待启动的上限一致：首次在 E2B 目标上启动某个 Runtime 版本时要先构建模板（接入时已预先构建默认版本）。
 		Timeout: cfg.Lifecycle.EnsureTimeout,
 	}
-	nodes := node.New(opts.Nodes)
+	// 节点型目标：模式 B（API 直连）的 K8s 集群由控制面先写入引导 Secret，再下发不带引导变量的 Ensure（待确认第 199 项）；
+	// Client 在目标服务组装后设置，其他目标原样转发。
+	nodes := &k8s.APIBootstrap{NodeProvider: node.New(opts.Nodes)}
 	types := &targetTypes{db: db, types: map[string]string{}}
 	opts.ProviderFor = func(ctx context.Context, inst sqlc.AgentInstance) lifecycle.Provider {
 		if inst.NodeID.Valid || !inst.TargetID.Valid || !types.sandbox(ctx, inst.TenantID, inst.TargetID.String) {
@@ -756,7 +770,7 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 	if err != nil {
 		return nil, err
 	}
-	return &Lifecycle{Controller: c, Queue: q, Runner: runner, Nodes: opts.Nodes, Sandboxes: router}, nil
+	return &Lifecycle{Controller: c, Queue: q, Runner: runner, Nodes: opts.Nodes, Sandboxes: router, NodeProvider: nodes, TargetTypes: types}, nil
 }
 
 // targetTypes 缓存目标类型（创建后不变）：ProviderFor 据此把没有节点的沙箱目标交给 API 型 Provider。
@@ -767,6 +781,15 @@ type targetTypes struct {
 }
 
 func (t *targetTypes) sandbox(ctx context.Context, tenantID, targetID string) bool {
+	return t.typeOf(ctx, tenantID, targetID) == "sandbox"
+}
+
+func (t *targetTypes) kubernetes(ctx context.Context, tenantID, targetID string) bool {
+	return t.typeOf(ctx, tenantID, targetID) == "kubernetes"
+}
+
+// typeOf 返回目标类型（目标类型创建后不变，缓存在进程内）；读取失败时返回空串。
+func (t *targetTypes) typeOf(ctx context.Context, tenantID, targetID string) string {
 	t.mu.Lock()
 	typ, ok := t.types[targetID]
 	t.mu.Unlock()
@@ -777,13 +800,13 @@ func (t *targetTypes) sandbox(ctx context.Context, tenantID, targetID string) bo
 			return err
 		})
 		if err != nil {
-			return false
+			return ""
 		}
 		t.mu.Lock()
 		t.types[targetID] = typ
 		t.mu.Unlock()
 	}
-	return typ == "sandbox"
+	return typ
 }
 
 // offlineNodes 在没有配置节点通道时使用：所有节点都不可达。

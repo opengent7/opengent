@@ -175,12 +175,15 @@ func TestKubernetesAPIMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 与生产相同的组装：控制面以平台账号写入引导 Secret，隧道组件（受限账号，不能写入它）只写 AgentInstance。
 	harness := &k8sHarness{
-		p: node.New(lp.hub), kube: admin, kubeContext: kubeContext, cert: cert, image: image,
-		tenantID: w.tenantA, projectID: w.p1, nodeID: nodeID,
+		p:    &k8s.APIBootstrap{NodeProvider: node.New(lp.hub), Client: lp.built.Targets.K8sAPIClient},
+		kube: admin, kubeContext: kubeContext, cert: cert, image: image,
+		tenantID: w.tenantA, projectID: w.p1, nodeID: nodeID, targetID: target,
 		caPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: lp.built.CA.Certificate().Raw})),
 	}
 	providertest.Run(t, harness)
+	testBootstrapOnlyInSecret(t, harness, adminCfg)
 	testAPIModeCustomImage(t, harness, admin, restricted(tunnelToken), goarchOfDocker(t, cli))
 	testAPIModeOutdatedManifest(t, admin, restricted, platformToken, tunnelToken, c, w, h, target)
 	if out, err := exec.Command("kubectl", "--context", kubeContext, "apply", "-f", manifest).CombinedOutput(); err != nil { //nolint:gosec // test-owned file

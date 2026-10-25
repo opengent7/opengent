@@ -85,17 +85,32 @@ func ulidOf(id, prefix string) (string, error) {
 	return u, nil
 }
 
-// Instance 是一个实例的全部 K8s 资源（命名空间级资源见 RenderNamespace）。
+// BootstrapSecretName 返回实例引导 Secret 的名称 ins-<ULID>-bootstrap。
+func BootstrapSecretName(instanceID string) (string, error) {
+	name, err := InstanceName(instanceID)
+	if err != nil {
+		return "", err
+	}
+	return name + "-bootstrap", nil
+}
+
+// Instance 是调和器为一个实例渲染的 K8s 资源（命名空间级资源见 RenderNamespace）。引导 Secret 不在其中：它由写入期望状态的
+// 一方在写入 AgentInstance 之前写入（RenderBootstrapSecret），调和器只引用它。
 type Instance struct {
-	Secret        *corev1.Secret
-	PVC           *corev1.PersistentVolumeClaim
-	Service       *corev1.Service
-	NetworkPolicy *networkingv1.NetworkPolicy
-	StatefulSet   *appsv1.StatefulSet
+	// BootstrapSecret 是 Pod 以 envFrom 引用的引导 Secret 的名称。
+	BootstrapSecret string
+	PVC             *corev1.PersistentVolumeClaim
+	Service         *corev1.Service
+	NetworkPolicy   *networkingv1.NetworkPolicy
+	StatefulSet     *appsv1.StatefulSet
 }
 
 // RenderInstance 把 AgentInstance 渲染为实例资源。资源位于 AgentInstance 的命名空间，名称与它相同。
 func RenderInstance(ai *v1alpha1.AgentInstance) (*Instance, error) {
+	secretName, err := bootstrapSecretRef(ai.Spec)
+	if err != nil {
+		return nil, err
+	}
 	name, err := InstanceName(ai.Spec.InstanceID)
 	if err != nil {
 		return nil, err
@@ -116,13 +131,6 @@ func RenderInstance(ai *v1alpha1.AgentInstance) (*Instance, error) {
 	replicas := int32(0)
 	if s.Running {
 		replicas = 1
-	}
-
-	secret := &corev1.Secret{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
-		ObjectMeta: meta("-bootstrap"),
-		Type:       corev1.SecretTypeOpaque,
-		StringData: maps.Clone(s.BootstrapEnv),
 	}
 
 	pvc := &corev1.PersistentVolumeClaim{
@@ -155,8 +163,46 @@ func RenderInstance(ai *v1alpha1.AgentInstance) (*Instance, error) {
 	}
 
 	np := renderNetworkPolicy(meta(""), selector)
-	sts := renderStatefulSet(meta(""), selector, s, replicas, secret.Name, pvc.Name)
-	return &Instance{Secret: secret, PVC: pvc, Service: svc, NetworkPolicy: np, StatefulSet: sts}, nil
+	sts := renderStatefulSet(meta(""), selector, s, replicas, secretName, pvc.Name)
+	return &Instance{BootstrapSecret: secretName, PVC: pvc, Service: svc, NetworkPolicy: np, StatefulSet: sts}, nil
+}
+
+// bootstrapSecretRef 返回 AgentInstance 引用的引导 Secret。只接受约定的名字：spec 由集群用户可写的自定义资源承载，不能借它
+// 把同命名空间的其他 Secret（例如 og-registry）注入实例。CRD 早于 bootstrapSecretName 时该字段被裁剪，为空即约定的名字。
+func bootstrapSecretRef(s v1alpha1.AgentInstanceSpec) (string, error) {
+	want, err := BootstrapSecretName(s.InstanceID)
+	if err != nil {
+		return "", err
+	}
+	if s.BootstrapSecretName != "" && s.BootstrapSecretName != want {
+		return "", fmt.Errorf("agent instance %s references bootstrap secret %q, want %q", s.InstanceID, s.BootstrapSecretName, want)
+	}
+	return want, nil
+}
+
+// RenderBootstrapSecret 渲染实例的引导 Secret：启动引导变量（平台 CA、实例 ID、实例证书的一次性引导令牌等），Pod 以
+// envFrom 注入。它只出现在 Secret 中，不写进 AgentInstance（待确认第 199 项）。
+func RenderBootstrapSecret(tenantID, projectID, instanceID string, env map[string]string) (*corev1.Secret, error) {
+	name, err := BootstrapSecretName(instanceID)
+	if err != nil {
+		return nil, err
+	}
+	ns, err := NamespaceName(tenantID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	data := make(map[string][]byte, len(env))
+	for k, v := range env {
+		data[k] = []byte(v)
+	}
+	return &corev1.Secret{
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: instanceLabels(v1alpha1.AgentInstanceSpec{
+			InstanceID: instanceID, TenantID: tenantID, ProjectID: projectID,
+		})},
+		Type: corev1.SecretTypeOpaque,
+		Data: data,
+	}, nil
 }
 
 func instanceLabels(s v1alpha1.AgentInstanceSpec) map[string]string {

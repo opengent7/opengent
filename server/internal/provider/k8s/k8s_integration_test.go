@@ -60,10 +60,10 @@ func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
 		Spec: v1alpha1.AgentInstanceSpec{
 			InstanceID: instance, TenantID: tenant, ProjectID: project,
-			Image:            "registry.example/opengent/runtime@sha256:" + strings.Repeat("b", 64),
-			Resources:        v1alpha1.InstanceResources{CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
-			StopGraceSeconds: 30,
-			BootstrapEnv:     map[string]string{"OPENGENT_INSTANCE_ID": instance},
+			Image:               "registry.example/opengent/runtime@sha256:" + strings.Repeat("b", 64),
+			Resources:           v1alpha1.InstanceResources{CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
+			StopGraceSeconds:    30,
+			BootstrapSecretName: name + "-bootstrap",
 		},
 	}
 	t.Run("the CRD accepts a valid instance and rejects an invalid one", func(t *testing.T) {
@@ -82,7 +82,11 @@ func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("rendered resources are accepted", func(t *testing.T) {
-		if _, err := kube.CoreV1().Secrets(ns).Create(ctx, out.Secret, metav1.CreateOptions{}); err != nil {
+		boot, err := RenderBootstrapSecret(tenant, project, instance, map[string]string{"OPENGENT_INSTANCE_ID": instance})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kube.CoreV1().Secrets(ns).Create(ctx, boot, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := kube.CoreV1().PersistentVolumeClaims(ns).Create(ctx, out.PVC, metav1.CreateOptions{}); err != nil {

@@ -26,18 +26,18 @@ func sample() *v1alpha1.AgentInstance {
 	return &v1alpha1.AgentInstance{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "opengent.io/v1alpha1", Kind: "AgentInstance"},
 		ObjectMeta: metav1.ObjectMeta{Name: "ins-01m53qq6ecc85a2rp0000000cc", Namespace: "og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb"},
-		Spec: v1alpha1.AgentInstanceSpec{
+		Spec: v1alpha1.AgentInstanceSpec{ //nolint:gosec // BootstrapSecretName is a reference, not a credential
 			InstanceID: instance, TenantID: tenant, ProjectID: project,
-			Image:            "registry.example/opengent/runtime@sha256:" + strings.Repeat("a", 64),
-			Resources:        v1alpha1.InstanceResources{CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30},
-			Running:          true,
-			AttemptID:        "op_x.1",
-			RuntimeClassName: "gvisor",
-			StorageClassName: "local-path",
-			StopGraceSeconds: 60,
-			BootstrapEnv:     map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_PLATFORM_CA": "-----BEGIN CERTIFICATE-----"},
-			EgressProxy:      "10.43.0.53",
-			ImagePullSecret:  RegistrySecretName,
+			Image:               "registry.example/opengent/runtime@sha256:" + strings.Repeat("a", 64),
+			Resources:           v1alpha1.InstanceResources{CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30},
+			Running:             true,
+			AttemptID:           "op_x.1",
+			RuntimeClassName:    "gvisor",
+			StorageClassName:    "local-path",
+			StopGraceSeconds:    60,
+			BootstrapSecretName: "ins-01m53qq6ecc85a2rp0000000cc-bootstrap",
+			EgressProxy:         "10.43.0.53",
+			ImagePullSecret:     RegistrySecretName,
 		},
 	}
 }
@@ -55,8 +55,14 @@ func TestRenderInstanceGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	boot, err := RenderBootstrapSecret(tenant, project, instance, map[string]string{
+		"OPENGENT_INSTANCE_ID": instance, "OPENGENT_PLATFORM_CA": "-----BEGIN CERTIFICATE-----",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var buf bytes.Buffer
-	for _, obj := range []any{ns.Namespace, ns.ResourceQuota, reg, out.Secret, out.PVC, out.Service, out.NetworkPolicy, out.StatefulSet} {
+	for _, obj := range []any{ns.Namespace, ns.ResourceQuota, reg, boot, out.PVC, out.Service, out.NetworkPolicy, out.StatefulSet} {
 		b, err := yaml.Marshal(obj)
 		if err != nil {
 			t.Fatal(err)
