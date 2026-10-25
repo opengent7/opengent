@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
+> 最后核对：2026-10-25（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -107,19 +107,19 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
-| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求设计文档 v1.29（已确认，当前需求基线，含 M0 结论） |
+| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求设计文档 v1.30（已确认，当前需求基线，含 M0 结论） |
 | [prd-opengent-overview.html](design/prd-opengent-overview.html) | 有效 | 需求概览页（单文件 HTML，浏览器直接打开）：系统是什么、架构、租户与角色、核心能力、生命周期、典型流程、推进计划；内容随 PRD 更新 |
 | [plan-api-and-data-model.md](design/plan-api-and-data-model.md) | 进行中 | 平台 API、Gateway 代理、隧道协议与数据模型初版设计（从 PRD §15–16 拆出） |
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |
 | [plan-m5-enhancements.md](design/plan-m5-enhancements.md) | 进行中 | M5 执行计划：P1 增强功能（身份、SDK、受控访问、策略与数据、Docker gVisor、版本发布、租户、离线部署、客户端）的范围、推进顺序与任务清单 |
 | [plan-m6-p2.md](design/plan-m6-p2.md) | 进行中 | M6 执行计划：P2 功能（只读分享、MCP 端点、端口预览、定时任务、平台资源池、LLM 代理等）的顺序与设计 |
-| [plan-m7-sandbox-drivers.md](design/plan-m7-sandbox-drivers.md) | 草稿 | M7 执行计划：Vercel Sandbox 与 Daytona 驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）的能力映射、框架改动、规则翻译与红线、一致性测试与真实验收、PR 拆分 |
-| [plan-custom-images.md](design/plan-custom-images.md) | 草稿 | 自定义镜像（PRD §9.6）：受限规范、平台构建机上的一次性构建、内置仓库与按租户拉取凭据、漏洞扫描与验证、数据模型与接口、各目标支持与 PR 拆分 |
+| [plan-m7-sandbox-drivers.md](design/plan-m7-sandbox-drivers.md) | 进行中 | M7 执行计划：Vercel Sandbox 与 Daytona 驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）的能力映射、框架改动、规则翻译与红线、一致性测试与真实验收、PR 拆分 |
+| [plan-custom-images.md](design/plan-custom-images.md) | 进行中 | 自定义镜像（PRD §9.6）：受限规范、平台构建机上的一次性构建、内置仓库与按租户拉取凭据、漏洞扫描与验证、数据模型与接口、各目标支持与 PR 拆分 |
 | [plan-m4-ssh-lifecycle.md](design/plan-m4-ssh-lifecycle.md) | 进行中 | M4 执行计划：长期未用回收与归档恢复、成员离职处理（归档 / 删除 / 转移所有权）、SSH 主机目标的任务清单、范围边界与推进顺序 |
 | [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项 |
 | [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 进行中 | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
-| [plan-e2b-public-relay.md](design/plan-e2b-public-relay.md) | 进行中（PR1 已实现） | 沙箱目标的公网中继（E2B 兼容回退）：按端口透传 TCP、Gateway 向外连接中继、中继证书与指纹固定、目标级平台入口、故障模式、PR 拆分与真实 E2B 验收 |
-| [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 草稿（评审中） | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |
+| [plan-e2b-public-relay.md](design/plan-e2b-public-relay.md) | 进行中（PR1–PR3 已实现，待真实环境验收） | 沙箱目标的公网中继（E2B 兼容回退）：按端口透传 TCP、Gateway 向外连接中继、中继证书与指纹固定、目标级平台入口、故障模式、PR 拆分与真实 E2B 验收 |
+| [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 进行中 | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证结论：T3 Code 改造可行性、gVisor、出站代理、双模式；结论已回写当前 PRD v1.18 |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 草稿（评审中） | 沙箱平台接入评估：接入门槛、OpenSandbox / E2B / CubeSandbox / SPACE / Vercel / Daytona / Azure 动态会话对比（2026-10-24 M7 复核）、统一 Provider 接口与实例主动隧道（D-046） |
 | [decisions.md](design/decisions.md) | 有效 | 技术决策日志（D-001 起，只追加） |
@@ -135,6 +135,7 @@ flowchart LR
 | [ops-deploy-helm.md](runtime/ops-deploy-helm.md) | 有效 | 平台 Helm Chart：安装、对外暴露（HTTP、节点注册与隧道）、数据库与对象存储、密钥与 CA 的生成与沿用、安全设置与当前限制 |
 | [ops-k8s-target.md](runtime/ops-k8s-target.md) | 有效 | K8s / K3s 执行目标的集群侧运维：接入（Operator / API 直连）与权限、K3s 上启用 gVisor、排障与已知限制 |
 | [ops-image-build.md](runtime/ops-image-build.md) | 有效 | 自定义镜像构建机：登记与前提、一次构建的步骤与加固、出站、日志、取消与超时、排障 |
+| [ops-offline-bundle.md](runtime/ops-offline-bundle.md) | 有效 | 离线部署包：在联网机器上构建、拷贝到内网后用包内 `install.sh` 校验与安装（Compose 单机或推送到内网仓库），安装过程不访问外网 |
 | [ops-ssh-target.md](runtime/ops-ssh-target.md) | 有效 | SSH 主机目标：ssh 模式 Node Agent、systemd 单元与 rootfs、网络命名空间与出站入口、主机要求、接入与排障 |
 | [ops-sandbox-target.md](runtime/ops-sandbox-target.md) | 有效 | 沙箱平台目标：OpenSandbox 与 E2B 协议驱动的创建方式、模板、出站策略、平台侧要求、已知限制与一致性测试；公网中继 opengent-relay 的运行方式 |
 | [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、配额、策略触发的停止 |

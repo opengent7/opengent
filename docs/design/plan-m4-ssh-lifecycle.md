@@ -1,7 +1,7 @@
 # M4 执行计划：SSH 主机目标与生命周期完善
 
 > 状态：进行中
-> 最后核对：2026-10-24（S4 Rocky 9 回归，main ef89946c）
+> 最后核对：2026-10-25（进度表补 S4 的 PR #118、#119、#157、#267 与漏记的 S5 #113、E1 #116、E2 行；全部任务已完成）。此前 2026-10-24（S4 Rocky 9 回归，main ef89946c）
 > 关联代码：server/internal/lifecycle/、server/internal/domain/instance.go、server/internal/domain/lifecycle_policy.go、server/internal/service/、server/internal/snapshot/、server/cmd/node/、server/internal/provider/、deploy/scripts/、runtime/
 
 本文把需求文档（`prd-opengent.md`）§17.1 中的 M4 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§5.2 状态机与操作矩阵、§5.3.4 长期未用回收、§5.3.5 删除与成员离职、§5.3.7 快照与恢复、§8.5 SSH Host 目标、§8.6 沙箱隔离、§10.2 Admin Web），工程约定以 `AGENTS.md` 为准。前置 M1b 已完成；M2 的快照与重建（S1–S6）、统一 Provider 接口（U1、U2）是本阶段的基础。
@@ -19,7 +19,9 @@
 | R5 / O3 | 已完成（Admin Web） | 本项 | 实例操作增加恢复、归档（填写原因的确认对话框）、转移所有权（选择项目内其他成员）；实例列表与详情显示预计回收时间与归档保留期（Codex 实现、审核后合入）。客户端（t3code）的显示随下一次 t3code 更新 |
 | S2 | 已完成 | [#110](https://github.com/opengent7/opengent/pull/110)、本项 | `provider/systemd`：拉取 Runtime 镜像并展平为共用 rootfs（go-containerregistry，经 `os.Root` 写入防止符号链接越界），每个实例分配主机 UID 与 `og-<短 ID>` 用户、独立的网络命名空间，写入单元、账户文件、resolv.conf 与环境文件（0600）后启动；停止 / 删除 / 状态 / 用量；Node Agent `--mode ssh`。家用测试机的 Ubuntu 24.04 虚拟机：成员 Web、member-recovery、member-rebuild 通过（真实 T3 与模型） |
 | S3 | 已完成 | 本项 | 实例命名空间中的出站入口（`HostEgress`：DNS、透明 80 / 443、CONNECT），规则来自控制面下发的策略，拦截记录上报；`ogctl e2e-m1a m2 --exec systemd`（经 ssh 进入实例单元的命名空间执行）在虚拟机上通过：租户规则放行、白名单外域名 / 直连 IP / 元数据地址被拒、不经入口直连 IP 没有路由、重建往返、休眠唤醒 |
-| S4 | 已完成 | [#112](https://github.com/opengent7/opengent/pull/112)、[#114](https://github.com/opengent7/opengent/pull/114) | 平台接受 `type=ssh` 的目标（只允许 standard 沙箱等级；实例规格允许 ssh 时不能要求 gVisor / Kata），安装命令以 `--mode ssh` 调用安装脚本；`install-node.sh --mode ssh` 检查 systemd ≥ 245、cgroup v2、能否创建网络命名空间与磁盘空间。安装验收（用安装脚本接入后跑 M2 检查）：Ubuntu 22.04、Debian 12（家用测试机的虚拟机）、Debian 13（办公测试机自身）通过，Ubuntu 24.04 在 S2 / S3 中通过；Rocky 9（9.8，SELinux enforcing，办公测试机上的虚拟机）在 2026-10-20 通过：成员 Web 12 项与 M2 检查（出站负向、重建往返、休眠唤醒）。2026-10-24 在家用测试机的 Rocky 9.8 虚拟机（SELinux enforcing）上对 main（ef89946c）回归通过：安装脚本 `--mode ssh` 接入，成员 Web 12 项（桌面端与长时间空闲用例未启用）与 M2 检查，无 AVC 拒绝；回归中修复两处：`member-rebuild` 重建后偶发打不开终端（T3 在环境会话加载完成前忽略终端开关，用例在抽屉仍为关闭时重按），`uninstall-node.sh --purge` 漏删 rootfs 回收记录 `runtimes-unreferenced.json`。验收中修复了两处 SELinux 问题：安装脚本把 Runtime 展平目录标为 `bin_t`，Node Agent 展平镜像时预先创建单元的挂载点。平台经 SSH 代为预检与安装：`POST /targets/{id}/ssh-installs`（凭据加密、默认装完删除，主机密钥首次信任后固定，令牌经标准输入传入、输出中替换），`TestSSHInstall`（进程内 SSH 服务端）覆盖 |
+| S4 | 已完成 | [#112](https://github.com/opengent7/opengent/pull/112)、[#114](https://github.com/opengent7/opengent/pull/114)、#118、#119（平台经 SSH 安装与界面）、#157（Rocky 9 / SELinux）、#267（Rocky 9 回归） | 平台接受 `type=ssh` 的目标（只允许 standard 沙箱等级；实例规格允许 ssh 时不能要求 gVisor / Kata），安装命令以 `--mode ssh` 调用安装脚本；`install-node.sh --mode ssh` 检查 systemd ≥ 245、cgroup v2、能否创建网络命名空间与磁盘空间。安装验收（用安装脚本接入后跑 M2 检查）：Ubuntu 22.04、Debian 12（家用测试机的虚拟机）、Debian 13（办公测试机自身）通过，Ubuntu 24.04 在 S2 / S3 中通过；Rocky 9（9.8，SELinux enforcing，办公测试机上的虚拟机）在 2026-10-20 通过：成员 Web 12 项与 M2 检查（出站负向、重建往返、休眠唤醒）。2026-10-24 在家用测试机的 Rocky 9.8 虚拟机（SELinux enforcing）上对 main（ef89946c）回归通过：安装脚本 `--mode ssh` 接入，成员 Web 12 项（桌面端与长时间空闲用例未启用）与 M2 检查，无 AVC 拒绝；回归中修复两处：`member-rebuild` 重建后偶发打不开终端（T3 在环境会话加载完成前忽略终端开关，用例在抽屉仍为关闭时重按），`uninstall-node.sh --purge` 漏删 rootfs 回收记录 `runtimes-unreferenced.json`。验收中修复了两处 SELinux 问题：安装脚本把 Runtime 展平目录标为 `bin_t`，Node Agent 展平镜像时预先创建单元的挂载点。平台经 SSH 代为预检与安装：`POST /targets/{id}/ssh-installs`（凭据加密、默认装完删除，主机密钥首次信任后固定，令牌经标准输入传入、输出中替换），`TestSSHInstall`（进程内 SSH 服务端）覆盖 |
+| S5 | 已完成 | #113 | Admin Web：接入向导增加 SSH 主机（要求说明、L1 隔离提示、只允许 standard 沙箱等级），列表与详情的"可信主机"标识，实例规格允许 ssh 时强制 standard（服务端拒绝 gVisor / Kata） |
+| E1 / E2 | 已完成 | #116、`docs: M4 runtime docs` 提交 | `make e2e-m4` 与运行时文档，见第三节 E 线 |
 
 ## 一、目标与完成标准
 

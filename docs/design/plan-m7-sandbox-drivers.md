@@ -1,7 +1,7 @@
 # M7 执行计划：更多沙箱平台驱动与平台侧出站白名单
 
-> 状态：进行中（M7-1、M7-2、M7-6 已完成；M7-3、M7-4、M7-5、M7-8 离线完成、待真实账号验收，见第八节之后的"M7-1 实施记录""M7-2 实施记录""M7-6 实施记录""M7-3 实施记录""M7-4 实施记录""M7-5 实施记录""M7-8 实施记录"）
-> 最后核对：2026-10-24（M7-2：SPACE 自托管经 `e2b` 驱动通过一致性测试，方言处理与模板镜像来源限制，见"M7-2 实施记录"；同日成员客户端：t3code#48、#49 的冷启动唤醒标注（按实例的 `sandbox.wake`）、单次运行上限与 `forced_restart_at`、`platform_session_limit` 提示，子模块更新到 92e397cef；同日 M7-5 调整：E2B 会话上限只默认用于 E2B 云，自托管默认不限，`e2b` 目标选项 `session_cap`（第 136 项）；同日 M7-8 沙箱目标的自定义镜像：Vercel VCR 推送、Daytona 组织镜像仓库、E2B / CubeSandbox 模板构建凭据、OpenSandbox `image.auth`，按目标能力调度，替身上验证；同日 M7-5 单次运行上限前的计划内重启：驱动 `SessionLimiter`、`domain.DecideSessionRestart`、每分钟的 `sandbox_session_sweep`、实例的 `session_deadline` / `planned_restart_at`；同日 M7-4 Vercel 驱动：按 Vercel 的 OpenAPI 与 `@vercel/sandbox` 3.9.0 实现，替身上通过一致性测试；同日 M7-3 Daytona 驱动：按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 实现，替身上通过一致性测试；同日 M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
+> 状态：进行中（M7-1 #242、M7-2 #270、M7-6 #243 已完成；M7-3 #244、M7-4 #245、M7-5 #246、M7-8 #247 离线完成、待真实账号验收；M7-7（Vercel、E2B 适配已离线实现）与各驱动的真实验收等待平台账号；M7-9 收尾在真实验收之后。见第八节之后的各"实施记录"）
+> 最后核对：2026-10-25（只同步状态与第八节表格中的 PR 编号，正文未改）。此前 2026-10-24（M7-2：SPACE 自托管经 `e2b` 驱动通过一致性测试，方言处理与模板镜像来源限制，见"M7-2 实施记录"；同日成员客户端：t3code#48、#49 的冷启动唤醒标注（按实例的 `sandbox.wake`）、单次运行上限与 `forced_restart_at`、`platform_session_limit` 提示，子模块更新到 92e397cef；同日 M7-5 调整：E2B 会话上限只默认用于 E2B 云，自托管默认不限，`e2b` 目标选项 `session_cap`（第 136 项）；同日 M7-8 沙箱目标的自定义镜像：Vercel VCR 推送、Daytona 组织镜像仓库、E2B / CubeSandbox 模板构建凭据、OpenSandbox `image.auth`，按目标能力调度，替身上验证；同日 M7-5 单次运行上限前的计划内重启：驱动 `SessionLimiter`、`domain.DecideSessionRestart`、每分钟的 `sandbox_session_sweep`、实例的 `session_deadline` / `planned_restart_at`；同日 M7-4 Vercel 驱动：按 Vercel 的 OpenAPI 与 `@vercel/sandbox` 3.9.0 实现，替身上通过一致性测试；同日 M7-3 Daytona 驱动：按 Daytona 的 OpenAPI 规范与已归档开源实现 v0.190.0 实现，替身上通过一致性测试；同日 M7-6 `egress=platform` 核心实施；同日 M7-1 框架实施；平台能力为当日公开文档，来源见 `research-sandbox-providers.md` 第六节）。此前 2026-10-24（基线提交 d7954b22）
 > 关联代码：server/internal/provider/sandbox/、server/internal/provider/provider.go、server/internal/provider/providertest/、server/internal/lifecycle/provider.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/egress.go、server/internal/domain/egress.go、server/internal/domain/target.go、server/internal/runtimeagent/、server/cmd/og-init/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/provider/providertest/egress_platform.go、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/domain/sandbox_session.go、server/internal/service/sandbox_session.go、server/internal/store/migrations/20261024070000_instance_sandbox_session.sql、server/test/sandbox_session_restart_integration_test.go、admin-web/src/features/instances/components/InstanceDetailPage.tsx、server/internal/provider/sandbox/daytona/registry.go、server/test/sandbox_custom_image_integration_test.go
 
 本文把 PRD §17.1 的 M7（P2 沙箱平台扩展）拆成可执行的任务：Vercel Sandbox 与 Daytona 专用驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）。完成标准：各驱动通过 Provider 一致性测试；`research-sandbox-providers.md` 平台表复核更新（本 PR 已更新）。需求口径以 PRD §8.1、§8.6.7、§8.8 为准，工程约定以 `AGENTS.md` 为准；不变边界见 PRD §8.8.4。
@@ -160,15 +160,15 @@ M7 的实施顺序：**Vercel → E2B**（两者都能运行时更新，红线�
 | 编号 | 内容 | 依赖 | 需要 |
 | --- | --- | --- | --- |
 | M7-0 | 本方案与调研表复核（本 PR） | — | — |
-| M7-1（已完成） | 框架：`Check(ctx, Target)`、`options` 与驱动枚举迁移、`openapi.yaml`、按目标能力 `CapabilitiesFor`、`sandbox.Limits` 与调度过滤、`Hibernate=stop` 的令牌重投与界面标注、`EgressHarness` 并补测存量驱动；E2B DNS 外传修复（第九节） | — | 家用测试机（补测存量） |
-| M7-2（已完成） | SPACE 验证：测试机部署 SPACE，`TestE2BConformance` 与出站负向检查，必要的方言处理，文档 | M7-1 的 `EgressHarness` | 家用测试机（嵌套 KVM） |
-| M7-3（离线完成，待真实验收） | Daytona 驱动：snapshot 准备、创建 / 停止 / 启动 / 删除、`autoStopInterval=0`、Tier 检查、og-init 启动方式实测、Admin Web 表单（中英文） | M7-1 | Daytona Tier 3 账号 |
-| M7-4（离线完成，待真实验收） | Vercel 驱动：VCR 镜像同步、持久沙箱与快照保留、og-init 冷启动与 identity tmpfs、续期、清除确认、Admin Web 表单 | M7-1 | Vercel Pro team |
-| M7-5（离线完成，待真实验收） | 单次运行上限轮换（控制器，E2B 与 Vercel 共用） | M7-4（真实验证） | Vercel Pro team |
-| M7-6（已完成） | `egress=platform` 核心：`TranslatePlatformEgress` 与表驱动测试、`egress_mode` 迁移与接口、同步与失败收紧、Runtime Agent `OPENGENT_EGRESS_MODE`、Admin Web 选择与损失展示 | M7-1 | — |
-| M7-7 | `egress=platform` 平台适配：Vercel、E2B；OpenSandbox / Daytona 评估；红线一致性测试 | M7-3、M7-4、M7-6 | 测试域名（解析到元数据 / 私有地址） |
-| M7-8（离线完成，待真实验收） | 新驱动的自定义镜像（Vercel VCR 同步租户镜像、Daytona 登记仓库），`CustomImage=true`；与 CI7 剩余项（OpenSandbox `image.auth`、E2B / CubeSandbox 模板）一起收尾 | M7-3、M7-4、CI7 | 各平台账号（真实拉取） |
-| M7-9 | 收尾：有效内容沉淀到 `arch-provider.md`、`ops-sandbox-target.md`、`arch-egress.md`、`guide-admin-tenant.md`；`decisions.md` 记录驱动与 `egress=platform` 决策；PRD §8.8.2 更新；调研文档状态改为有效；删除本方案 | 全部 | — |
+| M7-1（已完成，#242） | 框架：`Check(ctx, Target)`、`options` 与驱动枚举迁移、`openapi.yaml`、按目标能力 `CapabilitiesFor`、`sandbox.Limits` 与调度过滤、`Hibernate=stop` 的令牌重投与界面标注、`EgressHarness` 并补测存量驱动；E2B DNS 外传修复（第九节） | — | 家用测试机（补测存量） |
+| M7-2（已完成，#270） | SPACE 验证：测试机部署 SPACE，`TestE2BConformance` 与出站负向检查，必要的方言处理，文档 | M7-1 的 `EgressHarness` | 家用测试机（嵌套 KVM） |
+| M7-3（离线完成，#244；待真实验收） | Daytona 驱动：snapshot 准备、创建 / 停止 / 启动 / 删除、`autoStopInterval=0`、Tier 检查、og-init 启动方式实测、Admin Web 表单（中英文） | M7-1 | Daytona Tier 3 账号 |
+| M7-4（离线完成，#245；待真实验收） | Vercel 驱动：VCR 镜像同步、持久沙箱与快照保留、og-init 冷启动与 identity tmpfs、续期、清除确认、Admin Web 表单 | M7-1 | Vercel Pro team |
+| M7-5（离线完成，#246；待真实验收） | 单次运行上限轮换（控制器，E2B 与 Vercel 共用） | M7-4（真实验证） | Vercel Pro team |
+| M7-6（已完成，#243） | `egress=platform` 核心：`TranslatePlatformEgress` 与表驱动测试、`egress_mode` 迁移与接口、同步与失败收紧、Runtime Agent `OPENGENT_EGRESS_MODE`、Admin Web 选择与损失展示 | M7-1 | — |
+| M7-7（待真实验收：Vercel 与 E2B 的平台适配已随 M7-4 / M7-6 离线实现，E2B 的 platform 能力受部署开关控制、默认关闭；Daytona 未实现；红线一致性测试等待平台账号与测试域名） | `egress=platform` 平台适配：Vercel、E2B；OpenSandbox / Daytona 评估；红线一致性测试 | M7-3、M7-4、M7-6 | 测试域名（解析到元数据 / 私有地址） |
+| M7-8（离线完成，#247；待真实验收） | 新驱动的自定义镜像（Vercel VCR 同步租户镜像、Daytona 登记仓库），`CustomImage=true`；与 CI7 剩余项（OpenSandbox `image.auth`、E2B / CubeSandbox 模板）一起收尾 | M7-3、M7-4、CI7 | 各平台账号（真实拉取） |
+| M7-9（未开始，在真实验收之后） | 收尾：有效内容沉淀到 `arch-provider.md`、`ops-sandbox-target.md`、`arch-egress.md`、`guide-admin-tenant.md`；`decisions.md` 记录驱动与 `egress=platform` 决策；PRD §8.8.2 更新；调研文档状态改为有效；删除本方案 | 全部 | — |
 
 M7-2 与 M7-3 / M7-4 可并行；M7-6 不依赖账号，可在等待账号期间先做。
 
