@@ -78,6 +78,19 @@ type ModelAttemptResult struct {
 	FinishedAt  time.Time
 	// BackendTraceID 是外部后端在响应头报告的请求 ID（modelgateway.CallResult.BackendTraceID）；没有时为空。
 	BackendTraceID string
+	// Usage 只在尝试被失败切换替换（不是请求的最后一条尝试）时设置：该尝试的用量与所用目录条目的价格，与尝试终态同一事务写入
+	// 一条尝试用量事件（llm_attempt_usage_events）。最后一条尝试的用量在请求终态事件上，不设置，因此一次尝试的 Token 与费用只记一次。
+	Usage *ModelAttemptUsage
+}
+
+// ModelAttemptUsage 是被替换的尝试的用量（meter 从上游响应中提取，D-076 白名单）与估算费用所用的价格快照。UsageStatus 为
+// unknown 时 Token 为 0（账本中为空，不是 0）。
+type ModelAttemptUsage struct {
+	ServedModel                       string
+	UsageStatus                       string
+	InputTokens, OutputTokens         int64
+	CacheReadTokens, CacheWriteTokens int64
+	Price                             *ModelPriceSnapshot
 }
 
 // ModelGateway 是模型网关路径（`/m/{protocol}/…`，M6 L，D-077）的 Host：配置来自 config.ModelGateway，依赖由 app 注入。
@@ -469,7 +482,10 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	bindCaller := mc.continuationCaller()
 
 	var (
-		last modelgateway.CallResult
+		// last 是最后一条尝试（rec.gateway.FinalAttempt）的结果，它的用量写在请求终态事件上；被替换的尝试的用量随其终态写入
+		// 尝试用量事件（lastUsage），两者不重复。
+		last      modelgateway.CallResult
+		lastUsage *ModelAttemptUsage
 		// called 是真正发往上游的尝试数（有持久记录的尝试），lastCalled 是其中最后一个。
 		called       int
 		lastCalled   route.Candidate
@@ -479,19 +495,20 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		cred, err := g.Routes.ModelCredential(ctx, caller.TenantID, c.ProviderID, c.AccountID)
 		switch {
 		case errors.Is(err, ErrCredentialDenied):
-			// the account was disabled or removed since the route was read: try the next one
-			last = modelgateway.CallResult{}
+			// the account was disabled or removed since the route was read: try the next one (the previous attempt, if
+			// any, stays the final one and keeps its usage for the terminal event)
 			return false, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 		case err != nil:
 			p.Logger.ErrorContext(ctx, "load model gateway credential", "tenant_id", caller.TenantID,
 				"provider_id", c.ProviderID, "account_id", c.AccountID, "error", err)
-			last = modelgateway.CallResult{}
 			return false, modelgateway.NewError(modelgateway.ErrorInternal, 0, nil)
 		}
-		// the previous attempt failed before its first byte: close it before the next one starts
+		// the previous attempt failed before its first byte: close it before the next one starts, with its usage as an
+		// attempt usage event (it is no longer the final attempt, so the terminal event will not carry it)
 		if prev := rec.gateway.FinalAttempt; prev != nil {
+			prev.Usage = lastUsage
 			g.finishAttempt(ctx, p, prev)
-			rec.gateway.FinalAttempt = nil
+			rec.gateway.FinalAttempt, last, lastUsage = nil, modelgateway.CallResult{}, nil
 		}
 		attempt := ModelAttempt{
 			AttemptID: ids.New(ids.LLMAttempt), RequestID: rec.gateway.RequestID, AttemptNo: called + 1,
@@ -543,6 +560,10 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		last = res
 		if g.Attempts != nil {
 			rec.gateway.FinalAttempt = attemptResult(attempt, res, err, sent, cw.first, p.now())
+			lastUsage = attemptUsage(res)
+			if c.Member < len(rt.Prices) {
+				lastUsage.Price = rt.Prices[c.Member]
+			}
 		}
 		return res.Wrote, err
 	})
@@ -661,18 +682,27 @@ func (p *CredentialProxy) routeState(tenantID string) *route.State {
 // (D-076): complete when the reply reported its usage and ended whole, partial when it reported some and
 // was cut short, unknown when it reported none (never counted as 0).
 func usageOf(e *ModelRequestEvent, res modelgateway.CallResult) {
+	u := attemptUsage(res)
+	e.ServedModel, e.BackendRequestID = u.ServedModel, res.Usage.ResponseID
+	e.UsageStatus = u.UsageStatus
+	e.InputTokens, e.OutputTokens = u.InputTokens, u.OutputTokens
+	e.CacheReadTokens, e.CacheWriteTokens = u.CacheReadTokens, u.CacheWriteTokens
+}
+
+// attemptUsage is one attempt's metered usage by the same rule as usageOf (tokens are 0 when unknown).
+func attemptUsage(res modelgateway.CallResult) *ModelAttemptUsage {
 	u := res.Usage
-	e.ServedModel, e.BackendRequestID = u.Served, u.ResponseID
-	e.UsageStatus = domain.LLMUsageUnknown
+	out := &ModelAttemptUsage{ServedModel: u.Served, UsageStatus: domain.LLMUsageUnknown}
 	if u.Input+u.Output+u.CacheRead+u.CacheWrite == 0 {
-		return
+		return out
 	}
-	e.UsageStatus = domain.LLMUsagePartial
+	out.UsageStatus = domain.LLMUsagePartial
 	if res.Complete && !res.StreamFailed {
-		e.UsageStatus = domain.LLMUsageComplete
+		out.UsageStatus = domain.LLMUsageComplete
 	}
-	e.InputTokens, e.OutputTokens = int64(u.Input), int64(u.Output)
-	e.CacheReadTokens, e.CacheWriteTokens = int64(u.CacheRead), int64(u.CacheWrite)
+	out.InputTokens, out.OutputTokens = int64(u.Input), int64(u.Output)
+	out.CacheReadTokens, out.CacheWriteTokens = int64(u.CacheRead), int64(u.CacheWrite)
+	return out
 }
 
 // llmOutcome maps a plugin error to the ledger's status and error class (domain.LLM*): credential refusals

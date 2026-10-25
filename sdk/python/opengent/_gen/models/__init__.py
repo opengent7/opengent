@@ -348,6 +348,7 @@ from .list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from .list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from .llm_cost_total import LlmCostTotal
 from .llm_cost_total_currency import LlmCostTotalCurrency
+from .llm_failover_usage import LlmFailoverUsage
 from .llm_usage_cost import LlmUsageCost
 from .llm_usage_day import LlmUsageDay
 from .llm_usage_metrics import LlmUsageMetrics
@@ -1262,6 +1263,7 @@ __all__ = (
     "ListTenantDomainsResponse200",
     "LlmCostTotal",
     "LlmCostTotalCurrency",
+    "LlmFailoverUsage",
     "LlmUsageCost",
     "LlmUsageDay",
     "LlmUsageMetrics",

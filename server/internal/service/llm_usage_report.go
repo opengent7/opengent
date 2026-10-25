@@ -35,9 +35,11 @@ const (
 
 var llmUsageGroups = []string{LLMGroupMember, LLMGroupProject, LLMGroupProvider, LLMGroupModel, LLMGroupRouteGroup, LLMGroupDay}
 
-// LLMUsageMetrics 是一组 LLM 请求的合计。Token 只来自报告了用量的请求（UsageReportedCount 条），其余请求的 Token 未知。
+// LLMUsageMetrics 是一组 LLM 请求的合计。Token 来自报告了用量的请求（UsageReportedCount 条）与失败切换中被替换、报告了用量的
+// 尝试，其余的 Token 未知。AttemptCount 是上游尝试数（失败切换的每次尝试都计），不影响请求数。
 type LLMUsageMetrics struct {
 	RequestCount, FailedCount, DeniedCount, AbortedCount int64
+	AttemptCount                                         int64
 	UsageReportedCount                                   int64
 	InputTokens, OutputTokens                            int64
 	CacheReadTokens, CacheWriteTokens                    int64
@@ -50,6 +52,7 @@ func (m *LLMUsageMetrics) add(r sqlc.LLMUsageReportRow) {
 	m.FailedCount += r.FailedCount
 	m.DeniedCount += r.DeniedCount
 	m.AbortedCount += r.AbortedCount
+	m.AttemptCount += r.AttemptCount
 	m.UsageReportedCount += r.UsageReportedCount
 	m.InputTokens += r.InputTokens
 	m.OutputTokens += r.OutputTokens
@@ -376,7 +379,7 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 	n := func(v int64) string { return strconv.FormatInt(v, 10) }
 	header := []string{
 		r.GroupBy, "label", "request_count", "failed_count", "denied_count", "aborted_count", "usage_reported_count",
-		"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "avg_latency_ms",
+		"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "avg_latency_ms", "attempt_count",
 	}
 	if r.GroupBy == LLMGroupModel {
 		header = append([]string{r.GroupBy, "label", "requested_model", "served_model"}, header[2:]...)
@@ -393,7 +396,7 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 		line := []string{
 			csvSafe(row.Key), csvSafe(row.Label), n(m.RequestCount), n(m.FailedCount), n(m.DeniedCount), n(m.AbortedCount),
 			n(m.UsageReportedCount), n(m.InputTokens), n(m.OutputTokens), n(m.CacheReadTokens), n(m.CacheWriteTokens),
-			strconv.FormatFloat(m.AvgLatencyMS(), 'f', 1, 64),
+			strconv.FormatFloat(m.AvgLatencyMS(), 'f', 1, 64), n(m.AttemptCount),
 		}
 		if r.GroupBy == LLMGroupModel {
 			line = append([]string{csvSafe(row.Key), csvSafe(row.Label), csvSafe(row.RequestedModel), csvSafe(row.ServedModel)}, line[2:]...)

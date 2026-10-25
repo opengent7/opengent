@@ -1,4 +1,4 @@
--- name: InsertModelRequest :exec
+-- name: InsertModelRequest :execrows
 -- 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
 -- M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
 -- 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
@@ -31,29 +31,92 @@ INSERT INTO llm_usage_events (
 SELECT max(period_start)::timestamptz AS period_start FROM llm_usage_hourly WHERE tenant_id = $1;
 
 -- name: ListModelUsagePeriods :many
--- 有事件、需要（重新）汇总的完整小时。
-SELECT DISTINCT date_trunc('hour', occurred_at)::timestamptz AS period_start FROM llm_usage_events
-WHERE tenant_id = $1 AND occurred_at >= sqlc.arg('since') AND occurred_at < sqlc.arg('until')
+-- 有事件（终态或尝试用量）、需要（重新）汇总的完整小时。
+SELECT DISTINCT date_trunc('hour', t.occurred_at)::timestamptz AS period_start FROM (
+    SELECT occurred_at FROM llm_usage_events
+    WHERE tenant_id = sqlc.arg('tenant_id')::text AND occurred_at >= sqlc.arg('since')::timestamptz
+      AND occurred_at < sqlc.arg('until')::timestamptz
+    UNION ALL
+    SELECT occurred_at FROM llm_attempt_usage_events
+    WHERE tenant_id = sqlc.arg('tenant_id')::text AND occurred_at >= sqlc.arg('since')::timestamptz
+      AND occurred_at < sqlc.arg('until')::timestamptz
+) t
 ORDER BY period_start;
+
+-- name: MarkLateModelUsageHour :exec
+-- 跨小时更正：账本行落在汇总不会自动重算的小时（早于两小时之前开始）时，在写入的同一事务中标记该小时，汇总任务随后重算。
+-- DO UPDATE 持有行锁：汇总删除标记时会等这次写入提交，之后读取事件就能看到它。
+INSERT INTO llm_usage_rollup_marks (tenant_id, period_start)
+SELECT sqlc.arg('tenant_id'), sqlc.arg('period_start')::timestamptz
+WHERE sqlc.arg('period_start')::timestamptz < now() - interval '2 hours'
+ON CONFLICT (tenant_id, period_start) DO UPDATE SET updated_at = now();
+
+-- name: ListModelUsageRollupMarks :many
+-- 标记的、已经结束的小时（早于 until）。
+SELECT period_start FROM llm_usage_rollup_marks
+WHERE tenant_id = sqlc.arg('tenant_id') AND period_start < sqlc.arg('until')
+ORDER BY period_start;
+
+-- name: DeleteModelUsageRollupMark :execrows
+-- 重算一个小时之前先删除它的标记（同一事务，在读取事件之前）。
+DELETE FROM llm_usage_rollup_marks WHERE tenant_id = sqlc.arg('tenant_id') AND period_start = sqlc.arg('period_start');
+
+-- name: InsertLLMAttemptUsage :execrows
+-- 尝试用量事件（M6 L 阶段 3）：失败切换中被替换的尝试的 Token 与估算费用，与尝试终态同一事务写入。归属与路由从持久的尝试记录
+-- 复制（不取调用方的值）；尝试不存在（已清理）时不写。(tenant_id, request_id, attempt_id) 唯一，重复写入忽略。
+INSERT INTO llm_attempt_usage_events (
+    event_id, tenant_id, request_id, attempt_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id,
+    target_scope, route_group_id, revision_id, provider_id, account_id, requested_model, served_model, status, error_class,
+    usage_status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, price_snapshot, cost_amount,
+    cost_currency, cost_status, cost_source, occurred_at
+)
+SELECT a.attempt_id, a.tenant_id, a.request_id, a.attempt_id, a.attempt_no, a.project_id, a.user_id, a.instance_id,
+    a.caller_kind, a.virtual_key_id, a.target_scope, a.route_group_id, a.revision_id, a.provider_id, a.account_id,
+    a.requested_model, sqlc.narg('served_model'), sqlc.arg('status'), sqlc.arg('error_class'), sqlc.arg('usage_status'),
+    sqlc.narg('input_tokens'), sqlc.narg('output_tokens'), sqlc.narg('cache_read_tokens'), sqlc.narg('cache_write_tokens'),
+    sqlc.narg('price_snapshot'), sqlc.narg('cost_amount'), sqlc.narg('cost_currency'), sqlc.narg('cost_status'),
+    sqlc.narg('cost_source'), sqlc.arg('occurred_at')
+FROM llm_attempts a
+WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.request_id = sqlc.arg('request_id') AND a.attempt_id = sqlc.arg('attempt_id')
+ON CONFLICT (tenant_id, request_id, attempt_id) DO NOTHING;
 
 -- name: ModelUsageForPeriod :many
 -- 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
 -- cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；费用统一为 USD。
+-- 终态事件（terminal）增加请求数、失败 / 拒绝 / 中止数、耗时、字节与报告了用量的请求数；尝试用量事件只增加尝试数、Token 与费用，
+-- 归属该尝试的连接（plan §5.4：失败切换不让各连接的请求数之和大于总数）。尝试数 = 有最后一条尝试的终态 + 尝试用量事件。
 SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, served_model, route_group_id,
        cost_currency, cost_basis, cost_source, cost_status,
        (array_agg(target_scope ORDER BY occurred_at DESC, event_id DESC))[1]::text AS target_scope,
-       count(*)::bigint AS request_count,
-       count(*) FILTER (WHERE status = 'failed')::bigint AS failed_count,
-       count(*) FILTER (WHERE status = 'denied')::bigint AS denied_count,
-       count(*) FILTER (WHERE status = 'aborted')::bigint AS aborted_count,
-       sum(latency_ms)::bigint AS latency_ms, sum(bytes_in)::bigint AS bytes_in, sum(bytes_out)::bigint AS bytes_out,
-       count(*) FILTER (WHERE usage_status <> 'unknown')::bigint AS usage_reported_count,
+       count(*) FILTER (WHERE terminal)::bigint AS request_count,
+       count(*) FILTER (WHERE terminal AND status = 'failed')::bigint AS failed_count,
+       count(*) FILTER (WHERE terminal AND status = 'denied')::bigint AS denied_count,
+       count(*) FILTER (WHERE terminal AND status = 'aborted')::bigint AS aborted_count,
+       count(*) FILTER (WHERE has_attempt)::bigint AS attempt_count,
+       coalesce(sum(latency_ms), 0)::bigint AS latency_ms, coalesce(sum(bytes_in), 0)::bigint AS bytes_in,
+       coalesce(sum(bytes_out), 0)::bigint AS bytes_out,
+       count(*) FILTER (WHERE terminal AND usage_status <> 'unknown')::bigint AS usage_reported_count,
        coalesce(sum(input_tokens), 0)::bigint AS input_tokens, coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
        coalesce(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
        coalesce(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens,
        coalesce(sum(cost_amount), 0)::numeric AS cost_amount
-FROM llm_usage_events
-WHERE tenant_id = $1 AND occurred_at >= sqlc.arg('period_start') AND occurred_at < sqlc.arg('period_end')
+FROM (
+    SELECT true AS terminal, attempt_id IS NOT NULL AS has_attempt, event_id, user_id, project_id, instance_id, provider_id,
+           requested_model, served_model, route_group_id, cost_currency, cost_basis, cost_source, cost_status, target_scope,
+           status, usage_status, latency_ms, bytes_in, bytes_out, input_tokens, output_tokens, cache_read_tokens,
+           cache_write_tokens, cost_amount, occurred_at
+    FROM llm_usage_events
+    WHERE tenant_id = sqlc.arg('tenant_id')::text AND occurred_at >= sqlc.arg('period_start')::timestamptz
+      AND occurred_at < sqlc.arg('period_end')::timestamptz
+    UNION ALL
+    SELECT false, true, event_id, user_id, project_id, instance_id, provider_id, requested_model, served_model,
+           route_group_id, cost_currency, cost_basis, cost_source, cost_status, target_scope, status, usage_status,
+           0::bigint, 0::bigint, 0::bigint, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_amount,
+           occurred_at
+    FROM llm_attempt_usage_events
+    WHERE tenant_id = sqlc.arg('tenant_id')::text AND occurred_at >= sqlc.arg('period_start')::timestamptz
+      AND occurred_at < sqlc.arg('period_end')::timestamptz
+) e
 GROUP BY user_id, project_id, instance_id, provider_id, requested_model, served_model, route_group_id,
          cost_currency, cost_basis, cost_source, cost_status;
 
@@ -63,18 +126,18 @@ GROUP BY user_id, project_id, instance_id, provider_id, requested_model, served_
 DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start = sqlc.arg('period_start');
 
 -- name: InsertModelUsageHourly :exec
--- Token 是报告了用量的请求之和（usage_reported_count 条）；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
+-- Token 是报告了用量的请求与失败切换中被替换的尝试之和；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
 INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
     cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,
     denied_count, aborted_count, latency_ms, bytes_in, bytes_out, usage_reported_count, input_tokens, output_tokens,
-    cache_read_tokens, cache_write_tokens, cost_amount)
+    cache_read_tokens, cache_write_tokens, cost_amount, attempt_count)
 VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('user_id'), sqlc.arg('project_id'), sqlc.arg('instance_id'),
     sqlc.narg('provider_id'), sqlc.narg('model'), sqlc.narg('served_model'), sqlc.narg('route_group_id'), sqlc.narg('cost_currency'),
     sqlc.narg('cost_basis'), sqlc.narg('cost_source'), sqlc.narg('cost_status'), sqlc.arg('target_scope'),
     sqlc.arg('period_start'), sqlc.arg('request_count'), sqlc.arg('failed_count'), sqlc.arg('denied_count'),
     sqlc.arg('aborted_count'), sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'),
     sqlc.arg('usage_reported_count'), sqlc.arg('input_tokens'), sqlc.arg('output_tokens'), sqlc.arg('cache_read_tokens'),
-    sqlc.arg('cache_write_tokens'), coalesce(sqlc.narg('cost_amount')::numeric, 0));
+    sqlc.arg('cache_write_tokens'), coalesce(sqlc.narg('cost_amount')::numeric, 0), sqlc.arg('attempt_count'));
 
 -- name: LLMUsageReport :many
 -- LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，费用统一为 USD。
@@ -97,7 +160,7 @@ SELECT (CASE sqlc.arg('group_by')::text
        sum(latency_ms)::bigint AS latency_ms, sum(usage_reported_count)::bigint AS usage_reported_count,
        sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens,
        sum(cache_read_tokens)::bigint AS cache_read_tokens, sum(cache_write_tokens)::bigint AS cache_write_tokens,
-       sum(cost_amount)::text AS cost_amount
+       sum(cost_amount)::text AS cost_amount, sum(attempt_count)::bigint AS attempt_count
 FROM llm_usage_hourly
 WHERE tenant_id = sqlc.arg('tenant_id') AND period_start >= sqlc.arg('since') AND period_start < sqlc.arg('until')
   AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
@@ -113,10 +176,28 @@ GROUP BY 1, 2, 3, 4, 5;
 SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
        e.input_tokens, e.output_tokens, e.cache_read_tokens, e.usage_status, e.status, e.error_class, e.status_code,
        e.protocol_path, e.client_protocol, e.latency_ms, coalesce(e.first_byte_ms, a.first_byte_ms) AS first_byte_ms,
-       e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type
+       e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type,
+       ac.attempt_count, fu.failover_count, fu.failover_usage_count, fu.failover_input_tokens, fu.failover_output_tokens,
+       fu.failover_cache_read_tokens, fu.failover_cache_write_tokens, fu.failover_cost_count, fu.failover_cost_amount
 FROM llm_usage_events e
 LEFT JOIN llm_attempts a ON a.tenant_id = e.tenant_id AND a.request_id = e.request_id AND a.attempt_id = e.attempt_id
 LEFT JOIN model_providers mp ON mp.tenant_id = e.tenant_id AND mp.id = e.provider_id AND e.route_group_id IS NULL
+-- 上游尝试数（模型网关路径；代换路径为 0）与失败切换中被替换的尝试的用量（尝试用量事件）
+CROSS JOIN LATERAL (
+    SELECT count(*)::bigint AS attempt_count FROM llm_attempts x WHERE x.tenant_id = e.tenant_id AND x.request_id = e.request_id
+) ac
+CROSS JOIN LATERAL (
+    SELECT count(*)::bigint AS failover_count,
+           count(*) FILTER (WHERE u.usage_status <> 'unknown')::bigint AS failover_usage_count,
+           coalesce(sum(u.input_tokens), 0)::bigint AS failover_input_tokens,
+           coalesce(sum(u.output_tokens), 0)::bigint AS failover_output_tokens,
+           coalesce(sum(u.cache_read_tokens), 0)::bigint AS failover_cache_read_tokens,
+           coalesce(sum(u.cache_write_tokens), 0)::bigint AS failover_cache_write_tokens,
+           count(*) FILTER (WHERE u.cost_status = 'estimated' AND u.cost_currency = 'USD')::bigint AS failover_cost_count,
+           coalesce(sum(u.cost_amount) FILTER (WHERE u.cost_status = 'estimated' AND u.cost_currency = 'USD'), 0)::text
+               AS failover_cost_amount
+    FROM llm_attempt_usage_events u WHERE u.tenant_id = e.tenant_id AND u.request_id = e.request_id
+) fu
 WHERE e.tenant_id = sqlc.arg('tenant_id') AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
   AND (sqlc.narg('project_id')::text IS NULL OR e.project_id = sqlc.narg('project_id'))
   AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
@@ -139,6 +220,9 @@ SELECT id, name, model_slug FROM model_route_groups WHERE tenant_id = $1 AND id 
 
 -- name: PruneModelUsageEvents :execrows
 DELETE FROM llm_usage_events WHERE tenant_id = $1 AND occurred_at < sqlc.arg('before');
+
+-- name: PruneLLMAttemptUsageEvents :execrows
+DELETE FROM llm_attempt_usage_events WHERE tenant_id = $1 AND occurred_at < sqlc.arg('before');
 
 -- name: PruneModelUsageHourly :execrows
 DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start < sqlc.arg('before');

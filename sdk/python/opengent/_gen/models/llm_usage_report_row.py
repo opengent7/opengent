@@ -34,7 +34,8 @@ class LlmUsageReportRow:
         Attributes:
             key (str):
             label (str):
-            metrics (LlmUsageMetrics): 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+            metrics (LlmUsageMetrics): 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
+                （归属该尝试的连接），其余的 Token 未知（不是 0）。
             requested_model (Union[Unset, str]): 请求方选择的模型名；按其他维度分组时为空
             served_model (Union[Unset, str]): 上游响应报告的实际模型名；按其他维度分组时为空
             cost (Union[Unset, LlmUsageCost]): 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。

@@ -17,7 +17,7 @@ class LlmCostTotal:
         Attributes:
             currency (LlmCostTotalCurrency):  Default: LlmCostTotalCurrency.USD.
             amount (str): 估算金额（十进制字符串，最多 12 位小数）
-            request_count (int): 有估算费用的请求数
+            request_count (int): 有估算费用的请求数（金额另含失败切换中被替换、有估算费用的尝试，它们不计入请求数）
      """
 
     amount: str

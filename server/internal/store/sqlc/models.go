@@ -615,6 +615,42 @@ type LlmAttempt struct {
 	Continuation   bool
 }
 
+type LlmAttemptUsageEvent struct {
+	EventID          string
+	TenantID         string
+	RequestID        string
+	AttemptID        string
+	AttemptNo        int32
+	ProjectID        string
+	UserID           string
+	InstanceID       string
+	CallerKind       string
+	VirtualKeyID     pgtype.Text
+	TargetScope      string
+	RouteGroupID     string
+	RevisionID       string
+	ProviderID       string
+	AccountID        string
+	RequestedModel   string
+	ServedModel      pgtype.Text
+	Status           string
+	ErrorClass       string
+	UsageStatus      string
+	InputTokens      pgtype.Int8
+	OutputTokens     pgtype.Int8
+	CacheReadTokens  pgtype.Int8
+	CacheWriteTokens pgtype.Int8
+	PriceSnapshot    []byte
+	CostAmount       pgtype.Numeric
+	CostCurrency     pgtype.Text
+	CostBasis        pgtype.Text
+	CostStatus       pgtype.Text
+	CostSource       pgtype.Text
+	OccurredAt       pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
 type LlmUsageEvent struct {
 	EventID               string
 	EventKind             string
@@ -696,6 +732,14 @@ type LlmUsageHourly struct {
 	CostStatus         pgtype.Text
 	CostAmount         pgtype.Numeric
 	ServedModel        pgtype.Text
+	AttemptCount       int64
+}
+
+type LlmUsageRollupMark struct {
+	TenantID    string
+	PeriodStart pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type McpServer struct {

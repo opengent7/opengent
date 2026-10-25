@@ -12,10 +12,13 @@ T = TypeVar("T", bound="LlmUsageMetrics")
 
 @_attrs_define
 class LlmUsageMetrics:
-    """ 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+    """ 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
+    （归属该尝试的连接），其余的 Token 未知（不是 0）。
 
         Attributes:
             request_count (int): 业务请求数（按请求终态计，失败切换不重复计数）
+            attempt_count (int): 上游尝试数（模型网关路径，失败切换的每次尝试都计；代换路径不计）。按连接分组时，被替换的尝试计入它所在的连接，
+                该连接的请求数不增加。
             failed_count (int):
             denied_count (int):
             aborted_count (int):
@@ -28,6 +31,7 @@ class LlmUsageMetrics:
      """
 
     request_count: int
+    attempt_count: int
     failed_count: int
     denied_count: int
     aborted_count: int
@@ -45,6 +49,8 @@ class LlmUsageMetrics:
 
     def to_dict(self) -> dict[str, Any]:
         request_count = self.request_count
+
+        attempt_count = self.attempt_count
 
         failed_count = self.failed_count
 
@@ -69,6 +75,7 @@ class LlmUsageMetrics:
         field_dict.update(self.additional_properties)
         field_dict.update({
             "request_count": request_count,
+            "attempt_count": attempt_count,
             "failed_count": failed_count,
             "denied_count": denied_count,
             "aborted_count": aborted_count,
@@ -88,6 +95,8 @@ class LlmUsageMetrics:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         request_count = d.pop("request_count")
+
+        attempt_count = d.pop("attempt_count")
 
         failed_count = d.pop("failed_count")
 
@@ -109,6 +118,7 @@ class LlmUsageMetrics:
 
         llm_usage_metrics = cls(
             request_count=request_count,
+            attempt_count=attempt_count,
             failed_count=failed_count,
             denied_count=denied_count,
             aborted_count=aborted_count,

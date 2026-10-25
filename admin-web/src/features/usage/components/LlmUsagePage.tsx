@@ -175,6 +175,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     },
     number(t("metrics.requests"), (m) => m.request_count, "requests"),
     number(t("metrics.failed"), (m) => m.failed_count, "failed"),
+    number(t("metrics.attempts"), (m) => m.attempt_count ?? 0, "attempts"),
     number(t("metrics.tokens"), tokenTotal, "tokens"),
     number(t("metrics.inputTokens"), (m) => m.input_tokens, "input"),
     number(t("metrics.outputTokens"), (m) => m.output_tokens, "output"),

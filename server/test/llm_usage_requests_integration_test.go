@@ -164,7 +164,8 @@ func TestLLMUsageRequests(t *testing.T) {
 	allowed := []string{
 		"request_id", "occurred_at", "project_id", "project_label", "user_id", "member_label", "app", "client_protocol",
 		"protocol_path", "requested_model", "served_model", "input_tokens", "output_tokens", "cache_read_tokens", "usage_status",
-		"cost_usd", "tokens_per_second", "first_byte_ms", "latency_ms", "status", "error_class", "status_code",
+		"cost_usd", "tokens_per_second", "first_byte_ms", "latency_ms", "status", "error_class", "status_code", "attempt_count",
+		"failover_usage",
 	}
 	for _, it := range items(all) {
 		for k := range it {

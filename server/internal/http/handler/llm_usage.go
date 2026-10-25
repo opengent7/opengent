@@ -36,7 +36,7 @@ func llmUsageInput(groupBy string, from, to *openapi_types.Date, tz, projectID *
 func llmMetricsDTO(m service.LLMUsageMetrics) gen.LlmUsageMetrics {
 	return gen.LlmUsageMetrics{
 		RequestCount: m.RequestCount, FailedCount: m.FailedCount, DeniedCount: m.DeniedCount, AbortedCount: m.AbortedCount,
-		UsageReportedCount: m.UsageReportedCount, InputTokens: m.InputTokens, OutputTokens: m.OutputTokens,
+		AttemptCount: m.AttemptCount, UsageReportedCount: m.UsageReportedCount, InputTokens: m.InputTokens, OutputTokens: m.OutputTokens,
 		CacheReadTokens: m.CacheReadTokens, CacheWriteTokens: m.CacheWriteTokens, AvgLatencyMs: m.AvgLatencyMS(),
 	}
 }
@@ -175,6 +175,17 @@ func llmRequestsDTO(r *service.LLMUsageRequests) gen.LlmUsageRequestList {
 		if it.ClientProtocol != "" {
 			cp := gen.LlmUsageRequestClientProtocol(it.ClientProtocol)
 			row.ClientProtocol = &cp
+		}
+		if it.AttemptCount > 0 {
+			n := it.AttemptCount
+			row.AttemptCount = &n
+		}
+		if f := it.Failover; f != nil {
+			row.FailoverUsage = &gen.LlmFailoverUsage{
+				AttemptCount: f.AttemptCount, UsageReportedCount: f.UsageReportedCount, InputTokens: f.InputTokens,
+				OutputTokens: f.OutputTokens, CacheReadTokens: f.CacheReadTokens, CacheWriteTokens: f.CacheWriteTokens,
+				CostUsd: optString(f.CostUSD),
+			}
 		}
 		out.Items = append(out.Items, row)
 	}
