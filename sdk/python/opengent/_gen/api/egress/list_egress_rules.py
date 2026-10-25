@@ -97,7 +97,8 @@ def sync_detailed(
     """ 出站规则
 
      不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
-    项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    项目成员可以查看）。租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理租户级规则的调用者按项目列出时只得到该项目
+    自己的规则（第 197 项）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         project_id (Union[Unset, str]):
@@ -134,7 +135,8 @@ def sync(
     """ 出站规则
 
      不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
-    项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    项目成员可以查看）。租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理租户级规则的调用者按项目列出时只得到该项目
+    自己的规则（第 197 项）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         project_id (Union[Unset, str]):
@@ -166,7 +168,8 @@ async def asyncio_detailed(
     """ 出站规则
 
      不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
-    项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    项目成员可以查看）。租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理租户级规则的调用者按项目列出时只得到该项目
+    自己的规则（第 197 项）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         project_id (Union[Unset, str]):
@@ -203,7 +206,8 @@ async def asyncio(
     """ 出站规则
 
      不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
-    项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+    项目成员可以查看）。租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理租户级规则的调用者按项目列出时只得到该项目
+    自己的规则（第 197 项）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
 
     Args:
         project_id (Union[Unset, str]):

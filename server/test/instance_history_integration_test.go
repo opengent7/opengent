@@ -4,6 +4,7 @@ package test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -169,6 +170,9 @@ func TestRevokeInstanceSessions(t *testing.T) {
 	}
 }
 
+// fakeLogToken 是假 Runtime 日志中的 OpenGent API Token 格式的令牌（第 228 项）。
+const fakeLogToken = "ogt_LOGREDACTIONTESTTOKEN000000000001"
+
 // GET /instances/{id}/logs（需求文档 §10.2.3）：只有项目管理员与租户管理员；所有者 403，看不到实例与其他租户 404；
 // 实例须在运行中；旧版 Runtime 没有日志接口时 runtime_unsupported；读取写审计。
 func TestInstanceLogs(t *testing.T) {
@@ -196,13 +200,41 @@ func TestInstanceLogs(t *testing.T) {
 	r = logs(w.adminA, "", h)
 	expect(t, r, http.StatusOK, "")
 	lines, _ := r.body["lines"].([]any)
-	if len(lines) != 2 || r.body["truncated"] != false || r.str("collected_at") == "" || f.rt.lastLogTail.Load() != 200 {
+	if len(lines) != 3 || r.body["truncated"] != false || r.str("collected_at") == "" || f.rt.lastLogTail.Load() != 200 {
 		t.Fatalf("logs: %v (tail %d)", r.body, f.rt.lastLogTail.Load())
+	}
+	// 第 228 项默认：不替换（依赖 R12），没有 redactions。
+	if !strings.Contains(r.raw(), fakeLogToken) || r.body["redactions"] != nil {
+		t.Fatalf("default logs must be returned as is: %s", r.raw())
 	}
 	expect(t, logs(w.adminA, "?tail=50", h), http.StatusOK, "")
 	if f.rt.lastLogTail.Load() != 50 || auditCount(t, "getInstanceLogs", id, "success") != 2 {
 		t.Fatal("logs must pass tail through and be audited")
 	}
+
+	// 平台设置 redact_secrets（超级管理员，写审计）开启后替换格式已知的令牌并返回替换次数。
+	logSettings := func(token string, on bool) response {
+		t.Helper()
+		return c.do(http.MethodPut, "/platform/instance-log-settings", map[string]any{"redact_secrets": on}, bearer(token))
+	}
+	expect(t, c.do(http.MethodGet, "/platform/instance-log-settings", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, logSettings(w.adminA, true), http.StatusForbidden, "PERMISSION_DENIED")
+	r = c.do(http.MethodGet, "/platform/instance-log-settings", nil, bearer(w.super))
+	expect(t, r, http.StatusOK, "")
+	if r.body["redact_secrets"] != false {
+		t.Fatalf("default settings: %v", r.body)
+	}
+	t.Cleanup(func() { logSettings(w.super, false) })
+	expect(t, logSettings(w.super, true), http.StatusOK, "")
+	if auditCount(t, "updateInstanceLogSettings", "instance_logs", "success") < 1 {
+		t.Fatal("the setting change must be audited")
+	}
+	r = logs(w.adminA, "", h)
+	expect(t, r, http.StatusOK, "")
+	if strings.Contains(r.raw(), fakeLogToken) || !strings.Contains(r.raw(), "Bearer [REDACTED]") || r.body["redactions"] != float64(1) {
+		t.Fatalf("redacted logs: %s", r.raw())
+	}
+	expect(t, logSettings(w.super, false), http.StatusOK, "")
 
 	f.rt.noLogs.Store(true)
 	r = logs(w.adminA, "", h)

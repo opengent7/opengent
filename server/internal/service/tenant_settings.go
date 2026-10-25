@@ -38,6 +38,22 @@ type SecurityPolicyOptions struct {
 	ContinuationModelMismatch *string
 	// ModelGatewayRestartChanges 是模型变更需要重启时的处理（on_next_start / warn / idle_restart，第 219、220、239 项），nil 保持当前值。
 	ModelGatewayRestartChanges *string
+	// HideTenantEgressRules 与 TargetsRequireProjectMembership 是可见范围的开关（第 197、198 项），nil 保持当前值。
+	HideTenantEgressRules, TargetsRequireProjectMembership *bool
+}
+
+// applyVisibilitySwitches 把设置了的可见范围开关覆盖到当前值上（第 197、198 项），参数写入审计。
+func (o SecurityPolicyOptions) applyVisibilitySwitches(cur domain.VisibilitySwitches, params map[string]any) domain.VisibilitySwitches {
+	out := cur
+	if o.HideTenantEgressRules != nil {
+		out.HideTenantEgressRules = *o.HideTenantEgressRules
+	}
+	if o.TargetsRequireProjectMembership != nil {
+		out.TargetsRequireProjectMembership = *o.TargetsRequireProjectMembership
+	}
+	params["hide_tenant_egress_rules"] = out.HideTenantEgressRules
+	params["targets_require_project_membership"] = out.TargetsRequireProjectMembership
+	return out
 }
 
 // applyModelKeySwitches 把设置了的签发人范围与每人上限覆盖到当前值上并校验，参数写入审计。
@@ -231,6 +247,7 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		if p.ModelRestartSwitches, err = opt.applyRestartSwitches(cur.ModelRestartSwitches, params); err != nil {
 			return err
 		}
+		p.VisibilitySwitches = opt.applyVisibilitySwitches(cur.VisibilitySwitches, params)
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
 			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",
 				map[string]any{"OwnerApproval": p.BreakGlassApproval == domain.BreakGlassOwnerApproval}); err != nil {

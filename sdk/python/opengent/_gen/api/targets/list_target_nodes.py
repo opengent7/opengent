@@ -89,7 +89,8 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, ListTargetNodesResponse200]]:
     """ 节点列表
 
-     节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。错误码：`NOT_FOUND`。
+     节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。可见范围与 `getTarget` 相同。
+    错误码：`NOT_FOUND`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -125,7 +126,8 @@ def sync(
 ) -> Optional[Union[ErrorBody, ListTargetNodesResponse200]]:
     """ 节点列表
 
-     节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。错误码：`NOT_FOUND`。
+     节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。可见范围与 `getTarget` 相同。
+    错误码：`NOT_FOUND`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -156,7 +158,8 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, ListTargetNodesResponse200]]:
     """ 节点列表
 
-     节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。错误码：`NOT_FOUND`。
+     节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。可见范围与 `getTarget` 相同。
+    错误码：`NOT_FOUND`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -192,7 +195,8 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, ListTargetNodesResponse200]]:
     """ 节点列表
 
-     节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。错误码：`NOT_FOUND`。
+     节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。可见范围与 `getTarget` 相同。
+    错误码：`NOT_FOUND`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.

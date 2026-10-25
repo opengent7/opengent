@@ -2590,7 +2590,8 @@ export interface paths {
     /**
      * 机器列表
      * @description 租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
-     *     指定 `project_id` 时只返回该项目可用的机器。错误码：`NOT_FOUND`（项目）。
+     *     指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
+     *     成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
      */
     get: operations["listTargets"];
     put?: never;
@@ -2626,7 +2627,8 @@ export interface paths {
     };
     /**
      * 机器详情
-     * @description 看不到的机器返回 404。错误码：`NOT_FOUND`。
+     * @description 看不到的机器返回 404（租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的成员看不到任何机器）。
+     *     错误码：`NOT_FOUND`。
      */
     get: operations["getTarget"];
     put?: never;
@@ -3003,7 +3005,8 @@ export interface paths {
     };
     /**
      * 节点列表
-     * @description 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。错误码：`NOT_FOUND`。
+     * @description 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。可见范围与 `getTarget` 相同。
+     *     错误码：`NOT_FOUND`。
      */
     get: operations["listTargetNodes"];
     put?: never;
@@ -3912,7 +3915,10 @@ export interface paths {
      *     2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
      *     `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
      *     （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-     *     对所有执行目标统一经 Runtime Agent 读取。读取写审计 `getInstanceLogs`（参数只有行数）。
+     *     对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+     *     返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
+     *     `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
+     *     读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
      *     错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、
      *     `INSTANCE_UNAVAILABLE`。
      */
@@ -4034,6 +4040,37 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-provider-settings": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 模型供应商设置
+     * @description 租户管理员（第 233 项）：是否记住最近一次连通性测试的结果并定期自动测试。默认关闭：`testModelProvider` 的结果只在响应中返回，
+     *     不保存，列表里没有状态。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+     */
+    get: operations["getModelProviderSettings"];
+    /**
+     * 修改模型供应商设置
+     * @description 租户管理员，写审计 `updateModelProviderSettings`。开启 `auto_test` 后：手动测试的结果（是否成功、失败分类、耗时与时间，不含上游
+     *     正文、地址与 Key）保存在供应商上，列表与详情返回 `last_test`；控制面按部署配置 `model_providers.auto_test_interval`（默认 6 小时，
+     *     响应的 `auto_test_interval_minutes`）经 Gateway 自动测试每个供应商并更新结果（自动测试不写审计，只写日志）。修改供应商时清除
+     *     它的结果；关闭开关时清除本租户全部结果并停止自动测试。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+     */
+    put: operations["updateModelProviderSettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-providers": {
     parameters: {
       query?: never;
@@ -4123,7 +4160,8 @@ export interface paths {
      *     （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
      *     不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
      *     `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
-     *     测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+     *     测试。写审计 `testModelProvider`。`updateModelProviderSettings` 的 `auto_test` 开启时同时把结果保存为供应商的 `last_test`。
+     *     部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
      */
     post: operations["testModelProvider"];
@@ -6294,6 +6332,32 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/instance-log-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 实例日志设置
+     * @description 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认关闭，与开关出现之前的行为相同。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getInstanceLogSettings"];
+    /**
+     * 修改实例日志设置
+     * @description 超级管理员，整体替换（写审计 `updateInstanceLogSettings`）。下一次读取实例日志即生效，对全部租户生效。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    put: operations["updateInstanceLogSettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/platform/sandbox-instance-settings": {
     parameters: {
       query?: never;
@@ -6803,7 +6867,8 @@ export interface paths {
     /**
      * 出站规则
      * @description 不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
-     *     项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     *     项目成员可以查看）。租户安全策略 `hide_tenant_egress_rules` 开启时，不能管理租户级规则的调用者按项目列出时只得到该项目
+     *     自己的规则（第 197 项）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
      */
     get: operations["listEgressRules"];
     put?: never;
@@ -6835,7 +6900,8 @@ export interface paths {
     post?: never;
     /**
      * 删除出站规则
-     * @description 权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     * @description 权限同新增（项目管理员可以删除本项目的规则）。租户级规则对不能管理它的调用者返回 `PERMISSION_DENIED`；租户安全策略
+     *     `hide_tenant_egress_rules` 开启时改为 `NOT_FOUND`，与规则不存在相同（第 197 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
      */
     delete: operations["deleteEgressRule"];
     options?: never;
@@ -8182,6 +8248,19 @@ export interface components {
        * @enum {string}
        */
       model_gateway_restart_changes?: "on_next_start" | "warn" | "idle_restart";
+      /**
+       * @description 对不能管理租户级出站规则的调用者隐藏租户级规则（第 197 项），默认 false：成员删除租户级规则时返回 `PERMISSION_DENIED`，
+       *     按项目列出规则时包含租户级规则。开启后这些调用者（项目管理员、成员）删除租户级规则一律得到 `NOT_FOUND`（与规则不存在
+       *     相同），`listEgressRules?project_id=` 只返回该项目自己的规则；租户管理员不受影响。规则本身照常生效。省略时保持当前值。
+       */
+      hide_tenant_egress_rules?: boolean;
+      /**
+       * @description 只对至少属于一个项目的成员显示机器与节点（第 198 项），默认 false：可见范围为"全租户"的机器对租户内所有成员可见，
+       *     包括还没加入任何项目的成员。开启后不属于任何项目的成员 `listTargets` 返回空列表，`getTarget` 与 `listTargetNodes`
+       *     返回 `NOT_FOUND`；租户管理员与项目成员不受影响（项目成员看到的范围仍按"全租户可见 + 指定给所属项目"计算）。
+       *     省略时保持当前值。
+       */
+      targets_require_project_membership?: boolean;
     };
     BrandAssetUpload: {
       /** @enum {string} */
@@ -10132,6 +10211,15 @@ export interface components {
       truncated: boolean;
       /** Format: date-time */
       collected_at: string;
+      /** @description 平台设置 `redact_secrets` 开启时替换掉的 Key / 令牌个数；未开启时省略 */
+      redactions?: number;
+    };
+    InstanceLogSettings: {
+      /**
+       * @description 返回实例日志前替换格式已知的 Key 与令牌（第 228 项），默认 false：日志按 R12 原样返回（Runtime 本身不写会话内容与密钥）。
+       *     开启后是尽力而为的额外一层，只能挡住格式已知的密钥。
+       */
+      redact_secrets: boolean;
     };
     InstanceSessionRevocation: {
       /**
@@ -10831,10 +10919,32 @@ export interface components {
        * @enum {string}
        */
       credential_mode: "substitute" | "direct";
+      last_test?: components["schemas"]["ModelProviderLastTest"];
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
       updated_at: string;
+    };
+    /** @description 最近一次连通性测试的结果（第 233 项）：只在模型供应商设置 `auto_test` 开启且测试过时返回。不含上游正文、地址与 Key。 */
+    ModelProviderLastTest: {
+      ok: boolean;
+      /** @description 失败分类，与 `testModelProvider` 相同；成功时省略 */
+      error_class?: string;
+      /** Format: int64 */
+      latency_ms: number;
+      /** Format: date-time */
+      checked_at: string;
+      /** @description 由定期自动测试得到（否则为管理员手动测试） */
+      automatic: boolean;
+    };
+    ModelProviderSettings: {
+      /** @description 记住最近一次测试结果并定期自动测试（默认 false） */
+      auto_test: boolean;
+      /** @description 自动测试的间隔（部署配置 `model_providers.auto_test_interval`，默认 360 分钟） */
+      auto_test_interval_minutes: number;
+    };
+    ModelProviderSettingsUpdate: {
+      auto_test: boolean;
     };
     ModelProviderList: {
       items: components["schemas"]["ModelProvider"][];
@@ -21619,6 +21729,82 @@ export interface operations {
       404: components["responses"]["Error"];
     };
   };
+  getModelProviderSettings: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "auto_test": false,
+           *       "auto_test_interval_minutes": 360
+           *     }
+           */
+          "application/json": components["schemas"]["ModelProviderSettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateModelProviderSettings: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "auto_test": true
+         *     }
+         */
+        "application/json": components["schemas"]["ModelProviderSettingsUpdate"];
+      };
+    };
+    responses: {
+      /** @description 修改后的设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "auto_test": true,
+           *       "auto_test_interval_minutes": 360
+           *     }
+           */
+          "application/json": components["schemas"]["ModelProviderSettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
   listModelProviders: {
     parameters: {
       query?: never;
@@ -27664,6 +27850,73 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["SecretEnvSettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  getInstanceLogSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 实例日志设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "redact_secrets": false
+           *     }
+           */
+          "application/json": components["schemas"]["InstanceLogSettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateInstanceLogSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "redact_secrets": true
+         *     }
+         */
+        "application/json": components["schemas"]["InstanceLogSettings"];
+      };
+    };
+    responses: {
+      /** @description 修改后的设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "redact_secrets": true
+           *     }
+           */
+          "application/json": components["schemas"]["InstanceLogSettings"];
         };
       };
       400: components["responses"]["Error"];

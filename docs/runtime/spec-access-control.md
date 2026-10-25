@@ -1,7 +1,7 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-25（授权矩阵审计：进入实例的接口对 Token 一律 403；Skill / MCP 维护接口对看不到条目的成员为 404）。此前 2026-10-21（M6 L 阶段 1：模型网关管理接口与密钥用途）、2026-10-20（M6 R：平台资源池；M6 A1：租户 Agent 设置）
+> 最后核对：2026-10-25（租户安全策略 hide_tenant_egress_rules 与 targets_require_project_membership，第 197、198 项）。此前同日（授权矩阵审计：进入实例的接口对 Token 一律 403；Skill / MCP 维护接口对看不到条目的成员为 404）。此前 2026-10-21（M6 L 阶段 1：模型网关管理接口与密钥用途）、2026-10-20（M6 R：平台资源池；M6 A1：租户 Agent 设置）
 > 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/service/platform_pool.go、server/internal/service/catalog_tenant.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/http/scope.go、server/internal/store/migrations/、server/test/（authz_matrix_integration_test.go 为全接口授权矩阵）、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
@@ -20,6 +20,7 @@
 - 不是租户成员（且不是超级管理员）、看不到的项目或实例：`404 NOT_FOUND`，不泄露资源是否存在。跨租户访问（包括用 ID 猜测）一律如此。
 - 能看到资源但角色不足：`403 PERMISSION_DENIED`。维护接口与读取接口按同一可见范围判断：例如租户公用 Skill / MCP 对看不到它的成员（不在下发它的任何项目中）读取与修改都是 `404`，能看到但不能维护时修改为 `403`。
 - 全接口授权矩阵 `server/test/authz_matrix_integration_test.go` 从 `openapi.yaml` 枚举全部接口，逐一验证未认证 `401`、其他租户 `404`（带着本租户资源 ID 的响应与随机 ID 完全一致，响应中不出现其他租户的资源 ID 与密钥明文）、平台接口对租户管理员 `403`、同租户低权限 `403` / `404`、只读 Token 对写接口 `403`，以及管理员与 Token 不能进入他人实例。新增接口自动纳入。
+- 租户级出站规则对不能管理它的成员：默认删除为 `403`（同租户内权限不足），按项目列出时包含租户级规则；租户安全策略 `hide_tenant_egress_rules`（第 197 项，默认关闭）开启后删除为 `404`（与不存在的规则响应一致），按项目列出时不含租户级规则。
 - 平台级资源（套餐、租户列表、系统设置、跨租户的项目 / 用户 / 审计列表、Agent 目录与 Runtime 版本的写操作）只允许超级管理员；它们的存在不是秘密，非超级管理员返回 403。
 - 租户内资源一律用请求头 `X-OpenGent-Tenant`（ID 或 slug）指定租户，租户管理接口用路径参数；租户 ID 只取自已校验的上下文，不取自请求体。
 - 数据库层兜底：租户表启用 RLS（FORCE），应用以 `opengent_app` 角色查询并在事务内设置作用域；未设置作用域时读不到租户数据。
@@ -31,7 +32,7 @@
 | 读取租户、成员目录 | ✓ | ✓ |
 | 修改租户、管理成员与邀请、管理 SSO、管理机器与节点、管理模型供应商、维护租户级密钥、维护租户公用 Skill / MCP 与 Agent 插件（含确认发布、拉黑）、查看与修改租户的 Agent 启用与固定版本（`/tenant-agents`，表 `tenant_agents` 带 RLS）、维护模型网关的供应商配置 / 外部连接 / 账户 / 模型目录（`/model-gateway/providers…`，`model_gateway.manage`）与路由组（`/model-route-groups…`，`model_route_group.manage`；项目管理员只读已发布路由组待确认，暂为 403） | ✓ | 403 |
 | 维护自己的成员级密钥（只有本人可见，租户管理员也是 404） | ✓ | ✓ |
-| 看到全部项目 / 全部机器 / 全部实例 | ✓ | 只看到所属项目与可用的机器、自己的实例（项目管理员还能看到所管理项目的实例） |
+| 看到全部项目 / 全部机器 / 全部实例 | ✓ | 只看到所属项目与可用的机器、自己的实例（项目管理员还能看到所管理项目的实例）。可用的机器 = 全租户可见 + 指定给所属项目，不属于任何项目的成员也能看到全租户可见的机器；租户安全策略 `targets_require_project_membership`（第 198 项，默认关闭）开启后，他们的机器列表为空，机器详情与节点 `404` |
 | 新建项目 | ✓ | 403 |
 | 查看审计日志（`GET /audit-logs`） | ✓ | 成员 403，审计员 ✓ |
 | 停用 / 恢复租户、修改套餐 | 仅超级管理员 | 403 |

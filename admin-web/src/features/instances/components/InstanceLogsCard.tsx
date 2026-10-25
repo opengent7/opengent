@@ -22,7 +22,7 @@ const TAIL = 200;
  * 读取会写审计，因此只在点击"查看日志"后加载；只有运行中的实例可以查看。
  */
 export function InstanceLogsCard({ tenant, instance }: InstanceLogsCardProps) {
-  const { t } = useTranslation(["instances"]);
+  const { t } = useTranslation(["instances", "visibilitySwitches"]);
   const { formatDateTime } = useTimeZoneFormats();
   const [requested, setRequested] = useState(false);
   const running = instance.state === "running";
@@ -63,6 +63,12 @@ export function InstanceLogsCard({ tenant, instance }: InstanceLogsCardProps) {
             : t("instances:logs.count", { count: query.data.lines.length })}
           {" · "}
           {t("instances:logs.collectedAt", { time: formatDateTime(query.data.collected_at) })}
+          {query.data.redactions !== undefined ? (
+            <>
+              {" · "}
+              {t("visibilitySwitches:instanceLogs.redacted", { count: query.data.redactions })}
+            </>
+          ) : null}
         </p>
       </div>
     );

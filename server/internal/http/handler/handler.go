@@ -113,6 +113,8 @@ type PlatformService interface {
 	// 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项）。
 	GetSecretEnvSettings(ctx context.Context) (domain.SecretEnvSettings, error)
 	UpdateSecretEnvSettings(ctx context.Context, in domain.SecretEnvSettings) (domain.SecretEnvSettings, error)
+	GetInstanceLogSettings(ctx context.Context) (domain.InstanceLogSettings, error)
+	UpdateInstanceLogSettings(ctx context.Context, in domain.InstanceLogSettings) (domain.InstanceLogSettings, error)
 	// 平台的沙箱实例设置（D-084，确认事项 106、137）。
 	GetSandboxInstanceSettings(ctx context.Context) (domain.SandboxInstanceSettings, error)
 	UpdateSandboxInstanceSettings(ctx context.Context, in service.SandboxInstanceSettingsInput) (domain.SandboxInstanceSettings, error)

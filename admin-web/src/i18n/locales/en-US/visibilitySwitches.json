@@ -1,0 +1,29 @@
+{
+  "visibility": {
+    "hideTenantEgressRules": "Hide tenant-level egress rules from members",
+    "hideTenantEgressRulesHelp": "By default members see tenant-level rules in a project's egress rules and get \"permission denied\" when deleting them. When on, project admins and members who cannot manage tenant-level rules don't see them, and deleting one looks the same as a missing rule. The rules still apply; tenant admins are unaffected.",
+    "targetsRequireProjectMembership": "Show machines only to project members",
+    "targetsRequireProjectMembershipHelp": "By default machines visible to the whole tenant are visible to every member, including members who haven't joined any project. When on, members outside every project can't see machines or nodes; tenant admins and project members are unaffected."
+  },
+  "instanceLogs": {
+    "title": "Instance logs",
+    "description": "How the instance detail's \"Runtime logs\" are returned, for all tenants. Defaults match the behaviour before these switches existed.",
+    "redactSecrets": "Redact keys and tokens in logs",
+    "redactSecretsHelp": "By default logs are returned as is (the Runtime itself doesn't log conversation content or secrets). When on, keys and tokens in known formats (model provider keys, GitHub / AWS / Google / Slack tokens, JWTs, Bearer credentials, OpenGent tokens and so on) are replaced with [REDACTED] before returning. Best effort only: secrets in unknown formats are not caught.",
+    "redacted": "{count, plural, one {# key / token redacted} other {# keys / tokens redacted}}"
+  },
+  "providerTests": {
+    "title": "Connectivity status",
+    "autoTest": "Remember test results and test periodically",
+    "autoTestHelp": "By default test results are only shown in a toast and not stored. When on, the latest result (success, failure reason, latency and time; no upstream body or key) is stored, shown in the list, and every provider is tested automatically through the Gateway every {interval}. Editing a provider clears its result; turning this off clears all results.",
+    "intervalHours": "{count, plural, one {# hour} other {# hours}}",
+    "intervalMinutes": "{count, plural, one {# minute} other {# minutes}}",
+    "column": "Status",
+    "never": "Not tested",
+    "ok": "Healthy",
+    "failed": "Failed",
+    "checked": "{time} · {ms} ms",
+    "automatic": "Automatic test",
+    "manual": "Manual test"
+  }
+}

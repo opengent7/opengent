@@ -223,6 +223,14 @@ func (s *EgressService) DeleteRule(ctx context.Context, ruleID string) error {
 			if r.ProjectID.Valid && errors.As(err, &e) && e.Code == errs.CodeNotFound {
 				return errs.NotFound("egress_rule")
 			}
+			if !r.ProjectID.Valid {
+				// 租户级规则：默认 PERMISSION_DENIED；租户开启 hide_tenant_egress_rules 时与不存在相同（第 197 项）。
+				if hide, perr := hideTenantEgressRules(ctx, q, sc.TenantID); perr != nil {
+					return perr
+				} else if hide {
+					return errs.NotFound("egress_rule")
+				}
+			}
 			return err
 		}
 		if _, err := q.DeleteEgressRule(ctx, sqlc.DeleteEgressRuleParams{TenantID: sc.TenantID, ID: ruleID}); err != nil {
@@ -263,13 +271,29 @@ func (s *EgressService) ListRules(ctx context.Context, projectID string) ([]sqlc
 			}
 			arg.ProjectID = text(projectID)
 		}
-		out, err = q.ListEgressRules(ctx, arg)
-		return err
+		if out, err = q.ListEgressRules(ctx, arg); err != nil || projectID == "" || authz.CanTenant(p, authz.EgressManage) == nil {
+			return err
+		}
+		hide, err := hideTenantEgressRules(ctx, q, sc.TenantID)
+		if err != nil || !hide {
+			return err
+		}
+		out = slices.DeleteFunc(out, func(r sqlc.EgressRule) bool { return !r.ProjectID.Valid })
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list egress rules: %w", err)
 	}
 	return out, nil
+}
+
+// hideTenantEgressRules 读取租户安全策略 hide_tenant_egress_rules（第 197 项）。
+func hideTenantEgressRules(ctx context.Context, q *sqlc.Queries, tenantID string) (bool, error) {
+	pol, err := loadSecurityPolicy(ctx, q, tenantID)
+	if err != nil {
+		return false, err
+	}
+	return pol.HideTenantEgressRules, nil
 }
 
 // EgressPresetView 是一个内置预设与其当前状态。

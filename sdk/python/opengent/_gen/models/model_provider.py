@@ -8,6 +8,7 @@ from typing import (
   Optional,
   TextIO,
   TypeVar,
+  Union,
   cast,
 )
 
@@ -20,6 +21,7 @@ from ..models.model_provider_type import ModelProviderType
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.model_provider_last_test import ModelProviderLastTest
   from ..models.provider_model import ProviderModel
 
 
@@ -47,6 +49,8 @@ class ModelProvider:
                 真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
+            last_test (Union[Unset, ModelProviderLastTest]): 最近一次连通性测试的结果（第 233 项）：只在模型供应商设置 `auto_test`
+                开启且测试过时返回。不含上游正文、地址与 Key。
      """
 
     id: str
@@ -60,6 +64,7 @@ class ModelProvider:
     credential_mode: ModelProviderCredentialMode
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    last_test: Union[Unset, 'ModelProviderLastTest'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -67,6 +72,7 @@ class ModelProvider:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_provider_last_test import ModelProviderLastTest
         from ..models.provider_model import ProviderModel
         id = self.id
 
@@ -97,6 +103,10 @@ class ModelProvider:
 
         updated_at = self.updated_at.isoformat()
 
+        last_test: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.last_test, Unset):
+            last_test = self.last_test.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -113,6 +123,8 @@ class ModelProvider:
             "created_at": created_at,
             "updated_at": updated_at,
         })
+        if last_test is not UNSET:
+            field_dict["last_test"] = last_test
 
         return field_dict
 
@@ -120,6 +132,7 @@ class ModelProvider:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_provider_last_test import ModelProviderLastTest
         from ..models.provider_model import ProviderModel
         d = dict(src_dict)
         id = d.pop("id")
@@ -165,6 +178,16 @@ class ModelProvider:
 
 
 
+        _last_test = d.pop("last_test", UNSET)
+        last_test: Union[Unset, ModelProviderLastTest]
+        if isinstance(_last_test,  Unset):
+            last_test = UNSET
+        else:
+            last_test = ModelProviderLastTest.from_dict(_last_test)
+
+
+
+
         model_provider = cls(
             id=id,
             type_=type_,
@@ -177,6 +200,7 @@ class ModelProvider:
             credential_mode=credential_mode,
             created_at=created_at,
             updated_at=updated_at,
+            last_test=last_test,
         )
 
 

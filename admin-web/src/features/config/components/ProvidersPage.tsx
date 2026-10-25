@@ -13,7 +13,11 @@ import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { configKeys, providersQuery } from "~/features/config/api";
+import { configKeys, providerSettingsQuery, providersQuery } from "~/features/config/api";
+import {
+  ProviderAutoTestCard,
+  ProviderStatus,
+} from "~/features/config/components/ProviderAutoTest";
 import { ProviderDialog } from "~/features/config/components/ProviderDialog";
 import { ProviderTestButton } from "~/features/config/components/ProviderTestButton";
 import { SecretsTable } from "~/features/config/components/SecretsTable";
@@ -43,8 +47,9 @@ export function ProvidersPage({ tenant, tab }: ProvidersPageProps) {
           <TabsTrigger value="providers">{t("config:providers.tab")}</TabsTrigger>
           <TabsTrigger value="secrets">{t("config:secrets.tab")}</TabsTrigger>
         </TabsList>
-        <TabsContent value="providers" className="pt-4">
+        <TabsContent value="providers" className="flex flex-col gap-6 pt-4">
           <ProvidersTable tenant={tenant} />
+          <ProviderAutoTestCard tenant={tenant} />
         </TabsContent>
         <TabsContent value="secrets" className="pt-4">
           <SecretsTable tenant={tenant} scope="tenant" />
@@ -55,9 +60,11 @@ export function ProvidersPage({ tenant, tab }: ProvidersPageProps) {
 }
 
 function ProvidersTable({ tenant }: ProvidersTableProps) {
-  const { t } = useTranslation(["config", "common"]);
+  const { t } = useTranslation(["config", "common", "visibilitySwitches"]);
   const query = useQuery(providersQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
+  const settings = useQuery(providerSettingsQuery(tenant));
+  const autoTest = settings.data?.auto_test ?? false;
   const [editing, setEditing] = useState<Provider | "new" | null>(null);
   const [deleting, setDeleting] = useState<Provider | null>(null);
   const remove = useApiMutation({
@@ -128,6 +135,16 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
         </Badge>
       ),
     },
+    ...(autoTest
+      ? [
+          {
+            id: "status",
+            header: t("visibilitySwitches:providerTests.column"),
+            meta: { label: t("visibilitySwitches:providerTests.column") },
+            cell: ({ row }) => <ProviderStatus provider={row.original} />,
+          } satisfies ColumnDef<Provider>,
+        ]
+      : []),
     {
       id: "key",
       header: t("config:providers.fields.apiKey"),
@@ -141,7 +158,10 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
       meta: { className: "w-48 text-right" },
       cell: ({ row }) => (
         <div className="flex justify-end gap-1">
-          <ProviderTestButton provider={row.original} />
+          <ProviderTestButton
+            provider={row.original}
+            invalidate={autoTest ? [configKeys.providers(tenant)] : undefined}
+          />
           <Button variant="ghost" size="sm" onClick={() => setEditing(row.original)}>
             {t("common:actions.edit")}
           </Button>

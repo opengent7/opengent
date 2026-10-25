@@ -1,0 +1,29 @@
+{
+  "visibility": {
+    "hideTenantEgressRules": "对成员隐藏租户级出站规则",
+    "hideTenantEgressRulesHelp": "默认成员能在项目的出站规则中看到租户级规则，删除时得到“无权限”。开启后不能管理租户级规则的项目管理员与成员看不到它们，删除时与规则不存在相同；规则照常生效，租户管理员不受影响。",
+    "targetsRequireProjectMembership": "只对项目成员显示机器",
+    "targetsRequireProjectMembershipHelp": "默认“全租户可见”的机器对所有成员可见，包括还没有加入任何项目的成员。开启后不属于任何项目的成员看不到机器与节点；租户管理员与项目成员不受影响。"
+  },
+  "instanceLogs": {
+    "title": "实例日志",
+    "description": "实例详情中“Runtime 运行日志”的返回方式，对全部租户生效。默认值与开关出现之前相同。",
+    "redactSecrets": "替换日志中的 Key 与令牌",
+    "redactSecretsHelp": "默认日志原样返回（Runtime 本身不写会话内容与密钥）。开启后在返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 令牌等）替换为 [REDACTED]。只是尽力而为，格式未知的密钥挡不住。",
+    "redacted": "已替换 {count, plural, other {# 处 Key / 令牌}}"
+  },
+  "providerTests": {
+    "title": "连通性状态",
+    "autoTest": "记住测试结果并定期自动测试",
+    "autoTestHelp": "默认测试结果只在提示中显示，不保存。开启后保存最近一次结果（是否成功、失败原因、耗时与时间，不含上游正文与 Key），在列表中显示，并每 {interval}经 Gateway 自动测试一次。修改供应商时清除它的结果，关闭时清除全部结果。",
+    "intervalHours": "{count, plural, other {# 小时}}",
+    "intervalMinutes": "{count, plural, other {# 分钟}}",
+    "column": "状态",
+    "never": "未测试",
+    "ok": "正常",
+    "failed": "失败",
+    "checked": "{time} · {ms} ms",
+    "automatic": "自动测试",
+    "manual": "手动测试"
+  }
+}

@@ -55,6 +55,8 @@ import enSandboxSwitches from "./locales/en-US/sandboxSwitches.json";
 import zhSandboxSwitches from "./locales/zh-CN/sandboxSwitches.json";
 import enGatewaySwitches from "./locales/en-US/gatewaySwitches.json";
 import zhGatewaySwitches from "./locales/zh-CN/gatewaySwitches.json";
+import enVisibilitySwitches from "./locales/en-US/visibilitySwitches.json";
+import zhVisibilitySwitches from "./locales/zh-CN/visibilitySwitches.json";
 
 export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -91,6 +93,7 @@ export const resources = {
     platform: zhPlatform,
     sandboxSwitches: zhSandboxSwitches,
     gatewaySwitches: zhGatewaySwitches,
+    visibilitySwitches: zhVisibilitySwitches,
   },
   "en-US": {
     usage: enUsage,
@@ -119,6 +122,7 @@ export const resources = {
     platform: enPlatform,
     sandboxSwitches: enSandboxSwitches,
     gatewaySwitches: enGatewaySwitches,
+    visibilitySwitches: enVisibilitySwitches,
   },
 } as const;
 

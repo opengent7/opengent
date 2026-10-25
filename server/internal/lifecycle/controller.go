@@ -217,6 +217,7 @@ type Controller struct {
 	nodeSettings        NodeSettingsSyncer
 	usage               UsageRoller
 	modelSync           ModelSyncSweeper
+	providerTests       ModelProviderTestSweeper
 	modelGatewayOps     ModelGatewayOperator
 	imageGC             ImageGCSweeper
 	imageBuild          ImageBuildSweeper
@@ -244,6 +245,14 @@ func (c *Controller) SetModelGatewayOperator(o ModelGatewayOperator) { c.modelGa
 
 // SetModelSyncSweeper 设置模型目录定期同步（应用组装时注入）。
 func (c *Controller) SetModelSyncSweeper(s ModelSyncSweeper) { c.modelSync = s }
+
+// ModelProviderTestSweeper 自动测试开启了 model_provider_auto_test 的租户的模型供应商（第 233 项，由 service 层实现）。
+type ModelProviderTestSweeper interface {
+	SweepModelProviderTests(ctx context.Context, now time.Time) error
+}
+
+// SetModelProviderTestSweeper 设置模型供应商的定期自动测试（应用组装时注入）。
+func (c *Controller) SetModelProviderTestSweeper(s ModelProviderTestSweeper) { c.providerTests = s }
 
 // ImageGCSweeper 回收不再被引用的自定义镜像构建产物（plan-custom-images 5.3，由 service 层实现）。
 type ImageGCSweeper interface {

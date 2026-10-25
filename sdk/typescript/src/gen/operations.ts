@@ -791,6 +791,11 @@ export const operations = {
       operationId: "deleteModelProvider",
     },
     get: { method: "get", path: "/model-providers/{provider}", operationId: "getModelProvider" },
+    getSettings: {
+      method: "get",
+      path: "/model-provider-settings",
+      operationId: "getModelProviderSettings",
+    },
     list: { method: "get", path: "/model-providers", operationId: "listModelProviders" },
     test: {
       method: "post",
@@ -801,6 +806,11 @@ export const operations = {
       method: "patch",
       path: "/model-providers/{provider}",
       operationId: "updateModelProvider",
+    },
+    updateSettings: {
+      method: "put",
+      path: "/model-provider-settings",
+      operationId: "updateModelProviderSettings",
     },
   },
   modelRouteGroups: {
@@ -895,6 +905,11 @@ export const operations = {
       path: "/platform/image-build-settings",
       operationId: "getImageBuildSettings",
     },
+    getInstanceLogSettings: {
+      method: "get",
+      path: "/platform/instance-log-settings",
+      operationId: "getInstanceLogSettings",
+    },
     getModelGatewaySettings: {
       method: "get",
       path: "/platform/model-gateway-settings",
@@ -961,6 +976,11 @@ export const operations = {
       method: "put",
       path: "/platform/image-build-settings",
       operationId: "updateImageBuildSettings",
+    },
+    updateInstanceLogSettings: {
+      method: "put",
+      path: "/platform/instance-log-settings",
+      operationId: "updateInstanceLogSettings",
     },
     updateModelGatewaySettings: {
       method: "patch",

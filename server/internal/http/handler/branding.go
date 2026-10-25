@@ -41,6 +41,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 		ModelKeyProjectAdminsLoosen: req.Body.ModelVirtualKeyProjectAdminsLoosen,
 		ContinuationModelMismatch:   strPtr(req.Body.ContinuationModelMismatch),
 		ModelGatewayRestartChanges:  strPtr(req.Body.ModelGatewayRestartChanges),
+		HideTenantEgressRules:       req.Body.HideTenantEgressRules, TargetsRequireProjectMembership: req.Body.TargetsRequireProjectMembership,
 	})
 	if err != nil {
 		return nil, err
@@ -137,6 +138,13 @@ func withContinuationSwitches(p gen.TenantSecurityPolicy, m domain.ModelContinua
 // withRestartSwitches 在安全策略的响应中填入模型变更需要重启时的处理（第 219、220、239 项，读取时已规范化）。
 func withRestartSwitches(p gen.TenantSecurityPolicy, m domain.ModelRestartSwitches) gen.TenantSecurityPolicy {
 	p.ModelGatewayRestartChanges = enumPtr(gen.TenantSecurityPolicyModelGatewayRestartChanges(m.RestartChanges()))
+	return p
+}
+
+// withVisibilitySwitches 在安全策略的响应中填入可见范围的开关（第 197、198 项）。
+func withVisibilitySwitches(p gen.TenantSecurityPolicy, v domain.VisibilitySwitches) gen.TenantSecurityPolicy {
+	p.HideTenantEgressRules = &v.HideTenantEgressRules
+	p.TargetsRequireProjectMembership = &v.TargetsRequireProjectMembership
 	return p
 }
 

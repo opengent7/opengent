@@ -435,7 +435,11 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		tail, _ := strconv.Atoi(r.URL.Query().Get("tail"))
 		rt.lastLogTail.Store(int32(tail)) //nolint:gosec // 测试值
 		_ = json.NewEncoder(w).Encode(runtimeagent.LogTail{
-			Lines: []string{`{"level":"INFO","msg":"process started","component":"og-init"}`, `{"level":"INFO","msg":"runtime ready"}`},
+			Lines: []string{
+				`{"level":"INFO","msg":"process started","component":"og-init"}`, `{"level":"INFO","msg":"runtime ready"}`,
+				// 第 228 项：格式已知的令牌，平台设置 redact_secrets 开启时被替换。
+				`{"level":"WARN","msg":"retry","authorization":"Bearer ` + fakeLogToken + `"}`,
+			},
 		})
 	})
 	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {

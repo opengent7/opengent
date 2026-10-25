@@ -97,7 +97,8 @@ def sync_detailed(
     """ 机器列表
 
      租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
-    指定 `project_id` 时只返回该项目可用的机器。错误码：`NOT_FOUND`（项目）。
+    指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
+    成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 
     Args:
         project_id (Union[Unset, str]):
@@ -134,7 +135,8 @@ def sync(
     """ 机器列表
 
      租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
-    指定 `project_id` 时只返回该项目可用的机器。错误码：`NOT_FOUND`（项目）。
+    指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
+    成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 
     Args:
         project_id (Union[Unset, str]):
@@ -166,7 +168,8 @@ async def asyncio_detailed(
     """ 机器列表
 
      租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
-    指定 `project_id` 时只返回该项目可用的机器。错误码：`NOT_FOUND`（项目）。
+    指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
+    成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 
     Args:
         project_id (Union[Unset, str]):
@@ -203,7 +206,8 @@ async def asyncio(
     """ 机器列表
 
      租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
-    指定 `project_id` 时只返回该项目可用的机器。错误码：`NOT_FOUND`（项目）。
+    指定 `project_id` 时只返回该项目可用的机器。租户安全策略 `targets_require_project_membership` 开启时，不属于任何项目的
+    成员得到空列表（第 198 项）。错误码：`NOT_FOUND`（项目）。
 
     Args:
         project_id (Union[Unset, str]):

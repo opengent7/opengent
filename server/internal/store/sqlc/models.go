@@ -938,20 +938,25 @@ type ModelGatewayProvider struct {
 }
 
 type ModelProvider struct {
-	ID                string
-	TenantID          string
-	Type              string
-	Name              string
-	BaseUrl           string
-	ApiKeyEnc         []byte
-	ApiKeyLast4       string
-	Models            []byte
-	CreatedBy         pgtype.Text
-	CreatedAt         pgtype.Timestamptz
-	UpdatedAt         pgtype.Timestamptz
-	SecretID          pgtype.Text
-	AllowedProjectIds []string
-	CredentialMode    string
+	ID                 string
+	TenantID           string
+	Type               string
+	Name               string
+	BaseUrl            string
+	ApiKeyEnc          []byte
+	ApiKeyLast4        string
+	Models             []byte
+	CreatedBy          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	SecretID           pgtype.Text
+	AllowedProjectIds  []string
+	CredentialMode     string
+	LastTestOk         pgtype.Bool
+	LastTestErrorClass string
+	LastTestLatencyMs  int64
+	LastTestAutomatic  bool
+	LastTestedAt       pgtype.Timestamptz
 }
 
 type ModelRouteGroup struct {
@@ -1152,6 +1157,7 @@ type PlatformSetting struct {
 	SandboxInstance     []byte
 	ModelGateway        []byte
 	AgentPackages       []byte
+	InstanceLogs        []byte
 }
 
 type Project struct {
@@ -1587,26 +1593,27 @@ type TargetSshInstall struct {
 }
 
 type Tenant struct {
-	ID                   string
-	Name                 string
-	Slug                 string
-	Status               string
-	PlanID               string
-	QuotaOverrides       []byte
-	Branding             []byte
-	DefaultLocale        string
-	DefaultTimezone      string
-	SecurityPolicy       []byte
-	Settings             []byte
-	DeleteAfter          pgtype.Timestamptz
-	CreatedAt            pgtype.Timestamptz
-	UpdatedAt            pgtype.Timestamptz
-	MemberQuotaDefaults  []byte
-	StatusBeforeDelete   pgtype.Text
-	MaintenanceWindow    []byte
-	System               bool
-	DefaultCustomImageID pgtype.Text
-	ImagePolicy          []byte
+	ID                    string
+	Name                  string
+	Slug                  string
+	Status                string
+	PlanID                string
+	QuotaOverrides        []byte
+	Branding              []byte
+	DefaultLocale         string
+	DefaultTimezone       string
+	SecurityPolicy        []byte
+	Settings              []byte
+	DeleteAfter           pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	MemberQuotaDefaults   []byte
+	StatusBeforeDelete    pgtype.Text
+	MaintenanceWindow     []byte
+	System                bool
+	DefaultCustomImageID  pgtype.Text
+	ImagePolicy           []byte
+	ModelProviderAutoTest bool
 }
 
 type TenantAgent struct {

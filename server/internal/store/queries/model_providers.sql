@@ -24,6 +24,8 @@ SET name = coalesce(sqlc.narg('name'), name),
     api_key_enc = coalesce(sqlc.narg('api_key_enc'), api_key_enc),
     api_key_last4 = coalesce(sqlc.narg('api_key_last4'), api_key_last4),
     credential_mode = coalesce(sqlc.narg('credential_mode'), credential_mode),
+    -- 修改后最近一次测试结果不再代表当前配置（第 233 项）。
+    last_test_ok = NULL, last_test_error_class = '', last_test_latency_ms = 0, last_test_automatic = false, last_tested_at = NULL,
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
@@ -81,3 +83,26 @@ FROM model_route_groups g
 JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
 WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.status = 'published'
 ORDER BY g.model_slug;
+
+-- name: RecordModelProviderTest :execrows
+-- 保存最近一次连通性测试的结果（第 233 项，只在租户开启 model_provider_auto_test 时调用）。
+UPDATE model_providers
+SET last_test_ok = sqlc.arg('ok'), last_test_error_class = sqlc.arg('error_class'), last_test_latency_ms = sqlc.arg('latency_ms'),
+    last_test_automatic = sqlc.arg('automatic'), last_tested_at = sqlc.arg('tested_at')
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ClearModelProviderTests :exec
+-- 关闭 model_provider_auto_test 时清除本租户全部测试结果。
+UPDATE model_providers
+SET last_test_ok = NULL, last_test_error_class = '', last_test_latency_ms = 0, last_test_automatic = false, last_tested_at = NULL
+WHERE tenant_id = $1 AND last_tested_at IS NOT NULL;
+
+-- name: ListDueModelProviderTests :many
+-- 周期任务（平台作用域）：开启了 model_provider_auto_test 的有效租户中，从未测试或上次测试早于 due_before 的供应商。
+SELECT p.tenant_id, p.id
+FROM model_providers p
+JOIN tenants t ON t.id = p.tenant_id
+WHERE t.model_provider_auto_test AND t.status = 'active'
+  AND (p.last_tested_at IS NULL OR p.last_tested_at < sqlc.arg('due_before'))
+ORDER BY p.last_tested_at NULLS FIRST, p.id
+LIMIT sqlc.arg('page_limit');

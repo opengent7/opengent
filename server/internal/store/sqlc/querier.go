@@ -54,6 +54,8 @@ type Querier interface {
 	// 发起新的重建或重建成功时清除（没有时不改动）。
 	ClearInstanceRebuildWarning(ctx context.Context, arg ClearInstanceRebuildWarningParams) error
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
+	// 关闭 model_provider_auto_test 时清除本租户全部测试结果。
+	ClearModelProviderTests(ctx context.Context, tenantID string) error
 	// 中继证书已签发（在线续期或 opengent-server relay sign）：结束该中继未结束的申请。
 	CloseRelayCertRenewals(ctx context.Context, arg CloseRelayCertRenewalsParams) (int64, error)
 	// 拉取成功：只更新本次领取的记录（租约仍由本任务持有）。
@@ -590,6 +592,8 @@ type Querier interface {
 	ListDesktopReleases(ctx context.Context, arg ListDesktopReleasesParams) ([]DesktopRelease, error)
 	// 直接注入方式的供应商（租户关闭"允许直接注入"前检查）。
 	ListDirectModelProviderIDs(ctx context.Context, tenantID string) ([]string, error)
+	// 周期任务（平台作用域）：开启了 model_provider_auto_test 的有效租户中，从未测试或上次测试早于 due_before 的供应商。
+	ListDueModelProviderTests(ctx context.Context, arg ListDueModelProviderTestsParams) ([]ListDueModelProviderTestsRow, error)
 	// 到期的定期同步（平台作用域，跨租户）：开启同步、连接启用、从未同步或上次尝试早于 due_before。
 	ListDueModelSyncProviders(ctx context.Context, arg ListDueModelSyncProvidersParams) ([]ListDueModelSyncProvidersRow, error)
 	// 拦截记录，按最近一次出现倒序游标分页。owner_id / project_ids 用于成员与项目管理员的可见范围；为空表示不限制。
@@ -1007,6 +1011,8 @@ type Querier interface {
 	RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error)
 	// 记录一次同步尝试。models 为空（失败）时保留上一次成功读取的模型列表与时间。
 	RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error)
+	// 保存最近一次连通性测试的结果（第 233 项，只在租户开启 model_provider_auto_test 时调用）。
+	RecordModelProviderTest(ctx context.Context, arg RecordModelProviderTestParams) (int64, error)
 	// 节点回报指令结果。operation_id 中带有发送时的 attempts，只接受当前这一次发送的结果；
 	// 并且只接受实例放置在该节点上的操作（平台作用域，按节点限定）。
 	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)
@@ -1087,6 +1093,8 @@ type Querier interface {
 	// 保存实例最近一次镜像警告（custom_image_unavailable，与 instance.warning 事件同一事务）。
 	SetInstanceImageWarning(ctx context.Context, arg SetInstanceImageWarningParams) (AgentInstance, error)
 	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
+	// 实例日志返回前是否替换格式已知的 Key 与令牌（第 228 项），整体替换，由 domain.InstanceLogSettings 校验。
+	SetInstanceLogSettings(ctx context.Context, instanceLogs []byte) (PlatformSetting, error)
 	// 记下（或清除）实例内 T3 定时任务的最早下次运行时间（M6 J）。
 	SetInstanceNextScheduledRun(ctx context.Context, arg SetInstanceNextScheduledRunParams) error
 	SetInstancePinned(ctx context.Context, arg SetInstancePinnedParams) (AgentInstance, error)
@@ -1174,6 +1182,8 @@ type Querier interface {
 	// 租户镜像策略（项目镜像审批、扫描阈值与豁免，plan 6.1），由 domain.ParseImagePolicy 校验并受平台下限约束。
 	SetTenantImagePolicy(ctx context.Context, arg SetTenantImagePolicyParams) error
 	SetTenantMaintenanceWindow(ctx context.Context, arg SetTenantMaintenanceWindowParams) error
+	// 模型供应商测试结果的保存与定期自动测试（第 233 项）。
+	SetTenantModelProviderAutoTest(ctx context.Context, arg SetTenantModelProviderAutoTestParams) error
 	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
 	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
 	// 各 Skill 当前版本的版本号。
@@ -1299,6 +1309,8 @@ type Querier interface {
 	UsageReport(ctx context.Context, arg UsageReportParams) ([]UsageReportRow, error)
 	// 包括本租户实例使用过的平台资源池机器（M6 R）。
 	UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error)
+	// 调用者是否至少属于本租户的一个项目（租户安全策略 targets_require_project_membership，第 198 项）。
+	UserInAnyProject(ctx context.Context, arg UserInAnyProjectParams) (bool, error)
 	VerifyTenantDomain(ctx context.Context, arg VerifyTenantDomainParams) (TenantDomain, error)
 	// 豁免扫描阻断（租户管理员，必须填写原因）：只对被扫描策略拒绝的这一个构建有效。
 	WaiveImageBuildScan(ctx context.Context, arg WaiveImageBuildScanParams) (CustomImageBuild, error)

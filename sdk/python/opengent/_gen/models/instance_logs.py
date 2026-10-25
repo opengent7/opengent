@@ -8,6 +8,7 @@ from typing import (
     Optional,
     TextIO,
     TypeVar,
+    Union,
     cast,
 )
 
@@ -28,11 +29,13 @@ class InstanceLogs:
             lines (list[str]): 系统日志行（旧的在前；通常是 JSON 结构化日志，超长的行被截断）
             truncated (bool): 更早的行没有返回（超出 `tail`、实例内缓冲已丢弃或超出大小上限）
             collected_at (datetime.datetime):
+            redactions (Union[Unset, int]): 平台设置 `redact_secrets` 开启时替换掉的 Key / 令牌个数；未开启时省略
      """
 
     lines: list[str]
     truncated: bool
     collected_at: datetime.datetime
+    redactions: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -48,6 +51,8 @@ class InstanceLogs:
 
         collected_at = self.collected_at.isoformat()
 
+        redactions = self.redactions
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -56,6 +61,8 @@ class InstanceLogs:
             "truncated": truncated,
             "collected_at": collected_at,
         })
+        if redactions is not UNSET:
+            field_dict["redactions"] = redactions
 
         return field_dict
 
@@ -74,10 +81,13 @@ class InstanceLogs:
 
 
 
+        redactions = d.pop("redactions", UNSET)
+
         instance_logs = cls(
             lines=lines,
             truncated=truncated,
             collected_at=collected_at,
+            redactions=redactions,
         )
 
 
