@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -432,6 +433,32 @@ func TestManagementBreakerScope(t *testing.T) {
 	b.reset(key)
 	if b.tripped(key, "usage.read") || b.tripped(key, "quota.read") {
 		t.Fatal("reset must close every breaker of the key")
+	}
+}
+
+// TestManagementBreakerTenantBound（多租户发布门）：熔断的条目上限按租户计。一个租户的大量被拒凭据（连接 × 级别 × 凭据）只会挤掉
+// 自己的熔断，另一个租户已熔断的凭据保持熔断（否则它会再次用被拒的凭据请求后端，CLIProxyAPI 对同一 IP 连续失败会封禁 Gateway）。
+func TestManagementBreakerTenantBound(t *testing.T) {
+	var b managementBreaker
+	rejected := modelgateway.NewError(modelgateway.ErrorManagementForbidden, http.StatusUnauthorized, nil)
+	victim := breakerKey("tnt_b", "mgw_b", modelgateway.TierDedicated, modelgateway.Credential{Value: "cpa-mgmt-B"})
+	b.tripOn(victim, "accounts.read", rejected)
+	for i := range maxBreakerEntries + 10 {
+		b.tripOn(breakerKey("tnt_a", "mgw_a", modelgateway.TierSelf, modelgateway.Credential{Value: fmt.Sprintf("nap_%d", i)}), "quota.read", rejected)
+	}
+	if !b.tripped(victim, "accounts.read") {
+		t.Fatal("tenant A's rejected credentials must not reset tenant B's breaker")
+	}
+	// the bound still holds per tenant: tenant A's oldest entries gave way
+	if b.tripped(breakerKey("tnt_a", "mgw_a", modelgateway.TierSelf, modelgateway.Credential{Value: "nap_0"}), "quota.read") {
+		t.Fatal("tenant A's entries are bounded")
+	}
+	if n := len(b.open["tnt_a"]); n == 0 || n > maxBreakerEntries {
+		t.Fatalf("tenant A holds %d breaker entries", n)
+	}
+	b.reset(victim)
+	if b.tripped(victim, "accounts.read") {
+		t.Fatal("reset must close the breaker")
 	}
 }
 

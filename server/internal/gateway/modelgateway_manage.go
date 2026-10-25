@@ -99,51 +99,68 @@ type ModelManagementResolver interface {
 // managementBreaker 在后端拒绝管理请求后，对同一连接、级别与凭据（只记凭据的 SHA-256 前缀）熔断，直到凭据被更新（摘要不同即不受
 // 影响）、级别探测再次确认凭据或进程重启（CLIProxyAPI 对同一 IP 失败 5 次会封 30 分钟，plan §6.1.1）。401（凭据无效）熔断该凭据
 // 的全部操作；403（凭据有效但不允许这个操作，如 New API PAT 缺少 scope）只熔断这一项操作，其余操作照常。只在本进程内存中。
+// 条目按租户分开、上限按租户计：一个租户的大量被拒凭据只会挤掉自己的熔断，不会让另一个租户已熔断的凭据重新请求后端。
 type managementBreaker struct {
 	mu sync.Mutex
-	// open maps a breaker key to its tripped operations; "" is every operation (a rejected credential).
-	open map[string]map[string]struct{}
+	// open maps a tenant to its breaker keys and each key to its tripped operations; "" is every operation (a
+	// rejected credential).
+	open map[string]map[string]map[string]struct{}
 }
 
+// maxBreakerEntries 是每个租户最多保存的熔断条目数；超出时清空该租户的条目（之后被拒的凭据会再被拒一次并重新熔断）。
 const maxBreakerEntries = 4096
 
-func breakerKey(tenantID, providerID string, tier modelgateway.ManagementTier, cred modelgateway.Credential) string {
-	sum := sha256.Sum256([]byte(cred.Value))
-	return tenantID + "\x00" + providerID + "\x00" + string(tier) + "\x00" + hex.EncodeToString(sum[:16])
+// breakerID 是一个熔断条目：租户与租户内的键（连接、级别与凭据摘要）。
+type breakerID struct {
+	tenant, key string
 }
 
-func (b *managementBreaker) tripped(key, op string) bool {
+func breakerKey(tenantID, providerID string, tier modelgateway.ManagementTier, cred modelgateway.Credential) breakerID {
+	sum := sha256.Sum256([]byte(cred.Value))
+	return breakerID{tenant: tenantID, key: providerID + "\x00" + string(tier) + "\x00" + hex.EncodeToString(sum[:16])}
+}
+
+func (b *managementBreaker) tripped(id breakerID, op string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	ops := b.open[key]
+	ops := b.open[id.tenant][id.key]
 	_, all := ops[""]
 	_, one := ops[op]
 	return all || one
 }
 
-// trip opens the breaker for op on key ("" for every operation).
-func (b *managementBreaker) trip(key, op string) {
+// trip opens the breaker for op on id ("" for every operation).
+func (b *managementBreaker) trip(id breakerID, op string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.open == nil || len(b.open) >= maxBreakerEntries {
-		b.open = map[string]map[string]struct{}{}
+	if b.open == nil {
+		b.open = map[string]map[string]map[string]struct{}{}
 	}
-	if b.open[key] == nil {
-		b.open[key] = map[string]struct{}{}
+	keys := b.open[id.tenant]
+	if keys == nil || len(keys) >= maxBreakerEntries {
+		keys = map[string]map[string]struct{}{}
+		b.open[id.tenant] = keys
 	}
-	b.open[key][op] = struct{}{}
+	if keys[id.key] == nil {
+		keys[id.key] = map[string]struct{}{}
+	}
+	keys[id.key][op] = struct{}{}
 }
 
-// reset closes every breaker on key (a scope probe confirmed the credential again).
-func (b *managementBreaker) reset(key string) {
+// reset closes every breaker on id (a scope probe confirmed the credential again).
+func (b *managementBreaker) reset(id breakerID) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.open, key)
+	keys := b.open[id.tenant]
+	delete(keys, id.key)
+	if len(keys) == 0 {
+		delete(b.open, id.tenant)
+	}
 }
 
 // tripOn opens the breaker after a management_forbidden failure: a 403 (the credential is valid but not allowed
 // this operation) for op only, anything else (401) for every operation of the credential.
-func (b *managementBreaker) tripOn(key, op string, err error) {
+func (b *managementBreaker) tripOn(key breakerID, op string, err error) {
 	var e *modelgateway.Error
 	if errors.As(err, &e) && e.StatusCode == http.StatusForbidden {
 		b.trip(key, op)

@@ -554,3 +554,39 @@ func TestProtocolScopedRefusal(t *testing.T) {
 		t.Fatalf("native 403 rest %+v %v", r, ok)
 	}
 }
+
+// TestExternalRestsPerTenant（多租户发布门）：两个租户的外部连接即使 ID、所收协议与推理 Key 都相同（同一外部 Token 配在两个租户），
+// 冷却也按"租户 × 成员 × 协议"分开：租户 A 的 Messages 403 不让租户 B 的同一候选冷却；租户 B 的 401 冷却 B 的整个成员，A 的 Chat
+// 照常；成功只结束本租户的冷却。
+func TestExternalRestsPerTenant(t *testing.T) {
+	external := func(p wire.Protocol) Candidate {
+		cs := Candidates([]Member{{ProviderID: "mgw_same", PluginKey: "cliproxyapi", Protocol: wire.Anthropic, ConnectionCredential: true}}, nil)
+		cs[0].ProtocolScope = p
+		return cs[0]
+	}
+	msgs, chat := external(wire.Anthropic), external(wire.Chat)
+	refuse := func(s *State, c Candidate, status int) {
+		t.Helper()
+		s.Dispatch(context.Background(), []Candidate{c}, 1, func(context.Context, Candidate) (bool, error) {
+			return false, modelgateway.NewError(modelgateway.ErrorAuth, status, nil)
+		})
+	}
+	resting := func(s *State, c Candidate) bool {
+		_, ok := s.RestOf(c)
+		return ok
+	}
+	reg, _ := newTestRegistry()
+	a, b := reg.Tenant("tnt_a"), reg.Tenant("tnt_b")
+	refuse(a, msgs, http.StatusForbidden)
+	if !resting(a, msgs) || resting(a, chat) || resting(b, msgs) || resting(b, chat) {
+		t.Fatal("tenant A's 403 on messages must rest tenant A's messages only")
+	}
+	refuse(b, chat, http.StatusUnauthorized)
+	if !resting(b, msgs) || !resting(b, chat) || resting(a, chat) {
+		t.Fatal("tenant B's 401 must rest tenant B's whole member only")
+	}
+	a.Served(msgs)
+	if resting(a, msgs) || !resting(b, msgs) {
+		t.Fatal("tenant A's answer must end tenant A's rest only")
+	}
+}
