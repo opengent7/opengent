@@ -139,7 +139,8 @@ func TestValidateTenantAgentUpdate(t *testing.T) {
 }
 
 func TestAgentPackageTargetsAndEnv(t *testing.T) {
-	if !TargetSupportsAgentPackages("docker") || TargetSupportsAgentPackages("kubernetes") || TargetSupportsAgentPackages("sandbox") {
+	if !TargetSupportsAgentPackages("docker") || !TargetSupportsAgentPackages("ssh") || TargetSupportsAgentPackages("kubernetes") ||
+		TargetSupportsAgentPackages("sandbox") || TargetSupportsAgentPackages("") {
 		t.Fatal("TargetSupportsAgentPackages")
 	}
 	if got := AgentPackageEnvName("claude-code"); got != "OPENGENT_AGENT_HOME_CLAUDE_CODE" {

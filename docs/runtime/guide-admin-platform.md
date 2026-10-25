@@ -54,7 +54,7 @@
   - 拉黑的版本不能拉取或上传；没有配置对象存储时两项操作都返回"服务不可用"。拉取、上传与后台任务的结果都写审计（`fetchAgentArtifacts`、`uploadAgentArtifact`、`agentArtifactReady` / `agentArtifactFailed`）。
 - **Agent CLI 来源**（Agent 目录页顶部的卡片，待确认第 243、252 项）：
   - **Runtime 镜像（预装）**（默认）：实例使用 Runtime 镜像中预装的 Claude Code、Codex，Agent 目录只记录版本。
-  - **制品（按版本挂载）**：实例启动、唤醒、重启时，按租户为每个内置 Agent 选的固定版本或通道（"Agent 版本"页）挂载已就绪的制品。目前只在 Docker 机器上，并且实例的 Runtime 版本要声明能力"Agent 制品"（`agent-packages`，镜像带有新的包装脚本）。没有发布版本、版本与 Runtime 不兼容（版本的"兼容 Runtime"与 Runtime 的"兼容 Agent 范围"）、制品未拉取、节点下载失败或 3 分钟内没下载完时，该 Agent 使用镜像中的版本，成员的实例事件中出现提示，不影响启动。SSH、K8s 与沙箱平台上的实例总是使用镜像中的版本。
+  - **制品（按版本挂载）**：实例启动、唤醒、重启时，按租户为每个内置 Agent 选的固定版本或通道（"Agent 版本"页）挂载已就绪的制品。只在 Docker 与 SSH 机器上，并且实例的 Runtime 版本要声明能力"Agent 制品"（`agent-packages`，镜像带有新的包装脚本）。没有发布版本、版本与 Runtime 不兼容（版本的"兼容 Runtime"与 Runtime 的"兼容 Agent 范围"）、制品未拉取、节点下载失败或 3 分钟内没下载完时，该 Agent 使用镜像中的版本，成员的实例事件中出现提示，不影响启动。Kubernetes 与沙箱平台上的实例总是使用镜像中的版本。
   - **发布版本时自动拉取制品**（默认关）：发布到通道时，还没有就绪制品的平台自动开始拉取。
   - 修改写审计（`updateAgentPackageSettings`），在实例下次启动、唤醒或重启时生效。真实测试机验收通过前建议保持默认。
 

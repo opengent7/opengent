@@ -12900,7 +12900,7 @@ paths:
       description: |
         超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
         `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
-        实例（目前只在 Docker 机器上，且实例的 Runtime 版本声明了 `agent-packages`）；任何一步不满足都使用镜像中的 CLI 并发出
+        实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
         `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
         自动拉取。错误码：`PERMISSION_DENIED`。
       responses:

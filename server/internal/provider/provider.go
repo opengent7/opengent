@@ -68,7 +68,7 @@ type EnsureRequest struct {
 	// nil 时按 tunnel 方式只放行平台地址。只有实现 sandbox.EgressApplier 的驱动使用。
 	Egress *NativeEgress
 	// AgentPackages 是要只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（PRD §9.7，plan-execution-runtime.md
-	// 6.1）。只有支持制品的目标（Docker 节点）会收到；节点下载失败或超时时跳过，实例使用镜像中的 CLI。
+	// 6.1）。只有支持制品的目标（Docker 与 SSH 节点）会收到；节点下载失败或超时时跳过，实例使用镜像中的 CLI。
 	AgentPackages []AgentPackage
 }
 

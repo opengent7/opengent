@@ -555,7 +555,7 @@
     },
     "sourceHelp": {
       "image": "使用 Runtime 镜像中预装的版本，Agent 目录只记录版本（默认）。",
-      "package": "按租户的固定版本或通道挂载已拉取的制品（目前只在 Docker 机器上，且 Runtime 版本声明了 agent-packages）。没有可用制品、版本不兼容或下载失败时，使用镜像中的版本并提示成员，不影响启动。"
+      "package": "按租户的固定版本或通道挂载已拉取的制品（Docker 与 SSH 机器上，且 Runtime 版本声明了 agent-packages；Kubernetes 与沙箱平台上总是使用镜像中的版本）。没有可用制品、版本不兼容或下载失败时，使用镜像中的版本并提示成员，不影响启动。"
     },
     "autoFetch": "发布版本时自动拉取制品",
     "autoFetchHelp": "发布到通道时，还没有就绪制品的平台自动开始拉取。"
