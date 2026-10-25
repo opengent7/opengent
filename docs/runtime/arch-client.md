@@ -1,7 +1,7 @@
 # 成员客户端原理（双模式、OpenGent 线路、登录与更新）
 
 > 状态：有效
-> 最后核对：2026-10-25（t3code#60：网关专用模式尚无可用模型时，输入框不再显示上游的“启用 Provider”，改为组织模型的提示）。此前同日（t3code#59：描述符 `capabilities.opengent` 的 `modelsManaged` / `modelGatewayStatus`、“模型由组织管理”提示与模型列表热更新）。此前 2026-10-21（M6 A2：Qwen Code 包装脚本；t3code 93fa5b1b0b：R6 排空）
+> 最后核对：2026-10-25（t3code#62：已连接实例的警告——Agent 制品退回镜像 CLI、ACP Agent 未加入、组织模型变更需要重启——显示为输入框上方可关闭的提示，确认事项 271、299）。此前同日（t3code#60：网关专用模式尚无可用模型时，输入框不再显示上游的“启用 Provider”，改为组织模型的提示）。此前同日（t3code#59：描述符 `capabilities.opengent` 的 `modelsManaged` / `modelGatewayStatus`、“模型由组织管理”提示与模型列表热更新）。此前 2026-10-21（M6 A2：Qwen Code 包装脚本；t3code 93fa5b1b0b：R6 排空）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/apps/desktop/src/opengent/、t3code/apps/server/src/opengent/、t3code/packages/opengent-auth/、t3code/packages/opengent-sdk/、server/internal/gateway/
 
 需求来源为 PRD §11；实施计划见 `design/plan-m3-client.md`；Gateway 侧的鉴权见 `arch-gateway-auth.md`。客户端是 T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建的版本；关闭该开关时行为等同上游。OpenGent 代码集中在各包的 `opengent/` 目录，上游文件只有薄接入点。
@@ -27,6 +27,7 @@
 2. 之后对 `{实例}.{env_domain}` 的 HTTP 请求由 fetch 包装附加 `X-OpenGent-Authorization`（只对 `:connect` 登记过的来源附加，被拒绝时刷新令牌重试一次）；WebSocket 升级在 T3 申请自身票据时同步取一次性 `og_ticket` 附加到 URL。
 3. 客户端不依赖 `og_gw` Cookie；Gateway 对只有 Cookie 的写请求与 WebSocket 升级返回 403（D-038）。
 4. 实例状态经 `GET /events/stream`（SSE）推送；实例就绪事件触发 T3 的重连唤醒，不等待退避计时。
+5. 已连接实例的警告（确认事项 271、299，t3code#62）：控制面只以 `instance.warning` 事件报告、不保存在实例上的 `agent_package_unavailable`（内置 Agent 没有用上制品，使用镜像中的 CLI）、`acp_agent_unavailable` / `acp_install_failed`（ACP Agent 没有加入实例）与 `model_restart_required`（组织的模型变更需要重启），在平台模式下显示为输入框上方提示栈中的 warning 提示，不阻塞发送。客户端由当前环境反查配对的实例，用成员已有的平台令牌读取该实例最近的事件（`GET /instances/{id}/events?type=instance.updated&type=instance.warning`，只有所有者与管理员可读；他人共享给自己的实例读不到，不显示），再跟随实例列表已经打开的事件流（同一进程内转发，不另开连接）。只显示当前这次运行的警告：实例进入启动类状态（`pending` / `provisioning` / `starting` / `waking` / `restarting` / `rebuilding`）时清空之前的提示，同一 Agent 再次报告时替换。只用代码、原因代码与 Agent / 版本名组织中英文文案，不显示事件中的自由文本 `message`。提示可关闭（本次应用会话内按事件序号记住，之后再次报告会重新出现）；`model_restart_required` 带“重启实例”，确认后调用 `:restart`，就绪事件触发重连。`no_model_route` 不在这里重复：输入框已按描述符的 `modelGatewayStatus` 提示没有可用模型。本地模式没有 Gateway，不读取也不显示。
 
 ## 双模式与数据分区（C20、C10）
 
