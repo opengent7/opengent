@@ -116,6 +116,7 @@ func TestPanicInIdempotentWriteReturns500AndFailureAudit(t *testing.T) {
 	idempotency := &fakeIdempotencyStore{}
 	h, err := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)), &handler.API{Me: panicMe{}}, Options{
 		Authenticator: fakeAuthn{id: auth.Identity{UserID: "usr_panic"}}, Audit: audits, Idempotency: idempotency,
+		IdempotencyFingerprintKey: testFingerprintKey,
 	})
 	if err != nil {
 		t.Fatal(err)
