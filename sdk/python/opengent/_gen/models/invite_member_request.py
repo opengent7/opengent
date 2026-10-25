@@ -27,7 +27,7 @@ class InviteMemberRequest:
         Attributes:
             email (str):
             role (InviteMemberRequestRole):
-            project_ids (Union[Unset, list[str]]):
+            project_ids (Union[Unset, list[str]]): 以项目成员身份加入的项目；超过 50 个返回 `INVALID_ARGUMENT`（`details.field=project_ids`）
      """
 
     email: str

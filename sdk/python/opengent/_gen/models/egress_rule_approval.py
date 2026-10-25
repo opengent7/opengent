@@ -24,7 +24,8 @@ T = TypeVar("T", bound="EgressRuleApproval")
 
 @_attrs_define
 class EgressRuleApproval:
-    """ 均为可选：提供 domain 或 cidr 时替换申请的范围；to_tenant 为真时创建租户级规则
+    """ 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant 为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field`
+    为 `domain`、`cidr` 或 `ports`）
 
         Attributes:
             domain (Union[Unset, str]):

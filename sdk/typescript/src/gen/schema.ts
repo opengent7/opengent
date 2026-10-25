@@ -6555,7 +6555,8 @@ export interface paths {
      * @description `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
      *     放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
      *     域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-     *     规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+     *     规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+     *     `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
      */
     post: operations["createEgressRule"];
@@ -7563,7 +7564,7 @@ export interface components {
       expires_at?: string;
       reason: string;
     };
-    /** @description 均为可选：提供 domain 或 cidr 时替换申请的范围；to_tenant 为真时创建租户级规则 */
+    /** @description 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant 为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field` 为 `domain`、`cidr` 或 `ports`） */
     EgressRuleApproval: {
       domain?: string;
       cidr?: string;
@@ -7630,6 +7631,7 @@ export interface components {
       action: "allow" | "deny";
       /** Format: date-time */
       expires_at?: string;
+      /** @description `manual` 规则为新增时填写的说明（最多 500 个字符）；`request` 规则为申请理由（最多 1000 个字符） */
       description: string;
       /**
        * @description manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
@@ -8277,6 +8279,7 @@ export interface components {
       email: string;
       /** @enum {string} */
       role: "tenant_admin" | "member" | "auditor";
+      /** @description 以项目成员身份加入的项目；超过 50 个返回 `INVALID_ARGUMENT`（`details.field=project_ids`） */
       project_ids?: string[];
     };
     Invitation: {
@@ -8832,9 +8835,9 @@ export interface components {
       hosting: "self-hosted" | "saas";
       /** @description 平台 API 地址（http(s) URL） */
       endpoint: string;
-      /** @description 数据驻留地域（`saas` 必填） */
+      /** @description 数据驻留地域（`saas` 必填）；超过 100 个字符返回 `INVALID_ARGUMENT`（`details.field=sandbox.region`） */
       region?: string;
-      /** @description 数据处理方（`saas` 必填） */
+      /** @description 数据处理方（`saas` 必填）；超过 200 个字符返回 `INVALID_ARGUMENT`（`details.field=sandbox.data_processor`） */
       data_processor?: string;
       /** @description 平台账号的并发限额（同时占用计算资源的实例数上限，调度按它计算容量） */
       max_concurrency: number;

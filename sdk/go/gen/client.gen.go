@@ -9443,15 +9443,17 @@ type EgressReapplyItemStatus string
 
 // EgressRule defines model for EgressRule.
 type EgressRule struct {
-	Action      EgressRuleAction `json:"action"`
-	Cidr        string           `json:"cidr"`
-	CreatedAt   time.Time        `json:"created_at"`
-	CreatedBy   string           `json:"created_by"`
-	Description string           `json:"description"`
-	Domain      string           `json:"domain"`
-	ExpiresAt   *time.Time       `json:"expires_at,omitempty"`
-	Id          string           `json:"id"`
-	Ports       []int32          `json:"ports"`
+	Action    EgressRuleAction `json:"action"`
+	Cidr      string           `json:"cidr"`
+	CreatedAt time.Time        `json:"created_at"`
+	CreatedBy string           `json:"created_by"`
+
+	// Description `manual` 规则为新增时填写的说明（最多 500 个字符）；`request` 规则为申请理由（最多 1000 个字符）
+	Description string     `json:"description"`
+	Domain      string     `json:"domain"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	Id          string     `json:"id"`
+	Ports       []int32    `json:"ports"`
 
 	// Private 放行了私有地址段（风险提示）
 	Private bool `json:"private"`
@@ -9469,7 +9471,7 @@ type EgressRuleAction string
 // EgressRuleSource manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
 type EgressRuleSource string
 
-// EgressRuleApproval 均为可选：提供 domain 或 cidr 时替换申请的范围；to_tenant 为真时创建租户级规则
+// EgressRuleApproval 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant 为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field` 为 `domain`、`cidr` 或 `ports`）
 type EgressRuleApproval struct {
 	Cidr      *string    `json:"cidr,omitempty"`
 	Domain    *string    `json:"domain,omitempty"`
@@ -10090,7 +10092,9 @@ type InvitationTokenRequest struct {
 
 // InviteMemberRequest defines model for InviteMemberRequest.
 type InviteMemberRequest struct {
-	Email      string                  `json:"email"`
+	Email string `json:"email"`
+
+	// ProjectIds 以项目成员身份加入的项目；超过 50 个返回 `INVALID_ARGUMENT`（`details.field=project_ids`）
 	ProjectIds *[]string               `json:"project_ids,omitempty"`
 	Role       InviteMemberRequestRole `json:"role"`
 }
@@ -13317,7 +13321,7 @@ type SandboxTargetInput struct {
 	// AcknowledgeDataProcessing `saas` 必须为 true：租户管理员确认代码与密钥将进入第三方平台（§8.8.4）
 	AcknowledgeDataProcessing *bool `json:"acknowledge_data_processing,omitempty"`
 
-	// DataProcessor 数据处理方（`saas` 必填）
+	// DataProcessor 数据处理方（`saas` 必填）；超过 200 个字符返回 `INVALID_ARGUMENT`（`details.field=sandbox.data_processor`）
 	DataProcessor *string `json:"data_processor,omitempty"`
 
 	// Driver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
@@ -13349,7 +13353,7 @@ type SandboxTargetInput struct {
 	// PlatformEntryMigration 修改平台入口后已有实例的处理（确认事项 54）。`keep_until_rebuild`（默认）：已有实例在重建前沿用原入口。`rebuild_on_next_wake`：使用另一个入口的实例下一次启动或唤醒时自动改为重建（先做重建前快照，数据从快照恢复，与手动 `:rebuild` 相同），新沙箱使用目标当前的入口；没有配置快照存储、或实例有未完成的恢复时按原入口启动并记录实例警告 `platform_entry_rebuild_skipped`
 	PlatformEntryMigration *SandboxPlatformEntryMigration `json:"platform_entry_migration,omitempty"`
 
-	// Region 数据驻留地域（`saas` 必填）
+	// Region 数据驻留地域（`saas` 必填）；超过 100 个字符返回 `INVALID_ARGUMENT`（`details.field=sandbox.region`）
 	Region *string `json:"region,omitempty"`
 
 	// SandboxUrl 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http
@@ -19080,7 +19084,8 @@ type ClientInterface interface {
 	// `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
 	// 放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
 	// 域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-	// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+	// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+	// `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 	//
 	// Takes any type of body and a specified content type.
@@ -19093,7 +19098,8 @@ type ClientInterface interface {
 	// `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
 	// 放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
 	// 域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-	// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+	// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+	// `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 	//
 	// Takes a body of the `application/json` content type.
@@ -25035,7 +25041,8 @@ func (c *Client) ListEgressRules(ctx context.Context, params *ListEgressRulesPar
 // `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
 // 放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
 // 域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+// `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 //
 // Takes any type of body and a specified content type.
@@ -25058,7 +25065,8 @@ func (c *Client) CreateEgressRuleWithBody(ctx context.Context, params *CreateEgr
 // `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
 // 放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
 // 域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+// `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 //
 // Takes a body of the `application/json` content type.
@@ -55424,7 +55432,8 @@ type ClientWithResponsesInterface interface {
 	// `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
 	// 放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
 	// 域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-	// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+	// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+	// `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -55437,7 +55446,8 @@ type ClientWithResponsesInterface interface {
 	// `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
 	// 放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
 	// 域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-	// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+	// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+	// `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -85307,7 +85317,8 @@ func (c *ClientWithResponses) ListEgressRulesWithResponse(ctx context.Context, p
 // `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
 // 放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
 // 域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+// `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -85326,7 +85337,8 @@ func (c *ClientWithResponses) CreateEgressRuleWithBodyWithResponse(ctx context.C
 // `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
 // 放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
 // 域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
-// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+// 规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。字段超出上限（按字符计）时返回
+// `INVALID_ARGUMENT`，`details.field` 为对应字段（`domain`、`cidr`、`ports`、`description`）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
