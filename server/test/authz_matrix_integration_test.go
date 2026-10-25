@@ -155,7 +155,7 @@ func randomLike(key, existing string) string {
 	switch key {
 	case "image_revision":
 		return "999"
-	case "level", "tenant":
+	case "level", "tenant", "platform":
 		return existing
 	}
 	if i := strings.IndexByte(existing, '_'); i > 0 && i <= 4 && len(existing) > 20 {
@@ -354,6 +354,7 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 	f.real["runtime_version"] = rv
 	f.real["agent"] = "claude-code"
 	f.real["agent_version"] = ids.New(ids.AgentVersion)
+	f.real["platform"] = "linux-x64"
 	f.real["plan"] = "pln_default"
 	f.real["gw_plugin"] = domain.GatewayPluginIDs["cliproxyapi"]
 	f.real["rollout"] = ids.New(ids.RuntimeRollout)
