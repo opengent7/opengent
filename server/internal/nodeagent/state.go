@@ -33,17 +33,17 @@ const (
 // Save 把注册结果写入状态目录（私钥 0600、目录 0700）。
 func Save(dir string, st State, e *tunnel.Enrollment) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return fmt.Errorf("create node state directory: %w", err)
 	}
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
-		return err
+		return fmt.Errorf("encode node state: %w", err)
 	}
 	if err := writeAtomic(filepath.Join(dir, stateFile), b, 0o600); err != nil {
-		return err
+		return fmt.Errorf("write node state: %w", err)
 	}
 	if err := writeAtomic(filepath.Join(dir, caFile), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: e.CA.Raw}), 0o644); err != nil {
-		return err
+		return fmt.Errorf("write node ca certificate: %w", err)
 	}
 	return (&FileCertStore{dir: dir}).Replace(e.Cert)
 }
@@ -60,7 +60,7 @@ func Load(dir string) (State, *x509.Certificate, *FileCertStore, error) {
 	}
 	caPEM, err := os.ReadFile(filepath.Join(dir, caFile)) //nolint:gosec // 同上
 	if err != nil {
-		return st, nil, nil, err
+		return st, nil, nil, fmt.Errorf("read node ca certificate: %w", err)
 	}
 	blk, _ := pem.Decode(caPEM)
 	if blk == nil {
@@ -68,7 +68,7 @@ func Load(dir string) (State, *x509.Certificate, *FileCertStore, error) {
 	}
 	ca, err := x509.ParseCertificate(blk.Bytes)
 	if err != nil {
-		return st, nil, nil, err
+		return st, nil, nil, fmt.Errorf("parse node ca certificate: %w", err)
 	}
 	store := &FileCertStore{dir: dir}
 	if _, err := store.Certificate(); err != nil {
@@ -77,7 +77,7 @@ func Load(dir string) (State, *x509.Certificate, *FileCertStore, error) {
 	return st, ca, store, nil
 }
 
-// FileCertStore 把节点证书与私钥保存在状态目录中，证书轮换后原子替换（tunnel.CertStore）。
+// FileCertStore 把节点证书与私钥保存在状态目录中，读写通过同一把锁串行化（tunnel.CertStore）。
 type FileCertStore struct {
 	dir string
 	mu  sync.Mutex
@@ -94,7 +94,8 @@ func (s *FileCertStore) Certificate() (*tls.Certificate, error) {
 	return &c, nil
 }
 
-// Replace 原子替换证书与私钥（先写私钥，再写证书；两者都用临时文件 + rename）。
+// Replace 先写私钥再写证书，每个文件都用临时文件 + rename 替换。
+// 互斥锁避免进程内读写交错，但两次 rename 不构成跨文件的原子事务。
 func (s *FileCertStore) Replace(cert tls.Certificate) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -104,16 +105,19 @@ func (s *FileCertStore) Replace(cert tls.Certificate) error {
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode node private key: %w", err)
 	}
 	if err := writeAtomic(filepath.Join(s.dir, keyFile), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
-		return err
+		return fmt.Errorf("write node private key: %w", err)
 	}
 	var certPEM []byte
 	for _, c := range cert.Certificate {
 		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c})...)
 	}
-	return writeAtomic(filepath.Join(s.dir, certFile), certPEM, 0o644)
+	if err := writeAtomic(filepath.Join(s.dir, certFile), certPEM, 0o644); err != nil {
+		return fmt.Errorf("write node certificate: %w", err)
+	}
+	return nil
 }
 
 var _ tunnel.CertStore = (*FileCertStore)(nil)

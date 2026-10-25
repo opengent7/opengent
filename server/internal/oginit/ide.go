@@ -55,9 +55,12 @@ type IDE interface {
 
 // IDE 扩展市场的取值（与租户安全策略 ide_extension_marketplace 相同）。
 const (
-	IDEMarketplaceDefault  = "default"
+	// IDEMarketplaceDefault 使用 code-server 内置的 Open VSX 扩展市场。
+	IDEMarketplaceDefault = "default"
+	// IDEMarketplaceDisabled 禁用在线扩展市场，仍允许本地 VSIX 安装。
 	IDEMarketplaceDisabled = "disabled"
-	IDEMarketplaceCustom   = "custom"
+	// IDEMarketplaceCustom 使用租户策略指定的兼容扩展市场。
+	IDEMarketplaceCustom = "custom"
 )
 
 // IDEOptions 是 start_ide 的设置（租户安全策略，产品负责人 2026-10-24，待确认第 29 项）。零值为默认：终端只带代理变量，

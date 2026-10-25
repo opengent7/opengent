@@ -177,10 +177,11 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 		e.Report.Fail("codex is not installed; managed plugin state was not applied")
 		return nil
 	}
+	// CLI 输出可能包含成员配置或凭据；同步报告只保留命令与退出错误。
 	run := func(args ...string) bool {
-		out, err := e.Runner.Run(ctx, "codex", args...)
+		_, err := e.Runner.Run(ctx, "codex", args...)
 		if err != nil {
-			e.Report.Fail("codex %s: %v: %s", strings.Join(args, " "), err, truncate(string(out), 300))
+			e.Report.Fail("codex %s: %v", strings.Join(args, " "), err)
 			return false
 		}
 		return true
@@ -212,11 +213,4 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 		}
 	}
 	return capsync.SavePluginState(e, pluginState, next)
-}
-
-func truncate(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
 }

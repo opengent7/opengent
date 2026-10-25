@@ -148,6 +148,12 @@ func (c *EgressEntryConfig) forward(ctx context.Context, conn net.Conn, mode str
 		return
 	}
 	defer func() { _ = upstream.Close() }()
+	// 关闭监听器不会关闭已经接受的连接；取消时必须解除两个方向的阻塞读写。
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+		_ = upstream.Close()
+	})
+	defer stop()
 	var wg sync.WaitGroup
 	cp := func(dst, src net.Conn) {
 		defer wg.Done()
@@ -189,6 +195,8 @@ func serveDNSStreams(ctx context.Context, l net.Listener, answer netip.Addr) {
 		}
 		go func() {
 			defer func() { _ = conn.Close() }()
+			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+			defer stop()
 			for {
 				var size [2]byte
 				if _, err := io.ReadFull(conn, size[:]); err != nil {

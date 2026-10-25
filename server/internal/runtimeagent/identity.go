@@ -276,6 +276,13 @@ func dialViaProxy(ctx context.Context, proxy, addr string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	// DialContext 只管建连；CONNECT 握手中的阻塞读写也必须响应提前取消。
+	canceled := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+		close(canceled)
+	})
+	defer stop()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
@@ -295,6 +302,11 @@ func dialViaProxy(ctx context.Context, proxy, addr string) (net.Conn, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("%w %s: %s", errEgressRefused, addr, resp.Status)
 	}
+	// 把连接交给调用方前撤销回调；拨号 context 后续取消不能关闭已建立的隧道。
+	if !stop() {
+		<-canceled
+		return nil, ctx.Err()
+	}
 	_ = conn.SetDeadline(time.Time{})
 	if br.Buffered() > 0 {
 		return &bufferedConn{Conn: conn, r: br}, nil
@@ -307,6 +319,7 @@ type bufferedConn struct {
 	r *bufio.Reader
 }
 
+// Read 优先消费 CONNECT 响应解析器预读的数据，避免丢失隧道起始字节。
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 // CredentialClient 返回访问模型凭据代换端点的 HTTP 客户端（D-057）：以实例证书做 mTLS，只信任平台 CA 签发、名称为
@@ -334,6 +347,7 @@ type rotatingTransport struct {
 	tr         *http.Transport
 }
 
+// RoundTrip 使用当前实例证书的连接池，证书续期后不再复用旧连接。
 func (r *rotatingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return r.current().RoundTrip(req)
 }

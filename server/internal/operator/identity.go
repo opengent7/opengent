@@ -147,6 +147,9 @@ func (s *SecretStore) Replace(cert tls.Certificate) error {
 		return fmt.Errorf("read identity secret: %w", err)
 	}
 	patch := client.MergeFrom(sec.DeepCopy())
+	if sec.Data == nil {
+		sec.Data = make(map[string][]byte)
+	}
 	sec.Data[keyCert], sec.Data[keyKey] = data[keyCert], data[keyKey]
 	if err := s.c.Patch(ctx, sec, patch); err != nil {
 		return fmt.Errorf("update identity secret: %w", err)

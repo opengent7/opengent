@@ -47,6 +47,7 @@ type StatusError struct {
 	Body         string
 }
 
+// Error 返回控制请求的方法、路径、状态码与 Runtime Agent 给出的原因。
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("%s %s: status %d: %s", e.Method, e.Path, e.Code, e.Body)
 }

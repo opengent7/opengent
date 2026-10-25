@@ -96,7 +96,7 @@ func (b *NPMBuilder) client() *http.Client {
 func (b *NPMBuilder) registryURL(name string, suffix ...string) (string, error) {
 	base, err := url.Parse(b.Registry)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
-		return "", fmt.Errorf("invalid npm registry %q", b.Registry)
+		return "", errors.New("invalid npm registry url")
 	}
 	p := strings.TrimSuffix(base.Path, "/") + "/" + strings.Replace(name, "/", "%2f", 1)
 	for _, s := range suffix {
@@ -105,17 +105,26 @@ func (b *NPMBuilder) registryURL(name string, suffix ...string) (string, error) 
 	return base.Scheme + "://" + base.Host + p, nil
 }
 
+// npmRequestError 保留请求错误链，但错误文本不包含可能带签名参数的下载 URL。
+type npmRequestError struct{ cause error }
+
+// Error 返回适合写入制品状态与日志的失败原因。
+func (e *npmRequestError) Error() string { return "npm request failed" }
+
+// Unwrap 允许调用方继续判断取消、超时等底层错误。
+func (e *npmRequestError) Unwrap() error { return e.cause }
+
 func (b *NPMBuilder) getJSON(ctx context.Context, rawURL string, abbreviated bool, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("create metadata request: %w", &npmRequestError{cause: err})
 	}
 	if abbreviated {
 		req.Header.Set("Accept", "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8")
 	}
 	resp, err := b.client().Do(req)
 	if err != nil {
-		return fmt.Errorf("npm registry: %w", err)
+		return fmt.Errorf("npm registry: %w", &npmRequestError{cause: err})
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -132,7 +141,7 @@ func (b *NPMBuilder) resolve(ctx context.Context, name, spec string) (npmVersion
 	if alias, ok := strings.CutPrefix(spec, "npm:"); ok {
 		at := strings.LastIndex(alias, "@")
 		if at <= 0 {
-			return npmVersion{}, fmt.Errorf("unsupported dependency spec %q for %s", spec, name)
+			return npmVersion{}, fmt.Errorf("unsupported dependency spec for %s", name)
 		}
 		name, spec = alias[:at], alias[at+1:]
 	}
@@ -151,7 +160,8 @@ func (b *NPMBuilder) resolve(ctx context.Context, name, spec string) (npmVersion
 		return meta, nil
 	}
 	if strings.ContainsAny(spec, ":/") {
-		return meta, fmt.Errorf("unsupported dependency spec %q for %s (only registry versions are supported)", spec, name)
+		// 不支持的 git/HTTP 依赖可能内嵌认证信息，不能回显原始 spec。
+		return meta, fmt.Errorf("unsupported dependency spec for %s (only registry versions are supported)", name)
 	}
 	u, err := b.registryURL(name)
 	if err != nil {
@@ -336,6 +346,13 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 	if !ValidPlatform(req.Platform) {
 		return BuildResult{}, fmt.Errorf("invalid platform %q", req.Platform)
 	}
+	if b.HTTP == nil {
+		// 默认传输由本次构建独占：复用连接，并在失败或完成时释放空闲连接；不改动共享的 builder。
+		local := *b
+		local.HTTP = b.client()
+		defer local.HTTP.CloseIdleConnections()
+		b = &local
+	}
 	root, err := b.resolve(ctx, req.Package, req.Version)
 	if err != nil {
 		return BuildResult{}, err
@@ -344,7 +361,7 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 	if err != nil {
 		return BuildResult{}, err
 	}
-	entry := ""
+	var entry string
 	if req.EntryTemplate != "" {
 		entry, err = EntryFromTemplate(req.EntryTemplate, req.Platform)
 	} else {
@@ -396,6 +413,7 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 
 type countingWriter struct{ n int64 }
 
+// Write 统计压缩输出字节数，不保留内容。
 func (c *countingWriter) Write(p []byte) (int, error) { c.n += int64(len(p)); return len(p), nil }
 
 // artifactWriter 写制品条目（确定的属主、时间与权限）并记录已写入的文件。
@@ -433,11 +451,11 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("create package request: %w", &npmRequestError{cause: err})
 	}
 	resp, err := b.client().Do(req)
 	if err != nil {
-		return fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, err)
+		return fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, &npmRequestError{cause: err})
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -450,6 +468,7 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 	if err != nil {
 		return fmt.Errorf("%s@%s: read gzip: %w", p.meta.Name, p.meta.Version, err)
 	}
+	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
 	prefix := "node_modules/" + p.dir + "/"
 	for {

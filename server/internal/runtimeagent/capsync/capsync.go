@@ -115,7 +115,7 @@ func (r *Report) Fail(format string, args ...any) {
 
 // Runner 执行 Agent 的命令行（以当前用户身份，即 agent）。
 type Runner interface {
-	// Run 执行命令，返回合并的输出（不写日志：输出可能含路径但不含密钥）。
+	// Run 执行命令，返回合并的输出；输出可能含凭据或文件内容，不得写入日志或错误报告。
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 	// Has 判定命令是否存在。
 	Has(name string) bool
@@ -384,6 +384,9 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 			if err := unmarshal(format, b, &doc); err != nil {
 				return fmt.Errorf("%s is not valid %s; managed entries were not written: %w", rel, format, err)
 			}
+			if doc == nil {
+				return fmt.Errorf("%s must contain an object; managed entries were not written", rel)
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -543,7 +546,7 @@ func BuildMarketplace(e Env, mk Marketplace, plugins []Plugin) ([]Plugin, error)
 		}
 		manifest := map[string]any{}
 		f, has := files[mk.PluginManifest]
-		if !has || json.Unmarshal(f.Data, &manifest) != nil {
+		if !has || json.Unmarshal(f.Data, &manifest) != nil || manifest == nil {
 			e.Report.Fail("plugin %s: missing or invalid %s", p.Name, mk.PluginManifest)
 			continue
 		}

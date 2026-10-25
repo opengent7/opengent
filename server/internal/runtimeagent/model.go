@@ -19,7 +19,9 @@ import (
 
 // 模型凭据代换的就绪状态（GET /v1/status 的 credential_proxy；D-057）：平台没有配置代换端点时为空，控制面直接注入 Key。
 const (
-	CredentialProxyReady   = "ready"
+	// CredentialProxyReady 表示实例证书与本地凭据代换入口都已就绪。
+	CredentialProxyReady = "ready"
+	// CredentialProxyPending 表示凭据代换仍在等待实例证书或本地入口。
 	CredentialProxyPending = "pending"
 )
 
@@ -121,6 +123,7 @@ func (a *Agent) substituteProviders(providers []adapter.ModelProvider) ([]adapte
 	return out, used, nil
 }
 
+// ServeHTTP 验证占位凭据并经实例 mTLS 连接转发模型请求，不读取正文。
 func (m *modelProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/p/") && !strings.HasPrefix(r.URL.Path, "/m/") {
 		http.NotFound(w, r)

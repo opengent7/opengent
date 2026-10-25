@@ -155,7 +155,7 @@ func (r *buildRunner) scanImage(ctx context.Context, m *tunnelv1.RunImageBuild, 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		r.logWarn("vulnerability database unavailable", m.GetBuildId(), err)
+		r.logWarn("vulnerability database unavailable", m.GetBuildId(), errors.New(redact(err.Error(), cfg.GetDbAuth().GetToken())))
 		return failed("the vulnerability database is not available"), nil
 	}
 	dbVol, err := r.scanDBVolume(ctx, vulnDB, dbDir)
