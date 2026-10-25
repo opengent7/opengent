@@ -2,6 +2,13 @@ import { writeFileSync } from "node:fs";
 
 import { expect, type Browser } from "@playwright/test";
 
+import {
+  createConnection,
+  publishRouteGroup,
+  removeRouteGroup,
+  setInstanceModelGateway,
+  sweepLeftovers,
+} from "./modelGatewaySupport";
 import { recoveryStatePath, test, type Platform } from "./memberRecoveryFixtures";
 import {
   agentFor,
@@ -37,12 +44,6 @@ test.skip(
 );
 test.setTimeout(1_800_000);
 
-type Policy = Record<string, unknown>;
-type Created = { id: string };
-type RouteGroup = { id: string; name: string; status: string; draft_version: number };
-type GatewayProvider = { id: string; name: string };
-type Paged<T> = { items: T[]; next_page_token?: string };
-
 // Route-group / client protocol of each agent (llm_usage_events.client_protocol; `/m/{protocol}`).
 const clientProtocol: Record<AgentInstance, "anthropic" | "responses"> = {
   claudeAgent: "anthropic",
@@ -59,67 +60,6 @@ const substitutionPath: Record<AgentInstance, "messages" | "responses"> = {
 // Everything this spec creates in the model gateway is named with this prefix, so leftovers of an
 // interrupted run can be found and removed without touching the tenant's own configuration.
 const prefix = "e2e-mgw-";
-
-async function listAll<T>(platform: Platform, path: string): Promise<T[]> {
-  const items: T[] = [];
-  let cursor = "";
-  do {
-    const page = await platform.api.call<Paged<T>>(
-      `${path}?page_size=100${cursor ? `&page_token=${encodeURIComponent(cursor)}` : ""}`,
-      "GET",
-      undefined,
-      "admin",
-    );
-    items.push(...page.items);
-    cursor = page.next_page_token ?? "";
-  } while (cursor);
-  return items;
-}
-
-// removeRouteGroup deactivates a published route group first: deleting a published one is
-// rejected (409 INVALID_STATE). Its members and revisions go with it, which releases the
-// connection for deletion.
-async function removeRouteGroup(platform: Platform, group: { id: string; status?: string }) {
-  const status =
-    group.status ??
-    (
-      await platform.api.call<RouteGroup>(
-        `/model-route-groups/${group.id}`,
-        "GET",
-        undefined,
-        "admin",
-      )
-    ).status;
-  if (status === "published")
-    await platform.api.call(
-      `/model-route-groups/${group.id}`,
-      "PATCH",
-      { status: "disabled" },
-      "admin",
-    );
-  await platform.api.call(`/model-route-groups/${group.id}`, "DELETE", undefined, "admin");
-}
-
-// sweepLeftovers removes route groups and connections left by an interrupted run. A leftover
-// published route group would otherwise stay in the model list of every later instance once
-// instance_model_gateway is on (and could become its default model).
-async function sweepLeftovers(platform: Platform, errors: string[]) {
-  const attempt = async (what: string, run: () => Promise<unknown>) => {
-    try {
-      await run();
-    } catch (error) {
-      errors.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  };
-  for (const group of await listAll<RouteGroup>(platform, "/model-route-groups"))
-    if (group.name.startsWith(prefix))
-      await attempt(`remove route group ${group.id}`, () => removeRouteGroup(platform, group));
-  for (const conn of await listAll<GatewayProvider>(platform, "/model-gateway/providers"))
-    if (conn.name.startsWith(prefix))
-      await attempt(`remove connection ${conn.id}`, () =>
-        platform.api.call(`/model-gateway/providers/${conn.id}`, "DELETE", undefined, "admin"),
-      );
-}
 
 async function turn(
   browser: Browser,
@@ -188,24 +128,18 @@ test("agent turns through /p/ and the model gateway /m/ (M6 L)", async ({ browse
 
   const me = await api.call<{ user: { id: string } }>("/me");
   result.user = me.user.id;
-  const tenant = await api.call<{ id: string; security_policy: Policy }>(
+  const tenant = await api.call<{ id: string }>(
     `/tenants/${state.tenant}`,
     "GET",
     undefined,
     "admin",
   );
   result.tenant = tenant.id;
-  const setGateway = (on: boolean) =>
-    api.call(
-      `/tenants/${state.tenant}/security-policy`,
-      "PUT",
-      { ...tenant.security_policy, instance_model_gateway: on },
-      "admin",
-    );
+  const setGateway = (on: boolean) => setInstanceModelGateway(api, state.tenant, on);
 
   // Leftovers of an interrupted run must not reach this run's instances.
   const sweepErrors: string[] = [];
-  await sweepLeftovers(platform, sweepErrors);
+  await sweepLeftovers(api, prefix, sweepErrors);
   expect(sweepErrors, "leftovers of an earlier run could not be removed").toEqual([]);
 
   // 1. Substitution: the model provider is delivered as a placeholder and used through /p/.
@@ -236,52 +170,25 @@ test("agent turns through /p/ and the model gateway /m/ (M6 L)", async ({ browse
     }
   };
   try {
-    gatewayProvider = (
-      await api.call<Created>(
-        "/model-gateway/providers",
-        "POST",
-        {
-          plugin_key: "opengent",
-          name: `${prefix}${provider.type}`,
-          upstream_provider: provider.type,
-          // The provider's own base URL as configured for /p/ (an OpenAI-compatible one ends in /v1).
-          upstream_base_url: provider.base_url,
-          allowed_project_ids: [state.project],
-        },
-        "admin",
-      )
-    ).id;
-    await api.call(
-      `/model-gateway/providers/${gatewayProvider}/accounts`,
-      "POST",
-      { account_label: "e2e", auth_kind: "api_key", api_key: provider.api_key },
-      "admin",
-    );
-    await api.call(
-      `/model-gateway/providers/${gatewayProvider}/models`,
-      "POST",
-      { backend_model: backend, model_slug: backend, protocols: [protocol] },
-      "admin",
-    );
-    const group = await api.call<RouteGroup>(
-      "/model-route-groups",
-      "POST",
-      {
-        name: slug,
-        model_slug: slug,
-        allowed_project_ids: [state.project],
-        members: [{ provider_id: gatewayProvider, backend_model: backend, protocol }],
-      },
-      "admin",
-    );
-    routeGroup = group.id;
-    await api.call(
-      `/model-route-groups/${group.id}:publish`,
-      "POST",
-      { expected_version: group.draft_version },
-      "admin",
-    );
-    result.route_group = group.id;
+    gatewayProvider = await createConnection(api, {
+      name: `${prefix}${provider.type}`,
+      upstreamProvider: provider.type,
+      baseURL: provider.base_url,
+      apiKey: provider.api_key,
+      projectID: state.project,
+      backendModel: backend,
+      protocol,
+    });
+    await publishRouteGroup(api, {
+      slug,
+      projectID: state.project,
+      connectionID: gatewayProvider,
+      backendModel: backend,
+      protocol,
+      // Recorded before publishing, so a failed publish still removes the group.
+      onCreated: (id) => (routeGroup = id),
+    });
+    result.route_group = routeGroup;
     result.gateway_provider = gatewayProvider;
     await setGateway(true);
 
@@ -303,8 +210,7 @@ test("agent turns through /p/ and the model gateway /m/ (M6 L)", async ({ browse
     await cleanup("purge instances", () => api.purgeOwnedInstances());
     await cleanup("turn instance_model_gateway off", () => setGateway(false));
     const group = routeGroup;
-    if (group)
-      await cleanup("remove the route group", () => removeRouteGroup(platform, { id: group }));
+    if (group) await cleanup("remove the route group", () => removeRouteGroup(api, { id: group }));
     const conn = gatewayProvider;
     if (conn)
       await cleanup("delete the connection", () =>
