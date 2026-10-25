@@ -3459,6 +3459,152 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /agents/{agent}/versions/{version}:fetch:
+    parameters:
+      - name: agent
+        in: path
+        required: true
+        description: Agent 的 key（如 claude-code）或 ID
+        schema:
+          type: string
+          example: claude-code
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 2.1.300
+    post:
+      operationId: fetchAgentArtifacts
+      tags: [agents]
+      summary: 拉取制品
+      description: |
+        超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+        平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+        不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+        其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+        `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FetchAgentArtifactsRequest"
+            example:
+              platforms: [linux-x64]
+              force: false
+      responses:
+        "202":
+          description: 已接受拉取，返回版本与制品状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentVersion"
+              example:
+                id: agv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                agent_key: claude-code
+                version: 2.1.300
+                status: verified
+                compatible_runtime: ""
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+                artifacts:
+                  - platform: linux-x64
+                    status: pending
+                    source: fetch
+                    sha256: ""
+                    size_bytes: 0
+                    error: ""
+                    updated_at: "2026-10-25T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /agents/{agent}/versions/{version}/artifacts/{platform}:
+    parameters:
+      - name: agent
+        in: path
+        required: true
+        description: Agent 的 key（如 cursor）或 ID
+        schema:
+          type: string
+          example: cursor
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 2026.10.20
+      - name: platform
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [linux-x64, linux-arm64]
+          example: linux-x64
+    put:
+      operationId: uploadAgentArtifact
+      tags: [agents]
+      summary: 上传制品
+      x-max-body-bytes: 1073741824
+      description: |
+        超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+        （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+        `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+        设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+        `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+        `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/gzip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: 已保存的制品
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentArtifact"
+              example:
+                platform: linux-x64
+                status: ready
+                source: upload
+                sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                size_bytes: 52428800
+                error: ""
+                ready_at: "2026-10-25T08:00:00Z"
+                updated_at: "2026-10-25T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /tenant-agents:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -17468,6 +17614,56 @@ components:
         created_at:
           type: string
           format: date-time
+        artifacts:
+          type: array
+          description: 制品（Agent Package，需求文档 §9.3），每个平台一项；没有拉取或上传过的平台不出现。ACP Agent 使用 `packages`，没有制品。
+          items:
+            $ref: "#/components/schemas/AgentArtifact"
+
+    AgentArtifact:
+      type: object
+      description: Agent 版本在一个平台上的制品（tar.gz，按 SHA-256 内容寻址存放在对象存储）。
+      required: [platform, status, source, sha256, size_bytes, error, updated_at]
+      properties:
+        platform:
+          type: string
+          enum: [linux-x64, linux-arm64]
+        status:
+          type: string
+          enum: [pending, fetching, ready, failed]
+          description: pending 等待拉取，fetching 正在拉取，ready 可用，failed 重试 3 次后仍失败（见 error）
+        source:
+          type: string
+          enum: [fetch, upload]
+        sha256:
+          type: string
+          description: 整个 tar.gz 的 SHA-256；未就绪时为空
+        size_bytes:
+          type: integer
+          format: int64
+        error:
+          type: string
+          description: 最近一次拉取失败的原因
+        ready_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    FetchAgentArtifactsRequest:
+      type: object
+      properties:
+        platforms:
+          type: array
+          description: 要拉取的平台，省略时为全部平台
+          maxItems: 2
+          items:
+            type: string
+            enum: [linux-x64, linux-arm64]
+        force:
+          type: boolean
+          description: 已就绪或正在拉取的平台也重新拉取
 
     CreateAgentVersionRequest:
       type: object

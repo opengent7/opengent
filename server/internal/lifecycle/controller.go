@@ -220,6 +220,7 @@ type Controller struct {
 	modelGatewayOps     ModelGatewayOperator
 	imageGC             ImageGCSweeper
 	imageBuild          ImageBuildSweeper
+	agentArtifacts      AgentArtifactSweeper
 	registryAuth        func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
 	caps                CapabilitySource
 	models              ModelSource
@@ -251,6 +252,14 @@ type ImageGCSweeper interface {
 type ImageBuildSweeper interface {
 	SweepImageBuilds(ctx context.Context, now time.Time) error
 }
+
+// AgentArtifactSweeper 拉取等待中的 Agent 制品（PRD §9.3，由 service 层实现）。
+type AgentArtifactSweeper interface {
+	SweepAgentArtifacts(ctx context.Context) error
+}
+
+// SetAgentArtifactSweeper 设置制品拉取（只在配置了对象存储时注入）。
+func (c *Controller) SetAgentArtifactSweeper(s AgentArtifactSweeper) { c.agentArtifacts = s }
 
 // SetImageBuildSweeper 设置构建派发与清扫（只在构建服务开启时注入）。
 func (c *Controller) SetImageBuildSweeper(s ImageBuildSweeper) { c.imageBuild = s }

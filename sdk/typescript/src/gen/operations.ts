@@ -49,6 +49,11 @@ export const operations = {
       path: "/agents/{agent}/versions/{version}:deprecate",
       operationId: "deprecateAgentVersion",
     },
+    fetchArtifacts: {
+      method: "post",
+      path: "/agents/{agent}/versions/{version}:fetch",
+      operationId: "fetchAgentArtifacts",
+    },
     get: { method: "get", path: "/agents/{agent}", operationId: "getAgent" },
     list: { method: "get", path: "/agents", operationId: "listAgents" },
     listTenant: { method: "get", path: "/tenant-agents", operationId: "listTenantAgents" },
@@ -67,6 +72,11 @@ export const operations = {
       method: "patch",
       path: "/tenant-agents/{agent}",
       operationId: "updateTenantAgent",
+    },
+    uploadArtifact: {
+      method: "put",
+      path: "/agents/{agent}/versions/{version}/artifacts/{platform}",
+      operationId: "uploadAgentArtifact",
     },
     verifyVersion: {
       method: "post",

@@ -1792,6 +1792,64 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/agents/{agent}/versions/{version}:fetch": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Agent 的 key（如 claude-code）或 ID */
+        agent: string;
+        version: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 拉取制品
+     * @description 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+     *     平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
+     *     不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
+     *     其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+     *     `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+     */
+    post: operations["fetchAgentArtifacts"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/agents/{agent}/versions/{version}/artifacts/{platform}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Agent 的 key（如 cursor）或 ID */
+        agent: string;
+        version: string;
+        platform: "linux-x64" | "linux-arm64";
+      };
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * 上传制品
+     * @description 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
+     *     （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
+     *     `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
+     *     设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
+     *     `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+     *     `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
+     */
+    put: operations["uploadAgentArtifact"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/tenant-agents": {
     parameters: {
       query?: never;
@@ -8606,6 +8664,36 @@ export interface components {
       blocked_reason: string;
       /** Format: date-time */
       created_at: string;
+      /** @description 制品（Agent Package，需求文档 §9.3），每个平台一项；没有拉取或上传过的平台不出现。ACP Agent 使用 `packages`，没有制品。 */
+      artifacts?: components["schemas"]["AgentArtifact"][];
+    };
+    /** @description Agent 版本在一个平台上的制品（tar.gz，按 SHA-256 内容寻址存放在对象存储）。 */
+    AgentArtifact: {
+      /** @enum {string} */
+      platform: "linux-x64" | "linux-arm64";
+      /**
+       * @description pending 等待拉取，fetching 正在拉取，ready 可用，failed 重试 3 次后仍失败（见 error）
+       * @enum {string}
+       */
+      status: "pending" | "fetching" | "ready" | "failed";
+      /** @enum {string} */
+      source: "fetch" | "upload";
+      /** @description 整个 tar.gz 的 SHA-256；未就绪时为空 */
+      sha256: string;
+      /** Format: int64 */
+      size_bytes: number;
+      /** @description 最近一次拉取失败的原因 */
+      error: string;
+      /** Format: date-time */
+      ready_at?: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    FetchAgentArtifactsRequest: {
+      /** @description 要拉取的平台，省略时为全部平台 */
+      platforms?: ("linux-x64" | "linux-arm64")[];
+      /** @description 已就绪或正在拉取的平台也重新拉取 */
+      force?: boolean;
     };
     CreateAgentVersionRequest: {
       version: string;
@@ -16926,6 +17014,124 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  fetchAgentArtifacts: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description Agent 的 key（如 claude-code）或 ID */
+        agent: string;
+        version: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "platforms": [
+         *         "linux-x64"
+         *       ],
+         *       "force": false
+         *     }
+         */
+        "application/json": components["schemas"]["FetchAgentArtifactsRequest"];
+      };
+    };
+    responses: {
+      /** @description 已接受拉取，返回版本与制品状态 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "agv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "agent_key": "claude-code",
+           *       "version": "2.1.300",
+           *       "status": "verified",
+           *       "compatible_runtime": "",
+           *       "blocked_reason": "",
+           *       "created_at": "2026-10-11T08:00:00Z",
+           *       "artifacts": [
+           *         {
+           *           "platform": "linux-x64",
+           *           "status": "pending",
+           *           "source": "fetch",
+           *           "sha256": "",
+           *           "size_bytes": 0,
+           *           "error": "",
+           *           "updated_at": "2026-10-25T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["AgentVersion"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  uploadAgentArtifact: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description Agent 的 key（如 cursor）或 ID */
+        agent: string;
+        version: string;
+        platform: "linux-x64" | "linux-arm64";
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/gzip": string;
+      };
+    };
+    responses: {
+      /** @description 已保存的制品 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "platform": "linux-x64",
+           *       "status": "ready",
+           *       "source": "upload",
+           *       "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+           *       "size_bytes": 52428800,
+           *       "error": "",
+           *       "ready_at": "2026-10-25T08:00:00Z",
+           *       "updated_at": "2026-10-25T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["AgentArtifact"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      413: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   listTenantAgents: {

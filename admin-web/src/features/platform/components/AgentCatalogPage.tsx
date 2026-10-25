@@ -43,7 +43,9 @@ import {
 } from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { agentsQuery, agentVersionsQuery, catalogKeys } from "~/features/platform/api";
+import { ArtifactList } from "~/features/platform/components/ArtifactList";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
+import { UploadArtifactDialog } from "~/features/platform/components/UploadArtifactDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -61,6 +63,7 @@ const CAN = {
 /**
  * Agent 目录与版本（需求文档 §10.2.4，超级管理员）：登记版本、标记验证、发布到通道、弃用、拉黑。
  * ACP 条目（M6 A1，D-074）由平台预置，登记版本时必须固定制品（npm 规格与 integrity，或 binary 下载地址与 sha256）。
+ * 内置 Agent 的版本可以"拉取制品"或手动上传制品（Agent Package，需求文档 §9.3）。
  */
 export function AgentCatalogPage() {
   const { t } = useTranslation(["platform", "nav"]);
@@ -88,7 +91,17 @@ function AgentCard({ agent }: AgentCardProps) {
   const versions = useQuery(agentVersionsQuery(agent.key));
   const [adding, setAdding] = useState(false);
   const [blocking, setBlocking] = useState<Version | null>(null);
+  const [uploading, setUploading] = useState<Version | null>(null);
   const invalidate = [catalogKeys.versions(agent.key)];
+  const fetchArtifacts = useApiMutation({
+    mutationFn: (v: { version: Version; force: boolean }) =>
+      api.agents.fetchArtifacts({
+        path: { agent: agent.key, version: v.version.version },
+        body: { force: v.force },
+      }),
+    invalidate,
+    success: (_, v) => t("platform:agents.artifacts.fetched", { version: v.version.version }),
+  });
   const op = useApiMutation({
     mutationFn: (v: { version: Version; op: "verify" | "deprecate" | "stable" | "beta" }) => {
       const path = { agent: agent.key, version: v.version.version };
@@ -134,6 +147,15 @@ function AgentCard({ agent }: AgentCardProps) {
           } satisfies ColumnDef<Version>,
         ]
       : []),
+    ...(acp
+      ? []
+      : [
+          {
+            id: "artifacts",
+            header: t("platform:agents.artifacts.title"),
+            cell: ({ row }) => <ArtifactList artifacts={row.original.artifacts} />,
+          } satisfies ColumnDef<Version>,
+        ]),
     {
       id: "status",
       header: t("agents:fields.status"),
@@ -198,7 +220,7 @@ function AgentCard({ agent }: AgentCardProps) {
             >
               <MoreHorizontalIcon />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuGroup>
                 {(CAN.verify as readonly string[]).includes(s) ? (
                   <DropdownMenuItem onClick={() => op.mutate({ version: v, op: "verify" })}>
@@ -221,6 +243,28 @@ function AgentCard({ agent }: AgentCardProps) {
                   </DropdownMenuItem>
                 ) : null}
               </DropdownMenuGroup>
+              {!acp && s !== "blocked" ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem
+                      onClick={() => fetchArtifacts.mutate({ version: v, force: false })}
+                    >
+                      {t("platform:agents.artifacts.fetch")}
+                    </DropdownMenuItem>
+                    {(v.artifacts ?? []).some((a) => a.status === "ready") ? (
+                      <DropdownMenuItem
+                        onClick={() => fetchArtifacts.mutate({ version: v, force: true })}
+                      >
+                        {t("platform:agents.artifacts.refetch")}
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuItem onClick={() => setUploading(v)}>
+                      {t("platform:agents.artifacts.upload")}
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </>
+              ) : null}
               {s !== "blocked" ? (
                 <>
                   <DropdownMenuSeparator />
@@ -291,6 +335,14 @@ function AgentCard({ agent }: AgentCardProps) {
         />
       </CardContent>
       {adding ? <AddVersionDialog agent={agent} onClose={() => setAdding(false)} /> : null}
+      {uploading ? (
+        <UploadArtifactDialog
+          agentKey={agent.key}
+          agentName={agent.display_name}
+          version={uploading.version}
+          onClose={() => setUploading(null)}
+        />
+      ) : null}
       {blocking ? (
         <ReasonDialog
           title={t("platform:agents.blockTitle", { version: blocking.version })}

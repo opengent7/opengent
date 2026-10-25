@@ -29,6 +29,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/version"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 
+	"github.com/opengent7/opengent/server/internal/agentartifact"
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/auth/idp"
@@ -338,6 +339,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	var (
 		snapshotObjects service.SnapshotObjects
 		snapshotStorage *service.SnapshotStorage
+		// artifactObjects 存放 Agent 制品（PRD §9.3）；未配置对象存储时为 nil，拉取与上传返回 UNAVAILABLE。
+		artifactObjects service.ArtifactObjects
 	)
 	if o := cfg.ObjectStore; o.Enabled() {
 		objects, err := objectstore.New(objectstore.Config{
@@ -348,6 +351,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			return nil, fmt.Errorf("object storage: %w", err)
 		}
 		snapshotObjects = objects
+		artifactObjects = objects
 		if box.Configured() {
 			snapshotStorage = service.NewSnapshotStorage(objects, box)
 		} else {
@@ -533,6 +537,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetRuntimeRolloutSweeper(runtimeRollouts)
 	// Runtime 版本发布后为自动重建的自定义镜像排队构建（CI5；构建服务关闭时什么也不做）。
 	catalog := service.NewCatalogService(db, rec, clk)
+	if artifactObjects != nil {
+		// Agent 制品（PRD §9.3，plan-execution-runtime.md 6.1）：控制面进程内从 npm 源组装，River 周期任务兜底。
+		catalog.SetArtifactStorage(artifactObjects, lc.Queue.EnqueueAgentArtifactSweepNow)
+		lc.Controller.SetAgentArtifactSweeper(service.NewAgentArtifactFetcher(db, rec, clk, artifactObjects,
+			&agentartifact.NPMBuilder{Registry: acpAgents.Registry()}, logger.With("component", "agent-artifacts")))
+	}
 	catalog.SetRuntimePublishedHook(func(ctx context.Context, rv sqlc.RuntimeVersion) {
 		n, err := runtimeRollouts.QueueRuntimeRebuilds(context.WithoutCancel(ctx), rv)
 		if err != nil {
