@@ -261,7 +261,10 @@ func (a *Agent) pipe(ctx context.Context, c net.Conn) {
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
-	<-done
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // platformOnly 只允许平台组件（控制面、Gateway）的客户端证书调用。

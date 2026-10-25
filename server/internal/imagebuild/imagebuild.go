@@ -42,6 +42,7 @@ type Failure struct {
 	Phase, Code, Message string
 }
 
+// Error 返回构建失败的错误码与原因，供步骤结果上报使用。
 func (f *Failure) Error() string { return f.Code + ": " + f.Message }
 
 // Fail 返回一个构建失败。
@@ -130,6 +131,9 @@ func DialConnect(ctx context.Context, proxy, addr string) (net.Conn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connect to the egress proxy: %w", err)
 	}
+	// DialContext 只管建连；CONNECT 握手期间的取消还需要中断阻塞读写。
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	} else {
@@ -143,12 +147,19 @@ func DialConnect(ctx context.Context, proxy, addr string) (net.Conn, error) {
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
 	if err != nil {
 		_ = conn.Close()
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("egress proxy: %w", ctx.Err())
+		}
 		return nil, fmt.Errorf("egress proxy: %w", err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_ = conn.Close()
 		return nil, fmt.Errorf("the egress proxy refused %s: %s", addr, resp.Status)
+	}
+	if !stop() {
+		_ = conn.Close()
+		return nil, fmt.Errorf("egress proxy: %w", ctx.Err())
 	}
 	_ = conn.SetDeadline(time.Time{})
 	if br.Buffered() > 0 {
@@ -162,6 +173,7 @@ type bufferedConn struct {
 	r *bufio.Reader
 }
 
+// Read 先返回 CONNECT 响应后已缓冲的隧道数据。
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 // Base 是基础镜像（Runtime 镜像，指定架构）的 manifest digest 与层。

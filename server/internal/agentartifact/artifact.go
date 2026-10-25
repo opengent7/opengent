@@ -22,20 +22,26 @@ import (
 	"github.com/opengent7/opengent/server/internal/objectstore"
 )
 
-// 制品中的固定文件名与格式版本。
 const (
+	// ManifestName 是制品根目录中的清单文件名。
 	ManifestName = "opengent-package.json"
-	EntryLink    = "opengent-entry"
-	Format       = 1
+	// EntryLink 是指向清单入口命令的符号链接名。
+	EntryLink = "opengent-entry"
+	// Format 是当前支持的制品清单格式版本。
+	Format = 1
 )
 
 // 大小上限：压缩后的制品、解压后的总大小、单个文件与条目数。
 const (
-	MaxArchiveBytes  int64 = 1 << 30
+	// MaxArchiveBytes 是下载的压缩制品大小上限。
+	MaxArchiveBytes int64 = 1 << 30
+	// MaxUnpackedBytes 是制品内全部普通文件的大小总上限。
 	MaxUnpackedBytes int64 = 4 << 30
-	MaxFileBytes     int64 = 2 << 30
-	MaxEntries             = 200_000
-	maxManifestBytes       = 1 << 20
+	// MaxFileBytes 是制品中单个普通文件的大小上限。
+	MaxFileBytes int64 = 2 << 30
+	// MaxEntries 是制品内可接受的条目数上限。
+	MaxEntries       = 200_000
+	maxManifestBytes = 1 << 20
 )
 
 // Platforms 是支持的平台（与 ACP 的 binary 制品一致）。

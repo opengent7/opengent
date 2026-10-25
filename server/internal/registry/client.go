@@ -76,13 +76,16 @@ func (c *Client) TagManifest(ctx context.Context, repo, digest, tag, token strin
 	if err != nil {
 		return fmt.Errorf("get manifest %s@%s: %w", repo, digest, err)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifest))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifest+1))
 	_ = resp.Body.Close()
 	if err != nil {
-		return err
+		return fmt.Errorf("read registry manifest: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("get manifest %s@%s: registry returned %s", repo, digest, resp.Status)
+	}
+	if len(body) > maxManifest {
+		return fmt.Errorf("registry manifest exceeds %d bytes", maxManifest)
 	}
 	put, err := http.NewRequestWithContext(ctx, http.MethodPut, c.BaseURL.JoinPath("v2", repo, "manifests", tag).String(), bytes.NewReader(body))
 	if err != nil {

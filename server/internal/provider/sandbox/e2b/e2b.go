@@ -211,6 +211,7 @@ type apiError struct {
 	Message   string `json:"message"`
 }
 
+// Error 返回平台状态码及已脱敏的错误说明。
 func (e *apiError) Error() string {
 	return fmt.Sprintf("e2b: HTTP %d %s", e.Status, strings.TrimSpace(e.ErrorCode+" "+e.Message))
 }
@@ -287,7 +288,10 @@ func (d *Driver) doHeader(ctx context.Context, t sandbox.Target, method, path st
 		return nil, fmt.Errorf("e2b: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return resp.Header, fmt.Errorf("e2b: read response body: %w", err)
+	}
 	if resp.StatusCode >= 300 {
 		e := &apiError{Status: resp.StatusCode}
 		_ = json.Unmarshal(raw, e)
@@ -582,6 +586,10 @@ func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, re
 // 机器人凭据时（自定义镜像，M7-8）随构建请求交给平台拉取镜像：E2B 为 fromImageRegistry（type registry），CubeSandbox 为
 // registryUsername / registryPassword。凭据只能换取该租户仓库的拉取令牌，60 天内有效。
 func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, res provider.Resources, auth *provider.RegistryAuth) (string, error) {
+	secrets := []string{}
+	if auth != nil {
+		secrets = append(secrets, auth.Password, auth.Token)
+	}
 	name, cpus, memMB := TemplateName(image, res)
 	rec := sandbox.Template{Name: name, Image: image, CPUCount: cpus, MemoryMB: memMB}
 	var alias struct {
@@ -620,7 +628,7 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 			case "ready":
 				return name, nil
 			case "building", "waiting":
-				return name, d.waitBuild(ctx, t, alias.TemplateID, b.BuildID, rec)
+				return name, d.waitBuild(ctx, t, alias.TemplateID, b.BuildID, rec, secrets...)
 			}
 		}
 	}
@@ -634,7 +642,7 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 		return name, d.buildCubeTemplate(ctx, t, image, res, rec, auth)
 	}
 	if err != nil {
-		return "", d.recordFailure(ctx, t, rec, err)
+		return "", d.recordFailure(ctx, t, rec, err, secrets...)
 	}
 	rec.Status = "building"
 	d.record(ctx, t, rec)
@@ -643,9 +651,9 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 		start["fromImageRegistry"] = map[string]any{"type": "registry", "username": auth.Username, "password": auth.Password}
 	}
 	if err := d.do(ctx, t, http.MethodPost, "/v2/templates/"+url.PathEscape(created.TemplateID)+"/builds/"+url.PathEscape(created.BuildID), start, nil); err != nil {
-		return "", d.recordFailure(ctx, t, rec, err)
+		return "", d.recordFailure(ctx, t, rec, err, secrets...)
 	}
-	return name, d.waitBuild(ctx, t, created.TemplateID, created.BuildID, rec)
+	return name, d.waitBuild(ctx, t, created.TemplateID, created.BuildID, rec, secrets...)
 }
 
 // cubeEnvdCommand 是 CubeSandbox 模板的主进程：镜像中自带的 envd（CubeSandbox 的公开接口不注入 envd）。模板在 envd
@@ -654,6 +662,10 @@ var cubeEnvdCommand = []string{"/usr/bin/envd"}
 
 // buildCubeTemplate 以 CubeSandbox 的模板接口构建模板（CPU 为毫核，内存为 MiB，可写层按磁盘规格）。
 func (d *Driver) buildCubeTemplate(ctx context.Context, t sandbox.Target, image string, res provider.Resources, rec sandbox.Template, auth *provider.RegistryAuth) error {
+	secrets := []string{}
+	if auth != nil {
+		secrets = append(secrets, auth.Password, auth.Token)
+	}
 	disk := max((res.DiskBytes+(1<<30)-1)>>30, 1)
 	var job struct {
 		JobID      string `json:"jobID"`
@@ -668,11 +680,11 @@ func (d *Driver) buildCubeTemplate(ctx context.Context, t sandbox.Target, image 
 		body["registryUsername"], body["registryPassword"] = auth.Username, auth.Password
 	}
 	if err := d.do(ctx, t, http.MethodPost, "/templates", body, &job); err != nil {
-		return d.recordFailure(ctx, t, rec, err)
+		return d.recordFailure(ctx, t, rec, err, secrets...)
 	}
 	rec.Status = "building"
 	d.record(ctx, t, rec)
-	return d.waitBuild(ctx, t, job.TemplateID, job.JobID, rec)
+	return d.waitBuild(ctx, t, job.TemplateID, job.JobID, rec, secrets...)
 }
 
 // waitCubeTemplate 等待 CubeSandbox 上正在构建的模板（模板详情的 status）就绪。
@@ -719,7 +731,7 @@ func methodNotAllowed(err error) bool {
 }
 
 // waitBuild 轮询构建状态直到就绪或失败。
-func (d *Driver) waitBuild(ctx context.Context, t sandbox.Target, templateID, buildID string, rec sandbox.Template) error {
+func (d *Driver) waitBuild(ctx context.Context, t sandbox.Target, templateID, buildID string, rec sandbox.Template, secrets ...string) error {
 	for {
 		var st templateBuild
 		path := "/templates/" + url.PathEscape(templateID) + "/builds/" + url.PathEscape(buildID) + "/status?limit=0"
@@ -736,7 +748,7 @@ func (d *Driver) waitBuild(ctx context.Context, t sandbox.Target, templateID, bu
 			if st.Reason != nil && st.Reason.Message != "" {
 				msg = st.Reason.Message
 			}
-			return d.recordFailure(ctx, t, rec, fmt.Errorf("e2b: build of template %s: %s", rec.Name, msg))
+			return d.recordFailure(ctx, t, rec, fmt.Errorf("e2b: build of template %s: %s", rec.Name, msg), secrets...)
 		}
 		select {
 		case <-ctx.Done():
@@ -748,11 +760,14 @@ func (d *Driver) waitBuild(ctx context.Context, t sandbox.Target, templateID, bu
 
 func (d *Driver) record(ctx context.Context, t sandbox.Target, rec sandbox.Template) {
 	if d.Templates != nil {
+		// 记录仅用于展示；平台构建结果仍是事实来源，记录失败不应改变构建结果。
 		_ = d.Templates.RecordSandboxTemplate(ctx, t, rec)
 	}
 }
 
-func (d *Driver) recordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error) error {
+func (d *Driver) recordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error, secrets ...string) error {
+	// 此记录先于 Router 的错误脱敏写入数据库，必须在这里清除平台回显的凭据。
+	err = sandbox.RedactError(err, append([]string{t.APIKey}, secrets...)...)
 	rec.Status, rec.Error = "failed", err.Error()
 	d.record(ctx, t, rec)
 	return err
@@ -817,6 +832,7 @@ type routeError struct {
 	body   string
 }
 
+// Error 返回沙箱入口的状态码与错误说明，供路由重试失败时诊断。
 func (e *routeError) Error() string {
 	return fmt.Sprintf("e2b: start og-init: HTTP %d %s", e.status, e.body)
 }
@@ -849,9 +865,9 @@ func (d *Driver) startProcess(ctx context.Context, base, host string, sess sessi
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return &routeError{status: resp.StatusCode, body: strings.TrimSpace(string(raw))}
+		return &routeError{status: resp.StatusCode, body: sandbox.Redact(strings.TrimSpace(string(raw)), sess.EnvdAccessToken)}
 	}
-	return readStartStream(resp.Body)
+	return sandbox.RedactError(readStartStream(resp.Body), sess.EnvdAccessToken)
 }
 
 // readStartStream 读取进程事件流，直到进程结束；退出码非 0 或流以错误结束时返回错误。

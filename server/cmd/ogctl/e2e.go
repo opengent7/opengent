@@ -53,7 +53,8 @@ func expect(what string, r response, status int, code string) error {
 		return fmt.Errorf("%s: %w", what, r.err)
 	}
 	if r.status != status || (code != "" && r.code() != code) {
-		return fmt.Errorf("%s: got HTTP %d %q, want %d %q: %s", what, r.status, r.code(), status, code, truncate(string(r.raw), 300))
+		// 认证、接入等响应可能包含一次性凭据；诊断只保留状态与约定的错误码。
+		return fmt.Errorf("%s: got HTTP %d %q, want %d %q", what, r.status, r.code(), status, code)
 	}
 	return nil
 }
@@ -444,7 +445,7 @@ func prepareSandbox(c *client, admin string, s *e2eState, stateFile string) erro
 		return err
 	}
 	if chk, _ := r.body["check"].(map[string]any); chk["ok"] != true {
-		return fmt.Errorf("sandbox credential check failed: %s", truncate(string(r.raw), 300))
+		return errors.New("sandbox credential check failed")
 	}
 	b, _ := json.Marshal(s)
 	return os.WriteFile(stateFile, b, 0o600)
@@ -472,7 +473,10 @@ func createSSHTarget(c *client, s *e2eState, stateFile, name string) error {
 	}
 	items, _ := classes.body["items"].([]any)
 	for _, it := range items {
-		cls, _ := it.(map[string]any)
+		cls, ok := it.(map[string]any)
+		if !ok || cls == nil {
+			return errors.New("instance class list contains an invalid item")
+		}
 		types := map[string]bool{"ssh": true}
 		if list, ok := cls["allowed_target_types"].([]any); ok {
 			for _, t := range list {
@@ -515,7 +519,10 @@ func allowTargetType(c *client, o opt, targetType, sandboxLevel string) error {
 	}
 	items, _ := r.body["items"].([]any)
 	for _, it := range items {
-		cls, _ := it.(map[string]any)
+		cls, ok := it.(map[string]any)
+		if !ok || cls == nil {
+			return errors.New("instance class list contains an invalid item")
+		}
 		cls["allowed_target_types"] = []string{targetType}
 		cls["sandbox_level"] = sandboxLevel
 		id, _ := cls["id"].(string)
@@ -533,12 +540,22 @@ func invitationToken(mailpit, email string) (string, error) {
 	for time.Now().Before(deadline) {
 		r := mc.do(http.MethodGet, "/api/v1/search?query="+url.QueryEscape("to:"+email), nil)
 		if msgs, _ := r.body["messages"].([]any); len(msgs) > 0 {
-			id, _ := msgs[0].(map[string]any)["ID"].(string)
+			message, ok := msgs[0].(map[string]any)
+			if !ok {
+				return "", errors.New("invitation search returned an invalid message")
+			}
+			id, _ := message["ID"].(string)
+			if id == "" {
+				return "", errors.New("invitation search returned a message without an id")
+			}
 			m := mc.do(http.MethodGet, "/api/v1/message/"+id, nil)
 			text, _ := m.body["Text"].(string)
 			if _, after, ok := strings.Cut(text, "#token="); ok {
-				tok := strings.Fields(after)[0]
-				return url.QueryUnescape(tok)
+				fields := strings.Fields(after)
+				if len(fields) == 0 {
+					return "", errors.New("invitation email has an empty token link")
+				}
+				return url.QueryUnescape(fields[0])
 			}
 			return "", errors.New("invitation email has no token link")
 		}
@@ -625,7 +642,11 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 		if len(items) == 0 {
 			return false, "not registered"
 		}
-		st, _ := items[0].(map[string]any)["status"].(string)
+		node, ok := items[0].(map[string]any)
+		if !ok {
+			return false, "invalid node response"
+		}
+		st, _ := node["status"].(string)
 		return st == "ready", st
 	}); err != nil {
 		return err
@@ -666,7 +687,7 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 	}
 	envURL, err := url.Parse(r.str("environment_url"))
 	if err != nil || !strings.HasPrefix(envURL.Host, id+".") || !strings.Contains(r.str("pairing_url"), "/pair#token=") {
-		return fmt.Errorf("connect returned an unexpected address: %s", truncate(string(r.raw), 200))
+		return errors.New("connect returned an unexpected address")
 	}
 	ih := envURL.Host
 
@@ -698,7 +719,7 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 		return err
 	}
 	if r.body["t3"] != true || r.body["platform_auth"] != false {
-		return fmt.Errorf("runtime response or credential stripping is wrong: %s", truncate(string(r.raw), 200))
+		return errors.New("runtime response or credential stripping is wrong")
 	}
 	r = c.do(http.MethodGet, "/api/ping", nil, host(ih), header("X-OpenGent-Authorization", "Bearer "+member))
 	if err := expect("request with the platform header", r, http.StatusOK, ""); err != nil {

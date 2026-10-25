@@ -23,10 +23,12 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
-// 寻址风格（与 config.ObjectStore.AddressingStyle 的取值一致）。
 const (
-	AddressingAuto    = "auto"
-	AddressingPath    = "path"
+	// AddressingAuto 让 S3 客户端按端点选择寻址方式。
+	AddressingAuto = "auto"
+	// AddressingPath 把桶名放在 URL 路径中，适用于 MinIO 等兼容服务。
+	AddressingPath = "path"
+	// AddressingVirtual 把桶名放在主机名中，要求端点支持桶子域名。
 	AddressingVirtual = "virtual"
 )
 

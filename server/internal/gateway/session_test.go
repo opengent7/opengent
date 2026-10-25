@@ -37,6 +37,7 @@ func TestSafeReturnTo(t *testing.T) {
 	for to, want := range map[string]bool{
 		"/pair#token=abc": true, "/": true, "": false, "//evil.example/": false,
 		"https://evil.example": false, "/\\evil": false, "/a\r\nSet-Cookie: x": false,
+		"/\t/evil.example/": false, "/\t\t/evil.example/": false,
 	} {
 		if got := safeReturnTo(to); got != want {
 			t.Errorf("%q: got %v", to, got)

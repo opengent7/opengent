@@ -22,11 +22,13 @@ const failureAuditTimeout = 5 * time.Second
 
 // TenantResolver 按 ID 或 slug 解析租户并校验调用者的成员关系。
 type TenantResolver interface {
+	// Resolve 在解析租户引用的同时验证调用者是否可访问该租户。
 	Resolve(ctx context.Context, id auth.Identity, ref string) (tenant.Scope, error)
 }
 
 // FailureRecorder 在独立事务中写入失败审计（业务事务已回滚）。
 type FailureRecorder interface {
+	// RecordFailure 在业务事务结束后保存失败事件。
 	RecordFailure(ctx context.Context, e audit.Entry) error
 }
 

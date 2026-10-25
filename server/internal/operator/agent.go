@@ -37,8 +37,11 @@ type Sender interface {
 
 // 实例在隧道协议中的状态（与 Node Agent 一致）。
 const (
+	// StateRunning 表示实例已达到运行期望状态。
 	StateRunning = "running"
+	// StateStopped 表示实例未处于运行状态。
 	StateStopped = "stopped"
+	// StateMissing 表示集群中已找不到实例资源。
 	StateMissing = "missing"
 )
 

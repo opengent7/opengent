@@ -203,12 +203,18 @@ var adminRoutes = map[string]string{
 
 // dedicated 级别的端点与无需认证的状态端点。
 const (
-	ChannelsPath      = "/api/channel/"
+	// ChannelsPath 是模拟管理员渠道分页读取的端点。
+	ChannelsPath = "/api/channel/"
+	// EnabledModelsPath 是模拟启用渠道模型列表的端点。
 	EnabledModelsPath = "/api/channel/models_enabled"
-	AllGroupsPath     = "/api/group/"
-	DataAllPath       = "/api/data/"
-	LogAllPath        = "/api/log/"
-	StatusPath        = "/api/status"
+	// AllGroupsPath 是模拟管理员读取全部分组名的端点。
+	AllGroupsPath = "/api/group/"
+	// DataAllPath 是模拟管理员读取全部用户用量聚合的端点。
+	DataAllPath = "/api/data/"
+	// LogAllPath 是模拟管理员读取全部用户消费日志的端点。
+	LogAllPath = "/api/log/"
+	// StatusPath 是模拟无需认证的后端状态读取的端点。
+	StatusPath = "/api/status"
 )
 
 // LogEntry 是日志表的一行（model.Log）。Type 2 为消费日志。
@@ -279,11 +285,16 @@ var patRoutes = map[string]string{
 
 // self 级别的其他端点。
 const (
-	DataSelfPath   = "/api/data/self"
-	LogSelfPath    = "/api/log/self"
-	GroupsPath     = "/api/user/self/groups"
+	// DataSelfPath 是模拟 PAT 所属用户用量聚合的端点。
+	DataSelfPath = "/api/data/self"
+	// LogSelfPath 是模拟 PAT 所属用户消费日志的端点。
+	LogSelfPath = "/api/log/self"
+	// GroupsPath 是模拟 PAT 所属用户可用分组及倍率的端点。
+	GroupsPath = "/api/user/self/groups"
+	// UserModelsPath 是模拟 PAT 所属用户可用模型的端点。
 	UserModelsPath = "/api/user/models"
-	PricingPath    = "/api/pricing"
+	// PricingPath 是模拟按用户分组过滤模型定价的端点。
+	PricingPath = "/api/pricing"
 )
 
 // SelfPath 是 PAT 所属用户的资料端点。

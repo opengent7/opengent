@@ -66,7 +66,7 @@ else if (kind === "dns") { const id = Math.floor(Math.random() * 65536); const l
 else { console.log("BADKIND"); process.exit(2); }`
 
 // ProbeScript 返回在实例内执行一次探测的 sh 脚本：测试镜像用 /usr/local/bin/og-egress-probe，其余用 node；都没有时输出
-// NOTOOL。脚本只输出一个词：REACHED、BLOCKED 或 NOTOOL。
+// NOTOOL。输出以 REACHED、BLOCKED 或 NOTOOL 开头；探测结果后可附带排障说明。
 func ProbeScript(p EgressProbe) string {
 	sni := p.SNI
 	if sni == "" {

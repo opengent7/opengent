@@ -112,20 +112,26 @@ const agentPackageCacheIdle = 7 * 24 * time.Hour
 
 // Node Agent 的实例实现。
 const (
+	// ModeDocker 选择以 Docker 容器运行实例的节点模式。
 	ModeDocker = "docker"
-	ModeSSH    = "ssh"
+	// ModeSSH 选择以 systemd 单元运行实例的节点模式。
+	ModeSSH = "ssh"
 )
 
 // 出站模式。
 const (
+	// EgressProxy 要求实例经平台代理访问外部网络。
 	EgressProxy = "proxy"
-	EgressOpen  = "open"
+	// EgressOpen 仅在显式开发模式下允许实例直接出站。
+	EgressOpen = "open"
 )
 
 // 宿主机防火墙模式。
 const (
+	// HostFirewallNftables 使用宿主机 nftables 隔离路由实例网络。
 	HostFirewallNftables = "nftables"
-	HostFirewallOff      = "off"
+	// HostFirewallOff 使用 Docker internal 网络而不配置宿主机防火墙。
+	HostFirewallOff = "off"
 )
 
 // RunNode 运行 Node Agent：连接 Tunnel Hub 并保持连接，执行实例操作，直到 ctx 取消。

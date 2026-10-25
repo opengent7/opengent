@@ -47,7 +47,7 @@ func EmitInstanceWarning(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 	payload["instance_id"] = inst.ID
 	b, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode instance warning: %w", err)
 	}
 	if err := q.EmitInstanceEvent(ctx, sqlc.EmitInstanceEventParams{
 		TenantID: inst.TenantID, ProjectID: inst.ProjectID, InstanceID: inst.ID, OwnerID: inst.OwnerID,

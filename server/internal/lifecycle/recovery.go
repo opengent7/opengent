@@ -27,17 +27,17 @@ func PinRecovery(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, 
 			return fmt.Errorf("recovery snapshot %s is unavailable: %w", id, domain.ErrInvalidState)
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("load recovery snapshot %s: %w", id, err)
 		}
 	}
 	if _, err := q.PinInstanceRecovery(ctx, sqlc.PinInstanceRecoveryParams{
 		TenantID: inst.TenantID, InstanceID: inst.ID, SnapshotID: snapshotID, BackupSnapshotID: backupID,
 	}); err != nil {
-		return err
+		return fmt.Errorf("pin recovery of %s: %w", inst.ID, err)
 	}
 	recovery, err := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 	if err != nil {
-		return err
+		return fmt.Errorf("load pinned recovery of %s: %w", inst.ID, err)
 	}
 	if !recovery.SnapshotID.Valid || recovery.SnapshotID.String != snapshotID {
 		return fmt.Errorf("the unfinished recovery requires its original source: %w", domain.ErrInvalidState)

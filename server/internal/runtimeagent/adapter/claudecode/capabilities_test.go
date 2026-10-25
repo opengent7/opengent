@@ -237,3 +237,30 @@ func TestApplyWithoutClaudeCLI(t *testing.T) {
 		t.Fatalf("err %v failures %v", err, rep.Failures)
 	}
 }
+
+func TestPluginFailuresOmitCommandOutput(t *testing.T) {
+	for _, command := range []string{"plugin marketplace add", "plugin enable"} {
+		t.Run(command, func(t *testing.T) {
+			report := &capsync.Report{}
+			e := capsync.Env{
+				Home: t.TempDir(), Report: report,
+				Runner: &fakeRunner{failContains: command, failOutput: []byte("secret-command-output")},
+			}
+			plugin := capsync.Plugin{
+				Name: "sample", Agent: Agent, Tag: "1",
+				Zip: zipOf(t, map[string]string{".claude-plugin/plugin.json": `{"name":"sample"}`}),
+			}
+			if err := ApplyCapabilities(context.Background(), e, capsync.Plan{Plugins: []capsync.Plugin{plugin}}); err != nil {
+				t.Fatal(err)
+			}
+			if len(report.Failures) == 0 {
+				t.Fatal("command failure was not reported")
+			}
+			for _, failure := range report.Failures {
+				if strings.Contains(failure, "secret-command-output") {
+					t.Fatal("command output leaked into the sync report")
+				}
+			}
+		})
+	}
+}

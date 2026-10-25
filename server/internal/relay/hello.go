@@ -36,6 +36,7 @@ type helloRecorder struct {
 	max int
 }
 
+// Read 在限制内保存已读取的 TLS 字节，供检查通过后原样回放。
 func (r *helloRecorder) Read(p []byte) (int, error) {
 	remaining := r.max - r.buf.Len()
 	if remaining <= 0 {
@@ -49,6 +50,7 @@ func (r *helloRecorder) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Write 禁止 TLS 检查器向沙箱发送握手或告警字节。
 func (r *helloRecorder) Write([]byte) (int, error) { return 0, errReadOnly }
 
 // readClientHello 只读取客户端的第一段 TLS 握手，直到 crypto/tls 解析出 ClientHello，然后中止握手：

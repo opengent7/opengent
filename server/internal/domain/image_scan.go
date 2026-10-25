@@ -12,12 +12,18 @@ import (
 
 // 漏洞严重级别（Trivy）与阻断阈值。阈值 NONE 表示不阻断。
 const (
+	// SeverityCritical 表示严重漏洞级别。
 	SeverityCritical = "CRITICAL"
-	SeverityHigh     = "HIGH"
-	SeverityMedium   = "MEDIUM"
-	SeverityLow      = "LOW"
-	SeverityUnknown  = "UNKNOWN"
-	SeverityNone     = "NONE"
+	// SeverityHigh 表示高危漏洞级别。
+	SeverityHigh = "HIGH"
+	// SeverityMedium 表示中危漏洞级别。
+	SeverityMedium = "MEDIUM"
+	// SeverityLow 表示低危漏洞级别。
+	SeverityLow = "LOW"
+	// SeverityUnknown 表示扫描器未识别出漏洞严重性。
+	SeverityUnknown = "UNKNOWN"
+	// SeverityNone 表示不按漏洞严重性阻止镜像。
+	SeverityNone = "NONE"
 )
 
 // Severities 是报告中的严重级别，从高到低。
@@ -137,11 +143,16 @@ type ScanResult struct {
 
 // 扫描状态（custom_image_builds.scan_status）。
 const (
+	// ScanPending 表示镜像等待安全扫描结论。
 	ScanPending = "pending"
-	ScanPassed  = "passed"
+	// ScanPassed 表示扫描结果符合当前策略。
+	ScanPassed = "passed"
+	// ScanBlocked 表示扫描结果触发阻止策略。
 	ScanBlocked = "blocked"
-	ScanWaived  = "waived"
-	ScanFailed  = "failed"
+	// ScanWaived 表示扫描阻止结果已获人工豁免。
+	ScanWaived = "waived"
+	// ScanFailed 表示扫描过程失败，无法获得有效结论。
+	ScanFailed = "failed"
 )
 
 // ScanDBStaleAfter 是漏洞库多久没有更新后在报告中提示（plan 6.1：离线部署的库过期 7 天后提示）。
@@ -232,11 +243,16 @@ func RescanSourceAllowed(status, scanStatus, imageRef string) bool {
 
 // 在线验证状态（custom_image_builds.verification_status）。
 const (
+	// VerificationPending 表示镜像等待在线验证。
 	VerificationPending = "pending"
+	// VerificationSkipped 表示当前策略无需在线验证。
 	VerificationSkipped = "skipped"
+	// VerificationRunning 表示在线验证正在进行。
 	VerificationRunning = "running"
-	VerificationPassed  = "passed"
-	VerificationFailed  = "failed"
+	// VerificationPassed 表示在线验证已通过。
+	VerificationPassed = "passed"
+	// VerificationFailed 表示在线验证未通过。
+	VerificationFailed = "failed"
 )
 
 // VerificationRequired 报告扫描通过（或已豁免）的构建是否需要在线验证（第 42 项，mode 是叠加平台下限后的频率）：

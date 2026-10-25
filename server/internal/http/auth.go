@@ -17,6 +17,7 @@ import (
 
 // Authenticator 校验 Access Token 并返回调用者身份。
 type Authenticator interface {
+	// Authenticate 验证令牌并返回身份；失败时不得返回可用于授权的身份。
 	Authenticate(ctx context.Context, accessToken string) (auth.Identity, error)
 }
 
@@ -40,6 +41,7 @@ var sessionOnlyOperations = map[string]bool{
 
 // RateLimiter 按键限流；拒绝时返回距离窗口重置的时长。
 type RateLimiter interface {
+	// Allow 返回是否放行及拒绝时的剩余等待时间。
 	Allow(key string) (bool, time.Duration)
 }
 

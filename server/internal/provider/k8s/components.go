@@ -18,8 +18,11 @@ import (
 // 主动连接平台、回报结果、连到实例 Pod、维护出站策略）与出站代理（DaemonSet + Service，与 Operator Chart 的 egress.yaml
 // 一致）。组件的 ServiceAccount 与权限随 RBAC 清单由管理员执行（平台不能创建 RBAC）。
 const (
-	TunnelDeployment    = "opengent-tunnel"
-	TunnelIdentity      = "opengent-tunnel-identity"
+	// TunnelDeployment 是模式 B 集群中隧道 Deployment 的名称。
+	TunnelDeployment = "opengent-tunnel"
+	// TunnelIdentity 是隧道组件保存注册身份的 Secret 名称。
+	TunnelIdentity = "opengent-tunnel-identity"
+	// TunnelRegistration 是隧道组件读取一次性注册令牌的 Secret 名称。
 	TunnelRegistration  = "opengent-tunnel-registration"
 	tunnelTokenMountDir = "/etc/opengent-operator/registration" //nolint:gosec // 挂载路径，不是凭据
 )
@@ -203,7 +206,7 @@ func TunnelRegistered(ctx context.Context, c client.Client) (bool, error) {
 	return err == nil, err
 }
 
-// RegistrationIssuedAt 返回注册 Secret 的创建时间（令牌已签发、等待隧道组件使用）；不存在时 pending 为 false。
+// RegistrationIssuedAt 返回注册令牌的签发时间；旧 Secret 没有有效注解时回退到创建时间，不存在时 pending 为 false。
 func RegistrationIssuedAt(ctx context.Context, c client.Client) (since time.Time, pending bool, err error) {
 	sec := &corev1.Secret{}
 	err = c.Get(ctx, client.ObjectKey{Namespace: SystemNamespace, Name: TunnelRegistration}, sec)

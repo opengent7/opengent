@@ -36,21 +36,27 @@ func ValidTier(t ManagementTier) bool {
 // 管理能力词表（plan §6.1.1）：三个 connector 统一使用这些名称。CapabilityAccountsRead / CapabilityOAuth / CapabilityUsageRead
 // 见 plugin.go。
 const (
-	CapabilityQuotaRead      = "quota.read"
+	// CapabilityQuotaRead 表示插件可以读取后端的额度与限额。
+	CapabilityQuotaRead = "quota.read"
+	// CapabilityUsageReconcile 表示插件可以读取用于逐请求对账的后端记录。
 	CapabilityUsageReconcile = "usage.reconcile"
-	CapabilityPricingRead    = "pricing.read"
-	CapabilityRoutesRead     = "routes.read"
-	CapabilityRoutesWrite    = "routes.write"
-	CapabilityTokensIssue    = "tokens.issue"
+	// CapabilityPricingRead 表示插件可以读取后端的价格与倍率。
+	CapabilityPricingRead = "pricing.read"
+	// CapabilityRoutesRead 表示插件可以读取后端分组与可用模型。
+	CapabilityRoutesRead = "routes.read"
+	// CapabilityRoutesWrite 表示插件可以更新后端路由配置。
+	CapabilityRoutesWrite = "routes.write"
+	// CapabilityTokensIssue 表示插件可以托管创建与撤销后端推理 Key。
+	CapabilityTokensIssue = "tokens.issue"
 )
 
-// ManagementCapabilities 是管理能力词表（固定顺序，能力接口按此顺序列出）。
+// ManagementCapabilities 是管理能力词表（固定顺序，能力接口按此顺序列出）；调用方不得修改。
 var ManagementCapabilities = []string{
 	CapabilityQuotaRead, CapabilityUsageRead, CapabilityUsageReconcile, CapabilityPricingRead, CapabilityAccountsRead,
 	CapabilityRoutesRead, CapabilityRoutesWrite, CapabilityTokensIssue, CapabilityOAuth,
 }
 
-// DataPlaneCapabilities 是数据通道的能力（级别总是 inference）。
+// DataPlaneCapabilities 是数据通道的能力（级别总是 inference）；调用方不得修改。
 var DataPlaneCapabilities = []string{CapabilityInference, CapabilityHealth, CapabilityModels}
 
 // SourceBackendReported 是管理读取结果的来源：后端自己上报的数字，不用于结算，从不写入 OpenGent 账本（§5.4）。
@@ -73,26 +79,38 @@ const (
 
 // 额度的归属（BackendQuota.Scope）。
 const (
-	QuotaScopeToken        = "token"        // 推理令牌自身的额度（New API）
-	QuotaScopeKey          = "key"          // 推理 Key 的额度与速率窗口（Sub2API quota_limited）
-	QuotaScopeSubscription = "subscription" // Key 所在分组的订阅限额（Sub2API）
-	QuotaScopeBalance      = "balance"      // Key 所属后端用户的钱包余额（Sub2API）
-	QuotaScopeAccounts     = "accounts"     // 后端各上游账户的额度水位（CLIProxyAPI，dedicated）
+	// QuotaScopeToken 表示推理令牌自身的额度（New API）。
+	QuotaScopeToken = "token"
+	// QuotaScopeKey 表示推理 Key 的额度与速率窗口（Sub2API quota_limited）。
+	QuotaScopeKey = "key"
+	// QuotaScopeSubscription 表示 Key 所在分组的订阅限额（Sub2API）。
+	QuotaScopeSubscription = "subscription"
+	// QuotaScopeBalance 表示 Key 所属后端用户的钱包余额（Sub2API）。
+	QuotaScopeBalance = "balance"
+	// QuotaScopeAccounts 表示后端各上游账户的额度水位（CLIProxyAPI，dedicated）。
+	QuotaScopeAccounts = "accounts"
 )
 
 // 费用口径（BackendCost.Basis）：Sub2API 的标准费用与倍率后实际扣除分列，不混加。
 const (
+	// CostBasisStandard 表示应用倍率之前的标准费用。
 	CostBasisStandard = "standard"
-	CostBasisActual   = "actual"
+	// CostBasisActual 表示应用倍率之后实际扣除的费用。
+	CostBasisActual = "actual"
 )
 
 // 推理 Key 的状态（BackendQuota.KeyStatus，归一后的取值）。
 const (
-	KeyStatusActive    = "active"
-	KeyStatusDisabled  = "disabled"
-	KeyStatusExpired   = "expired"
+	// KeyStatusActive 表示后端 Key 已启用。
+	KeyStatusActive = "active"
+	// KeyStatusDisabled 表示后端 Key 已停用。
+	KeyStatusDisabled = "disabled"
+	// KeyStatusExpired 表示后端 Key 已过期。
+	KeyStatusExpired = "expired"
+	// KeyStatusExhausted 表示后端 Key 的额度已用尽。
 	KeyStatusExhausted = "exhausted"
-	KeyStatusOther     = "other"
+	// KeyStatusOther 表示后端 Key 处于未识别的状态。
+	KeyStatusOther = "other"
 )
 
 // ManagementTarget 是 Host 为一次管理读取解析出的后端：地址、级别与本次授权的凭据（明文只在本次调用的内存中）。
@@ -212,7 +230,9 @@ type UsageTotal struct {
 
 // 合计的时段。
 const (
-	UsagePeriodToday   = "today"
+	// UsagePeriodToday 表示后端划定的当天用量。
+	UsagePeriodToday = "today"
+	// UsagePeriodAllTime 表示后端报告的历史累计用量。
 	UsagePeriodAllTime = "all_time"
 	// UsagePeriodRange 是读取范围（From–To）内的合计。
 	UsagePeriodRange = "range"
@@ -317,12 +337,18 @@ type ReconcilePlugin interface {
 
 // 倍率的种类（RateMultiplier.Kind）。
 const (
-	MultiplierGroup       = "group"
-	MultiplierUser        = "user"
-	MultiplierResolved    = "resolved"
-	MultiplierPeak        = "peak"
+	// MultiplierGroup 表示后端分组的计费倍率。
+	MultiplierGroup = "group"
+	// MultiplierUser 表示后端用户的计费倍率。
+	MultiplierUser = "user"
+	// MultiplierResolved 表示后端解析分组与用户设置后的倍率。
+	MultiplierResolved = "resolved"
+	// MultiplierPeak 表示后端配置的高峰时段倍率。
+	MultiplierPeak = "peak"
+	// MultiplierAppliedPeak 表示后端当前实际应用的高峰倍率。
 	MultiplierAppliedPeak = "applied_peak"
-	MultiplierEffective   = "effective"
+	// MultiplierEffective 表示后端报告的最终生效倍率。
+	MultiplierEffective = "effective"
 )
 
 // RateMultiplier 是一项计费倍率（十进制字符串）。Group 是分组倍率所属的后端分组（New API 按分组给出，Sub2API 为空）。
@@ -431,13 +457,20 @@ type ScopeProbePlugin interface {
 
 // 上游账户的状态（BackendAccount.Status，归一后的取值）。
 const (
-	AccountStatusActive      = "active"
-	AccountStatusDisabled    = "disabled"
-	AccountStatusError       = "error"
+	// AccountStatusActive 表示后端账户已启用。
+	AccountStatusActive = "active"
+	// AccountStatusDisabled 表示后端账户已停用。
+	AccountStatusDisabled = "disabled"
+	// AccountStatusError 表示后端账户报告了错误。
+	AccountStatusError = "error"
+	// AccountStatusUnavailable 表示后端账户当前不可用。
 	AccountStatusUnavailable = "unavailable"
+	// AccountStatusRateLimited 表示后端账户处于限流状态。
 	AccountStatusRateLimited = "rate_limited"
-	AccountStatusPending     = "pending"
-	AccountStatusOther       = "other"
+	// AccountStatusPending 表示后端账户仍处于待处理状态。
+	AccountStatusPending = "pending"
+	// AccountStatusOther 表示后端账户处于未识别的状态。
+	AccountStatusOther = "other"
 )
 
 // BackendAccount 是后端的一个上游账户 / 渠道（accounts.read，dedicated）。只有白名单字段（产品决定 161：脱敏标签、供应商与状态）：
@@ -558,8 +591,8 @@ func CleanQuotaSignals(in map[string]string) []QuotaSignal {
 
 // ManagementPlugin 是外部 connector 的管理通道（plan §6.1.1）：每个方法只用 Host 给出的 ManagementTarget（级别与凭据由 Host
 // 按 manifest 的 CapabilityTiers 解析），返回只含白名单字段的固定类型。connector 只调用自己允许列表中的"方法 + 路径"，
-// 后端错误按状态码分类（不读取、不回显错误正文）；不支持的能力返回 ErrUnsupported。之后的 PR 增加 ListAccounts、ListRoutes、
-// RotateBackendToken 与 ConfigureRoute。
+// 后端错误按状态码分类（不读取、不回显错误正文）；不支持的能力返回 ErrUnsupported。账户、路由与令牌托管能力分别由
+// AccountsPlugin、RoutesPlugin 与 TokenIssuerPlugin 提供。
 type ManagementPlugin interface {
 	ReadQuota(ctx context.Context, t ManagementTarget) (BackendQuota, error)
 	ReadUsage(ctx context.Context, t ManagementTarget, r UsageRange) (BackendUsage, error)

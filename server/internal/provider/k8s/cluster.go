@@ -22,6 +22,7 @@ import (
 
 // 实例操作的错误。
 var (
+	// ErrNotFound 表示集群中找不到对应实例 ID 的 AgentInstance。
 	ErrNotFound = errors.New("agent instance not found")
 	// ErrNoRuntimeClass 表示集群没有 handler 匹配的 RuntimeClass（例如未安装 gVisor）。
 	ErrNoRuntimeClass = errors.New("no runtime class for the requested sandbox runtime")

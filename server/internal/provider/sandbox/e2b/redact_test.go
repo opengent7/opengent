@@ -1,7 +1,9 @@
 package e2b
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,6 +13,45 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
+
+func TestStartProcessRedactsEnvdAccessToken(t *testing.T) {
+	const token = "envd-private-access-token-0001" //nolint:gosec // 脱敏回归专用的虚构令牌，不用于认证。
+	for _, streamed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "routing error", true: "stream error"}[streamed], func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				message := "rejected access token " + r.Header.Get("X-Access-Token")
+				if !streamed {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadGateway)
+					if err := json.NewEncoder(w).Encode(map[string]string{"message": message}); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				raw, err := json.Marshal(map[string]any{"error": map[string]string{"code": "unauthenticated", "message": message}})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var frame bytes.Buffer
+				frame.WriteByte(2)
+				if err := binary.Write(&frame, binary.BigEndian, uint32(len(raw))); err != nil { //nolint:gosec // 固定大小的测试消息。
+					t.Error(err)
+					return
+				}
+				frame.Write(raw)
+				_, _ = w.Write(frame.Bytes())
+			}))
+			defer srv.Close()
+			d := &Driver{HTTP: srv.Client()}
+			err := d.startProcess(context.Background(), srv.URL, "", session{SandboxID: "sbx_test", EnvdAccessToken: token}, []byte(`{}`))
+			if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), "[redacted]") {
+				t.Fatalf("expected redacted process error, got %v", err)
+			}
+		})
+	}
+}
 
 // TestCheckDoesNotEchoTheAPIKey 覆盖密钥红线（AGENTS.md §3.6）：平台在错误应答中回显请求里的 API Key 时，校验结果（返回给
 // 管理员并保存在数据库中）不含该 Key。

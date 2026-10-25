@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
-	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
@@ -150,31 +149,10 @@ func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) 
 	if err := p.startContainer(ctx, name); err != nil {
 		return fmt.Errorf("start %s: %w", name, err)
 	}
-	logsDone := make(chan struct{})
-	go func() {
-		defer close(logsDone)
-		rc, err := p.cli.ContainerLogs(context.WithoutCancel(ctx), name, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Follow: true})
-		if err != nil {
-			return
-		}
-		defer func() { _ = rc.Close() }()
-		_, _ = stdcopy.StdCopy(log, log, rc)
-	}()
-	wait := p.cli.ContainerWait(context.WithoutCancel(ctx), name, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
-	var exit int64
-	select {
-	case <-ctx.Done():
-		kctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
-		_, _ = p.cli.ContainerKill(kctx, name, client.ContainerKillOptions{})
-		cancel()
-		<-logsDone
-		return context.Cause(ctx)
-	case err := <-wait.Error:
-		return fmt.Errorf("wait %s: %w", name, err)
-	case res := <-wait.Result:
-		exit = res.StatusCode
+	exit, err := p.waitContainer(ctx, name, log)
+	if err != nil {
+		return err
 	}
-	<-logsDone
 	if exit != 0 {
 		return fmt.Errorf("%w: builder exited with status %d", ErrBuildFailed, exit)
 	}
@@ -298,7 +276,7 @@ func addTree(tw *tar.Writer, root, prefix string) error {
 }
 
 // ExtractOCILayout 把构建产物（OCI layout 的 tar，内容来自不可信的构建步骤）解包到 dir：只接受 oci-layout、index.json
-// 与 blobs/<算法>/<摘要> 下的普通文件，拒绝路径穿越、链接与设备文件，总大小不超过 max（0 表示不限）。
+// 与 blobs/<算法>/<摘要> 下的普通文件，拒绝路径穿越、链接与设备文件，总大小不超过 limit（0 表示不限）。
 func ExtractOCILayout(r io.Reader, dir string, limit int64) error {
 	if err := os.MkdirAll(filepath.Join(dir, "blobs", "sha256"), 0o700); err != nil {
 		return err

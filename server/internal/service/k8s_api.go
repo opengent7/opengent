@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -57,7 +58,12 @@ const registrationRetry = 30 * time.Minute
 // NewK8sAPIRunner 创建 K8sAPIRunner。
 func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, logger *slog.Logger) *K8sAPIRunner {
 	return &K8sAPIRunner{
-		targets: targets, images: images, interval: 30 * time.Second, recheck: 2 * time.Minute, logger: logger, running: map[string]*apiCluster{},
+		targets:  targets,
+		images:   images,
+		interval: 30 * time.Second,
+		recheck:  2 * time.Minute,
+		logger:   logger,
+		running:  map[string]*apiCluster{},
 		reconcile: func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error {
 			return k8s.RunPlatformReconciler(ctx, p.Config, "", logger)
 		},
@@ -94,7 +100,7 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 		rows, err = q.ListK8sAPITargets(ctx)
 		return err
 	}); err != nil {
-		return err
+		return fmt.Errorf("list kubernetes api targets: %w", err)
 	}
 	// 凭据到期重新校验（并发进行，每个集群最多 30 秒），再为健康的集群运行调和与部署组件。凭据失效时停止调和，
 	// 已运行的 Pod 与隧道组件不受影响。
@@ -155,6 +161,7 @@ func (r *K8sAPIRunner) ensureReconciling(targetID, fingerprint string, p *k8s.Pa
 		}
 		c.cancel()
 	}
+	// 调和跨越单次 Sync，由目标移除、凭据更新或 Run 退出时主动取消。
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &apiCluster{fingerprint: fingerprint, cancel: cancel, done: make(chan struct{})}
 	r.running[targetID] = c
@@ -191,11 +198,11 @@ func (r *K8sAPIRunner) stopAll() {
 func (r *K8sAPIRunner) deploy(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) error {
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		return err
+		return fmt.Errorf("register kubernetes api types: %w", err)
 	}
 	c, err := client.New(p.Config, client.Options{Scheme: scheme})
 	if err != nil {
-		return err
+		return fmt.Errorf("create kubernetes client: %w", err)
 	}
 	i := r.targets.install
 	spec := k8s.ComponentSpec{
@@ -224,11 +231,11 @@ func (r *K8sAPIRunner) deploy(ctx context.Context, row sqlc.ListK8sAPITargetsRow
 // issueSystemRegistrationToken 为模式 B 的隧道组件签发注册令牌（平台自身发起，写审计）。
 func (s *TargetService) issueSystemRegistrationToken(ctx context.Context, tenantID, targetID string) (string, error) {
 	if s.install.CAFingerprint == "" {
-		return "", fmt.Errorf("node enrollment is not configured on this platform")
+		return "", errors.New("node enrollment is not configured on this platform")
 	}
 	token, hash, err := auth.NewOpaqueToken(NodeTokenPrefix)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("generate registration token: %w", err)
 	}
 	exp := s.clock.Now().Add(s.install.RegistrationTTL)
 	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {

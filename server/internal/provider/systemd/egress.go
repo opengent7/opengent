@@ -233,6 +233,7 @@ type timedLine struct {
 
 const blockLogLimit = 1 << 20
 
+// Write 保留最近的日志行，并在超过上限时淘汰最旧的记录。
 func (b *blockLog) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -266,6 +267,7 @@ func (b *blockLog) since(t time.Time) []byte {
 // logWriter 把拦截记录同时写入 Node Agent 的日志（Debug 级别）。
 type logWriter struct{ logger *slog.Logger }
 
+// Write 将单条拦截记录转交给 Node Agent 的 Debug 日志。
 func (w logWriter) Write(p []byte) (int, error) {
 	w.logger.Debug("egress", "line", strings.TrimSpace(string(p)))
 	return len(p), nil

@@ -9,13 +9,14 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
 
 // DNSServer 是实例的 DNS（需求文档 §8.6.7"DNS 引流"）：只为允许的域名应答，应答地址是代理自身；
-// AAAA 返回空结果以强制 IPv4；其余返回 NXDOMAIN。未知来源返回 REFUSED。
+// 允许的域名只应答 A 记录，AAAA 等其他类型返回空结果；不允许的域名返回 NXDOMAIN，未知来源返回 REFUSED。
 type DNSServer struct {
 	Tables *Tables
 	// ProxyIP 是应答给实例的代理地址；ProxyIPFor 非空时按来源地址选择（代理同时接入多个租户网络时，
@@ -59,13 +60,13 @@ func (s *DNSServer) Answer(client netip.Addr, req []byte) ([]byte, error) {
 	b := dnsmessage.NewBuilder(make([]byte, 0, 512), resp)
 	b.EnableCompression()
 	if err := b.StartQuestions(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start dns questions: %w", err)
 	}
 	if err := b.Question(q); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("write dns question: %w", err)
 	}
 	if err := b.StartAnswers(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start dns answers: %w", err)
 	}
 	proxyIP := s.ProxyIP
 	if s.ProxyIPFor != nil {
@@ -74,7 +75,7 @@ func (s *DNSServer) Answer(client netip.Addr, req []byte) ([]byte, error) {
 	if resp.RCode == dnsmessage.RCodeSuccess && q.Type == dnsmessage.TypeA && proxyIP.Is4() {
 		rh := dnsmessage.ResourceHeader{Name: q.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: s.TTL}
 		if err := b.AResource(rh, dnsmessage.AResource{A: proxyIP.As4()}); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("write dns answer: %w", err)
 		}
 	}
 	return b.Finish()
@@ -82,10 +83,10 @@ func (s *DNSServer) Answer(client netip.Addr, req []byte) ([]byte, error) {
 
 // ServeUDP 在 conn 上应答 DNS 请求，直到 ctx 结束。
 func (s *DNSServer) ServeUDP(ctx context.Context, conn *net.UDPConn) error {
-	go func() {
-		<-ctx.Done()
+	stop := context.AfterFunc(ctx, func() {
 		_ = conn.Close()
-	}()
+	})
+	defer stop()
 	buf := make([]byte, 1500)
 	for {
 		n, from, err := conn.ReadFromUDPAddrPort(buf)
@@ -104,11 +105,19 @@ func (s *DNSServer) ServeUDP(ctx context.Context, conn *net.UDPConn) error {
 	}
 }
 
-// ServeTCP 在 l 上应答 DNS over TCP（长度前缀），直到 ctx 结束。
+// ServeTCP 在 l 上应答 DNS over TCP（长度前缀）；退出前关闭并等待已接入的连接。
 func (s *DNSServer) ServeTCP(ctx context.Context, l net.Listener) error {
-	go func() {
-		<-ctx.Done()
+	runCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(runCtx, func() {
 		_ = l.Close()
+	})
+	var wg sync.WaitGroup
+	defer func() {
+		// Accept 失败也必须停止现有连接，不能只依赖调用方取消 ctx。
+		cancel()
+		stop()
+		_ = l.Close()
+		wg.Wait()
 	}()
 	for {
 		conn, err := l.Accept()
@@ -118,7 +127,13 @@ func (s *DNSServer) ServeTCP(ctx context.Context, l net.Listener) error {
 			}
 			return fmt.Errorf("accept dns connection: %w", err)
 		}
-		go s.serveTCPConn(conn)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			stopClose := context.AfterFunc(runCtx, func() { _ = conn.Close() })
+			defer stopClose()
+			s.serveTCPConn(conn)
+		}()
 	}
 }
 

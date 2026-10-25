@@ -417,7 +417,7 @@ func TestDispatchFailover(t *testing.T) {
 			for _, c := range cs {
 				if r, ok := s.RestOf(c); ok {
 					rested = append(rested, c.AccountID)
-					if c.AccountID == "a2" && tc.steps["a2"].err == limited && r.Until.Sub(clk.Now()) != 3*time.Minute {
+					if c.AccountID == "a2" && errors.Is(tc.steps["a2"].err, limited) && r.Until.Sub(clk.Now()) != 3*time.Minute {
 						t.Fatalf("Retry-After not honoured: %+v", r)
 					}
 				}

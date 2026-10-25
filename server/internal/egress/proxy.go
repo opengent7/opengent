@@ -290,13 +290,28 @@ func tlsServerName(r io.Reader) string {
 // readOnlyConn 只用于解析 ClientHello：读取来自缓冲，写入被丢弃。
 type readOnlyConn struct{ r io.Reader }
 
-func (c readOnlyConn) Read(b []byte) (int, error)     { return c.r.Read(b) }
-func (readOnlyConn) Write(b []byte) (int, error)      { return len(b), nil }
-func (readOnlyConn) Close() error                     { return nil }
-func (readOnlyConn) LocalAddr() net.Addr              { return nil }
-func (readOnlyConn) RemoteAddr() net.Addr             { return nil }
-func (readOnlyConn) SetDeadline(time.Time) error      { return nil }
-func (readOnlyConn) SetReadDeadline(time.Time) error  { return nil }
+// Read 从受字节数限制的缓冲读取 ClientHello。
+func (c readOnlyConn) Read(b []byte) (int, error) { return c.r.Read(b) }
+
+// Write 丢弃 TLS 握手输出，防止窥探过程改变原连接。
+func (readOnlyConn) Write(b []byte) (int, error) { return len(b), nil }
+
+// Close 不关闭底层连接，其生命周期由代理转发流程管理。
+func (readOnlyConn) Close() error { return nil }
+
+// LocalAddr 返回 nil，因为窥探握手不依赖本地地址。
+func (readOnlyConn) LocalAddr() net.Addr { return nil }
+
+// RemoteAddr 返回 nil，因为窥探握手不依赖对端地址。
+func (readOnlyConn) RemoteAddr() net.Addr { return nil }
+
+// SetDeadline 不覆盖代理在原连接上设置的窥探期限。
+func (readOnlyConn) SetDeadline(time.Time) error { return nil }
+
+// SetReadDeadline 保留代理在原连接上设置的读取期限。
+func (readOnlyConn) SetReadDeadline(time.Time) error { return nil }
+
+// SetWriteDeadline 不设置写期限，因为握手输出直接丢弃。
 func (readOnlyConn) SetWriteDeadline(time.Time) error { return nil }
 
 // pipe 双向复制，任一方向结束后半关闭对端写方向，两个方向都结束后返回。

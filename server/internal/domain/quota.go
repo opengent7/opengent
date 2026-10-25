@@ -239,6 +239,7 @@ type QuotaExceededError struct {
 	Limit int64
 }
 
+// Error 描述超限的作用域、配额项与配置上限。
 func (e *QuotaExceededError) Error() string {
 	return fmt.Sprintf("%s quota %s exceeded (limit %d)", e.Scope, e.Quota, e.Limit)
 }

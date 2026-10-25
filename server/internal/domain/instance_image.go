@@ -15,9 +15,13 @@ import (
 
 // 实例镜像的来源（审计参数 image_source）。
 const (
-	ImageSourceMember   = "member"
-	ImageSourceProject  = "project_default"
-	ImageSourceTenant   = "tenant_default"
+	// ImageSourceMember 表示镜像来自成员的显式选择。
+	ImageSourceMember = "member"
+	// ImageSourceProject 表示镜像来自项目默认配置。
+	ImageSourceProject = "project_default"
+	// ImageSourceTenant 表示镜像来自租户默认配置。
+	ImageSourceTenant = "tenant_default"
+	// ImageSourceStandard 表示使用平台标准镜像。
 	ImageSourceStandard = "standard"
 	// ImageSourceMemberStandard：显式选择平台标准镜像，不使用项目 / 租户默认镜像（第 77 项）。
 	ImageSourceMemberStandard = "member_standard"
@@ -25,9 +29,13 @@ const (
 
 // 镜像不能被选择的原因（INVALID_ARGUMENT 的 details.reason，以及被跳过的默认镜像）。
 const (
-	ImageNotPublished  = "not_published"
-	ImageIsDeprecated  = "deprecated"
-	ImageNotAvailable  = "not_available_to_project"
+	// ImageNotPublished 表示镜像尚无可选用的已发布构建。
+	ImageNotPublished = "not_published"
+	// ImageIsDeprecated 表示镜像已废弃，不能被新选择。
+	ImageIsDeprecated = "deprecated"
+	// ImageNotAvailable 表示镜像对当前项目不可见。
+	ImageNotAvailable = "not_available_to_project"
+	// ImageChoiceBlocked 表示项目不允许成员自行选择镜像。
 	ImageChoiceBlocked = "member_image_choice_disabled"
 )
 
@@ -63,6 +71,7 @@ type ImageNotSelectableError struct {
 	ImageID, Reason string
 }
 
+// Error 描述被拒绝的镜像及原因，供调用方定位显式选择失败。
 func (e *ImageNotSelectableError) Error() string {
 	return fmt.Sprintf("custom image %s cannot be selected: %s", e.ImageID, e.Reason)
 }
@@ -369,8 +378,11 @@ const (
 
 // 回退到标准镜像的原因（实例警告 custom_image_unavailable 的 data.reason）。
 const (
-	FallbackBuildFailed      = "build_failed"
-	FallbackBuildTimeout     = "build_timeout"
+	// FallbackBuildFailed 表示因自定义镜像构建失败而回退。
+	FallbackBuildFailed = "build_failed"
+	// FallbackBuildTimeout 表示因等待自定义镜像构建超时而回退。
+	FallbackBuildTimeout = "build_timeout"
+	// FallbackBuildUnavailable 表示因构建服务不可用而回退。
 	FallbackBuildUnavailable = "build_service_unavailable"
 )
 

@@ -25,18 +25,22 @@ type scopeStore struct {
 	err    error
 }
 
+// WithTx returns the configured store failure without running queries.
 func (s *scopeStore) WithTx(context.Context, func(q *sqlc.Queries) error) error { return s.err }
 
+// WithScope records the authorization scope without running queries.
 func (s *scopeStore) WithScope(_ context.Context, sc store.Scope, _ func(q *sqlc.Queries) error) error {
 	s.scopes = append(s.scopes, sc)
 	return s.err
 }
 
+// WithScopeTx records the authorization scope without opening a transaction.
 func (s *scopeStore) WithScopeTx(_ context.Context, sc store.Scope, _ func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.scopes = append(s.scopes, sc)
 	return s.err
 }
 
+// Queries returns nil because this fake never executes database queries.
 func (s *scopeStore) Queries() *sqlc.Queries { return nil }
 
 type fakeTester struct {
@@ -47,12 +51,14 @@ type fakeTester struct {
 	err              error
 }
 
+// ListUpstreamModels records the connection scope and returns the configured discovery result.
 func (f *fakeTester) ListUpstreamModels(_ context.Context, tenantID, providerID string) (gateway.ModelDiscoveryResult, error) {
 	f.calls++
 	f.tenant, f.provider = tenantID, providerID
 	return f.models, f.err
 }
 
+// TestModelConnection records the connection scope and returns the configured test result.
 func (f *fakeTester) TestModelConnection(_ context.Context, tenantID, providerID string) (gateway.ConnectionTestResult, error) {
 	f.calls++
 	f.tenant, f.provider = tenantID, providerID

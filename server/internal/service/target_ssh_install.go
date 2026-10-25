@@ -24,9 +24,10 @@ import (
 
 // SSH 代为安装的上限（需求文档 §8.5.2；M4 S4）。
 const (
-	sshInstallTimeout  = 15 * time.Minute
-	sshInstallStale    = 30 * time.Minute
-	sshInstallOutputMB = 16 << 10
+	sshInstallTimeout       = 15 * time.Minute
+	sshInstallStale         = 30 * time.Minute
+	sshInstallOutputMB      = 16 << 10
+	sshInstallFinishTimeout = 10 * time.Second
 )
 
 // SSHInstallInput 是 StartSSHInstall 的参数。PrivateKey 与 Password 二选一，只写不读。
@@ -212,17 +213,20 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 	ctx, cancel := context.WithTimeout(parent, sshInstallTimeout)
 	defer cancel()
 	scope := store.Scope{TenantID: rec.TenantID}
-	update := func(fn func(q *sqlc.Queries) error) {
+	update := func(ctx context.Context, fn func(q *sqlc.Queries) error) {
 		if err := s.store.WithScope(ctx, scope, fn); err != nil && s.logger != nil {
 			s.logger.WarnContext(ctx, "record ssh install", "install_id", rec.ID, "error", err)
 		}
 	}
-	update(func(q *sqlc.Queries) error {
+	update(ctx, func(q *sqlc.Queries) error {
 		return q.StartSSHInstall(ctx, sqlc.StartSSHInstallParams{TenantID: rec.TenantID, ID: rec.ID})
 	})
 	// 标准输出与标准错误由两个 goroutine 写入同一个缓冲区：加锁。
 	out := &lockedBuffer{}
 	finish := func(err error) {
+		// 安装超时后仍需记录失败并清除不保留的凭据；收尾使用独立、有界的上下文。
+		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), sshInstallFinishTimeout)
+		defer finishCancel()
 		status, msg := "succeeded", ""
 		if err != nil {
 			status, msg = "failed", err.Error()
@@ -231,8 +235,8 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 		if len(text) > sshInstallOutputMB {
 			text = text[len(text)-sshInstallOutputMB:]
 		}
-		update(func(q *sqlc.Queries) error {
-			return q.FinishSSHInstall(ctx, sqlc.FinishSSHInstallParams{TenantID: rec.TenantID, ID: rec.ID, Status: status, Error: msg, Output: text})
+		update(finishCtx, func(q *sqlc.Queries) error {
+			return q.FinishSSHInstall(finishCtx, sqlc.FinishSSHInstallParams{TenantID: rec.TenantID, ID: rec.ID, Status: status, Error: msg, Output: text})
 		})
 	}
 	auth := []ssh.AuthMethod{ssh.Password(in.Password)}
@@ -253,7 +257,7 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 				return fmt.Errorf("host key mismatch: got %s, want %s", fp, expected)
 			}
 			if expected == "" {
-				update(func(q *sqlc.Queries) error {
+				update(ctx, func(q *sqlc.Queries) error {
 					return q.SetSSHInstallFingerprint(ctx, sqlc.SetSSHInstallFingerprintParams{TenantID: rec.TenantID, ID: rec.ID, HostKeyFingerprint: fp})
 				})
 			}
@@ -270,9 +274,15 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 		return
 	}
 	defer func() { _ = client.Close() }()
+	// NewSession 等待远端确认通道，尚未进入下面的 select；超时必须关闭整个连接才能解除等待。
+	stopClose := context.AfterFunc(ctx, func() { _ = client.Close() })
+	defer stopClose()
 	run := func(script string) error {
 		sess, err := client.NewSession()
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return err
 		}
 		defer func() { _ = sess.Close() }()
@@ -323,14 +333,17 @@ type lockedBuffer struct {
 	buf bytes.Buffer
 }
 
+// Write 串行化 SSH 标准输出与标准错误的并发写入。
 func (b *lockedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.Write(p)
 }
 
+// WriteString 将安装阶段标记与远端输出写入同一并发安全缓冲区。
 func (b *lockedBuffer) WriteString(s string) { _, _ = b.Write([]byte(s)) }
 
+// String 返回输出快照，避免读取与 SSH 写入发生竞态。
 func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()

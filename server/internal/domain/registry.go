@@ -19,10 +19,14 @@ import (
 
 // 仓库权限的动作与资源类型。
 const (
-	RegistryActionPull   = "pull"
-	RegistryActionPush   = "push"
+	// RegistryActionPull 标记镜像仓库的拉取权限。
+	RegistryActionPull = "pull"
+	// RegistryActionPush 标记镜像仓库的推送权限。
+	RegistryActionPush = "push"
+	// RegistryActionDelete 标记镜像仓库的删除权限。
 	RegistryActionDelete = "delete"
 
+	// RegistryResourceRepository 标记 Registry Token scope 中的仓库资源类型。
 	RegistryResourceRepository = "repository"
 )
 

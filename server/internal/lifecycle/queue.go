@@ -385,7 +385,7 @@ func (q *Queue) EnqueueModelGatewayOperation(ctx context.Context, tx pgx.Tx, ten
 	return nil
 }
 
-// Queue 在业务事务中写入任务。控制面进程中由 Start 创建的 River 客户端提供；没有启动 worker 时任务留在表中，
+// Queue 在业务事务中写入任务。控制面进程中由 NewQueue 创建的 River 客户端提供；没有启动 worker 时任务留在表中，
 // 下次启动后执行。
 type Queue struct {
 	client *river.Client[pgx.Tx]
@@ -547,10 +547,12 @@ type operationWorker struct {
 	c *Controller
 }
 
+// Work 推进一个实例操作，等待阶段由 River 延后重试。
 func (w *operationWorker) Work(ctx context.Context, job *river.Job[OperationArgs]) error {
 	return w.c.Advance(ctx, job.Args.TenantID, job.Args.OperationID)
 }
 
+// Timeout 为 Runtime 配置调用及状态记录预留完整执行时间。
 func (w *operationWorker) Timeout(*river.Job[OperationArgs]) time.Duration {
 	return runtimeConfigureTimeout + 2*time.Minute
 }
@@ -560,6 +562,7 @@ type purgeWorker struct {
 	c *Controller
 }
 
+// Work 在删除宽限期后推进实例清除。
 func (w *purgeWorker) Work(ctx context.Context, job *river.Job[PurgeArgs]) error {
 	return w.c.Purge(ctx, job.Args.TenantID, job.Args.InstanceID)
 }
@@ -569,10 +572,12 @@ type idleSweepWorker struct {
 	c *Controller
 }
 
+// Work 检查空闲实例并按策略发起休眠。
 func (w *idleSweepWorker) Work(ctx context.Context, _ *river.Job[IdleSweepArgs]) error {
 	return w.c.sweepIdle(ctx)
 }
 
+// Timeout 限制一轮空闲检查，避免占用 worker 超过五分钟。
 func (w *idleSweepWorker) Timeout(*river.Job[IdleSweepArgs]) time.Duration { return 5 * time.Minute }
 
 type reclaimSweepWorker struct {
@@ -580,10 +585,12 @@ type reclaimSweepWorker struct {
 	c *Controller
 }
 
+// Work 检查长期未用实例并按策略发起回收。
 func (w *reclaimSweepWorker) Work(ctx context.Context, _ *river.Job[ReclaimSweepArgs]) error {
 	return w.c.sweepReclaim(ctx)
 }
 
+// Timeout 限制一轮回收检查，剩余实例由后续周期继续处理。
 func (w *reclaimSweepWorker) Timeout(*river.Job[ReclaimSweepArgs]) time.Duration {
 	return 10 * time.Minute
 }
@@ -593,10 +600,12 @@ type snapshotScheduleWorker struct {
 	c *Controller
 }
 
+// Work 创建到期快照并回收超出保留策略的快照。
 func (w *snapshotScheduleWorker) Work(ctx context.Context, _ *river.Job[SnapshotScheduleArgs]) error {
 	return w.c.sweepSnapshots(ctx)
 }
 
+// Timeout 限制一轮快照调度与保留策略检查。
 func (w *snapshotScheduleWorker) Timeout(*river.Job[SnapshotScheduleArgs]) time.Duration {
 	return 10 * time.Minute
 }
@@ -606,10 +615,12 @@ type tenantPurgeWorker struct {
 	c *Controller
 }
 
+// Work 清除删除宽限期已结束的租户。
 func (w *tenantPurgeWorker) Work(ctx context.Context, _ *river.Job[TenantPurgeArgs]) error {
 	return w.c.sweepTenantDeletions(ctx)
 }
 
+// Timeout 限制一轮租户清除任务的执行时间。
 func (w *tenantPurgeWorker) Timeout(*river.Job[TenantPurgeArgs]) time.Duration {
 	return 10 * time.Minute
 }
@@ -619,10 +630,12 @@ type breakGlassSweepWorker struct {
 	c *Controller
 }
 
+// Work 处理到期授权并吊销对应的受控访问会话。
 func (w *breakGlassSweepWorker) Work(ctx context.Context, _ *river.Job[BreakGlassSweepArgs]) error {
 	return w.c.sweepBreakGlass(ctx)
 }
 
+// Timeout 限制一轮授权过期检查与会话吊销。
 func (w *breakGlassSweepWorker) Timeout(*river.Job[BreakGlassSweepArgs]) time.Duration {
 	return 5 * time.Minute
 }
@@ -632,10 +645,12 @@ type capabilitySyncWorker struct {
 	c *Controller
 }
 
+// Work 为指定实例推送能力配置，失败交给 River 重试。
 func (w *capabilitySyncWorker) Work(ctx context.Context, job *river.Job[CapabilitySyncArgs]) error {
 	return w.c.syncCapabilities(ctx, job.Args.TenantID, job.Args.InstanceID)
 }
 
+// Timeout 为能力安装与模型同步预留完整调用时间。
 func (w *capabilitySyncWorker) Timeout(*river.Job[CapabilitySyncArgs]) time.Duration {
 	return 15 * time.Minute
 }
@@ -645,6 +660,7 @@ type usageRollupWorker struct {
 	c *Controller
 }
 
+// Work 汇总截至当前时间的用量；未配置汇总器时跳过。
 func (w *usageRollupWorker) Work(ctx context.Context, _ *river.Job[UsageRollupArgs]) error {
 	if w.c.usage == nil {
 		return nil
@@ -652,6 +668,7 @@ func (w *usageRollupWorker) Work(ctx context.Context, _ *river.Job[UsageRollupAr
 	return w.c.usage.RollupUsage(ctx, timeNow())
 }
 
+// Timeout 限制一轮用量汇总的执行时间。
 func (w *usageRollupWorker) Timeout(*river.Job[UsageRollupArgs]) time.Duration {
 	return 10 * time.Minute
 }
@@ -661,6 +678,7 @@ type modelGatewayOperationWorker struct {
 	c *Controller
 }
 
+// Work 推进模型网关异步操作；未配置执行方时跳过。
 func (w *modelGatewayOperationWorker) Work(ctx context.Context, job *river.Job[ModelGatewayOperationArgs]) error {
 	if w.c.modelGatewayOps == nil {
 		return nil
@@ -678,6 +696,7 @@ type modelProviderTestSweepWorker struct {
 	c *Controller
 }
 
+// Work 测试已启用自动测试的模型供应商。
 func (w *modelProviderTestSweepWorker) Work(ctx context.Context, _ *river.Job[ModelProviderTestSweepArgs]) error {
 	if w.c.providerTests == nil {
 		return nil
@@ -695,6 +714,7 @@ type modelSyncSweepWorker struct {
 	c *Controller
 }
 
+// Work 同步需要刷新的上游模型目录。
 func (w *modelSyncSweepWorker) Work(ctx context.Context, _ *river.Job[ModelSyncSweepArgs]) error {
 	if w.c.modelSync == nil {
 		return nil
@@ -712,6 +732,7 @@ type imageGCWorker struct {
 	c *Controller
 }
 
+// Work 清理不再被引用的自定义镜像构建产物。
 func (w *imageGCWorker) Work(ctx context.Context, _ *river.Job[ImageGCArgs]) error {
 	if w.c.imageGC == nil {
 		return nil
@@ -727,6 +748,7 @@ type agentArtifactSweepWorker struct {
 	c *Controller
 }
 
+// Work 拉取待处理的 Agent 制品。
 func (w *agentArtifactSweepWorker) Work(ctx context.Context, _ *river.Job[AgentArtifactSweepArgs]) error {
 	if w.c.agentArtifacts == nil {
 		return nil
@@ -744,6 +766,7 @@ type imageBuildSweepWorker struct {
 	c *Controller
 }
 
+// Work 派发待处理构建并清扫构建状态。
 func (w *imageBuildSweepWorker) Work(ctx context.Context, _ *river.Job[ImageBuildSweepArgs]) error {
 	if w.c.imageBuild == nil {
 		return nil
@@ -832,6 +855,7 @@ func (w *egressSyncWorker) sync(ctx context.Context) error {
 	return w.c.egress.SyncEgress(ctx, timeNow())
 }
 
+// Timeout 限制同步持有全局 advisory lock 的时间。
 func (w *egressSyncWorker) Timeout(*river.Job[EgressSyncArgs]) time.Duration { return 2 * time.Minute }
 
 type egressExpiryWorker struct {
@@ -839,6 +863,7 @@ type egressExpiryWorker struct {
 	c *Controller
 }
 
+// Work 提醒仍然有效的临时出站规则即将到期。
 func (w *egressExpiryWorker) Work(ctx context.Context, job *river.Job[EgressExpiryArgs]) error {
 	if w.c.egress == nil {
 		return nil
@@ -863,6 +888,7 @@ type sandboxSessionWorker struct {
 	c *Controller
 }
 
+// Work 在沙箱运行时限前按策略计划重启。
 func (w *sandboxSessionWorker) Work(ctx context.Context, _ *river.Job[SandboxSessionSweepArgs]) error {
 	if w.c.sandboxSessions == nil {
 		return nil
@@ -892,10 +918,12 @@ type runtimeRolloutWorker struct {
 	c *Controller
 }
 
+// Work 推进 Runtime 发布计划与拉黑版本的替换。
 func (w *runtimeRolloutWorker) Work(ctx context.Context, _ *river.Job[RuntimeRolloutSweepArgs]) error {
 	return w.c.sweepRuntimeRollouts(ctx)
 }
 
+// Timeout 限制一轮版本发布调和的执行时间。
 func (w *runtimeRolloutWorker) Timeout(*river.Job[RuntimeRolloutSweepArgs]) time.Duration {
 	return 5 * time.Minute
 }
@@ -916,6 +944,7 @@ type runtimeVerificationWorker struct {
 	c *Controller
 }
 
+// Work 推进待验证 Runtime 的验证实例。
 func (w *runtimeVerificationWorker) Work(ctx context.Context, _ *river.Job[RuntimeVerificationSweepArgs]) error {
 	if w.c.runtimeVerification == nil {
 		return nil
@@ -923,6 +952,7 @@ func (w *runtimeVerificationWorker) Work(ctx context.Context, _ *river.Job[Runti
 	return w.c.runtimeVerification.SweepVerifications(ctx, timeNow())
 }
 
+// Timeout 限制一轮 Runtime 验证状态检查的执行时间。
 func (*runtimeVerificationWorker) Timeout(*river.Job[RuntimeVerificationSweepArgs]) time.Duration {
 	return 5 * time.Minute
 }

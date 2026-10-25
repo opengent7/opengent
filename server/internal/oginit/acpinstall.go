@@ -3,7 +3,6 @@ package oginit
 import (
 	"archive/tar"
 	"archive/zip"
-	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -323,15 +322,11 @@ func (i *ACPInstaller) run(ctx context.Context, dir, name string, args ...string
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // 固定命令，参数已校验
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "npm_config_update_notifier=false", "npm_config_fund=false", "npm_config_audit=false")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	// npm 的错误输出可能包含代理认证信息或注册表令牌，不能作为安装结果返回。
+	cmd.Stderr = io.Discard
 	cmd.Stdout = io.Discard
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if len(msg) > 200 {
-			msg = msg[len(msg)-200:]
-		}
-		return fmt.Errorf("%s %s: %w: %s", name, args[0], err, msg)
+		return commandError(name, args, err)
 	}
 	return nil
 }
@@ -430,6 +425,15 @@ func (i *ACPInstaller) client() *http.Client {
 	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second}}
 }
 
+// artifactDownloadError 保留网络错误链，但不把可能带签名或令牌的 URL 写入安装结果与日志。
+type artifactDownloadError struct{ cause error }
+
+// Error 返回不含下载地址的固定说明。
+func (e *artifactDownloadError) Error() string { return "artifact download failed" }
+
+// Unwrap 保留取消、超时等错误的可判定性。
+func (e *artifactDownloadError) Unwrap() error { return e.cause }
+
 // installBinary 下载并校验 sha256，再解压到 stage。返回入口相对 stage 的路径。
 func (i *ACPInstaller) installBinary(ctx context.Context, tmp, stage string, b ACPBinary) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.URL, nil)
@@ -438,7 +442,7 @@ func (i *ACPInstaller) installBinary(ctx context.Context, tmp, stage string, b A
 	}
 	resp, err := i.client().Do(req)
 	if err != nil {
-		return "", fmt.Errorf("download: %w", err)
+		return "", fmt.Errorf("download: %w", &artifactDownloadError{cause: err})
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -480,12 +484,21 @@ func (i *ACPInstaller) installBinary(ctx context.Context, tmp, stage string, b A
 	if err != nil {
 		return "", fmt.Errorf("unpack: %w", err)
 	}
-	cmd := filepath.Join(stage, filepath.FromSlash(b.Command))
-	st, err := os.Lstat(cmd)
+	root, err := os.OpenRoot(stage)
+	if err != nil {
+		return "", fmt.Errorf("open install directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	cmd := filepath.FromSlash(b.Command)
+	st, err := root.Lstat(cmd)
 	if err != nil || !st.Mode().IsRegular() {
 		return "", fmt.Errorf("command %s is not a file in the package", b.Command)
 	}
-	if err := os.Chmod(cmd, 0o700); err != nil { //nolint:gosec // 可执行文件
+	f, err = root.Open(cmd)
+	if err != nil {
+		return "", fmt.Errorf("open installed command: %w", err)
+	}
+	if err := errors.Join(f.Chmod(0o700), f.Close()); err != nil {
 		return "", err
 	}
 	return b.Command, nil
@@ -504,6 +517,11 @@ func safeTarget(stage, name string) (string, error) {
 }
 
 func untarGz(src, stage string) error {
+	root, err := os.OpenRoot(stage)
+	if err != nil {
+		return fmt.Errorf("open install directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
 	f, err := os.Open(src) //nolint:gosec // 临时目录内
 	if err != nil {
 		return err
@@ -513,6 +531,7 @@ func untarGz(src, stage string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
@@ -522,7 +541,7 @@ func untarGz(src, stage string) error {
 		if err != nil {
 			return err
 		}
-		dst, err := safeTarget(stage, h.Name)
+		dst, err := safeTarget(".", h.Name)
 		if err != nil {
 			return err
 		}
@@ -531,11 +550,11 @@ func untarGz(src, stage string) error {
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(dst, 0o700); err != nil {
+			if err := root.MkdirAll(dst, 0o700); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			if err := writeEntry(dst, tr, h.FileInfo().Mode()); err != nil {
+			if err := writeEntry(root, dst, tr, h.FileInfo().Mode()); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -544,10 +563,10 @@ func untarGz(src, stage string) error {
 			if path.IsAbs(h.Linkname) || !relativeInside(rel) {
 				return fmt.Errorf("archive link %q escapes the install directory", h.Name)
 			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			if err := root.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 				return err
 			}
-			if err := os.Symlink(h.Linkname, dst); err != nil {
+			if err := root.Symlink(h.Linkname, dst); err != nil {
 				return err
 			}
 		default:
@@ -557,13 +576,18 @@ func untarGz(src, stage string) error {
 }
 
 func unzip(src, stage string) error {
+	root, err := os.OpenRoot(stage)
+	if err != nil {
+		return fmt.Errorf("open install directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
 	zr, err := zip.OpenReader(src)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = zr.Close() }()
 	for _, zf := range zr.File {
-		dst, err := safeTarget(stage, zf.Name)
+		dst, err := safeTarget(".", zf.Name)
 		if err != nil {
 			return err
 		}
@@ -573,7 +597,7 @@ func unzip(src, stage string) error {
 		mode := zf.Mode()
 		switch {
 		case mode.IsDir():
-			if err := os.MkdirAll(dst, 0o700); err != nil {
+			if err := root.MkdirAll(dst, 0o700); err != nil {
 				return err
 			}
 		case mode.IsRegular():
@@ -581,7 +605,7 @@ func unzip(src, stage string) error {
 			if err != nil {
 				return err
 			}
-			err = writeEntry(dst, rc, mode)
+			err = writeEntry(root, dst, rc, mode)
 			_ = rc.Close()
 			if err != nil {
 				return err
@@ -593,15 +617,16 @@ func unzip(src, stage string) error {
 	return nil
 }
 
-func writeEntry(dst string, r io.Reader, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+// writeEntry 通过根目录句柄写入，链接链的实际目标也必须留在安装目录内。
+func writeEntry(root *os.Root, dst string, r io.Reader, mode os.FileMode) error {
+	if err := root.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
 	perm := os.FileMode(0o600)
 	if mode&0o111 != 0 {
 		perm = 0o700
 	}
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm) //nolint:gosec // 路径已校验在 stage 内
+	f, err := root.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 	if err != nil {
 		return err
 	}

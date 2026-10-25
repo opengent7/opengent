@@ -36,8 +36,11 @@ const (
 
 // 服务账号的角色。
 const (
-	SARoleTenantAdmin   = "tenant_admin"
-	SARoleProjectAdmin  = "project_admin"
+	// SARoleTenantAdmin 允许服务账号管理整个租户，不限定项目范围。
+	SARoleTenantAdmin = "tenant_admin"
+	// SARoleProjectAdmin 允许服务账号管理指定的项目。
+	SARoleProjectAdmin = "project_admin"
+	// SARoleProjectMember 允许服务账号以成员身份使用指定的项目。
 	SARoleProjectMember = "project_member"
 )
 

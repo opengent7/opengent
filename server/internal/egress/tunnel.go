@@ -13,9 +13,10 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 实例主动隧道出站的方式（TunnelService.Egress 的元数据 og-egress，D-061）。
 const (
-	TunnelModeConnect     = "connect"
+	// TunnelModeConnect 在主动隧道中用 HTTP CONNECT 指定目标（D-061）。
+	TunnelModeConnect = "connect"
+	// TunnelModeTransparent 在主动隧道中根据 TLS SNI 或 HTTP Host 判定目标（D-061）。
 	TunnelModeTransparent = "transparent"
 )
 

@@ -274,7 +274,45 @@ func TestProviderLifecycle(t *testing.T) {
 	if u, _ := os.ReadFile(filepath.Join(o.UnitDir, UnitName("ins_01CCC"))); !strings.Contains(string(u), "uid=200001,gid=200001") {
 		t.Fatalf("freed slot is reused:\n%s", u)
 	}
-	if _, err := p2.Dial(ctx, "ins_01ZZZ", 7444); err != docker.ErrNotFound {
+	if _, err := p2.Dial(ctx, "ins_01ZZZ", 7444); !errors.Is(err, docker.ErrNotFound) {
 		t.Fatalf("dial unknown instance: %v", err)
+	}
+}
+
+func TestEnsureRejectsAccountsOutsideRootfs(t *testing.T) {
+	for _, account := range []string{"passwd", "group"} {
+		t.Run(account, func(t *testing.T) {
+			base := t.TempDir()
+			rootfs := filepath.Join(base, "rootfs")
+			if err := os.MkdirAll(filepath.Join(rootfs, "etc"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			outside := filepath.Join(base, "host-file")
+			if err := os.WriteFile(outside, []byte("host-only-content\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(rootfs, "etc", account)); err != nil {
+				t.Fatal(err)
+			}
+			// 叶子符号链接作为挂载点可以保留，但不能用于读取宿主机内容。
+			if err := ensureMountPoints(rootfs); err != nil {
+				t.Fatal(err)
+			}
+			p, err := New(Options{
+				DataDir: filepath.Join(base, "data"),
+				Pull:    func(context.Context, string, string) (string, error) { return rootfs, nil },
+				Chown:   func(string, int, int) error { return nil },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = p.Ensure(context.Background(), docker.Spec{InstanceID: "ins_test", TenantID: "tnt_test", Image: "test"})
+			if err == nil || !strings.Contains(err.Error(), "read "+account+" from the runtime image") {
+				t.Fatalf("expected refusal to read account outside rootfs, got %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(p.instanceDir("ins_test"), account)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("host account file must not be copied into the instance: %v", err)
+			}
+		})
 	}
 }

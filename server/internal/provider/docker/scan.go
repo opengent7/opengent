@@ -124,38 +124,66 @@ func (p *Provider) runToCompletion(ctx context.Context, name string, timeout tim
 	if err := p.startContainer(ctx, name); err != nil {
 		return 0, fmt.Errorf("start %s: %w", name, err)
 	}
+	wctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	exit, err := p.waitContainer(wctx, name, log)
+	if err != nil && wctx.Err() != nil {
+		if ctx.Err() != nil {
+			return 0, context.Cause(ctx)
+		}
+		return 0, fmt.Errorf("%s did not finish within %s", name, timeout)
+	}
+	return exit, err
+}
+
+// waitContainer 让等待请求与日志流共享取消信号；终止容器失败也不能阻塞调用者退出。
+func (p *Provider) waitContainer(ctx context.Context, name string, log io.Writer) (int64, error) {
+	ioctx, cancel := context.WithCancel(ctx)
 	logsDone := make(chan struct{})
 	go func() {
 		defer close(logsDone)
 		if log == nil {
 			return
 		}
-		rc, err := p.cli.ContainerLogs(context.WithoutCancel(ctx), name, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Follow: true})
+		rc, err := p.cli.ContainerLogs(ioctx, name, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Follow: true})
 		if err != nil {
 			return
 		}
 		defer func() { _ = rc.Close() }()
 		_, _ = stdcopy.StdCopy(log, log, rc)
 	}()
-	wctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	wait := p.cli.ContainerWait(context.WithoutCancel(ctx), name, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
+	defer func() {
+		cancel()
+		<-logsDone
+	}()
+	wait := p.cli.ContainerWait(ioctx, name, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
+	var exit int64
 	select {
-	case <-wctx.Done():
+	case <-ctx.Done():
+		cancel()
+		// Docker 客户端的 Result 是无缓冲通道，取消与响应同时到达时也要接收，避免发送方泄漏。
+		select {
+		case <-wait.Result:
+		case <-wait.Error:
+		}
+	case err := <-wait.Error:
+		if ctx.Err() == nil {
+			return 0, fmt.Errorf("wait %s: %w", name, err)
+		}
+	case res := <-wait.Result:
+		exit = res.StatusCode
+		select {
+		case <-logsDone:
+		case <-ctx.Done():
+		}
+	}
+	if ctx.Err() != nil {
 		kctx, kcancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
 		_, _ = p.cli.ContainerKill(kctx, name, client.ContainerKillOptions{})
 		kcancel()
-		<-logsDone
-		if ctx.Err() != nil {
-			return 0, context.Cause(ctx)
-		}
-		return 0, fmt.Errorf("%s did not finish within %s", name, timeout)
-	case err := <-wait.Error:
-		return 0, fmt.Errorf("wait %s: %w", name, err)
-	case res := <-wait.Result:
-		<-logsDone
-		return res.StatusCode, nil
+		return 0, context.Cause(ctx)
 	}
+	return exit, nil
 }
 
 // ScanSpec 是一次 Trivy 扫描。
@@ -298,6 +326,7 @@ type limitedWriter struct {
 	n int
 }
 
+// Write 只保留剩余额度内的输出，超出部分丢弃以限制扫描诊断的内存占用。
 func (l *limitedWriter) Write(p []byte) (int, error) {
 	if l.n > 0 {
 		k := min(len(p), l.n)

@@ -401,7 +401,8 @@ func TestControlAPI(t *testing.T) {
 	if rv["revoked"] != 2 {
 		t.Fatalf("revoke: %v", rv)
 	}
-	if _, err := h.http(nil).Get(base + "/v1/status"); err == nil {
+	if resp, err := h.http(nil).Get(base + "/v1/status"); err == nil {
+		_ = resp.Body.Close()
 		t.Fatal("control API without a client certificate must be rejected")
 	}
 }
@@ -498,4 +499,33 @@ func TestManagedOnlyCapabilityResultsReachControlPlane(t *testing.T) {
 
 func (*directCapabilityAgent) SelfCheck(context.Context) ([]oginit.Check, error) {
 	return []oginit.Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}}, nil
+}
+
+func TestAgentPipeCancellationClosesIdleConnections(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	a := &Agent{cfg: Config{RuntimeAddr: listener.Addr().String(), Logger: quiet}}
+	conn, peer := net.Pipe()
+	defer func() { _ = peer.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		a.pipe(ctx, conn)
+		close(done)
+	}()
+	upstream, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = upstream.Close() }()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancellation did not interrupt idle runtime forwarding")
+	}
 }

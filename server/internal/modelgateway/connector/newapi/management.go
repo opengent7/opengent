@@ -94,23 +94,34 @@ var ManagementEndpoints = []connector.Endpoint{
 
 // dedicated 级别的端点。
 const (
-	StatusPath        = "/api/status"
-	ChannelsPath      = "/api/channel/"
+	// StatusPath 是无需认证的后端身份与额度单位查询端点。
+	StatusPath = "/api/status"
+	// ChannelsPath 是管理员分页读取渠道摘要的端点。
+	ChannelsPath = "/api/channel/"
+	// EnabledModelsPath 是管理员读取启用渠道模型的端点。
 	EnabledModelsPath = "/api/channel/models_enabled"
-	AllGroupsPath     = "/api/group/"
-	DataAllPath       = "/api/data/"
-	LogAllPath        = "/api/log/"
+	// AllGroupsPath 是管理员读取全部分组名的端点。
+	AllGroupsPath = "/api/group/"
+	// DataAllPath 是管理员读取全部用户用量聚合的端点。
+	DataAllPath = "/api/data/"
+	// LogAllPath 是管理员读取全部用户消费日志的端点。
+	LogAllPath = "/api/log/"
 )
 
 // self 级别的端点。
 const (
 	// SelfPath 是 PAT 所属用户的资料端点（级别探测与钱包额度）。
-	SelfPath       = "/api/user/self"
-	DataSelfPath   = "/api/data/self"
-	LogSelfPath    = "/api/log/self"
-	GroupsPath     = "/api/user/self/groups"
+	SelfPath = "/api/user/self"
+	// DataSelfPath 是 PAT 所属用户的用量聚合端点。
+	DataSelfPath = "/api/data/self"
+	// LogSelfPath 是 PAT 所属用户的消费日志端点。
+	LogSelfPath = "/api/log/self"
+	// GroupsPath 是 PAT 所属用户可用分组及倍率的端点。
+	GroupsPath = "/api/user/self/groups"
+	// UserModelsPath 是 PAT 所属用户可用模型的端点。
 	UserModelsPath = "/api/user/models"
-	PricingPath    = "/api/pricing"
+	// PricingPath 是按 PAT 所属用户分组过滤的模型定价端点。
+	PricingPath = "/api/pricing"
 )
 
 // roleAdminUser 是 New API 管理员的角色值（common.RoleAdminUser；root 为 100）：达到它的用户的 PAT 是全局凭据。

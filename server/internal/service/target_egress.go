@@ -76,8 +76,10 @@ func lossCodes(ls []domain.EgressLoss) []string {
 
 // 翻译失败的原因（接口返回值）。
 const (
+	// EgressTranslationTooLarge 表示翻译后的原生策略超出供应商规则上限。
 	EgressTranslationTooLarge = "egress_policy_too_large"
-	EgressTranslationRedLine  = "egress_red_line_unenforceable"
+	// EgressTranslationRedLine 表示供应商能力不足以保证平台出站安全红线。
+	EgressTranslationRedLine = "egress_red_line_unenforceable"
 )
 
 func translationErrorReason(err error) string {

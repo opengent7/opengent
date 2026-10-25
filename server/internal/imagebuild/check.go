@@ -36,6 +36,7 @@ const MaxStrippedFiles = 200
 // ImageRejected 是结构检查不通过（含第一处违规）。
 type ImageRejected struct{ V domain.ImageViolation }
 
+// Error 返回首个违规项的错误码、路径与原因。
 func (e *ImageRejected) Error() string { return e.V.Code + ": " + e.V.Path + ": " + e.V.Message }
 
 // BaseIndex 返回基础镜像中与检查有关的路径与账号文件（展平全部层）。

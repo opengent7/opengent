@@ -20,13 +20,15 @@ type Cache interface {
 	CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 	// CompareAndDelete 在键的当前值等于 value 时删除键，返回是否删除。
 	CompareAndDelete(ctx context.Context, key, value string) (bool, error)
+	// Close 释放缓存连接；进程内实现无需清理。
 	Close() error
 }
 
-// 驱动。
 const (
+	// DriverMemory 使用仅在当前进程内共享的缓存。
 	DriverMemory = "memory"
-	DriverRedis  = "redis"
+	// DriverRedis 使用多个副本共享的 Redis 缓存。
+	DriverRedis = "redis"
 )
 
 // ErrInvalidTTL 表示 ttl 不大于 0。

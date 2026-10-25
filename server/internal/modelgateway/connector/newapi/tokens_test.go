@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -18,6 +19,47 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 )
+
+func TestTokenIssuePreservesIntegerSettings(t *testing.T) {
+	const currentKey = "fakeCurrentTokenKey"
+	for _, value := range []int64{1<<53 + 1, math.MaxInt64} {
+		t.Run(strconv.FormatInt(value, 10), func(t *testing.T) {
+			fake := newapitest.New(t, newapitest.Options{
+				Users: map[int]newapitest.User{42: {Username: "og-acme", Role: 1}},
+				PATs: map[string]newapitest.PAT{
+					"nap_FULL": {UserID: 42, Scopes: []string{"api_key:read", "api_key:write", "api_key:reveal"}},
+				},
+				TokenRecords: []newapitest.TokenRecord{{
+					ID: 5, UserID: 42, Name: "current", Key: currentKey, RemainQuota: value, ExpiredTime: value,
+				}},
+			})
+			base, err := url.Parse(fake.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := modelgateway.ManagementTarget{
+				BaseURL: base, Tier: modelgateway.TierSelf, Credential: modelgateway.Credential{Value: "nap_FULL"},
+				ScopeRef: "42", KeySalt: "mgw_napi",
+			}
+			conn := newapi.New(connector.Options{})
+			cur, err := conn.CurrentToken(context.Background(), target, modelgateway.Credential{Value: "sk-" + currentKey})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = conn.IssueToken(context.Background(), target, "successor", cur, func(modelgateway.BackendTokenRef) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			records := fake.TokenRecords()
+			if len(records) != 2 {
+				t.Fatalf("got %d records, want 2", len(records))
+			}
+			if got := records[1]; got.RemainQuota != value || got.ExpiredTime != value {
+				t.Fatalf("quota/expiry = %d/%d, want %d/%d", got.RemainQuota, got.ExpiredTime, value, value)
+			}
+		})
+	}
+}
 
 // TestTokenIssue 覆盖托管轮换推理令牌（tokens.issue，self 级别，PR E.7）在 New API 上的三步与 api_key:reveal 的确认：级别探测以令牌
 // ID 0 确认 PAT 有 api_key:reveal（产品决定 159，没有时没有 grant）；CurrentToken 由推理令牌自己的额度读取得到名称，再按名称与脱敏 Key

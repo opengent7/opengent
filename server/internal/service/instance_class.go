@@ -156,7 +156,7 @@ func (s *InstanceClassService) manage(ctx context.Context, fn func(q *sqlc.Queri
 	return nil
 }
 
-// validate 校验规格内容与可用项目；租户最低沙箱等级来自租户安全策略。
+// validateClass 校验规格内容与可用项目；租户最低沙箱等级来自租户安全策略。
 func validateClass(ctx context.Context, q *sqlc.Queries, tenantID string, in InstanceClassInput) error {
 	minLevel, err := tenantMinSandboxLevel(ctx, q, tenantID)
 	if err != nil {

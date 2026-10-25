@@ -16,10 +16,11 @@ import (
 //go:embed locales/*.toml
 var locales embed.FS
 
-// 支持的语言；DefaultLocale 是兜底语言（需求文档：默认 zh-CN）。
 const (
+	// DefaultLocale 是没有受支持的语言偏好时使用的兜底语言。
 	DefaultLocale = "zh-CN"
-	English       = "en-US"
+	// English 标识平台支持的美式英语文案。
+	English = "en-US"
 )
 
 // Supported 是支持的语言列表。

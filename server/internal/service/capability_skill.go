@@ -138,7 +138,7 @@ func normalizeAgents(in *[]string) ([]string, error) {
 	return out, nil
 }
 
-// loadSkill 读取调用者可见的 Skill（forUpdate 时加行锁并要求能维护）。
+// loadSkill 读取调用者可见的 Skill（manage 时加行锁并要求能维护）。
 func loadSkill(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manage bool) (sqlc.Skill, error) {
 	var r sqlc.Skill
 	var err error

@@ -151,3 +151,18 @@ func countCalls(f *daytonatest.Server, prefix string) int {
 	}
 	return n
 }
+
+func TestSnapshotFailureRedactsCurrentRegistryPassword(t *testing.T) {
+	f, d, tgt, rec := setup(t)
+	auth := &provider.RegistryAuth{Username: "tnt_1.rrc_a", Password: "robot-private-password-0001", Scope: tenantScope}
+	privateFake(f, map[string]string{auth.Username: auth.Password})
+	f.SnapshotFails = "registry rejected " + auth.Password
+	err := d.Ensure(context.Background(), tgt, customReq("ins_01ERR", auth))
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), auth.Password)
+	assert.Contains(t, err.Error(), "[redacted]")
+	last := rec.last()
+	assert.Equal(t, "failed", last.Status)
+	assert.NotContains(t, last.Error, auth.Password)
+	assert.Contains(t, last.Error, "[redacted]")
+}

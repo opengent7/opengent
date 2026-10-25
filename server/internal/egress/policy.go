@@ -11,10 +11,11 @@ import (
 	"time"
 )
 
-// 规则动作。
 const (
+	// ActionAllow 放行匹配的目标，但不能覆盖拒绝规则或云元数据红线。
 	ActionAllow = "allow"
-	ActionDeny  = "deny"
+	// ActionDeny 拒绝匹配的目标，优先于允许规则。
+	ActionDeny = "deny"
 )
 
 // DefaultPorts 是规则未指定端口时的默认端口。

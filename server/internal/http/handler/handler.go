@@ -260,7 +260,7 @@ type API struct {
 	TenantExport TenantExportService
 	// TenantDeletion 是租户删除（M5 T1）。
 	TenantDeletion TenantDeletionService
-	// Signup 是租户自助注册（M5 T4）。
+	// Signups 是租户自助注册（M5 T4）。
 	Signups SignupService
 	// BreakGlass 是受控访问（M5 B1）。
 	BreakGlass BreakGlassService

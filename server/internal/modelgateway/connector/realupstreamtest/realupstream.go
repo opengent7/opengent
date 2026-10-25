@@ -35,8 +35,11 @@ const EnvProviders = "OPENGENT_REAL_UPSTREAM_PROVIDERS"
 
 // 正文标记：系统提示、用户提示与要求模型回答的词。它们不能出现在 OpenGent 的日志与调用结果中。
 const (
+	// MarkerSystem 用于检测系统提示是否泄漏到日志与调用结果。
 	MarkerSystem = "OGREALSYSMARK"
+	// MarkerPrompt 用于检测用户提示是否泄漏到日志与调用结果。
 	MarkerPrompt = "OGREALPROMPTMARK"
+	// MarkerAnswer 用于检测模型回答是否泄漏到日志与调用结果。
 	MarkerAnswer = "OGREALANSWERZEBRA"
 )
 
@@ -145,12 +148,14 @@ type Logs struct {
 	buf strings.Builder
 }
 
+// Write appends a log record while serializing concurrent logger writes.
 func (l *Logs) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.buf.Write(p)
 }
 
+// String returns the accumulated log text for leak assertions, synchronized with writes.
 func (l *Logs) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -200,8 +205,10 @@ type Matrix struct {
 
 // Conversion locations (domain.GatewayConversion*).
 const (
+	// ConversionOpenGent selects protocol conversion inside the OpenGent gateway.
 	ConversionOpenGent = "opengent"
-	ConversionBackend  = "backend"
+	// ConversionBackend delegates protocol conversion to the external backend.
+	ConversionBackend = "backend"
 )
 
 // Run runs the matrix: every family × client protocol × stream × conversion, then the error cases, then the
@@ -450,6 +457,9 @@ func Answer(p wire.Protocol, stream bool, body string) (string, error) {
 			}
 			ended = ended || ev.Type == "response.completed"
 		}
+	}
+	if err := sc.Err(); err != nil {
+		return sb.String(), fmt.Errorf("scan reply stream: %w", err)
 	}
 	if !ended {
 		return sb.String(), errors.New("stream has no terminal event")

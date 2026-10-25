@@ -342,6 +342,7 @@ type restoreSource struct {
 	failure error
 }
 
+// Read 保留源错误，避免解码器在完成最后一帧时吞掉失败结果。
 func (r *restoreSource) Read(p []byte) (int, error) {
 	if r.failure != nil {
 		return 0, r.failure
@@ -353,6 +354,7 @@ func (r *restoreSource) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Read 区分底层源的 EOF 与 tar 结束标记，用于拒绝缺少结束标记的归档。
 func (r *archiveReader) Read(p []byte) (int, error) {
 	n, err := r.Reader.Read(p)
 	if n == 0 && errors.Is(err, io.EOF) {

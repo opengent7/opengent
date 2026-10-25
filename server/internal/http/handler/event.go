@@ -29,13 +29,13 @@ func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	pr, pw := io.Pipe()
+	pr, pw, closeStream := newStreamPipe(ctx)
 	go func() {
+		defer closeStream()
 		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()
 		// 先写一行注释，使响应头立即发出。
 		if _, err := io.WriteString(pw, ": connected\n\n"); err != nil {
-			_ = pw.Close()
 			return
 		}
 		beat := func() error {
@@ -57,11 +57,24 @@ func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObjec
 				break
 			}
 		}
-		_ = pw.Close()
 	}()
 	noCache, noBuffer := "no-cache", "no"
 	return gen.StreamEvents200TexteventStreamResponse{
 		Body:    pr,
 		Headers: gen.StreamEvents200ResponseHeaders{CacheControl: &noCache, XAccelBuffering: &noBuffer},
 	}, nil
+}
+
+// newStreamPipe 让请求取消也能解除阻塞的管道写入；仅在发送循环里检查 ctx 无法覆盖慢客户端。
+// 调用者必须在生产者退出时调用 closeStream，避免请求结束前一直保留取消回调。
+func newStreamPipe(ctx context.Context) (reader *io.PipeReader, writer *io.PipeWriter, closeStream func()) {
+	reader, writer = io.Pipe()
+	closeWriter := func() {
+		_ = writer.Close() // io.PipeWriter.Close 总是返回 nil。
+	}
+	stop := context.AfterFunc(ctx, closeWriter)
+	return reader, writer, func() {
+		stop()
+		closeWriter()
+	}
 }

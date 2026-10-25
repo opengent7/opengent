@@ -112,14 +112,19 @@ type ShapeFitter interface {
 // 后删除 Pod），实例证书与创建时环境变量中的一次性令牌都不可用；驱动把这次启动签发的新令牌写入 og-runtime 的私有目录，
 // Runtime Agent 没有证书时优先使用它（runtimeagent.BootstrapTokenFile）。
 const (
-	TokenEnv  = "OPENGENT_TUNNEL_TOKEN"                              //nolint:gosec // 环境变量名，不是凭据
+	// TokenEnv 是创建沙箱时传递一次性引导令牌的环境变量名。
+	TokenEnv = "OPENGENT_TUNNEL_TOKEN" //nolint:gosec // 环境变量名，不是凭据
+	// TokenFile 是恢复沙箱时补发引导令牌的私有文件路径。
 	TokenFile = "/var/lib/opengent-runtime/identity/bootstrap-token" //nolint:gosec // 文件路径，不是凭据
 )
 
 // 实例访问平台三个服务的地址（控制面每次启动注入，service.BootstrapEnv）。
 const (
-	EnrollEnv     = "OPENGENT_TUNNEL_ENROLL"
-	HubEnv        = "OPENGENT_TUNNEL_HUB"
+	// EnrollEnv 是实例注册服务地址的环境变量名。
+	EnrollEnv = "OPENGENT_TUNNEL_ENROLL"
+	// HubEnv 是实例主动隧道入口地址的环境变量名。
+	HubEnv = "OPENGENT_TUNNEL_HUB"
+	// CredentialEnv 是凭据代换服务地址的环境变量名。
 	CredentialEnv = "OPENGENT_CREDENTIAL_ENDPOINT" //nolint:gosec // 环境变量名，不是凭据
 )
 
@@ -554,7 +559,10 @@ type redactedError struct {
 	cause error
 }
 
+// Error 返回脱敏后的文本，用于日志和操作记录。
 func (e *redactedError) Error() string { return e.msg }
+
+// Unwrap 保留原始错误供 errors.Is / As 判断；直接输出它仍可能泄露凭据。
 func (e *redactedError) Unwrap() error { return e.cause }
 
 // RedactError 返回文本中不含 secrets 的错误；没有需要替换的内容时原样返回。

@@ -21,17 +21,22 @@ import (
 // Bound a single body and its read time without limiting how long a client
 // may wait for a provider slot or how many streams a gateway may serve.
 const (
-	DefaultBodyLimit   = 128 << 20
+	// DefaultBodyLimit bounds the decoded body when no size limit is supplied.
+	DefaultBodyLimit = 128 << 20
+	// DefaultBodyTimeout bounds idle socket reads when no timeout is supplied.
 	DefaultBodyTimeout = 60 * time.Second
 )
 
 // 读取请求体失败的原因。文案是 OpenGent 自己的，不含请求内容。
 var (
+	// ErrBodyTooLarge 表示请求体或解压后的正文超过上限。
 	ErrBodyTooLarge = errors.New("request body exceeds gateway limit")
-	ErrBodyTimeout  = errors.New("request body read timed out")
+	// ErrBodyTimeout 表示读取请求体时发生超时。
+	ErrBodyTimeout = errors.New("request body read timed out")
 	// ErrBodyEncoding is a Content-Encoding the gateway can't decode.
 	ErrBodyEncoding = errors.New("unsupported Content-Encoding; send the body as identity, gzip or zstd")
-	ErrBodyRead     = errors.New("could not read request body")
+	// ErrBodyRead 隐藏读取或解码失败的底层错误，避免回显请求内容。
+	ErrBodyRead = errors.New("could not read request body")
 )
 
 // Limits 是单个请求体的上限；零值使用 DefaultBodyLimit 与 DefaultBodyTimeout。
@@ -58,6 +63,7 @@ type idleBody struct {
 	idle       time.Duration
 }
 
+// Read renews the idle deadline only when compressed or identity bytes arrive from the client.
 func (b *idleBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if n > 0 {
@@ -84,7 +90,9 @@ func decodedBody(r *http.Request) (io.ReadCloser, error) {
 	case "gzip", "x-gzip":
 		g, err := gzip.NewReader(r.Body)
 		if err != nil {
-			return nil, ErrBodyRead
+			// The caller classifies timeouts before replacing decoder details
+			// with a fixed, content-free error.
+			return nil, err
 		}
 		rd = g
 	default:

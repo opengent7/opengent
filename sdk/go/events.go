@@ -18,6 +18,7 @@ type Event struct {
 	ID string
 	// Type 是 instance.updated、operation.updated 或 resync。
 	Type string
+	// Data 是服务端事件的 JSON 对象，由事件类型决定字段。
 	Data map[string]any
 }
 
@@ -46,12 +47,13 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 	hc := *c.http
 	hc.Timeout = 0
 	return func(yield func(Event, error) bool) {
-		lastID, delay := o.LastEventID, 500*time.Millisecond
+		initialDelay := min(o.MaxRetryDelay, 500*time.Millisecond)
+		lastID, delay := o.LastEventID, initialDelay
 		backoff := func() bool {
 			if sleep(ctx, delay) != nil {
 				return false
 			}
-			delay = min(o.MaxRetryDelay, delay*2)
+			delay += min(delay, o.MaxRetryDelay-delay)
 			return true
 		}
 		for ctx.Err() == nil {
@@ -84,9 +86,10 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 				}
 				continue
 			}
-			delay = 500 * time.Millisecond
+			connectedAt := time.Now()
+			body := &eventStreamReader{Reader: resp.Body}
 			stop := false
-			for e := range parseSSE(resp.Body) {
+			for e := range parseSSE(body) {
 				if e.ID != "" {
 					lastID = e.ID
 				}
@@ -99,8 +102,27 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 			if stop {
 				return
 			}
+			// 心跳或稳定保持的安静连接也表示健康；仅瞬间关闭的空流继续退避。
+			if body.received || time.Since(connectedAt) >= initialDelay {
+				delay = initialDelay
+				continue
+			}
+			if !backoff() {
+				return
+			}
 		}
 	}
+}
+
+type eventStreamReader struct {
+	io.Reader
+	received bool
+}
+
+func (r *eventStreamReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.received = r.received || n > 0
+	return n, err
 }
 
 // parseSSE 解析 text/event-stream：忽略注释（心跳），按空行分隔事件。

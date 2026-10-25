@@ -20,9 +20,12 @@ import (
 
 // 包的上限（D-033）：压缩后 10 MB，解压后 50 MB、5000 个文件。
 const (
-	MaxPackageBytes      = 10 << 20
+	// MaxPackageBytes 是上传及生成 zip 的压缩大小上限。
+	MaxPackageBytes = 10 << 20
+	// MaxUncompressedBytes 是包内文件的解压后总大小上限。
 	MaxUncompressedBytes = 50 << 20
-	MaxFiles             = 5000
+	// MaxFiles 是单个包允许包含的文件数量上限。
+	MaxFiles = 5000
 )
 
 // ErrInvalidPackage 包装包内容的校验错误（对外为 INVALID_ARGUMENT）。
@@ -191,28 +194,29 @@ func (fs Files) Zip() ([]byte, string, error) {
 }
 
 // Extract 把文件写入 dir（dir 必须不存在或为空）：目录 0755，文件只读（0444，可执行文件 0555）。
-// 路径在 FromZip / CleanPath 中已校验，这里再次确认不会写到 dir 之外。
+// 路径在 FromZip / CleanPath 中已校验；os.Root 还会阻止目标目录内的符号链接将写入引向目录外。
 func (fs Files) Extract(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // 托管目录需要 Agent 读取
 		return err
 	}
-	root := filepath.Clean(dir) + string(filepath.Separator)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open package destination: %w", err)
+	}
+	defer func() { _ = root.Close() }()
 	for p, f := range fs {
 		if _, err := CleanPath(p); err != nil {
 			return err
 		}
-		dst := filepath.Join(dir, filepath.FromSlash(p))
-		if !strings.HasPrefix(dst, root) {
-			return Invalid("path %q escapes the package", p)
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil { //nolint:gosec // 同上
+		dst := filepath.FromSlash(p)
+		if err := root.MkdirAll(filepath.Dir(dst), 0o755); err != nil { //nolint:gosec // 同上
 			return err
 		}
 		mode := os.FileMode(0o444)
 		if f.Exec {
 			mode = 0o555
 		}
-		if err := os.WriteFile(dst, f.Data, mode); err != nil {
+		if err := root.WriteFile(dst, f.Data, mode); err != nil {
 			return err
 		}
 	}

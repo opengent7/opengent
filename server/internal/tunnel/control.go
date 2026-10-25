@@ -23,6 +23,7 @@ import (
 // NodeControl 是控制面向节点下发指令、访问实例端口所需的能力。同进程时由 Hub 直接满足，
 // 跨进程时由 ControlClient 经 Gateway 的 NodeControlService 满足（D-021）。
 type NodeControl interface {
+	// Send 下发控制消息；节点离线时返回 ErrNodeOffline。
 	Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error
 	// OpenStream 打开到实例端口的数据流；ctx 只约束建立过程，连接由调用方 Close。
 	OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error)
@@ -98,8 +99,17 @@ func (s *ControlServer) Dial(stream grpc.BidiStreamingServer[tunnelv1.DialFrame,
 		return err
 	}
 	done := make(chan struct{})
-	tunnelstream.Pipe(tunnelstream.NewConn(id, dialServerStream{stream}, func() { close(done) }, nil), conn)
+	data := tunnelstream.NewConn(id, dialServerStream{stream}, func() { close(done) }, nil)
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		defer data.StopTimers()
+		tunnelstream.Pipe(data, conn)
+	}()
+	// 服务端流只有在处理函数返回后才会取消。不能在这里等待 Pipe 收回
+	// 阻塞于 Recv 的复制方向，否则它与处理函数互相等待。
 	select {
+	case <-served:
 	case <-done:
 	case <-stream.Context().Done():
 	}
@@ -111,6 +121,7 @@ type dialServerStream struct {
 	grpc.BidiStreamingServer[tunnelv1.DialFrame, tunnelv1.DataFrame]
 }
 
+// Recv 仅接受建连目标之后的数据帧，拒绝在数据流中重新指定目标。
 func (d dialServerStream) Recv() (*tunnelv1.DataFrame, error) {
 	m, err := d.BidiStreamingServer.Recv()
 	if err != nil {
@@ -221,6 +232,7 @@ type dialClientStream struct {
 	grpc.BidiStreamingClient[tunnelv1.DialFrame, tunnelv1.DataFrame]
 }
 
+// Send 为通用数据帧添加 NodeControl Dial 所需的协议封装。
 func (d dialClientStream) Send(f *tunnelv1.DataFrame) error {
 	return d.BidiStreamingClient.Send(&tunnelv1.DialFrame{Payload: &tunnelv1.DialFrame_Frame{Frame: f}})
 }

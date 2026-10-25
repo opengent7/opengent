@@ -23,9 +23,12 @@ type ModelProvider struct {
 
 // 模型网关条目的客户端协议（与 Gateway 的 `/m/{protocol}` 一致）。
 const (
+	// GatewayAnthropic 选择 Anthropic Messages 协议入口。
 	GatewayAnthropic = "anthropic"
+	// GatewayResponses 选择 OpenAI Responses 协议入口。
 	GatewayResponses = "responses"
-	GatewayChat      = "chat"
+	// GatewayChat 选择 OpenAI Chat Completions 协议入口。
+	GatewayChat = "chat"
 )
 
 // GatewayType 返回网关协议对应的接口类型（anthropic 或 openai）；未知协议返回空。

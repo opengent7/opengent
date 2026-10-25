@@ -43,6 +43,7 @@ type rItem struct {
 // on Codex's tool_search_call.
 type rArgs string
 
+// UnmarshalJSON accepts function-call strings and tool-search objects without changing their argument payload.
 func (a *rArgs) UnmarshalJSON(b []byte) error {
 	var s string
 	if json.Unmarshal(b, &s) == nil {

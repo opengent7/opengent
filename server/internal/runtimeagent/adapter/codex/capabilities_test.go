@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,10 +30,16 @@ func zipOf(t *testing.T, files map[string]string) []byte {
 	return buf.Bytes()
 }
 
-type fakeRunner struct{ calls []string }
+type fakeRunner struct {
+	calls      []string
+	failOutput []byte
+}
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	if f.failOutput != nil {
+		return f.failOutput, errors.New("command failed")
+	}
 	return nil, nil
 }
 
@@ -194,4 +201,27 @@ func readJSONState(t *testing.T, path string) map[string]any {
 		t.Fatal(err)
 	}
 	return out
+}
+
+func TestPluginFailureOmitsCommandOutput(t *testing.T) {
+	report := &capsync.Report{}
+	e := capsync.Env{
+		Home: t.TempDir(), Report: report,
+		Runner: &fakeRunner{failOutput: []byte("secret-command-output")},
+	}
+	plugin := capsync.Plugin{
+		Name: "sample", Agent: Agent, Tag: "1",
+		Zip: zipOf(t, map[string]string{".codex-plugin/plugin.json": `{"name":"sample"}`}),
+	}
+	if err := ApplyCapabilities(context.Background(), e, capsync.Plan{Plugins: []capsync.Plugin{plugin}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Failures) == 0 {
+		t.Fatal("command failure was not reported")
+	}
+	for _, failure := range report.Failures {
+		if strings.Contains(failure, "secret-command-output") {
+			t.Fatal("command output leaked into the sync report")
+		}
+	}
 }

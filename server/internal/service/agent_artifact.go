@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -31,14 +33,18 @@ import (
 
 // ArtifactObjects 是制品使用的对象存储操作（*objectstore.Store 满足）。
 type ArtifactObjects interface {
+	// Put 在指定作用域保存制品内容及其大小。
 	Put(ctx context.Context, scope objectstore.Scope, key string, r io.Reader, size int64, contentType string) (objectstore.ObjectInfo, error)
+	// Stat 读取制品元数据，用于避免重复上传。
 	Stat(ctx context.Context, scope objectstore.Scope, key string) (objectstore.ObjectInfo, error)
+	// PresignGet 为节点下载制品签发临时地址。
 	PresignGet(ctx context.Context, scope objectstore.Scope, key string) (*url.URL, error)
 	PresignGetFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
 }
 
 // ArtifactBuilder 从 npm 源组装制品（*agentartifact.NPMBuilder 满足）。
 type ArtifactBuilder interface {
+	// Build 将完整制品写入 out，并返回清单与内容摘要。
 	Build(ctx context.Context, req agentartifact.BuildRequest, out io.Writer) (agentartifact.BuildResult, error)
 }
 
@@ -216,7 +222,7 @@ func (s *CatalogService) UploadAgentArtifact(ctx context.Context, ref, version, 
 	return &out, nil
 }
 
-// checkUploadTarget 在读取请求体之前校验版本存在且可以有制品（不加锁；写入前在事务中再次校验）。
+// checkUploadTarget 在读取请求体之前校验版本存在且可以有制品（短事务内加锁；写入前在事务中再次校验）。
 func (s *CatalogService) checkUploadTarget(ctx context.Context, a sqlc.AgentDefinition, version string) error {
 	return s.store.WithTx(ctx, func(q *sqlc.Queries) error {
 		_, err := s.lockArtifactVersion(ctx, q, a, version, false)
@@ -437,14 +443,32 @@ func (f *AgentArtifactFetcher) build(ctx context.Context, a sqlc.AgentArtifact) 
 	return res, def.Key, v.Version, nil
 }
 
-// shortArtifactError 返回给管理员看的简短原因（错误中不含凭据：npm 源与对象存储地址不带用户信息）。
+// shortArtifactError 返回不截断 UTF-8 字符的简短原因；HTTP 错误中的下载地址可能含签名或令牌，不能记录。
 func shortArtifactError(err error) string {
 	if err == nil {
 		return "unknown error"
 	}
-	msg := err.Error()
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		// 不保留底层错误文本：重定向或代理错误也可能再次包含完整地址。
+		switch {
+		case errors.Is(err, context.Canceled):
+			return "artifact HTTP request canceled"
+		case errors.Is(err, context.DeadlineExceeded):
+			return "artifact HTTP request deadline exceeded"
+		case requestErr.Timeout():
+			return "artifact HTTP request timed out"
+		default:
+			return "artifact HTTP request failed"
+		}
+	}
+	msg := strings.ToValidUTF8(err.Error(), "�")
 	if len(msg) > 500 {
-		msg = msg[:500]
+		end := 500
+		for !utf8.RuneStart(msg[end]) {
+			end--
+		}
+		msg = msg[:end]
 	}
 	return msg
 }

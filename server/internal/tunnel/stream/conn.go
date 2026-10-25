@@ -18,7 +18,7 @@ import (
 const (
 	// MaxChunk 是单个数据帧的最大负载，远小于 gRPC 默认 4 MiB 的消息上限。
 	MaxChunk = 32 * 1024
-	// finTimeout 是 Close 等待发送 fin 的上限：有写入阻塞在流控上时不再等待，直接中止数据流。
+	// finTimeout 是 Close 等待发送锁的上限：有写入阻塞在流控上时不再等待，直接中止数据流。
 	finTimeout = time.Second
 	// drainGrace 是发送 fin 之后、中止数据流之前留给对端读完剩余数据的时间。
 	drainGrace = 2 * time.Second
@@ -26,15 +26,18 @@ const (
 
 // FrameStream 是 OpenData 流两端共有的能力（gRPC 生成的客户端流与服务端流都满足）。
 type FrameStream interface {
+	// Send 发送一帧；调用方须串行调用，并用底层流取消来解除阻塞。
 	Send(*tunnelv1.DataFrame) error
+	// Recv 等待下一帧，底层流结束时返回错误。
 	Recv() (*tunnelv1.DataFrame, error)
+	// Context 返回底层 RPC 的生命周期，而非单次读写的超时。
 	Context() context.Context
 }
 
 // Conn 把一条 OpenData 流适配为 net.Conn。
 //
 //   - Read 只能由一个 goroutine 调用；Write 可并发调用（串行发送）。
-//   - Close 有界返回：先在 finTimeout 内尝试发送 fin，然后中止底层数据流，使阻塞在流控上的 Write 立即出错。
+//   - Close 有界返回：在 finTimeout 内获取发送锁，再给 fin 独立的 drainGrace 发送预算；超时则中止底层数据流。
 //   - 读写超时到达时中止数据流（超时对该连接是终结性的），之后的读写返回 os.ErrDeadlineExceeded。
 type Conn struct {
 	id     string
@@ -148,13 +151,28 @@ func (c *Conn) Close() error {
 	c.once.Do(func() {
 		close(c.closed)
 		c.StopTimers()
+		timer := time.NewTimer(finTimeout)
+		defer timer.Stop()
 		finSent := false
 		select {
 		case c.sendSem <- struct{}{}:
-			finSent = c.stream.Send(&tunnelv1.DataFrame{StreamId: c.id, Fin: true}) == nil
-			<-c.sendSem
-		case <-time.After(finTimeout):
+			// 已发送的数据可能耗尽写配额，给慢接收端独立的时间恢复 FIN 发送。
+			timer.Reset(drainGrace)
+			// FIN 本身也可能被流控阻塞。服务端 abort 只通知处理函数退出，
+			// 必须先让 Close 返回，gRPC 才能结束流并解除 Send 的阻塞。
+			sent := make(chan bool, 1)
+			go func() {
+				defer func() { <-c.sendSem }()
+				sent <- c.stream.Send(&tunnelv1.DataFrame{StreamId: c.id, Fin: true}) == nil
+			}()
+			select {
+			case finSent = <-sent:
+			case <-timer.C:
+			case <-c.stream.Context().Done():
+			}
+		case <-timer.C:
 			// 有写入阻塞在流控上：不再等待，直接中止数据流解除阻塞。
+		case <-c.stream.Context().Done():
 		}
 		if finSent {
 			if c.halfClose != nil {
@@ -228,8 +246,11 @@ func (c *Conn) RemoteAddr() net.Addr { return addr(c.id) }
 
 type addr string
 
+// Network 区分逻辑隧道地址与实际 TCP 地址。
 func (a addr) Network() string { return "opengent-tunnel" }
-func (a addr) String() string  { return string(a) }
+
+// String 使用流 ID 标识逻辑连接。
+func (a addr) String() string { return string(a) }
 
 // Pipe 在两个连接之间双向复制，任一方向结束后关闭两端。
 func Pipe(a, b net.Conn) {

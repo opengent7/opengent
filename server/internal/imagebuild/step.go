@@ -47,38 +47,62 @@ import (
 //
 // 受信步骤的失败写入容器的终止消息（StepOutcome 的 JSON），调和器据此回报错误码。
 const (
-	InputDir   = "/run/opengent-build"
-	WorkDir    = "/work"
-	BaseDir    = "/base"
+	// InputDir 是构建 Secret 的只读挂载目录。
+	InputDir = "/run/opengent-build"
+	// WorkDir 是构建上下文与不可信产物的共享目录。
+	WorkDir = "/work"
+	// BaseDir 是基础镜像 OCI layout 的只读挂载目录。
+	BaseDir = "/base"
+	// CheckedDir 是受信检查结果的输出目录。
 	CheckedDir = "/checked"
-	TrivyDir   = "/trivy"
-	ScanDir    = "/scan"
+	// TrivyDir 是漏洞数据库的共享目录。
+	TrivyDir = "/trivy"
+	// ScanDir 是扫描报告与退出状态的输出目录。
+	ScanDir = "/scan"
+	// ScratchDir 是仅受信检查步骤可写的临时目录。
 	ScratchDir = "/scratch"
 
 	// InputDir 中的文件（构建 Secret 的键）。
-	InputSpec        = "spec.json"
-	InputPullToken   = "pull-token"
-	InputPushToken   = "push-token"
-	InputNonce       = "nonce"
-	InputDBToken     = "db-token"
+	// InputSpec 是构建 Secret 中的镜像规范文件名。
+	InputSpec = "spec.json"
+	// InputPullToken 是构建 Secret 中的基础镜像拉取令牌文件名。
+	InputPullToken = "pull-token"
+	// InputPushToken 是构建 Secret 中的单仓库推送令牌文件名。
+	InputPushToken = "push-token"
+	// InputNonce 是构建 Secret 中用于鉴别结果行的随机数文件名。
+	InputNonce = "nonce"
+	// InputDBToken 是构建 Secret 中的漏洞库拉取令牌文件名。
+	InputDBToken = "db-token"
+	// InputRescanToken 是构建 Secret 中的重新扫描拉取令牌文件名。
 	InputRescanToken = "rescan-token"
-	InputRequest     = "request.json"
+	// InputRequest 是构建 Secret 中的非凭据参数文件名。
+	InputRequest = "request.json"
 
 	// WorkDir 中的路径。
+	// WorkContext 是 WorkDir 中的构建上下文子目录名。
 	WorkContext = "context"
-	WorkOut     = "out"
-	OutputFile  = "image.tar"
+	// WorkOut 是 WorkDir 中的不可信产物子目录名。
+	WorkOut = "out"
+	// OutputFile 是构建步骤写入 WorkOut 的 OCI tar 文件名。
+	OutputFile = "image.tar"
 
 	// BaseDir 与 CheckedDir 中的路径：Layout 是 OCI layout，Digest 是其中镜像的 manifest digest。
-	Layout      = "layout"
-	Digest      = "digest"
-	CheckedTar  = "image.tar"
+	// Layout 是基础或检查结果目录中的 OCI layout 子目录名。
+	Layout = "layout"
+	// Digest 是记录 OCI 镜像 manifest digest 的文件名。
+	Digest = "digest"
+	// CheckedTar 是供 Trivy 读取的 docker-archive 文件名。
+	CheckedTar = "image.tar"
+	// CheckedMeta 是受信检查写给发布步骤的结果文件名。
 	CheckedMeta = "check.json"
-	SmokeDir    = "smoke"
+	// SmokeDir 是冒烟检查的构建上下文子目录名。
+	SmokeDir = "smoke"
 
 	// ScanDir 中的文件：Trivy 的 JSON 报告与退出状态（nodb 表示没有可用的漏洞库）。
+	// ScanReport 是 Trivy 的 JSON 扫描报告文件名。
 	ScanReport = "report.json"
-	ScanExit   = "exit"
+	// ScanExit 是扫描退出状态文件名，nodb 表示漏洞库不可用。
+	ScanExit = "exit"
 
 	// EnvProxy 是受信步骤使用的出站代理 CONNECT 地址（host:port）。
 	EnvProxy = "OPENGENT_BUILD_PROXY"

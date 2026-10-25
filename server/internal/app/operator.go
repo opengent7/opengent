@@ -149,6 +149,7 @@ type operatorTunnel struct {
 	logger    *slog.Logger
 }
 
+// Start 在缓存就绪后注册节点并维持选主副本的隧道，直到 ctx 取消。
 func (t *operatorTunnel) Start(ctx context.Context) error {
 	if !t.mgr.GetCache().WaitForCacheSync(ctx) {
 		return errors.New("cache did not sync")

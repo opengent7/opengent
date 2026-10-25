@@ -56,12 +56,12 @@ func withActiveContinuations(ctx context.Context, q *sqlc.Queries, tenantID, gro
 	if len(revs) == 0 {
 		return nil
 	}
-	ids := make([]string, len(revs))
+	revisionIDs := make([]string, len(revs))
 	for i, r := range revs {
-		ids[i] = r.ID
+		revisionIDs[i] = r.ID
 	}
 	rows, err := q.CountActiveModelContinuationsByRevision(ctx, sqlc.CountActiveModelContinuationsByRevisionParams{
-		TenantID: tenantID, RouteGroupID: groupID, RevisionIds: ids, Now: pgtype.Timestamptz{Time: now.UTC(), Valid: true},
+		TenantID: tenantID, RouteGroupID: groupID, RevisionIds: revisionIDs, Now: pgtype.Timestamptz{Time: now.UTC(), Valid: true},
 	})
 	if err != nil {
 		return fmt.Errorf("count continuations of %s: %w", groupID, err)

@@ -12,9 +12,12 @@ type File = archive.File
 
 // 包的上限。
 const (
-	MaxPackageBytes      = archive.MaxPackageBytes
+	// MaxPackageBytes 是上传及生成 zip 的压缩大小上限。
+	MaxPackageBytes = archive.MaxPackageBytes
+	// MaxUncompressedBytes 是包内文件的解压后总大小上限。
 	MaxUncompressedBytes = archive.MaxUncompressedBytes
-	MaxFiles             = archive.MaxFiles
+	// MaxFiles 是单个包允许包含的文件数量上限。
+	MaxFiles = archive.MaxFiles
 )
 
 // ErrInvalidPackage 包装包内容的校验错误（对外为 INVALID_ARGUMENT）。

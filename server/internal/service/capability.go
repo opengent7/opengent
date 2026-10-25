@@ -26,7 +26,7 @@ type GitFetcher interface {
 }
 
 // CapabilityService 管理 Skill、MCP Server 与 Agent 插件（需求文档 §9.8；M1b S1，D-033）：租户公用 / 项目自用条目
-// （插件只有租户公用）、版本包、下发方式与成员的实例开关。下发到实例在 S2。
+// （插件只有租户公用）、版本包、下发方式与成员的实例开关，并生成实例同步所需的配置。
 type CapabilityService struct {
 	store  Store
 	audit  *audit.Recorder

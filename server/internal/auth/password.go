@@ -33,12 +33,13 @@ type Hasher struct {
 	dummy string
 }
 
-// NewHasher 创建 Hasher。
+// NewHasher 创建 Hasher，并预先生成账号不存在时使用的等价校验哈希。
+// 轮数或线程数为零时返回错误，避免 Argon2 在初始化时 panic。
 func NewHasher(p Argon2Params) (*Hasher, error) {
 	h := &Hasher{params: p}
 	dummy, err := h.Hash("opengent-dummy-password")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("initialize password hasher: %w", err)
 	}
 	h.dummy = dummy
 	return h, nil
@@ -46,6 +47,9 @@ func NewHasher(p Argon2Params) (*Hasher, error) {
 
 // Hash 返回密码的 Argon2id 哈希串。
 func (h *Hasher) Hash(password string) (string, error) {
+	if h.params.Time == 0 || h.params.Threads == 0 {
+		return "", errors.New("argon2 time and threads must be positive")
+	}
 	salt := make([]byte, h.params.SaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("generate salt: %w", err)
@@ -71,6 +75,10 @@ func (h *Hasher) Verify(password, encoded string) (bool, error) {
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &p.MemoryKiB, &p.Time, &p.Threads); err != nil {
 		return false, errMalformedHash
 	}
+	// 存储中的 PHC 参数也必须校验，否则损坏的哈希会使 Argon2 panic。
+	if p.Time == 0 || p.Threads == 0 {
+		return false, errMalformedHash
+	}
 	b64 := base64.RawStdEncoding
 	salt, err := b64.DecodeString(parts[4])
 	if err != nil {
@@ -84,7 +92,7 @@ func (h *Hasher) Verify(password, encoded string) (bool, error) {
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
-// VerifyDummy 执行一次与真实校验耗时相当的计算，结果总是 false。
+// VerifyDummy 执行一次与真实校验耗时相当的计算，丢弃结果以掩盖账号是否存在。
 func (h *Hasher) VerifyDummy(password string) {
 	_, _ = h.Verify(password, h.dummy)
 }

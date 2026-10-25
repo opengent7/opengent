@@ -64,6 +64,7 @@ func (p NativeEgress) Digest() string {
 			*s = []string{}
 		}
 	}
+	// NativeEgress 只有字符串切片与布尔字段，不存在 JSON 无法编码的值或自定义编码器。
 	raw, _ := json.Marshal(norm)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:16])

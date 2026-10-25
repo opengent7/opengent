@@ -23,7 +23,9 @@ type IDEStatus struct {
 
 // IDE 终端环境的取值（与租户安全策略 ide_terminal_env 相同）。
 const (
+	// IDETerminalProxyOnly 只向 IDE 终端注入代理环境变量。
 	IDETerminalProxyOnly = "proxy_only"
+	// IDETerminalInheritT3 允许 IDE 终端继承 T3 的进程环境。
 	IDETerminalInheritT3 = "inherit_t3"
 )
 

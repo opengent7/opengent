@@ -75,7 +75,11 @@ func accept(c *client, s *e2eState) error {
 		if len(items) == 0 {
 			return false, "not registered"
 		}
-		st, _ := items[0].(map[string]any)["status"].(string)
+		node, ok := items[0].(map[string]any)
+		if !ok {
+			return false, "invalid node response"
+		}
+		st, _ := node["status"].(string)
 		return st == "ready", st
 	}); err != nil {
 		return err

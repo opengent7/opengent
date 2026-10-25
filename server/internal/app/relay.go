@@ -96,7 +96,9 @@ func RunRelay(ctx context.Context, cfg *config.Relay, logger *slog.Logger) error
 		<-gctx.Done()
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(gctx), relayShutdownGrace)
 		defer cancel()
-		_ = metricsSrv.Shutdown(sctx)
+		if err := shutdownHTTP(sctx, metricsSrv); err != nil {
+			logger.Warn("relay metrics shutdown incomplete", "error", err)
+		}
 		stopped := make(chan struct{})
 		go func() { gs.GracefulStop(); close(stopped) }()
 		select {

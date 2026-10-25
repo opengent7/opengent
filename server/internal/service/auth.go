@@ -28,15 +28,19 @@ import (
 
 // Store 是 service 层需要的事务能力（*store.Store 满足该接口）。
 type Store interface {
+	// WithTx 在事务中执行 fn，返回错误时回滚。
 	WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error
+	// WithScope 在事务中设置租户或平台 RLS 作用域后执行 fn。
 	WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error
 	// WithScopeTx 同 WithScope，同时提供事务本身，用于在同一事务中写入任务队列。
 	WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error
+	// Queries 返回不绑定事务的查询入口，租户查询须改用 WithScope。
 	Queries() *sqlc.Queries
 }
 
 // Limiter 是按键限流器（ratelimit.Memory 满足该接口）。
 type Limiter interface {
+	// Allow 消耗 key 对应的配额；拒绝时返回建议等待时间。
 	Allow(key string) (bool, time.Duration)
 }
 

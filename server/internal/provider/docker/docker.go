@@ -43,9 +43,12 @@ import (
 
 // 标签（对账依据）。
 const (
-	LabelManaged  = "opengent.managed"
+	// LabelManaged 标记可由 OpenGent 对账和清理的资源。
+	LabelManaged = "opengent.managed"
+	// LabelInstance 标记资源所属的实例，构建容器不带此标签。
 	LabelInstance = "opengent.instance_id"
-	LabelTenant   = "opengent.tenant_id"
+	// LabelTenant 标记资源所属的租户。
+	LabelTenant = "opengent.tenant_id"
 	// LabelSpecHash 是生成容器时的规格摘要；规格变化时重建容器（保留卷）。
 	LabelSpecHash = "opengent.spec_hash"
 	// LabelScope 是 Options.Scope：同一台主机上先后运行的不同部署（例如本机开发环境与端到端测试的 Compose 项目）各自的
@@ -55,8 +58,11 @@ const (
 
 // 实例状态（节点观测，与 proto InstanceStatus.state 一致）。
 const (
+	// StateRunning 表示实例容器正在运行。
 	StateRunning = "running"
+	// StateStopped 表示实例容器存在但未运行。
 	StateStopped = "stopped"
+	// StateMissing 表示节点上没有对应实例容器。
 	StateMissing = "missing"
 )
 
@@ -506,7 +512,7 @@ func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID strin
 			addr, ensureErr := p.ensureEgressOn(ctx, name, insp.Network.IPAM.Config)
 			if created && errors.Is(ensureErr, errRoutedIPv6) {
 				if _, removeErr := p.cli.NetworkRemove(ctx, name, client.NetworkRemoveOptions{}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
-					return netip.Addr{}, fmt.Errorf("%w; remove unsafe network %s: %v", ensureErr, name, removeErr)
+					return netip.Addr{}, fmt.Errorf("%w; remove unsafe network %s: %w", ensureErr, name, removeErr)
 				}
 			}
 			return addr, ensureErr
@@ -1275,6 +1281,9 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 
 // Dial 经实例网络连到实例容器的端口（Runtime Agent 的 mTLS 转发端口，D-011）。
 func (p *Provider) Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
+	if port > 65535 {
+		return nil, fmt.Errorf("instance port %d exceeds 65535", port)
+	}
 	insp, err := p.cli.ContainerInspect(ctx, containerName(instanceID), client.ContainerInspectOptions{})
 	if errdefs.IsNotFound(err) {
 		return nil, ErrNotFound
@@ -1290,7 +1299,7 @@ func (p *Provider) Dial(ctx context.Context, instanceID string, port uint32) (ne
 		return nil, fmt.Errorf("instance %s has no address on its network", instanceID)
 	}
 	var d net.Dialer
-	return d.DialContext(ctx, "tcp", netip.AddrPortFrom(ep.IPAddress, uint16(port)).String()) //nolint:gosec // 端口来自 uint32 协议字段，超出范围时连接失败
+	return d.DialContext(ctx, "tcp", netip.AddrPortFrom(ep.IPAddress, uint16(port)).String()) //nolint:gosec // 转换前已校验端口范围
 }
 
 // Capacity 是节点资源与能力（来自 docker info）。
@@ -1391,7 +1400,17 @@ func (p *Provider) EgressLogs(ctx context.Context, since time.Time) (io.ReadClos
 		_ = rc.Close()
 		_ = pw.CloseWithError(err)
 	}()
-	return pr, nil
+	return &egressLogReader{PipeReader: pr, source: rc}, nil
+}
+
+type egressLogReader struct {
+	*io.PipeReader
+	source io.Closer
+}
+
+// Close 同时关闭解复用管道与 Docker 日志流，避免无新日志时读取 goroutine 悬挂。
+func (r *egressLogReader) Close() error {
+	return errors.Join(r.PipeReader.Close(), r.source.Close())
 }
 
 // RegistryAuthHeader 把仓库令牌编码为 ImagePullOptions.RegistryAuth（X-Registry-Auth：base64url 的 AuthConfig JSON）。

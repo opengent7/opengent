@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -134,9 +135,12 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 // secretValue 解密条目引用的密钥：密钥必须仍对实例所在项目可用（租户级密钥的项目范围可能已经收窄）。
 func (d *delivery) secretValue(ctx context.Context, secretID string) (string, bool, error) {
 	sec, err := d.q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: d.inst.TenantID, ID: secretID})
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		d.skipped = append(d.skipped, secretID)
-		return "", false, nil //nolint:nilerr // 密钥已删除：跳过该值，实例照常启动
+		return "", false, nil // 密钥已删除：跳过该值，实例照常启动。
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("load capability secret %s: %w", secretID, err)
 	}
 	usable := sec.Type != domain.SecretTypeAPIKey &&
 		(sec.Scope == domain.SecretScopeTenant && domain.ProjectAllowed(sec.AllowedProjectIds, d.inst.ProjectID) ||

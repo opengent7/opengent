@@ -118,7 +118,9 @@ func startRelayConnector(ctx context.Context, cfg *config.Gateway, ca *pki.CA, d
 		if metricsSrv != nil {
 			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = metricsSrv.Shutdown(sctx)
+			if err := shutdownHTTP(sctx, metricsSrv); err != nil {
+				log.Warn("relay metrics shutdown incomplete", "error", err)
+			}
 		}
 	}, nil
 }

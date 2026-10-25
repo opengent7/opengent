@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -93,8 +95,10 @@ func (c *client) do(method, path string, body any, opts ...opt) response {
 	}
 	req, err := http.NewRequest(method, c.base+path, rd) //nolint:gosec // 命令行工具：平台地址由使用者配置
 	if err != nil {
-		return response{err: err}
+		return response{err: fmt.Errorf("create request: %w", redactRequestURL(err))}
 	}
+	// 会话建立路径含 og_ticket；错误中只保留路径，不能附带查询参数。
+	requestPath := req.URL.EscapedPath()
 	if body != nil {
 		req.Header.Set("Content-Type", contentType)
 	}
@@ -103,21 +107,21 @@ func (c *client) do(method, path string, body any, opts ...opt) response {
 	}
 	resp, err := c.http.Do(req) //nolint:gosec // 同上
 	if err != nil {
-		return response{err: fmt.Errorf("%s %s: %w", method, path, err)}
+		return response{err: fmt.Errorf("%s %s: %w", method, requestPath, redactRequestURL(err))}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
 	if err != nil {
-		return response{status: resp.StatusCode, header: resp.Header, raw: raw, err: fmt.Errorf("read %s %s response: %w", method, path, err)}
+		return response{status: resp.StatusCode, header: resp.Header, raw: raw, err: fmt.Errorf("read %s %s response: %w", method, requestPath, err)}
 	}
 	if len(raw) > maxResponseBody {
-		return response{status: resp.StatusCode, header: resp.Header, raw: raw[:maxResponseBody], err: fmt.Errorf("read %s %s response: body exceeds %d bytes", method, path, maxResponseBody)}
+		return response{status: resp.StatusCode, header: resp.Header, raw: raw[:maxResponseBody], err: fmt.Errorf("read %s %s response: body exceeds %d bytes", method, requestPath, maxResponseBody)}
 	}
 	out := response{status: resp.StatusCode, header: resp.Header, raw: raw}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, &out.body); err != nil {
 			// do 也用于 Runtime 的 HTML/纯文本响应；控制面 call 会提升为错误。
-			out.decodeErr = fmt.Errorf("decode %s %s response: %w", method, path, err)
+			out.decodeErr = fmt.Errorf("decode %s %s response: %w", method, requestPath, err)
 		}
 	}
 	return out
@@ -143,4 +147,13 @@ func (c *client) login(email, password string) (string, error) {
 type rawBody struct {
 	contentType string
 	data        []byte
+}
+
+// redactRequestURL 保留可判定的底层网络错误，但不把含票据的 URL 带入命令行诊断。
+func redactRequestURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
 }

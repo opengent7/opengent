@@ -15,13 +15,20 @@ import (
 
 // 操作类型，与 operations.type 一致。
 const (
-	OpCreate   = "create"
-	OpStart    = "start"
-	OpStop     = "stop"
-	OpDelete   = "delete"
-	OpPurge    = "purge"
+	// OpCreate 创建实例并首次调度到可用目标。
+	OpCreate = "create"
+	// OpStart 启动已停止且保留数据的实例。
+	OpStart = "start"
+	// OpStop 停止实例并保留数据卷。
+	OpStop = "stop"
+	// OpDelete 把实例转入删除宽限期，期间仍保留数据。
+	OpDelete = "delete"
+	// OpPurge 在宽限期结束后删除实例及其数据。
+	OpPurge = "purge"
+	// OpUndelete 在删除宽限期内撤销删除。
 	OpUndelete = "undelete"
-	OpRetry    = "retry"
+	// OpRetry 重新执行失败实例的调度和启动。
+	OpRetry = "retry"
 	// OpHibernate 停止容器、保留卷，结束于 Hibernated（需求文档 §5.3.2）。
 	OpHibernate = "hibernate"
 	// OpWake 在原节点重新启动休眠的实例（§5.3.3）。
@@ -42,10 +49,14 @@ const (
 
 // 操作状态，与 operations.status 一致。
 const (
-	OpStatusPending   = "pending"
-	OpStatusRunning   = "running"
+	// OpStatusPending 表示操作已入队，尚未开始执行。
+	OpStatusPending = "pending"
+	// OpStatusRunning 表示操作正在推进，尚未达到终态。
+	OpStatusRunning = "running"
+	// OpStatusSucceeded 表示操作已成功完成。
 	OpStatusSucceeded = "succeeded"
-	OpStatusFailed    = "failed"
+	// OpStatusFailed 表示操作已结束且未能完成请求。
+	OpStatusFailed = "failed"
 )
 
 // Actor 是发起操作的主体：用户，或平台自身（停用租户、宽限期到期等）。

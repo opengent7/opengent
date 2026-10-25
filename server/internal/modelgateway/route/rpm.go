@@ -37,6 +37,7 @@ type RPMError struct {
 	After time.Duration
 }
 
+// Error 描述等待时长，不包含账户标识或凭据。
 func (e *RPMError) Error() string {
 	return fmt.Sprintf("model gateway: account requests per minute exhausted, next in %.0fs", math.Ceil(e.After.Seconds()))
 }

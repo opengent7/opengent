@@ -36,9 +36,12 @@ import (
 
 // 目标选项（domain.ValidateSandboxOptions 已校验字符集）。
 const (
-	OptionTeamID    = "team_id"
+	// OptionTeamID 是目标所属 Vercel team 的选项键。
+	OptionTeamID = "team_id"
+	// OptionProjectID 是保存沙箱与镜像的 Vercel project 的选项键。
 	OptionProjectID = "project_id"
-	OptionRegion    = "region"
+	// OptionRegion 是沙箱运行区域的可选配置键。
+	OptionRegion = "region"
 )
 
 const (
@@ -72,7 +75,9 @@ const (
 
 // 校验失败的原因代码（写在 SandboxCheck.Error 开头，Admin Web 按代码显示说明；与 Daytona 的约定相同）。
 const (
-	CheckPlanHobby       = "vercel_plan_hobby"
+	// CheckPlanHobby 表示 team 的 Hobby 套餐不满足常驻实例要求。
+	CheckPlanHobby = "vercel_plan_hobby"
+	// CheckProjectNotFound 表示指定的项目不存在或当前凭据无权访问。
 	CheckProjectNotFound = "vercel_project_not_found"
 )
 

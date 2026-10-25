@@ -32,11 +32,16 @@ var tunnelClosedStates = []string{string(domain.StateDeletePending), string(doma
 
 // 实例 Runtime Agent 的引导环境变量（实例主动隧道）。
 const (
-	EnvTunnelEnroll        = sandbox.EnrollEnv
-	EnvTunnelHub           = sandbox.HubEnv
-	EnvTunnelServerName    = "OPENGENT_TUNNEL_SERVER_NAME"
+	// EnvTunnelEnroll 指定实例兑换引导令牌的注册服务地址。
+	EnvTunnelEnroll = sandbox.EnrollEnv
+	// EnvTunnelHub 指定实例主动隧道的 Hub 地址。
+	EnvTunnelHub = sandbox.HubEnv
+	// EnvTunnelServerName 指定校验隧道服务端证书时使用的名称。
+	EnvTunnelServerName = "OPENGENT_TUNNEL_SERVER_NAME"
+	// EnvTunnelCAFingerprint 指定注册时固定信任的平台 CA 指纹。
 	EnvTunnelCAFingerprint = "OPENGENT_TUNNEL_CA_FINGERPRINT"
-	EnvTunnelToken         = "OPENGENT_TUNNEL_TOKEN" //nolint:gosec // 环境变量名，不是凭据
+	// EnvTunnelToken 传递用于兑换实例证书的一次性引导令牌。
+	EnvTunnelToken = "OPENGENT_TUNNEL_TOKEN" //nolint:gosec // 环境变量名，不是凭据
 	// EnvCredentialEndpoint 是模型凭据代换端点的 host:port（D-057，M2 V2）。
 	EnvCredentialEndpoint = sandbox.CredentialEnv
 	// EnvInstanceTunnel 为 "1" 时 Runtime Agent 以实例证书建立实例主动隧道（没有节点的目标）。

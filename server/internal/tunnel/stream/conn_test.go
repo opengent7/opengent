@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -90,6 +91,104 @@ func TestCloseIsBoundedWhileWriteIsBlocked(t *testing.T) {
 		t.Fatalf("Write after Close: %v", err)
 	}
 	_ = c.Close() // 重复关闭是安全的
+}
+
+func TestCloseIsBoundedWhileFinIsBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newStuck()
+		defer s.cancel()
+		aborted := make(chan struct{})
+		// 服务端的 abort 只通知 RPC 处理函数退出；Close 返回后，gRPC 才取消流。
+		c := NewConn("blocked-fin", s, func() { close(aborted) }, nil)
+		start := time.Now()
+		within(t, drainGrace+time.Second, "Close with a blocked fin", func() { _ = c.Close() })
+		if elapsed := time.Since(start); elapsed != drainGrace {
+			t.Fatalf("blocked fin budget: got %v, want %v", elapsed, drainGrace)
+		}
+		select {
+		case <-aborted:
+		default:
+			t.Fatal("Close must abort the stream when fin itself cannot be sent")
+		}
+		s.cancel()
+		within(t, time.Second, "fin sender exit", func() {
+			c.sendSem <- struct{}{}
+			<-c.sendSem
+		})
+	})
+}
+
+func TestCloseWaitsForSlowFinAfterWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newStuck()
+		defer s.cancel()
+		s.sends = make(chan *tunnelv1.DataFrame, 1)
+		c := NewConn("slow-fin", s, s.cancel, nil)
+		if _, err := c.Write([]byte("first")); err != nil {
+			t.Fatal(err)
+		}
+		writeDone := make(chan error, 1)
+		go func() {
+			_, err := c.Write([]byte("last"))
+			writeDone <- err
+		}()
+		synctest.Wait()
+		closeDone := make(chan struct{})
+		go func() { _ = c.Close(); close(closeDone) }()
+		synctest.Wait()
+		// 先等待持锁的 Write；它完成后，FIN 应获得独立的发送预算。
+		time.Sleep(finTimeout / 2)
+		if f := <-s.sends; string(f.GetData()) != "first" {
+			t.Fatalf("first frame: %v", f)
+		}
+		if err := <-writeDone; err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		time.Sleep(drainGrace - finTimeout/4)
+		synctest.Wait()
+		select {
+		case <-closeDone:
+			t.Fatal("Close aborted a healthy stream before the slow receiver drained its data")
+		default:
+		}
+		if f := <-s.sends; string(f.GetData()) != "last" {
+			t.Fatalf("last frame: %v", f)
+		}
+		within(t, time.Second, "Close after receiver resumes", func() { <-closeDone })
+		if f := <-s.sends; !f.GetFin() {
+			t.Fatalf("Close must send fin after all data, got %v", f)
+		}
+		if err := s.ctx.Err(); err != nil {
+			t.Fatalf("stream aborted before drain grace: %v", err)
+		}
+	})
+}
+
+func TestStreamCancellationUnblocksClose(t *testing.T) {
+	for _, name := range []string{"blocked write", "blocked fin"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newStuck()
+				defer s.cancel()
+				c := NewConn("cancel-close", s, s.cancel, nil)
+				if name == "blocked write" {
+					go func() { _, _ = c.Write([]byte("blocked")) }()
+					synctest.Wait()
+				}
+				done := make(chan struct{})
+				go func() { _ = c.Close(); close(done) }()
+				synctest.Wait()
+				s.cancel()
+				synctest.Wait()
+				select {
+				case <-done:
+				default:
+					t.Fatal("stream cancellation must unblock Close without waiting for its timer")
+				}
+			})
+		})
+	}
 }
 
 func TestCloseSendsFinAndDrainsGracefully(t *testing.T) {

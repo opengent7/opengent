@@ -68,7 +68,9 @@ func NewModelGatewayService(s Store, rec *audit.Recorder, box *secret.Box) *Mode
 // ModelConnectionTester 经 Gateway 测试连接与读取上游模型目录（*gateway.ConnectionTestClient 满足）：控制面没有到外部后端的
 // 出站路径，也不持有上游凭据，两者都在 Gateway 上执行。
 type ModelConnectionTester interface {
+	// TestModelConnection 验证当前租户连接的推理凭据，不返回凭据或上游响应正文。
 	TestModelConnection(ctx context.Context, tenantID, providerID string) (gateway.ConnectionTestResult, error)
+	// ListUpstreamModels 读取上游模型元数据，结果尚未发布到租户模型目录。
 	ListUpstreamModels(ctx context.Context, tenantID, providerID string) (gateway.ModelDiscoveryResult, error)
 }
 
@@ -271,13 +273,13 @@ func (s *ModelGatewayService) newGatewaySecret(ctx context.Context, q *sqlc.Quer
 	id := ids.New(ids.Secret)
 	enc, err := sealSecret(s.box, tenantID, id, value)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("seal model gateway secret %s: %w", id, err)
 	}
 	if _, err := q.CreateModelGatewaySecret(ctx, sqlc.CreateModelGatewaySecretParams{
 		ID: id, TenantID: tenantID, Name: gatewaySecretName(ownerID, purpose), Description: "managed by the model gateway",
 		ValueEnc: enc, Last4: secret.Last4(value), CreatedBy: pgtype.Text{String: userID, Valid: userID != ""}, Purpose: purpose,
 	}); err != nil {
-		return "", err
+		return "", fmt.Errorf("create model gateway secret %s: %w", id, err)
 	}
 	return id, s.audit.Record(ctx, q, audit.Entry{
 		Action: "createSecret", ResourceType: "secret", ResourceID: id,
@@ -352,7 +354,10 @@ func loadGatewayProvider(ctx context.Context, q *sqlc.Queries, tenantID, id stri
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, errs.NotFound("model gateway provider")
 	}
-	return p, err
+	if err != nil {
+		return p, fmt.Errorf("load model gateway provider %s: %w", id, err)
+	}
+	return p, nil
 }
 
 // GatewayProviderInput 是新建或修改供应商配置 / 外部连接的参数；修改时 nil 表示不修改。PluginKey 与 UpstreamProvider
@@ -1132,7 +1137,7 @@ type GatewayAccountInput struct {
 	Limits       *domain.AccountLimits
 }
 
-// Limits 返回账户的调度限制（nil 表示使用配置的默认值）。
+// Limits 返回账户的调度限制；其中为 nil 的字段使用配置的默认值。
 func (a *GatewayAccount) Limits() domain.AccountLimits {
 	return domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)}
 }
@@ -1162,7 +1167,7 @@ func loadGatewayAccount(ctx context.Context, q *sqlc.Queries, tenantID, provider
 		return nil, errs.NotFound("model gateway account")
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load model gateway account %s: %w", id, err)
 	}
 	return &GatewayAccount{ModelGatewayAccount: r.ModelGatewayAccount, CredentialLast4: r.CredentialLast4}, nil
 }
@@ -1383,7 +1388,10 @@ func loadCatalogEntry(ctx context.Context, q *sqlc.Queries, tenantID, providerID
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, errs.NotFound("model catalog entry")
 	}
-	return e, err
+	if err != nil {
+		return e, fmt.Errorf("load model catalog entry %s: %w", id, err)
+	}
+	return e, nil
 }
 
 func contextTokens(n int64) pgtype.Int4 {
@@ -1424,7 +1432,7 @@ func (s *ModelGatewayService) GetCatalogEntry(ctx context.Context, providerID, i
 	return out, err
 }
 
-// CreateCatalogEntry 发布一个后端模型到模型目录（管理员手动登记；发现结果在后续 PR 中经管理员确认后写入）。
+// CreateCatalogEntry 由管理员将后端模型发布到模型目录；上游发现与同步不会自动发布条目。
 func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID string, in CatalogEntryInput) (sqlc.ModelCatalogEntry, error) {
 	spec := domain.CatalogEntrySpec{BackendModel: in.BackendModel, BackendRouteRef: in.BackendRouteRef}
 	assign(&spec.ModelSlug, in.ModelSlug)

@@ -27,17 +27,25 @@ const (
 
 // 虚拟 Key 的状态（由吊销与过期时间计算，不单独存储）。
 const (
-	VirtualKeyActive  = "active"
+	// VirtualKeyActive 表示虚拟 Key 已生效且尚未过期。
+	VirtualKeyActive = "active"
+	// VirtualKeyExpired 表示虚拟 Key 已到期。
 	VirtualKeyExpired = "expired"
+	// VirtualKeyRevoked 表示虚拟 Key 已撤销。
 	VirtualKeyRevoked = "revoked"
 )
 
 // 吊销原因（model_virtual_keys.revoked_reason）。
 const (
-	VirtualKeyRevokedByOwner        = "owner"
-	VirtualKeyRevokedByTenantAdmin  = "tenant_admin"
+	// VirtualKeyRevokedByOwner 表示虚拟 Key 由所有者主动撤销。
+	VirtualKeyRevokedByOwner = "owner"
+	// VirtualKeyRevokedByTenantAdmin 表示虚拟 Key 由租户管理员撤销。
+	VirtualKeyRevokedByTenantAdmin = "tenant_admin"
+	// VirtualKeyRevokedProjectRemoval 表示因成员移出项目而撤销虚拟 Key。
 	VirtualKeyRevokedProjectRemoval = "project_member_removed"
+	// VirtualKeyRevokedMemberDisabled 表示因成员被停用而撤销虚拟 Key。
 	VirtualKeyRevokedMemberDisabled = "member_disabled"
+	// VirtualKeyRevokedProjectArchive 表示因项目归档而撤销虚拟 Key。
 	VirtualKeyRevokedProjectArchive = "project_archived"
 	// VirtualKeyRevokedScopeReduced 是服务账号的 scope 被收窄（失去任一 scope）时吊销其 Key。
 	VirtualKeyRevokedScopeReduced = "scope_reduced"
@@ -45,25 +53,40 @@ const (
 
 // 网关鉴权第二段的拒绝原因（写入 model_virtual_key_events.reason 与日志；对调用方一律是同一个认证失败）。
 const (
-	VirtualKeyDenySecret            = "secret_mismatch"
-	VirtualKeyDenyRevoked           = "revoked"
-	VirtualKeyDenyExpired           = "expired"
-	VirtualKeyDenyPolicy            = "policy_disabled"
-	VirtualKeyDenyTenant            = "tenant_inactive"
-	VirtualKeyDenyProject           = "project_inactive"
-	VirtualKeyDenyMember            = "member_inactive"
-	VirtualKeyDenyNotProjectMember  = "not_project_member"
-	VirtualKeyDenyInstance          = "instance_unavailable"
+	// VirtualKeyDenySecret 表示虚拟 Key 的密钥部分校验失败。
+	VirtualKeyDenySecret = "secret_mismatch"
+	// VirtualKeyDenyRevoked 表示虚拟 Key 已撤销，拒绝认证。
+	VirtualKeyDenyRevoked = "revoked"
+	// VirtualKeyDenyExpired 表示虚拟 Key 已过期，拒绝认证。
+	VirtualKeyDenyExpired = "expired"
+	// VirtualKeyDenyPolicy 表示策略禁止使用虚拟 Key。
+	VirtualKeyDenyPolicy = "policy_disabled"
+	// VirtualKeyDenyTenant 表示虚拟 Key 所属租户不处于可用状态。
+	VirtualKeyDenyTenant = "tenant_inactive"
+	// VirtualKeyDenyProject 表示虚拟 Key 所属项目不处于可用状态。
+	VirtualKeyDenyProject = "project_inactive"
+	// VirtualKeyDenyMember 表示虚拟 Key 所属成员不处于可用状态。
+	VirtualKeyDenyMember = "member_inactive"
+	// VirtualKeyDenyNotProjectMember 表示虚拟 Key 所有者已不是项目成员。
+	VirtualKeyDenyNotProjectMember = "not_project_member"
+	// VirtualKeyDenyInstance 表示虚拟 Key 绑定的实例不可用。
+	VirtualKeyDenyInstance = "instance_unavailable"
+	// VirtualKeyDenyMalformedOrAbsent 表示虚拟 Key 格式错误或不存在，不区分两种情况。
 	VirtualKeyDenyMalformedOrAbsent = "unknown_key"
 )
 
 // 虚拟 Key 规则的错误。
 var (
-	ErrVirtualKeyTTL      = errors.New("ttl_days must be within the tenant's maximum")
-	ErrVirtualKeyName     = errors.New("name must be at most 100 characters without control characters")
+	// ErrVirtualKeyTTL 表示虚拟 Key 有效期超出租户允许范围。
+	ErrVirtualKeyTTL = errors.New("ttl_days must be within the tenant's maximum")
+	// ErrVirtualKeyName 表示虚拟 Key 名称过长或包含控制字符。
+	ErrVirtualKeyName = errors.New("name must be at most 100 characters without control characters")
+	// ErrVirtualKeyPatterns 表示虚拟 Key 的模型匹配规则数量或格式不合法。
 	ErrVirtualKeyPatterns = fmt.Errorf("model_patterns must be at most %d valid patterns of 1-128 characters", maxVirtualKeyRestrictions)
-	ErrVirtualKeyGroups   = fmt.Errorf("route_group_ids must be at most %d route group IDs", maxVirtualKeyRestrictions)
-	ErrVirtualKeyMaxTTL   = fmt.Errorf("model_virtual_key_max_ttl_days must be between 1 and %d", VirtualKeyTTLLimitDays)
+	// ErrVirtualKeyGroups 表示虚拟 Key 的路由组限制数量超出上限。
+	ErrVirtualKeyGroups = fmt.Errorf("route_group_ids must be at most %d route group IDs", maxVirtualKeyRestrictions)
+	// ErrVirtualKeyMaxTTL 表示租户虚拟 Key 有效期上限配置不合法。
+	ErrVirtualKeyMaxTTL = fmt.Errorf("model_virtual_key_max_ttl_days must be between 1 and %d", VirtualKeyTTLLimitDays)
 )
 
 // VirtualKeyTTLDays 返回签发或轮换使用的有效期天数：未指定时为默认 30 天与策略上限中的较小者；指定时必须在 1 到策略上限之间。

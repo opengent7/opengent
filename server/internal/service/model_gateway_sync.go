@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -36,7 +37,7 @@ const modelSyncActor = "model-sync"
 // maxNotifiedModels 是站内通知中最多列出的模型数。
 const maxNotifiedModels = 10
 
-// WithModelSync 设置模型目录定期同步的间隔、站内通知与时钟（应用组装时注入）。interval 为 0 时使用默认值。
+// WithModelSync 设置模型目录定期同步的间隔、站内通知与时钟（应用组装时注入）。interval 不大于 0 时使用默认值。
 func (s *ModelGatewayService) WithModelSync(notifier *notify.Notifier, clk clock.Clock, interval time.Duration, logger *slog.Logger) *ModelGatewayService {
 	if interval <= 0 {
 		interval = DefaultModelSyncInterval
@@ -357,13 +358,7 @@ func (s *ModelGatewayService) notifyAutoDisabled(ctx context.Context, q *sqlc.Qu
 }
 
 func joinModels(models []string, total int) string {
-	out := ""
-	for i, m := range models {
-		if i > 0 {
-			out += ", "
-		}
-		out += m
-	}
+	out := strings.Join(models, ", ")
 	if total > len(models) {
 		out += ", …"
 	}

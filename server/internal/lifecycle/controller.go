@@ -54,16 +54,26 @@ const (
 
 // 操作失败时写入实例 status_reason 与 operations.error_code 的原因码。
 const (
-	ReasonNoCapacity            = "NO_CAPACITY"
-	ReasonNodeUnavailable       = "NODE_UNAVAILABLE"
-	ReasonNodeFailed            = "NODE_OPERATION_FAILED"
-	ReasonNodeTimeout           = "NODE_TIMEOUT"
-	ReasonRuntimeNotReady       = "RUNTIME_NOT_READY"
-	ReasonSessionRevokeFailed   = "SESSION_REVOKE_FAILED"
-	ReasonNodeRemoved           = "NODE_REMOVED"
-	ReasonInstanceNotFound      = "INSTANCE_NOT_FOUND"
+	// ReasonNoCapacity 表示可见目标没有满足实例规格的容量。
+	ReasonNoCapacity = "NO_CAPACITY"
+	// ReasonNodeUnavailable 表示下发指令时目标不可达且重试次数已用完。
+	ReasonNodeUnavailable = "NODE_UNAVAILABLE"
+	// ReasonNodeFailed 表示目标执行实例指令失败且重试次数已用完。
+	ReasonNodeFailed = "NODE_OPERATION_FAILED"
+	// ReasonNodeTimeout 表示等待目标回报结果超时且重试次数已用完。
+	ReasonNodeTimeout = "NODE_TIMEOUT"
+	// ReasonRuntimeNotReady 表示实例配置或 Runtime 就绪检查未能完成。
+	ReasonRuntimeNotReady = "RUNTIME_NOT_READY"
+	// ReasonSessionRevokeFailed 表示实例会话未能吊销，不能继续启动。
+	ReasonSessionRevokeFailed = "SESSION_REVOKE_FAILED"
+	// ReasonNodeRemoved 表示保存实例数据的原节点已移除，不能直接启动。
+	ReasonNodeRemoved = "NODE_REMOVED"
+	// ReasonInstanceNotFound 表示操作对应的实例已不存在。
+	ReasonInstanceNotFound = "INSTANCE_NOT_FOUND"
+	// ReasonHostFirewallUnhealthy 表示节点防火墙不可用，实例启动需要暂停。
 	ReasonHostFirewallUnhealthy = "HOST_FIREWALL_UNHEALTHY"
-	ReasonInstanceClassDeleted  = "INSTANCE_CLASS_DELETED"
+	// ReasonInstanceClassDeleted 表示实例尚未放置时其规格已被删除。
+	ReasonInstanceClassDeleted = "INSTANCE_CLASS_DELETED"
 	// ReasonRegistrySecretForbidden：K8s 集群内组件不能写入实例命名空间的 og-registry 拉取 Secret（见 provider.CodeRegistrySecretForbidden）。
 	ReasonRegistrySecretForbidden = provider.CodeRegistrySecretForbidden
 	// ReasonImagePrepareFailed：沙箱平台为实例镜像准备镜像副本 / snapshot / 模板失败（见 provider.CodeImagePrepareFailed）。
@@ -1480,13 +1490,13 @@ func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sql
 // running 完成创建 / 启动类操作。期间收到停止要求（停用租户等）时紧接着开始停止。
 func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
-		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
-		if err != nil {
+		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
 		}
-		if cur, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+		cur, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
 			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateRunning),
-		}); err != nil {
+		})
+		if err != nil {
 			return err
 		}
 		status, code, msg, err := snapshotOutcome(ctx, q, op)
@@ -1995,7 +2005,7 @@ func (c *Controller) StartIDE(ctx context.Context, inst sqlc.AgentInstance, opts
 }
 
 // IssueBreakGlassPairing 经 Runtime Agent 签发受控访问的只读配对凭据（需求文档 §7.3，M5 B1）。返回的范围超出请求时
-// （实例上的 Runtime Agent 过旧，忽略了范围）报错，不把凭据交给调用方。
+// （实例上的 Runtime Agent 过旧，忽略了范围）或没有声明范围时报错，不把无法确认只读权限的凭据交给调用方。
 func (c *Controller) IssueBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, scopes []string, label string) (runtimeagent.Pairing, error) {
 	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
 		return runtimeagent.Pairing{}, errors.New("the instance is not placed on a node")
@@ -2005,6 +2015,9 @@ func (c *Controller) IssueBreakGlassPairing(ctx context.Context, inst sqlc.Agent
 	p, err := c.agent(inst).IssueBreakGlassPairing(ctx, scopes, label)
 	if err != nil {
 		return runtimeagent.Pairing{}, err
+	}
+	if len(p.Scopes) == 0 {
+		return runtimeagent.Pairing{}, errors.New("the runtime did not report pairing scopes; upgrade the instance runtime")
 	}
 	for _, s := range p.Scopes {
 		if !slices.Contains(scopes, s) {

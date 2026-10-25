@@ -426,7 +426,7 @@ func setK8sAPICredential(c *client, s *e2eState, target, apiServer, tokenFile, c
 		return err
 	}
 	if chk, _ := r.body["check"].(map[string]any); chk["ok"] != true {
-		return fmt.Errorf("credential check failed: %s", truncate(string(r.raw), 400))
+		return errors.New("credential check failed")
 	}
 	// §8.3.3：校验通过后 2 分钟内集群内组件部署完成、目标 Ready。
 	start := time.Now()
@@ -543,8 +543,10 @@ func revokeK8sAPIToken(c *client, s *e2eState, o m2Options, rbac, apiServer stri
 	if err != nil {
 		return err
 	}
-	if out, err := run("id -un"); err != nil || out != "agent" {
-		return fmt.Errorf("exec in the running instance after revocation: %q %v", out, err)
+	if out, err := run("id -un"); err != nil {
+		return fmt.Errorf("exec in the running instance after revocation: %w", err)
+	} else if out != "agent" {
+		return fmt.Errorf("unexpected user in the running instance after revocation: %q", out)
 	}
 	step("  the running instance is unaffected")
 
@@ -648,8 +650,10 @@ func tunnelOutage(c *client, s *e2eState, o m2Options, deployment string, outage
 	if run, err = m2Executor(o, id); err != nil {
 		return err
 	}
-	if out, err := run("cat /workspace/.og-outage"); err != nil || out != marker {
-		return fmt.Errorf("marker after the outage: %q %v", out, err)
+	if out, err := run("cat /workspace/.og-outage"); err != nil {
+		return fmt.Errorf("read marker after the outage: %w", err)
+	} else if out != marker {
+		return errors.New("marker after the outage does not match")
 	}
 	step("  instance still running with its data; no duplicates")
 	return nil

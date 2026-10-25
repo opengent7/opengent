@@ -127,6 +127,7 @@ type teeWriter struct {
 	ring *LogRing
 }
 
+// Write 保留日志副本，并把底层 Writer 的写入结果原样返回。
 func (t teeWriter) Write(p []byte) (int, error) {
 	_, _ = t.ring.Write(p)
 	return t.w.Write(p)

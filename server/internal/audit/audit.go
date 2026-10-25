@@ -23,21 +23,25 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-// 主体类型，与 audit_logs.actor_type 的 CHECK 约束一致。
 const (
-	ActorUser           = "user"
+	// ActorUser 标识通过用户身份执行的操作。
+	ActorUser = "user"
+	// ActorServiceAccount 标识通过服务账号执行的操作。
 	ActorServiceAccount = "service_account"
-	ActorSystem         = "system"
+	// ActorSystem 标识没有用户身份的后台操作。
+	ActorSystem = "system"
 )
 
-// 结果。
 const (
+	// ResultSuccess 表示操作成功，通常与业务写入在同一事务中记录。
 	ResultSuccess = "success"
+	// ResultFailure 表示操作失败，供审计中间件判断是否需要补记。
 	ResultFailure = "failure"
 )
 
 // Writer 是写入审计记录所需的查询能力（sqlc.Queries 满足该接口）。
 type Writer interface {
+	// InsertAuditLog 在调用方的事务与租户作用域中追加审计记录。
 	InsertAuditLog(ctx context.Context, arg sqlc.InsertAuditLogParams) error
 }
 

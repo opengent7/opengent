@@ -26,6 +26,7 @@ import (
 
 // ModelGatewayOperationQueue 在业务事务中放入推进模型网关操作的任务（*lifecycle.Queue 满足）。
 type ModelGatewayOperationQueue interface {
+	// EnqueueModelGatewayOperation 将操作的推进任务与业务变更放入同一事务，避免提交后丢失任务。
 	EnqueueModelGatewayOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error
 }
 

@@ -71,21 +71,25 @@ func newQuotaFilesystem(fs billy.Filesystem, limit int64) *quotaFilesystem {
 	return &quotaFilesystem{Filesystem: fs, quota: &filesystemQuota{limit: limit, remaining: limit}}
 }
 
+// Create 将新建文件的写入计入整个仓库共享的字节配额。
 func (f *quotaFilesystem) Create(name string) (billy.File, error) {
 	file, err := f.Filesystem.Create(name)
 	return f.wrap(file, err)
 }
 
+// OpenFile 将打开文件的后续写入计入仓库配额，包含对已有文件的覆盖。
 func (f *quotaFilesystem) OpenFile(name string, flag int, perm os.FileMode) (billy.File, error) {
 	file, err := f.Filesystem.OpenFile(name, flag, perm)
 	return f.wrap(file, err)
 }
 
+// TempFile 让 Git 的临时文件与持久对象共用仓库写入配额。
 func (f *quotaFilesystem) TempFile(dir, prefix string) (billy.File, error) {
 	file, err := f.Filesystem.TempFile(dir, prefix)
 	return f.wrap(file, err)
 }
 
+// Chroot 保持子目录与原文件系统共享配额，防止通过切换根目录重置限制。
 func (f *quotaFilesystem) Chroot(path string) (billy.Filesystem, error) {
 	fs, err := f.Filesystem.Chroot(path)
 	if err != nil {
@@ -115,6 +119,7 @@ type quotaFile struct {
 	quota *filesystemQuota
 }
 
+// Write 在写入前检查剩余配额，并按底层实际写入的字节扣减。
 func (f *quotaFile) Write(p []byte) (int, error) {
 	f.quota.mu.Lock()
 	defer f.quota.mu.Unlock()

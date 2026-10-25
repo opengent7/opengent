@@ -24,11 +24,17 @@ import (
 
 // 标签与常量。
 const (
+	// LabelManagedBy 标识资源的管理者，用于缓存筛选和资源归属检查。
 	LabelManagedBy = "app.kubernetes.io/managed-by"
-	ManagedBy      = "opengent"
-	LabelInstance  = "opengent.io/instance-id"
-	LabelTenant    = "opengent.io/tenant-id"
-	LabelProject   = "opengent.io/project-id"
+	// ManagedBy 是 OpenGent 管理资源使用的标签值。
+	ManagedBy = "opengent"
+	// LabelInstance 把实例资源关联到平台实例 ID。
+	LabelInstance = "opengent.io/instance-id"
+	// LabelTenant 标识资源所属的租户。
+	LabelTenant = "opengent.io/tenant-id"
+	// LabelProject 标识资源所属的项目。
+	LabelProject = "opengent.io/project-id"
+	// LabelComponent 区分实例、镜像构建与集群组件。
 	LabelComponent = "app.kubernetes.io/component"
 
 	// SystemNamespace 是集群级组件（Operator、隧道、出站代理）所在的命名空间。
@@ -38,17 +44,22 @@ const (
 
 	// 出站代理 Pod 实际监听的端口（M2 N1）。实例经 Service opengent-egress 的 53 / 80 / 443 / 3128 访问，Service 映射到
 	// 这些非特权端口；NetworkPolicy 按目标 Pod 的端口匹配，因此放行的是这些端口。
-	EgressDNSPort     = 5353
-	EgressHTTPPort    = 8080
-	EgressHTTPSPort   = 8443
+	// EgressDNSPort 是出站代理 Pod 的 DNS 监听端口。
+	EgressDNSPort = 5353
+	// EgressHTTPPort 是出站代理 Pod 的 HTTP 透明入口端口。
+	EgressHTTPPort = 8080
+	// EgressHTTPSPort 是出站代理 Pod 的 HTTPS 透明入口端口。
+	EgressHTTPSPort = 8443
+	// EgressConnectPort 是出站代理 Pod 的显式 CONNECT 端口。
 	EgressConnectPort = 3128
 	// EgressService 是出站代理的 Service（位于 SystemNamespace），实例 Pod 的 DNS 指向它的 ClusterIP。
 	EgressService = "opengent-egress"
 	// EgressPolicyConfigMap 保存代理读取的策略文件（键 policy.json），由 Operator 写入。
 	EgressPolicyConfigMap = "opengent-egress-policy"
 
-	// ForwardPort 与 ControlPort 是 Runtime Agent 的转发端口与控制端口（mTLS）。
+	// ForwardPort 是 Runtime Agent 的 mTLS 转发端口。
 	ForwardPort = 7443
+	// ControlPort 是 Runtime Agent 的 mTLS 控制端口。
 	ControlPort = 7444
 
 	agentUID = 10001

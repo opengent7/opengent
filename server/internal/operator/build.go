@@ -192,8 +192,9 @@ func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild
 
 func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 	r := a.builds
+	secrets := []string{m.GetPushToken(), m.GetBaseAuth().GetToken(), m.GetRescanAuth().GetToken(), m.GetScan().GetDbAuth().GetToken()}
 	log := imagebuild.NewLogChunker(m.GetBuildId(), m.GetTenantId(), m.GetLogLimitBytes(),
-		[]string{m.GetPushToken(), m.GetBaseAuth().GetToken(), m.GetRescanAuth().GetToken(), m.GetScan().GetDbAuth().GetToken()},
+		secrets,
 		func(l *tunnelv1.ImageBuildLog) {
 			a.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildLog{ImageBuildLog: l}})
 		})
@@ -222,10 +223,12 @@ func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 			_, _ = fmt.Fprintf(log, "\n[opengent] %s: %s\n", f.Code, f.Message)
 		default:
 			st = &tunnelv1.ImageBuildStatus{Phase: domain.BuildFailed, ErrorCode: domain.BuildErrFailed, Message: "internal error on the build machine"}
-			a.logger.Warn("image build failed", "build_id", m.GetBuildId(), "error", err)
+			a.logger.Warn("image build failed", "build_id", m.GetBuildId(), "error", imagebuild.Redact(err.Error(), secrets...))
 		}
 	}
 	log.Close()
+	// 状态消息不经过日志分块器，上游错误中的凭据必须在此单独掩码。
+	st.Message = imagebuild.Redact(st.Message, secrets...)
 	st.BuildId, st.TenantId = m.GetBuildId(), m.GetTenantId()
 	a.sendBuildStatus(st)
 }
@@ -323,10 +326,18 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, log
 	wctx, cancel := context.WithTimeoutCause(ctx, timeout+35*time.Minute, errBuildTimeout)
 	defer cancel()
 	sctx, stopLogs := context.WithCancel(wctx)
-	defer stopLogs()
 	rescan := m.GetRescanImage() != ""
 	logsDone := make(chan *tunnelv1.ImageBuildStatus, 1)
-	go func() { logsDone <- r.streamLogs(sctx, m.GetBuildId(), nonce, rescan, log) }()
+	logsStopped := make(chan struct{})
+	go func() {
+		defer close(logsStopped)
+		logsDone <- r.streamLogs(sctx, m.GetBuildId(), nonce, rescan, log)
+	}()
+	defer func() {
+		stopLogs()
+		// 提前失败或取消也必须等待日志退出，否则最终日志关闭后仍可能写入。
+		<-logsStopped
+	}()
 
 	started := time.Now()
 	reported := domain.BuildPreparing
@@ -505,7 +516,8 @@ func (r *buildRunner) containerDone(ctx context.Context, buildID, container stri
 	return false
 }
 
-// waitStarted 等待容器启动（运行中或已结束）。Pod 结束而容器从未启动、Pod 消失或 ctx 结束时返回 false。
+// waitStarted 等待容器启动（运行中或已结束）。Pod 结束而容器从未启动或 ctx 结束时返回 false。
+// Pod 不存在时仍等待，因为构建调和器可能尚未创建它。
 func (r *buildRunner) waitStarted(ctx context.Context, buildID, container string) bool {
 	for {
 		pod, err := r.opts.Cluster.Pod(ctx, buildID)
@@ -779,7 +791,8 @@ func (a *Agent) sendBuildStatus(st *tunnelv1.ImageBuildStatus) {
 	a.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildStatus{ImageBuildStatus: st}})
 }
 
-// sendReliable 发送构建消息，隧道短暂中断时重试（最多约 30 秒）；仍未送达的结果由控制面按构建机失联处理。
+// sendReliable 发送构建消息，隧道短暂中断时最多尝试 10 次，每次限时 10 秒、默认间隔 3 秒；
+// 仍未送达的结果由控制面按构建机失联处理。
 func (a *Agent) sendReliable(msg *tunnelv1.AgentMessage) {
 	for attempt := range 10 {
 		a.mu.Lock()

@@ -13,10 +13,14 @@ import (
 
 // 品牌与安全策略的校验错误。
 var (
-	ErrInvalidDisplayName  = errors.New("display_name must be at most 100 characters")
+	// ErrInvalidDisplayName 表示用户显示名称超过字符数上限。
+	ErrInvalidDisplayName = errors.New("display_name must be at most 100 characters")
+	// ErrInvalidPrimaryColor 表示品牌主色不是六位十六进制颜色值。
 	ErrInvalidPrimaryColor = errors.New("primary_color must be #rrggbb")
-	ErrInvalidBrandImage   = errors.New("image must be PNG, JPEG or WebP and match content_type")
-	ErrBrandImageTooLarge  = errors.New("image must be at most 256 KiB")
+	// ErrInvalidBrandImage 表示品牌图片格式不受支持或与声明类型不一致。
+	ErrInvalidBrandImage = errors.New("image must be PNG, JPEG or WebP and match content_type")
+	// ErrBrandImageTooLarge 表示品牌图片超过上传大小限制。
+	ErrBrandImageTooLarge = errors.New("image must be at most 256 KiB")
 )
 
 // MaxBrandImageBytes 是品牌素材的大小上限。

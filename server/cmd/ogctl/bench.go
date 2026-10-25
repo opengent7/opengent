@@ -169,8 +169,11 @@ func (b *bencher) state() (string, error) {
 		return "", err
 	}
 	r := b.c.call(http.MethodGet, "/instances/"+b.id, nil, a)
-	if r.err != nil || r.status != http.StatusOK {
-		return "", fmt.Errorf("get instance: HTTP %d %v", r.status, r.err)
+	if r.err != nil {
+		return "", fmt.Errorf("get instance: %w", r.err)
+	}
+	if r.status != http.StatusOK {
+		return "", fmt.Errorf("get instance: HTTP %d", r.status)
 	}
 	return r.str("state"), nil
 }

@@ -15,8 +15,10 @@ import (
 // Agent 的种类（M6 A1，D-074）：builtin 是 T3 原生 Provider（Claude Code、Codex 等），acp 是经 T3 acpRegistry 驱动、
 // 以 source=local 启动的经审核 ACP Agent。
 const (
+	// AgentKindBuiltin 标记平台内置的 Agent。
 	AgentKindBuiltin = "builtin"
-	AgentKindACP     = "acp"
+	// AgentKindACP 标记通过 ACP 协议接入的 Agent。
+	AgentKindACP = "acp"
 )
 
 // ACPSpec 是 ACP 条目的启动与认证约定（agent_definitions.acp），由迁移预置，接口只读。
@@ -62,17 +64,28 @@ var BinaryPlatforms = []string{"linux-x64", "linux-arm64"}
 
 // 制品与租户启用规则错误。
 var (
-	ErrPackagesRequired          = errors.New("ACP agent versions must pin packages (npm with integrity, or binary with sha256)")
-	ErrPackagesNotAllowed        = errors.New("builtin agents are preinstalled in the runtime image; packages are not accepted")
-	ErrPackagesAmbiguous         = errors.New("packages must specify exactly one of npm or binary")
-	ErrInvalidNPMSpec            = errors.New("npm must be <package>@<version> matching the agent's package and this version")
-	ErrInvalidIntegrity          = errors.New("integrity must be the npm dist.integrity value, sha512-<base64>")
-	ErrInvalidBinaryPlatform     = errors.New("binary platform must be linux-x64 or linux-arm64")
-	ErrInvalidBinaryURL          = errors.New("binary url must be an absolute https URL")
-	ErrInvalidSHA256             = errors.New("sha256 must be 64 lowercase hex characters")
-	ErrInvalidBinaryCommand      = errors.New("command must be a relative path inside the archive")
+	// ErrPackagesRequired 表示 ACP Agent 版本缺少固定版本与校验摘要的包定义。
+	ErrPackagesRequired = errors.New("ACP agent versions must pin packages (npm with integrity, or binary with sha256)")
+	// ErrPackagesNotAllowed 表示内置 Agent 不接受 ACP 包定义。
+	ErrPackagesNotAllowed = errors.New("builtin agents are preinstalled in the runtime image; packages are not accepted")
+	// ErrPackagesAmbiguous 表示包定义未在 npm 与 binary 之间选择唯一来源。
+	ErrPackagesAmbiguous = errors.New("packages must specify exactly one of npm or binary")
+	// ErrInvalidNPMSpec 表示 npm 包名或版本与 Agent 版本定义不匹配。
+	ErrInvalidNPMSpec = errors.New("npm must be <package>@<version> matching the agent's package and this version")
+	// ErrInvalidIntegrity 表示 npm 完整性摘要不是有效的 SHA-512 SRI 值。
+	ErrInvalidIntegrity = errors.New("integrity must be the npm dist.integrity value, sha512-<base64>")
+	// ErrInvalidBinaryPlatform 表示二进制包的平台不受支持。
+	ErrInvalidBinaryPlatform = errors.New("binary platform must be linux-x64 or linux-arm64")
+	// ErrInvalidBinaryURL 表示二进制包地址不是绝对 HTTPS URL。
+	ErrInvalidBinaryURL = errors.New("binary url must be an absolute https URL")
+	// ErrInvalidSHA256 表示摘要不是 64 位小写十六进制 SHA-256。
+	ErrInvalidSHA256 = errors.New("sha256 must be 64 lowercase hex characters")
+	// ErrInvalidBinaryCommand 表示启动命令不是压缩包内的安全相对路径。
+	ErrInvalidBinaryCommand = errors.New("command must be a relative path inside the archive")
+	// ErrPinnedVersionNotPublished 表示只能固定已发布的 Agent 版本。
 	ErrPinnedVersionNotPublished = errors.New("only a published version can be pinned")
-	ErrACPEnabledByDefault       = errors.New("ACP agents are enabled per tenant and cannot be enabled by default")
+	// ErrACPEnabledByDefault 表示 ACP Agent 必须由租户逐项启用，不能全局默认启用。
+	ErrACPEnabledByDefault = errors.New("ACP agents are enabled per tenant and cannot be enabled by default")
 )
 
 var (

@@ -20,6 +20,7 @@ import (
 
 // ActivityReader 查询实例内的活跃度（*lifecycle.Controller 满足）。
 type ActivityReader interface {
+	// Activity 返回实例内的活跃信号；读取失败时调用方按仍在使用处理。
 	Activity(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Activity, error)
 }
 
@@ -69,6 +70,7 @@ const (
 
 // ScheduledWaker 在定时任务到期前唤醒休眠的实例（*InstanceService 满足）。
 type ScheduledWaker interface {
+	// WakeForSchedule 唤醒到期任务所属实例，并清除本次已处理的计划唤醒时间。
 	WakeForSchedule(ctx context.Context, tenantID, instanceID string) error
 }
 
