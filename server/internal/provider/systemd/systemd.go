@@ -64,24 +64,37 @@ type Options struct {
 
 // NetNS 创建、删除并进入命名网络命名空间（*netns 包的函数满足）。
 type NetNS interface {
+	// Create 创建命名空间，已存在时复用。
 	Create(name string) error
+	// Delete 删除命名空间的持久引用。
 	Delete(name string) error
+	// Do 在命名空间中执行回调，完成后恢复原命名空间。
 	Do(name string, fn func() error) error
+	// Path 返回可供 systemd 使用的命名空间路径。
 	Path(name string) string
 }
 
 // EgressEntries 是实例命名空间中的出站入口（*HostEgress 满足）。
 type EgressEntries interface {
+	// Start 为实例创建出站入口，已启动时保持原入口。
 	Start(instanceID, ns string, key netip.Addr) error
+	// Stop 关闭实例的监听套接字与已有出站连接。
 	Stop(instanceID string)
 }
 
 type realNetNS struct{}
 
-func (realNetNS) Create(name string) error              { return netns.Create(name) }
-func (realNetNS) Delete(name string) error              { return netns.Delete(name) }
+// Create 创建命名网络命名空间，已有时复用。
+func (realNetNS) Create(name string) error { return netns.Create(name) }
+
+// Delete 删除命名空间的持久引用。
+func (realNetNS) Delete(name string) error { return netns.Delete(name) }
+
+// Do 在指定网络命名空间中执行回调后恢复调用线程。
 func (realNetNS) Do(name string, fn func() error) error { return netns.Do(name, fn) }
-func (realNetNS) Path(name string) string               { return netns.Path(name) }
+
+// Path 返回供 systemd 单元使用的命名空间路径。
+func (realNetNS) Path(name string) string { return netns.Path(name) }
 
 // record 是一个实例的分配与规格（持久化在 DataDir/systemd-instances.json）。
 type record struct {
@@ -250,6 +263,11 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 	if err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(rootfs)
+	if err != nil {
+		return fmt.Errorf("open runtime rootfs: %w", err)
+	}
+	defer func() { _ = root.Close() }()
 	id := p.identity(r)
 	dir := p.instanceDir(spec.InstanceID)
 	home, ws := filepath.Join(dir, "home"), filepath.Join(dir, "workspace")
@@ -274,7 +292,8 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 		name  string
 		group bool
 	}{{"passwd", false}, {"group", true}} {
-		src, err := os.ReadFile(filepath.Join(rootfs, "etc", f.name)) //nolint:gosec // rootfs 由 Node Agent 自己展平
+		// 自定义镜像中的账户文件可能是符号链接，读取也必须受 rootfs 边界约束。
+		src, err := root.ReadFile(filepath.Join("etc", f.name))
 		if err != nil {
 			return fmt.Errorf("read %s from the runtime image: %w", f.name, err)
 		}
@@ -486,7 +505,7 @@ func (p *Provider) InstanceAddr(_ context.Context, instanceID, _ string) (netip.
 }
 
 // RestoreEgress 在 Node Agent 启动后为已有的实例重新创建命名空间与出站入口（入口随上一个进程退出而关闭；主机重启后
-// 命名空间也不存在）。单元正在运行而命名空间丢失时，下一次 Ensure 会重启它。
+// 命名空间也不存在）。此方法不重启单元；运行中的单元仍使用原来的网络命名空间。
 func (p *Provider) RestoreEgress() error {
 	p.mu.Lock()
 	recs := make(map[string]record, len(p.recs))

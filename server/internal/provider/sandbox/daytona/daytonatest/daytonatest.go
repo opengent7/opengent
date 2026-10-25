@@ -180,6 +180,7 @@ func fail(w http.ResponseWriter, code int, msg string) {
 
 var imageNameRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*:[A-Za-z0-9._-]+$`)
 
+// ServeHTTP 在互斥锁保护下模拟平台 API，并记录请求供测试断言。
 func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()

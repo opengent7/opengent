@@ -33,11 +33,17 @@ const (
 	LabelBuild = "opengent.io/build-id"
 
 	// 构建 Pod 的容器名。
+	// BuildContainerPrepare 是准备基础镜像和输入的受信容器名。
 	BuildContainerPrepare = "prepare"
-	BuildContainerBuild   = "build"
-	BuildContainerCheck   = "check"
-	BuildContainerSmoke   = "smoke"
-	BuildContainerScan    = "scan"
+	// BuildContainerBuild 是运行用户构建步骤的非受信容器名。
+	BuildContainerBuild = "build"
+	// BuildContainerCheck 是校验并规范化构建产物的受信容器名。
+	BuildContainerCheck = "check"
+	// BuildContainerSmoke 是运行产物冒烟检查的非受信容器名。
+	BuildContainerSmoke = "smoke"
+	// BuildContainerScan 是离线漏洞扫描容器名。
+	BuildContainerScan = "scan"
+	// BuildContainerPublish 是发布结果的受信主容器名。
 	BuildContainerPublish = "publish"
 
 	// buildUID 是 rootless BuildKit 镜像中的用户（uid 1000）；受信步骤以同一用户运行，三者都能读写工作卷。

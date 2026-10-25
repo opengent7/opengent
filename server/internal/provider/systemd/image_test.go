@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -121,5 +122,36 @@ func TestEnsureMountPoints(t *testing.T) {
 	}
 	if fi, err := os.Stat(filepath.Join(root, "etc", "hosts")); err != nil || !fi.Mode().IsRegular() {
 		t.Errorf("hosts mount point: %v", err)
+	}
+}
+
+func TestEnsureMountPointsRefusesParentSymlinkEscape(t *testing.T) {
+	for _, link := range []string{"home", "etc"} {
+		for _, relative := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/relative=%t", link, relative), func(t *testing.T) {
+				parent := t.TempDir()
+				root := filepath.Join(parent, "rootfs")
+				outside := filepath.Join(parent, "outside")
+				for _, dir := range []string{root, outside} {
+					if err := os.Mkdir(dir, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				target := outside
+				if relative {
+					target = "../outside"
+				}
+				if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+					t.Fatal(err)
+				}
+				if err := ensureMountPoints(root); err == nil {
+					t.Fatal("mount points must not follow parent symlinks outside rootfs")
+				}
+				entries, err := os.ReadDir(outside)
+				if err != nil || len(entries) != 0 {
+					t.Fatalf("outside rootfs was modified: %v, %v", entries, err)
+				}
+			})
+		}
 	}
 }

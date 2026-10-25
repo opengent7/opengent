@@ -65,6 +65,9 @@ func ProbeDetail(ctx context.Context, kind, host string, port int, sni string) (
 			return false, err.Error(), nil
 		}
 		defer func() { _ = c.Close() }()
+		// DialContext 只控制建连；取消探测时也必须打断已建立连接上的读写。
+		stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+		defer stop()
 		deadline, _ := ctx.Deadline()
 		_ = c.SetDeadline(deadline)
 		if _, err := fmt.Fprintf(c, "GET / HTTP/1.0\r\nHost: %s\r\n\r\n", host); err != nil {
@@ -117,6 +120,8 @@ func probeDNS(ctx context.Context, addr string) (bool, string, error) {
 		return false, err.Error(), nil
 	}
 	defer func() { _ = c.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
 	deadline, _ := ctx.Deadline()
 	_ = c.SetDeadline(deadline)
 	if _, err := c.Write(q); err != nil {

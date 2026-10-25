@@ -74,6 +74,59 @@ func TestParseCredential(t *testing.T) {
 	}
 }
 
+func TestParseCredentialDoesNotExposeSecrets(t *testing.T) {
+	const secret = "private-test-credential"
+	for _, tc := range []struct {
+		name       string
+		credential Credential
+	}{
+		{
+			name: "duplicate kubeconfig users",
+			credential: Credential{
+				Kind: CredentialKubeconfig,
+				Kubeconfig: kubeconfig("https://k8s.example.com", "insecure-skip-tls-verify: true", "token: "+secret) +
+					"- name: u\n  user:\n    token: another-token\n",
+			},
+		},
+		{
+			name: "invalid proxy with password",
+			credential: Credential{
+				Kind: CredentialKubeconfig,
+				Kubeconfig: kubeconfig(
+					"https://k8s.example.com",
+					"proxy-url: 'invalid://user:"+secret+"@proxy.example.com'",
+					"token: t",
+				),
+			},
+		},
+		{
+			name: "api server with password",
+			credential: Credential{
+				Kind: CredentialToken, APIServer: "https://user:" + secret + "@k8s.example.com", Token: "t", CAPEM: "x",
+			},
+		},
+		{
+			name: "kubeconfig api server with password",
+			credential: Credential{
+				Kind: CredentialKubeconfig,
+				Kubeconfig: kubeconfig(
+					"https://user:"+secret+"@k8s.example.com", "insecure-skip-tls-verify: true", "token: t",
+				),
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := Parse(tc.credential, true)
+			if !errors.Is(err, ErrInvalidCredential) || parsed != nil {
+				t.Fatal("credential should be rejected without returning displayable data")
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatal("credential is present in the returned error")
+			}
+		})
+	}
+}
+
 func TestRBACManifestGrantsEveryRequiredPermission(t *testing.T) {
 	granted := map[Permission]bool{}
 	for _, doc := range strings.Split(RBACManifest(), "\n---\n") {

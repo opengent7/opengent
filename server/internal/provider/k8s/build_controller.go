@@ -40,6 +40,7 @@ type buildAccess struct {
 	group, resource, subresource, verb string
 }
 
+// String 返回构建权限检查中的操作与资源描述。
 func (a buildAccess) String() string {
 	r := a.resource
 	if a.subresource != "" {

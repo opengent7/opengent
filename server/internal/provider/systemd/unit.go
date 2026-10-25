@@ -5,7 +5,6 @@
 package systemd
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"sort"
@@ -153,14 +152,14 @@ func RenderEnv(env map[string]string, id Identity) (string, error) {
 	return b.String(), nil
 }
 
-// RewriteAccounts 把 rootfs 中 agent / og-runtime 的 UID 与 GID 改为实例的主机身份（passwd 与 group 格式相同的前四列
-// 中，UID 在第 3 列、GID 在第 3 / 4 列）。
+// RewriteAccounts 把 rootfs 中 agent / og-runtime 的 UID 与 GID 改为实例的主机身份：passwd 的第 3 / 4 列
+// 分别为 UID / GID，group 的第 3 列为 GID。
 func RewriteAccounts(content []byte, group bool, id Identity) []byte {
 	ids := map[string]int{"agent": id.AgentUID, "og-runtime": id.RuntimeUID}
 	var out bytes.Buffer
-	sc := bufio.NewScanner(bytes.NewReader(content))
-	for sc.Scan() {
-		line := sc.Text()
+	// 账户文件已完整读入内存；直接遍历行，避免大型 group 成员列表触发 Scanner 的长度上限而静默截断。
+	for raw := range bytes.Lines(content) {
+		line := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
 		f := strings.Split(line, ":")
 		if v, ok := ids[f[0]]; ok && len(f) >= 3 {
 			f[2] = strconv.Itoa(v)

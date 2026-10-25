@@ -164,6 +164,7 @@ type APIError struct {
 	Kind    string
 }
 
+// Error 返回状态码和平台说明，并标明认证失败或限流原因。
 func (e *APIError) Error() string {
 	msg := strings.TrimSpace(e.Kind + ": " + e.Message)
 	switch e.Status {
@@ -255,7 +256,10 @@ func (d *Driver) call(ctx context.Context, apiKey, method, u string, body, out a
 		return fmt.Errorf("daytona: %s %s: %w", method, req.URL.Path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return fmt.Errorf("daytona: read response body: %w", err)
+	}
 	if resp.StatusCode >= 300 {
 		// 错误信息中回显的 API Key 被替换掉（AGENTS.md §3.6）。
 		e := parseAPIError(resp.StatusCode, raw)
@@ -498,7 +502,11 @@ func (d *Driver) create(ctx context.Context, t sandbox.Target, r provider.Ensure
 			return nil, sandbox.ImagePrepareError(err)
 		}
 	}
-	snap, err := d.snapshot(ctx, t, r.Image, r.Resources)
+	secrets := []string{}
+	if r.RegistryAuth != nil {
+		secrets = append(secrets, r.RegistryAuth.Password, r.RegistryAuth.Token)
+	}
+	snap, err := d.snapshot(ctx, t, r.Image, r.Resources, secrets...)
 	if err != nil {
 		return nil, sandbox.ImagePrepareError(err)
 	}
@@ -1004,7 +1012,7 @@ func exceedsLimits(res provider.Resources) bool {
 
 // snapshot 返回可用的 snapshot 名：已激活时直接使用；停用时激活；构建中时等待；没有或上一次失败时（删除失败的那份后）创建。
 // 规格超出 Daytona 单沙箱上限时不创建。
-func (d *Driver) snapshot(ctx context.Context, t sandbox.Target, image string, res provider.Resources) (string, error) {
+func (d *Driver) snapshot(ctx context.Context, t sandbox.Target, image string, res provider.Resources, secrets ...string) (string, error) {
 	if exceedsLimits(res) {
 		return "", errors.New("daytona: the instance class exceeds Daytona's per-sandbox limits (4 vCPU / 8 GiB / 10 GiB)")
 	}
@@ -1023,7 +1031,7 @@ func (d *Driver) snapshot(ctx context.Context, t sandbox.Target, image string, r
 			return name, nil
 		case "error", "build_failed":
 			if err := d.removeSnapshot(ctx, t, s); err != nil {
-				return "", d.recordFailure(ctx, t, rec, err)
+				return "", d.recordFailure(ctx, t, rec, err, secrets...)
 			}
 			s = nil
 		case "removing":
@@ -1033,7 +1041,7 @@ func (d *Driver) snapshot(ctx context.Context, t sandbox.Target, image string, r
 			s = nil
 		case "inactive":
 			if err := d.activate(ctx, t, s); err != nil {
-				return "", d.recordFailure(ctx, t, rec, err)
+				return "", d.recordFailure(ctx, t, rec, err, secrets...)
 			}
 		}
 	}
@@ -1045,12 +1053,12 @@ func (d *Driver) snapshot(ctx context.Context, t sandbox.Target, image string, r
 			body["regionId"] = region
 		}
 		if err := d.do(ctx, t, http.MethodPost, "/snapshots", body, nil); err != nil && !statusIs(err, http.StatusConflict) {
-			return "", d.recordFailure(ctx, t, rec, err)
+			return "", d.recordFailure(ctx, t, rec, err, secrets...)
 		}
 		rec.Status = "building"
 		d.record(ctx, t, rec)
 	}
-	return name, d.waitSnapshot(ctx, t, rec)
+	return name, d.waitSnapshot(ctx, t, rec, secrets...)
 }
 
 func (d *Driver) getSnapshot(ctx context.Context, t sandbox.Target, name string) (*snapshotInfo, error) {
@@ -1095,7 +1103,7 @@ func (d *Driver) waitSnapshotGone(ctx context.Context, t sandbox.Target, name st
 }
 
 // waitSnapshot 轮询直到 snapshot 激活或失败。
-func (d *Driver) waitSnapshot(ctx context.Context, t sandbox.Target, rec sandbox.Template) error {
+func (d *Driver) waitSnapshot(ctx context.Context, t sandbox.Target, rec sandbox.Template, secrets ...string) error {
 	for {
 		s, err := d.getSnapshot(ctx, t, rec.Name)
 		if err != nil {
@@ -1110,10 +1118,10 @@ func (d *Driver) waitSnapshot(ctx context.Context, t sandbox.Target, rec sandbox
 			d.record(ctx, t, rec)
 			return nil
 		case "error", "build_failed":
-			return d.recordFailure(ctx, t, rec, fmt.Errorf("daytona: snapshot %s is %s: %s", rec.Name, s.State, cmpOr(s.ErrorReason, "no reason given")))
+			return d.recordFailure(ctx, t, rec, fmt.Errorf("daytona: snapshot %s is %s: %s", rec.Name, s.State, cmpOr(s.ErrorReason, "no reason given")), secrets...)
 		case "inactive":
 			if err := d.activate(ctx, t, s); err != nil {
-				return d.recordFailure(ctx, t, rec, err)
+				return d.recordFailure(ctx, t, rec, err, secrets...)
 			}
 		}
 		select {
@@ -1126,11 +1134,14 @@ func (d *Driver) waitSnapshot(ctx context.Context, t sandbox.Target, rec sandbox
 
 func (d *Driver) record(ctx context.Context, t sandbox.Target, rec sandbox.Template) {
 	if d.Templates != nil {
+		// 记录仅用于展示；平台构建结果仍是事实来源，记录失败不应改变构建结果。
 		_ = d.Templates.RecordSandboxTemplate(ctx, t, rec)
 	}
 }
 
-func (d *Driver) recordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error) error {
+func (d *Driver) recordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error, secrets ...string) error {
+	// 此记录先于 Router 的错误脱敏写入数据库，必须在这里清除平台回显的凭据。
+	err = sandbox.RedactError(err, append([]string{t.APIKey}, secrets...)...)
 	rec.Status, rec.Error = "failed", err.Error()
 	d.record(ctx, t, rec)
 	return err

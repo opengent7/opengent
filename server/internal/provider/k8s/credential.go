@@ -36,12 +36,15 @@ var buildCRDManifest string
 
 // 凭据形式。
 const (
+	// CredentialKubeconfig 表示通过 kubeconfig 提供集群凭据。
 	CredentialKubeconfig = "kubeconfig"
-	CredentialToken      = "token"
+	// CredentialToken 表示分别提供 API Server、CA 与 ServiceAccount Token。
+	CredentialToken = "token"
 )
 
 // 凭据错误。
 var (
+	// ErrInvalidCredential 表示集群凭据格式不合法或使用了不支持的认证方式。
 	ErrInvalidCredential = errors.New("invalid kubernetes credential")
 	// ErrInsecureCredential 表示凭据要求跳过 TLS 校验：只在平台以开发模式运行时允许。
 	ErrInsecureCredential = errors.New("skipping TLS verification is only allowed in development mode")
@@ -73,7 +76,8 @@ func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 	case CredentialKubeconfig:
 		raw, err := clientcmd.Load([]byte(c.Kubeconfig))
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidCredential, err)
+			// 解码错误可能包含整段用户配置（例如重复用户列表），不能带出其中的令牌。
+			return nil, fmt.Errorf("%w: cannot decode kubeconfig", ErrInvalidCredential)
 		}
 		ctxName := raw.CurrentContext
 		kctx, ok := raw.Contexts[ctxName]
@@ -93,7 +97,8 @@ func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 		}
 		cfg, err = clientcmd.NewNonInteractiveClientConfig(*raw, ctxName, &clientcmd.ConfigOverrides{}, nil).ClientConfig()
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidCredential, err)
+			// client-go 校验错误可能回显带密码的代理 URL，只暴露稳定的错误类别。
+			return nil, fmt.Errorf("%w: cannot build client configuration from kubeconfig", ErrInvalidCredential)
 		}
 	case CredentialToken:
 		if c.APIServer == "" || c.Token == "" || (c.CAPEM == "" && !c.Insecure) {
@@ -112,6 +117,10 @@ func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 	u, err := url.Parse(cfg.Host)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, fmt.Errorf("%w: the API server must be an https:// address", ErrInvalidCredential)
+	}
+	// API Server 地址会作为非敏感元数据返回并写入审计；认证只能来自单独保存的 Token。
+	if u.User != nil {
+		return nil, fmt.Errorf("%w: the API server address must not contain user information", ErrInvalidCredential)
 	}
 	// 红线（AGENTS.md §3.6）：API Server 不能是云元数据、链路本地等地址；连接时再按解析出的地址检查（DNS 重绑定）。私有地址
 	// 照常允许（自建集群）。
@@ -139,6 +148,7 @@ type Permission struct {
 	Namespace string `json:"namespace,omitempty"`
 }
 
+// String 返回权限检查结果中的操作、资源与命名空间描述。
 func (p Permission) String() string {
 	res := p.Resource
 	if p.Group != "" {
@@ -243,7 +253,9 @@ var egressNamespaceRules = []rule{
 
 // 集群内组件的 ServiceAccount。
 const (
+	// TunnelServiceAccount 是模式 B 隧道组件使用的 ServiceAccount 名称。
 	TunnelServiceAccount = "opengent-tunnel"
+	// EgressServiceAccount 是出站代理使用的 ServiceAccount 名称。
 	EgressServiceAccount = "opengent-egress"
 )
 
