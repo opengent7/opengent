@@ -24,7 +24,7 @@ const (
 type walkState struct {
 	entries  int
 	unpacked int64
-	// files 是普通文件与是否可执行；links 是符号链接与解析后的目标（相对制品根目录）。
+	// files 是普通文件与是否可执行；links 是符号链接与其原始目标（Linkname）。
 	files    map[string]bool
 	links    map[string]string
 	manifest []byte
@@ -110,7 +110,7 @@ func walk(r io.Reader, fn func(kind entryKind, name string, h *tar.Header, body 
 			if path.IsAbs(h.Linkname) || !RelativeInside(target) {
 				return nil, fmt.Errorf("link %q escapes the package directory", name)
 			}
-			st.links[name] = target
+			st.links[name] = h.Linkname
 			if fn != nil {
 				if err := fn(kindSymlink, name, h, nil); err != nil {
 					return nil, err
@@ -138,7 +138,10 @@ func (st *walkState) finish() (Manifest, error) {
 	if !exec {
 		return m, fmt.Errorf("entry %s is not executable", m.Entry)
 	}
-	if target, ok := st.links[EntryLink]; ok && target != m.Entry {
+	if err := checkTree(st.files, st.links); err != nil {
+		return m, err
+	}
+	if target, ok := st.links[EntryLink]; ok && path.Clean(target) != m.Entry {
 		return m, fmt.Errorf("%s does not point to the entry", EntryLink)
 	}
 	if _, ok := st.files[EntryLink]; ok {
@@ -216,4 +219,82 @@ func Extract(r io.Reader, dir string) (Manifest, error) {
 		}
 	}
 	return m, nil
+}
+
+// maxLinkHops 是解析一个路径时最多经过的符号链接数（与 Linux 的 40 一致），超过视为循环。
+const maxLinkHops = 40
+
+// checkTree 检查链接与条目路径：
+//   - 按内核的方式（逐段解析，经过的目录本身也可能是链接）解析每个符号链接，越出制品目录或成环时报错。只按字面检查每个
+//     链接不够：x/y/s -> ../../x 与 x/y/t -> s/../.. 字面上都在制品内，但 t 经过 s 后越出制品目录。
+//   - 文件与链接的上级目录不能是链接：否则条目实际写到别处（与清单、入口按名字做的检查不一致）。
+//
+// files 与 links 的键是相对制品根目录的路径；links 的值是链接的原始目标。
+func checkTree(files map[string]bool, links map[string]string) error {
+	if len(links) == 0 {
+		return nil
+	}
+	for name := range links {
+		if err := resolveInside(links, name); err != nil {
+			return fmt.Errorf("link %q: %w", name, err)
+		}
+		if err := parentNotLink(links, name); err != nil {
+			return err
+		}
+	}
+	for name := range files {
+		if err := parentNotLink(links, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parentNotLink(links map[string]string, name string) error {
+	for i := strings.IndexByte(name, '/'); i >= 0; {
+		if _, ok := links[name[:i]]; ok {
+			return fmt.Errorf("entry %q is inside the link %q", name, name[:i])
+		}
+		j := strings.IndexByte(name[i+1:], '/')
+		if j < 0 {
+			break
+		}
+		i += 1 + j
+	}
+	return nil
+}
+
+// resolveInside 解析 p（相对制品根目录），经过的符号链接按 links 展开；越出根目录或经过的链接过多时报错。
+func resolveInside(links map[string]string, p string) error {
+	rest := strings.Split(p, "/")
+	var cur []string
+	hops := 0
+	for len(rest) > 0 {
+		c := rest[0]
+		rest = rest[1:]
+		switch c {
+		case "", ".":
+			continue
+		case "..":
+			if len(cur) == 0 {
+				return errors.New("escapes the package directory")
+			}
+			cur = cur[:len(cur)-1]
+			continue
+		}
+		cur = append(cur, c)
+		target, ok := links[strings.Join(cur, "/")]
+		if !ok {
+			continue
+		}
+		if hops++; hops > maxLinkHops {
+			return errors.New("too many levels of links")
+		}
+		if path.IsAbs(target) {
+			return errors.New("escapes the package directory")
+		}
+		cur = cur[:len(cur)-1]
+		rest = append(strings.Split(target, "/"), rest...)
+	}
+	return nil
 }

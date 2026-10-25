@@ -268,6 +268,21 @@ func TestBuildFailures(t *testing.T) {
 			t.Fatalf("want integrity error, got %v", err)
 		}
 	})
+	t.Run("escaping link chain", func(t *testing.T) {
+		r.add(t, "chain", "1.0.0", map[string]any{"bin": "cli.js"}, []tarEntry{
+			{name: "package/cli.js", body: "x", mode: 0o755},
+			// 两个链接按字面都在包目录内：s 指向 node_modules/chain/e，t 指向 node_modules/chain/d1；
+			// 但 t 实际经过 s（浅三层），再上四层就越出制品目录。
+			{name: "package/e/f", body: "x"},
+			{name: "package/d1/d2/d3/d4/s", typ: tar.TypeSymlink, link: "../../../../e"},
+			{name: "package/d1/d2/d3/d4/t", typ: tar.TypeSymlink, link: "s/../../../.."},
+		})
+		q := BuildRequest{Agent: "chain", Version: "1.0.0", Platform: "linux-x64", Package: "chain", Executable: "chain"}
+		_, err := b.Build(context.Background(), q, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "escapes") {
+			t.Fatalf("want escaping link error, got %v", err)
+		}
+	})
 	t.Run("version conflict", func(t *testing.T) {
 		r.add(t, "conflict", "1.0.0", map[string]any{
 			"bin": "cli.js", "dependencies": map[string]string{"helper": "2.0.0", "other": "1.0.0"},
@@ -292,15 +307,20 @@ func TestInspectRejects(t *testing.T) {
 		t.Fatalf("good archive: %+v %v", m, err)
 	}
 	cases := map[string][]tarEntry{
-		"no manifest":       {{name: "bin/cursor-agent", body: "x", mode: 0o755}},
-		"missing entry":     {{name: ManifestName, body: manifestJSON("bin/cursor-agent")}},
-		"not executable":    {{name: ManifestName, body: manifestJSON("bin/a")}, {name: "bin/a", body: "x"}},
-		"dot dot":           append([]tarEntry{{name: "../evil", body: "x"}}, good...),
-		"absolute":          append([]tarEntry{{name: "/etc/evil", body: "x"}}, good...),
-		"hard link":         append([]tarEntry{{name: "h", typ: tar.TypeLink, link: "bin/cursor-agent"}}, good...),
-		"device":            append([]tarEntry{{name: "d", typ: tar.TypeChar}}, good...),
-		"absolute link":     append([]tarEntry{{name: "l", typ: tar.TypeSymlink, link: "/etc/passwd"}}, good...),
-		"escaping link":     append([]tarEntry{{name: "a/l", typ: tar.TypeSymlink, link: "../../x"}}, good...),
+		"no manifest":    {{name: "bin/cursor-agent", body: "x", mode: 0o755}},
+		"missing entry":  {{name: ManifestName, body: manifestJSON("bin/cursor-agent")}},
+		"not executable": {{name: ManifestName, body: manifestJSON("bin/a")}, {name: "bin/a", body: "x"}},
+		"dot dot":        append([]tarEntry{{name: "../evil", body: "x"}}, good...),
+		"absolute":       append([]tarEntry{{name: "/etc/evil", body: "x"}}, good...),
+		"hard link":      append([]tarEntry{{name: "h", typ: tar.TypeLink, link: "bin/cursor-agent"}}, good...),
+		"device":         append([]tarEntry{{name: "d", typ: tar.TypeChar}}, good...),
+		"absolute link":  append([]tarEntry{{name: "l", typ: tar.TypeSymlink, link: "/etc/passwd"}}, good...),
+		"escaping link":  append([]tarEntry{{name: "a/l", typ: tar.TypeSymlink, link: "../../x"}}, good...),
+		// 每个链接按字面都在制品内，但 t 经过链接 s（实际指向 x）后的 ../.. 越出制品目录。
+		"escaping link chain": append([]tarEntry{
+			{name: "x/y/s", typ: tar.TypeSymlink, link: "../../x"}, {name: "x/y/t", typ: tar.TypeSymlink, link: "s/../.."},
+		}, good...),
+		"link loop":         append([]tarEntry{{name: "p", typ: tar.TypeSymlink, link: "q"}, {name: "q", typ: tar.TypeSymlink, link: "p"}}, good...),
 		"duplicate":         append([]tarEntry{{name: "bin/cursor-agent", body: "y", mode: 0o755}}, good...),
 		"entry link target": append([]tarEntry{{name: EntryLink, typ: tar.TypeSymlink, link: "other"}}, good...),
 		"bad manifest":      {{name: ManifestName, body: `{"format":2}`}},

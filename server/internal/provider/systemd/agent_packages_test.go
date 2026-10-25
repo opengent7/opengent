@@ -75,3 +75,32 @@ func TestAgentPackageBinds(t *testing.T) {
 		t.Fatalf("in use after removal: %v", inUse)
 	}
 }
+
+// TestAgentPackageBindsStayInRootfs 检查挂载点只在 rootfs 内创建：镜像中的 /opt 是指向宿主机目录的绝对符号链接时，Node Agent
+// （root）不能沿链接在宿主机上创建目录；该制品不挂载，实例使用镜像中的 CLI。
+func TestAgentPackageBindsStayInRootfs(t *testing.T) {
+	base := t.TempDir()
+	rootfs := filepath.Join(base, "rootfs")
+	outside := filepath.Join(base, "host-etc")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(rootfs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(rootfs, "opt")); err != nil {
+		t.Fatal(err)
+	}
+	p := &Provider{o: Options{AgentPackageDir: filepath.Join(base, "cache")}}
+	sha := strings.Repeat("cd", 32)
+	binds, err := p.agentPackageBinds(rootfs, []docker.AgentPackageMount{{Agent: "claude-code", Version: "2.1.300", SHA256: sha}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(binds) != 0 {
+		t.Fatalf("package mounted through an escaping link: %+v", binds)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "opengent")); !os.IsNotExist(err) {
+		t.Fatalf("mount point created outside the rootfs: %v", err)
+	}
+}
