@@ -273,8 +273,9 @@ func revokeToken(ctx context.Context, c *connector.ManagementClient, t modelgate
 }
 
 // revokeRenamed handles a recorded token not found under its name: POST /api/token/:id/key answers 200
-// success:false when the PAT's user has no token with that ID (revoked), else its key, which must hash to the
-// recorded one before the token is deleted.
+// success:false with GORM's "record not found" when the PAT's user has no token with that ID (revoked; any other
+// failure, e.g. a database error, also comes as 200 success:false and is upstream_http), else its key, which must
+// hash to the recorded one before the token is deleted.
 func revokeRenamed(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, ref modelgateway.BackendTokenRef) error {
 	if _, err := strconv.ParseInt(ref.ExternalID, 10, 64); err != nil {
 		return modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
@@ -284,7 +285,8 @@ func revokeRenamed(ctx context.Context, c *connector.ManagementClient, t modelga
 		return err
 	}
 	var env struct {
-		Success *bool `json:"success"`
+		Success *bool  `json:"success"`
+		Message string `json:"message"`
 		Data    *struct {
 			Key string `json:"key"`
 		} `json:"data"`
@@ -292,8 +294,10 @@ func revokeRenamed(ctx context.Context, c *connector.ManagementClient, t modelga
 	switch {
 	case json.Unmarshal(res.Body, &env) != nil || env.Success == nil:
 		return modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
-	case !*env.Success:
+	case !*env.Success && strings.Contains(strings.ToLower(env.Message), "record not found"):
 		return nil
+	case !*env.Success:
+		return modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
 	case env.Data == nil || env.Data.Key == "":
 		return modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
 	case ref.KeyHash == "" || modelgateway.ManagedKeyHash(t.KeySalt, rawKey(env.Data.Key)) != ref.KeyHash:

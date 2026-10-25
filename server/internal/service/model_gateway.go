@@ -620,6 +620,15 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		if err := checkGatewayPlugin(ctx, q, tenantID, cur.PluginKey, s.failedPlugins); err != nil {
 			return err
 		}
+		// the inference key is not changed under a key rotation (which reads it, revokes keys by it and replaces
+		// it); RotateInferenceKey creates its operation under the same row lock
+		if in.InferenceAPIKey != nil {
+			if _, err := q.GetActiveModelGatewayOperation(ctx, sqlc.GetActiveModelGatewayOperationParams{TenantID: tenantID, ProviderID: id}); err == nil {
+				return errs.New(errs.CodeOperationPending, "a key rotation of this connection is in progress")
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		removeManagement := in.ManagementBaseURL != nil && *in.ManagementBaseURL == "" && in.ManagementAPIKey == nil
 		spec := domain.GatewayProviderSpec{
 			PluginKey: cur.PluginKey, Name: cur.Name, Conversion: cur.Conversion, UpstreamProvider: cur.UpstreamProvider, UpstreamBaseURL: cur.UpstreamBaseUrl,

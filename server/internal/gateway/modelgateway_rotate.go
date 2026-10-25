@@ -40,6 +40,18 @@ func (r ManagedRef) backend() modelgateway.BackendTokenRef {
 	return modelgateway.BackendTokenRef{ExternalID: r.ExternalID, KeyHash: r.KeyHash, Name: r.Name}
 }
 
+// holds reports whether the ref is the backend object cur: the same key digest, or (a ref recorded before its key
+// was known, e.g. a New API token whose reveal failed) the same backend object ID.
+func (r ManagedRef) holds(cur modelgateway.BackendTokenRef) bool {
+	switch {
+	case cur.KeyHash != "" && r.KeyHash == cur.KeyHash:
+		return true
+	case r.KeyHash == "" && cur.ExternalID != "" && r.ExternalID == cur.ExternalID:
+		return true
+	}
+	return false
+}
+
 // KeyRotationState 是轮换开始时连接的推理密钥版本与已登记的托管对象。
 type KeyRotationState struct {
 	SecretID      string
@@ -167,11 +179,11 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 			}
 		}
 	}
-	if current.ID == "" && cur.KeyHash != "" {
+	if current.ID == "" {
 		// a key an earlier rotation left to clean up, put back in use since: it is the connection's key again
 		for _, r := range slices.Backward(state.Refs) {
-			if r.KeyHash == cur.KeyHash && r.Status != domain.ManagedRefActive {
-				r.Status = domain.ManagedRefActive
+			if r.Status != domain.ManagedRefActive && r.holds(cur) {
+				r.Status, r.KeyHash = domain.ManagedRefActive, cur.KeyHash
 				if r.ExternalID == "" {
 					r.ExternalID = cur.ExternalID
 				}
@@ -196,7 +208,7 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 		if r.ID == current.ID || (r.Status != domain.ManagedRefCreating && r.Status != domain.ManagedRefCleanupPending && r.Status != domain.ManagedRefRevoking) {
 			continue
 		}
-		if cur.KeyHash != "" && r.KeyHash == cur.KeyHash {
+		if r.holds(cur) {
 			continue
 		}
 		if r.KeyHash == "" && r.ExternalID == "" && r.Name == "" {

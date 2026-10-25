@@ -157,9 +157,13 @@ func TestTokenIssue(t *testing.T) {
 	if !slices.Equal(names, []string{"7/og-conn", "42/opengent-mgw_napi-2"}) {
 		t.Fatalf("tokens left %v", names)
 	}
-	// renamed on the backend with the recorded key: deleted by ID
+	// renamed on the backend with the recorded key: deleted by ID (a failed read by ID is not taken as gone)
 	id2, _ := strconv.Atoi(ref.ExternalID)
 	fake.RenameToken(id2, "renamed-by-admin")
+	fake.FailTokenOp("reveal", http.StatusOK)
+	if err := conn.RevokeToken(ctx, target("nap_FULL"), ref); modelgateway.Classify(err) != modelgateway.ErrorUpstreamHTTP || deletes() != d {
+		t.Fatalf("failed read by ID: %v", err)
+	}
 	if err := conn.RevokeToken(ctx, target("nap_FULL"), ref); err != nil || deletes() != d+1 {
 		t.Fatalf("renamed token with the recorded key: %v", err)
 	}

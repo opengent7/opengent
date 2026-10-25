@@ -296,6 +296,19 @@ func TestManagementRotate(t *testing.T) {
 	if !slices.Equal(names, []string{"opengent-mgw_napi-2/default"}) {
 		t.Fatalf("tokens %v", names)
 	}
+	// the current token recorded by ID only (its key never revealed) and left for cleanup: it is the current key,
+	// not cleaned up before its successor is stored
+	store.mu.Lock()
+	for i, r := range store.refs["mgw_napi"] {
+		if r.Status == domain.ManagedRefActive {
+			store.refs["mgw_napi"][i].KeyHash, store.refs["mgw_napi"][i].Status = "", domain.ManagedRefCleanupPending
+		}
+	}
+	store.mu.Unlock()
+	refs = len(store.statuses("mgw_napi"))
+	if res := rotate("mgw_napi", false); !res.OK || res.Rotation.Cleaned != 0 || len(store.statuses("mgw_napi")) != refs+1 || len(napi.TokenRecords()) != 1 {
+		t.Fatalf("token recorded by ID %+v statuses %v", res, store.statuses("mgw_napi"))
+	}
 	// without api_key:reveal: the new token is created, the reveal refused, the token removed; the old key stays
 	store.keys["mgw_napi_noreveal"] = store.key("mgw_napi")
 	res = rotate("mgw_napi_noreveal", false)
