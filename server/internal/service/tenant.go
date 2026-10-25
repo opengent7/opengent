@@ -15,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -634,7 +635,12 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
+// invalidArgument 把字段的校验错误映射为 INVALID_ARGUMENT；地址指向红线目标（egress.ErrForbiddenDestination：云元数据、
+// 链路本地等）时为 ADDRESS_NOT_ALLOWED，同样带字段。
 func invalidArgument(field string, err error) error {
+	if errors.Is(err, egress.ErrForbiddenDestination) {
+		return errs.Wrap(errs.CodeAddressNotAllowed, err.Error(), err).WithDetails(map[string]any{"field": field})
+	}
 	return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": field})
 }
 

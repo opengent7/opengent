@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -158,6 +159,9 @@ type CredentialProxy struct {
 	Providers ModelProviderProbeResolver
 }
 
+// forbiddenProviderAddress 是供应商地址为红线目标时写给实例的错误（不含地址本身）。
+const forbiddenProviderAddress = "model provider address is not allowed: cloud metadata and link-local destinations are blocked; ask a tenant admin to change the provider's base URL"
+
 // 代换端点剥离的认证头：实例发来的只是占位凭据。
 var placeholderHeaders = []string{"Authorization", "X-Api-Key", "Api-Key", "Proxy-Authorization"}
 
@@ -225,6 +229,14 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.record(http.StatusServiceUnavailable, domain.LLMStatusFailed, domain.LLMErrorInternal, 0, 0)
 		return
 	}
+	// 红线（AGENTS.md §3.6）：供应商地址是云元数据、链路本地等地址时一律拒绝，不连接。保存时已经拒绝这类地址，这里兜住此前
+	// 保存的记录；域名解析到红线地址与重定向由 Transport 在连接时拒绝（app 组装的是 egress.GuardTransport）。
+	if egress.CheckURL(up.BaseURL) != nil {
+		p.Logger.WarnContext(r.Context(), "model provider address is not allowed", "instance_id", instanceID, "provider_id", providerID)
+		http.Error(w, forbiddenProviderAddress, http.StatusForbidden)
+		rec.record(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, 0, 0)
+		return
+	}
 	target, ok := joinUnder(up.BaseURL, rest)
 	if !ok {
 		http.Error(w, "invalid path", http.StatusBadRequest)
@@ -232,7 +244,7 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
-	proxyFailed := false
+	proxyFailed, forbidden := false, false
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL = target
@@ -251,6 +263,16 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		FlushInterval: -1,
 		Transport:     p.Transport,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, egress.ErrForbiddenDestination) {
+				// 域名解析到红线地址：与地址字面量相同，403 且不算上游不可达。
+				p.Logger.WarnContext(r.Context(), "model provider address resolves to a forbidden destination", "instance_id", instanceID, "provider_id", providerID, "error", err)
+				forbidden = true
+				cw.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				cw.Header().Set("X-Content-Type-Options", "nosniff")
+				cw.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(cw, forbiddenProviderAddress+"\n")
+				return
+			}
 			proxyFailed = true
 			// 错误中可能带目标地址，不含 Key；不把细节返回给实例。
 			p.Logger.WarnContext(r.Context(), "model provider unreachable", "instance_id", instanceID, "provider_id", providerID, "error", err)
@@ -265,7 +287,10 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		v := recover()
 		clientGone := r.Context().Err() != nil
 		outcome, errorClass := domain.LLMOutcome(cw.status, proxyFailed, v != nil, clientGone)
-		if !proxyFailed {
+		if forbidden {
+			outcome, errorClass = domain.LLMStatusDenied, domain.LLMErrorDenied
+		}
+		if !proxyFailed && !forbidden {
 			// 上游不可达时写出的 502 是 Gateway 自己的响应，不算首字节
 			rec.firstByte = cw.first
 		}

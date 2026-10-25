@@ -58,6 +58,7 @@
       "BUILD_SERVICE_UNAVAILABLE": "镜像构建服务未开启。",
       "IMAGE_NOT_READY": "镜像还没有可用的构建。",
       "IMAGE_SCAN_BLOCKED": "镜像被漏洞扫描阻断。",
+      "ADDRESS_NOT_ALLOWED": "该地址指向云元数据或链路本地地址，平台不允许访问。",
       "IMAGE_APPROVAL_REQUIRED": "镜像修订需要租户管理员批准。",
       "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE": "该连接不具备这项能力。"
     },

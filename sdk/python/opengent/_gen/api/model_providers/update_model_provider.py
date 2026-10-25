@@ -122,8 +122,9 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, ModelProvider]]:
     """ 修改模型供应商
 
-     租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISS
-    ION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+     租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的
+    地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_A
+    LLOWED`、`INVALID_STATE`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mdp_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -165,8 +166,9 @@ def sync(
 ) -> Optional[Union[ErrorBody, ModelProvider]]:
     """ 修改模型供应商
 
-     租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISS
-    ION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+     租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的
+    地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_A
+    LLOWED`、`INVALID_STATE`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mdp_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -203,8 +205,9 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, ModelProvider]]:
     """ 修改模型供应商
 
-     租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISS
-    ION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+     租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的
+    地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_A
+    LLOWED`、`INVALID_STATE`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mdp_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -246,8 +249,9 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, ModelProvider]]:
     """ 修改模型供应商
 
-     租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISS
-    ION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
+     租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的
+    地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_A
+    LLOWED`、`INVALID_STATE`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mdp_01j9z3k6x8q2w5e7r9t1y3u5i7.

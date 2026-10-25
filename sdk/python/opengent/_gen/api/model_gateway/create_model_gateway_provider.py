@@ -127,9 +127,10 @@ def sync_detailed(
     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
     `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-    保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+    保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-
+    gateway/plugins`）：本租户未启用时
     `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时
-    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
     `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未
     配置密钥主密钥）。
 
@@ -175,9 +176,10 @@ def sync(
     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
     `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-    保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+    保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-
+    gateway/plugins`）：本租户未启用时
     `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时
-    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
     `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未
     配置密钥主密钥）。
 
@@ -218,9 +220,10 @@ async def asyncio_detailed(
     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
     `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-    保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+    保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-
+    gateway/plugins`）：本租户未启用时
     `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时
-    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
     `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未
     配置密钥主密钥）。
 
@@ -266,9 +269,10 @@ async def asyncio(
     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
     `management_scope: self` 时保存后同步经 Gateway 探测管理凭据所属的后端用户（最多约 10 秒，结果在 `management_result`，探测失败不影响
-    保存）。地址不能指向回环、链路本地或云元数据地址。插件必须对本租户可用（`GET /model-gateway/plugins`）：本租户未启用时
+    保存）。地址不能指向回环（`INVALID_ARGUMENT`）或云元数据、链路本地等地址（`ADDRESS_NOT_ALLOWED`）。插件必须对本租户可用（`GET /model-
+    gateway/plugins`）：本租户未启用时
     `MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时
-    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、
+    `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、
     `CONFLICT`（名称已存在）、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`（未
     配置密钥主密钥）。
 

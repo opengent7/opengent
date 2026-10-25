@@ -128,8 +128,8 @@ def sync_detailed(
     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
     `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
     必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH
-    目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALI
+    D_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -177,8 +177,8 @@ def sync(
     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
     `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
     必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH
-    目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALI
+    D_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -221,8 +221,8 @@ async def asyncio_detailed(
     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
     `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
     必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH
-    目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALI
+    D_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -270,8 +270,8 @@ async def asyncio(
     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
     `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
     必须一致。同一目标同时只能有一个进行中的安装（`409`）。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH
-    目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（主机是云元数据或链路本地地址）、`INVALI
+    D_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.

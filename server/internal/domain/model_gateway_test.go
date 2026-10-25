@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/opengent7/opengent/server/internal/egress"
 )
 
 func gatewayField(err error) string {
@@ -91,6 +93,27 @@ func TestNormalizeGatewayURL(t *testing.T) {
 		if _, err := NormalizeGatewayURL(raw); (err == nil) != ok {
 			t.Errorf("%q: err=%v, want ok=%v", raw, err, ok)
 		}
+	}
+	// 红线地址的错误可判定（服务层映射为 ADDRESS_NOT_ALLOWED），回环仍是普通的校验错误。
+	for raw, forbidden := range map[string]bool{
+		"http://169.254.169.254/":    true,
+		"http://[::ffff:a9fe:a9fe]/": true,
+		"http://metadata.goog/":      true,
+		"http://2852039166/":         true,
+		"http://localhost:3000":      false,
+		"http://127.0.0.1:8080":      false,
+	} {
+		_, err := NormalizeGatewayURL(raw)
+		if err == nil || errors.Is(err, egress.ErrForbiddenDestination) != forbidden {
+			t.Errorf("%q: err=%v, want forbidden=%v", raw, err, forbidden)
+		}
+	}
+	_, _, err := GatewayProviderSpec{
+		PluginKey: GatewayPluginCLIProxyAPI, Name: "x", InferenceBaseURL: "http://169.254.169.254", HasInferenceKey: true,
+	}.Normalize()
+	var fe *GatewayFieldError
+	if !errors.As(err, &fe) || fe.Field != "inference_base_url" || !errors.Is(err, egress.ErrForbiddenDestination) || !errors.Is(err, ErrInvalidModelGateway) {
+		t.Errorf("spec: %v", err)
 	}
 }
 

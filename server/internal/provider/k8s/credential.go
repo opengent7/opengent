@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/opengent7/opengent/server/internal/egress"
 )
 
 // 模式 B（K8s API 直连，需求文档 §8.3.1；M2 B1）的凭据：kubeconfig，或 API Server 地址 + CA + ServiceAccount Token。
@@ -110,9 +113,15 @@ func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, fmt.Errorf("%w: the API server must be an https:// address", ErrInvalidCredential)
 	}
+	// 红线（AGENTS.md §3.6）：API Server 不能是云元数据、链路本地等地址；连接时再按解析出的地址检查（DNS 重绑定）。私有地址
+	// 照常允许（自建集群）。
+	if err := egress.CheckURL(u); err != nil {
+		return nil, fmt.Errorf("%w: the API server must not be a cloud metadata or link-local address: %w", ErrInvalidCredential, err)
+	}
 	if cfg.Insecure && !allowInsecure {
 		return nil, ErrInsecureCredential
 	}
+	cfg.Dial = (&egress.GuardedDialer{Dialer: net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}}).DialContext
 	cfg.Timeout = 15 * time.Second
 	cfg.UserAgent = "opengent-platform"
 	last4 := cfg.BearerToken

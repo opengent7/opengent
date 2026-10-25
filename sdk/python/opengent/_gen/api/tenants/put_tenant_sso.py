@@ -120,7 +120,8 @@ def sync_detailed(
 
      租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
     组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer
+    指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 
     Args:
         tenant (str):  Example: acme.
@@ -161,7 +162,8 @@ def sync(
 
      租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
     组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer
+    指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 
     Args:
         tenant (str):  Example: acme.
@@ -197,7 +199,8 @@ async def asyncio_detailed(
 
      租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
     组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer
+    指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 
     Args:
         tenant (str):  Example: acme.
@@ -238,7 +241,8 @@ async def asyncio(
 
      租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
     组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
-    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+    错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（issuer
+    指向云元数据或链路本地地址）、`UNAVAILABLE`（未配置密钥主密钥）。
 
     Args:
         tenant (str):  Example: acme.

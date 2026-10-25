@@ -133,6 +133,12 @@ func TestSandboxTargetValidation(t *testing.T) {
 		{"e2b over public http", func(s *SandboxTarget) { s.Endpoint = "http://api.e2b.dev" }, saas, ErrSandboxPlainHTTP},
 		{"e2b sandbox url over public http", func(s *SandboxTarget) { s.SandboxURL = "http://sandbox.example.com" }, saas, ErrSandboxPlainHTTP},
 		{"e2b over loopback http", func(s *SandboxTarget) { s.Hosting, s.Endpoint = "self-hosted", "http://127.0.0.1:3000" }, saas, nil},
+		{"endpoint at cloud metadata", func(s *SandboxTarget) { s.Endpoint = "http://169.254.169.254:8090" }, ok, ErrSandboxEndpointForbidden},
+		{"endpoint at a metadata host name", func(s *SandboxTarget) { s.Endpoint = "http://metadata.google.internal" }, ok, ErrSandboxEndpointForbidden},
+		{"endpoint at mapped link-local", func(s *SandboxTarget) { s.Endpoint = "https://[::ffff:169.254.1.1]" }, saas, ErrSandboxEndpointForbidden},
+		{"e2b sandbox url at decimal metadata", func(s *SandboxTarget) {
+			s.Hosting, s.Endpoint, s.SandboxURL = "self-hosted", "http://192.168.31.234:3000", "http://2852039166:3002"
+		}, saas, ErrSandboxURLForbidden},
 		{"sandbox url for opensandbox", func(s *SandboxTarget) { s.SandboxURL = "http://10.0.0.5:3002" }, ok, ErrInvalidSandboxURL},
 		{"sandbox url without scheme", func(s *SandboxTarget) { s.SandboxURL = "10.0.0.5:3002" }, saas, ErrInvalidSandboxURL},
 		{"cluster egress for opensandbox", func(s *SandboxTarget) { s.EgressPolicy = SandboxEgressCluster }, ok, nil},

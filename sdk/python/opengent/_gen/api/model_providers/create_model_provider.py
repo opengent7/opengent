@@ -125,8 +125,11 @@ def sync_detailed(
     也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
     `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
     `direct` 要求租户安全策略允许直接注入。
-    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABL
-    E`（未配置密钥主密钥）。
+    `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+    否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+    `/p/` 在连接前拒绝（403）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLIC
+    T`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -171,8 +174,11 @@ def sync(
     也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
     `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
     `direct` 要求租户安全策略允许直接注入。
-    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABL
-    E`（未配置密钥主密钥）。
+    `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+    否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+    `/p/` 在连接前拒绝（403）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLIC
+    T`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -212,8 +218,11 @@ async def asyncio_detailed(
     也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
     `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
     `direct` 要求租户安全策略允许直接注入。
-    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABL
-    E`（未配置密钥主密钥）。
+    `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+    否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+    `/p/` 在连接前拒绝（403）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLIC
+    T`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -258,8 +267,11 @@ async def asyncio(
     也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
     `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
     `direct` 要求租户安全策略允许直接注入。
-    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABL
-    E`（未配置密钥主密钥）。
+    `base_url` 不能指向云元数据、链路本地、未指定或组播地址（含十进制 / 八进制等数字写法、IPv4 映射的 IPv6 与元数据主机名），
+    否则为 `ADDRESS_NOT_ALLOWED`（`details.field=base_url`）；回环与内网地址允许（私有化部署）。域名解析到这些地址时代换路径
+    `/p/` 在连接前拒绝（403）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`（策略不允许直接注入）、`CONFLIC
+    T`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.

@@ -284,6 +284,12 @@ func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
 		if errors.Is(err, domain.ErrSandboxProcessorTooLong) {
 			return invalidArgument("sandbox.data_processor", err)
 		}
+		if errors.Is(err, domain.ErrSandboxEndpointForbidden) {
+			return invalidArgument("sandbox.endpoint", err)
+		}
+		if errors.Is(err, domain.ErrSandboxURLForbidden) {
+			return invalidArgument("sandbox.sandbox_url", err)
+		}
 		return invalidArgument("sandbox", err)
 	}
 	if v := in.Options[domain.SandboxOptionSessionCap]; v != "" {

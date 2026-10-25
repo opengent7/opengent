@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -48,7 +49,8 @@ func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Clie
 		ctx, cancel = context.WithTimeout(ctx, cfg.Timeout)
 		defer cancel()
 	}
-	var d net.Dialer
+	// 红线（AGENTS.md §3.6）：连接前检查解析出的地址，云元数据、链路本地等地址一律不连接；私有地址照常允许。
+	d := egress.GuardedDialer{}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
@@ -90,6 +92,8 @@ func (in *SSHInstallInput) validate() error {
 	switch {
 	case in.Host == "" || len(in.Host) > 253 || strings.ContainsAny(in.Host, " \t/@"):
 		return invalidArgument("host", errors.New("host must be an IP address or a host name"))
+	case egress.ForbiddenHost(in.Host):
+		return invalidArgument("host", fmt.Errorf("host must not be a cloud metadata or link-local address: %w", egress.ErrForbiddenDestination))
 	case in.Port < 1 || in.Port > 65535:
 		return invalidArgument("port", errors.New("port must be between 1 and 65535"))
 	case in.Username == "" || len(in.Username) > 64 || strings.ContainsAny(in.Username, " \t@:"):

@@ -124,8 +124,8 @@ def sync_detailed(
     同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
     ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-
     083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计
-    `updateTarget`
-    的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+    `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALL
+    OWED`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -176,8 +176,8 @@ def sync(
     同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
     ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-
     083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计
-    `updateTarget`
-    的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+    `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALL
+    OWED`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -223,8 +223,8 @@ async def asyncio_detailed(
     同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
     ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-
     083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计
-    `updateTarget`
-    的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+    `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALL
+    OWED`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -275,8 +275,8 @@ async def asyncio(
     同样只用于沙箱平台目标。`egress_mode`（M7-6）同样只用于沙箱平台目标，改为 `platform` 需要 `acknowledge_egress_losses=true`（否则 `INV
     ALID_ARGUMENT`，`details.field=acknowledge_egress_losses`）。`sandbox_settings`（D-
     083）只用于沙箱平台目标，省略的项不变，不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox_settings`）；修改写在审计
-    `updateTarget`
-    的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+    `updateTarget` 的参数中（修改前后的设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALL
+    OWED`、`INVALID_STATE`、`CONFLICT`。
 
     Args:
         target (str):  Example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7.

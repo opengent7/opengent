@@ -124,7 +124,8 @@ def sync_detailed(
     、
     `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为
     `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` /
+    `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -174,7 +175,8 @@ def sync(
     、
     `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为
     `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` /
+    `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -219,7 +221,8 @@ async def asyncio_detailed(
     、
     `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为
     `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` /
+    `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -269,7 +272,8 @@ async def asyncio(
     、
     `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为
     `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+    错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` /
+    `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.

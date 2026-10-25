@@ -112,15 +112,28 @@ var ErrInvalidModelGateway = errors.New("invalid model gateway configuration")
 // ErrRouteGroupNotPublishable 表示路由组的草稿或当前状态不能发布。
 var ErrRouteGroupNotPublishable = errors.New("route group cannot be published")
 
-// GatewayFieldError 是某个字段的校验错误。
-type GatewayFieldError struct{ Field, Msg string }
+// GatewayFieldError 是某个字段的校验错误。Cause 是可判定的底层原因（例如 egress.ErrForbiddenDestination），可以为 nil。
+type GatewayFieldError struct {
+	Field, Msg string
+	Cause      error
+}
 
 func (e *GatewayFieldError) Error() string { return e.Field + " " + e.Msg }
 
-// Unwrap 使 errors.Is(err, ErrInvalidModelGateway) 成立。
-func (e *GatewayFieldError) Unwrap() error { return ErrInvalidModelGateway }
+// Unwrap 使 errors.Is(err, ErrInvalidModelGateway) 与 errors.Is(err, Cause) 成立。
+func (e *GatewayFieldError) Unwrap() []error {
+	if e.Cause == nil {
+		return []error{ErrInvalidModelGateway}
+	}
+	return []error{ErrInvalidModelGateway, e.Cause}
+}
 
 func gatewayErr(field, msg string) error { return &GatewayFieldError{Field: field, Msg: msg} }
+
+// gatewayCause 是保留底层原因的字段错误。
+func gatewayCause(field string, err error) error {
+	return &GatewayFieldError{Field: field, Msg: err.Error(), Cause: err}
+}
 
 // SecretSelectable 判定密钥能否被通用接口（密钥列表、模型供应商、实例绑定、Skill / MCP / 插件）看到与引用：
 // 模型网关用途的密钥只能经模型网关接口维护。
@@ -164,13 +177,13 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 		return s, "", gatewayErr("conversion", "must be opengent or backend")
 	}
 	if s.UpstreamBaseURL, err = NormalizeGatewayURL(s.UpstreamBaseURL); err != nil {
-		return s, "", gatewayErr("upstream_base_url", err.Error())
+		return s, "", gatewayCause("upstream_base_url", err)
 	}
 	if s.InferenceBaseURL, err = NormalizeGatewayURL(s.InferenceBaseURL); err != nil {
-		return s, "", gatewayErr("inference_base_url", err.Error())
+		return s, "", gatewayCause("inference_base_url", err)
 	}
 	if s.ManagementBaseURL, err = NormalizeGatewayURL(s.ManagementBaseURL); err != nil {
-		return s, "", gatewayErr("management_base_url", err.Error())
+		return s, "", gatewayCause("management_base_url", err)
 	}
 	if s.BackendVersion, err = normalizeRef(s.BackendVersion, 64); err != nil {
 		return s, "", gatewayErr("backend_version", err.Error())
@@ -224,8 +237,8 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 	return s, kind, nil
 }
 
-// NormalizeGatewayURL 校验模型网关的上游或后端地址：规则同 NormalizeBaseURL，另外拒绝回环、未指定、链路本地地址（含云元数据
-// 169.254.169.254）与元数据主机名（AGENTS.md §3.6：云元数据地址在任何规则下都不能放行）。空串表示未设置。
+// NormalizeGatewayURL 校验模型网关的上游或后端地址：规则同 NormalizeBaseURL（含红线地址：云元数据、链路本地等，错误包装
+// egress.ErrForbiddenDestination），另外按模型网关自己的策略拒绝回环与 localhost。空串表示未设置。
 func NormalizeGatewayURL(raw string) (string, error) {
 	out, err := NormalizeBaseURL(raw)
 	if err != nil || out == "" {
@@ -236,18 +249,16 @@ func NormalizeGatewayURL(raw string) (string, error) {
 		return "", ErrInvalidBaseURL
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "metadata" || host == "metadata.google.internal" {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return "", errGatewayAddress
 	}
-	if ip := net.ParseIP(host); ip != nil &&
-		(ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() ||
-			ip.Equal(net.ParseIP("fd00:ec2::254"))) {
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return "", errGatewayAddress
 	}
 	return out, nil
 }
 
-var errGatewayAddress = errors.New("must not point to loopback, link-local or cloud metadata addresses")
+var errGatewayAddress = errors.New("must not point to loopback addresses")
 
 // normalizeRef 校验外部引用、版本等不透明字符串：去掉首尾空白，不超过 max 个字符，不含控制字符。
 func normalizeRef(v string, maxRunes int) (string, error) {

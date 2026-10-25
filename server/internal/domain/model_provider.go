@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/opengent7/opengent/server/internal/egress"
 )
 
 // 模型供应商类型（需求文档 §6.5）：M1a 支持 Anthropic 兼容接口（Claude Code）与 OpenAI 兼容接口（Codex）。
@@ -39,7 +41,12 @@ func ValidateModelProviderType(t string) error {
 	return nil
 }
 
-// NormalizeBaseURL 校验并规范化 Base URL（去掉结尾斜杠）；空串表示使用官方地址。
+// ErrForbiddenBaseURL 表示 Base URL 指向红线地址（云元数据地址与主机名、链路本地、未指定与组播，含十进制 / 八进制等数字写法与
+// IPv4 映射的 IPv6；AGENTS.md §3.6）。它包装 egress.ErrForbiddenDestination。回环与私有地址保留给私有化部署的内网供应商。
+var ErrForbiddenBaseURL = fmt.Errorf("base_url must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
+
+// NormalizeBaseURL 校验并规范化 Base URL（去掉结尾斜杠）；空串表示使用官方地址。主机是红线地址时返回 ErrForbiddenBaseURL；
+// 域名解析后的地址由 Gateway 在连接时再检查。
 func NormalizeBaseURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -49,6 +56,9 @@ func NormalizeBaseURL(raw string) (string, error) {
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" ||
 		u.User != nil || len(raw) > 512 {
 		return "", ErrInvalidBaseURL
+	}
+	if egress.CheckURL(u) != nil {
+		return "", ErrForbiddenBaseURL
 	}
 	return strings.TrimRight(raw, "/"), nil
 }

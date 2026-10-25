@@ -79,11 +79,14 @@ func TestModelGatewayProvidersAndAccounts(t *testing.T) {
 		{"plugin_key": "opengent", "name": "x1"},
 		{"plugin_key": "opengent", "name": "x2", "upstream_provider": "anthropic", "inference_api_key": "k"},
 		{"plugin_key": "cliproxyapi", "name": "x3", "inference_base_url": "https://cpa.example.com"},
-		{"plugin_key": "cliproxyapi", "name": "x4", "inference_base_url": "http://169.254.169.254", "inference_api_key": "k"},
 		{"plugin_key": "cliproxyapi", "name": "x5", "inference_base_url": "https://cpa.example.com", "inference_api_key": "k", "management_api_key": "m"},
 	} {
 		expect(t, c.do(http.MethodPost, "/model-gateway/providers", bad, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	}
+	// 云元数据地址是红线：ADDRESS_NOT_ALLOWED（带字段）。
+	expect(t, c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
+		"plugin_key": "cliproxyapi", "name": "x4", "inference_base_url": "http://169.254.169.254", "inference_api_key": "k",
+	}, bearer(w.adminA), h), http.StatusBadRequest, "ADDRESS_NOT_ALLOWED")
 
 	// 外部 connector 默认不对租户启用：启用前新建连接被拒绝（插件目录）。
 	ext := map[string]any{

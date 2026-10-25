@@ -41,6 +41,7 @@ export const ErrorCodes = {
   IMAGE_NOT_READY: "IMAGE_NOT_READY",
   IMAGE_SCAN_BLOCKED: "IMAGE_SCAN_BLOCKED",
   IMAGE_APPROVAL_REQUIRED: "IMAGE_APPROVAL_REQUIRED",
+  ADDRESS_NOT_ALLOWED: "ADDRESS_NOT_ALLOWED",
 } as const;
 
 /** 已知的错误码；服务端可能返回更新版本新增的错误码，因此 OpenGentApiError.code 的类型是 string。 */
