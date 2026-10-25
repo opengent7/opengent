@@ -36,6 +36,8 @@ type InstanceService interface {
 	Logs(ctx context.Context, instanceID string, tail *int) (*service.InstanceLogs, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error)
+	// SetAgentVersions 设置成员为实例选择的 Agent 版本（第 249 项）。
+	SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (sqlc.AgentInstance, error)
 	Rename(ctx context.Context, instanceID, name string) (sqlc.AgentInstance, error)
 }
 
@@ -142,6 +144,7 @@ func (a *API) CreateInstance(ctx context.Context, req gen.CreateInstanceRequestO
 		TargetID: deref(req.Body.TargetId), IdempotencyKey: deref(req.Params.IdempotencyKey),
 		SecretIDs: deref(req.Body.SecretIds), OwnerID: deref(req.Body.OwnerId), CustomImageID: deref(req.Body.CustomImageId),
 		UseStandardImage: deref(req.Body.UseStandardImage),
+		AgentVersions:    agentVersionsIn(req.Body.AgentVersions),
 	})
 	if err != nil {
 		return nil, err
@@ -251,6 +254,10 @@ func instanceDTO(i sqlc.AgentInstance) gen.Instance {
 	}
 	if i.PendingRuntimeVersionID.Valid {
 		out.PendingRuntimeVersionId = &i.PendingRuntimeVersionID.String
+	}
+	if v := domain.ParseMemberAgentVersions(i.AgentVersions); len(v) > 0 {
+		av := gen.InstanceAgentVersions(v)
+		out.AgentVersions = &av
 	}
 	if i.CustomImageID.Valid {
 		out.CustomImageId = &i.CustomImageID.String
@@ -421,6 +428,25 @@ func (a *API) UpdateInstance(ctx context.Context, req gen.UpdateInstanceRequestO
 		return nil, err
 	}
 	return gen.UpdateInstance200JSONResponse(instanceDTO(inst)), nil
+}
+
+// SetInstanceAgentVersions 设置成员为实例选择的 Agent 版本（需求文档 §9.5"成员选择"，第 249 项）。
+func (a *API) SetInstanceAgentVersions(ctx context.Context, req gen.SetInstanceAgentVersionsRequestObject) (gen.SetInstanceAgentVersionsResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	inst, err := a.Instances.SetAgentVersions(ctx, req.Instance, req.Body.AgentVersions)
+	if err != nil {
+		return nil, err
+	}
+	return gen.SetInstanceAgentVersions200JSONResponse(instanceDTO(inst)), nil
+}
+
+func agentVersionsIn(v *gen.InstanceAgentVersions) map[string]string {
+	if v == nil {
+		return nil
+	}
+	return *v
 }
 
 // UnpinInstance 取消钉住。

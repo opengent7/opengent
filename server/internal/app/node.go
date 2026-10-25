@@ -94,6 +94,8 @@ type NodeOptions struct {
 	// AgentPackageConnectTimeout 与 AgentPackageHeaderTimeout 是节点下载制品的连接与响应头超时（第 272 项）；零值取默认值。
 	AgentPackageConnectTimeout time.Duration
 	AgentPackageHeaderTimeout  time.Duration
+	// AgentPackageReverify 让节点每次复用缓存中的制品前重新校验目录摘要（第 266 项，默认关）。
+	AgentPackageReverify bool
 }
 
 // newPackageCache 创建 Agent 制品的节点缓存。
@@ -101,6 +103,7 @@ func newPackageCache(dir string, opts NodeOptions, logger *slog.Logger) *nodeage
 	return &nodeagent.PackageCache{
 		Dir: dir, Logger: logger.With("component", "agent-packages"),
 		ConnectTimeout: opts.AgentPackageConnectTimeout, HeaderTimeout: opts.AgentPackageHeaderTimeout,
+		Reverify: opts.AgentPackageReverify,
 	}
 }
 

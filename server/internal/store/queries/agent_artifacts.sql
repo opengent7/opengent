@@ -77,3 +77,38 @@ UPDATE platform_settings SET agent_packages = $1, updated_at = now() WHERE id = 
 -- name: GetRuntimeVersionByID :one
 -- 实例启动时读取 Runtime 版本（不加锁）。
 SELECT * FROM runtime_versions WHERE id = $1;
+
+-- name: HoldAgentArtifactObject :exec
+-- 写入对象存储前登记摘要（第 251 项）：保留期内回收跳过；同时清除回收标记。调用方在同一事务中先取该摘要的咨询锁。
+INSERT INTO agent_artifact_holds (sha256, held_until) VALUES (sqlc.arg('sha256'), sqlc.arg('held_until')::timestamptz)
+ON CONFLICT (sha256) DO UPDATE
+SET held_until = GREATEST(agent_artifact_holds.held_until, excluded.held_until), gc_marked_at = NULL, updated_at = now();
+
+-- name: LockAgentArtifactObject :exec
+-- 事务级咨询锁：登记写入与回收同一个摘要时互斥。
+SELECT pg_advisory_xact_lock(hashtextextended('agent-artifact-object:' || sqlc.arg('sha256')::text, 0));
+
+-- name: AgentArtifactObjectReferenced :one
+-- 摘要是否仍被任何制品记录引用（任何状态）。
+SELECT EXISTS (SELECT 1 FROM agent_artifacts a WHERE a.sha256 = sqlc.arg('digest')::text);
+
+-- name: GetAgentArtifactHold :one
+SELECT * FROM agent_artifact_holds WHERE sha256 = $1;
+
+-- name: MarkAgentArtifactObjectUnreferenced :exec
+-- 回收任务第一次发现对象不再被引用：记下时间（已有标记时保持）。
+INSERT INTO agent_artifact_holds (sha256, held_until, gc_marked_at)
+VALUES (sqlc.arg('sha256'), sqlc.arg('now')::timestamptz, sqlc.arg('now')::timestamptz)
+ON CONFLICT (sha256) DO UPDATE
+SET gc_marked_at = COALESCE(agent_artifact_holds.gc_marked_at, excluded.gc_marked_at), updated_at = now();
+
+-- name: ClearAgentArtifactObjectMark :exec
+-- 对象重新被引用：清除回收标记。
+UPDATE agent_artifact_holds SET gc_marked_at = NULL, updated_at = now() WHERE sha256 = $1 AND gc_marked_at IS NOT NULL;
+
+-- name: DeleteAgentArtifactHold :exec
+DELETE FROM agent_artifact_holds WHERE sha256 = $1;
+
+-- name: DeleteExpiredAgentArtifactHolds :execrows
+-- 删除已过保留期、也没有回收标记的登记（对象已被引用或已不存在）。
+DELETE FROM agent_artifact_holds WHERE held_until <= sqlc.arg('now')::timestamptz AND gc_marked_at IS NULL;

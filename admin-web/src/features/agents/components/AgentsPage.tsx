@@ -20,6 +20,7 @@ import {
   tenantAgentKeys,
   tenantAgentsQuery,
 } from "~/features/agents/api";
+import { AgentPackagePolicyCard } from "~/features/agents/components/AgentPackagePolicyCard";
 import { describePackages, pinnableVersions, tenantAgentHint } from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -66,6 +67,7 @@ export function AgentsPage({ tenant }: AgentsPageProps) {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.agents")} description={t("agents:description")} />
+      <AgentPackagePolicyCard tenant={tenant} />
       {settings.isError ? <ErrorAlert error={settings.error} /> : null}
       {agents.isPending ? (
         <Skeleton className="h-48" />

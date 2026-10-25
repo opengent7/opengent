@@ -1810,8 +1810,9 @@ export interface paths {
      * @description 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
      *     平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
      *     不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
-     *     其他 Agent 用手动上传。进度见版本的 `artifacts`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
-     *     `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑）、`UNAVAILABLE`（未配置对象存储）。
+     *     其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
+     *     `deprecated`）的版本（第 252 项）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（平台）、
+     *     `INVALID_STATE`（ACP Agent、没有 npm 来源、版本已拉黑、`fetch_verified_only` 时版本未验证）、`UNAVAILABLE`（未配置对象存储）。
      */
     post: operations["fetchAgentArtifacts"];
     delete?: never;
@@ -1839,7 +1840,8 @@ export interface paths {
      *     （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
      *     `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
      *     设备文件。校验通过后按 SHA-256 存入对象存储，覆盖该平台已有的制品。只适用于内置 Agent。错误码：`PERMISSION_DENIED`、
-     *     `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑）、`PAYLOAD_TOO_LARGE`、
+     *     `NOT_FOUND`、`INVALID_ARGUMENT`（格式或清单不符）、`INVALID_STATE`（ACP Agent、版本已拉黑、平台开关 `fetch_verified_only`
+     *     打开时版本未验证）、`PAYLOAD_TOO_LARGE`、
      *     `UNAVAILABLE`（未配置对象存储）。同一份制品重复上传结果相同，可以不带 `Idempotency-Key`（带上时服务端要把整个请求体读入内存计算指纹）。
      */
     put: operations["uploadAgentArtifact"];
@@ -1902,6 +1904,41 @@ export interface paths {
      *     Agent、ACP Agent 选择通道、版本未发布）。
      */
     patch: operations["updateTenantAgent"];
+    trace?: never;
+  };
+  "/agent-package-policy": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 租户的 Agent 制品策略
+     * @description 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+     *     跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
+     *     `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
+     *     解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
+     *     `inherit`（默认）跟随平台。只读字段给出平台设置与实际生效的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+     */
+    get: operations["getTenantAgentPackagePolicy"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 修改租户的 Agent 制品策略
+     * @description 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
+     *     `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
+     *     配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
+     *     （保留，不删除）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`、`INVALID_STATE`、
+     *     `OBJECT_STORAGE_NOT_CONFIGURED`。
+     */
+    patch: operations["updateTenantAgentPackagePolicy"];
     trace?: never;
   };
   "/pool-grants": {
@@ -3215,6 +3252,8 @@ export interface paths {
      *     `use_standard_image=true` 显式选择平台标准镜像（不使用项目 / 租户默认镜像）：项目管理员与租户管理员总是可以；项目成员要求项目
      *     同时开启 `member_image_choice` 与 `standard_image_choice`，否则 `PERMISSION_DENIED`（`details.reason=standard_image_choice_disabled`）；
      *     与 `custom_image_id` 同时给出时 `INVALID_ARGUMENT`（第 77 项）。
+     *     `agent_versions` 为实例选择内置 Agent 的已发布版本，规则同 `setInstanceAgentVersions`（第 249 项；租户不允许成员选择时
+     *     `PERMISSION_DENIED`，`details.reason=member_version_choice_disabled`）。
      */
     post: operations["createInstance"];
     delete?: never;
@@ -3951,6 +3990,37 @@ export interface paths {
      */
     get: operations["listInstanceOperations"];
     put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/instances/{instance}/agent-versions": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * 为实例选择 Agent 版本
+     * @description 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
+     *     省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
+     *     `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
+     *     （`published`），否则 `INVALID_ARGUMENT`（`details.field=agent_versions`）。所有者、所在项目的项目管理员与租户管理员可以修改，
+     *     其他人 `NOT_FOUND`。只在实例使用制品时生效（Agent CLI 来源为 `package`、Docker 与 SSH 机器），在实例下次启动、唤醒或重启时
+     *     生效；选择的版本之后被拉黑时退回租户的固定版本或通道，租户关闭开关后选择被忽略（保留，不删除）。写审计。
+     *     错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
+     */
+    put: operations["setInstanceAgentVersions"];
     post?: never;
     delete?: never;
     options?: never;
@@ -6570,15 +6640,20 @@ export interface paths {
      *     `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
      *     不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
      *     却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-     *     错误码：`PERMISSION_DENIED`。
+     *     其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+     *     Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
+     *     不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
+     *     对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
+     *     制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
      */
     get: operations["getAgentPackageSettings"];
     /**
      * 修改 Agent 制品设置
-     * @description 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+     * @description 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+     *     重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
      *     （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
      *     `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
-     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`（`start_wait`、`start_wait_seconds` 超出 10–1800）、`OBJECT_STORAGE_NOT_CONFIGURED`。
      */
     put: operations["updateAgentPackageSettings"];
     post?: never;
@@ -8941,6 +9016,76 @@ export interface components {
        * @enum {string}
        */
       readonly ineffective_reason?: "object_storage_not_configured";
+      /** @description 允许租户在 Agent 制品策略中覆盖 Agent CLI 来源（第 243 项，默认 false：只有平台开关）。修改时省略表示不修改 */
+      allow_tenant_override?: boolean;
+      /**
+       * @description 节点上还没有缓存时启动等待下载的方式（第 248 项）：bounded（默认）最多等待 start_wait_seconds，超时本次使用镜像 CLI、
+       *     下载在后台继续；always 一直等到下载完成（受节点单个制品下载上限 30 分钟与 lifecycle.ensure_timeout 约束，超出时启动失败）；
+       *     never 从不等待，只挂载已缓存的制品，下载在后台进行、下次启动生效。修改时省略表示不修改
+       * @enum {string}
+       */
+      start_wait?: "bounded" | "always" | "never";
+      /** @description bounded 时的等待上限（秒，默认 180）。修改时省略表示不修改 */
+      start_wait_seconds?: number;
+      /**
+       * @description 解析出的版本与实例的 Runtime 不兼容时，选用通道中满足约束的最新发布版本（第 250 项，默认 false：使用镜像中的 CLI 并告警）。
+       *     租户可以在 Agent 制品策略中覆盖。修改时省略表示不修改
+       */
+      compatible_fallback?: boolean;
+      /**
+       * @description 周期任务删除对象存储中不再被任何制品记录引用的制品对象（第 251 项，默认 false：不回收）。正在上传或拉取的对象、24 小时内
+       *     写入的对象不删除；每轮删除写系统审计。修改时省略表示不修改
+       */
+      gc_unreferenced_objects?: boolean;
+      /** @description 只允许为已验证（verified、published、deprecated）的版本拉取或上传制品（第 252 项，默认 false）。修改时省略表示不修改 */
+      fetch_verified_only?: boolean;
+      /**
+       * @description 镜像结构不合规（SSH 节点上制品挂载点经镜像中的符号链接越出 rootfs）时让实例启动失败（第 262 项，默认 false：跳过该制品，
+       *     使用镜像中的 CLI）。Docker 节点由 Docker 在容器 rootfs 内解析挂载点，不受影响。修改时省略表示不修改
+       */
+      fail_on_noncompliant_image?: boolean;
+    };
+    /** @description 租户的 Agent 制品策略（待确认第 243、249、250 项）。只读字段只在响应中出现。 */
+    TenantAgentPackagePolicy: {
+      /**
+       * @description 覆盖平台的 Agent CLI 来源；inherit（默认）跟随平台，image / package 只在平台允许覆盖时生效
+       * @enum {string}
+       */
+      cli_source: "inherit" | "image" | "package";
+      /** @description 成员可以为自己的实例选择已发布的版本（默认 false） */
+      member_version_choice: boolean;
+      /**
+       * @description 版本不兼容时是否选用通道中兼容的最新版本；inherit（默认）跟随平台
+       * @enum {string}
+       */
+      compatible_fallback: "inherit" | "enabled" | "disabled";
+      /** @enum {string} */
+      readonly platform_cli_source: "image" | "package";
+      /** @description 平台是否允许租户覆盖 Agent CLI 来源 */
+      readonly tenant_override_allowed: boolean;
+      /**
+       * @description 本租户实例实际使用的 Agent CLI 来源
+       * @enum {string}
+       */
+      readonly effective_cli_source: "image" | "package";
+      readonly effective_compatible_fallback: boolean;
+      /** @description false 表示实际来源为 package 却不起作用（部署没有配置对象存储），实例使用镜像中的 CLI */
+      readonly effective?: boolean;
+    };
+    /** @description 省略的字段不修改。 */
+    UpdateTenantAgentPackagePolicyRequest: {
+      /** @enum {string} */
+      cli_source?: "inherit" | "image" | "package";
+      member_version_choice?: boolean;
+      /** @enum {string} */
+      compatible_fallback?: "inherit" | "enabled" | "disabled";
+    };
+    SetInstanceAgentVersionsRequest: {
+      agent_versions: components["schemas"]["InstanceAgentVersions"];
+    };
+    /** @description 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。 */
+    InstanceAgentVersions: {
+      [key: string]: string;
     };
     FetchAgentArtifactsRequest: {
       /** @description 要拉取的平台，省略时为全部平台 */
@@ -9890,6 +10035,7 @@ export interface components {
       image_warning?: components["schemas"]["InstanceImageWarning"];
       egress_warning?: components["schemas"]["InstanceEgressWarning"];
       rebuild_warning?: components["schemas"]["InstanceRebuildWarning"];
+      agent_versions?: components["schemas"]["InstanceAgentVersions"];
       /** @description 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`、`IMAGE_PREPARE_FAILED`（沙箱平台准备镜像失败） */
       status_reason: string;
       status_message: string;
@@ -10205,6 +10351,7 @@ export interface components {
       use_standard_image?: boolean;
       /** @description 绑定的密钥（规则同 `setInstanceSecretBindings`） */
       secret_ids?: string[];
+      agent_versions?: components["schemas"]["InstanceAgentVersions"];
     };
     Operation: {
       id: string;
@@ -17721,6 +17868,93 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  getTenantAgentPackagePolicy: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 租户的 Agent 制品策略 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "cli_source": "inherit",
+           *       "member_version_choice": false,
+           *       "compatible_fallback": "inherit",
+           *       "platform_cli_source": "image",
+           *       "tenant_override_allowed": false,
+           *       "effective_cli_source": "image",
+           *       "effective_compatible_fallback": false
+           *     }
+           */
+          "application/json": components["schemas"]["TenantAgentPackagePolicy"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateTenantAgentPackagePolicy: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "member_version_choice": true
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateTenantAgentPackagePolicyRequest"];
+      };
+    };
+    responses: {
+      /** @description 修改后的策略 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "cli_source": "inherit",
+           *       "member_version_choice": true,
+           *       "compatible_fallback": "inherit",
+           *       "platform_cli_source": "package",
+           *       "tenant_override_allowed": false,
+           *       "effective_cli_source": "package",
+           *       "effective_compatible_fallback": false
+           *     }
+           */
+          "application/json": components["schemas"]["TenantAgentPackagePolicy"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
   listPoolGrants: {
     parameters: {
       query?: {
@@ -21774,6 +22008,49 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+    };
+  };
+  setInstanceAgentVersions: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "agent_versions": {
+         *         "claude-code": "2.1.300"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["SetInstanceAgentVersionsRequest"];
+      };
+    };
+    responses: {
+      /** @description 修改后的实例 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Instance"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   createGatewayTicket: {
@@ -28635,6 +28912,13 @@ export interface operations {
            * @example {
            *       "cli_source": "image",
            *       "auto_fetch_on_publish": false,
+           *       "allow_tenant_override": false,
+           *       "start_wait": "bounded",
+           *       "start_wait_seconds": 180,
+           *       "compatible_fallback": false,
+           *       "gc_unreferenced_objects": false,
+           *       "fetch_verified_only": false,
+           *       "fail_on_noncompliant_image": false,
            *       "effective": true
            *     }
            */
@@ -28677,6 +28961,13 @@ export interface operations {
            * @example {
            *       "cli_source": "package",
            *       "auto_fetch_on_publish": true,
+           *       "allow_tenant_override": false,
+           *       "start_wait": "bounded",
+           *       "start_wait_seconds": 180,
+           *       "compatible_fallback": false,
+           *       "gc_unreferenced_objects": false,
+           *       "fetch_verified_only": false,
+           *       "fail_on_noncompliant_image": false,
            *       "effective": true
            *     }
            */

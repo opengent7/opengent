@@ -40,5 +40,40 @@
     "channel": "通道",
     "followChannel": "跟随通道",
     "builtinHint": "平台的 Agent CLI 来源为“制品”时，实例使用 {version}（固定的版本被拉黑时改用通道的推荐版本）；否则使用 Runtime 镜像中预装的版本。"
+  },
+  "policy": {
+    "title": "Agent 制品",
+    "description": "本租户实例中的内置 Agent（Claude Code、Codex）从哪里来。变更在实例下次启动、唤醒或重启时生效。",
+    "ineffective": "实例设置为使用制品，但部署没有配置对象存储，实例仍使用 Runtime 镜像中的 CLI。",
+    "sources": {
+      "image": "Runtime 镜像",
+      "package": "制品"
+    },
+    "cliSource": {
+      "label": "Agent CLI 来源",
+      "options": {
+        "inherit": "跟随平台（{platform}）",
+        "image": "Runtime 镜像（预装）",
+        "package": "制品（按版本挂载）"
+      },
+      "help": "平台允许租户选择。制品按下面的固定版本与通道解析；制品不能使用时，实例退回镜像中的 CLI。",
+      "notAllowed": "只有平台设置生效，平台没有允许租户覆盖。",
+      "effective": "当前使用：{source}。"
+    },
+    "memberChoice": {
+      "label": "允许成员为自己的实例选择版本",
+      "help": "成员在客户端或经 API、SDK（setInstanceAgentVersions）为自己的实例选择任一已发布的版本。选择的版本之后被拉黑时退回租户的固定版本或通道。关闭后已有的选择被忽略。只在实例使用制品时生效。默认关闭。"
+    },
+    "fallback": {
+      "label": "版本不兼容时",
+      "options": {
+        "inherit": "跟随平台",
+        "enabled": "改用通道中兼容的最新版本",
+        "disabled": "使用镜像中的 CLI 并告警"
+      },
+      "help": "解析出的版本不支持实例的 Runtime 版本时适用。",
+      "effectiveOn": "当前：回退到兼容的版本。",
+      "effectiveOff": "当前：使用镜像中的 CLI 并告警。"
+    }
   }
 }

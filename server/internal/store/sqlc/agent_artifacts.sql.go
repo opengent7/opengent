@@ -11,6 +11,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentArtifactObjectReferenced = `-- name: AgentArtifactObjectReferenced :one
+SELECT EXISTS (SELECT 1 FROM agent_artifacts a WHERE a.sha256 = $1::text)
+`
+
+// 摘要是否仍被任何制品记录引用（任何状态）。
+func (q *Queries) AgentArtifactObjectReferenced(ctx context.Context, digest string) (bool, error) {
+	row := q.db.QueryRow(ctx, agentArtifactObjectReferenced, digest)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const claimAgentArtifact = `-- name: ClaimAgentArtifact :one
 UPDATE agent_artifacts SET status = 'fetching', attempts = attempts + 1, lease_until = $1::timestamptz, updated_at = now()
 WHERE id = (
@@ -50,6 +62,16 @@ func (q *Queries) ClaimAgentArtifact(ctx context.Context, arg ClaimAgentArtifact
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const clearAgentArtifactObjectMark = `-- name: ClearAgentArtifactObjectMark :exec
+UPDATE agent_artifact_holds SET gc_marked_at = NULL, updated_at = now() WHERE sha256 = $1 AND gc_marked_at IS NOT NULL
+`
+
+// 对象重新被引用：清除回收标记。
+func (q *Queries) ClearAgentArtifactObjectMark(ctx context.Context, sha256 string) error {
+	_, err := q.db.Exec(ctx, clearAgentArtifactObjectMark, sha256)
+	return err
 }
 
 const completeAgentArtifact = `-- name: CompleteAgentArtifact :one
@@ -96,6 +118,28 @@ func (q *Queries) CompleteAgentArtifact(ctx context.Context, arg CompleteAgentAr
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deleteAgentArtifactHold = `-- name: DeleteAgentArtifactHold :exec
+DELETE FROM agent_artifact_holds WHERE sha256 = $1
+`
+
+func (q *Queries) DeleteAgentArtifactHold(ctx context.Context, sha256 string) error {
+	_, err := q.db.Exec(ctx, deleteAgentArtifactHold, sha256)
+	return err
+}
+
+const deleteExpiredAgentArtifactHolds = `-- name: DeleteExpiredAgentArtifactHolds :execrows
+DELETE FROM agent_artifact_holds WHERE held_until <= $1::timestamptz AND gc_marked_at IS NULL
+`
+
+// 删除已过保留期、也没有回收标记的登记（对象已被引用或已不存在）。
+func (q *Queries) DeleteExpiredAgentArtifactHolds(ctx context.Context, now pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredAgentArtifactHolds, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const failAgentArtifact = `-- name: FailAgentArtifact :one
@@ -173,6 +217,23 @@ func (q *Queries) GetAgentArtifactByID(ctx context.Context, id string) (AgentArt
 	return i, err
 }
 
+const getAgentArtifactHold = `-- name: GetAgentArtifactHold :one
+SELECT sha256, held_until, gc_marked_at, created_at, updated_at FROM agent_artifact_holds WHERE sha256 = $1
+`
+
+func (q *Queries) GetAgentArtifactHold(ctx context.Context, sha256 string) (AgentArtifactHold, error) {
+	row := q.db.QueryRow(ctx, getAgentArtifactHold, sha256)
+	var i AgentArtifactHold
+	err := row.Scan(
+		&i.Sha256,
+		&i.HeldUntil,
+		&i.GcMarkedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getAgentPackageSettings = `-- name: GetAgentPackageSettings :one
 SELECT agent_packages FROM platform_settings WHERE id = 'default'
 `
@@ -233,6 +294,23 @@ func (q *Queries) GetRuntimeVersionByID(ctx context.Context, id string) (Runtime
 		&i.Features,
 	)
 	return i, err
+}
+
+const holdAgentArtifactObject = `-- name: HoldAgentArtifactObject :exec
+INSERT INTO agent_artifact_holds (sha256, held_until) VALUES ($1, $2::timestamptz)
+ON CONFLICT (sha256) DO UPDATE
+SET held_until = GREATEST(agent_artifact_holds.held_until, excluded.held_until), gc_marked_at = NULL, updated_at = now()
+`
+
+type HoldAgentArtifactObjectParams struct {
+	Sha256    string
+	HeldUntil pgtype.Timestamptz
+}
+
+// 写入对象存储前登记摘要（第 251 项）：保留期内回收跳过；同时清除回收标记。调用方在同一事务中先取该摘要的咨询锁。
+func (q *Queries) HoldAgentArtifactObject(ctx context.Context, arg HoldAgentArtifactObjectParams) error {
+	_, err := q.db.Exec(ctx, holdAgentArtifactObject, arg.Sha256, arg.HeldUntil)
+	return err
 }
 
 const listAgentArtifacts = `-- name: ListAgentArtifacts :many
@@ -358,6 +436,34 @@ func (q *Queries) ListReadyAgentArtifacts(ctx context.Context, versionIds []stri
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAgentArtifactObject = `-- name: LockAgentArtifactObject :exec
+SELECT pg_advisory_xact_lock(hashtextextended('agent-artifact-object:' || $1::text, 0))
+`
+
+// 事务级咨询锁：登记写入与回收同一个摘要时互斥。
+func (q *Queries) LockAgentArtifactObject(ctx context.Context, sha256 string) error {
+	_, err := q.db.Exec(ctx, lockAgentArtifactObject, sha256)
+	return err
+}
+
+const markAgentArtifactObjectUnreferenced = `-- name: MarkAgentArtifactObjectUnreferenced :exec
+INSERT INTO agent_artifact_holds (sha256, held_until, gc_marked_at)
+VALUES ($1, $2::timestamptz, $2::timestamptz)
+ON CONFLICT (sha256) DO UPDATE
+SET gc_marked_at = COALESCE(agent_artifact_holds.gc_marked_at, excluded.gc_marked_at), updated_at = now()
+`
+
+type MarkAgentArtifactObjectUnreferencedParams struct {
+	Sha256 string
+	Now    pgtype.Timestamptz
+}
+
+// 回收任务第一次发现对象不再被引用：记下时间（已有标记时保持）。
+func (q *Queries) MarkAgentArtifactObjectUnreferenced(ctx context.Context, arg MarkAgentArtifactObjectUnreferencedParams) error {
+	_, err := q.db.Exec(ctx, markAgentArtifactObjectUnreferenced, arg.Sha256, arg.Now)
+	return err
 }
 
 const requestAgentArtifactFetch = `-- name: RequestAgentArtifactFetch :one

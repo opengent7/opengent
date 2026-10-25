@@ -33,6 +33,10 @@ func (p *Provider) Ensure(ctx context.Context, r provider.EnsureRequest) error {
 		RegistryAuth:   registryAuthProto(r.RegistryAuth),
 		Arch:           r.Arch,
 		AgentPackages:  agentPackagesProto(r.AgentPackages),
+		// 制品的等待方式与镜像结构检查（第 248、262 项）。
+		AgentPackageWait:        r.AgentPackageOptions.Wait,
+		AgentPackageWaitSeconds: r.AgentPackageOptions.WaitSeconds,
+		AgentPackageStrictImage: r.AgentPackageOptions.StrictImage,
 	}}})
 }
 

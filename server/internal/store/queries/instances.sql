@@ -545,3 +545,9 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id'
        OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg('page_limit');
+
+-- name: SetInstanceAgentVersions :one
+-- 成员为自己的实例选择的 Agent 版本（第 249 项，{"claude-code": "2.1.300"}）。
+UPDATE agent_instances SET agent_versions = sqlc.arg('agent_versions'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;

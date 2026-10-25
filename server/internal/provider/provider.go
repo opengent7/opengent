@@ -70,6 +70,17 @@ type EnsureRequest struct {
 	// AgentPackages 是要只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（PRD §9.7，plan-execution-runtime.md
 	// 6.1）。只有支持制品的目标（Docker 与 SSH 节点）会收到；节点下载失败或超时时跳过，实例使用镜像中的 CLI。
 	AgentPackages []AgentPackage
+	// AgentPackageOptions 是节点准备制品的方式（平台设置，待确认第 248、262 项）；零值为默认行为。
+	AgentPackageOptions AgentPackageOptions
+}
+
+// AgentPackageOptions 是节点准备与挂载制品的方式。
+type AgentPackageOptions struct {
+	// Wait 是节点上还没有缓存时启动等待下载的方式：空或 bounded（最多 WaitSeconds，0 为节点默认 3 分钟）、always、never。
+	Wait        string
+	WaitSeconds int32
+	// StrictImage 为真时镜像结构不合规（制品挂载点越出镜像 rootfs）让启动失败；默认跳过该制品。
+	StrictImage bool
 }
 
 // AgentPackage 是一个要挂载的 Agent 制品：各平台的文件由节点按自己的架构选择。

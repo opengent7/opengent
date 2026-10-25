@@ -1,0 +1,76 @@
+import type { components } from "@opengent/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import { AgentPackagePolicyFields } from "~/features/agents/components/AgentPackagePolicyCard";
+import { i18n } from "~/i18n";
+
+type Policy = components["schemas"]["TenantAgentPackagePolicy"];
+
+const DEFAULT_POLICY: Policy = {
+  cli_source: "inherit",
+  member_version_choice: false,
+  compatible_fallback: "inherit",
+  platform_cli_source: "image",
+  tenant_override_allowed: false,
+  effective_cli_source: "image",
+  effective_compatible_fallback: false,
+  effective: true,
+};
+
+afterEach(() => vi.restoreAllMocks());
+
+function renderFields(policy: Policy) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <AgentPackagePolicyFields tenant="acme" policy={policy} />
+    </QueryClientProvider>,
+  );
+}
+
+it("shows the defaults and explains that only the platform setting applies", () => {
+  renderFields(DEFAULT_POLICY);
+  expect(
+    screen.getByRole("switch", { name: i18n.t("agents:policy.memberChoice.label") }),
+  ).not.toBeChecked();
+  expect(
+    screen.getByText(i18n.t("agents:policy.cliSource.notAllowed"), { exact: false }),
+  ).toBeInTheDocument();
+  expect(screen.queryByTestId("agent-package-policy-ineffective")).toBeNull();
+});
+
+it("lets the tenant admin allow members to choose versions", async () => {
+  const update = vi
+    .spyOn(api.agents, "updateTenantPackagePolicy")
+    .mockResolvedValue({ ...DEFAULT_POLICY, member_version_choice: true });
+  const user = userEvent.setup();
+  renderFields(DEFAULT_POLICY);
+  await user.click(
+    screen.getByRole("switch", { name: i18n.t("agents:policy.memberChoice.label") }),
+  );
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({ body: { member_version_choice: true } }),
+  );
+});
+
+it("warns when packages are in use but object storage is missing", () => {
+  renderFields({
+    ...DEFAULT_POLICY,
+    cli_source: "package",
+    tenant_override_allowed: true,
+    effective_cli_source: "package",
+    effective: false,
+  });
+  expect(screen.getByTestId("agent-package-policy-ineffective")).toHaveTextContent(
+    i18n.t("agents:policy.ineffective"),
+  );
+  expect(
+    screen.getByText(i18n.t("agents:policy.cliSource.help"), { exact: false }),
+  ).toBeInTheDocument();
+});

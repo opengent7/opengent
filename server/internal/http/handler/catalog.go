@@ -301,9 +301,17 @@ func (a *API) UpdateAgentPackageSettings(ctx context.Context, req gen.UpdateAgen
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	s, err := a.Catalog.UpdateAgentPackageSettings(ctx, domain.AgentPackageSettings{
-		CLISource: string(req.Body.CliSource), AutoFetchOnPublish: req.Body.AutoFetchOnPublish,
-	})
+	b := req.Body
+	in := domain.AgentPackageSettingsUpdate{
+		CLISource: string(b.CliSource), AutoFetchOnPublish: b.AutoFetchOnPublish,
+		AllowTenantOverride: b.AllowTenantOverride, StartWaitSeconds: b.StartWaitSeconds, CompatibleFallback: b.CompatibleFallback,
+		GCUnreferencedObjects: b.GcUnreferencedObjects, FetchVerifiedOnly: b.FetchVerifiedOnly, FailOnNoncompliantImage: b.FailOnNoncompliantImage,
+	}
+	if b.StartWait != nil {
+		w := string(*b.StartWait)
+		in.StartWait = &w
+	}
+	s, err := a.Catalog.UpdateAgentPackageSettings(ctx, in)
 	if err != nil {
 		return nil, err
 	}
@@ -311,8 +319,12 @@ func (a *API) UpdateAgentPackageSettings(ctx context.Context, req gen.UpdateAgen
 }
 
 func agentPackageSettingsDTO(s service.AgentPackageSettingsView) gen.AgentPackageSettings {
+	wait := gen.AgentPackageSettingsStartWait(s.StartWait)
 	out := gen.AgentPackageSettings{
 		CliSource: gen.AgentPackageSettingsCliSource(s.CLISource), AutoFetchOnPublish: s.AutoFetchOnPublish, Effective: &s.Effective,
+		AllowTenantOverride: &s.AllowTenantOverride, StartWait: &wait, StartWaitSeconds: &s.StartWaitSeconds,
+		CompatibleFallback: &s.CompatibleFallback, GcUnreferencedObjects: &s.GCUnreferencedObjects,
+		FetchVerifiedOnly: &s.FetchVerifiedOnly, FailOnNoncompliantImage: &s.FailOnNoncompliantImage,
 	}
 	if s.IneffectiveReason != "" {
 		r := gen.AgentPackageSettingsIneffectiveReason(s.IneffectiveReason)
@@ -459,4 +471,45 @@ func runtimeFeatures(in *[]gen.RuntimeFeature) []string {
 		}
 	}
 	return out
+}
+
+// GetTenantAgentPackagePolicy 返回租户的 Agent 制品策略（第 243、249、250 项）。
+func (a *API) GetTenantAgentPackagePolicy(ctx context.Context, _ gen.GetTenantAgentPackagePolicyRequestObject) (gen.GetTenantAgentPackagePolicyResponseObject, error) {
+	p, err := a.Catalog.GetTenantAgentPackagePolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetTenantAgentPackagePolicy200JSONResponse(tenantAgentPackagePolicyDTO(p)), nil
+}
+
+// UpdateTenantAgentPackagePolicy 修改租户的 Agent 制品策略。
+func (a *API) UpdateTenantAgentPackagePolicy(ctx context.Context, req gen.UpdateTenantAgentPackagePolicyRequestObject) (gen.UpdateTenantAgentPackagePolicyResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	in := domain.TenantAgentPackagePolicyUpdate{MemberVersionChoice: req.Body.MemberVersionChoice}
+	if v := req.Body.CliSource; v != nil {
+		s := string(*v)
+		in.CLISource = &s
+	}
+	if v := req.Body.CompatibleFallback; v != nil {
+		s := string(*v)
+		in.CompatibleFallback = &s
+	}
+	p, err := a.Catalog.UpdateTenantAgentPackagePolicy(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateTenantAgentPackagePolicy200JSONResponse(tenantAgentPackagePolicyDTO(p)), nil
+}
+
+func tenantAgentPackagePolicyDTO(p service.TenantAgentPackagePolicyView) gen.TenantAgentPackagePolicy {
+	platform := gen.TenantAgentPackagePolicyPlatformCliSource(p.PlatformCLISource)
+	effective := gen.TenantAgentPackagePolicyEffectiveCliSource(p.EffectiveCLISource)
+	return gen.TenantAgentPackagePolicy{
+		CliSource: gen.TenantAgentPackagePolicyCliSource(p.CLISource), MemberVersionChoice: p.MemberVersionChoice,
+		CompatibleFallback: gen.TenantAgentPackagePolicyCompatibleFallback(p.CompatibleFallback),
+		PlatformCliSource:  &platform, TenantOverrideAllowed: &p.TenantOverrideAllowed, EffectiveCliSource: &effective,
+		EffectiveCompatibleFallback: &p.EffectiveCompatibleFallback, Effective: &p.Effective,
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -38,6 +39,9 @@ type PackageCache struct {
 	// 存储丢包时尽快失败、本次使用镜像中的 CLI，而不是等 TCP 连接超时（待确认第 272 项）。只在 HTTP 为 nil 时使用。
 	ConnectTimeout time.Duration
 	HeaderTimeout  time.Duration
+	// Reverify 为真时每次复用缓存目录前按下载时记录的目录摘要（<sha>.tree）重新校验内容（待确认第 266 项，节点配置，默认关）；
+	// 不一致或没有记录时把目录移开并重新下载。能防止缓存目录损坏或被意外改动，不能防御宿主机 root。
+	Reverify bool
 
 	mu       sync.Mutex
 	inflight map[string]*packageFetch
@@ -51,9 +55,11 @@ type packageFetch struct {
 	err  error
 }
 
-// 缓存目录中的辅助文件：<sha>.used 记录最近一次使用时间（回收依据）；.tmp-* 是进行中的下载与解压。
+// 缓存目录中的辅助文件：<sha>.used 记录最近一次使用时间（回收依据）；<sha>.tree 是解压后目录内容的摘要（复用时重新校验，
+// 第 266 项）；.tmp-* 是进行中的下载与解压，以及校验不一致被移开的目录。
 const (
 	usedSuffix = ".used"
+	treeSuffix = ".tree"
 	tmpPrefix  = ".tmp-"
 )
 
@@ -101,18 +107,52 @@ func (c *PackageCache) transport() *http.Transport {
 	}
 }
 
-// Prepare 准备 Ensure 中的制品，返回限时内就绪的挂载。不支持本机平台、地址或摘要不合法、下载或校验失败的制品跳过
-// （记日志，不写地址）。
-func (c *PackageCache) Prepare(ctx context.Context, pkgs []*tunnelv1.AgentPackage) []docker.AgentPackageMount {
-	if c == nil || len(pkgs) == 0 {
+// PrepareOptions 是控制面在 Ensure 中给出的等待方式（平台设置 agent_packages.start_wait，待确认第 248 项）。
+type PrepareOptions struct {
+	// Wait：空或 bounded 时最多等待 WaitSeconds（0 为 PackageCache.Wait，默认 3 分钟）；always 一直等到下载完成（受
+	// FetchTimeout 约束）；never 不等待，只挂载已缓存的制品。
+	Wait        string
+	WaitSeconds int32
+}
+
+// 等待方式。
+const (
+	PackageWaitBounded = "bounded"
+	PackageWaitAlways  = "always"
+	PackageWaitNever   = "never"
+)
+
+// waitTimer 返回本次等待的计时器；always 时返回 nil（不设上限）。
+func (c *PackageCache) waitTimer(o PrepareOptions) *time.Timer {
+	switch o.Wait {
+	case PackageWaitAlways:
 		return nil
+	case PackageWaitNever:
+		return time.NewTimer(0)
 	}
-	wait := c.Wait
+	wait := time.Duration(o.WaitSeconds) * time.Second
+	if wait <= 0 {
+		wait = c.Wait
+	}
 	if wait <= 0 {
 		wait = defaultPackageWait
 	}
-	deadline := time.NewTimer(wait)
-	defer deadline.Stop()
+	return time.NewTimer(wait)
+}
+
+// Prepare 准备 Ensure 中的制品，返回在等待方式内就绪的挂载。不支持本机平台、地址或摘要不合法、下载或校验失败的制品跳过
+// （记日志，不写地址）。
+func (c *PackageCache) Prepare(ctx context.Context, pkgs []*tunnelv1.AgentPackage, opts PrepareOptions) []docker.AgentPackageMount {
+	if c == nil || len(pkgs) == 0 {
+		return nil
+	}
+	deadline := c.waitTimer(opts)
+	var deadlineC <-chan time.Time // always：nil 通道，永不触发
+	if deadline != nil {
+		defer deadline.Stop()
+		deadlineC = deadline.C
+	}
+	expired := false
 	platform := nodePlatform()
 	type pending struct {
 		mount docker.AgentPackageMount
@@ -139,13 +179,15 @@ func (c *PackageCache) Prepare(ctx context.Context, pkgs []*tunnelv1.AgentPackag
 	}
 	var out []docker.AgentPackageMount
 	for _, w := range waits {
-		select {
-		case <-w.fetch.done:
-		case <-deadline.C:
-			// 已到上限：剩下的都不再等待（下载在后台继续）。
-			deadline.Reset(0)
-		case <-ctx.Done():
-			return out
+		if !expired {
+			select {
+			case <-w.fetch.done:
+			case <-deadlineC:
+				// 已到上限：剩下的都不再等待（下载在后台继续）。
+				expired = true
+			case <-ctx.Done():
+				return out
+			}
 		}
 		select {
 		case <-w.fetch.done:
@@ -170,9 +212,13 @@ func (c *PackageCache) start(m docker.AgentPackageMount, file *tunnelv1.AgentPac
 		return f
 	}
 	f := &packageFetch{done: make(chan struct{})}
+	cached := false
 	if st, err := os.Stat(filepath.Join(c.Dir, m.SHA256)); err == nil && st.IsDir() {
-		close(f.done)
-		return f
+		if !c.Reverify {
+			close(f.done)
+			return f
+		}
+		cached = true
 	}
 	if c.inflight == nil {
 		c.inflight = map[string]*packageFetch{}
@@ -185,6 +231,13 @@ func (c *PackageCache) start(m docker.AgentPackageMount, file *tunnelv1.AgentPac
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
+		if cached && c.reverify(m) {
+			c.mu.Lock()
+			delete(c.inflight, m.SHA256)
+			c.mu.Unlock()
+			close(f.done)
+			return
+		}
 		f.err = c.fetch(ctx, m, file)
 		c.mu.Lock()
 		delete(c.inflight, m.SHA256)
@@ -231,13 +284,91 @@ func (c *PackageCache) fetch(ctx context.Context, m docker.AgentPackageMount, fi
 	if err := manifest.Expect(m.Agent, m.Version, nodePlatform()); err != nil {
 		return err
 	}
+	tree, err := treeDigest(unpacked)
+	if err != nil {
+		return fmt.Errorf("digest unpacked package: %w", err)
+	}
 	if err := os.Rename(unpacked, filepath.Join(c.Dir, m.SHA256)); err != nil && !os.IsExist(err) {
 		if st, serr := os.Stat(filepath.Join(c.Dir, m.SHA256)); serr == nil && st.IsDir() {
 			return nil // 另一个进程已完成
 		}
 		return err
 	}
+	// 记录目录摘要，供复用时重新校验（第 266 项）；写入失败只影响重新校验（缺少记录时重新下载）。
+	if err := os.WriteFile(filepath.Join(c.Dir, m.SHA256+treeSuffix), []byte(tree+"\n"), 0o600); err != nil {
+		c.Logger.WarnContext(ctx, "record agent package digest", "agent", m.Agent, "version", m.Version, "error", err)
+	}
 	return nil
+}
+
+// reverify 按记录的目录摘要校验缓存中的制品（第 266 项）。一致时返回 true；不一致或没有记录时把目录移开（由回收删除），返回
+// false，调用方重新下载。
+func (c *PackageCache) reverify(m docker.AgentPackageMount) bool {
+	dir := filepath.Join(c.Dir, m.SHA256)
+	want, err := os.ReadFile(filepath.Join(c.Dir, m.SHA256+treeSuffix)) //nolint:gosec // 缓存目录内
+	if err == nil {
+		got, derr := treeDigest(dir)
+		if derr == nil && got == strings.TrimSpace(string(want)) {
+			return true
+		}
+		err = derr
+	}
+	c.Logger.Warn("agent package in the node cache failed re-verification; downloading it again",
+		"agent", m.Agent, "version", m.Version, "sha256", m.SHA256, "error", err)
+	stale := filepath.Join(c.Dir, fmt.Sprintf("%s%s-stale-%d", tmpPrefix, m.SHA256[:12], time.Now().UnixNano()))
+	if rerr := os.Rename(dir, stale); rerr != nil {
+		_ = os.RemoveAll(dir)
+	}
+	_ = os.Remove(filepath.Join(c.Dir, m.SHA256+treeSuffix))
+	return false
+}
+
+// treeDigest 计算目录内容的摘要：按路径顺序逐项记录类型、相对路径、权限位，普通文件另记大小与 SHA-256，符号链接另记目标。
+func treeDigest(root string) (string, error) {
+	h := sha256.New()
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		mode := info.Mode()
+		switch {
+		case mode.IsDir():
+			_, _ = fmt.Fprintf(h, "d %q %o\n", filepath.ToSlash(rel), mode.Perm())
+		case mode&fs.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(h, "l %q %q\n", filepath.ToSlash(rel), target)
+		case mode.IsRegular():
+			f, err := os.Open(p) //nolint:gosec // 缓存目录内
+			if err != nil {
+				return err
+			}
+			fh := sha256.New()
+			n, err := io.Copy(fh, f)
+			_ = f.Close()
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(h, "f %q %o %d %x\n", filepath.ToSlash(rel), mode.Perm(), n, fh.Sum(nil))
+		default:
+			return fmt.Errorf("unexpected file type at %s", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // download 下载到 dst 并校验大小与 SHA-256。错误中不含地址（预签名地址相当于凭据）。
@@ -334,6 +465,7 @@ func (c *PackageCache) Sweep(inUse map[string]bool, maxIdle time.Duration, now t
 			}
 			if err := os.RemoveAll(filepath.Join(c.Dir, name)); err == nil {
 				_ = os.Remove(filepath.Join(c.Dir, name+usedSuffix))
+				_ = os.Remove(filepath.Join(c.Dir, name+treeSuffix))
 				removed = append(removed, name)
 			}
 		}

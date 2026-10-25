@@ -79,3 +79,10 @@ DELETE FROM tenants WHERE id = $1 AND status = 'deleting';
 -- name: ListTenantAdminContacts :many
 SELECT u.id, u.email, u.locale FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active' AND u.kind = 'human';
+
+-- name: GetTenantAgentPackagePolicy :one
+-- 租户的 Agent 制品策略（第 243、249、250 项），由 domain.ParseTenantAgentPackagePolicy 解析。
+SELECT agent_package_policy FROM tenants WHERE id = $1;
+
+-- name: SetTenantAgentPackagePolicy :exec
+UPDATE tenants SET agent_package_policy = $2, updated_at = now() WHERE id = $1;

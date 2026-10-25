@@ -34,6 +34,7 @@ type ArtifactObjects interface {
 	Put(ctx context.Context, scope objectstore.Scope, key string, r io.Reader, size int64, contentType string) (objectstore.ObjectInfo, error)
 	Stat(ctx context.Context, scope objectstore.Scope, key string) (objectstore.ObjectInfo, error)
 	PresignGet(ctx context.Context, scope objectstore.Scope, key string) (*url.URL, error)
+	PresignGetFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
 }
 
 // ArtifactBuilder 从 npm 源组装制品（*agentartifact.NPMBuilder 满足）。
@@ -102,6 +103,9 @@ func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version s
 		}
 		if err := domain.CheckArtifactTarget(a.Kind, v.Status, src, true); err != nil {
 			return artifactRuleError(err)
+		}
+		if err := checkArtifactVerified(ctx, q, v.Status); err != nil {
+			return err
 		}
 		requestedBy := pgText(actorUserID(ctx))
 		for _, p := range platforms {
@@ -232,17 +236,59 @@ func (s *CatalogService) lockArtifactVersion(ctx context.Context, q *sqlc.Querie
 	if err != nil {
 		return v, err
 	}
-	return v, artifactRuleError(domain.CheckArtifactTarget(a.Kind, v.Status, src, fetch))
+	if err := domain.CheckArtifactTarget(a.Kind, v.Status, src, fetch); err != nil {
+		return v, artifactRuleError(err)
+	}
+	return v, checkArtifactVerified(ctx, q, v.Status)
+}
+
+// checkArtifactVerified 按平台开关 fetch_verified_only 校验版本已通过验证（待确认第 252 项，默认关）。
+func checkArtifactVerified(ctx context.Context, q *sqlc.Queries, status string) error {
+	raw, err := q.GetAgentPackageSettings(ctx)
+	if err != nil {
+		return err
+	}
+	settings, err := domain.ParseAgentPackageSettings(raw)
+	if err != nil {
+		return err
+	}
+	if err := domain.CheckArtifactVerified(status, settings.FetchVerifiedOnly); err != nil {
+		return errs.Wrap(errs.CodeInvalidState, err.Error(), err).
+			WithDetails(map[string]any{"reason": "version_not_verified", "status": status})
+	}
+	return nil
 }
 
 // storeArtifactObject 把制品写入对象存储（同一摘要已存在时跳过）。
 func (s *CatalogService) storeArtifactObject(ctx context.Context, f *os.File, digest string, size int64) error {
-	return putArtifactObject(ctx, s.artifactObjects, f, digest, size)
+	return putArtifactObject(ctx, s.store, s.clock.Now(), s.artifactObjects, f, digest, size)
 }
 
-func putArtifactObject(ctx context.Context, objects ArtifactObjects, f *os.File, digest string, size int64) error {
+// artifactHoldTTL 是写入对象存储前登记摘要的保留期（第 251 项）：覆盖一次上传或拉取（单个制品至多 25 分钟、租约 30 分钟）
+// 到登记制品记录之间的时间，回收任务不删除保留期内的摘要。
+const artifactHoldTTL = 2 * time.Hour
+
+// holdArtifactObject 在写入对象存储之前登记摘要（与回收任务删除同一摘要互斥）：登记提交后，回收要么已经删除了旧对象（随后
+// Stat 发现不存在而重新写入），要么看到登记而跳过。
+func holdArtifactObject(ctx context.Context, st Store, now time.Time, digest string) error {
+	err := st.WithTx(ctx, func(q *sqlc.Queries) error {
+		if err := q.LockAgentArtifactObject(ctx, digest); err != nil {
+			return err
+		}
+		return q.HoldAgentArtifactObject(ctx, sqlc.HoldAgentArtifactObjectParams{Sha256: digest, HeldUntil: ts(now.Add(artifactHoldTTL))})
+	})
+	if err != nil {
+		return fmt.Errorf("hold artifact object: %w", err)
+	}
+	return nil
+}
+
+func putArtifactObject(ctx context.Context, st Store, now time.Time, objects ArtifactObjects, f *os.File, digest string, size int64) error {
 	key, err := agentartifact.ObjectKey(digest)
 	if err != nil {
+		return err
+	}
+	if err := holdArtifactObject(ctx, st, now, digest); err != nil {
 		return err
 	}
 	scope := objectstore.PlatformScope()
@@ -385,7 +431,7 @@ func (f *AgentArtifactFetcher) build(ctx context.Context, a sqlc.AgentArtifact) 
 	if err != nil {
 		return res, def.Key, v.Version, err
 	}
-	if err := putArtifactObject(ctx, f.objects, tmp, res.SHA256, res.Size); err != nil {
+	if err := putArtifactObject(ctx, f.store, f.clock.Now(), f.objects, tmp, res.SHA256, res.Size); err != nil {
 		return res, def.Key, v.Version, err
 	}
 	return res, def.Key, v.Version, nil

@@ -448,6 +448,14 @@ message EnsureInstance {
   // 要只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（PRD §9.7，plan-execution-runtime.md 6.1）。节点在本地
   // 缓存中准备（下载、校验 SHA-256、解压），限时内没有准备好的本次跳过，实例使用镜像中的 CLI。旧节点忽略该字段。
   repeated AgentPackage agent_packages = 11;
+  // 节点上还没有缓存时启动等待下载的方式（平台设置 agent_packages.start_wait，待确认第 248 项）：空或 bounded 时最多等待
+  // agent_package_wait_seconds（0 表示节点默认 3 分钟）；always 一直等到下载完成（受单个制品的下载上限约束）；never 不等待，
+  // 只挂载已缓存的制品。旧节点忽略，按 3 分钟等待。
+  string agent_package_wait = 12;
+  int32 agent_package_wait_seconds = 13;
+  // 为 true 时镜像结构不合规（SSH 节点上制品挂载点越出镜像 rootfs）让 Ensure 失败（平台设置 fail_on_noncompliant_image，
+  // 第 262 项）；默认跳过该制品，实例使用镜像中的 CLI。
+  bool agent_package_strict_image = 14;
 }
 
 // AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。

@@ -15,3 +15,13 @@ export const tenantAgentsQuery = (tenant: string) =>
     queryKey: tenantAgentKeys.all(tenant),
     queryFn: () => api.agents.listTenant(),
   });
+
+/** 租户的 Agent 制品策略（待确认第 243、249、250 项）。 */
+export const agentPackagePolicyKey = (tenant: string) =>
+  [...tenantKeys.all(tenant), "agent-package-policy"] as const;
+
+export const agentPackagePolicyQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: agentPackagePolicyKey(tenant),
+    queryFn: () => api.agents.getTenantPackagePolicy(),
+  });

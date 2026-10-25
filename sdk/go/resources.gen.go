@@ -278,6 +278,18 @@ func (r *AgentsResource) Get(ctx context.Context, agent string, reqEditors ...ge
 	return resp.JSON200, nil
 }
 
+// GetTenantPackagePolicy 调用 getTenantAgentPackagePolicy（GET /agent-package-policy）。
+func (r *AgentsResource) GetTenantPackagePolicy(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgentPackagePolicy, error) {
+	resp, err := r.c.raw.GetTenantAgentPackagePolicyWithResponse(ctx, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // List 调用 listAgents（GET /agents）。
 func (r *AgentsResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
 	Items []gen.AgentDefinition `json:"items"`
@@ -347,6 +359,18 @@ func (r *AgentsResource) Update(ctx context.Context, agent string, body gen.Upda
 // UpdateTenant 调用 updateTenantAgent（PATCH /tenant-agents/{agent}）。
 func (r *AgentsResource) UpdateTenant(ctx context.Context, agent string, body gen.UpdateTenantAgentJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgent, error) {
 	resp, err := r.c.raw.UpdateTenantAgentWithResponse(ctx, agent, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateTenantPackagePolicy 调用 updateTenantAgentPackagePolicy（PATCH /agent-package-policy）。
+func (r *AgentsResource) UpdateTenantPackagePolicy(ctx context.Context, body gen.UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgentPackagePolicy, error) {
+	resp, err := r.c.raw.UpdateTenantAgentPackagePolicyWithResponse(ctx, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -1513,6 +1537,18 @@ func (r *InstancesResource) Retry(ctx context.Context, instance gen.InstancePath
 // RevokeSessions 调用 revokeInstanceSessions（POST /instances/{instance}:revoke-sessions）。
 func (r *InstancesResource) RevokeSessions(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceSessionRevocation, error) {
 	resp, err := r.c.raw.RevokeInstanceSessionsWithResponse(ctx, instance, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// SetAgentVersions 调用 setInstanceAgentVersions（PUT /instances/{instance}/agent-versions）。
+func (r *InstancesResource) SetAgentVersions(ctx context.Context, instance gen.InstancePath, body gen.SetInstanceAgentVersionsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Instance, error) {
+	resp, err := r.c.raw.SetInstanceAgentVersionsWithResponse(ctx, instance, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4649,6 +4685,7 @@ var operationTable = map[string]struct {
 	"getTargetK8sRbac":                         {"GET", "/targets/{target}/k8s-rbac", false},
 	"getTargetSandboxCredential":               {"GET", "/targets/{target}/sandbox-credential", false},
 	"getTenant":                                {"GET", "/tenants/{tenant}", false},
+	"getTenantAgentPackagePolicy":              {"GET", "/agent-package-policy", false},
 	"getTenantImagePolicy":                     {"GET", "/tenants/{tenant}/image-policy", false},
 	"getTenantQuota":                           {"GET", "/quotas", false},
 	"getTenantSSO":                             {"GET", "/tenants/{tenant}/sso", false},
@@ -4773,6 +4810,7 @@ var operationTable = map[string]struct {
 	"setCapabilityAssignment":                  {"PUT", "/capability-assignments", true},
 	"setDefaultRuntime":                        {"POST", "/runtimes/{runtime_version}:set-default", true},
 	"setEgressPreset":                          {"PUT", "/egress-presets/{preset}", true},
+	"setInstanceAgentVersions":                 {"PUT", "/instances/{instance}/agent-versions", true},
 	"setInstanceCapabilities":                  {"PATCH", "/instances/{instance}/capabilities", true},
 	"setInstanceSecretBindings":                {"PUT", "/instances/{instance}/secret-bindings", true},
 	"setLifecyclePolicy":                       {"PUT", "/lifecycle-policies/{level}/{scope_id}", true},
@@ -4836,6 +4874,7 @@ var operationTable = map[string]struct {
 	"updateTarget":                             {"PATCH", "/targets/{target}", true},
 	"updateTenant":                             {"PATCH", "/tenants/{tenant}", true},
 	"updateTenantAgent":                        {"PATCH", "/tenant-agents/{agent}", true},
+	"updateTenantAgentPackagePolicy":           {"PATCH", "/agent-package-policy", true},
 	"updateTenantDomain":                       {"PATCH", "/tenant-domains/{id}", true},
 	"updateTenantMember":                       {"PATCH", "/tenants/{tenant}/members/{user}", true},
 	"upgradeInstance":                          {"POST", "/instances/{instance}:upgrade", true},
