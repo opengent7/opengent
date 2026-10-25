@@ -3774,6 +3774,91 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/instances/{instance}:revoke-sessions": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 吊销实例内的全部 T3 会话
+     * @description 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §7.3；平台模式下客户端隐藏 T3 自带的吊销入口，由本接口代替）。
+     *     吊销实例内全部已兑换的 T3 会话（成员的各个设备与受控访问的会话），之后每个客户端都要重新经平台 `:connect` 取得配对凭据；
+     *     平台层凭据不受影响。实例在运行中时立即经 Runtime Agent 吊销（`status=revoked`，`revoked_count` 为吊销数量）；
+     *     其他状态记下待吊销标记，在实例下一次启动、配置 T3 之前吊销（`status=pending`）。运行中但 Runtime Agent 暂时不可达时返回
+     *     `INSTANCE_UNAVAILABLE`，待吊销标记保留（下次停止或启动前仍会吊销），可以重试。写审计 `revokeInstanceSessions`
+     *     （参数只有结果与数量）。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INSTANCE_UNAVAILABLE`。
+     */
+    post: operations["revokeInstanceSessions"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/instances/{instance}/events": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 实例事件
+     * @description 实例所有者、所在项目的项目管理员或租户管理员。返回该实例最近的事件（与 `GET /events/stream` 推送的事件相同，保留 24 小时），
+     *     最新的在前：`instance.updated`（状态摘要）、`operation.updated`（操作的状态与阶段）、`instance.warning`（`data` 的字段见
+     *     `streamEvents`）。`type` 可多选筛选。事件只含状态、原因与平台生成的简短说明，不含会话内容。更早的生命周期记录见
+     *     `GET /instances/{id}/operations`。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INVALID_ARGUMENT`。
+     */
+    get: operations["listInstanceEvents"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/instances/{instance}/operations": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 实例的操作记录
+     * @description 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §10.2.3 "操作记录"）。实例全部生命周期操作（用户发起与系统发起，
+     *     例如空闲休眠、回收），最新的在前；单个操作的进度见 `GET /operations/{id}`。错误码：`NOT_FOUND`（不存在、属于其他租户或
+     *     无权查看）、`INVALID_ARGUMENT`。
+     */
+    get: operations["listInstanceOperations"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/instances/{instance}/gateway-tickets": {
     parameters: {
       query?: never;
@@ -9735,6 +9820,13 @@ export interface components {
       snapshot_id?: string;
       /** @description 重建时恢复的快照（`rebuild`） */
       restore_snapshot_id?: string;
+      /**
+       * @description 发起方：用户（含服务账号）或系统（空闲休眠、回收、恢复等）
+       * @enum {string}
+       */
+      actor_type?: "user" | "system";
+      /** @description 发起操作的用户（`actor_type=user` 且用户仍存在时） */
+      requested_by?: string;
       error_code: string;
       error_message: string;
       /** Format: date-time */
@@ -9743,6 +9835,38 @@ export interface components {
       started_at?: string;
       /** Format: date-time */
       finished_at?: string;
+    };
+    OperationList: {
+      items: components["schemas"]["Operation"][];
+      next_page_token?: string;
+    };
+    InstanceEvent: {
+      /**
+       * Format: int64
+       * @description 事件序号（与事件流的事件 `id` 相同）
+       */
+      seq: number;
+      /** @enum {string} */
+      type: "instance.updated" | "operation.updated" | "instance.warning";
+      /** @description 与事件流中同类事件的 `data` 相同 */
+      data: {
+        [key: string]: unknown;
+      };
+      /** Format: date-time */
+      created_at: string;
+    };
+    InstanceEventList: {
+      items: components["schemas"]["InstanceEvent"][];
+      next_page_token?: string;
+    };
+    InstanceSessionRevocation: {
+      /**
+       * @description `revoked`：已在运行中的实例内吊销；`pending`：实例未运行，下一次启动前吊销
+       * @enum {string}
+       */
+      status: "revoked" | "pending";
+      /** @description 吊销的会话数（`status=revoked` 时） */
+      revoked_count?: number;
     };
     RebuildInstanceRequest: {
       /**
@@ -20667,6 +20791,147 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
       503: components["responses"]["Error"];
+    };
+  };
+  revokeInstanceSessions: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 吊销结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "status": "revoked",
+           *       "revoked_count": 3
+           *     }
+           */
+          "application/json": components["schemas"]["InstanceSessionRevocation"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listInstanceEvents: {
+    parameters: {
+      query?: {
+        /** @description 只返回这些类型的事件（可重复，例如 `type=instance.updated&type=instance.warning`） */
+        type?: ("instance.updated" | "operation.updated" | "instance.warning")[];
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 事件 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "seq": 1025,
+           *           "type": "instance.updated",
+           *           "data": {
+           *             "id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *             "state": "running",
+           *             "desired_state": "running",
+           *             "status_reason": "",
+           *             "updated_at": "2026-10-12T08:00:00Z"
+           *           },
+           *           "created_at": "2026-10-12T08:00:00Z"
+           *         }
+           *       ],
+           *       "next_page_token": "eyJpZCI6IjEwMjUifQ"
+           *     }
+           */
+          "application/json": components["schemas"]["InstanceEventList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listInstanceOperations: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 操作 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "op_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "type": "hibernate",
+           *           "status": "succeeded",
+           *           "actor_type": "system",
+           *           "error_code": "",
+           *           "error_message": "",
+           *           "created_at": "2026-10-12T08:00:00Z",
+           *           "finished_at": "2026-10-12T08:00:20Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["OperationList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   createGatewayTicket: {

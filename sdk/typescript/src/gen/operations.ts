@@ -390,6 +390,16 @@ export const operations = {
       operationId: "keepInstanceAwake",
     },
     list: { method: "get", path: "/instances", operationId: "listInstances" },
+    listEvents: {
+      method: "get",
+      path: "/instances/{instance}/events",
+      operationId: "listInstanceEvents",
+    },
+    listOperations: {
+      method: "get",
+      path: "/instances/{instance}/operations",
+      operationId: "listInstanceOperations",
+    },
     openIde: {
       method: "post",
       path: "/instances/{instance}:open-ide",
@@ -417,6 +427,11 @@ export const operations = {
       operationId: "restoreInstance",
     },
     retry: { method: "post", path: "/instances/{instance}:retry", operationId: "retryInstance" },
+    revokeSessions: {
+      method: "post",
+      path: "/instances/{instance}:revoke-sessions",
+      operationId: "revokeInstanceSessions",
+    },
     snapshot: {
       method: "post",
       path: "/instances/{instance}:snapshot",

@@ -1,0 +1,142 @@
+import type { components } from "@opengent/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
+
+afterEach(() => vi.restoreAllMocks());
+
+type Instance = components["schemas"]["Instance"];
+
+const instance = {
+  id: "ins_1",
+  project_id: "prj_1",
+  owner_id: "usr_owner",
+  name: "dev",
+  state: "hibernated",
+  desired_state: "hibernated",
+  status_reason: "",
+  status_message: "",
+  pinned: false,
+  created_at: "2026-10-25T08:00:00Z",
+  updated_at: "2026-10-25T08:00:00Z",
+} as unknown as Instance;
+
+function setup() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRootRoute();
+  const page = createRoute({
+    getParentRoute: () => root,
+    path: "/",
+    component: () => (
+      <InstanceActivityCard
+        tenant="acme"
+        instance={instance}
+        members={[{ user_id: "usr_owner", name: "Alice", email: "alice@example.com" }]}
+      />
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+it("lists operations with their initiator and loads more pages", async () => {
+  const user = userEvent.setup();
+  const list = vi
+    .spyOn(api.instances, "listOperations")
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: "op_2",
+          instance_id: "ins_1",
+          type: "hibernate",
+          status: "succeeded",
+          actor_type: "system",
+          error_code: "",
+          error_message: "",
+          created_at: "2026-10-25T09:00:00Z",
+        },
+      ],
+      next_page_token: "next",
+    })
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: "op_1",
+          instance_id: "ins_1",
+          type: "create",
+          status: "failed",
+          actor_type: "user",
+          requested_by: "usr_owner",
+          error_code: "NO_CAPACITY",
+          error_message: "no node has room",
+          created_at: "2026-10-25T08:00:00Z",
+        },
+      ],
+    });
+  setup();
+  expect(await screen.findByText("休眠")).toBeVisible();
+  expect(screen.getByText("系统")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "加载更多" }));
+  expect(await screen.findByText("Alice")).toBeVisible();
+  expect(screen.getByText("NO_CAPACITY: no node has room")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "加载更多" })).toBeNull();
+  expect(list).toHaveBeenLastCalledWith({
+    path: { instance: "ins_1" },
+    query: { page_size: 20, page_token: "next" },
+  });
+});
+
+it("shows state changes and warnings on the events tab", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.instances, "listOperations").mockResolvedValue({ items: [] });
+  const events = vi.spyOn(api.instances, "listEvents").mockResolvedValue({
+    items: [
+      {
+        seq: 3,
+        type: "instance.warning",
+        data: { code: "acp_install_failed", message: "integrity mismatch" },
+        created_at: "2026-10-25T09:01:00Z",
+      },
+      {
+        seq: 2,
+        type: "instance.updated",
+        data: { id: "ins_1", state: "failed", status_reason: "NODE_TIMEOUT" },
+        created_at: "2026-10-25T09:00:00Z",
+      },
+    ],
+  });
+  setup();
+  expect(await screen.findByText("还没有操作记录")).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "事件" }));
+  expect(await screen.findByText("acp_install_failed")).toBeVisible();
+  expect(screen.getByText("integrity mismatch")).toBeVisible();
+  expect(screen.getByText("NODE_TIMEOUT")).toBeVisible();
+  expect(events).toHaveBeenCalledWith({
+    path: { instance: "ins_1" },
+    query: { type: ["instance.updated", "instance.warning"], page_size: 20, page_token: undefined },
+  });
+});
+
+it("shows errors", async () => {
+  vi.spyOn(api.instances, "listOperations").mockRejectedValue(new Error("boom"));
+  setup();
+  expect(await screen.findByRole("alert")).toBeVisible();
+});

@@ -503,7 +503,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	pairing := service.NewTrustedIssuer(db, assertions, lc.Controller)
 	instances := service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
 		Pairing: pairing, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
-		PreviewDomain: cfg.HTTP.PreviewDomain, IDE: lc.Controller,
+		PreviewDomain: cfg.HTTP.PreviewDomain, IDE: lc.Controller, Sessions: lc.Controller,
 	})
 	// 指定沙箱目标创建 / 换自定义镜像时按驱动的能力判断（M7-8）。
 	instances.SetSandboxCapabilities(targets.SandboxCapabilities)

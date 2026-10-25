@@ -18,3 +18,12 @@ SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = 
 -- 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
 SELECT og_emit_event(sqlc.arg('tenant_id')::text, sqlc.arg('project_id')::text, sqlc.arg('instance_id')::text,
                      sqlc.arg('owner_id')::text, sqlc.arg('type')::text, sqlc.arg('data')::jsonb);
+
+-- name: ListInstanceEventsPage :many
+-- 一个实例最近的事件（保留期内），最新的在前，按 seq 倒序游标分页；types 为空表示不按类型筛选。
+SELECT * FROM instance_events
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND (sqlc.narg('before_seq')::bigint IS NULL OR seq < sqlc.narg('before_seq')::bigint)
+  AND (cardinality(sqlc.arg('types')::text[]) = 0 OR type = ANY (sqlc.arg('types')::text[]))
+ORDER BY seq DESC
+LIMIT sqlc.arg('page_limit');

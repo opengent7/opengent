@@ -1929,6 +1929,27 @@ func (e InstanceEgressWarningCode) Valid() bool {
 	}
 }
 
+// Defines values for InstanceEventType.
+const (
+	InstanceEventTypeInstanceUpdated  InstanceEventType = "instance.updated"
+	InstanceEventTypeInstanceWarning  InstanceEventType = "instance.warning"
+	InstanceEventTypeOperationUpdated InstanceEventType = "operation.updated"
+)
+
+// Valid indicates whether the value is a known member of the InstanceEventType enum.
+func (e InstanceEventType) Valid() bool {
+	switch e {
+	case InstanceEventTypeInstanceUpdated:
+		return true
+	case InstanceEventTypeInstanceWarning:
+		return true
+	case InstanceEventTypeOperationUpdated:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceImageWarningCode.
 const (
 	CustomImageUnavailable InstanceImageWarningCode = "custom_image_unavailable"
@@ -2031,6 +2052,24 @@ func (e InstanceSecretBindingType) Valid() bool {
 	case InstanceSecretBindingTypeEnv:
 		return true
 	case InstanceSecretBindingTypeFile:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstanceSessionRevocationStatus.
+const (
+	InstanceSessionRevocationStatusPending InstanceSessionRevocationStatus = "pending"
+	InstanceSessionRevocationStatusRevoked InstanceSessionRevocationStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the InstanceSessionRevocationStatus enum.
+func (e InstanceSessionRevocationStatus) Valid() bool {
+	switch e {
+	case InstanceSessionRevocationStatusPending:
+		return true
+	case InstanceSessionRevocationStatusRevoked:
 		return true
 	default:
 		return false
@@ -4434,6 +4473,24 @@ const (
 func (e OIDCVerificationResponseTokenType) Valid() bool {
 	switch e {
 	case OIDCVerificationResponseTokenTypeBearer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OperationActorType.
+const (
+	OperationActorTypeSystem OperationActorType = "system"
+	OperationActorTypeUser   OperationActorType = "user"
+)
+
+// Valid indicates whether the value is a known member of the OperationActorType enum.
+func (e OperationActorType) Valid() bool {
+	switch e {
+	case OperationActorTypeSystem:
+		return true
+	case OperationActorTypeUser:
 		return true
 	default:
 		return false
@@ -7647,6 +7704,27 @@ func (e ListInstancesParamsState) Valid() bool {
 	}
 }
 
+// Defines values for ListInstanceEventsParamsType.
+const (
+	ListInstanceEventsParamsTypeInstanceUpdated  ListInstanceEventsParamsType = "instance.updated"
+	ListInstanceEventsParamsTypeInstanceWarning  ListInstanceEventsParamsType = "instance.warning"
+	ListInstanceEventsParamsTypeOperationUpdated ListInstanceEventsParamsType = "operation.updated"
+)
+
+// Valid indicates whether the value is a known member of the ListInstanceEventsParamsType enum.
+func (e ListInstanceEventsParamsType) Valid() bool {
+	switch e {
+	case ListInstanceEventsParamsTypeInstanceUpdated:
+		return true
+	case ListInstanceEventsParamsTypeInstanceWarning:
+		return true
+	case ListInstanceEventsParamsTypeOperationUpdated:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListMyLlmUsageRequestsParamsStatus.
 const (
 	ListMyLlmUsageRequestsParamsStatusAborted   ListMyLlmUsageRequestsParamsStatus = "aborted"
@@ -9925,6 +10003,27 @@ type InstanceEgressWarning struct {
 // InstanceEgressWarningCode defines model for InstanceEgressWarning.Code.
 type InstanceEgressWarningCode string
 
+// InstanceEvent defines model for InstanceEvent.
+type InstanceEvent struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Data 与事件流中同类事件的 `data` 相同
+	Data map[string]interface{} `json:"data"`
+
+	// Seq 事件序号（与事件流的事件 `id` 相同）
+	Seq  int64             `json:"seq"`
+	Type InstanceEventType `json:"type"`
+}
+
+// InstanceEventType defines model for InstanceEvent.Type.
+type InstanceEventType string
+
+// InstanceEventList defines model for InstanceEventList.
+type InstanceEventList struct {
+	Items         []InstanceEvent `json:"items"`
+	NextPageToken *string         `json:"next_page_token,omitempty"`
+}
+
 // InstanceIde defines model for InstanceIde.
 type InstanceIde struct {
 	// ExpiresAt 票据的过期时间。
@@ -10059,6 +10158,18 @@ type InstanceSecretBindingType string
 type InstanceSecretBindingList struct {
 	Items []InstanceSecretBinding `json:"items"`
 }
+
+// InstanceSessionRevocation defines model for InstanceSessionRevocation.
+type InstanceSessionRevocation struct {
+	// RevokedCount 吊销的会话数（`status=revoked` 时）
+	RevokedCount *int `json:"revoked_count,omitempty"`
+
+	// Status `revoked`：已在运行中的实例内吊销；`pending`：实例未运行，下一次启动前吊销
+	Status InstanceSessionRevocationStatus `json:"status"`
+}
+
+// InstanceSessionRevocationStatus `revoked`：已在运行中的实例内吊销；`pending`：实例未运行，下一次启动前吊销
+type InstanceSessionRevocationStatus string
 
 // Invitation defines model for Invitation.
 type Invitation struct {
@@ -12175,12 +12286,17 @@ type OIDCVerificationTokenRequest struct {
 
 // Operation defines model for Operation.
 type Operation struct {
-	CreatedAt    time.Time  `json:"created_at"`
-	ErrorCode    string     `json:"error_code"`
-	ErrorMessage string     `json:"error_message"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
-	Id           string     `json:"id"`
-	InstanceId   string     `json:"instance_id"`
+	// ActorType 发起方：用户（含服务账号）或系统（空闲休眠、回收、恢复等）
+	ActorType    *OperationActorType `json:"actor_type,omitempty"`
+	CreatedAt    time.Time           `json:"created_at"`
+	ErrorCode    string              `json:"error_code"`
+	ErrorMessage string              `json:"error_message"`
+	FinishedAt   *time.Time          `json:"finished_at,omitempty"`
+	Id           string              `json:"id"`
+	InstanceId   string              `json:"instance_id"`
+
+	// RequestedBy 发起操作的用户（`actor_type=user` 且用户仍存在时）
+	RequestedBy *string `json:"requested_by,omitempty"`
 
 	// RestoreSnapshotId 重建时恢复的快照（`rebuild`）
 	RestoreSnapshotId *string `json:"restore_snapshot_id,omitempty"`
@@ -12192,11 +12308,20 @@ type Operation struct {
 	Type       OperationType   `json:"type"`
 }
 
+// OperationActorType 发起方：用户（含服务账号）或系统（空闲休眠、回收、恢复等）
+type OperationActorType string
+
 // OperationStatus defines model for Operation.Status.
 type OperationStatus string
 
 // OperationType defines model for Operation.Type.
 type OperationType string
+
+// OperationList defines model for OperationList.
+type OperationList struct {
+	Items         []Operation `json:"items"`
+	NextPageToken *string     `json:"next_page_token,omitempty"`
+}
 
 // PackageSource defines model for PackageSource.
 type PackageSource struct {
@@ -15521,8 +15646,35 @@ type SetInstanceCapabilitiesParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListInstanceEventsParams defines parameters for ListInstanceEvents.
+type ListInstanceEventsParams struct {
+	// Type 只返回这些类型的事件（可重复，例如 `type=instance.updated&type=instance.warning`）
+	Type     *[]ListInstanceEventsParamsType `form:"type,omitempty" json:"type,omitempty"`
+	PageSize *PageSize                       `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListInstanceEventsParamsType defines parameters for ListInstanceEvents.
+type ListInstanceEventsParamsType string
+
 // CreateGatewayTicketParams defines parameters for CreateGatewayTicket.
 type CreateGatewayTicketParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListInstanceOperationsParams defines parameters for ListInstanceOperations.
+type ListInstanceOperationsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -15676,6 +15828,15 @@ type RetryInstanceParams struct {
 
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// RevokeInstanceSessionsParams defines parameters for RevokeInstanceSessions.
+type RevokeInstanceSessionsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SnapshotInstanceParams defines parameters for SnapshotInstance.
@@ -19356,6 +19517,16 @@ type ClientInterface interface {
 	// Corresponds with PATCH /instances/{instance}/capabilities (the `SetInstanceCapabilities` operationId).
 	SetInstanceCapabilities(ctx context.Context, instance string, params *SetInstanceCapabilitiesParams, body SetInstanceCapabilitiesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListInstanceEvents 实例事件
+	//
+	// 实例所有者、所在项目的项目管理员或租户管理员。返回该实例最近的事件（与 `GET /events/stream` 推送的事件相同，保留 24 小时），
+	// 最新的在前：`instance.updated`（状态摘要）、`operation.updated`（操作的状态与阶段）、`instance.warning`（`data` 的字段见
+	// `streamEvents`）。`type` 可多选筛选。事件只含状态、原因与平台生成的简短说明，不含会话内容。更早的生命周期记录见
+	// `GET /instances/{id}/operations`。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /instances/{instance}/events (the `ListInstanceEvents` operationId).
+	ListInstanceEvents(ctx context.Context, instance InstancePath, params *ListInstanceEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreateGatewayTicket 签发 Gateway 一次性票据
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
@@ -19365,6 +19536,15 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /instances/{instance}/gateway-tickets (the `CreateGatewayTicket` operationId).
 	CreateGatewayTicket(ctx context.Context, instance InstancePath, params *CreateGatewayTicketParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListInstanceOperations 实例的操作记录
+	//
+	// 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §10.2.3 "操作记录"）。实例全部生命周期操作（用户发起与系统发起，
+	// 例如空闲休眠、回收），最新的在前；单个操作的进度见 `GET /operations/{id}`。错误码：`NOT_FOUND`（不存在、属于其他租户或
+	// 无权查看）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /instances/{instance}/operations (the `ListInstanceOperations` operationId).
+	ListInstanceOperations(ctx context.Context, instance InstancePath, params *ListInstanceOperationsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// OpenInstancePreviewWithBody 打开端口预览
 	//
@@ -19689,6 +19869,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /instances/{instance}:retry (the `RetryInstance` operationId).
 	RetryInstance(ctx context.Context, instance InstancePath, params *RetryInstanceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeInstanceSessions 吊销实例内的全部 T3 会话
+	//
+	// 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §7.3；平台模式下客户端隐藏 T3 自带的吊销入口，由本接口代替）。
+	// 吊销实例内全部已兑换的 T3 会话（成员的各个设备与受控访问的会话），之后每个客户端都要重新经平台 `:connect` 取得配对凭据；
+	// 平台层凭据不受影响。实例在运行中时立即经 Runtime Agent 吊销（`status=revoked`，`revoked_count` 为吊销数量）；
+	// 其他状态记下待吊销标记，在实例下一次启动、配置 T3 之前吊销（`status=pending`）。运行中但 Runtime Agent 暂时不可达时返回
+	// `INSTANCE_UNAVAILABLE`，待吊销标记保留（下次停止或启动前仍会吊销），可以重试。写审计 `revokeInstanceSessions`
+	// （参数只有结果与数量）。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INSTANCE_UNAVAILABLE`。
+	//
+	// Corresponds with POST /instances/{instance}:revoke-sessions (the `RevokeInstanceSessions` operationId).
+	RevokeInstanceSessions(ctx context.Context, instance InstancePath, params *RevokeInstanceSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SnapshotInstance 创建快照
 	//
@@ -25543,6 +25735,26 @@ func (c *Client) SetInstanceCapabilities(ctx context.Context, instance string, p
 	return c.Client.Do(req)
 }
 
+// ListInstanceEvents 实例事件
+//
+// 实例所有者、所在项目的项目管理员或租户管理员。返回该实例最近的事件（与 `GET /events/stream` 推送的事件相同，保留 24 小时），
+// 最新的在前：`instance.updated`（状态摘要）、`operation.updated`（操作的状态与阶段）、`instance.warning`（`data` 的字段见
+// `streamEvents`）。`type` 可多选筛选。事件只含状态、原因与平台生成的简短说明，不含会话内容。更早的生命周期记录见
+// `GET /instances/{id}/operations`。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /instances/{instance}/events (the `ListInstanceEvents` operationId).
+func (c *Client) ListInstanceEvents(ctx context.Context, instance InstancePath, params *ListInstanceEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListInstanceEventsRequest(c.Server, instance, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // CreateGatewayTicket 签发 Gateway 一次性票据
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
@@ -25553,6 +25765,25 @@ func (c *Client) SetInstanceCapabilities(ctx context.Context, instance string, p
 // Corresponds with POST /instances/{instance}/gateway-tickets (the `CreateGatewayTicket` operationId).
 func (c *Client) CreateGatewayTicket(ctx context.Context, instance InstancePath, params *CreateGatewayTicketParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateGatewayTicketRequest(c.Server, instance, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListInstanceOperations 实例的操作记录
+//
+// 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §10.2.3 "操作记录"）。实例全部生命周期操作（用户发起与系统发起，
+// 例如空闲休眠、回收），最新的在前；单个操作的进度见 `GET /operations/{id}`。错误码：`NOT_FOUND`（不存在、属于其他租户或
+// 无权查看）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /instances/{instance}/operations (the `ListInstanceOperations` operationId).
+func (c *Client) ListInstanceOperations(ctx context.Context, instance InstancePath, params *ListInstanceOperationsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListInstanceOperationsRequest(c.Server, instance, params)
 	if err != nil {
 		return nil, err
 	}
@@ -26137,6 +26368,28 @@ func (c *Client) RestoreInstance(ctx context.Context, instance InstancePath, par
 // Corresponds with POST /instances/{instance}:retry (the `RetryInstance` operationId).
 func (c *Client) RetryInstance(ctx context.Context, instance InstancePath, params *RetryInstanceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRetryInstanceRequest(c.Server, instance, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeInstanceSessions 吊销实例内的全部 T3 会话
+//
+// 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §7.3；平台模式下客户端隐藏 T3 自带的吊销入口，由本接口代替）。
+// 吊销实例内全部已兑换的 T3 会话（成员的各个设备与受控访问的会话），之后每个客户端都要重新经平台 `:connect` 取得配对凭据；
+// 平台层凭据不受影响。实例在运行中时立即经 Runtime Agent 吊销（`status=revoked`，`revoked_count` 为吊销数量）；
+// 其他状态记下待吊销标记，在实例下一次启动、配置 T3 之前吊销（`status=pending`）。运行中但 Runtime Agent 暂时不可达时返回
+// `INSTANCE_UNAVAILABLE`，待吊销标记保留（下次停止或启动前仍会吊销），可以重试。写审计 `revokeInstanceSessions`
+// （参数只有结果与数量）。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INSTANCE_UNAVAILABLE`。
+//
+// Corresponds with POST /instances/{instance}:revoke-sessions (the `RevokeInstanceSessions` operationId).
+func (c *Client) RevokeInstanceSessions(ctx context.Context, instance InstancePath, params *RevokeInstanceSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeInstanceSessionsRequest(c.Server, instance, params)
 	if err != nil {
 		return nil, err
 	}
@@ -38349,6 +38602,104 @@ func NewSetInstanceCapabilitiesRequestWithBody(server string, instance string, p
 	return req, nil
 }
 
+// NewListInstanceEventsRequest constructs an http.Request for the ListInstanceEvents method
+func NewListInstanceEventsRequest(server string, instance InstancePath, params *ListInstanceEventsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s/events", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Type != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "type", *params.Type, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewCreateGatewayTicketRequest constructs an http.Request for the CreateGatewayTicket method
 func NewCreateGatewayTicketRequest(server string, instance InstancePath, params *CreateGatewayTicketParams) (*http.Request, error) {
 	var err error
@@ -38376,6 +38727,92 @@ func NewCreateGatewayTicketRequest(server string, instance InstancePath, params 
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewListInstanceOperationsRequest constructs an http.Request for the ListInstanceOperations method
+func NewListInstanceOperationsRequest(server string, instance InstancePath, params *ListInstanceOperationsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s/operations", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -39514,6 +39951,64 @@ func NewRetryInstanceRequest(server string, instance InstancePath, params *Retry
 
 			req.Header.Set("Idempotency-Key", headerParam1)
 		}
+
+	}
+
+	return req, nil
+}
+
+// NewRevokeInstanceSessionsRequest constructs an http.Request for the RevokeInstanceSessions method
+func NewRevokeInstanceSessionsRequest(server string, instance InstancePath, params *RevokeInstanceSessionsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s:revoke-sessions", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
 
 	}
 
@@ -55722,6 +56217,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /instances/{instance}/capabilities (the `SetInstanceCapabilities` operationId).
 	SetInstanceCapabilitiesWithResponse(ctx context.Context, instance string, params *SetInstanceCapabilitiesParams, body SetInstanceCapabilitiesJSONRequestBody, reqEditors ...RequestEditorFn) (*SetInstanceCapabilitiesResp, error)
 
+	// ListInstanceEventsWithResponse 实例事件
+	//
+	// 实例所有者、所在项目的项目管理员或租户管理员。返回该实例最近的事件（与 `GET /events/stream` 推送的事件相同，保留 24 小时），
+	// 最新的在前：`instance.updated`（状态摘要）、`operation.updated`（操作的状态与阶段）、`instance.warning`（`data` 的字段见
+	// `streamEvents`）。`type` 可多选筛选。事件只含状态、原因与平台生成的简短说明，不含会话内容。更早的生命周期记录见
+	// `GET /instances/{id}/operations`。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /instances/{instance}/events (the `ListInstanceEvents` operationId).
+	ListInstanceEventsWithResponse(ctx context.Context, instance InstancePath, params *ListInstanceEventsParams, reqEditors ...RequestEditorFn) (*ListInstanceEventsResp, error)
+
 	// CreateGatewayTicketWithResponse 签发 Gateway 一次性票据
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
@@ -55733,6 +56240,17 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /instances/{instance}/gateway-tickets (the `CreateGatewayTicket` operationId).
 	CreateGatewayTicketWithResponse(ctx context.Context, instance InstancePath, params *CreateGatewayTicketParams, reqEditors ...RequestEditorFn) (*CreateGatewayTicketResp, error)
+
+	// ListInstanceOperationsWithResponse 实例的操作记录
+	//
+	// 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §10.2.3 "操作记录"）。实例全部生命周期操作（用户发起与系统发起，
+	// 例如空闲休眠、回收），最新的在前；单个操作的进度见 `GET /operations/{id}`。错误码：`NOT_FOUND`（不存在、属于其他租户或
+	// 无权查看）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /instances/{instance}/operations (the `ListInstanceOperations` operationId).
+	ListInstanceOperationsWithResponse(ctx context.Context, instance InstancePath, params *ListInstanceOperationsParams, reqEditors ...RequestEditorFn) (*ListInstanceOperationsResp, error)
 
 	// OpenInstancePreviewWithBodyWithResponse 打开端口预览
 	//
@@ -56077,6 +56595,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /instances/{instance}:retry (the `RetryInstance` operationId).
 	RetryInstanceWithResponse(ctx context.Context, instance InstancePath, params *RetryInstanceParams, reqEditors ...RequestEditorFn) (*RetryInstanceResp, error)
+
+	// RevokeInstanceSessionsWithResponse 吊销实例内的全部 T3 会话
+	//
+	// 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §7.3；平台模式下客户端隐藏 T3 自带的吊销入口，由本接口代替）。
+	// 吊销实例内全部已兑换的 T3 会话（成员的各个设备与受控访问的会话），之后每个客户端都要重新经平台 `:connect` 取得配对凭据；
+	// 平台层凭据不受影响。实例在运行中时立即经 Runtime Agent 吊销（`status=revoked`，`revoked_count` 为吊销数量）；
+	// 其他状态记下待吊销标记，在实例下一次启动、配置 T3 之前吊销（`status=pending`）。运行中但 Runtime Agent 暂时不可达时返回
+	// `INSTANCE_UNAVAILABLE`，待吊销标记保留（下次停止或启动前仍会吊销），可以重试。写审计 `revokeInstanceSessions`
+	// （参数只有结果与数量）。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INSTANCE_UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}:revoke-sessions (the `RevokeInstanceSessions` operationId).
+	RevokeInstanceSessionsWithResponse(ctx context.Context, instance InstancePath, params *RevokeInstanceSessionsParams, reqEditors ...RequestEditorFn) (*RevokeInstanceSessionsResp, error)
 
 	// SnapshotInstanceWithResponse 创建快照
 	//
@@ -65714,6 +66246,75 @@ func (r SetInstanceCapabilitiesResp) ContentType() string {
 	return ""
 }
 
+type ListInstanceEventsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InstanceEventList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListInstanceEventsResp) GetJSON200() *InstanceEventList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListInstanceEventsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListInstanceEventsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListInstanceEventsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListInstanceEventsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListInstanceEventsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListInstanceEventsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListInstanceEventsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListInstanceEventsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type CreateGatewayTicketResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -65777,6 +66378,75 @@ func (r CreateGatewayTicketResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateGatewayTicketResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListInstanceOperationsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OperationList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListInstanceOperationsResp) GetJSON200() *OperationList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListInstanceOperationsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListInstanceOperationsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListInstanceOperationsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListInstanceOperationsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListInstanceOperationsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListInstanceOperationsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListInstanceOperationsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListInstanceOperationsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -67137,6 +67807,75 @@ func (r RetryInstanceResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RetryInstanceResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeInstanceSessionsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InstanceSessionRevocation
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeInstanceSessionsResp) GetJSON200() *InstanceSessionRevocation {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RevokeInstanceSessionsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RevokeInstanceSessionsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RevokeInstanceSessionsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RevokeInstanceSessionsResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeInstanceSessionsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeInstanceSessionsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeInstanceSessionsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeInstanceSessionsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -85745,6 +86484,24 @@ func (c *ClientWithResponses) SetInstanceCapabilitiesWithResponse(ctx context.Co
 	return ParseSetInstanceCapabilitiesResp(rsp)
 }
 
+// ListInstanceEventsWithResponse 实例事件
+//
+// 实例所有者、所在项目的项目管理员或租户管理员。返回该实例最近的事件（与 `GET /events/stream` 推送的事件相同，保留 24 小时），
+// 最新的在前：`instance.updated`（状态摘要）、`operation.updated`（操作的状态与阶段）、`instance.warning`（`data` 的字段见
+// `streamEvents`）。`type` 可多选筛选。事件只含状态、原因与平台生成的简短说明，不含会话内容。更早的生命周期记录见
+// `GET /instances/{id}/operations`。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /instances/{instance}/events (the `ListInstanceEvents` operationId).
+func (c *ClientWithResponses) ListInstanceEventsWithResponse(ctx context.Context, instance InstancePath, params *ListInstanceEventsParams, reqEditors ...RequestEditorFn) (*ListInstanceEventsResp, error) {
+	rsp, err := c.ListInstanceEvents(ctx, instance, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListInstanceEventsResp(rsp)
+}
+
 // CreateGatewayTicketWithResponse 签发 Gateway 一次性票据
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
@@ -85761,6 +86518,23 @@ func (c *ClientWithResponses) CreateGatewayTicketWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseCreateGatewayTicketResp(rsp)
+}
+
+// ListInstanceOperationsWithResponse 实例的操作记录
+//
+// 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §10.2.3 "操作记录"）。实例全部生命周期操作（用户发起与系统发起，
+// 例如空闲休眠、回收），最新的在前；单个操作的进度见 `GET /operations/{id}`。错误码：`NOT_FOUND`（不存在、属于其他租户或
+// 无权查看）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /instances/{instance}/operations (the `ListInstanceOperations` operationId).
+func (c *ClientWithResponses) ListInstanceOperationsWithResponse(ctx context.Context, instance InstancePath, params *ListInstanceOperationsParams, reqEditors ...RequestEditorFn) (*ListInstanceOperationsResp, error) {
+	rsp, err := c.ListInstanceOperations(ctx, instance, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListInstanceOperationsResp(rsp)
 }
 
 // OpenInstancePreviewWithBodyWithResponse 打开端口预览
@@ -86261,6 +87035,26 @@ func (c *ClientWithResponses) RetryInstanceWithResponse(ctx context.Context, ins
 		return nil, err
 	}
 	return ParseRetryInstanceResp(rsp)
+}
+
+// RevokeInstanceSessionsWithResponse 吊销实例内的全部 T3 会话
+//
+// 实例所有者、所在项目的项目管理员或租户管理员（需求文档 §7.3；平台模式下客户端隐藏 T3 自带的吊销入口，由本接口代替）。
+// 吊销实例内全部已兑换的 T3 会话（成员的各个设备与受控访问的会话），之后每个客户端都要重新经平台 `:connect` 取得配对凭据；
+// 平台层凭据不受影响。实例在运行中时立即经 Runtime Agent 吊销（`status=revoked`，`revoked_count` 为吊销数量）；
+// 其他状态记下待吊销标记，在实例下一次启动、配置 T3 之前吊销（`status=pending`）。运行中但 Runtime Agent 暂时不可达时返回
+// `INSTANCE_UNAVAILABLE`，待吊销标记保留（下次停止或启动前仍会吊销），可以重试。写审计 `revokeInstanceSessions`
+// （参数只有结果与数量）。错误码：`NOT_FOUND`（不存在、属于其他租户或无权查看）、`INSTANCE_UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}:revoke-sessions (the `RevokeInstanceSessions` operationId).
+func (c *ClientWithResponses) RevokeInstanceSessionsWithResponse(ctx context.Context, instance InstancePath, params *RevokeInstanceSessionsParams, reqEditors ...RequestEditorFn) (*RevokeInstanceSessionsResp, error) {
+	rsp, err := c.RevokeInstanceSessions(ctx, instance, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeInstanceSessionsResp(rsp)
 }
 
 // SnapshotInstanceWithResponse 创建快照
@@ -96540,6 +97334,60 @@ func ParseSetInstanceCapabilitiesResp(rsp *http.Response) (*SetInstanceCapabilit
 	return response, nil
 }
 
+// ParseListInstanceEventsResp parses an HTTP response from a ListInstanceEventsWithResponse call
+func ParseListInstanceEventsResp(rsp *http.Response) (*ListInstanceEventsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListInstanceEventsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InstanceEventList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseCreateGatewayTicketResp parses an HTTP response from a CreateGatewayTicketWithResponse call
 func ParseCreateGatewayTicketResp(rsp *http.Response) (*CreateGatewayTicketResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -96588,6 +97436,60 @@ func ParseCreateGatewayTicketResp(rsp *http.Response) (*CreateGatewayTicketResp,
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListInstanceOperationsResp parses an HTTP response from a ListInstanceOperationsWithResponse call
+func ParseListInstanceOperationsResp(rsp *http.Response) (*ListInstanceOperationsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListInstanceOperationsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OperationList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 
@@ -97678,6 +98580,60 @@ func ParseRetryInstanceResp(rsp *http.Response) (*RetryInstanceResp, error) {
 			return nil, err
 		}
 		response.JSON422 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeInstanceSessionsResp parses an HTTP response from a RevokeInstanceSessionsWithResponse call
+func ParseRevokeInstanceSessionsResp(rsp *http.Response) (*RevokeInstanceSessionsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeInstanceSessionsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InstanceSessionRevocation
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 

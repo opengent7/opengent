@@ -1181,6 +1181,78 @@ func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidates
 	return items, nil
 }
 
+const listInstanceOperationsPage = `-- name: ListInstanceOperationsPage :many
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed FROM operations
+WHERE tenant_id = $1 AND instance_id = $2
+  AND ($3::timestamptz IS NULL
+       OR (created_at, id) < ($3::timestamptz, $4::text))
+ORDER BY created_at DESC, id DESC
+LIMIT $5
+`
+
+type ListInstanceOperationsPageParams struct {
+	TenantID        string
+	InstanceID      string
+	BeforeCreatedAt pgtype.Timestamptz
+	BeforeID        pgtype.Text
+	PageLimit       int32
+}
+
+// 实例的操作记录，最新的在前，按 (created_at, id) 倒序游标分页。
+func (q *Queries) ListInstanceOperationsPage(ctx context.Context, arg ListInstanceOperationsPageParams) ([]Operation, error) {
+	rows, err := q.db.Query(ctx, listInstanceOperationsPage,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Operation{}
+	for rows.Next() {
+		var i Operation
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.InstanceID,
+			&i.Type,
+			&i.Status,
+			&i.Phase,
+			&i.PhaseStartedAt,
+			&i.ActorType,
+			&i.RequestedBy,
+			&i.IdempotencyKey,
+			&i.Attempts,
+			&i.NodeResult,
+			&i.NodeError,
+			&i.ErrorCode,
+			&i.ErrorMessage,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.UpdatedAt,
+			&i.StopGraceSeconds,
+			&i.IdempotencyFingerprint,
+			&i.SnapshotID,
+			&i.RestoreSnapshotID,
+			&i.ResumeState,
+			&i.RebuildTargetID,
+			&i.RebuildFallbackAllowed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInstancesPage = `-- name: ListInstancesPage :many
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning FROM agent_instances i
 WHERE i.tenant_id = $1

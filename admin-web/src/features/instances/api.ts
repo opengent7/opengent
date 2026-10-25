@@ -1,4 +1,4 @@
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { isTransitional } from "~/features/instances/actions";
@@ -68,4 +68,36 @@ export const instanceRuntimesQuery = (tenantId: string) =>
   queryOptions({
     queryKey: [tenantId, "instances", "runtimes"] as const,
     queryFn: ({ signal }) => api.runtimes.list({ signal }),
+  });
+
+/** 实例的操作记录（最新的在前，游标分页）；实例处于过渡状态时每 3 秒刷新。 */
+export const instanceOperationsQuery = (tenant: string, id: string, transitional: boolean) =>
+  infiniteQueryOptions({
+    queryKey: [...instanceKeys.detail(tenant, id), "operations"] as const,
+    queryFn: ({ pageParam }) =>
+      api.instances.listOperations({
+        path: { instance: id },
+        query: { page_size: 20, page_token: pageParam },
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_page_token,
+    refetchInterval: transitional ? 3000 : false,
+  });
+
+/** 实例的事件（保留 24 小时，最新的在前）：只取状态变化与警告，操作进度见操作记录。 */
+export const instanceEventsQuery = (tenant: string, id: string, transitional: boolean) =>
+  infiniteQueryOptions({
+    queryKey: [...instanceKeys.detail(tenant, id), "events"] as const,
+    queryFn: ({ pageParam }) =>
+      api.instances.listEvents({
+        path: { instance: id },
+        query: {
+          type: ["instance.updated", "instance.warning"],
+          page_size: 20,
+          page_token: pageParam,
+        },
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_page_token,
+    refetchInterval: transitional ? 3000 : false,
   });
