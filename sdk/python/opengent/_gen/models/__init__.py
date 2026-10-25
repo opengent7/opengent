@@ -893,6 +893,9 @@ from .tenant_security_policy_ide_terminal_env import TenantSecurityPolicyIdeTerm
 from .tenant_security_policy_min_sandbox_level import (
     TenantSecurityPolicyMinSandboxLevel,
 )
+from .tenant_security_policy_model_gateway_restart_changes import (
+    TenantSecurityPolicyModelGatewayRestartChanges,
+)
 from .tenant_security_policy_model_gateway_unrouted_keys import (
     TenantSecurityPolicyModelGatewayUnroutedKeys,
 )
@@ -1742,6 +1745,7 @@ __all__ = (
     "TenantSecurityPolicyIdeExtensionMarketplace",
     "TenantSecurityPolicyIdeTerminalEnv",
     "TenantSecurityPolicyMinSandboxLevel",
+    "TenantSecurityPolicyModelGatewayRestartChanges",
     "TenantSecurityPolicyModelGatewayUnroutedKeys",
     "TenantSecurityPolicyModelVirtualKeyIssuers",
     "TenantSecurityPolicyRebuildSnapshotFallback",

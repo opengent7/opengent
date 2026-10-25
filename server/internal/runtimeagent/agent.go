@@ -91,6 +91,8 @@ type Agent struct {
 	// 列表（PUT /v1/models）时据此重新展开并判断是否只需改 T3 设置。
 	applied      *ConfigRequest
 	appliedFiles []oginit.File
+	// trimmedSettings 是最近一次去掉被移除协议的模型时写入的设置补丁（第 239 项），相同的补丁不重复写入；启动与热更新时清空。
+	trimmedSettings string
 
 	// jobs 是快照与恢复任务（M2 S3）。
 	jobs snapshotJobs
@@ -317,9 +319,11 @@ const MaxConfigBytes = 160 << 20
 // SyncResult 是同步 Skill、MCP 与插件的结果。RestartRequired 表示新的条目需要 T3 进程环境中还没有的变量（例如新绑定的
 // MCP 密钥），重启实例后生效。
 type SyncResult struct {
-	RestartRequired bool     `json:"restart_required"`
-	Warnings        []string `json:"warnings,omitempty"`
-	Removed         []string `json:"removed,omitempty"`
+	RestartRequired bool `json:"restart_required"`
+	// ModelsTrimmed 表示需要重启的模型变更中被移除协议的模型已经从运行中的列表去掉（PUT /v1/models 带 apply_removals，第 239 项）。
+	ModelsTrimmed bool     `json:"models_trimmed,omitempty"`
+	Warnings      []string `json:"warnings,omitempty"`
+	Removed       []string `json:"removed,omitempty"`
 	// ACPAgents 是启动时下发的 ACP Agent 的安装与配置结果（M6 A2；只在 PUT /v1/config 中出现）。
 	ACPAgents []ACPAgentStatus `json:"acp_agents,omitempty"`
 	// AgentPackages 是期望的 Agent 制品的核对结果（只在 PUT /v1/config 中出现）。
@@ -405,7 +409,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.runEnv, a.provider = ex.Env, ex.Plan.CodexProvider
-	a.applied, a.appliedFiles = &req, ex.Files
+	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
 		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins),

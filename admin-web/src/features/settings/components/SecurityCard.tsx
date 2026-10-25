@@ -42,6 +42,10 @@ import {
   ContinuationMismatchField,
 } from "~/features/settings/components/ContinuationMismatchField";
 import {
+  MODEL_RESTART_CHANGES_DEFAULT,
+  ModelRestartChangesField,
+} from "~/features/settings/components/ModelRestartChangesField";
+import {
   memberLimitValid,
   modelKeySwitchesBody,
   modelKeySwitchesDirty,
@@ -76,6 +80,8 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
       tenant.security_policy.sandbox_upgrade_apply ?? SANDBOX_UPGRADE_APPLY_DEFAULT,
     continuation_model_mismatch:
       tenant.security_policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT,
+    model_gateway_restart_changes:
+      tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT,
   });
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
@@ -95,7 +101,9 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     p.sandbox_upgrade_apply !==
       (tenant.security_policy.sandbox_upgrade_apply ?? SANDBOX_UPGRADE_APPLY_DEFAULT) ||
     p.continuation_model_mismatch !==
-      (tenant.security_policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT);
+      (tenant.security_policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT) ||
+    p.model_gateway_restart_changes !==
+      (tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT);
   const switchesValid = galleryURLValid(p);
   const save = useApiMutation({
     mutationFn: () =>
@@ -266,6 +274,10 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
           <ContinuationMismatchField
             value={p.continuation_model_mismatch}
             onChange={(next) => setP({ ...p, continuation_model_mismatch: next })}
+          />
+          <ModelRestartChangesField
+            value={p.model_gateway_restart_changes}
+            onChange={(next) => setP({ ...p, model_gateway_restart_changes: next })}
           />
           <RuntimeSwitchesFields value={p} onChange={(next) => setP({ ...p, ...next })} />
           <SandboxUpgradeApplyField

@@ -76,5 +76,12 @@
     "reject": "Reject (default)",
     "ignore": "Ignore the model name and continue",
     "help": "When a Responses continuation (previous_response_id) names a model other than the route group of the conversation it continues: reject it, or ignore the name and continue on the connection and revision the conversation is bound to. Member, instance, expiry and revocation checks are unchanged."
+  },
+  "restartChanges": {
+    "label": "When a model change needs an instance restart",
+    "on_next_start": "Apply on next start (default)",
+    "warn": "Remind the member to restart",
+    "idle_restart": "Restart automatically when idle",
+    "help": "When instances only use the model gateway, changes such as publishing the first route group, or all of an Agent's models coming online or going offline, take effect only after a restart. By default they apply on the member's next start, wake or restart without notifying the member. You can instead send the instance owner one restart reminder, or let the platform restart the instance after it has been idle for 30 minutes. With either of these, the models of an Agent that went offline are removed from running instances' model lists right away."
   }
 }

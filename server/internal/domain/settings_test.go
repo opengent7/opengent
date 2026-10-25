@@ -72,6 +72,7 @@ func TestSecurityPolicy(t *testing.T) {
 		want.SandboxSwitches = DefaultSandboxSwitches()   // sandbox_switches_test.go
 		want.ModelKeySwitches = DefaultModelKeySwitches() // model_gateway_switches_test.go
 		want.ModelContinuationSwitches = DefaultModelContinuationSwitches()
+		want.ModelRestartSwitches = DefaultModelRestartSwitches() // model_gateway_restart_test.go
 		got, err := ParseSecurityPolicy([]byte(raw))
 		if err != nil || got != want {
 			t.Errorf("ParseSecurityPolicy(%q) = %+v, %v", raw, got, err)

@@ -40,6 +40,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 		ModelKeyIssuers: strPtr(req.Body.ModelVirtualKeyIssuers), ModelKeyMemberLimit: req.Body.ModelVirtualKeyMemberLimit,
 		ModelKeyProjectAdminsLoosen: req.Body.ModelVirtualKeyProjectAdminsLoosen,
 		ContinuationModelMismatch:   strPtr(req.Body.ContinuationModelMismatch),
+		ModelGatewayRestartChanges:  strPtr(req.Body.ModelGatewayRestartChanges),
 	})
 	if err != nil {
 		return nil, err
@@ -130,6 +131,12 @@ func withModelKeySwitches(p gen.TenantSecurityPolicy, m domain.ModelKeySwitches)
 // withContinuationSwitches 在安全策略的响应中填入 continuation 的开关（第 191 项，读取时已规范化）。
 func withContinuationSwitches(p gen.TenantSecurityPolicy, m domain.ModelContinuationSwitches) gen.TenantSecurityPolicy {
 	p.ContinuationModelMismatch = enumPtr(gen.TenantSecurityPolicyContinuationModelMismatch(m.ContinuationModelMismatch))
+	return p
+}
+
+// withRestartSwitches 在安全策略的响应中填入模型变更需要重启时的处理（第 219、220、239 项，读取时已规范化）。
+func withRestartSwitches(p gen.TenantSecurityPolicy, m domain.ModelRestartSwitches) gen.TenantSecurityPolicy {
+	p.ModelGatewayRestartChanges = enumPtr(gen.TenantSecurityPolicyModelGatewayRestartChanges(m.RestartChanges()))
 	return p
 }
 

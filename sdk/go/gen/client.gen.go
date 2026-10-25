@@ -6936,6 +6936,27 @@ func (e TenantSecurityPolicyMinSandboxLevel) Valid() bool {
 	}
 }
 
+// Defines values for TenantSecurityPolicyModelGatewayRestartChanges.
+const (
+	TenantSecurityPolicyModelGatewayRestartChangesIdleRestart TenantSecurityPolicyModelGatewayRestartChanges = "idle_restart"
+	TenantSecurityPolicyModelGatewayRestartChangesOnNextStart TenantSecurityPolicyModelGatewayRestartChanges = "on_next_start"
+	TenantSecurityPolicyModelGatewayRestartChangesWarn        TenantSecurityPolicyModelGatewayRestartChanges = "warn"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicyModelGatewayRestartChanges enum.
+func (e TenantSecurityPolicyModelGatewayRestartChanges) Valid() bool {
+	switch e {
+	case TenantSecurityPolicyModelGatewayRestartChangesIdleRestart:
+		return true
+	case TenantSecurityPolicyModelGatewayRestartChangesOnNextStart:
+		return true
+	case TenantSecurityPolicyModelGatewayRestartChangesWarn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantSecurityPolicyModelGatewayUnroutedKeys.
 const (
 	AllowMemberKeys TenantSecurityPolicyModelGatewayUnroutedKeys = "allow_member_keys"
@@ -14748,6 +14769,15 @@ type TenantSecurityPolicy struct {
 	InstanceModelGateway *bool                               `json:"instance_model_gateway,omitempty"`
 	MinSandboxLevel      TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
 
+	// ModelGatewayRestartChanges 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
+	// Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
+	// `warn` 另给实例所有者发一次实例警告 `model_restart_required`（每个实例在下一次启动类操作之前只发一次）；`idle_restart` 在实例空闲时
+	// （与 `when_idle` 发布相同的判断：最近 30 分钟没有活动、没有固定、没有进行中的操作）由平台重启实例（操作 `restart`，审计
+	// `restartInstanceForModelChange`），在周期对账（15 分钟）或下一次模型变更时检查。后两种取值下协议被移除时，运行中实例的模型列表
+	// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。模型供应商模式不受影响。省略时保持当前值；
+	// 修改后由能力同步任务对运行中的实例重新判断。
+	ModelGatewayRestartChanges *TenantSecurityPolicyModelGatewayRestartChanges `json:"model_gateway_restart_changes,omitempty"`
+
 	// ModelGatewayUnroutedKeys `instance_model_gateway` 开启后，没有可用路由组的协议（待确认第 31 项）：`allow_member_keys`（默认）不算平台托管，成员
 	// 仍可绑定该协议的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 等 env 密钥自行使用；`block_all` 把全部模型变量
 	// （`ANTHROPIC_*`、`OPENAI_*`）都视为托管：绑定时拒绝（`INVALID_ARGUMENT`，`details.reason=managed_model_env`），已有的
@@ -14810,6 +14840,15 @@ type TenantSecurityPolicyIdeTerminalEnv string
 
 // TenantSecurityPolicyMinSandboxLevel defines model for TenantSecurityPolicy.MinSandboxLevel.
 type TenantSecurityPolicyMinSandboxLevel string
+
+// TenantSecurityPolicyModelGatewayRestartChanges 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
+// Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
+// `warn` 另给实例所有者发一次实例警告 `model_restart_required`（每个实例在下一次启动类操作之前只发一次）；`idle_restart` 在实例空闲时
+// （与 `when_idle` 发布相同的判断：最近 30 分钟没有活动、没有固定、没有进行中的操作）由平台重启实例（操作 `restart`，审计
+// `restartInstanceForModelChange`），在周期对账（15 分钟）或下一次模型变更时检查。后两种取值下协议被移除时，运行中实例的模型列表
+// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。模型供应商模式不受影响。省略时保持当前值；
+// 修改后由能力同步任务对运行中的实例重新判断。
+type TenantSecurityPolicyModelGatewayRestartChanges string
 
 // TenantSecurityPolicyModelGatewayUnroutedKeys `instance_model_gateway` 开启后，没有可用路由组的协议（待确认第 31 项）：`allow_member_keys`（默认）不算平台托管，成员
 // 仍可绑定该协议的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 等 env 密钥自行使用；`block_all` 把全部模型变量
@@ -19876,7 +19915,8 @@ type ClientInterface interface {
 	// 将在 `forced_restart_at` 被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
 	// `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 	// 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
-	// `target_id`，M7-5））、
+	// `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
+	// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -26051,7 +26091,8 @@ func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *Dele
 // 将在 `forced_restart_at` 被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
 // `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 // 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
-// `target_id`，M7-5））、
+// `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
+// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -57269,7 +57310,8 @@ type ClientWithResponsesInterface interface {
 	// 将在 `forced_restart_at` 被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
 	// `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 	// 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
-	// `target_id`，M7-5））、
+	// `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
+	// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -88023,7 +88065,8 @@ func (c *ClientWithResponses) DeleteEgressRuleWithResponse(ctx context.Context, 
 // 将在 `forced_restart_at` 被强制重启的提前提醒，`session_deadline`、`target_id`）、`sandbox_upgrade_rebuild_skipped`（租户策略
 // `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
 // 或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
-// `target_id`，M7-5））、
+// `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
+// 生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。

@@ -1479,6 +1479,10 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if err := clearRebuildWarningOnSuccess(ctx, q, op, inst, status); err != nil {
 			return err
 		}
+		// 启动类操作已按新的配置启动 T3：需要重启的模型变更已生效（第 219 项）。
+		if err := q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+			return err
+		}
 		switch cur.DesiredState {
 		case "stopped":
 			_, _, err = Begin(ctx, q, tx, c.queue, cur, OpStop, domain.StateStopping, Actor{System: true}, "")
@@ -1798,8 +1802,68 @@ func (c *Controller) pushModels(ctx context.Context, inst sqlc.AgentInstance) er
 		return err
 	}
 	c.o.Logger.InfoContext(ctx, "models pushed", "instance_id", inst.ID, "protocols", len(models.ModelProviders),
-		"restart_required", res.RestartRequired)
-	return nil
+		"restart_required", res.RestartRequired, "models_trimmed", res.ModelsTrimmed)
+	return c.handleModelRestart(ctx, inst, res.RestartRequired)
+}
+
+// handleModelRestart 按租户策略 model_gateway_restart_changes 处理需要重启才能生效的模型变更（第 219、220、239 项）：on_next_start
+// （默认）只记日志、不写库；warn 第一次标记实例时给所有者发实例警告 model_restart_required；idle_restart 标记后在实例空闲时重启
+// （RestartIfIdle，审计 restartInstanceForModelChange）——不空闲时等下一次推送（周期对账 15 分钟或下一次模型变更）再检查。
+// Runtime Agent 不再报告需要重启时清空标记。
+func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired bool) error {
+	if !restartRequired {
+		if !inst.ModelRestartRequiredAt.Valid {
+			return nil
+		}
+		return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			return q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID})
+		})
+	}
+	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
+		if err != nil {
+			return fmt.Errorf("tenant security policy: %w", err)
+		}
+		policy, err := domain.ParseSecurityPolicy(raw)
+		if err != nil {
+			return err
+		}
+		mode := policy.RestartChanges()
+		if mode == domain.ModelRestartOnNextStart {
+			return nil
+		}
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if cur.State != string(domain.StateRunning) {
+			return nil
+		}
+		marked, err := q.MarkInstanceModelRestartRequired(ctx, sqlc.MarkInstanceModelRestartRequiredParams{TenantID: cur.TenantID, ID: cur.ID})
+		if err != nil {
+			return err
+		}
+		switch mode {
+		case domain.ModelRestartWarn:
+			if marked == 0 {
+				return nil
+			}
+			return EmitInstanceWarning(ctx, q, cur, map[string]any{"code": WarningModelRestartRequired, "message": ModelRestartRequiredMessage})
+		case domain.ModelRestartIdleRestart:
+			op, err := RestartIfIdle(ctx, q, tx, c.queue, cur, timeNow())
+			if err != nil || op == nil {
+				return err
+			}
+			return c.o.Audit.Record(ctx, q, audit.Entry{
+				TenantID: cur.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "restartInstanceForModelChange",
+				ResourceType: "instance", ResourceID: cur.ID, Params: map[string]any{"operation_id": op.ID},
+			})
+		}
+		return nil
+	})
 }
 
 func (c *Controller) auditRemovedCapabilities(ctx context.Context, inst sqlc.AgentInstance, removed []string) error {

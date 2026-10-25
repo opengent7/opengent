@@ -46,6 +46,8 @@ type Querier interface {
 	ClearInstanceArchive(ctx context.Context, arg ClearInstanceArchiveParams) error
 	// 出站策略重新下发成功后清除警告（没有警告时不改动）。
 	ClearInstanceEgressWarning(ctx context.Context, arg ClearInstanceEgressWarningParams) error
+	// 启动类操作完成或 Runtime Agent 不再报告需要重启时清空标记。
+	ClearInstanceModelRestartRequired(ctx context.Context, arg ClearInstanceModelRestartRequiredParams) error
 	// 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。新沙箱按目标当前的平台入口
 	// 创建（platform_entry 清空，D-080）；新沙箱创建时重新记录它运行的镜像（sandbox_image，第 145 项）。
 	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
@@ -909,6 +911,8 @@ type Querier interface {
 	// 待生效标记带 when_idle，运行中的实例在构建就绪且空闲时由发布计划的周期任务重启生效。已有待生效镜像变更的实例与镜像验证
 	// 实例不变。
 	MarkImageInstancesForRevision(ctx context.Context, arg MarkImageInstancesForRevisionParams) (int64, error)
+	// 运行中实例的模型变更需要重启（第 219、220、239 项）：只在还没有标记时写入，返回是否新标记（warn 据此只发一次警告）。
+	MarkInstanceModelRestartRequired(ctx context.Context, arg MarkInstanceModelRestartRequiredParams) (int32, error)
 	MarkInstanceSessionRevokePending(ctx context.Context, arg MarkInstanceSessionRevokePendingParams) error
 	// 记录本次会话已提前提醒所有者即将强制重启（第 137 项）：只对仍是同一次运行、本次运行还没有提醒过的实例生效，返回 1 时
 	// 由调用方发出提醒（多副本只发一次）。
