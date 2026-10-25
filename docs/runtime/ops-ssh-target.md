@@ -1,8 +1,8 @@
 # SSH 主机目标运维
 
 > 状态：有效
-> 最后核对：2026-10-20（SELinux 主机：Runtime 目录标为 bin_t；Rocky 9 验收）
-> 关联代码：server/internal/provider/systemd/、server/internal/service/target_ssh_install.go、server/internal/pkg/netns/、server/internal/app/node.go、server/cmd/node/、server/cmd/og-init/main.go、deploy/scripts/install-node.sh
+> 最后核对：2026-10-25（基线提交 03bd57ec；M4 计划收尾：展平 rootfs 的回收记录、卸载与 `--purge`；Rocky 9 在 2026-10-24 回归通过）。此前 2026-10-20（SELinux 主机：Runtime 目录标为 bin_t；Rocky 9 验收）
+> 关联代码：server/internal/provider/systemd/、server/internal/service/target_ssh_install.go、server/internal/pkg/netns/、server/internal/app/node.go、server/cmd/node/、server/cmd/og-init/main.go、deploy/scripts/install-node.sh、deploy/scripts/uninstall-node.sh
 
 SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机（包括装不了 Docker 的 VPS）。实例与 Docker 目标运行同一个 Runtime 镜像、og-init 与 Runtime Agent，快照、重建、凭据代换与 Skill / MCP 同步的行为相同。实现决策见 D-065。
 
@@ -53,7 +53,8 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 
 | 路径 | 内容 |
 | --- | --- |
-| `/var/lib/opengent/runtimes/<digest>/rootfs` | Runtime 镜像按 digest 展平后的只读 rootfs，多个实例共用。展平时经 `os.Root` 写入，镜像中的符号链接不能把写入引到目录之外；设备文件跳过，setuid / setgid 位去掉。下载完成后原子发布；并发发布复用已经完成的目录，绝不删除已发布 rootfs |
+| `/var/lib/opengent/runtimes/<digest>/rootfs` | Runtime 镜像按 digest 展平后的只读 rootfs，多个实例共用。展平时经 `os.Root` 写入，镜像中的符号链接不能把写入引到目录之外；设备文件跳过，setuid / setgid 位去掉。下载完成后原子发布；并发发布复用已经完成的目录。不再被任何实例引用的目录按回收规则删除（见下一行） |
+| `/var/lib/opengent/runtimes-unreferenced.json` | 展平 rootfs 的回收记录：各目录开始不被引用的时间。没有实例单元（含保留卷、尚未彻底删除的实例）引用超过平台设置 `node_image_gc` 的保留时间（默认 24 小时）后删除，被引用的 rootfs 永不删除（`ops-image-build.md`"节点侧镜像回收"） |
 | `/var/lib/opengent/instances/<实例 ID>/` | 实例自己的文件：`home/`、`workspace/`（0700，属实例用户），`passwd`、`group`（把 agent / og-runtime 改为实例的 UID），`resolv.conf`（`127.0.0.53`），`hosts`，`env`（0600，平台下发的环境与身份，含引导令牌） |
 | `/var/lib/opengent/systemd-instances.json` | 实例到 UID 槽位的分配记录 |
 | `/etc/systemd/system/opengent-instance-<实例 ID>.service` | 实例单元。主要配置：`RootDirectory=`、`BindPaths=`（家目录与工作区）、`NetworkNamespacePath=`、资源限制（`CPUQuota`、`MemoryMax`、`TasksMax`）、`NoNewPrivileges` 与内核保护选项；能力集只保留 og-init 需要的几项 |
@@ -90,6 +91,10 @@ Node Agent 在每个实例的网络命名空间里创建出站入口，与实例
   ```
   UID 可以用 `stat -c %u /var/lib/opengent/instances/<id>/home` 查看。
 - `ogctl e2e-m1a ssh-target` 创建 SSH 机器并输出注册参数；`ogctl e2e-m1a m2 --exec systemd --exec-host user@host` 在 SSH 实例上运行 M2 检查，覆盖出站负向、重建往返与休眠唤醒。
+
+## 卸载
+
+`uninstall-node.sh`（以 root 执行）停止并删除 `opengent-node` 服务与二进制，默认保留实例单元、实例数据与节点身份。加 `--purge` 时同时删除本机全部 OpenGent 实例，不可恢复：实例单元、`/run/netns/opengent-*`、实例用户（UID ≥ 200000 的 `og-<短 ID>` 与 `og-<短 ID>-rt`）、数据目录下的 `instances/`、`runtimes/`、`systemd-instances.json`、`runtimes-unreferenced.json`、出站策略目录（`/var/lib/opengent-egress`）、节点身份（`/var/lib/opengent-node`），以及安装时添加的 SELinux 文件上下文规则。数据目录或状态目录不是默认值时用 `--data-dir`、`--state-dir` 指定。
 
 ## 已知限制
 

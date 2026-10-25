@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-10-25（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
+> 最后核对：2026-10-25（基线提交 03bd57ec；M4、M5 计划已完成并删除：有效内容并入 runtime/（spec-lifecycle-policy、spec-instance-state-machine、ops-ssh-target、guide-admin-tenant、arch-platform），M5 未做的客户端全量翻译与移动端在 plan-m6-p2.md 第九节"待办"）。此前同日（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -111,11 +111,9 @@ flowchart LR
 | [prd-opengent-overview.html](design/prd-opengent-overview.html) | 有效 | 需求概览页（单文件 HTML，浏览器直接打开）：系统是什么、架构、租户与角色、核心能力、生命周期、典型流程、推进计划；内容随 PRD 更新 |
 | [plan-api-and-data-model.md](design/plan-api-and-data-model.md) | 进行中 | 平台 API、Gateway 代理、隧道协议与数据模型初版设计（从 PRD §15–16 拆出） |
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |
-| [plan-m5-enhancements.md](design/plan-m5-enhancements.md) | 进行中 | M5 执行计划：P1 增强功能（身份、SDK、受控访问、策略与数据、Docker gVisor、版本发布、租户、离线部署、客户端）的范围、推进顺序与任务清单 |
 | [plan-m6-p2.md](design/plan-m6-p2.md) | 进行中 | M6 执行计划：P2 功能（只读分享、MCP 端点、端口预览、定时任务、平台资源池、LLM 代理等）的顺序与设计 |
 | [plan-m7-sandbox-drivers.md](design/plan-m7-sandbox-drivers.md) | 进行中 | M7 执行计划：Vercel Sandbox 与 Daytona 驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）的能力映射、框架改动、规则翻译与红线、一致性测试与真实验收、PR 拆分 |
 | [plan-custom-images.md](design/plan-custom-images.md) | 进行中 | 自定义镜像（PRD §9.6）：受限规范、平台构建机上的一次性构建、内置仓库与按租户拉取凭据、漏洞扫描与验证、数据模型与接口、各目标支持与 PR 拆分 |
-| [plan-m4-ssh-lifecycle.md](design/plan-m4-ssh-lifecycle.md) | 进行中 | M4 执行计划：长期未用回收与归档恢复、成员离职处理（归档 / 删除 / 转移所有权）、SSH 主机目标的任务清单、范围边界与推进顺序 |
 | [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项 |
 | [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 进行中 | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
 | [plan-e2b-public-relay.md](design/plan-e2b-public-relay.md) | 进行中（PR1–PR3 已实现，待真实环境验收） | 沙箱目标的公网中继（E2B 兼容回退）：按端口透传 TCP、Gateway 向外连接中继、中继证书与指纹固定、目标级平台入口、故障模式、PR 拆分与真实 E2B 验收 |
@@ -136,9 +134,9 @@ flowchart LR
 | [ops-k8s-target.md](runtime/ops-k8s-target.md) | 有效 | K8s / K3s 执行目标的集群侧运维：接入（Operator / API 直连）与权限、K3s 上启用 gVisor、排障与已知限制 |
 | [ops-image-build.md](runtime/ops-image-build.md) | 有效 | 自定义镜像构建机：登记与前提、一次构建的步骤与加固、出站、日志、取消与超时、排障 |
 | [ops-offline-bundle.md](runtime/ops-offline-bundle.md) | 有效 | 离线部署包：在联网机器上构建、拷贝到内网后用包内 `install.sh` 校验与安装（Compose 单机或推送到内网仓库），安装过程不访问外网 |
-| [ops-ssh-target.md](runtime/ops-ssh-target.md) | 有效 | SSH 主机目标：ssh 模式 Node Agent、systemd 单元与 rootfs、网络命名空间与出站入口、主机要求、接入与排障 |
+| [ops-ssh-target.md](runtime/ops-ssh-target.md) | 有效 | SSH 主机目标：ssh 模式 Node Agent、systemd 单元与 rootfs、网络命名空间与出站入口、主机要求、接入、卸载与排障 |
 | [ops-sandbox-target.md](runtime/ops-sandbox-target.md) | 有效 | 沙箱平台目标：OpenSandbox 与 E2B 协议驱动的创建方式、模板、出站策略、平台侧要求、已知限制与一致性测试；公网中继 opengent-relay 的运行方式 |
-| [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、配额、策略触发的停止 |
+| [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、归档恢复与转移所有权、配额、策略触发的停止 |
 | [spec-api-errors.md](runtime/spec-api-errors.md) | 有效 | 平台 API 与 Gateway 的错误格式、错误码与实例失败原因 |
 | [spec-usage-metering.md](runtime/spec-usage-metering.md) | 有效 | 用量计量口径：原始事件、小时汇总、指标与维度、保留期 |
 | [spec-snapshots.md](runtime/spec-snapshots.md) | 有效 | 实例快照：数据驻留、实例侧格式（v1 / v2 去重）与流程、快照与重建操作、状态、权限、删除与存储配额 |
@@ -150,7 +148,7 @@ flowchart LR
 | [arch-client.md](runtime/arch-client.md) | 有效 | 成员客户端：分发形态、登录与令牌、OpenGent 线路、双模式与数据分区、实例内平台模式限制、桌面端更新 |
 | [arch-gateway-auth.md](runtime/arch-gateway-auth.md) | 有效 | Gateway 路由、实例访问的两层鉴权（请求头、一次性票据、og_gw）、转发与 CORS |
 | [arch-model-gateway.md](runtime/arch-model-gateway.md) | 有效 | 模型网关：代换监听上的插件（`/p/` 与 `/m/`）、数据模型、请求流程、路由 / 失败切换 / 粘连、外部 connector 与发布状态、实例接入、撤销、账本与费用、运维配置 |
-| [spec-lifecycle-policy.md](runtime/spec-lifecycle-policy.md) | 有效 | 生命周期策略的层级合并与写入规则、空闲判定与自动休眠、显式与访问唤醒、性能 |
+| [spec-lifecycle-policy.md](runtime/spec-lifecycle-policy.md) | 有效 | 生命周期策略的层级合并与写入规则、空闲判定与自动休眠、显式与访问唤醒、性能、长期未用回收、定时快照 |
 | [guide-admin-tenant.md](runtime/guide-admin-tenant.md) | 有效 | 租户管理员使用 Admin Web：接入机器、项目与成员、规格 / 配额 / 生命周期、模型供应商与密钥、出站、Skill / MCP / 插件、审计与设置 |
 | [guide-member-client.md](runtime/guide-member-client.md) | 有效 | 成员使用用户 Web 与桌面端：登录、我的实例、Workspace 与上传、个人设置、双模式、更新 |
 | [guide-admin-platform.md](runtime/guide-admin-platform.md) | 有效 | 超级管理员使用 Admin Web 平台区：上线准备（Runtime 版本、系统设置、套餐）、租户管理、跨租户查看与审计、Agent 目录 |
