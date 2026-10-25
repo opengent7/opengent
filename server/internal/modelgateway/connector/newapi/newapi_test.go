@@ -113,7 +113,7 @@ func (e *env) assertNoLeak(t *testing.T, values ...any) {
 // 支持；其余词表能力声明为可选、状态 unsupported，每项都有级别，self / dedicated 级别的每项都有将来需要的 PAT scope；OAuth 不提供。
 func TestManifest(t *testing.T) {
 	m := newapi.New(connector.Options{}).Manifest()
-	if m.PluginKey != "new-api" || m.Version != "1.4.1" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
+	if m.PluginKey != "new-api" || m.Version != "1.4.2" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
 		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != 3 ||
 		strings.Join(m.BackendVersions, ",") != "v1.0.0-rc.44" ||
 		strings.Join(m.CredentialPurposes, ",") != "backend_inference,backend_management" ||

@@ -34,6 +34,10 @@
     {
       "code": "messages_dispatch_disabled",
       "summary": "OpenAI-platform groups refuse /v1/messages unless allow_messages_dispatch is on (off by default): with conversion=backend a Messages client gets 403 permission_error. Turn it on when Messages clients use such a group; until then OpenGent rests the connection for Messages clients only (30 minutes), Chat and Responses keep working."
+    },
+    {
+      "code": "responses_continuation_unsupported",
+      "summary": "Sub2API passes store and previous_response_id through and keeps a continuation on the account that stored the reply for 1 hour (Redis); after that, or when the account is unschedulable, it sends the continuation to another account of the group. OpenGent records no continuation bindings for this plugin: continuing a reply gets CONTINUATION_EXPIRED; clients send the full input."
     }
   ],
   "verified_at": "2026-10-25"

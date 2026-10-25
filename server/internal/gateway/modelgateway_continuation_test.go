@@ -18,6 +18,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -34,6 +36,8 @@ type fakeContinuations struct {
 	// protocol is the bound member's protocol (Responses unless a test binds a translated member)
 	protocol wire.Protocol
 	base     *url.URL
+	// external binds to an external connection (Sub2API, credential on the connection) instead of a native one
+	external bool
 }
 
 func contKey(c ContinuationCaller, hash string) string {
@@ -69,12 +73,16 @@ func (f *fakeContinuations) ResolveContinuationRoute(_ context.Context, _ Upstre
 	case model != "gpt-slug":
 		return ModelRoute{}, ErrContinuationModelMismatch
 	}
+	m := route.Member{
+		ProviderID: b.ProviderID, PluginKey: native.PluginKey, Protocol: f.protocol, BackendModel: "gpt-backend", Weight: 1,
+		Accounts: []string{b.AccountID},
+	}
+	if f.external {
+		m.PluginKey, m.Accounts, m.ConnectionCredential = sub2api.PluginKey, nil, true
+	}
 	return ModelRoute{
 		RouteGroupID: b.RouteGroupID, RevisionID: b.RevisionID, Strategy: route.StrategyOrder,
-		Members: []route.Member{{
-			ProviderID: b.ProviderID, PluginKey: native.PluginKey, Protocol: f.protocol, BackendModel: "gpt-backend", Weight: 1,
-			Accounts: []string{b.AccountID},
-		}},
+		Members:       []route.Member{m},
 		MemberIndexes: []int{b.MemberIndex},
 		BaseURLs:      map[string]*url.URL{b.ProviderID: f.base},
 	}, nil
@@ -563,5 +571,108 @@ func TestModelGatewayLongResponseIDs(t *testing.T) {
 	if !strings.Contains(logs, "model continuation not recorded") || !strings.Contains(logs, fmt.Sprintf("response_id_len=%d", len(tooLong(1)))) ||
 		strings.Contains(logs, "BBBBBBBB") || strings.Contains(logs, domain.ContinuationHash(tooLong(1))) {
 		t.Fatalf("logs: %s", logs)
+	}
+}
+
+// extRespRoutes publishes gpt-slug as one Sub2API connection (mgw_ext, inference key on the connection) whose
+// member protocol is protocol and whose conversion location is conversion.
+type extRespRoutes struct {
+	base       *url.URL
+	protocol   wire.Protocol
+	conversion string
+}
+
+func (f *extRespRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model string) (ModelRoute, error) {
+	if caller.TenantID != "tnt_x" || model != "gpt-slug" {
+		return ModelRoute{}, ErrModelRouteNotFound
+	}
+	return ModelRoute{
+		RouteGroupID: "mrg_1", RevisionID: "mrr_new", Strategy: route.StrategyOrder,
+		Members: []route.Member{{
+			ProviderID: "mgw_ext", PluginKey: sub2api.PluginKey, Conversion: f.conversion, Protocol: f.protocol, BackendModel: "gpt-backend",
+			Weight: 1, ConnectionCredential: true,
+		}},
+		MemberIndexes: []int{0},
+		BaseURLs:      map[string]*url.URL{"mgw_ext": f.base},
+	}, nil
+}
+
+func (f *extRespRoutes) ModelCredential(_ context.Context, tenantID, providerID, accountID string) (modelgateway.Credential, error) {
+	if tenantID != "tnt_x" || providerID != "mgw_ext" || accountID != "" {
+		return modelgateway.Credential{}, ErrCredentialDenied
+	}
+	return modelgateway.Credential{Value: mgKeyA}, nil
+}
+
+// TestModelGatewayExternalConnectorsOfferNoContinuation：外部后端不保证把 continuation 发回保存回复的上游账户（2026-10-25 真实上游实测：
+// New API 按渠道亲和缓存、Sub2API 按 1 小时的粘性会话调度，被绑定的渠道 / 账户不可用时改发到别处；CLIProxyAPI 把 Responses 转成 Chat），
+// connector 不声明 responses.continuation：经外部连接的 store=true 回复（成员协议 Responses 的同协议直通与 conversion=backend 直通，流式与
+// 非流式）照常返回但不登记绑定，继续它们得到 400 CONTINUATION_EXPIRED、不调用后端；此前登记到外部连接的绑定继续时 400
+// CONTINUATION_UNSUPPORTED（账本 failed / bad_request），不发往后端。自有内核声明该能力。
+func TestModelGatewayExternalConnectorsOfferNoContinuation(t *testing.T) {
+	if !keepsContinuations(native.New(native.Options{})) {
+		t.Fatal("the native kernel does not declare responses.continuation")
+	}
+	for _, tc := range []struct {
+		name, conversion string
+		member           wire.Protocol
+	}{
+		{"same protocol", domain.GatewayConversionOpenGent, wire.Responses},
+		{"backend pass-through", domain.GatewayConversionBackend, wire.Chat},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newContinuationEnv(t, wire.Responses, nil)
+			plugin := sub2api.New(connector.Options{Logger: e.proxy.Logger})
+			if keepsContinuations(plugin) {
+				t.Fatal("the Sub2API connector declares responses.continuation")
+			}
+			e.proxy.ModelGateway.Plugins[sub2api.PluginKey] = plugin
+			e.proxy.ModelGateway.Routes = &extRespRoutes{base: e.conts.base, protocol: tc.member, conversion: tc.conversion}
+			for i, body := range []string{respBody(""), `{"model":"gpt-slug","store":true,"input":"SECRET_PROMPT"}`} {
+				s, raw := mgPost(t, e.credEnv, "/m/responses/v1/responses", body)
+				if s != http.StatusOK || !strings.Contains(raw, fmt.Sprintf("resp_FAKE%04d", i+1)) {
+					t.Fatalf("reply %d: %d %s", i+1, s, raw)
+				}
+				<-e.seen
+				if ev := nextEvent(t, e.sink); ev.Status != domain.LLMStatusSucceeded || ev.ProviderID != "mgw_ext" {
+					t.Fatalf("event %+v", ev)
+				}
+			}
+			if got := e.conts.all(); len(got) != 0 {
+				t.Fatalf("an external connection's reply was bound: %+v", got)
+			}
+			s, raw := mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody(`,"previous_response_id":"resp_FAKE0001"`))
+			if s != http.StatusBadRequest || errorCode(t, raw) != "CONTINUATION_EXPIRED" {
+				t.Fatalf("continuing an unbound reply: %d %s", s, raw)
+			}
+			_ = nextEvent(t, e.sink)
+
+			// a binding recorded before the connector stopped offering the capability
+			e.conts.external = true
+			now := time.Now().UTC()
+			_ = e.conts.RecordContinuation(context.Background(), e.caller(), ContinuationBinding{
+				ResponseHash: domain.ContinuationHash("resp_OLD"), RouteGroupID: "mrg_1", RevisionID: "mrr_old", ProviderID: "mgw_ext",
+				CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+			})
+			s, raw = mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody(`,"previous_response_id":"resp_OLD"`))
+			if s != http.StatusBadRequest || errorCode(t, raw) != "CONTINUATION_UNSUPPORTED" {
+				t.Fatalf("continuing an external binding: %d %s", s, raw)
+			}
+			if ev := nextEvent(t, e.sink); ev.Status != domain.LLMStatusFailed || ev.ErrorClass != domain.LLMErrorBadRequest || ev.ProviderID != "" {
+				t.Fatalf("event %+v", ev)
+			}
+			select {
+			case got := <-e.seen:
+				t.Fatalf("a refused continuation reached the backend: %+v", got)
+			default:
+			}
+			if starts, _ := e.attempts.snapshot(); len(starts) != 2 {
+				t.Fatalf("attempts %d, want only the two new requests", len(starts))
+			}
+			if strings.Contains(raw, "resp_") || strings.Contains(e.logs.String(), "resp_") {
+				t.Fatalf("the response id leaked: %s / %s", raw, e.logs.String())
+			}
+			assertNoLeak(t, e.credEnv, raw)
+		})
 	}
 }

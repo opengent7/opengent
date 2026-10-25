@@ -31,7 +31,7 @@ import (
 const PluginKey = "cliproxyapi"
 
 // Version 是 connector 的版本。
-const Version = "1.3.1"
+const Version = "1.3.2"
 
 // BackendVersion 是已验证的 CLIProxyAPI 版本（plan §2.1：tag v8.0.36 = 20c9095cac08，镜像
 // eceasy/cli-proxy-api:v8.0.36@sha256:bc25ea627f675e4e3714f48d3b1dd22643e45464dcc1c3c7c5688f51bc6b49fb）。

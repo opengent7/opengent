@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -21,6 +22,9 @@ import (
 //   - 只发往绑定的连接与账户，读取绑定的发布版本快照（不是当前发布版本），每次重新校验当前授权：路由组仍发布且允许项目、连接 / 账户 /
 //     目录条目 / 插件仍可用、仍是同协议直通，否则 CONTINUATION_REVOKED；
 //   - 只尝试一次：不切换到其他候选、不回退到最新版本（失败按上游错误原样分类）。
+//
+// 只有声明了 modelgateway.CapabilityResponsesContinuation 的插件（自有内核）的回复登记绑定；三个外部后端不能保证把 continuation
+// 发回保存它的上游账户，经它们的回复不登记（继续得到 CONTINUATION_EXPIRED），此前登记的这类绑定继续时为 CONTINUATION_UNSUPPORTED。
 //
 // Anthropic Messages 与 Chat Completions 没有服务端保存的状态（每次请求带完整上下文），总是无状态请求。
 var (
@@ -102,6 +106,14 @@ func (g *ModelGateway) continuationRoute(ctx context.Context, p *CredentialProxy
 		return ModelRoute{}, ErrContinuationRevoked
 	}
 	return rt, nil
+}
+
+// keepsContinuations 报告插件是否声明有状态 continuation（modelgateway.CapabilityResponsesContinuation）：只有它保证上游保存回复的
+// 账户就是之后继续它的账户。自有内核声明（Host 选定账户）；外部后端在自己的渠道 / 账户之间调度（New API 按渠道亲和缓存、Sub2API
+// 按 1 小时的粘性会话，被绑定的渠道 / 账户不可用时都改发到别处；CLIProxyAPI 把 Responses 转成 Chat），不声明，经它们的回复不登记
+// 绑定（plan §5.2“后端不能保证时，不发布该有状态能力”）。
+func keepsContinuations(plugin modelgateway.Plugin) bool {
+	return plugin.Manifest().CapabilityStatus(modelgateway.CapabilityResponsesContinuation) == modelgateway.CapabilitySupported
 }
 
 // memberIndex 是候选成员在发布版本快照中的序号（ModelRoute.MemberIndexes；没有时按 Members 的序号）。

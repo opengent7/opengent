@@ -46,6 +46,10 @@ const (
 	CapabilityAccountsRead = "accounts.read"
 	CapabilityOAuth        = "oauth"
 	CapabilityUsageRead    = "usage.read"
+	// CapabilityResponsesContinuation 是有状态 continuation（plan §4.4、§5.2，D-085）：插件保证同协议直通的 Responses 回复被上游
+	// 保存在 Host 选定的那个账户上，之后带 previous_response_id 的请求也只到那个账户。只有声明它的插件的回复才登记绑定；
+	// 外部后端自己在多个渠道 / 账户之间调度，不能保证粘滞，不声明（2026-10-25 真实上游实测，见 arch-model-gateway.md）。
+	CapabilityResponsesContinuation = "responses.continuation"
 )
 
 // 能力状态（Manifest.CapabilityStatus）。
