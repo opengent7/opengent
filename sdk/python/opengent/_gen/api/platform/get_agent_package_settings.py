@@ -77,8 +77,10 @@ def sync_detailed(
     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
     实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的
     CLI 并发出
-    `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
-    自动拉取。错误码：`PERMISSION_DENIED`。
+    `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
+    不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
+    却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
+    错误码：`PERMISSION_DENIED`。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -110,8 +112,10 @@ def sync(
     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
     实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的
     CLI 并发出
-    `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
-    自动拉取。错误码：`PERMISSION_DENIED`。
+    `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
+    不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
+    却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
+    错误码：`PERMISSION_DENIED`。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -138,8 +142,10 @@ async def asyncio_detailed(
     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
     实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的
     CLI 并发出
-    `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
-    自动拉取。错误码：`PERMISSION_DENIED`。
+    `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
+    不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
+    却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
+    错误码：`PERMISSION_DENIED`。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -171,8 +177,10 @@ async def asyncio(
     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
     实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的
     CLI 并发出
-    `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
-    自动拉取。错误码：`PERMISSION_DENIED`。
+    `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
+    不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
+    却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
+    错误码：`PERMISSION_DENIED`。
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

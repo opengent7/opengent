@@ -15,6 +15,9 @@ from .agent_definition_kind import AgentDefinitionKind
 from .agent_kind import AgentKind
 from .agent_package_settings import AgentPackageSettings
 from .agent_package_settings_cli_source import AgentPackageSettingsCliSource
+from .agent_package_settings_ineffective_reason import (
+    AgentPackageSettingsIneffectiveReason,
+)
 from .agent_packages import AgentPackages
 from .agent_packages_binary import AgentPackagesBinary
 from .agent_plugin import AgentPlugin
@@ -989,6 +992,7 @@ __all__ = (
     "AgentPackagesBinary",
     "AgentPackageSettings",
     "AgentPackageSettingsCliSource",
+    "AgentPackageSettingsIneffectiveReason",
     "AgentPlugin",
     "AgentPluginAgent",
     "AgentPluginList",

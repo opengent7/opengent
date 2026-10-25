@@ -60,7 +60,8 @@
       "IMAGE_SCAN_BLOCKED": "镜像被漏洞扫描阻断。",
       "ADDRESS_NOT_ALLOWED": "该地址指向云元数据或链路本地地址，平台不允许访问。",
       "IMAGE_APPROVAL_REQUIRED": "镜像修订需要租户管理员批准。",
-      "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE": "该连接不具备这项能力。"
+      "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE": "该连接不具备这项能力。",
+      "OBJECT_STORAGE_NOT_CONFIGURED": "部署没有配置对象存储，不能改为使用制品。请先配置对象存储。"
     },
     "unexpected": "页面出错了",
     "network": "无法连接到服务器，请检查网络后重试。"

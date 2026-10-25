@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,9 +34,16 @@ type PackageCache struct {
 	// Wait 是一次 Ensure 等待下载的上限（默认 3 分钟）；FetchTimeout 是单个制品下载与解压的上限（默认 30 分钟）。
 	Wait         time.Duration
 	FetchTimeout time.Duration
+	// ConnectTimeout 是建立连接（TCP 与 TLS 握手）的上限（默认 10 秒），HeaderTimeout 是等待响应头的上限（默认 30 秒）：对象
+	// 存储丢包时尽快失败、本次使用镜像中的 CLI，而不是等 TCP 连接超时（待确认第 272 项）。只在 HTTP 为 nil 时使用。
+	ConnectTimeout time.Duration
+	HeaderTimeout  time.Duration
 
 	mu       sync.Mutex
 	inflight map[string]*packageFetch
+
+	clientOnce sync.Once
+	httpClient *http.Client
 }
 
 type packageFetch struct {
@@ -51,8 +59,10 @@ const (
 
 // 默认的等待与超时。
 const (
-	defaultPackageWait    = 3 * time.Minute
-	defaultPackageTimeout = 30 * time.Minute
+	defaultPackageWait           = 3 * time.Minute
+	defaultPackageTimeout        = 30 * time.Minute
+	defaultPackageConnectTimeout = 10 * time.Second
+	defaultPackageHeaderTimeout  = 30 * time.Second
 )
 
 // nodePlatform 是本机在制品中的平台名。
@@ -70,7 +80,25 @@ func (c *PackageCache) client() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second}}
+	c.clientOnce.Do(func() { c.httpClient = &http.Client{Transport: c.transport()} })
+	return c.httpClient
+}
+
+// transport 是下载制品的 Transport：连接、TLS 握手与响应头各有上限；响应体不限时（大小与总时长由 FetchTimeout 约束）。
+func (c *PackageCache) transport() *http.Transport {
+	connect, header := c.ConnectTimeout, c.HeaderTimeout
+	if connect <= 0 {
+		connect = defaultPackageConnectTimeout
+	}
+	if header <= 0 {
+		header = defaultPackageHeaderTimeout
+	}
+	dialer := &net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second}
+	return &http.Transport{
+		Proxy: http.ProxyFromEnvironment, DialContext: dialer.DialContext, ForceAttemptHTTP2: true,
+		TLSHandshakeTimeout: connect, ResponseHeaderTimeout: header,
+		MaxIdleConns: 4, IdleConnTimeout: 90 * time.Second,
+	}
 }
 
 // Prepare 准备 Ensure 中的制品，返回限时内就绪的挂载。不支持本机平台、地址或摘要不合法、下载或校验失败的制品跳过

@@ -310,8 +310,15 @@ func (a *API) UpdateAgentPackageSettings(ctx context.Context, req gen.UpdateAgen
 	return gen.UpdateAgentPackageSettings200JSONResponse(agentPackageSettingsDTO(s)), nil
 }
 
-func agentPackageSettingsDTO(s domain.AgentPackageSettings) gen.AgentPackageSettings {
-	return gen.AgentPackageSettings{CliSource: gen.AgentPackageSettingsCliSource(s.CLISource), AutoFetchOnPublish: s.AutoFetchOnPublish}
+func agentPackageSettingsDTO(s service.AgentPackageSettingsView) gen.AgentPackageSettings {
+	out := gen.AgentPackageSettings{
+		CliSource: gen.AgentPackageSettingsCliSource(s.CLISource), AutoFetchOnPublish: s.AutoFetchOnPublish, Effective: &s.Effective,
+	}
+	if s.IneffectiveReason != "" {
+		r := gen.AgentPackageSettingsIneffectiveReason(s.IneffectiveReason)
+		out.IneffectiveReason = &r
+	}
+	return out
 }
 
 func optionalString(s string) *string {

@@ -15,11 +15,32 @@ func TestLoadNodeEnv(t *testing.T) {
 	t.Setenv("OPENGENT_NODE_HOST_FIREWALL", "off")
 	t.Setenv("OPENGENT_NODE_DEV", "1")
 
-	cfg := LoadNodeEnv("registry.test/egress:default")
+	cfg, err := LoadNodeEnv("registry.test/egress:default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AgentPackageConnectTimeout != DefaultAgentPackageConnectTimeout || cfg.AgentPackageHeaderTimeout != DefaultAgentPackageHeaderTimeout {
+		t.Fatalf("default package timeouts: %+v", cfg)
+	}
 	if cfg.LogLevel != "debug" || cfg.StateDir != "/var/lib/opengent-node" || cfg.Egress != "open" ||
 		cfg.EgressImage != "registry.test/egress:v1" || cfg.EgressDir != "/tmp/egress" ||
 		cfg.EgressVolume != "egress-data" || cfg.HostFirewall != "off" || !cfg.Development {
 		t.Fatalf("node config: %+v", cfg)
+	}
+}
+
+func TestLoadNodeEnvPackageTimeouts(t *testing.T) {
+	t.Setenv("OPENGENT_NODE_AGENT_PACKAGE_CONNECT_TIMEOUT", "5s")
+	t.Setenv("OPENGENT_NODE_AGENT_PACKAGE_HEADER_TIMEOUT", "1m")
+	cfg, err := LoadNodeEnv("")
+	if err != nil || cfg.AgentPackageConnectTimeout != 5*time.Second || cfg.AgentPackageHeaderTimeout != time.Minute {
+		t.Fatalf("package timeouts: %+v, err %v", cfg, err)
+	}
+	for _, v := range []string{"10", "-1s", "0s", "soon"} {
+		t.Setenv("OPENGENT_NODE_AGENT_PACKAGE_HEADER_TIMEOUT", v)
+		if _, err := LoadNodeEnv(""); err == nil || !strings.Contains(err.Error(), "OPENGENT_NODE_AGENT_PACKAGE_HEADER_TIMEOUT") {
+			t.Fatalf("LoadNodeEnv(%q) error = %v", v, err)
+		}
 	}
 }
 

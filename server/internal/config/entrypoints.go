@@ -37,10 +37,29 @@ type NodeEntrypoint struct {
 	// AgentPackageVolume 非空时实例改为从该 Docker 卷按子路径挂载（Node Agent 运行在容器中、缓存目录是同一个卷的挂载点）。
 	AgentPackageDir    string
 	AgentPackageVolume string
+	// AgentPackageConnectTimeout 是下载制品时建立连接（含 TLS 握手）的上限，AgentPackageHeaderTimeout 是发出请求后等待响应头
+	// 的上限（待确认第 272 项）：对象存储丢包时不必等 TCP 连接超时（Linux 约 127 秒）才退回镜像 CLI。一次启动等待下载的总上限
+	// 仍是 3 分钟。
+	AgentPackageConnectTimeout time.Duration
+	AgentPackageHeaderTimeout  time.Duration
 }
 
+// Agent 制品下载的默认连接与响应头超时（第 272 项）。
+const (
+	DefaultAgentPackageConnectTimeout = 10 * time.Second
+	DefaultAgentPackageHeaderTimeout  = 30 * time.Second
+)
+
 // LoadNodeEnv 读取 Node Agent 环境配置。defaultEgressImage 随构建版本变化，由入口传入。
-func LoadNodeEnv(defaultEgressImage string) NodeEntrypoint {
+func LoadNodeEnv(defaultEgressImage string) (NodeEntrypoint, error) {
+	connect, err := envDuration("OPENGENT_NODE_AGENT_PACKAGE_CONNECT_TIMEOUT", DefaultAgentPackageConnectTimeout)
+	if err != nil {
+		return NodeEntrypoint{}, err
+	}
+	header, err := envDuration("OPENGENT_NODE_AGENT_PACKAGE_HEADER_TIMEOUT", DefaultAgentPackageHeaderTimeout)
+	if err != nil {
+		return NodeEntrypoint{}, err
+	}
 	return NodeEntrypoint{
 		LogLevel:     envValue("OPENGENT_NODE_LOG_LEVEL", "info"),
 		StateDir:     "/var/lib/opengent-node",
@@ -59,7 +78,10 @@ func LoadNodeEnv(defaultEgressImage string) NodeEntrypoint {
 		Scope:              envValue("OPENGENT_NODE_SCOPE", ""),
 		AgentPackageDir:    envValue("OPENGENT_NODE_AGENT_PACKAGE_DIR", ""),
 		AgentPackageVolume: envValue("OPENGENT_NODE_AGENT_PACKAGE_VOLUME", ""),
-	}
+
+		AgentPackageConnectTimeout: connect,
+		AgentPackageHeaderTimeout:  header,
+	}, nil
 }
 
 // OperatorEntrypoint 是 K8s / K3s Operator 的环境配置（M2 K2），由 Helm Chart 注入；同名命令行参数优先。
@@ -305,6 +327,19 @@ func envValue(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+// envDuration 读取正的时长（Go 时长格式，例如 10s、1m）。
+func envDuration(key string, fallback time.Duration) (time.Duration, error) {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return fallback, fmt.Errorf("%s=%q is not a positive duration (for example 10s)", key, raw)
+	}
+	return d, nil
 }
 
 func envPort(key string, fallback uint) (uint, error) {

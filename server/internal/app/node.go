@@ -91,6 +91,17 @@ type NodeOptions struct {
 	// AgentPackageDir 与 AgentPackageVolume 是 Agent 制品的节点缓存（PRD §9.7）；目录为空时为 <StateDir>/agent-packages。
 	AgentPackageDir    string
 	AgentPackageVolume string
+	// AgentPackageConnectTimeout 与 AgentPackageHeaderTimeout 是节点下载制品的连接与响应头超时（第 272 项）；零值取默认值。
+	AgentPackageConnectTimeout time.Duration
+	AgentPackageHeaderTimeout  time.Duration
+}
+
+// newPackageCache 创建 Agent 制品的节点缓存。
+func newPackageCache(dir string, opts NodeOptions, logger *slog.Logger) *nodeagent.PackageCache {
+	return &nodeagent.PackageCache{
+		Dir: dir, Logger: logger.With("component", "agent-packages"),
+		ConnectTimeout: opts.AgentPackageConnectTimeout, HeaderTimeout: opts.AgentPackageHeaderTimeout,
+	}
 }
 
 // agentPackageCacheIdle 是节点缓存中制品的回收期限：没有容器引用且这么久没有使用（待确认第 251 项）。
@@ -280,7 +291,7 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	images := &nodeagent.ImageReclaimer{Source: prov, Logger: logger.With("component", "image-gc")}
 	go images.Run(ctx)
 	// Agent 制品的节点缓存（PRD §9.7）：每小时回收没有容器引用、7 天未使用的制品。
-	packages := &nodeagent.PackageCache{Dir: pkgDir, Logger: logger.With("component", "agent-packages")}
+	packages := newPackageCache(pkgDir, opts, logger)
 	agent.SetPackageCache(packages)
 	go runPackageCacheSweep(ctx, packages, prov, logger)
 	logger.Info("node agent started", "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
@@ -357,7 +368,7 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 	agent.SetImageGC(func(p nodeagent.ImageGCPolicy) { prov.SetRootfsUnreferencedTTL(p.RootfsTTL) })
 	images := &nodeagent.ImageReclaimer{Source: prov, Logger: logger.With("component", "image-gc")}
 	go images.Run(ctx)
-	packages := &nodeagent.PackageCache{Dir: pkgDir, Logger: logger.With("component", "agent-packages")}
+	packages := newPackageCache(pkgDir, opts, logger)
 	agent.SetPackageCache(packages)
 	go runPackageCacheSweep(ctx, packages, prov, logger)
 	logger.Info("node agent started", "mode", ModeSSH, "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)

@@ -85,6 +85,9 @@ const (
 	CodeImageScanBlocked      Code = "IMAGE_SCAN_BLOCKED"
 	CodeImageApprovalRequired Code = "IMAGE_APPROVAL_REQUIRED"
 
+	// CodeObjectStorageNotConfigured 表示操作需要对象存储而部署没有配置（Agent CLI 来源改为制品，待确认第 276 项）。
+	CodeObjectStorageNotConfigured Code = "OBJECT_STORAGE_NOT_CONFIGURED"
+
 	// 管理员配置的出站地址指向云元数据、链路本地等任何规则都不能放行的地址（AGENTS.md §3.6）。
 	CodeAddressNotAllowed Code = "ADDRESS_NOT_ALLOWED"
 )
@@ -135,6 +138,8 @@ var statusByCode = map[Code]int{
 	CodeImageScanBlocked:        http.StatusConflict,
 	CodeImageApprovalRequired:   http.StatusConflict,
 	CodeAddressNotAllowed:       http.StatusBadRequest,
+	// 部署配置不满足：重试不会成功，所以不用 503。
+	CodeObjectStorageNotConfigured: http.StatusConflict,
 }
 
 // Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。

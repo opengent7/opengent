@@ -170,6 +170,8 @@ other = "This allow rule goes beyond the tenant allowlist and needs approval fro
 other = "The instance could not be woken up"
 [error.ADDRESS_NOT_ALLOWED]
 other = "This address points to a cloud metadata or link-local destination, which the platform never allows; use a different address"
+[error.OBJECT_STORAGE_NOT_CONFIGURED]
+other = "Object storage is not configured in this deployment, so the Agent CLI source cannot be set to packages; configure object storage first"
 [error.IMAGE_SPEC_INVALID]
 other = "The custom image spec is invalid"
 [error.MODEL_GATEWAY_PLUGIN_DISABLED]

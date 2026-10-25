@@ -129,3 +129,46 @@ func TestPackageCachePrepare(t *testing.T) {
 		t.Fatalf("recent package removed: %v", removed)
 	}
 }
+
+// 第 272 项：下载有连接与响应头上限，对象存储丢包或不响应时尽快失败（本次使用镜像中的 CLI），而不是等 TCP 连接超时。
+func TestPackageCacheDownloadTimeouts(t *testing.T) {
+	tr := (&PackageCache{}).transport()
+	if tr.TLSHandshakeTimeout != defaultPackageConnectTimeout || tr.ResponseHeaderTimeout != defaultPackageHeaderTimeout || tr.Proxy == nil {
+		t.Fatalf("default transport: tls=%s header=%s", tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout)
+	}
+	tr = (&PackageCache{ConnectTimeout: time.Second, HeaderTimeout: 2 * time.Second}).transport()
+	if tr.TLSHandshakeTimeout != time.Second || tr.ResponseHeaderTimeout != 2*time.Second {
+		t.Fatalf("configured transport: tls=%s header=%s", tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout)
+	}
+
+	// 服务端接受连接但不返回响应头：在 HeaderTimeout 后失败，Prepare 不挂载（远早于 Wait）。
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	_, sha := packageTarball(t, "claude-code", "2.1.300", nodePlatform())
+	c := &PackageCache{
+		Dir: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Wait: time.Minute,
+		ConnectTimeout: 200 * time.Millisecond, HeaderTimeout: 300 * time.Millisecond,
+	}
+	start := time.Now()
+	mounts := c.Prepare(context.Background(), []*tunnelv1.AgentPackage{{Agent: "claude-code", Version: "2.1.300", Files: []*tunnelv1.AgentPackageFile{
+		{Platform: nodePlatform(), Sha256: sha, Url: srv.URL + "/stalled"},
+	}}})
+	if len(mounts) != 0 {
+		t.Fatalf("stalled download mounted: %+v", mounts)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("stalled download took %s", d)
+	}
+
+	// 连接不上（TEST-NET 地址，通常被丢弃）：在 ConnectTimeout 左右失败。没有网络时立即失败，同样满足上限。
+	start = time.Now()
+	err := c.download(context.Background(), "http://192.0.2.1:9/pkg", filepath.Join(t.TempDir(), "p"), sha, 0)
+	if err == nil {
+		t.Fatal("download from an unroutable address succeeded")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("connect to an unroutable address took %s: %v", d, err)
+	}
+}

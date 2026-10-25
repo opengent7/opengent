@@ -6436,13 +6436,18 @@ export interface paths {
      * @description 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
      *     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
      *     实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
-     *     `instance.warning`（`code=agent_package_unavailable`），不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台
-     *     自动拉取。错误码：`PERMISSION_DENIED`。
+     *     `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
+     *     不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
+     *     却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
+     *     错误码：`PERMISSION_DENIED`。
      */
     get: operations["getAgentPackageSettings"];
     /**
      * 修改 Agent 制品设置
-     * @description 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     * @description 超级管理员，整体替换，写审计。变更在实例下次启动、唤醒或重启时生效。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
+     *     （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
+     *     `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`OBJECT_STORAGE_NOT_CONFIGURED`。
      */
     put: operations["updateAgentPackageSettings"];
     post?: never;
@@ -7603,7 +7608,8 @@ export interface components {
       | "IMAGE_NOT_READY"
       | "IMAGE_SCAN_BLOCKED"
       | "IMAGE_APPROVAL_REQUIRED"
-      | "ADDRESS_NOT_ALLOWED";
+      | "ADDRESS_NOT_ALLOWED"
+      | "OBJECT_STORAGE_NOT_CONFIGURED";
     ErrorBody: {
       error: {
         /** @example QUOTA_EXCEEDED */
@@ -8746,6 +8752,13 @@ export interface components {
       cli_source: "image" | "package";
       /** @description 发布版本时，还没有就绪制品的平台自动拉取 */
       auto_fetch_on_publish: boolean;
+      /** @description 设置是否实际生效（只在响应中出现）；false 表示开关为 package 却不起作用，原因见 ineffective_reason */
+      readonly effective?: boolean;
+      /**
+       * @description 不生效的原因（只在 effective 为 false 时出现）；object_storage_not_configured 表示部署没有配置对象存储
+       * @enum {string}
+       */
+      readonly ineffective_reason?: "object_storage_not_configured";
     };
     FetchAgentArtifactsRequest: {
       /** @description 要拉取的平台，省略时为全部平台 */
@@ -27926,7 +27939,8 @@ export interface operations {
           /**
            * @example {
            *       "cli_source": "image",
-           *       "auto_fetch_on_publish": false
+           *       "auto_fetch_on_publish": false,
+           *       "effective": true
            *     }
            */
           "application/json": components["schemas"]["AgentPackageSettings"];
@@ -27967,7 +27981,8 @@ export interface operations {
           /**
            * @example {
            *       "cli_source": "package",
-           *       "auto_fetch_on_publish": true
+           *       "auto_fetch_on_publish": true,
+           *       "effective": true
            *     }
            */
           "application/json": components["schemas"]["AgentPackageSettings"];

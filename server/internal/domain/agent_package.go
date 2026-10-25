@@ -55,6 +55,30 @@ func (s AgentPackageSettings) Validate() error {
 // PackageMode 报告实例是否改用制品。
 func (s AgentPackageSettings) PackageMode() bool { return s.CLISource == AgentCLISourcePackage }
 
+// ErrAgentPackagesNeedObjectStorage 表示部署没有配置对象存储，不能把 Agent CLI 来源改为 package（待确认第 276 项）：制品的
+// 拉取、上传与下发都需要对象存储，否则开关不起作用。
+var ErrAgentPackagesNeedObjectStorage = errors.New("agent packages need object storage, which is not configured in this deployment")
+
+// AgentPackagesIneffectiveNoObjectStorage 是开关为 package 却不起作用的原因：部署没有配置对象存储（例如设置之后去掉了配置）。
+const AgentPackagesIneffectiveNoObjectStorage = "object_storage_not_configured"
+
+// CheckChange 校验从 prev 改为 s 是否允许（第 276 项）：没有对象存储时不能改为 package；已经是 package 时（对象存储是之后
+// 去掉的）仍可保存其他设置，由 Effective 提示不起作用。
+func (s AgentPackageSettings) CheckChange(prev AgentPackageSettings, objectStorage bool) error {
+	if s.PackageMode() && !prev.PackageMode() && !objectStorage {
+		return ErrAgentPackagesNeedObjectStorage
+	}
+	return nil
+}
+
+// Effective 报告设置是否实际生效；不生效时返回原因（AgentPackagesIneffective*）。image 总是生效。
+func (s AgentPackageSettings) Effective(objectStorage bool) (bool, string) {
+	if s.PackageMode() && !objectStorage {
+		return false, AgentPackagesIneffectiveNoObjectStorage
+	}
+	return true, ""
+}
+
 // RuntimeFeatureAgentPackages 表示 Runtime 镜像的包装脚本支持制品（OPENGENT_AGENT_HOME_<KEY>），控制面只给声明了它的
 // Runtime 下发制品；旧镜像一律使用镜像 CLI。
 const RuntimeFeatureAgentPackages = "agent-packages"
@@ -84,6 +108,13 @@ const (
 	// AgentPackageNotInstalled：节点没有把制品挂进实例（下载、校验失败或超时、节点平台没有制品），Runtime Agent 报告缺失。
 	AgentPackageNotInstalled = "not_installed"
 )
+
+// AgentPackageSkipWarns 报告没有改用制品时是否发出实例警告（待确认第 271 项）：只有确实期望使用制品——解析出了发布版本
+// （不兼容、未拉取、节点没有挂载），或租户固定了版本——而没有用上时才提示；这个 Agent 没有任何可用的发布版本且租户没有
+// 固定版本（no_version）时静默使用镜像 CLI，避免刚开启制品、还没有发布版本的平台每次启动都提示。
+func AgentPackageSkipWarns(reason string, tenantPinned bool) bool {
+	return reason != AgentPackageNoVersion || tenantPinned
+}
 
 // BuiltinAgentVersion 返回租户对内置 Agent 实际使用的版本（待确认第 249 项）：固定的版本已发布或已弃用时使用它；固定的版本
 // 被拉黑或不存在时退回通道推荐版本（PRD §9.5"拉黑后强制升级到推荐版本"）；否则取租户通道（stable / beta）上最新发布的

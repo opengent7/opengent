@@ -558,6 +558,10 @@
       "package": "按租户的固定版本或通道挂载已拉取的制品（Docker 与 SSH 机器上，且 Runtime 版本声明了 agent-packages；Kubernetes 与沙箱平台上总是使用镜像中的版本）。没有可用制品、版本不兼容或下载失败时，使用镜像中的版本并提示成员，不影响启动。"
     },
     "autoFetch": "发布版本时自动拉取制品",
-    "autoFetchHelp": "发布到通道时，还没有就绪制品的平台自动开始拉取。"
+    "autoFetchHelp": "发布到通道时，还没有就绪制品的平台自动开始拉取。",
+    "ineffective": {
+      "title": "开关没有生效",
+      "object_storage_not_configured": "部署没有配置对象存储，所有实例仍使用 Runtime 镜像中的 CLI。配置对象存储（并拉取制品）后生效，或改回\"Runtime 镜像\"。"
+    }
   }
 }

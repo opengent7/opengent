@@ -320,6 +320,43 @@ func TestCodeServerOptions(t *testing.T) {
 	}
 }
 
+// 第 275 项：只带代理变量时也带上 Agent 制品目录，终端里的 claude / codex 与 T3 使用同一个版本；制品目录变化时重启。
+func TestCodeServerAgentHomeEnv(t *testing.T) {
+	has := func(spec ProcSpec, kv string) bool { return slices.Contains(spec.Env, kv) }
+	f := newIDEFixture(t)
+	env := map[string]string{
+		"HTTPS_PROXY": "http://127.0.0.1:3128", "OPENAI_API_KEY": "sk-placeholder",
+		"OPENGENT_AGENT_HOME_CLAUDE_CODE": "/opt/opengent/agents/claude-code/2.1.308",
+	}
+	if _, err := f.ide.Start(context.Background(), env, IDEOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	spec := f.proc.specs[0]
+	if !has(spec, "OPENGENT_AGENT_HOME_CLAUDE_CODE=/opt/opengent/agents/claude-code/2.1.308") || has(spec, "OPENAI_API_KEY=sk-placeholder") {
+		t.Fatalf("default env: %v", spec.Env)
+	}
+	// 代理变量变化不重启（与之前相同），制品目录变化重启。
+	env["HTTPS_PROXY"] = "http://127.0.0.1:3129"
+	if st, err := f.ide.Start(context.Background(), env, IDEOptions{}); err != nil || st.Started || len(f.proc.specs) != 1 {
+		t.Fatalf("proxy change: %+v %v", st, err)
+	}
+	env["OPENGENT_AGENT_HOME_CLAUDE_CODE"] = "/opt/opengent/agents/claude-code/2.1.310"
+	st, err := f.ide.Start(context.Background(), env, IDEOptions{})
+	if err != nil || !st.Started || len(f.proc.specs) != 2 || !has(f.proc.specs[1], "OPENGENT_AGENT_HOME_CLAUDE_CODE=/opt/opengent/agents/claude-code/2.1.310") {
+		t.Fatalf("agent home change: %+v %v specs=%d", st, err, len(f.proc.specs))
+	}
+	// 没有制品（镜像 CLI）：不带这个变量。
+	delete(env, "OPENGENT_AGENT_HOME_CLAUDE_CODE")
+	if _, err := f.ide.Start(context.Background(), env, IDEOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range f.proc.specs[len(f.proc.specs)-1].Env {
+		if strings.HasPrefix(kv, AgentHomeEnvPrefix) {
+			t.Fatalf("agent home without a package: %s", kv)
+		}
+	}
+}
+
 func TestCountEstablished(t *testing.T) {
 	const table = `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 0100007F:3419 00000000:0000 0A 00000000:00000000 00:00000000 00000000 10001        0 1 1 ffff 100 0 0 10 0
