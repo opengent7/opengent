@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-10-25（基线提交 03bd57ec；M4、M5 计划已完成并删除：有效内容并入 runtime/（spec-lifecycle-policy、spec-instance-state-machine、ops-ssh-target、guide-admin-tenant、arch-platform），M5 未做的客户端全量翻译与移动端在 plan-m6-p2.md 第九节"待办"）。此前同日（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
+> 最后核对：2026-10-25（基线提交 a9a48d58；plan-m3-client、plan-model-gateway-plugins、plan-api-and-data-model、plan-execution-runtime 的状态按已合并工作核对，均仍有未完成项，保留在 design/）。此前同日（基线提交 03bd57ec；M4、M5 计划已完成并删除：有效内容并入 runtime/（spec-lifecycle-policy、spec-instance-state-machine、ops-ssh-target、guide-admin-tenant、arch-platform），M5 未做的客户端全量翻译与移动端在 plan-m6-p2.md 第九节"待办"）。此前同日（基线提交 45a44050；索引补上 ops-offline-bundle.md，状态列按各文档抬头更正：plan-custom-images、plan-m7-sandbox-drivers、plan-t3code-i18n、plan-e2b-public-relay；PRD 版本 v1.30）。此前 2026-10-24（基线提交 d7954b22；新增 plan-m7-sandbox-drivers.md）。此前 2026-10-23（基线提交 19e8520；新增 ops-image-build.md，自定义镜像 CI3）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -114,7 +114,7 @@ flowchart LR
 | [plan-m6-p2.md](design/plan-m6-p2.md) | 进行中 | M6 执行计划：P2 功能（只读分享、MCP 端点、端口预览、定时任务、平台资源池、LLM 代理等）的顺序与设计 |
 | [plan-m7-sandbox-drivers.md](design/plan-m7-sandbox-drivers.md) | 进行中 | M7 执行计划：Vercel Sandbox 与 Daytona 驱动、以 E2B 驱动验证 Perplexity SPACE、平台侧出站白名单直连（`egress=platform`）的能力映射、框架改动、规则翻译与红线、一致性测试与真实验收、PR 拆分 |
 | [plan-custom-images.md](design/plan-custom-images.md) | 进行中 | 自定义镜像（PRD §9.6）：受限规范、平台构建机上的一次性构建、内置仓库与按租户拉取凭据、漏洞扫描与验证、数据模型与接口、各目标支持与 PR 拆分 |
-| [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项 |
+| [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项；只剩等待正式签名证书的 D1 / D2 |
 | [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 进行中 | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
 | [plan-e2b-public-relay.md](design/plan-e2b-public-relay.md) | 进行中（PR1–PR3 已实现，待真实环境验收） | 沙箱目标的公网中继（E2B 兼容回退）：按端口透传 TCP、Gateway 向外连接中继、中继证书与指纹固定、目标级平台入口、故障模式、PR 拆分与真实 E2B 验收 |
 | [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 进行中 | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |

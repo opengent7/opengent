@@ -1,7 +1,7 @@
 # OpenGent 实施设计：执行层与 Runtime
 
 > 状态：进行中
-> 最后核对：2026-10-17（基线提交 a606755；第 3 节补充 K1 的渲染实现与加固）
+> 最后核对：2026-10-25（基线提交 a9a48d58；按代码核对：第 1、3、4 节已实现，现状见 `docs/runtime/arch-provider.md`、`arch-k8s.md`、`arch-platform.md`；第 5 节已被 M4 的实现取代（D-065，`docs/runtime/ops-ssh-target.md`）；第 6 节的 Agent Package 分发（第 1–3 步）未实现，Agent CLI 仍预装在 Runtime 镜像中）。此前 2026-10-17（基线提交 a606755；第 3 节补充 K1 的渲染实现与加固）
 > 关联代码：server/proto/、server/cmd/、server/internal/tunnel/、server/internal/lifecycle/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
@@ -22,7 +22,7 @@ type Provider interface {
 
 语义：`Ensure` / `Stop` / `Delete` 只下发这一次尝试（`AttemptID` 为 `<操作 ID>.<发送次数>`）并在受理后返回；执行结果按 `AttemptID` 异步回报到操作记录（节点经 NodeService 写入 `node_result`），控制器在等待阶段读取，控制面重启后操作仍能继续。返回错误表示目标暂时不可达，控制器按重试规则处理；同一个 `AttemptID` 可能被重复下发，实现必须幂等。API 型实现调用平台接口后经同一回报路径写入结果。控制器经 `Options.ProviderFor` 按实例选择实现，未设置时使用 `Options.Nodes` 包装的节点型实现。
 
-随后的任务按需扩展接口：`Snapshot` / `Restore`（S3、S4，加密在实例内完成）、`Status`（对账）、`Renew`（单次运行有上限的平台，U7）、`Logs`、`Capacity`（无节点目标的并发限额，U5）。
+随后的任务按需扩展接口：`Snapshot` / `Restore`（S3、S4，加密在实例内完成）、`Status`（对账）、`Renew`（单次运行有上限的平台，U7）、`Logs`、`Capacity`（无节点目标的并发限额，U5）。（2026-10-25 核对：`lifecycle.Provider` 仍只有上面五个方法。快照与恢复经 Runtime Agent 的 `/v1/snapshot`、`/v1/restore` 在实例内完成；续期是沙箱驱动的可选接口 `Renewer` / `SessionLimiter`；无节点目标的并发限额在调度中按目标配置计算；`Logs` 未做。见 `docs/runtime/arch-provider.md`。）
 
 实现：
 
@@ -30,7 +30,7 @@ type Provider interface {
 | --- | --- | --- | --- | --- |
 | 节点型 | `provider/node` | Docker（现有 `provider/docker` 在节点侧执行）、SSH（M4）、K8s 模式 A | 经隧道向 Node Agent / Operator 下发期望状态并等待上报，即现有的控制消息与轮询 | 节点隧道 `OpenStream(node, instance, port)` |
 | API 型 | `provider/k8s` | K8s 模式 B | 控制面以 `client.Client` 直接调和（与 Operator 共用调和代码） | 集群内隧道组件 |
-| API 型 | `provider/sandbox/{opensandbox,e2b}`，后续 `vercel`、`daytona` | 沙箱平台 | 控制面调用平台 API；平台差异（E2B 兼容实现之间的方言）只在驱动内处理 | 实例主动隧道 |
+| API 型 | `provider/sandbox/{opensandbox,e2b,daytona,vercel}`（Daytona、Vercel 为 M7-3 / M7-4，#244、#245） | 沙箱平台 | 控制面调用平台 API；平台差异（E2B 兼容实现之间的方言）只在驱动内处理 | 实例主动隧道 |
 
 一致性测试 `provider/providertest`：同一张用例表对每个实现运行（创建 → 就绪 → `Dial` → 停止 → 启动后 `/home/agent` 与 `/workspace` 完整 → 快照 → 恢复 → 删除后无残留资源）；能力不支持的用例必须显式跳过并给出原因。
 
@@ -117,6 +117,8 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 
 ## 5. SSH Host 实例实现（原 PRD §8.5.3）
 
+> 2026-10-25：本节是初版设计，已被 M4 的实现取代（D-065）：实例以 systemd 单元运行在展平的 Runtime 镜像 rootfs 上，每实例两个 UID、独立的网络命名空间，与 Docker 目标共用 og-init 与 Runtime Agent，不再用 Runtime tarball 与共享主机网络。现状以 `docs/runtime/ops-ssh-target.md` 为准。
+
 | 要素 | 实现 |
 | --- | --- |
 | 隔离身份 | 每实例一个 Linux 用户 `og-{shortId}`，无登录 shell，无 sudo |
@@ -130,6 +132,8 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 | 运行时分发 | Runtime 以 tarball 下发到 `/opt/opengent/runtime/{version}`，符号链接切换版本 |
 
 ## 6. 实例内安装流程（原 PRD §9.7）
+
+> 2026-10-25：第 1–3 步的 Agent Package 下载与安装未实现，Agent CLI 预装在 Runtime 镜像中，Agent 目录只记录版本（`docs/runtime/arch-platform.md`"当前范围与限制"）；其余步骤已由 og-init 与 Runtime Agent 实现。
 
 0. `og-init` 以 `agent` 身份创建 `/home/agent/.t3` 等目录（容器无 `CAP_DAC_OVERRIDE`，root 不能代为创建），再以各自用户启动 Runtime Agent。
 1. 实例启动，Runtime Agent 从控制面获取期望的 Agent 列表与版本。
