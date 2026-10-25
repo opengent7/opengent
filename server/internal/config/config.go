@@ -25,7 +25,9 @@ import (
 
 // 运行模式。production 下拒绝只适合本地开发的降级行为（临时签名密钥、日志输出初始密码）。
 const (
-	ModeProduction  = "production"
+	// ModeProduction 要求部署提供持久密钥与初始管理员凭据。
+	ModeProduction = "production"
+	// ModeDevelopment 允许本地开发使用临时签名密钥与初始化降级行为。
 	ModeDevelopment = "development"
 )
 
@@ -201,7 +203,9 @@ type ServerModelGateway struct {
 
 // 插件摘要不一致时的处理（model_gateway.plugin_digest_mismatch，取值与 modelgateway/catalog 的 Mismatch* 相同）。
 const (
-	PluginDigestMismatchFail    = "fail"
+	// PluginDigestMismatchFail 在插件摘要不一致时拒绝启动。
+	PluginDigestMismatchFail = "fail"
+	// PluginDigestMismatchDisable 在插件摘要不一致时停用该插件并继续启动。
 	PluginDigestMismatchDisable = "disable_plugin"
 )
 
@@ -232,8 +236,11 @@ type IDP struct {
 
 // 自助注册的方式。
 const (
+	// SignupDisabled 禁止租户自助注册。
 	SignupDisabled = "disabled"
-	SignupOpen     = "open"
+	// SignupOpen 允许邮箱验证后直接创建租户。
+	SignupOpen = "open"
+	// SignupApproval 要求超级管理员批准租户注册申请。
 	SignupApproval = "approval"
 )
 
@@ -250,8 +257,11 @@ type Signup struct {
 // 对象存储的寻址风格：auto 由 SDK 按 Endpoint 判断；path 为 https://endpoint/bucket/key（MinIO 等自建服务常用）；
 // virtual 为 https://bucket.endpoint/key（多数云服务要求）。
 const (
-	AddressingAuto    = "auto"
-	AddressingPath    = "path"
+	// AddressingAuto 让 S3 客户端按端点选择桶寻址方式。
+	AddressingAuto = "auto"
+	// AddressingPath 把桶名放入请求路径，适用于 MinIO 等服务。
+	AddressingPath = "path"
+	// AddressingVirtual 把桶名放入主机名，适用于虚拟主机式 S3 端点。
 	AddressingVirtual = "virtual"
 )
 
@@ -668,7 +678,9 @@ type ModelGateway struct {
 
 // 管理请求暂停的解除方式（model_gateway.management_lockout_recovery）。
 const (
-	ManagementLockoutRestart  = "restart"
+	// ManagementLockoutRestart 使管理请求暂停持续到 Gateway 重启。
+	ManagementLockoutRestart = "restart"
+	// ManagementLockoutCooldown 使管理请求在冷却时间结束后恢复。
 	ManagementLockoutCooldown = "cooldown"
 )
 

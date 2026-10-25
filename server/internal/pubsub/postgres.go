@@ -15,7 +15,7 @@ import (
 // subscriberBuffer 是每个订阅者的缓冲；写满时关闭该订阅者，避免拖慢广播。
 const subscriberBuffer = 256
 
-// Postgres 用一个专用连接 LISTEN 各频道，并把通知分发给进程内的订阅者。
+// Postgres 为每个频道使用一个专用连接 LISTEN，并把通知分发给进程内的订阅者。
 type Postgres struct {
 	pool   *pgxpool.Pool
 	logger *slog.Logger
@@ -39,7 +39,10 @@ func NewPostgres(pool *pgxpool.Pool, logger *slog.Logger) *Postgres {
 
 // Close 停止监听并关闭全部订阅。
 func (p *Postgres) Close() {
+	// 与 Subscribe 的检查和 wg.Add 串行化，避免 Wait 在首次监听注册前返回。
+	p.mu.Lock()
 	p.cancel()
+	p.mu.Unlock()
 	p.wg.Wait()
 }
 

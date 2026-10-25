@@ -35,7 +35,8 @@ type Store struct {
 func Open(ctx context.Context, url string, maxConns int32, appRole string) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, fmt.Errorf("parse database url: %w", err)
+		// pgx 对格式错误的连接串只能尽力脱敏；未闭合的密码引号可能把密码尾部带入错误文本。
+		return nil, errors.New("parse database url: invalid connection string")
 	}
 	if maxConns > 0 {
 		cfg.MaxConns = maxConns
@@ -83,7 +84,8 @@ func (s *Store) Queries() *sqlc.Queries { return sqlc.New(s.pool) }
 func Migrate(ctx context.Context, url string, logger *slog.Logger) error {
 	connCfg, err := pgx.ParseConfig(url)
 	if err != nil {
-		return fmt.Errorf("parse database url: %w", err)
+		// 与 Open 相同，解析错误不能携带原始连接串或底层错误，避免泄漏数据库密码。
+		return errors.New("parse database url: invalid connection string")
 	}
 	db := stdlib.OpenDB(*connCfg)
 	defer func() { _ = db.Close() }()

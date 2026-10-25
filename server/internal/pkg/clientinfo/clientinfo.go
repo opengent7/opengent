@@ -2,7 +2,10 @@
 // 供审计与登录会话记录使用，使 service 层不依赖 HTTP 框架。
 package clientinfo
 
-import "context"
+import (
+	"context"
+	"unicode/utf8"
+)
 
 // maxUserAgent 限制保存的 User-Agent 长度，避免超长请求头写入数据库。
 const maxUserAgent = 512
@@ -19,13 +22,21 @@ type ctxKey struct{}
 
 // With 返回携带 info 的 context。
 func With(ctx context.Context, info Info) context.Context {
-	if len(info.UserAgent) > maxUserAgent {
-		info.UserAgent = info.UserAgent[:maxUserAgent]
-	}
-	if len(info.AcceptLanguage) > maxUserAgent {
-		info.AcceptLanguage = info.AcceptLanguage[:maxUserAgent]
-	}
+	info.UserAgent = truncateHeader(info.UserAgent)
+	info.AcceptLanguage = truncateHeader(info.AcceptLanguage)
 	return context.WithValue(ctx, ctxKey{}, info)
+}
+
+func truncateHeader(value string) string {
+	if len(value) <= maxUserAgent {
+		return value
+	}
+	end := maxUserAgent
+	// PostgreSQL 的 text 列要求合法 UTF-8；截断不能把原本完整的多字节字符拆开。
+	for end > 0 && !utf8.RuneStart(value[end]) {
+		end--
+	}
+	return value[:end]
 }
 
 // From 返回 context 中的来源信息；不存在时返回零值。

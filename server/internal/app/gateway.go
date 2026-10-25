@@ -37,9 +37,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// RunGateway 启动 Gateway。M1a 中 Gateway 承载 Tunnel Hub（D-019）：节点经 mTLS 连上，节点事件经
-// NodeService 写库；控制面经 NodeControlService 向节点下发指令（D-021）。平台入口与实例代理在任务 C1–C2 接入。
-// 阻塞直到 ctx 取消。
+// RunGateway 启动平台入口、实例代理与 Tunnel Hub，并按配置启用凭据代换和公网中继连接器。
+// 节点经 mTLS 接入，控制面经 NodeControlService 发送指令；任一主监听失败或 ctx 取消时关闭服务。
 func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) error {
 	if cfg.Tunnel.HubListenAddr == "" {
 		return errors.New("nothing to serve: tunnel.hub_listen_addr is not set")
@@ -337,18 +336,22 @@ func toRoute(r service.InstanceRoute, err error) (gateway.Route, error) {
 	return gateway.Route{InstanceID: r.InstanceID, TenantID: r.TenantID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID, Grant: r.Grant}, nil
 }
 
+// AuthorizeToken 校验访问令牌并把已授权实例转换为 Gateway 路由。
 func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string) (gateway.Route, error) {
 	return toRoute(a.s.AuthorizeToken(ctx, token, instanceID))
 }
 
+// AuthorizeTicket 兑换一次性票据并返回 Gateway 使用的实例路由。
 func (a accessAuthorizer) AuthorizeTicket(ctx context.Context, ticket, instanceID string) (gateway.Route, error) {
 	return toRoute(a.s.AuthorizeTicket(ctx, ticket, instanceID))
 }
 
+// AuthorizeSession 校验现有登录会话对指定实例的访问权。
 func (a accessAuthorizer) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (gateway.Route, error) {
 	return toRoute(a.s.AuthorizeSession(ctx, userID, sessionID, instanceID))
 }
 
+// ReauthorizeSession 在长连接存续期间重新校验会话与实例授权。
 func (a accessAuthorizer) ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (gateway.Route, error) {
 	return toRoute(a.s.ReauthorizeSession(ctx, userID, sessionID, instanceID))
 }
@@ -359,10 +362,12 @@ type mcpAuthorizer struct {
 	policy *service.MCPEndpointService
 }
 
+// AuthorizeAPIToken 校验个人 API Token 对 MCP 实例的访问权。
 func (a mcpAuthorizer) AuthorizeAPIToken(ctx context.Context, token, instanceID string) (gateway.Route, error) {
 	return toRoute(a.access.AuthorizeAPIToken(ctx, token, instanceID))
 }
 
+// TenantAllowsMCP 查询租户当前的 MCP 端点开关，供 Gateway 拒绝已禁用的访问。
 func (a mcpAuthorizer) TenantAllowsMCP(ctx context.Context, tenantID string) (bool, error) {
 	return a.policy.TenantAllowsMCP(ctx, tenantID)
 }
@@ -388,11 +393,8 @@ func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		if err := srv.Shutdown(ctx); err != nil {
+		if err := shutdownHTTP(ctx, srv); err != nil {
 			logger.Warn("gateway http shutdown incomplete", "error", err)
-			if closeErr := srv.Close(); closeErr != nil && !errors.Is(closeErr, http.ErrServerClosed) {
-				logger.Warn("gateway http force close failed", "error", closeErr)
-			}
 		}
 	}, errc, nil
 }
@@ -564,7 +566,9 @@ func serveModelGatewayMetrics(m *gateway.ModelGatewayMetrics, addr string, logge
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(ctx)
+		if err := shutdownHTTP(ctx, srv); err != nil {
+			logger.Warn("http shutdown incomplete", "error", err)
+		}
 	}, nil
 }
 
@@ -599,6 +603,16 @@ func serveCredentialProxy(proxy *gateway.CredentialProxy, cfg *config.Gateway, c
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(ctx)
+		if err := shutdownHTTP(ctx, srv); err != nil {
+			logger.Warn("http shutdown incomplete", "error", err)
+		}
 	}, errc, nil
+}
+
+// shutdownHTTP 在优雅关闭失败时强制关闭连接，避免活动请求在组件退出后继续持有资源。
+func shutdownHTTP(ctx context.Context, srv *http.Server) error {
+	if err := srv.Shutdown(ctx); err != nil {
+		return errors.Join(err, srv.Close())
+	}
+	return nil
 }

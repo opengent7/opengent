@@ -26,7 +26,8 @@ func NewRedis(url string) (*Redis, error) {
 	}
 	opts, err := redis.ParseURL(url)
 	if err != nil {
-		return nil, fmt.Errorf("cache: parse redis url: %w", err)
+		// URL 解析错误可能包含密码；配置边界不能直接传播原始错误。
+		return nil, errors.New("cache: invalid redis url")
 	}
 	return &Redis{cli: redis.NewClient(opts)}, nil
 }
@@ -59,7 +60,8 @@ func (r *Redis) CompareAndExpire(ctx context.Context, key, value string, ttl tim
 	if ttl <= 0 {
 		return false, ErrInvalidTTL
 	}
-	n, err := compareAndExpire.Run(ctx, r.cli, []string{key}, value, ttl.Milliseconds()).Int()
+	// Redis 的最小过期精度为毫秒；与 Set 保持一致，避免正数 TTL 被截成 0 而删除键。
+	n, err := compareAndExpire.Run(ctx, r.cli, []string{key}, value, max(ttl.Milliseconds(), 1)).Int()
 	if err != nil {
 		return false, fmt.Errorf("cache compare-and-expire: %w", err)
 	}

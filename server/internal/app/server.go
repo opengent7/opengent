@@ -65,6 +65,8 @@ import (
 
 // RunServer 启动控制面，阻塞直到 ctx 取消后完成优雅关闭。
 func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) error {
+	ctx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
 	// 应用角色由迁移创建，必须先迁移再打开切换到该角色的连接池。
 	if cfg.Database.MigrateOnStart {
 		if err := store.Migrate(ctx, cfg.Database.URL, logger); err != nil {
@@ -75,12 +77,16 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() {
+		cancelRun()
+		db.Close()
+	}()
 
 	built, err := BuildServer(ctx, cfg, db, auth.DefaultArgon2Params, logger)
 	if err != nil {
 		return err
 	}
+	defer built.Bus.Close()
 	// 注册服务退出（例如监听被关闭）时进程随之退出，由进程管理器重启，避免 HTTP 健康而节点无法接入。
 	var enrollErr <-chan error
 	if cfg.Tunnel.EnrollListenAddr != "" {
@@ -94,7 +100,6 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	if err := built.Lifecycle.Runner.Start(ctx); err != nil {
 		return fmt.Errorf("start lifecycle workers: %w", err)
 	}
-	defer built.Bus.Close()
 	go pruneEvents(ctx, built.DB, logger)
 	go built.K8sAPI.Run(ctx)
 	go built.SandboxRenewer.Run(ctx)
@@ -120,17 +125,21 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 		close(errCh)
 	}()
 
+	var runErr error
 	select {
 	case err := <-errCh:
-		return fmt.Errorf("http server: %w", err)
+		if err != nil {
+			runErr = fmt.Errorf("http server: %w", err)
+		}
 	case err := <-enrollErr:
-		return fmt.Errorf("node enrollment: %w", err)
+		runErr = fmt.Errorf("node enrollment: %w", err)
 	case <-ctx.Done():
 	}
+	cancelRun()
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	return errors.Join(runErr, shutdownHTTP(shutdownCtx, srv))
 }
 
 // egressReapplyDelay 是控制面启动后到自动重新下发出站规则的等待（让节点、隧道与驱动先就绪）。
@@ -859,10 +868,12 @@ func (t *targetTypes) typeOf(ctx context.Context, tenantID, targetID string) str
 // offlineNodes 在没有配置节点通道时使用：所有节点都不可达。
 type offlineNodes struct{}
 
+// Send 明确报告节点未接通，避免未配置隧道时误认为指令已送达。
 func (offlineNodes) Send(context.Context, string, *tunnelv1.ControlMessage) error {
 	return tunnel.ErrNodeOffline
 }
 
+// OpenStream 在没有节点通道时拒绝打开实例连接。
 func (offlineNodes) OpenStream(context.Context, string, string, uint32) (net.Conn, error) {
 	return nil, tunnel.ErrNodeOffline
 }
@@ -997,6 +1008,7 @@ func idpEndpoints(c config.IDP) idp.Endpoints {
 // usageRollers 让同一个 River 用量汇总任务依次汇总多个账本；一个失败不影响其他账本，错误合并返回（任务重试）。
 type usageRollers []lifecycle.UsageRoller
 
+// RollupUsage 执行全部账本的汇总，并合并失败供队列重试。
 func (rs usageRollers) RollupUsage(ctx context.Context, now time.Time) error {
 	var errs []error
 	for _, r := range rs {

@@ -34,6 +34,9 @@ func run(in, out string) error {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return fmt.Errorf("parse %s: %w", in, err)
 	}
+	if len(doc.Content) == 0 {
+		return fmt.Errorf("parse %s: empty document", in)
+	}
 	if paths := mapValue(doc.Content[0], "paths"); paths != nil {
 		for i := 0; i < len(paths.Content); i += 2 {
 			paths.Content[i].Value = actionpath.ToInternal(paths.Content[i].Value)

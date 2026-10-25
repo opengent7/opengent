@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,5 +52,60 @@ func TestWriteNodeTokenIsOwnerOnly(t *testing.T) {
 	b, err := os.ReadFile(path) //nolint:gosec // 测试临时文件
 	if err != nil || info.Mode().Perm() != 0o600 || string(b) != "ogn_secret" {
 		t.Fatalf("token file: mode=%o content=%q err=%v", info.Mode().Perm(), b, err)
+	}
+}
+
+func TestExpectDoesNotExposeResponseBody(t *testing.T) {
+	r := response{status: http.StatusOK, raw: []byte(`{"access_token":"private-access-token"}`)}
+	err := expect("connect", r, http.StatusAccepted, "")
+	if err == nil || strings.Contains(err.Error(), "private-access-token") {
+		t.Fatalf("unexpected diagnostic: %v", err)
+	}
+}
+
+func TestInvitationTokenRejectsMalformedMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message any
+		body    string
+		want    string
+	}{
+		{name: "invalid message", message: nil},
+		{name: "missing id", message: map[string]any{}},
+		{name: "empty token", message: map[string]any{"ID": "mail-id"}, body: "https://example.test/#token=  "},
+		{name: "valid token", message: map[string]any{"ID": "mail-id"}, body: "https://example.test/#token=invite-token\n", want: "invite-token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body any = map[string]any{"messages": []any{tc.message}}
+				if r.URL.Path == "/api/v1/message/mail-id" {
+					body = map[string]any{"Text": tc.body}
+				}
+				if err := json.NewEncoder(w).Encode(body); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer srv.Close()
+			got, err := invitationToken(srv.URL, "member@example.test")
+			if tc.want == "" {
+				if err == nil {
+					t.Fatal("malformed message must return an error")
+				}
+			} else if err != nil || got != tc.want {
+				t.Fatalf("token = %q, error = %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAllowTargetTypeRejectsInvalidInstanceClass(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if err := json.NewEncoder(w).Encode(map[string]any{"items": []any{nil}}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	if err := allowTargetType(newClient(srv.URL), as("", ""), "ssh", "standard"); err == nil {
+		t.Fatal("invalid instance class must return an error")
 	}
 }

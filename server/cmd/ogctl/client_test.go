@@ -118,3 +118,31 @@ func TestBenchStats(t *testing.T) {
 		t.Fatalf("single sample: %+v", one)
 	}
 }
+
+func TestClientErrorDoesNotExposeTicket(t *testing.T) {
+	failure := errors.New("connection failed")
+	c := &client{
+		base: "http://example.test",
+		http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, failure
+		})},
+	}
+	r := c.do(http.MethodGet, "/_og/session?og_ticket=private-ticket", nil)
+	if !errors.Is(r.err, failure) {
+		t.Fatalf("request error = %v, want wrapped connection failure", r.err)
+	}
+	if strings.Contains(r.err.Error(), "private-ticket") {
+		t.Fatal("request diagnostic exposed the ticket")
+	}
+}
+
+func TestConnectTargetErrorDoesNotExposeCredential(t *testing.T) {
+	r := response{
+		body: map[string]any{"pairing_credential": "private-pairing-credential"},
+		raw:  []byte(`{"pairing_credential":"private-pairing-credential"}`),
+	}
+	_, _, err := connectTarget(r)
+	if err == nil || strings.Contains(err.Error(), "private-pairing-credential") {
+		t.Fatalf("unexpected diagnostic: %v", err)
+	}
+}
