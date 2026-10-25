@@ -71,6 +71,17 @@ func (s *Server) FailTokenOp(op string, status int) {
 	s.tokenFail[op] = status
 }
 
+// RenameToken 把令牌 id 改名（模拟后端管理员改名）。
+func (s *Server) RenameToken(id int, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.records {
+		if s.records[i].ID == id {
+			s.records[i].Name = name
+		}
+	}
+}
+
 // TokenRecords 返回当前的令牌（按 ID）。
 func (s *Server) TokenRecords() []TokenRecord {
 	s.mu.Lock()

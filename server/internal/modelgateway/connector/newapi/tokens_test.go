@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -52,6 +53,13 @@ func TestTokenIssue(t *testing.T) {
 	}
 	if id, err := conn.ProbeScope(ctx, target("nap_NOREVEAL")); err != nil || len(id.Grants) != 0 {
 		t.Fatalf("PAT without reveal: %+v %v", id, err)
+	}
+	// a transient failure of the reveal check fails the probe instead of recording no grant
+	for status, class := range map[int]modelgateway.ErrorClass{http.StatusTooManyRequests: modelgateway.ErrorRateLimited, http.StatusBadGateway: modelgateway.ErrorUpstreamHTTP} {
+		fake.FailTokenOp("reveal", status)
+		if id, err := conn.ProbeScope(ctx, target("nap_FULL")); modelgateway.Classify(err) != class || len(id.Grants) != 0 {
+			t.Fatalf("reveal check %d: %+v %v", status, id, err)
+		}
 	}
 
 	cur, err := conn.CurrentToken(ctx, target("nap_FULL"), modelgateway.Credential{Value: "sk-" + currentKey})
@@ -134,8 +142,13 @@ func TestTokenIssue(t *testing.T) {
 	if err := conn.RevokeToken(ctx, target("nap_FULL"), cur); err != nil || deletes() != d {
 		t.Fatalf("idempotent revoke: %v", err)
 	}
-	if err := conn.RevokeToken(ctx, target("nap_FULL"), modelgateway.BackendTokenRef{ExternalID: ref.ExternalID, Name: "renamed"}); err != nil || deletes() != d {
+	// a recorded ID under another name whose key is not the recorded one is not touched (and not reported revoked)
+	if err := conn.RevokeToken(ctx, target("nap_FULL"), modelgateway.BackendTokenRef{ExternalID: ref.ExternalID, Name: "renamed"}); !errors.Is(err, newapi.ErrTokenRenamed) ||
+		modelgateway.Classify(err) != modelgateway.ErrorBackendPrecondition || deletes() != d {
 		t.Fatalf("renamed token: %v", err)
+	}
+	if err := conn.RevokeToken(ctx, target("nap_FULL"), modelgateway.BackendTokenRef{ExternalID: ref.ExternalID, Name: "renamed", KeyHash: "other"}); !errors.Is(err, newapi.ErrTokenRenamed) || deletes() != d {
+		t.Fatalf("renamed token, other key: %v", err)
 	}
 	var names []string
 	for _, r := range fake.TokenRecords() {
@@ -143,6 +156,19 @@ func TestTokenIssue(t *testing.T) {
 	}
 	if !slices.Equal(names, []string{"7/og-conn", "42/opengent-mgw_napi-2"}) {
 		t.Fatalf("tokens left %v", names)
+	}
+	// renamed on the backend with the recorded key: deleted by ID (a failed read by ID is not taken as gone)
+	id2, _ := strconv.Atoi(ref.ExternalID)
+	fake.RenameToken(id2, "renamed-by-admin")
+	fake.FailTokenOp("reveal", http.StatusOK)
+	if err := conn.RevokeToken(ctx, target("nap_FULL"), ref); modelgateway.Classify(err) != modelgateway.ErrorUpstreamHTTP || deletes() != d {
+		t.Fatalf("failed read by ID: %v", err)
+	}
+	if err := conn.RevokeToken(ctx, target("nap_FULL"), ref); err != nil || deletes() != d+1 {
+		t.Fatalf("renamed token with the recorded key: %v", err)
+	}
+	if n := len(fake.TokenRecords()); n != 1 {
+		t.Fatalf("%d tokens left", n)
 	}
 
 	// failures: a creation the backend refuses (200 success:false), a failing search

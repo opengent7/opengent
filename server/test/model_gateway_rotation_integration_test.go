@@ -8,6 +8,7 @@ package test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi/cliproxyapitest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -190,7 +192,28 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 	if r.str("status") != "pending" || r.str("type") != "rotate_inference_key" || r.str("provider_id") != cpaID || !strings.HasPrefix(opID, "op_") {
 		t.Fatalf("operation %s", r.raw())
 	}
+	// its job discarded (every attempt failed): the next request still refuses, and queues the operation again
+	jobs := func(state string) int {
+		t.Helper()
+		var n int
+		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'model_gateway_operation' AND args->>'operation_id' = $1
+			AND state = $2`, opID, state).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := db.Pool().Exec(ctx, `UPDATE river_job SET state = 'discarded', finalized_at = now()
+		WHERE kind = 'model_gateway_operation' AND args->>'operation_id' = $1`, opID); err != nil {
+		t.Fatal(err)
+	}
 	expect(t, rotate(cpaID, w.adminA, hA), http.StatusConflict, "OPERATION_IN_PROGRESS")
+	expect(t, rotate(cpaID, w.adminA, hA), http.StatusConflict, "OPERATION_IN_PROGRESS")
+	if n := jobs("available"); n != 1 {
+		t.Fatalf("%d available jobs for the stuck operation", n)
+	}
+	// the inference key cannot be changed under the rotation; other fields can
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+cpaID, map[string]any{"inference_api_key": "sk-SECRET-admin-edit"}, bearer(w.adminA), hA),
+		http.StatusConflict, "OPERATION_IN_PROGRESS")
 	expect(t, c.do(http.MethodGet, "/model-gateway/operations/"+opID, nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/model-gateway/operations/"+opID, nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 
@@ -224,6 +247,25 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 	newCPA, err := creds.ModelCredential(ctx, w.tenantA, cpaID, "")
 	if err != nil || newCPA.Value == cpaKey || !slices.Equal(cpa.APIKeys(), []string{"sk-SECRET-other-client", newCPA.Value}) {
 		t.Fatalf("cpa key after rotation: %v (%d keys)", err, len(cpa.APIKeys()))
+	}
+	// the store refuses a rotated key when the secret no longer holds the key the rotation started from (or changed
+	// version), and writes nothing
+	st, err := creds.KeyRotationState(ctx, w.tenantA, cpaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := st
+	stale.SecretVersion = st.SecretVersion.Add(-time.Second)
+	for name, tc := range map[string]struct {
+		state  gateway.KeyRotationState
+		oldKey string
+	}{"other key": {st, cpaKey}, "other version": {stale, newCPA.Value}} {
+		if err := creds.StoreRotatedKey(ctx, w.tenantA, tc.state, gateway.ManagedRef{}, gateway.ManagedRef{}, tc.oldKey, "sk-SECRET-never-stored"); !errors.Is(err, gateway.ErrRotationConflict) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if again, err := creds.ModelCredential(ctx, w.tenantA, cpaID, ""); err != nil || again.Value != newCPA.Value {
+		t.Fatalf("key after refused stores: %v", err)
 	}
 	r = keep(c.do(http.MethodGet, "/model-gateway/providers/"+cpaID, nil, bearer(w.adminA), hA))
 	if r.str("inference_key_last4") != newCPA.Value[len(newCPA.Value)-4:] {

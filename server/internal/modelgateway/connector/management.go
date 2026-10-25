@@ -83,7 +83,9 @@ func numericID(s string) bool {
 // AuthFailureLimit 限制同一后端地址上连续被拒（401）的管理请求（plan §6.1.1 的熔断之外的地址级保护）：CLIProxyAPI 对同一客户端 IP
 // 连续失败 5 次会封禁 30 分钟（AuthenticateManagementKey），计数只在成功或封禁过期后清零。Limit 为 0 时不限制。连续失败达到
 // Limit-1 次后只允许此前没有失败过的凭据再试一次；达到 Limit 次后不再向该地址发管理请求，直到成功（不可能再发生）或 Gateway 重启。
-// 只在本进程内存中，按地址（主机与端口）计算。
+// 每个请求在发出前占用一个名额（失败次数连同在途请求一起计数），收到状态码即记账并释放（不等正文读完），名额只被在途请求占满时等待它们
+// 结束（随 ctx 取消），所以并发请求也不会让失败次数越过 Limit；代价是同一地址同时最多 Limit 个管理请求在途。只在本进程内存中，按地址
+// （主机与端口）计算。
 type AuthFailureLimit struct {
 	Limit int
 }
@@ -127,9 +129,22 @@ type ManagementClient struct {
 }
 
 type hostFailures struct {
-	count   int
+	count int
+	// inflight is the requests sent and not yet answered; changed is closed when one is answered.
+	inflight int
+	changed  chan struct{}
+	// digests failed since the count was last cleared.
 	digests map[string]struct{}
 }
+
+// authOutcome is what a management response says about its credential.
+type authOutcome int
+
+const (
+	authUnknown authOutcome = iota
+	authRejected
+	authAccepted
+)
 
 // ErrAuthFailureLimit 表示同一后端地址连续被拒的管理请求达到上限（AuthFailureLimit），请求没有发出。
 var ErrAuthFailureLimit = errors.New("management requests to this backend address are paused after repeated rejected credentials")
@@ -171,45 +186,69 @@ func authDigest(h http.Header) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// paused reports whether a request with credential digest d may not be sent to address (AuthFailureLimit).
-func (c *ManagementClient) paused(address, d string) bool {
+// admit waits until a request with credential digest d may be sent to address (AuthFailureLimit) and returns
+// the address's entry holding its reservation (nil without a limit; settle releases it). Paused is
+// ErrAuthFailureLimit; a wait ends with ctx.
+func (c *ManagementClient) admit(ctx context.Context, address, d string) (*hostFailures, error) {
 	if c.limit.Limit <= 0 {
-		return false
+		return nil, nil
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	f := c.failures[address]
-	if f == nil {
-		return false
+	for {
+		c.mu.Lock()
+		f := c.failures[address]
+		if f == nil {
+			if len(c.failures) >= 4096 {
+				// bounded memory: forget idle addresses; those with requests in flight keep their entry (and waiters)
+				kept := map[string]*hostFailures{}
+				for a, e := range c.failures {
+					if e.inflight > 0 {
+						kept[a] = e
+					}
+				}
+				c.failures = kept
+			}
+			if c.failures == nil {
+				c.failures = map[string]*hostFailures{}
+			}
+			f = &hostFailures{changed: make(chan struct{}), digests: map[string]struct{}{}}
+			c.failures[address] = f
+		}
+		_, failedBefore := f.digests[d]
+		switch used := f.count + f.inflight; {
+		case f.count >= c.limit.Limit, f.count >= c.limit.Limit-1 && failedBefore:
+			c.mu.Unlock()
+			return nil, ErrAuthFailureLimit
+		case used < c.limit.Limit-1, used < c.limit.Limit && !failedBefore:
+			f.inflight++
+			c.mu.Unlock()
+			return f, nil
+		}
+		changed := f.changed
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-changed:
+		}
 	}
-	if f.count >= c.limit.Limit {
-		return true
-	}
-	_, failedBefore := f.digests[d]
-	return f.count >= c.limit.Limit-1 && failedBefore
 }
 
-// recordAuth counts a rejected request (401) on address, or clears the count after an accepted one.
-func (c *ManagementClient) recordAuth(address, d string, rejected bool) {
-	if c.limit.Limit <= 0 {
-		return
-	}
+// settle releases a reservation on f and records its request's outcome (a rejection counts, an acceptance clears
+// the count).
+func (c *ManagementClient) settle(f *hostFailures, d string, outcome authOutcome) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !rejected {
-		delete(c.failures, address)
-		return
+	switch outcome {
+	case authRejected:
+		f.count++
+		f.digests[d] = struct{}{}
+	case authAccepted:
+		f.count = 0
+		clear(f.digests)
 	}
-	if c.failures == nil || len(c.failures) >= 4096 {
-		c.failures = map[string]*hostFailures{}
-	}
-	f := c.failures[address]
-	if f == nil {
-		f = &hostFailures{digests: map[string]struct{}{}}
-		c.failures[address] = f
-	}
-	f.count++
-	f.digests[d] = struct{}{}
+	f.inflight--
+	close(f.changed)
+	f.changed = make(chan struct{})
 }
 
 // Now 是客户端时钟的当前时间（UTC）。
@@ -228,12 +267,30 @@ func (c *ManagementClient) Do(ctx context.Context, base *url.URL, req Management
 	if !ok {
 		return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
 	}
-	address, digest := strings.ToLower(target.Host), authDigest(req.Header)
-	if digest != "" && c.paused(address, digest) {
-		return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorManagementForbidden, 0, ErrAuthFailureLimit)
-	}
 	ctx, cancel := context.WithTimeout(ctx, ManagementTimeout)
 	defer cancel()
+	digest := authDigest(req.Header)
+	var hold *hostFailures
+	if digest != "" {
+		var err error
+		hold, err = c.admit(ctx, strings.ToLower(target.Host), digest)
+		switch {
+		case errors.Is(err, ErrAuthFailureLimit):
+			return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorManagementForbidden, 0, ErrAuthFailureLimit)
+		case errors.Is(err, context.DeadlineExceeded):
+			return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, 0, context.DeadlineExceeded)
+		case err != nil:
+			return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorClientAborted, 0, context.Canceled)
+		}
+	}
+	// the outcome is recorded once the status is known (a slow body must not clear failures counted meanwhile)
+	settle := func(o authOutcome) {
+		if hold != nil {
+			c.settle(hold, digest, o)
+			hold = nil
+		}
+	}
+	defer settle(authUnknown)
 	var payload io.Reader
 	if req.Body != nil {
 		payload = bytes.NewReader(req.Body)
@@ -263,13 +320,14 @@ func (c *ManagementClient) Do(ctx context.Context, base *url.URL, req Management
 	}
 	defer func() { _ = res.Body.Close() }()
 	switch {
-	case digest == "":
 	case res.StatusCode == http.StatusUnauthorized:
-		c.recordAuth(address, digest, true)
+		settle(authRejected)
 	case res.StatusCode >= 200 && res.StatusCode < 300:
 		// only an accepted credential clears the count (as CLIProxyAPI does); a 403 (remote management off, a
 		// banned address, a missing scope) or any other status leaves it
-		c.recordAuth(address, digest, false)
+		settle(authAccepted)
+	default:
+		settle(authUnknown)
 	}
 	if class := ClassifyManagementStatus(res.StatusCode); class != "" {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
@@ -279,6 +337,8 @@ func (c *ManagementClient) Do(ctx context.Context, base *url.URL, req Management
 	switch {
 	case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, context.DeadlineExceeded)
+	case err != nil && errors.Is(ctx.Err(), context.Canceled):
+		return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, context.Canceled)
 	case err != nil:
 		return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
 	case len(body) > MaxManagementBody:

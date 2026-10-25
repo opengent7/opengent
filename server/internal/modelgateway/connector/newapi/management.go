@@ -145,7 +145,11 @@ func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgatew
 	if t.Tier == modelgateway.TierDedicated {
 		id.BackendAddress = serverAddress(ctx, c, t.BaseURL)
 	}
-	if probeReveal(ctx, c, t) {
+	reveal, err := probeReveal(ctx, c, t)
+	if err != nil {
+		return modelgateway.ScopeIdentity{}, err
+	}
+	if reveal {
 		id.Grants = []string{modelgateway.GrantTokenIssue}
 	}
 	return id, nil

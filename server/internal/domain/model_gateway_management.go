@@ -337,14 +337,16 @@ type ConnectionCapability struct {
 func EffectiveConnectionCapabilities(in ConnectionCapabilityInput, dataPlane, management []string) []ConnectionCapability {
 	available, pluginReason := in.Plugin.Available()
 	out := make([]ConnectionCapability, 0, len(dataPlane)+len(management))
-	item := func(name, tier string, offered bool) ConnectionCapability {
+	// tiered is false for the data plane: it runs on the inference credential, whatever the connection's management
+	// tier (a native connection has none)
+	item := func(name, tier string, offered, tiered bool) ConnectionCapability {
 		c := ConnectionCapability{Name: name, Tier: tier, Status: GatewayCapabilityUnsupported}
 		switch {
 		case !offered || !slices.Contains(in.Declared, name):
 			c.Reason = GatewayCapabilityReasonNotOffered
 		case !slices.Contains(in.Supported, name) || !slices.Contains(in.Verified, name):
 			c.Reason = GatewayPluginReasonNotVerified
-		case !slices.Contains(in.AvailableTiers, tier):
+		case tiered && !slices.Contains(in.AvailableTiers, tier):
 			c.Reason = GatewayCapabilityReasonTierUnavailable
 		case slices.Contains(in.NeedsGrant, name) && !slices.Contains(in.Grants, name):
 			c.Reason = GatewayCapabilityReasonCredentialScopeMissing
@@ -359,12 +361,7 @@ func EffectiveConnectionCapabilities(in ConnectionCapabilityInput, dataPlane, ma
 	}
 	for _, name := range dataPlane {
 		if slices.Contains(in.Declared, name) {
-			// the data plane runs on the inference credential, whatever the connection's management tier
-			c := item(name, GatewayTierInference, true)
-			if c.Reason == GatewayCapabilityReasonTierUnavailable {
-				c.Status, c.Reason = GatewayCapabilitySupported, ""
-			}
-			out = append(out, c)
+			out = append(out, item(name, GatewayTierInference, true, false))
 		}
 	}
 	for _, name := range management {
@@ -373,7 +370,7 @@ func EffectiveConnectionCapabilities(in ConnectionCapabilityInput, dataPlane, ma
 		if !offered {
 			tier = ""
 		}
-		out = append(out, item(name, tier, offered))
+		out = append(out, item(name, tier, offered, true))
 	}
 	return out
 }

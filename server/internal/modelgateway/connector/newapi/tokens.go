@@ -241,8 +241,9 @@ func issueToken(ctx context.Context, c *connector.ManagementClient, t modelgatew
 }
 
 // revokeToken deletes the managed token: it looks the name up first (the token must still carry the recorded
-// name and ID; a ref without an ID — an interrupted creation — deletes every token with its reserved name) and
-// treats a token no longer there as revoked.
+// name and ID; a ref without an ID — an interrupted creation — deletes every token with its reserved name). A
+// recorded ID no longer under the name is read by ID: gone is revoked; renamed on the backend, it is deleted only
+// when its key is the recorded one, else backend_precondition (the ref stays pending for the next rotation).
 func revokeToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, ref modelgateway.BackendTokenRef) error {
 	if ref.Name == "" {
 		return modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
@@ -254,27 +255,78 @@ func revokeToken(ctx context.Context, c *connector.ManagementClient, t modelgate
 	if err := connector.WriteAllowed(version, []string{BackendVersion}); err != nil {
 		return err
 	}
+	matched := false
 	for _, it := range items {
 		id := strconv.FormatInt(it.ID, 10)
 		if ref.ExternalID != "" && id != ref.ExternalID {
 			continue
 		}
+		matched = true
 		if _, _, err := apiWrite(ctx, c, t, http.MethodDelete, "/api/token/"+id, nil); err != nil {
 			return err
 		}
 	}
-	return nil
+	if matched || ref.ExternalID == "" {
+		return nil
+	}
+	return revokeRenamed(ctx, c, t, ref)
 }
 
+// revokeRenamed handles a recorded token not found under its name: POST /api/token/:id/key answers 200
+// success:false with GORM's "record not found" when the PAT's user has no token with that ID (revoked; any other
+// failure, e.g. a database error, also comes as 200 success:false and is upstream_http), else its key, which must
+// hash to the recorded one before the token is deleted.
+func revokeRenamed(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, ref modelgateway.BackendTokenRef) error {
+	if _, err := strconv.ParseInt(ref.ExternalID, 10, 64); err != nil {
+		return modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodPost, Path: "/api/token/" + ref.ExternalID + "/key", Header: connector.BearerHeader(t.Credential)})
+	if err != nil {
+		return err
+	}
+	var env struct {
+		Success *bool  `json:"success"`
+		Message string `json:"message"`
+		Data    *struct {
+			Key string `json:"key"`
+		} `json:"data"`
+	}
+	switch {
+	case json.Unmarshal(res.Body, &env) != nil || env.Success == nil:
+		return modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+	case !*env.Success && strings.Contains(strings.ToLower(env.Message), "record not found"):
+		return nil
+	case !*env.Success:
+		return modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+	case env.Data == nil || env.Data.Key == "":
+		return modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+	case ref.KeyHash == "" || modelgateway.ManagedKeyHash(t.KeySalt, rawKey(env.Data.Key)) != ref.KeyHash:
+		return modelgateway.NewError(modelgateway.ErrorBackendPrecondition, 0, ErrTokenRenamed)
+	}
+	_, _, err = apiWrite(ctx, c, t, http.MethodDelete, "/api/token/"+ref.ExternalID, nil)
+	return err
+}
+
+// ErrTokenRenamed 表示登记的令牌在 New API 上已改名，且无法确认它仍是登记的 Key，撤销不删除它。
+var ErrTokenRenamed = errors.New("the recorded token was renamed on the backend and its key cannot be confirmed")
+
 // probeReveal reports whether the PAT has api_key:reveal: POST /api/token/0/key never reveals anything (no token
-// has ID 0; the handler answers 200 success:false) while a PAT without the scope is refused before it (403).
-func probeReveal(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) bool {
+// has ID 0; the handler answers 200 success:false) while a PAT without the scope is refused before it (403). Any
+// other failure is returned: a transient one must not be recorded as a missing grant.
+func probeReveal(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (bool, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodPost, Path: "/api/token/0/key", Header: connector.BearerHeader(t.Credential)})
 	if err != nil {
-		return false
+		var me *modelgateway.Error
+		if errors.As(err, &me) && me.StatusCode == http.StatusForbidden {
+			return false, nil
+		}
+		return false, err
 	}
 	var env struct {
 		Success *bool `json:"success"`
 	}
-	return json.Unmarshal(res.Body, &env) == nil && env.Success != nil && !*env.Success
+	if json.Unmarshal(res.Body, &env) != nil || env.Success == nil {
+		return false, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
+	}
+	return !*env.Success, nil
 }

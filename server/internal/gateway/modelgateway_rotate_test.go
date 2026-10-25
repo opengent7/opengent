@@ -34,6 +34,9 @@ type rotStore struct {
 	afterStore func()
 	// changeDuring changes the stored key right before the rotated key is stored (an admin edit)
 	changeDuring bool
+	// changeBeforeState replaces the stored key once, after the credential read and before the state read (an
+	// admin edit between the two)
+	changeBeforeState string
 }
 
 func newRotStore(f *probeFake) *rotStore {
@@ -55,6 +58,10 @@ func (s *rotStore) KeyRotationState(_ context.Context, _, providerID string) (Ke
 	defer s.mu.Unlock()
 	if _, ok := s.keys[providerID]; !ok {
 		return KeyRotationState{}, ErrRotationConflict
+	}
+	if s.changeBeforeState != "" {
+		s.keys[providerID], s.version[providerID] = s.changeBeforeState, s.version[providerID].Add(time.Second)
+		s.changeBeforeState = ""
 	}
 	return KeyRotationState{SecretID: "sec_" + providerID, SecretVersion: s.version[providerID], Refs: slices.Clone(s.refs[providerID])}, nil
 }
@@ -85,13 +92,13 @@ func (s *rotStore) UpdateManagedRef(_ context.Context, _ string, ref ManagedRef)
 	return nil
 }
 
-func (s *rotStore) StoreRotatedKey(_ context.Context, _ string, state KeyRotationState, newRef, oldRef ManagedRef, key string) error {
+func (s *rotStore) StoreRotatedKey(_ context.Context, _ string, state KeyRotationState, newRef, oldRef ManagedRef, oldKey, key string) error {
 	s.mu.Lock()
 	provider := strings.TrimPrefix(state.SecretID, "sec_")
 	if s.changeDuring {
 		s.version[provider] = s.version[provider].Add(time.Second)
 	}
-	if !s.version[provider].Equal(state.SecretVersion) {
+	if !s.version[provider].Equal(state.SecretVersion) || s.keys[provider] != oldKey {
 		s.mu.Unlock()
 		return ErrRotationConflict
 	}
@@ -214,6 +221,13 @@ func TestManagementRotate(t *testing.T) {
 		t.Fatalf("connection changed %+v", res)
 	}
 	store.changeDuring = false
+	// the key edited between the credential read and the state read: the version matches, the key does not
+	store.changeBeforeState = "sk-SECRET-admin-edit"
+	if res := rotate("mgw_cpa", true); res.OK || res.Rotation.Code != domain.RotationConnectionChanged || store.key("mgw_cpa") != "sk-SECRET-admin-edit" ||
+		!slices.Equal(cpa.APIKeys(), before) {
+		t.Fatalf("edited between reads %+v", res)
+	}
+	store.keys["mgw_cpa"] = current
 	slow := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{cpaOld}, ManagementKey: cpaMgmt, ReloadDelay: time.Hour})
 	e.fake.conns["mgw_cpa_slow"] = ModelConnectionProbe{PluginKey: cliproxyapi.PluginKey, External: true, Active: true, BaseURL: parse(slow.URL), ManagementScope: "dedicated"}
 	store.keys["mgw_cpa_slow"] = cpaOld
@@ -233,6 +247,19 @@ func TestManagementRotate(t *testing.T) {
 	}
 	if res := rotate("mgw_cpa", true); !res.OK || res.Rotation.Cleaned != 1 || slices.Contains(cpa.APIKeys(), current) || len(cpa.APIKeys()) != 2 {
 		t.Fatalf("cleanup on the next rotation %+v (%d keys)", res, len(cpa.APIKeys()))
+	}
+	// the old key's removal fails again and it is put back in use: the next rotation takes it as the current key
+	// (never removed before its successor is stored), then removes it
+	prev := store.key("mgw_cpa")
+	store.afterStore = func() { cpa.FailConfigWrite(http.StatusInternalServerError) }
+	if res := rotate("mgw_cpa", true); !res.OK || !slices.Contains(cpa.APIKeys(), prev) {
+		t.Fatalf("old key not revoked again %+v", res)
+	}
+	store.keys["mgw_cpa"] = prev
+	refs := len(store.statuses("mgw_cpa"))
+	if res := rotate("mgw_cpa", true); !res.OK || res.Rotation.Cleaned != 0 || store.key("mgw_cpa") == prev || slices.Contains(cpa.APIKeys(), prev) ||
+		len(store.statuses("mgw_cpa")) != refs+1 || !slices.Contains(store.statuses("mgw_cpa"), "issued:detached") {
+		t.Fatalf("reinstated key %+v statuses %v", res, store.statuses("mgw_cpa"))
 	}
 	// a key the backend does not have: nothing is created
 	store.keys["mgw_cpa"] = "sk-not-on-the-backend"
@@ -268,6 +295,19 @@ func TestManagementRotate(t *testing.T) {
 	}
 	if !slices.Equal(names, []string{"opengent-mgw_napi-2/default"}) {
 		t.Fatalf("tokens %v", names)
+	}
+	// the current token recorded by ID only (its key never revealed) and left for cleanup: it is the current key,
+	// not cleaned up before its successor is stored
+	store.mu.Lock()
+	for i, r := range store.refs["mgw_napi"] {
+		if r.Status == domain.ManagedRefActive {
+			store.refs["mgw_napi"][i].KeyHash, store.refs["mgw_napi"][i].Status = "", domain.ManagedRefCleanupPending
+		}
+	}
+	store.mu.Unlock()
+	refs = len(store.statuses("mgw_napi"))
+	if res := rotate("mgw_napi", false); !res.OK || res.Rotation.Cleaned != 0 || len(store.statuses("mgw_napi")) != refs+1 || len(napi.TokenRecords()) != 1 {
+		t.Fatalf("token recorded by ID %+v statuses %v", res, store.statuses("mgw_napi"))
 	}
 	// without api_key:reveal: the new token is created, the reveal refused, the token removed; the old key stays
 	store.keys["mgw_napi_noreveal"] = store.key("mgw_napi")
@@ -305,4 +345,29 @@ func (r resolverByProvider) ModelManagementCredential(ctx context.Context, tenan
 		return ManagementCredential{}, ErrManagementNotConfigured
 	}
 	return m.ModelManagementCredential(ctx, tenantID, providerID)
+}
+
+// TestManagedRefHolds 覆盖托管对象与后端当前 Key 的对应：Key 摘要相同；登记时还没有摘要的按后端 ID 且名称相同（只有 ID 相同可能是
+// 连接改指向的另一个后端上的对象）。
+func TestManagedRefHolds(t *testing.T) {
+	cur := modelgateway.BackendTokenRef{ExternalID: "7", KeyHash: "h1", Name: "opengent-mgw_x-2"}
+	for _, tc := range []struct {
+		name string
+		ref  ManagedRef
+		want bool
+	}{
+		{"same digest", ManagedRef{KeyHash: "h1"}, true},
+		{"other digest, same ID", ManagedRef{KeyHash: "h2", ExternalID: "7", Name: "opengent-mgw_x-2"}, false},
+		{"no digest, same ID and name", ManagedRef{ExternalID: "7", Name: "opengent-mgw_x-2"}, true},
+		{"no digest, same ID, other name", ManagedRef{ExternalID: "7", Name: "opengent-mgw_x-1"}, false},
+		{"no digest, other ID", ManagedRef{ExternalID: "8", Name: "opengent-mgw_x-2"}, false},
+		{"nothing recorded", ManagedRef{}, false},
+	} {
+		if got := tc.ref.holds(cur); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+	if (ManagedRef{}).holds(modelgateway.BackendTokenRef{}) {
+		t.Error("empty current key")
+	}
 }

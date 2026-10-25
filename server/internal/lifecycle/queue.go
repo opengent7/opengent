@@ -340,9 +340,9 @@ type ModelGatewayOperationArgs struct {
 func (ModelGatewayOperationArgs) Kind() string { return "model_gateway_operation" }
 
 // InsertOpts 实现 river.JobArgsWithInsertOpts：同一操作只有一个任务；重试只用于数据库等意外错误（重试时发现操作停在执行中即按
-// 中断结束，不会再次轮换）。
+// 中断结束，不会再次轮换）。10 次尝试的退避合计约 4 小时，足以跨过数据库切换等短时故障；仍被丢弃时，下一次轮换请求重新放入任务。
 func (ModelGatewayOperationArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true}}
+	return river.InsertOpts{MaxAttempts: 10, UniqueOpts: river.UniqueOpts{ByArgs: true}}
 }
 
 // EnqueueModelGatewayOperation 在事务 tx 中放入推进模型网关操作的任务。

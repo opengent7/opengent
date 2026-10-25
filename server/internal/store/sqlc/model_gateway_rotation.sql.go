@@ -339,6 +339,30 @@ func (q *Queries) ListModelGatewayProviderOperations(ctx context.Context, arg Li
 	return items, nil
 }
 
+const lockModelGatewayInferenceSecret = `-- name: LockModelGatewayInferenceSecret :one
+SELECT value_enc, updated_at FROM secrets
+WHERE tenant_id = $1 AND id = $2 AND purpose = 'backend_inference'
+FOR UPDATE
+`
+
+type LockModelGatewayInferenceSecretParams struct {
+	TenantID string
+	ID       string
+}
+
+type LockModelGatewayInferenceSecretRow struct {
+	ValueEnc  []byte
+	UpdatedAt pgtype.Timestamptz
+}
+
+// 存入新 Key 前锁住连接的推理密钥并读出密文与版本：轮换开始时读到的旧 Key 必须仍是它的值（由调用方解密比对）。
+func (q *Queries) LockModelGatewayInferenceSecret(ctx context.Context, arg LockModelGatewayInferenceSecretParams) (LockModelGatewayInferenceSecretRow, error) {
+	row := q.db.QueryRow(ctx, lockModelGatewayInferenceSecret, arg.TenantID, arg.ID)
+	var i LockModelGatewayInferenceSecretRow
+	err := row.Scan(&i.ValueEnc, &i.UpdatedAt)
+	return i, err
+}
+
 const nextModelGatewayManagedRefSeq = `-- name: NextModelGatewayManagedRefSeq :one
 SELECT (coalesce(max(seq), 0) + 1)::integer FROM model_gateway_managed_refs WHERE tenant_id = $1 AND provider_id = $2
 `

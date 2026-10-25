@@ -251,3 +251,160 @@ func TestEndpointIDSegment(t *testing.T) {
 		t.Error("another method")
 	}
 }
+
+// TestAuthFailureLimitConcurrent 覆盖认证失败保护在并发请求下的名额预留：失败次数连同在途请求一起计数，同一地址最多 Limit 个被拒
+// 请求到达后端，其余等待在途请求结束后在本地拒绝；等待随 ctx 取消；被接受过的凭据随后失效也不例外；收到状态码即记账，慢正文的成功不清掉
+// 其间的失败；名额用满时请求等待而不失败。
+func TestAuthFailureLimitConcurrent(t *testing.T) {
+	ep := Endpoint{Method: http.MethodGet, Path: "/api/x"}
+	ctx := context.Background()
+	// server answers 401 unless the credential is "good" (and not revoked); a request with ?hold=1 waits for the
+	// gate before its answer, ?slow=1 sends 200 and waits for the gate before finishing its body
+	type server struct {
+		c       *ManagementClient
+		base    *url.URL
+		mu      sync.Mutex
+		arrived int
+		revoked bool
+		gate    chan struct{}
+		open    func()
+	}
+	newServer := func() *server {
+		sv := &server{gate: make(chan struct{})}
+		var once sync.Once
+		sv.open = func() { once.Do(func() { close(sv.gate) }) }
+		sv.c, sv.base, _ = testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			sv.mu.Lock()
+			sv.arrived++
+			ok := r.Header.Get("Authorization") == "Bearer good" && !sv.revoked
+			sv.mu.Unlock()
+			if r.URL.Query().Get("hold") != "" {
+				<-sv.gate
+			}
+			if !ok {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if r.URL.Query().Get("slow") != "" {
+				_, _ = io.WriteString(w, `{"a":`)
+				w.(http.Flusher).Flush()
+				<-sv.gate
+			}
+			_, _ = io.WriteString(w, `{}`)
+		}, ep)
+		t.Cleanup(sv.open) // runs before the server closes, so a failing test never hangs on a held handler
+		sv.c.limit = AuthFailureLimit{Limit: 4}
+		return sv
+	}
+	arrivals := func(sv *server) int {
+		sv.mu.Lock()
+		defer sv.mu.Unlock()
+		return sv.arrived
+	}
+	waitArrivals := func(sv *server, n int) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for arrivals(sv) < n {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d of %d requests arrived", arrivals(sv), n)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond) // no more than n
+		if got := arrivals(sv); got != n {
+			t.Fatalf("%d requests arrived, want %d", got, n)
+		}
+	}
+	do := func(ctx context.Context, sv *server, key, mode string) error {
+		q := url.Values{}
+		if mode != "" {
+			q.Set(mode, "1")
+		}
+		_, err := sv.c.Do(ctx, sv.base, ManagementRequest{Method: http.MethodGet, Path: "/api/x", Query: q, Header: http.Header{"Authorization": {"Bearer " + key}}})
+		return err
+	}
+	collect := func(errs chan error, n int) (paused int) {
+		t.Helper()
+		for range n {
+			err := <-errs
+			switch {
+			case errors.Is(err, ErrAuthFailureLimit):
+				paused++
+			case modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden:
+				t.Fatalf("rejected request: %v", err)
+			}
+		}
+		return paused
+	}
+
+	// ten different wrong keys at once: four reach the backend, a canceled waiter gives up, the rest are refused
+	sv := newServer()
+	errs := make(chan error, 10)
+	for i := range 10 {
+		go func() { errs <- do(ctx, sv, fmt.Sprint("wrong-", i), "hold") }()
+	}
+	waitArrivals(sv, 4)
+	cctx, cancel := context.WithCancel(ctx)
+	waiter := make(chan error, 1)
+	go func() { waiter <- do(cctx, sv, "wrong-waiter", "") }()
+	cancel()
+	if err := <-waiter; !errors.Is(err, context.Canceled) || modelgateway.Classify(err) != modelgateway.ErrorClientAborted {
+		t.Fatalf("canceled waiter: %v", err)
+	}
+	sv.open()
+	if paused := collect(errs, 10); paused != 6 || arrivals(sv) != 4 {
+		t.Fatalf("%d paused, %d arrived", paused, arrivals(sv))
+	}
+
+	// a credential accepted before and revoked since: concurrent requests are bounded the same way
+	sv = newServer()
+	if err := do(ctx, sv, "good", ""); err != nil {
+		t.Fatal(err)
+	}
+	sv.mu.Lock()
+	sv.revoked = true
+	sv.mu.Unlock()
+	for range 8 {
+		go func() { errs <- do(ctx, sv, "good", "hold") }()
+	}
+	waitArrivals(sv, 1+4)
+	sv.open()
+	if paused := collect(errs, 8); paused != 4 {
+		t.Fatalf("revoked credential: %d paused, %d arrived", paused, arrivals(sv))
+	}
+
+	// a slow accepted body: failures counted while it is read are kept (three here, then one new key, then paused)
+	sv = newServer()
+	slow := make(chan error, 1)
+	go func() { slow <- do(ctx, sv, "good", "slow") }()
+	waitArrivals(sv, 1)
+	for i := range 3 {
+		if err := do(ctx, sv, fmt.Sprint("wrong-", i), ""); modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden || errors.Is(err, ErrAuthFailureLimit) {
+			t.Fatalf("wrong key %d: %v", i, err)
+		}
+	}
+	sv.open()
+	if err := <-slow; err != nil {
+		t.Fatal(err)
+	}
+	if err := do(ctx, sv, "wrong-new", ""); errors.Is(err, ErrAuthFailureLimit) {
+		t.Fatalf("a new key's last try: %v", err)
+	}
+	if err := do(ctx, sv, "good", ""); !errors.Is(err, ErrAuthFailureLimit) || arrivals(sv) != 5 {
+		t.Fatalf("after the slow body: %v (%d arrived)", err, arrivals(sv))
+	}
+
+	// more concurrent requests than slots with an accepted credential: they wait, none fails
+	sv = newServer()
+	done := make(chan error, 8)
+	for range 8 {
+		go func() { done <- do(ctx, sv, "good", "hold") }()
+	}
+	waitArrivals(sv, 4)
+	sv.open()
+	for range 8 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}

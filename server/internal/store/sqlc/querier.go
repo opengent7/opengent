@@ -860,6 +860,8 @@ type Querier interface {
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
 	LockInstanceIdempotencyKey(ctx context.Context, arg LockInstanceIdempotencyKeyParams) error
 	LockInstanceTunnelTokenByHash(ctx context.Context, tokenHash string) (InstanceTunnelToken, error)
+	// 存入新 Key 前锁住连接的推理密钥并读出密文与版本：轮换开始时读到的旧 Key 必须仍是它的值（由调用方解密比对）。
+	LockModelGatewayInferenceSecret(ctx context.Context, arg LockModelGatewayInferenceSecretParams) (LockModelGatewayInferenceSecretRow, error)
 	// 启停时锁住平台行，与超级管理员的允许 / 禁止串行（禁止之后不会再有租户启用成功）。
 	LockModelGatewayPlugin(ctx context.Context, id string) (LockModelGatewayPluginRow, error)
 	// 签发 / 轮换前锁定签发方的成员关系、账号与项目（FOR SHARE）：与成员停用（UPDATE memberships）、项目归档（UPDATE projects）

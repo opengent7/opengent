@@ -60,6 +60,12 @@ FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.inference_secret_id
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('id');
 
+-- name: LockModelGatewayInferenceSecret :one
+-- 存入新 Key 前锁住连接的推理密钥并读出密文与版本：轮换开始时读到的旧 Key 必须仍是它的值（由调用方解密比对）。
+SELECT value_enc, updated_at FROM secrets
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND purpose = 'backend_inference'
+FOR UPDATE;
+
 -- name: RotateModelGatewaySecretIfUnchanged :execrows
 -- 把轮换后的新 Key（密文）写入连接的推理密钥：只在密钥自轮换开始后没有被修改时写入（管理员同时手动修改了 Key 则 0 行）。
 UPDATE secrets SET value_enc = sqlc.arg('value_enc'), last4 = sqlc.arg('last4'), updated_at = now()
