@@ -1,14 +1,20 @@
 # OpenGent 实施设计：接口与数据模型
 
 > 状态：进行中
-> 最后核对：2026-10-25（基线提交 a9a48d58；第 1 节与 `openapi.yaml` 对照，记录改名与未出现的接口；第 3 节 Runtime Agent 接口按代码补齐）。此前 2026-10-17（基线提交 356d02c；execution_targets 增加沙箱平台字段）
+> 最后核对：2026-10-25（第 1 节未出现接口的取舍：已实现、已由其他接口覆盖与暂不实现；同日基线提交 a9a48d58；第 1 节与 `openapi.yaml` 对照，记录改名与未出现的接口；第 3 节 Runtime Agent 接口按代码补齐）。此前 2026-10-17（基线提交 356d02c；execution_targets 增加沙箱平台字段）
 > 关联代码：server/api/、server/proto/、server/internal/store/migrations/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。表中的 API 路径是相对 `/api/v1` 的简写，最终以 `server/api/openapi.yaml`、`server/proto/` 和迁移 SQL 为准，本文只保留它们表达不了的设计说明。
 
 ## 1. 平台 API（原 PRD §15.2）
 
-> 2026-10-25 与 `openapi.yaml` 对照：以下接口实现时改了形态——租户域名为 `/tenant-domains`，租户用量为 `/usage/*`，删除租户为 `POST /tenants/{tenant}:delete`（另有 `:restore`），SSH 远程安装为 `/targets/{id}/ssh-installs`，出站拦截记录为 `/egress-blocks`，租户 Agent 设置为 `/tenant-agents`，桌面版本策略为 `/desktop-releases/policy/{channel}`。以下接口尚未出现在 `openapi.yaml` 中：`/instances/{id}/events`、`/instances/{id}/logs`、`/instances/{id}:revoke-sessions`、`/targets/{id}:upgrade-agent`、`/compatibility`、`/agents/{agent}/versions/{v}:fetch`、`/agents/{agent}/channels/{channel}:rollback`、`/model-providers/{id}:test`。
+> 2026-10-25 与 `openapi.yaml` 对照：以下接口实现时改了形态——租户域名为 `/tenant-domains`，租户用量为 `/usage/*`，删除租户为 `POST /tenants/{tenant}:delete`（另有 `:restore`），SSH 远程安装为 `/targets/{id}/ssh-installs`，出站拦截记录为 `/egress-blocks`，租户 Agent 设置为 `/tenant-agents`，桌面版本策略为 `/desktop-releases/policy/{channel}`。
+>
+> 同日补齐与取舍（本表其余接口均已在 `openapi.yaml` 中）：
+>
+> - 已实现：`GET /instances/{id}/events`（读取事件流保留期内（24 小时）的实例事件，可按类型筛选）；`GET /instances/{id}/logs`（返回最近至多 1000 行的 JSON，不是 SSE；经 Runtime Agent 读取 og-init 内存中的系统日志缓冲，对所有执行目标相同，没有新增 Provider `Logs`；只有项目管理员与租户管理员可以读取）；`POST /instances/{id}:revoke-sessions`（同步返回，不产生 Operation：实例运行中时立即吊销，否则下次启动前吊销）；`POST /model-providers/{id}:test`（经 Gateway 内部端点 `/internal/model-providers/test` 执行）。另外新增 `GET /instances/{id}/operations`，对应 PRD §10.2.3 的"操作记录"。
+> - 已由其他接口覆盖：兼容矩阵 `/compatibility` 由 `GET /runtimes`（`agent_constraints`、`min_client_version`）与 `GET /agents/{agent}/versions`（`compatible_runtime`）提供，Admin Web 的 Runtime 与 Agent 版本页已展示这些字段。通道回滚 `/agents/{agent}/channels/{channel}:rollback` 由 `:deprecate` 实现：通道的推荐版本是该通道中最新发布的版本，弃用它即回退到上一版本。租户内回滚改 `/tenant-agents/{agent}` 的固定版本。
+> - 暂不实现：`/targets/{id}:upgrade-agent`。PRD §8.7 的自更新（下载、校验签名、原子替换）需要签名的 Node Agent 发布制品与分发渠道，目前没有；Operator 走 Helm 升级（P1）。`/agents/{agent}/versions/{v}:fetch` 归 Agent Package 分发的工作（PRD §9.3、§9.7），不在本次范围内。
 
 **认证与用户**
 
@@ -70,7 +76,7 @@
 | GET | `/targets/{id}/nodes` | 节点列表 |
 | POST | `/targets/{id}/nodes/{node}:cordon` / `:uncordon` / `:drain` | 节点运维 |
 | POST | `/targets/{id}/ssh-hosts` | SSH 目标添加主机并远程安装（P1） |
-| POST | `/targets/{id}:upgrade-agent` | 升级 Node Agent / Operator |
+| POST | `/targets/{id}:upgrade-agent` | 升级 Node Agent / Operator（暂不实现，见本节开头） |
 
 **实例**
 
@@ -90,8 +96,9 @@
 | POST | `/instances/{id}:connect` | 取得 T3 一次性配对凭据与环境地址（见 7.3）；实例未运行时返回 `INSTANCE_WAKING` 并触发唤醒 |
 | POST | `/instances/{id}/gateway-tickets` | 签发 WebSocket 升级用的一次性 Gateway 票据（60 秒） |
 | POST | `/instances/{id}:revoke-sessions` | 吊销该实例内当前用户（或管理员指定用户）的全部 T3 会话 |
-| GET | `/instances/{id}/events` | 事件 |
-| GET | `/instances/{id}/logs` | Runtime 系统日志（SSE） |
+| GET | `/instances/{id}/events` | 事件（保留期内，可按类型筛选） |
+| GET | `/instances/{id}/operations` | 操作记录 |
+| GET | `/instances/{id}/logs` | Runtime 系统日志（最近 N 行，JSON；只有管理员） |
 | GET/POST | `/instances/{id}/snapshots` | 快照列表 / 手动创建快照 |
 | DELETE | `/instances/{id}/snapshots/{snapshot}` | 删除快照 |
 | POST | `/instances/{id}:rebuild` | 销毁并重建实例，从快照恢复：`{ "snapshot_id": "snp_x", "target_id": "tgt_y" }`，两项都可以省略（默认最近一份快照、原机器） |
@@ -128,10 +135,10 @@
 | GET | `/agents/{agent}/versions` | 版本列表 |
 | POST | `/agents/{agent}/versions` | 手动添加版本 / 上传 Package |
 | POST | `/agents/{agent}/versions/{v}:fetch` / `:verify` / `:publish` / `:deprecate` / `:block` | 版本操作 |
-| POST | `/agents/{agent}/channels/{channel}:rollback` | 通道回滚 |
+| POST | `/agents/{agent}/channels/{channel}:rollback` | 通道回滚（由 `:deprecate` 覆盖，见本节开头） |
 | GET/POST | `/runtimes` | Runtime 版本 |
 | POST | `/runtimes/{v}:publish` / `:set-default` / `:block` | |
-| GET | `/compatibility` | 兼容矩阵 |
+| GET | `/compatibility` | 兼容矩阵（由 `/runtimes` 与 `/agents/{agent}/versions` 的字段覆盖，见本节开头） |
 | GET/PUT | `/tenant/agent-settings` | 本租户各 Agent 的默认通道或固定版本、租户内灰度（租户管理员） |
 
 **配置类**

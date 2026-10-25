@@ -11,6 +11,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -30,6 +31,59 @@ type ModelProviderService struct {
 	box   *secret.Box
 	// gatewayEnabled 是部署的模型网关开关（config.ServerModelGateway，M6 L）：关闭时实例配置不下发模型网关条目。
 	gatewayEnabled bool
+	// tester 经 Gateway 测试供应商的连通性（`:test`）；为 nil 时 UNAVAILABLE。
+	tester ModelProviderTester
+}
+
+// ModelProviderTester 经 Gateway 测试模型供应商（*gateway.ConnectionTestClient 满足）：控制面没有到供应商的出站路径，也不持有
+// 真实 Key。
+type ModelProviderTester interface {
+	TestModelProvider(ctx context.Context, tenantID, providerID string) (gateway.ConnectionTestResult, error)
+}
+
+// WithTester 设置连通性测试的执行方（配置了 tunnel.credential_addr 与平台 CA 时由 app 注入）。
+func (s *ModelProviderService) WithTester(t ModelProviderTester) *ModelProviderService {
+	s.tester = t
+	return s
+}
+
+// Test 测试供应商的连通性（租户管理员，`:test`，需求文档 §10.2.9）：确认供应商属于当前租户（否则 404）后经 Gateway 以真实 Key
+// 请求一次模型列表；测试失败（凭据被拒、不可达等）不是错误，结果在 ConnectionTestResult 中。写审计 testModelProvider（参数只有
+// 结果分类与耗时）。没有配置 Gateway 或 Gateway 不可达时返回 UNAVAILABLE。
+func (s *ModelProviderService) Test(ctx context.Context, id string) (gateway.ConnectionTestResult, error) {
+	var out gateway.ConnectionTestResult
+	var tenantID string
+	if err := s.manage(ctx, func(q *sqlc.Queries, tid, _ string) error {
+		if _, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tid, ID: id}); errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("model provider")
+		} else if err != nil {
+			return err
+		}
+		tenantID = tid
+		return nil
+	}); err != nil {
+		return out, err
+	}
+	if s.tester == nil {
+		return out, errs.New(errs.CodeUnavailable, "model provider tests run on the Gateway, which is not configured for this deployment")
+	}
+	out, err := s.tester.TestModelProvider(ctx, tenantID, id)
+	switch {
+	case errors.Is(err, gateway.ErrModelProviderNotFound):
+		return gateway.ConnectionTestResult{}, errs.NotFound("model provider")
+	case err != nil:
+		return gateway.ConnectionTestResult{}, errs.Wrap(errs.CodeUnavailable, "the Gateway is not reachable for model provider tests", err)
+	}
+	params := map[string]any{"ok": out.OK, "latency_ms": out.LatencyMS}
+	if out.ErrorClass != "" {
+		params["error_class"] = out.ErrorClass
+	}
+	if err := s.manage(ctx, func(q *sqlc.Queries, _, _ string) error {
+		return s.audit.Record(ctx, q, audit.Entry{Action: "testModelProvider", ResourceType: "model_provider", ResourceID: id, Params: params})
+	}); err != nil {
+		return gateway.ConnectionTestResult{}, err
+	}
+	return out, nil
 }
 
 // NewModelProviderService 创建 ModelProviderService。

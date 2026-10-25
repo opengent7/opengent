@@ -67,13 +67,23 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 	if !domain.ProjectAllowed(p.AllowedProjectIds, inst.ProjectID) || !domain.ProjectAllowed(p.KeyAllowedProjectIds, inst.ProjectID) {
 		return meta, gateway.ErrCredentialDenied
 	}
+	up, err := s.providerUpstream(p)
+	if err != nil {
+		return meta, err
+	}
+	meta.BaseURL, meta.Bearer, meta.Key = up.BaseURL, up.Bearer, up.Key
+	return meta, nil
+}
+
+// providerUpstream 解密供应商的真实 Key 并计算地址与认证方式（代换路径与供应商测试共用）。
+func (s *CredentialService) providerUpstream(p sqlc.GetModelProviderWithKeyRow) (gateway.Upstream, error) {
 	keyEnc, purpose := p.KeyEnc, secretPurpose(p.TenantID, p.SecretID.String)
 	if !p.SecretID.Valid {
 		keyEnc, purpose = p.ApiKeyEnc, legacyKeyPurpose(p.TenantID, p.ID)
 	}
 	key, err := s.box.Open(keyEnc, purpose)
 	if err != nil {
-		return meta, fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
+		return gateway.Upstream{}, fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
 	}
 	raw := p.BaseUrl
 	if raw == "" {
@@ -81,11 +91,34 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 	}
 	base, err := url.Parse(raw)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
-		return meta, fmt.Errorf("model provider %s has an invalid base URL", p.ID)
+		return gateway.Upstream{}, fmt.Errorf("model provider %s has an invalid base URL", p.ID)
 	}
 	// 与直接注入时 Agent 的行为一致（claudecode 适配器）：Anthropic 官方地址用 x-api-key，兼容接口与 OpenAI 用 Bearer。
-	meta.BaseURL, meta.Bearer, meta.Key = base, p.Type != domain.ModelProviderAnthropic || p.BaseUrl != "", string(key)
-	return meta, nil
+	return gateway.Upstream{
+		TenantID: p.TenantID, ProviderID: p.ID, BaseURL: base,
+		Bearer: p.Type != domain.ModelProviderAnthropic || p.BaseUrl != "", Key: string(key),
+	}, nil
+}
+
+var _ gateway.ModelProviderProbeResolver = (*CredentialService)(nil)
+
+// ModelProviderProbe 实现 gateway.ModelProviderProbeResolver：在租户作用域内读取供应商并解密 Key，供 Gateway 执行控制面发起的
+// 连通性测试（`:test`）。控制面已校验调用者是该租户的管理员；不存在（含其他租户的供应商）时返回 ErrModelProviderNotFound。
+func (s *CredentialService) ModelProviderProbe(ctx context.Context, tenantID, providerID string) (gateway.Upstream, string, error) {
+	var p sqlc.GetModelProviderWithKeyRow
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		var err error
+		p, err = q.GetModelProviderWithKey(ctx, sqlc.GetModelProviderWithKeyParams{TenantID: tenantID, ID: providerID})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return gateway.Upstream{}, "", gateway.ErrModelProviderNotFound
+	}
+	if err != nil {
+		return gateway.Upstream{}, "", fmt.Errorf("load model provider %s: %w", providerID, err)
+	}
+	up, err := s.providerUpstream(p)
+	return up, p.Type, err
 }
 
 // ResolveCaller 实现 gateway.CredentialResolver：只做 ResolveCredential 的第一段（实例当前证书、实例占用计算资源、所有者访问），

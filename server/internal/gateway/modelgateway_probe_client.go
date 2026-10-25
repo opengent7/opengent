@@ -79,6 +79,20 @@ func (c *ConnectionTestClient) ManageModelConnection(ctx context.Context, req Ma
 	return out, nil
 }
 
+// TestModelProvider 请 Gateway 测试租户的模型供应商（ModelProviderTestPath）。供应商不存在时返回 ErrModelProviderNotFound；
+// Gateway 不可达时返回包装了 ErrModelGatewayUnavailable 的错误。
+func (c *ConnectionTestClient) TestModelProvider(ctx context.Context, tenantID, providerID string) (ConnectionTestResult, error) {
+	var out ConnectionTestResult
+	err := c.post(ctx, ModelProviderTestPath, connReq(tenantID, providerID), 4<<10, connectionTestClientTimeout, &out)
+	if errors.Is(err, ErrModelConnectionNotFound) {
+		return ConnectionTestResult{}, ErrModelProviderNotFound
+	}
+	if err != nil {
+		return ConnectionTestResult{}, err
+	}
+	return out, nil
+}
+
 func connReq(tenantID, providerID string) ManagementRequest {
 	return ManagementRequest{ConnectionTestRequest: ConnectionTestRequest{TenantID: tenantID, ProviderID: providerID}}
 }

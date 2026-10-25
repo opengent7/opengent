@@ -15,6 +15,7 @@ import { Button } from "~/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { configKeys, providersQuery } from "~/features/config/api";
 import { ProviderDialog } from "~/features/config/components/ProviderDialog";
+import { ProviderTestButton } from "~/features/config/components/ProviderTestButton";
 import { SecretsTable } from "~/features/config/components/SecretsTable";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -137,9 +138,10 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
     {
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
-      meta: { className: "w-32 text-right" },
+      meta: { className: "w-48 text-right" },
       cell: ({ row }) => (
         <div className="flex justify-end gap-1">
+          <ProviderTestButton provider={row.original} />
           <Button variant="ghost" size="sm" onClick={() => setEditing(row.original)}>
             {t("common:actions.edit")}
           </Button>

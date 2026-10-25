@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
 )
@@ -15,6 +16,16 @@ type ModelProviderService interface {
 	Create(ctx context.Context, in service.ModelProviderInput) (*service.ModelProvider, error)
 	Update(ctx context.Context, id string, in service.ModelProviderInput) (*service.ModelProvider, error)
 	Delete(ctx context.Context, id string) error
+	Test(ctx context.Context, id string) (gateway.ConnectionTestResult, error)
+}
+
+// TestModelProvider 经 Gateway 测试供应商连通性，只返回结果分类与耗时。
+func (a *API) TestModelProvider(ctx context.Context, req gen.TestModelProviderRequestObject) (gen.TestModelProviderResponseObject, error) {
+	res, err := a.ModelProviders.Test(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	return gen.TestModelProvider200JSONResponse(connectionTestDTO(res)), nil
 }
 
 // ListModelProviders 返回模型供应商。

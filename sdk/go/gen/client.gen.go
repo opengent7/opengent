@@ -16525,6 +16525,15 @@ type UpdateModelProviderParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// TestModelProviderParams defines parameters for TestModelProvider.
+type TestModelProviderParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelRouteGroupsParams defines parameters for ListModelRouteGroups.
 type ListModelRouteGroupsParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -21009,6 +21018,19 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /model-providers/{provider} (the `UpdateModelProvider` operationId).
 	UpdateModelProvider(ctx context.Context, provider string, params *UpdateModelProviderParams, body UpdateModelProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TestModelProvider 测试模型供应商连通性
+	//
+	// 租户管理员（需求文档 §10.2.9"状态（连通性测试）"）。控制面没有到供应商的出站路径，也不持有真实 Key：测试经 Gateway 代换监听的
+	// 内部端点执行，Gateway 在租户作用域内读取供应商并解密 Key（只在 Gateway 内存中），以与代换路径相同的认证方式请求一次模型列表
+	// （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
+	// 不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
+	// `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
+	// 测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+	//
+	// Corresponds with POST /model-providers/{provider}:test (the `TestModelProvider` operationId).
+	TestModelProvider(ctx context.Context, provider string, params *TestModelProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListModelRouteGroups 路由组列表
 	//
@@ -28545,6 +28567,29 @@ func (c *Client) UpdateModelProviderWithBody(ctx context.Context, provider strin
 // Corresponds with PATCH /model-providers/{provider} (the `UpdateModelProvider` operationId).
 func (c *Client) UpdateModelProvider(ctx context.Context, provider string, params *UpdateModelProviderParams, body UpdateModelProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateModelProviderRequest(c.Server, provider, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestModelProvider 测试模型供应商连通性
+//
+// 租户管理员（需求文档 §10.2.9"状态（连通性测试）"）。控制面没有到供应商的出站路径，也不持有真实 Key：测试经 Gateway 代换监听的
+// 内部端点执行，Gateway 在租户作用域内读取供应商并解密 Key（只在 Gateway 内存中），以与代换路径相同的认证方式请求一次模型列表
+// （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
+// 不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
+// `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
+// 测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+//
+// Corresponds with POST /model-providers/{provider}:test (the `TestModelProvider` operationId).
+func (c *Client) TestModelProvider(ctx context.Context, provider string, params *TestModelProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestModelProviderRequest(c.Server, provider, params)
 	if err != nil {
 		return nil, err
 	}
@@ -45058,6 +45103,64 @@ func NewUpdateModelProviderRequestWithBody(server string, provider string, param
 	return req, nil
 }
 
+// NewTestModelProviderRequest constructs an http.Request for the TestModelProvider method
+func NewTestModelProviderRequest(server string, provider string, params *TestModelProviderParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-providers/%s:test", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelRouteGroupsRequest constructs an http.Request for the ListModelRouteGroups method
 func NewListModelRouteGroupsRequest(server string, params *ListModelRouteGroupsParams) (*http.Request, error) {
 	var err error
@@ -57969,6 +58072,21 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /model-providers/{provider} (the `UpdateModelProvider` operationId).
 	UpdateModelProviderWithResponse(ctx context.Context, provider string, params *UpdateModelProviderParams, body UpdateModelProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelProviderResp, error)
+
+	// TestModelProviderWithResponse 测试模型供应商连通性
+	//
+	// 租户管理员（需求文档 §10.2.9"状态（连通性测试）"）。控制面没有到供应商的出站路径，也不持有真实 Key：测试经 Gateway 代换监听的
+	// 内部端点执行，Gateway 在租户作用域内读取供应商并解密 Key（只在 Gateway 内存中），以与代换路径相同的认证方式请求一次模型列表
+	// （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
+	// 不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
+	// `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
+	// 测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-providers/{provider}:test (the `TestModelProvider` operationId).
+	TestModelProviderWithResponse(ctx context.Context, provider string, params *TestModelProviderParams, reqEditors ...RequestEditorFn) (*TestModelProviderResp, error)
 
 	// ListModelRouteGroupsWithResponse 路由组列表
 	//
@@ -73418,6 +73536,75 @@ func (r UpdateModelProviderResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateModelProviderResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type TestModelProviderResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayConnectionTestResult
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TestModelProviderResp) GetJSON200() *ModelGatewayConnectionTestResult {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r TestModelProviderResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r TestModelProviderResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r TestModelProviderResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r TestModelProviderResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r TestModelProviderResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r TestModelProviderResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TestModelProviderResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TestModelProviderResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -89118,6 +89305,27 @@ func (c *ClientWithResponses) UpdateModelProviderWithResponse(ctx context.Contex
 	return ParseUpdateModelProviderResp(rsp)
 }
 
+// TestModelProviderWithResponse 测试模型供应商连通性
+//
+// 租户管理员（需求文档 §10.2.9"状态（连通性测试）"）。控制面没有到供应商的出站路径，也不持有真实 Key：测试经 Gateway 代换监听的
+// 内部端点执行，Gateway 在租户作用域内读取供应商并解密 Key（只在 Gateway 内存中），以与代换路径相同的认证方式请求一次模型列表
+// （Anthropic `GET {base_url}/v1/models`，OpenAI 兼容 `GET {base_url}/models`，10 秒超时，不跟随重定向）。响应只有结果分类与耗时，
+// 不回显上游正文、地址或凭据；测试失败也是 `200`（`ok: false` 与 `error_class`：`auth`、`rate_limited`、`upstream_http`、
+// `upstream_unreachable`、`timeout`、`no_address`（地址指向链路本地或云元数据地址）、`internal`）。直接注入方式的供应商同样经 Gateway
+// 测试。写审计 `testModelProvider`。部署没有配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-providers/{provider}:test (the `TestModelProvider` operationId).
+func (c *ClientWithResponses) TestModelProviderWithResponse(ctx context.Context, provider string, params *TestModelProviderParams, reqEditors ...RequestEditorFn) (*TestModelProviderResp, error) {
+	rsp, err := c.TestModelProvider(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestModelProviderResp(rsp)
+}
+
 // ListModelRouteGroupsWithResponse 路由组列表
 //
 // 租户管理员（`model_route_group.manage`；项目管理员只读已发布路由组待确认，§5.5）。返回草稿成员与发布指针。
@@ -103097,6 +103305,60 @@ func ParseUpdateModelProviderResp(rsp *http.Response) (*UpdateModelProviderResp,
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTestModelProviderResp parses an HTTP response from a TestModelProviderWithResponse call
+func ParseTestModelProviderResp(rsp *http.Response) (*TestModelProviderResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TestModelProviderResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayConnectionTestResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

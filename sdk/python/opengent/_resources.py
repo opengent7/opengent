@@ -1100,6 +1100,10 @@ from ._gen.api.model_providers.list_model_providers import (
     sync_detailed as _list_model_providers_sync,
     asyncio_detailed as _list_model_providers_async,
 )
+from ._gen.api.model_providers.test_model_provider import (
+    sync_detailed as _test_model_provider_sync,
+    asyncio_detailed as _test_model_provider_async,
+)
 from ._gen.api.model_providers.update_model_provider import (
     sync_detailed as _update_model_provider_sync,
     asyncio_detailed as _update_model_provider_async,
@@ -3910,6 +3914,17 @@ class ModelProvidersResource:
     def list(self) -> ModelProviderList:
         """listModelProviders（GET /model-providers）。"""
         return _ok(_list_model_providers_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
+    def test(self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ModelGatewayConnectionTestResult:
+        """testModelProvider（POST /model-providers/{provider}:test）。"""
+        return _ok(
+            _test_model_provider_sync(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
 
     def update(
         self, provider: str, *, body: UpdateModelProviderRequest, idempotency_key: Union[Unset, str] = UNSET
@@ -7570,6 +7585,19 @@ class AsyncModelProvidersResource:
         """listModelProviders（GET /model-providers）。"""
         return _ok(await _list_model_providers_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
 
+    async def test(
+        self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayConnectionTestResult:
+        """testModelProvider（POST /model-providers/{provider}:test）。"""
+        return _ok(
+            await _test_model_provider_async(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def update(
         self, provider: str, *, body: UpdateModelProviderRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> ModelProvider:
@@ -9160,6 +9188,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelProvider": ("GET", "/model-providers/{provider}"),
     "updateModelProvider": ("PATCH", "/model-providers/{provider}"),
     "deleteModelProvider": ("DELETE", "/model-providers/{provider}"),
+    "testModelProvider": ("POST", "/model-providers/{provider}:test"),
     "listModelGatewayProviders": ("GET", "/model-gateway/providers"),
     "createModelGatewayProvider": ("POST", "/model-gateway/providers"),
     "getModelGatewayProvider": ("GET", "/model-gateway/providers/{provider}"),

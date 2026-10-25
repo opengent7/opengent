@@ -68,6 +68,23 @@ describe("missingTrustedIssuer", () => {
   });
 });
 
+describe("RuntimesPage compatibility", () => {
+  it("shows the compatible agent ranges of each runtime", async () => {
+    setup([
+      RUNTIME,
+      {
+        ...RUNTIME,
+        id: "rtv_2",
+        version: "0.5.0",
+        is_default: false,
+        agent_constraints: { codex: ">=0.150.0" },
+      },
+    ]);
+    expect(await screen.findByText("codex >=0.150.0")).toBeVisible();
+    expect(screen.getByText(i18n.t("platform:runtimes.anyAgent"))).toBeVisible();
+  });
+});
+
 describe("RuntimesPage features", () => {
   it("shows declared features read-only in the list", async () => {
     setup();
