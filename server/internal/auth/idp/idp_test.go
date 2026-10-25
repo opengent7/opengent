@@ -324,6 +324,27 @@ func TestCheckCredentials(t *testing.T) {
 	}
 }
 
+// TestTransportErrorsOmitQuery 覆盖密钥红线（AGENTS.md §3.6）：连接失败时错误文本不得带查询串中的应用密钥（企业微信 gettoken
+// 的 corpsecret 在查询串中；SSO 连接测试会把该错误写入日志）。
+func TestTransportErrorsOmitQuery(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	unreachable := srv.URL
+	srv.Close()
+	const secret = "corp-SECRET-must-not-leak"
+	ep := Endpoints{WeComAPI: unreachable, WeComLogin: unreachable, WeComOpen: unreachable}
+	p, err := New(WeCom, Config{ClientID: "ww_corp", ClientSecret: secret, AgentID: "1000002"}, http.DefaultClient, ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.CheckCredentials(context.Background())
+	if err == nil {
+		t.Fatal("an unreachable endpoint must fail")
+	}
+	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "corpsecret") || !strings.Contains(err.Error(), "/cgi-bin/gettoken") {
+		t.Fatalf("transport error: %v", err)
+	}
+}
+
 func TestNewValidates(t *testing.T) {
 	if _, err := New(WeCom, Config{ClientID: "ww"}, http.DefaultClient, DefaultEndpoints()); err == nil {
 		t.Fatal("wecom without agent id must fail")

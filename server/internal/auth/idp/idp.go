@@ -129,6 +129,12 @@ func (h httpClient) do(ctx context.Context, method, u string, header http.Header
 	req.Header.Set("Accept", "application/json")
 	resp, err := h.client.Do(req)
 	if err != nil {
+		// *url.Error 的文本带完整地址，其中可能有企业微信的 corpsecret 或 access_token（http.Client 只去掉 userinfo 中的密码）：
+		// 只保留底层原因，地址用 redact 后的。
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		return fmt.Errorf("%s %s: %w", method, redact(u), err)
 	}
 	defer func() { _ = resp.Body.Close() }()

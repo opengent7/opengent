@@ -591,7 +591,7 @@ func TestErrorMapping(t *testing.T) {
 	assert.Equal(t, "vercel: HTTP 429 rate_limited slow down", e(429, "rate_limited", "slow down").Error())
 
 	resp := &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"7"}}}
-	got := decodeError(resp, []byte(`{"error":{"code":"rate_limited","message":"slow"}}`))
+	got := decodeError(resp, []byte(`{"error":{"code":"rate_limited","message":"slow"}}`), "")
 	assert.Equal(t, apiError{Status: 429, Code: "rate_limited", Message: "slow", RetryAfter: 7 * time.Second}, *got)
 }
 

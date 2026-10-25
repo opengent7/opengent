@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -409,7 +410,7 @@ func (r *Router) Ensure(ctx context.Context, req provider.EnsureRequest) error {
 			}
 		}
 		return nil
-	})
+	}, requestSecrets(req)...)
 }
 
 // EgressSpecOf 返回驱动能表达的出站策略（M7-6）；驱动未注册或不支持原生策略时 ok 为 false。
@@ -434,7 +435,7 @@ func (r *Router) ApplyEgress(ctx context.Context, inst provider.Instance, policy
 	if !ok {
 		return fmt.Errorf("sandbox driver %s cannot apply a platform egress policy", t.Driver)
 	}
-	return ea.ApplyEgress(ctx, t, inst, policy)
+	return RedactError(ea.ApplyEgress(ctx, t, inst, policy), t.APIKey)
 }
 
 // ensureAndDeliver 执行驱动的 Ensure；目标的休眠方式为 stop 时随后投递引导令牌。
@@ -486,7 +487,7 @@ func (r *Router) Renew(ctx context.Context, inst provider.Instance) error {
 	if !ok {
 		return nil
 	}
-	return rn.Renew(ctx, t, inst)
+	return RedactError(rn.Renew(ctx, t, inst), t.APIKey)
 }
 
 // SessionDrivers 返回实现 SessionLimiter 的已注册驱动名（按名称排序）。
@@ -536,8 +537,50 @@ func (r *Router) Dial(ctx context.Context, inst provider.Instance, port uint32) 
 	return r.Dialer.Dial(ctx, inst, port)
 }
 
-// dispatch 读取目标配置后在后台执行驱动调用。读取失败时同步返回错误（控制器按下发失败重试）。
-func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID, action string, call func(context.Context, Driver, Target) error) error {
+// Redact 把 s 中出现的凭据替换为 [redacted]。沙箱平台可能在错误应答中回显请求里的 API Key、引导令牌或仓库凭据，这些文本
+// 会进入日志、操作记录与校验结果（AGENTS.md §3.6）。不足 8 个字符的值不替换，避免误伤普通文本。
+func Redact(s string, secrets ...string) string {
+	for _, sec := range secrets {
+		if len(sec) >= 8 {
+			s = strings.ReplaceAll(s, sec, "[redacted]")
+		}
+	}
+	return s
+}
+
+// redactedError 是文本经过 Redact 的错误；Unwrap 保留原错误，errors.Is / As 照常可用。
+type redactedError struct {
+	msg   string
+	cause error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.cause }
+
+// RedactError 返回文本中不含 secrets 的错误；没有需要替换的内容时原样返回。
+func RedactError(err error, secrets ...string) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if red := Redact(msg, secrets...); red != msg {
+		return &redactedError{msg: red, cause: err}
+	}
+	return err
+}
+
+// requestSecrets 是一次 Ensure 请求带给平台的凭据：引导令牌与平台仓库的拉取凭据。
+func requestSecrets(req provider.EnsureRequest) []string {
+	out := []string{req.Env[TokenEnv]}
+	if a := req.RegistryAuth; a != nil {
+		out = append(out, a.Token, a.Password)
+	}
+	return out
+}
+
+// dispatch 读取目标配置后在后台执行驱动调用。读取失败时同步返回错误（控制器按下发失败重试）。secrets 是这次调用带给平台的
+// 其他凭据；它们与目标的 API Key 一起从错误文本中去掉后才记录日志与回报结果。
+func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID, action string, call func(context.Context, Driver, Target) error, secrets ...string) error {
 	if inst.TargetID == "" {
 		return fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
 	}
@@ -556,7 +599,7 @@ func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID
 	go func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
-		err := call(cctx, d, t)
+		err := RedactError(call(cctx, d, t), append(secrets, t.APIKey)...)
 		if err != nil {
 			r.Logger.WarnContext(cctx, "sandbox platform call failed", "action", action, "instance_id", inst.ID, "target_id", t.ID, "driver", t.Driver, "error", err)
 		}

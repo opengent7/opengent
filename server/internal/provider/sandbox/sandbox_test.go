@@ -1,11 +1,14 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -484,5 +487,53 @@ func TestImagePrepareError(t *testing.T) {
 	}
 	if !errors.Is(ImagePrepareError(context.Canceled), context.Canceled) || ImagePrepareError(context.Canceled).Error() != context.Canceled.Error() {
 		t.Fatal("cancellation is not an image failure")
+	}
+}
+
+// echoDriver 的 Ensure 失败，错误中回显请求带给平台的全部凭据（模拟在错误应答中回显请求的平台）。
+type echoDriver struct{ plainDriver }
+
+var errEcho = errors.New("platform rejected the request")
+
+func (*echoDriver) Ensure(_ context.Context, t Target, r provider.EnsureRequest) error {
+	return fmt.Errorf("%w: key %s token %s registry %s/%s", errEcho, t.APIKey, r.Env[TokenEnv], r.RegistryAuth.Token, r.RegistryAuth.Password)
+}
+
+// TestRouterRedactsRequestSecrets 覆盖密钥红线（AGENTS.md §3.6）：回报给控制器（写入操作记录）与写入日志的错误中，目标的
+// API Key、引导令牌与仓库凭据被替换掉；errors.Is 仍然可用。
+func TestRouterRedactsRequestSecrets(t *testing.T) {
+	const key, token, regToken, regPassword = "sk-REDLINE-api-key-1", "ogi_REDLINE-token-1", "REDLINE-registry-token", "REDLINE-robot-password" //nolint:gosec // 测试用的假凭据
+	results := make(chan error, 1)
+	var logs bytes.Buffer
+	r := &Router{
+		Drivers: map[string]Driver{"echo": &echoDriver{}},
+		Lookup: func(_ context.Context, _, targetID string) (Target, error) {
+			return Target{ID: targetID, Driver: targetID, APIKey: key}, nil
+		},
+		Report: func(_ context.Context, _ string, err error) error {
+			results <- err
+			return nil
+		},
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+	}
+	err := r.Ensure(context.Background(), provider.EnsureRequest{
+		AttemptID: "op_1.1", Instance: provider.Instance{ID: "ins_1", TargetID: "echo"}, Env: map[string]string{TokenEnv: token},
+		RegistryAuth: &provider.RegistryAuth{Token: regToken, Username: "robot", Password: regPassword},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err = <-results:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no result reported")
+	}
+	for _, s := range []string{key, token, regToken, regPassword} {
+		if strings.Contains(err.Error(), s) || strings.Contains(logs.String(), s) {
+			t.Fatalf("%q leaked: %v\n%s", s, err, logs.String())
+		}
+	}
+	if !errors.Is(err, errEcho) || !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatalf("redacted error: %v", err)
 	}
 }

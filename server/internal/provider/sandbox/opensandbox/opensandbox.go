@@ -138,6 +138,8 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 	if resp.StatusCode >= 300 {
 		e := &apiError{Status: resp.StatusCode}
 		_ = json.Unmarshal(raw, e)
+		// 错误信息中回显的 API Key 被替换掉（AGENTS.md §3.6）。
+		e.Message, e.Code = sandbox.Redact(e.Message, t.APIKey), sandbox.Redact(e.Code, t.APIKey)
 		return e
 	}
 	if out != nil && len(raw) > 0 {
@@ -327,7 +329,7 @@ func (d *Driver) deliverToken(ctx context.Context, t sandbox.Target, id, token s
 			if resp.StatusCode < 300 {
 				return nil
 			}
-			err = fmt.Errorf("HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+			err = fmt.Errorf("HTTP %d %s", resp.StatusCode, sandbox.Redact(strings.TrimSpace(string(raw)), token, t.APIKey))
 		}
 		if attempt >= 9 {
 			return fmt.Errorf("opensandbox: deliver the bootstrap token to %s: %w", id, err)

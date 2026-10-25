@@ -38,13 +38,19 @@ func (f *fakeSSHServer) recorded() []string {
 
 func startFakeSSH(t *testing.T) *fakeSSHServer {
 	t.Helper()
+	return startFakeSSHWithPassword(t, "pw")
+}
+
+// startFakeSSHWithPassword 与 startFakeSSH 相同，只接受用户 ubuntu 与给定的密码。
+func startFakeSSHWithPassword(t *testing.T, password string) *fakeSSHServer {
+	t.Helper()
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	signer, err := ssh.NewSignerFromKey(priv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := &ssh.ServerConfig{PasswordCallback: func(c ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
-		if c.User() == "ubuntu" && string(pw) == "pw" {
+		if c.User() == "ubuntu" && string(pw) == password {
 			return nil, nil
 		}
 		return nil, io.EOF

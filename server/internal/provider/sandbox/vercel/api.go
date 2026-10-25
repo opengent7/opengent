@@ -146,7 +146,7 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 			}
 			return nil
 		}
-		e := decodeError(resp, data)
+		e := decodeError(resp, data, t.APIKey)
 		wait := time.Duration(0)
 		switch {
 		case resp.StatusCode == http.StatusTooManyRequests && attempt < 3 && e.RetryAfter <= maxRetryAfter:
@@ -205,7 +205,8 @@ func (b *cancelBody) Close() error {
 	return err
 }
 
-func decodeError(resp *http.Response, data []byte) *apiError {
+// decodeError 解码错误应答；平台在错误信息中回显的 Access Token 被替换掉（AGENTS.md §3.6）。
+func decodeError(resp *http.Response, data []byte, token string) *apiError {
 	e := &apiError{Status: resp.StatusCode}
 	var body struct {
 		Error struct {
@@ -214,7 +215,7 @@ func decodeError(resp *http.Response, data []byte) *apiError {
 		} `json:"error"`
 	}
 	if json.Unmarshal(data, &body) == nil {
-		e.Code, e.Message = body.Error.Code, body.Error.Message
+		e.Code, e.Message = sandbox.Redact(body.Error.Code, token), sandbox.Redact(body.Error.Message, token)
 	}
 	if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
 		e.RetryAfter = time.Duration(s) * time.Second
@@ -335,7 +336,7 @@ func (d *Driver) runWait(ctx context.Context, t sandbox.Target, sessionID string
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return commandResult{}, decodeError(resp, data)
+		return commandResult{}, decodeError(resp, data, t.APIKey)
 	}
 	var res commandResult
 	var stdout, stderr strings.Builder

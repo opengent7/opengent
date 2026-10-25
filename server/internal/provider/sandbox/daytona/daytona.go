@@ -256,7 +256,10 @@ func (d *Driver) call(ctx context.Context, apiKey, method, u string, body, out a
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode >= 300 {
-		return parseAPIError(resp.StatusCode, raw)
+		// 错误信息中回显的 API Key 被替换掉（AGENTS.md §3.6）。
+		e := parseAPIError(resp.StatusCode, raw)
+		e.Message, e.Kind = sandbox.Redact(e.Message, apiKey), sandbox.Redact(e.Kind, apiKey)
+		return e
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
