@@ -8,8 +8,26 @@ export function classifyTarget(input: string): "domain" | "cidr" | null {
     return ok ? "cidr" : null;
   }
   if (/^[0-9a-f:]+(\/\d{1,3})?$/i.test(v) && v.includes(":")) return "cidr";
-  if (/^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(v)) return "domain";
-  return null;
+  return validDomainPattern(v) ? "domain" : null;
+}
+
+/**
+ * 与后端 egress.validDomainPattern 一致：可带 `*.` 前缀；总长不超过 253；每段 1–63 个字母、数字、`-` 或 `_`，
+ * 不以 `-` 开头或结尾（允许单段主机名，如 `intranet`）。
+ */
+function validDomainPattern(input: string): boolean {
+  const name = input.toLowerCase().replace(/^\*\./, "");
+  if (name === "" || name.length > 253 || name.includes("*")) return false;
+  return name
+    .split(".")
+    .every(
+      (label) =>
+        label.length >= 1 &&
+        label.length <= 63 &&
+        !label.startsWith("-") &&
+        !label.endsWith("-") &&
+        /^[a-z0-9_-]+$/.test(label),
+    );
 }
 
 /** 私有或本地地址段（提示风险用，最终由后端判定）。 */

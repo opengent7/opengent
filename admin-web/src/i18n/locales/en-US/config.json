@@ -8,7 +8,8 @@
   "targetTypes": {
     "docker": "Docker",
     "kubernetes": "Kubernetes",
-    "ssh": "SSH"
+    "ssh": "SSH",
+    "sandbox": "Sandbox platform"
   },
   "classes": {
     "create": "New class",
@@ -87,7 +88,7 @@
     "yes": "Yes",
     "no": "No",
     "range": "Between {min} and {max}",
-    "daysInvalid": "Comma-separated days, for example 7, 1",
+    "daysInvalid": "Up to 5 comma-separated days, each 1 – 90, for example 7, 1",
     "fields": {
       "idle_timeout_minutes": "Idle timeout (minutes)",
       "member_adjustable": "Members can adjust idle timeout",
@@ -111,7 +112,7 @@
       "hibernate_grace_seconds": "Time processes get to exit gracefully before hibernation.",
       "member_pin_allowed": "Pinned instances are never reclaimed for being unused.",
       "deletion_grace_hours": "How long a deletion can be undone.",
-      "reclaim_after_days": "Reclaim instances unused for this long (takes effect in M4; saved only).",
+      "reclaim_after_days": "Hibernated or stopped instances unused for this many days are reclaimed; pinned instances are not.",
       "reclaim_notice_days": "Notify the owner this many days before reclaiming.",
       "snapshot_on_reclaim": "Keep a snapshot before reclaiming so it can be restored.",
       "archive_retention_days": "How long archived instances are kept.",
@@ -236,8 +237,9 @@
       "updated": "Updated"
     },
     "validation": {
-      "name": "Starts with a letter or digit; letters, digits, _ . - allowed",
-      "env": "Upper-case letters, digits and underscores, for example GH_TOKEN"
+      "name": "1–64 characters; starts with a letter or digit; letters, digits, _ . - allowed",
+      "env": "Upper-case letters, digits and underscores, up to 128 characters, for example GH_TOKEN",
+      "valueTooLarge": "The value must be at most 64 KiB"
     }
   },
   "egress": {

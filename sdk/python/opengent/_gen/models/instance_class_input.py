@@ -31,8 +31,8 @@ class InstanceClassInput:
             key (str): 小写字母、数字与连字符，租户内唯一；修改时忽略
             name (str):
             cpu_millis (int):
-            memory_bytes (int):
-            disk_bytes (int):
+            memory_bytes (int): 512 MiB – 256 GiB
+            disk_bytes (int): 1 GiB – 2 TiB
             sandbox_level (Union[Unset, InstanceClassInputSandboxLevel]): 省略时为 `standard`。
             allowed_target_types (Union[Unset, list[InstanceClassInputAllowedTargetTypesItem]]):
             allowed_project_ids (Union[Unset, list[str]]):

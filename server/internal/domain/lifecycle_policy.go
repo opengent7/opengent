@@ -60,7 +60,7 @@ type LifecycleSettings struct {
 	MemberPinAllowed *bool `json:"member_pin_allowed,omitempty"`
 	// DeletionGraceHours 是删除宽限期（§5.3.5）。
 	DeletionGraceHours *int64 `json:"deletion_grace_hours,omitempty"`
-	// 回收相关（§5.3.4，回收在 M4 实现，当前只保存与展示）。
+	// 长期未用回收（§5.3.4，见 service/reclaim.go）。
 	ReclaimAfterDays     *int64  `json:"reclaim_after_days,omitempty"`
 	ReclaimNoticeDays    []int64 `json:"reclaim_notice_days,omitempty"`
 	SnapshotOnReclaim    *bool   `json:"snapshot_on_reclaim,omitempty"`

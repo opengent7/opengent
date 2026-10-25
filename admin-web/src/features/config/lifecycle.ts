@@ -12,10 +12,10 @@ export const LIFECYCLE_FIELDS = [
   { key: "hibernate_grace_seconds", kind: "number", min: 10, max: 600 },
   { key: "member_pin_allowed", kind: "bool" },
   { key: "deletion_grace_hours", kind: "number", min: 0, max: 720 },
-  { key: "reclaim_after_days", kind: "number", min: 0, max: 3650 },
+  { key: "reclaim_after_days", kind: "number", min: 1, max: 3650 },
   { key: "reclaim_notice_days", kind: "days" },
   { key: "snapshot_on_reclaim", kind: "bool" },
-  { key: "archive_retention_days", kind: "number", min: 0, max: 3650 },
+  { key: "archive_retention_days", kind: "number", min: 1, max: 3650 },
   { key: "snapshot_interval_hours", kind: "off", min: 6, max: 720 },
   { key: "snapshot_retain", kind: "number", min: 1, max: 30 },
 ] satisfies {
@@ -33,11 +33,19 @@ export const PROJECT_ADMIN_FIELDS: LifecycleField[] = [
   "member_adjustable",
 ];
 
+/** 回收提醒最多 5 个时间点，每个 1 – 90 天（与服务端 LifecycleSettings.Validate 一致）。 */
+export const MAX_NOTICE_DAYS = 5;
+export const NOTICE_DAY_RANGE = [1, 90] as const;
+
 /** "7, 1" ↔ [7, 1]；无效项返回 null。 */
 export function parseDays(text: string): number[] | null {
   const parts = text.split(/[,，\s]+/).filter(Boolean);
   const out = parts.map(Number);
-  return out.every((n) => Number.isInteger(n) && n > 0 && n <= 365) ? out : null;
+  const [lo, hi] = NOTICE_DAY_RANGE;
+  return out.length <= MAX_NOTICE_DAYS &&
+    out.every((n) => Number.isInteger(n) && n >= lo && n <= hi)
+    ? out
+    : null;
 }
 
 /** 校验一个字段的值；返回错误键或 null。 */

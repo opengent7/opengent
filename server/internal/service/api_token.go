@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -68,7 +69,7 @@ func (s *AuthService) CreateAPIToken(ctx context.Context, id auth.Identity, in C
 		return sqlc.ApiToken{}, "", errTokenNotAllowed
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || len(in.Name) > 100 {
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 {
 		return sqlc.ApiToken{}, "", invalidArgument("name", errors.New("name must be 1-100 characters"))
 	}
 	if in.ExpiresInDays < 1 || in.ExpiresInDays > maxAPITokenDays {

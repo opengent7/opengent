@@ -159,6 +159,7 @@ export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialo
             </FieldLabel>
             <Input
               id="egress-description"
+              maxLength={500}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />

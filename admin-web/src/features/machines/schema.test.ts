@@ -41,6 +41,26 @@ describe("sshInstallSchema", () => {
     expect(sshInstallSchema.safeParse({ ...VALID_PRIVATE_KEY, username: "" }).success).toBe(false);
   });
 
+  it.each([
+    { host: "root@10.0.0.21" },
+    { host: "10.0.0.21/24" },
+    { host: "my host" },
+    { username: "ubuntu@host" },
+    { username: "ubuntu:pw" },
+    { username: "my user" },
+  ])("rejects characters the server rejects: %j", (patch) => {
+    expect(sshInstallSchema.safeParse({ ...VALID_PRIVATE_KEY, ...patch }).success).toBe(false);
+  });
+
+  it("accepts host names, IPv6 addresses and dotted user names", () => {
+    for (const host of ["build-01.example.com", "2001:db8::1"]) {
+      expect(sshInstallSchema.safeParse({ ...VALID_PRIVATE_KEY, host }).success).toBe(true);
+    }
+    expect(
+      sshInstallSchema.safeParse({ ...VALID_PRIVATE_KEY, username: "first.last" }).success,
+    ).toBe(true);
+  });
+
   it("accepts an empty fingerprint or one beginning with SHA256", () => {
     expect(
       sshInstallSchema.safeParse({ ...VALID_PRIVATE_KEY, host_key_fingerprint: "" }).success,

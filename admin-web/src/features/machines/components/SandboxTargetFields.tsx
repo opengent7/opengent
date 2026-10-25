@@ -94,7 +94,9 @@ export function sandboxInputValid(v: SandboxInput): boolean {
   if (
     v.driver === "" ||
     !/^https?:\/\/\S+$/.test(v.endpoint) ||
+    v.endpoint.length > 500 ||
     (v.sandboxUrl !== "" && !/^https?:\/\/\S+$/.test(v.sandboxUrl)) ||
+    v.sandboxUrl.length > 500 ||
     !Number.isInteger(n) ||
     n < 1 ||
     n > 10000
@@ -114,7 +116,11 @@ export function sandboxInputValid(v: SandboxInput): boolean {
   }
   return (
     v.hosting !== "saas" ||
-    (v.region.trim() !== "" && v.dataProcessor.trim() !== "" && v.acknowledged)
+    (v.region.trim() !== "" &&
+      v.region.trim().length <= 100 &&
+      v.dataProcessor.trim() !== "" &&
+      v.dataProcessor.trim().length <= 200 &&
+      v.acknowledged)
   );
 }
 
@@ -239,6 +245,7 @@ export function SandboxTargetFields({
         <Input
           id="sandbox-endpoint"
           className="font-mono"
+          maxLength={500}
           placeholder={
             saasDefaults[value.driver as Driver["driver"]]?.endpoint ?? "http://10.0.0.5:8090"
           }
@@ -253,6 +260,7 @@ export function SandboxTargetFields({
           <Input
             id="sandbox-url"
             className="font-mono"
+            maxLength={500}
             placeholder="http://10.0.0.5:3002"
             value={value.sandboxUrl}
             onChange={(e) => set({ sandboxUrl: e.target.value.trim() })}
@@ -343,6 +351,7 @@ export function SandboxTargetFields({
             <FieldLabel htmlFor="sandbox-region">{t("sandbox.region")}</FieldLabel>
             <Input
               id="sandbox-region"
+              maxLength={100}
               value={value.region}
               onChange={(e) => set({ region: e.target.value })}
             />
@@ -351,6 +360,7 @@ export function SandboxTargetFields({
             <FieldLabel htmlFor="sandbox-processor">{t("sandbox.dataProcessor")}</FieldLabel>
             <Input
               id="sandbox-processor"
+              maxLength={200}
               value={value.dataProcessor}
               onChange={(e) => set({ dataProcessor: e.target.value })}
             />

@@ -21,6 +21,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import type { CreatedModelVirtualKey } from "~/features/model-keys/api";
 import { ModelKeyOnceDialog } from "~/features/model-keys/components/ModelKeyOnceDialog";
+import { parseModelPatterns } from "~/features/model-keys/patterns";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 
 export type CreateModelKeyInput = {
@@ -62,7 +63,9 @@ export function CreateModelKeyDialog({
       .int(t("modelKeys:validation.ttl", { max: maxTTLDays }))
       .min(1, t("modelKeys:validation.ttl", { max: maxTTLDays }))
       .max(maxTTLDays, t("modelKeys:validation.ttl", { max: maxTTLDays })),
-    model_patterns: z.string(),
+    model_patterns: z
+      .string()
+      .refine((v) => parseModelPatterns(v) !== null, t("modelKeys:validation.patterns")),
   });
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -96,10 +99,7 @@ export function CreateModelKeyDialog({
                   project_id: values.project_id,
                   name: values.name.trim(),
                   ttl_days: values.ttl_days,
-                  model_patterns: values.model_patterns
-                    .split(/[\s,]+/)
-                    .map((p) => p.trim())
-                    .filter(Boolean),
+                  model_patterns: parseModelPatterns(values.model_patterns) ?? [],
                 }),
               );
             } catch (err) {
@@ -161,7 +161,7 @@ export function CreateModelKeyDialog({
               <FieldDescription>{t("modelKeys:ttlHelp", { max: maxTTLDays })}</FieldDescription>
               <FieldError errors={[errors.ttl_days]} />
             </Field>
-            <Field>
+            <Field data-invalid={Boolean(errors.model_patterns)}>
               <FieldLabel htmlFor={`${id}-patterns`}>
                 {t("modelKeys:fields.modelPatterns")}
               </FieldLabel>
@@ -175,6 +175,7 @@ export function CreateModelKeyDialog({
                 {...form.register("model_patterns")}
               />
               <FieldDescription>{t("modelKeys:patternsHelp")}</FieldDescription>
+              <FieldError errors={[errors.model_patterns]} />
             </Field>
             <DialogFooter>
               <Button type="button" variant="ghost" disabled={isSubmitting} onClick={close}>

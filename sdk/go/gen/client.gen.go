@@ -1870,6 +1870,7 @@ func (e InstanceClassSandboxLevel) Valid() bool {
 const (
 	InstanceClassInputAllowedTargetTypesDocker     InstanceClassInputAllowedTargetTypes = "docker"
 	InstanceClassInputAllowedTargetTypesKubernetes InstanceClassInputAllowedTargetTypes = "kubernetes"
+	InstanceClassInputAllowedTargetTypesSandbox    InstanceClassInputAllowedTargetTypes = "sandbox"
 	InstanceClassInputAllowedTargetTypesSsh        InstanceClassInputAllowedTargetTypes = "ssh"
 )
 
@@ -1879,6 +1880,8 @@ func (e InstanceClassInputAllowedTargetTypes) Valid() bool {
 	case InstanceClassInputAllowedTargetTypesDocker:
 		return true
 	case InstanceClassInputAllowedTargetTypesKubernetes:
+		return true
+	case InstanceClassInputAllowedTargetTypesSandbox:
 		return true
 	case InstanceClassInputAllowedTargetTypesSsh:
 		return true
@@ -8835,7 +8838,9 @@ type CreateSkillRequestScope string
 type CreateTargetRequest struct {
 	// AccessMode 省略时为 `agent`。`api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
 	AccessMode *CreateTargetRequestAccessMode `json:"access_mode,omitempty"`
-	Labels     *map[string]string             `json:"labels,omitempty"`
+
+	// Labels 键 1–63 个字符且不含空白，值最多 255 个字符
+	Labels *map[string]string `json:"labels,omitempty"`
 
 	// MinSandboxLevel 省略时为 `standard`。
 	MinSandboxLevel *CreateTargetRequestMinSandboxLevel `json:"min_sandbox_level,omitempty"`
@@ -9875,11 +9880,15 @@ type InstanceClassInput struct {
 	CpuMillis          int64                                   `json:"cpu_millis"`
 
 	// Default 省略时为 `false`。
-	Default   *bool `json:"default,omitempty"`
+	Default *bool `json:"default,omitempty"`
+
+	// DiskBytes 1 GiB – 2 TiB
 	DiskBytes int64 `json:"disk_bytes"`
 
 	// Key 小写字母、数字与连字符，租户内唯一；修改时忽略
-	Key         string `json:"key"`
+	Key string `json:"key"`
+
+	// MemoryBytes 512 MiB – 256 GiB
 	MemoryBytes int64  `json:"memory_bytes"`
 	Name        string `json:"name"`
 
@@ -10212,8 +10221,10 @@ type LifecycleSettings struct {
 	// PendingApprovalHoldMinutes 待处理的权限确认阻止休眠的最长时间（分钟，最长 7 天）；0 表示不阻止
 	PendingApprovalHoldMinutes *int64 `json:"pending_approval_hold_minutes,omitempty"`
 
-	// ReclaimAfterDays 长期未用回收（M4 实现，当前只保存与展示）
-	ReclaimAfterDays  *int64   `json:"reclaim_after_days,omitempty"`
+	// ReclaimAfterDays 休眠或停止的实例超过这么多天未使用后被回收（钉住的实例不回收）
+	ReclaimAfterDays *int64 `json:"reclaim_after_days,omitempty"`
+
+	// ReclaimNoticeDays 回收前提醒所有者的提前天数
 	ReclaimNoticeDays *[]int64 `json:"reclaim_notice_days,omitempty"`
 
 	// SnapshotIntervalHours 定时快照的间隔小时数（需求文档 §5.3.7），0 表示关闭，否则 6–720；只能由租户管理员设置
@@ -14544,7 +14555,9 @@ type UpdateTargetRequest struct {
 	// 的驱动开放；平台不报告被拦截的连接，拦截记录与"从拦截记录申请放行"不可用，不能精确表达的规则按"失败即收紧"丢弃或收窄
 	// （`getTargetEgressTranslation`）。规则收紧 60 秒内没能下发到平台时实例改为只放行平台地址（实例警告 `egress_policy_fallback`），
 	// 仍失败则停止实例（`egress_policy_unenforced`）。
-	EgressMode      *SandboxEgressMode                  `json:"egress_mode,omitempty"`
+	EgressMode *SandboxEgressMode `json:"egress_mode,omitempty"`
+
+	// Labels 键 1–63 个字符且不含空白，值最多 255 个字符
 	Labels          *map[string]string                  `json:"labels,omitempty"`
 	MinSandboxLevel *UpdateTargetRequestMinSandboxLevel `json:"min_sandbox_level,omitempty"`
 	Name            *string                             `json:"name,omitempty"`

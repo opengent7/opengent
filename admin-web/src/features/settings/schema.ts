@@ -14,7 +14,7 @@ export const maintenanceWindowSchema = z.object({
 export const deleteTenantSchema = (slug: string) =>
   z.object({
     confirm_slug: z.literal(slug),
-    reason: z.string().trim().min(1).max(2000),
+    reason: z.string().trim().min(1).max(500),
   });
 
 export function deletionRemainingDays(deleteAfter: string, now = new Date()): number {

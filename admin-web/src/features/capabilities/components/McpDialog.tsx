@@ -22,6 +22,11 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { capKeys } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
 import { ValueRows, type ValueRef } from "~/features/capabilities/components/ValueRows";
+import {
+  CAPABILITY_DESCRIPTION_MAX,
+  CAPABILITY_NAME_RE,
+  valueRowsValid,
+} from "~/features/capabilities/limits";
 import { secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -67,15 +72,14 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
   const [mode, setMode] = useState<"default" | "optional">("default");
   const [error, setError] = useState<unknown>(null);
 
-  const rowsValid = (rows: ValueRef[]) =>
-    rows.every((r) => r.name.trim() !== "" && (r.secret_id || r.value !== undefined));
   const valid =
-    name.trim() !== "" &&
+    CAPABILITY_NAME_RE.test(name.trim()) &&
+    description.length <= CAPABILITY_DESCRIPTION_MAX &&
     (kind === "stdio"
       ? command.trim() !== "" &&
-        rowsValid(env) &&
+        valueRowsValid(env, "env") &&
         (!install || (install.package.trim() !== "" && install.version.trim() !== ""))
-      : /^https:\/\/\S+$/.test(url) && rowsValid(headers));
+      : /^https:\/\/\S+$/.test(url) && url.length <= 512 && valueRowsValid(headers, "header"));
   const save = useApiMutation({
     mutationFn: () => {
       const stdio =
@@ -151,6 +155,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
                 </FieldLabel>
                 <Input
                   id="mcp-description"
+                  maxLength={CAPABILITY_DESCRIPTION_MAX}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />

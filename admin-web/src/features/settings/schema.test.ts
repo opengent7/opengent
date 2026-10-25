@@ -43,6 +43,10 @@ describe("tenant deletion confirmation", () => {
       expect(schema.safeParse({ confirm_slug, reason: "Offboarding" }).success).toBe(false);
     },
   );
+  it("caps the reason at 500 characters like the server", () => {
+    expect(schema.safeParse({ confirm_slug: "acme", reason: "x".repeat(500) }).success).toBe(true);
+    expect(schema.safeParse({ confirm_slug: "acme", reason: "x".repeat(501) }).success).toBe(false);
+  });
   it("requires a reason and preserves the exact slug", () => {
     expect(schema.safeParse({ confirm_slug: "acme", reason: "  " }).success).toBe(false);
     expect(schema.parse({ confirm_slug: "acme", reason: " Done " })).toEqual({

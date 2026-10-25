@@ -31,7 +31,7 @@
     "label": "Trusted host",
     "description": "Instances run as systemd services and share the host kernel, with weaker isolation than Docker (L1). Only use trusted hosts. Prefer Docker mode when Docker is available."
   },
-  "labelsHelp": "Comma-separated key=value pairs, for example env=prod, zone=sh-a.",
+  "labelsHelp": "Comma-separated key=value pairs, for example env=prod, zone=sh-a. Up to 50 labels; keys up to 63 characters without spaces, values up to 255 characters.",
   "settingsDescription": "Minimum sandbox level: {level}.",
   "validation": {
     "name": "Enter a name",
@@ -433,9 +433,9 @@
     "output": "Installation output",
     "noOutput": "Waiting for installation output…",
     "validation": {
-      "host": "Enter a host",
+      "host": "Enter a host name or IP address (no spaces, / or @)",
       "port": "Enter a whole-number port from 1 to 65535",
-      "username": "Enter a username",
+      "username": "Enter a username (no spaces, @ or :)",
       "credential": "Provide exactly one credential matching the selected authentication method.",
       "fingerprint": "The host key fingerprint must start with SHA256:."
     },

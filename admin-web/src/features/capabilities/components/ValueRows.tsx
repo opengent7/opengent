@@ -53,7 +53,12 @@ export function ValueRows({
             value={r.secret_id ?? LITERAL}
             options={options}
             onChange={(v) =>
-              set(i, v === LITERAL ? { secret_id: undefined } : { secret_id: v, value: undefined })
+              set(
+                i,
+                v === LITERAL
+                  ? { secret_id: undefined, prefix: undefined }
+                  : { secret_id: v, value: undefined },
+              )
             }
           />
           {r.secret_id ? (

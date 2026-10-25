@@ -62,7 +62,12 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
         <FieldGroup>
           <Field data-invalid={name.trim() === ""}>
             <FieldLabel htmlFor="tenant-name">{t("settings:general.name")}</FieldLabel>
-            <Input id="tenant-name" value={name} onChange={(e) => setName(e.target.value)} />
+            <Input
+              id="tenant-name"
+              maxLength={100}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
           </Field>
           <Field>
             <FieldLabel htmlFor="tenant-slug">{t("settings:general.slug")}</FieldLabel>

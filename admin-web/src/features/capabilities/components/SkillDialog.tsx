@@ -18,6 +18,7 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { capKeys } from "~/features/capabilities/api";
+import { CAPABILITY_DESCRIPTION_MAX, CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -41,7 +42,7 @@ export function SkillDialog({ tenant, projectId, initial, onClose, onCreated }: 
   );
   const [mode, setMode] = useState<"default" | "optional">("default");
   const [error, setError] = useState<unknown>(null);
-  const valid = /^[a-z0-9][a-z0-9-]{0,62}$/.test(name);
+  const valid = CAPABILITY_NAME_RE.test(name) && description.length <= CAPABILITY_DESCRIPTION_MAX;
   const save = useApiMutation({
     mutationFn: () =>
       initial
@@ -97,6 +98,7 @@ export function SkillDialog({ tenant, projectId, initial, onClose, onCreated }: 
             </FieldLabel>
             <Input
               id="skill-description"
+              maxLength={CAPABILITY_DESCRIPTION_MAX}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />

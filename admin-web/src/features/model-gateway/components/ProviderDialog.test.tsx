@@ -76,7 +76,11 @@ it("requires the inference URL and credential for an external connection", async
 
   expect(await dialog.findByText("请填写推理地址。")).toBeVisible();
   expect(dialog.getByText("请填写推理凭据。")).toBeVisible();
-  expect(dialog.getByText("请输入以 http:// 或 https:// 开头的地址。")).toBeVisible();
+  expect(
+    dialog.getByText(
+      "请输入以 http:// 或 https:// 开头的地址（最长 512 个字符，不带 ?、# 与用户名密码）。",
+    ),
+  ).toBeVisible();
   expect(create).not.toHaveBeenCalled();
 
   await user.clear(dialog.getByLabelText("管理地址"));

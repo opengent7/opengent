@@ -335,7 +335,7 @@
   "validation": {
     "name": "请输入名称（不超过 100 个字符）。",
     "description": "说明不能超过 1000 个字符。",
-    "url": "请输入以 http:// 或 https:// 开头的地址。",
+    "url": "请输入以 http:// 或 https:// 开头的地址（最长 512 个字符，不带 ?、# 与用户名密码）。",
     "upstreamProvider": "请选择上游供应商。",
     "compatibleUrl": "OpenAI 兼容的上游必须填写地址。",
     "inferenceUrl": "请填写推理地址。",
@@ -344,6 +344,7 @@
     "managementKey": "填写管理地址时也要填写管理凭据。",
     "accountLabel": "请输入账户名称（不超过 100 个字符）。",
     "apiKey": "请输入 API Key。",
+    "apiKeyFormat": "API Key 最长 4096 个字符，不能含空格或控制字符。",
     "backendModel": "请输入后端模型名（不含空白、引号与反斜杠，不超过 256 个字符）。",
     "modelSlug": "对外模型名以字母或数字开头，只能包含字母、数字与 . _ : / @ + -，不超过 128 个字符。",
     "protocols": "至少选择一个协议。",

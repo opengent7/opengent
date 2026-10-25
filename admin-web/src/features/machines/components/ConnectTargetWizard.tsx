@@ -321,6 +321,7 @@ export function ConnectTargetWizard({
               <Input
                 id="target-name"
                 autoFocus
+                maxLength={100}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
