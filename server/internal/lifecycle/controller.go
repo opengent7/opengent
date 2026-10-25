@@ -104,6 +104,10 @@ type ConfigOptions struct {
 // CapabilitySource 返回实例启用的 Skill、MCP 与插件（S2，由 service 层实现）。
 type CapabilitySource func(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error)
 
+// ModelSource 返回运行中实例应有的模型网关条目（路由组变更的热更新，由 service 层实现）；ok 为 false 表示实例的模型不来自
+// 模型网关（模型供应商或没有模型），运行中不推送。
+type ModelSource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (models runtimeagent.ModelsRequest, ok bool, err error)
+
 // Options 是控制器配置。
 type Options struct {
 	Logger *slog.Logger
@@ -218,6 +222,7 @@ type Controller struct {
 	imageBuild          ImageBuildSweeper
 	registryAuth        func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
 	caps                CapabilitySource
+	models              ModelSource
 	hibernateGrace      func(context.Context, sqlc.AgentInstance) (time.Duration, error)
 }
 
@@ -1680,6 +1685,9 @@ func (c *Controller) SendControl(ctx context.Context, nodeID string, msg *tunnel
 // SetCapabilitySource 设置 Skill、MCP 与插件的来源（应用组装时注入）。
 func (c *Controller) SetCapabilitySource(s CapabilitySource) { c.caps = s }
 
+// SetModelSource 设置运行中推送的模型网关条目来源（应用组装时注入；为 nil 时模型变更只在启动类操作生效）。
+func (c *Controller) SetModelSource(s ModelSource) { c.models = s }
+
 // syncCapabilities 推送运行中实例的能力配置；收集失败并返回，使 River 重试。
 func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID string) error {
 	if c.caps == nil {
@@ -1732,8 +1740,43 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 			continue
 		}
 		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", res.RestartRequired, "warnings", len(res.Warnings))
+		if err := c.pushModels(ctx, inst); err != nil {
+			failures = append(failures, fmt.Errorf("push models to %s: %w", inst.ID, err))
+		}
 	}
 	return errors.Join(failures...)
+}
+
+// pushModels 把模型网关的模型列表推送到运行中的实例（与能力同步同一任务，路由组、连接、目录、账户与租户策略的变更都会
+// 放入该任务，另有 15 分钟的周期对账）。Runtime Agent 只在模型列表变化、进程环境不变时更新 T3 设置，T3 把新列表推送给
+// 已连接的客户端；协议增减等需要重启的变更返回 restart_required，在下一次启动类操作生效。旧版 Runtime Agent 不支持时跳过。
+func (c *Controller) pushModels(ctx context.Context, inst sqlc.AgentInstance) error {
+	if c.models == nil {
+		return nil
+	}
+	opts, ready, err := c.configOptions(ctx, inst)
+	if err != nil {
+		return fmt.Errorf("runtime status: %w", err)
+	}
+	if !ready || !opts.ModelGateway {
+		return nil
+	}
+	models, ok, err := c.models(ctx, inst, opts)
+	if err != nil || !ok {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
+	defer cancel()
+	res, err := c.agent(inst).PutModels(cctx, models)
+	if errors.Is(err, runtimeagent.ErrModelsNotSupported) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c.o.Logger.InfoContext(ctx, "models pushed", "instance_id", inst.ID, "protocols", len(models.ModelProviders),
+		"restart_required", res.RestartRequired)
+	return nil
 }
 
 func (c *Controller) auditRemovedCapabilities(ctx context.Context, inst sqlc.AgentInstance, removed []string) error {

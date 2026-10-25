@@ -21,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -357,4 +358,73 @@ func TestConfigureAuditsRemovalsBeforeRetry(t *testing.T) {
 		t.Fatalf("partial startup removal was not audited: %v", db.audits)
 	}
 	c.clearConfig(op.ID)
+}
+
+// TestSyncCapabilitiesPushesGatewayModels 覆盖路由组变更的热更新：能力同步后向支持模型网关的 Runtime 推送模型网关条目；
+// Runtime 不支持模型网关、实例模型不来自网关或旧版 Runtime Agent（没有 PUT /v1/models）时不推送也不报错。
+func TestSyncCapabilitiesPushesGatewayModels(t *testing.T) {
+	entries := runtimeagent.ModelsRequest{ModelProviders: []adapter.ModelProvider{
+		{Gateway: adapter.GatewayAnthropic, Type: adapter.GatewayType(adapter.GatewayAnthropic), Models: []adapter.Model{{Slug: "route-a"}}},
+	}}
+	cases := []struct {
+		name         string
+		status       string
+		fromGateway  bool
+		modelsStatus int
+		wantPush     bool
+	}{
+		{"gateway runtime", `{"credential_proxy":"ready","model_gateway":true}`, true, http.StatusOK, true},
+		{"old runtime agent", `{"credential_proxy":"ready","model_gateway":true}`, true, http.StatusNotFound, true},
+		{"runtime without gateway", `{"credential_proxy":"ready"}`, true, http.StatusOK, false},
+		{"provider mode", `{"credential_proxy":"ready","model_gateway":true}`, false, http.StatusOK, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var pushed []runtimeagent.ModelsRequest
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/v1/capabilities":
+					_, _ = w.Write([]byte(`{}`))
+				case "/v1/status":
+					_, _ = w.Write([]byte(tc.status))
+				case "/v1/models":
+					var body runtimeagent.ModelsRequest
+					_ = json.NewDecoder(r.Body).Decode(&body)
+					pushed = append(pushed, body)
+					w.WriteHeader(tc.modelsStatus)
+					_, _ = w.Write([]byte(`{"restart_required":false}`))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			nodes := &reliabilityNodeControl{dial: func(ctx context.Context) (net.Conn, error) {
+				var dialer net.Dialer
+				return dialer.DialContext(ctx, "tcp", server.Listener.Addr().String())
+			}}
+			c := reliabilityController([]sqlc.AgentInstance{
+				{ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}},
+			}, nodes)
+			c.o.PlatformCert = server.TLS.Certificates[0]
+			c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
+				return &runtimeagent.Capabilities{}, nil
+			})
+			c.SetModelSource(func(_ context.Context, _ sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
+				if !opts.Substitute || !opts.ModelGateway {
+					t.Fatalf("model source called with %+v", opts)
+				}
+				return entries, tc.fromGateway, nil
+			})
+			if err := c.syncCapabilities(context.Background(), "tnt_test", "ins_test"); err != nil {
+				t.Fatalf("sync: %v", err)
+			}
+			if tc.wantPush != (len(pushed) == 1) {
+				t.Fatalf("pushed %v, want push %v", pushed, tc.wantPush)
+			}
+			if tc.wantPush && !reflect.DeepEqual(pushed[0], entries) {
+				t.Fatalf("pushed %+v, want %+v", pushed[0], entries)
+			}
+		})
+	}
 }

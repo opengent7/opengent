@@ -12,6 +12,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -55,9 +56,13 @@ func (r instanceGatewayRoutes) missingBuiltinWarnings(source domain.InstanceMode
 	return out
 }
 
-// EnvModelGateway 是实例的启动配置带模型网关条目时注入 T3 的开关（M6 L）：T3 平台模式据此在环境描述符中报告模型网关能力
-// （t3code#42）；没有网关条目时不注入。
+// EnvModelGateway 是网关专用模式下注入 T3 的模型网关状态（M6 L）：有网关条目时为 "1"（就绪），没有可用路由组或部署 /
+// Runtime 不能经模型网关时为 EnvModelGatewayPending。T3 平台模式据此在环境描述符中报告 opengent.modelGatewayStatus
+// （ready / pending；没有该变量时为 off），客户端显示"模型由组织管理"与暂无可用模型的提示。模型供应商模式不注入。
 const EnvModelGateway = "T3CODE_OPENGENT_MODEL_GATEWAY"
+
+// EnvModelGatewayPending 是网关专用模式下没有任何网关条目时 EnvModelGateway 的值（旧版 T3 视为未开启）。
+const EnvModelGatewayPending = "pending"
 
 // instanceGatewayRoutes 是实例可用的已发布路由组，按客户端协议分组。
 type instanceGatewayRoutes struct {
@@ -78,13 +83,45 @@ func (r instanceGatewayRoutes) entries() []adapter.ModelProvider {
 	return out
 }
 
-// applyEnv 按是否有模型网关条目设置或删除 EnvModelGateway。
+// applyEnv 按是否有模型网关条目设置 EnvModelGateway（只在网关专用模式下调用）。
 func (r instanceGatewayRoutes) applyEnv(env map[string]string) {
 	if len(r.entries()) > 0 {
 		env[EnvModelGateway] = "1"
 		return
 	}
-	delete(env, EnvModelGateway)
+	env[EnvModelGateway] = EnvModelGatewayPending
+}
+
+// InstanceGatewayModels 返回运行中实例应有的模型网关条目（lifecycle.ModelSource，路由组变更的热更新）：只在实例的模型来源
+// 是模型网关时（租户策略、部署开关与 Runtime 能力同 InstanceConfig）返回 ok，条目与启动配置相同。只读元数据，不读取或
+// 解密任何凭据，也不写审计（启动配置已审计所用路由组；运行中推送不改变实例可调用的范围，Gateway 每次请求按库校验）。
+func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
+	out := runtimeagent.ModelsRequest{ModelProviders: []adapter.ModelProvider{}}
+	ok := false
+	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
+		if err != nil {
+			return err
+		}
+		policy, err := domain.ParseSecurityPolicy(rawPolicy)
+		if err != nil {
+			return err
+		}
+		if domain.InstanceModelSourceFor(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway) != domain.ModelSourceGateway {
+			return nil
+		}
+		routes, err := listInstanceGatewayRoutes(ctx, q, inst)
+		if err != nil {
+			return err
+		}
+		out.ModelProviders = append(out.ModelProviders, routes.entries()...)
+		ok = true
+		return nil
+	})
+	if err != nil {
+		return out, false, fmt.Errorf("instance gateway models of %s: %w", inst.ID, err)
+	}
+	return out, ok, nil
 }
 
 // listInstanceGatewayRoutes 在实例租户的作用域内找出实例所在项目可用的已发布路由组（M6 L），可用性与 Gateway 解析路由
